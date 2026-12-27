@@ -26,6 +26,9 @@ for d in 0 1 2 3 4; do
 done
 
 cp "$tmp/0" "$tmp/original"
+logbook frame "$tmp/0" 0 >"$tmp/start.png"
+test -s "$tmp/start.png"
+reject frame "$tmp/0" 23
 logbook branch "$tmp/0" 2 . >"$tmp/branch"
 grep -Fq '"orders":"NN."' "$tmp/branch"
 logbook inspect "$tmp/branch" 1 >"$tmp/report"

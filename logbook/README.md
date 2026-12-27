@@ -8,6 +8,7 @@ mkdir -p target
 blood build logbook.main --release -o target/logbook
 target/logbook demo 0 > target/original.json
 target/logbook inspect target/original.json 2
+target/logbook frame target/original.json 2 > target/lantern.png
 target/logbook branch target/original.json 2 . > target/trial.json
 target/logbook compare target/original.json target/trial.json
 logbook/smoke.sh target/logbook
@@ -31,6 +32,8 @@ through the first difference or the end of the shorter voyage.
 `unmatched_a` and `unmatched_b` count orders beyond `common_through`,
 even if comparison stopped earlier.
 
-Commands write JSON to stdout on success. A difference is a successful
+Frame writes a 456 × 264 PNG at the selected boundary. It uses the same
+sprite sheet as the game and samples animation at eight ticks per order.
+The other voyage commands write JSON to stdout. A difference is a successful
 comparison. Errors go to stderr. Exit status 1 indicates invalid input or
 a read failure. Status 2 indicates a stdout write failure.

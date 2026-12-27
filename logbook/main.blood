@@ -4,6 +4,7 @@ priv fn help() -> str {
     r#"Usage
   logbook demo DISTRICT              Write a winning voyage for district 0 to 4
   logbook inspect FILE [BOUNDARY]    Show the selected state (default last)
+  logbook frame FILE [BOUNDARY]      Write a 456x264 PNG (default last)
   logbook branch FILE BOUNDARY ORDERS
                                      Keep the prefix and replace all later orders
   logbook compare A B                Find the first different board, starting at zero
@@ -140,11 +141,37 @@ priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
     fail Problem { message: "invalid arguments\n${help()}" }
 }
 
+priv fn frame(v: tidewatch.Voyage, boundary: u64) -> Vec<u8> fails { Problem } {
+    let .Some(board) = v.play(boundary) else { fail Problem { message: "invalid boundary $boundary" } }
+    let bg = Vec.filled(tidewatch.PIXELS, 0u32)
+    let pixels = Vec.filled(tidewatch.PIXELS, 0u32)
+    let sheet = Vec.filled(tidewatch.ATLAS_PIXELS, 0u32)
+    let pose = Vec.filled(tidewatch.SAMPLE, 0u8)
+    if !board.harbour(mut bg) || !board.sample(mut pose) || !tidewatch.icons(mut sheet) ||
+       !tidewatch.paint(mut pixels, bg, sheet, pose, pose, 24, boundary*8) {
+        fail Problem { message: "cannot render the selected board" }
+    }
+    let .Some(png) = draw.encode_png(tidewatch.WIDTH, tidewatch.HEIGHT, pixels)
+        else { fail Problem { message: "cannot encode PNG" } }
+    move png
+}
+
+priv fn run(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if (args.len() == 2 || args.len() == 3) && args[0] == "frame" {
+        let v = load(args[1])?
+        let boundary = if args.len() == 3 { number(args[2])? } else { v.orders.len() }
+        return frame(v, boundary)?
+    }
+    let text = command(args)?
+    text.push("\n")
+    std.bytes.of_str(text)
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let output = try { command(std.os.args())? } catch {
+    let output = try { run(std.os.args())? } catch {
         Problem { message } => { std.sys.Stdio.eprintln("logbook: $message"); return 1 }
     }
-    let written = try std.sys.Stdio.write_out("$output\n")
+    let written = try std.sys.Stdio.write_out(output)
     if written is .Err(_) { std.sys.Stdio.eprintln("logbook: stdout write failed"); return 2 }
     0
 }

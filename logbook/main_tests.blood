@@ -68,3 +68,14 @@ test "reject bad arguments and invalid files even when the prefix is valid" {
         assert (try command(["compare", "/a", "/bad"])) is .Err(_)
     }
 }
+
+test "frame writes a complete PNG only for reachable boundaries" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/v", command(["demo", "0"])?)?
+        let start = run(["frame", "/v", "0"])?
+        let .Some(image) = draw.decode_png(start, 456*264) else { assert false; return }
+        assert image.width == 456 && image.height == 264
+        assert start != run(["frame", "/v"])?
+        assert (try run(["frame", "/v", "23"])) is .Err(_)
+    }
+}
