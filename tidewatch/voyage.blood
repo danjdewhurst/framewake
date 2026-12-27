@@ -1,0 +1,50 @@
+namespace tidewatch
+
+/// Each ASCII order advances one turn from its zero-based boundary.
+pub struct Voyage { pub district: u64, pub orders: str }
+
+@derive(std.Json)
+priv struct VoyageWire { tidewatch: u64, district: u64, orders: str }
+
+pub fn command(c: u8) -> Option<u8> {
+    match c {
+        '.' => .Some(0),
+        'N' => .Some(1),
+        'E' => .Some(2),
+        'S' => .Some(3),
+        'W' => .Some(4),
+        _ => .None
+    }
+}
+
+/// Retain the requested position but reject illegal turns even after it.
+pub fn Voyage.play(v: Voyage, boundary: u64) -> Option<Board> {
+    let bytes: [u8] = v.orders
+    if bytes.len() > 512 || boundary > bytes.len() { return .None }
+    let .Some(map) = chart(v.district) else { return .None }
+    let .Some(b) = Board.parse(map) else { return .None }
+    let selected: Option<Board> = .None
+    for c in bytes {
+        if b.turns() == boundary { selected = .Some(b.fork()) }
+        let .Some(order) = command(c) else { return .None }
+        if !b.turn(order) { return .None }
+    }
+    if boundary == bytes.len() { return .Some(move b) }
+    move selected
+}
+
+pub fn Voyage.decode(text: str) -> Option<Voyage> {
+    if text.len() > 4096 { return .None }
+    let .Ok(w) = try std.json.decode<VoyageWire>(text) else { return .None }
+    if w.tidewatch != 1 { return .None }
+    let v = Voyage { district: w.district, orders: w.orders.clone() }
+    if v.play(v.orders.len()) is .None { return .None }
+    .Some(move v)
+}
+
+pub fn Voyage.encode(v: Voyage) -> Option<str> {
+    if v.play(v.orders.len()) is .None { return .None }
+    .Some(std.json.encode(VoyageWire {
+        tidewatch: 1, district: v.district, orders: v.orders.clone()
+    }))
+}
