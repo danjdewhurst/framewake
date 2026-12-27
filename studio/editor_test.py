@@ -138,6 +138,15 @@ def test_pad(page, tmp):
             button.tap()
         elif key == "click":
             button.evaluate("b => b.click()")
+        elif key == "Enter":
+            button.focus()
+            page.keyboard.down(key)
+            expect(page.locator("#keep")).to_be_enabled()
+            tick = page.locator("#tick")
+            at = tick.input_value()
+            page.keyboard.down(key)
+            expect(tick).not_to_have_value(at)
+            page.keyboard.up(key)
         else:
             button.press(key)
         expect(page.locator("#keep")).to_be_enabled()

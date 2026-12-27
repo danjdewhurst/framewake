@@ -155,6 +155,11 @@ function bindGameKeys(playback, touch, shortcut) {
         if (event.altKey || event.metaKey || event.ctrlKey ||
             event.target.closest("input, select, textarea, [contenteditable], dialog")) return
         const code = event.code
+        // Native buttons click on every repeated Enter keydown.
+        if (event.repeat && event.key === "Enter" && event.target.closest("button[data-mask]")) {
+            event.preventDefault()
+            return
+        }
         if (code === "Space" && event.target.closest(playback.playing ? "button[data-mask]" : "button")) return
         const mask = buttons[code]
         if (mask && playback.live && (playback.armed || playback.playing)) {
