@@ -1,0 +1,33 @@
+namespace crossing
+
+@derive(std.Json)
+pub struct Divergence { boundary: u64, field: str, slot: Option<u64> }
+
+@derive(std.Json)
+pub struct Comparison {
+    first: u64
+    common_through: u64
+    compared_through: u64
+    first_difference: Option<Divergence>
+    unmatched_a: u64
+    unmatched_b: u64
+}
+
+/// Compare the common world interval from spawn. Both front ends report
+/// how far comparison got and how much remained unique to either run.
+pub fn Run.comparison(a: Run, b: Run) -> Option<Comparison> {
+    let through = std.num.min(a.ticks(), b.ticks())
+    let result = Comparison {
+        first: 0, common_through: through, compared_through: through, first_difference: .None
+        unmatched_a: a.ticks()-through, unmatched_b: b.ticks()-through
+    }
+    match a.timeline().compare(b.timeline(), 0, through) {
+        .Unavailable => { return .None },
+        .Matched { .. } => {},
+        .Diverged { boundary, difference } => {
+            result.compared_through = boundary
+            result.first_difference = .Some(Divergence { boundary, field: "${difference.field}", slot: difference.slot })
+        }
+    }
+    .Some(move result)
+}

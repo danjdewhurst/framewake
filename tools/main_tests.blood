@@ -25,7 +25,7 @@ test "a fall ends playback and comparison reports the first difference and unmat
         assert info.unused_inputs == 302
         assert (try command(["frame", "/b", "40"])) is .Err(_)
         let .Text(pair) = command(["compare", "/a", "/b"])? else { assert false; return }
-        let result = std.json.decode<Comparison>(pair)?
+        let result = std.json.decode<crossing.Comparison>(pair)?
         assert result.common_through == 39 && result.compared_through == 30
         assert result.unmatched_a == 302 && result.unmatched_b == 0
         let .Some(d) = result.first_difference else { assert false; return }
@@ -41,7 +41,7 @@ test "an empty input log matches only boundary zero of the demo" {
         let .Some(text) = doc.encode() else { assert false; return }
         std.sys.write_text("/short", text)?
         let .Text(pair) = command(["compare", "/short", "/long"])? else { assert false; return }
-        let result = std.json.decode<Comparison>(pair)?
+        let result = std.json.decode<crossing.Comparison>(pair)?
         assert result.common_through == 0 && result.compared_through == 0
         assert result.first_difference is .None && result.unmatched_a == 0 && result.unmatched_b == 341
     }
