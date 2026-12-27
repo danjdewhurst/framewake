@@ -71,6 +71,10 @@ priv fn valid_rules(r: framewake.Movement) -> bool {
 pub fn Document.decode(text: str) -> Option<Document> {
     if text.len() > 262_144 { return .None }
     let .Ok(w) = try std.json.decode<Wire>(text) else { return .None }
+    wire_document(w)
+}
+
+priv fn wire_document(w: Wire) -> Option<Document> {
     if w.version != 1 || w.solids.len() > 128 || w.inputs.len() > 36_000 { return .None }
     let r = w.rules
     let rules = framewake.Movement {
@@ -103,6 +107,10 @@ fn Document.valid(doc: Document) -> bool {
 
 pub fn Document.encode(doc: Document) -> Option<str> {
     if !doc.valid() { return .None }
+    .Some(std.json.encode(document_wire(doc)))
+}
+
+priv fn document_wire(doc: Document) -> Wire {
     let solids: Vec<Rect> = Vec.with_capacity(doc.course.solids.len())
     for s in doc.course.solids {
         solids.push(Rect { x: s.position.x, y: s.position.y, width: s.size.x, height: s.size.y })
@@ -119,11 +127,11 @@ pub fn Document.encode(doc: Document) -> Option<str> {
     let rules = Rules {
         speed: r.speed, gravity: r.gravity, jump_speed: r.jump_speed, grace: r.grace, buffer: r.buffer
     }
-    .Some(std.json.encode(Wire {
+    Wire {
         version: 1, spawn: point(doc.course.spawn), size: point(doc.course.size)
         beacon: point(doc.course.beacon), fall_y: doc.course.fall_y
         solids: move solids, rules, inputs: move inputs
-    }))
+    }
 }
 
 /// A document holds the original button stream, even if a rule change ends

@@ -172,3 +172,23 @@ test "a rejected edit emits no partial document" {
         assert std.sys.Fs.read_text("/scene")? == text
     }
 }
+
+test "pair and extract preserve the documents and validate the selected boundary" {
+    provide { std.sys.MemFs } {
+        let good = demo()?
+        std.sys.write_text("/trial", good)?
+        let .Text(fall) = command(["set", "/trial", "grace", "0"])? else { assert false; return }
+        std.sys.write_text("/fall", fall)?
+        let .Text(pair) = command(["pair", "/fall", "/trial", "38"])? else { assert false; return }
+        let .Some(project) = crossing.Project.decode(pair) else { assert false; return }
+        assert project.boundary == 38 && project.selected_trial
+        std.sys.write_text("/both", pair)?
+        let .Text(a) = command(["extract", "/both", "original"])? else { assert false; return }
+        let .Text(b) = command(["extract", "/both", "trial"])? else { assert false; return }
+        assert a == fall && b == good
+        assert (try command(["extract", "/both", "other"])) is .Err(_)
+        assert (try command(["pair", "/trial", "/fall", "40"])) is .Err(_)
+        assert (try command(["pair", "/trial", "/fall", "-1"])) is .Err(_)
+        assert (try command(["extract", "/trial", "trial"])) is .Err(_)
+    }
+}
