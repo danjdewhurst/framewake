@@ -157,6 +157,14 @@ pub fn Course.paint_at(c: Course, sample: Sample, tick: u64, camera: i32, mut pi
     if c.beacon.x >= 0 && c.beacon.x <= 16_384 && c.beacon.y >= 0 && c.beacon.y <= 270 {
         beacon(mut pixels, c.beacon.x-camera, c.beacon.y, t, sample.outcome == .Arrived)
     }
+    c.paint_actor(sample, tick, camera, mut pixels)
+}
+
+/// Draw only the player onto an existing image at a specified camera offset.
+/// The editor uses a transparent target to compare two actors in one view.
+pub fn Course.paint_actor(c: Course, sample: Sample, tick: u64, camera: i32, mut pixels: [u32]) -> bool {
+    if pixels.len() != 480*270 || camera < 0 || camera > 16_384 { return false }
+    let t = (tick%36_000).to_i32()
     let x = sample.position.x.to_i64()-camera.to_i64()
     let y = sample.position.y
     if c.size != (framewake.Vec2 { x: 12, y: 16 }) {
