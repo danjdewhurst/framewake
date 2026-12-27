@@ -2,15 +2,17 @@
 
 Build with Blood 0.0.25 from the workspace root. Use new output paths.
 The shell truncates a redirected file before Logbook can read it.
+The optional smoke test uses `timeout` or `gtimeout`.
 
 ```sh
 mkdir -p target
 blood build logbook.main --release -o target/logbook
-target/logbook demo 0 > target/original.json
-target/logbook inspect target/original.json 2
-target/logbook frame target/original.json 2 > target/lantern.png
-target/logbook branch target/original.json 2 . > target/trial.json
-target/logbook compare target/original.json target/trial.json
+voyages=$(mktemp -d target/voyages.XXXXXXXX) || exit 1
+target/logbook demo 0 > "$voyages/original.json"
+target/logbook inspect "$voyages/original.json" 2
+target/logbook frame "$voyages/original.json" 2 > "$voyages/lantern.png"
+target/logbook branch "$voyages/original.json" 2 . > "$voyages/trial.json"
+target/logbook compare "$voyages/original.json" "$voyages/trial.json"
 logbook/smoke.sh target/logbook
 ```
 

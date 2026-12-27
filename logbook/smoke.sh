@@ -51,5 +51,9 @@ if [ -c /dev/full ] && [ -w /dev/full ]; then
     logbook demo 0 >/dev/full 2>"$tmp/err" || status=$?
     [ "$status" -eq 2 ]
     grep -q 'stdout write failed' "$tmp/err"
+    status=0
+    logbook branch "$tmp/0" 2 . >/dev/full 2>"$tmp/err" || status=$?
+    [ "$status" -eq 2 ]
+    grep -q 'stdout write failed' "$tmp/err"
 fi
 cmp "$tmp/0" "$tmp/original"
