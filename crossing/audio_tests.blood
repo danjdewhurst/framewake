@@ -1,0 +1,33 @@
+namespace crossing.audio
+
+// A transition on tick t starts at stereo frame 800*t, even for the last
+// transition. Each of these effects has room to finish before the next one.
+priv fn check_clip(pcm: [i16], tick: u64, effect: crossing.Effect) {
+    let clip = effect.samples()
+    let offset = tick * 1600
+    let audible = false
+    for i in 0..clip.len() {
+        audible = audible || clip[i] != 0
+        assert pcm[offset + 2*i] == clip[i] && pcm[offset + 2*i + 1] == clip[i]
+    }
+    assert audible
+}
+
+test "the first jump and beacon start on their ticks and the beacon rings out" {
+    let .Some(pcm) = track(3) else { assert false; return }
+    assert pcm.len() == 296_800 * 2
+    for i in 0u64..29*1600 { assert pcm[i] == 0 }
+    check_clip(pcm, 29, .Jump)
+    check_clip(pcm, 49, .Land)
+    check_clip(pcm, 340, .Beacon)
+    for i in (340u64*1600 + crossing.Effect.Beacon.samples().len()*2)..pcm.len() {
+        assert pcm[i] == 0
+    }
+}
+
+test "a missed jump stays silent until the splash on the final tick" {
+    let .Some(pcm) = track(0) else { assert false; return }
+    assert pcm.len() == (39+30)*1600
+    for i in 0u64..38*1600 { assert pcm[i] == 0 }
+    check_clip(pcm, 38, .Splash)
+}

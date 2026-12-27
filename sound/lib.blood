@@ -1,0 +1,89 @@
+namespace sound
+
+/// A playback token belongs to the mixer that returned it.
+@derive(Copy, Eq)
+pub struct Handle {
+    priv slot: u64
+    priv generation: u64
+}
+
+@derive(Copy)
+priv struct Voice {
+    generation: u64 = 0
+    active: bool = false
+    clip: u64 = 0
+    cursor: u64 = 0
+    left: i64 = 0
+    right: i64 = 0
+}
+
+pub struct Mixer {
+    priv clips: [Vec<i16>]
+    priv voices: Vec<Voice>
+}
+
+/// Borrow a bank of mono 48 kHz clips and reserve all voice slots once.
+pub fn Mixer.new(clips: [Vec<i16>], capacity: u16) -> Mixer {
+    Mixer { clips, voices: Vec.filled<Voice>(capacity.to_u64(), Voice {}) }
+}
+
+/// Gain 0..256 (unity). Pan -256 (left) to +256 (right), both full at 0.
+/// Invalid controls, missing/empty clips and full mixers return None.
+pub fn Mixer.play(mut m: Mixer, clip: u64, gain: u16, pan: i16) -> Option<Handle> {
+    if gain > 256 || pan < -256 || pan > 256 || clip >= m.clips.len() || m.clips[clip].is_empty() {
+        return .None
+    }
+    for slot in 0..m.voices.len() {
+        // Retire exhausted slots instead of reviving a stale token.
+        if m.voices[slot].active || m.voices[slot].generation == std.u64.MAX {
+            continue
+        }
+        let generation = m.voices[slot].generation + 1
+        m.voices[slot] = Voice {
+            generation, active: true, clip,
+            left: gain.to_i64() * (256 - std.num.max(pan.to_i64(), 0)),
+            right: gain.to_i64() * (256 + std.num.min(pan.to_i64(), 0))
+        }
+        return .Some(Handle { slot, generation })
+    }
+    .None
+}
+
+/// Return false for an ended, stopped or superseded voice.
+pub fn Mixer.stop(mut m: Mixer, h: Handle) -> bool {
+    if h.slot >= m.voices.len() || !m.voices[h.slot].active || m.voices[h.slot].generation != h.generation {
+        return false
+    }
+    m.voices[h.slot].active = false
+    true
+}
+
+priv fn pcm(sum: i64) -> i16 {
+    std.num.clamp(sum / 65536, -32768, 32767).to_i16()
+}
+
+/// Overwrite interleaved stereo frames. Odd lengths fail without advancing.
+/// Sum before rounding toward zero and saturating. At most 65535 voices
+/// contribute 32768 * 256 * 256 each, well inside the signed i64 range.
+pub fn Mixer.mix(mut m: Mixer, mut output: [i16]) -> bool {
+    if output.len() % 2 != 0 {
+        return false
+    }
+    for frame in 0..(output.len() / 2) {
+        let left = 0i64
+        let right = 0i64
+        for v in mut m.voices {
+            if v.active {
+                let samples = m.clips[v.clip]
+                let sample = samples[v.cursor].to_i64()
+                left += sample * v.left
+                right += sample * v.right
+                v.cursor += 1
+                v.active = v.cursor < samples.len()
+            }
+        }
+        output[frame * 2] = pcm(left)
+        output[frame * 2 + 1] = pcm(right)
+    }
+    true
+}

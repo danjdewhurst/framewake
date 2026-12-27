@@ -1,0 +1,151 @@
+namespace sound
+
+test "gain and pan scale overlapping samples and overwrite silence" {
+    let clips: Vec<Vec<i16>> = [[1000, -1001, 1], [200, -200]]
+    let m = Mixer.new(clips, 3)
+    let .Some(h) = m.play(0, 128, 0) else {
+        assert false
+        return
+    }
+    assert m.play(1, 256, -256).is_some()
+    assert m.play(1, 256, 128).is_some()
+    let output = Vec.filled<i16>(8, 99)
+    assert m.mix(mut output)
+    assert output == [800, 700, -800, -700, 0, 0, 0, 0]
+    assert !m.stop(h)
+}
+
+test "failed starts leave slots free and stale tokens cannot stop replacements" {
+    let clips: Vec<Vec<i16>> = [[7, 9], []]
+    let m = Mixer.new(clips, 1)
+    assert m.play(2, 256, 0).is_none()
+    assert m.play(1, 256, 0).is_none()
+    assert m.play(0, 257, 0).is_none()
+    assert m.play(0, 256, 257).is_none()
+    assert m.play(0, 256, -257).is_none()
+    let .Some(first) = m.play(0, 256, 0) else {
+        assert false
+        return
+    }
+    assert m.play(0, 256, 0).is_none()
+    assert m.stop(first)
+    assert !m.stop(first)
+    let .Some(second) = m.play(0, 256, 256) else {
+        assert false
+        return
+    }
+    assert !m.stop(first)
+    let block = Vec.filled<i16>(4, 1)
+    assert m.mix(mut block)
+    assert block == [0, 7, 0, 9]
+    assert m.play(0, 256, -256).is_some()
+    assert !m.stop(second)
+    assert m.mix(mut block)
+    assert block == [7, 0, 9, 0]
+}
+
+test "zero capacity renders silence" {
+    let clips: Vec<Vec<i16>> = [[1]]
+    let m = Mixer.new(clips, 0)
+    assert m.play(0, 256, 0).is_none()
+    let output = Vec.filled<i16>(2, 99)
+    assert m.mix(mut output)
+    assert output == [0, 0]
+}
+
+test "clamp and round once after summing in either order" {
+    let clips: Vec<Vec<i16>> = [[32767, -32768, 32767, -32768, 1, -1],
+        [-32768, 32767, 0, 0, 0, 0]]
+    for order in 0..2 {
+        let m = Mixer.new(clips, 3)
+        assert m.play(order, 256, 0).is_some()
+        assert m.play(0, 256, 0).is_some()
+        assert m.play(1 - order, 256, 0).is_some()
+        let output = Vec.filled<i16>(12, 0)
+        assert m.mix(mut output)
+        assert output == [32766, 32766, -32768, -32768, 32767, 32767,
+            -32768, -32768, 2, 2, -2, -2]
+    }
+    let m = Mixer.new(clips, 2)
+    assert m.play(0, 128, 0).is_some()
+    assert m.play(0, 128, 0).is_some()
+    let output = Vec.filled<i16>(12, 0)
+    assert m.mix(mut output)
+    assert output[8] == 1 && output[10] == -1
+}
+
+test "partitioning and rejected odd blocks preserve the stream" {
+    let clips: Vec<Vec<i16>> = [[1, 2, 3, 4, 5], [-9, 7, 11]]
+    let a = Mixer.new(clips, 2)
+    let b = Mixer.new(clips, 2)
+    for i in 0..2 {
+        assert a.play(i, 256, 64).is_some()
+        assert b.play(i, 256, 64).is_some()
+    }
+    let full = Vec.filled<i16>(14, 0)
+    let split = Vec.filled<i16>(14, 0)
+    assert a.mix(mut full)
+    let odd: Vec<i16> = [10, 11, 12]
+    assert !b.mix(mut odd)
+    assert odd == [10, 11, 12]
+    let empty = Vec.new<i16>()
+    assert b.mix(mut empty)
+    assert b.mix(mut split.items.slice_mut(0, 4))
+    assert b.mix(mut split.items.slice_mut(4, 6))
+    assert b.mix(mut split.items.slice_mut(6, 14))
+    assert split == full
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn cycle(mut m: Mixer, mut block: [i16]) -> bool {
+    let .Some(h) = m.play(0, 256, 0) else { return false }
+    m.play(1, 128, 0).is_some() && m.mix(mut block) && m.stop(h)
+}
+
+test "reserved voices and output require no allocations or buffer copies" {
+    let clips: Vec<Vec<i16>> = [Vec.filled<i16>(65, 9), Vec.filled<i16>(64, 4)]
+    let m = Mixer.new(clips, 2)
+    let block = Vec.filled<i16>(128, 0)
+    assert cycle(mut m, mut block)
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    let ok = true
+    for _ in 0..100 {
+        ok = cycle(mut m, mut block) && ok
+    }
+    let used = std.perf.heap_allocs() - allocations
+    let copied = std.perf.buffer_copies() - copies
+    assert ok && block[127] == 11
+    assert used == 0 && copied == 0
+}
+
+test "stop a partially played voice without disturbing its neighbour" {
+    let clips: Vec<Vec<i16>> = [[8, 9], [2, 3]]
+    let m = Mixer.new(clips, 2)
+    let .Some(h) = m.play(0, 256, 0) else {
+        assert false
+        return
+    }
+    assert m.play(1, 256, 0).is_some()
+    let frame = Vec.filled<i16>(2, 0)
+    assert m.mix(mut frame)
+    assert frame == [10, 10]
+    assert m.stop(h)
+    assert m.mix(mut frame)
+    assert frame == [3, 3]
+}
+
+test "retire a slot at the last generation without wrapping" {
+    let clips: Vec<Vec<i16>> = [[1]]
+    let m = Mixer.new(clips, 2)
+    m.voices[0].generation = std.u64.MAX - 1
+    let .Some(last) = m.play(0, 256, 0) else {
+        assert false
+        return
+    }
+    assert last.generation == std.u64.MAX && last.slot == 0
+    assert m.stop(last)
+    assert m.play(0, 256, 0).is_some()
+    assert !m.stop(last)
+    assert m.play(0, 256, 0).is_none()
+}

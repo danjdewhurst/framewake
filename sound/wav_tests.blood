@@ -1,0 +1,91 @@
+namespace sound
+
+priv fn fixture() -> Vec<u8> {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_str("RIFF")
+    bytes.push_u32_le(56)
+    bytes.push_str("WAVEJUNK")
+    bytes.push_u32_le(1)
+    bytes.push_byte(7)
+    bytes.push_byte(0)
+    bytes.push_str("fmt ")
+    bytes.push_u32_le(16)
+    bytes.push_u16_le(1)
+    bytes.push_u16_le(1)
+    bytes.push_u32_le(48000)
+    bytes.push_u32_le(96000)
+    bytes.push_u16_le(2)
+    bytes.push_u16_le(16)
+    bytes.push_str("data")
+    bytes.push_u32_le(10)
+    for value in [32768u16, 65535, 0, 1, 32767] {
+        bytes.push_u16_le(value)
+    }
+    std.bytes.Bytes.into_vec(move bytes)
+}
+
+test "decode bounded signed PCM after padded metadata and play it" {
+    let bytes = fixture()
+    assert decode_wav(bytes, 4).is_none()
+    let .Some(samples) = decode_wav(bytes, 5) else {
+        assert false
+        return
+    }
+    assert samples == [-32768, -1, 0, 1, 32767]
+    let clips = Vec.new<Vec<i16>>()
+    clips.push(move samples)
+    let m = Mixer.new(clips, 1)
+    assert m.play(0, 256, 0).is_some()
+    let output = Vec.filled<i16>(10, 0)
+    assert m.mix(mut output)
+    assert output == [-32768, -32768, -1, -1, 0, 0, 1, 1, 32767, 32767]
+}
+
+test "reject every truncated prefix even with corrected RIFF length" {
+    let bytes = fixture()
+    for n in 0..bytes.len() {
+        if n >= 8 {
+            bytes[4] = (n - 8).to_u8()
+        }
+        assert decode_wav(bytes[0..n], 5).is_none()
+    }
+}
+
+test "reject bad headers, format fields, chunk lengths and missing chunks" {
+    for offset in [0u64, 4, 8, 16, 22, 26, 30, 32, 34, 38, 42, 44, 46, 50] {
+        let bytes = fixture()
+        bytes[offset] = 255
+        assert decode_wav(bytes, 5).is_none()
+    }
+    let bytes = fixture()
+    bytes[50] = 9
+    assert decode_wav(bytes, 5).is_none()
+    for i in 50..54 {
+        bytes[i] = 255
+    }
+    assert decode_wav(bytes, std.u64.MAX).is_none()
+}
+
+test "validate trailing chunks before returning samples" {
+    let bytes = fixture()
+    let duplicate = bytes.slice(46, 64)
+    for byte in duplicate {
+        bytes.push(byte)
+    }
+    bytes[4] = 74
+    assert decode_wav(bytes, 5).is_none()
+    bytes[64] = 88
+    assert decode_wav(bytes, 5).is_some()
+    bytes[68] = 11
+    assert decode_wav(bytes, 5).is_none()
+}
+
+test "stereo export preserves sample order, signed endpoints and byte lengths" {
+    let samples: Vec<i16> = [-32768, 32767, 0, -1]
+    let .Some(bytes) = stereo_wav(samples) else { assert false; return }
+    assert bytes.len() == 52 && bytes[4] == 44 && bytes[40] == 8
+    assert bytes[22] == 2 && bytes[32] == 4
+    let pcm: Vec<u8> = [0, 128, 255, 127, 0, 0, 255, 255]
+    assert bytes[44..] == pcm.view_of()
+    assert stereo_wav(samples[..0]) is .None && stereo_wav(samples[..3]) is .None
+}

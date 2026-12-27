@@ -1,0 +1,94 @@
+namespace sound
+
+priv fn le16(bytes: [u8], at: u64) -> u64 {
+    bytes[at].to_u64() + bytes[at + 1].to_u64() * 256
+}
+
+priv fn le32(bytes: [u8], at: u64) -> u64 {
+    le16(bytes, at) + le16(bytes, at + 2) * 65536
+}
+
+priv fn tag(bytes: [u8], at: u64, name: str) -> bool {
+    for i in 0..4 {
+        if bytes[at + i] != name.byte(i) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn mono_pcm(bytes: [u8], at: u64) -> bool {
+    le16(bytes, at) == 1 && le16(bytes, at + 2) == 1 &&
+        le32(bytes, at + 4) == 48000 && le32(bytes, at + 8) == 96000 &&
+        le16(bytes, at + 12) == 2 && le16(bytes, at + 14) == 16
+}
+
+/// Decode one complete RIFF/WAVE file (up to 16 MiB). Require a 16-byte
+/// PCM format chunk before one nonempty mono 48 kHz signed 16-bit data chunk.
+/// Validate the entire container and sample limit before allocating.
+pub fn decode_wav(bytes: [u8], max_samples: u64) -> Option<Vec<i16>> {
+    if bytes.len() < 12 || bytes.len() > 16777216 || !tag(bytes, 0, "RIFF") ||
+        le32(bytes, 4) != bytes.len() - 8 || !tag(bytes, 8, "WAVE") {
+        return .None
+    }
+    let at = 12u64
+    let formatted = false
+    let start = 0u64
+    let count = 0u64
+    while at < bytes.len() {
+        if bytes.len() - at < 8 {
+            return .None
+        }
+        let size = le32(bytes, at + 4)
+        let body = at + 8
+        // RIFF lengths exclude the pad byte on odd chunks.
+        let padded = size + size % 2
+        if padded > bytes.len() - body {
+            return .None
+        }
+        if tag(bytes, at, "fmt ") {
+            if formatted || size != 16 || !mono_pcm(bytes, body) {
+                return .None
+            }
+            formatted = true
+        } else if tag(bytes, at, "data") {
+            if !formatted || count != 0 || size == 0 || size % 2 != 0 || size / 2 > max_samples {
+                return .None
+            }
+            start = body
+            count = size / 2
+        }
+        at = body + padded
+    }
+    if count == 0 {
+        return .None
+    }
+    let samples = Vec.with_capacity<i16>(count)
+    for i in 0..count {
+        let raw = le16(bytes, start + 2 * i).to_i64()
+        let value = if raw >= 32768 { raw - 65536 } else { raw }
+        samples.push(value.to_i16())
+    }
+    .Some(move samples)
+}
+
+/// Encode interleaved stereo output from the mixer at 48 kHz.
+pub fn stereo_wav(samples: [i16]) -> Option<Vec<u8>> {
+    if samples.len() == 0 || samples.len() % 2 != 0 || samples.len() > 0x3fffffff { return .None }
+    let bytes = samples.len() * 2
+    let out = std.bytes.Bytes.with_capacity(bytes + 44)
+    out.push_str("RIFF")
+    out.push_u32_le((bytes + 36).to_u32())
+    out.push_str("WAVEfmt ")
+    out.push_u32_le(16)
+    out.push_u16_le(1)
+    out.push_u16_le(2)
+    out.push_u32_le(48000)
+    out.push_u32_le(192000)
+    out.push_u16_le(4)
+    out.push_u16_le(16)
+    out.push_str("data")
+    out.push_u32_le(bytes.to_u32())
+    for sample in samples { out.push_u16_le(sample.to_u16()) }
+    .Some(out.into_vec())
+}

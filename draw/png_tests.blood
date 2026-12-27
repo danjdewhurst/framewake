@@ -1,0 +1,115 @@
+namespace draw
+
+// Python struct.pack, zlib.compress and zlib.crc32. The zlib header spans
+// two IDAT chunks. Each RGBA row uses its row number as the PNG filter.
+test "PNG decodes all five filters and split IDAT" {
+    let png: Vec<u8> = [
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+        0, 0, 0, 3, 0, 0, 0, 5, 8, 6, 0, 0, 0, 128, 113, 86,
+        162, 0, 0, 0, 1, 73, 68, 65, 84, 120, 118, 230, 132, 230, 0, 0,
+        0, 75, 73, 68, 65, 84, 156, 1, 65, 0, 190, 255, 0, 151, 216, 228,
+        82, 20, 96, 56, 21, 202, 22, 124, 153, 1, 210, 199, 161, 239, 166, 8,
+        130, 10, 143, 165, 27, 124, 2, 212, 178, 100, 243, 24, 81, 142, 203, 252,
+        240, 200, 215, 3, 144, 124, 175, 29, 207, 218, 12, 13, 13, 104, 10, 86,
+        4, 242, 226, 177, 16, 252, 226, 35, 32, 171, 39, 50, 147, 239, 216, 30,
+        122, 73, 56, 221, 232, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96,
+        130,
+    ]
+    let expected: Vec<u32> = [
+        0x52e4d897, 0x15386014, 0x997c16ca,
+        0xefa1c7d2, 0xf923cf78, 0x753e7407,
+        0xe20579a6, 0xc4b12090, 0x4c066403,
+        0x8eb1b8e3, 0xb6bd4688, 0xd76bbd52,
+        0x9e629ad5, 0xd6852884, 0x6a9de4fd,
+    ]
+    let .Some(image) = decode_png(png.view_of(), 15) else { assert false; return }
+    assert image.width == 3 && image.height == 5
+    assert image.pixels == expected
+    assert decode_png(png.view_of(), 14) is .None
+}
+
+test "PNG Paeth on first RGB row supplies opaque alpha" {
+    let png: Vec<u8> = [
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82,
+        0, 0, 0, 2, 0, 0, 0, 1, 8, 2, 0, 0, 0, 123, 64, 232,
+        221, 0, 0, 0, 1, 73, 68, 65, 84, 120, 118, 230, 132, 230, 0, 0,
+        0, 14, 73, 68, 65, 84, 156, 99, 153, 126, 227, 201, 238, 4, 67, 0,
+        14, 151, 3, 164, 111, 122, 179, 29, 0, 0, 0, 0, 73, 69, 78, 68,
+        174, 66, 96, 130,
+    ]
+    let expected: Vec<u32> = [
+        0xffe4d897, 0xff153852,
+    ]
+    let .Some(image) = decode_png(png.view_of(), 2) else { assert false; return }
+    assert image.width == 2 && image.height == 1
+    assert image.pixels == expected
+}
+
+test "PNG frame preserves hidden RGB, partial alpha and row order" {
+    let pixels: Vec<u32> = [rgba(1, 2, 3, 0), 0x80402010, 0xffffffff, 0]
+    let .Some(png) = encode_png(2, 2, pixels.view_of()) else { assert false; return }
+    let .Some(image) = decode_png(png.view_of(), 4) else { assert false; return }
+    assert image.width == 2 && image.height == 2
+    assert image.pixels == pixels
+    assert encode_png(0, 1, pixels[..0]) is .None
+    assert encode_png(-2, -2, pixels.view_of()) is .None
+    assert encode_png(1, 3, pixels.view_of()) is .None
+}
+
+test "PNG rejects every truncated prefix, damaged chunks and trailing bytes" {
+    let .Some(png) = encode_png(1, 1, [0x04030201]) else { assert false; return }
+    for i in 0u64..png.len() {
+        assert decode_png(png[..i], 1) is .None
+        png[i] = png[i] ^ 1
+        assert decode_png(png.view_of(), 1) is .None
+        png[i] = png[i] ^ 1
+    }
+    png.push(0)
+    assert decode_png(png.view_of(), 1) is .None
+}
+
+priv fn sample_png(width: u32, height: u32, extra: [u8], data: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.new()
+    out.push_u64_be(0x89504e470d0a1a0a)
+    let header = std.bytes.Bytes.new()
+    header.push_u32_be(width)
+    header.push_u32_be(height)
+    header.push_bytes([8, 6, 0, 0, 0])
+    write_chunk(mut out, b"IHDR", header.view_of())
+    if extra.len() > 0 { write_chunk(mut out, extra, b"") }
+    write_chunk(mut out, b"IDAT", data)
+    write_chunk(mut out, b"IEND", b"")
+    out.into_vec()
+}
+
+test "PNG validates dimensions, critical chunks and exact zlib output" {
+    let data = std.compress.deflate.deflate_zlib([0, 1, 2, 3, 4])
+    assert decode_png(sample_png(1, 1, b"vpAg", data.view_of()), 1) is .Some(_)
+    assert decode_png(sample_png(1, 1, b"VpAg", data.view_of()), 1) is .None
+    assert decode_png(sample_png(1, 1, b"tRNS", data.view_of()), 1) is .None
+    assert decode_png(sample_png(0, 1, b"", data.view_of()), 1) is .None
+    assert decode_png(sample_png(0xffffffff, 0xffffffff, b"", data.view_of()), std.u64.MAX) is .None
+    assert decode_png(sample_png(2, 1, b"", data.view_of()), 2) is .None
+    let bad_filter = std.compress.deflate.deflate_zlib([5, 1, 2, 3, 4])
+    assert decode_png(sample_png(1, 1, b"", bad_filter.view_of()), 1) is .None
+    let zeros = Vec.filled(65536, 0u8)
+    let oversized = std.compress.deflate.deflate_zlib(zeros.view_of())
+    assert decode_png(sample_png(1, 1, b"", oversized.view_of()), 1) is .None
+    let last = data.len() - 1
+    data[last] = data[last] ^ 1
+    assert decode_png(sample_png(1, 1, b"", data.view_of()), 1) is .None
+}
+
+test "PNG rejects interrupted IDAT and extra zlib bytes with valid CRCs" {
+    let data = std.compress.deflate.deflate_zlib([0, 1, 2, 3, 4])
+    let png = sample_png(1, 1, b"", data.view_of())
+    let split = std.bytes.Bytes.new()
+    split.push_bytes(png[..33])
+    write_chunk(mut split, b"IDAT", data[..1])
+    write_chunk(mut split, b"vpAg", b"")
+    write_chunk(mut split, b"IDAT", data[1..])
+    write_chunk(mut split, b"IEND", b"")
+    assert decode_png(split.view_of(), 1) is .None
+    data.push(0)
+    assert decode_png(sample_png(1, 1, b"", data.view_of()), 1) is .None
+}

@@ -1,0 +1,17 @@
+namespace crossing.capture
+
+/// Write a single binary PNG to stdout, keeping the game free of file access.
+pub fn main() -> u8 {
+    let course = crossing.Course.harbour()
+    let .Some(run) = crossing.Run.start(course.clone(), crossing.movement(3), 38) else { return 1 }
+    while run.ticks() < 38 {
+        if !run.step(crossing.demonstration(run.ticks())) { return 1 }
+    }
+    let pixels = Vec.filled<u32>(480*270, 0)
+    if !course.paint(run.current(), run.ticks(), mut pixels) { return 1 }
+    let .Some(png) = draw.encode_png(480, 270, pixels) else { return 1 }
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.write_out(png) ?? return 2
+    }
+    0
+}

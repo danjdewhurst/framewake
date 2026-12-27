@@ -1,0 +1,204 @@
+namespace crossing
+
+// Painting uses screen pixels. None of this state feeds the next tick.
+priv fn pigment(rgb: u32, alpha: u8) -> u32 {
+    draw.rgba((rgb >> 16).to_u8(), (rgb >> 8).to_u8(), rgb.to_u8(), alpha)
+}
+
+fn box(mut p: [u32], x: i32, y: i32, w: i32, h: i32, rgb: u32) {
+    if w <= 0 || h <= 0 { return }
+    let v = draw.View { width: 480, height: 270 }
+    let _ = v.fill(mut p, draw.Rect { x, y, width: w, height: h }, pigment(rgb, 255))
+}
+
+fn wash(mut p: [u32], x: i32, y: i32, w: i32, h: i32, rgb: u32, alpha: u8) {
+    if w <= 0 || h <= 0 { return }
+    let v = draw.View { width: 480, height: 270 }
+    let _ = v.fill(mut p, draw.Rect { x, y, width: w, height: h }, pigment(rgb, alpha))
+}
+
+priv fn blend(a: u32, b: u32, i: u32, n: u32) -> u32 {
+    let r = ((a >> 16) * (n-i) + (b >> 16) * i) / n
+    let g = (((a >> 8) & 255) * (n-i) + ((b >> 8) & 255) * i) / n
+    let blue = ((a & 255) * (n-i) + (b & 255) * i) / n
+    (r << 16) | (g << 8) | blue
+}
+
+priv fn band(mut p: [u32], top: u32, bottom: u32, from: u32, to: u32) {
+    for y in top..bottom {
+        box(mut p, 0, y.to_i32(), 480, 1, blend(from, to, y-top, bottom-top))
+    }
+}
+
+fn disk(mut p: [u32], x: i32, y: i32, radius: i32, rgb: u32, opacity: u8) {
+    for dy in -radius..=radius {
+        let half = (radius*radius - dy*dy).to_f64().sqrt().to_i32()
+        wash(mut p, x-half, y+dy, 2*half+1, 1, rgb, opacity)
+    }
+}
+
+// A fixed, local pattern. Rendering a frame twice consumes no game randomness.
+fn grain(seed: i32) -> i32 {
+    let a = (seed.to_i64() + 11849) * 48271 % 2147483647
+    ((a*a % 2147483647) % 65521).to_i32()
+}
+
+priv fn cloud(mut p: [u32], x: i32, y: i32, w: i32, shade: u32, light: u32) {
+    for i in 0i32..10 {
+        let d = grain(i + w)
+        let left = x + d % w
+        let width = 6 + d % (w/2)
+        let h = 1 + d % 5
+        box(mut p, left, y-h, width, h, shade)
+        box(mut p, left-2, y, width, 1, light)
+    }
+    box(mut p, x+5, y, w-6, 1, light)
+    box(mut p, x-8, y+3, w/3, 1, light)
+}
+
+priv fn gull(mut p: [u32], x: i32, y: i32, raised: bool) {
+    let ink = 0x422e56u32
+    box(mut p, x, y, 2, 1, ink)
+    let dy = if raised { -1 } else { 1 }
+    box(mut p, x-2, y+dy, 2, 1, ink)
+    box(mut p, x+2, y+dy, 2, 1, ink)
+    box(mut p, x-4, y+dy-1, 2, 1, ink)
+    box(mut p, x+4, y+dy-1, 2, 1, ink)
+}
+
+priv fn island(mut p: [u32], x: i32, base: i32, extent: i32, height: i32, ink: u32) {
+    // Broad shoulders with eroded, stepped cliffs.
+    for dx in 0..extent {
+        let u = dx*100/extent
+        let peak = std.num.min(100, std.num.min(u*3, (100-u)*3))
+        let h = std.num.max(0, height * peak / 100 + grain(dx/6+extent) % 5 - 2)
+        box(mut p, x+dx, base-h, 1, h, ink)
+    }
+}
+
+priv fn lighthouse(mut p: [u32], x: i32, y: i32, t: i32) {
+    let dark = 0x47355cu32
+    let lit = 0xffb17du32
+    island(mut p, x-45, y, 94, 13, dark)
+    for i in 0i32..35 {
+        let w = 4 + i/13
+        box(mut p, x-w, y-46+i, w*2, 1, dark)
+        if i < 12 || i >= 19 { box(mut p, x+1, y-46+i, w-1, 1, lit) }
+    }
+    box(mut p, x-7, y-48, 14, 3, dark)
+    box(mut p, x-4, y-55, 8, 7, dark)
+    box(mut p, x-3, y-54, 6, 5, 0xffefaa)
+    box(mut p, x-5, y-56, 10, 2, dark)
+    box(mut p, x-3, y-58, 6, 2, dark)
+    box(mut p, x, y-64, 1, 7, dark)
+    box(mut p, x-2, y-36, 1, 3, 0xffcc88)
+    box(mut p, x-2, y-20, 1, 3, 0xffcc88)
+    box(mut p, x-24, y-20, 15, 9, dark)
+    box(mut p, x-22, y-22, 11, 2, dark)
+    box(mut p, x-15, y-18, 3, 3, lit)
+    for i in 0i32..88 {
+        let half = 2+i/15
+        let a = (88-i) * (40 + t%80) / 100
+        wash(mut p, x+3+i, y-52-half, 1, half*2, 0xffedb5, a.to_u8())
+    }
+    disk(mut p, x, y-52, 8, 0xffedc1, 36)
+}
+
+priv fn water(mut p: [u32], sun: i32, t: i32) {
+    band(mut p, 153, 173, 0xff9677, 0xa75f89)
+    band(mut p, 173, 210, 0xa75f89, 0x534677)
+    band(mut p, 210, 270, 0x534677, 0x192748)
+    for i in 0i32..480 {
+        let g = grain(i)
+        let y = g%116
+        let w = 1 + grain(i+847)%21
+        let x = (grain(i+995) + t/(2+i%3))%510-25
+        wash(mut p, x, y+153, w, 1, if i%2 == 0 { 0x302e64 } else { 0xffaf99 }, 49)
+    }
+    for i in 0i32..140 {
+        let y = grain(i+34)%96
+        let amp = 8+y/3
+        let x = sun + (grain(i + t/7) % (amp*2)) - amp
+        let w = 3+grain(i+73)%21
+        wash(mut p, x-w/2, 153+y, w, 1, 0xffdd85, (206-2*y).to_u8())
+    }
+}
+
+fn sunset(mut p: [u32], camera: i32, t: i32) {
+    band(mut p, 0, 54, 0x302f63, 0x925080)
+    band(mut p, 54, 112, 0x925080, 0xff856a)
+    band(mut p, 112, 153, 0xff856a, 0xffc27f)
+    let sun = 345 - camera/14
+    for i in 0i32..64 {
+        let x = grain(73+i)%480
+        let y = grain(195+i)%55
+        wash(mut p, x, y, 1, 1, 0xffecce, (55+grain(i)%145).to_u8())
+    }
+    disk(mut p, sun, 98, 78, 0xffac65, 22)
+    disk(mut p, sun, 98, 61, 0xffac65, 34)
+    disk(mut p, sun, 98, 47, 0xffbb69, 63)
+    for dy in -37i32..=37 {
+        let half = (37*37 - dy*dy).to_f64().sqrt().to_i32()
+        let color = blend(0xfff9cb, 0xffcd79, (dy+37).to_u32(), 74)
+        box(mut p, sun-half, 98+dy, 2*half+1, 1, color)
+    }
+    let drift = t/15 - camera/9
+    for i in -1i32..=1 {
+        let dx = i*680 + drift%680
+        cloud(mut p, dx+4, 47, 123, 0x95547e, 0xe58089)
+        cloud(mut p, dx+146, 76, 89, 0xce6b80, 0xff9984)
+        cloud(mut p, dx+280, 99, 50, 0xfa8c70, 0xffbb7e)
+        cloud(mut p, dx+400, 60, 112, 0xaa5980, 0xf98681)
+        cloud(mut p, dx+554, 83, 72, 0xdf717b, 0xff9e7b)
+    }
+    let back = camera/6
+    island(mut p, -84-back, 154, 270, 52, 0x9d5573)
+    island(mut p, 118-back, 154, 136, 22, 0xbb6676)
+    island(mut p, 352-back, 154, 229, 31, 0xb05c73)
+    island(mut p, 504-back, 154, 166, 49, 0x995372)
+    let mid = camera/3
+    // Slender breakwaters and dock cranes anchor the town to the water.
+    for left in [28i32, 186, 445, 638] {
+        let x = left-mid
+        let hue = 0x784568u32
+        box(mut p, x, 110, 3, 43, hue)
+        box(mut p, x-9, 113, 39, 2, hue)
+        box(mut p, x-8, 115, 6, 4, hue)
+        box(mut p, x+26, 115, 1, 11, hue)
+        box(mut p, x+25, 125, 3, 2, hue)
+        for k in 0i32..26 {
+            box(mut p, x+k, 103+k*10/26, 1, 1, hue)
+        }
+        box(mut p, x+1, 103, 1, 9, hue)
+        box(mut p, x+1, 102, 1, 1, 0xffbb77)
+    }
+    for i in 0i32..40 {
+        let x = i*18-mid
+        let h = 4+grain(i+64)%19
+        if x < sun-60 || x > sun+60 {
+            box(mut p, x, 154-h, 10+grain(i)%13, h, 0x70446b)
+            box(mut p, x, 154-h, 3, h, 0x97516b)
+            box(mut p, x+3, 151-h, 6, 5, 0x70446b)
+            if i%3 == 1 { box(mut p, x+5, 143-h, 1, 11, 0x70446b) }
+            for n in 0..(h/4) {
+                box(mut p, x+1+grain(n+i)%3*4, 151-n*4, 2, 1, 0xffb173)
+            }
+        }
+    }
+    lighthouse(mut p, 94-mid, 154, t)
+    lighthouse(mut p, 605-mid, 154, t)
+    water(mut p, sun, t)
+    for i in 0i32..41 {
+        let x = i*18-mid
+        if x < sun-60 || x > sun+60 {
+            wash(mut p, x, 153, 13, 1+grain(i)%3, 0x573966, 155)
+            for j in 0i32..4 {
+                wash(mut p, x+(grain(i+j)+t/9)%6, 156+j*2, 4+grain(i+j)%7, 1, 0x603468, (105-24*j).to_u8())
+            }
+        }
+    }
+    let bird = 520-(t/3+45)%560
+    for i in 0i32..5 {
+        gull(mut p, bird-18*i, 64+grain(i)%18, (t/12+i)%2 == 0)
+    }
+}
