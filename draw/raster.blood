@@ -1,0 +1,110 @@
+namespace draw
+
+/// Pack straight (unpremultiplied) RGBA8. Red occupies the low byte.
+pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
+    r.to_u32() | (g.to_u32() << 8) | (b.to_u32() << 16) | (a.to_u32() << 24)
+}
+
+/// Top-left origin, exclusive right and bottom edges. Extents must be positive.
+@derive(Copy)
+pub struct Rect { pub x: i32, pub y: i32, pub width: i32, pub height: i32 }
+
+/// The camera marks the top left in world coordinates. Dimensions must be
+/// positive. Supply exactly width * height straight RGBA8 pixels in row order.
+/// Invalid inputs return false without writing. A fully clipped draw succeeds.
+@derive(Copy)
+pub struct View {
+    pub width: i32
+    pub height: i32
+    pub camera: framewake.Vec2 = framewake.Vec2 {}
+}
+
+priv fn valid(width: i32, height: i32, count: u64) -> bool {
+    width > 0 && height > 0 && width.to_u64() * height.to_u64() == count
+}
+
+/// Replace every pixel, including alpha, independent of the camera.
+pub fn View.clear(v: View, mut pixels: [u32], color: u32) -> bool {
+    if !valid(v.width, v.height, pixels.len()) { return false }
+    std.slice.fill(mut pixels, color)
+    true
+}
+
+@derive(Copy)
+priv struct Span { start: u64, end: u64, skip: u64 }
+
+// Subtract and add in i64 even when opposite ends of the i32 grid meet.
+priv fn clip(position: i32, camera: i32, extent: i32, limit: i32) -> Span {
+    let origin = position.to_i64() - camera.to_i64()
+    let start = std.num.clamp(origin, 0, limit.to_i64())
+    let end = std.num.clamp(origin + extent.to_i64(), 0, limit.to_i64())
+    let skip = if origin < 0 { -origin } else { 0 }
+    Span { start: start.to_u64(), end: end.to_u64(), skip: skip.to_u64() }
+}
+
+priv fn channel(src: u32, dst: u32, s: u32, d: u32) -> u32 {
+    ((src & 255) * s + (dst & 255) * d + (s + d) / 2) / (s + d)
+}
+
+// Keep both alpha weights on a 255² scale until the last division.
+// Callers handle transparent and opaque spans separately, so s is positive.
+priv fn over(src: u32, dst: u32) -> u32 {
+    let a = src >> 24
+    let s = a * 255
+    let d = (dst >> 24) * (255 - a)
+    let r = channel(src, dst, s, d)
+    let g = channel(src >> 8, dst >> 8, s, d)
+    let b = channel(src >> 16, dst >> 16, s, d)
+    r | (g << 8) | (b << 16) | (((s + d + 127) / 255) << 24)
+}
+
+/// Composite a solid world rectangle over the view. Each channel rounds
+/// to nearest. Opaque spans overwrite the destination without reading it.
+pub fn View.fill(v: View, mut pixels: [u32], rect: Rect, color: u32) -> bool {
+    if !valid(v.width, v.height, pixels.len()) || rect.width <= 0 || rect.height <= 0 { return false }
+    let x = clip(rect.x, v.camera.x, rect.width, v.width)
+    if x.start == x.end || color >> 24 == 0 { return true }
+    let y = clip(rect.y, v.camera.y, rect.height, v.height)
+    for row in y.start..y.end {
+        let base = row * v.width.to_u64()
+        if color >> 24 == 255 {
+            std.slice.fill(mut pixels[base + x.start..base + x.end], color)
+        } else {
+            for i in x.start..x.end {
+                pixels[base + i] = over(color, pixels[base + i])
+            }
+        }
+    }
+    true
+}
+
+/// Place the top left of the atlas region at the given world position.
+/// Transparent pixels leave the destination untouched. Other pixels use
+/// the same source-over rule as fill.
+/// Flip within the source rectangle before clipping. The region must be
+/// inside the tightly packed atlas even if the sprite is off screen.
+pub fn View.sprite(v: View, mut pixels: [u32], atlas: [u32], atlas_width: i32, atlas_height: i32,
+                   source: Rect, at: framewake.Vec2, flip_x: bool) -> bool {
+    if !valid(v.width, v.height, pixels.len()) || !valid(atlas_width, atlas_height, atlas.len()) { return false }
+    if source.x < 0 || source.y < 0 || source.width <= 0 || source.height <= 0 ||
+       source.x > atlas_width - source.width || source.y > atlas_height - source.height { return false }
+    let x = clip(at.x, v.camera.x, source.width, v.width)
+    if x.start == x.end { return true }
+    let y = clip(at.y, v.camera.y, source.height, v.height)
+    for row in y.start..y.end {
+        let dst = row * v.width.to_u64()
+        let sy = source.y.to_u64() + y.skip + (row - y.start)
+        let src = sy * atlas_width.to_u64() + source.x.to_u64()
+        for i in x.start..x.end {
+            let offset = x.skip + (i - x.start)
+            let sx = if flip_x { source.width.to_u64() - 1 - offset } else { offset }
+            let color = atlas[src + sx]
+            if color >> 24 == 255 {
+                pixels[dst + i] = color
+            } else if color >> 24 != 0 {
+                pixels[dst + i] = over(color, pixels[dst + i])
+            }
+        }
+    }
+    true
+}
