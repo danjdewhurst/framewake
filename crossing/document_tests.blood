@@ -132,3 +132,15 @@ test "a shorter playback never discards unplayed input" {
     let .Some(after) = doc.play() else { assert false; return }
     assert after.history() == before.history()
 }
+
+test "the first tick decides arrival when spawn is over the beacon" {
+    let .Some(doc) = Document.decode(fixture()) else { assert false; return }
+    doc.course.beacon.x = doc.course.spawn.x
+    let .Some(wait) = doc.play() else { assert false; return }
+    assert wait.history()[0].outcome == .Playing
+    assert wait.ticks() == 1 && wait.current().outcome == .Arrived
+    assert doc.inputs.len() == 8
+    doc.inputs[0] = framewake.Buttons { jump: true }
+    let .Some(jump) = doc.play() else { assert false; return }
+    assert jump.history()[1].outcome == .Playing && jump.history()[1].controller.jumped
+}

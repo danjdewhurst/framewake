@@ -68,12 +68,10 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, aud
             let code = Host.poll()
             if code == 0 { break }
             input.event(code)
+            if input.quit { break }
         }
-        if input.quit {
-            if demo { return 1 }
-            return finish(doc, run, record)
-        }
-        if demo && (input.restart || input.stopped()) { return 1 }
+        if demo && (input.quit || input.restart || input.stopped()) { return 1 }
+        // A pending restart preceded quit, so it also changes the attempt we export.
         if input.restart {
             let .Some(next) = crossing.Run.start(course.clone(), doc.rules, limit) else { return 1 }
             run = move next
@@ -83,6 +81,7 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, aud
             Host.clear()
             input.restart = false
         }
+        if input.quit { return finish(doc, run, record) }
         let now = Host.now()
         if demo {
             // Round up to the first millisecond on or after the next tick.

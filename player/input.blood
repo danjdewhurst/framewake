@@ -22,8 +22,10 @@ fn Input.new() -> Input { Input { controls: framewake.Controls.new() } }
 fn Input.stopped(input: Input) -> bool { input.paused || !input.focused }
 
 fn Input.event(mut input: Input, code: i32) {
+    if input.quit { return }
     if code == 514 || code == 41 { input.quit = true; return }
     if code == 515 { input.redraw = true; return }
+    if (code == 512 && input.focused) || (code == 513 && !input.focused) { return }
     // Reset on the edge itself. A tap later in the same poll belongs to the new run.
     if code == 512 || code == 513 || ((code == 19 || code == 21) && input.focused) {
         if code == 19 { input.paused = !input.paused }

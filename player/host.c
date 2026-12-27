@@ -35,7 +35,7 @@ _Static_assert(sizeof(Event) == 56 && offsetof(Event, key.scancode) == 16 &&
     X(void *, CreateTexture, (void *, U, int, int, int)) X(void, DestroyTexture, (void *)) \
     X(int, UpdateTexture, (void *, const void *, const void *, int)) X(int, RenderClear, (void *)) \
     X(int, RenderCopy, (void *, void *, const void *, const void *)) X(void, RenderPresent, (void *)) \
-    X(int, PollEvent, (Event *)) X(int, PushEvent, (Event *)) \
+    X(uint8_t, EventState, (U, int)) X(int, PollEvent, (Event *)) X(int, PushEvent, (Event *)) \
     X(U, OpenAudioDevice, (const char *, int, const Spec *, Spec *, int)) \
     X(int, QueueAudio, (U, const void *, U)) X(U, GetQueuedAudioSize, (U)) \
     X(void, ClearQueuedAudio, (U)) X(void, PauseAudioDevice, (U, int)) X(void, CloseAudioDevice, (U))
@@ -64,6 +64,9 @@ int fw_open(void) {
         fprintf(stderr, "%s\n", dlerror()); dlclose(lib); lib = NULL; return -1; }
     API(LOAD)
     if (Init(0x20 | 1)) goto fail; // video and timer
+    // We never accept drops. Disable them before SDL can queue owned strings.
+    EventState(0x1000, 0); // SDL_DROPFILE
+    EventState(0x1001, 0); // SDL_DROPTEXT
     window = CreateWindow("Crossing", CENTERED, CENTERED, 2*W, 2*H, 0x20); // resizable
     if (!window) goto fail;
     SetWindowMinimumSize(window, W, H);

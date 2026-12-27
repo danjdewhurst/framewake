@@ -1,0 +1,45 @@
+#!/bin/sh
+# Usage: tools/smoke.sh target/wake
+set -eu
+[ "$#" -eq 1 ] || { echo "usage: $0 PATH_TO_WAKE" >&2; exit 1; }
+binary=$1
+timer=timeout
+command -v timeout >/dev/null || timer=gtimeout
+wake() { "$timer" -k 2 10 "$binary" "$@"; }
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/wake.XXXXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+trap 'exit 1' HUP INT TERM
+
+scene=$tmp/scene.json
+wake demo >"$scene"
+cp "$scene" "$tmp/original"
+wake set "$scene" grace 0 >"$tmp/fall.json"
+wake inspect "$tmp/fall.json" >"$tmp/report"
+grep -Fq 'Outcome.Fell' "$tmp/report"
+
+wake frame "$scene" 38 >"$tmp/frame.png"
+# Check the PNG signature, IHDR dimensions (480 x 270) and final IEND.
+printf '\211PNG\r\n\032\n\000\000\000\015IHDR\000\000\001\340\000\000\001\016' >"$tmp/header"
+head -c 24 "$tmp/frame.png" | cmp "$tmp/header" -
+printf '\000\000\000\000IEND\256\102\140\202' >"$tmp/end"
+tail -c 12 "$tmp/frame.png" | cmp "$tmp/end" -
+
+wake archive "$scene" >"$tmp/run.fwtl"
+wake archive-info "$tmp/run.fwtl" >"$tmp/report"
+for field in '"boundary":341' '"entities":1' '"changes":341'; do
+    grep -Eq "$field[,}]" "$tmp/report"
+done
+
+status=0
+wake inspect /dev/null >"$tmp/out" 2>"$tmp/err" || status=$?
+[ "$status" -eq 1 ]
+[ ! -s "$tmp/out" ]
+grep -q 'regular file' "$tmp/err"
+if [ -c /dev/full ] && [ -w /dev/full ]; then
+    status=0
+    wake frame "$scene" 38 >/dev/full 2>"$tmp/err" || status=$?
+    [ "$status" -eq 2 ]
+    grep -q 'stdout write failed' "$tmp/err"
+fi
+cmp "$scene" "$tmp/original"
