@@ -13,10 +13,10 @@ export async function createEngine(wasm) {
         return ptr
     }
     // All fixed allocations live exactly as long as the module instance.
-    const source = alloc(BYTES), second = alloc(BYTES), output = alloc(OUTPUT)
+    const source = alloc(2 * BYTES + 2048), second = alloc(BYTES), output = alloc(OUTPUT)
     const capacity = 1 + STRIDE * (LIMIT + 1)
     const poses = alloc(capacity * 4), current = alloc(STRIDE * 4)
-    const pixels = alloc(PIXELS * 4), carry = alloc(16)
+    const pixels = alloc(PIXELS * 4), overlay = alloc(PIXELS * 4), carry = alloc(16)
     const bytes = (ptr, n) => new Uint8Array(fw.memory.buffer, ptr, n)
     const words = (ptr, n) => new Int32Array(fw.memory.buffer, ptr, n)
     function ok(n) {
@@ -69,6 +69,11 @@ export async function createEngine(wasm) {
         get memoryBytes() { return fw.memory.buffer.byteLength },
         demo: () => result(fw.fw_demo(output, OUTPUT)),
         open: data => result(fw.fw_normalize(source, put(data), output, OUTPUT)),
+        openProject(data) {
+            if (data.length > 2 * BYTES + 2048) throw new Error("The project exceeds the file size limit.")
+            bytes(source, data.length).set(data)
+            return result(fw.fw_project(source, data.length, output, OUTPUT))
+        },
         save(doc) {
             const size = ok(fw.fw_normalize(source, put(pack(doc)), output, OUTPUT))
             return bytes(output, size).slice()
@@ -81,6 +86,12 @@ export async function createEngine(wasm) {
             if (branch.end !== boundary) throw new RangeError("The run ended before this boundary.")
             return branch
         },
+        edit(doc, edits) {
+            const n = put(pack(doc)), m = put(pack({version: 1, edits}), second)
+            const size = fw.fw_edit(source, n, second, m, output, OUTPUT)
+            if (size < 0) throw new Error("Edit rejected. Check the bounds, floor support and clearance.")
+            return result(size)
+        },
         compare(a, b) {
             const left = put(pack(a)), right = put(pack(b), second)
             return result(fw.fw_compare(source, left, second, right, output, OUTPUT))
@@ -89,6 +100,11 @@ export async function createEngine(wasm) {
             sample(run.at(i))
             ok(fw.fw_frame(source, put(run.scene), current, STRIDE, i, camera, pixels, PIXELS))
             target.set(bytes(pixels, PIXELS * 4))
+        },
+        actor(run, i, target, camera) {
+            sample(run.at(i))
+            ok(fw.fw_actor(source, put(run.scene), current, STRIDE, i, camera, overlay, PIXELS))
+            target.set(bytes(overlay, PIXELS * 4))
         },
         png() {
             const n = ok(fw.fw_png(pixels, PIXELS, output, OUTPUT))

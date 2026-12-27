@@ -28,6 +28,16 @@ pub fn normalize(bytes: [u8], mut out: [u8]) -> i32 {
     copy(text, mut out)
 }
 
+@export("fw_edit")
+pub fn edit(scene: [u8], patch: [u8], mut out: [u8]) -> i32 {
+    let .Some(doc) = read(scene) else { return -1 }
+    if patch.len > 65_536 { return -1 }
+    let .Ok(text) = try std.text.from_utf8_slice(patch) else { return -1 }
+    let .Some(next) = doc.edited(text) else { return -1 }
+    let .Some(data) = next.encode() else { return -1 }
+    copy(data, mut out)
+}
+
 @export("fw_compare")
 pub fn compare(left: [u8], right: [u8], mut out: [u8]) -> i32 {
     let .Some(a) = read(left) else { return -1 }
@@ -126,6 +136,16 @@ pub fn frame(scene: [u8], row: [i32], tick: u32, camera: i32, mut pixels: [u32])
     0
 }
 
+@export("fw_actor")
+pub fn actor(scene: [u8], row: [i32], tick: u32, camera: i32, mut pixels: [u32]) -> i32 {
+    let .Some(doc) = read(scene) else { return -1 }
+    let .Some(sample) = load(row) else { return -1 }
+    if camera < 0 || camera > 16_384 || pixels.len != 480*270 { return -1 }
+    std.slice.fill(mut pixels, 0)
+    if !doc.course.paint_actor(sample, tick.to_u64(), camera, mut pixels) { return -1 }
+    0
+}
+
 @export("fw_png")
 pub fn png(pixels: [u32], mut out: [u8]) -> i32 {
     let .Some(data) = draw.encode_png(480, 270, pixels) else { return -1 }
@@ -151,4 +171,13 @@ pub fn advance(mut carry: [u64], nanos: u64) -> i32 {
     carry[0] = clock.debt
     carry[1] = clock.fraction
     count.to_i32()
+}
+
+@export("fw_project")
+pub fn project(bytes: [u8], mut out: [u8]) -> i32 {
+    if bytes.len > 526_336 { return -1 }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return -1 }
+    let .Some(doc) = crossing.Project.decode(text) else { return -1 }
+    let .Some(canonical) = doc.encode() else { return -1 }
+    copy(canonical, mut out)
 }

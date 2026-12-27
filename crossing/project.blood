@@ -1,0 +1,69 @@
+namespace crossing
+
+/// A saved experiment. Both button streams survive export even if either
+/// run fell early. The selected boundary must actually have been reached.
+pub struct Project {
+    pub name: str
+    pub original: Document
+    pub trial: Document
+    pub selected_trial: bool
+    pub boundary: u64
+}
+
+@derive(std.Json)
+priv struct ProjectWire {
+    framewake_studio: u32
+    name: str
+    original: Wire
+    trial: Wire
+    view: str
+    boundary: u64
+}
+
+priv fn valid_name(name: str) -> bool {
+    if name.len() > 240 || name.trim().len() == 0 { return false }
+    let count = 0u32
+    for c in name.chars() {
+        if c < 32 || c == 127 { return false }
+        count += 1
+    }
+    count <= 60
+}
+
+priv fn reached(doc: Document, boundary: u64) -> bool {
+    if boundary > doc.inputs.len() { return false }
+    let .Some(run) = doc.play() else { return false }
+    boundary <= run.ticks()
+}
+
+priv fn Project.valid(p: Project) -> bool {
+    if !valid_name(p.name) { return false }
+    if p.selected_trial { return p.original.valid() && reached(p.trial, p.boundary) }
+    p.trial.valid() && reached(p.original, p.boundary)
+}
+
+pub fn Project.encode(p: Project) -> Option<str> {
+    if !p.valid() { return .None }
+    .Some(std.json.encode(ProjectWire {
+        framewake_studio: 1, name: p.name.clone()
+        original: document_wire(p.original), trial: document_wire(p.trial)
+        view: if p.selected_trial { "trial" } else { "original" }
+        boundary: p.boundary
+    }))
+}
+
+/// Parse both nested documents directly from the original bytes. Passing
+/// through a host JSON object first can silently collapse duplicate fields.
+pub fn Project.decode(text: str) -> Option<Project> {
+    if text.len() > 526_336 { return .None }
+    let .Ok(w) = try std.json.decode<ProjectWire>(text) else { return .None }
+    if w.framewake_studio != 1 || (w.view != "original" && w.view != "trial") { return .None }
+    let .Some(original) = wire_document(w.original) else { return .None }
+    let .Some(trial) = wire_document(w.trial) else { return .None }
+    let project = Project {
+        name: w.name.clone(), original: move original, trial: move trial
+        selected_trial: w.view == "trial", boundary: w.boundary
+    }
+    if !project.valid() { return .None }
+    .Some(move project)
+}

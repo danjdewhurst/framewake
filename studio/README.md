@@ -1,4 +1,4 @@
-# Offline game export
+# Build the offline player and Studio
 
 Crossing runs in a single local HTML file. No server, account, network request or engine installation is needed to play. Enable sound with the speaker button. The compiled Blood module has no imports. The HTML also includes the recording, player code and licence notices.
 
@@ -22,7 +22,7 @@ BLOOD_WASM_LD="$(command -v wasm-ld)" blood build studio --target wasm32-unknown
 node studio/build.mjs
 ```
 
-Open `target/crossing.html` in a browser with WebAssembly support. To share your own level, pass a valid recording and a new destination to the same builder. The scene and its inputs will be visible to anyone who receives the file.
+Open `target/framewake.html` for [Studio](EDITOR.md) or `target/crossing.html` to play. Both need a browser with WebAssembly support. To share your own level, pass a valid recording and a new destination to the same builder. This builds only the game. The scene and its inputs will be visible to anyone who receives the file.
 
 ```sh
 blood build wake.main --release -o target/wake
@@ -42,10 +42,12 @@ In the second file, **Watch demo** should end with a fall at tick 39. Try the fi
 ```sh
 node studio/test.mjs
 node studio/build_test.mjs
+node studio/project_test.mjs
 python3 studio/player_test.py
+python3 studio/editor_test.py
 ```
 
-The first command checks the compiled module, including each boundary of recorded and incremental play, the fixed clock, rejection paths, effects, and a byte comparison against a native PNG. The second checks export collisions, rebuilds and replay from the embedded module and recording. The optional third command needs Python Playwright and installed Chrome. It opens the default HTML with the network disabled and exercises playback, keyboard, touch, pause, sound and downloads.
+The Node tests check the compiled module, live and recorded poses, the fixed clock, effects, native PNG equality, safe file creation and project history. The optional Python tests need Playwright and installed Chrome. They open the two HTML files with the network disabled and exercise keyboard, touch, recording, edits, undo, save and export.
 
 Run `node studio/stress.mjs` for a longer check. It paints 36,000 frames with 128 solids and compares each new pose to a separate replay. After 600 warmup ticks it reports the 50th, 95th and 99th percentile times in milliseconds for appending input and painting into an RGBA buffer. These include calls across the JavaScript and WebAssembly boundary. They exclude browser presentation and audio. Memory counts cover WebAssembly linear memory only.
 

@@ -5,12 +5,17 @@ priv fn help() -> str {
   wake demo                         Write the harbour scene as JSON
   wake inspect SCENE [BOUNDARY]     Report the run and selected position as JSON
   wake set SCENE RULE VALUE         Write a copy with one movement rule changed
+  wake edit SCENE PATCH             Write a copy with a batch of edits applied
+  wake pair A B [BOUNDARY]          Make a Studio project with trial B selected
+  wake extract PROJECT SIDE         Write the original or trial recording
   wake compare A B                  Compare world states, report the first difference as JSON
   wake frame SCENE BOUNDARY         Write a 480x270 PNG to stdout
   wake archive SCENE                Write a binary engine timeline to stdout
   wake archive-info FILE            Validate a wake archive and report JSON
 
 SCENE, A and B are Crossing JSON files up to 262144 bytes.
+PROJECT is a Studio file up to 526336 bytes. SIDE is original or trial.
+PATCH is a JSON file up to 65536 bytes with at most 256 edits.
 RULE is speed, gravity, jump_speed, grace or buffer. VALUE is a whole number.
 Boundary 0 is the spawn. Input n advances boundary n to n+1.
 Playback stops at arrival, a fall or the end of the inputs.
@@ -31,10 +36,15 @@ priv fn demo() -> str fails { Problem } {
     text
 }
 
-priv fn load(path: str) -> crossing.Document needs { std.sys.Fs } fails { Problem } {
-    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, 262_144)
-        else { fail Problem { message: "cannot read $path (regular file, maximum 262144 bytes)" } }
+priv fn read_text(path: str, limit: u64) -> str needs { std.sys.Fs } fails { Problem } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, limit)
+        else { fail Problem { message: "cannot read $path (regular file, maximum $limit bytes)" } }
     let .Ok(text) = try bytes.into_str() else { fail Problem { message: "invalid UTF-8 in $path" } }
+    move text
+}
+
+priv fn load(path: str) -> crossing.Document needs { std.sys.Fs } fails { Problem } {
+    let text = read_text(path, 262_144)?
     let .Some(doc) = crossing.Document.decode(text)
         else { fail Problem { message: "invalid Crossing document in $path" } }
     move doc
@@ -88,6 +98,33 @@ priv fn archive_info(path: str) -> str needs { std.sys.Fs } fails { Problem } {
     })
 }
 
+priv fn parse_boundary(text: str) -> u64 fails { Problem } {
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    let .Some(n) = parsed else { fail Problem { message: "expected a nonnegative integer boundary" } }
+    n
+}
+
+priv fn pair(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
+    let boundary = if args.len() == 4 { parse_boundary(args[3])? } else { 0u64 }
+    let project = crossing.Project {
+        name: "Crossing", original: load(args[1])?, trial: load(args[2])?
+        selected_trial: true, boundary
+    }
+    let .Some(text) = project.encode()
+        else { fail Problem { message: "trial has no boundary $boundary" } }
+    text
+}
+
+priv fn extract(path: str, side: str) -> str needs { std.sys.Fs } fails { Problem } {
+    if side != "original" && side != "trial" { fail Problem { message: "choose original or trial" } }
+    let text = read_text(path, 526_336)?
+    let .Some(project) = crossing.Project.decode(text)
+        else { fail Problem { message: "invalid Studio project in $path" } }
+    let doc = if side == "trial" { project.trial.encode() } else { project.original.encode() }
+    let .Some(output) = doc else { fail Problem { message: "cannot encode recording" } }
+    output
+}
+
 priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
     if args.len() == 1 {
         if args[0] == "--help" || args[0] == "-h" || args[0] == "help" { return .Text(help()) }
@@ -95,6 +132,15 @@ priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
     }
     if args.len() == 4 && args[0] == "set" {
         return .Text(change_rule(load(args[1])?, args[2], args[3])?)
+    }
+    if (args.len() == 3 || args.len() == 4) && args[0] == "pair" { return .Text(pair(args)?) }
+    if args.len() == 3 && args[0] == "extract" { return .Text(extract(args[1], args[2])?) }
+    if args.len() == 3 && args[0] == "edit" {
+        let doc = load(args[1])?
+        let patch = read_text(args[2], 65_536)?
+        let .Some(copy) = doc.edited(patch) else { fail Problem { message: "invalid edit batch in ${args[2]}" } }
+        let .Some(text) = copy.encode() else { fail Problem { message: "cannot encode edited scene" } }
+        return .Text(move text)
     }
     if args.len() == 2 && args[0] == "archive-info" { return .Text(archive_info(args[1])?) }
     if args.len() == 3 && args[0] == "compare" {
@@ -112,9 +158,7 @@ priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
     if args[0] == "archive" { return .Binary(run.timeline().serialize()) }
     let boundary = run.ticks()
     if args.len() == 3 {
-        let parsed: Option<u64> = try std.num.parse_u64(args[2])
-        let .Some(n) = parsed
-            else { fail Problem { message: "expected a nonnegative integer boundary" } }
+        let n = parse_boundary(args[2])?
         if n > run.ticks() { fail Problem { message: "boundary $n exceeds last played boundary ${run.ticks()}" } }
         boundary = n
     }

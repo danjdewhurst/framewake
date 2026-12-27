@@ -1,0 +1,44 @@
+namespace crossing
+
+test "projects retain each input and only accept a reached boundary on the selected run" {
+    let .Some(trial) = Document.demo() else { assert false; return }
+    let .Some(original) = trial.edited(r#"{"version":1,"edits":[[7,3,0]]}"#) else { assert false; return }
+    let project = Project {
+        name: "Harbour 🌸", original: move original, trial: move trial
+        selected_trial: true, boundary: 341
+    }
+    let .Some(text) = project.encode() else { assert false; return }
+    let .Some(copy) = Project.decode(text) else { assert false; return }
+    assert copy.name == project.name && copy.selected_trial && copy.boundary == 341
+    assert copy.original.encode() == project.original.encode()
+    assert copy.trial.encode() == project.trial.encode()
+    assert copy.encode() == .Some(text)
+    project.selected_trial = false
+    assert project.encode() is .None
+    project.boundary = 39
+    let .Some(fall) = project.encode() else { assert false; return }
+    let .Some(restored) = Project.decode(fall) else { assert false; return }
+    assert restored.original.inputs.len() == 341 && !restored.selected_trial
+    project.boundary = 40
+    assert project.encode() is .None
+}
+
+test "projects reject conflicting input lists, unknown views, versions and invalid names" {
+    let .Some(doc) = Document.decode(fixture()) else { assert false; return }
+    let p = Project { name: "Test", original: doc.clone(), trial: move doc, selected_trial: true, boundary: 0 }
+    let .Some(text) = p.encode() else { assert false; return }
+    let duplicate = text.replace(r#""inputs":"#, r#""inputs":[1,1],"inputs":"#)
+    assert duplicate != text && Project.decode(duplicate) is .None
+    assert Project.decode(text.replace(r#""view":"trial""#, r#""view":"other""#)) is .None
+    assert Project.decode(text.replace(r#""framewake_studio":1"#, r#""framewake_studio":2"#)) is .None
+    assert Project.decode(text.replace(r#""boundary":0"#, r#""boundary":1.0"#)) is .None
+    for name in ["", "   ", "x\ny", "a\tb"] {
+        p.name = name.clone()
+        assert p.encode() is .None
+    }
+    p.name = ""
+    for _ in 0..60 { p.name.push("🌸") }
+    assert p.encode() is .Some(_)
+    p.name.push("a")
+    assert p.encode() is .None
+}

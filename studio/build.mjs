@@ -78,3 +78,14 @@ function savePage(defaultPath, html, destination) {
 }
 
 savePage("target/crossing.html", html, destination)
+
+if (!recording) {
+    const modules = ["engine", "runtime", "project", "tracks", "inspector", "scene", "inputs", "editor"]
+    const editor = read("editor.html")
+        .replace("@@CSS@@", () => read("editor.css"))
+        .replace("@@ENGINE@@", wasm.toString("base64"))
+        .replace("@@TEMPLATE@@", Buffer.from(template).toString("base64"))
+        .replace("@@NOTICES@@", () => notices)
+        .replace("@@SCRIPT@@", () => modules.map(name => read(name + ".mjs")).join("\n"))
+    savePage("target/framewake.html", editor)
+}

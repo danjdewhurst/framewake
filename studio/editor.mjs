@@ -1,0 +1,323 @@
+const el = id => document.getElementById(id)
+const clamp = (n, min, max) => Math.min(max, Math.max(min, n))
+function make(tag, text) {
+    const node = document.createElement(tag)
+    if (text !== undefined) node.textContent = text
+    return node
+}
+function on(id, fn) { el(id).addEventListener("click", fn) }
+function setPressed(id, value) { el(id).setAttribute("aria-pressed", String(value)) }
+let noticeTimer
+function notice(text, error = false) {
+    clearTimeout(noticeTimer)
+    const box = el("notice")
+    box.hidden = false
+    box.classList.toggle("error", error)
+    box.textContent = text
+    noticeTimer = setTimeout(() => { box.hidden = true }, error ? 5500 : 2300)
+}
+function failure(error) { notice(error.message, true) }
+function base64(data) {
+    let raw = ""
+    for (let offset = 0; offset < data.length; offset += 8192)
+        raw += String.fromCharCode(...data.subarray(offset, offset + 8192))
+    return btoa(raw)
+}
+
+async function startStudio() {
+    const moduleText = el("wasm").textContent
+    const engine = await createEngine(unpack64(moduleText))
+    const project = createProject(engine)
+    let side = "trial", tab = "inspect", showGhost = false, returnTo = null, loading = false
+    const ghost = el("other").getContext("2d")
+    const ghostImage = ghost.createImageData(WIDTH, HEIGHT)
+    const player = createPlayback(engine, el("view"), changed, failure)
+    const editor = {
+        project, player, draw, toggle, seek, select, edit,
+        get side() { return side }, get tab() { return tab },
+        get editable() { return side === "trial" && !player.live }
+    }
+    const tracks = setupTracks(editor), inspector = setupInspector(editor)
+    const inputs = setupInputs(editor), scene = setupScene(editor)
+    function draw() {
+        const {run, tick} = player
+        const camera = tab === "scene" ? scene.camera : run.at(tick)[7]
+        player.draw(camera)
+        el("view").parentElement.dataset.boundary = (side === "original" ? "Original" : "Trial") + " · " + tick
+        const other = side === "trial" || player.live ? project.original : project.trial
+        const visible = showGhost && tick <= other.end
+        el("other").hidden = !visible
+        el("ghost").title = tick > other.end ? "The other run has no pose at this boundary" : "Show the other actor at this boundary"
+        if (visible) {
+            engine.actor(other, tick, ghostImage.data, camera)
+            ghost.putImageData(ghostImage, 0, 0)
+        }
+        scene.draw()
+    }
+    function configure() {
+        document.title = project.name + " · Framewake Studio"
+        el("name").textContent = project.name
+        el("unsaved").hidden = !project.dirty
+        el("undo").disabled = player.live || !project.canUndo
+        el("redo").disabled = player.live || !project.canRedo
+        for (const id of ["projectMenu", "open", "save", "exportMenu", "original", "trial", "take", "sceneTab", "inputTab"])
+            el(id).disabled = player.live
+        for (const id of ["original", "trial"]) setPressed(id, side === id)
+        for (const id of ["inspect", "scene", "input"]) {
+            setPressed(id + "Tab", id === tab)
+            el(id + "Panel").hidden = id !== tab
+        }
+        el("overlay").toggleAttribute("hidden", tab !== "scene")
+        el("panTools").hidden = tab !== "scene"
+        document.body.classList.toggle("taking", player.live)
+        el("liveTools").hidden = !player.live
+        el("comparison").hidden = player.live
+        el("liveTag").hidden = !player.live
+        scene.configure(false)
+        inspector.configure()
+        if (!player.live) {
+            tracks.plot()
+            inspector.comparison()
+        }
+    }
+    function changed(reason) {
+        const {live, tick, run, playing, armed} = player
+        if (reason === "load") configure()
+        if (live) {
+            const ended = player.ended()
+            const status = ended ? ["Time limit", "Overboard", "Arrived"][run.at(tick)[6]] :
+                armed ? "Ready" : playing ? "Recording" : "Paused"
+            el("liveTitle").textContent = status + " · " + tick
+            el("liveTag").textContent = status
+            const control = el("livePause")
+            control.disabled = ended
+            control.title = armed ? "Start take" : playing ? "Pause take" : "Resume take"
+            control.setAttribute("aria-label", control.title)
+            control.querySelector("use").setAttribute("href", playing ? "#pauseIcon" : "#playIcon")
+            // Reserve the hit areas after a fall. A delayed tap on Jump
+            // must never move to Keep trial when the page gets shorter.
+            for (const button of el("pad").querySelectorAll("button")) {
+                button.disabled = !playing && !armed
+                if (!playing) button.classList.remove("pressed")
+            }
+            el("keep").disabled = tick === returnTo.from
+        }
+        tracks.transport(reason)
+        inspector.pose()
+        // During a take the input tab is closed. On discard its selection
+        // can be later than the last playable boundary. Keep it intact.
+        if (tab === "input") inputs.render(returnTo === null)
+        el("take").title = run.at(tick)[6] || tick === LIMIT ? "This run ended. Start from spawn." : "Play from boundary " + tick
+        draw()
+    }
+    function select(which, at = player.tick) {
+        if (player.live) return
+        side = which
+        const run = project[side]
+        player.load(run, clamp(at, 0, run.end))
+    }
+    function seek(i) {
+        if (player.live) return player.tick
+        const tick = clamp(Number.isFinite(i) ? Math.round(i) : player.tick, 0, player.run.end)
+        player.seek(tick)
+        return tick
+    }
+    function toggle() {
+        if (player.playing) return player.pause()
+        if (!player.live && player.ended()) seek(0)
+        player.resume()
+    }
+    function apply(fn, at = player.tick, target = "trial") {
+        if (player.live) return false
+        player.pause()
+        try {
+            if (!fn()) return false
+            select(target, at)
+            return true
+        } catch (err) {
+            failure(err)
+            return false
+        }
+    }
+    function edit(edits, at = player.tick) {
+        if (!editor.editable) return false
+        return apply(() => project.edit(edits), at)
+    }
+    function switchTab(id) {
+        if (player.live) return
+        player.pause()
+        tab = id
+        configure()
+        if (tab === "scene") scene.configure(true)
+        changed("tab")
+    }
+    function take() {
+        if (player.live) return
+        player.pause()
+        const from = player.run.at(player.tick)[6] || player.tick === LIMIT ? 0 : player.tick
+        const live = engine.live(player.run.doc, from)
+        returnTo = {side, tab, tick: player.tick, from}
+        tab = "inspect"
+        player.setRate(1)
+        player.load(live, from, "armed")
+        // Take control may retain focus after it disappears. Send the
+        // first Space to the game, leaving focused buttons usable via Tab.
+        el("view").focus({preventScroll: true})
+    }
+    function finish(keep) {
+        if (!player.live) return
+        player.pause()
+        if (keep) {
+            try { project.keep(player.run.doc) } catch (err) { return failure(err) }
+        }
+        side = keep ? "trial" : returnTo.side
+        tab = keep ? "inspect" : returnTo.tab
+        const tick = keep ? player.tick : returnTo.tick
+        player.setRate(Number(el("speed").value))
+        player.load(project[side], tick)
+        returnTo = null
+        notice(keep ? "Take saved to Trial. Original is unchanged." : "Take discarded.")
+    }
+
+    function closeMenus() {
+        for (const [id, name] of [["projectMenu", "files"], ["exportMenu", "exports"]]) {
+            el(id).setAttribute("aria-expanded", "false")
+            el(name).hidden = true
+        }
+    }
+    for (const [id, name] of [["projectMenu", "files"], ["exportMenu", "exports"]]) {
+        on(id, event => {
+            event.stopPropagation()
+            const opening = el(name).hidden
+            closeMenus()
+            if (opening) {
+                player.pause()
+                el(id).setAttribute("aria-expanded", "true")
+                el(name).hidden = false
+            }
+        })
+    }
+    document.addEventListener("click", closeMenus)
+    const stem = () => project.name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "crossing"
+    function save() {
+        if (player.live) return
+        if (document.activeElement.matches("#rules input, #tick")) document.activeElement.blur()
+        const bytes = project.save(side, player.tick)
+        download(bytes, "application/json", stem() + ".fw.json")
+        project.markSaved()
+        el("unsaved").hidden = true
+        notice("Project download started.")
+    }
+    function exportGame() {
+        const template = new TextDecoder().decode(unpack64(el("playerTemplate").textContent))
+        const html = template.replace("@@ENGINE@@", moduleText).replace("@@DOCUMENT@@", base64(engine.save(player.run.doc)))
+        download(html, "text/html", stem() + ".html")
+    }
+    function picture() {
+        player.pause()
+        download(engine.png(), "image/png", stem() + "-" + side + "-" + player.tick + ".png")
+    }
+    function open(asTrial) {
+        if (player.live || loading) return
+        player.pause()
+        const file = el("file")
+        file.value = ""
+        file.onchange = async () => {
+            const item = file.files[0]
+            if (!item) return
+            try {
+                loading = true
+                if (item.size > (asTrial ? BYTES : PROJECT_BYTES)) throw new Error("File exceeds the size limit.")
+                const data = new Uint8Array(await item.arrayBuffer())
+                if (player.live) throw new Error("Finish the take before opening a file.")
+                if (asTrial) {
+                    const doc = engine.open(data)
+                    project.keep(doc)
+                    select("trial", 0)
+                } else {
+                    const name = [...item.name.replace(/(\.fw)?\.json$/i, "").trim()].slice(0, 60).join("") || "Imported crossing"
+                    const location = project.open(data, name)
+                    tab = "inspect"
+                    select(location.view, location.boundary)
+                }
+                notice(asTrial ? "Trial loaded. Original is unchanged." : "Opened " + project.name + ".")
+            } catch (err) { failure(err) }
+            finally { loading = false }
+        }
+        file.click()
+    }
+    function restore(redo) { apply(redo ? project.redo : project.undo, player.tick, side) }
+    on("undo", () => restore(false))
+    on("redo", () => restore(true))
+    on("new", () => { apply(() => { project.blank(); return true }, 0); switchTab("scene") })
+    on("demo", () => { tab = "inspect"; apply(() => { project.demo(); return true }, 38) })
+    on("reset", () => apply(project.reset))
+    on("pin", () => apply(project.pin))
+    on("rename", () => {
+        el("nameInput").value = project.name
+        el("nameDialog").showModal()
+        el("nameInput").select()
+    })
+    on("cancelName", () => el("nameDialog").close())
+    el("nameForm").onsubmit = event => {
+        event.preventDefault()
+        const value = el("nameInput").value.trim()
+        if (!value) return el("nameInput").focus()
+        apply(() => project.rename(value), player.tick, side)
+        el("nameDialog").close()
+    }
+    on("open", () => open(false))
+    on("import", () => open(true))
+    on("save", save)
+    on("game", exportGame)
+    on("recording", () => download(engine.save(player.run.doc), "application/json", stem() + "-" + side + ".json"))
+    on("timelineFile", () => download(engine.archive(player.run.doc), "application/octet-stream", stem() + "-" + side + ".fwtl"))
+    on("picture", picture)
+    on("capture", picture)
+    function help() { player.pause(); el("instructions").showModal() }
+    on("help", help)
+    on("mobileHelp", help)
+    on("original", () => select("original"))
+    on("trial", () => select("trial"))
+    on("ghost", () => { showGhost = !showGhost; setPressed("ghost", showGhost); draw() })
+    on("soundToggle", async () => {
+        try {
+            const enabled = await player.toggleSound()
+            const button = el("soundToggle")
+            button.title = enabled ? "Mute sound" : "Enable sound"
+            button.setAttribute("aria-label", button.title)
+            setPressed("soundToggle", enabled)
+            button.querySelector("use").setAttribute("href", enabled ? "#sound" : "#mute")
+        } catch { notice("Sound is unavailable. Playback can continue.", true) }
+    })
+    for (const name of ["inspect", "scene", "input"]) on(name + "Tab", () => switchTab(name))
+    on("take", take)
+    on("livePause", toggle)
+    on("keep", () => finish(true))
+    on("discard", () => finish(false))
+
+    bindGameKeys(player, el("pad"), code => {
+        if (code === "Escape") { closeMenus(); finish(false) }
+        else if (code === "KeyP") toggle()
+        else if (player.live) return false
+        else if (code === "Space") toggle()
+        else if (["ArrowLeft", "ArrowRight", "Home", "End"].includes(code)) {
+            el("scrub").focus({preventScroll: true})
+            seek(code === "Home" ? 0 : code === "End" ? player.run.end :
+                player.tick + (code === "ArrowLeft" ? -1 : 1))
+        }
+        else if (code === "Slash") help()
+        else return false
+        return true
+    })
+    window.addEventListener("keydown", event => {
+        if (!(event.metaKey || event.ctrlKey) || player.live || event.target.closest("dialog")) return
+        if (event.code === "KeyS") { event.preventDefault(); save() }
+        if (event.code === "KeyZ" && !event.target.closest("input,textarea")) {
+            event.preventDefault()
+            restore(event.shiftKey)
+        }
+    })
+    player.load(project.trial, 38)
+}
+startStudio().catch(failure)

@@ -18,6 +18,15 @@ wake set "$scene" grace 0 >"$tmp/fall.json"
 wake inspect "$tmp/fall.json" >"$tmp/report"
 grep -Fq 'Outcome.Fell' "$tmp/report"
 
+wake pair "$tmp/fall.json" "$scene" 38 >"$tmp/project.fw.json"
+wake extract "$tmp/project.fw.json" original >"$tmp/a.json"
+wake extract "$tmp/project.fw.json" trial >"$tmp/b.json"
+cmp "$tmp/fall.json" "$tmp/a.json"
+cmp "$scene" "$tmp/b.json"
+printf '%s\n' '{"version":1,"edits":[[7,3,0]]}' >"$tmp/edit.json"
+wake edit "$scene" "$tmp/edit.json" >"$tmp/edited.json"
+cmp "$tmp/fall.json" "$tmp/edited.json"
+
 wake frame "$scene" 38 >"$tmp/frame.png"
 # Check the PNG signature, IHDR dimensions (480 x 270) and final IEND.
 printf '\211PNG\r\n\032\n\000\000\000\015IHDR\000\000\001\340\000\000\001\016' >"$tmp/header"

@@ -4,9 +4,22 @@
 
 Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/blood). The simulation advances 60 times per second, independently of how often the screen updates. Run it on one thread or split movement across workers.
 
-[Quick start](#quick-start) · [Browser](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
+[Studio](#try-framewake-studio) · [Quick start](#quick-start) · [Browser](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
-> **Early development.** Run a headless simulation or play Crossing in a browser or on Linux. The API is experimental. Record, save and rewind velocity changes. The platform example also records player controls. Render frames and mix effects offline. The visual editor is planned.
+> **Early development.** The engine API is experimental. The visual editor supports the Crossing platform game. The reusable Blood packages also work without a display.
+
+## Try Framewake Studio
+
+[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.8.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
+
+1. Turn on **Ghost** to see the two actors together. Choose **Left platform** to see the first unsupported pose.
+2. Choose **Position Y differs**. Switch between **Original** and **Trial** at boundary 30. The trial has started moving up.
+3. In **Trial**, set **Jump grace** to 0. Both attempts now fall. Undo to restore the successful jump.
+4. Choose **Jump pressed**, then **Take control**. The game waits at boundary 29. Press Space to jump, then hold Right to cross the gap. **Discard** returns to the recording. **Keep trial** replaces only the trial.
+
+![The trial clears the first gap while the original falls](docs/studio.png)
+
+[Studio guide](studio/EDITOR.md) · [Build from source](studio/README.md#build) · [Edit a recording from the command line](docs/edits.md)
 
 ## Quick start
 
@@ -30,7 +43,7 @@ Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The e
 
 ## Play Crossing offline
 
-Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.7.0-rc.1/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
+Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.8.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
 
 ![Crossing in the browser](docs/web-player.png)
 
@@ -38,7 +51,7 @@ Download [the standalone game](https://github.com/danjdewhurst/framewake/release
 
 ## Play Crossing on Linux
 
-The [optional player](player/README.md) needs Linux x86-64 and SDL2 2.0.18 or later. The headless commands do not require SDL.
+The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.8.0/framewake-linux-x86_64.tar.gz) includes the player, the `wake` tools and example recordings. It needs Linux x86-64 and glibc 2.34 or later. The [optional player](player/README.md) also needs SDL2 2.0.18 or later in the 2.x series. Build from source with these commands.
 
 ```sh
 mkdir -p target
@@ -75,12 +88,14 @@ target/wake demo > target/harbour.json
 target/wake set target/harbour.json grace 0 > target/fall.json
 target/wake inspect target/fall.json 29
 target/wake compare target/fall.json target/harbour.json
+target/wake pair target/fall.json target/harbour.json 38 > target/jump.fw.json
+target/wake extract target/jump.fw.json original > target/original.json
 target/wake frame target/harbour.json 38 > target/jump.png
 target/wake archive target/harbour.json > target/run.fwtl
 target/wake archive-info target/run.fwtl
 ```
 
-The two worlds first differ at boundary 30. The fall ends at boundary 39, leaving 302 later boundaries unique to the successful run. Keep the JSON to replay buttons under new rules. Use the binary timeline to restore world motion, allocation state and pending time. See [recording formats and limits](docs/recordings.md).
+The two worlds first differ at boundary 30. The fall ends at boundary 39, leaving 302 later boundaries unique to the successful run. Open `target/jump.fw.json` in Studio to compare both runs. Keep the JSON to replay buttons under new rules. Use the binary timeline to restore world motion, allocation state and pending time. See [recording formats and limits](docs/recordings.md).
 
 ### Capture a frame and sound effects
 
@@ -153,7 +168,8 @@ The [benchmark](bench/main.blood) compares the production step with a serial pac
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Development tools** — Edit scenes, import assets and reload code while the game runs. Expose the same operations to people and coding agents.
+- **Game systems** — Store game-specific data on entities. Test the simulation with multiple actors and a second game.
+- **Development tools** — Import art and sound, then try gameplay code changes without losing a recorded run. Keep edits available from the command line.
 
 ## Contributing
 

@@ -122,3 +122,73 @@ test "set writes a validated copy, preserves controls, and never overwrites the 
         assert std.sys.Fs.read_text("/scene")? == text
     }
 }
+
+test "edit uses the shared document operation and preserves the scene and patch" {
+    provide { std.sys.MemFs } {
+        let text = demo()?
+        let patch = r#"{"version":1,"edits":[[1,0,4,202,132,22],[7,3,0],[8,340,7]]}"#
+        std.sys.write_text("/scene", text)?
+        std.sys.write_text("/patch", patch)?
+        let .Text(output) = command(["edit", "/scene", "/patch"])? else { assert false; return }
+        let doc = load("/scene")?
+        let .Some(copy) = doc.edited(patch) else { assert false; return }
+        assert copy.encode() == .Some(output)
+        assert copy.course.spawn.x == 52 && copy.course.spawn.y == 186
+        assert copy.rules.grace == 0 && copy.inputs.len() == 341 && copy.inputs[340].jump
+        assert std.sys.Fs.read_text("/scene")? == text
+        assert std.sys.Fs.read_text("/patch")? == patch
+    }
+}
+
+test "edit checks arguments, UTF-8 and the byte limit before applying a patch" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/scene", demo()?)?
+        assert (try command(["edit", "/scene"])) is .Err(_)
+        assert (try command(["edit", "/scene", "/missing"])) is .Err(_)
+        std.sys.Fs.write("/bad", [255u8])?
+        assert (try command(["edit", "/scene", "/bad"])) is .Err(_)
+        let patch = r#"{"version":1,"edits":[]}"#
+        while patch.len() < 65_536 { patch.push(" ") }
+        std.sys.write_text("/limit", patch)?
+        assert (try command(["edit", "/scene", "/limit"])) is .Ok(_)
+        patch.push(" ")
+        std.sys.write_text("/large", patch)?
+        let .Err(problem) = try command(["edit", "/scene", "/large"]) else { assert false; return }
+        assert problem.message == "cannot read /large (regular file, maximum 65536 bytes)"
+    }
+}
+
+test "a rejected edit emits no partial document" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let text = demo()?
+        std.sys.write_text("/scene", text)?
+        std.sys.write_text("/patch", r#"{"version":1,"edits":[[7,3,0],[3,0]]}"#)?
+        std.sys.Env.Test.push_arg("edit")
+        std.sys.Env.Test.push_arg("/scene")
+        std.sys.Env.Test.push_arg("/patch")
+        assert main() == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? != ""
+        assert std.sys.Fs.read_text("/scene")? == text
+    }
+}
+
+test "pair and extract preserve the documents and validate the selected boundary" {
+    provide { std.sys.MemFs } {
+        let good = demo()?
+        std.sys.write_text("/trial", good)?
+        let .Text(fall) = command(["set", "/trial", "grace", "0"])? else { assert false; return }
+        std.sys.write_text("/fall", fall)?
+        let .Text(pair) = command(["pair", "/fall", "/trial", "38"])? else { assert false; return }
+        let .Some(project) = crossing.Project.decode(pair) else { assert false; return }
+        assert project.boundary == 38 && project.selected_trial
+        std.sys.write_text("/both", pair)?
+        let .Text(a) = command(["extract", "/both", "original"])? else { assert false; return }
+        let .Text(b) = command(["extract", "/both", "trial"])? else { assert false; return }
+        assert a == fall && b == good
+        assert (try command(["extract", "/both", "other"])) is .Err(_)
+        assert (try command(["pair", "/trial", "/fall", "40"])) is .Err(_)
+        assert (try command(["pair", "/trial", "/fall", "-1"])) is .Err(_)
+        assert (try command(["extract", "/trial", "trial"])) is .Err(_)
+    }
+}

@@ -76,7 +76,7 @@ async function startPlayer() {
     }
     function startRun() {
         home = false
-        player.load(engine.live(sourceDoc), 0, true)
+        player.load(engine.live(sourceDoc), 0, "live")
         player.resume()
     }
     function toggle() {

@@ -1,0 +1,230 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<title>Framewake Studio</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="cube" viewBox="0 0 32 32"><path d="m2 9 13-7 13 7-13 7z" fill="#ffafa0"/><path d="m2 11 12 6.5v13L2 24z" fill="#ff7969"/><path d="m28 11-12 6.5v13L28 24z" fill="#dd534f"/></symbol>
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 6a2 2 0 0 1 2-2h5l2 3h7a2 2 0 0 1 2 2v2M3 6v12a2 2 0 0 0 2 2h14l3-9H6l-3 8"/></symbol>
+    <symbol id="disk" viewBox="0 0 24 24"><path d="M4 3h13l4 4v13a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1ZM7 3v6h9V3M7 21v-7h10v7"/></symbol>
+    <symbol id="export" viewBox="0 0 24 24"><path d="M4 14v6h16v-6M12 3v12m-5-5 5 5 5-5"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="undoIcon" viewBox="0 0 24 24"><path d="M9 5 3 11l6 6M3 11h11q7 0 7 8"/></symbol>
+    <symbol id="playIcon" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 4a1 1 0 0 1 1.5-.87l14 8a1 1 0 0 1 0 1.74l-14 8A1 1 0 0 1 6 20Z"/></symbol>
+    <symbol id="pauseIcon" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+    <symbol id="first" viewBox="0 0 24 24"><path d="M5 5v14M19 5 9 12l10 7z"/></symbol>
+    <symbol id="step" viewBox="0 0 24 24"><path d="m14 5-7 7 7 7M20 5v14"/></symbol>
+    <symbol id="eye" viewBox="0 0 24 24"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="ghostIcon" viewBox="0 0 24 24"><path d="M4 21V11a8 8 0 0 1 16 0v10l-4-3-4 3-4-3zM9 10v2m6-2v2"/></symbol>
+    <symbol id="sound" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3ZM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+    <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3ZM16 9l6 6m0-6-6 6"/></symbol>
+    <symbol id="padIcon" viewBox="0 0 24 24"><path d="M8 6h8q4 0 5 6l1 5q0 4-4 1l-3-3H9l-3 3q-4 3-4-1l1-5q1-6 5-6Z"/><path d="M6 11h4m-2-2v4m7-1h.2m2-2h.2" stroke-width="2"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 6h3m4 0h11M3 12h11m4 0h3M3 18h4m4 0h10"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="9" cy="18" r="2"/></symbol>
+    <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+    <symbol id="keys" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.1m4 0h.1m4 0h.1m4 0h.1M6 12h.1m4 0h.1m4 0h.1m4 0h.1M8 15h8"/></symbol>
+    <symbol id="branch" viewBox="0 0 24 24"><path d="M6 17V7m0 10q0-6 6-6t6-5"/><circle cx="6" cy="4" r="2.5"/><circle cx="6" cy="20" r="2.5"/><circle cx="18" cy="4" r="2.5"/></symbol>
+    <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="M9 9a3 3 0 1 1 5 2c-1 1-2 1-2 3m0 3h.01"/></symbol>
+    <symbol id="plus" viewBox="0 0 24 24"><path d="M4 12h16M12 4v16"/></symbol>
+    <symbol id="resetIcon" viewBox="0 0 24 24"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 .6 6"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></symbol>
+    <symbol id="camera" viewBox="0 0 24 24"><path d="m8 7 2-3h4l2 3h4a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/><circle cx="12" cy="13" r="4"/></symbol>
+    <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7"/></symbol>
+    <symbol id="ok" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
+</svg>
+<header>
+    <div class="top bar">
+        <div class="brand"><svg aria-hidden="true"><use href="#cube"/></svg>Framewake</div>
+        <span class="separator"></span>
+        <div class="dropdown">
+            <button class="flat project" id="projectMenu" aria-expanded="false" aria-controls="files">
+                <span id="name">Harbour crossing</span><i id="unsaved" title="Unsaved changes" hidden></i><svg><use href="#down"/></svg>
+            </button>
+            <div id="files" class="menu" hidden>
+                <button id="rename">Rename project</button>
+                <button id="new">New scene</button>
+                <button id="demo">Load harbour demo</button>
+                <hr>
+                <button id="import">Import trial recording</button>
+                <button id="pin">Make trial the original</button>
+                <button id="reset">Restore original as trial</button>
+                <button id="mobileHelp">Help and shortcuts</button>
+            </div>
+        </div>
+        <div class="space"></div>
+        <div class="bar history">
+            <button class="icon flat" id="undo" title="Undo (Ctrl Z)" aria-label="Undo"><svg><use href="#undoIcon"/></svg></button>
+            <button class="icon flat flip" id="redo" title="Redo (Ctrl Shift Z)" aria-label="Redo"><svg><use href="#undoIcon"/></svg></button>
+        </div>
+        <span class="separator"></span>
+        <button class="flat file" id="open" title="Open a project or recording" aria-label="Open"><svg><use href="#folder"/></svg><span>Open</span></button>
+        <button class="flat file" id="save" title="Save both runs as a project" aria-label="Save project"><svg><use href="#disk"/></svg><span>Save</span></button>
+        <input id="file" type="file" hidden accept=".json,application/json">
+        <div class="dropdown">
+            <button id="exportMenu" class="accent" aria-expanded="false" aria-controls="exports"><svg><use href="#export"/></svg><span>Export</span><svg><use href="#down"/></svg></button>
+            <div class="menu right" id="exports" hidden>
+                <button id="game"><svg><use href="#padIcon"/></svg>Playable game <small>HTML</small></button>
+                <button id="recording"><svg><use href="#keys"/></svg>Recording <small>JSON</small></button>
+                <button id="picture"><svg><use href="#camera"/></svg>Current frame <small>PNG</small></button>
+                <button id="timelineFile"><svg><use href="#branch"/></svg>World timeline <small>FWTL</small></button>
+            </div>
+        </div>
+        <button class="icon flat" id="help" aria-label="Help and shortcuts" title="Help and shortcuts"><svg><use href="#question"/></svg></button>
+    </div>
+</header>
+<main>
+    <div class="work">
+        <div class="bar tools">
+            <div class="bar segment" role="group" aria-label="Choose a run">
+                <button id="original" aria-pressed="false"><i class="dot coral"></i>Original</button>
+                <button id="trial" aria-pressed="true"><i class="dot mint"></i>Trial</button>
+            </div>
+            <div class="space"></div>
+            <button id="ghost" class="flat" aria-label="Show other run" aria-pressed="false" title="Show the other actor at this boundary"><svg><use href="#ghostIcon"/></svg><span>Ghost</span></button>
+            <button id="soundToggle" class="icon flat" aria-label="Enable sound" aria-pressed="false" title="Enable sound"><svg><use href="#mute"/></svg></button>
+            <button id="capture" class="icon flat" aria-label="Export current frame" title="Export current frame"><svg><use href="#camera"/></svg></button>
+            <span class="separator"></span>
+            <button id="take" title="Play from this boundary with the recorded prefix intact"><svg><use href="#padIcon"/></svg>Take control</button>
+        </div>
+        <div class="screen">
+            <canvas id="view" width="480" height="270" tabindex="-1" aria-label="Crossing game view"></canvas>
+            <canvas id="other" width="480" height="270" aria-hidden="true" hidden></canvas>
+            <svg id="overlay" viewBox="0 0 480 270" aria-label="Select and drag scene objects" hidden></svg>
+            <div class="tag" id="liveTag" hidden></div>
+        </div>
+        <div id="liveTools" hidden>
+            <div class="bar">
+                <span id="liveTitle">Recording</span><div class="space"></div>
+                <button id="livePause" class="icon" aria-label="Pause take" title="Pause take"><svg><use href="#pauseIcon"/></svg></button>
+                <button id="discard"><svg><use href="#cross"/></svg>Discard</button>
+                <button id="keep" class="mintButton"><svg><use href="#ok"/></svg>Keep trial</button>
+            </div>
+            <div class="bar pad" id="pad">
+                <button data-mask="1" class="flip" aria-label="Move left"><svg><use href="#arrow"/></svg></button>
+                <button data-mask="2" aria-label="Move right"><svg><use href="#arrow"/></svg></button>
+                <div class="space"></div>
+                <button data-mask="4">Jump</button>
+            </div>
+            <p>Move or jump to start · A/D or arrows to move · Space to jump · P to play or pause · Esc to discard</p>
+        </div>
+        <div id="panTools" class="bar" hidden>
+            <label for="pan">Camera X</label>
+            <input id="pan" type="range" min="0" max="661" value="0">
+            <output id="panValue">0</output>
+            <button id="centerView" class="small">Follow actor</button>
+        </div>
+        <div class="timeline">
+            <div class="bar transport">
+                <div class="bar controls">
+                    <button id="start" class="flat icon" aria-label="Start" title="Start (Home)"><svg><use href="#first"/></svg></button>
+                    <button id="prev" class="flat icon" aria-label="Step back" title="Step back (Left)"><svg><use href="#step"/></svg></button>
+                    <button id="play" class="accent icon" aria-label="Play" title="Play (Space)"><svg><use href="#playIcon"/></svg></button>
+                    <button id="next" class="flat icon flip" aria-label="Step forward" title="Step forward (Right)"><svg><use href="#step"/></svg></button>
+                    <button id="end" class="flat icon flip" aria-label="End" title="End (End)"><svg><use href="#first"/></svg></button>
+                </div>
+                <span class="separator"></span>
+                <label class="boundary" for="tick">Boundary</label>
+                <input id="tick" type="number" min="0" step="1" aria-label="Boundary">
+                <span class="count">/ <span id="total"></span></span>
+                <div class="space"></div>
+                <span id="elapsed"></span>
+                <select id="speed" aria-label="Replay speed">
+                    <option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option>
+                </select>
+            </div>
+            <div class="tracks" id="tracks">
+                <span class="trackTitle">Run</span>
+                <div class="rail"><div id="ruler"></div></div>
+                <span class="trackTitle resultTitle">Outcome</span>
+                <button id="selectA" class="trackName"><i class="dot coral"></i>Original</button>
+                <div class="rail" id="aRow"><div class="strip coral" id="aTrack"></div></div>
+                <button class="trackEnd" id="aEnd"></button>
+                <button id="selectB" class="trackName"><i class="dot mint"></i>Trial</button>
+                <div class="rail" id="bRow"><div class="strip mint" id="bTrack"></div></div>
+                <button class="trackEnd" id="bEnd"></button>
+                <div id="scrub" role="slider" aria-label="Scrub recordings" aria-valuemin="0" aria-valuemax="341" aria-valuenow="38" tabindex="0"><i id="needle"></i></div>
+            </div>
+        </div>
+    </div>
+    <aside>
+        <div class="bar tabs" role="group" aria-label="Editing tools">
+            <button id="inspectTab" aria-pressed="true"><svg><use href="#sliders"/></svg>Inspector</button>
+            <button id="sceneTab" aria-pressed="false"><svg><use href="#layers"/></svg>Scene</button>
+            <button id="inputTab" aria-pressed="false"><svg><use href="#keys"/></svg>Inputs</button>
+        </div>
+        <section id="inspectPanel">
+            <div class="group">
+                <div class="bar sectionTitle"><h2>Character</h2><span id="pose" class="pill"></span></div>
+                <div class="values"><span>Position</span><output id="px"></output><output id="py"></output></div>
+                <div class="values"><span>Velocity</span><output id="vx"></output><output id="vy"></output></div>
+                <div class="values buttons">
+                    <span id="inputLabel">Input</span>
+                    <div><kbd id="left">←</kbd><kbd id="right">→</kbd><kbd id="jump">Jump</kbd></div>
+                </div>
+            </div>
+            <div class="group">
+                <div class="bar sectionTitle">
+                    <h2>Movement</h2>
+                    <button class="small flat" id="resetRules" title="Restore original rules"><svg><use href="#resetIcon"/></svg>Reset</button>
+                </div>
+                <div id="rules"></div>
+                <p id="ruleHint"></p>
+            </div>
+        </section>
+        <section id="scenePanel" hidden>
+            <div class="group">
+                <div class="bar sectionTitle"><h2>Scene objects</h2><button class="small" id="add"><svg><use href="#plus"/></svg>Pier</button></div>
+                <div id="objects" aria-label="Scene objects"></div>
+            </div>
+            <form class="group" id="shapeForm">
+                <div class="bar sectionTitle"><h2 id="selected">Pier</h2><button id="remove" type="button" class="flat icon" title="Remove pier" aria-label="Remove pier"><svg><use href="#trash"/></svg></button></div>
+                <div id="coords"></div>
+                <button class="wide" id="applyShape">Apply geometry</button>
+                <p id="shapeHint">Drag a pier or its corner. Supported markers move with the pier.</p>
+            </form>
+        </section>
+        <section id="inputPanel" hidden>
+            <div class="group">
+                <div class="bar sectionTitle"><h2>Button log</h2><span id="inputCount"></span></div>
+                <div class="bar logNav"><button id="prevJump" class="small">Previous jump</button><button id="nextJump" class="small">Next jump</button></div>
+                <div class="bar inputIndex"><label for="logTick">Input tick</label><input type="number" min="0" step="1" id="logTick"></div>
+                <div id="buttons"></div>
+                <div class="bar logNav"><button id="append" class="small">Append tick</button><button id="trim" class="small">Trim here</button></div>
+                <p id="logHint">Select an input to change it. Each row drives one tick. A jump is a press.</p>
+            </div>
+        </section>
+        <section class="group comparison" id="comparison">
+            <div class="bar sectionTitle"><h2><svg><use href="#branch"/></svg>Compare runs</h2></div>
+            <div id="events"></div>
+            <p id="interval"></p>
+        </section>
+    </aside>
+</main>
+<div id="notice" role="status" hidden></div>
+<dialog id="instructions">
+    <form method="dialog" class="bar sectionTitle"><h2>Working in Framewake</h2><button class="icon flat" aria-label="Close"><svg><use href="#cross"/></svg></button></form>
+    <p>Original records a missed jump. Trial replays the same buttons with three extra ticks of jump grace. Try setting grace to zero, then undo the edit. Use Compare runs to find the first changed world field.</p>
+    <p>Boundary 30 is the state after tick 29. The input at boundary 30 drives the next tick. Scrub either track or step with the arrow keys. With the timeline focused, press Space to play or pause. Space activates a focused button. Home and End go to the ends of the selected recording.</p>
+    <p>Take control waits at the selected boundary. Move with A/D or jump with Space to start. Press P to start without moving. Keep trial commits the take. Discard restores the previous view. A pause retains pending time. Other edits replay from spawn.</p>
+    <p>Open a recording or a project. Save keeps both runs, the active view and the boundary. Export uses the selected run. PNG exports the game view without editing guides. Up to 32 changes can be undone. Reloading the page clears unsaved work.</p>
+    <p>Ctrl or Command with Z undoes an edit. Add Shift to redo. Use Ctrl or Command with S to save. Runs stop at 36,000 ticks.</p>
+</dialog>
+<dialog id="nameDialog">
+    <form id="nameForm">
+        <h2>Rename project</h2>
+        <label for="nameInput">Project name</label>
+        <input id="nameInput" type="text" maxlength="120" required>
+        <div class="bar"><div class="space"></div><button type="button" id="cancelName">Cancel</button><button class="accent">Rename</button></div>
+    </form>
+</dialog>
+<script type="application/octet-stream" id="wasm">@@ENGINE@@</script>
+<script type="application/octet-stream" id="playerTemplate">@@TEMPLATE@@</script>
+<script type="text/plain" id="licenses">@@NOTICES@@</script>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

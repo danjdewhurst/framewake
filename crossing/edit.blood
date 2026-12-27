@@ -1,0 +1,110 @@
+namespace crossing
+
+@derive(std.Json)
+priv struct Patch { version: i32, edits: Vec<Vec<i32>> }
+
+// The typed decoder ignores extra object fields. Neither of the two
+// required fields can contain a colon in a valid v1 patch.
+priv fn patch_fields(bytes: [u8]) -> bool {
+    let count = 0u64
+    for b in bytes {
+        if b == ':' { count += 1 }
+    }
+    count == 2
+}
+
+priv fn pair(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
+priv fn replace_pier(mut c: Course, index: u64, pier: framewake.Solid) -> bool {
+    if index >= c.solids.len() { return false }
+    let old = c.solids[index]
+    // Every rectangle is bounded before it enters the working copy.
+    let left = old.position.x
+    let right = left + old.size.x
+    let top = old.position.y
+    let dx = pier.position.x - left
+    let dy = pier.position.y - top
+    if c.spawn.y + c.size.y == top && c.spawn.x < right && c.spawn.x + c.size.x > left {
+        c.spawn = pair(c.spawn.x + dx, c.spawn.y + dy)
+        if !in_view(c.spawn, c.size) { return false }
+    }
+    if c.beacon.y == top && c.beacon.x >= left && c.beacon.x < right {
+        c.beacon = pair(c.beacon.x + dx, c.beacon.y + dy)
+        if !in_view(c.beacon, pair(1, 1)) { return false }
+    }
+    c.solids[index] = pier
+    true
+}
+
+priv fn apply_edit(mut doc: Document, row: [i32]) -> bool {
+    if row.len() < 2 { return false }
+    for n in row { if n < 0 { return false } }
+    let op = row[0]
+    let index = row[1].to_u64()
+    if op == 1 || op == 2 || op == 4 {
+        let at = if op == 1 { 2u64 } else { 1u64 }
+        if row.len() != at + 4 { return false }
+        let position = pair(row[at], row[at+1])
+        let size = pair(row[at+2], row[at+3])
+        if !in_view(position, size) { return false }
+        let pier = framewake.Solid { position, size }
+        if op == 1 { return replace_pier(mut doc.course, index, pier) }
+        if op == 2 {
+            if doc.course.solids.len() >= 128 { return false }
+            doc.course.solids.push(pier)
+        } else {
+            if size.x > 480 { return false }
+            doc.course.spawn = position
+            doc.course.size = size
+        }
+    } else if op == 3 {
+        let len = doc.course.solids.len()
+        if row.len() != 2 || index >= len { return false }
+        for i in index+1..len { doc.course.solids[i-1] = doc.course.solids[i] }
+        doc.course.solids.truncate(len-1)
+    } else if op == 5 {
+        if row.len() != 3 { return false }
+        let point = pair(row[1], row[2])
+        if !in_view(point, pair(1, 1)) { return false }
+        doc.course.beacon = point
+    } else if op == 6 {
+        if row.len() != 2 || row[1] == 0 || row[1] > 270 { return false }
+        doc.course.fall_y = row[1]
+    } else if op == 7 {
+        if row.len() != 3 { return false }
+        let value = row[2]
+        if index == 0 { doc.rules.speed = value }
+        else if index == 1 { doc.rules.gravity = value }
+        else if index == 2 { doc.rules.jump_speed = value }
+        else if index == 3 { doc.rules.grace = value.to_u32() }
+        else if index == 4 { doc.rules.buffer = value.to_u32() }
+        else { return false }
+        return valid_rules(doc.rules)
+    } else if op == 8 {
+        if row.len() != 3 || index > doc.inputs.len() || index >= 36_000 || row[2] > 7 { return false }
+        let mask = row[2]
+        let buttons = framewake.Buttons {
+            left: (mask & 1) != 0, right: (mask & 2) != 0, jump: (mask & 4) != 0
+        }
+        if index == doc.inputs.len() { doc.inputs.push(buttons) }
+        else { doc.inputs[index] = buttons }
+    } else if op == 9 {
+        if row.len() != 2 || index > doc.inputs.len() { return false }
+        doc.inputs.truncate(index)
+    } else { return false }
+    true
+}
+
+/// Apply the batch in order to a private copy. Only the finished course
+/// needs support, so an edit may remove a pier before adding its replacement.
+pub fn Document.edited(doc: Document, patch: str) -> Option<Document> {
+    if patch.len() > 65_536 || !patch_fields(patch) { return .None }
+    let .Ok(p) = try std.json.decode<Patch>(patch) else { return .None }
+    if p.version != 1 || p.edits.len() > 256 || !doc.valid() { return .None }
+    let copy = doc.clone()
+    for row in p.edits {
+        if !apply_edit(mut copy, row) { return .None }
+    }
+    if !copy.valid() { return .None }
+    .Some(move copy)
+}
