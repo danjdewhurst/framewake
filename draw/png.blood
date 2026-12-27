@@ -1,0 +1,155 @@
+namespace draw
+
+/// Straight RGBA8 pixels in top-to-bottom row order, red in the low byte.
+pub struct Image {
+    pub width: i32
+    pub height: i32
+    pub pixels: Vec<u32>
+}
+
+// Keep even a caller-supplied unlimited budget within 32-bit address space.
+// A one-pixel-wide RGBA image needs up to five inflated bytes per pixel.
+priv const PNG_MAX_PIXELS: u64 = 16777216
+priv const PNG_MAX_BYTES: u64 = 134217728
+
+priv fn write_chunk(mut out: std.bytes.Bytes, kind: [u8], data: [u8]) {
+    out.push_u32_be(data.len().to_u32())
+    let start = out.len()
+    out.push_bytes(kind)
+    out.push_bytes(data)
+    let crc = std.hash.crc32(out.view_of()[start..])
+    out.push_u32_be(crc)
+}
+
+/// Encode a tightly packed frame as noninterlaced RGBA8, up to 2^24 pixels.
+/// Preserve RGB even where alpha is zero.
+pub fn encode_png(width: i32, height: i32, pixels: [u32]) -> Option<Vec<u8>> {
+    if !valid(width, height, pixels.len()) || pixels.len() > PNG_MAX_PIXELS { return .None }
+    let header = std.bytes.Bytes.new()
+    header.push_u32_be(width.to_u32())
+    header.push_u32_be(height.to_u32())
+    header.push_bytes([8, 6, 0, 0, 0])
+
+    let raw = std.bytes.Bytes.with_capacity(pixels.len() * 4 + height.to_u64())
+    for y in 0u64..height.to_u64() {
+        raw.push_byte(0)
+        let start = y * width.to_u64()
+        for x in start..start + width.to_u64() {
+            raw.push_u32_le(pixels[x])
+        }
+    }
+    let data = std.compress.deflate.deflate_zlib(raw.view_of())
+    let out = std.bytes.Bytes.with_capacity(57 + data.len())
+    out.push_u64_be(0x89504e470d0a1a0a)
+    write_chunk(mut out, b"IHDR", header.view_of())
+    write_chunk(mut out, b"IDAT", data.view_of())
+    write_chunk(mut out, b"IEND", b"")
+    .Some(out.into_vec())
+}
+
+// Return the type and payload together, excluding length and CRC.
+priv fn read_chunk(bytes: [u8], mut at: u64) -> Option<[u8]> {
+    if bytes.len() - at < 12 { return .None }
+    let length = std.bytes.load_u32_be(bytes, at).to_u64()
+    if length > bytes.len() - at - 12 { return .None }
+    let end = at + 8 + length
+    let chunk = bytes[at + 4..end]
+    if std.hash.crc32(chunk) != std.bytes.load_u32_be(bytes, end) { return .None }
+    for c in chunk[..4] {
+        if !(c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z') { return .None }
+    }
+    // PNG reserves the third letter for uppercase names.
+    if chunk[2] >= 'a' { return .None }
+    at = end + 4
+    .Some(chunk)
+}
+
+priv fn paeth(a: i32, b: i32, c: i32) -> i32 {
+    let p = a + b - c
+    let left = (p - a).abs()
+    let up = (p - b).abs()
+    let corner = (p - c).abs()
+    if left <= up && left <= corner { a } else if up <= corner { b } else { c }
+}
+
+priv fn unpack_rows(mut raw: [u8], width: u64, height: u64, channels: u64) -> Option<Vec<u32>> {
+    let stride = width * channels + 1
+    let pixels = Vec.with_capacity<u32>(width * height)
+    for y in 0u64..height {
+        let filter = raw[y * stride]
+        if filter > 4 { return .None }
+        let start = y * stride + 1
+        if filter != 0 {
+            for i in start..start + stride - 1 {
+                let a = if i >= start + channels { raw[i - channels].to_i32() } else { 0 }
+                let b = if y > 0 { raw[i - stride].to_i32() } else { 0 }
+                let predictor = match filter {
+                    1 => a,
+                    2 => b,
+                    3 => (a + b) / 2,
+                    _ => {
+                        let c = if y > 0 && i >= start + channels { raw[i - stride - channels].to_i32() } else { 0 }
+                        paeth(a, b, c)
+                    }
+                }
+                raw[i] = ((raw[i].to_i32() + predictor) & 255).to_u8()
+            }
+        }
+        for x in 0u64..width {
+            let i = start + x * channels
+            let alpha = if channels == 4 { raw[i + 3] } else { 255 }
+            pixels.push(rgba(raw[i], raw[i + 1], raw[i + 2], alpha))
+        }
+    }
+    .Some(pixels)
+}
+
+/// Decode noninterlaced RGBA8 or opaque RGB8. Reject tRNS and ignore ancillary
+/// metadata, including colour profiles. Limit input to 128 MiB and output to
+/// the smaller of max_pixels and 2^24 pixels.
+pub fn decode_png(bytes: [u8], max_pixels: u64) -> Option<Image> {
+    if bytes.len() < 8 || bytes.len() > PNG_MAX_BYTES ||
+       std.bytes.load_u64_be(bytes, 0) != 0x89504e470d0a1a0a { return .None }
+    let at = 8u64
+    let header = read_chunk(bytes, mut at)?
+    if header.len() != 17 || std.bytes.cmp(header[..4], b"IHDR") != .Equal ||
+       header[12] != 8 || (header[13] != 6 && header[13] != 2) ||
+       header[14] != 0 || header[15] != 0 || header[16] != 0 { return .None }
+    let width = std.bytes.load_u32_be(header, 4).to_u64()
+    let height = std.bytes.load_u32_be(header, 8).to_u64()
+    let count = width * height
+    if count == 0 || count > max_pixels || count > PNG_MAX_PIXELS { return .None }
+    let channels = if header[13] == 6 { 4u64 } else { 3u64 }
+
+    let data = std.bytes.Bytes.new()
+    let palette = false
+    let started = false
+    // All IDAT chunks must be consecutive, including empty ones.
+    let ended = false
+    while true {
+        let chunk = read_chunk(bytes, mut at)?
+        let kind = chunk[..4]
+        if std.bytes.cmp(kind, b"IDAT") == .Equal {
+            if ended { return .None }
+            started = true
+            data.push_bytes(chunk[4..])
+        } else if std.bytes.cmp(kind, b"IEND") == .Equal {
+            if chunk.len() != 4 || at != bytes.len() || data.is_empty() { return .None }
+            break
+        } else if std.bytes.cmp(kind, b"PLTE") == .Equal {
+            let n = chunk.len() - 4
+            if palette || started || n == 0 || n > 768 || n % 3 != 0 { return .None }
+            palette = true
+        } else {
+            if kind[0] < 'a' || std.bytes.cmp(kind, b"tRNS") == .Equal { return .None }
+            if started { ended = true }
+        }
+    }
+
+    let expected = count * channels + height
+    let options = std.compress.deflate.Options { max_out: expected }
+    let .Ok(raw) = try std.compress.deflate.inflate_zlib(data.view_of(), options) else { return .None }
+    if raw.len() != expected { return .None }
+    let pixels = unpack_rows(mut raw.view_of_mut(), width, height, channels)?
+    .Some(Image { width: width.to_i32(), height: height.to_i32(), pixels })
+}
