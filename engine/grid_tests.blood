@@ -75,19 +75,22 @@ fn downhill(d: [u64], i: u64) -> Option<Vec2> {
 test "grid distances and steps match relaxation for every three by three maze" {
     let .Some(g) = Grid.new(3, 3) else { assert false; return }
     let d = Vec.filled(9, 9u64)
+    let open = Vec.filled(9, false)
     for mask in 0u64..512 {
         let walls = mask
         for i in 0u64..9 {
+            open[i] = walls % 2 == 0
             assert g.set_blocked(square(i), walls % 2 == 1)
             walls /= 2
         }
+        for i in 0u64..9 { assert g.passable(square(i)) == open[i] }
         for goal in 0u64..9 {
-            assert g.route_to(square(goal)) == g.passable(square(goal))
+            assert g.route_to(square(goal)) == open[goal]
             for i in 0u64..9 { d[i] = 9 }
-            if g.passable(square(goal)) { d[goal] = 0 }
+            if open[goal] { d[goal] = 0 }
             for _ in 0u64..8 {
                 for i in 0u64..9 {
-                    if !g.passable(square(i)) { continue }
+                    if !open[i] { continue }
                     if i >= 3 && d[i-3]+1 < d[i] { d[i] = d[i-3]+1 }
                     if i < 6 && d[i+3]+1 < d[i] { d[i] = d[i+3]+1 }
                     if i % 3 != 0 && d[i-1]+1 < d[i] { d[i] = d[i-1]+1 }
