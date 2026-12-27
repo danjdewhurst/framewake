@@ -1,0 +1,6 @@
+Package {
+    name: "crossing"
+    entry: "crossing.main"
+    deps: [Dep { name: "framewake" }]
+    caps: [.Stdio]
+}

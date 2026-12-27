@@ -1,0 +1,74 @@
+namespace framewake
+
+/// Top-left position and positive size. Right and bottom edges are exclusive.
+/// Y increases downwards. Solids may overlap one another.
+@derive(Copy, Eq)
+pub struct Solid { pub position: Vec2, pub size: Vec2 }
+
+/// Apply velocity for one World.step. Contacts describe the final pose, even
+/// at rest. A corner alone is not a contact. A wall can be on either side.
+@derive(Copy, Eq)
+pub struct PlatformMotion {
+    pub velocity: Vec2
+    pub grounded: bool = false
+    pub ceiling: bool = false
+    pub wall: bool = false
+}
+
+// Only the origin is constrained to the i32 grid. Widen before computing
+// exclusive ends and gaps, which can exceed either coordinate limit.
+@derive(Copy)
+priv struct Span { lo: i64, hi: i64 }
+
+priv fn span(origin: i32, size: i32) -> Span {
+    Span { lo: origin.to_i64(), hi: origin.to_i64() + size.to_i64() }
+}
+
+priv fn Span.overlaps(a: Span, b: Span) -> bool { a.lo < b.hi && b.lo < a.hi }
+
+// The spans start disjoint. Each solid can only shorten the current sweep.
+priv fn Span.clip(a: Span, b: Span, delta: i64) -> i64 {
+    if a.hi <= b.lo { return std.num.min(delta, b.lo - a.hi) }
+    std.num.max(delta, b.hi - a.lo)
+}
+
+/// Sweep X, then Y from the resolved X. Reject nonpositive dimensions and
+/// initial penetration. Clamp motion like Vec2.plus. Grid limits are not solids.
+pub fn platform_motion(position: Vec2, size: Vec2, requested: Vec2, solids: [Solid]) -> Option<PlatformMotion> {
+    if size.x <= 0 || size.y <= 0 { return .None }
+    let target = position.plus(requested)
+    let x = span(position.x, size.x)
+    let y = span(position.y, size.y)
+    let dx = target.x.to_i64() - x.lo
+    let dy = target.y.to_i64() - y.lo
+    for s in solids {
+        if s.size.x <= 0 || s.size.y <= 0 { return .None }
+        if y.overlaps(span(s.position.y, s.size.y)) {
+            let other = span(s.position.x, s.size.x)
+            if x.overlaps(other) { return .None }
+            dx = x.clip(other, dx)
+        }
+    }
+
+    let end_x = Span { lo: x.lo + dx, hi: x.hi + dx }
+    for s in solids {
+        if end_x.overlaps(span(s.position.x, s.size.x)) {
+            dy = y.clip(span(s.position.y, s.size.y), dy)
+        }
+    }
+
+    let end_y = Span { lo: y.lo + dy, hi: y.hi + dy }
+    let result = PlatformMotion { velocity: Vec2 { x: dx.to_i32(), y: dy.to_i32() } }
+    for s in solids {
+        let sx = span(s.position.x, s.size.x)
+        let sy = span(s.position.y, s.size.y)
+        if end_x.overlaps(sx) {
+            if end_y.hi == sy.lo { result.grounded = true }
+            if end_y.lo == sy.hi { result.ceiling = true }
+        }
+        if end_y.overlaps(sy) && (end_x.hi == sx.lo || end_x.lo == sx.hi) {
+            result.wall = true
+        }
+    }
+    .Some(result)
+}

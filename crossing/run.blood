@@ -1,0 +1,105 @@
+namespace crossing
+
+@derive(Copy, Eq, Show)
+pub enum Outcome { Playing, Fell, Arrived }
+
+/// Entry n holds the state at boundary n and the input that produced it.
+/// Entry zero has neutral input. The controller includes pending jump state.
+@derive(Copy, Eq)
+pub struct Sample {
+    pub position: framewake.Vec2
+    pub controller: framewake.Controller
+    pub buttons: framewake.Buttons
+    pub outcome: Outcome
+}
+
+/// Raw player input is separate from resolved World velocities. Applying a
+/// different movement rule to the same buttons must run collision again.
+pub struct Run {
+    priv course: Course
+    priv rules: framewake.Movement
+    priv actor: framewake.Entity
+    priv timeline: framewake.Timeline
+    priv samples: Vec<Sample>
+    priv limit: u64
+}
+
+priv fn valid(rules: framewake.Movement) -> bool {
+    rules.speed > 0 && rules.gravity > 0 && rules.jump_speed > 0
+}
+
+pub fn Run.start(move course: Course, rules: framewake.Movement, limit: u64) -> Option<Run> {
+    if !valid(rules) || limit > 36_000 || course.spawn.y >= course.fall_y { return .None }
+    let .Some(controller) = framewake.Controller.start(course.spawn, course.size, course.solids) else { return .None }
+    let world = framewake.World.new(1)
+    let .Some(actor) = world.spawn(course.spawn, .None) else { return .None }
+    let samples: Vec<Sample> = Vec.with_capacity(limit + 1)
+    samples.push(Sample { position: course.spawn, controller, buttons: framewake.Buttons {}, outcome: .Playing })
+    .Some(Run {
+        course: move course, rules, actor, timeline: framewake.Timeline.start(move world, limit)
+        samples: move samples, limit
+    })
+}
+
+pub fn Run.ticks(r: Run) -> u64 { r.timeline.world().ticks() }
+pub fn Run.history(r: Run) -> [Sample] { r.samples.view_of() }
+pub fn Run.current(r: Run) -> Sample { r.samples[r.ticks()] }
+pub fn Run.timeline(r: Run) -> view framewake.Timeline { r.timeline }
+
+priv fn Course.outcome(level: Course, p: framewake.Vec2, grounded: bool) -> Outcome {
+    if p.y >= level.fall_y { return .Fell }
+    let beacon = level.beacon
+    if grounded && p.y.to_i64() + level.size.y.to_i64() == beacon.y.to_i64() &&
+       p.x <= beacon.x && p.x.to_i64() + level.size.x.to_i64() > beacon.x.to_i64() {
+        return .Arrived
+    }
+    .Playing
+}
+
+pub fn Run.step(mut r: Run, buttons: framewake.Buttons) -> bool {
+    let tick = r.ticks()
+    let prev = r.current()
+    if tick == r.limit || prev.outcome != .Playing { return false }
+    let .Some(controller) = prev.controller.resolve(prev.position, r.course.size, r.course.solids, r.rules, buttons)
+        else { return false }
+    let change = framewake.Change { tick, entity: r.actor, velocity: .Some(controller.motion.velocity) }
+    if !r.timeline.record(change) || !r.timeline.step() { return false }
+    let .Some(position) = r.timeline.world().position(r.actor) else { return false }
+    let outcome = r.course.outcome(position, controller.motion.grounded)
+    r.samples.push(Sample { position, controller, buttons, outcome })
+    true
+}
+
+/// Keep history through the selected boundary. The next tick uses new rules.
+/// All changes happen on an independent branch, including the retry itself.
+pub fn Run.branch(r: Run, boundary: u64, rules: framewake.Movement) -> Option<Run> {
+    if !valid(rules) || boundary > r.ticks() { return .None }
+    let .Some(timeline) = r.timeline.branch(boundary) else { return .None }
+    let empty: Vec<framewake.Change> = []
+    if !timeline.replace_future(empty) { return .None }
+    let samples: Vec<Sample> = Vec.with_capacity(r.limit + 1)
+    for i in 0..=boundary { samples.push(r.samples[i]) }
+    .Some(Run {
+        course: r.course.clone(), rules, actor: r.actor, timeline: move timeline
+        samples: move samples, limit: r.limit
+    })
+}
+
+pub fn Run.retry(r: Run, boundary: u64, rules: framewake.Movement) -> Option<Run> {
+    let .Some(branch) = r.branch(boundary, rules) else { return .None }
+    while branch.ticks() < r.ticks() && branch.current().outcome == .Playing {
+        if !branch.step(r.samples[branch.ticks()+1].buttons) { return .None }
+    }
+    .Some(move branch)
+}
+
+/// Tick of the first walk off a ledge. A deliberate jump does not count.
+pub fn Run.first_slip(r: Run) -> Option<u64> {
+    for tick in 0..r.ticks() {
+        let next = r.samples[tick+1].controller
+        if r.samples[tick].controller.motion.grounded && !next.motion.grounded && !next.jumped {
+            return .Some(tick)
+        }
+    }
+    .None
+}
