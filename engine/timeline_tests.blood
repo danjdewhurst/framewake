@@ -1,0 +1,109 @@
+namespace framewake
+
+fn course(id: Entity, tick: u64, x: i32, y: i32) -> Change {
+    Change { tick, entity: id, velocity: .Some(xy(x, y)) }
+}
+
+test "flight forks before the turn and verifies every completed tick" {
+    provide { std.tasks.PoolTasks } {
+        let world = World.new(1)
+        let .Some(id) = world.spawn(Vec2 {}, .None) else { assert false; return }
+        let route = Timeline.start(move world, 2)
+        assert route.record(course(id, 0, 2, 0))
+        assert route.record(course(id, 45, 0, 3))
+        assert route.advance(1_000_000_001, 45) == 45
+        let resumed = route.fork()
+        let parallel = route.fork()
+        assert route.world().ticks() == 45 && route.world().position(id) == .Some(xy(90, 0))
+        assert resumed.advance(0, 100) == 15 && route.advance(0, 100) == 15
+        assert route.advance(16_666_666, 2) == 1 && resumed.advance(16_666_666, 2) == 1
+        for _ in 61u64..120 { assert resumed.step() && route.step() }
+        let .Some(replay) = route.branch(45) else { assert false; return }
+        assert replay.advance(0, 99) == 0
+        let alternative = replay.fork()
+        let later: Vec<Change> = [course(id, 60, 0, 3)]
+        assert alternative.replace_future(later.view_of())
+        for _ in 45u64..120 {
+            assert replay.step() && parallel.step_parallel() && alternative.step()
+            assert replay.world().difference(parallel.world()) is .None
+        }
+        assert route.world().position(id) == .Some(xy(90, 225))
+        assert alternative.world().position(id) == .Some(xy(120, 180))
+        assert route.world().difference(resumed.world()) is .None
+        assert route.world().difference(replay.world()) is .None
+        assert route.compare(replay, 45, 120) == .Matched { first: 45, through: 120 }
+        assert route.compare(alternative, 45, 120) ==
+            .Diverged { boundary: 46, difference: Difference { field: .PositionX, slot: .Some(0) } }
+    }
+}
+
+test "replay catches intermediate divergence even when the last worlds match" {
+    let w = World.new(1)
+    let .Some(id) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let a = Timeline.start(move w, 3)
+    let b = a.fork()
+    assert a.record(course(id, 0, 2, 0))
+    assert a.record(course(id, 1, -2, 0))
+    assert a.record(Change { tick: 2, entity: id, velocity: .None })
+    for _ in 0u64..3 { assert a.step() && b.step() }
+    assert a.world().difference(b.world()) is .None
+    assert a.compare(b, 0, 3) == .Diverged { boundary: 1, difference: Difference { field: .PositionX, slot: .Some(0) } }
+    assert b.compare(a, 2, 3) == .Diverged { boundary: 2, difference: Difference { field: .VelocityMembership, slot: .Some(0) } }
+    assert a.compare(b, 3, 3) == .Matched { first: 3, through: 3 }
+    assert a.compare(b, 4, 3) is .Unavailable && b.compare(a, 0, 4) is .Unavailable
+}
+
+test "timeline edits reject stale, out of order and oversized batches atomically" {
+    let w = World.new(1)
+    let .Some(old) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    assert w.despawn(old)
+    let .Some(id) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    w.step()
+    let t = Timeline.start(move w, 3)
+    assert t.branch(0) is .None && t.branch(2) is .None && t.compare(t, 0, 1) is .Unavailable
+    assert !t.record(course(old, 1, 0, 0)) && !t.record(course(id, 0, 1, 1))
+    assert !t.record(course(id, std.u64.MAX, 1, 1))
+    assert t.record(course(id, 1, 2, 0)) && t.step()
+    assert t.record(course(id, 3, 6, 5))
+    assert !t.record(course(id, 2, 0, 0))
+    let good = course(id, 2, 5, 5)
+    let bad_handle: Vec<Change> = [good, course(old, 3, 0, 0)]
+    let bad_order: Vec<Change> = [course(id, 3, 0, 0), good]
+    let too_many: Vec<Change> = [good, good, good]
+    let late: Vec<Change> = [course(id, 1, 6, 6)]
+    assert !t.replace_future(bad_handle) && !t.replace_future(bad_order)
+    assert !t.replace_future(too_many) && !t.replace_future(late)
+    assert t.inputs().len == 2 && t.inputs()[1].tick == 3
+    assert t.step() && t.step() && t.world().position(id) == .Some(xy(10, 5))
+    assert t.record(course(id, 4, 1, 1)) && !t.record(course(id, 4, 2, 2))
+    let clear: Vec<Change> = []
+    assert t.replace_future(clear) && t.inputs().len == 2
+    assert t.step() && t.world().position(id) == .Some(xy(16, 10))
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn record_ticks(mut t: Timeline, id: Entity) -> bool {
+    for tick in 0u64..256 {
+        if !t.record(course(id, tick, 1, -1)) || !t.step() { return false }
+    }
+    true
+}
+
+test "recording into a reserved checkpoint needs no growth" {
+    let w = World.new(1)
+    let .Some(id) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let t = Timeline.start(move w, 256).fork()
+    assert record_ticks(mut t, id)
+    assert t.world().position(id) == .Some(xy(256, -256))
+}
+
+test "a timeline can end on the final representable boundary without wrapping" {
+    let w = World.new(0)
+    w.elapsed = std.u64.MAX - 1
+    let t = Timeline.start(move w, 0)
+    assert t.advance(1_000_000_000, 100) == 1
+    assert t.world().ticks() == std.u64.MAX && !t.step()
+    assert t.advance(0, 100) == 0
+    let .Some(end) = t.branch(std.u64.MAX) else { assert false; return }
+    assert end.compare(t, std.u64.MAX - 1, std.u64.MAX) is .Matched
+}

@@ -34,6 +34,7 @@ pub fn World.new(capacity: u64) -> World {
 }
 
 pub fn World.len(w: World) -> u64 { w.still.len() + w.moving.len() }
+pub fn World.capacity(w: World) -> u64 { w.limit }
 pub fn World.ticks(w: World) -> u64 { w.elapsed }
 
 fn World.locate(w: World, id: Entity) -> Option<Location> {
@@ -67,8 +68,20 @@ pub fn World.spawn(mut w: World, position: Vec2, velocity: Option<Vec2>) -> Opti
 
 pub fn World.position(w: World, id: Entity) -> Option<Vec2> {
     let .Some(loc) = w.locate(id) else { return .None }
-    if loc.moving { return .Some(w.moving[loc.row].body.position) }
-    .Some(w.still[loc.row].position)
+    .Some(w.position_at(loc))
+}
+
+fn World.position_at(w: World, loc: Location) -> Vec2 {
+    if loc.moving { return w.moving[loc.row].body.position }
+    w.still[loc.row].position
+}
+
+/// A stationary entity and a missing handle both return None. Use position
+/// to distinguish them. A moving entity can have zero velocity.
+pub fn World.velocity(w: World, id: Entity) -> Option<Vec2> {
+    let .Some(loc) = w.locate(id) else { return .None }
+    if !loc.moving { return .None }
+    .Some(w.moving[loc.row].velocity)
 }
 
 // A live location proves its table is nonempty. Repair the displaced row's

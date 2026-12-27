@@ -1,0 +1,126 @@
+namespace framewake
+
+/// A recording owns its starting point and live world. Membership stays fixed
+/// so an accepted handle remains valid for the entire velocity log.
+pub struct Timeline {
+    priv origin: World
+    priv live: World
+    priv schedule: Schedule
+    priv clock: Clock
+    priv limit: u64
+}
+
+pub fn Timeline.start(move world: World, input_limit: u64) -> Timeline {
+    let origin = world.fork()
+    Timeline {
+        origin: move origin, live: move world, clock: Clock {}, limit: input_limit
+        schedule: Schedule { changes: Vec.with_capacity(input_limit) }
+    }
+}
+
+pub fn Timeline.world(t: Timeline) -> view World { t.live }
+pub fn Timeline.inputs(t: Timeline) -> [Change] { t.schedule.changes.view_of() }
+
+/// Queue one change without growing the log. A tick may have multiple writes.
+pub fn Timeline.record(mut t: Timeline, change: Change) -> bool {
+    let n = t.schedule.changes.len()
+    if n == t.limit || change.tick < t.live.ticks() || change.tick == std.u64.MAX { return false }
+    if n > 0 && change.tick < t.schedule.changes[n-1].tick { return false }
+    if t.live.position(change.entity) is .None { return false }
+    t.schedule.changes.push(change)
+    true
+}
+
+/// Validate the entire replacement before removing any pending input.
+/// The processed prefix is immutable. An empty replacement stops future writes.
+pub fn Timeline.replace_future(mut t: Timeline, changes: [Change]) -> bool {
+    if changes.len > t.limit - t.schedule.next { return false }
+    let earliest = t.live.ticks()
+    for change in changes {
+        if change.tick < earliest || change.tick == std.u64.MAX || t.live.position(change.entity) is .None {
+            return false
+        }
+        earliest = change.tick
+    }
+    t.schedule.changes.truncate(t.schedule.next)
+    for change in changes { t.schedule.changes.push(change) }
+    true
+}
+
+/// Step manually while paused. This does not spend the host's pending time.
+pub fn Timeline.step(mut t: Timeline) -> bool {
+    if t.live.ticks() == std.u64.MAX || !t.schedule.apply(mut t.live) { return false }
+    t.live.step()
+    true
+}
+
+pub fn Timeline.step_parallel(mut t: Timeline) -> bool needs { std.tasks.Tasks } {
+    if t.live.ticks() == std.u64.MAX || !t.schedule.apply(mut t.live) { return false }
+    t.live.step_parallel()
+    true
+}
+
+/// Spend only ticks that fit on the timeline. Record accepts only valid inputs
+/// and the world cannot be edited behind the schedule's back.
+pub fn Timeline.advance(mut t: Timeline, elapsed_ns: u64, limit: u64) -> u64 {
+    let count = t.clock.advance(elapsed_ns, std.num.min(limit, std.u64.MAX - t.live.ticks()))
+    for _ in 0..count { assert t.step() }
+    count
+}
+
+/// Checkpoints include unconsumed inputs, the cursor, debt and partial tick.
+pub fn Timeline.fork(t: Timeline) -> Timeline {
+    let changes: Vec<Change> = Vec.with_capacity(t.limit)
+    changes.append_copy(t.schedule.changes)
+    Timeline {
+        origin: t.origin.fork(), live: t.live.fork(), clock: t.clock, limit: t.limit
+        schedule: Schedule { changes: move changes, next: t.schedule.next }
+    }
+}
+
+/// Reconstruct a completed boundary. A historical branch keeps all inputs
+/// for replay and starts a fresh presentation clock. Use fork to resume live.
+pub fn Timeline.branch(t: Timeline, boundary: u64) -> Option<Timeline> {
+    if boundary < t.origin.ticks() || boundary > t.live.ticks() { return .None }
+    let branch = Timeline.start(t.origin.fork(), t.limit)
+    branch.schedule.changes.append_copy(t.schedule.changes)
+    while branch.live.ticks() < boundary {
+        if !branch.step() { return .None }
+    }
+    .Some(move branch)
+}
+
+@derive(Copy, Eq)
+pub enum Comparison {
+    Unavailable
+    Matched { first: u64, through: u64 }
+    Diverged { boundary: u64, difference: Difference }
+}
+
+/// Inspect the inclusive range of world states. Boundary n is the state
+/// *before* tick n. The clock, pending inputs and packed order are excluded.
+pub fn Timeline.compare(a: Timeline, b: Timeline, first: u64, through: u64) -> Comparison {
+    if first > through || through > a.live.ticks() || through > b.live.ticks() { return .Unavailable }
+    if first < a.origin.ticks() || first < b.origin.ticks() { return .Unavailable }
+    let left = a.origin.fork()
+    let right = b.origin.fork()
+    let i = 0u64
+    let j = 0u64
+    let boundary = first
+    while true {
+        while left.ticks() < boundary {
+            if !apply_tick(a.inputs(), mut i, mut left) { return .Unavailable }
+            left.step()
+        }
+        while right.ticks() < boundary {
+            if !apply_tick(b.inputs(), mut j, mut right) { return .Unavailable }
+            right.step()
+        }
+        if left.difference(right) is .Some(difference) {
+            return .Diverged { boundary, difference }
+        }
+        if boundary == through { break }
+        boundary += 1
+    }
+    .Matched { first, through }
+}

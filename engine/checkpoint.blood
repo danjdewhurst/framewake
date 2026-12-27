@@ -1,0 +1,60 @@
+namespace framewake
+
+/// Copy the allocation state so the same future spawns issue
+/// the same handles. Reserve both tables even when one is currently empty.
+pub fn World.fork(w: World) -> World {
+    let branch = World.new(w.limit)
+    branch.elapsed = w.elapsed
+    branch.slots.append_copy(w.slots)
+    branch.free.append_copy(w.free)
+    branch.still.append_copy(w.still)
+    branch.moving.append_copy(w.moving)
+    branch
+}
+
+@derive(Copy, Eq, Show)
+pub enum Field {
+    Tick, Capacity, Generation, Occupancy, PositionX, PositionY,
+    VelocityMembership, VelocityX, VelocityY, FreeOrder
+}
+
+/// Tick, capacity and the order of the free stack describe the whole world.
+@derive(Copy, Eq)
+pub struct Difference { pub field: Field, pub slot: Option<u64> = .None }
+
+/// Compare tick and capacity, then each slot in ascending order, then the
+/// free stack. Packed row indices and vacant slots' old table tags have no
+/// effect on simulation. Retired slots matter even when no entities are live.
+pub fn World.difference(a: World, b: World) -> Option<Difference> {
+    if a.elapsed != b.elapsed { return .Some(Difference { field: .Tick }) }
+    if a.limit != b.limit { return .Some(Difference { field: .Capacity }) }
+
+    let common = std.num.min(a.slots.len(), b.slots.len())
+    for i in 0u64..common {
+        let left = a.slots[i]
+        let right = b.slots[i]
+        let slot = Option.Some(i)
+        if left.generation != right.generation { return .Some(Difference { field: .Generation, slot }) }
+        if (left.row == a.limit) != (right.row == b.limit) {
+            return .Some(Difference { field: .Occupancy, slot })
+        }
+        if left.row == a.limit { continue }
+        let p = a.position_at(left)
+        let q = b.position_at(right)
+        if p.x != q.x { return .Some(Difference { field: .PositionX, slot }) }
+        if p.y != q.y { return .Some(Difference { field: .PositionY, slot }) }
+        if left.moving != right.moving { return .Some(Difference { field: .VelocityMembership, slot }) }
+        if left.moving {
+            let v = a.moving[left.row].velocity
+            let u = b.moving[right.row].velocity
+            if v.x != u.x { return .Some(Difference { field: .VelocityX, slot }) }
+            if v.y != u.y { return .Some(Difference { field: .VelocityY, slot }) }
+        }
+    }
+    // Occupancy distinguishes never-issued, vacant and live slots.
+    if a.slots.len() != b.slots.len() {
+        return .Some(Difference { field: .Occupancy, slot: .Some(common) })
+    }
+    if a.free != b.free { return .Some(Difference { field: .FreeOrder }) }
+    .None
+}

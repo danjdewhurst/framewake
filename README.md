@@ -4,13 +4,13 @@
 
 Framewake is a headless game engine written in [Blood](https://github.com/anomalyco/blood). The simulation advances 60 times per second, independently of how often the screen updates. Run it on one thread or split movement across workers.
 
-[Quick start](#quick-start) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
+[Quick start](#quick-start) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
-> **Early development.** Framewake runs a 2D simulation in the terminal. The API is experimental. Rendering, a visual editor and rewind are planned.
+> **Early development.** Framewake runs a 2D simulation in the terminal. The API is experimental. Rewind works in memory for velocity changes. Rendering and a visual editor are planned.
 
 ## Quick start
 
-The tested setup is **macOS on Apple Silicon** with Xcode Command Line Tools and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25).
+Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) with Clang. The current tests run on Linux x86-64. The original flight also ran on macOS on Apple Silicon with Xcode Command Line Tools.
 
 ```sh
 git clone https://github.com/danjdewhurst/framewake.git
@@ -28,6 +28,25 @@ The [flight example](example/main.blood) runs the same two-second route six time
 
 Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The example exits with an error until you update the expected position too.
 
+## Rewind a flight
+
+Run `blood run flight.rewind.main --release`. The [rewind example](example/rewind.blood) returns to the moment before the turn and flies the same route. On an independent branch, it delays the turn by 15 ticks.
+
+```text
+Original replay matched at boundaries 45 through 120
+First difference after tick 45 | slot 0 | Field.PositionX
+Original (90, 225) | Later turn (120, 180)
+```
+
+A boundary counts completed ticks. At boundary 45, tick 45 has yet to run. The first changed state is boundary 46.
+
+- Start a `Timeline` with a world and a maximum number of velocity changes. Record changes in tick order. A full log, a stale handle or a late change returns `false` without appending. The population stays fixed while recording.
+- Use `fork()` at a pause to copy the world, input cursor, queued changes, clock debt and partial tick. Use `branch(boundary)` to reconstruct an earlier state from the start and keep the original inputs. A historical branch starts with a fresh clock.
+- Call `replace_future` on a branch to replace all unprocessed changes. It validates the whole batch before committing. Discard the branch to undo the experiment.
+- Call `compare(other, first, through)` to replay both logs serially and compare every world boundary in the inclusive interval. A missing boundary gives `Unavailable`. The result covers the reconstructed worlds. It cannot certify previous worker execution, host timing or unrecorded external state.
+
+Forks copy storage up to the reserved capacity. Reconstructing a branch replays from the initial world. Keep these operations outside the frame budget for large worlds.
+
 ## Engine guide
 
 | Part | What it does |
@@ -35,6 +54,8 @@ Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The e
 | [Clock](engine/clock.blood) | Converts elapsed nanoseconds to whole ticks. Caps catch-up work and keeps the remaining time for the next call. |
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
 | [Schedule](engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
+| [Checkpoints](engine/checkpoint.blood) | Copies allocation state and entity data. Compares slots in stable order, independent of packed rows. |
+| [Timeline](engine/timeline.blood) | Records velocity changes, forks runs and finds the first different field in a replay. |
 | [Math](engine/math.blood) | Adds integer vectors and clamps each coordinate at the signed 32-bit limits. |
 
 Keep handles and schedules with the world that created them. Different worlds can issue identical handles. Supply changes in tick order, starting at zero. Within a tick, the last change to an entity wins. Stop before stepping if the batch fails.
@@ -47,6 +68,7 @@ The engine currently supports two fixed component layouts. Serial and parallel s
 blood check
 blood lint
 blood test --engine native
+blood run flight.rewind.main --release
 BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS=4 blood test --engine native --release
 BLOOD_THREADS=4 blood run movement.main --release
 ```
@@ -57,7 +79,6 @@ The [benchmark](bench/main.blood) compares the production step with a serial pac
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Next** — Record inputs and checkpoints. Find the first tick and field where two runs disagree.
 - **Playable worlds** — Add rendering, controls, physics and audio.
 - **Development tools** — Edit scenes, import assets and reload code while the game runs. Expose the same operations to people and coding agents.
 

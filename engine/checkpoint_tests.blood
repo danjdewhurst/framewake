@@ -1,0 +1,112 @@
+namespace framewake
+
+test "empty checkpoints preserve tick, capacity and storage for future changes" {
+    let empty = World.new(0)
+    empty.step()
+    let full = empty.fork()
+    assert full.ticks() == 1 && full.capacity() == 0
+    assert full.spawn(xy(0, 0), .None) is .None
+    assert empty.difference(full) is .None
+
+    let branch = World.new(17).fork()
+    assert branch.difference(empty) == .Some(Difference { field: .Tick })
+    branch.step()
+    assert empty.difference(branch) == .Some(Difference { field: .Capacity })
+    // Vec.cap reports length in the VM. Only native tests can check spare space.
+    if std.perf.steps() == 0 {
+        assert branch.slots.cap() >= 17 && branch.free.cap() >= 17
+        assert branch.still.cap() >= 17 && branch.moving.cap() >= 17
+    }
+}
+
+test "fork preserves holes, stale handles, future spawns and independent tables" {
+    let w = World.new(5)
+    let .Some(a) = w.spawn(xy(1, 2), .Some(xy(2, 3))) else { assert false; return }
+    let .Some(b) = w.spawn(xy(0, 1), .None) else { assert false; return }
+    let .Some(c) = w.spawn(xy(0, 2), .Some(xy(0, 0))) else { assert false; return }
+    let .Some(d) = w.spawn(xy(0, 3), .None) else { assert false; return }
+    w.step()
+    assert w.despawn(c) && w.despawn(b)
+    let branch = w.fork()
+    assert branch.difference(w) is .None && branch.len() == 2
+    assert branch.position(a) == .Some(xy(3, 5)) && branch.velocity(a) == .Some(xy(2, 3))
+    assert branch.position(d) == .Some(xy(0, 3)) && branch.velocity(d) is .None
+    assert branch.position(c) is .None && branch.velocity(c) is .None
+    for i in 0..3 {
+        let .Some(id) = branch.spawn(xy(4, 5), .None) else { assert false; return }
+        assert id != b && id != c && w.position(id) is .None
+        assert w.spawn(xy(4, 5), .None) == .Some(id)
+        assert w.difference(branch) is .None
+    }
+    assert branch.spawn(xy(0, 0), .None) is .None
+    assert !branch.despawn(b) && !branch.set_velocity(c, .Some(xy(1, 1)))
+    let saved = branch.fork()
+    assert saved.position(b) is .None && saved.velocity(c) is .None
+    assert saved.difference(w) is .None
+    assert branch.set_velocity(a, .Some(xy(9, 9))) && branch.despawn(d)
+    branch.step()
+    assert branch.position(a) == .Some(xy(12, 14))
+    assert w.difference(saved) is .None
+    assert w.despawn(a)
+    assert saved.position(a) == .Some(xy(3, 5)) && saved.position(d) == .Some(xy(0, 3))
+}
+
+test "difference compares slot values in order and ignores packed row order" {
+    let a = World.new(2)
+    let .Some(first) = a.spawn(xy(1, 2), .None) else { assert false; return }
+    let .Some(second) = a.spawn(xy(3, 4), .None) else { assert false; return }
+    let b = a.fork()
+    assert b.set_velocity(first, .Some(xy(0, 0)))
+    assert b.velocity(first) == .Some(xy(0, 0))
+    assert a.difference(b) == .Some(Difference { field: .VelocityMembership, slot: .Some(0) })
+    assert b.set_velocity(first, .None)
+    assert a.difference(b) is .None
+    assert a.set_velocity(first, .Some(xy(1, 2))) && a.set_velocity(second, .Some(xy(1, 2)))
+    assert b.set_velocity(second, .Some(xy(1, 2))) && b.set_velocity(first, .Some(xy(1, 2)))
+    assert a.difference(b) is .None
+    assert b.despawn(second)
+    assert a.difference(b) == .Some(Difference { field: .Generation, slot: .Some(1) })
+    assert b.set_velocity(first, .Some(xy(3, 4)))
+    assert a.difference(b) == .Some(Difference { field: .VelocityX, slot: .Some(0) })
+    assert b.set_velocity(first, .Some(xy(1, 4)))
+    assert a.difference(b) == .Some(Difference { field: .VelocityY, slot: .Some(0) })
+    a.step()
+    b.step()
+    assert a.difference(b) == .Some(Difference { field: .PositionY, slot: .Some(0) })
+    assert b.set_velocity(first, .Some(xy(5, 6)))
+    a.step()
+    b.step()
+    assert a.difference(b) == .Some(Difference { field: .PositionX, slot: .Some(0) })
+}
+
+test "free order matters even when all slots are vacant" {
+    let a = World.new(2)
+    let .Some(first) = a.spawn(xy(0, 0), .None) else { assert false; return }
+    let b = a.fork()
+    let .Some(second) = a.spawn(xy(0, 0), .None) else { assert false; return }
+    assert a.difference(b) == .Some(Difference { field: .Occupancy, slot: .Some(1) })
+    assert b.spawn(xy(0, 0), .Some(xy(1, 1))) == .Some(second)
+    assert a.despawn(first) && a.despawn(second)
+    assert b.despawn(second) && b.despawn(first)
+    assert a.difference(b) == .Some(Difference { field: .FreeOrder })
+    assert a.spawn(xy(0, 0), .None) != b.spawn(xy(0, 0), .None)
+}
+
+test "a fork distinguishes a reusable last generation from a retired slot" {
+    let w = World.new(1)
+    assert w.spawn(xy(0, 0), .None) is .Some
+    // Reach the wrap boundary without cycling through every generation.
+    w.slots[0].generation = std.u64.MAX - 1
+    assert w.despawn(Entity { slot: 0, generation: std.u64.MAX - 1 })
+    let branch = w.fork()
+    let .Some(last) = branch.spawn(xy(1, 2), .Some(xy(1, 1))) else { assert false; return }
+    assert w.difference(branch) == .Some(Difference { field: .Occupancy, slot: .Some(0) })
+    assert branch.despawn(last)
+    let retired = branch.fork()
+    assert retired.spawn(xy(0, 0), .None) is .None
+    assert retired.velocity(last) is .None && retired.position(last) is .None
+    assert w.difference(retired) == .Some(Difference { field: .FreeOrder })
+    assert w.spawn(xy(0, 0), .None) == .Some(last)
+    assert w.despawn(last)
+    assert w.difference(retired) is .None
+}
