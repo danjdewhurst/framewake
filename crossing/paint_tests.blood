@@ -32,3 +32,20 @@ test "the renderer rejects an invalid target before drawing" {
     assert !level.paint(run.current(), 0, mut small)
     assert small == [1, 2, 3]
 }
+
+test "edited body footprints and wide piers render inside the viewport" {
+    let level = Course.harbour()
+    level.spawn = framewake.Vec2 { x: 12_000, y: 180 }
+    level.size = framewake.Vec2 { x: 32, y: 20 }
+    level.solids = [framewake.Solid {
+        position: framewake.Vec2 { y: 200 }, size: framewake.Vec2 { x: 16_384, y: 70 }
+    }]
+    level.beacon = framewake.Vec2 { x: 16_300, y: 200 }
+    let .Some(run) = Run.start(level.clone(), movement(0), 0) else { assert false; return }
+    let pixels = Vec.filled<u32>(480*270, 0)
+    assert draw_frame(level, run.current(), 0, mut pixels)
+    let color = draw.rgba(19, 21, 46, 255)
+    assert pixels[180*480+154] == color && pixels[199*480+185] == color
+    assert pixels[200*480+185] != color && pixels[199*480+186] != color
+    assert pixels[188*480+183] == draw.rgba(115, 245, 250, 255)
+}
