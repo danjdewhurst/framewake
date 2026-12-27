@@ -48,6 +48,8 @@ test "edited body footprints and wide piers render inside the viewport" {
     assert pixels[180*480+154] == color && pixels[199*480+185] == color
     assert pixels[200*480+185] != color && pixels[199*480+186] != color
     assert pixels[188*480+183] == draw.rgba(115, 245, 250, 255)
+    let rib = draw.rgba(27, 32, 61, 255)
+    assert pixels[210*480] == rib && pixels[210*480+479] == rib
 }
 
 test "a two by three custom courier does not extend through its support" {
@@ -67,4 +69,21 @@ test "a two by three custom courier does not extend through its support" {
         assert pixels[y*480+7] != color && pixels[y*480+10] != color
     }
     assert pixels[13*480+8] != color && pixels[13*480+9] != color
+}
+
+test "bodies wider and taller than the view keep their visible edges" {
+    let level = Course.harbour()
+    let pixels = Vec.filled<u32>(480*270, 0)
+    let color = draw.rgba(255, 88, 72, 255)
+    level.spawn = framewake.Vec2 { x: -481, y: 184 }
+    level.size = framewake.Vec2 { x: 500, y: 16 }
+    let .Some(horizontal) = Run.start(level.clone(), movement(0), 0) else { assert false; return }
+    assert draw_frame(level, horizontal.current(), 0, mut pixels)
+    assert pixels[184*480] == color && pixels[199*480+18] == color && pixels[184*480+19] != color
+
+    level.spawn = framewake.Vec2 { x: 48, y: -300 }
+    level.size = framewake.Vec2 { x: 16, y: 500 }
+    let .Some(vertical) = Run.start(level.clone(), movement(0), 0) else { assert false; return }
+    assert draw_frame(level, vertical.current(), 0, mut pixels)
+    assert pixels[48] == color && pixels[199*480+63] == color && pixels[200*480+48] != color
 }

@@ -157,12 +157,14 @@ pub fn Course.paint(c: Course, sample: Sample, tick: u64, mut pixels: [u32]) -> 
     if c.size != (framewake.Vec2 { x: 12, y: 16 }) {
         // Use a box drone for custom dimensions. Its silhouette matches the
         // collision bounds even for a one-pixel platforming experiment.
-        if x >= -480 && x < 480 && y >= -270 && y < 270 {
+        let w = c.size.x
+        let h = c.size.y
+        // A body can be larger than the view. Intersect in i64 before
+        // narrowing the origin and let the rasterizer clip the full bounds.
+        if x < 480 && x+w.to_i64() > 0 && y < 270 && y.to_i64()+h.to_i64() > 0 {
             let left = x.to_i32()
-            let w = std.num.clamp(c.size.x, 1, 480)
-            let h = std.num.clamp(c.size.y, 1, 270)
             box(mut pixels, left, y, w, h, 0xff5848)
-            if w >= 6 && h >= 6 {
+            if w >= 6 && w <= 480 && h >= 6 && h <= 270 {
                 box(mut pixels, left, y, w, h, 0x13152e)
                 box(mut pixels, left+1, y+1, w-2, h-2, 0xe24748)
                 box(mut pixels, left+1, y+1, w-2, h/3, 0xfff3d5)
