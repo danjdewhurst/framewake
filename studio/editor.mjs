@@ -81,30 +81,32 @@ async function startStudio() {
         }
     }
     function changed(reason) {
-        const {live, tick, run, playing} = player
+        const {live, tick, run, playing, armed} = player
         if (reason === "load") configure()
         if (live) {
             const ended = player.ended()
             const status = ended ? ["Time limit", "Overboard", "Arrived"][run.at(tick)[6]] :
-                playing ? "Recording" : "Paused"
+                armed ? "Ready" : playing ? "Recording" : "Paused"
             el("liveTitle").textContent = status + " · " + tick
             el("liveTag").textContent = status
             const control = el("livePause")
             control.disabled = ended
-            control.title = playing ? "Pause take" : "Resume take"
+            control.title = armed ? "Start take" : playing ? "Pause take" : "Resume take"
             control.setAttribute("aria-label", control.title)
             control.querySelector("use").setAttribute("href", playing ? "#pauseIcon" : "#playIcon")
             // Reserve the hit areas after a fall. A delayed tap on Jump
             // must never move to Keep trial when the page gets shorter.
             for (const button of el("pad").querySelectorAll("button")) {
-                button.disabled = !playing
+                button.disabled = !playing && !armed
                 if (!playing) button.classList.remove("pressed")
             }
             el("keep").disabled = tick === returnTo.from
         }
         tracks.transport(reason)
         inspector.pose()
-        if (tab === "input") inputs.render()
+        // During a take the input tab is closed. On discard its selection
+        // can be later than the last playable boundary. Keep it intact.
+        if (tab === "input") inputs.render(returnTo === null)
         el("take").title = run.at(tick)[6] || tick === LIMIT ? "This run ended. Start from spawn." : "Play from boundary " + tick
         draw()
     }
@@ -157,8 +159,10 @@ async function startStudio() {
         returnTo = {side, tab, tick: player.tick, from}
         tab = "inspect"
         player.setRate(1)
-        player.load(live, from, true)
-        player.resume()
+        player.load(live, from, "armed")
+        // Take control may retain focus after it disappears. Send the
+        // first Space to the game, leaving focused buttons usable via Tab.
+        el("view").focus({preventScroll: true})
     }
     function finish(keep) {
         if (!player.live) return

@@ -20,10 +20,11 @@ Select **Trial**. Change **Jump grace** to 0 in **Inspector**. Both recordings n
 
 Choose a run. Drag its timeline or enter a boundary. **Take control** keeps all completed inputs through that point. If the chosen run has ended in a fall, arrival or the time limit, a take starts at the spawn.
 
-- Hold Left or Right, or A or D. Tap Space to jump. Touch controls also work. A complete press between ticks still counts.
+- The **Ready** state waits for your first input. Choose **Jump pressed** in Trial before starting a take, then press Space and hold Right to cross the gap. Press P or the play button to start without moving.
+- Hold Left or Right, or A or D. Tap Space to jump. Touch controls also work. A short jump press between ticks still counts.
 - Press P to pause or resume. Losing focus pauses the take. Release and press movement keys again after a pause.
 - **Keep trial** replaces the trial with the prefix and your recorded inputs. It drops later inputs. Undo recovers the previous trial.
-- **Discard** or Escape returns to the previous view and boundary. Neither run changes.
+- **Discard** or Escape returns to the previous view, boundary and input selection. Neither run changes.
 
 ## Edit a level
 

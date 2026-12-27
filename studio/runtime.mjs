@@ -15,7 +15,7 @@ function createPlayback(engine, canvas, changed, failed) {
     const context = canvas.getContext("2d", {alpha: false})
     const image = context.createImageData(WIDTH, HEIGHT)
     const held = new Map(), voices = new Set()
-    let run, boundary = 0, live = false, playing = false, jump = false
+    let run, boundary = 0, live = false, armed = false, playing = false, jump = false
     let audio, clips, audible = false, last = 0, request = 0, rate = 1
     function quiet() {
         for (const voice of voices) voice.stop()
@@ -51,6 +51,7 @@ function createPlayback(engine, canvas, changed, failed) {
     }
     function controls(id, mask) {
         if (!mask) return held.delete(id)
+        if (armed) resume()
         if (!playing || !live || held.has(id)) return
         if ((mask & 4) && ![...held.values()].some(value => value & 4)) jump = true
         held.set(id, mask)
@@ -67,6 +68,7 @@ function createPlayback(engine, canvas, changed, failed) {
     }
     function stop() {
         cancelAnimationFrame(request)
+        armed = false
         playing = false
         held.clear()
         jump = false
@@ -106,21 +108,25 @@ function createPlayback(engine, canvas, changed, failed) {
     }
     function resume() {
         if (playing || ended()) return false
+        armed = false
         last = Math.round(performance.now() * 1e6)
         playing = true
         changed("start")
         request = requestAnimationFrame(animate)
         return true
     }
-    function load(next, i = 0, interactive = false) {
+    function load(next, i = 0, mode = "replay") {
         next.at(i)
-        if (interactive && i !== next.end) throw new Error("Live input needs a branch at the selected tick.")
+        if (mode !== "replay" && i !== next.end) throw new Error("Live input needs a branch at the selected tick.")
         stop()
         quiet()
         engine.resetClock()
         run = next
         boundary = i
-        live = interactive
+        live = mode !== "replay"
+        // A take at a late jump can have only one tick of grace left.
+        // Start its clock on the first input or an explicit play command.
+        armed = mode === "armed"
         changed("load")
     }
     function seek(i) {
@@ -136,7 +142,7 @@ function createPlayback(engine, canvas, changed, failed) {
     document.addEventListener("visibilitychange", () => { if (document.hidden) pause() })
     return {
         get run() { return run }, get tick() { return boundary },
-        get live() { return live }, get playing() { return playing },
+        get live() { return live }, get playing() { return playing }, get armed() { return armed },
         setRate(value) { rate = value },
         draw, load, pause, resume, seek, controls, ended, toggleSound
     }
@@ -150,7 +156,7 @@ function bindGameKeys(playback, touch, shortcut) {
         const code = event.code
         if (!playback.playing && code === "Space" && event.target.closest("button")) return
         const mask = buttons[code]
-        if (mask && playback.live && playback.playing) {
+        if (mask && playback.live && (playback.armed || playback.playing)) {
             event.preventDefault()
             if (!event.repeat) playback.controls(code, mask)
         } else if (!event.repeat && shortcut(code, mask)) {

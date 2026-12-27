@@ -15,7 +15,7 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 1. Turn on **Ghost** to see the two actors together. Choose **Left platform** to see the first unsupported pose.
 2. Choose **Position Y differs**. Switch between **Original** and **Trial** at boundary 30. The trial has started moving up.
 3. In **Trial**, set **Jump grace** to 0. Both attempts now fall. Undo to restore the successful jump.
-4. Choose **Jump pressed**, then **Take control** to try the jump yourself. **Discard** returns to the recording. **Keep trial** replaces only the trial.
+4. Choose **Jump pressed**, then **Take control**. The game waits at boundary 29. Press Space to jump, then hold Right to cross the gap. **Discard** returns to the recording. **Keep trial** replaces only the trial.
 
 ![The trial clears the first gap while the original falls](docs/studio.png)
 

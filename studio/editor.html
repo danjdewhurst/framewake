@@ -92,7 +92,7 @@
             <button id="take" title="Play from this boundary with the recorded prefix intact"><svg><use href="#padIcon"/></svg>Take control</button>
         </div>
         <div class="screen">
-            <canvas id="view" width="480" height="270" aria-label="Crossing game view"></canvas>
+            <canvas id="view" width="480" height="270" tabindex="-1" aria-label="Crossing game view"></canvas>
             <canvas id="other" width="480" height="270" aria-hidden="true" hidden></canvas>
             <svg id="overlay" viewBox="0 0 480 270" aria-label="Select and drag scene objects" hidden></svg>
             <div class="tag" id="liveTag" hidden></div>
@@ -110,7 +110,7 @@
                 <div class="space"></div>
                 <button data-mask="4">Jump</button>
             </div>
-            <p>A/D or arrows to move · Space to jump · P to pause · Esc to discard</p>
+            <p>Move or jump to start · A/D or arrows to move · Space to jump · P to play or pause · Esc to discard</p>
         </div>
         <div id="panTools" class="bar" hidden>
             <label for="pan">Camera X</label>
@@ -210,7 +210,7 @@
     <form method="dialog" class="bar sectionTitle"><h2>Working in Framewake</h2><button class="icon flat" aria-label="Close"><svg><use href="#cross"/></svg></button></form>
     <p>Original records a missed jump. Trial replays the same buttons with three extra ticks of jump grace. Try setting grace to zero, then undo the edit. Use Compare runs to find the first changed world field.</p>
     <p>Boundary 30 is the state after tick 29. The input at boundary 30 drives the next tick. Scrub either track or step with the arrow keys. With the timeline focused, press Space to play or pause. Space activates a focused button. Home and End go to the ends of the selected recording.</p>
-    <p>Take control keeps the prefix through the selected boundary. Use A/D to move and Space to jump. Keep trial commits the take. Discard restores the previous view. A pause retains pending time. Other edits replay from spawn.</p>
+    <p>Take control waits at the selected boundary. Move with A/D or jump with Space to start. Press P to start without moving. Keep trial commits the take. Discard restores the previous view. A pause retains pending time. Other edits replay from spawn.</p>
     <p>Open a recording or a project. Save keeps both runs, the active view and the boundary. Export uses the selected run. PNG exports the game view without editing guides. Up to 32 changes can be undone. Reloading the page clears unsaved work.</p>
     <p>Ctrl or Command with Z undoes an edit. Add Shift to redo. Use Ctrl or Command with S to save. Runs stop at 36,000 ticks.</p>
 </dialog>

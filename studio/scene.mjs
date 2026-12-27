@@ -48,15 +48,19 @@ function setupScene(editor) {
             if (key !== selection) rect(key, bounds(key), "object")
         }
         rect(selection, bounds(selection), "chosen")
-        if (drag && drag.changed) rect(selection, drag.candidate, "pending")
+        if (drag && drag.changed) rect(drag.key, drag.candidate, "pending")
     }
     function follow(x) {
+        drag = null
         camera = clamp(Math.round(x), 0, +pan.max)
         pan.value = camera
         el("panValue").textContent = camera
         editor.draw()
     }
     function choose(key, center = false) {
+        // Another pointer can select a different object while the first
+        // pointer still has capture. Abandon its preview in that case.
+        drag = null
         selection = key
         objects()
         form()
@@ -160,7 +164,7 @@ function setupScene(editor) {
         choose(target.key)
         if (!editor.editable) return
         overlay.setPointerCapture(event.pointerId)
-        drag = {pointer: event.pointerId, from, resize: target.resize, box: bounds(selection), changed: false}
+        drag = {...target, pointer: event.pointerId, from, box: bounds(target.key), changed: false}
     }
     overlay.onpointermove = event => {
         if (!drag || event.pointerId !== drag.pointer) return
@@ -170,9 +174,9 @@ function setupScene(editor) {
             box.width += dx
             box.height += dy
         } else {
-            if (selection !== "fall") box.x += dx
+            if (drag.key !== "fall") box.x += dx
             box.y += dy
-            snap(selection, box)
+            snap(drag.key, box)
         }
         drag.changed = dx !== 0 || dy !== 0
         drag.candidate = box
@@ -183,10 +187,12 @@ function setupScene(editor) {
         if (drag?.pointer !== event.pointerId) return
         const operation = drag
         drag = null
-        if (operation.changed) editor.edit([command(selection, operation.candidate)])
+        if (operation.changed) editor.edit([command(operation.key, operation.candidate)])
         draw()
     }
-    overlay.onlostpointercapture = () => { drag = null; draw() }
+    overlay.onlostpointercapture = event => {
+        if (drag?.pointer === event.pointerId) { drag = null; draw() }
+    }
     el("shapeForm").onsubmit = event => {
         event.preventDefault()
         const box = Object.fromEntries([...el("coords").querySelectorAll("input")].map(f => [f.name, f.valueAsNumber]))

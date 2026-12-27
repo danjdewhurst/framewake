@@ -104,6 +104,23 @@ def test_touch(page, width, height):
     expect(page.locator("#tick")).to_have_value("0")
 
 
+def test_second_pointer(page, tmp):
+    before = fetch(page, "recording", tmp / "before.json")
+    page.locator("#sceneTab").tap()
+    box = page.locator("#overlay").bounding_box()
+    scale = box["width"] / 480
+    x, y = box["x"] + 60 * scale, box["y"] + 210 * scale
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 8 * scale, y + 4 * scale, steps=4)
+    expect(page.locator("#overlay .pending")).to_have_count(1)
+    page.locator("#objects button").nth(3).tap()
+    expect(page.locator("#selected")).to_have_text("Pier 02")
+    expect(page.locator("#overlay .pending")).to_have_count(0)
+    page.mouse.up()
+    assert fetch(page, "recording", tmp / "after.json") == before
+
+
 def test_workflow(page, tmp):
     def click(selector):
         page.locator("#" + selector).click()
@@ -166,6 +183,14 @@ def test_workflow(page, tmp):
     expect(page.locator("#logTick")).to_have_value("339")
     number(page, "#logTick", 340)
     expect(page.locator("#logHint")).to_contain_text("after the run ended")
+    click("take")
+    click("discard")
+    tick(39)
+    expect(page.locator("#logTick")).to_have_value("340")
+    click("trim")
+    expect(page.locator("#inputCount")).to_have_text("340 ticks")
+    click("undo")
+    number(page, "#logTick", 340)
     page.get_by_role("button", name="Jump at tick 340", exact=True).click()
     project = json.loads(fetch(page, "save", tmp / "both.fw.json"))
     assert project["trial"]["inputs"][340] == 6
@@ -193,6 +218,22 @@ def test_workflow(page, tmp):
     tick(29)
     expect(page.locator("#liveTools")).to_be_hidden()
     click("take")
+    expect(page.locator("#liveTitle")).to_have_text("Ready · 29")
+    expect(page.locator("#keep")).to_be_disabled()
+    page.keyboard.press("Space")
+    page.keyboard.down("ArrowRight")
+    # With no second jump the courier falls in the next gap.
+    expect(page.locator("#liveTag")).to_have_text("Overboard")
+    page.keyboard.up("ArrowRight")
+    click("keep")
+    number(page, "#tick", 30)
+    expect(page.locator("#py")).to_have_text("177")
+    number(page, "#tick", 56)
+    expect(page.locator("#pose")).to_have_text("Grounded")
+    click("undo")
+    number(page, "#tick", 29)
+    click("take")
+    click("livePause")
     expect(page.locator("#keep")).to_be_enabled()
     click("keep")
     latest = json.loads(fetch(page, "save", tmp / "take.fw.json"))
@@ -255,6 +296,9 @@ def main():
         test_files_and_keys(page, Path(tmp))
         page.reload()
         test_workflow(page, Path(tmp))
+        page.context.close()
+        page = open_studio(1280, 800, True)
+        test_second_pointer(page, Path(tmp))
         page.context.close()
         for w, h in [(320, 568), (390, 844), (768, 1024), (568, 320), (844, 390), (1280, 720)]:
             page = open_studio(w, h, True)
