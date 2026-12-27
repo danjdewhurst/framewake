@@ -1,29 +1,47 @@
-# Framewake
+![Framewake — a game engine in Blood](docs/framewake.svg)
 
-A game engine written in Blood for inspecting and replaying the decisions behind a frame.
+**Run the same game at 30, 60 or 144 Hz. Get the same simulation.**
 
-Imagine a character falling through a moving platform. Rewind to the last good tick. Try a change to the collision rule on a separate timeline. Run the same inputs through both versions. Keep the shortest example that still reproduces the failure as a regression test.
+Framewake is a headless game engine written in [Blood](https://github.com/anomalyco/blood). The simulation advances 60 times per second, independently of how often the screen updates. Run it on one thread or split movement across workers.
 
-## Run the first simulation
+[Quick start](#quick-start) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
-Use [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25) on Apple Silicon macOS with the Xcode command-line tools. Run these commands from the repository root.
+> **Early development.** Framewake runs a 2D simulation in the terminal. The API is experimental. Rendering, a visual editor and rewind are planned.
+
+## Quick start
+
+The tested setup is **macOS on Apple Silicon** with Xcode Command Line Tools and [Blood 0.0.25](https://github.com/anomalyco/blood/releases/tag/v0.0.25).
 
 ```sh
-blood --version
+git clone https://github.com/danjdewhurst/framewake.git
+cd framewake
 blood run flight.main --release
 ```
 
-The [flight example](example/main.blood) moves two units right per tick. At tick 45 it turns and moves three units up per tick. Each run lasts two simulated seconds. Expect 120 ticks and position (90, 225) at 30, 60 and 144 Hz. The process exits unsuccessfully if the serial or parallel result differs.
+The [flight example](example/main.blood) runs the same two-second route six times. The pilot starts at the origin, moves right by two units per tick, then turns at tick 45 and moves up by three units per tick.
 
-## Phase 1 contracts
+```text
+30 Hz | 120 ticks | serial and parallel reached (90, 225)
+60 Hz | 120 ticks | serial and parallel reached (90, 225)
+144 Hz | 120 ticks | serial and parallel reached (90, 225)
+```
 
-- The host passes elapsed nanoseconds to the [clock](engine/clock.blood). It returns whole 60 Hz ticks up to the caller's limit. Pass zero elapsed time to drain outstanding ticks.
-- A [world](engine/world.blood) reserves its maximum population up front. Each entity has an integer position and optional velocity. Removing velocity moves the entity into stationary storage. Arithmetic saturates at the signed 32-bit coordinate limits.
-- Keep handles and schedules with their original world. Generations reject recycled slots within a world. Separate worlds can issue identical handles.
-- Apply the [schedule](engine/schedule.blood) before each step. The tick number counts completed steps, starting at zero. Changes must be sorted by tick. Within one tick the last change wins. A late or stale change rejects that batch. Stop before stepping on failure.
-- Serial and parallel steps use the same movement function. A parallel call joins its workers before returning. The engine has two fixed component layouts and a velocity schedule. General component registration and custom system scheduling remain future work.
+Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The example exits with an error until you update the expected position too.
 
-## Verify a change
+## Engine guide
+
+| Part | What it does |
+| --- | --- |
+| [Clock](engine/clock.blood) | Converts elapsed nanoseconds to whole ticks. Caps catch-up work and keeps the remaining time for the next call. |
+| [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
+| [Schedule](engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
+| [Math](engine/math.blood) | Adds integer vectors and clamps each coordinate at the signed 32-bit limits. |
+
+Keep handles and schedules with the world that created them. Different worlds can issue identical handles. Supply changes in tick order, starting at zero. Within a tick, the last change to an entity wins. Stop before stepping if the batch fails.
+
+The engine currently supports two fixed component layouts. Serial and parallel steps share one movement function. Parallel steps wait for all workers before returning.
+
+## Tests and benchmarks
 
 ```sh
 blood check
@@ -35,13 +53,18 @@ BLOOD_THREADS=4 blood run movement.main --release
 
 The [benchmark](bench/main.blood) compares the production step with a serial packed array. Half of 100,000 entities move. It alternates run order and verifies all positions after each pair. It reports the median of ten timed batches of 100 ticks after two warmup batches. Setup, scheduling input and verification are outside the timer.
 
-## Direction
+## Roadmap
 
-1. Capture checkpoints and inputs. Locate the first differing tick and field.
-2. Render a small playable world. Integrate input, audio and physics.
-3. Build scene editing, asset import and safe code replacement around the same simulation.
-4. Expose editing and inspection to people and agents through shared operations.
+The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-These are goals. The engine is early, the API can change and there is no editor yet.
+- **Next** — Record inputs and checkpoints. Find the first tick and field where two runs disagree.
+- **Playable worlds** — Add rendering, controls, physics and audio.
+- **Development tools** — Edit scenes, import assets and reload code while the game runs. Expose the same operations to people and coding agents.
 
-See [AGENTS.md](AGENTS.md) for the product principles and contributor guidance.
+## Contributing
+
+Read [the contributor guide](AGENTS.md) for design principles, verification and commit conventions. Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), for example `fix(clock): retain pending ticks after a pause`.
+
+## Licence
+
+[MIT](LICENSE) © 2026 Daniel Dewhurst
