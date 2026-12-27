@@ -2,11 +2,11 @@
 
 **Run the same game at 30, 60 or 144 Hz. Get the same simulation.**
 
-Framewake is a headless game engine written in [Blood](https://github.com/anomalyco/blood). The simulation advances 60 times per second, independently of how often the screen updates. Run it on one thread or split movement across workers.
+Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/blood). The simulation advances 60 times per second, independently of how often the screen updates. Run it on one thread or split movement across workers.
 
 [Quick start](#quick-start) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
-> **Early development.** Framewake runs a 2D simulation in the terminal. The API is experimental. Record and rewind velocity changes in memory. The platform example also records player controls. Rendering and a visual editor are planned.
+> **Early development.** Framewake runs a 2D simulation in the terminal. The API is experimental. Record and rewind velocity changes in memory. The platform example also records player controls. Render frames and mix effects offline. A playable window and editor are planned.
 
 ## Quick start
 
@@ -43,6 +43,24 @@ The original requires a grounded jump. The retry allows three extra ticks after 
 [Run](crossing/run.blood) records the starting state and one sample per tick, up to the chosen limit of at most 36,000 ticks. Inspect `history()[n]` for the state before tick `n`. Use `branch` to drive a new path or `retry` to replay recorded buttons. The original remains intact.
 
 [Platform motion](engine/platform.blood) uses integer, axis-aligned boxes with positive sizes. Y increases downward. It sweeps X, then Y against static solids and rejects initial overlaps. A shared corner alone gives no support. [Controls](engine/controller.blood) keeps jump presses between frames. Sample key changes, consume once per tick and reset on focus loss.
+
+### Capture a frame and sound effects
+
+![The courier jumps between two piers in a sunset harbour](docs/crossing.png)
+
+Build two small programs. Each writes one binary stream to standard output. Redirect each stream to a new file.
+
+```sh
+mkdir -p target
+blood build crossing.capture.main --release -o target/crossing-frame
+target/crossing-frame > target/crossing.png
+blood build crossing.audio.main --release -o target/crossing-audio
+target/crossing-audio > target/crossing.wav
+```
+
+The [renderer](draw/raster.blood) paints the 480×270 frame at boundary 38. It clips world rectangles and atlas sprites against a camera, flips sprites and blends straight RGBA8. [PNG support](draw/png.blood) reads noninterlaced 8-bit RGB and RGBA textures with a pixel limit. It rejects colour-key transparency and ignores colour profiles.
+
+The [mixer](sound/lib.blood) accepts mono signed 16-bit clips at 48 kHz and produces stereo samples. [WAV import](sound/wav.blood) accepts PCM with a 16-byte format chunk. Each voice has a generation-checked handle, gain and pan. The example mixes 800 stereo frames per simulation tick, followed by half a second for the last effect. Rendering, sound and encoding run outside the simulation.
 
 ## Rewind a flight
 
@@ -96,7 +114,7 @@ The [benchmark](bench/main.blood) compares the production step with a serial pac
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Playable worlds** — Add a renderer, a playable host and audio.
+- **Playable worlds** — Add an interactive host with live input, graphics and audio.
 - **Development tools** — Edit scenes, import assets and reload code while the game runs. Expose the same operations to people and coding agents.
 
 ## Contributing
