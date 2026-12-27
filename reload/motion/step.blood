@@ -1,0 +1,7 @@
+namespace motion
+
+@repr(C) @derive(Copy)
+pub struct Step {
+    pub speed: i32
+    pub direction: i32
+}

@@ -1,0 +1,9 @@
+namespace decline
+
+@export("flight_step_v1")
+pub fn step(mut s: motion.Step) -> i32 {
+    // Exercise allocation through the host runtime even on the declined call.
+    let scratch = Vec.filled<i32>(128, s.speed + s.direction)
+    s.speed = scratch[15]
+    if s.direction < 0 { 0 } else { 1 }
+}

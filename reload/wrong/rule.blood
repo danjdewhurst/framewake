@@ -1,0 +1,10 @@
+namespace wrong
+
+@repr(C) @derive(Copy)
+pub struct Step { speed: i64 }
+
+@export("flight_step_v1")
+pub fn step(mut s: Step) -> i32 {
+    s.speed += 1
+    1
+}

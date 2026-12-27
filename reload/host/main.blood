@@ -1,0 +1,66 @@
+namespace reload
+
+priv fn restored(live: Flight, saved: framewake.Timeline) needs { Loader } {
+    assert live.run.serialize() == saved.serialize()
+    assert live.run.world().difference(saved.world()) is .None
+    assert live.run.compare(saved, 0, 9) == .Matched { first: 0, through: 9 }
+    let probe = motion.Step { speed: 1, direction: -1 }
+    assert Loader.invoke(live.rule.entry, mut probe) == 1 && probe.speed == 0
+}
+
+priv fn reject(mut live: Flight, saved: framewake.Timeline, id: framewake.Entity,
+               path: std.ffi.CStr, abi: str, expected: Rejection) needs { Loader, std.sys.Fs } {
+    let .Err(reason) = try experiment(mut live, id, path, abi) else { assert false; return }
+    assert reason == expected && unloaded(path)
+    restored(live, saved)
+}
+
+priv fn demo() needs { Loader, std.sys.Fs, std.sys.Stdio } fails { Rejection, std.sys.IoError } {
+    let abi = read_abi("runner.state-abi.json")
+    let world = framewake.World.new(1)
+    let .Some(id) = world.spawn(framewake.Vec2 {}, .Some(framewake.Vec2 { y: 1 })) else { fail Rejection.Timeline }
+    let live = Flight { rule: Rule.load(c"./cruise.so", abi)?, run: framewake.Timeline.start(move world, 10) }
+    defer live.rule.retire()
+    for tick in 0u64..9 { live.fly(id, direction(tick))? }
+    let saved = live.run.fork()
+    assert saved.world().position(id) == .Some(framewake.Vec2 { x: 20, y: 9 })
+
+    reject(mut live, saved, id, c"./orphan.so", abi, .Sidecar)
+    reject(mut live, saved, id, c"./wrong.so", abi, .Sidecar)
+    reject(mut live, saved, id, c"./absent.so", abi, .Library)
+    reject(mut live, saved, id, c"./missing.so", abi, .Symbol)
+    reject(mut live, saved, id, c"./decline.so", abi, .Declined { tick: 5 })
+    reject(mut live, saved, id, c"./invalid.so", abi, .Invalid { tick: 5 })
+    std.sys.Stdio.write_out("Rejected missing and wrong ABI, missing library and symbol, decline and invalid speed at tick 5\n")?
+
+    for i in 0u64..16 {
+        let result = experiment(mut live, id, c"./sprint.so", abi)?
+        assert unloaded(c"./sprint.so")
+        restored(live, saved)
+        if i == 0 {
+            let report = match result.comparison {
+                .Diverged { boundary, difference } => "First difference at boundary $boundary (${difference.field})",
+                .Matched { .. } => "Matched boundaries 0 through 9",
+                .Unavailable => fail Rejection.Timeline
+            }
+            std.sys.Stdio.write_out("$report | cruise (20, 9) | sprint (${result.end.x}, ${result.end.y}) | resumed (${result.resumed.x}, ${result.resumed.y})\n")?
+        }
+    }
+    live.fly(id, -1)?
+    assert live.run.world().position(id) == .Some(framewake.Vec2 { x: 19, y: 10 })
+    std.sys.Stdio.write_out("16 rollbacks matched boundaries 0 through 9 | cruise resumed at (19, 10)\n")?
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    provide { std.Unsafe } {
+        provide { Loader } {
+            let result: Option<()> = try demo()
+            assert unloaded(c"./cruise.so")
+            if result is .None {
+                std.sys.Stdio.eprintln("Flight failed")
+                return 1
+            }
+        }
+    }
+    0
+}

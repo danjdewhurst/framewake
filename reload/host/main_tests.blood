@@ -1,0 +1,17 @@
+namespace reload
+
+test "sidecars must be readable regular UTF-8 files up to 4096 bytes" {
+    provide { std.sys.MemFs } {
+        assert read_abi("/missing") == ""
+        std.sys.Fs.write("/bad", [255u8])?
+        assert read_abi("/bad") == ""
+        std.sys.Fs.write("/limit", Vec.filled<u8>(4096, 65))?
+        assert read_abi("/limit") != ""
+        std.sys.Fs.write("/large", Vec.filled<u8>(4097, 65))?
+        assert read_abi("/large") == ""
+    }
+}
+
+test "horizontal speed limits include both endpoints" {
+    assert !valid(-7) && valid(-6) && valid(0) && valid(6) && !valid(7)
+}
