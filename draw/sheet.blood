@@ -1,0 +1,57 @@
+namespace draw
+
+/// Pixel dimensions of a tightly packed grid. Frames run left to right,
+/// then top to bottom. The caller owns the atlas pixels.
+@derive(Copy)
+pub struct Sheet {
+    pub width: i32
+    pub height: i32
+    pub frame_width: i32
+    pub frame_height: i32
+}
+
+/// A contiguous range starting at zero-based frame first. A one-shot
+/// holds its last frame until the caller changes the animation or tick.
+@derive(Copy)
+pub struct Animation {
+    pub first: u64
+    pub count: u64
+    pub ticks_per_frame: u64
+    pub looping: bool
+}
+
+/// Return the source rectangle, or None for an invalid grid or index.
+pub fn Sheet.frame(s: Sheet, index: u64) -> Option<Rect> {
+    s.animation_frame(Animation { first: index, count: 1, ticks_per_frame: 1, looping: false }, 0)
+}
+
+/// Tick zero starts the first frame. Validate the entire range even when
+/// the current pose would fit. No clock or playback state is stored.
+pub fn Sheet.animation_frame(s: Sheet, anim: Animation, tick: u64) -> Option<Rect> {
+    if s.width <= 0 || s.height <= 0 || s.frame_width <= 0 || s.frame_height <= 0 ||
+       s.width % s.frame_width != 0 || s.height % s.frame_height != 0 { return .None }
+    let columns = (s.width / s.frame_width).to_u64()
+    let rows = (s.height / s.frame_height).to_u64()
+    let total = columns * rows
+    if anim.count == 0 || anim.ticks_per_frame == 0 ||
+       anim.first >= total || anim.count > total - anim.first { return .None }
+
+    // A complete cycle can exceed u64 even though each tick fits.
+    let step = tick / anim.ticks_per_frame
+    let offset = if anim.looping { step % anim.count } else { std.num.min(step, anim.count - 1) }
+    let index = anim.first + offset
+    .Some(Rect {
+        x: (index % columns).to_i32() * s.frame_width
+        y: (index / columns).to_i32() * s.frame_height
+        width: s.frame_width
+        height: s.frame_height
+    })
+}
+
+/// Draw with sprite's camera, clipping, flip and alpha rules. Invalid
+/// geometry, animation or buffers return false without changing pixels.
+pub fn View.animation(v: View, mut pixels: [u32], atlas: [u32], sheet: Sheet,
+                      anim: Animation, tick: u64, at: framewake.Vec2, flip_x: bool) -> bool {
+    let .Some(source) = sheet.animation_frame(anim, tick) else { return false }
+    v.sprite(mut pixels, atlas, sheet.width, sheet.height, source, at, flip_x)
+}
