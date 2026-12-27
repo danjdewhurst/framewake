@@ -1,0 +1,45 @@
+namespace tidewatch
+
+test "effect bank rejects unknown indices" {
+    assert effect(6) is .None
+    assert effect(std.u32.MAX) is .None
+}
+
+test "effects repeat exactly and differ even over the same interval" {
+    let clips = Vec.new<Vec<i16>>()
+    for index in 0u32..6 {
+        let .Some(clip) = effect(index) else { assert false; return }
+        let .Some(again) = effect(index) else { assert false; return }
+        assert clip == again
+        for j in 0..clips.len() {
+            let different = false
+            for i in 0..2048 {
+                if clip[i] != clips[j][i] { different = true; break }
+            }
+            assert different
+        }
+        clips.push(move clip)
+    }
+}
+
+test "effects have bounded duration, audible energy, headroom and quiet edges" {
+    let lengths = [14400u64, 9600, 21600, 24000, 5760, 7200]
+    for index in 0..lengths.len() {
+        let .Some(clip) = effect(index.to_u32()) else { assert false; return }
+        let count = clip.len()
+        assert count == lengths[index] && count <= 24000
+        assert clip[0] == 0 && clip[count - 1] == 0
+        let peak = 0i32
+        let energy = 0i64
+        for i in 0..count {
+            let value = clip[i].to_i32()
+            let magnitude = std.num.max(value, -value)
+            peak = std.num.max(peak, magnitude)
+            energy += (value * value).to_i64()
+            if i < 8 { assert magnitude < 2500 }
+            if i >= count - 96 { assert magnitude < 128 }
+        }
+        assert peak > 2000 && peak < 16384
+        assert energy / count.to_i64() > 300 * 300
+    }
+}

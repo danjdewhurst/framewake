@@ -1,0 +1,65 @@
+namespace tidewatch
+
+// Two parabolic half cycles approximate a sine. One cycle spans 48000
+// phase units, so advancing by the frequency in Hz gives 48 kHz PCM.
+priv fn wave(phase: i32) -> i32 {
+    let p = phase % 24000
+    let magnitude = p * (24000 - p) / 144000
+    if phase % 48000 < 24000 { return magnitude }
+    -magnitude
+}
+
+/// Build mono clips once at setup. Turns only select a clip by index.
+pub fn effect(index: u32) -> Option<Vec<i16>> {
+    let count = match index {
+        0 => 14400i32, 1 => 9600, 2 => 21600, 3 => 24000, 4 => 5760, 5 => 7200,
+        _ => return .None
+    }
+    let attack = match index { 0 => 1100i32, 2 => 2800, 5 => 160, _ => 48 }
+    let samples = Vec.with_capacity<i16>(count.to_u64())
+    let seed = 4769i64
+    let wash = 0i32
+    let swell = 0i32
+    let phase = 0i32
+    for n in 0..count.to_u64() {
+        let i = n.to_i32()
+        let tail = (count - 1 - i) * 1000 / (count - 1)
+        let gain = std.num.min(1000, i * 1000 / attack)
+        if index == 2 {
+            // Sustain the horn before the air runs out.
+            gain = std.num.min(gain, tail * 2)
+        } else {
+            gain = gain * tail / 1000 * tail / 1000
+        }
+
+        // Wave and noise amplitudes are bounded by 1000. Keep the sum
+        // below half scale so two full-volume voices can overlap.
+        let voice = match index {
+            0 => {
+                // Paddle stroke: filtered turbulence and a rising bubble.
+                seed = seed * 48271 % 2147483647
+                let noise = (seed % 2001).to_i32() - 1000
+                wash += (noise - wash) / 4
+                swell += (wash - swell) / 12
+                phase += 610 - tail / 2
+                wash * 11 + swell * 3 + wave(phase)
+            },
+            // Glass and bronze each ring at several inharmonic frequencies
+            // from one strike. The higher modes die away first.
+            1 => wave(i * 2170) * 6 + (wave(i * 3511) * 4 + wave(i * 5280) * 2) * tail / 1000,
+            2 => wave(i * 119) * 7 + wave(i * 238) * 3 + wave(i * 357),
+            3 => wave(i * 428) * 6 + wave(i * 865) * 3 + wave(i * 1137) * 4 * tail / 1000,
+            4 => {
+                // A short knock with a falling resonance.
+                phase += 74 + tail * tail / 6000
+                wave(phase) * 8 + wave(i * 703) * 4 * tail / 1000
+            },
+            _ => {
+                phase += 1550 - tail
+                wave(phase) * 4
+            }
+        }
+        samples.push((voice * gain / 1000).to_i16())
+    }
+    .Some(move samples)
+}
