@@ -4,38 +4,25 @@ Use one `framewake.Components<T>` per kind of game data. Each live entity can
 have one value in each store. Choose a `Copy` type and keep the stores alongside
 the world. The game decides when to update them. `World.step` leaves them alone.
 
-This test belongs in a game package that depends on `framewake`.
+The [flight example](../example/components_tests.blood) defines two game
+types. It changes health and removes an item on a trial branch, then checks
+the original values. Here is the health update for a live pilot.
 
 ```blood
-namespace flight
-
 @derive(Copy)
 struct Health { points: i32 }
 
-@derive(Copy)
-struct Item { collected: bool }
-
-test "try damage without changing the original game" {
-    let world = framewake.World.new(2)
-    let health: framewake.Components<Health> = framewake.Components.new(world)
-    let items: framewake.Components<Item> = framewake.Components.new(world)
-    let .Some(pilot) = world.spawn(framewake.Vec2 {}, .None) else { assert false; return }
-    let .Some(key) = world.spawn(framewake.Vec2 {}, .None) else { assert false; return }
-    assert health.set(world, pilot, Health { points: 3 })
-    assert items.set(world, key, Item { collected: false })
-
-    let trial = world.fork()
-    let trial_health = health.fork()
-    let trial_items = items.fork()
-    let .Some(hp) = trial_health.get(trial, pilot) else { assert false; return }
-    assert trial_health.set(trial, pilot, Health { points: hp.points - 1 })
-    assert trial_items.remove(trial, key)
-
-    let total = 0i32
-    health.each(world) { _, value => total += value.points }
-    assert total == 3 && items.get(world, key) is .Some
+fn damage(world: framewake.World, mut health: framewake.Components<Health>,
+          pilot: framewake.Entity) -> bool {
+    let .Some(hp) = health.get(world, pilot) else { return false }
+    if hp.points <= 0 { return false }
+    health.set(world, pilot, Health { points: hp.points - 1 })
 }
 ```
+
+Create the store once with
+`let health: framewake.Components<Health> = framewake.Components.new(world)`.
+Use `health.set(world, pilot, Health { points: 3 })` to initialize the pilot.
 
 ## Storage and lifetime
 
