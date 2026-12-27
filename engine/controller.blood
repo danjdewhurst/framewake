@@ -1,0 +1,82 @@
+namespace framewake
+
+/// Left and right are held. Jump is a press edge for a single tick.
+@derive(Copy, Eq)
+pub struct Buttons {
+    pub left: bool = false
+    pub right: bool = false
+    pub jump: bool = false
+}
+
+/// Accumulate presses between ticks, even when the entire tap fits in a frame.
+/// Sample on key changes. Consume once per simulation tick. Reset on focus loss.
+@derive(Copy)
+pub struct Controls {
+    priv held: Buttons = Buttons {}
+    priv pressed: bool = false
+}
+
+pub fn Controls.new() -> Controls { Controls {} }
+
+pub fn Controls.sample(mut c: Controls, held: Buttons) {
+    if held.jump && !c.held.jump { c.pressed = true }
+    c.held = held
+}
+
+pub fn Controls.consume(mut c: Controls) -> Buttons {
+    let input = Buttons { jump: c.pressed, ..c.held }
+    c.pressed = false
+    input
+}
+
+pub fn Controls.reset(mut c: Controls) {
+    c.held = Buttons {}
+    c.pressed = false
+}
+
+/// Speeds are integer units per tick. Grace and buffering are extra ticks
+/// after leaving a surface or pressing jump before landing, respectively.
+@derive(Copy, Eq)
+pub struct Movement {
+    pub speed: i32
+    pub gravity: i32
+    pub jump_speed: i32
+    pub grace: u32 = 0
+    pub buffer: u32 = 0
+}
+
+@derive(Copy, Eq)
+pub struct Controller {
+    pub motion: PlatformMotion
+    pub jumped: bool = false
+    priv grace: u32 = 0
+    priv pending: u32 = 0
+}
+
+pub fn Controller.start(position: Vec2, size: Vec2, solids: [Solid]) -> Option<Controller> {
+    let .Some(motion) = platform_motion(position, size, Vec2 {}, solids) else { return .None }
+    .Some(Controller { motion })
+}
+
+/// Resolve one tick without mutating the world. Commit the next controller
+/// only if its resolved velocity is accepted and the world advances.
+pub fn Controller.resolve(c: Controller, position: Vec2, size: Vec2, solids: [Solid],
+                          rules: Movement, buttons: Buttons) -> Option<Controller> {
+    if rules.speed < 0 || rules.jump_speed <= 0 || rules.gravity < 0 { return .None }
+    let dx = if buttons.left == buttons.right { 0 } else if buttons.left { -rules.speed } else { rules.speed }
+    let jump = (buttons.jump || c.pending > 0) && (c.motion.grounded || c.grace > 0)
+    // Displacement into a surface is not momentum for the next tick.
+    let vy = c.motion.velocity.y
+    if (c.motion.grounded && vy > 0) || (c.motion.ceiling && vy < 0) { vy = 0 }
+    let dy = if jump { -rules.jump_speed } else { std.i32.saturating_add(vy, rules.gravity) }
+    let requested = Vec2 { x: dx, y: dy }
+    let .Some(motion) = platform_motion(position, size, requested, solids) else { return .None }
+    let next = Controller { motion, jumped: jump }
+    if !jump {
+        if c.motion.grounded && !motion.grounded { next.grace = rules.grace }
+        else if !motion.grounded && c.grace > 0 { next.grace = c.grace - 1 }
+        if buttons.jump { next.pending = rules.buffer }
+        else if c.pending > 0 { next.pending = c.pending - 1 }
+    }
+    .Some(next)
+}

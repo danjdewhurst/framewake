@@ -1,0 +1,67 @@
+namespace framewake
+
+test "a tap between ticks survives once and held keys do not repeat" {
+    let c = Controls {}
+    c.sample(Buttons { jump: true })
+    c.sample(Buttons { right: true })
+    assert c.consume() == Buttons { right: true, jump: true }
+    assert c.consume() == Buttons { right: true }
+    c.sample(Buttons { left: true, jump: true })
+    c.sample(Buttons { left: true, jump: true })
+    assert c.consume() == Buttons { left: true, jump: true }
+    assert c.consume() == Buttons { left: true }
+    c.sample(Buttons {})
+    c.sample(Buttons { jump: true })
+    c.reset()
+    assert c.consume() == Buttons {}
+}
+
+test "grace counts only the ticks after walking off and never grants a second jump" {
+    let floor: Vec<Solid> = [block(0, 1, 1, 1)]
+    let size = xy(1, 1)
+    let right = Buttons { right: true }
+    let press = Buttons { jump: true }
+    let rules = Movement { speed: 1, gravity: 1, jump_speed: 4, grace: 2 }
+    let .Some(ready) = Controller.start(xy(0, 0), size, floor) else { assert false; return }
+    let .Some(off) = ready.resolve(xy(0, 0), size, floor, rules, right) else { assert false; return }
+    assert !off.motion.grounded && off.motion.velocity == xy(1, 1)
+    let .Some(fall) = off.resolve(xy(1, 1), size, floor, rules, right) else { assert false; return }
+    let .Some(last) = fall.resolve(xy(2, 3), size, floor, rules, press) else { assert false; return }
+    assert last.jumped && last.motion.velocity == xy(0, -4)
+    let .Some(again) = last.resolve(xy(2, -1), size, floor, rules, press) else { assert false; return }
+    assert !again.jumped && again.motion.velocity.y == -3
+    let .Some(late) = fall.resolve(xy(2, 3), size, floor, rules, right) else { assert false; return }
+    let .Some(missed) = late.resolve(xy(3, 6), size, floor, rules, press) else { assert false; return }
+    assert !missed.jumped && missed.motion.velocity.y == 4
+    let .Some(up) = ready.resolve(xy(0, 0), size, floor, rules, press) else { assert false; return }
+    let .Some(second) = up.resolve(xy(0, -4), size, floor, rules, press) else { assert false; return }
+    assert !second.jumped && second.motion.velocity.y == -3
+}
+
+test "buffered jump fires once on landing and opposing directions cancel" {
+    let floor: Vec<Solid> = [block(-4, 4, 10, 2)]
+    let rules = Movement { speed: 3, gravity: 1, jump_speed: 4, buffer: 2 }
+    let size = xy(1, 1)
+    let press = Buttons { left: true, right: true, jump: true }
+    let .Some(start) = Controller.start(xy(0, 0), size, floor) else { assert false; return }
+    let .Some(a) = start.resolve(xy(0, 0), size, floor, rules, press) else { assert false; return }
+    assert a.motion.velocity == xy(0, 1) && !a.jumped
+    let .Some(b) = a.resolve(xy(0, 1), size, floor, rules, Buttons {}) else { assert false; return }
+    assert b.motion.grounded && !b.jumped
+    let .Some(c) = b.resolve(xy(0, 3), size, floor, rules, Buttons {}) else { assert false; return }
+    assert c.motion.velocity == xy(0, -4) && c.jumped
+    assert c.resolve(xy(0, -1), size, floor, Movement { speed: -1, ..rules }, press) is .None
+    assert c.resolve(xy(0, -1), size, floor, Movement { jump_speed: 0, ..rules }, press) is .None
+    assert c.resolve(xy(0, -1), size, floor, Movement { gravity: -1, ..rules }, press) is .None
+}
+
+test "the first tick after hitting a ceiling falls under gravity" {
+    let room: Vec<Solid> = [block(0, 0, 8, 1), block(0, 4, 8, 1)]
+    let rules = Movement { speed: 3, gravity: 1, jump_speed: 4 }
+    let size = xy(1, 1)
+    let .Some(start) = Controller.start(xy(0, 3), size, room) else { assert false; return }
+    let .Some(hit) = start.resolve(xy(0, 3), size, room, rules, Buttons { jump: true }) else { assert false; return }
+    assert hit.motion.ceiling && hit.motion.velocity.y == -2
+    let .Some(down) = hit.resolve(xy(0, 1), size, room, rules, Buttons {}) else { assert false; return }
+    assert down.motion.velocity.y == 1
+}
