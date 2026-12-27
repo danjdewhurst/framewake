@@ -1,0 +1,47 @@
+namespace crossing
+
+/// Short non-musical effects. Synthesize once before play. The envelope drops
+/// to zero at both ends to keep the device independent of tick boundaries.
+@derive(Copy)
+pub enum Effect { Jump, Land, Splash, Beacon }
+
+pub fn Effect.samples(effect: Effect) -> Vec<i16> {
+    let length = match effect { .Jump => 6144u64, .Land => 4096, .Splash => 17408, .Beacon => 12288 }
+    let clip: Vec<i16> = Vec.with_capacity(length)
+    let phase = 0.0f64
+    let noise = 0.0f64
+    let seed = 4769u64
+    for i in 0..length {
+        let t = i.to_f64() / length.to_f64()
+        let gain = std.num.min(1.0, i.to_f64()/96.0) * (1.0-t) * (1.0-t)
+        seed = seed * 48271 % 2147483647
+        noise = noise * 0.84 + ((seed % 4096).to_f64()/2048.0-1.0)*0.16
+        let hz = match effect {
+            .Jump => 290.0+580.0*t, .Land => 145.0-96.0*t,
+            .Splash => 110.0-20.0*t, .Beacon => 810.0+280.0*t
+        }
+        phase += hz * 6.283185307179586 / 48000.0
+        let wave = match effect {
+            .Jump => phase.sin() * 0.65 + noise*0.45,
+            .Land => phase.sin() * 0.67 + noise*1.2,
+            .Splash => (noise*2.1 + phase.sin()*0.08) * (1.0-t),
+            .Beacon => phase.sin() * 0.5 + (phase*2.72).sin() * 0.23
+        }
+        clip.push((wave * gain * 10000.0).to_i16())
+    }
+    move clip
+}
+
+/// Effects belong to transitions. Scrubbing to a pose should not emit them.
+pub fn Sample.effect(previous: Sample, next: Sample) -> Option<Effect> {
+    if previous.outcome != .Playing { return .None }
+    if next.outcome == .Fell { return .Some(.Splash) }
+    if next.outcome == .Arrived { return .Some(.Beacon) }
+    if next.controller.jumped { return .Some(.Jump) }
+    if next.controller.motion.grounded && !previous.controller.motion.grounded { return .Some(.Land) }
+    .None
+}
+
+pub fn Effect.index(effect: Effect) -> u64 {
+    match effect { .Jump => 0, .Land => 1, .Splash => 2, .Beacon => 3 }
+}
