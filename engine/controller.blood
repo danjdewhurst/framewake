@@ -49,8 +49,10 @@ pub struct Movement {
 pub struct Controller {
     pub motion: PlatformMotion
     pub jumped: bool = false
-    priv grace: u32 = 0
-    priv pending: u32 = 0
+    /// Remaining opportunities to jump after losing support and to honour
+    /// a press before landing. Both are part of a resumable boundary.
+    pub grace: u32 = 0
+    pub pending: u32 = 0
 }
 
 pub fn Controller.start(position: Vec2, size: Vec2, solids: [Solid]) -> Option<Controller> {

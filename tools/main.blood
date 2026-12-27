@@ -71,36 +71,6 @@ priv struct Summary {
     y: i32
 }
 
-@derive(std.Json)
-priv struct Divergence { boundary: u64, field: str, slot: Option<u64> }
-
-@derive(std.Json)
-priv struct Comparison {
-    first: u64
-    common_through: u64
-    compared_through: u64
-    first_difference: Option<Divergence>
-    unmatched_a: u64
-    unmatched_b: u64
-}
-
-priv fn compare(a: crossing.Run, b: crossing.Run) -> str fails { Problem } {
-    let through = std.num.min(a.ticks(), b.ticks())
-    let result = Comparison {
-        first: 0, common_through: through, compared_through: through, first_difference: .None
-        unmatched_a: a.ticks()-through, unmatched_b: b.ticks()-through
-    }
-    match a.timeline().compare(b.timeline(), 0, through) {
-        .Unavailable => fail Problem { message: "world comparison unavailable" },
-        .Matched { .. } => {},
-        .Diverged { boundary, difference } => {
-            result.compared_through = boundary
-            result.first_difference = .Some(Divergence { boundary, field: "${difference.field}", slot: difference.slot })
-        }
-    }
-    std.json.encode(result)
-}
-
 @derive(Copy, std.Json)
 priv struct ArchiveInfo { boundary: u64, entities: u64, changes: u64 }
 
@@ -130,7 +100,8 @@ priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
     if args.len() == 3 && args[0] == "compare" {
         let a = play(load(args[1])?)?
         let b = play(load(args[2])?)?
-        return .Text(compare(a, b)?)
+        let .Some(report) = a.comparison(b) else { fail Problem { message: "world comparison unavailable" } }
+        return .Text(std.json.encode(report))
     }
     if !((args.len() == 2 && (args[0] == "inspect" || args[0] == "archive")) ||
          (args.len() == 3 && (args[0] == "inspect" || args[0] == "frame"))) {

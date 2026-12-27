@@ -4,9 +4,9 @@
 
 Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/blood). The simulation advances 60 times per second, independently of how often the screen updates. Run it on one thread or split movement across workers.
 
-[Quick start](#quick-start) · [Play](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
+[Quick start](#quick-start) · [Browser](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
-> **Early development.** Run a headless simulation or play Crossing on Linux. The API is experimental. Record, save and rewind velocity changes. The platform example also records player controls. Render frames and mix effects offline. The visual editor is planned.
+> **Early development.** Run a headless simulation or play Crossing in a browser or on Linux. The API is experimental. Record, save and rewind velocity changes. The platform example also records player controls. Render frames and mix effects offline. The visual editor is planned.
 
 ## Quick start
 
@@ -27,6 +27,14 @@ The [flight example](example/main.blood) runs the same two-second route six time
 ```
 
 Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The example exits with an error until you update the expected position too.
+
+## Play Crossing offline
+
+Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.7.0-rc.1/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
+
+![Crossing in the browser](docs/web-player.png)
+
+[Build your own game file](studio/README.md) from a Crossing recording with Blood, wasm-ld and Node.js. Everything runs locally.
 
 ## Play Crossing on Linux
 

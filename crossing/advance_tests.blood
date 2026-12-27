@@ -1,0 +1,114 @@
+namespace crossing
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn matches_route(course: Course, start: Sample, first: u64, rules: framewake.Movement,
+                 history: [Sample]) -> bool {
+    let sample = start
+    if sample != history[first] { return false }
+    for tick in first..(history.len - 1) {
+        let .Some(next) = course.advance(sample, rules, demonstration(tick)) else { return false }
+        if next != history[tick + 1] { return false }
+        sample = next
+    }
+    course.advance(sample, rules, framewake.Buttons {}) is .None
+}
+
+test "resume the failed crossing and retry at the slip without copying or allocating" {
+    let course = Course.harbour()
+    let .Some(start) = course.initial() else { assert false; return }
+    let .Some(original) = Run.start(course.clone(), movement(0), 600) else { assert false; return }
+    while original.current().outcome == .Playing { assert original.step(demonstration(original.ticks())) }
+    assert original.ticks() == 39 && original.current().outcome == .Fell
+    let .Some(retry) = original.retry(27, movement(3)) else { assert false; return }
+    while retry.current().outcome == .Playing { assert retry.step(demonstration(retry.ticks())) }
+    assert retry.ticks() == 341 && retry.current().outcome == .Arrived
+    assert course.advance(start, movement(0), demonstration(0)) == .Some(original.history()[1])
+    assert matches_route(course, start, 0, movement(0), original.history())
+    assert matches_route(course, original.history()[27], 27, movement(3), retry.history())
+}
+
+test "bounded random button streams match each recorded boundary" {
+    let course = Course.harbour()
+    let seed = 79u64
+    for grace in 0u32..8 {
+        let rules = movement(grace)
+        let .Some(run) = Run.start(course.clone(), rules, 256) else { assert false; return }
+        let .Some(sample) = course.initial() else { assert false; return }
+        assert sample == run.current()
+        for _ in 0u64..256 {
+            seed = (seed * 48271) % 2147483647
+            let buttons = framewake.Buttons { left: seed%2 == 0, right: seed%4 < 2, jump: seed%64 < 4 }
+            let .Some(next) = course.advance(sample, rules, buttons) else { assert false; return }
+            assert run.step(buttons) && next == run.current()
+            if next.outcome != .Playing { break }
+            sample = next
+        }
+    }
+}
+
+test "a press before landing survives a pause and fires once while held" {
+    let course = Course.harbour()
+    course.spawn.y -= 3
+    let rules = movement(0)
+    let .Some(run) = Run.start(course.clone(), rules, 4) else { assert false; return }
+    let .Some(sample) = course.initial() else { assert false; return }
+    let controls = framewake.Controls.new()
+    for tick in 0u64..4 {
+        controls.sample(framewake.Buttons { jump: true })
+        let buttons = controls.consume()
+        assert buttons.jump == (tick == 0)
+        let .Some(next) = course.advance(sample, rules, buttons) else { assert false; return }
+        assert run.step(buttons) && next == run.current()
+        assert next.controller.motion.grounded == (tick == 1)
+        assert next.controller.jumped == (tick == 2)
+        sample = next
+    }
+}
+
+test "advance clamps at grid limits and widens beacon comparisons like Run" {
+    let hi = std.i32.MAX
+    let course = Course.harbour()
+    course.spawn.x = hi - 1
+    course.solids[0].position.x = hi - 1
+    course.beacon = framewake.Vec2 { x: hi, y: 200 }
+    let rules = framewake.Movement { speed: hi, gravity: hi, ..movement(0) }
+    let .Some(start) = course.initial() else { assert false; return }
+    let .Some(run) = Run.start(course.clone(), rules, 1) else { assert false; return }
+    let right = framewake.Buttons { right: true }
+    let .Some(next) = course.advance(start, rules, right) else { assert false; return }
+    assert run.step(right) && next == run.current()
+    assert next.position.x == hi && next.outcome == .Arrived
+    assert course.advance(next, rules, right) is .None
+}
+
+test "a large fall clamps to the last row and stops" {
+    let course = Course.harbour()
+    course.spawn = framewake.Vec2 { x: std.i32.MIN + 1, y: std.i32.MAX - 1 }
+    course.fall_y = std.i32.MAX
+    let rules = framewake.Movement { gravity: std.i32.MAX, ..movement(0) }
+    let .Some(start) = course.initial() else { assert false; return }
+    let .Some(run) = Run.start(course.clone(), rules, 1) else { assert false; return }
+    let left = framewake.Buttons { left: true }
+    let .Some(next) = course.advance(start, rules, left) else { assert false; return }
+    assert run.step(left) && next == run.current()
+    assert next.position == framewake.Vec2 { x: std.i32.MIN, y: std.i32.MAX }
+    assert next.outcome == .Fell && course.advance(next, rules, left) is .None
+}
+
+test "invalid rules, penetration, fall boundary and invalid sizes fail cleanly" {
+    let course = Course.harbour()
+    let .Some(start) = course.initial() else { assert false; return }
+    let rules = movement(3)
+    let idle = framewake.Buttons {}
+    assert course.advance(start, framewake.Movement { speed: 0, ..rules }, idle) is .None
+    assert course.advance(start, framewake.Movement { gravity: 0, ..rules }, idle) is .None
+    assert course.advance(start, framewake.Movement { jump_speed: std.i32.MIN, ..rules }, idle) is .None
+    let invalid = start
+    invalid.position.y = 200
+    assert course.advance(invalid, rules, idle) is .None
+    invalid.position.y = course.fall_y
+    assert course.advance(invalid, rules, idle) is .None
+    course.size.x = 0
+    assert course.initial() is .None
+    assert course.advance(start, rules, idle) is .None
+}

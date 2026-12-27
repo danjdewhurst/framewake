@@ -1,0 +1,154 @@
+namespace studio
+
+// The browser owns these buffers. Never retain slices or return pointers
+// into Blood storage. Negative status means the host must ignore the output.
+priv fn copy(data: [u8], mut out: [u8]) -> i32 {
+    if data.len > out.len { return -1 }
+    for i in 0..data.len { out[i] = data[i] }
+    data.len.to_i32()
+}
+
+priv fn read(bytes: [u8]) -> Option<crossing.Document> {
+    if bytes.len > 262_144 { return .None }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return .None }
+    crossing.Document.decode(text)
+}
+
+@export("fw_demo")
+pub fn demo(mut out: [u8]) -> i32 {
+    let .Some(doc) = crossing.Document.demo() else { return -1 }
+    let .Some(text) = doc.encode() else { return -1 }
+    copy(text, mut out)
+}
+
+@export("fw_normalize")
+pub fn normalize(bytes: [u8], mut out: [u8]) -> i32 {
+    let .Some(doc) = read(bytes) else { return -1 }
+    let .Some(text) = doc.encode() else { return -1 }
+    copy(text, mut out)
+}
+
+@export("fw_compare")
+pub fn compare(left: [u8], right: [u8], mut out: [u8]) -> i32 {
+    let .Some(a) = read(left) else { return -1 }
+    let .Some(b) = read(right) else { return -1 }
+    let .Some(original) = a.play() else { return -1 }
+    let .Some(trial) = b.play() else { return -1 }
+    let .Some(report) = original.comparison(trial) else { return -1 }
+    copy(std.json.encode(report), mut out)
+}
+
+@export("fw_archive")
+pub fn archive(bytes: [u8], mut out: [u8]) -> i32 {
+    let .Some(doc) = read(bytes) else { return -1 }
+    let .Some(run) = doc.play() else { return -1 }
+    copy(run.timeline().serialize(), mut out)
+}
+
+// Transient pose layout for engine.mjs. Documents on disk contain inputs,
+// never poses. A pose also carries the controller state needed for live play.
+priv const STRIDE: u64 = 13
+
+priv fn flag(b: bool) -> i32 { if b { 1 } else { 0 } }
+
+priv fn store(c: crossing.Course, prev: crossing.Sample, s: crossing.Sample, mut row: [i32]) {
+    let m = s.controller.motion
+    row[0] = s.position.x
+    row[1] = s.position.y
+    row[2] = m.velocity.x
+    row[3] = m.velocity.y
+    row[4] = flag(m.grounded)
+    row[5] = flag(s.controller.jumped)
+    row[6] = match s.outcome { .Playing => 0, .Fell => 1, .Arrived => 2 }
+    row[7] = c.camera(s.position)
+    row[8] = flag(m.ceiling)
+    row[9] = flag(m.wall)
+    row[10] = s.controller.grace.to_i32()
+    row[11] = s.controller.pending.to_i32()
+    row[12] = if prev.effect(s) is .Some(e) { e.index().to_i32() } else { -1 }
+}
+
+priv fn load(row: [i32]) -> Option<crossing.Sample> {
+    if row.len != STRIDE || row[10] < 0 || row[10] > 120 || row[11] < 0 || row[11] > 120 { return .None }
+    let motion = framewake.PlatformMotion {
+        velocity: framewake.Vec2 { x: row[2], y: row[3] }
+        grounded: row[4] == 1, ceiling: row[8] == 1, wall: row[9] == 1
+    }
+    let controller = framewake.Controller {
+        motion, jumped: row[5] == 1, grace: row[10].to_u32(), pending: row[11].to_u32()
+    }
+    let outcome: crossing.Outcome = match row[6] {
+        0 => .Playing, 1 => .Fell, 2 => .Arrived, _ => { return .None }
+    }
+    .Some(crossing.Sample {
+        position: framewake.Vec2 { x: row[0], y: row[1] }, controller
+        buttons: framewake.Buttons {}, outcome
+    })
+}
+
+// First word is the tick that lost support, or -1. Then every boundary
+// through the first terminal pose, including boundary zero.
+@export("fw_simulate")
+pub fn simulate(bytes: [u8], mut out: [i32]) -> i32 {
+    let .Some(doc) = read(bytes) else { return -1 }
+    let .Some(run) = doc.play() else { return -1 }
+    let count = run.ticks()+1
+    if out.len < 1+count*STRIDE { return -1 }
+    out[0] = if run.first_slip() is .Some(tick) { tick.to_i32() } else { -1 }
+    let previous = run.history()[0]
+    for i in 0..count {
+        let sample = run.history()[i]
+        let base = 1+i*STRIDE
+        store(doc.course, previous, sample, mut out[base..base+STRIDE])
+        previous = sample
+    }
+    count.to_i32()
+}
+
+// Live input and painting receive the course without its recording. Work
+// per tick stays independent of the number of buttons recorded so far.
+@export("fw_step")
+pub fn step(scene: [u8], row: [i32], input: u32, mut out: [i32]) -> i32 {
+    if input > 7 || out.len != STRIDE { return -1 }
+    let .Some(doc) = read(scene) else { return -1 }
+    let .Some(previous) = load(row) else { return -1 }
+    let buttons = framewake.Buttons { left: (input&1) != 0, right: (input&2) != 0, jump: (input&4) != 0 }
+    let .Some(next) = doc.course.advance(previous, doc.rules, buttons) else { return -1 }
+    store(doc.course, previous, next, mut out)
+    0
+}
+
+@export("fw_frame")
+pub fn frame(scene: [u8], row: [i32], tick: u32, camera: i32, mut pixels: [u32]) -> i32 {
+    let .Some(doc) = read(scene) else { return -1 }
+    let .Some(sample) = load(row) else { return -1 }
+    if !doc.course.paint_at(sample, tick.to_u64(), camera, mut pixels) { return -1 }
+    0
+}
+
+@export("fw_png")
+pub fn png(pixels: [u32], mut out: [u8]) -> i32 {
+    let .Some(data) = draw.encode_png(480, 270, pixels) else { return -1 }
+    copy(data, mut out)
+}
+
+@export("fw_sound")
+pub fn sound_clip(index: u32, mut out: [i16]) -> i32 {
+    let effect: crossing.Effect = match index {
+        0 => .Jump, 1 => .Land, 2 => .Splash, 3 => .Beacon, _ => { return -1 }
+    }
+    let clip = effect.samples()
+    if out.len < clip.len() { return -1 }
+    for i in 0..clip.len() { out[i] = clip[i] }
+    clip.len().to_i32()
+}
+
+@export("fw_clock")
+pub fn advance(mut carry: [u64], nanos: u64) -> i32 {
+    if carry.len != 2 { return -1 }
+    let clock = framewake.Clock { debt: carry[0], fraction: carry[1] }
+    let count = clock.advance(nanos, 8)
+    carry[0] = clock.debt
+    carry[1] = clock.fraction
+    count.to_i32()
+}

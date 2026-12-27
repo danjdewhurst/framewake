@@ -1,0 +1,10 @@
+Package {
+    name: "studio"
+    deps: [
+        Dep { name: "framewake" }
+        Dep { name: "draw" }
+        Dep { name: "crossing", caps: [.Stdio] }
+    ]
+    caps: [.Stdio]
+    ffi: Ffi { symbols: ["fw_*"] }
+}

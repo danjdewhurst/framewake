@@ -28,13 +28,20 @@ priv fn valid(rules: framewake.Movement) -> bool {
     rules.speed > 0 && rules.gravity > 0 && rules.jump_speed > 0
 }
 
-pub fn Run.start(move course: Course, rules: framewake.Movement, limit: u64) -> Option<Run> {
-    if !valid(rules) || limit > 36_000 || course.spawn.y >= course.fall_y { return .None }
+/// Boundary zero is always Playing, even when the spawn touches the beacon.
+pub fn Course.initial(course: Course) -> Option<Sample> {
+    if course.spawn.y >= course.fall_y { return .None }
     let .Some(controller) = framewake.Controller.start(course.spawn, course.size, course.solids) else { return .None }
+    .Some(Sample { position: course.spawn, controller, buttons: framewake.Buttons {}, outcome: .Playing })
+}
+
+pub fn Run.start(move course: Course, rules: framewake.Movement, limit: u64) -> Option<Run> {
+    if !valid(rules) || limit > 36_000 { return .None }
+    let .Some(initial) = course.initial() else { return .None }
     let world = framewake.World.new(1)
     let .Some(actor) = world.spawn(course.spawn, .None) else { return .None }
     let samples: Vec<Sample> = Vec.with_capacity(limit + 1)
-    samples.push(Sample { position: course.spawn, controller, buttons: framewake.Buttons {}, outcome: .Playing })
+    samples.push(initial)
     .Some(Run {
         course: move course, rules, actor, timeline: framewake.Timeline.start(move world, limit)
         samples: move samples, limit
@@ -56,17 +63,38 @@ priv fn Course.outcome(level: Course, p: framewake.Vec2, grounded: bool) -> Outc
     .Playing
 }
 
+priv fn Course.resolve(c: Course, previous: Sample, rules: framewake.Movement,
+                       buttons: framewake.Buttons) -> Option<framewake.Controller> {
+    if previous.outcome != .Playing { return .None }
+    previous.controller.resolve(previous.position, c.size, c.solids, rules, buttons)
+}
+
+priv fn Course.sample(c: Course, position: framewake.Vec2, controller: framewake.Controller,
+                      buttons: framewake.Buttons) -> Sample {
+    let outcome = c.outcome(position, controller.motion.grounded)
+    Sample { position, controller, buttons, outcome }
+}
+
+/// Resume an unmodified sample from initial, advance or Run on this same course.
+/// Contacts, grace and buffered presses belong to that boundary. Restart after
+/// editing geometry. Rules may change, and buttons.jump is a press edge.
+/// The caller owns the tick limit and history. No Timeline is recorded here.
+pub fn Course.advance(c: Course, previous: Sample, rules: framewake.Movement,
+                      buttons: framewake.Buttons) -> Option<Sample> {
+    if !valid(rules) || previous.position.y >= c.fall_y { return .None }
+    let .Some(controller) = c.resolve(previous, rules, buttons) else { return .None }
+    let position = previous.position.plus(controller.motion.velocity)
+    .Some(c.sample(position, controller, buttons))
+}
+
 pub fn Run.step(mut r: Run, buttons: framewake.Buttons) -> bool {
     let tick = r.ticks()
-    let prev = r.current()
-    if tick == r.limit || prev.outcome != .Playing { return false }
-    let .Some(controller) = prev.controller.resolve(prev.position, r.course.size, r.course.solids, r.rules, buttons)
-        else { return false }
+    if tick == r.limit { return false }
+    let .Some(controller) = r.course.resolve(r.samples[tick], r.rules, buttons) else { return false }
     let change = framewake.Change { tick, entity: r.actor, velocity: .Some(controller.motion.velocity) }
     if !r.timeline.record(change) || !r.timeline.step() { return false }
     let .Some(position) = r.timeline.world().position(r.actor) else { return false }
-    let outcome = r.course.outcome(position, controller.motion.grounded)
-    r.samples.push(Sample { position, controller, buttons, outcome })
+    r.samples.push(r.course.sample(position, controller, buttons))
     true
 }
 

@@ -137,12 +137,17 @@ pub fn Course.camera(c: Course, position: framewake.Vec2) -> i32 {
 
 /// Render a recorded boundary into the caller's 480×270 RGBA8 buffer.
 pub fn Course.paint(c: Course, sample: Sample, tick: u64, mut pixels: [u32]) -> bool {
-    if pixels.len() != 480*270 { return false }
+    c.paint_at(sample, tick, c.camera(sample.position), mut pixels)
+}
+
+/// Override the camera when inspecting the course away from the actor.
+/// This changes presentation only. Out-of-range cameras leave pixels alone.
+pub fn Course.paint_at(c: Course, sample: Sample, tick: u64, camera: i32, mut pixels: [u32]) -> bool {
+    if pixels.len() != 480*270 || camera < 0 || camera > 16_384 { return false }
     for s in c.solids {
         if s.position.x < 0 || s.position.x > 16_384 || s.position.y < 0 || s.position.y > 270 ||
            s.size.x <= 0 || s.size.x > 16_384 || s.size.y <= 0 || s.size.y > 270 { return false }
     }
-    let camera = c.camera(sample.position)
     let t = (tick%36_000).to_i32()
     sunset(mut pixels, camera, t)
     for i in 0..c.solids.len() {
