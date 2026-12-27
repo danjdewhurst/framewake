@@ -1,0 +1,109 @@
+namespace framewake
+
+@derive(Copy, Eq)
+struct Health { points: i32 }
+
+test "components reject mismatched capacities and unknown handles" {
+    let empty = World.new(0)
+    let none: Components<i32> = Components.new(empty)
+    let w = World.new(1)
+    let .Some(id) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    none.each(empty) { _, _ => assert false }
+    assert !none.set(w, id, 1)
+    assert none.get(w, id) is .None && !none.remove(w, id)
+    let values: Components<i32> = Components.new(w)
+    let unknown = Entity { slot: std.u64.MAX, generation: 1 }
+    assert !values.set(w, unknown, 2)
+    assert values.get(w, unknown) is .None && !values.remove(w, unknown)
+    assert values.set(w, id, 3)
+    let larger = World.new(2)
+    assert larger.spawn(Vec2 {}, .None) == .Some(id)
+    assert !values.set(larger, id, 4)
+    assert values.get(larger, id) is .None && !values.remove(larger, id)
+    values.each(larger) { _, _ => assert false }
+    assert values.get(w, id) == .Some(3)
+}
+
+test "components visit a full world in slot order and preserve neighbours on removal" {
+    let w = World.new(3)
+    let values: Components<i32> = Components.new(w)
+    let .Some(a) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(b) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(c) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    values.each(w) { _, _ => assert false }
+    assert values.set(w, c, 3) && values.set(w, a, 1) && values.set(w, b, 9)
+    assert values.set(w, b, 2)
+    assert w.set_velocity(a, .Some(Vec2 { x: 1 }))
+    let order = 0i32
+    values.each(w) { id, value =>
+        assert values.get(w, id) == .Some(value)
+        order = order * 10 + value
+    }
+    assert order == 123
+    assert values.remove(w, b) && !values.remove(w, b)
+    assert values.get(w, b) is .None && values.get(w, c) == .Some(3)
+    assert values.remove(w, c) && values.get(w, c) is .None
+    assert values.get(w, a) == .Some(1)
+}
+
+test "components do not transfer ownership when a slot is recycled" {
+    let w = World.new(1)
+    let health: Components<Health> = Components.new(w)
+    let .Some(old) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    assert health.set(w, old, Health { points: 4 })
+    assert w.despawn(old)
+    assert health.get(w, old) is .None && !health.remove(w, old)
+    assert !health.set(w, old, Health { points: 1 })
+    health.each(w) { _, _ => assert false }
+    let .Some(next) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    assert health.get(w, next) is .None && !health.remove(w, next)
+    health.each(w) { _, _ => assert false }
+    assert health.set(w, next, Health { points: 8 })
+    assert !health.set(w, old, Health { points: 0 })
+    assert health.get(w, old) is .None && !health.remove(w, old)
+    assert health.get(w, next) == .Some(Health { points: 8 })
+    let count = 0u64
+    health.each(w) { id, value =>
+        assert id == next && value.points == 8
+        count += 1
+    }
+    assert count == 1
+}
+
+test "components fork independently with the world and other stores" {
+    let w = World.new(2)
+    let health: Components<Health> = Components.new(w)
+    let taken: Components<bool> = Components.new(w)
+    let .Some(id) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    assert health.set(w, id, Health { points: 5 }) && taken.set(w, id, false)
+    let branch = w.fork()
+    let branch_health = health.fork()
+    let branch_taken = taken.fork()
+    assert branch_health.get(branch, id) == .Some(Health { points: 5 })
+    assert branch_health.set(branch, id, Health { points: 2 })
+    assert taken.remove(w, id)
+    assert branch_taken.get(branch, id) == .Some(false)
+    assert health.get(w, id) == .Some(Health { points: 5 })
+    assert branch.despawn(id)
+    assert branch_health.get(branch, id) is .None
+    assert health.get(w, id) == .Some(Health { points: 5 })
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn cycle_components(mut w: World, mut values: Components<i32>) -> bool {
+    for _ in 0u64..128 {
+        let .Some(id) = w.spawn(Vec2 {}, .None) else { return false }
+        if !values.set(w, id, 4) || !values.set(w, id, 5) { return false }
+        if values.get(w, id) != .Some(5) { return false }
+        let sum = 0i32
+        values.each(w) { _, value => sum += value }
+        if sum != 5 || !values.remove(w, id) || !w.despawn(id) { return false }
+    }
+    true
+}
+
+test "components use reserved storage through repeated updates and recycling" {
+    let w = World.new(1)
+    let values: Components<i32> = Components.new(w)
+    assert cycle_components(mut w, mut values)
+}

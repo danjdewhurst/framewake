@@ -1,0 +1,44 @@
+namespace framewake
+
+/// One optional game value per entity. Keep this store with its creating world.
+pub struct Components<T: Copy> {
+    priv entries: Vec<Option<(Entity, T)>>
+}
+
+pub fn Components.new<T: Copy>(w: World) -> Components<T> {
+    Components { entries: Vec.filled(w.capacity(), .None) }
+}
+
+pub fn Components.fork<T: Copy>(store: Components<T>) -> Components<T> {
+    Components { entries: store.entries.clone() }
+}
+
+/// Insert or replace. A recycled slot can still contain its previous owner's value.
+pub fn Components.set<T: Copy>(mut store: Components<T>, w: World, id: Entity, value: T) -> bool {
+    if w.capacity() != store.entries.len() || w.locate(id) is .None { return false }
+    store.entries[id.slot] = .Some((id, value))
+    true
+}
+
+pub fn Components.get<T: Copy>(store: Components<T>, w: World, id: Entity) -> Option<T> {
+    if w.capacity() != store.entries.len() || w.locate(id) is .None { return .None }
+    let .Some(entry) = store.entries[id.slot] else { return .None }
+    if entry.0 != id { return .None }
+    .Some(entry.1)
+}
+
+pub fn Components.remove<T: Copy>(mut store: Components<T>, w: World, id: Entity) -> bool {
+    if store.get(w, id) is .None { return false }
+    store.entries[id.slot] = .None
+    true
+}
+
+/// Visit live components in increasing slot order, independent of table moves.
+pub fn Components.each<T: Copy>(store: Components<T>, w: World, visit: (Entity, T) -> ()) {
+    if w.capacity() != store.entries.len() { return }
+    for cell in store.entries {
+        if cell is .Some(entry) {
+            if w.locate(entry.0) is .Some { visit(entry.0, entry.1) }
+        }
+    }
+}

@@ -1,0 +1,58 @@
+namespace flight
+
+@derive(Copy)
+struct Health { points: i32 }
+
+@derive(Copy)
+struct Item { collected: bool }
+
+fn damage(world: framewake.World, mut health: framewake.Components<Health>,
+          pilot: framewake.Entity) -> bool {
+    let .Some(hp) = health.get(world, pilot) else { return false }
+    if hp.points <= 0 { return false }
+    health.set(world, pilot, Health { points: hp.points - 1 })
+}
+
+test "try damage without changing the original game" {
+    let world = framewake.World.new(2)
+    let health: framewake.Components<Health> = framewake.Components.new(world)
+    let items: framewake.Components<Item> = framewake.Components.new(world)
+    let .Some(pilot) = world.spawn(framewake.Vec2 {}, .None) else { assert false; return }
+    let .Some(key) = world.spawn(framewake.Vec2 {}, .None) else { assert false; return }
+    assert health.set(world, pilot, Health { points: 3 })
+    assert items.set(world, key, Item { collected: false })
+
+    let trial = world.fork()
+    let trial_health = health.fork()
+    let trial_items = items.fork()
+    assert damage(trial, mut trial_health, pilot)
+    assert !damage(trial, mut trial_health, key)
+    assert trial_items.remove(trial, key)
+    let .Some(hp) = trial_health.get(trial, pilot) else { assert false; return }
+    assert hp.points == 2 && trial_items.get(trial, key) is .None
+
+    let total = 0i32
+    health.each(world) { _, value => total += value.points }
+    assert total == 3 && items.get(world, key) is .Some
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn update_fleet(world: framewake.World, mut health: framewake.Components<Health>,
+                pilots: [framewake.Entity]) {
+    for id in pilots { assert damage(world, mut health, id) }
+    let total = 0i32
+    health.each(world) { _, value => total += value.points }
+    assert total == 2 * pilots.len.to_i32()
+}
+
+test "a game can update and visit a full store without copying it" {
+    let world = framewake.World.new(1024)
+    let health: framewake.Components<Health> = framewake.Components.new(world)
+    let pilots: Vec<framewake.Entity> = Vec.with_capacity(world.capacity())
+    for _ in 0..world.capacity() {
+        let .Some(id) = world.spawn(framewake.Vec2 {}, .None) else { assert false; return }
+        assert health.set(world, id, Health { points: 3 })
+        pilots.push(id)
+    }
+    update_fleet(world, mut health, pilots.view_of())
+}
