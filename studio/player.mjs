@@ -86,7 +86,12 @@ async function startPlayer() {
     }
     primary.onclick = toggle
     watch.onclick = () => {
-        if (!home && !player.ended()) return startRun()
+        if (!home && !player.ended()) {
+            if (player.live) return startRun()
+            player.seek(0)
+            player.resume()
+            return
+        }
         const run = lastRun && player.live ? engine.run(lastRun) : demo
         home = false
         player.load(run)

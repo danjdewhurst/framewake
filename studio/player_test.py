@@ -35,6 +35,41 @@ def check_layout(page):
     }""")
 
 
+def restart_replay(page):
+    page.keyboard.press("p")
+    expect(page.locator("#result")).to_have_text("Paused")
+    expect(page.locator("#watch")).to_have_text("Restart")
+    page.locator("#watch").click()
+    expect(page.locator("#mode")).to_have_text("Replay")
+    expect(page.locator("#primary")).to_have_text("Pause")
+
+
+def simultaneous_touch(page, path):
+    # Exercise the browser's pointer capture, including cancellation while
+    # both fingers are still down. Retain the jump and release the direction.
+    session = page.context.new_cdp_session(page)
+
+    def point(mask):
+        box = page.locator(f"[data-mask='{mask}']").bounding_box()
+        return {"x": box["x"] + box["width"]/2, "y": box["y"] + box["height"]/2, "id": mask}
+
+    session.send("Input.dispatchTouchEvent", {"type": "touchStart", "touchPoints": [point(2), point(4)]})
+    page.wait_for_function("document.querySelectorAll('#pad .pressed').length === 2")
+    clock = page.locator("#clock").text_content()
+    expect(page.locator("#clock")).not_to_have_text(clock)
+    session.send("Input.dispatchTouchEvent", {"type": "touchCancel", "touchPoints": []})
+    expect(page.locator("#pad .pressed")).to_have_count(0)
+    clock = page.locator("#clock").text_content()
+    expect(page.locator("#clock")).not_to_have_text(clock)
+    page.keyboard.press("p")
+    with page.expect_download() as download:
+        page.locator("#saveRun").tap()
+    download.value.save_as(path)
+    masks = json.loads(path.read_bytes())["inputs"]
+    assert masks.count(6) == 1 and masks[-1] == 0, masks
+    session.detach()
+
+
 def main():
     errors = []
     with sync_playwright() as p, TemporaryDirectory() as tmp:
@@ -45,6 +80,7 @@ def main():
         expect(page.locator("#audio")).to_have_attribute("aria-pressed", "true")
         page.locator("#watch").click()
         expect(page.locator("#mode")).to_have_text("Replay")
+        restart_replay(page)
         expect(page.locator("#result")).to_have_text("Beacon reached", timeout=15000)
         expect(page.locator("#detail")).to_contain_text("341 ticks")
         with page.expect_download() as download:
@@ -63,6 +99,7 @@ def main():
         doc = json.loads(path.read_bytes())
         assert doc["inputs"] == [2] * 39
         page.locator("#watch").click()
+        restart_replay(page)
         expect(page.locator("#detail")).to_contain_text("Replay · 39 ticks")
         page.keyboard.press("r")
         expect(page.locator("#mode")).to_have_text("Live")
@@ -102,6 +139,9 @@ def main():
                 page.locator("#saveRun").tap()
             download.value.save_as(path)
             assert 4 in json.loads(path.read_bytes())["inputs"]
+            if width in (390, 844):
+                page.locator("#watch").tap()
+                simultaneous_touch(page, path)
             page.context.close()
         print("Offline player passed keyboard, recording, replay, pause, audio and touch checks in Chrome", browser.version)
         browser.close()
