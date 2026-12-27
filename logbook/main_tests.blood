@@ -1,0 +1,70 @@
+namespace logbook
+
+test "inspect shows the selected board and keeps the full order string" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/original", command(["demo", "0"])?)?
+        let start = std.json.decode<Inspection>(command(["inspect", "/original", "0"])?)?
+        assert start.district == 0 && start.boundary == 0 && start.state == "playing"
+        assert start.player.x == 3 && start.player.y == 9 && start.collected == 0
+        assert start.patrols.len() == 1 && start.patrols[0].x == 2 && start.patrols[0].y == 1
+        let end = std.json.decode<Inspection>(command(["inspect", "/original"])?)?
+        assert start.orders == end.orders && end.boundary == end.orders.len()
+        assert end.state == "arrived" && end.collected == 3
+    }
+}
+
+test "branch validates the replacement and preserves the original on success and failure" {
+    provide { std.sys.MemFs } {
+        let original = command(["demo", "0"])?
+        std.sys.write_text("/a", original)?
+        std.sys.write_text("/b", command(["branch", "/a", "2", "."])?)?
+        assert load("/b")?.orders == "NN."
+        let diff = std.json.decode<Comparison>(command(["compare", "/a", "/b"])?)?
+        assert diff.common_through == 3 && diff.compared_through == 3
+        assert diff.first_difference == .Some(3) && diff.unmatched_a == 19 && diff.unmatched_b == 0
+        std.sys.write_text("/empty", command(["branch", "/a", "0", ""])?)?
+        let equal = std.json.decode<Comparison>(command(["compare", "/empty", "/a"])?)?
+        assert equal.common_through == 0 && equal.compared_through == 0
+        assert equal.first_difference is .None && equal.unmatched_a == 0 && equal.unmatched_b == 22
+        for suffix in ["SS", "?", "N W"] {
+            assert (try command(["branch", "/a", "1", suffix.clone()])) is .Err(_)
+        }
+        assert (try command(["branch", "/a", "22", "."])) is .Err(_)
+        assert (try command(["branch", "/a", "23", ""])) is .Err(_)
+        assert std.sys.Fs.read_regular_bounded("/a", 4096)?.into_str()? == original
+    }
+}
+
+test "comparison detects different spawn boards and a transient difference" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", command(["demo", "0"])?)?
+        std.sys.write_text("/b", command(["demo", "1"])?)?
+        let spawn = std.json.decode<Comparison>(command(["compare", "/a", "/b"])?)?
+        assert spawn.first_difference == .Some(0) && spawn.compared_through == 0
+        std.sys.write_text("/x", command(["branch", "/a", "0", "NS."])?)?
+        std.sys.write_text("/y", command(["branch", "/a", "0", "..."])?)?
+        let .Some(x) = load("/x")?.play(3) else { assert false; return }
+        let .Some(y) = load("/y")?.play(3) else { assert false; return }
+        assert x.same(y)
+        let diff = std.json.decode<Comparison>(command(["compare", "/x", "/y"])?)?
+        assert diff.common_through == 3 && diff.compared_through == 1 && diff.first_difference == .Some(1)
+        assert diff.unmatched_a == 0 && diff.unmatched_b == 0
+        let equal = std.json.decode<Comparison>(command(["compare", "/x", "/x"])?)?
+        assert equal.compared_through == 3 && equal.first_difference is .None
+    }
+}
+
+test "reject bad arguments and invalid files even when the prefix is valid" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", command(["demo", "0"])?)?
+        std.sys.write_text("/bad", r#"{"tidewatch":1,"district":0,"orders":"NSS"}"#)?
+        assert (try command([])) is .Err(_)
+        assert (try command(["demo", "5"])) is .Err(_)
+        assert (try command(["inspect", "/missing"])) is .Err(_)
+        assert (try command(["inspect", "/a", "-1"])) is .Err(_)
+        assert (try command(["inspect", "/a", "23"])) is .Err(_)
+        assert (try command(["inspect", "/bad", "1"])) is .Err(_)
+        assert (try command(["branch", "/bad", "1", ""])) is .Err(_)
+        assert (try command(["compare", "/a", "/bad"])) is .Err(_)
+    }
+}

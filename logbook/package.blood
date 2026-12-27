@@ -1,0 +1,6 @@
+Package {
+    name: "logbook"
+    entry: "logbook.main"
+    deps: [Dep { name: "tidewatch" }, Dep { name: "framewake" }]
+    caps: [.Env, .Fs, .Stdio]
+}
