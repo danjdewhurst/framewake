@@ -76,3 +76,20 @@ test "all frames partition the same full run at 30, 60, and 144 Hz" {
         assert run.ticks() == reference.ticks()
     }
 }
+
+test "retry carries active grace and buffered presses across the branch" {
+    let rules = movement(3)
+    let .Some(run) = Run.start(Course.harbour(), rules, 54) else { assert false; return }
+    for tick in 0u64..54 {
+        // The extra press precedes the first landing and fires on tick 50.
+        let buttons = demonstration(tick)
+        buttons.jump = buttons.jump || tick == 48
+        assert run.step(buttons)
+    }
+    assert run.history()[30].controller.jumped && run.history()[51].controller.jumped
+    assert !run.history()[51].buttons.jump
+    for boundary in [28u64, 29, 49, 50] {
+        let .Some(copy) = run.retry(boundary, rules) else { assert false; return }
+        assert copy.history() == run.history()
+    }
+}
