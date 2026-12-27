@@ -1,0 +1,166 @@
+namespace framewake
+
+priv fn archive_limits() -> ArchiveLimits {
+    ArchiveLimits { bytes: 512, world_capacity: 6, input_capacity: 5, replay_ticks: 2 }
+}
+
+test "archive replays the prefix, resumes the clock and preserves future handles" {
+    let w = World.new(6)
+    let .Some(a) = w.spawn(xy(std.i32.MIN, std.i32.MAX), .None) else { assert false; return }
+    let .Some(b) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(c) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(d) = w.spawn(xy(-7, 3), .Some(Vec2 {})) else { assert false; return }
+    let .Some(e) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    w.slots[c.slot].generation = std.u64.MAX - 1
+    w.slots[e.slot].generation = std.u64.MAX
+    assert w.despawn(Entity { slot: e.slot, generation: std.u64.MAX })
+    assert w.despawn(Entity { slot: c.slot, generation: std.u64.MAX - 1 })
+    assert w.despawn(b)
+    w.step()
+    let t = Timeline.start(move w, 5)
+    assert t.record(course(a, 1, 2, -3))
+    assert t.record(course(a, 1, std.i32.MAX, std.i32.MIN))
+    assert t.record(Change { tick: 2, entity: a, velocity: .None })
+    assert t.record(course(d, 3, -2, 5))
+    assert t.advance(1_016_666_666, 2) == 2
+    let bytes = t.serialize()
+    let .Some(r) = Timeline.deserialize(bytes, archive_limits()) else { assert false; return }
+    assert r.serialize() == bytes
+    assert r.compare(t, 1, 3) == .Matched { first: 1, through: 3 }
+    assert r.world().difference(t.world()) is .None
+    assert r.world().position(a) == .Some(xy(-1, -1))
+    assert r.world().velocity(d) == .Some(Vec2 {})
+    assert r.schedule.next == 3 && r.inputs().len == 4
+    assert r.record(course(a, 4, 5, 0)) && !r.record(course(a, 5, 5, 0))
+    assert t.record(course(a, 4, 5, 0))
+    assert r.advance(0, 99) == 58 && t.advance(0, 99) == 58
+    assert r.advance(1, 1) == 1 && t.advance(1, 1) == 1
+    assert r.world().difference(t.world()) is .None
+    let left = t.world().fork()
+    let right = r.world().fork()
+    for slot in [b.slot, c.slot, 5u64] {
+        let .Some(next) = left.spawn(Vec2 {}, .None) else { assert false; return }
+        assert next.slot == slot && right.spawn(Vec2 {}, .None) == .Some(next)
+    }
+    assert right.spawn(Vec2 {}, .None) is .None
+    assert right.difference(left) is .None
+}
+
+test "archive handles zero capacity and the last tick" {
+    let w = World.new(0)
+    w.elapsed = std.u64.MAX - 1
+    let t = Timeline.start(move w, 0)
+    assert t.step()
+    let data = t.serialize()
+    let limits = ArchiveLimits { bytes: 80, world_capacity: 0, input_capacity: 0, replay_ticks: 1 }
+    let .Some(r) = Timeline.deserialize(data, limits) else { assert false; return }
+    assert r.serialize() == data && !r.step()
+    assert r.world().ticks() == std.u64.MAX
+}
+
+priv fn reject_word(data: [u8], at: u64, value: u64) {
+    let bad = data.to_vec()
+    bad.put_u64_le(at, value)
+    assert Timeline.deserialize(bad, archive_limits()) is .None
+}
+
+test "archive checks framing and all budgets before allocation or replay" {
+    let t = Timeline.start(World.new(6), 5)
+    assert t.step() && t.step()
+    let data = t.serialize()
+    let limits = archive_limits()
+    assert Timeline.deserialize(data, limits) is .Some(_)
+    assert Timeline.deserialize(data, ArchiveLimits { bytes: 79, ..limits }) is .None
+    assert Timeline.deserialize(data, ArchiveLimits { world_capacity: 5, ..limits }) is .None
+    assert Timeline.deserialize(data, ArchiveLimits { input_capacity: 4, ..limits }) is .None
+    assert Timeline.deserialize(data, ArchiveLimits { replay_ticks: 1, ..limits }) is .None
+    reject_word(data, 0, 0)
+    reject_word(data, 0, 0x000000024c545746)
+    reject_word(data, 16, 1)
+    reject_word(data, 24, 1)
+    reject_word(data, 40, 1)
+    reject_word(data, 48, 3)
+    reject_word(data, 56, std.u64.MAX)
+    reject_word(data, 72, 1)
+    reject_word(data, 72, 1_000_000_000)
+    let huge = ArchiveLimits { world_capacity: std.u64.MAX, input_capacity: std.u64.MAX, ..limits }
+    for at in [8u64, 16, 24, 32, 40] {
+        let bad = data.clone()
+        bad.put_u64_le(at, std.u64.MAX)
+        assert Timeline.deserialize(bad, huge) is .None
+    }
+}
+
+test "archive rejects invalid slots, free ranks, input tags and stale or unordered writes" {
+    let w = World.new(4)
+    let .Some(id) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(b) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(c) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    assert w.despawn(b) && w.despawn(c)
+    w.step()
+    let t = Timeline.start(move w, 3)
+    assert t.record(course(id, 2, 1, 2))
+    assert t.record(Change { tick: 3, entity: id, velocity: .None })
+    let data = t.serialize()
+    assert Timeline.deserialize(data, archive_limits()) is .Some(_)
+    for end in 0u64..data.len() {
+        assert Timeline.deserialize(data.view_of()[..end], archive_limits()) is .None
+    }
+    let extra = data.clone()
+    extra.push(0)
+    assert Timeline.deserialize(extra, archive_limits()) is .None
+    // The slot records start at 80, 105 and 130.
+    reject_word(data, 80, 0)
+    reject_word(data, 97, 1)
+    reject_word(data, 105, 1)
+    reject_word(data, 114, 1)
+    reject_word(data, 139, 2)
+    reject_word(data, 24, 3)
+    let first = 80u64 + 3 * 25
+    let second = first + 33
+    reject_word(data, first, 0)
+    reject_word(data, second, 1)
+    reject_word(data, second, std.u64.MAX)
+    reject_word(data, second + 8, std.u64.MAX)
+    reject_word(data, second + 8, b.slot)
+    reject_word(data, second + 16, 2)
+    reject_word(data, second + 25, 1)
+    for at in [88u64, first + 24, second + 24] {
+        let bad = data.clone()
+        bad[at] = 4
+        assert Timeline.deserialize(bad, archive_limits()) is .None
+    }
+    data[113] = 0
+    assert Timeline.deserialize(data, archive_limits()) is .None
+}
+
+test "archive v1 reads and writes a fixed little endian recording" {
+    let data: Vec<u8> = [
+        70, 87, 84, 76, 1, 0, 0, 0,
+        1, 0, 0, 0, 0, 0, 0, 0,  1, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0,  1, 0, 0, 0, 0, 0, 0, 0,
+        1, 0, 0, 0, 0, 0, 0, 0,  0, 1, 0, 0, 0, 0, 0, 0,
+        1, 1, 0, 0, 0, 0, 0, 0,  2, 0, 0, 0, 0, 0, 0, 0,
+        60, 0, 0, 0, 0, 0, 0, 0,
+        // Stationary slot 0 at (-1, 256).
+        1, 0, 0, 0, 0, 0, 0, 0, 2,
+        255, 255, 255, 255, 0, 1, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+        // Tick 256 sets velocity to (3, -2).
+        0, 1, 0, 0, 0, 0, 0, 0,  0, 0, 0, 0, 0, 0, 0, 0,
+        1, 0, 0, 0, 0, 0, 0, 0, 1,  3, 0, 0, 0, 254, 255, 255, 255
+    ]
+    let .Some(t) = Timeline.deserialize(data, archive_limits()) else { assert false; return }
+    assert t.world().ticks() == 257 && t.clock.debt == 2 && t.clock.fraction == 60
+    assert t.world().position(Entity { slot: 0, generation: 1 }) == .Some(xy(2, 254))
+    assert t.serialize() == data
+}
+
+test "archive caps total replay work independently of ticks and capacity" {
+    let w = World.new(6)
+    for _ in 0..3 { assert w.spawn(Vec2 {}, .Some(xy(1, 0))) is .Some }
+    let t = Timeline.start(move w, 0)
+    assert t.step() && t.step()
+    let data = t.serialize()
+    assert Timeline.deserialize(data, ArchiveLimits { entity_steps: 5, ..archive_limits() }) is .None
+    assert Timeline.deserialize(data, ArchiveLimits { entity_steps: 6, ..archive_limits() }) is .Some
+}

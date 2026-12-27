@@ -1,0 +1,151 @@
+namespace framewake
+
+/// Choose limits from the host's memory and replay budgets. One replay tick
+/// can visit every live entity even when there are no inputs. Limit the
+/// product separately when accepting a mix of large worlds and long runs.
+@derive(Copy)
+pub struct ArchiveLimits {
+    pub bytes: u64
+    pub world_capacity: u64
+    pub input_capacity: u64
+    pub replay_ticks: u64
+    pub entity_steps: u64 = std.u64.MAX
+}
+
+priv fn write_pair(mut out: Vec<u8>, v: Vec2) {
+    out.push_u32_le(v.x.to_u32())
+    out.push_u32_le(v.y.to_u32())
+}
+
+priv fn read_pair(data: [u8], at: u64) -> Vec2 {
+    Vec2 {
+        x: std.bytes.load_u32_le(data, at).to_i32()
+        y: std.bytes.load_u32_le(data, at + 4).to_i32()
+    }
+}
+
+/// Little endian. "FWTL", u32 version 1, then nine u64 fields in order:
+/// world capacity, issued slots, free slots, input capacity, input count,
+/// origin tick, live tick, debt and billionths of a tick.
+/// Each issued slot in index order takes 25 bytes. Store u64 generation,
+/// u8 tag (0 retired, 1 free, 2 still, 3 moving), position and velocity.
+/// A free slot stores its u64 stack index in place of position. Pairs
+/// are two signed i32 values. Unused fields are zero. Each 33-byte input
+/// stores u64 tick, slot and generation, u8 presence (0/1) and velocity.
+pub fn Timeline.serialize(t: Timeline) -> Vec<u8> {
+    let w = t.origin
+    let out: Vec<u8> = Vec.with_capacity(80 + 25 * w.slots.len() + 33 * t.inputs().len)
+    out.append_copy(b"FWTL")
+    out.push_u32_le(1)
+    out.push_u64_le(w.limit)
+    out.push_u64_le(w.slots.len())
+    out.push_u64_le(w.free.len())
+    out.push_u64_le(t.limit)
+    out.push_u64_le(t.inputs().len)
+    out.push_u64_le(w.elapsed)
+    out.push_u64_le(t.live.elapsed)
+    out.push_u64_le(t.clock.debt)
+    out.push_u64_le(t.clock.fraction)
+    for loc in w.slots {
+        out.push_u64_le(loc.generation)
+        if loc.row == w.limit {
+            out.push(0)
+            out.push_u64_le(0)
+            out.push_u64_le(0)
+        } else {
+            out.push(if loc.moving { 3 } else { 2 })
+            write_pair(mut out, w.position_at(loc))
+            write_pair(mut out, if loc.moving { w.moving[loc.row].velocity } else { Vec2 {} })
+        }
+    }
+    // Patch vacancies in stack order. A maximum generation can be free
+    // for one last spawn or permanently retired.
+    for i in 0u64..w.free.len() {
+        let tag = 80 + 25 * w.free[i] + 8
+        out[tag] = 1
+        out.put_u64_le(tag + 1, i)
+    }
+    for change in t.inputs() {
+        out.push_u64_le(change.tick)
+        out.push_u64_le(change.entity.slot)
+        out.push_u64_le(change.entity.generation)
+        out.push(if change.velocity is .Some(_) { 1 } else { 0 })
+        write_pair(mut out, change.velocity ?? Vec2 {})
+    }
+    move out
+}
+
+/// Decode into a new timeline. Replaying through the saved boundary
+/// derives both the live world and the first unconsumed input.
+pub fn Timeline.deserialize(data: [u8], limits: ArchiveLimits) -> Option<Timeline> {
+    if data.len > limits.bytes || data.len < 80 { return .None }
+    if data[..4] != b"FWTL" || std.bytes.load_u32_le(data, 4) != 1 { return .None }
+    let capacity = std.bytes.load_u64_le(data, 8)
+    let slots = std.bytes.load_u64_le(data, 16)
+    let free = std.bytes.load_u64_le(data, 24)
+    let limit = std.bytes.load_u64_le(data, 32)
+    let count = std.bytes.load_u64_le(data, 40)
+    let origin = std.bytes.load_u64_le(data, 48)
+    let boundary = std.bytes.load_u64_le(data, 56)
+    let debt = std.bytes.load_u64_le(data, 64)
+    let fraction = std.bytes.load_u64_le(data, 72)
+    if capacity > limits.world_capacity || limit > limits.input_capacity { return .None }
+    if slots > capacity || free > slots || count > limit { return .None }
+    // At 60 Hz each nanosecond adds 60 billionths. The remainder
+    // modulo one billion must be a multiple of gcd(60, 1_000_000_000).
+    if fraction >= 1_000_000_000 || fraction % 20 != 0 { return .None }
+    if boundary < origin || boundary - origin > limits.replay_ticks { return .None }
+    // Every reserved element fits in 64 bytes. Keep each allocation
+    // representable even if the caller supplies maximum limits.
+    if capacity > std.i64.MAX.to_u64() / 64 || limit > std.i64.MAX.to_u64() / 64 { return .None }
+    if slots > (data.len - 80) / 25 { return .None }
+    let remaining = data.len - 80 - slots * 25
+    if remaining % 33 != 0 || remaining / 33 != count { return .None }
+
+    let w = World.new(capacity)
+    w.elapsed = origin
+    // No issued slot has index slots. This sentinel detects duplicate
+    // stack indices during insertion and missing indices afterwards.
+    for _ in 0u64..free { w.free.push(slots) }
+    let at = 80u64
+    for slot in 0u64..slots {
+        let generation = std.bytes.load_u64_le(data, at)
+        let tag = data[at + 8]
+        if generation == 0 || tag > 3 { return .None }
+        w.slots.push(Location { generation, row: capacity, moving: false })
+        let velocity = read_pair(data, at + 17)
+        if tag != 3 && velocity != (Vec2 {}) { return .None }
+        if tag == 0 {
+            if generation != std.u64.MAX || std.bytes.load_u64_le(data, at + 9) != 0 { return .None }
+        } else if tag == 1 {
+            let index = std.bytes.load_u64_le(data, at + 9)
+            if generation == 1 || index >= free || w.free[index] != slots { return .None }
+            w.free[index] = slot
+        } else {
+            let body = Row { slot, position: read_pair(data, at + 9) }
+            w.place(body, if tag == 3 { .Some(velocity) } else { .None })
+        }
+        at += 25
+    }
+    for slot in w.free { if slot == slots { return .None } }
+    let live = w.len()
+    if live > 0 && boundary - origin > limits.entity_steps / live { return .None }
+
+    let t = Timeline.start(move w, limit)
+    for _ in 0u64..count {
+        let tick = std.bytes.load_u64_le(data, at)
+        let entity = Entity {
+            slot: std.bytes.load_u64_le(data, at + 8)
+            generation: std.bytes.load_u64_le(data, at + 16)
+        }
+        let tag = data[at + 24]
+        let v = read_pair(data, at + 25)
+        if tag > 1 || (tag == 0 && v != Vec2 {}) { return .None }
+        let velocity: Option<Vec2> = if tag == 1 { .Some(v) } else { .None }
+        if !t.record(Change { tick, entity, velocity }) { return .None }
+        at += 33
+    }
+    while t.live.elapsed < boundary { if !t.step() { return .None } }
+    t.clock = Clock { debt, fraction }
+    .Some(move t)
+}
