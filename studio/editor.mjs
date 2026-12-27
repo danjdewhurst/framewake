@@ -270,7 +270,9 @@ async function startStudio() {
     on("timelineFile", () => download(engine.archive(player.run.doc), "application/octet-stream", stem() + "-" + side + ".fwtl"))
     on("picture", picture)
     on("capture", picture)
-    on("help", () => { player.pause(); el("instructions").showModal() })
+    function help() { player.pause(); el("instructions").showModal() }
+    on("help", help)
+    on("mobileHelp", help)
     on("original", () => select("original"))
     on("trial", () => select("trial"))
     on("ghost", () => { showGhost = !showGhost; setPressed("ghost", showGhost); draw() })
@@ -300,7 +302,7 @@ async function startStudio() {
             seek(code === "Home" ? 0 : code === "End" ? player.run.end :
                 player.tick + (code === "ArrowLeft" ? -1 : 1))
         }
-        else if (code === "Slash") { player.pause(); el("instructions").showModal() }
+        else if (code === "Slash") help()
         else return false
         return true
     })

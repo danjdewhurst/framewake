@@ -22,6 +22,88 @@ def number(page, selector, value):
     field.press("Enter")
 
 
+def test_files_and_keys(page, tmp):
+    def shortcut_save():
+        with page.expect_download() as download:
+            page.keyboard.press("Control+s")
+        path = tmp / "shortcut.fw.json"
+        download.value.save_as(path)
+        return json.loads(path.read_bytes())
+
+    def upload(name, data):
+        with page.expect_file_chooser() as chooser:
+            page.locator("#open").click()
+        chooser.value.set_files({"name": name, "mimeType": "application/json", "buffer": data})
+
+    page.locator("#rule-grace").fill("0")
+    failed = shortcut_save()
+    assert failed["trial"]["rules"]["grace"] == 0
+    page.locator("#undo").click()
+    page.locator("#tick").fill("110")
+    saved = shortcut_save()
+    assert saved["boundary"] == 110 and saved["trial"]["rules"]["grace"] == 3
+
+    # Duplicate input lists must be rejected before JavaScript merges the keys.
+    text = json.dumps(saved)
+    duplicate = text.replace('"inputs":', '"inputs":[1,1],"inputs":', 1)
+    assert text != duplicate
+    upload("ambiguous.fw.json", duplicate.encode())
+    expect(page.locator("#notice")).to_have_class("error")
+    assert shortcut_save() == saved
+    name = "a" * 59 + "🌸"
+    upload(name + ".json", json.dumps(saved["trial"]).encode())
+    expect(page.locator("#name")).to_have_text(name)
+    imported = shortcut_save()
+    assert imported["name"] == name
+    assert imported["original"] == imported["trial"] == saved["trial"]
+
+    # Home moves focus away from the rule button. Space now plays the run.
+    page.get_by_role("button", name="Increase jump grace").click()
+    page.keyboard.press("Home")
+    expect(page.locator("#scrub")).to_be_focused()
+    page.keyboard.press("Space")
+    expect(page.locator("#play")).to_have_attribute("aria-label", "Pause")
+    expect(page.locator("#tick")).not_to_have_value("0")
+    page.keyboard.press("Space")
+    expect(page.locator("#play")).to_have_attribute("aria-label", "Play")
+    expect(page.locator("#rule-grace")).to_have_value("4")
+
+
+def test_touch(page, width, height):
+    if width <= 500:
+        page.locator("#projectMenu").tap()
+        page.locator("#mobileHelp").tap()
+        expect(page.locator("#instructions")).to_be_visible()
+        page.locator("#instructions button").tap()
+    if width <= 820 and width < height:
+        page.locator("#events button").first.tap()
+        expect(page.locator("#tick")).to_have_value("28")
+        screen = page.locator("#view").bounding_box()
+        assert 0 <= screen["y"] <= height - screen["height"], screen
+    # Begin a take at spawn. The Start button is hidden on narrow phones.
+    number(page, "#tick", 0)
+    page.locator("#take").tap()
+    jump = page.locator("#pad [data-mask='4']")
+    before = jump.bounding_box()
+    page.evaluate("window.scrollTo(0, document.documentElement.scrollHeight)")
+    assert page.evaluate("""() => [...document.querySelectorAll("#liveTools button")].every(button => {
+        const r = button.getBoundingClientRect()
+        return r.left >= 0 && r.right <= innerWidth + 1 && r.top >= 0 && r.bottom <= innerHeight &&
+            button.contains(document.elementFromPoint(r.left + r.width/2, r.top + r.height/2))
+    })"""), (width, height)
+    page.keyboard.down("ArrowRight")
+    expect(page.locator("#liveTag")).to_have_text("Overboard")
+    page.keyboard.up("ArrowRight")
+    assert jump.bounding_box() == before
+    # A late tap must never hit Keep trial after the fall.
+    page.touchscreen.tap(before["x"] + before["width"]/2, before["y"] + before["height"]/2)
+    expect(page.locator("#liveTools")).to_be_visible()
+    page.locator("#discard").tap()
+    expect(page.locator("#bEnd")).to_have_text("Arrived · 341")
+    expect(page.locator("#aEnd")).to_have_text("Fell · 39")
+    expect(page.locator("#tick")).to_have_value("0")
+
+
 def test_workflow(page, tmp):
     def click(selector):
         page.locator("#" + selector).click()
@@ -80,6 +162,8 @@ def test_workflow(page, tmp):
     tick(29)
     page.get_by_role("button", name="Jump at tick 29", exact=True).click()
     expect(page.locator("#bEnd")).to_have_text("Fell · 39")
+    number(page, "#logTick", 339.5)
+    expect(page.locator("#logTick")).to_have_value("339")
     number(page, "#logTick", 340)
     expect(page.locator("#logHint")).to_contain_text("after the run ended")
     page.get_by_role("button", name="Jump at tick 340", exact=True).click()
@@ -156,15 +240,28 @@ def main():
     errors = []
     with sync_playwright() as p, TemporaryDirectory() as tmp:
         browser = p.chromium.launch(channel="chrome", chromium_sandbox=True, headless=True)
-        context = browser.new_context(offline=True, viewport={"width": 1440, "height": 900})
-        page = context.new_page()
-        page.set_default_timeout(4000)
-        page.on("pageerror", lambda error: errors.append(str(error)))
-        page.on("request", lambda req: errors.append(req.url) if req.url.startswith("http") else None)
-        page.goto(url)
+        def open_studio(width, height, touch=False):
+            context = browser.new_context(offline=True, viewport={"width": width, "height": height},
+                                          has_touch=touch, is_mobile=touch)
+            page = context.new_page()
+            page.set_default_timeout(5000)
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("request", lambda req: errors.append(req.url) if req.url.startswith("http") else None)
+            page.goto(url)
+            expect(page.locator("#tick")).to_have_value("38")
+            return page
+
+        page = open_studio(1440, 900)
+        test_files_and_keys(page, Path(tmp))
+        page.reload()
         test_workflow(page, Path(tmp))
+        page.context.close()
+        for w, h in [(320, 568), (390, 844), (768, 1024), (568, 320), (844, 390), (1280, 720)]:
+            page = open_studio(w, h, True)
+            test_touch(page, w, h)
+            page.context.close()
         assert not errors, errors
-        print("Offline editing, replay, branching, undo, load and export passed in Chrome", browser.version)
+        print("Offline editing, replay, branching, undo, load, export and touch passed in Chrome", browser.version)
         browser.close()
 
 
