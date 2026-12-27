@@ -1,0 +1,144 @@
+namespace tidewatch
+
+@derive(Copy, Eq)
+struct Skiff { lanterns: u8 = 0, status: u8 = 0 }
+
+/// All handles stay live for the board's lifetime. Only World owns positions.
+pub struct Board {
+    priv world: framewake.World
+    priv skiffs: framewake.Components<Skiff>
+    priv pilot: framewake.Entity
+    priv patrols: Vec<framewake.Entity>
+    priv goal: framewake.Vec2
+    priv tiles: Vec<u8>
+    priv grid: framewake.Grid
+}
+
+priv fn cell(i: u64) -> framewake.Vec2 {
+    framewake.Vec2 { x: (i % 19).to_i32(), y: (i / 19).to_i32() }
+}
+
+priv fn index(p: framewake.Vec2) -> u64 { p.y.to_u64() * 19 + p.x.to_u64() }
+
+pub fn Board.parse(map: str) -> Option<Board> {
+    let bytes: [u8] = map
+    if bytes.len() != 219 { return .None }
+    let .Some(grid) = framewake.Grid.new(19, 11) else { return .None }
+    let world = framewake.World.new(4)
+    let pilot: Option<framewake.Entity> = .None
+    let goal: Option<framewake.Vec2> = .None
+    let patrols: Vec<framewake.Entity> = Vec.with_capacity(3)
+    let tiles: Vec<u8> = Vec.filled(209, '.')
+    let lanterns = 0u64
+    let gates = 0u64
+    for i in 0u64..209 {
+        let at = i + i / 19
+        if i > 0 && i % 19 == 0 && bytes[at - 1] != '\n' { return .None }
+        let c = bytes[at]
+        let p = cell(i)
+        if c == 'S' || c == 'P' {
+            let .Some(id) = world.spawn(p, .Some(framewake.Vec2 {})) else { return .None }
+            if c == 'S' {
+                if pilot is .Some { return .None }
+                pilot = .Some(id)
+            } else { patrols.push(id) }
+            continue
+        }
+        if c == 'E' {
+            if goal is .Some { return .None }
+            goal = .Some(p)
+        } else if c == '*' {
+            lanterns += 1
+        } else if c == '#' || c == '+' {
+            if c == '+' { gates += 1 }
+            let _ = grid.set_blocked(p, true)
+        } else if c != '.' { return .None }
+        tiles[i] = c
+    }
+    let .Some(id) = pilot else { return .None }
+    let .Some(exit) = goal else { return .None }
+    if patrols.len() == 0 || lanterns != 3 || gates > 8 { return .None }
+    let skiffs: framewake.Components<Skiff> = framewake.Components.new(world)
+    let _ = skiffs.set(world, id, Skiff {})
+    .Some(Board {
+        world: move world, skiffs: move skiffs, pilot: id, patrols: move patrols
+        goal: exit, tiles: move tiles, grid: move grid
+    })
+}
+
+priv fn Board.skiff(b: Board) -> Skiff { b.skiffs.get(b.world, b.pilot) ?? Skiff {} }
+pub fn Board.turns(b: Board) -> u64 { b.world.ticks() }
+/// Playing, arrived, captured, timed out.
+pub fn Board.status(b: Board) -> u8 { b.skiff().status }
+pub fn Board.collected(b: Board) -> u8 { b.skiff().lanterns }
+pub fn Board.player(b: Board) -> framewake.Vec2 { b.world.position(b.pilot) ?? framewake.Vec2 {} }
+pub fn Board.exit(b: Board) -> framewake.Vec2 { b.goal }
+pub fn Board.patrol_count(b: Board) -> u64 { b.patrols.len() }
+pub fn Board.patrol(b: Board, i: u64) -> Option<framewake.Vec2> {
+    if i >= b.patrols.len() { return .None }
+    b.world.position(b.patrols[i])
+}
+
+pub fn Board.tile(b: Board, p: framewake.Vec2) -> u8 {
+    if p.x < 0 || p.x >= 19 || p.y < 0 || p.y >= 11 { return '#' }
+    b.tiles[index(p)]
+}
+
+priv fn Board.open_gates(mut b: Board) {
+    for i in 0..b.tiles.len() {
+        if b.tiles[i] == '+' {
+            b.tiles[i] = '.'
+            let _ = b.grid.set_blocked(cell(i), false)
+        }
+    }
+}
+
+/// Wait, north, east, south, west. Validate before changing any actor or tile.
+pub fn Board.turn(mut b: Board, command: u8) -> bool {
+    let state = b.skiff()
+    if state.status != 0 || command > 4 { return false }
+    let delta = match command {
+        1 => framewake.Vec2 { y: -1 }
+        2 => framewake.Vec2 { x: 1 }
+        3 => framewake.Vec2 { y: 1 }
+        4 => framewake.Vec2 { x: -1 }
+        _ => framewake.Vec2 {}
+    }
+    let target = b.player().plus(delta)
+    if !b.grid.passable(target) { return false }
+    if b.tile(target) == '*' {
+        b.tiles[index(target)] = '.'
+        state.lanterns += 1
+        if state.lanterns == 1 { b.open_gates() }
+    }
+
+    let _ = b.world.set_velocity(b.pilot, .Some(delta))
+    let chase = b.turns() % 2 == 1
+    if chase { let _ = b.grid.route_to(target) }
+    for id in b.patrols {
+        let p = b.world.position(id) ?? framewake.Vec2 {}
+        let q = if chase { b.grid.next_step(p) ?? p } else { p }
+        if p == target || q == target { state.status = 2 }
+        let v = framewake.Vec2 { x: q.x - p.x, y: q.y - p.y }
+        let _ = b.world.set_velocity(id, .Some(v))
+    }
+    b.world.step()
+    if state.status == 0 {
+        if target == b.goal && state.lanterns == 3 { state.status = 1 }
+        else if b.turns() == 512 { state.status = 3 }
+    }
+    let _ = b.skiffs.set(b.world, b.pilot, state)
+    true
+}
+
+pub fn Board.fork(b: Board) -> Board {
+    Board {
+        world: b.world.fork(), skiffs: b.skiffs.fork(), pilot: b.pilot
+        patrols: b.patrols.clone(), goal: b.goal, tiles: b.tiles.clone(), grid: b.grid.clone()
+    }
+}
+
+pub fn Board.same(b: Board, other: Board) -> bool {
+    b.pilot == other.pilot && b.patrols == other.patrols && b.goal == other.goal &&
+    b.tiles == other.tiles && b.skiff() == other.skiff() && b.world.difference(other.world) is .None
+}

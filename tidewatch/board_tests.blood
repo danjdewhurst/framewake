@@ -1,0 +1,158 @@
+namespace tidewatch
+
+priv fn xy(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
+priv fn harbour(top: str, below: str) -> str {
+    let map = top.clone()
+    while map.len() < 19 { map.push(".") }
+    map.push("\n")
+    map.push(below)
+    while map.len() < 39 { map.push(".") }
+    for _ in 0..9 { map.push("\n###################") }
+    map
+}
+
+priv fn rejected(mut b: Board, command: u8) {
+    let before = b.fork()
+    assert !b.turn(command)
+    assert b.same(before)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn play(mut b: Board, command: u8) {
+    let tick = b.turns()
+    assert b.turn(command)
+    assert b.turns() == tick + 1
+}
+
+test "strict bytes, separators and counts" {
+    for row in ["E***P", "SSE***P", "S***P", "SEE***P", "SE**P", "SE****P",
+                "SE***", "SE***PPPP", "SE***P+++++++++", "SE***P ", "SE***Pé",
+                "SE***P\r", "SE***P\n", "SE***P?"] {
+        assert Board.parse(harbour(row, "")) is .None
+    }
+    assert Board.parse("") is .None
+    assert Board.parse(harbour("SE***PPP++++++++", "")) is .Some
+    let bad = harbour("SE***P..............", "")
+    assert bad.len() == 219 && Board.parse(bad) is .None
+    let extra = harbour("SE***P", "")
+    extra.push("\n")
+    assert Board.parse(extra) is .None
+}
+
+test "bounds, blocked moves, unknown commands and early exit" {
+    let .Some(b) = Board.parse(harbour("SE+#***", "..#P")) else { assert false; return }
+    assert b.player() == xy(0, 0) && b.exit() == xy(1, 0)
+    assert b.tile(b.player()) == '.' && b.tile(xy(3, 1)) == '.'
+    assert b.patrol(1) is .None && b.patrol(std.u64.MAX) is .None
+    for p in [xy(-1, 1), xy(19, 0), xy(0, -1), xy(0, 11)] { assert b.tile(p) == '#' }
+    for command in [1u8, 4, 5, 255] { rejected(mut b, command) }
+    play(mut b, 2)
+    assert b.status() == 0 && b.tile(b.player()) == 'E'
+    rejected(mut b, 2)
+    play(mut b, 3)
+    rejected(mut b, 2)
+    play(mut b, 4)
+    play(mut b, 1)
+    assert b.player() == xy(0, 0) && b.turns() == 4
+}
+
+test "first lantern opens all gates before this turn's pursuit" {
+    let .Some(b) = Board.parse(harbour("S*+P+**E", "###################")) else { assert false; return }
+    let original = b.fork()
+    play(mut b, 0)
+    assert b.patrol(0) == .Some(xy(3, 0)) && b.tile(xy(2, 0)) == '+'
+    play(mut b, 2)
+    assert b.collected() == 1 && b.tile(xy(1, 0)) == '.'
+    assert b.tile(xy(2, 0)) == '.' && b.tile(xy(4, 0)) == '.'
+    assert b.patrol(0) == .Some(xy(2, 0)) && b.status() == 0
+    assert original.tile(xy(2, 0)) == '+' && original.collected() == 0
+    assert !original.same(b)
+    play(mut b, 2)
+    assert b.status() == 2 && b.player() == xy(2, 0)
+    rejected(mut b, 0)
+}
+
+test "row-major order, north then east tie breaks and overlapping patrols" {
+    let .Some(b) = Board.parse(harbour("P.S.P***E", ".P")) else { assert false; return }
+    assert b.patrol_count() == 3 && b.patrol(1) == .Some(xy(4, 0))
+    play(mut b, 0)
+    play(mut b, 0)
+    assert b.patrol(0) == .Some(xy(1, 0)) && b.patrol(1) == .Some(xy(3, 0))
+    assert b.patrol(2) == b.patrol(0)
+    play(mut b, 0)
+    assert b.patrol(0) == .Some(xy(1, 0))
+    play(mut b, 0)
+    assert b.status() == 2 && b.patrol(2) == .Some(b.player())
+
+    let .Some(tie) = Board.parse(harbour("P***E", ".S")) else { assert false; return }
+    play(mut tie, 0)
+    play(mut tie, 0)
+    assert tie.patrol(0) == .Some(xy(1, 0))
+}
+
+test "capture beats arrival on the same turn" {
+    let .Some(b) = Board.parse(harbour("S***E.P", "")) else { assert false; return }
+    for _ in 0..4 { play(mut b, 2) }
+    assert b.collected() == 3 && b.player() == b.exit() && b.status() == 2
+    assert b.patrol(0) == .Some(b.exit())
+    rejected(mut b, 4)
+}
+
+test "fork and serial replay match at each boundary through arrival" {
+    let map = harbour("S***+E.........P", "")
+    let .Some(b) = Board.parse(map) else { assert false; return }
+    let .Some(replay) = Board.parse(map) else { assert false; return }
+    let branch = b.fork()
+    for command in [2u8, 4, 2, 2, 2, 2, 2] {
+        assert b.same(replay) && b.same(branch)
+        play(mut b, command)
+        assert !b.same(branch)
+        play(mut branch, command)
+        play(mut replay, command)
+        assert b.same(replay) && b.same(branch)
+    }
+    assert b.collected() == 3 && b.status() == 1 && b.player() == b.exit()
+    rejected(mut b, 0)
+}
+
+test "turn 512 times out only while still playing" {
+    let .Some(b) = Board.parse(harbour("S***E#PPP", "###################")) else { assert false; return }
+    for _ in 0..508 { play(mut b, 0) }
+    let win = b.fork()
+    for _ in 0..4 { play(mut win, 2) }
+    assert win.status() == 1 && win.turns() == 512
+    for _ in 0..3 { play(mut b, 0) }
+    assert b.status() == 0
+    rejected(mut b, 1)
+    play(mut b, 0)
+    assert b.status() == 3 && b.turns() == 512
+    rejected(mut b, 2)
+
+    let .Some(loss) = Board.parse(harbour("S*+P**E", "###################")) else { assert false; return }
+    for _ in 0..509 { play(mut loss, 0) }
+    play(mut loss, 2)
+    play(mut loss, 0)
+    play(mut loss, 0)
+    assert loss.status() == 2 && loss.turns() == 512
+}
+
+test "comparison distinguishes terrain, pickup history and last velocity" {
+    let .Some(a) = Board.parse(harbour("*S**E#P", "###################")) else { assert false; return }
+    let .Some(gate) = Board.parse(harbour("*S**E+P", "###################")) else { assert false; return }
+    assert !a.same(gate)
+    let right = a.fork()
+    let idle = a.fork()
+    for command in [4u8, 2, 0] { play(mut a, command) }
+    for command in [2u8, 4, 0] { play(mut right, command) }
+    for _ in 0..3 { play(mut idle, 0) }
+    assert a.player() == right.player() && a.collected() == right.collected()
+    assert !a.same(right) && !a.same(idle)
+    let still = a.fork()
+    for command in [4u8, 2] { play(mut a, command) }
+    for _ in 0..2 { play(mut still, 0) }
+    assert a.player() == still.player() && !a.same(still)
+    play(mut a, 0)
+    play(mut still, 0)
+    assert a.same(still)
+}
