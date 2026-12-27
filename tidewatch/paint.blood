@@ -1,0 +1,120 @@
+namespace tidewatch
+
+// A transient drawing sample. The 209 cells precede the skiff, patrol count,
+// three patrol positions, outcome and lantern count. Positions are cell IDs.
+// Keep these bytes out of saved games. A voyage replays the original orders.
+pub const SAMPLE: u64 = 216
+pub const PIXELS: u64 = 456*264
+
+priv fn address(p: framewake.Vec2) -> u8 { (p.y*19+p.x).to_u8() }
+
+pub fn Board.sample(b: Board, mut out: [u8]) -> bool {
+    if out.len() != SAMPLE { return false }
+    for i in 0u64..209 { out[i] = b.tile(xy((i%19).to_i32(), (i/19).to_i32())) }
+    out[209] = address(b.player())
+    out[210] = b.patrol_count().to_u8()
+    for i in 0u64..3 {
+        out[211+i] = if b.patrol(i) is .Some(pos) { address(pos) } else { 255u8 }
+    }
+    out[214] = b.status()
+    out[215] = b.collected()
+    true
+}
+
+priv fn valid(s: [u8]) -> bool {
+    if s.len() != SAMPLE || s[209] >= 209 || s[210] < 1 || s[210] > 3 ||
+       s[214] > 3 || s[215] > 3 { return false }
+    for i in 0..s[210].to_u64() { if s[211+i] >= 209 { return false } }
+    true
+}
+
+priv fn icon(mut p: [u32], atlas: [u32], x: i32, y: i32, row: u64, clock: u64, flip: bool) {
+    let sheet = draw.Sheet { width: 96, height: 96, frame_width: 24, frame_height: 24 }
+    let anim = draw.Animation { first: row*4, count: 4, ticks_per_frame: 8, looping: true }
+    let view = draw.View { width: WIDTH, height: HEIGHT }
+    let _ = view.animation(mut p, atlas, sheet, anim, clock, xy(x, y), flip)
+}
+
+priv fn ripple(mut p: [u32], x: i32, y: i32, n: i32, t: i32) {
+    let phase = (n+t/4)%20
+    let wave = if phase < 10 { phase } else { 20-phase }
+    let px = x+2+n%10+wave/3
+    let py = y+3+n%18
+    shade(mut p, px, py, 3+wave/2, 1, 0x71f5e7, (25+8*wave).to_u8())
+    if n%3 == 0 { shade(mut p, px+3, py+2, 4, 1, 0x85f9e4, 50) }
+}
+
+priv fn glint(mut p: [u32], x: i32, y: i32, rgb: u32, t: i32) {
+    glow(mut p, x, y, 20, rgb, 30)
+    glow(mut p, x, y, 14, rgb, 50)
+    glow(mut p, x, y, 9, rgb, 85)
+    for k in 0i32..4 {
+        let s = speck(k+x+y+t/6)
+        shade(mut p, x-5+s%5, y+12+k*2, 9-k, 1, rgb, (160-k*28).to_u8())
+    }
+}
+
+priv fn gate(mut p: [u32], x: i32, y: i32) {
+    for i in 0i32..2 {
+        let left = x+i*19
+        block(mut p, left, y+4, 5, 17, 0x18243a)
+        block(mut p, left+1, y+5, 3, 14, 0x6b6574)
+        block(mut p, left+1, y+4, 3, 2, 0xffb069)
+    }
+    block(mut p, x+2, y+8, 20, 8, 0x192238)
+    for k in 0i32..4 {
+        for j in 0i32..4 {
+            block(mut p, x+2+k*5+j, y+13-j, 2, 1, 0xe87842)
+        }
+    }
+}
+
+priv fn vessel(mut p: [u32], atlas: [u32], a: u8, b: u8, step: i32, t: u64, enemy: bool) {
+    let dx = (b%19).to_i32() - (a%19).to_i32()
+    let dy = (b/19).to_i32() - (a/19).to_i32()
+    let x = (a%19).to_i32()*24 + dx*step
+    let y = (a/19).to_i32()*24 + dy*step
+    if dx != 0 || dy != 0 {
+        let f = step%6
+        for k in 0i32..3 {
+            let u = x+11-dx*(9+k*4+f)
+            let v = y+11-dy*(9+k*4+f)
+            shade(mut p, u-2, v+2+k, 4, 1, 0x89ffe7, (210-k*60).to_u8())
+            shade(mut p, u, v-2-k, 4, 1, 0x89ffe7, (210-k*60).to_u8())
+        }
+    }
+    let tint = if enemy { 0xfa3852u32 } else { 0x6cfced }
+    glow(mut p, x+12, y+12, 13, tint, 40)
+    shade(mut p, x+2, y+16, 20, 5, 0x04172e, 165)
+    shade(mut p, x+5, y+21, 15, 2, 0x04172e, 150)
+    icon(mut p, atlas, x, y-1, if enemy { 1u64 } else { 0u64 }, t, dx < 0 || (dx == 0 && enemy))
+}
+
+/// The host supplies presentation time and travel in [0, 24]. Both pose
+/// buffers describe adjacent turns. A seek uses the same pose for both.
+pub fn paint(mut p: [u32], background: [u32], atlas: [u32], prev: [u8], now: [u8],
+             travel: i32, clock: u64) -> bool {
+    if p.len() != PIXELS || background.len() != PIXELS || atlas.len() != ATLAS_PIXELS ||
+       !valid(prev) || !valid(now) || prev[210] != now[210] || travel < 0 || travel > 24 { return false }
+    for i in 0..PIXELS { p[i] = background[i] }
+    let t = (clock%2400).to_i32()
+    for i in 0u64..209 {
+        let c = now[i]
+        if c == '#' { continue }
+        let x = (i%19).to_i32()*24
+        let y = (i/19).to_i32()*24
+        ripple(mut p, x, y, speck(i.to_i32()), t)
+        if c == '*' {
+            glint(mut p, x+12, y+12, 0xffb520, t)
+            icon(mut p, atlas, x, y-1, 2, t.to_u64()+i, false)
+        } else if c == 'E' {
+            glint(mut p, x+12, y+8, 0x0fffb5, t)
+            icon(mut p, atlas, x, y, 3, clock, false)
+        } else if c == '+' { gate(mut p, x, y) }
+    }
+    for i in 0..now[210].to_u64() {
+        vessel(mut p, atlas, prev[211+i], now[211+i], travel, clock, true)
+    }
+    vessel(mut p, atlas, prev[209], now[209], travel, clock, false)
+    true
+}

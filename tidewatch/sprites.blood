@@ -1,0 +1,114 @@
+namespace tidewatch
+
+// Four animated rows. A game can supply a different sheet of this size.
+pub const ATLAS_PIXELS: u64 = 96*96
+
+priv fn stroke(mut p: [u32], x: i32, y: i32, w: i32, h: i32, rgb: u32) {
+    let view = draw.View { width: 96, height: 96 }
+    let _ = view.fill(mut p, draw.Rect { x, y, width: w, height: h }, colour(rgb, 255))
+}
+
+priv fn sail(mut p: [u32], x: i32, y: i32, phase: i32) {
+    let ink = 0x0b203bu32
+    // A gaff sail and a smaller jib sit above a planked, upturned bow.
+    stroke(mut p, x+10, y, 2, 18, ink)
+    stroke(mut p, x+11, y+2, 1, 14, 0xad6352)
+    stroke(mut p, x+4, y+1, 7, 3, 0xe45335)
+    stroke(mut p, x+6, y+1, 5, 1, 0xff9955)
+    stroke(mut p, x+3, y+phase%2, 3, 2, 0xff6a36)
+    for j in 0i32..11 {
+        let span = 1+j*8/10
+        stroke(mut p, x+10-span, y+4+j, span+1, 1, ink)
+        stroke(mut p, x+11-span, y+4+j, span, 1, 0xfff0bd)
+        stroke(mut p, x+11-span, y+4+j, 1, 1, 0xffffff)
+        if j == 8 || j == 9 {
+            stroke(mut p, x+11-span, y+4+j, span, 1, 0x52d9da)
+        }
+        if j > 1 {
+            stroke(mut p, x+12, y+4+j, span, 1, ink)
+            stroke(mut p, x+12, y+4+j, span-1, 1, 0xe1c7a3)
+            stroke(mut p, x+12, y+4+j, 1, 1, 0xffffe8)
+        }
+    }
+    stroke(mut p, x+1, y+15, 22, 3, ink)
+    stroke(mut p, x+3, y+17, 18, 3, ink)
+    stroke(mut p, x+6, y+19, 12, 2, ink)
+    stroke(mut p, x+3, y+16, 17, 1, 0xffcc7e)
+    stroke(mut p, x+20, y+15, 2, 2, 0xffde92)
+    stroke(mut p, x+4, y+17, 15, 2, 0xfb7646)
+    stroke(mut p, x+6, y+19, 10, 1, 0xa6453e)
+    stroke(mut p, x+6+phase, y+21, 10, 1, 0x75e8de)
+}
+
+priv fn patrol_boat(mut p: [u32], x: i32, y: i32, phase: i32) {
+    let ink = 0x13172fu32
+    stroke(mut p, x+8, y+1, 2, 11, ink)
+    stroke(mut p, x+6, y, 6, 5, ink)
+    stroke(mut p, x+7, y+1, 4, 3, 0xff3054)
+    if phase%2 == 0 { stroke(mut p, x+8, y+1, 2, 2, 0xffc9ad) }
+    stroke(mut p, x+3, y+6, 13, 4, ink)
+    stroke(mut p, x+4, y+7, 11, 2, 0xfe4a47)
+    stroke(mut p, x+4, y+9, 13, 6, ink)
+    stroke(mut p, x+5, y+10, 4, 3, 0xb94a4c)
+    stroke(mut p, x+10, y+10, 5, 3, 0xff9a69)
+    stroke(mut p, x+10, y+10, 4, 1, 0xffdec0)
+    stroke(mut p, x+1, y+13, 21, 4, ink)
+    stroke(mut p, x+3, y+16, 17, 3, ink)
+    stroke(mut p, x+5, y+18, 12, 2, ink)
+    stroke(mut p, x+2, y+14, 19, 1, 0xff7464)
+    stroke(mut p, x+3, y+15, 17, 1, 0xf0364a)
+    stroke(mut p, x+4, y+16, 14, 2, 0xb7244c)
+    stroke(mut p, x+6, y+16, 4, 1, 0xffb289)
+    stroke(mut p, x+17, y+12, 5, 3, ink)
+    stroke(mut p, x+18, y+13, 3, 2, 0xff5854)
+    stroke(mut p, x+5+phase, y+20, 9, 1, 0xda485e)
+}
+
+priv fn lantern(mut p: [u32], x: i32, y: i32, phase: i32) {
+    let ink = 0x62314au32
+    stroke(mut p, x+9, y+2, 6, 6, ink)
+    stroke(mut p, x+10, y+3, 4, 4, 0xffbe54)
+    stroke(mut p, x+7, y+6, 10, 12, ink)
+    stroke(mut p, x+5, y+8, 14, 8, ink)
+    stroke(mut p, x+8, y+5, 8, 2, 0xff8319)
+    stroke(mut p, x+6, y+8, 12, 8, 0xff9d16)
+    stroke(mut p, x+8, y+7, 8, 10, 0xffdc3e)
+    stroke(mut p, x+10, y+7, 4, 9, 0xfffebe)
+    stroke(mut p, x+8, y+11, 8, 2, 0xffffdd)
+    stroke(mut p, x+9, y+17, 6, 2, ink)
+    stroke(mut p, x+10, y+18, 4, 1, 0xf97535)
+    stroke(mut p, x+11+phase%2, y+19, 2, 2, 0xffcd44)
+    stroke(mut p, x+7, y+21, 10, 1, 0xffb442)
+}
+
+priv fn lighthouse(mut p: [u32], x: i32, y: i32, phase: i32) {
+    let ink = 0x133053u32
+    stroke(mut p, x+3, y+17, 18, 6, ink)
+    stroke(mut p, x+4, y+18, 16, 2, 0x4fb899)
+    stroke(mut p, x+7, y+6, 10, 14, ink)
+    stroke(mut p, x+8, y+7, 8, 12, 0xccffe1)
+    stroke(mut p, x+8, y+11, 8, 4, 0x22ba94)
+    stroke(mut p, x+13, y+9, 3, 10, 0x50cdb2)
+    stroke(mut p, x+10, y+16, 3, 3, ink)
+    stroke(mut p, x+5, y+7, 14, 3, ink)
+    stroke(mut p, x+7, y+3, 10, 5, ink)
+    stroke(mut p, x+8, y+4, 8, 4, 0x42ffd1)
+    stroke(mut p, x+8+phase*2, y+4, 2, 4, 0xfffdbb)
+    stroke(mut p, x+6, y+2, 12, 2, 0x14ab87)
+    stroke(mut p, x+9, y, 6, 2, 0x86ffd0)
+    stroke(mut p, x+6, y+21, 12, 1, 0x60ffd1)
+}
+
+pub fn icons(mut atlas: [u32]) -> bool {
+    if atlas.len() != ATLAS_PIXELS { return false }
+    std.slice.fill(mut atlas, 0)
+    for phase in 0i32..4 {
+        let x = phase*24
+        let bob = if phase == 1 { 0 } else if phase == 3 { 2 } else { 1 }
+        sail(mut atlas, x, bob, phase)
+        patrol_boat(mut atlas, x, 24+bob, phase)
+        lantern(mut atlas, x, 48+bob, phase)
+        lighthouse(mut atlas, x, 72, phase)
+    }
+    true
+}

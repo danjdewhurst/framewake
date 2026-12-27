@@ -1,0 +1,59 @@
+namespace tidewatch
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn animate(mut pixels: [u32], bg: [u32], sheet: [u32], past: [u8], now: [u8]) {
+    for step in 0i32..25 {
+        assert paint(mut pixels, bg, sheet, past, now, step, step.to_u64())
+    }
+}
+
+test "painting a turn uses reserved buffers and never advances the board" {
+    let .Some(map) = chart(0) else { assert false; return }
+    let .Some(b) = Board.parse(map) else { assert false; return }
+    let bg = Vec.filled(PIXELS, 0u32)
+    let pixels = Vec.filled(PIXELS, 0u32)
+    let sheet = Vec.filled(ATLAS_PIXELS, 0u32)
+    let past = Vec.filled(SAMPLE, 0u8)
+    let now = Vec.filled(SAMPLE, 0u8)
+    assert b.harbour(mut bg) && icons(mut sheet)
+    for pixel in bg { assert pixel >> 24 == 255 }
+    assert b.sample(mut past) && past[209] == 174 && past[210] == 1 && past[211] == 21
+    assert b.turn(1) && b.sample(mut now) && now[209] == 155
+    let saved = b.fork()
+    animate(mut pixels, bg, sheet, past, now)
+    assert b.same(saved)
+    let last = pixels.clone()
+    assert paint(mut pixels, bg, sheet, past, now, 24, std.u64.MAX)
+    assert pixels != last
+    assert paint(mut pixels, bg, sheet, past, now, 24, 24)
+    assert pixels == last
+    assert b.turn(1) && b.collected() == 1
+    assert b.sample(mut now) && now[215] == 1
+    assert past[136] == '*' && now[136] == '.'
+    let fresh = Vec.filled(PIXELS, 0u32)
+    assert b.harbour(mut fresh) && bg == fresh
+}
+
+test "incomplete buffers and invalid positions are rejected before drawing" {
+    let .Some(map) = chart(4) else { assert false; return }
+    let .Some(b) = Board.parse(map) else { assert false; return }
+    let bg = Vec.filled(PIXELS, 0u32)
+    let pixels = Vec.filled(PIXELS, 19u32)
+    let sheet = Vec.filled(ATLAS_PIXELS, 0u32)
+    let pose = Vec.filled(SAMPLE, 0u8)
+    assert b.sample(mut pose) && pose[210] == 3
+    assert !b.harbour(mut sheet)
+    assert !icons(mut pixels)
+    assert !paint(mut pixels, bg, sheet, pose, pose, -1, 0)
+    assert !paint(mut pixels, bg, sheet, pose, pose, 25, 0)
+    assert !paint(mut pixels, bg, bg, pose, pose, 0, 0)
+    assert !paint(mut pixels, sheet, sheet, pose, pose, 0, 0)
+    assert !paint(mut pixels, bg, sheet, pose, pose.view_of()[..215], 0, 0)
+    for i in [209u64, 210, 211, 212, 213, 214, 215] {
+        let old = pose[i]
+        pose[i] = 255
+        assert !paint(mut pixels, bg, sheet, pose, pose, 0, 0)
+        pose[i] = old
+    }
+    for pixel in pixels { assert pixel == 19 }
+}

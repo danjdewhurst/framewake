@@ -3,6 +3,8 @@ namespace tidewatch
 @derive(Copy, Eq)
 struct Skiff { lanterns: u8 = 0, status: u8 = 0 }
 
+fn xy(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
 /// All handles stay live for the board's lifetime. Only World owns positions.
 pub struct Board {
     priv world: framewake.World

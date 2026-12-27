@@ -1,7 +1,5 @@
 namespace tidewatch
 
-priv fn xy(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
-
 priv fn harbour(top: str, below: str) -> str {
     let map = top.clone()
     while map.len() < 19 { map.push(".") }
