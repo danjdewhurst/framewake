@@ -1,0 +1,78 @@
+namespace crossing
+
+test "branch at a missed jump, replay its raw presses and preserve the failed run" {
+    let .Some(failed) = Run.start(Course.harbour(), movement(0), 600) else { assert false; return }
+    while failed.current().outcome == .Playing {
+        assert failed.step(demonstration(failed.ticks()))
+    }
+    assert failed.first_slip() == .Some(27) && failed.ticks() == 39
+    assert failed.current().outcome == .Fell && !failed.step(framewake.Buttons {})
+    let .Some(same) = failed.retry(27, movement(0)) else { assert false; return }
+    let .Some(fixed) = failed.retry(27, movement(3)) else { assert false; return }
+    for i in 0..=failed.ticks() {
+        assert failed.history()[i] == same.history()[i]
+        assert failed.history()[i].buttons == fixed.history()[i].buttons
+    }
+    assert failed.timeline().compare(same.timeline(), 0, 39) == .Matched { first: 0, through: 39 }
+    assert failed.timeline().compare(fixed.timeline(), 0, 39) ==
+        .Diverged { boundary: 30, difference: framewake.Difference { field: .PositionY, slot: .Some(0) } }
+    assert !failed.history()[30].controller.jumped && fixed.history()[30].controller.jumped
+    while fixed.current().outcome == .Playing { assert fixed.step(demonstration(fixed.ticks())) }
+    assert fixed.ticks() == 341 && fixed.current().outcome == .Arrived
+    assert !fixed.step(demonstration(341))
+    assert failed.ticks() == 39 && failed.current().outcome == .Fell
+    assert failed.timeline().compare(fixed.timeline(), 40, 341) is .Unavailable
+}
+
+test "an invalid retry does not alter the recording and bounded runs stop cleanly" {
+    let .Some(run) = Run.start(Course.harbour(), movement(3), 1) else { assert false; return }
+    let initial = run.current()
+    assert run.branch(1, movement(3)) is .None
+    let invalid = framewake.Movement { gravity: -1, ..movement(0) }
+    assert run.retry(0, invalid) is .None
+    assert run.current() == initial && run.ticks() == 0
+    assert run.step(framewake.Buttons { jump: true })
+    assert run.current().controller.jumped && run.first_slip() is .None
+    assert !run.step(framewake.Buttons {}) && run.history().len == 2
+    let .Some(empty) = Run.start(Course.harbour(), movement(3), 0) else { assert false; return }
+    assert !empty.step(framewake.Buttons {}) && empty.ticks() == 0
+    assert Run.start(Course.harbour(), movement(0), std.u64.MAX) is .None
+    let overlap = Course.harbour()
+    overlap.spawn.y = 200
+    assert Run.start(move overlap, movement(3), 10) is .None
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn drive(mut run: Run) -> bool {
+    while run.current().outcome == .Playing {
+        if !run.step(demonstration(run.ticks())) { return false }
+    }
+    run.current().outcome == .Arrived
+}
+
+test "a reserved run records positions and inputs without allocating during play" {
+    let .Some(run) = Run.start(Course.harbour(), movement(3), 600) else { assert false; return }
+    assert drive(mut run)
+    assert run.timeline().inputs().len == run.ticks()
+}
+
+test "all frames partition the same full run at 30, 60, and 144 Hz" {
+    let .Some(reference) = Run.start(Course.harbour(), movement(3), 600) else { assert false; return }
+    assert drive(mut reference)
+    for hz in [30u64, 60, 144] {
+        let .Some(run) = Run.start(Course.harbour(), movement(3), 600) else { assert false; return }
+        let clock = framewake.Clock {}
+        let previous = 0u64
+        for frame in 1..=hz*6 {
+            let now = frame * 1_000_000_000 / hz
+            let count = clock.advance(now - previous, 4)
+            previous = now
+            for _ in 0..count {
+                if run.current().outcome != .Playing { break }
+                assert run.step(demonstration(run.ticks()))
+                assert run.current() == reference.history()[run.ticks()]
+            }
+        }
+        assert run.ticks() == reference.ticks()
+    }
+}

@@ -4,9 +4,9 @@
 
 Framewake is a headless game engine written in [Blood](https://github.com/anomalyco/blood). The simulation advances 60 times per second, independently of how often the screen updates. Run it on one thread or split movement across workers.
 
-[Quick start](#quick-start) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
+[Quick start](#quick-start) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
-> **Early development.** Framewake runs a 2D simulation in the terminal. The API is experimental. Rewind works in memory for velocity changes. Rendering and a visual editor are planned.
+> **Early development.** Framewake runs a 2D simulation in the terminal. The API is experimental. Record and rewind velocity changes in memory. The platform example also records player controls. Rendering and a visual editor are planned.
 
 ## Quick start
 
@@ -27,6 +27,22 @@ The [flight example](example/main.blood) runs the same two-second route six time
 ```
 
 Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The example exits with an error until you update the expected position too.
+
+## Fix a jump
+
+Run `blood run crossing.main --release`. In [Crossing](crossing/main.blood), a courier misses the first jump. Inspect the first tick without support and try the same buttons again with a different movement rule.
+
+```text
+Left the platform on tick 27 | jump pressed on tick 29
+First world difference after tick 29 | Field.PositionY
+Original Outcome.Fell at 39 | Retry Outcome.Arrived at 341
+```
+
+The original requires a grounded jump. The retry allows three extra ticks after walking off an edge. It branches immediately before tick 27, plays back the recorded buttons through boundary 39, then follows the demonstration route to the beacon. Position first differs after tick 29. The controller's grace counter differs earlier. The world comparison covers position and velocity, and excludes the controller.
+
+[Run](crossing/run.blood) records the starting state and one sample per tick, up to the chosen limit of at most 36,000 ticks. Inspect `history()[n]` for the state before tick `n`. Use `branch` to drive a new path or `retry` to replay recorded buttons. The original remains intact.
+
+[Platform motion](engine/platform.blood) uses integer, axis-aligned boxes with positive sizes. Y increases downward. It sweeps X, then Y against static solids and rejects initial overlaps. A shared corner alone gives no support. [Controls](engine/controller.blood) keeps jump presses between frames. Sample key changes, consume once per tick and reset on focus loss.
 
 ## Rewind a flight
 
@@ -68,6 +84,7 @@ The engine currently supports two fixed component layouts. Serial and parallel s
 blood check
 blood lint
 blood test --engine native
+blood run crossing.main --release
 blood run flight.rewind.main --release
 BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS=4 blood test --engine native --release
 BLOOD_THREADS=4 blood run movement.main --release
@@ -79,7 +96,7 @@ The [benchmark](bench/main.blood) compares the production step with a serial pac
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Playable worlds** — Add rendering, controls, physics and audio.
+- **Playable worlds** — Add a renderer, a playable host and audio.
 - **Development tools** — Edit scenes, import assets and reload code while the game runs. Expose the same operations to people and coding agents.
 
 ## Contributing

@@ -1,0 +1,44 @@
+namespace crossing
+
+/// The beacon stands on a platform. Reach its foot while grounded to finish.
+pub struct Course {
+    pub spawn: framewake.Vec2
+    pub size: framewake.Vec2
+    pub beacon: framewake.Vec2
+    pub fall_y: i32
+    pub solids: Vec<framewake.Solid>
+}
+
+priv fn pier(x: i32, y: i32, width: i32) -> framewake.Solid {
+    framewake.Solid {
+        position: framewake.Vec2 { x, y }
+        size: framewake.Vec2 { x: width, y: 22 }
+    }
+}
+
+pub fn Course.harbour() -> Course {
+    Course {
+        spawn: framewake.Vec2 { x: 48, y: 184 }
+        size: framewake.Vec2 { x: 12, y: 16 }
+        beacon: framewake.Vec2 { x: 1080, y: 196 }
+        fall_y: 260
+        solids: [
+            pier(0, 200, 132), pier(186, 200, 96), pier(326, 176, 88),
+            pier(460, 192, 98), pier(595, 160, 86), pier(726, 186, 84),
+            pier(852, 160, 100), pier(996, 196, 145)
+        ]
+    }
+}
+
+pub fn movement(grace: u32) -> framewake.Movement {
+    framewake.Movement { speed: 3, gravity: 1, jump_speed: 10, grace, buffer: 3 }
+}
+
+/// A recorded route. The first jump arrives two ticks after losing support.
+pub fn demonstration(tick: u64) -> framewake.Buttons {
+    framewake.Buttons {
+        right: true
+        jump: tick == 29 || tick == 76 || tick == 120 || tick == 168 ||
+              tick == 209 || tick == 252 || tick == 299
+    }
+}

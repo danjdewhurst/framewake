@@ -1,0 +1,26 @@
+namespace crossing
+
+pub fn main() -> u8 {
+    let .Some(original) = Run.start(Course.harbour(), movement(0), 600) else { return 1 }
+    while original.current().outcome == .Playing {
+        if !original.step(demonstration(original.ticks())) { return 1 }
+    }
+    let .Some(slip) = original.first_slip() else { return 1 }
+    let press = slip
+    while press < original.ticks() && !original.history()[press+1].buttons.jump { press += 1 }
+    if press == original.ticks() { return 1 }
+    let .Some(trial) = original.retry(slip, movement(3)) else { return 1 }
+    let .Diverged { boundary, difference } = original.timeline().compare(trial.timeline(), slip, trial.ticks())
+        else { return 1 }
+    while trial.current().outcome == .Playing {
+        if !trial.step(demonstration(trial.ticks())) { return 1 }
+    }
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.write_out("Left the platform on tick $slip | jump pressed on tick $press\n") ?? return 2
+        std.sys.Stdio.write_out("First world difference after tick ${boundary-1} | ${difference.field}\n") ?? return 2
+        std.sys.Stdio.write_out("Original ${original.current().outcome} at ${original.ticks()} | Retry ${trial.current().outcome} at ${trial.ticks()}\n") ?? return 2
+    }
+    if original.current().outcome != .Fell || trial.current().outcome != .Arrived ||
+       slip != 27 || press != 29 || boundary != 30 || difference.field != .PositionY { return 1 }
+    0
+}
