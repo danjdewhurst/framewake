@@ -5,12 +5,14 @@ priv fn help() -> str {
   wake demo                         Write the harbour scene as JSON
   wake inspect SCENE [BOUNDARY]     Report the run and selected position as JSON
   wake set SCENE RULE VALUE         Write a copy with one movement rule changed
+  wake edit SCENE PATCH             Write a copy with a batch of edits applied
   wake compare A B                  Compare world states, report the first difference as JSON
   wake frame SCENE BOUNDARY         Write a 480x270 PNG to stdout
   wake archive SCENE                Write a binary engine timeline to stdout
   wake archive-info FILE            Validate a wake archive and report JSON
 
 SCENE, A and B are Crossing JSON files up to 262144 bytes.
+PATCH is a JSON file up to 65536 bytes with at most 256 edits.
 RULE is speed, gravity, jump_speed, grace or buffer. VALUE is a whole number.
 Boundary 0 is the spawn. Input n advances boundary n to n+1.
 Playback stops at arrival, a fall or the end of the inputs.
@@ -31,10 +33,15 @@ priv fn demo() -> str fails { Problem } {
     text
 }
 
-priv fn load(path: str) -> crossing.Document needs { std.sys.Fs } fails { Problem } {
-    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, 262_144)
-        else { fail Problem { message: "cannot read $path (regular file, maximum 262144 bytes)" } }
+priv fn read_text(path: str, limit: u64) -> str needs { std.sys.Fs } fails { Problem } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, limit)
+        else { fail Problem { message: "cannot read $path (regular file, maximum $limit bytes)" } }
     let .Ok(text) = try bytes.into_str() else { fail Problem { message: "invalid UTF-8 in $path" } }
+    move text
+}
+
+priv fn load(path: str) -> crossing.Document needs { std.sys.Fs } fails { Problem } {
+    let text = read_text(path, 262_144)?
     let .Some(doc) = crossing.Document.decode(text)
         else { fail Problem { message: "invalid Crossing document in $path" } }
     move doc
@@ -95,6 +102,13 @@ priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
     }
     if args.len() == 4 && args[0] == "set" {
         return .Text(change_rule(load(args[1])?, args[2], args[3])?)
+    }
+    if args.len() == 3 && args[0] == "edit" {
+        let doc = load(args[1])?
+        let patch = read_text(args[2], 65_536)?
+        let .Some(copy) = doc.edited(patch) else { fail Problem { message: "invalid edit batch in ${args[2]}" } }
+        let .Some(text) = copy.encode() else { fail Problem { message: "cannot encode edited scene" } }
+        return .Text(move text)
     }
     if args.len() == 2 && args[0] == "archive-info" { return .Text(archive_info(args[1])?) }
     if args.len() == 3 && args[0] == "compare" {

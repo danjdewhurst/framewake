@@ -97,8 +97,12 @@ pub fn Document.decode(text: str) -> Option<Document> {
     .Some(Document { course: move course, rules, inputs: move inputs })
 }
 
+fn Document.valid(doc: Document) -> bool {
+    doc.course.valid() && valid_rules(doc.rules) && doc.inputs.len() <= 36_000
+}
+
 pub fn Document.encode(doc: Document) -> Option<str> {
-    if !doc.course.valid() || !valid_rules(doc.rules) || doc.inputs.len() > 36_000 { return .None }
+    if !doc.valid() { return .None }
     let solids: Vec<Rect> = Vec.with_capacity(doc.course.solids.len())
     for s in doc.course.solids {
         solids.push(Rect { x: s.position.x, y: s.position.y, width: s.size.x, height: s.size.y })
@@ -125,7 +129,7 @@ pub fn Document.encode(doc: Document) -> Option<str> {
 /// A document holds the original button stream, even if a rule change ends
 /// the run early. Only the prefix through the first terminal tick has played.
 pub fn Document.play(doc: Document) -> Option<Run> {
-    if !doc.course.valid() || !valid_rules(doc.rules) || doc.inputs.len() > 36_000 { return .None }
+    if !doc.valid() { return .None }
     let .Some(run) = Run.start(doc.course.clone(), doc.rules, doc.inputs.len()) else { return .None }
     for buttons in doc.inputs {
         if run.current().outcome != .Playing { break }
