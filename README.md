@@ -4,9 +4,9 @@
 
 Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/blood). The simulation advances 60 times per second, independently of how often the screen updates. Run it on one thread or split movement across workers.
 
-[Quick start](#quick-start) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
+[Quick start](#quick-start) · [Play](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
-> **Early development.** Framewake runs a 2D simulation in the terminal. The API is experimental. Record, save and rewind velocity changes. The platform example also records player controls. Render frames and mix effects offline. A playable window and editor are planned.
+> **Early development.** Run a headless simulation or play Crossing on Linux. The API is experimental. Record, save and rewind velocity changes. The platform example also records player controls. Render frames and mix effects offline. The visual editor is planned.
 
 ## Quick start
 
@@ -27,6 +27,18 @@ The [flight example](example/main.blood) runs the same two-second route six time
 ```
 
 Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The example exits with an error until you update the expected position too.
+
+## Play Crossing on Linux
+
+The [optional player](player/README.md) needs Linux x86-64 and SDL2 2.0.18 or later. The headless commands do not require SDL.
+
+```sh
+mkdir -p target
+blood build player.main --release -o target/crossing-player
+target/crossing-player
+```
+
+Move with **A/D** or the arrow keys. Press **Space** to jump, **P** to pause, **R** to restart or **Escape** to quit. Reach the light on the last pier. Use `--demo` for a scripted crossing, `--record` to capture an attempt or `--replay FILE` to play it back.
 
 ## Fix a jump
 
@@ -133,7 +145,6 @@ The [benchmark](bench/main.blood) compares the production step with a serial pac
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Playable worlds** — Add an interactive host with live input, graphics and audio.
 - **Development tools** — Edit scenes, import assets and reload code while the game runs. Expose the same operations to people and coding agents.
 
 ## Contributing

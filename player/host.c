@@ -1,0 +1,135 @@
+// Single-window SDL 2.0.18+ host for little-endian Linux x86-64.
+// Keep the ABI subset here so building the workspace needs no SDL SDK.
+#include <dlfcn.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+
+typedef uint32_t U;
+typedef struct {
+    int freq;
+    uint16_t format;
+    uint8_t channels, silence;
+    uint16_t samples, padding;
+    U size;
+    void (*callback)(void *, uint8_t *, int);
+    void *userdata;
+} Spec;
+typedef union {
+    uint64_t alignment;
+    U type;
+    struct { U type, timestamp, window; uint8_t state, repeat, pad[2]; int scancode; } key;
+    struct { U type, timestamp, window; uint8_t event; } win;
+    uint8_t bytes[56];
+} Event;
+_Static_assert(sizeof(Event) == 56 && offsetof(Event, key.scancode) == 16 &&
+               sizeof(Spec) == 32 && offsetof(Spec, callback) == 16, "unexpected SDL ABI");
+
+#define API(X) \
+    X(int, Init, (U)) X(int, InitSubSystem, (U)) X(void, Quit, (void)) \
+    X(const char *, GetError, (void)) X(uint64_t, GetTicks64, (void)) X(void, Delay, (U)) \
+    X(void *, CreateWindow, (const char *, int, int, int, int, U)) X(void, DestroyWindow, (void *)) \
+    X(void, SetWindowMinimumSize, (void *, int, int)) X(void, SetWindowTitle, (void *, const char *)) \
+    X(void *, CreateRenderer, (void *, int, U)) X(void, DestroyRenderer, (void *)) \
+    X(int, RenderSetLogicalSize, (void *, int, int)) X(int, RenderSetIntegerScale, (void *, int)) \
+    X(void *, CreateTexture, (void *, U, int, int, int)) X(void, DestroyTexture, (void *)) \
+    X(int, UpdateTexture, (void *, const void *, const void *, int)) X(int, RenderClear, (void *)) \
+    X(int, RenderCopy, (void *, void *, const void *, const void *)) X(void, RenderPresent, (void *)) \
+    X(int, PollEvent, (Event *)) X(int, PushEvent, (Event *)) \
+    X(U, OpenAudioDevice, (const char *, int, const Spec *, Spec *, int)) \
+    X(int, QueueAudio, (U, const void *, U)) X(U, GetQueuedAudioSize, (U)) \
+    X(void, ClearQueuedAudio, (U)) X(void, PauseAudioDevice, (U, int)) X(void, CloseAudioDevice, (U))
+#define DECL(ret, name, args) static ret (*name) args;
+API(DECL)
+
+static void *lib, *window, *renderer, *texture;
+static U device;
+enum { W = 480, H = 270, ABGR8888 = 0x16762004, CENTERED = 0x2fff0000 };
+
+void fw_close(void) {
+    if (device) CloseAudioDevice(device);
+    if (texture) DestroyTexture(texture);
+    if (renderer) DestroyRenderer(renderer);
+    if (window) DestroyWindow(window);
+    if (lib) { Quit(); dlclose(lib); }
+    lib = texture = renderer = window = NULL;
+    device = 0;
+}
+
+int fw_open(void) {
+    if (lib) return -1;
+    lib = dlopen("libSDL2-2.0.so.0", RTLD_NOW | RTLD_LOCAL);
+    if (!lib) { fprintf(stderr, "%s\n", dlerror()); return -1; }
+#define LOAD(ret, name, args) if (!(name = dlsym(lib, "SDL_" #name))) { \
+        fprintf(stderr, "%s\n", dlerror()); dlclose(lib); lib = NULL; return -1; }
+    API(LOAD)
+    if (Init(0x20 | 1)) goto fail; // video and timer
+    window = CreateWindow("Crossing", CENTERED, CENTERED, 2*W, 2*H, 0x20); // resizable
+    if (!window) goto fail;
+    SetWindowMinimumSize(window, W, H);
+    renderer = CreateRenderer(window, -1, 1); // software, including the dummy driver
+    if (!renderer || RenderSetLogicalSize(renderer, W, H) || RenderSetIntegerScale(renderer, 1)) goto fail;
+    texture = CreateTexture(renderer, ABGR8888, 1, W, H); // streaming RGBA bytes
+    if (!texture) goto fail;
+
+    Spec spec = {.freq = 48000, .format = 0x8010, .channels = 2, .samples = 512};
+    if (!InitSubSystem(0x10)) device = OpenAudioDevice(NULL, 0, &spec, NULL, 0);
+    if (!device) fprintf(stderr, "Playing without sound: %s\n", GetError());
+    return device != 0;
+fail:
+    fprintf(stderr, "SDL video: %s\n", GetError());
+    fw_close();
+    return -1;
+}
+
+uint64_t fw_now(void) { return GetTicks64(); }
+void fw_delay(U ms) { Delay(ms); }
+void fw_title(const char *s) { SetWindowTitle(window, s); }
+
+int fw_present(const U *pixels, size_t count) {
+    if (count != W*H) return -1;
+    if (UpdateTexture(texture, NULL, pixels, 4*W) || RenderClear(renderer) ||
+        RenderCopy(renderer, texture, NULL, NULL)) {
+        fprintf(stderr, "SDL render: %s\n", GetError());
+        return -1;
+    }
+    RenderPresent(renderer);
+    return 0;
+}
+
+// Return one edge at a time. SDL scancodes occupy 1..511. Releases are negative.
+int fw_poll(void) {
+    Event e;
+    while (PollEvent(&e)) {
+        if (e.type == 0x100) return 514;
+        if (e.type == 0x200) {
+            switch (e.win.event) {
+                case 12: return 512; // focus gained
+                case 13: return 513; // focus lost
+                case 14: return 514; // close
+                case 3: case 6: return 515; // exposed or size changed
+            }
+        }
+        if ((e.type == 0x300 || e.type == 0x301) && !e.key.repeat &&
+            e.key.scancode > 0 && e.key.scancode < 512)
+            return e.type == 0x300 ? e.key.scancode : -e.key.scancode;
+    }
+    return 0;
+}
+
+int fw_key(int scan) {
+    Event e = {0};
+    if (!scan || scan <= -512 || scan >= 512) return -1;
+    e.type = scan > 0 ? 0x300 : 0x301;
+    e.key.state = scan > 0;
+    e.key.scancode = scan > 0 ? scan : -scan;
+    return PushEvent(&e);
+}
+
+void fw_pause(int paused) { if (device) PauseAudioDevice(device, paused); }
+void fw_clear(void) { if (device) ClearQueuedAudio(device); }
+U fw_queued(void) { return device ? GetQueuedAudioSize(device) : 0; }
+int fw_queue(const int16_t *samples, size_t n) {
+    if (!device || n != 1600) return -1;
+    return QueueAudio(device, samples, 2*n);
+}
