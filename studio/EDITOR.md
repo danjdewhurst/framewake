@@ -1,0 +1,88 @@
+# Framewake Studio
+
+Open [the offline editor](https://github.com/danjdewhurst/framewake/releases/download/v0.8.0/framewake.html) in a browser or [build it locally](README.md#build). Studio edits Crossing levels and recordings. The file includes the Blood simulation, the renderer and a complete example. Nothing is uploaded. Save your work before closing or reloading the page.
+
+## Find the missed jump
+
+Open the project menu next to the Framewake logo and choose **Load harbour demo**. The original falls. The trial uses the same buttons with three extra ticks of jump grace. Turn on **Ghost** to draw the other actor at the same boundary. The ghost disappears when the other run has no sample.
+
+| Choose in Compare runs | What to check |
+| --- | --- |
+| Left platform | Tick 27 ends at boundary 28. The courier is airborne. |
+| Jump pressed | Input 29 holds Right and presses Jump. The next tick will consume it. |
+| Position Y differs | At boundary 30 the original is at Y 190. The trial is at Y 177. |
+
+A tick advances the game once. Boundary 0 is the spawn. Boundary 30 shows the result of tick 29. The comparison follows world state until the first differing field. It excludes controller counters and scenery. A match covers only the interval shown. The original falls at boundary 39. The trial reaches the beacon at 341. The trial has 302 more boundaries.
+
+Select **Trial**. Change **Jump grace** to 0 in **Inspector**. Both recordings now fall. Undo restores the successful trial. Rule, input and scene edits replay the whole recording from spawn. They keep any inputs after an early fall.
+
+## Try your own controls
+
+Choose a run. Drag its timeline or enter a boundary. **Take control** keeps all completed inputs through that point. If the chosen run has ended in a fall, arrival or the time limit, a take starts at the spawn.
+
+- Hold Left or Right, or A or D. Tap Space to jump. Touch controls also work. A complete press between ticks still counts.
+- Press P to pause or resume. Losing focus pauses the take. Release and press movement keys again after a pause.
+- **Keep trial** replaces the trial with the prefix and your recorded inputs. It drops later inputs. Undo recovers the previous trial.
+- **Discard** or Escape returns to the previous view and boundary. Neither run changes.
+
+## Edit a level
+
+Choose **New scene** in the project menu for a flat pier, or select **Trial** in an existing project. Choose the **Scene** tab. Select a pier on the canvas or in the object list. Drag it to move it. Drag its lower-right handle to resize. For exact values enter the coordinates and choose **Apply geometry**. The numeric fields are a draft until you apply them.
+
+![A selected pier and its dimensions in the Scene tab](../docs/scene-editor.png)
+
+Move a pier to carry its supported spawn and beacon with it. Drag the spawn or beacon to snap to the nearest supporting surface under the marker. **+ Pier** adds a platform near the centre of the current view. Use the camera slider to reach other parts of the course. **Follow actor** recentres once.
+
+An invalid change leaves the last valid scene in place. The editor checks support, clearance and [geometry limits](../docs/recordings.md#editing-the-course). It cannot guarantee that a jump is possible. Try the route before sharing it.
+
+In **Inputs**, select a tick and toggle Left, Right or Jump. Opposite directions cancel. Jump is a press on that tick. Use **Append tick** to add a neutral input or **Trim here** to remove the selected tick and all later inputs. Unplayed inputs remain editable after a fall. Both recordings can hold up to 36,000 ticks each.
+
+## Save, compare and share
+
+**Original** is locked for ordinary edits. Use **Make trial the original** to replace it deliberately. **Restore original as trial** discards trial changes. The project menu also lets you import a recording into the trial alone. Undo and redo keep up to 32 changes in memory, including project replacements. Loading a new project does not save the previous one to disk.
+
+| Action | Result |
+| --- | --- |
+| Open | Read a project or use one Crossing recording for both sides. |
+| Save | Download a project with both recordings, the active side, project name and selected boundary. Undo history is excluded. |
+| Export → Playable game | Download a standalone HTML game with the selected scene and recording. Anyone with the file can read its inputs. |
+| Export → Recording | Download the selected [Crossing JSON](../docs/recordings.md), including unused inputs. |
+| Export → Current frame | Save the game view as a 480 × 270 PNG without the ghost, guides or controls. |
+| Export → World timeline | Save resolved movement in [FWTL](../docs/recordings.md#framewake-timeline-version-1). The archive lacks raw buttons and scenery. It cannot reopen the project. |
+
+Save starts a browser download. Check that the file arrived before closing. Keep older downloads to recover work after a reload. Open a saved project with **Open** inside Studio.
+
+On a phone, scroll to the tools below the game. The game stays visible above the controls in portrait. Help is in the project menu on small screens.
+
+![Comparing a jump on a narrow touch screen](../docs/studio-touch.png)
+
+## Keyboard
+
+| Key | Action |
+| --- | --- |
+| Left or Right | Step one boundary outside a take. |
+| Home or End | Move to the first or last boundary. |
+| Space | Play or pause with the timeline focused. Activate a focused button. Jump during a take. |
+| P | Play or pause. |
+| Ctrl or Command + Z | Undo. Add Shift to redo. |
+| Ctrl or Command + S | Save the project. |
+| / | Show help outside a take. |
+
+## Use a project from the command line
+
+Build `wake` from the repository root. Use fresh output paths. Shell redirection truncates an existing output before the program starts.
+
+```sh
+mkdir -p target
+blood build wake.main --release -o target/wake
+target/wake demo > target/harbour.json
+target/wake set target/harbour.json grace 0 > target/fall.json
+target/wake pair target/fall.json target/harbour.json 38 > target/jump.fw.json
+target/wake extract target/jump.fw.json original > target/original.json
+target/wake extract target/jump.fw.json trial > target/trial.json
+target/wake compare target/original.json target/trial.json
+```
+
+Open `target/jump.fw.json` in Studio. The second recording is selected. Omit the boundary to start at 0. Use [a patch](../docs/edits.md) to change geometry, rules and inputs in one validated operation.
+
+A version 1 project is a UTF-8 JSON object up to 526,336 bytes. It contains `framewake_studio` equal to 1, a nonblank `name` of up to 60 Unicode code points, two Crossing documents named `original` and `trial`, a `view` of `original` or `trial` and a nonnegative integer `boundary`. The selected recording must reach that boundary. The loader rejects invalid recordings, duplicate required fields and unsupported versions before replacing either run.
