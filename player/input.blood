@@ -1,0 +1,57 @@
+namespace player
+
+// SDL scancodes. Keep aliases independent when both are held.
+@derive(Copy)
+struct Input {
+    controls: framewake.Controls
+    left: bool = false
+    right: bool = false
+    a: bool = false
+    d: bool = false
+    space: bool = false
+    paused: bool = false
+    focused: bool = true
+    restart: bool = false
+    quit: bool = false
+    redraw: bool = true
+    rebase: bool = true
+}
+
+fn Input.new() -> Input { Input { controls: framewake.Controls.new() } }
+
+fn Input.stopped(input: Input) -> bool { input.paused || !input.focused }
+
+fn Input.event(mut input: Input, code: i32) {
+    if input.quit { return }
+    if code == 514 || code == 41 { input.quit = true; return }
+    if code == 515 { input.redraw = true; return }
+    if (code == 512 && input.focused) || (code == 513 && !input.focused) { return }
+    // Reset on the edge itself. A tap later in the same poll belongs to the new run.
+    if code == 512 || code == 513 || ((code == 19 || code == 21) && input.focused) {
+        if code == 19 { input.paused = !input.paused }
+        else if code == 21 { input.restart = true; input.paused = false }
+        else { input.focused = code == 512 }
+        input.rebase = true
+        input.redraw = true
+        input.controls.reset()
+        input.left = false
+        input.right = false
+        input.a = false
+        input.d = false
+        input.space = false
+        return
+    }
+    if input.stopped() { return }
+    let down = code > 0
+    match std.i32.abs(code) {
+        80 => input.left = down
+        79 => input.right = down
+        4 => input.a = down
+        7 => input.d = down
+        44 => input.space = down
+        _ => return
+    }
+    input.controls.sample(framewake.Buttons {
+        left: input.left || input.a, right: input.right || input.d, jump: input.space
+    })
+}

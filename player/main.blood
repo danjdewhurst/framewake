@@ -1,0 +1,176 @@
+namespace player
+
+extern service Host {
+    fn open() -> i32 = "fw_open";
+    fn close() = "fw_close";
+    fn now() -> u64 = "fw_now";
+    fn delay(ms: u32) = "fw_delay";
+    fn title(text: std.ffi.CStr) = "fw_title";
+    fn present(pixels: [u32]) -> i32 = "fw_present";
+    fn poll() -> i32 = "fw_poll";
+    fn key(scan: i32) -> i32 = "fw_key";
+    fn pause(paused: i32) = "fw_pause";
+    fn clear() = "fw_clear";
+    fn queued() -> u32 = "fw_queued";
+    fn queue(samples: [i16]) -> i32 = "fw_queue";
+}
+
+priv fn caption(input: Input, outcome: crossing.Outcome, full: bool) needs { Host } {
+    if input.stopped() { Host.title(c"Crossing | Paused") }
+    else if outcome == .Arrived { Host.title(c"Crossing | Arrived! | R to restart") }
+    else if outcome == .Fell { Host.title(c"Crossing | Fell | R to restart") }
+    else if full { Host.title(c"Crossing | Time limit | R to restart") }
+    else { Host.title(c"Crossing | Move: A/D or arrows | Space: jump | P: pause | R: restart | Esc: exit") }
+}
+
+// Drive the same SDL event queue as a live player, including a complete tap
+// between polls. A scripted frame takes exactly one tick even on a slow host.
+priv fn script(tick: u64) -> bool needs { Host } {
+    if tick == 0 && Host.key(79) != 1 { return false }
+    if crossing.demonstration(tick).jump {
+        return Host.key(44) == 1 && Host.key(-44) == 1
+    }
+    true
+}
+
+// Record only completed ticks. The user chooses the destination by redirecting
+// stdout, so playing and exporting require no write access from the host.
+fn finish(doc: crossing.Document, run: crossing.Run, record: bool) -> u8 needs { std.sys.Stdio } {
+    if !record { return 0 }
+    let inputs: Vec<framewake.Buttons> = Vec.with_capacity(run.ticks())
+    for i in 1..run.history().len { inputs.push(run.history()[i].buttons) }
+    let result = crossing.Document { course: doc.course.clone(), rules: doc.rules, inputs: move inputs }
+    let .Some(text) = result.encode() else { return 1 }
+    std.sys.Stdio.write_out("$text\n") ?? return 2
+    0
+}
+
+priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, audio: bool) -> u8 needs { Host, std.sys.Stdio } {
+    let course = doc.course
+    let pixels = Vec.filled<u32>(480*270, 0)
+    let clips: Vec<Vec<i16>> = [
+        crossing.Effect.Jump.samples(), crossing.Effect.Land.samples(),
+        crossing.Effect.Splash.samples(), crossing.Effect.Beacon.samples()
+    ]
+    let block = Vec.filled<i16>(1600, 0)
+    let silence = Vec.filled<i16>(1600, 0)
+    let limit = 36_000u64
+    let .Some(run) = crossing.Run.start(course.clone(), doc.rules, limit) else { return 1 }
+    let mixer = sound.Mixer.new(clips, 16)
+    let clock = framewake.Clock {}
+    let input = Input.new()
+    let previous = Host.now()
+    let start = previous
+    let tail = 0u64
+    loop {
+        if demo && !script(run.ticks()) { return 1 }
+        loop {
+            let code = Host.poll()
+            if code == 0 { break }
+            input.event(code)
+            if input.quit { break }
+        }
+        if demo && (input.quit || input.restart || input.stopped()) { return 1 }
+        // A pending restart preceded quit, so it also changes the attempt we export.
+        if input.restart {
+            let .Some(next) = crossing.Run.start(course.clone(), doc.rules, limit) else { return 1 }
+            run = move next
+            mixer = sound.Mixer.new(clips, 16)
+            clock = framewake.Clock {}
+            tail = 0
+            Host.clear()
+            input.restart = false
+        }
+        if input.quit { return finish(doc, run, record) }
+        let now = Host.now()
+        if demo {
+            // Round up to the first millisecond on or after the next tick.
+            let deadline = start + ((run.ticks()+1)*1000+59)/60
+            if now < deadline { Host.delay((deadline-now).to_u32()) }
+            now = deadline
+        }
+        let elapsed = (now - previous) * 1_000_000
+        previous = now
+        if input.rebase {
+            if !demo { elapsed = 0 }
+            input.rebase = false
+            Host.pause(if input.stopped() { 1 } else { 0 })
+        }
+        let active = run.current().outcome == .Playing && run.ticks() < limit && (!replay || run.ticks() < doc.inputs.len())
+        let count = if input.stopped() || (!active && tail == 0) { 0u64 } else { clock.advance(elapsed, 4) }
+        if demo && count != 1 { return 1 }
+        let update_title = input.redraw
+        for _ in 0..count {
+            if run.current().outcome == .Playing && run.ticks() < limit && (!replay || run.ticks() < doc.inputs.len()) {
+                let buttons = if replay { doc.inputs[run.ticks()] } else { input.controls.consume() }
+                if demo && buttons != crossing.demonstration(run.ticks()) { return 1 }
+                let before = run.current()
+                if !run.step(buttons) { return 1 }
+                if before.effect(run.current()) is .Some(effect) {
+                    if audio && mixer.play(effect.index(), 256, 0) is .None { return 1 }
+                }
+                input.redraw = true
+                if run.current().outcome != .Playing || run.ticks() == limit || (replay && run.ticks() == doc.inputs.len()) {
+                    update_title = true
+                    tail = 22 // let the longest clip (17,408 frames) finish
+                }
+            } else if tail > 0 { tail -= 1 }
+            else { break }
+            // Queue 800 stereo frames per tick. Prime an empty device and
+            // bound audio latency while the clock catches up after a stall.
+            if audio {
+                if !mixer.mix(mut block) { return 1 }
+                if Host.queued() == 0 && Host.queue(silence) != 0 { return 1 }
+                if Host.queued() < 4*3200 && Host.queue(block) != 0 { return 1 }
+            }
+        }
+        if update_title { caption(input, run.current().outcome, run.ticks() == limit) }
+        if input.redraw {
+            if !course.paint(run.current(), run.ticks(), mut pixels) || Host.present(pixels) != 0 { return 1 }
+            input.redraw = false
+        }
+        if replay && tail == 0 && (run.ticks() == doc.inputs.len() || run.current().outcome != .Playing) {
+            std.sys.Stdio.write_out("Boundary ${run.ticks()} | ${run.current().outcome}\n") ?? return 2
+            return 0
+        }
+        if demo && (run.current().outcome != .Playing || run.ticks() >= 341) {
+            if run.ticks() != 341 || run.current().outcome != .Arrived { return 1 }
+            std.sys.Stdio.write_out("Arrived at boundary 341 | audio $audio\n") ?? return 2
+            return 0
+        }
+        if count == 0 { Host.delay(if input.stopped() || !active { 12 } else { 1 }) }
+    }
+}
+
+priv fn load(path: str) -> Option<crossing.Document> needs { std.sys.Fs } {
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded(path, 262_144) else { return .None }
+    let .Ok(text) = try data.into_str() else { return .None }
+    crossing.Document.decode(text)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs, Host } {
+        let args = std.os.args()
+        let demo = args.len() == 1 && args[0] == "--demo"
+        let replay = args.len() == 2 && args[0] == "--replay"
+        let scene = args.len() == 2 && args[0] == "--scene"
+        let record = (args.len() == 1 || args.len() == 2) && args[0] == "--record"
+        if !demo && !replay && !scene && !record && !args.is_empty() {
+            std.sys.Stdio.write_err_bytes("usage: player [--demo | --scene FILE | --replay FILE | --record [FILE]]\n") ?? return 2
+            return 2
+        }
+        let doc = if args.len() == 2 {
+            let .Some(loaded) = load(args[1]) else {
+                std.sys.Stdio.eprintln("Cannot read a valid Crossing document")
+                return 1
+            }
+            move loaded
+        } else {
+            crossing.Document { course: crossing.Course.harbour(), rules: crossing.movement(3), inputs: [] }
+        }
+        let audio = Host.open()
+        if audio < 0 { return 1 }
+        defer Host.close()
+        return play(doc, demo, replay, record, audio == 1)
+    }
+}

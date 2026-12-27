@@ -1,0 +1,10 @@
+Package {
+    name: "player"
+    entry: "player.main"
+    deps: [Dep { name: "framewake" }, Dep { name: "crossing", caps: [.Stdio] }, Dep { name: "sound" }]
+    caps: [.Env, .Stdio, .Fs]
+    ffi: Ffi {
+        symbols: ["fw_*"]
+        linux: Link { c_sources: ["host.c"], libs: ["dl"] }
+    }
+}

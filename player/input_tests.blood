@@ -1,0 +1,92 @@
+namespace player
+
+test "a tap survives idle polls and a held key does not jump twice" {
+    let input = Input.new()
+    input.event(44)
+    input.event(-44)
+    assert input.controls.consume().jump
+    assert !input.controls.consume().jump
+    input.event(44)
+    assert input.controls.consume().jump
+    input.event(44)
+    assert !input.controls.consume().jump
+}
+
+test "releasing an arrow preserves an independent held letter" {
+    let input = Input.new()
+    for key in [80i32, 4, -80, 79, 7, -7] { input.event(key) }
+    assert input.controls.consume() == framewake.Buttons { left: true, right: true }
+    input.event(-4)
+    input.event(-79)
+    assert input.controls.consume() == framewake.Buttons {}
+}
+
+test "focus and pause discard pending input and preserve manual pause" {
+    let input = Input.new()
+    input.rebase = false
+    for key in [79i32, 44, 513, 4, 44, 21] { input.event(key) }
+    assert input.stopped() && input.rebase && !input.restart
+    input.event(512)
+    assert !input.stopped() && input.controls.consume() == framewake.Buttons {}
+    for key in [19i32, 513, 512] { input.event(key) }
+    assert input.stopped()
+    input.event(19)
+    assert !input.stopped()
+}
+
+test "restart, escape and window close respond on press" {
+    let input = Input.new()
+    input.event(-21)
+    input.event(-41)
+    assert !input.restart && !input.quit
+    input.event(21)
+    assert input.restart
+    input.event(41)
+    assert input.quit
+    let other = Input.new()
+    other.event(514)
+    assert other.quit
+}
+
+test "restart clears stale input but preserves a subsequent tap in the same poll" {
+    let input = Input.new()
+    for key in [4i32, 21, 44, -44] { input.event(key) }
+    assert input.restart && input.controls.consume() == framewake.Buttons { jump: true }
+}
+
+test "recording exports only the completed attempt and preserves its controls" {
+    provide { std.sys.Stdio.Capture } {
+        let .Some(doc) = crossing.Document.demo() else { assert false; return }
+        let .Some(run) = crossing.Run.start(doc.course.clone(), doc.rules, 10) else { assert false; return }
+        let tap = framewake.Buttons { right: true, jump: true }
+        assert run.step(tap)
+        assert finish(doc, run, false) == 0
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert finish(doc, run, true) == 0
+        let .Some(recorded) = crossing.Document.decode(std.sys.Stdio.Capture.stdout_text()?) else { assert false; return }
+        assert recorded.inputs.len() == 1 && recorded.inputs[0] == tap
+        let .Some(replay) = recorded.play() else { assert false; return }
+        assert replay.current() == run.current()
+    }
+}
+
+test "duplicate focus gain preserves held movement until a real focus change" {
+    let input = Input.new()
+    input.rebase = false
+    for key in [79i32, 512] { input.event(key) }
+    assert !input.rebase && input.controls.consume() == framewake.Buttons { right: true }
+    input.event(513)
+    assert input.stopped() && input.rebase
+    input.rebase = false
+    input.event(512)
+    assert !input.stopped() && input.rebase && input.controls.consume() == framewake.Buttons {}
+}
+
+test "only a restart before quit discards the current attempt" {
+    let restart_first = Input.new()
+    for key in [21i32, 41] { restart_first.event(key) }
+    assert restart_first.quit && restart_first.restart
+    let quit_first = Input.new()
+    for key in [41i32, 21, 79] { quit_first.event(key) }
+    assert quit_first.quit && !quit_first.restart && quit_first.controls.consume() == framewake.Buttons {}
+}

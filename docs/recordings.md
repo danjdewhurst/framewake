@@ -53,3 +53,11 @@ Set `ArchiveLimits` for the byte length, reserved world and input capacities, an
 The [codec](../engine/archive.blood) specifies the little-endian layout. It records the origin, slot generations, vacancy order, pending clock time and the entire velocity log, including future inputs. A load replays the processed prefix to reconstruct the live world and schedule cursor. A file with a valid structure can still describe a different simulation. The format contains no authenticity check or original per-tick observations.
 
 `wake archive-info` accepts the smaller Crossing use case of one entity, 36,000 changes, 36,000 replay ticks and 1,200,000 bytes. No platform geometry, controller, device resources or callbacks enter the engine archive.
+
+## Custom character sizes
+
+The default 12 × 16 body uses a running courier. Other dimensions draw a box drone with the exact collision bounds. In the example below, the body is 32 × 20 at (48, 180). The floor begins at Y = 200.
+
+| Before | After |
+| --- | --- |
+| ![The standard courier floats above the pier](resize-before.png) | ![The custom body stands on the pier](resize-after.png) |
