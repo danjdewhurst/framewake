@@ -1,0 +1,38 @@
+namespace studio
+
+test "the host can advance without resimulating the history" {
+    let .Some(doc) = crossing.Document.demo() else { assert false; return }
+    let .Some(bytes) = doc.encode() else { assert false; return }
+    let rows = Vec.filled<i32>(1 + 342*STRIDE, -99)
+    assert simulate(bytes, mut rows) == 342 && rows[0] == 27
+    let next = Vec.filled<i32>(STRIDE, 0)
+    doc.inputs.clear()
+    let .Some(scene) = doc.encode() else { assert false; return }
+    for i in 0u64..341 {
+        let offset = 1+i*STRIDE
+        let input = if crossing.demonstration(i).jump { 6u32 } else { 2u32 }
+        assert step(scene, rows[offset..offset+STRIDE], input, mut next) == 0
+        for word in 0..STRIDE { assert rows[offset+STRIDE+word] == next[word] }
+    }
+    assert next[6] == 2 && next[12] == 3
+    assert step(scene, rows[1+341*STRIDE..], 0, mut next) == -1
+}
+
+test "short browser buffers and invalid data leave prior output alone" {
+    let small = Vec.filled<u8>(4, 17)
+    let pose = Vec.filled<i32>(STRIDE, 23)
+    let pixels = Vec.filled<u32>(480*270, 19)
+    let .Some(doc) = crossing.Document.demo() else { assert false; return }
+    let .Some(bytes) = doc.encode() else { assert false; return }
+    assert demo(mut small) == -1 && small[0] == 17
+    assert normalize(bytes, mut small) == -1 && small[0] == 17
+    assert archive(bytes, mut small) == -1 && small[0] == 17
+    assert compare(bytes, bytes, mut small) == -1 && small[0] == 17
+    assert simulate(bytes, mut pose) == -1 && pose[0] == 23
+    assert step(bytes, [0], 8, mut pose) == -1 && pose[0] == 23
+    assert frame(bytes, [0], 0, 0, mut pixels) == -1 && pixels[0] == 19
+    let rows = Vec.filled<i32>(1 + 342*STRIDE, 0)
+    assert simulate(bytes, mut rows) == 342
+    assert frame(bytes, rows[1..1+STRIDE], 0, -1, mut pixels) == -1 && pixels[0] == 19
+    assert frame(bytes, rows[1..1+STRIDE], 0, 16_385, mut pixels) == -1 && pixels[0] == 19
+}

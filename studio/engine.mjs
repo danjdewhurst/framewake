@@ -1,0 +1,110 @@
+// The compiled module owns simulation, validation, painting and comparison.
+// Its arena can grow during any call. Never cache a view across calls.
+export const LIMIT = 36000, BYTES = 262144, WIDTH = 480, HEIGHT = 270
+const STRIDE = 13, PIXELS = WIDTH * HEIGHT, OUTPUT = 1200000
+const encode = new TextEncoder(), decode = new TextDecoder("utf-8", {fatal: true})
+
+export async function createEngine(wasm) {
+    const {instance: {exports: fw}} = await WebAssembly.instantiate(wasm)
+    fw.__wasm_call_ctors()
+    const alloc = size => {
+        const ptr = fw.blood_alloc(size, 16) >>> 0
+        if (!ptr) throw new Error("Cannot allocate the engine workspace.")
+        return ptr
+    }
+    // All fixed allocations live exactly as long as the module instance.
+    const source = alloc(BYTES), second = alloc(BYTES), output = alloc(OUTPUT)
+    const capacity = 1 + STRIDE * (LIMIT + 1)
+    const poses = alloc(capacity * 4), current = alloc(STRIDE * 4)
+    const pixels = alloc(PIXELS * 4), carry = alloc(16)
+    const bytes = (ptr, n) => new Uint8Array(fw.memory.buffer, ptr, n)
+    const words = (ptr, n) => new Int32Array(fw.memory.buffer, ptr, n)
+    function ok(n) {
+        if (n < 0) throw new Error("Invalid scene, movement rules or recording. The previous run is unchanged.")
+        return n
+    }
+    function put(data, address = source) {
+        if (data.length > BYTES) throw new Error("Recordings can be at most 262,144 bytes.")
+        bytes(address, data.length).set(data)
+        return data.length
+    }
+    const pack = doc => encode.encode(JSON.stringify(doc))
+    const result = size => JSON.parse(decode.decode(bytes(output, ok(size))))
+    function scene(doc) {
+        return pack({...doc, inputs: []})
+    }
+    function sample(row) {
+        if (row.length !== STRIDE) throw new RangeError("Invalid sample.")
+        words(current, STRIDE).set(row)
+    }
+    function run(doc, live = false) {
+        const packed = pack(doc)
+        const count = ok(fw.fw_simulate(source, put(packed), poses, capacity))
+        const data = words(poses, 1 + count * STRIDE)
+        const rows = live ? new Int32Array((LIMIT + 1) * STRIDE) : data.slice(1)
+        if (live) rows.set(data.subarray(1))
+        return {
+            doc, scene: scene(doc), end: count - 1, slip: data[0],
+            at(i) {
+                if (!Number.isInteger(i) || i < 0 || i > this.end) throw new RangeError("Unknown boundary.")
+                return rows.subarray(i * STRIDE, (i + 1) * STRIDE)
+            },
+            append(mask) {
+                if (!live || this.end >= LIMIT || this.at(this.end)[6] ||
+                    !Number.isInteger(mask) || mask < 0 || mask > 7) return false
+                const previous = this.at(this.end)
+                sample(previous)
+                ok(fw.fw_step(source, put(this.scene), current, STRIDE, mask, poses, STRIDE))
+                const next = words(poses, STRIDE)
+                if (this.slip === -1 && previous[4] && !next[4] && !next[5]) this.slip = this.end
+                doc.inputs.push(mask)
+                rows.set(next, ++this.end * STRIDE)
+                return true
+            }
+        }
+    }
+    function resetClock() { bytes(carry, 16).fill(0) }
+    resetClock()
+    return {
+        demo: () => result(fw.fw_demo(output, OUTPUT)),
+        open: data => result(fw.fw_normalize(source, put(data), output, OUTPUT)),
+        save(doc) {
+            const size = ok(fw.fw_normalize(source, put(pack(doc)), output, OUTPUT))
+            return bytes(output, size).slice()
+        },
+        run: doc => run(doc),
+        live(doc, boundary = 0) {
+            if (!Number.isInteger(boundary) || boundary < 0 || boundary > doc.inputs.length)
+                throw new RangeError("Invalid starting boundary.")
+            const branch = run({...doc, inputs: doc.inputs.slice(0, boundary)}, true)
+            if (branch.end !== boundary) throw new RangeError("The run ended before this boundary.")
+            return branch
+        },
+        compare(a, b) {
+            const left = put(pack(a)), right = put(pack(b), second)
+            return result(fw.fw_compare(source, left, second, right, output, OUTPUT))
+        },
+        paint(run, i, target, camera = run.at(i)[7]) {
+            sample(run.at(i))
+            ok(fw.fw_frame(source, put(run.scene), current, STRIDE, i, camera, pixels, PIXELS))
+            target.set(bytes(pixels, PIXELS * 4))
+        },
+        png() {
+            const n = ok(fw.fw_png(pixels, PIXELS, output, OUTPUT))
+            return bytes(output, n).slice()
+        },
+        archive(doc) {
+            const n = ok(fw.fw_archive(source, put(pack(doc)), output, OUTPUT))
+            return bytes(output, n).slice()
+        },
+        sound(index) {
+            const n = ok(fw.fw_sound(index, output, 17408))
+            return Float32Array.from(new Int16Array(fw.memory.buffer, output, n), value => value / 32768)
+        },
+        resetClock,
+        ticks(elapsedNanos) {
+            if (!Number.isSafeInteger(elapsedNanos) || elapsedNanos < 0) throw new RangeError("Invalid time.")
+            return ok(fw.fw_clock(carry, 2, BigInt(elapsedNanos)))
+        }
+    }
+}
