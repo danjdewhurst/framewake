@@ -6,7 +6,7 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 
 [Quick start](#quick-start) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
-> **Early development.** Framewake runs a 2D simulation in the terminal. The API is experimental. Record and rewind velocity changes in memory. The platform example also records player controls. Render frames and mix effects offline. A playable window and editor are planned.
+> **Early development.** Framewake runs a 2D simulation in the terminal. The API is experimental. Record, save and rewind velocity changes. The platform example also records player controls. Render frames and mix effects offline. A playable window and editor are planned.
 
 ## Quick start
 
@@ -43,6 +43,24 @@ The original requires a grounded jump. The retry allows three extra ticks after 
 [Run](crossing/run.blood) records the starting state and one sample per tick, up to the chosen limit of at most 36,000 ticks. Inspect `history()[n]` for the state before tick `n`. Use `branch` to drive a new path or `retry` to replay recorded buttons. The original remains intact.
 
 [Platform motion](engine/platform.blood) uses integer, axis-aligned boxes with positive sizes. Y increases downward. It sweeps X, then Y against static solids and rejects initial overlaps. A shared corner alone gives no support. [Controls](engine/controller.blood) keeps jump presses between frames. Sample key changes, consume once per tick and reset on focus loss.
+
+### Inspect and edit recordings from the command line
+
+Build [wake](tools/main.blood) with the same Blood toolchain. It works offline and reports results as JSON.
+
+```sh
+mkdir -p target
+blood build wake.main --release -o target/wake
+target/wake demo > target/harbour.json
+target/wake set target/harbour.json grace 0 > target/fall.json
+target/wake inspect target/fall.json 29
+target/wake compare target/fall.json target/harbour.json
+target/wake frame target/harbour.json 38 > target/jump.png
+target/wake archive target/harbour.json > target/run.fwtl
+target/wake archive-info target/run.fwtl
+```
+
+The two worlds first differ at boundary 30. The fall ends at boundary 39, leaving 302 later boundaries unique to the successful run. Keep the JSON to replay buttons under new rules. Use the binary timeline to restore world motion, allocation state and pending time. See [recording formats and limits](docs/recordings.md).
 
 ### Capture a frame and sound effects
 
@@ -89,6 +107,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
 | [Schedule](engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
 | [Checkpoints](engine/checkpoint.blood) | Copies allocation state and entity data. Compares slots in stable order, independent of packed rows. |
+| [Archives](engine/archive.blood) | Validates and loads a new timeline with explicit memory and replay limits. |
 | [Timeline](engine/timeline.blood) | Records velocity changes, forks runs and finds the first different field in a replay. |
 | [Math](engine/math.blood) | Adds integer vectors and clamps each coordinate at the signed 32-bit limits. |
 

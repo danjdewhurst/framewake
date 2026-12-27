@@ -1,0 +1,124 @@
+namespace wake
+
+test "demo reaches the beacon and inspect can select an earlier position" {
+    provide { std.sys.MemFs } {
+        let .Text(text) = command(["demo"])? else { assert false; return }
+        std.sys.write_text("/scene", text)?
+        let .Text(json) = command(["inspect", "/scene", "0"])? else { assert false; return }
+        let info = std.json.decode<Summary>(json)?
+        assert info.first == 0 && info.through == 341 && info.outcome == "Outcome.Arrived"
+        assert info.inputs == 341 && info.unused_inputs == 0
+        assert info.boundary == 0 && info.x == 48 && info.y == 184
+    }
+}
+
+test "a fall ends playback and comparison reports the first difference and unmatched tail" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", demo()?)?
+        let doc = load("/a")?
+        doc.rules = crossing.movement(0)
+        let .Some(text) = doc.encode() else { assert false; return }
+        std.sys.write_text("/b", text)?
+        let .Text(json) = command(["inspect", "/b"])? else { assert false; return }
+        let info = std.json.decode<Summary>(json)?
+        assert info.through == 39 && info.boundary == 39 && info.outcome == "Outcome.Fell"
+        assert info.unused_inputs == 302
+        assert (try command(["frame", "/b", "40"])) is .Err(_)
+        let .Text(pair) = command(["compare", "/a", "/b"])? else { assert false; return }
+        let result = std.json.decode<Comparison>(pair)?
+        assert result.common_through == 39 && result.compared_through == 30
+        assert result.unmatched_a == 302 && result.unmatched_b == 0
+        let .Some(d) = result.first_difference else { assert false; return }
+        assert d.boundary == 30 && d.field == "Field.PositionY" && d.slot == .Some(0)
+    }
+}
+
+test "an empty input log matches only boundary zero of the demo" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/long", demo()?)?
+        let doc = load("/long")?
+        doc.inputs.clear()
+        let .Some(text) = doc.encode() else { assert false; return }
+        std.sys.write_text("/short", text)?
+        let .Text(pair) = command(["compare", "/short", "/long"])? else { assert false; return }
+        let result = std.json.decode<Comparison>(pair)?
+        assert result.common_through == 0 && result.compared_through == 0
+        assert result.first_difference is .None && result.unmatched_a == 0 && result.unmatched_b == 341
+    }
+}
+
+test "frame and archive produce decodable binary output" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/scene", demo()?)?
+        let .Binary(png) = command(["frame", "/scene", "38"])? else { assert false; return }
+        let .Some(image) = draw.decode_png(png, 480*270) else { assert false; return }
+        assert image.width == 480 && image.height == 270
+        let .Binary(bytes) = command(["archive", "/scene"])? else { assert false; return }
+        std.sys.Fs.write("/archive", bytes)?
+        let .Text(json) = command(["archive-info", "/archive"])? else { assert false; return }
+        let info = std.json.decode<ArchiveInfo>(json)?
+        assert info.boundary == 341 && info.entities == 1 && info.changes == 341
+    }
+}
+
+test "reject invalid arguments, missing files and malformed data" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/scene", demo()?)?
+        std.sys.write_text("/bad", "{}")?
+        assert (try command([])) is .Err(_)
+        assert (try command(["unknown"])) is .Err(_)
+        assert (try command(["demo", "extra"])) is .Err(_)
+        assert (try command(["frame", "/scene"])) is .Err(_)
+        assert (try command(["inspect", "/scene", "-1"])) is .Err(_)
+        assert (try command(["inspect", "/scene", "342"])) is .Err(_)
+        assert (try command(["inspect", "/missing"])) is .Err(_)
+        assert (try command(["inspect", "/bad"])) is .Err(_)
+        assert (try command(["archive-info", "/bad"])) is .Err(_)
+    }
+}
+
+test "a valid scene at the byte limit passes and one extra space fails before decoding" {
+    provide { std.sys.MemFs } {
+        let text = demo()?
+        let bytes = std.bytes.Bytes.with_capacity(262_145)
+        bytes.push_str(text)
+        bytes.push_bytes(Vec.filled<u8>(262_144-text.len(), 32))
+        std.sys.Fs.write("/limit", bytes.clone().into_vec())?
+        assert (try command(["inspect", "/limit"])) is .Ok(_)
+        bytes.push_byte(32)
+        std.sys.Fs.write("/large", bytes.into_vec())?
+        let .Err(problem) = try command(["inspect", "/large"]) else { assert false; return }
+        assert problem.message == "cannot read /large (regular file, maximum 262144 bytes)"
+    }
+}
+
+test "bad commands keep stdout empty and help keeps stderr empty" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg("unknown")
+        assert main() != 0
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert std.sys.Stdio.Capture.stderr_text()? != ""
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg("--help")
+        assert main() == 0
+        assert std.sys.Stdio.Capture.stdout_text()? != ""
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "set writes a validated copy, preserves controls, and never overwrites the source" {
+    provide { std.sys.MemFs } {
+        let text = demo()?
+        std.sys.write_text("/scene", text)?
+        let .Text(copy) = command(["set", "/scene", "grace", "0"])? else { assert false; return }
+        let .Some(doc) = crossing.Document.decode(copy) else { assert false; return }
+        let original = load("/scene")?
+        assert doc.rules.grace == 0 && original.rules.grace == 3 && doc.inputs == original.inputs
+        assert (try command(["set", "/scene", "grace", "121"])) is .Err(_)
+        assert (try command(["set", "/scene", "speed", "4294967297"])) is .Err(_)
+        assert (try command(["set", "/scene", "gravity", "0"])) is .Err(_)
+        assert (try command(["set", "/scene", "flight", "4"])) is .Err(_)
+        assert std.sys.Fs.read_text("/scene")? == text
+    }
+}

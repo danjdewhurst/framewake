@@ -1,0 +1,6 @@
+Package {
+    name: "wake"
+    entry: "wake.main"
+    deps: [Dep { name: "crossing", caps: [.Stdio] }, Dep { name: "framewake" }, Dep { name: "draw" }]
+    caps: [.Env, .Fs, .Stdio]
+}
