@@ -36,10 +36,16 @@ def check_layout(page):
 
 
 def restart_replay(page):
+    expect(page.locator("#clock")).not_to_have_text("0:00.00")
     page.keyboard.press("p")
     expect(page.locator("#result")).to_have_text("Paused")
     expect(page.locator("#watch")).to_have_text("Restart")
-    page.locator("#watch").click()
+    # Read the result in the same task, before the browser advances a frame.
+    clock = page.locator("#watch").evaluate("""button => {
+        button.click()
+        return document.getElementById("clock").textContent
+    }""")
+    assert clock == "0:00.00"
     expect(page.locator("#mode")).to_have_text("Replay")
     expect(page.locator("#primary")).to_have_text("Pause")
 
