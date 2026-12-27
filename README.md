@@ -140,6 +140,9 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | --- | --- |
 | [Clock](engine/clock.blood) | Converts elapsed nanoseconds to whole ticks. Caps catch-up work and keeps the remaining time for the next call. |
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
+| [Game components](docs/components.md) | Attach game-defined values to entities. Visit live values in slot order and fork them alongside the world. |
+| [Navigation](docs/grid.md) | Find a shortest step for each actor towards a shared target on a grid. Wall edits invalidate old routes. |
+| [Sprite sheets](docs/sheets.md) | Select a frame by tick. Loop a sequence or hold its final frame. Clip, flip and blend it through the camera. |
 | [Schedule](engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
 | [Checkpoints](engine/checkpoint.blood) | Copies allocation state and entity data. Compares slots in stable order, independent of packed rows. |
 | [Archives](engine/archive.blood) | Validates and loads a new timeline with explicit memory and replay limits. |
@@ -148,7 +151,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 
 Keep handles and schedules with the world that created them. Different worlds can issue identical handles. Supply changes in tick order, starting at zero. Within a tick, the last change to an entity wins. Stop before stepping if the batch fails.
 
-The engine currently supports two fixed component layouts. Serial and parallel steps share one movement function. Parallel steps wait for all workers before returning.
+The world has two built-in layouts for stationary and moving entities. Serial and parallel steps share one movement function. Parallel steps wait for all workers before returning. A game can add a typed store for each extra component. Fork those stores with the world. World comparisons, checkpoints and archives exclude game-owned stores.
 
 ## Tests and benchmarks
 
@@ -168,7 +171,7 @@ The [benchmark](bench/main.blood) compares the production step with a serial pac
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Game systems** — Store game-specific data on entities. Test the simulation with multiple actors and a second game.
+- **Game systems** — Use the component, navigation and animation APIs in a second game. Compare complete game state during replay.
 - **Development tools** — Import art and sound, then try gameplay code changes without losing a recorded run. Keep edits available from the command line.
 
 ## Contributing
