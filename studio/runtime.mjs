@@ -15,7 +15,7 @@ function createPlayback(engine, canvas, changed, failed) {
     const context = canvas.getContext("2d", {alpha: false})
     const image = context.createImageData(WIDTH, HEIGHT)
     const held = new Map(), voices = new Set()
-    let run, boundary = 0, live = false, armed = false, playing = false, jump = false
+    let run, boundary = 0, live = false, armed = false, playing = false, pressed = 0
     let audio, clips, audible = false, last = 0, request = 0, rate = 1
     function quiet() {
         for (const voice of voices) voice.stop()
@@ -49,16 +49,17 @@ function createPlayback(engine, canvas, changed, failed) {
         voices.add(source)
         source.start()
     }
-    function controls(id, mask) {
+    function controls(id, mask, pulse = false) {
         if (!mask) return held.delete(id)
         if (armed) resume()
         if (!playing || !live || held.has(id)) return
-        if ((mask & 4) && ![...held.values()].some(value => value & 4)) jump = true
-        held.set(id, mask)
+        if ((mask & 4) && ![...held.values()].some(value => value & 4)) pressed |= 4
+        if (pulse) pressed |= mask & 3
+        else held.set(id, mask)
     }
     function consume() {
-        let input = jump ? 4 : 0
-        jump = false
+        let input = pressed
+        pressed = 0
         for (const mask of held.values()) input |= mask & 3
         return input
     }
@@ -71,7 +72,7 @@ function createPlayback(engine, canvas, changed, failed) {
         armed = false
         playing = false
         held.clear()
-        jump = false
+        pressed = 0
     }
     function pause() {
         if (!playing) return
@@ -154,7 +155,7 @@ function bindGameKeys(playback, touch, shortcut) {
         if (event.altKey || event.metaKey || event.ctrlKey ||
             event.target.closest("input, select, textarea, [contenteditable], dialog")) return
         const code = event.code
-        if (!playback.playing && code === "Space" && event.target.closest("button")) return
+        if (code === "Space" && event.target.closest(playback.playing ? "button[data-mask]" : "button")) return
         const mask = buttons[code]
         if (mask && playback.live && (playback.armed || playback.playing)) {
             event.preventDefault()
@@ -165,6 +166,11 @@ function bindGameKeys(playback, touch, shortcut) {
     })
     window.addEventListener("keyup", event => playback.controls(event.code, 0))
     for (const button of touch.querySelectorAll("[data-mask]")) {
+        // Keyboard and assistive clicks have no pointerdown or release.
+        // Emit one tick and ignore the click following a pointer press.
+        button.addEventListener("click", event => {
+            if (event.detail === 0) playback.controls(button, Number(button.dataset.mask), true)
+        })
         button.addEventListener("pointerdown", event => {
             event.preventDefault()
             button.setPointerCapture(event.pointerId)

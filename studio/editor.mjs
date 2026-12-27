@@ -73,7 +73,7 @@ async function startStudio() {
         el("liveTools").hidden = !player.live
         el("comparison").hidden = player.live
         el("liveTag").hidden = !player.live
-        if (tab === "scene") scene.configure(false)
+        scene.configure(false)
         inspector.configure()
         if (!player.live) {
             tracks.plot()

@@ -115,6 +115,7 @@ function setupScene(editor) {
     }
     function configure(recenter) {
         drag = null
+        if (editor.tab !== "scene") return
         if (isPier(selection) && !doc().solids[selection]) selection = 0
         const far = Math.max(WIDTH, ...doc().solids.map(s => s.x + s.width))
         pan.max = Math.min(16384 - WIDTH, far - WIDTH + 240)
@@ -187,7 +188,7 @@ function setupScene(editor) {
         if (drag?.pointer !== event.pointerId) return
         const operation = drag
         drag = null
-        if (operation.changed) editor.edit([command(operation.key, operation.candidate)])
+        if (editor.tab === "scene" && operation.changed) editor.edit([command(operation.key, operation.candidate)])
         draw()
     }
     overlay.onlostpointercapture = event => {

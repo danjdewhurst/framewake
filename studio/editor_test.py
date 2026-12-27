@@ -110,15 +110,41 @@ def test_second_pointer(page, tmp):
     box = page.locator("#overlay").bounding_box()
     scale = box["width"] / 480
     x, y = box["x"] + 60 * scale, box["y"] + 210 * scale
-    page.mouse.move(x, y)
-    page.mouse.down()
-    page.mouse.move(x + 8 * scale, y + 4 * scale, steps=4)
-    expect(page.locator("#overlay .pending")).to_have_count(1)
+
+    def drag():
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x + 8 * scale, y + 4 * scale, steps=4)
+        expect(page.locator("#overlay .pending")).to_have_count(1)
+
+    drag()
     page.locator("#objects button").nth(3).tap()
     expect(page.locator("#selected")).to_have_text("Pier 02")
     expect(page.locator("#overlay .pending")).to_have_count(0)
     page.mouse.up()
     assert fetch(page, "recording", tmp / "after.json") == before
+    drag()
+    page.locator("#inspectTab").tap()
+    page.mouse.up()
+    assert fetch(page, "recording", tmp / "left.json") == before
+
+
+def test_pad(page, tmp):
+    for mask, key in [(4, "Space"), (4, "Enter"), (4, "tap"), (2, "click")]:
+        number(page, "#tick", 29)
+        page.locator("#take").tap()
+        button = page.locator(f"#pad [data-mask='{mask}']")
+        if key == "tap":
+            button.tap()
+        elif key == "click":
+            button.evaluate("b => b.click()")
+        else:
+            button.press(key)
+        expect(page.locator("#keep")).to_be_enabled()
+        page.locator("#keep").tap()
+        inputs = json.loads(fetch(page, "recording", tmp / "pad.json"))["inputs"]
+        assert inputs[29] == mask and not any(inputs[30:]), (key, inputs[29:])
+        page.locator("#undo").tap()
 
 
 def test_workflow(page, tmp):
@@ -299,6 +325,7 @@ def main():
         page.context.close()
         page = open_studio(1280, 800, True)
         test_second_pointer(page, Path(tmp))
+        test_pad(page, Path(tmp))
         page.context.close()
         for w, h in [(320, 568), (390, 844), (768, 1024), (568, 320), (844, 390), (1280, 720)]:
             page = open_studio(w, h, True)
