@@ -1,0 +1,102 @@
+namespace framewake
+
+@derive(Copy)
+struct Cell { blocked: bool = false, steps: u64 }
+
+/// One shared distance field. Rebuild after changing a wall or moving the goal.
+pub struct Grid {
+    priv width: i32
+    priv height: i32
+    priv cells: Vec<Cell>
+    priv queue: Vec<Vec2>
+    priv ready: bool = false
+}
+
+/// Start with all cells open. Widen before multiplying even for rejected sizes.
+pub fn Grid.new(width: i32, height: i32) -> Option<Grid> {
+    if width < 0 || height < 0 { return .None }
+    let count = width.to_u64() * height.to_u64()
+    if count > 65536 { return .None }
+    .Some(Grid {
+        width, height
+        cells: Vec.filled(count, Cell { steps: count })
+        queue: Vec.filled(count, Vec2 {})
+    })
+}
+
+fn Grid.index(g: Grid, p: Vec2) -> Option<u64> {
+    if p.x < 0 || p.y < 0 || p.x >= g.width || p.y >= g.height { return .None }
+    .Some(p.y.to_u64() * g.width.to_u64() + p.x.to_u64())
+}
+
+pub fn Grid.passable(g: Grid, p: Vec2) -> bool {
+    let .Some(i) = g.index(p) else { return false }
+    !g.cells[i].blocked
+}
+
+pub fn Grid.set_blocked(mut g: Grid, p: Vec2, blocked: bool) -> bool {
+    let .Some(i) = g.index(p) else { return false }
+    if g.cells[i].blocked != blocked {
+        g.cells[i].blocked = blocked
+        g.ready = false
+    }
+    true
+}
+
+// Only called on in-bounds cells. The area limit leaves room for +/- 1.
+fn neighbour(p: Vec2, direction: u64) -> Vec2 {
+    if direction == 0 { return Vec2 { x: p.x, y: p.y - 1 } }
+    if direction == 1 { return Vec2 { x: p.x + 1, y: p.y } }
+    if direction == 2 { return Vec2 { x: p.x, y: p.y + 1 } }
+    Vec2 { x: p.x - 1, y: p.y }
+}
+
+/// A rejected target also invalidates the previous field.
+pub fn Grid.route_to(mut g: Grid, target: Vec2) -> bool {
+    g.ready = false
+    let .Some(start) = g.index(target) else { return false }
+    if g.cells[start].blocked { return false }
+    // A shortest path uses at most count - 1 edges. Mark cells on enqueue
+    // so each occupies at most one queue slot.
+    let count = g.cells.len()
+    for i in 0..count { g.cells[i].steps = count }
+    g.cells[start].steps = 0
+    g.queue[0] = target
+    let head = 0u64
+    let tail = 1u64
+    while head < tail {
+        let p = g.queue[head]
+        head += 1
+        let .Some(at) = g.index(p) else { return false }
+        let steps = g.cells[at].steps + 1
+        for direction in 0u64..4 {
+            let q = neighbour(p, direction)
+            let .Some(i) = g.index(q) else { continue }
+            if g.cells[i].blocked || g.cells[i].steps != count { continue }
+            g.cells[i].steps = steps
+            g.queue[tail] = q
+            tail += 1
+        }
+    }
+    g.ready = true
+    true
+}
+
+pub fn Grid.distance(g: Grid, p: Vec2) -> Option<u64> {
+    if !g.ready { return .None }
+    let .Some(i) = g.index(p) else { return .None }
+    let steps = g.cells[i].steps
+    if steps == g.cells.len() { return .None }
+    .Some(steps)
+}
+
+/// Prefer north, east, south, west. No step at the goal.
+pub fn Grid.next_step(g: Grid, p: Vec2) -> Option<Vec2> {
+    let .Some(steps) = g.distance(p) else { return .None }
+    if steps == 0 { return .None }
+    for direction in 0u64..4 {
+        let q = neighbour(p, direction)
+        if g.distance(q) == .Some(steps - 1) { return .Some(q) }
+    }
+    .None
+}

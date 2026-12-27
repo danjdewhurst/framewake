@@ -1,0 +1,91 @@
+namespace framewake
+
+test "grid bounds, empty axes and longest corridor" {
+    assert Grid.new(-1, 2) is .None
+    assert Grid.new(std.i32.MAX, std.i32.MAX) is .None
+    assert Grid.new(257, 256) is .None
+    let .Some(empty) = Grid.new(0, 2) else { assert false; return }
+    assert !empty.passable(Vec2 {}) && !empty.route_to(Vec2 {})
+    let .Some(g) = Grid.new(65536, 1) else { assert false; return }
+    assert g.route_to(Vec2 {})
+    assert g.distance(xy(65535, 0)) == .Some(65535)
+    for p in [xy(-1, 0), xy(65536, 0), xy(0, 1), xy(std.i32.MIN, std.i32.MAX)] {
+        assert !g.set_blocked(p, true) && !g.passable(p)
+        assert g.distance(p) is .None && g.next_step(p) is .None
+    }
+    assert g.distance(Vec2 {}) == .Some(0)
+    assert !g.route_to(xy(0, -1)) && g.distance(Vec2 {}) is .None
+}
+
+test "grid one cell has no next step" {
+    let .Some(g) = Grid.new(1, 1) else { assert false; return }
+    let p = Vec2 {}
+    assert g.distance(p) is .None
+    assert g.route_to(p) && g.distance(p) == .Some(0)
+    assert g.next_step(p) is .None
+    assert g.set_blocked(p, true) && !g.passable(p)
+    assert !g.route_to(p) && g.distance(p) is .None
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn reroute(mut g: Grid, blocked: bool) {
+    assert g.set_blocked(xy(1, 0), blocked)
+    assert g.distance(Vec2 {}) is .None && g.next_step(Vec2 {}) is .None
+    assert g.route_to(xy(2, 0))
+    assert g.distance(Vec2 {}) == .Some(if blocked { 4u64 } else { 2u64 })
+    assert g.next_step(Vec2 {}) == .Some(if blocked { xy(0, 1) } else { xy(1, 0) })
+}
+
+test "grid edits invalidate routes and reuse storage" {
+    let .Some(g) = Grid.new(3, 2) else { assert false; return }
+    assert g.route_to(xy(2, 0))
+    reroute(mut g, true)
+    reroute(mut g, false)
+    reroute(mut g, true)
+    assert g.distance(xy(1, 0)) is .None && g.next_step(xy(1, 0)) is .None
+    assert g.set_blocked(xy(1, 1), true) && g.route_to(xy(2, 0))
+    assert g.passable(Vec2 {}) && g.distance(Vec2 {}) is .None
+    assert !g.route_to(xy(1, 1)) && g.distance(xy(2, 0)) is .None
+}
+
+test "grid breaks shortest path ties north east south west" {
+    let .Some(g) = Grid.new(3, 3) else { assert false; return }
+    let p = xy(1, 1)
+    assert g.route_to(xy(2, 0)) && g.next_step(p) == .Some(xy(1, 0))
+    assert g.route_to(xy(2, 2)) && g.next_step(p) == .Some(xy(2, 1))
+    assert g.route_to(xy(0, 2)) && g.next_step(p) == .Some(xy(1, 2))
+    assert g.route_to(xy(0, 1)) && g.next_step(p) == .Some(xy(0, 1))
+}
+
+fn square(i: u64) -> Vec2 { xy((i % 3).to_i32(), (i / 3).to_i32()) }
+
+// Relax every open edge repeatedly without a queue or production neighbours.
+test "grid distances match relaxation for every three by three maze" {
+    let .Some(g) = Grid.new(3, 3) else { assert false; return }
+    let d = Vec.filled(9, 9u64)
+    for mask in 0u64..512 {
+        let walls = mask
+        for i in 0u64..9 {
+            assert g.set_blocked(square(i), walls % 2 == 1)
+            walls /= 2
+        }
+        for goal in 0u64..9 {
+            assert g.route_to(square(goal)) == g.passable(square(goal))
+            for i in 0u64..9 { d[i] = 9 }
+            if g.passable(square(goal)) { d[goal] = 0 }
+            for _ in 0u64..8 {
+                for i in 0u64..9 {
+                    if !g.passable(square(i)) { continue }
+                    if i >= 3 && d[i-3]+1 < d[i] { d[i] = d[i-3]+1 }
+                    if i < 6 && d[i+3]+1 < d[i] { d[i] = d[i+3]+1 }
+                    if i % 3 != 0 && d[i-1]+1 < d[i] { d[i] = d[i-1]+1 }
+                    if i % 3 != 2 && d[i+1]+1 < d[i] { d[i] = d[i+1]+1 }
+                }
+            }
+            for i in 0u64..9 {
+                let expected: Option<u64> = if d[i] == 9 { .None } else { .Some(d[i]) }
+                assert g.distance(square(i)) == expected
+            }
+        }
+    }
+}
