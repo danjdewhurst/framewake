@@ -69,3 +69,24 @@ test "recording exports only the completed attempt and preserves its controls" {
         assert replay.current() == run.current()
     }
 }
+
+test "duplicate focus gain preserves held movement until a real focus change" {
+    let input = Input.new()
+    input.rebase = false
+    for key in [79i32, 512] { input.event(key) }
+    assert !input.rebase && input.controls.consume() == framewake.Buttons { right: true }
+    input.event(513)
+    assert input.stopped() && input.rebase
+    input.rebase = false
+    input.event(512)
+    assert !input.stopped() && input.rebase && input.controls.consume() == framewake.Buttons {}
+}
+
+test "only a restart before quit discards the current attempt" {
+    let restart_first = Input.new()
+    for key in [21i32, 41] { restart_first.event(key) }
+    assert restart_first.quit && restart_first.restart
+    let quit_first = Input.new()
+    for key in [41i32, 21, 79] { quit_first.event(key) }
+    assert quit_first.quit && !quit_first.restart && quit_first.controls.consume() == framewake.Buttons {}
+}
