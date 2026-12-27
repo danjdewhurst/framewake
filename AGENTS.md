@@ -49,3 +49,14 @@ Keep tests that protect a contract or reproduce a surprising failure. Report the
 Keep the simulation small enough to read end to end. Introduce a boundary when two real callers need it or when it keeps a platform effect out of the simulation. Prefer explicit data and typed operations. Avoid a general plugin system until there is a second implementation to support.
 
 Explain why a constraint exists near the code that enforces it. Put cross-cutting decisions here and runnable instructions in the README. Update stale guidance in place. Keep research notes, local binaries, benchmark scratch output and machine-specific paths out of the repository.
+
+## Commit messages
+
+Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/) for every commit. Write a short, imperative summary. Add a scope when it helps readers find the affected area.
+
+- `feat(engine): add checkpoint restoration`
+- `fix(clock): retain partial ticks after a pause`
+- `test(schedule): cover stale handles in a batch`
+- `docs: explain the flight example`
+
+Use `!` before the colon for a breaking change and explain the migration in the body. Keep each commit focused on one change.
