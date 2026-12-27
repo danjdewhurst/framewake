@@ -1,0 +1,10 @@
+namespace framewake
+
+/// Positions use integer world units. Velocity uses the same units per tick.
+@derive(Copy, Eq)
+pub struct Vec2 { pub x: i32 = 0, pub y: i32 = 0 }
+
+/// Clamp at the coordinate limits so debug and release builds agree.
+pub fn Vec2.plus(a: Vec2, b: Vec2) -> Vec2 {
+    Vec2 { x: std.i32.saturating_add(a.x, b.x), y: std.i32.saturating_add(a.y, b.y) }
+}

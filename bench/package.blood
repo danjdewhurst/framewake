@@ -1,0 +1,6 @@
+Package {
+    name: "movement"
+    entry: "movement.main"
+    deps: [Dep { name: "framewake" }]
+    caps: [.Stdio, .Scheduler]
+}

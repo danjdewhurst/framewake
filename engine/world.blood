@@ -1,0 +1,133 @@
+namespace framewake
+
+/// A handle belongs to one world. Never persist a row number as identity.
+@derive(Copy, Eq)
+pub struct Entity { priv slot: u64, priv generation: u64 }
+
+@derive(Copy)
+struct Location { generation: u64, row: u64, moving: bool }
+
+@derive(Copy)
+struct Row { slot: u64, position: Vec2 }
+
+@derive(Copy)
+struct Motion { body: Row, velocity: Vec2 }
+
+pub struct World {
+    priv limit: u64
+    priv slots: Vec<Location>
+    priv free: Vec<u64>
+    priv still: Vec<Row>
+    priv moving: Vec<Motion>
+    priv elapsed: u64 = 0
+}
+
+/// Either table may contain the full population after a membership change.
+pub fn World.new(capacity: u64) -> World {
+    World {
+        limit: capacity
+        slots: Vec.with_capacity(capacity)
+        free: Vec.with_capacity(capacity)
+        still: Vec.with_capacity(capacity)
+        moving: Vec.with_capacity(capacity)
+    }
+}
+
+pub fn World.len(w: World) -> u64 { w.still.len() + w.moving.len() }
+pub fn World.ticks(w: World) -> u64 { w.elapsed }
+
+fn World.locate(w: World, id: Entity) -> Option<Location> {
+    if id.slot >= w.slots.len() { return .None }
+    let loc = w.slots[id.slot]
+    if loc.row == w.limit || loc.generation != id.generation { return .None }
+    .Some(loc)
+}
+
+fn World.place(mut w: World, body: Row, velocity: Option<Vec2>) {
+    if velocity is .Some(v) {
+        w.slots[body.slot].moving = true
+        w.slots[body.slot].row = w.moving.len()
+        w.moving.push(Motion { body, velocity: v })
+    } else {
+        w.slots[body.slot].moving = false
+        w.slots[body.slot].row = w.still.len()
+        w.still.push(body)
+    }
+}
+
+pub fn World.spawn(mut w: World, position: Vec2, velocity: Option<Vec2>) -> Option<Entity> {
+    let slot = w.free.pop() ?? w.slots.len()
+    if slot == w.limit { return .None }
+    if slot == w.slots.len() {
+        w.slots.push(Location { generation: 1, row: w.limit, moving: false })
+    }
+    w.place(Row { slot, position }, velocity)
+    .Some(Entity { slot, generation: w.slots[slot].generation })
+}
+
+pub fn World.position(w: World, id: Entity) -> Option<Vec2> {
+    let .Some(loc) = w.locate(id) else { return .None }
+    if loc.moving { return .Some(w.moving[loc.row].body.position) }
+    .Some(w.still[loc.row].position)
+}
+
+// A live location proves its table is nonempty. Repair the displaced row's
+// reverse index before its old slot can be reused.
+fn World.take_row(mut w: World, loc: Location) -> Row {
+    if loc.moving {
+        let old = w.moving[loc.row]
+        let last = w.moving.pop() ?? old
+        if loc.row < w.moving.len() {
+            w.moving[loc.row] = last
+            w.slots[last.body.slot].row = loc.row
+        }
+        return old.body
+    }
+    let old = w.still[loc.row]
+    let last = w.still.pop() ?? old
+    if loc.row < w.still.len() {
+        w.still[loc.row] = last
+        w.slots[last.slot].row = loc.row
+    }
+    old
+}
+
+pub fn World.despawn(mut w: World, id: Entity) -> bool {
+    let .Some(loc) = w.locate(id) else { return false }
+    let _ = w.take_row(loc)
+    w.slots[id.slot].row = w.limit
+    // Retire the slot permanently rather than wrapping to a live generation.
+    if loc.generation < std.u64.MAX {
+        w.slots[id.slot].generation += 1
+        w.free.push(id.slot)
+    }
+    true
+}
+
+pub fn World.set_velocity(mut w: World, id: Entity, velocity: Option<Vec2>) -> bool {
+    let .Some(loc) = w.locate(id) else { return false }
+    if loc.moving {
+        if velocity is .Some(v) {
+            w.moving[loc.row].velocity = v
+            return true
+        }
+    } else if velocity is .None { return true }
+    let body = w.take_row(loc)
+    w.place(body, velocity)
+    true
+}
+
+fn integrate(mut rows: [Motion]) {
+    for row in mut rows { row.body.position = row.body.position.plus(row.velocity) }
+}
+
+pub fn World.step(mut w: World) {
+    integrate(mut w.moving.view_of_mut())
+    w.elapsed += 1
+}
+
+/// Workers own disjoint rows. No structural change can occur until they join.
+pub fn World.step_parallel(mut w: World) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut w.moving.view_of_mut(), 8192) { _, rows => integrate(mut rows) }
+    w.elapsed += 1
+}

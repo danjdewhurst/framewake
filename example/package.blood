@@ -1,0 +1,6 @@
+Package {
+    name: "flight"
+    entry: "flight.main"
+    deps: [Dep { name: "framewake" }]
+    caps: [.Stdio, .Scheduler]
+}

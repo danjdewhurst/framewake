@@ -1,0 +1,39 @@
+namespace framewake
+
+/// A tick is numbered by the number of steps already completed.
+@derive(Copy)
+pub struct Change {
+    pub tick: u64
+    pub entity: Entity
+    pub velocity: Option<Vec2>
+}
+
+pub struct Schedule {
+    priv changes: Vec<Change>
+    priv next: u64 = 0
+}
+
+pub fn Schedule.start(move changes: Vec<Change>) -> Option<Schedule> {
+    for i in 1..changes.len() {
+        if changes[i].tick < changes[i-1].tick { return .None }
+    }
+    .Some(Schedule { changes: move changes })
+}
+
+/// Validate the entire tick before changing any row. Later writes in the
+/// same tick win. A rejected batch leaves both cursor and world untouched.
+pub fn Schedule.apply(mut s: Schedule, mut w: World) -> bool {
+    let changes = s.changes.view_of()
+    let end = s.next
+    while end < changes.len {
+        let change = changes[end]
+        if change.tick > w.ticks() { break }
+        if change.tick < w.ticks() || w.position(change.entity) is .None { return false }
+        end += 1
+    }
+    for i in s.next..end {
+        let _ = w.set_velocity(changes[i].entity, changes[i].velocity)
+    }
+    s.next = end
+    true
+}

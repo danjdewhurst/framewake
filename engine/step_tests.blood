@@ -1,0 +1,49 @@
+namespace framewake
+
+test "positions saturate at the limits of the integer grid" {
+    let p = Vec2 { x: std.i32.MAX, y: std.i32.MIN }
+    assert p.plus(Vec2 { x: 1, y: -1 }) == p
+    assert p.plus(Vec2 { x: -1, y: 1 }) == Vec2 { x: std.i32.MAX - 1, y: std.i32.MIN + 1 }
+}
+
+test "serial and parallel ticks agree through row migration and partial chunks" {
+    provide { std.tasks.PoolTasks } {
+        let n = 32771u64
+        let a = World.new(n)
+        let b = World.new(n)
+        b.step_parallel()
+        a.step()
+        let ids: Vec<Entity> = Vec.with_capacity(n)
+        for i in 0..n {
+            let p = Vec2 { x: i.to_i32() }
+            let v = Vec2 { x: -1, y: (i % 13).to_i32() }
+            let .Some(id) = a.spawn(p, .Some(v)) else { assert false; return }
+            assert b.spawn(p, .Some(v)) == .Some(id)
+            ids.push(id)
+        }
+        for t in 0u64..32 {
+            let id = ids[t*757]
+            assert a.set_velocity(id, .None) && b.set_velocity(id, .None)
+            a.step()
+            b.step_parallel()
+            assert a.ticks() == b.ticks()
+            for key in ids { assert a.position(key) == b.position(key) }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn exercise(mut w: World) -> bool {
+    for _ in 0u64..128 {
+        let .Some(id) = w.spawn(Vec2 {}, .None) else { return false }
+        if !w.set_velocity(id, .Some(Vec2 { x: 1 })) { return false }
+        w.step()
+        if w.position(id) != .Some(Vec2 { x: 1 }) || !w.despawn(id) { return false }
+    }
+    true
+}
+
+test "reserved storage covers spawn, migration, serial step and recycling" {
+    let w = World.new(1)
+    assert exercise(mut w)
+}

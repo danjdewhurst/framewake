@@ -1,0 +1,40 @@
+namespace flight
+
+// Fly the same route at different display rates. Change course at tick 45,
+// even if a frame straddles that boundary.
+fn fly(hz: u64, parallel: bool) -> Option<framewake.Vec2> needs { std.tasks.Tasks } {
+    let clock = framewake.Clock {}
+    let world = framewake.World.new(1)
+    let .Some(pilot) = world.spawn(framewake.Vec2 {}, .Some(framewake.Vec2 { x: 2 })) else { return .None }
+    let changes: Vec<framewake.Change> = [
+        framewake.Change { tick: 45, entity: pilot, velocity: .Some(framewake.Vec2 { y: 3 }) }
+    ]
+    let .Some(schedule) = framewake.Schedule.start(move changes) else { return .None }
+    let previous = 0u64
+    for frame in 1..(2*hz+1) {
+        let now = frame*1000000000/hz
+        let count = clock.advance(now-previous, 8)
+        previous = now
+        for _ in 0..count {
+            if !schedule.apply(mut world) { return .None }
+            if parallel { world.step_parallel() } else { world.step() }
+        }
+    }
+    if world.ticks() != 120 { return .None }
+    world.position(pilot)
+}
+
+pub fn main() -> u8 {
+    provide { std.tasks.PoolTasks, std.sys.SystemStdio } {
+        for hz in [30u64, 60, 144] {
+            let serial = fly(hz, false)
+            let parallel = fly(hz, true)
+            if serial != .Some(framewake.Vec2 { x: 90, y: 225 }) || parallel != serial {
+                std.sys.Stdio.eprintln("Flight diverged at $hz Hz")
+                return 1
+            }
+            std.sys.Stdio.write_out("$hz Hz | 120 ticks | serial and parallel reached (90, 225)\n") ?? return 2
+        }
+        0
+    }
+}

@@ -1,0 +1,61 @@
+namespace movement
+
+@derive(Copy)
+struct Body { p: framewake.Vec2, v: framewake.Vec2, moving: bool }
+
+fn packed(mut rows: [Body]) {
+    for row in mut rows {
+        if row.moving { row.p = row.p.plus(row.v) }
+    }
+}
+
+fn measure(parallel: bool) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } {
+    let n = 100_000u64
+    let w = framewake.World.new(n)
+    let ids: Vec<framewake.Entity> = Vec.with_capacity(n)
+    let rows: Vec<Body> = Vec.with_capacity(n)
+    for i in 0..n {
+        let p = framewake.Vec2 { x: i.to_i32() }
+        let v = framewake.Vec2 { x: (i%23).to_i32(), y: -1 }
+        let moving = i%2 == 0
+        let .Some(id) = w.spawn(p, if moving { .Some(v) } else { .None }) else { return 1 }
+        ids.push(id)
+        rows.push(Body { p, v, moving })
+    }
+    let baseline: Vec<u64> = []
+    let engine: Vec<u64> = []
+    // Alternate order in pairs. Discard the first two pairs for warmup.
+    for pair in 0u64..12 {
+        for pass in 0u64..2 {
+            let start = std.perf.now_ns()
+            if pass == pair%2 {
+                for _ in 0u64..100 { packed(mut rows.view_of_mut()) }
+                let dt = std.perf.now_ns() - start
+                if pair >= 2 { baseline.push(dt/100) }
+            } else {
+                for _ in 0u64..100 {
+                    if parallel { w.step_parallel() } else { w.step() }
+                }
+                let dt = std.perf.now_ns() - start
+                if pair >= 2 { engine.push(dt/100) }
+            }
+        }
+        for i in 0..n {
+            if w.position(ids[i]) != .Some(rows[i].p) { return 2 }
+        }
+    }
+    baseline.sort()
+    engine.sort()
+    let reference = (baseline[4]+baseline[5])/2
+    let actual = (engine[4]+engine[5])/2
+    std.sys.Stdio.write_out("parallel=$parallel | packed $reference ns/tick | Framewake $actual ns/tick\n") ?? return 3
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio, std.tasks.PoolTasks } {
+        let status = measure(false)
+        if status != 0 { return status }
+        measure(true)
+    }
+}

@@ -1,0 +1,36 @@
+namespace framewake
+
+test "a stale input refuses the whole batch and leaves the cursor in place" {
+    let w = World.new(2)
+    let .Some(a) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(b) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let changes: Vec<Change> = [
+        Change { tick: 0, entity: a, velocity: .Some(Vec2 { x: 9 }) },
+        Change { tick: 0, entity: b, velocity: .None }
+    ]
+    let .Some(s) = Schedule.start(move changes) else { assert false; return }
+    assert w.despawn(b)
+    assert !s.apply(mut w)
+    assert !s.apply(mut w)
+    w.step()
+    assert w.position(a) == .Some(Vec2 {})
+}
+
+test "changes are ordered and applied before movement exactly once" {
+    let w = World.new(1)
+    let .Some(id) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let go = Change { tick: 1, entity: id, velocity: .Some(Vec2 { x: 2 }) }
+    let halt = Change { tick: 1, entity: id, velocity: .None }
+    let later = Change { tick: 2, entity: id, velocity: .None }
+    assert Schedule.start([later, go]) is .None
+    let .Some(s) = Schedule.start([halt, go, later]) else { assert false; return }
+    for _ in 0u64..4 {
+        assert s.apply(mut w)
+        w.step()
+    }
+    assert w.position(id) == .Some(Vec2 { x: 2 })
+    let .Some(late) = Schedule.start([go]) else { assert false; return }
+    assert !late.apply(mut w)
+    let .Some(empty) = Schedule.start([]) else { assert false; return }
+    assert empty.apply(mut w)
+}

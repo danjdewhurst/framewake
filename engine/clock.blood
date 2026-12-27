@@ -1,0 +1,25 @@
+namespace framewake
+
+/// The host supplies elapsed nanoseconds. Only whole ticks enter the simulation.
+@derive(Copy) pub struct Clock {
+    debt: u64 = 0
+    fraction: u64 = 0
+}
+
+/// Return at most limit ticks. Pass zero elapsed time to drain pending work.
+/// Only an unserved backlog beyond u64.MAX whole ticks saturates.
+pub fn Clock.advance(mut clock: Clock, elapsed_ns: u64, limit: u64) -> u64 {
+    // Count billionths of a tick so a second is exactly 60 ticks. Split before
+    // multiplying to support even the largest representable elapsed time.
+    let second = 1_000_000_000u64
+    let scaled = (elapsed_ns % second) * 60 + clock.fraction % second
+    clock.fraction = scaled % second
+    let arrived = (elapsed_ns / second) * 60 + scaled / second
+
+    // Spend the allowance before adding to the backlog to avoid overflow.
+    let old = std.num.min(clock.debt, limit)
+    let fresh = std.num.min(arrived, limit - old)
+    clock.debt -= old
+    clock.debt += std.num.min(arrived - fresh, std.u64.MAX - clock.debt)
+    old + fresh
+}

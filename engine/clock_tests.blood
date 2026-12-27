@@ -1,0 +1,37 @@
+namespace framewake
+
+test "clock partitions one second across different display rates" {
+    for hz in [30u64, 59, 60, 120, 144] {
+        let clock = Clock {}
+        let ticks = 0u64
+        let last = 0u64
+        for frame in 1..(hz + 1) {
+            let now = frame * 1_000_000_000 / hz
+            ticks += clock.advance(now - last, 10)
+            assert ticks == now * 60 / 1_000_000_000
+            last = now
+        }
+        assert ticks == 60
+    }
+}
+
+test "clock retains whole ticks and fractions across catch-up limits" {
+    let clock = Clock {}
+    assert clock.advance(1_016_666_666, 0) == 0
+    assert clock.advance(0, 4) == 4
+    assert clock.advance(0, 100) == 56
+    assert clock.advance(1, 100) == 1
+    assert clock.advance(0, 100) == 0
+}
+
+test "clock accepts the largest interval and saturates only pending debt" {
+    let clock = Clock {}
+    assert clock.advance(std.u64.MAX, std.u64.MAX) == 1_106_804_644_422
+    assert clock.advance(std.u64.MAX, 0) == 0
+    assert clock.advance(0, std.u64.MAX) == 1_106_804_644_423
+    let full = Clock { debt: std.u64.MAX }
+    assert full.advance(1_000_000_000, 60) == 60
+    assert full.advance(1_000_000_000, 1) == 1
+    assert full.advance(0, std.u64.MAX) == std.u64.MAX
+    assert full.advance(0, 1) == 0
+}
