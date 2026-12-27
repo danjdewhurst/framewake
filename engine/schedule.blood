@@ -23,17 +23,21 @@ pub fn Schedule.start(move changes: Vec<Change>) -> Option<Schedule> {
 /// Validate the entire tick before changing any row. Later writes in the
 /// same tick win. A rejected batch leaves both cursor and world untouched.
 pub fn Schedule.apply(mut s: Schedule, mut w: World) -> bool {
-    let changes = s.changes.view_of()
-    let end = s.next
+    apply_tick(s.changes.view_of(), mut s.next, mut w)
+}
+
+// A replay borrows the recording and advances its own cursor.
+priv fn apply_tick(changes: [Change], mut next: u64, mut w: World) -> bool {
+    let end = next
     while end < changes.len {
         let change = changes[end]
         if change.tick > w.ticks() { break }
         if change.tick < w.ticks() || w.position(change.entity) is .None { return false }
         end += 1
     }
-    for i in s.next..end {
+    for i in next..end {
         let _ = w.set_velocity(changes[i].entity, changes[i].velocity)
     }
-    s.next = end
+    next = end
     true
 }

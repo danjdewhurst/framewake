@@ -1,0 +1,31 @@
+namespace flight.rewind
+
+/// Change the future at the turn. Keep the original flight for comparison.
+pub fn main() -> u8 {
+    let world = framewake.World.new(1)
+    let .Some(id) = world.spawn(framewake.Vec2 {}, .Some(framewake.Vec2 { x: 2 })) else { return 1 }
+    let original = framewake.Timeline.start(move world, 1)
+    let turn = framewake.Change { tick: 45, entity: id, velocity: .Some(framewake.Vec2 { y: 3 }) }
+    if !original.record(turn) || original.advance(2_000_000_000, 120) != 120 { return 1 }
+
+    let .Some(replay) = original.branch(45) else { return 1 }
+    let trial = replay.fork()
+    let edits: Vec<framewake.Change> = [framewake.Change { tick: 60, ..turn }]
+    if !trial.replace_future(edits) { return 1 }
+    for _ in 45u64..120 {
+        if !replay.step() || !trial.step() { return 1 }
+    }
+    if !(original.compare(replay, 45, 120) is .Matched) { return 1 }
+    let .Diverged { boundary, difference } = original.compare(trial, 45, 120) else { return 1 }
+    let .Some(slot) = difference.slot else { return 1 }
+    let .Some(a) = original.world().position(id) else { return 1 }
+    let .Some(b) = trial.world().position(id) else { return 1 }
+    if boundary != 46 || difference.field != .PositionX || slot != 0 ||
+       a != (framewake.Vec2 { x: 90, y: 225 }) || b != (framewake.Vec2 { x: 120, y: 180 }) { return 1 }
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.write_out("Original replay matched at boundaries 45 through 120\n") ?? return 2
+        std.sys.Stdio.write_out("First difference after tick ${boundary-1} | slot $slot | ${difference.field}\n") ?? return 2
+        std.sys.Stdio.write_out("Original (${a.x}, ${a.y}) | Later turn (${b.x}, ${b.y})\n") ?? return 2
+    }
+    0
+}
