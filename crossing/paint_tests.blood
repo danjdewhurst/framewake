@@ -49,3 +49,22 @@ test "edited body footprints and wide piers render inside the viewport" {
     assert pixels[200*480+185] != color && pixels[199*480+186] != color
     assert pixels[188*480+183] == draw.rgba(115, 245, 250, 255)
 }
+
+test "a two by three custom courier does not extend through its support" {
+    let level = Course.harbour()
+    level.spawn = framewake.Vec2 { x: 8, y: 10 }
+    level.size = framewake.Vec2 { x: 2, y: 3 }
+    level.solids = [framewake.Solid {
+        position: framewake.Vec2 { y: 13 }, size: framewake.Vec2 { x: 100, y: 20 }
+    }]
+    level.beacon = framewake.Vec2 { x: 60, y: 13 }
+    let .Some(run) = Run.start(level.clone(), movement(0), 0) else { assert false; return }
+    let pixels = Vec.filled<u32>(480*270, 0)
+    assert draw_frame(level, run.current(), 0, mut pixels)
+    let color = draw.rgba(255, 88, 72, 255)
+    for y in 10u64..13 {
+        assert pixels[y*480+8] == color && pixels[y*480+9] == color
+        assert pixels[y*480+7] != color && pixels[y*480+10] != color
+    }
+    assert pixels[13*480+8] != color && pixels[13*480+9] != color
+}

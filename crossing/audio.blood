@@ -2,8 +2,8 @@ namespace crossing.audio
 
 /// Export the demonstration's effects at exactly 800 stereo frames per tick.
 /// Keep a final half second so the beacon can finish ringing.
-pub fn main() -> u8 {
-    let .Some(run) = crossing.Run.start(crossing.Course.harbour(), crossing.movement(3), 600) else { return 1 }
+priv fn track(grace: u32) -> Option<Vec<i16>> {
+    let .Some(run) = crossing.Run.start(crossing.Course.harbour(), crossing.movement(grace), 600) else { return .None }
     let clips: Vec<Vec<i16>> = [
         crossing.Effect.Jump.samples(), crossing.Effect.Land.samples(),
         crossing.Effect.Splash.samples(), crossing.Effect.Beacon.samples()
@@ -13,17 +13,22 @@ pub fn main() -> u8 {
     let block = Vec.filled<i16>(1600, 0)
     while run.current().outcome == .Playing {
         let before = run.current()
-        if !run.step(crossing.demonstration(run.ticks())) { return 1 }
+        if !run.step(crossing.demonstration(run.ticks())) { return .None }
         if before.effect(run.current()) is .Some(effect) {
-            if mixer.play(effect.index(), 256, 0) is .None { return 1 }
+            if mixer.play(effect.index(), 256, 0) is .None { return .None }
         }
-        if !mixer.mix(mut block) { return 1 }
+        if !mixer.mix(mut block) { return .None }
         samples.append_copy(block)
     }
     for _ in 0u64..30 {
-        if !mixer.mix(mut block) { return 1 }
+        if !mixer.mix(mut block) { return .None }
         samples.append_copy(block)
     }
+    .Some(move samples)
+}
+
+pub fn main() -> u8 {
+    let .Some(samples) = track(3) else { return 1 }
     let .Some(wav) = sound.stereo_wav(samples) else { return 1 }
     provide { std.sys.SystemStdio } {
         std.sys.Stdio.write_out(wav) ?? return 2
