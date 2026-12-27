@@ -1,0 +1,150 @@
+namespace crossing
+
+/// Version 1 stores the initial course and rules. inputs[t] drives tick t
+/// from boundary t to t+1. Mask bits are left=1, right=2 and jump press=4.
+/// Zero is a neutral tick. Opposite directions are retained together.
+pub struct Document {
+    pub course: Course
+    pub rules: framewake.Movement
+    pub inputs: Vec<framewake.Buttons>
+}
+
+@derive(Copy, std.Json)
+priv struct Point { x: i32, y: i32 }
+
+@derive(Copy, std.Json)
+priv struct Rect { x: i32, y: i32, width: i32, height: i32 }
+
+@derive(Copy, std.Json)
+priv struct Rules { speed: i32, gravity: i32, jump_speed: i32, grace: u32, buffer: u32 }
+
+@derive(std.Json)
+priv struct Wire {
+    version: u32
+    spawn: Point
+    size: Point
+    beacon: Point
+    fall_y: i32
+    solids: Vec<Rect>
+    rules: Rules
+    inputs: Vec<u8>
+}
+
+priv fn Point.vector(p: Point) -> framewake.Vec2 { framewake.Vec2 { x: p.x, y: p.y } }
+priv fn point(v: framewake.Vec2) -> Point { Point { x: v.x, y: v.y } }
+
+/// Bound the entire horizontal extent. Subtract only after checking the
+/// origin so even extreme JSON integers cannot overflow an edge calculation.
+priv fn in_view(p: framewake.Vec2, size: framewake.Vec2) -> bool {
+    p.x >= 0 && p.x < 16_384 && size.x > 0 && size.x <= 16_384 - p.x &&
+    p.y >= 0 && p.y <= 260 && size.y > 0 && size.y <= 270 - p.y
+}
+
+/// Validate geometry and support. This does not test route reachability.
+pub fn Course.valid(course: Course) -> bool {
+    if course.solids.len() > 128 || course.fall_y <= 0 || course.fall_y > 270 ||
+       !in_view(course.spawn, course.size) || course.size.x > 480 ||
+       course.spawn.y >= course.fall_y || course.beacon.x < 0 || course.beacon.x >= 16_384 ||
+       course.beacon.y < course.size.y || course.beacon.y > 260 ||
+       course.beacon.y - course.size.y >= course.fall_y { return false }
+    for s in course.solids {
+        if !in_view(s.position, s.size) { return false }
+    }
+    let .Some(start) = framewake.platform_motion(course.spawn, course.size, framewake.Vec2 {}, course.solids)
+        else { return false }
+    // The beacon marks one column of floor. Require headroom there without
+    // assuming which side of the marker the player approaches from.
+    let p = framewake.Vec2 { x: course.beacon.x, y: course.beacon.y - course.size.y }
+    let size = framewake.Vec2 { x: 1, y: course.size.y }
+    let .Some(goal) = framewake.platform_motion(p, size, framewake.Vec2 {}, course.solids)
+        else { return false }
+    start.grounded && goal.grounded
+}
+
+priv fn valid_rules(r: framewake.Movement) -> bool {
+    r.speed > 0 && r.speed <= 64 && r.gravity > 0 && r.gravity <= 64 &&
+    r.jump_speed > 0 && r.jump_speed <= 64 && r.grace <= 120 && r.buffer <= 120
+}
+
+/// The byte cap bounds the typed parser before it allocates either array.
+/// As with std.json, extra object fields are ignored and will not round-trip.
+pub fn Document.decode(text: str) -> Option<Document> {
+    if text.len() > 262_144 { return .None }
+    let .Ok(w) = try std.json.decode<Wire>(text) else { return .None }
+    if w.version != 1 || w.solids.len() > 128 || w.inputs.len() > 36_000 { return .None }
+    let r = w.rules
+    let rules = framewake.Movement {
+        speed: r.speed, gravity: r.gravity, jump_speed: r.jump_speed, grace: r.grace, buffer: r.buffer
+    }
+    if !valid_rules(rules) { return .None }
+    let solids: Vec<framewake.Solid> = Vec.with_capacity(w.solids.len())
+    for s in w.solids {
+        solids.push(framewake.Solid {
+            position: framewake.Vec2 { x: s.x, y: s.y }
+            size: framewake.Vec2 { x: s.width, y: s.height }
+        })
+    }
+    let course = Course {
+        spawn: w.spawn.vector(), size: w.size.vector(), beacon: w.beacon.vector()
+        fall_y: w.fall_y, solids: move solids
+    }
+    if !course.valid() { return .None }
+    let inputs: Vec<framewake.Buttons> = Vec.with_capacity(w.inputs.len())
+    for mask in w.inputs {
+        if mask > 7 { return .None }
+        inputs.push(framewake.Buttons { left: (mask & 1) != 0, right: (mask & 2) != 0, jump: (mask & 4) != 0 })
+    }
+    .Some(Document { course: move course, rules, inputs: move inputs })
+}
+
+pub fn Document.encode(doc: Document) -> Option<str> {
+    if !doc.course.valid() || !valid_rules(doc.rules) || doc.inputs.len() > 36_000 { return .None }
+    let solids: Vec<Rect> = Vec.with_capacity(doc.course.solids.len())
+    for s in doc.course.solids {
+        solids.push(Rect { x: s.position.x, y: s.position.y, width: s.size.x, height: s.size.y })
+    }
+    let inputs: Vec<u8> = Vec.with_capacity(doc.inputs.len())
+    for b in doc.inputs {
+        let mask = 0u8
+        if b.left { mask += 1 }
+        if b.right { mask += 2 }
+        if b.jump { mask += 4 }
+        inputs.push(mask)
+    }
+    let r = doc.rules
+    let rules = Rules {
+        speed: r.speed, gravity: r.gravity, jump_speed: r.jump_speed, grace: r.grace, buffer: r.buffer
+    }
+    .Some(std.json.encode(Wire {
+        version: 1, spawn: point(doc.course.spawn), size: point(doc.course.size)
+        beacon: point(doc.course.beacon), fall_y: doc.course.fall_y
+        solids: move solids, rules, inputs: move inputs
+    }))
+}
+
+/// A document holds the original button stream, even if a rule change ends
+/// the run early. Only the prefix through the first terminal tick has played.
+pub fn Document.play(doc: Document) -> Option<Run> {
+    if !doc.course.valid() || !valid_rules(doc.rules) || doc.inputs.len() > 36_000 { return .None }
+    let .Some(run) = Run.start(doc.course.clone(), doc.rules, doc.inputs.len()) else { return .None }
+    for buttons in doc.inputs {
+        if run.current().outcome != .Playing { break }
+        if !run.step(buttons) { return .None }
+    }
+    .Some(move run)
+}
+
+/// Generate the route with the same simulation used for playback.
+pub fn Document.demo() -> Option<Document> {
+    let course = Course.harbour()
+    let rules = movement(3)
+    let .Some(run) = Run.start(course.clone(), rules, 600) else { return .None }
+    let inputs: Vec<framewake.Buttons> = Vec.with_capacity(600)
+    while run.current().outcome == .Playing {
+        let buttons = demonstration(run.ticks())
+        if !run.step(buttons) { return .None }
+        inputs.push(buttons)
+    }
+    if run.current().outcome != .Arrived { return .None }
+    .Some(Document { course: move course, rules, inputs: move inputs })
+}

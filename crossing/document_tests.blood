@@ -1,0 +1,134 @@
+namespace crossing
+
+priv fn fixture() -> str {
+    r#"{
+        "version":1,
+        "spawn":{"x":1,"y":10},
+        "size":{"x":2,"y":3},
+        "beacon":{"x":9,"y":13},
+        "fall_y":260,
+        "solids":[{"x":0,"y":13,"width":10,"height":1}],
+        "rules":{"speed":3,"gravity":1,"jump_speed":10,"grace":3,"buffer":3},
+        "inputs":[0,1,2,3,4,5,6,7]
+    }"#
+}
+
+test "document preserves every raw button combination in tick order" {
+    let .Some(doc) = Document.decode(fixture()) else { assert false; return }
+    assert doc.inputs.len() == 8
+    for i in 0..8 {
+        assert doc.inputs[i].left == (i % 2 == 1)
+        assert doc.inputs[i].right == (i % 4 >= 2)
+        assert doc.inputs[i].jump == (i >= 4)
+    }
+    assert doc.rules == movement(3)
+    let .Some(text) = doc.encode() else { assert false; return }
+    assert text.contains(r#""inputs":[0,1,2,3,4,5,6,7]"#)
+}
+
+test "document round trip reproduces each harbour sample through arrival" {
+    let doc = Document { course: Course.harbour(), rules: movement(3), inputs: [] }
+    for tick in 0..341 { doc.inputs.push(demonstration(tick)) }
+    let .Some(text) = doc.encode() else { assert false; return }
+    let .Some(copy) = Document.decode(text) else { assert false; return }
+    assert copy.inputs.len() == 341 && copy.rules == doc.rules
+    assert copy.course.spawn == doc.course.spawn && copy.course.size == doc.course.size
+    assert copy.course.beacon == doc.course.beacon && copy.course.fall_y == doc.course.fall_y
+    assert copy.course.solids.len() == doc.course.solids.len()
+    for i in 0..doc.course.solids.len() { assert copy.course.solids[i] == doc.course.solids[i] }
+    let .Some(original) = Run.start(doc.course.clone(), doc.rules, 341) else { assert false; return }
+    let .Some(restored) = Run.start(copy.course.clone(), copy.rules, 341) else { assert false; return }
+    assert original.current() == restored.current()
+    for tick in 0..341 {
+        assert original.step(doc.inputs[tick])
+        assert restored.step(copy.inputs[tick])
+        assert original.current() == restored.current()
+    }
+    assert restored.ticks() == 341 && restored.current().outcome == .Arrived
+}
+
+priv fn rejects(from: str, to: str) {
+    let changed = fixture().replace(from, to)
+    assert changed != fixture()
+    assert Document.decode(changed) is .None
+}
+
+test "document rejects malformed input, unsupported versions, masks and rules" {
+    assert Document.decode("{") is .None
+    assert Document.decode("{}") is .None
+    rejects("\"version\":1", "\"version\":2")
+    rejects(r#""version":1"#, r#""version":2,"version":1"#)
+    rejects(r#""version":1"#, r#""version":4294967297"#)
+    rejects(r#","grace":3"#, "")
+    rejects("6,7", "6,8")
+    rejects("6,7", "6,-1")
+    rejects("6,7", "6,256")
+    rejects("6,7", "6,true")
+    rejects("\"speed\":3", "\"speed\":0")
+    rejects("\"gravity\":1", "\"gravity\":65")
+    rejects("\"jump_speed\":10", "\"jump_speed\":-1")
+    rejects("\"grace\":3", "\"grace\":121")
+    rejects("\"buffer\":3", "\"buffer\":-1")
+}
+
+test "document validates bounds, penetration and support for both endpoints" {
+    rejects("\"x\":1,", "\"x\":-1,")
+    rejects("\"y\":10", "\"y\":9")
+    rejects("\"y\":10", "\"y\":11")
+    rejects("\"x\":9", "\"x\":10")
+    rejects("\"x\":2", "\"x\":0")
+    rejects("\"width\":10", "\"width\":2147483647")
+    rejects("\"height\":1", "\"height\":0")
+    rejects("\"fall_y\":260", "\"fall_y\":10")
+    rejects("\"fall_y\":260", "\"fall_y\":271")
+}
+
+test "document byte limit counts whitespace before parsing" {
+    let text = fixture()
+    while text.len() < 262_144 { text.push(" ") }
+    assert Document.decode(text) is .Some(_)
+    text.push(" ")
+    assert Document.decode(text) is .None
+}
+
+test "document accepts both collection limits and rejects one more on read and write" {
+    let doc = Document {
+        course: Course.harbour(), rules: movement(0), inputs: Vec.filled(36_000, framewake.Buttons {})
+    }
+    let first = doc.course.solids[0]
+    while doc.course.solids.len() < 128 { doc.course.solids.push(first) }
+    let .Some(text) = doc.encode() else { assert false; return }
+    let .Some(copy) = Document.decode(text) else { assert false; return }
+    assert copy.inputs.len() == 36_000 && copy.course.solids.len() == 128
+    let extra_tick = text.replace("\"inputs\":[", "\"inputs\":[0,")
+    let extra_solid = text.replace("\"solids\":[", "\"solids\":[{\"x\":0,\"y\":200,\"width\":132,\"height\":22},")
+    assert Document.decode(extra_tick) is .None
+    assert Document.decode(extra_solid) is .None
+    doc.inputs.push(framewake.Buttons {})
+    assert doc.encode() is .None
+    copy.course.solids.push(first)
+    assert copy.encode() is .None
+}
+
+test "document checks edited rules and geometry before encoding" {
+    let doc = Document { course: Course.harbour(), rules: movement(3), inputs: [] }
+    let .Some(text) = doc.encode() else { assert false; return }
+    let .Some(copy) = Document.decode(text) else { assert false; return }
+    assert copy.inputs.is_empty()
+    doc.rules.buffer = 121
+    assert doc.encode() is .None
+    copy.course.solids[0].position.x = std.i32.MAX
+    assert copy.encode() is .None
+}
+
+test "a shorter playback never discards unplayed input" {
+    let .Some(doc) = Document.demo() else { assert false; return }
+    let .Some(before) = doc.play() else { assert false; return }
+    doc.rules.grace = 0
+    let .Some(failed) = doc.play() else { assert false; return }
+    assert failed.ticks() == 39 && failed.current().outcome == .Fell
+    assert doc.inputs.len() == 341 && before.current().outcome == .Arrived
+    doc.rules.grace = 3
+    let .Some(after) = doc.play() else { assert false; return }
+    assert after.history() == before.history()
+}
