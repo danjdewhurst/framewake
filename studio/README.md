@@ -6,9 +6,9 @@ Crossing runs in a single local HTML file. No server, account, network request o
 
 ## Play
 
-Start a run or watch the recording that shipped with the game. Use **A/D** or the arrow keys to move, **Space** to jump, **P** to pause and **R** to restart. On a touch screen hold a direction and tap Jump. Focus loss pauses the run and clears held buttons. Press Resume to continue.
+Start a run or watch the recording that shipped with the game. Use **A/D** or the arrow keys to move, **Space** to jump, **P** to pause and **R** to start a fresh live attempt. On a touch screen hold a direction and tap Jump. Focus loss pauses the run and clears held buttons. Press Resume to continue.
 
-Pause or finish a run to download the current [Crossing recording](../docs/recordings.md). **Watch run** plays the attempt you just completed. **Watch demo** returns to the embedded recording. A replay download keeps all the original buttons, including any after an early fall. A live download contains only the completed ticks. Restart replaces the active attempt. Save any run you need first. Reloading the page restores the original scene.
+Pause or finish a run to download the current [Crossing recording](../docs/recordings.md). **Watch run** plays the attempt you just completed. **Watch demo** returns to the embedded recording. A replay download keeps all the original buttons, including any after an early fall. A live download contains only the completed ticks. While paused, **Restart** returns to the beginning of the current replay or replaces the current live attempt. Save any run you need first. Reloading the page restores the original scene.
 
 ![Playing on a landscape touch screen](../docs/web-touch.png)
 
@@ -31,16 +31,23 @@ target/wake set target/harbour.json grace 0 > target/fall.json
 node studio/build.mjs target/fall.json target/overboard.html
 ```
 
+An explicit destination must be new. The builder refuses existing files, directories and links. It stages the complete page beside the destination, then copies it with exclusive creation.
+
+Omit the destination to rebuild `target/crossing.html`. The builder replaces only a regular file with its default build marker and no other hard links. Keep `target` as a real directory. Move older unmarked builds aside once. Keep hand edits in a separate file because rebuilding replaces a marked page.
+
 In the second file, **Watch demo** should end with a fall at tick 39. Try the first jump a little earlier in live play.
 
 ## Check the build
 
 ```sh
 node studio/test.mjs
+node studio/build_test.mjs
 python3 studio/player_test.py
 ```
 
-The first command checks the compiled module, including each boundary of recorded and incremental play, the fixed clock, rejection paths, effects, and a byte comparison against a native PNG. The optional second command needs Python Playwright and installed Chrome. It opens the default HTML with the network disabled and exercises playback, keyboard, touch, pause, sound and downloads.
+The first command checks the compiled module, including each boundary of recorded and incremental play, the fixed clock, rejection paths, effects, and a byte comparison against a native PNG. The second checks export collisions, rebuilds and replay from the embedded module and recording. The optional third command needs Python Playwright and installed Chrome. It opens the default HTML with the network disabled and exercises playback, keyboard, touch, pause, sound and downloads.
+
+Run `node studio/stress.mjs` for a longer check. It paints 36,000 frames with 128 solids and compares each new pose to a separate replay. After 600 warmup ticks it reports the 50th, 95th and 99th percentile times in milliseconds for appending input and painting into an RGBA buffer. These include calls across the JavaScript and WebAssembly boundary. They exclude browser presentation and audio. Memory counts cover WebAssembly linear memory only.
 
 ## Boundaries
 

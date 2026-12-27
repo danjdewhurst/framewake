@@ -66,6 +66,7 @@ export async function createEngine(wasm) {
     function resetClock() { bytes(carry, 16).fill(0) }
     resetClock()
     return {
+        get memoryBytes() { return fw.memory.buffer.byteLength },
         demo: () => result(fw.fw_demo(output, OUTPUT)),
         open: data => result(fw.fw_normalize(source, put(data), output, OUTPUT)),
         save(doc) {
