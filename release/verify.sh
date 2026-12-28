@@ -422,6 +422,9 @@ const replay = {tick: 124, x: 272, y: 48, lit: 7, won: true}
 // input stream here would light the last lantern at the same boundary.
 const farState = {tick: 124, x: 272, y: 48, lit: 3}
 const pondState = {...farState, lit: 7}
+const start = {state: {tick: 0, x: 24, y: 132, lit: 0}, input: null}
+const buttons = {left: false, right: true, up: false, down: false}
+const beyond = {state: {tick: 125, x: 274, y: 48, lit: 3}, input: buttons}
 for (const [a, b, left, right, extraA, extraB] of [
     [file, pond, farState, pondState, 2, 0],
     [pond, file, pondState, farState, 0, 2],
@@ -432,6 +435,17 @@ for (const [a, b, left, right, extraA, extraB] of [
         unmatched_left: extraA, unmatched_right: extraB,
         state: {first: 124, field: "lit", last: 124, count: 1, left, right},
         input: {first: null, last: null, count: 0, left: null, right: null},
+    })
+    assert.deepEqual(read("--diff-at", a, b, "0"), {
+        boundary: 0, input_equal: null, state_equal: true, left: start, right: start,
+    })
+    assert.deepEqual(read("--diff-at", a, b, "124"), {
+        boundary: 124, input_equal: true, state_equal: false,
+        left: {state: left, input: buttons}, right: {state: right, input: buttons},
+    })
+    assert.deepEqual(read("--diff-at", a, b, "125"), {
+        boundary: 125, input_equal: null, state_equal: null,
+        left: extraA ? beyond : null, right: extraB ? beyond : null,
     })
 }
 assert.deepEqual(read("--compare", file), {
