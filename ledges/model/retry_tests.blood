@@ -60,7 +60,15 @@ test "a changed intermediate pose or decision cannot be reopened even when the l
     assert SavedJump.open(std.json.encode(edited)) is .None
     assert SavedJump.open(b"{}") is .None
     assert SavedJump.open([255u8]) is .None
-    let padded = Vec.filled(REPORT_LIMIT + 1, 32u8)
-    assert SavedJump.open(padded) is .None
     assert saved.report == json
+}
+
+test "the report limit includes otherwise valid surrounding whitespace" {
+    let .Some(json) = compare(13, 12) else { assert false; return }
+    let bytes: [u8] = json
+    let padded = Vec.filled(REPORT_LIMIT - bytes.len, 32u8)
+    for byte in bytes { padded.push(byte) }
+    assert SavedJump.open(padded) is .Some
+    padded.push(32)
+    assert SavedJump.open(padded) is .None
 }
