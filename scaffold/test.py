@@ -17,6 +17,16 @@ class Scaffold(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.cwd = Path(tmp.name)
 
+    def test_source_inventory(self):
+        root = HERE.parent
+        sources = {line.split()[0] for line in (HERE / "files.txt").read_text().splitlines()}
+        for package in ("engine", "desktop", "draw", "sound"):
+            for source in (root / package).glob("*.blood"):
+                if not source.name.endswith("_tests.blood"):
+                    self.assertIn(source.relative_to(root).as_posix(), sources)
+        for source in (root / "starter").glob("*/*.blood"):
+            self.assertIn(source.relative_to(root).as_posix(), sources)
+
     def test_invalid_manifest_preserves_binary(self):
         folder = self.cwd / "scaffold"
         folder.mkdir()
@@ -43,7 +53,7 @@ class Scaffold(unittest.TestCase):
     def test_cli(self):
         binary = self.cwd / ("framewake.exe" if os.name == "nt" else "framewake")
         subprocess.run([sys.executable, HERE / "build.py", "--verify", binary],
-                       check=True, timeout=180)
+                       check=True, timeout=360)
         run_dir = self.cwd / "elsewhere"
         run_dir.mkdir()
 
@@ -102,6 +112,17 @@ class Scaffold(unittest.TestCase):
         readme.write_bytes(expected[readme])
         cli("new", project)
         check_files()
+
+        # Check the private copy. The compiler must resolve every dependency
+        # here without reaching back into the checkout or a package registry.
+        env = {**os.environ, "BLOOD_OFFLINE": "1", "BLOOD_NO_VERDICT_CACHE": "1"}
+        for args in (["check"], ["lint"], ["test", "--engine", "native"],
+                     ["test", "--engine", "native", "--release", "--guard"]):
+            subprocess.run(["blood", *args], cwd=project, env=env, timeout=180, check=True)
+        report = subprocess.check_output(
+            ["blood", "run", "headless.main", "--release"], cwd=project, env=env, timeout=180)
+        self.assertIn(b"First difference at tick 91.", report)
+        self.assertIn(b"Status.Won, score 12/12", report)
 
 
 if __name__ == "__main__":

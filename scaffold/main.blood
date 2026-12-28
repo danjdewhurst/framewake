@@ -50,9 +50,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         std.sys.Stdio.eprintln("framewake: failed to write ${err.path}. Inspect the incomplete project in $dest before retrying.")
         return 1
     }
-    if (try std.sys.Stdio.write_out(r#"Created a Framewake project. From inside the new directory, run:
+    if (try std.sys.Stdio.write_out(r#"Created a Framewake project. Run these commands from the new directory.
   blood run headless.main --release
   blood run play.main --release
-"#)) is .Err(_) { return 2 }
+"#)) is .Err(_) {
+        std.sys.Stdio.eprintln("framewake: created $dest but could not print the next steps. Read README.md inside the new directory.")
+        return 2
+    }
     0
 }

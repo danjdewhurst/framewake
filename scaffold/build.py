@@ -1,6 +1,7 @@
 """Build a native Framewake CLI from the explicit UTF-8 source inventory."""
 
 import argparse
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -73,13 +74,14 @@ def build(output, verify):
         if verify:
             (package / "main_tests.blood").write_text(
                 read_source(Path("scaffold/main_tests.blood")), encoding="utf-8")
-            for args in (["check"], ["lint"], ["test", "--engine", "native"]):
-                subprocess.run(["blood", *args], cwd=workspace, check=True)
+            for args in (["check"], ["lint"], ["test", "--engine", "native"],
+                         ["test", "--engine", "native", "--release", "--guard"]):
+                subprocess.run(["blood", *args], cwd=workspace, check=True, timeout=180)
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=output.parent.resolve()) as stage:
             binary = Path(stage) / output.name
             subprocess.run(["blood", "build", "scaffold.main", "--release", "-o", binary],
-                           cwd=workspace, check=True)
+                           cwd=workspace, check=True, timeout=180)
             binary.replace(output)
 
 
@@ -88,7 +90,11 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     parser.add_argument("--verify", action="store_true", help="also check, lint and run native tests")
     args = parser.parse_args()
+    os.environ["BLOOD_OFFLINE"] = "1"
+    # Compilation runs in a temporary workspace. Anchor relative PATH entries
+    # at the caller and preserve any symlinks before '..'.
+    os.environ["PATH"] = os.pathsep.join(os.path.join(os.getcwd(), p) for p in os.get_exec_path())
     try:
         build(args.output, args.verify)
-    except (OSError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ValueError, subprocess.SubprocessError) as error:
         parser.exit(1, f"framewake build: {error}\n")

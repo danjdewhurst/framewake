@@ -65,6 +65,20 @@ The [flight example](example/main.blood) runs the same two-second route six time
 
 Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The example exits with an error until you update the expected position too.
 
+### Start your own game
+
+From the repository root, use Python 3.9 or later to build the [project generator](scaffold/README.md). Choose an unused name under an existing directory.
+
+```sh
+python3 scaffold/build.py target/framewake
+target/framewake new ../my-game
+cd ../my-game
+blood run headless.main --release
+blood test --engine native
+```
+
+The executable creates projects offline without Python or Blood. Each project has its own copy of Firefly, tests, guide and engine packages. Building the game needs Blood 0.0.25 and Clang. Edit `game/game.blood` to change the course. On Linux with SDL2 run `blood run play.main --release` to fly it.
+
 ## Play Crossing offline
 
 Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.11.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
@@ -221,8 +235,8 @@ The [sensor benchmark](docs/sensors.md#measure-a-scan) checks ordered results in
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **New projects** — Start an independent Blood game with local engine packages and a playable example. Run it headless or with a display.
-- **Sharing** — Build a standalone browser version of the same game and open its recordings in the native player.
+- **Sharing** — Build a standalone browser version of a new project and open its recordings in the native player.
+- **Tile maps** — Use the same grid for rendering and collision. Try a terrain change on a branch and check it against the original.
 
 ## Contributing
 
