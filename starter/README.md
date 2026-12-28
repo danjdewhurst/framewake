@@ -22,6 +22,54 @@ and replays the retry, then compares it with the original.
 At boundary 91 the two Y positions are 104 and 102. Both flights were at
 104 before the input at tick 90. Y increases downwards.
 
+## Explain a tick or find an event offline
+
+Build the headless tool and create two recordings in a fresh directory.
+The first contains 144 neutral inputs. The second follows the demo route.
+
+```sh
+mkdir -p target
+blood build headless.main --release -o target/headless
+printf '{"firefly":1,"inputs":"%0144d"}\n' 0 | tr 0 . > target/straight.json
+target/headless --demo > target/demo.json
+target/headless --previous target/straight.json 144 thorn
+target/headless --explain target/straight.json 143
+target/headless --previous target/straight.json 143 pickup
+target/headless --next target/demo.json 0 win
+```
+
+The first two queries return the same tick. The thorn starts at (74, 100)
+and moves two pixels left. The firefly stays at (64, 104). Contact precedes
+loss. The earlier pickup is at tick 54. The demo wins at tick 1199 with
+12 lights.
+
+- `--explain FILE TICK` reads one input and its effects, even on a quiet tick.
+- `--previous FILE BOUNDARY FILTER` finds the last matching tick strictly
+  before the boundary.
+- `--next FILE BOUNDARY FILTER` finds the first match at or after the
+  boundary. Continue from the returned `boundary` to skip that match.
+
+Use `any`, `contact`, `light`, `thorn`, `pickup`, `loss` or `win`. Light and
+thorn select contacts with those actors. Each query validates the entire
+file, then reconstructs the evidence with the current game rules.
+
+Each successful command prints one JSON object. A `ready` result includes
+the input at `tick`, the firefly boxes `before` and `after`, its `requested`
+motion after screen limits and its actual displacement (`resolved`).
+Positions are top-left pixel coordinates. The resulting `boundary` is
+`tick + 1`. It supplies the `score` and `status` (playing, lost or won).
+The ordered `events` array includes every contact and response on that
+tick. Each `target` gives the course index, starting actor box and requested
+motion, even for a removed light. A win has a null target.
+
+Boundaries range from zero through the number of inputs. Explaining the
+final boundary or finding no match returns `{"result":"missing"}`.
+An event buffer too small for the full tick returns `{"result":"overflow"}`
+without partial evidence. The tool reserves the full course limit.
+Invalid arguments, out-of-range boundaries and unreadable or invalid files
+(including inputs after a loss) produce a diagnostic on stderr, no JSON
+and exit code 1.
+
 ## Share a browser game
 
 With Blood 0.0.25, LLVM's `wasm-ld` and Node.js, build one HTML file.
