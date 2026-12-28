@@ -56,10 +56,12 @@ has ended.
 
 Use `Document.explain(tick)` in Crossing. It replays the document with
 its own rules and verifies the next sample. In Windpost,
-`Run.explain(tape, tick)` checks the next position and controller against
-the recorded pose. Supply the tape that produced the run. A matching
-pose cannot prove which input was used. For example, left and right
-together can produce the same motion as neither.
+`Run.explain(tick)` uses the buttons consumed by the simulation and
+checks the next pose, including facing, pickups and outcome. Read
+`Run.played()` for this input prefix. Keep the full recording separately
+to replay the unused suffix after an edit. A matching pose cannot prove
+which input was used. For example, left and right together can produce
+the same motion as neither.
 
 For another game, keep the terrain and rules that applied at the chosen
 tick. Verify the trace against the next recorded boundary. Then call

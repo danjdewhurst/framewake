@@ -55,6 +55,7 @@ pub struct Run {
     priv bird: framewake.Entity
     priv stamps: Vec<framewake.Vec2>
     priv poses: Vec<Pose>
+    priv played: Vec<framewake.Buttons>
 }
 
 pub fn Run.rules(r: Run) -> framewake.Movement { r.rules }
@@ -62,6 +63,8 @@ pub fn Run.map(r: Run) -> view framewake.TileMap { r.map }
 pub fn Run.stamps(r: Run) -> [framewake.Vec2] { r.stamps.view_of() }
 pub fn Run.end(r: Run) -> u64 { r.world.ticks() }
 pub fn Run.current(r: Run) -> Pose { r.poses[r.end()] }
+/// Only the input consumed by each completed tick, excluding any unused suffix.
+pub fn Run.played(r: Run) -> [framewake.Buttons] { r.played.view_of() }
 
 pub fn Run.at(r: Run, boundary: u64) -> Option<Pose> {
     if boundary > r.end() { return .None }
@@ -104,7 +107,10 @@ pub fn Run.start_with(move map: framewake.TileMap, rules: framewake.Movement) ->
     let bird = world.spawn(at, .Some(framewake.Vec2 {}))?
     let poses: Vec<Pose> = Vec.with_capacity(LIMIT + 1)
     poses.push(Pose { at, control })
-    .Some(Run { rules, map: move map, world: move world, bird, stamps: move stamps, poses: move poses })
+    .Some(Run {
+        rules, map: move map, world: move world, bird, stamps: move stamps, poses: move poses
+        played: Vec.with_capacity(LIMIT)
+    })
 }
 
 // One bit per stamp in row-major order. The map remains immutable during play.
@@ -133,6 +139,19 @@ priv fn collect(r: Run, start: Pose, end: framewake.Vec2) -> u32 {
     found
 }
 
+fn Run.pose_after(r: Run, start: Pose, at: framewake.Vec2, control: framewake.Controller,
+                  buttons: framewake.Buttons, boundary: u64) -> Pose {
+    let left = if buttons.left == buttons.right { start.left } else { buttons.left }
+    let next = Pose { at, control, left, collected: collect(r, start, at) }
+    if at.x >= MAILBOX * CELL && at.x < (MAILBOX + 1) * CELL &&
+       at.y + size().y == FLOOR * CELL && control.motion.grounded {
+        next.status = .Delivered
+    } else if at.y >= ROWS * CELL || at.x + size().x <= 0 || at.x >= COLUMNS * CELL {
+        next.status = .Fell
+    } else if boundary == LIMIT { next.status = .Late }
+    next
+}
+
 pub fn Run.step(mut r: Run, buttons: framewake.Buttons) -> bool {
     let start = r.current()
     if start.status != .Running { return false }
@@ -141,14 +160,8 @@ pub fn Run.step(mut r: Run, buttons: framewake.Buttons) -> bool {
     if !r.world.set_velocity(r.bird, .Some(velocity)) { return false }
     r.world.step()
     let .Some(at) = r.world.position(r.bird) else { assert false; return false }
-    let left = if buttons.left == buttons.right { start.left } else { buttons.left }
-    let next = Pose { at, control, left, collected: collect(r, start, at) }
-    if at.x >= MAILBOX * CELL && at.x < (MAILBOX + 1) * CELL &&
-       at.y + size().y == FLOOR * CELL && control.motion.grounded {
-        next.status = .Delivered
-    } else if at.y >= ROWS * CELL || at.x + size().x <= 0 || at.x >= COLUMNS * CELL {
-        next.status = .Fell
-    } else if r.end() == LIMIT { next.status = .Late }
+    let next = r.pose_after(start, at, control, buttons, r.end())
+    r.played.push(buttons)
     r.poses.push(next)
     true
 }
