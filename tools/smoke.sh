@@ -68,6 +68,28 @@ printf '%s\n' '{"version":1,"edits":[[7,3,0]]}' >"$tmp/edit.json"
 wake edit "$scene" "$tmp/edit.json" >"$tmp/edited.json"
 cmp "$tmp/fall.json" "$tmp/edited.json"
 
+wake audio "$scene" >"$tmp/demo.wav"
+wake audio "$tmp/edited.json" >"$tmp/fall.wav"
+# One 44-byte PCM header, 800 stereo frames per played tick and 30 tail ticks.
+[ "$(wc -c <"$tmp/demo.wav")" -eq $((44 + (341 + 30) * 3200)) ]
+[ "$(wc -c <"$tmp/fall.wav")" -eq $((44 + (39 + 30) * 3200)) ]
+printf 'WAVEfmt \020\000\000\000\001\000\002\000\200\273\000\000' >"$tmp/format"
+dd if="$tmp/demo.wav" bs=1 skip=8 count=20 2>/dev/null | cmp "$tmp/format" -
+reject_audio() {
+    status=0
+    wake audio "$@" >"$tmp/out" 2>"$tmp/err" || status=$?
+    [ "$status" -eq 1 ]
+    [ ! -s "$tmp/out" ]
+    grep -q '^wake:' "$tmp/err"
+}
+reject_audio
+reject_audio "$scene" 38
+reject_audio "$tmp/broken.json"
+reject_audio "$tmp/missing.json"
+# An invalid mask after the fall still invalidates the entire recording.
+sed 's/,[0-7]]}$/,8]}/' "$tmp/fall.json" >"$tmp/bad-tail.json"
+reject_audio "$tmp/bad-tail.json"
+
 wake frame "$scene" 38 >"$tmp/frame.png"
 # Check the PNG signature, IHDR dimensions (480 x 270) and final IEND.
 printf '\211PNG\r\n\032\n\000\000\000\015IHDR\000\000\001\340\000\000\001\016' >"$tmp/header"
@@ -87,6 +109,10 @@ wake inspect /dev/null >"$tmp/out" 2>"$tmp/err" || status=$?
 [ ! -s "$tmp/out" ]
 grep -q 'regular file' "$tmp/err"
 if [ -c /dev/full ] && [ -w /dev/full ]; then
+    status=0
+    wake audio "$scene" >/dev/full 2>"$tmp/err" || status=$?
+    [ "$status" -eq 2 ]
+    grep -q 'stdout write failed' "$tmp/err"
     status=0
     wake frame "$scene" 38 >/dev/full 2>"$tmp/err" || status=$?
     [ "$status" -eq 2 ]

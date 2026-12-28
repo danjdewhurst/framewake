@@ -1,37 +1,39 @@
 namespace crossing.audio
 
-/// Export the demonstration's effects at exactly 800 stereo frames per tick.
-/// Keep a final half second so the beacon can finish ringing.
-priv fn track(grace: u32) -> Option<Vec<i16>> {
-    let .Some(run) = crossing.Run.start(crossing.Course.harbour(), crossing.movement(grace), 600) else { return .None }
+/// Play only recorded transitions, then let the last effect ring for half a second.
+pub fn write(run: crossing.Run) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let ticks = run.ticks() + 30
+    let .Some(header) = sound.stereo_wav_header(ticks * sound.FRAMES_PER_TICK) else { return false }
     let clips: Vec<Vec<i16>> = [
         crossing.Effect.Jump.samples(), crossing.Effect.Land.samples(),
         crossing.Effect.Splash.samples(), crossing.Effect.Beacon.samples()
     ]
-    let mixer = sound.Mixer.new(clips, 16)
-    let samples: Vec<i16> = Vec.with_capacity(630*1600)
-    let block = Vec.filled<i16>(1600, 0)
-    while run.current().outcome == .Playing {
-        let before = run.current()
-        if !run.step(crossing.demonstration(run.ticks())) { return .None }
-        if before.effect(run.current()) is .Some(effect) {
-            if mixer.play(effect.index(), 256, 0) is .None { return .None }
+    // One cue per tick. The longest nonterminal clip lasts under eight ticks.
+    let cues = sound.Cues.new(clips, 16, 1, 0)
+    let block = Vec.filled<i16>(sound.FRAMES_PER_TICK * 2, 0)
+    let bytes = std.bytes.Bytes.with_capacity(block.len() * 2)
+    let samples = run.history()
+    std.sys.Stdio.write_out(header)?
+    for tick in 0..ticks {
+        if tick < run.ticks() {
+            if samples[tick].effect(samples[tick+1]) is .Some(effect) {
+                if !cues.submit(tick, effect.index(), 256, 0) { return false }
+            }
         }
-        if !mixer.mix(mut block) { return .None }
-        samples.append_copy(block)
+        if cues.render(mut block) != .Some(0) { return false }
+        bytes.clear()
+        for sample in block { bytes.push_u16_le(sample.to_u16()) }
+        std.sys.Stdio.write_out(bytes)?
     }
-    for _ in 0u64..30 {
-        if !mixer.mix(mut block) { return .None }
-        samples.append_copy(block)
-    }
-    .Some(move samples)
+    true
 }
 
 pub fn main() -> u8 {
-    let .Some(samples) = track(3) else { return 1 }
-    let .Some(wav) = sound.stereo_wav(samples) else { return 1 }
+    let .Some(doc) = crossing.Document.demo() else { return 1 }
+    let .Some(run) = doc.play() else { return 1 }
     provide { std.sys.SystemStdio } {
-        std.sys.Stdio.write_out(wav) ?? return 2
+        let ok = write(run) ?? return 2
+        if !ok { return 1 }
     }
     0
 }

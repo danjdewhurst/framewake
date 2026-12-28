@@ -227,3 +227,16 @@ test "explain requires exactly one played tick and handles integer overflow" {
         }
     }
 }
+
+test "audio with no inputs writes just the silent tail" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let .Some(doc) = crossing.Document.demo() else { assert false; return }
+        doc.inputs.clear()
+        let .Some(text) = doc.encode() else { assert false; return }
+        std.sys.write_text("/empty", text)?
+        assert write(command(["audio", "/empty"])?)?
+        let wav = std.sys.Stdio.Capture.stdout_bytes()
+        assert wav.len() == 44 + 24_000*4
+        for byte in wav[44..] { assert byte == 0 }
+    }
+}

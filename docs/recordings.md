@@ -84,6 +84,23 @@ The slot is null because the sample describes the courier. The scan excludes
 buttons, level geometry, rules, rendering and anything outside the sample.
 For example, pressing left and right together can match standing idle.
 
+### Export sound effects
+
+Run `wake audio SCENE` offline. Redirect standard output to a new WAV file.
+
+```sh
+target/wake demo > target/harbour.json
+target/wake set target/harbour.json grace 0 > target/fall.json
+target/wake audio target/harbour.json > target/harbour.wav
+target/wake audio target/fall.json > target/fall.wav
+```
+
+The WAV contains 48 kHz signed 16-bit PCM with interleaved left and right samples. A jump, landing, splash or beacon on tick `t` starts at stereo frame `800 * t`. Overlapping effects use the demonstration's mixer and clipping rules.
+
+Only played ticks count. The fall above plays 39 ticks and skips 302 unused inputs. Each export includes another 24,000 frames (half a second) so the final effect can finish. Empty inputs produce half a second of silence.
+
+The command validates the recording and runs the simulation before writing any bytes. It streams the WAV one tick at a time. Discard an incomplete file if the write fails.
+
 ### Explain a movement tick
 
 Use `wake explain SCENE TICK` to read one played tick as JSON. Compare the same press with and without grace.

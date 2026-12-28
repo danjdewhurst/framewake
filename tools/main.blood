@@ -12,6 +12,7 @@ priv fn help() -> str {
   wake compare A B                  Compare world states, report the first difference as JSON
   wake compare-all A B              Compare recorded states at every shared boundary as JSON
   wake frame SCENE BOUNDARY         Write a 480x270 PNG to stdout
+  wake audio SCENE                  Write a 48 kHz stereo WAV to stdout
   wake archive SCENE                Write a binary engine timeline to stdout
   wake archive-info FILE            Validate a wake archive and report JSON
 
@@ -29,7 +30,7 @@ Archives contain resolved world changes, without the course or raw buttons.
 }
 
 priv struct Problem { message: str }
-priv enum Output { Text(str), Binary(Vec<u8>) }
+priv enum Output { Text(str), Binary(Vec<u8>), Audio(crossing.Run) }
 
 priv fn demo() -> str fails { Problem } {
     let .Some(doc) = crossing.Document.demo()
@@ -156,6 +157,7 @@ priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
         let .Some(report) = a.comparison(b) else { fail Problem { message: "world comparison unavailable" } }
         return .Text(std.json.encode(report))
     }
+    if args.len() == 2 && args[0] == "audio" { return .Audio(play(load(args[1])?)?) }
     if !((args.len() == 2 && (args[0] == "inspect" || args[0] == "archive")) ||
          (args.len() == 3 && (args[0] == "inspect" || args[0] == "frame"))) {
         fail Problem { message: "invalid arguments\n${help()}" }
@@ -186,10 +188,17 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let output = try { command(std.os.args())? } catch {
         Problem { message } => { std.sys.Stdio.eprintln("wake: $message"); return 1 }
     }
-    let written = match output {
-        .Text(text) => try std.sys.Stdio.write_out("$text\n"),
-        .Binary(bytes) => try std.sys.Stdio.write_out(bytes)
-    }
+    let written = try write(output)
     if written is .Err(_) { std.sys.Stdio.eprintln("wake: stdout write failed"); return 2 }
+    if written is .Ok(false) { std.sys.Stdio.eprintln("wake: cannot render audio"); return 1 }
     0
+}
+
+priv fn write(output: Output) -> bool needs { std.sys.Stdio } fails { std.sys.IoError } {
+    match output {
+        .Text(text) => std.sys.Stdio.write_out("$text\n")?,
+        .Binary(bytes) => std.sys.Stdio.write_out(bytes)?,
+        .Audio(run) => return crossing.audio.write(run)?
+    }
+    true
 }
