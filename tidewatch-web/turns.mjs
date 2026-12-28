@@ -2,6 +2,7 @@
 // active cursor. Blood still validates the whole voyage for each query.
 function turnInspector(game, current, retry) {
     const dialog = byId("turns"), slider = byId("selectOrder")
+    const layout = dialog.querySelector(".turn-layout"), retryButton = byId("retryOrder")
     const previous = byId("prevOrder"), next = byId("nextOrder")
     const preview = byId("turnMap"), list = byId("turnLog")
     const orders = {N: "North", E: "East", S: "South", W: "West", ".": "Wait"}
@@ -66,6 +67,7 @@ function turnInspector(game, current, retry) {
     // identify the cells in the report without covering the sprites.
     function paint() {
         const turn = report.turn + Number(after)
+        text("orderProgress", `${turn} / ${run.end}`)
         const ctx = preview.getContext("2d", {alpha: false})
         image ??= ctx.createImageData(WIDTH, HEIGHT)
         game.paint(run, turn, image.data)
@@ -101,9 +103,15 @@ function turnInspector(game, current, retry) {
         after = end
         try { if (report) paint() }
         catch { report = null }
-        dialog.querySelector(".turn-layout").hidden = !report
+        const focus = document.activeElement
+        if (!report && (layout.contains(focus) || focus === retryButton)) {
+            const target = slider.disabled ? dialog.querySelector(".close") : slider
+            target.focus({preventScroll: true})
+        }
+        layout.hidden = !report
+        byId("orderProgress").hidden = !report
         byId("turnError").hidden = !!report
-        byId("retryOrder").disabled = !report
+        retryButton.disabled = !report
     }
 
     function select(index) {
@@ -111,7 +119,6 @@ function turnInspector(game, current, retry) {
         slider.value = index
         slider.setAttribute("aria-valuetext", `Order ${index}, turn ${index} to ${index + 1}`)
         text("orderIndex", "Order " + index)
-        text("orderProgress", `${index + 1} / ${run.end}`)
         // Disabling the focused arrow would send subsequent keys to the page.
         const focused = document.activeElement
         previous.disabled = index === 0
@@ -119,7 +126,7 @@ function turnInspector(game, current, retry) {
         if ((focused === previous || focused === next) && focused.disabled) slider.focus({preventScroll: true})
         text("turnBefore", "Before · " + index)
         text("turnAfter", "After · " + (index + 1))
-        byId("retryOrder").querySelector("span").textContent = "Retry from turn " + index
+        retryButton.querySelector("span").textContent = "Retry from turn " + index
         try {
             bytes ??= game.save(run)
             report = game.explain(bytes, index)
