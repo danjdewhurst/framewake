@@ -114,6 +114,14 @@ priv fn retained(mut run: SceneRun, at: u64, bad: [u8], mut ids: SceneIds) -> bo
            observe(run.live, run.incoming, mut after) && before == after
 }
 
+// Dispose of a partial trial after building its first non-spawn mark.
+priv fn abandon(r: SceneRun, finish: bool, mut ids: SceneIds) -> bool {
+    let .Some(build) = r.prepare_retry(4, mut ids) else { return false }
+    if build.pump(120) != .Pending || build.position() != 120 { return false }
+    if finish { return SceneBuild.finish(move build) is .None }
+    true
+}
+
 // Check both private timelines after rejecting the same incoming file.
 @export("yard_scene_reject")
 pub fn reject_import(original: [u8], bad: [u8]) -> bool {
@@ -122,11 +130,15 @@ pub fn reject_import(original: [u8], bad: [u8]) -> bool {
     let before = [0u32; 987]
     let after = [0u32; 987]
     let .Some((h, birth)) = reject_both(mut run, bad, mut ids, mut before) else { return false }
-    // Catch a change at disposal before a seek could mask it.
-    if run.live.find(1) != .Some(h) || run.live.recording(h) != .Some(birth) ||
-        !observe(run.live, run.incoming, mut after) || before != after { return false }
-    let .Some(saved) = run.encode() else { return false }
-    std.bytes.cmp(saved, original) == .Equal && retained(mut run, 13, bad, mut ids)
+    // Check each disposal before a seek could mask a change to the source.
+    for attempt in 0..3 {
+        if attempt > 0 && !abandon(run, attempt == 2, mut ids) { return false }
+        if run.live.find(1) != .Some(h) || run.live.recording(h) != .Some(birth) ||
+            !observe(run.live, run.incoming, mut after) || before != after { return false }
+        let .Some(saved) = run.encode() else { return false }
+        if std.bytes.cmp(saved, original) != .Equal { return false }
+    }
+    retained(mut run, 13, bad, mut ids)
 }
 
 priv fn reject_both(mut run: SceneRun, bad: [u8], mut ids: SceneIds, mut before: [u32])
