@@ -1,0 +1,9 @@
+Package {
+    name: "postplay"
+    entry: "postplay.main"
+    deps: [
+        Dep { name: "framewake" }, Dep { name: "windpost" }, Dep { name: "postscene" },
+        Dep { name: "sound" }, Dep { name: "desktop", allow_ffi: true }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+}

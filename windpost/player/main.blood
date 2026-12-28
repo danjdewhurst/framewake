@@ -1,0 +1,88 @@
+namespace postplay
+
+priv const USAGE: str = "usage: postplay [--demo | --smoke | [--map FILE] [--replay INPUTS]] [--boxes] [--record]"
+
+@derive(Copy, Eq)
+enum Mode { Live, Replay, Demo, Smoke }
+
+struct Options {
+    mode: Mode = .Live
+    map: str = ""
+    tape: str = ""
+    boxes: bool = false
+    record: bool = false
+}
+
+fn options(args: [str]) -> Option<Options> {
+    let opt = Options {}
+    let i = 0u64
+    while i < args.len {
+        let arg = args[i]
+        i += 1
+        if arg == "--boxes" && !opt.boxes { opt.boxes = true }
+        else if arg == "--record" && !opt.record { opt.record = true }
+        else if arg == "--demo" && opt.mode == .Live { opt.mode = .Demo }
+        else if arg == "--smoke" && opt.mode == .Live { opt.mode = .Smoke }
+        else if arg == "--map" || arg == "--replay" {
+            if i == args.len || args[i] == "" || args[i].starts_with("--") { return .None }
+            if arg == "--map" && opt.map == "" { opt.map = args[i].clone() }
+            else if arg == "--replay" && opt.mode == .Live {
+                opt.mode = .Replay
+                opt.tape = args[i].clone()
+            } else { return .None }
+            i += 1
+        } else { return .None }
+    }
+    if opt.map != "" && (opt.mode == .Demo || opt.mode == .Smoke) { return .None }
+    .Some(move opt)
+}
+
+priv fn course(opt: Options) -> Option<framewake.TileMap> needs { std.sys.Fs } {
+    if opt.map != "" {
+        let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(opt.map, windpost.MAP_BYTES) else { return .None }
+        return framewake.TileMap.deserialize(bytes)
+    }
+    let map = windpost.generate(42)?
+    if opt.mode == .Demo || opt.mode == .Smoke {
+        if !map.set(framewake.Vec2 { x: 9, y: 10 }, windpost.tile(1)?) { return .None }
+    }
+    .Some(move map)
+}
+
+fn prepare(opt: Options) -> Option<Player> needs { std.sys.Fs } {
+    let tape: Vec<framewake.Buttons> = []
+    if opt.mode == .Replay {
+        let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(opt.tape, windpost.LIMIT + 2) else { return .None }
+        tape = windpost.decode(bytes)?
+    } else if opt.mode != .Live { tape = windpost.demo() }
+    let source = windpost.Run.replay(course(opt)?, tape)?
+    let take = windpost.Take.new(source, tape, 0)?
+    .Some(Player {
+        source: move source, tape: move tape, take: move take, mode: opt.mode, boxes: opt.boxes
+        playback: opt.mode == .Demo || opt.mode == .Replay, ready: opt.mode == .Live
+    })
+}
+
+fn finish(p: Player, record: bool) -> u8 needs { std.sys.Stdio } {
+    if record {
+        let bytes = windpost.encode(p.inputs())
+        bytes.push(10)
+        std.sys.Stdio.write_out(bytes) ?? return 2
+    } else {
+        let pose = p.pose()
+        std.sys.Stdio.write_out("${pose.status} at boundary ${p.cursor}, stamps ${pose.score()}/${p.run().stamps().len}\n") ?? return 2
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Host } {
+        let .Some(opt) = options(std.os.args()) else { std.sys.Stdio.eprintln(USAGE); return 2 }
+        let .Some(p) = prepare(opt) else {
+            std.sys.Stdio.eprintln("postplay: invalid or unreadable Windpost map or input tape")
+            return 1
+        }
+        if !window(mut p) { std.sys.Stdio.eprintln("postplay: player failed"); return 1 }
+        return finish(p, opt.record)
+    }
+}

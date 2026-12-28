@@ -1,0 +1,110 @@
+namespace postplay
+
+priv const LEFT: u64 = 1
+priv const RIGHT: u64 = 2
+priv const JUMP: u64 = 4
+
+struct Player {
+    source: windpost.Run
+    tape: Vec<framewake.Buttons>
+    take: windpost.Take
+    mode: Mode
+    playback: bool
+    ready: bool
+    boxes: bool
+    cursor: u64 = 0
+    actions: framewake.Actions = framewake.Actions.new()
+    bindings: Vec<framewake.Binding> = [
+        framewake.Binding { source: 80, mask: LEFT }, framewake.Binding { source: 4, mask: LEFT },
+        framewake.Binding { source: 79, mask: RIGHT }, framewake.Binding { source: 7, mask: RIGHT },
+        framewake.Binding { source: 44, mask: JUMP }, framewake.Binding { source: 26, mask: JUMP },
+        framewake.Binding { source: 82, mask: JUMP }
+    ]
+    clock: framewake.Clock = framewake.Clock {}
+    focused: bool = true
+    paused: bool = false
+    quit: bool = false
+    redraw: bool = true
+    rebase: bool = true
+}
+
+fn Player.run(p: Player) -> view windpost.Run {
+    if p.playback { return p.source }
+    p.take.run()
+}
+
+// Preserve the entire original tape, including unused inputs after a fall.
+fn Player.inputs(p: Player) -> [framewake.Buttons] {
+    if p.playback { return p.tape.view_of() }
+    p.take.inputs()
+}
+
+fn Player.pose(p: Player) -> windpost.Pose {
+    if p.playback { return p.source.at(p.cursor) ?? p.source.current() }
+    p.take.run().current()
+}
+
+fn Player.finished(p: Player) -> bool {
+    if p.playback { return p.cursor == p.source.end() }
+    p.pose().status != .Running
+}
+
+fn Player.stopped(p: Player) -> bool { p.ready || p.paused || !p.focused || p.finished() }
+
+fn Player.event(mut p: Player, scan: i32) -> bool {
+    if scan == 41 || scan == 514 { p.quit = true; return true }
+    if scan == 515 { p.redraw = true; return true }
+    if scan == 512 || scan == 513 {
+        if p.focused == (scan == 512) { return true }
+        p.focused = scan == 512
+    } else if !p.focused { return true }
+    else if scan == 11 { // H
+        p.boxes = !p.boxes
+        p.redraw = true
+        return true
+    } else if scan == 21 { // R
+        let .Some(fresh) = windpost.Take.new(p.source, p.tape, 0) else { return false }
+        p.take = move fresh
+        p.playback = p.mode == .Replay || p.mode == .Demo
+        p.ready = !p.playback
+        p.paused = false
+        p.cursor = 0
+        p.clock = framewake.Clock {}
+    } else if scan == 23 && p.playback && p.pose().status == .Running { // T
+        let .Some(branch) = windpost.Take.new(p.source, p.tape, p.cursor) else { return false }
+        p.take = move branch
+        p.playback = false
+        p.paused = false
+        p.ready = true
+    } else if scan == 19 && !p.ready && !p.finished() { p.paused = !p.paused }
+    else {
+        if p.playback || p.paused || p.finished() { return true }
+        p.actions.event(p.bindings, std.i32.abs(scan), scan > 0)
+        let held = p.actions.consume().held
+        if p.ready && held != 0 { p.ready = false; p.rebase = true }
+        // Sample every transition so even a complete jump tap reaches the next tick.
+        p.take.sample(framewake.Buttons { left: held & LEFT != 0, right: held & RIGHT != 0, jump: held & JUMP != 0 })
+        return true
+    }
+    p.actions.reset()
+    p.take.reset_controls()
+    p.rebase = true
+    p.redraw = true
+    true
+}
+
+fn Player.due(mut p: Player, elapsed_ms: u64) -> u64 {
+    let elapsed = if p.rebase { 0u64 } else { elapsed_ms * 1_000_000 }
+    p.rebase = false
+    if p.stopped() { return 0 }
+    if p.mode == .Smoke { return 1 }
+    p.clock.advance(elapsed, 4)
+}
+
+fn Player.tick(mut p: Player) -> bool {
+    if p.stopped() { return false }
+    if !p.playback && !p.take.step() { return false }
+    p.cursor += 1
+    p.redraw = true
+    true
+}

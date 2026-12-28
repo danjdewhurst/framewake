@@ -1,0 +1,102 @@
+namespace postplay
+
+test "ready waits for control and catch-up retains ticks but consumes a jump once" {
+    provide { std.sys.MemFs } {
+        let .Some(p) = prepare(Options {}) else { assert false; return }
+        assert p.ready && !p.tick() && p.due(1000) == 0
+        assert p.event(11) && p.boxes && p.event(515) && p.event(-7) && p.event(19)
+        assert p.due(5000) == 0 && p.ready
+        assert p.event(7) && p.event(79) && p.event(-7) && p.event(44) && p.event(-44)
+        assert p.due(8000) == 0 && p.due(5) == 0 && p.due(95) == 4
+        for _ in 0..4 { assert p.tick() }
+        assert p.due(0) == 2 && p.tick() && p.tick() && p.due(0) == 0
+        assert p.event(-79) && p.event(4) && p.tick()
+        assert windpost.encode(p.inputs()) == std.bytes.of_str("6222221")
+        assert p.event(21) && p.cursor == 0 && p.ready && p.boxes
+        assert p.inputs().len == 0 && p.event(82) && p.tick() && p.tick()
+        assert windpost.encode(p.inputs()) == std.bytes.of_str("40")
+    }
+}
+
+test "focus releases held keys and pending jumps without clearing manual pause or debt" {
+    provide { std.sys.MemFs } {
+        let .Some(p) = prepare(Options {}) else { assert false; return }
+        assert p.event(79) && p.due(0) == 0 && p.due(100) == 4
+        for _ in 0..4 { assert p.tick() }
+        assert p.event(44) && p.event(513) && !p.tick() && p.due(9000) == 0
+        assert p.event(4) && p.event(19) && p.event(512) && p.due(9000) == 2
+        assert p.tick() && p.tick() && p.due(0) == 0
+        assert p.event(19) && p.event(513) && p.event(512) && p.paused
+        assert p.event(7) && !p.tick() && p.event(19) && p.due(9000) == 0
+        assert p.due(17) == 1 && p.tick()
+        assert windpost.encode(p.inputs()) == std.bytes.of_str("2222000")
+        assert p.event(513) && p.event(514) && p.quit
+    }
+}
+
+test "take control at a paused replay boundary and restore the complete source on restart" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.write_text("/keys", "6222\r\n")?
+        let .Some(p) = prepare(Options { mode: .Replay, tape: "/keys" }) else { assert false; return }
+        assert p.event(4) && p.tick() && p.event(19) && !p.tick()
+        let before = p.pose()
+        assert p.event(23) && !p.playback && p.ready && !p.tick() && p.pose() == before
+        assert p.event(44) && p.tick() && p.tick()
+        assert finish(p, true) == 0 && std.sys.Stdio.Capture.stdout_text()? == "640\n"
+        assert p.event(21) && p.playback && p.cursor == 0 && !p.stopped()
+        for _ in 0..4 { assert p.tick() }
+        assert p.finished() && !p.tick() && p.pose().status == .Running
+        assert windpost.encode(p.inputs()) == std.bytes.of_str("6222")
+        assert p.event(23) && p.ready && p.event(4) && p.tick()
+        assert windpost.encode(p.inputs()) == std.bytes.of_str("62221")
+    }
+}
+
+test "the original ledge ends replay at 60 but retains every unused tick" {
+    provide { std.sys.MemFs } {
+        let .Some(live) = prepare(Options {}) else { assert false; return }
+        assert live.event(79)
+        for _ in 0..60 { assert live.tick() }
+        assert live.finished() && live.pose().status == .Fell && !live.tick()
+        assert live.event(21) && live.ready && live.inputs().len == 0
+        std.sys.Fs.write("/keys", windpost.encode(windpost.demo()))?
+        let .Some(p) = prepare(Options { mode: .Replay, tape: "/keys" }) else { assert false; return }
+        for _ in 0..60 { assert p.tick() }
+        assert p.finished() && p.pose().status == .Fell && p.inputs().len == 583
+        assert p.event(23) && p.playback && !p.tick()
+        assert p.event(21) && p.tick() && p.cursor == 1
+        let .Some(d) = prepare(Options { mode: .Demo }) else { assert false; return }
+        for _ in 0..583 { assert d.tick() }
+        assert d.finished() && d.pose().status == .Delivered && d.pose().score() == 6
+    }
+}
+
+test "validate map and tape independently before opening SDL" {
+    assert options(["--demo", "--map", "/a"]) is .None
+    assert options(["--replay", "/a", "--smoke"]) is .None
+    assert options(["--smoke", "--demo"]) is .None
+    assert options(["--map", "--boxes"]) is .None
+    assert options(["--replay"]) is .None
+    assert options(["--boxes", "--boxes"]) is .None
+    assert options(["--record", "--record"]) is .None
+    assert options(["--map", "a", "--map", "b"]) is .None
+    assert options(["--png"]) is .None
+    provide { std.sys.MemFs } {
+        let .Some(o) = options(["--record", "--replay", "/k", "--boxes", "--map", "/m"]) else { assert false; return }
+        assert o.record && o.boxes && prepare(o) is .None
+        let .Some(map) = windpost.generate(9) else { assert false; return }
+        std.sys.Fs.write("/m", map.serialize())?
+        std.sys.write_text("/k", "")?
+        let .Some(p) = prepare(o) else { assert false; return }
+        assert p.boxes && p.run().map().serialize() == map.serialize()
+        assert p.finished() && p.event(23) && p.ready && p.event(7) && p.tick()
+        std.sys.write_text("/k", "8")?
+        assert prepare(o) is .None
+        std.sys.Fs.write("/k", Vec.filled(windpost.LIMIT + 3, 48u8))?
+        assert prepare(o) is .None
+        std.sys.write_text("/k", "2")?
+        assert map.set(framewake.Vec2 { x: 3, y: 10 }, framewake.Tile {})
+        std.sys.Fs.write("/m", map.serialize())?
+        assert prepare(o) is .None
+    }
+}
