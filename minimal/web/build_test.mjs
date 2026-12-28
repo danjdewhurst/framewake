@@ -37,7 +37,7 @@ try {
 
     for (const symbol of ["mote_event", "mote_state", "mote_aim", "mote_advance",
         "mote_max_bytes", "mote_save", "mote_open", "mote_diff", "mote_inspect", "mote_explain", "mote_recording_paint",
-        "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_paint",
+        "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_gap", "mote_pair_paint",
         "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"]) {
         const old = Buffer.from(wasm)
         // Include the Wasm name length so mote_open cannot match mote_open_pair.

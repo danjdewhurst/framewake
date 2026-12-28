@@ -195,7 +195,13 @@
                 <button id="toInput">First control change</button>
                 <button id="toState">First state change</button>
                 <button id="toTail">First unpaired</button>
+                <button id="findGap" aria-controls="gapResults" aria-expanded="false">Split &amp; rejoin</button>
             </div>
+            <section id="gapResults" aria-label="Saved differences" aria-live="polite" hidden>
+                <p id="gapRange"></p>
+                <div id="gapPosition"><span></span><button></button><button></button><span></span></div>
+                <div id="gapState"><span>Position + lights</span><button></button><button></button><span></span></div>
+            </section>
             <p class="scope">Saved controls lead into this boundary. Both views use this pond.</p>
         </div>
     </div>

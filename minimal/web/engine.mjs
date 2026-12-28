@@ -5,7 +5,7 @@ export async function createMote(wasm) {
     for (const name of [
         "mote_new", "mote_width", "mote_height", "mote_event", "mote_aim", "mote_advance",
         "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_diff", "mote_inspect", "mote_explain",
-        "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_paint",
+        "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_gap", "mote_pair_paint",
         "mote_recording_paint", "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"
     ])
         if (typeof api[name] !== "function") throw new Error("Rebuild mote.wasm before making the page.")
@@ -110,6 +110,12 @@ export async function createMote(wasm) {
             if (!validBoundary(boundary)) throw new RangeError("Missing Mote boundary.")
             const size = api.mote_pair_at(id, boundary, scratch, capacity)
             if (size <= 0 || size > capacity) throw new RangeError("Missing Mote boundary.")
+            return readJSON(scratch, size)
+        },
+        pairGap(boundary) {
+            if (!validBoundary(boundary)) throw new RangeError("Expected a shared Mote boundary.")
+            const size = api.mote_pair_gap(id, boundary, scratch, capacity)
+            if (size <= 0 || size > capacity) throw new RangeError("Expected a shared Mote boundary.")
             return readJSON(scratch, size)
         },
         // Copy this view before painting the other side.

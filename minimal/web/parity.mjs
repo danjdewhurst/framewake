@@ -75,13 +75,20 @@ function nativeDemo(game) {
             assert.deepEqual(game.diff(a, b), expected)
             assert.deepEqual(game.openPair(a, b), expected)
             const boundaries = new Set([0, expected.common_through, expected.left_end, expected.right_end,
-                                        expected.state.first, expected.input.first])
+                                        expected.state.first, expected.state.last, expected.input.first])
             if (expected.left_end !== expected.right_end) boundaries.add(expected.common_through + 1)
             for (const boundary of boundaries) {
                 if (boundary === null) continue
                 const args = ["--diff-at", left, right, String(boundary)]
                 assert.equal(JSON.stringify(game.pairAt(boundary)) + "\n", execFileSync(demo, args, options).toString(),
                     `Stored pair at boundary ${boundary}`)
+                if (boundary > expected.common_through) {
+                    assert.throws(() => game.pairGap(boundary), RangeError)
+                    continue
+                }
+                const search = ["--next-gap", left, right, String(boundary)]
+                assert.equal(JSON.stringify(game.pairGap(boundary)) + "\n", execFileSync(demo, search, options).toString(),
+                    `Stored gaps from boundary ${boundary}`)
             }
             game.closePair()
         }

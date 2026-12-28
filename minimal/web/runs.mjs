@@ -229,7 +229,67 @@ function setupRuns(game, pause, refresh) {
     const pairReport = byId("pairReport"), pairViews = byId("pairViews")
     const pairAt = byId("pairAt"), pairScrub = byId("pairScrub")
     const pairStep = byId("pairStep"), pairProblem = byId("pairProblem")
+    const findGap = byId("findGap"), gaps = byId("gapResults")
     let storedCursor, storedReport
+    function hideGaps() {
+        gaps.hidden = true
+        findGap.setAttribute("aria-expanded", false)
+    }
+    function gapRow(row, label, gap, from, end) {
+        const [split, rejoin] = row.querySelectorAll("button")
+        const note = row.lastElementChild
+        split.hidden = !gap
+        rejoin.hidden = !gap || gap.rejoin === null
+        note.hidden = !rejoin.hidden
+        if (!gap) {
+            note.textContent = from === end ? "Match at " + end : "Match from " + from + " to " + end
+            return
+        }
+        const span = gap.first === gap.last ? gap.first : gap.first + "–" + gap.last
+        split.textContent = "Split " + span
+        split.setAttribute("aria-label", "Split " + span + ". Go to " + gap.first + " where " + label + " differ.")
+        split.onclick = () => go(gap.first)
+        if (gap.rejoin === null) note.textContent = "No rejoin by " + end
+        else {
+            rejoin.textContent = (row.id === "gapPosition" ? "Meet" : "Match") + " at " + gap.rejoin
+            rejoin.setAttribute("aria-label", rejoin.textContent + ". Compare " + label + ".")
+            rejoin.onclick = () => go(gap.rejoin)
+        }
+        function go(i) {
+            if (storedSeek(i)) findGap.focus()
+        }
+    }
+    // Both searches can scan the full shared interval. Keep them off the scrub path.
+    findGap.onclick = () => {
+        if (!gaps.hidden) return hideGaps()
+        try {
+            const {position, state, from, common_through: end} = game.pairGap(storedCursor)
+            const path = byId("gapPosition"), all = byId("gapState"), range = byId("gapRange")
+            // A position difference always changes the saved state too.
+            // Combine the rows only when both entire intervals coincide.
+            const same = position && position.first === state.first && position.last === state.last
+            path.hidden = !state
+            all.hidden = !state || same
+            range.hidden = !!same
+            if (!state) {
+                range.textContent = "Position and lights match " + (from === end ? "at " + end : "from " + from + " through " + end) + "."
+            } else {
+                range.textContent = "Current or next split · shared through " + end
+                path.firstElementChild.textContent = same && position.rejoin !== null ?
+                    "Lights match at rejoin" : "Position"
+                gapRow(path, "positions", position, from, end)
+                if (!same) gapRow(all, "positions and lights", state, from, end)
+            }
+            gaps.hidden = false
+            pairProblem.hidden = true
+            findGap.setAttribute("aria-expanded", true)
+            gaps.scrollIntoView({block: "nearest"})
+        } catch {
+            pairProblem.textContent = "Cannot search the shared part of these flights."
+            pairProblem.hidden = false
+            pairProblem.scrollIntoView({block: "nearest"})
+        }
+    }
     function storedSide(side, entry, end) {
         const lane = byId(side)
         const canvas = lane.querySelector("canvas")
@@ -263,6 +323,8 @@ function setupRuns(game, pause, refresh) {
                 (i === 0 ? "Start" : pair.input_equal ? "Same controls" : "Controls differ") +
                 (pair.state_equal ? " · same observations" : " · observations differ")
             storedCursor = i
+            hideGaps()
+            findGap.disabled = !paired
             pairAt.value = pairScrub.value = i
             byId("pairPrevious").disabled = i === 0
             byId("pairNext").disabled = i === end
@@ -319,6 +381,8 @@ function setupRuns(game, pause, refresh) {
         change("toInput", d.input.first)
         change("toState", d.state.first)
         change("toTail", unpaired)
+        findGap.hidden = !d.state.count
+        hideGaps()
         storedCursor = Math.min(d.input.first ?? end, d.state.first ?? end, unpaired ?? end)
         toggleStored(false)
         byId("leftName").textContent = imported || "Live flight"
