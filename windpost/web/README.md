@@ -33,7 +33,8 @@ effect. This preview works even if game sound is off.
 tool, then use **Open PNG** or **Open WAV** to check it here. The image
 must have ten 24 × 24 cells in one row. Use a noninterlaced RGB8 or
 RGBA8 PNG without tRNS. Each effect accepts a mono 48 kHz PCM16 WAV
-of 1 to 24,960 samples. Each file can be at most 1 MiB. To replace
+with a 16-byte `fmt ` chunk and one data chunk of 1 to 24,960 samples.
+Each file can be at most 1 MiB. To replace
 everything at once, choose **Open pack** and select a Windpost `.wpap`.
 
 An invalid file leaves the preview intact. **Cancel**, the close button

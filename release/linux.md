@@ -250,7 +250,8 @@ art=$(mktemp -d) || exit 1
 
 The last pack uses the Dusk sheet and jump with four daytime effects.
 Keep the ten 24 × 24 cells in a single 240 × 24 RGB8 or RGBA8 PNG.
-Use mono 48 kHz PCM16 WAV files with up to 24,960 samples. Limit each
+Use mono 48 kHz PCM16 WAV files with a 16-byte `fmt ` chunk and
+one data chunk of 1 to 24,960 samples. Limit each
 file to 1 MiB. Write each pack to a fresh path. The shell clears an
 existing output file before `post` checks the inputs.
 

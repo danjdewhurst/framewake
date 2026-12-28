@@ -15,8 +15,9 @@ function setupArt(game, module, download, applied) {
 
     function stop() {
         ++audition
-        voice?.stop()
+        const playing = voice
         voice = null
+        playing?.stop()
     }
     $("hearClip").onclick = async () => {
         stop()
@@ -28,10 +29,11 @@ function setupArt(game, module, download, applied) {
             const pcm = draft.sound(select.selectedIndex)
             const clip = audio.createBuffer(1, pcm.length, SAMPLE_RATE)
             clip.copyToChannel(pcm, 0)
-            voice = audio.createBufferSource()
-            voice.buffer = clip
-            voice.connect(audio.destination)
-            voice.start()
+            const source = audio.createBufferSource()
+            source.buffer = clip
+            source.connect(audio.destination)
+            source.start()
+            voice = source
         } catch {
             if (request === audition) message("Sound preview unavailable. You can still save the WAV.", true)
         }
@@ -146,7 +148,8 @@ function setupArt(game, module, download, applied) {
         // Keep the selected slot even if another effect is previewed while reading.
         const index = select.selectedIndex
         open(".wav", MAX_ASSET_BYTES, bytes => draft.loadEffect(index, bytes),
-            "Use a mono 48 kHz PCM16 WAV up to 520 ms and 1 MiB.", "Loaded the " + select.value.toLowerCase() + " effect.")
+            "Use a mono 48 kHz PCM16 WAV with a 16-byte format chunk, up to 520 ms and 1 MiB.",
+            "Loaded the " + select.value.toLowerCase() + " effect.")
     }
     $("getSheet").onclick = () => download(new Blob([draft.atlas()], {type: "image/png"}), "courier.png")
     $("getClip").onclick = () => download(new Blob([draft.effect(select.selectedIndex)], {type: "audio/wav"}),

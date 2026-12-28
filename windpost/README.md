@@ -223,7 +223,8 @@ target/post set-effect "$route/plum.wpap" jump "$route/leap.wav" > "${route:?}/m
 
 Keep all ten 24 × 24 cells in one 240 × 24 RGB8 or RGBA8 PNG. Each
 effect (`jump`, `stamp`, `fall`, `delivery`, `tile`) takes a mono 48 kHz
-PCM16 WAV of 1 to 24,960 samples. Each source file can be at most 1 MiB.
+PCM16 WAV with a 16-byte `fmt ` chunk and one data chunk of 1 to 24,960
+samples. Each source file can be at most 1 MiB.
 See the [pack format and cell order](../docs/assets.md#windpost).
 
 Use the result with the [Linux player](player/README.md#art-and-sound)

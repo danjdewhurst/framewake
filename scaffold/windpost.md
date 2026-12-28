@@ -145,8 +145,9 @@ target/post set-effect "$route/art.wpap" jump "$route/jump.wav" > "${route:?}/mi
 
 Keep the 240 × 24 sheet in ten 24 × 24 cells. Use a noninterlaced RGB8
 or RGBA8 PNG without tRNS. Effects named `jump`, `stamp`, `fall`,
-`delivery` and `tile` take mono 48 kHz PCM16 WAV files with 1 to 24,960
-samples. Limit each PNG or WAV to 1 MiB.
+`delivery` and `tile` take mono 48 kHz PCM16 WAV files with a 16-byte
+`fmt ` chunk and one data chunk of 1 to 24,960 samples. Limit each PNG
+or WAV to 1 MiB.
 
 ## Change the game
 

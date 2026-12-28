@@ -649,7 +649,19 @@ def art_editor(page):
     expect(button("applyArt")).to_be_disabled()
     sheet = read("getSheet")
     jump = read("getClip")
+    # A device can fail before a buffer source starts. Stopping such a
+    # source would raise InvalidStateError on the next edit.
+    page.evaluate("""() => {
+        const proto = AudioBufferSourceNode.prototype, start = proto.start
+        proto.start = function() {
+            proto.start = start
+            throw new DOMException("Preview failed", "InvalidStateError")
+        }
+    }""")
+    button("hearClip").click()
+    expect(button("artStatus")).to_contain_text("Sound preview unavailable")
     button("dusk").click()
+    expect(button("artStatus")).to_contain_text("Dusk")
     tinted = read("getSheet")
     assert tinted != sheet
     page.keyboard.press("Escape")
@@ -701,7 +713,13 @@ def art_editor(page):
         const read = File.prototype.arrayBuffer
         File.prototype.arrayBuffer = function() {
             File.prototype.arrayBuffer = read
-            return new Promise(resolve => window.finishRead = () => resolve(read.call(this)))
+            return new Promise(resolve => {
+                window.finishRead = async () => {
+                    resolve(await read.call(this))
+                    // Yield to the awaiting import handler before the next assertion.
+                    await Promise.resolve()
+                }
+            })
         }
     }""")
     editor()
