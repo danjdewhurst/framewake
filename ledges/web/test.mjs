@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import {execFileSync, spawnSync} from "node:child_process"
 import {readFileSync} from "node:fs"
 import {createLedgeTrial} from "./engine.mjs"
+import {checkRetries} from "./retry_test.mjs"
 
 const wasm = readFileSync("target/ledges.wasm")
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
@@ -71,6 +72,7 @@ for (let press = 7; press <= 18; press++) {
     for (let width = 1; width <= 28; width++) {
         const data = compare(width, press)
         const expected = execFileSync(demo, ["--json", String(width), String(press)], {timeout: 5000})
+        assert.deepEqual(compare.reopen(expected), data)
         const length = api.ledge_compare(width, press, address, capacity)
         assert.equal(length, expected.length - 1)
         largest = Math.max(largest, length)
@@ -96,6 +98,7 @@ for (let press = 7; press <= 18; press++) {
         comparisons++
     }
 }
+checkRetries(compare, demo)
 assert.equal(JSON.stringify(first), initial)
 assert.deepEqual(compare(28, 12), first)
 console.log("Largest report:", largest, "bytes of", capacity)

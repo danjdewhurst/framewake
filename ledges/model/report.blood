@@ -96,18 +96,30 @@ priv fn lane(run: framewake.MovementRun, size: framewake.Vec2,
     Lane { boundaries: move boundaries, ticks: move ticks }
 }
 
-/// Return one compact JSON document, without a trailing newline.
-pub fn compare(width: i32, press: u64) -> Option<str> {
-    let e = experiment(width, press)?
+priv fn rectangles(e: Experiment) -> Vec<Rectangle> {
     let floor: Vec<Rectangle> = Vec.with_capacity(e.floor.len())
     for s in e.floor {
         floor.push(Rectangle { x: s.position.x, y: s.position.y, width: s.size.x, height: s.size.y })
     }
-    .Some(std.json.encode(Report {
-        size: vector(e.size), floor: move floor
-        ledge: Platform { x: e.ledge.position.x, y: e.ledge.position.y, width }
+    move floor
+}
+
+priv fn surface(e: Experiment) -> Platform {
+    Platform { x: e.ledge.position.x, y: e.ledge.position.y, width: e.ledge.width }
+}
+
+/// Return one compact JSON document, without a trailing newline.
+pub fn compare(width: i32, press: u64) -> Option<str> {
+    let e = experiment(width, press)?
+    .Some(terrain_report(e, press))
+}
+
+priv fn terrain_report(e: Experiment, press: u64) -> str {
+    std.json.encode(Report {
+        size: vector(e.size), floor: rectangles(e)
+        ledge: surface(e)
         press, first_difference: e.first_difference
         original: lane(e.original, e.size, .None)
         trial: lane(e.trial, e.size, .Some(e.ledge))
-    }))
+    })
 }

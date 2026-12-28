@@ -2,8 +2,35 @@ namespace flight.ledges
 
 priv fn xy(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
 
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+priv fn read_jump(path: str) -> Option<ledgetrial.SavedJump> needs { std.sys.Fs } {
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded(path, ledgetrial.REPORT_LIMIT)
+        else { return .None }
+    ledgetrial.SavedJump.open(data)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio, std.sys.Fs } {
     let args = std.os.args()
+    if (args.len() == 2 && args[0] == "--reopen") || (args.len() == 4 && args[0] == "--retry") {
+        let .Some(saved) = read_jump(args[1]) else {
+            std.sys.Stdio.eprintln("Cannot verify that file. Use an unchanged Ledge lab JSON download.")
+            return 1
+        }
+        if args[0] == "--reopen" {
+            std.sys.Stdio.write_out("${saved.report}\n") ?? return 2
+            return 0
+        }
+        let window = match args[2] {
+            "grace" => ledgetrial.JumpWindow.Grace
+            "buffer" => ledgetrial.JumpWindow.Buffer
+            _ => { std.sys.Stdio.eprintln("Choose grace or buffer."); return 1 }
+        }
+        let ticks: Option<u64> = try std.num.parse_u64(args[3])
+        let .Some(value) = ticks else { return 1 }
+        if value > 6 { std.sys.Stdio.eprintln("Use 0 to 6 ticks."); return 1 }
+        let .Some(result) = saved.retry(window, value.to_u32()) else { return 1 }
+        std.sys.Stdio.write_out("$result\n") ?? return 2
+        return 0
+    }
     if args.len() == 2 && args[0] == "--map" {
         let parsed: Option<u64> = try std.num.parse_u64(args[1])
         let .Some(width) = parsed else { return 1 }

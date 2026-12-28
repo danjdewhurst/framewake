@@ -200,8 +200,8 @@ Drag the boundary slider or use its arrow keys to step through the run.
 **Play** advances through recorded poses and stops at boundary 22.
 **Save JSON** downloads both runs for the current width and press.
 It matches the command-line report, including the final newline.
-The file contains no playback position and the page does not import
-reports. **Reset** returns to the opening comparison.
+The file omits the playback position. **Reset** returns to the opening
+comparison. You can [reopen a report from the command line](#retry-a-saved-jump).
 
 ### Save the terrain
 
@@ -230,6 +230,46 @@ on each grid. The downloads omit edit history.
 To check keyboard, touch and file output with Chrome and Playwright
 for Python installed, run `python3 ledges/web/play_test.py` after the
 build above.
+
+## Retry a saved jump
+
+Start with a Ledge lab JSON download or save one from the native example.
+The commands below use the build from [Inspect the landing](#inspect-the-landing-in-ledge-lab).
+Use a fresh path for each output. Redirecting to the input file would
+truncate it before the program could read it.
+
+```sh
+target/ledges --json 13 13 > late.json
+target/ledges --reopen late.json
+target/ledges --retry late.json grace 1 > one-more-tick.json
+target/ledges --json 13 11 > early.json
+target/ledges --retry early.json buffer 1 > waiting-press.json
+```
+
+The retry puts the saved B run in A. Both sides now have the same ledge
+and the same 22 inputs. B changes one jump window from zero to a value
+between 0 and 6 ticks. Retrying a rule report always uses its A as the
+baseline. It leaves the previous B in the source file.
+
+| Saved press | Rule for B | First difference | Result |
+| --- | --- | --- | --- |
+| Tick 13 | `grace 1` | Boundary 13, `grace` | Both walk off the ledge during tick 12. Only B can still jump at tick 13. |
+| Tick 11 | `buffer 1` | Boundary 12, `pending` | B keeps the unsupported press through landing and jumps at tick 12 without another press. |
+
+The result includes `jump_rule: 1`, the change and both sets of rules.
+`first_difference`, `first_field`, `last_difference` and `different` describe
+all the poses through `compared_through`. A counter can differ before the
+positions change. When all poses match, the first three values are
+`null` and the count is zero.
+
+Both commands read a regular file up to 16 KiB. They accept the compact
+JSON produced by Ledge lab or this example, with optional surrounding
+whitespace. The engine reconstructs the course and repeats the run.
+Every byte of the compact report must match, including intermediate
+observations, timing and inputs. Reformatted data, a different replay
+result or an unsupported format causes the command to fail with no
+report on standard output. Keep the original file to inspect separately
+if a future build produces a different run.
 
 ## Inspect a recording
 

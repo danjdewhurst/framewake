@@ -15,6 +15,26 @@ pub fn terrain(width: i32, mut out: [u8]) -> i32 {
     copy_out(bytes, mut out)
 }
 
+@export("ledge_reopen")
+pub fn reopen(data: [u8], mut out: [u8]) -> i32 {
+    let .Some(saved) = ledgetrial.SavedJump.open(data) else { return -1 }
+    let bytes: [u8] = saved.report
+    copy_out(bytes, mut out)
+}
+
+@export("ledge_retry")
+pub fn retry(data: [u8], rule: u32, ticks: u32, mut out: [u8]) -> i32 {
+    let window = match rule {
+        0 => ledgetrial.JumpWindow.Grace
+        1 => ledgetrial.JumpWindow.Buffer
+        _ => { return -1 }
+    }
+    let .Some(saved) = ledgetrial.SavedJump.open(data) else { return -1 }
+    let .Some(report) = saved.retry(window, ticks) else { return -1 }
+    let bytes: [u8] = report
+    copy_out(bytes, mut out)
+}
+
 priv fn copy_out(bytes: [u8], mut out: [u8]) -> i32 {
     if bytes.len() > out.len() { return -1 }
     for i in 0u64..bytes.len() { out[i] = bytes[i] }
