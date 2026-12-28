@@ -5,6 +5,7 @@ const AREA = WIDTH * HEIGHT, STATUS = ["playing", "won", "lost"]
 // allocation can grow memory and detach all previous views.
 export async function createGame(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
+    if (typeof api.fly_report !== "function") throw new Error("Rebuild firefly.wasm for tick inspection.")
     api.__wasm_call_ctors()
     const id = api.fly_new()
     const frame = api.blood_alloc(AREA * 4, 16) >>> 0
@@ -14,6 +15,22 @@ export async function createGame(wasm) {
     const resetClock = () => { new BigUint64Array(api.memory.buffer, clock, 2).fill(0n) }
     resetClock()
     const bytes = size => new Uint8Array(api.memory.buffer, scratch, size)
+
+    const encoder = new TextEncoder(), decoder = new TextDecoder()
+    function report(mode, at, filter) {
+        if (!Number.isInteger(at) || at < 0 || at > 0xffffffff) throw new RangeError("Invalid boundary.")
+        if (typeof filter !== "string") throw new RangeError("Unknown event filter.")
+        // Keep the filter beyond the JSON output in the shared sound buffer.
+        const offset = scratch + MAX_BYTES
+        const input = new Uint8Array(api.memory.buffer, offset, SAMPLE_RATE * 2 - MAX_BYTES)
+        const {read, written} = encoder.encodeInto(filter, input)
+        if (read !== filter.length) throw new RangeError("Unknown event filter.")
+        const size = api.fly_report(id, mode, at, offset, written, scratch, MAX_BYTES)
+        if (size === -2) throw new RangeError("Boundary past the end of the flight.")
+        if (size === -3) throw new RangeError("Unknown event filter.")
+        if (size <= 0) throw new Error("Cannot read tick report.")
+        return JSON.parse(decoder.decode(bytes(size)))
+    }
 
     return {
         get memoryBytes() { return api.memory.buffer.byteLength },
@@ -33,6 +50,11 @@ export async function createGame(wasm) {
         seek(tick) {
             return Number.isInteger(tick) && tick >= 0 && tick <= 0xffffffff && !!api.fly_seek(id, tick)
         },
+        // Read the whole recording without moving the cursor. Previous excludes
+        // the boundary, next includes it. Continue forward at the result's boundary.
+        explain(tick) { return report(0, tick, "") },
+        previousEvent(boundary, filter = "any") { return report(1, boundary, filter) },
+        nextEvent(boundary, filter = "any") { return report(2, boundary, filter) },
         replayOne() { return !!api.fly_replay(id) },
         swap() { return !!api.fly_swap(id) },
         restart() { return !!api.fly_restart(id) },

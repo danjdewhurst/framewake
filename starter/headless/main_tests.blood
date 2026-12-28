@@ -161,3 +161,74 @@ test "audio writes only WAV bytes and requires a complete nonempty flight" {
         assert (try output_bytes(["--audio", "/one", "0"])) is .Err(_)
     }
 }
+
+test "event queries return the whole matching tick in contact order" {
+    provide { std.sys.MemFs } {
+        let .Some(s) = game.Session.new() else { assert false }
+        for _ in 0..144 { assert s.step(game.Input {}) }
+        std.sys.write_text("/straight", s.encode())?
+        let hit = command(["--explain", "/straight", "143"])?
+        assert hit.contains(r#""result":"ready","tick":143,"boundary":144"#)
+        assert hit.contains(r#""score":1,"status":"lost""#)
+        let target = r#"{"index":4,"actor":{"kind":"thorn","position":{"x":74,"y":100},"size":{"x":18,"y":116}},"motion":{"x":-2,"y":0}}"#
+        assert hit.contains("\"events\":[{\"kind\":\"contact\",\"target\":$target},{\"kind\":\"loss\",\"target\":$target}]")
+        assert command(["--previous", "/straight", "144", "loss"])? == hit
+        assert command(["--next", "/straight", "143", "thorn"])? == hit
+        assert command(["--next", "/straight", "55", "contact"])? == hit
+        let pickup = command(["--previous", "/straight", "143", "any"])?
+        assert pickup == command(["--next", "/straight", "54", "light"])?
+        assert pickup == command(["--previous", "/straight", "55", "pickup"])?
+        assert pickup.contains(r#""tick":54,"boundary":55"#)
+        assert pickup.contains(r#""kind":"pickup","target":{"index":1,"actor":{"kind":"light""#)
+        let missing = r#"{"result":"missing"}"#
+        assert command(["--previous", "/straight", "54", "any"])? == missing
+        assert command(["--next", "/straight", "144", "any"])? == missing
+        assert command(["--explain", "/straight", "144"])? == missing
+        assert command(["--next", "/straight", "0", "win"])? == missing
+        let small = game.Trace.new(1)
+        let result = s.inspect(143, mut small)
+        assert small.report_json(result) == r#"{"result":"overflow"}"#
+    }
+}
+
+test "explain a quiet climb and find the demo finish from either direction" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/demo", command(["--demo"])?)?
+        let climb = command(["--explain", "/demo", "90"])?
+        assert climb.contains(r#""input":{"up":true,"down":false}"#)
+        assert climb.contains(r#""before":{"kind":"firefly","position":{"x":64,"y":104}"#)
+        assert climb.contains(r#""after":{"kind":"firefly","position":{"x":64,"y":102}"#)
+        assert climb.contains(r#""requested":{"x":0,"y":-2},"resolved":{"x":0,"y":-2}"#)
+        assert climb.contains(r#""events":[]"#)
+        let win = command(["--previous", "/demo", "1200", "win"])?
+        assert win == command(["--next", "/demo", "0", "win"])?
+        assert win.contains(r#""tick":1199,"boundary":1200"#)
+        assert win.contains(r#""score":12,"status":"won","events":[{"kind":"win","target":null}]"#)
+        assert command(["--previous", "/demo", "1200", "loss"])? == r#"{"result":"missing"}"#
+    }
+}
+
+test "event queries distinguish empty intervals from bad arguments and invalid futures" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/empty", r#"{"firefly":1,"inputs":""}"#)?
+        let missing = r#"{"result":"missing"}"#
+        assert command(["--explain", "/empty", "0"])? == missing
+        assert command(["--previous", "/empty", "0", "any"])? == missing
+        assert command(["--next", "/empty", "0", "any"])? == missing
+        assert (try command(["--next", "/empty", "0", "unknown"])) is .Err(_)
+        assert (try command(["--previous", "/empty", "0"])) is .Err(_)
+        for bad in ["-1", "1", "1x", "18446744073709551616"] {
+            assert (try command(["--explain", "/empty", bad.clone()])) is .Err(_)
+            assert (try command(["--previous", "/empty", bad.clone(), "any"])) is .Err(_)
+        }
+        let inputs = ""
+        for _ in 0..145 { inputs.push(".") }
+        std.sys.write_text("/late", "{\"firefly\":1,\"inputs\":\"$inputs\"}")?
+        std.sys.write_text("/bad", r#"{"firefly":1,"inputs":"..?"}"#)?
+        for path in ["/late", "/bad", "/absent"] {
+            assert (try command(["--explain", path.clone(), "0"])) is .Err(_)
+            assert (try command(["--next", path.clone(), "0", "any"])) is .Err(_)
+            assert (try command(["--previous", path.clone(), "0", "any"])) is .Err(_)
+        }
+    }
+}

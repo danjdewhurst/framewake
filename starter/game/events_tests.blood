@@ -1,0 +1,245 @@
+namespace game
+
+priv fn check_empty(trace: Trace) {
+    assert trace.tick() is .None && trace.events().len() == 0
+}
+
+priv fn check_pair(trace: Trace, tick: u64, index: u64, actor: Actor, response: EventKind) {
+    let .Some(detail) = trace.tick() else { assert false; return }
+    assert detail.tick == tick && trace.events().len() == 2
+    let target = Target { index, actor, motion: framewake.Vec2 { x: -2 } }
+    assert trace.events()[0] == Event { kind: .Contact, target: .Some(target) }
+    assert trace.events()[1] == Event { kind: response, target: .Some(target) }
+}
+
+test "search uses tick starts and preserves the active future and saved flight" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let original = s.encode()
+    assert s.seek(90)
+    for _ in 90u64..144 { assert s.step(Input {}) }
+    let trial = s.encode()
+    assert s.current().status() == .Lost && s.seek(100)
+    let ghost = s.ghost()
+    let trace = Trace.new(2)
+    assert s.previous_event(144, .Loss, mut trace) == .Ready
+    let thorn = Actor {
+        kind: .Thorn, position: framewake.Vec2 { x: 74, y: 100 }
+        size: framewake.Vec2 { x: 18, y: 116 }
+    }
+    check_pair(trace, 143, 4, thorn, .Loss)
+    let .Some(loss) = trace.tick() else { assert false; return }
+    assert loss.before.position == framewake.Vec2 { x: 64, y: 104 }
+    assert loss.before == loss.after && loss.requested == framewake.Vec2 {}
+    assert loss.input == Input {} && loss.status == .Lost && loss.score == 1
+    assert s.inspect(143, mut trace) == .Ready && trace.tick() == .Some(loss.clone())
+    assert s.next_event(143, .Thorn, mut trace) == .Ready && trace.tick() == .Some(loss)
+    assert s.previous_event(143, .Any, mut trace) == .Ready
+    let light = Actor {
+        kind: .Light, position: framewake.Vec2 { x: 75, y: 102 }
+        size: framewake.Vec2 { x: 12, y: 12 }
+    }
+    check_pair(trace, 54, 1, light, .Pickup)
+    assert s.next_event(0, .Light, mut trace) == .Ready
+    check_pair(trace, 54, 1, light, .Pickup)
+    assert s.previous_event(144, .Pickup, mut trace) == .Ready
+    check_pair(trace, 54, 1, light, .Pickup)
+    assert s.next_event(55, .Contact, mut trace) == .Ready
+    check_pair(trace, 143, 4, thorn, .Loss)
+    assert s.inspect(144, mut trace) == .Missing
+    check_empty(trace)
+    assert s.previous_event(145, .Any, mut trace) == .Missing
+    assert s.previous_event(0, .Any, mut trace) == .Missing
+    assert s.next_event(144, .Any, mut trace) == .Missing
+    assert s.next_event(0, .Win, mut trace) == .Missing
+    check_empty(trace)
+    assert s.current().ticks() == 100 && s.encode() == trial && s.ghost() == ghost
+    assert s.swap() && s.encode() == original && s.current().ticks() == 90
+    assert s.next_event(0, .Win, mut trace) == .Ready
+    let .Some(win) = trace.tick() else { assert false; return }
+    assert win.tick == FINISH-1 && win.score == LIGHTS && win.status == .Won
+    assert trace.events().len() == 1 && trace.events()[0] == Event { kind: .Win, target: .None }
+    assert s.next_event(0, .Loss, mut trace) == .Missing
+    check_empty(trace)
+    assert s.swap() && s.current().ticks() == 100 && s.encode() == trial
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn compare_ticks(mut g: Game, mut observed: Game, mut trace: Trace, straight: bool) {
+    let pickups = 0u64
+    let end = if straight { 144u64 } else { FINISH }
+    for tick in 0u64..end {
+        let input = if straight { Input {} } else { demo(tick) }
+        let before = g.actor(0)
+        assert g.step(input) && observed.step_traced(input, mut trace) == .Ready
+        let .Some(detail) = trace.tick() else { assert false; return }
+        assert detail.tick == tick && detail.input == input && before == .Some(detail.before)
+        assert g.actor(0) == .Some(detail.after) && detail.after.position == detail.before.position.plus(detail.requested)
+        assert detail.status == g.status() && detail.score == g.score()
+        assert observed.ticks() == g.ticks() && observed.count() == g.count()
+        for i in 0..g.count() { assert g.actor(i) == observed.actor(i) }
+        for event in trace.events() {
+            if event.kind == .Pickup {
+                pickups += 1
+                let .Some(target) = event.target else { assert false; return }
+                assert target.actor.kind == .Light && observed.actor(target.index) is .None
+            }
+        }
+        assert pickups == g.score()
+    }
+    assert pickups == (if straight { 1u64 } else { LIGHTS })
+    assert observed.step_traced(Input {}, mut trace) == .Missing && observed.ticks() == end
+    check_empty(trace)
+}
+
+test "tracing matches both flights at every boundary without allocation" {
+    for straight in [false, true] {
+        let .Some(g) = Game.new() else { assert false; return }
+        let .Some(observed) = Game.new() else { assert false; return }
+        let trace = Trace.new(EVENT_LIMIT)
+        compare_ticks(mut g, mut observed, mut trace, straight)
+    }
+}
+
+test "overflow discards partial evidence and still takes the tick" {
+    for capacity in [0u64, 1] {
+        let .Some(g) = Game.new() else { assert false; return }
+        let trace = Trace.new(capacity)
+        for _ in 0u64..54 { assert g.step_traced(Input {}, mut trace) == .Ready }
+        assert g.step_traced(Input {}, mut trace) == .Overflow
+        check_empty(trace)
+        assert g.ticks() == 55 && g.score() == 1 && g.actor(1) is .None
+        assert g.step_traced(Input {}, mut trace) == .Ready && trace.events().len() == 0
+        let .Some(s) = Session.demo() else { assert false; return }
+        assert s.previous_event(FINISH, .Pickup, mut trace) == .Overflow
+        check_empty(trace)
+        assert s.inspect(54, mut trace) == .Overflow
+        check_empty(trace)
+        if capacity == 1 {
+            assert s.next_event(0, .Win, mut trace) == .Ready
+            // Each earlier pickup overflowed one slot, but the last match fits.
+            assert s.previous_event(FINISH, .Any, mut trace) == .Ready
+            assert trace.events().len() == 1 && trace.events()[0].kind == .Win
+        }
+    }
+}
+
+test "the sweep reports the upper thorn even though the final boxes only touch" {
+    let .Some(g) = Game.new() else { assert false; return }
+    for tick in 0u64..143 { assert g.step(Input { up: tick < 35 }) }
+    let .Some(thorn) = g.actor(3) else { assert false; return }
+    let trace = Trace.new(2)
+    assert g.step_traced(Input { down: true }, mut trace) == .Ready
+    check_pair(trace, 143, 3, thorn, .Loss)
+    let .Some(detail) = trace.tick() else { assert false; return }
+    assert detail.before.position.y == 34 && detail.requested.y == 2 && detail.after.position.y == 36
+    assert thorn.size.y == 36 && detail.status == .Lost
+}
+
+test "inspection matches uninterrupted trace through the win and the edited loss" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let expected = Trace.new(EVENT_LIMIT)
+    let actual = Trace.new(EVENT_LIMIT)
+    for straight in [false, true] {
+        if straight {
+            assert s.seek(90)
+            for _ in 90u64..144 { assert s.step(Input {}) }
+        }
+        let .Some(g) = Game.new() else { assert false; return }
+        let end = if straight { 144u64 } else { FINISH }
+        for tick in 0u64..end {
+            let input = if straight { Input {} } else { demo(tick) }
+            assert g.step_traced(input, mut expected) == .Ready
+            assert s.inspect(tick, mut actual) == .Ready
+            assert actual.tick() == expected.tick() && actual.events() == expected.events()
+        }
+        assert s.current().same(g)
+    }
+}
+
+test "a stale first input in a checkpoint window invalidates the selected tick and suffix" {
+    let .Some(s) = Session.new() else { assert false; return }
+    let trace = Trace.new(EVENT_LIMIT)
+    assert s.inspect(0, mut trace) == .Missing
+    assert s.next_event(0, .Any, mut trace) == .Missing
+    assert trace.report_json(.Ready) == r#"{"result":"missing"}"#
+    for _ in 0u64..121 { assert s.step(Input {}) }
+    let stale = Sample { input: Input {}, after: framewake.Vec2 {} }
+    assert s.active.record(120, stale) { _ => assert false }
+    for _ in 121u64..144 { assert s.step(Input {}) }
+    assert s.previous_event(120, .Any, mut trace) == .Ready
+    assert s.previous_event(121, .Any, mut trace) == .Missing
+    check_empty(trace)
+    assert s.inspect(119, mut trace) == .Ready
+    assert s.inspect(120, mut trace) == .Missing
+    check_empty(trace)
+    assert s.inspect(143, mut trace) == .Missing
+    assert s.next_event(120, .Loss, mut trace) == .Missing
+    assert s.next_event(121, .Loss, mut trace) == .Missing
+    check_empty(trace)
+}
+
+test "inspection and forward search skip stale positions before the checkpoint" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0u64..119 { assert s.step(Input {}) }
+    let stale = Sample { input: Input {}, after: framewake.Vec2 {} }
+    assert s.active.record(118, stale) { _ => assert false }
+    for _ in 119u64..144 { assert s.step(Input {}) }
+    let trace = Trace.new(EVENT_LIMIT)
+    assert s.inspect(119, mut trace) == .Missing
+    assert s.inspect(120, mut trace) == .Ready
+    assert s.next_event(120, .Loss, mut trace) == .Ready
+    assert s.previous_event(144, .Loss, mut trace) == .Missing
+    check_empty(trace)
+    assert s.active.record(143, stale) { _ => assert false }
+    assert s.next_event(120, .Loss, mut trace) == .Missing
+    check_empty(trace)
+}
+
+test "inspection checks the ghost at the starting checkpoint even with no prefix" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0u64..120 { assert s.step(Input {}) }
+    let wrong = Sample { input: Input {}, after: framewake.Vec2 {} }
+    assert s.active.record(119, wrong) { _ => }
+    for _ in 120u64..144 { assert s.step(Input {}) }
+    let trace = Trace.new(EVENT_LIMIT)
+    assert s.inspect(54, mut trace) == .Ready
+    assert s.inspect(120, mut trace) == .Missing
+    check_empty(trace)
+    assert s.next_event(120, .Thorn, mut trace) == .Missing
+    assert s.inspect(143, mut trace) == .Missing
+    check_empty(trace)
+    assert s.current().ticks() == 144 && s.current().status() == .Lost
+}
+
+test "an invalid checkpoint blocks only queries that restore it" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0u64..120 { assert s.step(Input {}) }
+    let sample = s.active.inputs()[119]
+    assert s.active.record(119, sample) { slot => slot.score = LIGHTS + 1 }
+    for _ in 120u64..144 { assert s.step(Input {}) }
+    let trace = Trace.new(EVENT_LIMIT)
+    assert s.previous_event(144, .Loss, mut trace) == .Ready
+    assert s.inspect(120, mut trace) == .Missing
+    check_empty(trace)
+    assert s.next_event(119, .Loss, mut trace) == .Ready
+    assert s.next_event(120, .Loss, mut trace) == .Missing
+    check_empty(trace)
+}
+
+test "simultaneous contacts keep pair order when the first pickup removes a row" {
+    let .Some(g) = Game.new() else { assert false; return }
+    for _ in 0u64..54 { assert g.step(Input {}) }
+    // Sweep the first lower thorn through the firefly on the pickup tick.
+    assert g.world.set_velocity(g.actors[4].0, .Some(framewake.Vec2 { x: -200 }))
+    let trace = Trace.new(4)
+    assert g.step_traced(Input {}, mut trace) == .Ready
+    assert g.score() == 1 && g.status() == .Lost && g.actor(1) is .None
+    let records = trace.events()
+    assert records.len() == 4
+    assert records[0].kind == .Contact && records[1].kind == .Pickup
+    assert records[2].kind == .Contact && records[3].kind == .Loss
+    let .Some(light) = records[0].target else { assert false; return }
+    let .Some(thorn) = records[2].target else { assert false; return }
+    assert light.index == 1 && light.actor.kind == .Light && records[1].target == .Some(light)
+    assert thorn.index == 4 && thorn.motion.x == -200 && thorn.actor.kind == .Thorn && records[3].target == .Some(thorn)
+}

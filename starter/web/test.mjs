@@ -38,10 +38,59 @@ assert.ok(!g.step() && !g.replayOne())
 // native reconstruction from the complete file, including the terminal tick.
 const folder = mkdtempSync(join(tmpdir(), "firefly-"))
 const file = join(folder, "flight.json")
-let checked = 0
+let checked = 0, reports = 0
+
+function checkReports() {
+    const data = saved(), state = g.state(), frame = g.paint(true, undefined, true)
+    if (native) writeFileSync(file, data)
+    function compare(report, command, at, ...filter) {
+        if (native) assert.equal(JSON.stringify(report), cli(command, file, at, ...filter))
+        ++reports
+    }
+    // The cursor can be anywhere. Query both sides without following matches.
+    const missing = {result: "missing"}
+    let previous = missing
+    const hits = []
+    for (let at = 0; at <= state.end; ++at) {
+        const detail = g.explain(at), found = g.previousEvent(at)
+        compare(detail, "--explain", at)
+        compare(found, "--previous", at, "any")
+        assert.deepEqual(found, previous)
+        if (at === state.end) assert.deepEqual(detail, missing)
+        else {
+            assert.equal(detail.tick, at)
+            assert.equal(detail.boundary, at + 1)
+            if (detail.events.length) {
+                hits.push(detail)
+                previous = detail
+            }
+        }
+    }
+    for (let at = 0; at <= state.end; ++at) {
+        const found = g.nextEvent(at)
+        compare(found, "--next", at, "any")
+        assert.deepEqual(found, hits.find(hit => hit.tick >= at) ?? missing)
+    }
+    for (const filter of ["contact", "light", "thorn", "pickup", "loss", "win"]) {
+        compare(g.previousEvent(state.end, filter), "--previous", state.end, filter)
+        compare(g.nextEvent(0, filter), "--next", 0, filter)
+    }
+    for (const query of [g.explain, g.previousEvent, g.nextEvent]) {
+        for (const at of [-1, 0.5, state.end + 1, 0xffffffff, 2 ** 32, NaN, Infinity, "0", null])
+            assert.throws(() => query(at), RangeError)
+    }
+    for (const filter of ["", "Any", "any\0", "☀", "x".repeat(MAX_BYTES), null, 1]) {
+        assert.throws(() => g.previousEvent(state.end, filter), RangeError)
+        assert.throws(() => g.nextEvent(0, filter), RangeError)
+    }
+    assert.deepEqual(g.state(), state)
+    assert.deepEqual(saved(), data)
+    assert.deepEqual(g.paint(true, undefined, true), frame)
+}
+
 try {
     if (values["native-sound"]) compareNativeSound(folder)
-    for (const data of [demo, flight(".".repeat(144)), flight(".UDB")]) {
+    for (const data of [flight(""), demo, flight(".".repeat(144)), flight(".UDB")]) {
         const {inputs} = JSON.parse(data)
         if (native) writeFileSync(file, data)
         assert.ok(g.restart())
@@ -66,13 +115,29 @@ try {
         }
         if (g.state().status !== "playing") assert.ok(!g.step())
         assert.ok(g.open(data) && g.seek(0))
+        checkReports()
         for (const state of states) {
             assert.deepEqual(g.state(), state)
             assert.deepEqual(saved(), data)
             assert.equal(g.replayOne(), state.tick < inputs.length)
         }
     }
+    // Keep different cursors on the retry and the displaced flight.
+    const loss = flight(".".repeat(144))
+    assert.ok(g.open(loss) && g.seek(90) && g.step(true) && g.seek(54))
+    const retry = saved()
+    checkReports()
+    assert.ok(g.swap())
+    assert.equal(g.state().tick, 90)
+    assert.deepEqual(saved(), loss)
+    checkReports()
+    assert.ok(g.swap())
+    assert.equal(g.state().tick, 54)
+    assert.deepEqual(saved(), retry)
+    assert.ok(g.replayOne())
+    assert.equal(g.state().score, 1)
 } finally { rmSync(folder, {recursive: true}) }
+console.log(reports, native ? "reports matched native JSON." : "reports checked.")
 console.log(checked, native ? "boundaries matched native inspection and replay." : "boundaries matched replay.")
 
 assert.ok(g.open(demo) && g.seek(89) && g.step())
@@ -145,6 +210,9 @@ pub fn main() -> u8 needs { std.sys.Stdio } {
 
 function cycle() {
     assert.ok(g.open(demo) && g.seek(90) && g.step() && g.swap() && g.replayOne())
+    assert.equal(g.explain(1199).status, "won")
+    assert.equal(g.previousEvent(1200, "pickup").score, 12)
+    assert.deepEqual(g.nextEvent(0, "loss"), {result: "missing"})
     g.paint(false, frame)
     assert.ok(g.restart())
 }

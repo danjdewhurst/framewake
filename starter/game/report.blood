@@ -1,0 +1,66 @@
+namespace game
+
+pub fn event_filter(name: str) -> Option<EventFilter> {
+    match name {
+        "any" => .Some(.Any),
+        "contact" => .Some(.Contact),
+        "light" => .Some(.Light),
+        "thorn" => .Some(.Thorn),
+        "pickup" => .Some(.Pickup),
+        "loss" => .Some(.Loss),
+        "win" => .Some(.Win),
+        _ => .None
+    }
+}
+
+pub fn Kind.name(kind: Kind) -> str {
+    match kind {
+        .Firefly => "firefly",
+        .Light => "light",
+        .Thorn => "thorn"
+    }
+}
+
+// Only fixed enum names, integers and booleans enter these JSON fragments.
+priv fn vector_json(v: framewake.Vec2) -> str {
+    "{\"x\":${v.x},\"y\":${v.y}}"
+}
+
+priv fn actor_json(a: Actor) -> str {
+    "{\"kind\":\"${a.kind.name()}\",\"position\":${vector_json(a.position)},\"size\":${vector_json(a.size)}}"
+}
+
+priv fn target_json(value: Option<Target>) -> str {
+    let .Some(t) = value else { return "null" }
+    "{\"index\":${t.index},\"actor\":${actor_json(t.actor)},\"motion\":${vector_json(t.motion)}}"
+}
+
+/// Pass the result of the last operation on this trace, before reusing it.
+pub fn Trace.report_json(trace: Trace, result: TraceResult) -> str {
+    if result == .Overflow { return r#"{"result":"overflow"}"# }
+    if result == .Missing { return r#"{"result":"missing"}"# }
+    let .Some(t) = trace.tick() else { return r#"{"result":"missing"}"# }
+    let status = match t.status { .Playing => "playing", .Lost => "lost", .Won => "won" }
+    let resolved = framewake.Vec2 {
+        x: t.after.position.x - t.before.position.x,
+        y: t.after.position.y - t.before.position.y
+    }
+    let json = "{\"result\":\"ready\",\"tick\":${t.tick},\"boundary\":${t.tick + 1}"
+    json.push(",\"input\":{\"up\":${t.input.up},\"down\":${t.input.down}}")
+    json.push(",\"before\":${actor_json(t.before)},\"after\":${actor_json(t.after)}")
+    json.push(",\"requested\":${vector_json(t.requested)},\"resolved\":${vector_json(resolved)}")
+    json.push(",\"score\":${t.score},\"status\":\"$status\",\"events\":[")
+    for i in 0..trace.events().len() {
+        let event = trace.events()[i]
+        let kind = match event.kind {
+            .Contact => "contact",
+            .Pickup => "pickup",
+            .Loss => "loss",
+            .Win => "win"
+        }
+        if i != 0 { json.push(",") }
+        json.push("{\"kind\":\"$kind\",\"target\":${target_json(event.target)}}")
+    }
+    json.push("]}")
+    move json
+}
