@@ -100,6 +100,34 @@ Changes stay in memory. Save before closing the page or choosing **New**.
   buttons. The seed describes the starting layout. Save the map to retain
   any edits.
 
+## Inspect a route from JavaScript
+
+After the WebAssembly build, run this example from the project root in
+Node.js. It checks a movement change against the original recording.
+
+```sh
+node --input-type=module <<'JS'
+import {readFileSync} from "node:fs"
+import {createWorkshop} from "./windpost/web/engine.mjs"
+
+const w = await createWorkshop(readFileSync("target/windpost.wasm"))
+if (!w.retune({...w.rules(1), grace: 5})) throw Error("Invalid movement")
+console.log(w.explain(0, 51).jump, w.explain(1, 51).jump)
+console.log(w.state(0, 0).end, w.state(1, 0).end)
+JS
+```
+
+The default route prints `none press` and `60 583`. Read side 0 for
+Original, 1 for Trial and 2 for an active take. `explain` requires a
+played tick. A final boundary or an unused input raises a `RangeError`.
+
+`route(side)` returns a copy of the [route bytes](../route.md).
+`openRoute(bytes)` starts both sides from the same route and clears
+history. `loadRoute(bytes)` replaces only Trial. Its terrain changes
+form one undoable stroke. Undo keeps the loaded rules and inputs.
+Keep the previous route before replacing it. Both operations and
+`retune` return false on rejection and leave both runs intact.
+
 ## Verify
 
 Build the page first. For the native comparison install Clang. For the
@@ -117,7 +145,8 @@ node windpost/web/parity.mjs target/post
 python3 windpost/web/play_test.py
 ```
 
-The parity test compares recorded poses, collected stamp masks, sound events, selected rendered
-frames and every sample of the five effects. The browser test opens
+The parity test compares route bytes, movement reports, recorded poses,
+collected stamp masks, sound events, selected rendered frames and every
+sample of the five effects. The browser test opens
 local files offline. It covers keyboard and simulated touch, pause and
 catch-up, undo, rejected files, cancelled imports and saved projects.
