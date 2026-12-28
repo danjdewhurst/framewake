@@ -1,6 +1,6 @@
 // node windpost/web/parity.mjs target/post
 import assert from "node:assert/strict"
-import {execFileSync} from "node:child_process"
+import {execFileSync, spawnSync} from "node:child_process"
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
@@ -15,8 +15,8 @@ const status = ["Running", "Delivered", "Fell", "Late"]
 let poses = 0, frames = 0, samples = 0
 
 // draw.encode_png emits RGBA8 rows with filter zero.
-function frame(side, tick, map, keys) {
-    const png = native("frame", map, tick, keys)
+function frame(side, tick, source, ...inputs) {
+    const png = native("frame", source, tick, ...inputs)
     assert.equal(png.toString("hex", 0, 16), "89504e470d0a1a0a0000000d49484452")
     assert.equal(png.readUInt32BE(16), WIDTH)
     assert.equal(png.readUInt32BE(20), HEIGHT)
@@ -89,6 +89,67 @@ function save(name, bytes) {
     writeFileSync(file, bytes)
     return file
 }
+
+function rejected(...args) {
+    const result = spawnSync(post, args, {timeout: 10000})
+    assert.equal(result.status, 1)
+    assert.equal(result.stdout.length, 0)
+    assert.match(result.stderr.toString(), /^post: /)
+}
+
+function routes(map, keys, held) {
+    const fall = native("route", map, keys)
+    assert.ok(w.openRoute(fall))
+    assert.deepEqual(Buffer.from(w.route(0)), fall)
+    const tape = readFileSync(keys).subarray(0, -1)
+    assert.ok(tape.length > w.state(0, 0).end)
+    assert.deepEqual(Buffer.from(w.keys(0)), tape)
+
+    const original = save("fall.fwpr", w.route(0))
+    const repaired = native("tune", original, "grace", 5)
+    assert.ok(w.retune({...w.rules(0), grace: 5}))
+    assert.deepEqual(Buffer.from(w.route(1)), repaired)
+    const trial = save("trial.fwpr", w.route(1))
+    assert.deepEqual(native("keys", trial), readFileSync(keys))
+
+    // Corrupt only the last input, long after the original fall.
+    const bad = Buffer.from(fall)
+    bad[bad.length - 1] = "8".charCodeAt(0)
+    rejected("keys", save("bad.fwpr", bad))
+    for (const load of [w.openRoute, w.loadRoute]) {
+        assert.equal(load(bad), false)
+        assert.deepEqual(Buffer.from(w.route(0)), fall)
+        assert.deepEqual(Buffer.from(w.route(1)), repaired)
+    }
+
+    function explain(side, file, tick) {
+        const report = w.explain(side, tick)
+        assert.deepEqual(report, JSON.parse(native("explain", file, tick)))
+        return report
+    }
+    assert.equal(explain(0, original, 46).walked_off, true)
+    assert.equal(explain(0, original, 51).jump, "none")
+    assert.equal(explain(1, trial, 51).jump, "press")
+    assert.equal(explain(0, original, 59).outcome, "Status.Fell")
+    assert.equal(explain(1, trial, 582).outcome, "Status.Delivered")
+    assert.throws(() => w.explain(0, 60), RangeError)
+    rejected("explain", original, "60")
+
+    const take = native("take", trial, 49, save("buttons", held))
+    assert.ok(w.take(49))
+    for (const key of held) assert.ok(w.sample(Number(key)) && w.step())
+    assert.deepEqual(Buffer.from(w.route(2)), take)
+    explain(2, save("take.fwpr", take), 49)
+    assert.ok(w.finish(true))
+    assert.deepEqual(Buffer.from(w.route(1)), take)
+
+    const high = native("tune", trial, "jump_speed", 32)
+    assert.ok(w.loadRoute(high))
+    assert.deepEqual(Buffer.from(w.route(1)), high)
+    assert.ok(w.state(1, 57).y < 0)
+    frame(1, 57, save("high.fwpr", high))
+}
+
 try {
     const max = (1n << 64n) - 1n
     assert.ok(w.seed(max))
@@ -125,6 +186,7 @@ try {
     assert.ok(w.finish(true))
     assert.deepEqual(Buffer.from(w.keys(1)), readFileSync(live).subarray(0, -1))
     frame(1, 55, original, live)
+    routes(original, demo, held)
 } finally {
     rmSync(dir, {recursive: true, force: true})
 }

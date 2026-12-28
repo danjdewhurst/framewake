@@ -1,7 +1,7 @@
 // node windpost/web/test.mjs
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
-import {createWorkshop, WIDTH, HEIGHT, SCROLL, MAP_BYTES, LIMIT} from "./engine.mjs"
+import {createWorkshop, WIDTH, HEIGHT, SCROLL, MAP_BYTES, LIMIT, ROUTE_LIMIT} from "./engine.mjs"
 
 const wasm = readFileSync("target/windpost.wasm")
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
@@ -30,8 +30,8 @@ for (const n of [-1, 0.1, NaN, Infinity, "1", 1n, 2 ** 53]) assert.throws(() => 
 const invalid = [-1, 0.5, NaN, Infinity, "0", false, null, 0n, 2 ** 32]
 for (const n of invalid) {
     assert.equal(w.take(n), false)
-    for (const read of [w.map, w.keys, w.sound]) assert.throws(() => read(n))
-    for (const read of [w.state, w.paint]) {
+    for (const read of [w.map, w.keys, w.rules, w.route, w.sound]) assert.throws(() => read(n))
+    for (const read of [w.state, w.paint, w.explain]) {
         assert.throws(() => read(n, 0))
         assert.throws(() => read(0, n))
     }
@@ -39,7 +39,13 @@ for (const n of invalid) {
     if (n !== -1) assert.throws(() => w.paint(0, 0, n))
 }
 for (const n of [42, "42", -1n, 1n << 64n]) assert.equal(w.seed(n), false)
-for (const read of [w.map, w.keys, w.state, w.paint]) assert.throws(() => read(2, 0))
+for (const read of [w.map, w.keys, w.rules, w.route, w.state, w.paint, w.explain]) assert.throws(() => read(2, 0))
+assert.throws(() => w.explain(3, 0), RangeError)
+for (const tick of [60, 582, LIMIT]) assert.throws(() => w.explain(0, tick), RangeError)
+assert.equal(w.explain(0, 46).walked_off, true)
+assert.equal(w.explain(0, 59).outcome, "Status.Fell")
+assert.deepEqual(w.explain(0, 0).requested, {x: 2, y: 1})
+assert.deepEqual(w.explain(0, 0).resolved, {x: 2, y: 0})
 assert.throws(() => w.sound(5))
 assert.throws(() => w.state(0, 61))
 assert.throws(() => w.paint(0, 0, SCROLL + 1))
@@ -124,6 +130,10 @@ assert.deepEqual(w.state(1, 583), end)
 assert.ok(w.take(1) && w.sample(6) && w.step() && w.step() && w.release() && w.step())
 assert.equal(w.state(2, 4).liveEnd, 4)
 assert.equal(Buffer.from(w.keys(2)).toString(), "2620")
+assert.equal(w.explain(2, 1).input, 6)
+assert.equal(w.explain(2, 2).input, 2)
+assert.equal(w.explain(1, 1).input, 2)
+assert.throws(() => w.explain(2, 4), RangeError)
 const live = w.paint(2, 4)
 assert.ok(w.finish(true))
 assert.deepEqual(w.paint(1, 4), live)
@@ -139,7 +149,118 @@ assert.equal(w.keys(1).length, LIMIT)
 assert.equal(w.state(1, LIMIT).status, 3)
 assert.ok(!w.take(LIMIT) && w.take(LIMIT - 1) && w.step() && !w.step())
 assert.equal(w.state(2, LIMIT).liveStatus, 3)
+assert.equal(w.explain(2, LIMIT - 1).outcome, "Status.Late")
 assert.ok(w.finish(true))
+
+const full = w.route(1)
+assert.equal(full.length, ROUTE_LIMIT)
+assert.ok(w.loadRoute(w.route(0)) && w.keys(1).length === 0)
+assert.ok(w.openRoute(full))
+assert.deepEqual(w.route(0), full)
+
+assert.ok(w.seed(42n))
+const defaults = {speed: 2, gravity: 1, jump_speed: 9, grace: 3, buffer: 4}
+const custom = {...defaults, grace: 5}
+const baseline = w.route(0)
+assert.deepEqual(baseline.slice(12, 12 + MAP_BYTES), original)
+assert.deepEqual(baseline.slice(12 + MAP_BYTES), demo)
+w.rules(0).speed = 0
+w.route(0).fill(0)
+assert.deepEqual(w.rules(0), defaults)
+assert.deepEqual(w.route(0), baseline)
+assert.ok(w.retune(custom))
+assert.deepEqual(w.rules(1), custom)
+assert.deepEqual(w.keys(1), demo)
+assert.deepEqual(w.map(1), original)
+const rescued = w.state(1, 47)
+assert.deepEqual([rescued.first, rescued.field, rescued.grace, w.state(0, 47).grace], [47, 8, 5, 3])
+assert.equal(w.state(1, 51).input, 6)
+assert.equal(w.state(1, 52).jumped, true)
+assert.equal(w.state(0, 52).jumped, false)
+assert.equal(w.state(0, 60).status, 2)
+assert.equal(w.state(1, 583).status, 1)
+assert.equal(w.state(1, 583).collected, 63)
+const motion = (side, boundary) => {
+    const {x, y, grounded, wall, ceiling, grace, buffer} = w.state(side, boundary)
+    return {boundary, x, y, grounded, wall, ceiling, grace, buffer}
+}
+for (const side of [0, 1]) {
+    const delta = {x: 2, y: side ? -9 : 6}
+    assert.deepEqual(w.explain(side, 51), {
+        tick: 51, input: 6, before: motion(side, 51), after: motion(side, 52),
+        support: side ? "grace" : "unsupported", jump: side ? "press" : "none",
+        requested: delta, resolved: delta, walked_off: false, outcome: "Status.Running"
+    })
+}
+assert.equal(w.explain(1, 582).outcome, "Status.Delivered")
+assert.throws(() => w.explain(1, 583), RangeError)
+const tuned = w.route(1)
+const expected = baseline.slice()
+expected[8] = 5
+assert.deepEqual(tuned, expected)
+assert.ok(w.take(51) && w.sample(6) && w.step())
+assert.deepEqual(w.rules(2), custom)
+assert.deepEqual(w.explain(2, 51), w.explain(1, 51))
+const fork = w.route(2)
+assert.deepEqual(fork.slice(12 + MAP_BYTES), demo.slice(0, 52))
+assert.ok(!w.retune(defaults) && !w.openRoute(baseline) && !w.loadRoute(baseline))
+assert.ok(w.finish(true))
+assert.deepEqual(w.route(1), fork)
+assert.ok(w.stroke(Uint8Array.of(2, 1, 1, 3, 1, 1)))
+const marked = w.route(1)
+assert.ok(w.undo() && w.loadRoute(tuned))
+assert.deepEqual(w.state(1, 583).canRedo, true)
+
+const snapshot = () => [w.route(0), w.route(1), w.state(0, 60), w.state(1, 583)]
+const saved = snapshot()
+for (const data of [null, undefined, {}, [], new Uint8Array(5), 1, "rules"])
+    assert.equal(w.retune(data), false)
+for (const [key, value] of Object.entries(custom)) {
+    for (const n of [...invalid, undefined, 255, 256 + value, 2 ** 32 + value])
+        assert.equal(w.retune({...custom, [key]: n}), false)
+}
+const tooLong = new Uint8Array(ROUTE_LIMIT + 1)
+tooLong.set(full)
+Object.defineProperty(tooLong, "length", {value: full.length})
+const malformed = [null, undefined, [], "FWPR", detached, tooLong, new Uint8Array(),
+    new Uint16Array(tuned), new DataView(tuned.buffer), tuned.buffer, tuned.slice(0, -1),
+    Uint8Array.of(...tuned, 48), new Proxy(tuned, {})]
+for (const [index, value] of [[0, 0], [4, 2], [8, 121], [10, 0], [12, 0], [tuned.length - 1, 10]]) {
+    const data = tuned.slice()
+    data[index] = value
+    malformed.push(data)
+}
+for (const data of malformed) {
+    assert.equal(w.openRoute(data), false)
+    assert.equal(w.loadRoute(data), false)
+}
+assert.deepEqual(snapshot(), saved)
+assert.ok(w.redo() && w.undo() && w.loadRoute(marked))
+assert.equal(w.state(1, 52).remaining, 8190)
+assert.deepEqual(w.route(1), marked)
+assert.ok(w.undo())
+assert.deepEqual(w.route(1), fork)
+assert.ok(w.redo())
+assert.deepEqual(w.route(1), marked)
+assert.deepEqual(w.route(0), baseline)
+assert.ok(w.openRoute(Buffer.from(tuned)))
+assert.ok(!w.undo() && !w.redo())
+assert.deepEqual(w.route(0), tuned)
+assert.deepEqual(w.route(1), tuned)
+assert.equal(w.state(0, 583).first, -1)
+
+// Leave one write available and a redo entry. A multi-cell import cannot fit.
+for (let i = 0; i < 7; ++i) {
+    const stroke = new Uint8Array(3 * (i === 6 ? 991 : 1200))
+    stroke.set([0, 0, i % 2 + 1], stroke.length - 3)
+    assert.ok(w.stroke(stroke))
+}
+assert.ok(w.stroke(Uint8Array.of(1, 1, 1)) && w.undo())
+assert.equal(w.state(1, 0).remaining, 1)
+const crowded = snapshot()
+assert.equal(w.loadRoute(marked), false)
+assert.deepEqual(snapshot(), crowded)
+assert.ok(w.redo())
 
 for (let i = 0; i < 50; ++i) {
     assert.ok(w.open(original, demo) && w.stroke(repair) && w.take(51))
@@ -151,6 +272,7 @@ for (let i = 0; i < 50; ++i) {
 // Failed imports can allocate temporary decoding storage, but must release it.
 function reject() {
     assert.ok(!w.open(corrupt, demo) && !w.open(fixed, Buffer.from("8")))
+    assert.ok(!w.openRoute(malformed.at(-1)) && !w.loadRoute(malformed.at(-1)))
     assert.ok(!w.record(Buffer.from("8")) && !w.loadMap(corrupt))
 }
 reject()
