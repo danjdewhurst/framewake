@@ -35,7 +35,8 @@ Set CPUS to two allowed logical CPUs if 0,1 are unavailable. The script
 limits Blood to two workers, checks and lints both packages, runs native
 tests in development and release, builds native and Wasm libraries, and
 checks the generated assets and offline Chrome. It uses aiq when installed.
-Use normal Python assertion settings for the tests and benchmarks.
+Use normal Python assertion settings. Verification and timing stop early
+if Python optimization disables assertions.
 
 To replay offline, open `$D/out/deck.html` directly. It embeds both packs
 and Wasm. Click, tap or press Enter on **Swap pointer**. For Linux, copy
@@ -143,7 +144,9 @@ byte-identical. The original pack SHA-256 was
 [verify.py](verify.py) checks expected matrices, shared offsets, texels,
 malformed chunks, hostile lengths and indices, non-finite coordinates,
 cycles, missing geometry, extensions, external resources, bad PNGs and
-capacity limits. Native tests reject every shorter prefix of a small pack.
+capacity limits. Texture indices must be integers. JSON `false` cannot
+select the first texture. Native tests reject every shorter prefix of a
+small pack.
 Rejected replacements preserve the full live buffer. A falling point
 starts at 1 m and accelerates by −100 units/tick². Changing the pointer
 before tick 13 preserved tick, Y, velocity and support ID after **every
@@ -162,6 +165,12 @@ software framebuffer comparisons. GPU, driver, Windows, macOS, other
 browsers, parallel simulation, checkpoint spikes and larger scenes remain
 untested. No production package or 2D behavior changed.
 
+The inspector interpolates vertex lighting across smooth faces. In a
+single-triangle control with one up-facing and two horizontal normals,
+cycling the starting index changed 60,096 pixels with the old first-corner
+rule and zero with interpolation. The flat faces of the deck retained
+their exact pixels. [Before](lighting-before.png) · [After](lighting-after.png)
+
 ### Costs
 
 Ubuntu 26.04.1 x86-64 VM, Ryzen 7 3800X, Python 3.14.4 harness, Blood
@@ -174,11 +183,11 @@ the whole fresh Python process per row including imports and setup.
 
 | Work on original | µs/call | Peak KiB | Allocations / requested bytes per call |
 | --- | ---: | ---: | ---: |
-| Blood GLB query | 7.637 | 17,588 | 16 / 11,288 |
-| cgltf GLB query | 35.012 | 17,564 | 73 / 42,649 |
-| Python full conversion | 1,619.166 | 21,540 | unknown |
-| Blood pack validation | 1.628 | 17,600 | 0 / 0 |
-| Blood compatible replacement | 4.140 | 17,724 | 0 / 0 |
+| Blood GLB query | 7.661 | 17,600 | 16 / 11,288 |
+| cgltf GLB query | 33.990 | 17,624 | 73 / 42,649 |
+| Python full conversion | 1,588.163 | 21,772 | unknown |
+| Blood pack validation | 1.567 | 17,620 | 0 / 0 |
+| Blood compatible replacement | 3.071 | 17,616 | 0 / 0 |
 
 Both [parser probes](probe) sum the same 180 indices to 2,070. Blood
 decodes selected JSON fields and reads contiguous indices. cgltf builds
@@ -191,9 +200,8 @@ and other threads. cgltf uses counted allocator callbacks. C and Python
 copy counts are unknown. Do not infer a general parser ranking.
 
 The original GLB was 9,492 bytes. Its pack was 8,244 bytes. The native
-library was 95,096 bytes, Wasm 12,018 bytes and both variants in one
-HTML file 41,200 bytes. In a fresh work directory on a shared host, the
-native Blood build took 1.97 s, Wasm 14.93 s, the parser 8.26 s and
-cgltf 1.62 s. These include queue wrapper overhead. Cold build costs are
+library was 95,224 bytes, Wasm 12,058 bytes and both variants in one
+HTML file 41,256 bytes. With warm caches on a shared host, the native
+Blood build took 1.06 s, Wasm 0.51 s, the parser 0.17 s and cgltf 1.49 s. These include queue wrapper overhead. Cold build costs are
 unknown. Keep the converter replaceable. Revisit broader PNG support,
 validation of real artist exports and shared rendering before promotion.

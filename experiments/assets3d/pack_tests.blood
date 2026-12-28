@@ -142,3 +142,22 @@ test "replacement preserves every authored draw ID and the complete live buffer 
     edit[1075] = 20000
     assert replace(mut current,edit) == 0 && current == edit
 }
+
+test "interpolate light across a smooth face regardless of its first corner" {
+    let p = fixture()
+    p[1051] = 200
+    // One up-facing normal and two horizontal normals on a red triangle.
+    for i in 1u64..3 {
+        p[1053+8*i+3] = 10000
+        p[1053+8*i+4] = 0
+    }
+    let image = Vec.filled(640*448,0u32)
+    let depth = Vec.filled(640*448,0.0f64)
+    for first in 0u64..3 {
+        for i in 0u64..3 { p[1077+i] = ((first+i)%3).to_i32() }
+        assert view_pack(p,mut image,mut depth)
+        // Brightness falls from 1.0 at corner 0 to 0.64 on the far edge.
+        assert image[238*640+321] == 0xff0000bd
+        assert image[249*640+329] == 0xff000098
+    }
+}

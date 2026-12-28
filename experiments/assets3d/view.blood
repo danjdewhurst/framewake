@@ -69,7 +69,9 @@ priv fn triangle(a: Vertex, b: Vertex, c: Vertex, colour: i32, tex: [i32],
                 let t = std.num.clamp(((u*a.v+v*b.v+w*c.v)*32.0).to_i32(),0,31)
                 rgb = tex[(s+32*t).to_u64()]
             }
-            image[i] = shade(rgb,a.light)
+            // Use differences so a flat face retains its exact brightness.
+            let light = c.light + u*(a.light-c.light) + v*(b.light-c.light)
+            image[i] = shade(rgb,light)
         }
     }
 }
