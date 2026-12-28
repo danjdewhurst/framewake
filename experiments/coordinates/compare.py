@@ -99,13 +99,20 @@ def check_render(args, row):
 
 def check_turn(args, row):
     peaks = [0.0] * 3
+    grid = complex(3, -4)
+    rotation = complex(math.cos(args[0]), -math.sin(args[0]))
     for step, (xi, zi, xf, zf, x, z) in enumerate(struct.iter_unpack("<6d", row), 1):
         angle = args[0] * min(step, 20000-step)
         expected = complex(3, -4) * complex(math.cos(angle), -math.sin(angle))
         if not xi.is_integer() or not zi.is_integer() or xf != f32(xf) or zf != f32(zf):
             raise RuntimeError(f"turn step={step} did not preserve storage precision")
-        if step == 1 and (xi, zi) != (units(expected.real), units(expected.imag)):
-            raise RuntimeError("first grid turn differs from the rounded reference")
+        # A fresh rotation from the initial point could improve the drift
+        # while silently skipping the previous step's quantization.
+        turned = grid * (rotation if step <= 10000 else rotation.conjugate())
+        wanted = (units(turned.real), units(turned.imag))
+        if (xi, zi) != wanted:
+            raise RuntimeError(f"grid turn step={step} expected={wanted} actual={(xi, zi)}")
+        grid = complex(*wanted) / 36000
         actual = [complex(xi, zi)/36000, complex(xf, zf), complex(x, z)]
         errors = [abs(p-expected) for p in actual]
         for i, limit in enumerate((0.01, 0.005, 1e-10)):
@@ -120,20 +127,30 @@ def main(work):
     if sys.byteorder != "little":
         raise RuntimeError("Expected little-endian host")
     probes = list(cases())
-    baseline = native(work / "dev.so", probes)
+    size = sum(8 * case["words"] for case in probes)
+    baseline = None
     for mode in ("dev", "release"):
         for run, ext in ((native, "so"), (wasm, "wasm")):
             path = work / f"{mode}.{ext}"
-            data = run(path, probes)
-            if len(data) != len(baseline):
+            # Reuse the same library or Wasm instance for both passes.
+            data = run(path, probes * 2)
+            if len(data) != 2 * size:
                 raise RuntimeError(f"{path.name}: unexpected byte count")
-            if data != baseline:
+            if baseline is None:
+                baseline = data[:size]
+            for attempt, sample in enumerate((data[:size], data[size:]), 1):
+                if sample == baseline:
+                    continue
                 offset = 0
                 for case in probes:
                     end = offset + 8*case["words"]
                     for i in range(offset, end, 8):
-                        if data[i:i+8] != baseline[i:i+8]:
-                            raise RuntimeError(f"{path.name} {case} word={(i-offset)//8} differs")
+                        if sample[i:i+8] != baseline[i:i+8]:
+                            word = (i-offset)//8
+                            field = f"word={word}"
+                            if case["name"] == "turn":
+                                field = f"step={word//6+1} field={('xi','zi','xf','zf','x','z')[word%6]}"
+                            raise RuntimeError(f"{path.name} pass={attempt} {case} {field} differs")
                     offset = end
     offset = 0
     peak = 0
@@ -154,7 +171,7 @@ def main(work):
         else:
             check_turn(args, row)
     print(f"render max absolute component error={peak:.8g}")
-    print(f"{len(probes)} cases matched native dev on both targets and modes")
+    print(f"{len(probes)} cases matched native dev twice on both targets and modes")
 
 
 if __name__ == "__main__":
