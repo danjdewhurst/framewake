@@ -153,6 +153,8 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Clock](engine/clock.blood) | Converts elapsed nanoseconds to whole ticks. Caps catch-up work and keeps the remaining time for the next call. |
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
 | [Game components](docs/components.md) | Attach game-defined values to entities. Visit live values in slot order and fork them alongside the world. |
+| [Sensors](docs/sensors.md) | Find moving actors that overlap during a tick. Filter by layer and read pairs in slot order. |
+| [Moving boxes](docs/sweep.md) | Test two moving boxes for positive overlap, including when they pass through each other between snapshots. |
 | [Navigation](docs/grid.md) | Find a shortest step for each actor towards a shared target on a grid. Wall edits invalidate old routes. |
 | [Sprite sheets](docs/sheets.md) | Select a frame by tick. Loop a sequence or hold its final frame. Clip, flip and blend it through the camera. |
 | [Schedule](engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
@@ -164,6 +166,14 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 Keep handles and schedules with the world that created them. Different worlds can issue identical handles. Supply changes in tick order, starting at zero. Within a tick, the last change to an entity wins. Stop before stepping if the batch fails.
 
 The world has two built-in layouts for stationary and moving entities. Serial and parallel steps share one movement function. Parallel steps wait for all workers before returning. A game can add a typed store for each extra component. Fork those stores with the world. World comparisons, checkpoints and archives exclude game-owned stores.
+
+### Find a collision between snapshots
+
+Run `blood run flight.pass.main --release`. Two aircraft are seven units apart at boundary 3. At boundary 4 they have passed each other. Neither snapshot shows a collision.
+
+The [example](example/pass.blood) checks the whole path during tick 3. The original aircraft overlap. A branch changes the first aircraft's vertical velocity so their corners just touch. The original flight remains available.
+
+Set velocities before scanning and check that the scan succeeded before using the pairs. The sensors report overlaps. Game code decides how to respond. For one actor sliding against static platforms, use [platform motion](engine/platform.blood).
 
 ### Try a code change without restarting
 
@@ -179,6 +189,7 @@ blood lint
 blood test --engine native
 blood run crossing.main --release
 blood run flight.rewind.main --release
+blood run flight.pass.main --release
 BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS=4 blood test --engine native --release
 BLOOD_THREADS=4 blood run movement.main --release
 ```
@@ -189,7 +200,7 @@ The [benchmark](bench/main.blood) compares the production step with a serial pac
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Game systems** — Extend the same repeatable simulation to moving obstacles and interactions between actors.
+- **Game systems** — Make it practical to scan thousands of moving actors within a frame. Compare every pair with a simple reference implementation.
 - **New projects** — Start an independent Blood game with local engine packages and a playable example. Run it headless or with a display.
 
 ## Contributing

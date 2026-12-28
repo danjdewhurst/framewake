@@ -1,0 +1,45 @@
+namespace framewake
+
+// Entry and exit times share a denominator on each axis.
+@derive(Copy)
+priv struct SweepWindow { enter: u64, leave: u64, scale: u64 }
+
+// Positive overlap requires gap - a_size < speed * t < gap + b_size.
+// Measure the gap between origins, including at the clamped endpoint.
+priv fn sweep_axis(a: i32, a_end: i32, a_size: i32, b: i32, b_end: i32, b_size: i32) -> Option<SweepWindow> {
+    let gap = b.to_i64() - a.to_i64()
+    let speed = gap - (b_end.to_i64() - a_end.to_i64())
+    let lo = gap - a_size.to_i64()
+    let hi = gap + b_size.to_i64()
+    if speed == 0 {
+        if lo >= 0 || hi <= 0 { return .None }
+        return .Some(SweepWindow { enter: 0, leave: 1, scale: 1 })
+    }
+
+    // Reverse the inequalities for negative speed and clip to one tick
+    // before converting to unsigned values.
+    let scale = if speed > 0 { speed } else { -speed }
+    let enter = std.num.max(0i64, if speed > 0 { lo } else { -hi })
+    let leave = std.num.min(scale, if speed > 0 { hi } else { -lo })
+    if enter >= leave { return .None }
+    .Some(SweepWindow { enter: enter.to_u64(), leave: leave.to_u64(), scale: scale.to_u64() })
+}
+
+/// Test positive area at any time as both origins travel in straight lines
+/// to position.plus(delta). A nonpositive dimension invalidates the query.
+pub fn swept_overlap(a: Solid, da: Vec2, b: Solid, db: Vec2) -> Option<bool> {
+    if a.size.x <= 0 || a.size.y <= 0 || b.size.x <= 0 || b.size.y <= 0 { return .None }
+    let p = a.position.plus(da)
+    let q = b.position.plus(db)
+    let .Some(x) = sweep_axis(a.position.x, p.x, a.size.x, b.position.x, q.x, b.size.x) else { return .Some(false) }
+    let .Some(y) = sweep_axis(a.position.y, p.y, a.size.y, b.position.y, q.y, b.size.y) else { return .Some(false) }
+
+    // Relative speed is at most 2^32 - 1. Each clipped numerator is
+    // at most its scale, so even the largest cross product fits in u64.
+    .Some(x.enter * y.scale < y.leave * x.scale && y.enter * x.scale < x.leave * y.scale)
+}
+
+/// Test positive area at the current positions.
+pub fn overlaps(a: Solid, b: Solid) -> Option<bool> {
+    swept_overlap(a, Vec2 {}, b, Vec2 {})
+}

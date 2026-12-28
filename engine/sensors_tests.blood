@@ -1,0 +1,136 @@
+namespace framewake
+
+// IDs are in spawn slot order. Use public lookups and the independent
+// quarter-tick sampler from sweep_tests for velocities in -1..=1.
+fn check_sensor_pairs(w: World, sensors: Components<Sensor>, ids: [Entity], pairs: [SensorPair]) {
+    let count = 0u64
+    for a in ids {
+        let .Some(sa) = sensors.get(w, a) else { continue }
+        let .Some(pa) = w.position(a) else { assert false; return }
+        for b in ids {
+            if b.slot <= a.slot { continue }
+            let .Some(sb) = sensors.get(w, b) else { continue }
+            if (sa.layer & sb.mask) == 0 || (sb.layer & sa.mask) == 0 { continue }
+            let .Some(pb) = w.position(b) else { assert false; return }
+            if quarter_overlap(Solid { position: pa, size: sa.size }, w.velocity(a) ?? Vec2 {},
+                               Solid { position: pb, size: sb.size }, w.velocity(b) ?? Vec2 {}) {
+                assert count < pairs.len()
+                assert pairs[count] == SensorPair { a, b }
+                count += 1
+            }
+        }
+    }
+    assert count == pairs.len()
+}
+
+test "sensor pairs match all pairs through table moves and parallel ticks" {
+    provide { std.tasks.PoolTasks } {
+        let w = World.new(8200)
+        let ids: Vec<Entity> = []
+        let sensors: Components<Sensor> = Components.new(w)
+        for i in 0u64..w.capacity() {
+            let p = Vec2 { x: (i % 7).to_i32(), y: (i % 5).to_i32() }
+            let v = Vec2 { x: (i % 3).to_i32() - 1, y: (i / 3 % 3).to_i32() - 1 }
+            let .Some(id) = w.spawn(p, .Some(v)) else { assert false; return }
+            if i % 199 == 0 || i == w.capacity() - 1 {
+                ids.push(id)
+                let size = Vec2 { x: 1 + (i % 2).to_i32(), y: 2 }
+                assert sensors.set(w, id, Sensor { size, layer: 1 + (i % 4).to_u32(), mask: (i % 8).to_u32() })
+            }
+        }
+        let parallel = w.fork()
+        let other = sensors.fork()
+        let q = SensorPairs.new(w, 1024)
+        let r = SensorPairs.new(parallel, 1024)
+        for tick in 0u64..12 {
+            let id = ids[tick % 6]
+            let v: Option<Vec2> = if tick < 6 { .None } else { .Some(Vec2 { x: 1 }) }
+            assert w.set_velocity(id, v) && parallel.set_velocity(id, v)
+            assert q.scan(w, sensors) && r.scan(parallel, other)
+            check_sensor_pairs(w, sensors, ids.view_of(), q.pairs())
+            assert q.pairs().len() == r.pairs().len()
+            for i in 0..q.pairs().len() { assert q.pairs()[i] == r.pairs()[i] }
+            w.step()
+            parallel.step_parallel()
+            assert w.difference(parallel) is .None
+        }
+    }
+}
+
+test "sensor pairs ignore stale sizes and require both masks after recycling" {
+    let w = World.new(2)
+    let sensors: Components<Sensor> = Components.new(w)
+    let q = SensorPairs.new(w, 1)
+    let .Some(old) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(b) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let size = Vec2 { x: 1, y: 1 }
+    assert sensors.set(w, old, Sensor { size: Vec2 {} })
+    assert sensors.set(w, b, Sensor { size, layer: 2, mask: 1 })
+    assert w.despawn(old)
+    assert q.scan(w, sensors) && q.pairs().len() == 0
+    let .Some(a) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    assert q.scan(w, sensors) && q.pairs().len() == 0
+    assert sensors.set(w, a, Sensor { size, mask: 1 })
+    assert q.scan(w, sensors) && q.pairs().len() == 0
+    assert sensors.set(w, a, Sensor { size, layer: 4 })
+    assert q.scan(w, sensors) && q.pairs().len() == 0
+    assert sensors.set(w, a, Sensor { size })
+    assert !sensors.remove(w, old)
+    assert q.scan(w, sensors) && q.pairs().len() == 1
+    assert q.pairs()[0] == SensorPair { a, b }
+}
+
+test "sensor pairs interpolate clamped endpoints and detect a mid-tick crossing" {
+    let w = World.new(3)
+    let sensors: Components<Sensor> = Components.new(w)
+    let q = SensorPairs.new(w, 1)
+    let hi = std.i32.MAX
+    let lo = std.i32.MIN
+    let .Some(a) = w.spawn(Vec2 { x: hi - 4, y: lo + 4 }, .Some(Vec2 { x: hi, y: -4 })) else { assert false; return }
+    let .Some(b) = w.spawn(Vec2 { x: hi, y: lo }, .Some(Vec2 { x: -4, y: 4 })) else { assert false; return }
+    let .Some(c) = w.spawn(Vec2 { x: hi, y: lo + 3 }, .None) else { assert false; return }
+    for id in [a, b, c] { assert sensors.set(w, id, Sensor { size: Vec2 { x: 1, y: 1 } }) }
+    assert q.scan(w, sensors) && q.pairs().len() == 1
+    assert q.pairs()[0] == SensorPair { a, b }
+    assert w.ticks() == 0
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn exercise_sensors(mut q: SensorPairs, w: World, mut sensors: Components<Sensor>, a: Entity, b: Entity, c: Entity) {
+    let unit = Sensor { size: Vec2 { x: 1, y: 1 } }
+    for _ in 0u64..128 {
+        assert q.scan(w, sensors) && q.pairs().len() == 1
+        assert q.pairs()[0] == SensorPair { a: b, b: c }
+        assert sensors.set(w, a, unit)
+        assert !q.scan(w, sensors)
+        assert q.pairs().len() == 1 && q.pairs()[0] == SensorPair { a: b, b: c }
+        assert sensors.remove(w, a)
+    }
+}
+
+test "sensor pairs use reserved buffers and keep complete results on failure" {
+    let empty = World.new(0)
+    let none: Components<Sensor> = Components.new(empty)
+    let zero = SensorPairs.new(empty, 0)
+    assert zero.scan(empty, none) && zero.pairs().len() == 0
+    let w = World.new(3)
+    let sensors: Components<Sensor> = Components.new(w)
+    let q = SensorPairs.new(w, 1)
+    let no_room = SensorPairs.new(w, 0)
+    let .Some(a) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(b) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(c) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let unit = Sensor { size: Vec2 { x: 1, y: 1 } }
+    assert sensors.set(w, b, unit) && no_room.scan(w, sensors)
+    assert sensors.set(w, c, unit) && !no_room.scan(w, sensors)
+    assert no_room.pairs().len() == 0
+    exercise_sensors(mut q, w, mut sensors, a, b, c)
+    assert !q.scan(w, none) && !q.scan(empty, none)
+    for size in [Vec2 { x: 1 }, Vec2 { x: -1, y: 1 }] {
+        assert sensors.set(w, a, Sensor { size, mask: 0 })
+        assert !q.scan(w, sensors)
+        assert q.pairs().len() == 1 && q.pairs()[0] == SensorPair { a: b, b: c }
+    }
+    assert sensors.remove(w, a) && sensors.remove(w, c)
+    assert q.scan(w, sensors) && q.pairs().len() == 0
+}

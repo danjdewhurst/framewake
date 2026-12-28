@@ -1,0 +1,37 @@
+namespace flight.pass
+
+// Two aircraft are apart in both snapshots. Did they cross in between?
+pub fn main() -> u8 {
+    let w = framewake.World.new(2)
+    let .Some(a) = w.spawn(framewake.Vec2 {}, .Some(framewake.Vec2 { x: 12 })) else { return 1 }
+    let .Some(b) = w.spawn(framewake.Vec2 { x: 52 }, .Some(framewake.Vec2 { x: -3 })) else { return 1 }
+    let sensors: framewake.Components<framewake.Sensor> = framewake.Components.new(w)
+    let size = framewake.Vec2 { x: 2, y: 2 }
+    if !sensors.set(w, a, framewake.Sensor { size, layer: 1, mask: 2 }) ||
+       !sensors.set(w, b, framewake.Sensor { size, layer: 2, mask: 1 }) { return 1 }
+
+    let hits = framewake.SensorPairs.new(w, 1)
+    for _ in 0u64..3 {
+        if !hits.scan(w, sensors) || hits.pairs().len() != 0 { return 1 }
+        w.step()
+    }
+
+    // At boundary 3 the aircraft are at x=36 and x=43. In the trial,
+    // turn up just enough to pass the other aircraft at the corner.
+    let trial = w.fork()
+    let other = sensors.fork()
+    if !trial.set_velocity(a, .Some(framewake.Vec2 { x: 12, y: -6 })) { return 1 }
+    if !hits.scan(w, sensors) || hits.pairs().len() != 1 ||
+       hits.pairs()[0] != (framewake.SensorPair { a, b }) { return 1 }
+    if !hits.scan(trial, other) || hits.pairs().len() != 0 { return 1 }
+    w.step()
+    trial.step()
+    if w.position(a) != .Some(framewake.Vec2 { x: 48 }) ||
+       w.position(b) != .Some(framewake.Vec2 { x: 40 }) ||
+       trial.position(a) != .Some(framewake.Vec2 { x: 48, y: -6 }) { return 1 }
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.write_out("Tick 3 | original crossed | trial clear\n") ?? return 2
+        std.sys.Stdio.write_out("Boundary 4 | original x=48 and x=40 | trial y=-6\n") ?? return 2
+    }
+    0
+}
