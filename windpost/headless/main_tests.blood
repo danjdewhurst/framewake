@@ -127,3 +127,48 @@ test "input accepts exactly the edit limit even on a single tick" {
     args.push("1")
     assert (try revise([framewake.Buttons {}], args)) is .Err(_)
 }
+
+test "a grace trial keeps the original map and every input after the fall" {
+    provide { std.sys.MemFs } {
+        let map = command(["generate", "42"])?
+        let keys = command(["demo"])?
+        std.sys.Fs.write("/map", map)?
+        std.sys.Fs.write("/keys", keys)?
+        let original = command(["route", "/map", "/keys"])?
+        std.sys.Fs.write("/original", original)?
+        std.sys.Fs.write("/trial", command(["tune", "/original", "grace", "5"])?)?
+        assert command(["map", "/trial"])? == map
+        assert command(["keys", "/trial"])? == keys
+        assert command(["tune", "/trial", "grace", "3"])? == original
+        assert command(["rules", "/trial"])? == std.bytes.of_str("speed 2\ngravity 1\njump_speed 9\ngrace 5\nbuffer 4\n")
+        let summary = command(["compare", "/original", "/trial"])?
+        let .Ok(report) = try summary.into_str() else { assert false; return }
+        assert report.contains("First difference at boundary 47: Field.Grace.")
+        assert report.contains("Original: Status.Fell at boundary 60, stamps 0/6")
+        assert report.contains("Trial: Status.Delivered at boundary 583, stamps 6/6")
+        let pose = command(["inspect", "/trial", "52"])?
+        let .Ok(text) = try pose.into_str() else { assert false; return }
+        assert text.contains("jumped true")
+        assert (try command(["frame", "/original", "583"])) is .Err(_)
+        assert command(["frame", "/trial", "583"])?.len() > 0
+    }
+}
+
+test "routes replay their own short tapes even when the map and rules match" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/map", command(["generate", "42"])?)?
+        std.sys.write_text("/keys", "55550000\r\n")?
+        std.sys.Fs.write("/short", command(["route", "/map", "/keys"])?)?
+        assert command(["keys", "/short"])? == std.bytes.of_str("55550000\n")
+        assert command(["inspect", "/short", "8"])? == command(["inspect", "/map", "8", "/keys"])?
+        assert command(["frame", "/short", "5"])? == command(["frame", "/map", "5", "/keys"])?
+        assert (try command(["inspect", "/short", "9"])) is .Err(_)
+        std.sys.write_text("/keys", "")?
+        std.sys.Fs.write("/empty", command(["route", "/map", "/keys"])?)?
+        let summary = command(["compare", "/short", "/empty"])?
+        let .Ok(report) = try summary.into_str() else { assert false; return }
+        assert report.contains("Compared boundaries 0 through 0. Courier and stamps match.")
+        assert report.contains("Original: Status.Running at boundary 8")
+        assert report.contains("Trial: Status.Running at boundary 0")
+    }
+}

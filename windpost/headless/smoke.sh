@@ -24,6 +24,7 @@ reject() {
 for flag in --help -h; do
     success "$flag" >"$tmp/help"
     grep -Fxq 'usage: post' "$tmp/help"
+    grep -Fq 'post tune ROUTE NAME VALUE' "$tmp/help"
     grep -Fq 'post compare ORIGINAL TRIAL' "$tmp/help"
 done
 reject --help demo
@@ -68,6 +69,83 @@ cmp "$a" "$tmp/restored"
 success paint "$a" 3 10 0 9 10 1 3 10 1 >"$tmp/batch"
 success paint "$b" 3 10 1 >"$tmp/single"
 cmp "$tmp/batch" "$tmp/single"
+
+original=$tmp/original-route
+trial=$tmp/trial-route
+success route "$a" "$keys" >"$original"
+success tune "$original" grace 5 >"$trial"
+success compare "$original" "$trial" >"$report"
+grep -Fq 'Compared boundaries 0 through 60. First difference at boundary 47: Field.Grace.' "$report"
+grep -Fq 'Original: Status.Fell at boundary 60, stamps 0/6' "$report"
+grep -Fq 'Trial: Status.Delivered at boundary 583, stamps 6/6' "$report"
+success inspect "$original" 52 >"$report"
+grep -Fq 'jumped false' "$report"
+success inspect "$trial" 52 >"$report"
+grep -Fq 'jumped true' "$report"
+success frame "$trial" 583 >"$tmp/delivery"
+dd if="$tmp/delivery" bs=1 count=26 2>/dev/null | cmp - "$tmp/png-header"
+success map "$trial" >"$tmp/extracted-map"
+success keys "$trial" >"$tmp/extracted-keys"
+cmp "$a" "$tmp/extracted-map"
+cmp "$keys" "$tmp/extracted-keys"
+success tune "$trial" grace 3 >"$tmp/restored"
+cmp "$original" "$tmp/restored"
+success tune "$trial" gravity 16 grace 120 jump_speed 32 buffer 0 speed 1 >"$tmp/custom"
+success rules "$tmp/custom" >"$report"
+printf 'speed 1\ngravity 16\njump_speed 32\ngrace 120\nbuffer 0\n' | cmp - "$report"
+success tune "$tmp/custom" speed 16 >"$tmp/fast"
+success rules "$tmp/fast" >"$report"
+printf 'speed 16\ngravity 16\njump_speed 32\ngrace 120\nbuffer 0\n' | cmp - "$report"
+
+reject route "$a"
+reject route "$original" "$keys"
+reject tune "$original"
+reject tune "$original" grace
+reject tune "$original" grace 5 gravity 2 grace 3
+reject tune "$original" speed 1 jump-speed 9
+reject tune "$original" speed 0
+reject tune "$original" gravity 17
+reject tune "$original" jump_speed 33
+reject tune "$original" grace 121
+reject tune "$original" grace 5 buffer 121
+reject tune "$original" grace -1
+reject tune "$original" grace 5 speed 4294967298
+reject tune "$original" buffer 4294967300
+reject tune "$original" grace 18446744073709551616
+reject rules "$a"
+reject map /dev/null
+reject inspect "$original" 0 "$keys"
+reject frame "$trial" 0 "$keys"
+reject compare "$original" "$a"
+reject compare "$a" "$trial"
+reject compare "$original" "$trial" "$keys"
+reject compare "$a" "$trial" "$keys" "$keys"
+
+bad=$tmp/bad-route
+printf FWPR >"$bad"
+reject inspect "$bad" 0
+cp "$original" "$bad"
+printf '\002' | dd of="$bad" bs=1 seek=4 conv=notrunc 2>/dev/null
+reject rules "$bad"
+reject compare "$original" "$bad"
+cp "$original" "$bad"
+printf '8' | dd of="$bad" bs=1 seek=$((3648 + 582)) conv=notrunc 2>/dev/null
+reject keys "$bad"
+reject map "$bad"
+reject frame "$bad" 0
+reject tune "$bad" grace 5
+cp "$original" "$bad"
+printf '\n' >>"$bad"
+reject inspect "$bad" 0
+printf '%01800d\r\n' 0 >"$tmp/full"
+success route "$a" "$tmp/full" >"$bad"
+[ "$(wc -c <"$bad")" -eq 5448 ]
+success inspect "$bad" 1800 >"$report"
+grep -Fq 'Status.Late' "$report"
+printf '0' >>"$bad"
+reject inspect "$bad" 0
+reject rules "$bad"
+grep -q '5448 bytes' "$tmp/err"
 
 success input "$keys" 51 2 49 6 >"$tmp/early"
 success compare "$a" "$a" "$keys" "$tmp/early" >"$report"
