@@ -112,6 +112,12 @@ test "workshop bounds each stroke and never evicts older writes" {
     edits[0] = stroke(7, 0, 1)
     assert w.paint(edits.view_of()[..992]) && w.remaining() == 0
     assert !w.paint([stroke(1, 0, 5)]) && !w.load_map(w.original().map().serialize())
+    let .Some(route) = route_bytes(w.original(), demo()) else { assert false; return }
+    route[8] = 5
+    let before = w.trial().map().serialize()
+    assert !w.load_route(route) && w.remaining() == 0
+    assert w.trial().map().serialize() == before && w.trial().rules() == default_rules()
+    assert w.inputs().len == 0 && w.comparison() == Comparison.Matched { through: 0 }
     assert w.undo() && w.remaining() == 992
     assert !w.paint(edits.view_of()[..993]) && w.redo()
     for _ in 0u64..7 { assert w.undo() }
@@ -195,4 +201,33 @@ test "retuning preserves both sides of map history and the complete replacement 
     assert w.trial().map().serialize() == map.serialize() && w.trial().current().status == .Delivered
     assert w.original().rules() == heavy && w.original().current().status == .Fell
     assert w.original_inputs() == tape.view_of() && w.inputs() == replacement.view_of()
+}
+
+test "trial routes change rules and tape independently of terrain undo and redo" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let .Some(w) = Workshop.new(map.fork(), demo()) else { assert false; return }
+    let rules = framewake.Movement { grace: 5, ..default_rules() }
+    let .Some(level) = Run.start_with(map.fork(), rules) else { assert false; return }
+    let tape = demo()
+    tape.push(framewake.Buttons { left: true })
+    let .Some(same) = route_bytes(level, tape) else { assert false; return }
+    assert w.paint([stroke(2, 1, 1), stroke(3, 1, 1)])
+    let changed = w.trial().map().serialize()
+    let .Some(other) = route_bytes(w.trial(), []) else { assert false; return }
+    assert w.undo() && w.load_route(same) && w.can_redo() && !w.can_undo()
+    assert w.trial().rules() == rules && w.inputs() == tape.view_of()
+    assert w.trial().current().status == .Delivered && w.trial().end() == 583
+    assert w.redo() && w.trial().map().serialize() == changed
+    assert w.load_route(same) && w.remaining() == 8188
+    assert w.undo() && w.trial().map().serialize() == changed
+    assert w.trial().rules() == rules && w.inputs() == tape.view_of()
+    assert w.load_route(other) && w.can_undo() && w.can_redo() && w.remaining() == 8190
+    assert w.redo() && w.trial().map().serialize() == map.serialize()
+    assert w.trial().rules() == default_rules() && w.inputs().len == 0
+    assert w.original().current().status == .Fell && w.original_inputs() == demo().view_of()
+    let .Some(fresh) = Workshop.from_route(same) else { assert false; return }
+    assert !fresh.can_undo() && !fresh.can_redo() && fresh.remaining() == 8192
+    assert fresh.comparison() == Comparison.Matched { through: 583 }
+    assert fresh.original_inputs() == tape.view_of() && fresh.inputs() == tape.view_of()
+    assert fresh.original().rules() == rules && fresh.trial().rules() == rules
 }

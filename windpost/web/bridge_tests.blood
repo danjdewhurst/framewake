@@ -155,3 +155,44 @@ test "clock retains debt and assets respect host buffer sizes" {
     assert sound(5, mut pcm) == -1 && sound(3, mut pcm[..1]) == -1 && pcm[0] == -1
     assert sound(3, mut pcm) == 24960 && pcm == postscene.clips()[3]
 }
+
+test "movement and route exports preserve committed snapshots during a take" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let values = Vec.filled(5, 99u8)
+    let bytes = Vec.filled(windpost.ROUTE_LIMIT, 99u8)
+    let out = Vec.filled(STATE_WORDS, -1i32)
+    assert rules(id, 0, mut values[..4]) == -1 && rules(id, 2, mut values) == -1
+    assert route(id, 1, mut bytes[..20]) == -1 && route(id, 3, mut bytes) == -1
+    assert values == Vec.filled(5, 99u8) && bytes == Vec.filled(windpost.ROUTE_LIMIT, 99u8)
+    assert !retune(0, 2, 1, 9, 5, 4) && rules(0, 1, mut values) == -1
+    assert rules(id, 0, mut values) == 5 && values.view_of() == [2u8, 1, 9, 3, 4]
+    assert retune(id, 2, 1, 9, 5, 4)
+    assert state(id, 1, 47, mut out) && out[9] == 5
+    assert out[18..30] == [60i32, 2, 583, 1, 0, 0, 8192, 60, 47, 8, 60, 14]
+    assert state(id, 1, 51, mut out) && out[15] == 6
+    assert state(id, 1, 52, mut out) && out[8] == 1
+    assert state(id, 1, 583, mut out) && out[32] == 63
+    assert route(id, 1, mut bytes) == 4231
+    let saved = bytes[..4231].to_vec()
+    assert take(id, 51) && sample(id, 6) && step(id)
+    assert rules(id, 2, mut values) == 5 && values.view_of() == [2u8, 1, 9, 5, 4]
+    assert route(id, 2, mut bytes) == 3700
+    assert !retune(id, 2, 1, 9, 3, 4) && !open_route(id, saved) && !load_route(id, saved)
+    assert finish(id, true) && route(id, 1, mut bytes) == 3700
+    assert state(id, 1, 52, mut out) && out[8] == 1
+    assert stroke(id, [9u8, 10, 1]) && undo(id)
+    let before = out.clone()
+    assert state(id, 1, 52, mut before)
+    let bad = saved.clone()
+    bad[4230] = 10
+    assert !open_route(id, bad) && !load_route(id, bad)
+    assert !retune(id, 258, 1, 9, 5, 4) && !retune(id, 2, 1, 9, 261, 4)
+    assert state(id, 1, 52, mut out) && out == before
+    assert load_route(id, saved) && redo(id) && open_route(id, saved)
+    assert !undo(id) && !redo(id)
+    for side in [0u32, 1] {
+        assert route(id, side, mut bytes) == 4231 && bytes[..4231] == saved.view_of()
+        assert state(id, side, 583, mut out) && out[26] == -1
+    }
+}

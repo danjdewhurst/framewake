@@ -38,6 +38,27 @@ pub fn open(id: u64, bytes: [u8], tape: [u8]) -> bool {
     }
 }
 
+@export("post_open_route")
+pub fn open_route(id: u64, bytes: [u8]) -> bool {
+    edit(id) { work =>
+        let .Some(next) = windpost.Workshop.from_route(bytes) else { return false }
+        work = move next
+        true
+    }
+}
+
+@export("post_load_route")
+pub fn load_route(id: u64, bytes: [u8]) -> bool {
+    edit(id) { work => work.load_route(bytes) }
+}
+
+@export("post_retune")
+pub fn retune(id: u64, speed: i32, gravity: i32, jump_speed: i32, grace: u32, buffer: u32) -> bool {
+    edit(id) { work =>
+        work.retune(framewake.Movement { speed, gravity, jump_speed, grace, buffer })
+    }
+}
+
 @export("post_seed")
 pub fn seed(id: u64, value: u64) -> bool {
     edit(id) { work =>
@@ -174,6 +195,23 @@ pub fn map(id: u64, side: u32, mut out: [u8]) -> i32 {
 @export("post_keys")
 pub fn keys(id: u64, side: u32, mut out: [u8]) -> i32 {
     selected<i32>(id, side) { _, _, inputs => copy_bytes(windpost.encode(inputs), mut out) } ?? -1
+}
+
+@export("post_rules")
+pub fn rules(id: u64, side: u32, mut out: [u8]) -> i32 {
+    selected<i32>(id, side) { _, run, _ =>
+        let r = run.rules()
+        copy_bytes([r.speed.to_u8(), r.gravity.to_u8(), r.jump_speed.to_u8(),
+                    r.grace.to_u8(), r.buffer.to_u8()], mut out)
+    } ?? -1
+}
+
+@export("post_route")
+pub fn route(id: u64, side: u32, mut out: [u8]) -> i32 {
+    selected<i32>(id, side) { _, run, inputs =>
+        let .Some(bytes) = windpost.route_bytes(run, inputs) else { return -1 }
+        copy_bytes(bytes, mut out)
+    } ?? -1
 }
 
 @export("post_paint")

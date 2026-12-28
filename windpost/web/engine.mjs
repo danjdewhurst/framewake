@@ -1,5 +1,6 @@
 export const WIDTH = 432, HEIGHT = 240, CELL = 16, COLUMNS = 80, ROWS = 15, SCROLL = 848
 export const MAP_BYTES = 3636, LIMIT = 1800, SAMPLE_RATE = 48000
+export const ROUTE_LIMIT = 12 + MAP_BYTES + LIMIT
 const STATE_WORDS = 33
 
 // One instance owns one workshop. All transfers fit in the frame buffer.
@@ -59,6 +60,25 @@ export async function createWorkshop(wasm) {
         },
         map(side) { return read(side, api.post_map, MAP_BYTES) },
         keys(side) { return read(side, api.post_keys, LIMIT) },
+        rules(side) {
+            const [speed, gravity, jump_speed, grace, buffer] = read(side, api.post_rules, 5)
+            return {speed, gravity, jump_speed, grace, buffer}
+        },
+        retune(rules) {
+            if (!rules || typeof rules !== "object" || Array.isArray(rules) || ArrayBuffer.isView(rules)) return false
+            const {speed, gravity, jump_speed, grace, buffer} = rules
+            const values = [speed, gravity, jump_speed, grace, buffer]
+            return values.every(n => valid(n, 255)) && !!api.post_retune(id, ...values)
+        },
+        route(side) { return read(side, api.post_route, ROUTE_LIMIT) },
+        openRoute(data) {
+            const size = copy(data, ROUTE_LIMIT)
+            return size > 0 && !!api.post_open_route(id, scratch, size)
+        },
+        loadRoute(data) {
+            const size = copy(data, ROUTE_LIMIT)
+            return size > 0 && !!api.post_load_route(id, scratch, size)
+        },
         open(map, keys) {
             if (copy(map, MAP_BYTES) !== MAP_BYTES) return false
             const size = copy(keys, LIMIT + 2, MAP_BYTES)
