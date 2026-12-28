@@ -189,6 +189,10 @@ Unused inputs after a fall or delivery add no time.
 
 ## Change the courier and sound
 
+In the offline workshop, choose [Open → Art & sound](web/README.md#preview-art-and-sound).
+Preview the sheet and hear an effect before you apply them to both
+routes. Choose **Save → Art & sound** for a pack you can use on Linux.
+
 Keep the route from [Repair the route](#repair-the-route). Apply the
 Dusk pack to the same jump. The cap turns plum and the effects get softer.
 Omit `--assets` to go back to the original.

@@ -35,7 +35,7 @@ Choose **First difference** to see the courier lose support at boundary 47. At b
 
 [Workshop guide](windpost/web/README.md) · [Touch layout](docs/windpost-touch.png) · [Linux player](windpost/player/README.md) · [Command-line tools](windpost/README.md)
 
-From source, [swap the courier and effects](windpost/README.md#change-the-courier-and-sound) without changing either route. Windpost and Tidewatch share the [Blood asset package](docs/assets.md). Each game defines its own sprite layout and sound bank.
+In a workshop built from source, choose [Open → Art & sound](windpost/web/README.md#preview-art-and-sound). Preview **Dusk** or try your own courier sheet and effects without changing either route. Windpost and Tidewatch share the [Blood asset package](docs/assets.md). Each game defines its own sprite layout and sound bank.
 
 Start from the original demo and choose **Rules → Set grace to 5**. [Inspect tick 51](windpost/web/README.md#inspect-a-jump) to see why the same press now works. **Save → Route** keeps the map, movement rules and full recording together. [Replay the file](windpost/route.md) with the command-line tool or the Linux player.
 

@@ -20,6 +20,29 @@ Open `target/windpost.html` in a current WebAssembly browser. The default
 output replaces an earlier generated page. Pass an unused path to the
 builder to write a separate copy.
 
+## Preview art and sound
+
+Choose **Open → Art & sound**. The game pauses at the current boundary.
+Try **Dusk** for a plum cap and softer effects. Choose **Jump**, **Stamp**,
+**Fall**, **Delivery** or **Tile** and press the play button to hear the
+effect. This preview works even if game sound is off.
+
+![Dusk courier sheet, effect waveform and file controls](../../docs/windpost-art.png)
+
+**Save PNG** and **Save WAV** export the preview. Edit a file in another
+tool, then use **Open PNG** or **Open WAV** to check it here. The image
+must have ten 24 × 24 cells in one row. Use a noninterlaced RGB8 or
+RGBA8 PNG without tRNS. Each effect accepts a mono 48 kHz PCM16 WAV
+of 1 to 24,960 samples. Each file can be at most 1 MiB. To replace
+everything at once, choose **Open pack** and select a Windpost `.wpap`.
+
+An invalid file leaves the preview intact. **Cancel**, the close button
+or Escape discards all pending changes. **Apply to both** replaces the
+art and effects for Original and Trial. It keeps the current side,
+boundary, routes and undo history. Terrain undo does not change packs.
+To keep an existing custom pack for later, choose **Save → Art & sound**
+before editing. Select **Day** and apply to restore the built-in defaults.
+
 ## Use a different pack
 
 After building the module above, bundle [a Windpost pack](../README.md#change-the-courier-and-sound)
@@ -38,8 +61,11 @@ the daytime palette and original effects.
 
 In JavaScript, `game.assets()` returns a copy of the current WPAP bytes.
 `game.loadAssets(bytes)` accepts a `Uint8Array` and returns false on
-invalid data. A successful load keeps both routes and edit histories.
-Read fresh pixels and sound buffers after loading.
+invalid data. Use `preset("day")` or `preset("dusk")` for a built-in pack.
+`atlas()` and `effect(index)` return PNG and WAV bytes. `loadAtlas(bytes)`
+and `loadEffect(index, bytes)` validate replacements. Indices 0–4 are
+jump, stamp, fall, delivery and tile. Each successful load keeps both
+routes and edit histories. Read fresh pixels and sound buffers after loading.
 
 ## Try three repairs
 
@@ -135,11 +161,13 @@ After a pause, choose Play or press P before using movement controls again.
 
 Changes stay in memory. Save before closing the page or choosing **New**.
 
-- **Save → Offline workshop** downloads both maps, both sets of rules, both input files, the
+- **Save → Offline workshop** downloads the applied art and sounds, both maps, both sets of rules, both input files, the
   active side and the boundary in one HTML file. Open it directly to
   continue. If the maps differ, one undo returns to the original terrain.
   Individual earlier strokes, the spare inputs and rules, overlays and the
   camera position are omitted.
+- **Save → Art & sound** downloads the active pack for use in another
+  workshop or with [the Linux player](../player/README.md#art-and-sound).
 - **Save → Route** downloads the selected map, rules and full recording
   together in a `.fwpr` file. Use it with `post explain FILE 51` or
   [`windpost-player --route FILE --at 51`](../player/README.md).

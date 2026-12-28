@@ -109,6 +109,13 @@ file. Rebuilding replaces the generated page.
 
 ## Swap the art and sound
 
+In the browser, choose **Open → Art & sound**. Preview **Dusk** and play
+one effect. Try **Open PNG**, **Open WAV** or **Open pack**. Cancel to
+discard the preview. **Apply to both** updates the sheet and effects at
+the current boundary. It preserves both routes and the edit history.
+**Save → Art & sound** exports the current pack. A saved workshop includes
+the pack. A saved route does not.
+
 After building `target/post` and the browser module, try another pack.
 Keep the files from the earlier exercises. Dusk gives the courier a
 plum cap and softens all five effects. Both routes keep the same inputs
