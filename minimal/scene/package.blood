@@ -1,0 +1,5 @@
+Package {
+    name: "motescene"
+    deps: [Dep { name: "framewake" }, Dep { name: "mote" }, Dep { name: "draw" }]
+    caps: []
+}
