@@ -1,0 +1,95 @@
+import assert from "node:assert/strict"
+import {execFileSync} from "node:child_process"
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
+import {tmpdir} from "node:os"
+import {join, resolve} from "node:path"
+import {fileURLToPath} from "node:url"
+import {createMotion} from "./engine.mjs"
+
+const target = fileURLToPath(new URL("../../target/", import.meta.url))
+const binary = resolve(process.argv[2] ?? join(target, "motion"))
+const {open, retry, compare} = await createMotion(readFileSync(join(target, "motion.wasm")))
+const root = mkdtempSync(join(tmpdir(), "motion-"))
+
+function run(...args) {
+    return execFileSync(binary, args.map(String), {cwd: root, encoding: "utf8", timeout: 5000})
+}
+
+function load(name) {
+    return readFileSync(join(root, name))
+}
+
+function inspect(name, report) {
+    const {bytes, poses, ...metadata} = report
+    assert.equal(bytes.constructor, Uint8Array)
+    assert.deepEqual(bytes, new Uint8Array(load(name)))
+    assert.equal(poses.length, metadata.ticks + 1)
+    for (const [i, pose] of poses.entries()) {
+        assert.deepEqual({...metadata, ...pose}, JSON.parse(run("--inspect", name, i)))
+    }
+    assert.deepEqual(structuredClone(report), report)
+}
+
+try {
+    run("--record", "original")
+    const input = load("original")
+    const original = open(input)
+    input.fill(0)
+    inspect("original", original)
+    const saved = structuredClone(original)
+    const {bytes, ticks} = original
+
+    run("--retry", "original", "grace", 1, "trial")
+    const trial = retry(bytes, "grace", 1)
+    inspect("trial", trial)
+    const savedTrial = structuredClone(trial)
+    run("--retry", "original", "buffer", 0xffffffff, "buffered")
+    inspect("buffered", retry(bytes, "buffer", 0xffffffff))
+    assert.deepEqual(retry(trial.bytes, "grace", 0), original)
+
+    // Keep only the spawn to exercise a run with no outgoing decisions.
+    const inputs = 52 + load("original").readUInt32LE(8)
+    const poses = inputs + ticks
+    const spawn = Buffer.concat([bytes.subarray(0, inputs), bytes.subarray(poses, poses + 25)])
+    spawn.writeUInt32LE(0, 12)
+    writeFileSync(join(root, "spawn"), spawn)
+    inspect("spawn", open(spawn))
+    for (const [a, b] of [["original", "trial"], ["trial", "trial"], ["buffered", "original"],
+        ["original", "spawn"], ["spawn", "trial"]]) {
+        assert.deepEqual(compare(load(a), load(b)), JSON.parse(run("--compare", a, b)))
+    }
+
+    for (const bad of [null, [], "FWMR", bytes.buffer, new Int8Array(bytes), new Uint8Array(),
+        new Uint8Array(1_132_722), bytes.subarray(1), bytes.subarray(0, -1), Buffer.concat([bytes, Buffer.of(0)])]) {
+        assert.throws(() => open(bad))
+        assert.throws(() => retry(bad, "grace", 1))
+        assert.throws(() => compare(bytes, bad))
+        assert.throws(() => compare(bad, bytes))
+    }
+    for (const n of [-1, 0x100000000, 1.5, NaN, Infinity, "1", true, null, 1n])
+        assert.throws(() => retry(bytes, "buffer", n), RangeError)
+    for (const rule of [0, 1, "jump", ["buffer"], null])
+        assert.throws(() => retry(bytes, rule, 0), RangeError)
+    assert.throws(() => open(bytes, 0), RangeError)
+    assert.throws(() => retry(bytes, "grace", 1, 2), RangeError)
+    assert.throws(() => compare(bytes, bytes, bytes), RangeError)
+
+    for (const [boundary, offset, bit, field] of [
+        [0, 0, 1, "position.x"], [12, 24, 4, "wall"], [ticks, 20, 1, "pending"]
+    ]) {
+        const corrupt = bytes.slice()
+        corrupt[poses + 25 * boundary + offset] ^= bit
+        const error = {message: `Replay differs at boundary ${boundary} in ${field}.`}
+        assert.throws(() => open(corrupt), error)
+        assert.throws(() => retry(corrupt, "grace", 1), error)
+        assert.throws(() => compare(bytes, corrupt), error)
+        assert.throws(() => compare(corrupt, bytes), error)
+        corrupt[corrupt.length - 1] |= 16
+        assert.throws(() => open(corrupt), /Invalid movement recording/)
+    }
+    assert.deepEqual(original, saved)
+    assert.deepEqual(trial, savedTrial)
+    assert.deepEqual(open(load("original")), saved)
+} finally {
+    rmSync(root, {recursive: true, force: true})
+}

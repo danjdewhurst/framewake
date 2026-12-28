@@ -1,0 +1,87 @@
+namespace motionweb
+
+priv fn field_id(field: framewake.MovementField) -> i32 {
+    match field {
+        .PositionX => 0, .PositionY => 1, .VelocityX => 2, .VelocityY => 3
+        .Grounded => 4, .Ceiling => 5, .Wall => 6, .Jumped => 7
+        .Grace => 8, .Pending => 9
+    }
+}
+
+// Check capacity for the entire result before publishing even the header.
+@export("motion_check")
+pub fn check(bytes: [u8], mut out: [i32]) -> i32 {
+    if out.len < 2 { return -1 }
+    match framewake.MovementRecording.verify(bytes) {
+        .Invalid => -1
+        .Diverged { boundary, field } => {
+            out[0] = boundary.to_i32()
+            out[1] = field_id(field)
+            0
+        }
+        .Verified { recording } => {
+            let traces = recording.run().traces()
+            if out.len < 2 + 5 * traces.len { return -1 }
+            out[0] = traces.len.to_i32()
+            out[1] = 0
+            for i in 0u64..traces.len {
+                let trace = traces[i]
+                let at = 2 + 5 * i
+                out[at] = match trace.support {
+                    .Unsupported => 0, .Ground => 1, .Grace => 2
+                }
+                out[at + 1] = match trace.jump {
+                    .None => 0, .Press => 1, .Buffer => 2
+                }
+                out[at + 2] = trace.requested.x
+                out[at + 3] = trace.requested.y
+                out[at + 4] = if trace.walked_off { 1 } else { 0 }
+            }
+            1
+        }
+    }
+}
+
+priv fn verified(bytes: [u8]) -> Option<framewake.MovementRecording> {
+    let .Verified { recording } = framewake.MovementRecording.verify(bytes) else { return .None }
+    .Some(move recording)
+}
+
+@export("motion_retry")
+pub fn retry(bytes: [u8], rule: u32, ticks: u32, mut out: [u8]) -> i32 {
+    let .Some(source) = verified(bytes) else { return -1 }
+    let rules = source.rules()
+    match rule {
+        0 => { rules.grace = ticks }
+        1 => { rules.buffer = ticks }
+        _ => { return -1 }
+    }
+    let .Some(next) = source.retry(rules) else { return -1 }
+    let data = next.serialize()
+    if out.len < data.len() { return -1 }
+    for i in 0u64..data.len() { out[i] = data[i] }
+    data.len().to_i32()
+}
+
+@export("motion_compare")
+pub fn compare(left: [u8], right: [u8], mut out: [i32]) -> i32 {
+    if out.len < 7 { return -1 }
+    let .Some(a) = verified(left) else { return -1 }
+    let .Some(b) = verified(right) else { return -1 }
+    let report = a.run().compare(b.run())
+    out[0] = report.common_through.to_i32()
+    out[1] = report.unmatched_a.to_i32()
+    out[2] = report.unmatched_b.to_i32()
+    if report.differences is .Some(diff) {
+        out[3] = diff.count.to_i32()
+        out[4] = diff.first.to_i32()
+        out[5] = diff.last.to_i32()
+        out[6] = field_id(diff.field)
+    } else {
+        out[3] = 0
+        out[4] = -1
+        out[5] = -1
+        out[6] = -1
+    }
+    1
+}
