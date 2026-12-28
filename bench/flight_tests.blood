@@ -6,6 +6,7 @@ test "the flight rejects missing, incomplete and blank paints" {
     assert fingerprint(mut frame) is .None
     frame[0] = 0xff123456
     assert fingerprint(mut frame) is .None
+    frame[0] = 0xff123456
     frame[1] = frame[0]
     assert fingerprint(mut frame) is .None
 }
