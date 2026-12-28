@@ -37,6 +37,33 @@ pub fn Assets.defaults() -> Option<Assets> {
     .Some(Assets { pack })
 }
 
+/// An alternate pack for the same route. Keep the outline, alpha and
+/// animation cells. Swap the teal cap and red scarf for plum and gold.
+pub fn Assets.dusk() -> Option<Assets> {
+    let pixels = courier_atlas()
+    for i in 0..pixels.len() {
+        let p = pixels[i]
+        if p == ink(0x0a9bb7, 255) { pixels[i] = ink(0xa445cb, 255) }
+        else if p == ink(0x1b5588, 255) { pixels[i] = ink(0x56257d, 255) }
+        else if p == ink(0x54e6e0, 255) { pixels[i] = ink(0xffa7ee, 255) }
+        else if p == ink(0xf82e39, 255) { pixels[i] = ink(0xffb328, 255) }
+        else if p == ink(0xa41e40, 255) { pixels[i] = ink(0xbf422b, 255) }
+        else if p == ink(0xb7d7ea, 255) { pixels[i] = ink(0xe2acba, 255) }
+    }
+    // Soften the effects without shifting any cues or extending a clip.
+    let bank = clips()
+    for i in 0..bank.len() {
+        let previous = 0i32
+        for j in 1..bank[i].len() - 1 {
+            let here = bank[i][j].to_i32()
+            bank[i][j] = ((previous + 2 * here + bank[i][j+1].to_i32()) / 8).to_i16()
+            previous = here
+        }
+    }
+    let pack = assets.Pack.new(wpap()?, move pixels, move bank)?
+    .Some(Assets { pack })
+}
+
 pub fn Assets.decode(bytes: [u8]) -> Option<Assets> {
     let pack = assets.Pack.decode(wpap()?, bytes)?
     .Some(Assets { pack })

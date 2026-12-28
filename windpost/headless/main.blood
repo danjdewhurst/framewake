@@ -270,8 +270,9 @@ priv fn load_assets(path: str) -> postscene.Assets needs { std.sys.Fs } fails { 
 
 priv fn asset_command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     let op = args[0]
-    if op == "pack" && args.len == 1 {
-        let .Some(bank) = postscene.Assets.defaults() else { fail Problem { message: "cannot build WPAP" } }
+    if op == "pack" && (args.len == 1 || (args.len == 2 && args[1] == "dusk")) {
+        let preset = if args.len == 1 { postscene.Assets.defaults() } else { postscene.Assets.dusk() }
+        let .Some(bank) = preset else { fail Problem { message: "cannot build WPAP" } }
         return bank.encode()
     }
     if (op == "atlas" || op == "check-assets") && args.len == 2 {
@@ -355,7 +356,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
   post audio MAP [INPUTS]
   post audio ROUTE
   post sound INDEX
-  post pack
+  post pack [dusk]
   post check-assets PACK
   post atlas PACK
   post effect PACK NAME

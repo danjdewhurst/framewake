@@ -258,6 +258,11 @@ test "WPAP edits affect only the selected replay media and leave the source pack
         assert command(["--assets", "/bank", "frame", "/map", "52", "/keys"])? == image
         assert command(["--assets", "/bank", "audio", "/map", "/keys"])? == audio
 
+        std.sys.Fs.write("/dusk", command(["pack", "dusk"])?)?
+        assert command(["check-assets", "/dusk"])? == command(["check-assets", "/bank"])?
+        assert command(["--assets", "/dusk", "frame", "/route", "52"])? != image
+        assert command(["--assets", "/dusk", "audio", "/route"])? != audio
+
         let .Some(sheet) = draw.encode_png(240, 24, Vec.filled<u32>(240*24, 0)) else { assert false; return }
         std.sys.Fs.write("/sheet", sheet)?
         std.sys.Fs.write("/clear", command(["set-atlas", "/bank", "/sheet"])?)?
