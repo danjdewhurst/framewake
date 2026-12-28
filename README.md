@@ -46,7 +46,9 @@ Both views draw the current pond. The log compares position and lit lanterns at 
 
 [Step details on a phone](docs/mote-step.png) · [Explain a step from the command line](minimal/README.md#explain-one-step)
 
-To compare two saved flights, open `far-lantern.mote`, choose **Save replay**, then choose **Compare file** and select the replay you saved. Choose **Step through**. At boundary 124 the spirit is at (272, 48) in both flights. The third lantern is lit only in the replay. Step back once to see where the flights agree. Only the original continues to 126. During a trial, **Trial → Compare** compares the new route with the original.
+To compare two saved flights, open `far-lantern.mote`, choose **Save replay**, then choose **Compare file** and select the replay you saved. Choose **Step through**. At boundary 124 the spirit is at (272, 48) in both flights. The third lantern is lit only in the replay. Choose **Split & rejoin**. The positions match at 124, but the lights differ through this last shared boundary. Only the original continues to 126. During a trial, **Trial → Compare** compares the new route with the original.
+
+[Find where two paths meet again](minimal/README.md#find-where-two-paths-meet-again) · [See a rejoin](docs/mote-rejoin.png)
 
 [Compare saved flights](docs/mote-pair.png) · [Step through two flights](docs/mote-stored.png) · [Compare a trial](docs/mote-trial-diff.png) · [Read the report in a terminal](minimal/README.md#compare-two-recordings)
 
