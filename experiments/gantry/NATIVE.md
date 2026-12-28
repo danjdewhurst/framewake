@@ -37,8 +37,9 @@ inputs even when the actor falls at 91.
   from the original controls. Grace ranges from zero to eight ticks.
 - **P** or the yellow button pauses and resumes. Focus loss pauses play.
   Drag the timeline or use **Left**, **Right**, **Home** and **End** to
-  inspect. Seeking ends live capture. Playback stops at the recorded end.
-  Press **P** there to replay from the beginning. **L** and **J** use the
+  inspect. Seeking pauses capture. At the playable end of a manual branch,
+  **P** resumes recording. At the end of a saved run or a completed trial,
+  **P** replays from the beginning. **L** and **J** use the
   original markers during a trial.
 - Drag the scene to orbit above or below the decks. Scroll to zoom.
   Double-click the scene to reset the camera. **Esc** exits.

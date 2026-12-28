@@ -93,6 +93,7 @@ static void tell(const char *message) {
 // Read through EOF, including one extra byte to reject oversized tapes.
 // Restrict the dialog-free path to ordinary files. Never truncate a save.
 static int load(const char *path) {
+    if (!path || !*path) return 0;
     uint8_t bytes[MAX_FILE+1];
     int fd=open(path,O_RDONLY|O_NONBLOCK|O_NOFOLLOW);
     if (fd<0) return 0;
@@ -106,6 +107,7 @@ static int load(const char *path) {
 }
 
 static int save(const char *path) {
+    if (!path || !*path) return 0;
     uint8_t bytes[MAX_FILE];
     int n=yard_save(yard,0,bytes,sizeof bytes);
     if (n<=0 || n>MAX_FILE) return 0;
@@ -119,8 +121,11 @@ static int view(void) {
     return yard_view(yard,v,64,tiles,207);
 }
 
-// Explicit cursor moves leave live mode. A paused recording resumes live
-// only if its cursor was untouched. P from inspection always replays.
+// A manual trial may continue from its playable tail after inspection.
+static int manual_tail(void) {
+    return v[61] && !v[2] && v[0]==v[24] && v[0]<LIMIT;
+}
+
 static int change(int op, int value) {
     if (value<0 || !yard_command(yard,op,value)) {
         tell("UNAVAILABLE AT THIS TICK");
@@ -133,6 +138,7 @@ static int change(int op, int value) {
 }
 
 static int toggle(void) {
+    if (!playing && manual_tail()) live=1;
     if (!playing && !live && v[0]==v[24]) {
         if (!v[24]) { tell("R NEW RUN OR C TAKE CONTROL"); return 1; }
         if (!change(SEEK,0)) return 0;
@@ -314,11 +320,14 @@ static int run(void) {
 
 // Use real SDL queuing and dispatch with a synthetic clock for tick assertions.
 static int send(Event event) {
+    // A synthetic window ID distinguishes our event from user input.
+    event.key.id=UINT32_MAX;
     CHECK(SDL_PushEvent(&event)==1);
     Event e;
     int seen=0;
     for (int i=0;i<256 && SDL_PollEvent(&e);i++) {
-        if (e.type==event.type) seen=1;
+        if (e.type!=event.type || e.key.id!=UINT32_MAX) continue;
+        seen=1;
         CHECK(dispatch(e));
     }
     return seen && !quit;
@@ -339,9 +348,17 @@ static int capture(const char *prefix, const char *name) {
     int scale=layout(width,height).scale;
     uint8_t *logo=pixels+4*((height-1-20*scale)*width+18*scale);
     CHECK(logo[0]>245 && logo[1]>210 && logo[2]<115);
-    int changed=0;
-    for (int i=0;i<width*height;i++) changed+=memcmp(pixels+4*i,pixels,3)!=0;
-    CHECK(changed>width*height/5);
+    if (!strcmp(name,"start")) {
+        // Check the courier and deck inside the scene. A working HUD over
+        // an otherwise clear framebuffer must fail even without a capture.
+        int orange=0, teal=0;
+        for (int y=130;y<574;y++) for (int x=340;x<941;x++) {
+            const uint8_t *rgb=pixels+4*((height-1-y)*width+x);
+            orange+=rgb[0]>=205 && rgb[1]<105 && rgb[2]<75;
+            teal+=rgb[0]<70 && rgb[1]>110 && rgb[1]>rgb[2]-25 && rgb[2]>75;
+        }
+        CHECK(orange>500 && teal>1000);
+    }
     if (!prefix) return 1;
     char path[4096];
     int len=snprintf(path,sizeof path,"%s-%s.ppm",prefix,name);
@@ -386,6 +403,7 @@ static int replay_rates(void) {
 
 static int probe(const char *prefix) {
     CHECK(width==1280 && height==720 && v[24]==91 && v[25]==1286 && !playing);
+    CHECK(!save(NULL) && !load(NULL));
     CHECK(capture(prefix,"start"));
     CHECK(press(I) && inspect && press(J) && v[0]==37 && v[33]==3);
     CHECK(capture(prefix,"miss"));
@@ -422,6 +440,10 @@ static int probe(const char *prefix) {
     CHECK(press(SPACE) && send((Event){.key={.type=KEYDOWN,.scan=SPACE,.repeat=1}}));
     CHECK(step() && v[31]==17 && step() && v[31]==1);
     CHECK(send((Event){.key={.type=KEYUP,.scan=W}}));
+    CHECK(press(LEFT) && !live && press(END) && v[0]==34);
+    CHECK(press(P) && live && step() && v[0]==35 && v[61]);
+    CHECK(press(BACKSPACE) && !v[27] && v[0]==32 && v[24]==91);
+    CHECK(press(C) && step() && step());
     CHECK(press(K) && v[24]==34 && !v[27] && !playing);
     CHECK(press(HOME) && press(P));
     budget=60;
