@@ -46,20 +46,26 @@ static void events(void) {
 
 // Read the completed software back buffer just before SDL presents it.
 static void (*present)(void *);
-static int expected_scale;
+static int expected_scale, presented;
 static void check_frame(void *r) {
+    ++presented;
     int (*read_pixels)(void *, const void *, U, void *, int) = dlsym(lib, "SDL_RenderReadPixels");
     int w = width * expected_scale + 24, h = height * expected_scale + 12;
     const int area[] = {0, 0, w, h};
-    U *frame = calloc((size_t)w * (size_t)h, sizeof(U));
-    assert(frame && read_pixels && read_pixels(r, area, ABGR8888, frame, w * 4) == 0);
+    // Read RGB bytes independently of the host's packed texture format.
+    const U rgb24 = 0x17101803;
+    uint8_t *frame = calloc((size_t)w * (size_t)h, 3);
+    assert(frame && read_pixels && read_pixels(r, area, rgb24, frame, w * 3) == 0);
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
             U expected = 0;
             if (x >= 12 && x < w - 12 && y >= 6 && y < h - 6) {
                 expected = pixels[(y - 6) / expected_scale * width + (x - 12) / expected_scale];
             }
-            assert((frame[y*w+x] & 0xffffff) == (expected & 0xffffff));
+            const uint8_t *rgb = frame + 3 * (y*w+x);
+            assert(rgb[0] == (expected & 255));
+            assert(rgb[1] == ((expected >> 8) & 255));
+            assert(rgb[2] == ((expected >> 16) & 255));
         }
     }
     free(frame);
@@ -90,7 +96,9 @@ static void resize(int w, int h) {
         get_scale(renderer, &sx, &sy);
         assert(sx == (float)scale && sy == (float)scale);
         expected_scale = scale;
+        presented = 0;
         assert(fw_present(pixels, n) == 0);
+        assert(presented == 1);
     }
     RenderPresent = present;
 }
