@@ -347,6 +347,8 @@ Set velocities before scanning and check that the scan succeeded before using th
 
 Run `blood run flight.ledges.main --release` to [jump through a ledge](docs/movement.md#jump-through-a-ledge). Compare the same 22 inputs over a gap and with a ledge above it. The example repeats the trial to verify the replay. The runner passes through the ledge from below, lands on it and jumps again. After landing back on the ledge, the runner steps off onto the far floor. The example checks all 23 boundaries and compares each controller update with its trace.
 
+[Try a shorter ledge](docs/movement.md#find-the-smallest-ledge-that-catches-the-runner) with `blood run flight.ledges.main --release -- --json 13 12`. The JSON report shows how a single pixel of overlap at boundary 12 lets the runner jump again. Change 13 to 12 to see what happens when the edges only touch.
+
 Run `blood run flight.terrain.main --release`. The runner loses support at boundary 12. The jump at tick 12 comes too late. The [example](example/terrain.blood) adds one floor tile at column 4, row 2 on a copy of the map and replays the same 20 inputs. The runner jumps and lands. Undo restores the fall. Redo restores the jump. The example checks the position and controller at all 21 boundaries and keeps the original map unchanged.
 
 [Tile maps](docs/tiles.md) use one grid for [sprite drawing](docs/draw-tiles.md) and collision. A tile can be passable decoration or an invisible wall. A [terrain archive](docs/tile-archive.md) saves the grid. Keep the atlas, game rules and recordings with it to reproduce a run.

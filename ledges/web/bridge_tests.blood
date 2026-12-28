@@ -1,0 +1,13 @@
+namespace ledgeweb
+
+test "a rejected edit or a short output leaves the previous comparison intact" {
+    let .Some(expected) = ledgetrial.compare(13, 12) else { assert false; return }
+    let bytes: [u8] = expected
+    let out = Vec.filled(bytes.len(), 0u8)
+    assert compare(13, 12, mut out) == bytes.len().to_i32()
+    assert std.bytes.cmp(out, bytes) == .Equal
+    assert compare(0, 12, mut out) == -1
+    assert compare(28, 19, mut out) == -1
+    assert compare(13, 12, mut out[..bytes.len() - 1]) == -1
+    assert std.bytes.cmp(out, bytes) == .Equal
+}

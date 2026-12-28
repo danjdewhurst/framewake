@@ -1,0 +1,6 @@
+Package {
+    name: "ledgeweb"
+    deps: [Dep { name: "ledgetrial" }]
+    caps: []
+    ffi: Ffi { symbols: ["ledge_*"] }
+}
