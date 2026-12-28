@@ -3,6 +3,7 @@ starter/.gitignore .gitignore
 scaffold/windpost.md README.md
 scaffold/windpost.in workspace.blood
 studio/bundle.mjs studio/bundle.mjs
+studio/movement.mjs studio/movement.mjs
 windpost/game/compare.blood windpost/game/compare.blood
 windpost/game/explain.blood windpost/game/explain.blood
 windpost/game/explain_tests.blood windpost/game/explain_tests.blood
@@ -50,5 +51,6 @@ windpost/web/pack.mjs windpost/web/pack.mjs
 windpost/web/package.blood windpost/web/package.blood
 windpost/web/parity.mjs windpost/web/parity.mjs
 windpost/web/play_test.py windpost/web/play_test.py
+windpost/web/rules.mjs windpost/web/rules.mjs
 windpost/web/test.mjs windpost/web/test.mjs
 windpost/web/workshop.css windpost/web/workshop.css

@@ -27,7 +27,7 @@ const html = template.replace("@@ENGINE@@", wasm.toString("base64"))
 savePage("target/crossing.html", html, destination)
 
 if (!recording) {
-    const modules = ["engine", "runtime", "project", "tracks", "inspector", "scene", "inputs", "editor"]
+    const modules = ["engine", "runtime", "project", "tracks", "movement", "inspector", "scene", "inputs", "editor"]
     const editor = read("editor.html")
         .replace("@@CSS@@", () => read("editor.css"))
         .replace("@@ENGINE@@", wasm.toString("base64"))

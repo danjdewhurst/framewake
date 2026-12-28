@@ -1,4 +1,4 @@
-// The bundle supplies the engine and packer in this module.
+// The bundle also supplies the engine, movement formatter, rule fields and packer.
 const $ = id => document.getElementById(id)
 const all = selector => Array.from(document.querySelectorAll(selector))
 const equal = (a, b) => a.length === b.length && a.every((n, i) => b[i] === n)
@@ -69,6 +69,18 @@ const fields = ["Position X", "Position Y", "Velocity X", "Velocity Y", "Ground 
     "Ceiling contact", "Wall contact", "Jump", "Grace", "Buffer", "Facing", "Stamps", "Status"]
 const names = ["Empty", "Grass", "Blooms", "Soil", "Rock", "Stamp"]
 const seedValid = value => typeof value === "string" && /^[0-9]{1,20}$/.test(value) && BigInt(value) < (1n << 64n)
+const sameRules = (a, b) => Object.keys(a).every(key => a[key] === b[key])
+
+function restore(w, data) {
+    if (![0, 1].includes(data.side) || !Number.isInteger(data.tick)) return false
+    if (Object.hasOwn(data, "aRoute") || Object.hasOwn(data, "bRoute")) {
+        return (data.seed === null || seedValid(data.seed)) &&
+            w.openRoute(decode(data.aRoute)) && w.loadRoute(decode(data.bRoute))
+    }
+    // The first workshop format stored only terrain and buttons.
+    return seedValid(data.seed) && w.open(decode(data.aMap), decode(data.aKeys)) &&
+        w.loadMap(decode(data.bMap)) && w.record(decode(data.bKeys))
+}
 
 async function start() {
     const module = $("wasm").textContent, code = $("code").textContent
@@ -76,12 +88,10 @@ async function start() {
     const w = await createWorkshop(decode(module))
     const sound = audioBank(w)
     const demo = w.keys(0)
-    let side = 1, tick = 46, seed = "42", previous = null
+    let side = 1, tick = 46, seed = "42", previous = null, previousRules = null
     const data = JSON.parse($("project").textContent)
     if (data !== null) {
-        if (!seedValid(data.seed) || ![0, 1].includes(data.side) || !Number.isInteger(data.tick) ||
-            !w.open(decode(data.aMap), decode(data.aKeys)) || !w.loadMap(decode(data.bMap)) ||
-            !w.record(decode(data.bKeys))) throw new Error("Cannot restore the saved workshop.")
+        if (!restore(w, data)) throw new Error("Cannot restore the saved workshop.")
         side = data.side
         tick = data.tick
         seed = data.seed
@@ -102,13 +112,14 @@ async function start() {
         if (brush) el.querySelector("canvas").getContext("2d").drawImage(atlas, (1 - brush) * CELL, 0)
         el.onclick = () => choose(brush)
     }
-    let state, maps, keys, demoKeys, markerKey
+    let state, maps, keys, rules, missedJump, markerKey
     let running = false, live = false, ready = false, from = 0, last = null, request = 0
-    let camera = 0, follow = true, flags = 0, editingKeys = false
+    let camera = 0, follow = true, flags = 0, tool = "terrain"
     let brush = 1, cursor = null, stroke = null, panPointer = null, timer
     const sources = new Map()
     const canEdit = () => side === 1 && !running
-    const canPaint = () => canEdit() && !editingKeys
+    const canPaint = () => canEdit() && tool === "terrain"
+    const showRules = ruleControls((key, value) => retune({...rules[1], [key]: value}))
     // FWTM v1. Blood validates the file before the host reads the frame numbers.
     const tile = (x, y) => maps[live ? 1 : side][36 + 3 * (y * COLUMNS + x)]
     function notice(message) {
@@ -118,13 +129,18 @@ async function start() {
         if (message) timer = setTimeout(() => { $("notice").hidden = true }, 3500)
     }
 
-    function refresh(rememberInputs = false) {
+    function refresh(remember = false) {
         w.resetClock()
         maps = [w.map(0), w.map(1)]
         const trial = w.keys(1)
-        if (rememberInputs && !equal(keys[1], trial)) previous = keys[1]
+        if (remember && !equal(keys[1], trial)) previous = keys[1]
         keys = [w.keys(0), trial]
-        demoKeys = equal(keys[1], demo)
+        const next = w.rules(1)
+        if (remember && !sameRules(rules[1], next)) previousRules = rules[1]
+        rules = [w.rules(0), next]
+        // Offer the demo repairs only when this trial still misses that ledge.
+        missedJump = equal(trial, demo) && w.state(1, 0).end === 60 &&
+            w.explain(1, 46).walked_off && w.explain(1, 51).jump === "none"
         tick = Math.min(tick, w.state(side, 0).end)
         markerKey = null
         draw()
@@ -174,7 +190,7 @@ async function start() {
         const target = $("target")
         const left = 9 * CELL - camera
         target.hidden = !canPaint() || stroke || left < 0 || left + CELL > WIDTH ||
-            tile(9, 10) !== 0 || !demoKeys || state.trialStatus === 1
+            tile(9, 10) !== 0 || !missedJump
         target.style.left = left / WIDTH * 100 + "%"
         if (canPaint() && cursor) {
             const {x, y} = cursor
@@ -201,8 +217,9 @@ async function start() {
 
     function mission() {
         const delivered = state.trialStatus === 1
-        $("mission").classList.toggle("done", delivered && !live)
-        $("seedName").textContent = "Seed " + seed
+        $("mission").classList.toggle("done", delivered && side === 1)
+        $("seedName").textContent = seed === null ? "Imported" :
+            side !== 0 && !equal(maps[0], maps[1]) ? "Edited map" : "Seed " + seed
         let heading, task, label, action
         if (live) {
             heading = state.status ? labels[state.status] : running ? "You have control" : ready ? "Ready to fly" : "Take paused"
@@ -222,19 +239,24 @@ async function start() {
             task = "The courier collected " + end.score + " of " + end.total + " stamps in " + end.end + " ticks."
             label = "Replay delivery"
             action = () => { seek(0, 1, true); toggle() }
-        } else if (editingKeys && demoKeys) {
+        } else if (tool === "rules" && missedJump && rules[1].grace < 5) {
+            heading = "Extend jump grace"
+            task = "The press at tick 51 comes too late. Try five extra ticks after leaving the ledge."
+            label = "Set grace to 5"
+            action = () => retune({...rules[1], grace: 5}, 51)
+        } else if (tool === "inputs" && missedJump && rules[1].grace >= 3) {
             heading = "Jump earlier"
             task = "Move the first jump from tick 51 to tick 49. Keep every tile in place."
             label = "Move jump to 49"
             action = () => changeInputs(() => w.revise(49, 6, 51, 2))
-        } else if (!editingKeys && !tile(9, 10) && demoKeys && state.trialStatus === 2 && state.trialEnd === 60) {
+        } else if (tool === "terrain" && !tile(9, 10) && missedJump) {
             heading = "Repair the ledge"
-            task = "The courier falls before the jump. Paint grass in the marked square to extend the island."
+            task = "The courier leaves the ledge too soon. Paint grass in the marked square to extend it."
             label = "Place grass"
             action = () => edit(() => w.stroke(Uint8Array.of(9, 10, 1)))
         } else {
             heading = "Reach the mailbox"
-            task = "Try a different jump or edit the islands. Keep the original for comparison."
+            task = "Change a jump, a movement rule or the terrain. Keep the original for comparison."
             label = "Replay trial"
             action = () => { seek(0, 1, true); if (state.end) toggle() }
         }
@@ -243,6 +265,37 @@ async function start() {
         $("hint").textContent = label
         $("hint").onclick = action
         $("hint").disabled = !live && running
+    }
+
+    function inspection() {
+        if (live) return
+        let title, detail = "", result = ""
+        if (running) title = "Pause to inspect a tick."
+        else if (tick === state.end) {
+            title = "Final boundary " + tick
+            detail = keys[side].length > tick ? "Remaining inputs were not played." : "No next tick."
+        } else {
+            const report = describeMovement(w.explain(side, tick))
+            title = report.title
+            detail = report.detail
+            result = report.result
+        }
+        $("stepTitle").textContent = title
+        $("decision").textContent = detail
+        $("destination").textContent = result
+        const next = $("nextPress")
+        let press = -1
+        // Only seek to jump presses that were actually consumed.
+        if (!running) {
+            for (let i = 0; i < state.end; ++i) {
+                if (i === tick || !(keys[side][i] & 4)) continue
+                if (press < 0) press = i
+                if (i > tick) { press = i; break }
+            }
+        }
+        next.hidden = press < 0
+        next.textContent = press < 0 ? "" : "Jump press · " + press
+        next.onclick = () => seek(press, side, true)
     }
 
     function comparison() {
@@ -261,7 +314,7 @@ async function start() {
     }
 
     function controls() {
-        for (const id of ["original", "trial", "newMap", "open", "save", "tilesTab", "keysTab"])
+        for (const id of ["original", "trial", "newMap", "open", "save", "tilesTab", "keysTab", "rulesTab"])
             $(id).disabled = live
         for (const id of ["liveLabel", "finish", "pad"]) $(id).hidden = !live
         document.body.classList.toggle("recording", live)
@@ -278,10 +331,11 @@ async function start() {
         pressed($("trial"), side !== 0)
         $("undo").disabled = !canEdit() || !state.canUndo
         $("redo").disabled = !canEdit() || !state.canRedo
-        $("terrain").hidden = editingKeys
-        $("inputs").hidden = !editingKeys
-        pressed($("tilesTab"), !editingKeys)
-        pressed($("keysTab"), editingKeys)
+        for (const [id, tab] of [["terrain", "tilesTab"], ["inputs", "keysTab"], ["rules", "rulesTab"]]) {
+            $(id).hidden = tool !== id
+            pressed($(tab), tool === id)
+        }
+        if (tool === "rules") showRules(rules[live ? 1 : side], rules[0], canEdit(), previousRules)
         for (const el of brushes) {
             pressed(el, Number(el.dataset.brush) === brush)
             el.disabled = !canEdit()
@@ -294,6 +348,7 @@ async function start() {
         markers()
         mission()
         comparison()
+        inspection()
     }
 
     function draw(advancing = false) {
@@ -324,7 +379,7 @@ async function start() {
         $("outcome").hidden = tick !== state.end || !state.status
         $("outcome").textContent = (state.status === 1 ? "Letter delivered!" : labels[state.status]) +
             " · " + state.score + "/" + state.total + " stamps"
-        if (editingKeys) {
+        if (tool === "inputs") {
             const available = state.input >= 0 && !state.status
             $("inputLabel").textContent = available ? "Recorded buttons at tick " + tick : "No next tick in this run"
             for (const el of masks) {
@@ -474,19 +529,20 @@ async function start() {
     }
     $("undo").onclick = () => edit(w.undo)
     $("redo").onclick = () => edit(w.redo)
-    function mode(inputs) {
+    function mode(next) {
         if (live) return
         cancelStroke()
-        editingKeys = inputs
+        tool = next
         draw()
     }
-    $("tilesTab").onclick = () => mode(false)
-    $("keysTab").onclick = () => mode(true)
+    $("tilesTab").onclick = () => mode("terrain")
+    $("keysTab").onclick = () => mode("inputs")
+    $("rulesTab").onclick = () => mode("rules")
     function choose(next) {
         if (!canEdit()) return
         if (stroke) cancelStroke()
         brush = next
-        editingKeys = false
+        tool = "terrain"
         draw()
     }
 
@@ -597,6 +653,20 @@ async function start() {
     $("previousKeys").onclick = () => changeInputs(() => w.record(previous))
     $("resetKeys").onclick = () => changeInputs(() => w.record(keys[0]))
 
+    function retune(next, at = tick) {
+        if (!canEdit()) return
+        cancelStroke()
+        if (!w.retune(next)) {
+            showRules(rules[1], rules[0], true, previousRules)
+            $("rulesNote").textContent = "Could not apply those rules. Both runs are intact."
+            return
+        }
+        tick = at
+        refresh(true)
+    }
+    $("previousRules").onclick = () => retune(previousRules)
+    $("resetRules").onclick = () => retune(rules[0])
+
     function take() {
         if (side !== 1 || state.status) return
         stop()
@@ -680,7 +750,7 @@ async function start() {
             return
         }
         if (e.code === "Tab") tabbing = true
-        if (document.querySelector("dialog[open]") || e.altKey) return
+        if (document.querySelector("dialog[open]") || e.altKey || e.target.matches?.("#ruleFields input")) return
         const code = e.code
         if (e.ctrlKey || e.metaKey) {
             if (!["KeyZ", "KeyY"].includes(code) || !canEdit()) return
@@ -731,7 +801,7 @@ async function start() {
     $("help").onclick = () => show("guide")
     $("license").onclick = () => show("notices")
     $("newMap").onclick = () => {
-        $("seed").value = seed
+        $("seed").value = seed ?? "42"
         $("seedError").textContent = ""
         show("create")
         $("seed").select()
@@ -746,13 +816,16 @@ async function start() {
             return
         }
         $("create").close()
+        resetWorkshop(BigInt(value).toString(), 46)
+    }
+    function resetWorkshop(source, at) {
         side = 1
         follow = true
-        seed = BigInt(value).toString()
-        tick = 46
-        editingKeys = false
+        seed = source
+        tick = at
+        tool = "terrain"
         brush = 1
-        previous = null
+        previous = previousRules = null
         flags = 0
         for (const id of ["grid", "boxes", "ghost"]) pressed($(id), false)
         notice("")
@@ -774,36 +847,49 @@ async function start() {
         $("importError").textContent = ""
         show("importer")
     }
-    function openFile(map) {
+    function openFile(kind, accept, limit, apply, error) {
         const token = ++read
         picker.value = ""
-        picker.accept = map ? ".fwtm" : ".keys,.txt"
+        picker.accept = accept
+        $("importError").textContent = ""
         picker.onchange = async () => {
             const file = picker.files[0]
             if (!file) return
             const current = () => read === token && importer.open
-            const error = map ? "Use a valid 3,636-byte Windpost map. Check available history space."
-                : "Use up to 1,800 digits from 0 to 7, with an optional final line break."
             try {
-                if (map ? file.size !== MAP_BYTES : file.size > LIMIT + 2) throw new Error(error)
+                if (file.size > limit) throw new Error(error)
                 const bytes = new Uint8Array(await file.arrayBuffer())
                 if (!current()) return
-                if (!(map ? w.loadMap(bytes) : w.record(bytes))) throw new Error(error)
+                if (!apply(bytes)) throw new Error(error)
             } catch {
-                if (current()) $("importError").textContent = error
+                if (current()) {
+                    $("importError").textContent = error
+                    $("importError").scrollIntoView({block: "nearest"})
+                }
                 return
             }
             importer.close()
+            if (kind === "both") {
+                resetWorkshop(null, 0)
+                notice("Opened route as Original and Trial.")
+                return
+            }
             side = 1
-            editingKeys = !map
+            tool = kind === "map" ? "terrain" : kind === "recording" ? "inputs" : "rules"
             follow = true
-            refresh(!map)
-            notice(map ? "Opened map in Trial." : "Opened recording in Trial.")
+            refresh(true)
+            notice("Opened " + kind + " in Trial.")
         }
         picker.click()
     }
-    $("openMap").onclick = () => openFile(true)
-    $("openKeys").onclick = () => openFile(false)
+    $("openMap").onclick = () => openFile("map", ".fwtm", MAP_BYTES, w.loadMap,
+        "Use a valid 3,636-byte Windpost map. Check available history space.")
+    $("openKeys").onclick = () => openFile("recording", ".keys,.txt", LIMIT + 2, w.record,
+        "Use up to 1,800 digits from 0 to 7, with an optional final line break.")
+    $("openRoute").onclick = () => openFile("route", ".fwpr", ROUTE_LIMIT, w.loadRoute,
+        "Use a valid Windpost route. If map history is full, save and reopen the workshop.")
+    $("openBoth").onclick = () => openFile("both", ".fwpr", ROUTE_LIMIT, w.openRoute,
+        "Use a valid Windpost route. Both routes are unchanged.")
     function download(blob, suffix) {
         if (!blob) {
             notice("Could not create that file.")
@@ -820,6 +906,10 @@ async function start() {
         show("exporter")
     }
     const filename = () => side ? "trial" : "original"
+    $("saveRoute").onclick = () => {
+        download(new Blob([w.route(side)], {type: "application/octet-stream"}), filename() + ".fwpr")
+        $("exporter").close()
+    }
     $("saveMap").onclick = () => {
         download(new Blob([maps[side]], {type: "application/octet-stream"}), filename() + ".fwtm")
         $("exporter").close()
@@ -834,10 +924,9 @@ async function start() {
         $("exporter").close()
     }
     $("savePage").onclick = () => {
-        const project = {seed, side, tick, aMap: base64(maps[0]), aKeys: base64(keys[0]),
-            bMap: base64(maps[1]), bKeys: base64(keys[1])}
+        const project = {seed, side, tick, aRoute: base64(w.route(0)), bRoute: base64(w.route(1))}
         const html = pack(template, module, code, project)
-        download(new Blob([html], {type: "text/html;charset=utf-8"}), "route-" + seed + ".html")
+        download(new Blob([html], {type: "text/html;charset=utf-8"}), "route-" + (seed ?? "imported") + ".html")
         $("exporter").close()
     }
 

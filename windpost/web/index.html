@@ -63,7 +63,7 @@
         </div>
         <nav aria-label="Workshop">
             <button id="newMap" title="New route" aria-label="New route"><svg aria-hidden="true"><use href="#i-new"/></svg><span>New</span></button>
-            <button id="open" title="Open a map or recording" aria-label="Open a map or recording"><svg aria-hidden="true"><use href="#i-folder"/></svg><span>Open</span></button>
+            <button id="open" title="Open a route, map or recording" aria-label="Open a route, map or recording"><svg aria-hidden="true"><use href="#i-folder"/></svg><span>Open</span></button>
             <button id="save" class="teal" aria-label="Save"><svg aria-hidden="true"><use href="#i-save"/></svg><span>Save</span></button>
             <span class="divider"></span>
             <button id="audio" class="square" title="Turn sound on" aria-label="Turn sound on"><svg aria-hidden="true"><use href="#i-mute"/></svg></button>
@@ -134,6 +134,13 @@
             <span id="position"></span><span id="velocity"></span><span id="contacts"></span>
             <span id="score"></span>
         </div>
+        <div id="inspection">
+            <div aria-live="polite" aria-atomic="true">
+                <strong id="stepTitle"></strong><span id="decision"></span>
+                <div id="destination"></div>
+            </div>
+            <button id="nextPress" title="Go to the next played jump press"></button>
+        </div>
     </section>
     <aside aria-label="Edit and compare">
         <section id="mission">
@@ -147,6 +154,7 @@
                 <div class="tabs" role="group" aria-label="Edit mode">
                     <button id="tilesTab" aria-pressed="true">Terrain</button>
                     <button id="keysTab" aria-pressed="false">Inputs</button>
+                    <button id="rulesTab" aria-pressed="false">Rules</button>
                 </div>
                 <div class="buttons">
                     <button id="undo" class="square" title="Undo map edit (Ctrl Z)" aria-label="Undo map edit (Ctrl Z)"><svg aria-hidden="true"><use href="#i-undo"/></svg></button>
@@ -177,6 +185,14 @@
                 </div>
                 <p class="description" id="inputNote">Switch a button to change one recorded tick.</p>
             </div>
+            <div id="rules" hidden>
+                <div id="ruleFields"></div>
+                <div class="row">
+                    <button id="previousRules">Swap rules</button>
+                    <button id="resetRules">Use original</button>
+                </div>
+                <p class="description" id="rulesNote" role="status"></p>
+            </div>
         </section>
         <section id="results">
             <h2><svg aria-hidden="true"><use href="#i-compare"/></svg>Route comparison</h2>
@@ -193,7 +209,7 @@
         <h2 id="createTitle">New route</h2>
         <button class="square" aria-label="Close" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    <p>This replaces both maps, both recordings and all undo history. Save your work first.</p>
+    <p>This replaces both routes and clears all edit history. Save your work first.</p>
     <label for="seed">Route seed</label>
     <div class="seed">
         <input id="seed" autocomplete="off" inputmode="numeric" spellcheck="false" required>
@@ -204,12 +220,16 @@
 </dialog>
 <dialog id="importer" aria-labelledby="importerTitle">
     <div class="heading">
-        <h2 id="importerTitle">Open in Trial</h2>
+        <h2 id="importerTitle">Open a file</h2>
         <button class="square" aria-label="Close" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    <p>Load a local file. The original stays intact.</p>
+    <p>Replace part or all of Trial. Original stays intact.</p>
+    <button class="choice" id="openRoute"><svg aria-hidden="true"><use href="#i-envelope"/></svg><span>Route in Trial <small>Map, rules and recording · .fwpr</small></span></button>
     <button class="choice" id="openMap"><svg aria-hidden="true"><use href="#i-map"/></svg><span>Map <small>Windpost .fwtm · Undo restores the last map</small></span></button>
     <button class="choice" id="openKeys"><svg aria-hidden="true"><use href="#i-file"/></svg><span>Recording <small>Windpost .keys · Swap inputs restores the last take</small></span></button>
+    <h3>Start over</h3>
+    <p>Save your work first. This replaces both routes and clears all edit history.</p>
+    <button class="choice" id="openBoth"><svg aria-hidden="true"><use href="#i-new"/></svg><span>Route as Original and Trial <small>Start a new workshop from one .fwpr</small></span></button>
     <input type="file" id="file" hidden>
     <p id="importError" role="alert" class="error"></p>
 </dialog>
@@ -218,8 +238,9 @@
         <h2 id="exporterTitle">Save a copy</h2>
         <button class="square" aria-label="Close" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    <button class="choice" id="savePage"><svg aria-hidden="true"><use href="#i-envelope"/></svg><span>Offline workshop <small>Keep both routes in one HTML file. Map history becomes one change. Previous trial inputs are omitted.</small></span></button>
+    <button class="choice" id="savePage"><svg aria-hidden="true"><use href="#i-envelope"/></svg><span>Offline workshop <small>Both routes in one HTML file. Map edits become one change. Spare inputs and rules are omitted.</small></span></button>
     <p id="saveSide"></p>
+    <button class="choice" id="saveRoute"><svg aria-hidden="true"><use href="#i-folder"/></svg><span>Route <small>Map, rules and full recording · .fwpr</small></span></button>
     <button class="choice" id="saveMap"><svg aria-hidden="true"><use href="#i-map"/></svg><span>Map <small>Terrain and stamps · .fwtm</small></span></button>
     <button class="choice" id="saveKeys"><svg aria-hidden="true"><use href="#i-file"/></svg><span>Recording <small>Every recorded tick · .keys</small></span></button>
     <button class="choice" id="saveImage"><svg aria-hidden="true"><use href="#i-image"/></svg><span>Current frame <small>432 × 240 with the selected overlays · .png</small></span></button>
@@ -229,14 +250,17 @@
         <h2 id="guideTitle">How to play</h2>
         <button class="square" aria-label="Close" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    <p>Get the letter to the red mailbox. Collect stamps on the way. The first recording ends in a fall. Try adding a tile or jumping earlier.</p>
+    <p>Get the letter to the red mailbox. Collect stamps on the way. In the demo, try adding a tile, jumping earlier or extending jump grace.</p>
     <h3>Review a jump</h3>
     <p>Boundary 46 is the state before tick 46. Move the slider or step with <kbd>,</kbd> and <kbd>.</kbd> Press <kbd>Space</kbd> to play or pause. A dot marks a recorded jump press.</p>
+    <p>Pause to read the decision below the courier status. Use the jump shortcut beside it to visit the next recorded press. After the last press it wraps to the first.</p>
     <p>Choose the first difference to see both couriers. Ghost <kbd>G</kbd> shows the other recording only where both have a pose. Grid <kbd>I</kbd> and Boxes <kbd>H</kbd> show cells and collision bounds.</p>
     <h3>Edit the trial</h3>
     <p>Pause on Trial. Select a brush with <kbd>1</kbd> to <kbd>5</kbd> or erase with <kbd>0</kbd>. Drag to paint one stroke. With the route focused, use the arrows and <kbd>Enter</kbd>. Pan along the small map to reach other islands.</p>
     <p>Keep the courier and mailbox cells clear, the ground below each solid and at most 32 stamps. Undo and redo change only terrain. Save a workshop to start with more history space.</p>
     <p>In Inputs, switch a button on or off at one tick. Swap inputs exchanges the last two recordings. Use original copies the original buttons to the trial.</p>
+    <p>In Rules, jump grace allows a late press after leaving a platform. Jump buffer keeps an early press for a limited time. Both count extra ticks. Swap rules restores the last settings. Use original copies the original rules.</p>
+    <p>Save a route to replay it on Linux or open it in Trial. Restore only what changed. Undo restores terrain, Swap inputs restores buttons and Swap rules restores movement. Save the offline workshop to keep both sides together.</p>
     <h3>Record a new ending</h3>
     <p>Choose Take control <kbd>T</kbd>. Move with <kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd>. Jump with <kbd>↑</kbd>, <kbd>W</kbd> or <kbd>Space</kbd>. Press <kbd>P</kbd> to pause. Keep replaces the trial from the chosen boundary. Discard <kbd>Esc</kbd> abandons the take.</p>
     <p>This workshop runs offline. Save a copy before closing the page.</p>
