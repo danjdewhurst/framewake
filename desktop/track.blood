@@ -24,7 +24,6 @@ priv fn Track.flush(mut t: Track) needs { Host } {
     Host.pause(1)
     Host.clear()
     t.started = false
-    t.buffered = false
 }
 
 /// Use on every discontinuity, including an explicit pause or a new branch.
@@ -33,6 +32,7 @@ pub fn Track.reset(mut t: Track) needs { Host } {
     t.cues.reset(0)
     t.tick = 0
     t.ready = 0
+    t.buffered = false
 }
 
 /// One mask per completed tick, including quiet ticks. Bit i starts clip i.
@@ -69,7 +69,7 @@ pub fn Track.pump(mut t: Track, stopped: bool) -> bool needs { Host } {
     // Keep one block in the mix buffer until the next pump. If a new
     // batch cannot fit even then, discard stale PCM as on a stall.
     if bytes > QUEUE_BYTES - BLOCK_BYTES && t.ready == 0 { return true }
-    if bytes > QUEUE_BYTES - BLOCK_BYTES || bytes > QUEUE_BYTES + BLOCK_BYTES - blocks * BLOCK_BYTES {
+    if bytes > QUEUE_BYTES + BLOCK_BYTES - blocks * BLOCK_BYTES {
         t.flush()
         bytes = 0
     }

@@ -141,6 +141,29 @@ def breakpoints(folder, run):
     assert clears[-1][0] == 400
 
 
+def changing_rate(folder, run):
+    # At 75 ms four ticks include the pickup. At 84 ms one more tick
+    # is due but no device pull has occurred. It carries nonzero audio.
+    def resume(events, **flags):
+        return run(60, "--resume", "straight", "51", events=events, BURST="1", **flags)
+
+    offline = samples(subprocess.check_output(
+        ["./headless.bin", "--audio", "straight"], cwd=folder, timeout=10))
+    expected = bytes(2*BLOCK) + offline[51*BLOCK:]
+    assert any(expected[6*BLOCK:7*BLOCK])
+    _, pcm, clears = resume("0:19,140:41,")
+    assert clears == [(0, 0)] and pcm == expected.ljust(len(pcm), b"\0")
+
+    # A pause discards the held block as well as the playing voice.
+    _, pcm, clears = resume("0:19,3:19,4:19,12:41,")
+    assert clears == [(0, 0), (3, 6), (4, 6)]
+    assert pcm == expected[:6*BLOCK] + bytes(7*BLOCK)
+    # A failed write of the held block disables sound without losing play.
+    result, pcm, clears = resume("0:19,140:41,", FAIL_WRITE="7")
+    assert b"tick 144" in result and clears == [(0, 0), (3, 6)]
+    assert pcm == expected[:6*BLOCK]
+
+
 def check(folder, game):
     def run(hz, *args, events="", phase=0, pull=0, reports=b"", **flags):
         env = {"HZ": str(hz), "EVENTS": events, "PHASE": str(phase), "PULL": str(pull), **flags}
@@ -193,7 +216,9 @@ def check(folder, game):
     for flags in ({"SILENT": "1"}, {"FAIL_WRITE": "1"}):
         assert run(60, *args, **flags)[:2] == (summary, b"")
     result, stalled, clears = run(60, *args, STALL="1")
-    assert result == summary and clears[1] == (8, 6)
+    # The seventh block fits in the mix buffer. A stalled device forces
+    # a flush when the eighth arrives. Both new blocks are still in order.
+    assert result == summary and clears[1] == (9, 6)
 
     if game == "player":
         assert summary == b"Boundary 341 | Outcome.Arrived\n"
@@ -224,6 +249,7 @@ def check(folder, game):
 
     if game == "play":
         breakpoints(folder, run)
+        changing_rate(folder, run)
         # A pause or focus loss on the final frame must hold it until resume.
         for stop, resume in ((19, 19), (513, 512)):
             _, pcm, clears = run(60, "--demo", events=f"1202:{stop},1400:{resume},")

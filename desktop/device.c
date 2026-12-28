@@ -24,7 +24,14 @@ void fw_close(void) {
     fprintf(stderr, "peak %u gaps %u remaining %u\n", peak, gaps, queued);
 }
 
-uint64_t fw_now(void) { return (frame * 1000 + phase) / hz; }
+uint64_t fw_now(void) {
+    // A long presentation followed by a short one, then the steady clock.
+    if (getenv("BURST") && frame) {
+        if (frame == 1) return 75;
+        return 84 + ((frame - 2) * 1000 + phase) / hz;
+    }
+    return (frame * 1000 + phase) / hz;
+}
 
 static unsigned callbacks(void) { return ((unsigned)fw_now() * 48 + pull) / 512; }
 
@@ -55,7 +62,8 @@ void fw_clear(void) {
 unsigned fw_queued(void) { return queued * 4; }
 int fw_queue(const int16_t *samples, size_t n) {
     assert(!getenv("SILENT") && n == 1600);
-    if (getenv("FAIL_WRITE")) return -1;
+    const char *fail = getenv("FAIL_WRITE");
+    if (fail && blocks + 1 == (unsigned)atoi(fail)) return -1;
     if (starved) ++gaps;
     starved = 0;
     queued += 800;
