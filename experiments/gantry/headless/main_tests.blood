@@ -25,6 +25,7 @@ test "hold the lift on a fork and compare the same input while still riding" {
         assert (try command(["--hold-lift", "-1"])) is .Err(_)
     }
 }
+
 test "scene files preserve the edited deck and all controls on a rule retry" {
     provide { std.sys.MemFs } {
         let fall = command(["--record-scene", "12", "3"])?
@@ -55,5 +56,37 @@ test "a cell reusing the lift ID is labelled as a cell" {
         let result = command(["--inspect", "/cell", "1"])?
         let first = b"GSCN. Feet y=-60. Cell 1 top y="
         assert std.bytes.cmp(result.view_of()[..first.len()], first) == .Equal
+    }
+}
+test "edit either recording and distinguish controller differences from unmatched boundaries" {
+    provide { std.sys.MemFs } {
+        let source = command(["--record", "3"])?
+        std.sys.Fs.write("/run", source)?
+        let held = command(["--edit", "/run", "12", "hold", "1"])?
+        assert held == command(["--record-scene", "12", "3"])?
+        std.sys.Fs.write("/held", held)?
+        let trial = command(["--retry", "/held", "4"])?
+        std.sys.Fs.write("/trial", trial)?
+        let expected = "Compared boundaries 0 through 92.\n"
+        expected.push("Courier differences=60, first=33, last=92.\n")
+        expected.push("Trace differences=92, first=1, last=92.\n")
+        expected.push("Colliders matched.\nUnpaired boundaries on left=0, right=1194.\n")
+        assert command(["--compare", "/held", "/trial"])? == std.bytes.of_str(expected)
+        let cut = command(["--edit", "/trial", "120", "remove", "16"])?
+        std.sys.Fs.write("/cut", cut)?
+        let change = "Compared boundaries 0 through 1286.\nCourier matched.\n"
+        change.push("Trace differences=2, first=121, last=122.\n")
+        change.push("Colliders differences=1166, first=121, last=1286, first ID=16.\n")
+        change.push("Unpaired boundaries on left=0, right=0.\n")
+        assert command(["--compare", "/trial", "/cut"])? == std.bytes.of_str(change)
+        assert (try command(["--edit", "/cut", "120", "remove", "16"])) is .Err(_)
+        assert (try command(["--edit", "/run", "91", "hold", "1"])) is .Err(_)
+        assert (try command(["--edit", "/run", "0", "remove", "0"])) is .Err(_)
+        assert (try command(["--edit", "/run", "0", "remove", "4294967296"])) is .Err(_)
+        assert (try command(["--edit", "/run", "0", "move", "1"])) is .Err(_)
+        assert (try command(["--compare", "/missing", "/run"])) is .Err(_)
+        std.sys.Fs.write("/bad", b"GSCN")?
+        assert (try command(["--compare", "/held", "/bad"])) is .Err(_)
+        assert read_tape("/run")? == source && read_tape("/trial")? == trial
     }
 }

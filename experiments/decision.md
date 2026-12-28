@@ -174,9 +174,10 @@ Terrain undo and redo matched all 21 boundaries.
    the fall and delivery. Keep both timelines intact on failure.
 3. **Test the integrated history.** The [scene exchange](gantry/bench/README.md#edited-scene-exchange)
    checks the held lift, rule retry, rejected imports, seeks and allocations
-   across Linux and offline Chrome. Next, test arbitrary edits from a
-   paused boundary and measure checkpoint trade-offs on changing scenes.
-   Resolve observation retention before promising cross-build comparisons.
+   across Linux and offline Chrome. The [paused edit](gantry/headless/README.md#edit-a-recording-and-compare-runs)
+   comparison separates controller traces, courier state and collider
+   changes. Measure checkpoint trade-offs on changing scenes. Resolve
+   observation retention before promising cross-build comparisons.
 4. **Measure a real display.** Test camera-relative rendering at the
    world limit. Name the hardware and driver. Measure physical GPU work,
    input latency, pacing and presentation with a running display. Check

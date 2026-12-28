@@ -71,6 +71,42 @@ The graphical players open GTRY only. The [scene history](../SCENE.md)
 runs in the terminal and in the private WebAssembly test build. A file
 recomputes results on compatible code. It does not store historical traces.
 
+## Edit a recording and compare runs
+
+These commands use `failed.gtry` from the first example. You can also
+use a GTRY saved by the Linux or browser player. Start with a new path
+for each trial. The CLI reads the source file and writes the trial to
+standard output. A shell redirect to the source would erase it first.
+
+```sh
+./yardcli --edit failed.gtry 12 hold 1 > paused.gscn
+./yardcli --compare failed.gtry paused.gscn
+./yardcli --retry paused.gscn 4 > clear.gscn
+./yardcli --compare paused.gscn clear.gscn
+./yardcli --edit clear.gscn 120 remove 16 > without-cell.gscn
+./yardcli --compare clear.gscn without-cell.gscn
+```
+
+- **Hold the lift.** Input 12 is the first changed input. The courier,
+  incoming step and platform first differ at boundary 13. The two runs
+  both reach 91. Only the held run reaches 92.
+- **Retry the jump.** The grace rule appears in the incoming step at
+  boundary 1. The courier first differs at 33. All colliders match
+  through 92. The delivery has 1,194 extra boundaries with no matching
+  step in the failed run.
+- **Remove a collected cell.** At boundary 120, cell 16 has already
+  counted. Removing its trigger changes the two remaining step traces
+  at 121 and 122. The courier and score still match through delivery.
+  The collider remains absent for 1,166 boundaries.
+
+`hold` replaces a moving solid with a stationary deck under the same
+ID. `remove` removes a solid or trigger. Both accept a nonzero collision
+ID and a boundary with a reachable next input. Existing edits for the
+same input run first. If any new or later edit fails, the command exits
+with an error and writes no trial bytes. Use the original to discard the
+trial. See [scene comparison](../SCENE.md#compare-two-attempts) for the
+exact fields and limits.
+
 ## Using a stage in Blood
 
 - Use `gantry.Stage.new(run)` for the route and `stage.fork(next_run)`

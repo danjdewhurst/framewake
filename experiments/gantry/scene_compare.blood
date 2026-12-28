@@ -1,0 +1,73 @@
+namespace gantry
+
+pub struct SceneComparison {
+    pub actor: framewake.ReplayReport<u32>
+    pub trace: framewake.ReplayReport<u32>
+    pub colliders: framewake.ReplayReport<u32>
+}
+
+// Rebuild gameplay only. The temporary stages never export recording keys.
+priv fn replay_input(r: SceneRun, mut stage: Stage, mut pos: u64) -> Option<controller3d.Trace> {
+    let t = stage.sim.tick
+    while pos < r.recipe.edits.len() && r.recipe.edits[pos].at.to_u64() == t {
+        if !apply_edit(mut stage, r.recipe.edits[pos], .None) { return .None }
+        pos += 1
+    }
+    stage.advance(r.recipe.controls[t], r.recipe.grace)
+}
+
+// Slots and birth identities can differ even for identical gameplay. Compare
+// world-space tiles and include scripted motion before the next turnaround.
+priv fn collider_difference(a: Stage, b: Stage) -> Option<u32> {
+    let first = 0u32
+    for i in 0u64..32 {
+        let id = a.shapes[i].tile.body.id
+        if id == 0 || (first != 0 && id >= first) { continue }
+        let .Some(other) = b.find(id) else { first = id; continue }
+        let .Some(j) = b.world.slot(other) else { assert false }
+        let .Some(h) = a.world.at_slot(i) else { assert false }
+        if a.shapes[i].shuttle != b.shapes[j].shuttle || a.tile(h) != b.tile(other) {
+            first = id
+        }
+    }
+    for i in 0u64..32 {
+        let id = b.shapes[i].tile.body.id
+        if id != 0 && (first == 0 || id < first) && a.find(id) is .None { first = id }
+    }
+    if first == 0 { return .None }
+    .Some(first)
+}
+
+priv fn changed(different: bool) -> Option<u32> {
+    if different { return .Some(1) }
+    .None
+}
+
+/// Compare every shared boundary independently of the two paused cursors.
+/// Boundary zero has no incoming trace. Edits for input t appear at t+1.
+pub fn SceneRun.compare(a: SceneRun, b: SceneRun, mut ids: SceneIds) -> Option<SceneComparison> {
+    let left = Stage.new(ids.issue()?)?
+    let right = Stage.new(ids.issue()?)?
+    compare_stages(a, b, mut left, mut right)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn compare_stages(a: SceneRun, b: SceneRun, mut left: Stage, mut right: Stage) -> Option<SceneComparison> {
+    let actor = framewake.ReplayComparison.new<u32>(a.end(), b.end())?
+    let trace = actor
+    let colliders = actor
+    let i = 0u64
+    let j = 0u64
+    for t in 0u64..actor.common_through()+1 {
+        let different = false
+        if t != 0 {
+            let x = replay_input(a, mut left, mut i)?
+            let y = replay_input(b, mut right, mut j)?
+            different = x != y
+        }
+        if !actor.observe(t, changed(left.sim != right.sim)) ||
+            !trace.observe(t, changed(different)) ||
+            !colliders.observe(t, collider_difference(left, right)) { return .None }
+    }
+    .Some(SceneComparison { actor: actor.report()?, trace: trace.report()?, colliders: colliders.report()? })
+}

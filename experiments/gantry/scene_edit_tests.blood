@@ -1,0 +1,87 @@
+namespace gantry
+
+priv fn find_birth(r: SceneRun, id: u32) -> Option<scene3d.Recording> {
+    r.live.recording(r.live.find(id)?)
+}
+
+test "a paused graphical recording produces the same held lift and preserves its suffix" {
+    let ids = SceneIds.new()
+    let .Some(original) = Run.example(3) else { assert false }
+    let .Some(r) = SceneRun.from_recording(original.encode(), mut ids) else { assert false }
+    assert r.end() == 91 && r.length() == DEMO_TICKS
+    assert r.hold(1, mut ids) is .None && r.seek(12, mut ids)
+    let .Some(birth) = find_birth(r, 1) else { assert false }
+    let .Some(h) = r.live.find(1) else { assert false }
+    let .Some(held) = r.hold(1, mut ids) else { assert false }
+    let .Some(expected) = Recipe.held_lift(12, 3) else { assert false }
+    assert held.end() == 92 && held.encode() == expected.encode()
+    assert held.seek(12, mut ids) && find_birth(held, 1) == .Some(birth)
+    assert held.live.tile(h) is .None && held.hold(1, mut ids) is .None
+    assert held.seek(13, mut ids) && held.live.resolve(birth) is .None
+    assert r.live.find(1) == .Some(h) && r.actor().tick == 12 && r.tile(1) == .Some(course(12)[0])
+    let .Some(clear) = held.revise(4, mut ids) else { assert false }
+    assert clear.actor().status == 3 && clear.end() == DEMO_TICKS
+}
+
+test "a checkpoint fork keeps only earlier births and owns its future" {
+    let ids = SceneIds.new()
+    let .Some(input) = Recipe.held_lift(12, 4) else { assert false }
+    let far = deck(90, 400, 405, -20, -10, 0)
+    input.edits.push(Edit { at: 119, change: .Spawn(far) })
+    input.edits.push(Edit { at: 120, change: .Remove(90) })
+    input.edits.push(Edit { at: 120, change: .Spawn(far) })
+    input.edits.push(Edit { at: 121, change: .Spawn(deck(91, 400, 405, -9, -6, 0)) })
+    let .Some(parent) = SceneRun.play(move input, mut ids) else { assert false }
+    let .Some(old90) = find_birth(parent, 90) else { assert false }
+    let .Some(old91) = find_birth(parent, 91) else { assert false }
+    assert parent.seek(120, mut ids)
+    let .Some(prefix) = find_birth(parent, 90) else { assert false }
+    let .Some(held) = find_birth(parent, 1) else { assert false }
+    let changes = [Change.Spawn(deck(92, 400, 405, -5, -1, 0))]
+    let .Some(trial) = parent.edit(changes, mut ids) else { assert false }
+    let .Some(new90) = find_birth(trial, 90) else { assert false }
+    let .Some(new91) = find_birth(trial, 91) else { assert false }
+    assert new90 != old90 && new90.serial == old90.serial && new91 != old91
+    let .Some(saved) = trial.encode() else { assert false }
+    let .Some(reopened) = SceneRun.from_recording(saved, mut ids) else { assert false }
+    let .Some(check) = reopened.compare(trial, mut ids) else { assert false }
+    assert check.actor.differences is .None && check.trace.differences is .None
+    assert check.colliders.differences is .None && check.actor.compared_through == DEMO_TICKS
+    for t in [121u64, 119, 120, 13, 240, 121, 122, 120] {
+        assert trial.seek(t, mut ids) && find_birth(trial, 1) == .Some(held)
+        if t < 120 { assert trial.tile(90) is .None }
+        if t == 120 { assert find_birth(trial, 90) == .Some(prefix) }
+        if t > 120 { assert find_birth(trial, 90) == .Some(new90) && trial.tile(92) is .Some(_) }
+        if t > 121 { assert find_birth(trial, 91) == .Some(new91) }
+    }
+    assert same_stage(parent.live, trial.live) && parent.trace() == trial.trace()
+    assert parent.seek(122, mut ids) && find_birth(parent, 90) == .Some(old90)
+    assert parent.tile(92) is .None && trial.actor().tick == 120 && trial.encode() == .Some(saved)
+}
+
+test "pending edits run first and an invalid later removal rejects the entire attempt" {
+    let ids = SceneIds.new()
+    let .Some(input) = Recipe.held_lift(12, 4) else { assert false }
+    let far = deck(90, 400, 405, -20, -10, 0)
+    far.body.delta.z = 10
+    input.edits.push(Edit { at: 120, change: .Spawn(far) })
+    input.edits.push(Edit { at: 240, change: .Remove(90) })
+    let .Some(r) = SceneRun.play(move input, mut ids) else { assert false }
+    assert r.seek(120, mut ids) && r.tile(90) is .None
+    let saved = r.encode()
+    let original = r.live.find(1)
+    let .Some(trial) = r.hold(90, mut ids) else { assert false }
+    assert trial.seek(121, mut ids)
+    far.body.delta.z = 0
+    assert trial.tile(90) == .Some(far)
+    assert r.hold(16, mut ids) is .None && r.hold(2, mut ids) is .None
+    assert r.edit([Change.Remove(90)], mut ids) is .None
+    assert r.edit([Change.Remove(1), Change.Remove(1)], mut ids) is .None
+    let empty: Vec<Change> = Vec.with_capacity(0)
+    assert r.edit(empty, mut ids) is .None
+    let excess = [Change.Remove(1); 509]
+    assert r.edit(excess, mut ids) is .None
+    ids.last = std.u64.MAX-1
+    assert r.hold(90, mut ids) is .None
+    assert r.actor().tick == 120 && r.live.find(1) == original && r.encode() == saved
+}

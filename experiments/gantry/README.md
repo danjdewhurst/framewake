@@ -11,7 +11,7 @@ It uses the [Blood controller](../controller3d/), the engine's fixed-interval
 history and a [generated scene](../gantryart/). The Linux and web players
 use the same Blood simulation, recording reader and geometry generator.
 Both players use the scripted course. In the terminal you can
-[stop the lift, save the edit and retry the jump](headless/README.md#save-a-changed-scene)
+[edit a recording and find the first difference](headless/README.md#edit-a-recording-and-compare-runs)
 with the same movement rules. Gantry needs no external art, model,
 server or rigid-body solver.
 
