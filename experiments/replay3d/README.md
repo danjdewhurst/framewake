@@ -69,6 +69,12 @@ then reconverges. Changing only gameplay yaw on input 129 changes lo.x at
 130. Moving the inspection eye changes only the relative view. The paused
 original retains its state and bytes during the trials and after discard.
 
+The [Linux original](linux-grace3.fw3r) and [Chrome trial](chrome-grace4.fw3r)
+use the same 600 inputs and seed. The runner checks both files byte for
+byte. Over boundaries 0 through 600, the first difference is grace at 6
+(3 versus 4). The 32 observed fields differ at 86 boundaries in total.
+The last difference is at 91. They agree again from 92 through 600.
+
 `Run.compare` uses `ReplayComparison` from zero through the shorter end,
 inclusive. It reports the first boundary and word index, last differing
 boundary, count and unmatched lengths. Comparing 600 and 129 covered
@@ -100,14 +106,14 @@ Three warmups then 17 samples. Medians in µs per operation except memory
 
 | Target | Ticks | Bytes | Capture | Restore | Prefix | Near | Arbitrary | Longest suffix | Rebuild ms |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Linux | 30 | 1904144 | 0.176 | 0.147 | 142.674 | 3.323 | 3.044 | 5.933 | 8.00 |
-| Linux | 60 | 1097744 | 0.171 | 0.149 | 79.464 | 6.283 | 5.961 | 11.534 | 8.39 |
-| Linux | 120 | 694544 | 0.151 | 0.129 | 33.936 | 18.122 | 11.842 | 23.474 | 7.38 |
-| Linux | 240 | 492944 | 0.144 | 0.121 | 21.532 | 40.521 | 23.275 | 46.62 | 7.14 |
-| Chrome | 30 | 1711664 | 0.183 | 0.146 | 121.875 | 4.28 | 4.669 | 8.171 | 11.30 |
-| Chrome | 60 | 1001264 | 0.159 | 0.134 | 65.625 | 8.171 | 8.171 | 16.342 | 10.70 |
-| Chrome | 120 | 646064 | 0.177 | 0.146 | 37.5 | 25.292 | 17.51 | 35.019 | 11.80 |
-| Chrome | 240 | 468464 | 0.159 | 0.122 | 21.875 | 57.977 | 34.241 | 67.315 | 10.30 |
+| Linux | 30 | 1904144 | 0.171 | 0.152 | 145.247 | 3.043 | 3.066 | 5.865 | 7.76 |
+| Linux | 60 | 1097744 | 0.21 | 0.198 | 106.053 | 6.749 | 6.287 | 12.479 | 7.76 |
+| Linux | 120 | 694544 | 0.125 | 0.105 | 32.324 | 17.747 | 11.596 | 22.894 | 7.18 |
+| Linux | 240 | 492944 | 0.149 | 0.141 | 22.978 | 44.924 | 25.031 | 48.636 | 7.47 |
+| Chrome | 30 | 1711664 | 0.183 | 0.146 | 118.75 | 4.28 | 4.669 | 8.56 | 11.40 |
+| Chrome | 60 | 1001264 | 0.171 | 0.134 | 65.625 | 8.949 | 8.171 | 16.342 | 10.90 |
+| Chrome | 120 | 646064 | 0.165 | 0.128 | 37.5 | 24.125 | 16.342 | 32.296 | 10.30 |
+| Chrome | 240 | 468464 | 0.165 | 0.128 | 21.875 | 57.588 | 33.074 | 66.148 | 10.30 |
 
 Times span a single exported call including FFI, excluding preparation,
 validation, file I/O, graphics and browser transport. Batches cover 4,096
@@ -115,20 +121,20 @@ steps, 16,384 captures or restores, 32 prefix copies through 35,999,
 257 seeks or 65,537 swaps of ready runs at tick 10. For capture and
 restore, alternate between ticks 10 and 42. Each destination starts at
 tick zero. Check every result after the timed call. Each prefix has a
-separate destination. Check its inputs and each copied checkpoint.
+separate destination. Check all inputs, births and copied checkpoints.
 Nearby seeks move three ticks. Arbitrary targets sample both halves.
 The longest suffix alternates 23,999 and 35,999. Each sample's final
 row must equal the corresponding sequential Linux baseline. Rebuild
 includes allocating, replaying with four grace ticks and replacing
 the previous trial.
 
-At 120 the median step and swap took 0.217 and 0.022 µs on Linux,
-0.317 and 0.032 µs in Chrome. Across all intervals the maximum single
-step or ready swap was 9.82 µs on Linux. Chrome rounded these calls to
+At 120 the median step and swap took 0.208 and 0.021 µs on Linux,
+0.293 and 0.029 µs in Chrome. Across all intervals the maximum single
+step or ready swap was 3.62 µs on Linux. Chrome rounded these calls to
 zero at its 0.1 ms resolution (16.67 ms budget). Single calls on both
-targets took at most 0.1 ms for nearby seeks (50 ms) and arbitrary
+targets took at most 0.1 ms for nearby seeks (50 ms) and 0.2 ms for arbitrary
 seeks including the longest suffix (100 ms). Rebuild took up to
-10.82 ms on Linux and 14.30 ms in Chrome. Prepare it outside the frame.
+12.03 ms on Linux and 16.10 ms in Chrome. Prepare it outside the frame.
 The VM was shared. These samples give no real-time guarantee.
 
 Calling-thread Blood heap allocation, byte and buffer-copy counters passed

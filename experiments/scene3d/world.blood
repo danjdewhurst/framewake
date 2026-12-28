@@ -35,7 +35,7 @@ pub struct Recording { pub birth_run: u64, pub serial: u64 }
 
 // Only the in-memory history retains this proof of a particular spawn.
 // A public Recording is a lookup key. It cannot grant a new body that ID.
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Birth { priv id: Recording, priv origin: Origin }
 
 @derive(Copy, Eq)
@@ -122,8 +122,9 @@ pub fn World.birth(w: World, h: Handle) -> Option<Birth> {
     .Some(Birth { id: w.rows[i].recording, origin: w.rows[i].body.origin })
 }
 
-// Only for an unchanged history after a checkpoint restore. New events
-// after a fork always use spawn, even if the same slot and serial recur.
+// The caller must supply the saved birth from this exact history. Matching
+// origin and serial cannot establish ancestry or validate the body's state.
+// New events after a fork use spawn, even if the same slot and serial recur.
 pub fn World.replay_spawn(mut w: World, body: Body, birth: Birth) -> Option<Handle> {
     if birth.id.birth_run >= w.run || birth.origin != body.origin ||
         w.serial == std.u64.MAX || birth.id.serial != w.serial + 1 { return .None }

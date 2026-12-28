@@ -53,12 +53,24 @@ def roundtrips(lib, page, root):
         compare(a, b, ticks)
         if returned != linux:
             raise ValueError("Chrome re-encoding differs")
+        original = a
         web, a = chrome(page, 2, blank, size)
         recording.write_bytes(web)
         returned, b = native(lib, 0, recording.read_bytes(), size)
         compare(a, b, ticks)
         if returned != web or web == linux:
             raise ValueError("Linux re-encoding differs or fixtures identical")
+        if ticks == 600:
+            if linux != (HERE / "linux-grace3.fw3r").read_bytes() or web != (HERE / "chrome-grace4.fw3r").read_bytes():
+                raise ValueError("saved fixture changed")
+            if linux[136:-4] != web[136:-4]:
+                raise ValueError("rule trials used different inputs")
+            stride = len(FIELDS) * 4
+            changed = [i for i in range(ticks + 1)
+                       if original[i*stride:(i+1)*stride] != a[i*stride:(i+1)*stride]]
+            if changed != list(range(6, 92)):
+                raise ValueError(f"unexpected grace trial differences at {changed}")
+            print("Grace trial 0..600 changed 86 boundaries (6..91) and rejoined at 92")
         print(f"Linux ↔ Chrome 0..{ticks} matched {len(FIELDS)} fields, {len(web)} bytes", flush=True)
 
 

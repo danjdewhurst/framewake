@@ -151,6 +151,7 @@ pub fn result(id: u64, op: u32, mut out: [u32]) -> bool {
             let end = b.prefixes[PREFIXES-1].end()
             for dst in mut b.prefixes {
                 if dst.end() != end || dst.history.inputs() != b.original.history.inputs()[..end] { return false }
+                if dst.births.view_of() != b.original.births[..birth_count(end)] { return false }
                 let t = 0u64
                 while t <= end {
                     if !dst.seek(mut b.ids, t) || !b.original.seek(mut b.ids, t) ||
