@@ -215,6 +215,12 @@ async function start() {
         }
     }
 
+    // Leaving a numeric field can replay the route and change this button
+    // between pointer-down and click. Do not run the new action by accident.
+    const hint = $("hint")
+    let pressedHint
+    hint.onpointerdown = () => { pressedHint = hint.textContent }
+
     function mission() {
         const delivered = state.trialStatus === 1
         $("mission").classList.toggle("done", delivered && side === 1)
@@ -262,9 +268,11 @@ async function start() {
         }
         $("objective").textContent = heading
         $("task").textContent = task
-        $("hint").textContent = label
-        $("hint").onclick = action
-        $("hint").disabled = !live && running
+        hint.textContent = label
+        hint.onclick = event => {
+            if (event.detail === 0 || pressedHint === label) action()
+        }
+        hint.disabled = !live && running
     }
 
     function inspection() {

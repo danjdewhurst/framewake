@@ -300,7 +300,7 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Replay comparison** — Find the first changed controller field, even when two actors still occupy the same position. Count every differing boundary in the shared interval.
+- **Replay comparison** — Extend Windpost’s comparison to Crossing and Firefly. Show which field changed first and how often the runs differed over the shared interval.
 - **Sound timing** — Keep recorded effects aligned with simulation ticks when a slow frame advances the game several times.
 - **Game checkpoints** — Restore game-owned state alongside a world. Use it to seek through a long recording without always starting at spawn.
 

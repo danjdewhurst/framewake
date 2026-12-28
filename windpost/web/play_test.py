@@ -292,6 +292,23 @@ def recordings(page, original, fixed, tape):
     page.context.close()
 
 
+def pending_rule(page, touch=False):
+    # On blur the new grace value turns Replay delivery into Set grace to 5.
+    # A click that started on Replay must not silently reverse that edit.
+    hint = page.locator("#hint")
+    expect(hint).to_have_text("Replay delivery")
+    grace = page.locator("#rule-grace")
+    grace.fill("3")
+    if touch:
+        hint.tap()
+    else:
+        hint.click()
+    expect(grace).to_have_value("3")
+    expect(hint).to_have_text("Set grace to 5")
+    hint.press("Enter")
+    expect(grace).to_have_value("5")
+
+
 def movement(page, original, fixed, tape):
     def field(name, value):
         control = page.locator("#rule-" + name)
@@ -315,6 +332,7 @@ def movement(page, original, fixed, tape):
     expect(page.locator("#decision")).to_have_text("1 tick of grace · Jumped on press")
     expect(page.locator("#destination")).to_have_text("Boundary 52 · X 155 · Y 152")
     assert save(page, "Route") == grace
+    pending_rule(page)
     page.locator("#nextPress").click()
     expect(page.locator("#tick")).to_have_text("131")
     page.locator("#bEnd").click()
@@ -514,6 +532,7 @@ def touch_and_layout(page, tape):
     page.get_by_role("button", name="Increase jump grace").tap()
     expect(page.locator("#bEnd")).to_have_text("583")
     expect(page.locator("#decision")).to_contain_text("Jumped on press")
+    pending_rule(page, touch=True)
     page.locator("#resetRules").tap()
     page.locator("#tilesTab").tap()
     boundary(page, 46)
