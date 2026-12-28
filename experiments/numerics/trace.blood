@@ -1,0 +1,192 @@
+namespace numerics
+
+priv const JUMP: i32 = 8
+priv const PLATFORM: i32 = 9
+priv const REVERSAL: i32 = 10
+priv const UNITS: i32 = 36000
+
+// Call immediately before and after a whole trace on its calling thread.
+// The positive control distinguishes a supported zero from a stub counter.
+@export("numerics_counts")
+pub fn counts(allocate: bool, mut out: [u64]) -> bool {
+    if out.len() != 3 { return false }
+    if allocate {
+        let data = Vec.filled(100, 3u64)
+        let duplicate = data.clone()
+        if duplicate[0].black_box() != data[99] { return false }
+    }
+    out[0] = std.perf.heap_allocs()
+    out[1] = std.perf.heap_bytes()
+    out[2] = std.perf.buffer_copies()
+    true
+}
+
+// Scenarios 0..7 walk clockwise from forward when viewed from above.
+priv fn direction(kind: i32) -> (i32, i32) {
+    match kind {
+        0 => (0, -1), 1 => (1, -1), 2 => (1, 0), 3 => (1, 1),
+        4 => (0, 1), 5 => (-1, 1), 6 => (-1, 0), _ => (-1, -1)
+    }
+}
+
+priv fn valid(kind: i32, n: u64, width: u64) -> bool {
+    let limit = match kind {
+        JUMP => 610000u64,
+        PLATFORM => 1200000u64,
+        REVERSAL => 740000u64,
+        _ => 100000u64
+    }
+    kind >= 0 && kind <= REVERSAL && n > 0 && n % width == 0 && n / width <= limit
+}
+
+priv fn position(value: i64) -> Option<i32> {
+    if value < -1800000000 || value > 1800000000 { return .None }
+    .Some(value.to_i32())
+}
+
+@derive(Copy)
+priv struct Axis { p: i32 = 0, remainder: i32 = 0 }
+
+// Carry the signed fraction of a unit. A step never rounds a negative
+// direction differently from its mirror. Narrow only after checking range.
+priv fn step(axis: Axis, speed: i32) -> Option<Axis> {
+    let numerator = speed.to_i64() + axis.remainder.to_i64()
+    let .Some(p) = position(axis.p.to_i64() + numerator / 60) else { return .None }
+    .Some(Axis { p, remainder: (numerator % 60).to_i32() })
+}
+
+// Keep the rejection path in the same native and Wasm exports as motion.
+@export("numerics_limits")
+pub fn limits() -> bool {
+    let edge = Axis { p: 1800000000 }
+    position(4294967296) is .None && step(edge, 60) is .None &&
+        step(Axis { p: -1800000000 }, -60) is .None &&
+        !bounded_f32(std.f32.from_bits(0x7fc00000)) && !bounded_f32(std.f32.from_bits(0xff800000)) &&
+        !bounded_f64(std.f64.from_bits(0x7ff0000000000000)) && !bounded_f64(std.f64.from_bits(0x7ff8000000000000)) &&
+        !valid(-1, 4, 4) && !valid(JUMP, 1220002, 2) && !valid(PLATFORM, 2400002, 2)
+}
+
+@export("numerics_i32")
+pub fn trace_fixed(kind: i32, mut out: [i32]) -> bool {
+    let width = if kind < JUMP { 4u64 } else if kind == REVERSAL { 3u64 } else { 2u64 }
+    if !valid(kind, out.len(), width) { return false }
+    let n = out.len() / width
+    if kind == JUMP {
+        let y = 0i32
+        let vy = 0i32
+        for t in 0u64..n {
+            if t % 61 == 0 { vy = 6 * UNITS }
+            // Midpoint velocity with g = 12 m/s². Both divisions are exact.
+            let next = vy.to_i64() - 7200
+            let .Some(height) = position(y.to_i64() + (vy.to_i64() + next) / 120) else { return false }
+            y = std.num.max(0, height)
+            vy = if y == 0 { 0 } else { next.to_i32() }
+            out[2*t] = y
+            out[2*t+1] = vy
+        }
+    } else if kind >= PLATFORM {
+        let x = Axis {}
+        let half = if kind == REVERSAL { 37u64 } else { 60u64 }
+        let magnitude = if kind == REVERSAL { 82801i32 } else { 82800i32 }
+        for t in 0u64..n {
+            let speed = if t % (2*half) < half { magnitude } else { -magnitude }
+            let .Some(next) = step(x, speed) else { return false }
+            x = next
+            out[width*t] = x.p
+            out[width*t+1] = speed
+            if kind == REVERSAL { out[width*t+2] = x.remainder }
+        }
+    } else {
+        let (dx, dz) = direction(kind)
+        let speed = if kind % 2 == 0 { 6 * UNITS } else { 152735 }
+        let x = Axis {}
+        let z = Axis {}
+        for t in 0u64..n {
+            let .Some(nx) = step(x, dx * speed) else { return false }
+            let .Some(nz) = step(z, dz * speed) else { return false }
+            x = nx
+            z = nz
+            out[4*t] = x.p
+            out[4*t+1] = z.p
+            out[4*t+2] = x.remainder
+            out[4*t+3] = z.remainder
+        }
+    }
+    true
+}
+
+priv fn bounded_f32(value: f32) -> bool {
+    value.is_finite() && value >= -50000.0 && value <= 50000.0
+}
+
+@export("numerics_f32")
+pub fn trace_f32(kind: i32, mut out: [f32]) -> bool {
+    if !valid(kind, out.len(), 2) { return false }
+    let (dx, dz) = direction(kind)
+    let speed = if kind % 2 == 0 { 6.0f32 } else { 6.0f32 / 2.0f32.sqrt() }
+    let a = 0.0f32
+    let b = 0.0f32
+    for t in 0u64..out.len()/2 {
+        if kind == JUMP {
+            if t % 61 == 0 { b = 6.0 }
+            let next = b - 12.0 / 60.0
+            a += (b + next) / 120.0
+            b = next
+            if a <= 0.0 {
+                a = 0.0
+                b = 0.0
+            }
+        } else if kind == REVERSAL {
+            b = if t % 74 < 37 { 82801.0f32 / 36000.0 } else { -82801.0f32 / 36000.0 }
+            a += b / 60.0
+        } else if kind == PLATFORM {
+            b = if t % 120 < 60 { 2.3f32 } else { -2.3f32 }
+            a += b / 60.0
+        } else {
+            a += dx.to_f32() * speed / 60.0
+            b += dz.to_f32() * speed / 60.0
+        }
+        if !bounded_f32(a) || !bounded_f32(b) { return false }
+        out[2*t] = a
+        out[2*t+1] = b
+    }
+    true
+}
+
+priv fn bounded_f64(value: f64) -> bool {
+    value.is_finite() && value >= -50000.0 && value <= 50000.0
+}
+
+@export("numerics_f64")
+pub fn trace_f64(kind: i32, mut out: [f64]) -> bool {
+    if !valid(kind, out.len(), 2) { return false }
+    let (dx, dz) = direction(kind)
+    let speed = if kind % 2 == 0 { 6.0f64 } else { 6.0f64 / 2.0f64.sqrt() }
+    let a = 0.0f64
+    let b = 0.0f64
+    for t in 0u64..out.len()/2 {
+        if kind == JUMP {
+            if t % 61 == 0 { b = 6.0 }
+            let next = b - 12.0 / 60.0
+            a += (b + next) / 120.0
+            b = next
+            if a <= 0.0 {
+                a = 0.0
+                b = 0.0
+            }
+        } else if kind == REVERSAL {
+            b = if t % 74 < 37 { 82801.0f64 / 36000.0 } else { -82801.0f64 / 36000.0 }
+            a += b / 60.0
+        } else if kind == PLATFORM {
+            b = if t % 120 < 60 { 2.3f64 } else { -2.3f64 }
+            a += b / 60.0
+        } else {
+            a += dx.to_f64() * speed / 60.0
+            b += dz.to_f64() * speed / 60.0
+        }
+        if !bounded_f64(a) || !bounded_f64(b) { return false }
+        out[2*t] = a
+        out[2*t+1] = b
+    }
+    true
+}

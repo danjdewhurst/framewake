@@ -1,0 +1,104 @@
+namespace numerics
+
+test "limits reject overflow before narrowing" {
+    assert limits()
+    assert position(1800000000) is .Some(_)
+    assert position(-1800000000) is .Some(_)
+    assert position(4294967296) is .None
+    let edge = Axis { p: 1800000000 }
+    assert step(edge, 60) is .None
+    assert step(Axis { p: -1800000000 }, -60) is .None
+    assert edge.p == 1800000000
+    assert bounded_f32(50000.0) && !bounded_f32(50001.0)
+    assert bounded_f64(-50000.0) && !bounded_f64(-50000.01)
+    assert !bounded_f32(std.f32.from_bits(0x7fc00000))
+    assert !bounded_f32(std.f32.from_bits(0xff800000))
+    assert !bounded_f64(std.f64.from_bits(0x7ff0000000000000))
+    assert !bounded_f64(std.f64.from_bits(0x7ff8000000000000))
+}
+
+test "carry mirrors diagonals and recovers a full second" {
+    let x = Axis {}
+    let z = Axis {}
+    for _ in 0..60 {
+        let .Some(nx) = step(x, 152735) else {
+            assert false
+            return
+        }
+        let .Some(nz) = step(z, -152735) else {
+            assert false
+            return
+        }
+        x = nx
+        z = nz
+        assert x.p == -z.p && x.remainder == -z.remainder
+    }
+    assert x.p == 152735 && x.remainder == 0
+}
+
+test "reversing with a fractional remainder returns to the same position and phase" {
+    for speed in [82801i32, -82801] {
+        let axis = Axis {}
+        for t in 0..74 {
+            let v = if t < 37 { speed } else { -speed }
+            let .Some(next) = step(axis, v) else { assert false; return }
+            axis = next
+            let n = if t < 37 { t + 1 } else { 73 - t }
+            assert axis.p*60 + axis.remainder == n.to_i32()*speed
+            if t == 36 { assert axis.remainder != 0 }
+        }
+        assert axis.p == 0 && axis.remainder == 0
+    }
+}
+
+test "reject bad shapes and out of scope scenarios before writing" {
+    let data = [7i32; 4]
+    assert !trace_fixed(0, mut data[..2])
+    assert !trace_fixed(-1, mut data)
+    assert !trace_fixed(11, mut data)
+    assert !valid(REVERSAL, 2220003, 3)
+    assert !trace_fixed(0, mut data[..0])
+    assert !valid(0, 400004, 4)
+    assert !valid(JUMP, 1220002, 2)
+    assert !valid(PLATFORM, 2400002, 2)
+    assert data[0] == 7
+}
+
+test "forward means negative Z and diagonal uses both axes" {
+    let small = [0.0f32; 2]
+    let wide = [0.0f64; 2]
+    let fixed = [0i32; 4]
+    assert trace_fixed(0, mut fixed)
+    assert fixed[0] == 0 && fixed[1] == -3600
+    assert trace_f32(0, mut small)
+    assert small[0] == 0.0 && small[1] == -0.1
+    assert trace_f64(1, mut wide)
+    assert wide[0] > 0.07 && wide[0] == -wide[1]
+}
+
+test "jump apex, landing, idle tick and relaunch" {
+    let trace = [0i32; 124]
+    assert trace_fixed(JUMP, mut trace)
+    assert trace[58] == 54000 && trace[59] == 0
+    assert trace[118] == 0 && trace[119] == 0
+    assert trace[120] == 0 && trace[121] == 0
+    assert trace[122] == trace[0] && trace[123] == trace[1]
+}
+
+test "platform turns after one second and returns after two" {
+    let trace = [0i32; 240]
+    assert trace_fixed(PLATFORM, mut trace)
+    assert trace[118] == 82800 && trace[119] == 82800
+    assert trace[120] == 81420 && trace[121] == -82800
+    assert trace[238] == 0
+}
+
+test "f32 positive residue delays ground contact by one tick" {
+    let small = [0.0f32; 122]
+    let wide = [0.0f64; 122]
+    assert trace_f32(JUMP, mut small)
+    assert trace_f64(JUMP, mut wide)
+    assert small[118] > 0.0 && small[118] < 0.000002 && small[119] < -5.99
+    assert small[120] == 0.0 && small[121] == 0.0
+    assert wide[118] == 0.0 && wide[119] == 0.0
+}

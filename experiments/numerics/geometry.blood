@@ -1,0 +1,92 @@
+namespace numerics
+
+@derive(Copy)
+priv struct Vec3 { x: f64, y: f64, z: f64 }
+
+priv fn Vec3.valid(v: Vec3) -> bool {
+    bounded_f64(v.x) && bounded_f64(v.y) && bounded_f64(v.z)
+}
+
+priv fn Vec3.dot(v: Vec3, w: Vec3) -> f64 {
+    v.x * w.x + v.y * w.y + v.z * w.z
+}
+
+priv fn Vec3.cross(v: Vec3, w: Vec3) -> Vec3 {
+    Vec3 { x: v.y*w.z - v.z*w.y, y: v.z*w.x - v.x*w.z, z: v.x*w.y - v.y*w.x }
+}
+
+priv fn Vec3.unit(v: Vec3) -> Option<Vec3> {
+    if !v.valid() { return .None }
+    let length = v.dot(v).sqrt()
+    if length < 0.000000001 { return .None }
+    .Some(Vec3 { x: v.x / length, y: v.y / length, z: v.z / length })
+}
+
+// Active right-handed yaw in radians, then translation in metres.
+priv fn Vec3.transform(v: Vec3, angle: f64, offset: Vec3) -> Option<Vec3> {
+    if !v.valid() || !offset.valid() || !angle.is_finite() || angle < -3.141592653589793 || angle > 3.141592653589793 {
+        return .None
+    }
+    let (s, c) = angle.sin_cos()
+    let p = Vec3 { x: c*v.x + s*v.z + offset.x, y: v.y + offset.y, z: c*v.z - s*v.x + offset.z }
+    if !p.valid() { return .None }
+    .Some(p)
+}
+
+// Camera at origin, square viewport, pi/2 vertical field of view, depth [0,1].
+priv fn Vec3.project(p: Vec3) -> Option<Vec3> {
+    let d = -p.z
+    if !p.valid() || d < 0.1 || d > 1000.0 || p.x.abs() > d || p.y.abs() > d { return .None }
+    .Some(Vec3 { x: p.x/d, y: p.y/d, z: (d-0.1)*1000.0 / (d*999.9) })
+}
+
+@export("numerics_view")
+pub fn view_probe(angle: f64, mut out: [f64]) -> bool {
+    if out.len() != 9 { return false }
+    let v = Vec3 { x: 0.5, y: 0.25, z: -2.0 }
+    let .Some(p) = v.transform(angle, Vec3 { x: 1.0, y: 0.5, z: -5.0 }) else { return false }
+    let .Some(ray) = p.unit() else { return false }
+    let .Some(ndc) = p.project() else { return false }
+    out[0] = p.x
+    out[1] = p.y
+    out[2] = p.z
+    out[3] = ray.x
+    out[4] = ray.y
+    out[5] = ray.z
+    out[6] = ndc.x
+    out[7] = ndc.y
+    out[8] = ndc.z
+    true
+}
+
+test "right handed basis and positive yaw" {
+    let right = Vec3 { x: 1.0, y: 0.0, z: 0.0 }
+    let up = Vec3 { x: 0.0, y: 1.0, z: 0.0 }
+    let zero = Vec3 { x: 0.0, y: 0.0, z: 0.0 }
+    assert right.cross(up).z == 1.0 && right.dot(up) == 0.0
+    assert zero.unit() is .None
+    assert right.transform(0.0, Vec3 { x: 50000.0, ..zero }) is .None
+    let data = [0.0f64; 9]
+    assert view_probe(1.5707963267948966, mut data)
+    assert (data[0]+1.0).abs() < 0.000000000001
+    assert data[1] == 0.75 && (data[2]+5.5).abs() < 0.000000000001
+    assert (data[6]+1.0/5.5).abs() < 0.000000000001
+    assert !view_probe(std.f64.from_bits(0x7ff8000000000000), mut data)
+}
+
+test "perspective clips before division" {
+    let near = Vec3 { x: 0.1, y: 0.0, z: -0.1 }
+    let .Some(a) = near.project() else {
+        assert false
+        return
+    }
+    let .Some(b) = Vec3 { z: -1000.0, ..near }.project() else {
+        assert false
+        return
+    }
+    assert a.x == 1.0 && a.z == 0.0 && b.z == 1.0
+    assert Vec3 { z: 0.0, ..near }.project() is .None
+    assert Vec3 { z: 1.0, ..near }.project() is .None
+    assert Vec3 { z: -1001.0, ..near }.project() is .None
+    assert Vec3 { x: 0.11, ..near }.project() is .None
+}

@@ -1,0 +1,84 @@
+namespace coordinates
+
+// Active rotation about +Y in a right-handed frame. Positive yaw
+// turns the forward vector (0, 0, -1) toward -X.
+priv fn yaw32(x: f32, z: f32, s: f32, c: f32) -> (f32, f32) {
+    (c*x + s*z, c*z - s*x)
+}
+
+priv fn yaw64(x: f64, z: f64, s: f64, c: f64) -> (f64, f64) {
+    (c*x + s*z, c*z - s*x)
+}
+
+priv fn valid_yaw(angle: f64) -> bool {
+    angle.is_finite() && angle.abs() <= std.f64.PI
+}
+
+// Camera at the origin. Translate the rotated point by (1, 0.5, 0) m.
+// Project through a square viewport with pi/2 vertical field of view.
+@export("coordinates_render")
+pub fn render(x: f64, y: f64, z: f64, angle: f64, mut out: [f64]) -> bool {
+    if out.len() != 12 || !valid_yaw(angle) || !bounded(x) || !bounded(y) || !bounded(z) {
+        return false
+    }
+    let (s, c) = angle.to_f32().sin_cos()
+    let (rx, pz) = yaw32(x.to_f32(), z.to_f32(), s, c)
+    let px = rx + 1.0
+    let py = y.to_f32() + 0.5
+    let d = -pz
+    // A visible point is at least the near distance from the camera.
+    // Clip before normalizing the ray or dividing by its depth.
+    if d < 0.1 || d > 1000.0 || px.abs() > d || py.abs() > d { return false }
+    let length = (px*px + py*py + pz*pz).sqrt()
+    let (ix, iz) = yaw32(px - 1.0, pz, -s, c)
+    out[0] = px.to_f64()
+    out[1] = py.to_f64()
+    out[2] = pz.to_f64()
+    out[3] = (px / length).to_f64()
+    out[4] = (py / length).to_f64()
+    out[5] = (pz / length).to_f64()
+    out[6] = (px / d).to_f64()
+    out[7] = (py / d).to_f64()
+    out[8] = ((d - 0.1) * 1000.0 / (d * 999.9)).to_f64()
+    out[9] = ix.to_f64()
+    out[10] = (py - 0.5).to_f64()
+    out[11] = iz.to_f64()
+    true
+}
+
+// Compare stored X/Z after every rotation and every inverse. The integer
+// path uses f64 rotation and quantizes back to the grid after each step.
+@export("coordinates_turn")
+pub fn turn(angle: f64, mut out: [f64]) -> bool {
+    if !valid_yaw(angle) || out.len() != 120000 { return false }
+    let (s, c) = angle.sin_cos()
+    let (sf, cf) = angle.to_f32().sin_cos()
+    let x = 3.0f64
+    let z = -4.0f64
+    let xf = x.to_f32()
+    let zf = z.to_f32()
+    let .Some(xi) = quantize(x) else { return false }
+    let .Some(zi) = quantize(z) else { return false }
+    for i in 0u64..20000 {
+        let forward = i < 10000
+        let sine = if forward { s } else { -s }
+        let (nx, nz) = yaw64(x, z, sine, c)
+        let (nxf, nzf) = yaw32(xf, zf, if forward { sf } else { -sf }, cf)
+        let (mx, mz) = yaw64(xi.to_f64() / SCALE, zi.to_f64() / SCALE, sine, c)
+        let .Some(nxi) = quantize(mx) else { return false }
+        let .Some(nzi) = quantize(mz) else { return false }
+        x = nx
+        z = nz
+        xf = nxf
+        zf = nzf
+        xi = nxi
+        zi = nzi
+        out[6*i] = xi.to_f64()
+        out[6*i+1] = zi.to_f64()
+        out[6*i+2] = xf.to_f64()
+        out[6*i+3] = zf.to_f64()
+        out[6*i+4] = x
+        out[6*i+5] = z
+    }
+    true
+}

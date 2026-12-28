@@ -1,0 +1,31 @@
+namespace probe
+
+// The i32 kilometre range keeps this fixture's i64 millimetre arithmetic in range.
+priv fn metres(point_mm: i64, camera_mm: i64) -> f32 {
+    (point_mm - camera_mm).to_f32() / 1000.0
+}
+
+@export("camera_probe")
+pub fn camera_probe(km: i32) -> i32 {
+    let eye = km.to_i64() * 1000000
+    let delta = math.Vec3.new(metres(eye + 1, eye), metres(eye + 2000, eye), metres(eye - 4000, eye))
+    let view = math.Mat4.look_to_rh(math.Vec3.ZERO, math.Vec3.NEG_Z, math.Vec3.Y)
+    if view.transform_point3(delta) != math.Vec3.new(0.001, 2.0, -4.0) { return 1 }
+    let turned = math.Mat4.look_to_rh(math.Vec3.ZERO, math.Vec3.X, math.Vec3.Y)
+    if turned.transform_point3(delta) != math.Vec3.new(-4.0, 2.0, -0.001) { return 2 }
+
+    // Controls for premature conversion and large relative distances.
+    if 16777216i64.to_f32() != 16777217i64.to_f32() { return 3 }
+    if 16384.0f32 + 0.001 - 16384.0f32 != 0.001953125 { return 4 }
+    if 32768.0f32 + 0.001 != 32768.0f32 { return 5 }
+    if (eye + 1).to_f32() == eye.to_f32() { return 0 }
+    6
+}
+
+test "one millimetre survives rebasing at positive and negative origins" {
+    assert camera_probe(50) == 0
+    assert camera_probe(-50) == 0
+    assert camera_probe(1000000) == 0
+    assert camera_probe(-1000000) == 0
+    assert camera_probe(0) == 6
+}

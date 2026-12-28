@@ -1,0 +1,6 @@
+Package {
+    name: "numerics"
+    deps: []
+    caps: []
+    ffi: Ffi { symbols: ["numerics_*"] }
+}
