@@ -177,7 +177,12 @@ pub fn Controller.trace_with_ledges(c: Controller, position: Vec2, size: Vec2,
 /// Resolve once with diagnostics against the terrain used for the previous contacts.
 pub fn Controller.trace_tiles(c: Controller, position: Vec2, size: Vec2, map: TileMap,
                               rules: Movement, buttons: Buttons) -> Option<MovementTrace> {
+    trace_tile_step(c, position, size, map, rules, buttons, [])
+}
+
+priv fn trace_tile_step(c: Controller, position: Vec2, size: Vec2, map: TileMap, rules: Movement,
+                        buttons: Buttons, counts: [TileCount]) -> Option<MovementTrace> {
     let request = c.request(rules, buttons)?
-    let motion = map.motion(position, size, request.velocity)?
+    let motion = tile_sweep(map, position, size, request.velocity, counts)?
     .Some(c.describe(request, motion, rules, buttons))
 }

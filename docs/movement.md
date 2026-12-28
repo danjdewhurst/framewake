@@ -71,7 +71,8 @@ if report.differences is .Some(diff) {
 
 Each run owns the input samples, poses and movement traces. Changing
 the caller’s map or controls leaves the recorded steps intact. To
-repeat the experiment later, also keep the map, body size and rules.
+repeat it later, also keep the map, body size and rules or save a
+[movement recording](#keep-a-tile-movement-recording).
 
 - `record` accepts 0 to 36,000 ticks. It rejects a larger tape, an
   invalid body, a spawn inside a solid or invalid movement settings.
@@ -86,6 +87,41 @@ repeat the experiment later, also keep the map, body size and rules.
 - A matching final position can hide an earlier difference. In the
   [terrain example](../example/terrain.blood), the game undoes the stroke
   and compares the entire restored run before applying the edit again.
+
+## Keep a tile movement recording
+
+Use [`MovementRecording`](../engine/movement_recording.blood) to keep the
+map, body size, rules, controls and every committed pose together. The
+recording owns its data. Later painting on the caller’s map leaves the
+recording unchanged. The engine returns bytes and the host chooses where
+to store them.
+
+```blood
+let .Some(original) = framewake.MovementRecording.record(map, start, size, rules, inputs)
+    else { return 1 }
+let bytes = original.serialize()
+let .Verified { recording } = framewake.MovementRecording.verify(bytes)
+    else { return 1 }
+let previous = recording.rules()
+let revised = framewake.Movement { grace: 1, ..previous }
+let .Some(trial) = recording.retry(revised) else { return 1 }
+let report = recording.run().compare(trial.run())
+```
+
+Use the [FWMR file format](recordings.md#tile-movement-recording-version-1)
+for this operation. Keep the current recording until verification returns
+`Verified`. `Invalid` means the file or simulation request failed validation.
+`Diverged` identifies the first boundary and field that did not replay.
+In either case keep the original bytes. A retry starts at the saved spawn
+with the same terrain and inputs. It returns a separate recording.
+
+Verification checks the entire encoding before simulation. It stops
+replaying at the first different pose. The displayed traces describe the
+current build. Use these operations outside the game tick. For runs of 64 or more ticks
+on maps larger than 256 cells, the engine reserves a table of solid and
+one-way surface counts. This bounds the work of checking wide bodies
+and long sweeps. The table uses `8 × (columns + 1) × (rows + 1)` bytes,
+at most 1,048,592 bytes in addition to the run. It stays out of the file.
 
 ## Jump through a ledge
 

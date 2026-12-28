@@ -32,6 +32,7 @@ test "tile ledges match expanded terrain for every two by two layout" {
                     if tile.ledge { ledges.push(Ledge { position, width: cell.x }) }
                 }
             }
+            let counts = count_tiles(map)
             for x in -5i32..4 {
                 for y in -6i32..5 {
                     let p = xy(x, y)
@@ -40,6 +41,7 @@ test "tile ledges match expanded terrain for every two by two layout" {
                                   xy(-1, 0), xy(1, 2), xy(-2, 7), xy(2, -2)] {
                             let expected = platform_motion_with_ledges(p, size, v, solids.view_of(), ledges.view_of())
                             assert map.motion(p, size, v) == expected
+                            assert tile_sweep(map, p, size, v, counts) == expected
                         }
                     }
                 }
@@ -58,12 +60,15 @@ test "tile ledges widen exclusive ends and use the requested direction at grid l
         assert map.set(xy(0, row), Tile { ledge: true })
         ledges.push(Ledge { position: xy(hi, (row - 1) * hi), width: hi })
     }
+    let counts = count_tiles(map)
     for x in [lo, 0, 1, hi - 1, hi] {
         for y in [lo, lo + 1, -1, 0, 1, hi - 1, hi] {
             let p = xy(x, y)
             for size in [xy(1, 1), big, xy(hi, 1)] {
                 for v in [Vec2 {}, big, xy(lo, lo), xy(lo, hi), xy(hi, lo), xy(0, -1)] {
-                    assert map.motion(p, size, v) == platform_motion_with_ledges(p, size, v, [], ledges.view_of())
+                    let expected = platform_motion_with_ledges(p, size, v, [], ledges.view_of())
+                    assert map.motion(p, size, v) == expected
+                    assert tile_sweep(map, p, size, v, counts) == expected
                 }
             }
         }
