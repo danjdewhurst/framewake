@@ -361,6 +361,8 @@ Run `blood run flight.ledges.main --release` to [jump through a ledge](docs/move
 
 Run `blood run flight.terrain.main --release`. The runner loses support at boundary 12. The jump at tick 12 comes too late. The [example](example/terrain.blood) adds one floor tile at column 4, row 2 on a copy of the map and replays the same 20 inputs. The runner jumps and lands. Undo restores the fall. Redo restores the jump. The example checks the position and controller at all 21 boundaries and keeps the original map unchanged.
 
+[Save the fall and try a different jump rule](docs/movement.md#inspect-a-saved-fall-from-the-command-line). The `motion` tool can also reopen a tile movement recording from your game. Inspect one boundary or compare all shared poses. The trial writes to a new file.
+
 [Tile maps](docs/tiles.md) use one grid for [sprite drawing](docs/draw-tiles.md) and collision. A tile can be passable decoration, an invisible wall or a jump-through ledge. A [terrain archive](docs/tile-archive.md) saves the grid. Keep the atlas, game rules and recordings with it to reproduce a run.
 
 For a larger example, run `blood run post.main --release`. In [Windpost](windpost/README.md), repair the first of eight floating islands. The courier falls at boundary 60 on the original map. With one more grass tile, the same controls deliver the letter and collect six stamps. The command-line tool can generate a map from a seed, paint a cell, compare two routes and [render any recorded boundary](windpost/README.md#save-a-frame-or-sound).
@@ -389,6 +391,8 @@ blood run crossing.main --release
 blood run flight.rewind.main --release
 blood run flight.pass.main --release
 blood run flight.terrain.main --release
+blood build flight.terrain.main --release -o target/motion
+python3 -B example/terrain_test.py target/motion
 blood run flight.ledges.main --release
 blood run post.main --release
 BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS=4 blood test --engine native --release
