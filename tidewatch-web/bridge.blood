@@ -70,6 +70,21 @@ pub fn png(pixels: [u32], mut out: [u8]) -> i32 {
     copy(data, mut out)
 }
 
+// Default play needs neither a complete pack nor an import buffer.
+@export("tw_icons")
+pub fn icons(mut atlas: [u32]) -> i32 {
+    if !tidewatch.icons(mut atlas) { return -1 }
+    0
+}
+
+@export("tw_sound")
+pub fn sound(index: u32, mut out: [i16]) -> i32 {
+    let .Some(samples) = tidewatch.effect(index) else { return -1 }
+    if samples.len() > out.len() { return -1 }
+    for i in 0..samples.len() { out[i] = samples[i] }
+    samples.len().to_i32()
+}
+
 @export("tw_defaults")
 pub fn defaults(mut out: [u8]) -> i32 {
     let .Some(a) = tidewatch.Assets.defaults() else { return -1 }

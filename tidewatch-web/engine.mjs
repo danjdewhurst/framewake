@@ -14,9 +14,8 @@ export async function createGame(wasm) {
         if (!p) throw new Error("No room for the harbour.")
         return p
     }
-    const input = alloc(MAX_ASSET_BYTES), output = alloc(OUTPUT), trace = alloc((LIMIT + 1) * ROW)
+    const input = alloc(MAX_BYTES), output = alloc(OUTPUT), trace = alloc((LIMIT + 1) * ROW)
     const sheet = alloc(ATLAS * 4), bg = alloc(AREA * 4), frame = alloc(AREA * 4)
-    const pack = alloc(MAX_PACK_BYTES), bank = alloc(BANK * 2)
     const before = alloc(ROW), after = alloc(ROW)
     const bytes = (addr, size) => new Uint8Array(api.memory.buffer, addr, size)
     function ok(n) {
@@ -29,9 +28,8 @@ export async function createGame(wasm) {
         return i
     }
     function checked(data) {
-        if (data.length > MAX_BYTES) throw new Error("Voyages can use at most 4,096 bytes.")
-        bytes(input, data.length).set(data)
-        const size = ok(api.tw_open(input, data.length, output, OUTPUT))
+        const length = stage(data, MAX_BYTES, input)
+        const size = ok(api.tw_open(input, length, output, OUTPUT))
         return bytes(output, size).slice()
     }
     function run(index, orders = "") {
@@ -59,20 +57,29 @@ export async function createGame(wasm) {
         if (!Number.isInteger(i) || i < 0 || i >= EFFECTS) throw new RangeError("Unknown effect.")
         return i
     }
-    function stage(data, limit) {
-        if (!(data instanceof Uint8Array)) throw new TypeError("Expected asset bytes.")
+    // Reserve editing buffers only when the game uses custom assets or the
+    // workshop opens. A default voyage should never pay to decode a pack.
+    let pack, bank, staged, packSize = 0
+    function stage(data, limit, address) {
+        if (!(data instanceof Uint8Array)) throw new TypeError("Expected file bytes.")
         // An own length property must never include stale bytes from a prior import.
         const size = Reflect.get(Uint8Array.prototype, "length", data)
-        if (!size || size > limit) throw new RangeError("Invalid asset size.")
-        bytes(input, size).set(data)
+        if (!size || size > limit) throw new RangeError("Invalid file size.")
+        bytes(address, size).set(data)
         return size
+    }
+    // A PNG or WAV must live separately while Blood encodes the new pack.
+    function stageEdit(data) {
+        staged ??= alloc(MAX_ASSET_BYTES)
+        return stage(data, MAX_ASSET_BYTES, staged)
     }
     function assetSize(n) {
         if (n <= 0) throw new Error("Invalid Tidewatch asset.")
         return n
     }
-    let packSize
     function install(source, size) {
+        pack ??= alloc(MAX_PACK_BYTES)
+        bank ??= alloc(BANK * 2)
         if (api.tw_load_pack(source, assetSize(size), sheet, ATLAS, bank, BANK) !== 0) {
             throw new Error("Invalid Tidewatch pack.")
         }
@@ -82,7 +89,8 @@ export async function createGame(wasm) {
     function resetAssets() {
         install(output, api.tw_defaults(output, MAX_PACK_BYTES))
     }
-    resetAssets()
+    function ensurePack() { if (!packSize) resetAssets() }
+    ok(api.tw_icons(sheet, ATLAS))
     let backdrop = -1
     function render(voyage, turn, clock = turn * 8, travel = 24) {
         if (backdrop !== voyage.district) {
@@ -97,24 +105,32 @@ export async function createGame(wasm) {
     }
     return {
         run, save, resetAssets,
-        pack: () => bytes(pack, packSize).slice(),
+        pack() {
+            ensurePack()
+            return bytes(pack, packSize).slice()
+        },
         usePack(data) {
-            install(input, stage(data, MAX_PACK_BYTES))
+            const size = stage(data, MAX_PACK_BYTES, output)
+            install(output, size)
         },
         replaceAtlas(data) {
-            const size = stage(data, MAX_ASSET_BYTES)
-            install(output, api.tw_replace_atlas(pack, packSize, input, size, output, MAX_PACK_BYTES))
+            const size = stageEdit(data)
+            ensurePack()
+            install(output, api.tw_replace_atlas(pack, packSize, staged, size, output, MAX_PACK_BYTES))
         },
         replaceEffect(i, data) {
             effectIndex(i)
-            const size = stage(data, MAX_ASSET_BYTES)
-            install(output, api.tw_replace_effect(pack, packSize, i, input, size, output, MAX_PACK_BYTES))
+            const size = stageEdit(data)
+            ensurePack()
+            install(output, api.tw_replace_effect(pack, packSize, i, staged, size, output, MAX_PACK_BYTES))
         },
         atlasPNG() {
+            ensurePack()
             const size = assetSize(api.tw_atlas_png(pack, packSize, output, OUTPUT))
             return bytes(output, size).slice()
         },
         effectWAV(i) {
+            ensurePack()
             const size = assetSize(api.tw_effect_wav(pack, packSize, effectIndex(i), output, OUTPUT))
             return bytes(output, size).slice()
         },
@@ -135,7 +151,12 @@ export async function createGame(wasm) {
             return bytes(output, size).slice()
         },
         effect(i) {
-            const slot = new Int16Array(api.memory.buffer, bank + effectIndex(i) * SLOT * 2, SLOT)
+            effectIndex(i)
+            if (!packSize) {
+                const size = ok(api.tw_sound(i, output, SLOT - 1))
+                return Float32Array.from(new Int16Array(api.memory.buffer, output, size), x => x / 32768)
+            }
+            const slot = new Int16Array(api.memory.buffer, bank + i * SLOT * 2, SLOT)
             return Float32Array.from(slot.subarray(1, 1 + slot[0]), x => x / 32768)
         }
     }
