@@ -69,3 +69,33 @@ test "failed edits keep the last successful small sheet and effect" {
     assert q.clips()[0] == [1i16] && q.clips()[1] == samples
     assert q.samples(2) is .None
 }
+
+test "the trusted sample limit applies to each clip even when total bytes and CRC are valid" {
+    assert Format.with_limit(b"TEST", 1, 1, 2, 0) is .None
+    assert Format.with_limit(b"TEST", 1, 1, 2, 48001) is .None
+    let .Some(full) = Format.with_limit(b"TEST", 1, 1, 2, 48000) else { assert false; return }
+    let .Some(one) = Format.with_limit(b"TEST", 1, 1, 2, 1) else { assert false; return }
+    assert Pack.new(one, [0u32], bank(1)) is .Some
+    assert Pack.new(one, [0u32], bank(2)) is .None
+    assert Pack.new(full, [0u32], bank(48000)) is .Some
+    let .Some(legacy) = Format.new(b"TEST", 1, 1, 2) else { assert false; return }
+    for limit in [3u64, 24000, 24960] {
+        let .Some(f) = Format.with_limit(b"TEST", 1, 1, 2, limit) else { assert false; return }
+        assert f.max_pack_bytes() == 32 + 4 * limit
+        assert Pack.new(f, [0u32], bank(limit + 1)) is .None
+        let .Some(p) = Pack.new(f, [0u32], bank(limit)) else { assert false; return }
+        let .Some(large) = Pack.new(full, [0u32], bank(limit + 1)) else { assert false; return }
+        let data = large.encode()
+        assert data.len() <= f.max_pack_bytes()
+        assert Pack.decode(full, data) is .Some
+        reject(f, data)
+        if limit == 24000 { reject(legacy, data) }
+        let .Some(wav) = large.wav(1) else { assert false; return }
+        let before = p.encode()
+        assert !p.replace_wav(1, wav) && p.encode() == before
+        let .Some(exact) = p.wav(1) else { assert false; return }
+        assert p.replace_wav(0, exact)
+        let packed = p.encode()
+        assert packed.len() == f.max_pack_bytes() && Pack.decode(f, packed) is .Some
+    }
+}

@@ -12,15 +12,21 @@ pub struct Format {
     priv width: i32
     priv height: i32
     priv effects: u64
+    priv max_samples: u64
 }
 
 pub fn Format.new(magic: [u8], width: i32, height: i32, effects: u64) -> Option<Format> {
-    // Bound all size arithmetic and allocations by Tidewatch's original budget.
+    Format.with_limit(magic, width, height, effects, MAX_EFFECT_SAMPLES)
+}
+
+/// The game specifies the per-effect sample limit. Never read it from a pack.
+pub fn Format.with_limit(magic: [u8], width: i32, height: i32, effects: u64, max_samples: u64) -> Option<Format> {
+    if max_samples == 0 || max_samples > 48000 { return .None }
     if magic.len() != 4 || width <= 0 || height <= 0 ||
         width.to_u64() * height.to_u64() > 9216 || effects == 0 || effects > 6 {
         return .None
     }
-    .Some(Format { magic: std.bytes.load_u32_le(magic, 0), width, height, effects })
+    .Some(Format { magic: std.bytes.load_u32_le(magic, 0), width, height, effects, max_samples })
 }
 
 priv fn Format.pixels(f: Format) -> u64 { f.width.to_u64() * f.height.to_u64() }
@@ -28,7 +34,7 @@ priv fn Format.header_bytes(f: Format) -> u64 { 16 + 4 * f.effects }
 priv fn Format.fixed_bytes(f: Format) -> u64 { f.header_bytes() + 4 * f.pixels() + 4 }
 
 pub fn Format.max_pack_bytes(f: Format) -> u64 {
-    f.fixed_bytes() + 2 * f.effects * MAX_EFFECT_SAMPLES
+    f.fixed_bytes() + 2 * f.effects * f.max_samples
 }
 
 pub struct Pack {
@@ -40,7 +46,7 @@ pub struct Pack {
 pub fn Pack.new(f: Format, move pixels: Vec<u32>, move bank: Vec<Vec<i16>>) -> Option<Pack> {
     if pixels.len() != f.pixels() || bank.len() != f.effects { return .None }
     for clip in bank {
-        if clip.is_empty() || clip.len() > MAX_EFFECT_SAMPLES { return .None }
+        if clip.is_empty() || clip.len() > f.max_samples { return .None }
     }
     .Some(Pack { format: f, pixels, bank })
 }
@@ -74,7 +80,7 @@ pub fn Pack.replace_png(mut a: Pack, bytes: [u8]) -> bool {
 
 pub fn Pack.replace_wav(mut a: Pack, index: u32, bytes: [u8]) -> bool {
     if index.to_u64() >= a.format.effects || bytes.len() > MAX_ASSET_BYTES { return false }
-    let .Some(clip) = sound.decode_wav(bytes, MAX_EFFECT_SAMPLES) else { return false }
+    let .Some(clip) = sound.decode_wav(bytes, a.format.max_samples) else { return false }
     a.bank[index.to_u64()] = move clip
     true
 }
@@ -112,7 +118,7 @@ pub fn Pack.decode(f: Format, bytes: [u8]) -> Option<Pack> {
     let size = f.fixed_bytes()
     for i in 0..f.effects {
         let count = sample_count(bytes, i)
-        if count == 0 || count > MAX_EFFECT_SAMPLES { return .None }
+        if count == 0 || count > f.max_samples { return .None }
         size += 2 * count
     }
     if size != bytes.len() ||

@@ -48,15 +48,19 @@ apply all edits there and swap it in only if every edit succeeds.
 ## Limits
 
 - Width and height must be positive. Their product can be at most 9,216.
-  Choose 1 to 6 effects. These bounds keep the original Tidewatch budget.
+  Choose 1 to 6 effects.
 - Each PNG or WAV can contain up to 1 MiB including metadata. Check file size
   in the host before reading it. Use `f.max_pack_bytes()` for a complete pack.
 - Supply a noninterlaced RGB8 or RGBA8 PNG with exactly the configured
   dimensions and no tRNS chunk. Transparent pixels retain their RGB values.
-- Supply a mono 48 kHz signed 16-bit PCM WAV with 1 to 24,000 samples.
+- Supply a nonempty mono 48 kHz signed 16-bit PCM WAV.
+  `Format.new` keeps the Tidewatch limit of 24,000 samples per effect.
+  Use `Format.with_limit(magic, width, height, effects, max_samples)`
+  to set a game-specific limit from 1 to 48,000. The game supplies the
+  limit for construction, import and decoding. No pack can override it.
   Use a 16-byte PCM format chunk followed by one data chunk.
 
-## Legacy TWAP v1 layout
+## Pack v1 layout
 
 All integers use little endian. The byte sequence is unchanged for Tidewatch.
 
@@ -72,5 +76,5 @@ All integers use little endian. The byte sequence is unchanged for Tidewatch.
 The effect count is implicit. Use a new magic for an incompatible layout.
 The decoder checks the expected magic, version, dimensions, each count,
 exact length and CRC before allocating the sheet or clips. The maximum
-length is 20 + 4 × pixels + (4 + 48,000) × effects. Tidewatch accepts up
+length is `20 + 4 × pixels + (4 + 2 × max_samples) × effects`. Tidewatch accepts up
 to 324,908 bytes. The two-effect example accepts up to 97,052 bytes.
