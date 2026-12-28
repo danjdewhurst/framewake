@@ -32,6 +32,10 @@ work without a compiler.
 To keep a Mote run before changing the game, use a fresh file in
 `../my-pond`. Run `blood run demo.main --release -- --record > original.mote`.
 After editing, run `blood run demo.main --release -- --compare original.mote`.
+To compare two saved flights, run
+`blood run demo.main --release -- --diff original.mote trial.mote`.
+The report compares the recorded controls and observations separately.
+A changed button can leave the position and lit lanterns unchanged.
 The generated guide explains how to save a flight with the SDL player
 and inspect the first changed boundary.
 

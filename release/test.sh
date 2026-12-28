@@ -68,6 +68,20 @@ done
         echo "The changed flight must contain different input" >&2
         exit 1
     fi
+    timeout 15 ../detour-demo --diff ../first/far-lantern.mote far-lantern.mote > ../difference.json
+    node --input-type=module - ../difference.json <<'JS'
+import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
+
+const diff = JSON.parse(readFileSync(process.argv[2], "utf8"))
+const straight = {left: false, right: true, up: false, down: false}
+assert.equal(diff.equal, false)
+assert.equal(diff.shared_boundaries, 127)
+assert.equal(diff.state.count, 0)
+assert.deepEqual(diff.input, {
+    first: 126, last: 126, count: 1, left: straight, right: {...straight, up: true, down: true},
+})
+JS
     update_checksums
 )
 if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
