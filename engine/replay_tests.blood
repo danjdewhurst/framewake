@@ -86,3 +86,40 @@ test "reusing world and component storage rejects mismatches without changing ei
     assert w.copy_from(World.new(1)) && w.position(id) is .None
     assert values.copy_from(Components.new(w)) && values.valid(w)
 }
+
+// This cart coasts at unit speed. Only its position needs saving.
+// A nonzero command is invalid for this route.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn coast_to(run: Replay<i32, i64>, turn: u64, mut scratch: Cart) -> bool {
+    run.restore_into(turn, mut scratch, { cart, position, start =>
+        if position != start.to_i64() { return false }
+        cart = Cart { position, speed: 1 }
+        true
+    }) { cart, command =>
+        if command != 0 { return false }
+        cart.drive(0)
+        true
+    }
+}
+
+test "checked restore stops at the first failure and reuses scratch without publishing" {
+    let .Some(run) = Replay.new<i32, i64>(241, Vec.filled(3, 0i64)) else { assert false; return }
+    for tick in 0u64..241 {
+        let command = if tick == 119 || tick == 121 { 1i32 } else { 0i32 }
+        // The second checkpoint has the wrong position.
+        assert run.record(tick, command) { position => position = 120 }
+    }
+    let live = Cart { position: 99, speed: 1 }
+    let scratch = Cart {}
+    assert coast_to(run, 119, mut scratch) && scratch.position == 119
+    // No checkpoint or step callback may run for an invalid boundary.
+    assert !run.restore_into(242, mut scratch, { _, _, _ => assert false; true }) { _, _ => assert false; true }
+    assert scratch.position == 119
+    assert !coast_to(run, 240, mut scratch) && scratch.position == 119
+    assert !coast_to(run, 241, mut scratch) && scratch.position == 119
+    if coast_to(run, 123, mut scratch) { std.mem.swap(mut live, mut scratch) }
+    assert scratch.position == 121 && live == Cart { position: 99, speed: 1 }
+    assert run.inputs().len == 241 && run.inputs()[121] == 1
+    assert coast_to(run, 120, mut scratch) && scratch.position == 120
+    assert coast_to(run, 0, mut scratch) && scratch == Cart { speed: 1 }
+}

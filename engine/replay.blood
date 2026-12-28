@@ -56,5 +56,19 @@ pub fn Replay.seek<I: Copy, S>(r: Replay<I, S>, turn: u64) -> Option<ReplayWindo
     .Some(ReplayWindow { start, saved: r.slots[slot], inputs: r.inputs[start..turn] })
 }
 
+/// Load and validate the nearest checkpoint in reserved scratch, then
+/// apply only the suffix. A bad boundary calls neither callback. On any
+/// callback failure scratch may be partial. Publish only on success.
+@inline(always)
+pub fn Replay.restore_into<I: Copy, S, G>(r: Replay<I, S>, turn: u64, mut scratch: G,
+    load: (mut G, S, u64) -> bool, step: (mut G, I) -> bool) -> bool {
+    let .Some(window) = r.seek(turn) else { return false }
+    if !load(mut scratch, window.saved, window.start) { return false }
+    for i in window.start..turn {
+        if !step(mut scratch, r.inputs[i]) { return false }
+    }
+    true
+}
+
 /// Keep the origin and reserved storage for the next recording.
 pub fn Replay.clear<I: Copy, S>(mut r: Replay<I, S>) { r.inputs.clear() }
