@@ -209,6 +209,25 @@ pub fn open(id: u64, bytes: [u8], mut out: [u64]) -> bool {
     true
 }
 
+// Use the MOTR input bits in the same order as sample(). A correction can
+// delay a win, so retain the original suffix even if the replay ended early.
+@export("mote_replace_input")
+pub fn replace_input(id: u64, index: u32, mask: u32, mut out: [u8]) -> i32 {
+    if mask > 15 { return -1 }
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    let .Some(c) = s.comparison else { return -1 }
+    let i = index.to_u64()
+    let .Some(saved) = c.original.input(i) else { return -1 }
+    let input = mote.Input {
+        left: mask & 1 != 0, right: mask & 2 != 0
+        up: mask & 4 != 0, down: mask & 8 != 0
+    }
+    if saved == input { return -1 }
+    let .Some(run) = c.original.replace_input(i, input) else { return -1 }
+    write_tape(run.encode(), mut out)
+}
+
 // Keep the live player intact until the trial is explicitly accepted.
 // A trial owns a fresh clock and input state, including on the first frame.
 priv fn Session.stopped(s: Session) -> bool { !s.player.focused || s.player.state.won() }
