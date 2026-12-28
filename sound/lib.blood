@@ -58,6 +58,15 @@ pub fn Mixer.stop(mut m: Mixer, h: Handle) -> bool {
     true
 }
 
+/// True while at least one voice has samples left to mix. A device may
+/// still have queued audio after the last voice reaches its end.
+pub fn Mixer.playing(m: Mixer) -> bool {
+    for v in m.voices {
+        if v.active { return true }
+    }
+    false
+}
+
 priv fn pcm(sum: i64) -> i16 {
     std.num.clamp(sum / 65536, -32768, 32767).to_i16()
 }

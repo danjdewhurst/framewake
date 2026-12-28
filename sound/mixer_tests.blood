@@ -149,3 +149,18 @@ test "retire a slot at the last generation without wrapping" {
     assert !m.stop(last)
     assert m.play(0, 256, 0).is_none()
 }
+
+test "playing tracks voices through silence, manual stop and the last mixed sample" {
+    let clips: Vec<Vec<i16>> = [[1, 2], [0, 0, 3]]
+    let empty = Mixer.new(clips, 0)
+    assert !empty.playing()
+    let m = Mixer.new(clips, 2)
+    assert !m.playing()
+    let .Some(h) = m.play(0, 256, 0) else { assert false; return }
+    assert m.playing() && m.stop(h) && !m.playing()
+    assert m.play(0, 256, 0).is_some() && m.play(1, 0, 0).is_some()
+    let block = Vec.filled<i16>(4, 0)
+    assert m.mix(mut block) && m.playing()
+    assert !m.mix(mut block[..1]) && m.playing()
+    assert m.mix(mut block[..2]) && !m.playing()
+}
