@@ -70,6 +70,22 @@ Invalid arguments, out-of-range boundaries and unreadable or invalid files
 (including inputs after a loss) produce a diagnostic on stderr, no JSON
 and exit code 1.
 
+In JavaScript, the game returned by `createGame` in `web/engine.mjs`
+has three equivalent queries. They read the active recording, including
+the future after a rewind, and leave both flights at their current cursors.
+They return the same report objects as the command line. Invalid filters
+and boundaries throw `RangeError`.
+
+```js
+const loss = game.previousEvent(game.state().end, "loss")
+if (loss.result === "ready") {
+    const earlier = game.previousEvent(loss.tick, "pickup")
+    const step = game.explain(loss.tick)
+    const later = game.nextEvent(loss.boundary, "any")
+    console.log(earlier, step, later)
+}
+```
+
 ## Share a browser game
 
 With Blood 0.0.25, LLVM's `wasm-ld` and Node.js, build one HTML file.

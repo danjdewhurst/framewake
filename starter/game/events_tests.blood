@@ -156,6 +156,7 @@ test "a stale first input in a checkpoint window invalidates the selected tick a
     let trace = Trace.new(EVENT_LIMIT)
     assert s.inspect(0, mut trace) == .Missing
     assert s.next_event(0, .Any, mut trace) == .Missing
+    assert trace.report_json(.Ready) == r#"{"result":"missing"}"#
     for _ in 0u64..121 { assert s.step(Input {}) }
     let stale = Sample { input: Input {}, after: framewake.Vec2 {} }
     assert s.active.record(120, stale) { _ => assert false }

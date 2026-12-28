@@ -5,6 +5,7 @@ const AREA = WIDTH * HEIGHT, STATUS = ["playing", "won", "lost"]
 // allocation can grow memory and detach all previous views.
 export async function createGame(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
+    if (typeof api.fly_report !== "function") throw new Error("Rebuild firefly.wasm for tick inspection.")
     api.__wasm_call_ctors()
     const id = api.fly_new()
     const frame = api.blood_alloc(AREA * 4, 16) >>> 0

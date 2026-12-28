@@ -39,7 +39,7 @@ priv fn target_json(value: Option<Target>) -> str {
 pub fn Trace.report_json(trace: Trace, result: TraceResult) -> str {
     if result == .Overflow { return r#"{"result":"overflow"}"# }
     if result == .Missing { return r#"{"result":"missing"}"# }
-    let .Some(t) = trace.tick() else { assert false }
+    let .Some(t) = trace.tick() else { return r#"{"result":"missing"}"# }
     let status = match t.status { .Playing => "playing", .Lost => "lost", .Won => "won" }
     let resolved = framewake.Vec2 {
         x: t.after.position.x - t.before.position.x,

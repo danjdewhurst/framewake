@@ -243,6 +243,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Desktop host](desktop/README.md) | Open an SDL2 window on Linux, read keyboard and focus changes, present RGBA pixels and queue stereo sound. |
 | [Schedule](engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
 | [Indexed replay](docs/replay.md) | Store typed inputs and a game checkpoint every 120 ticks. [Firefly](starter/game/session.blood) can seek to a boundary by replaying at most 119 inputs. |
+| [Gameplay events](docs/events.md) | [Explain a Firefly tick](starter/README.md#explain-a-tick-or-find-an-event-offline) and find contacts, pickups, losses and wins without moving either flight. |
 | [World checkpoints](engine/checkpoint.blood) | Copy allocation state and entity data. Compare slots in stable order, independent of packed rows. |
 | [Game checkpoints](starter/README.md#restore-a-flight-in-memory) | Restore Firefly's world, actors, sensors, score and outcome together. Reject an invalid snapshot before changing the game. |
 | [Archives](engine/archive.blood) | Validates and loads a new timeline with explicit memory and replay limits. |
