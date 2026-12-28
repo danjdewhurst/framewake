@@ -195,3 +195,54 @@ test "invalid explanation requests produce no partial JSON" {
         assert main() == 1 && std.sys.Stdio.Capture.stdout_bytes().len() == 0
     }
 }
+
+test "diff reports only recorded observations and incoming directions" {
+    let left = motetape.Tape.new()
+    let right = motetape.Tape.new()
+    let s = mote.start()
+    s.tick = 1
+    s.position.x = 100
+    s.lit = 7
+    assert left.record(mote.Input { right: true }, s)
+    s.position.x = 80
+    s.lit = 0
+    assert right.record(mote.Input { up: true }, s)
+    s.tick = 2
+    assert right.record(mote.Input {}, s)
+    let .Some(a) = left.encode() else { assert false; return }
+    let .Some(b) = right.encode() else { assert false; return }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/left", a)?
+        std.sys.Fs.write("/right", b)?
+        let report = evidence(["--diff", "/left", "/right"])?.into_str()?
+        let expected = r#"{"equal":false,"left_end":1,"right_end":2,"common_through":1,"shared_boundaries":2,"unmatched_left":0,"unmatched_right":1"#
+        expected.push(r#","state":{"first":1,"field":"x","last":1,"count":1,"left":{"tick":1,"x":100,"y":132,"lit":7},"right":{"tick":1,"x":80,"y":132,"lit":0}}"#)
+        expected.push(r#","input":{"first":1,"last":1,"count":1,"left":{"left":false,"right":true,"up":false,"down":false},"right":{"left":false,"right":false,"up":true,"down":false}}}"#)
+        assert report == "$expected\n"
+        let same = evidence(["--diff", "/left", "/left"])?.into_str()?
+        assert same.contains(r#""equal":true"#)
+        assert same.contains(r#""state":{"first":null,"field":null,"last":null,"count":0,"left":null,"right":null}"#)
+        assert same.contains(r#""input":{"first":null,"last":null,"count":0,"left":null,"right":null}"#)
+    }
+}
+
+test "diff rejects invalid files on either side and extra arguments without stdout" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        for arg in ["--diff", "/left", "/right"] { std.sys.Env.Test.push_arg(arg) }
+        std.sys.Fs.write("/left", b"MOTR")?
+        std.sys.Fs.write("/right", record()?)?
+        assert main() == 1
+        std.sys.Fs.write("/left", record()?)?
+        std.sys.Fs.write("/right", b"MOTR")?
+        assert main() == 1
+        std.sys.Fs.write("/right", record()?)?
+        std.sys.Env.Test.push_arg("extra")
+        assert main() == 1
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        let errors = std.sys.Stdio.Capture.stderr_text()?
+        assert errors.contains("invalid .mote recording in /left")
+        assert errors.contains("invalid .mote recording in /right")
+        assert errors.contains("--diff LEFT.mote RIGHT.mote")
+        assert (try evidence(["--diff", "/left"])) is .Err(_)
+    }
+}

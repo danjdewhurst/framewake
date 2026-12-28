@@ -87,6 +87,11 @@ priv fn retry(original: motetape.Tape, i: u64, inputs: [str]) -> Vec<u8> fails {
 
 priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 1 && args[0] == "--record" { return record()? }
+    if args.len() == 3 && args[0] == "--diff" {
+        let left = load(args[1])?
+        let right = load(args[2])?
+        return std.bytes.of_str("${left.diff(right).json()}\n")
+    }
     if args.len() >= 4 && args[0] == "--retry" {
         let original = load(args[1])?
         return retry(original, boundary(original, args[2])?, args[3..])?
@@ -104,5 +109,5 @@ priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } 
         if args[0] == "--compare" { return std.bytes.of_str("${compare(original, replay)}\n") }
         return std.bytes.of_str("${inspect(original, replay, args[2])?}\n")
     }
-    fail Problem { message: "usage: demo [--record | --compare RUN.mote | --inspect RUN.mote BOUNDARY | --explain RUN.mote BOUNDARY | --retry RUN.mote BOUNDARY INPUT...]" }
+    fail Problem { message: "usage: demo [--record | --compare RUN.mote | --diff LEFT.mote RIGHT.mote | --inspect RUN.mote BOUNDARY | --explain RUN.mote BOUNDARY | --retry RUN.mote BOUNDARY INPUT...]" }
 }
