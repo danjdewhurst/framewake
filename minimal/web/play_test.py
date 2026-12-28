@@ -784,6 +784,10 @@ def recordings(page, touch):
     reading = pair.locator('[role="status"] #lampReading')
     expect(reading).to_contain_text("A. Lit now. Squared distance 64, limit 64.")
     expect(reading).to_contain_text("B. Still dark. Squared distance 100, limit 64.")
+    expect(pair.locator("#pairScrub")).to_have_accessible_description(
+        "Same controls · observations differ Lantern 3. A. Lit now. Squared distance 64, limit 64. "
+        "B. Still dark. Squared distance 100, limit 64."
+    )
     if touch:
         initial = page.viewport_size
         for width, height in [(320, 568), (568, 320), (844, 390)]:
