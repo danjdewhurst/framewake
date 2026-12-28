@@ -11,7 +11,7 @@ export async function createLedgeTrial(wasm) {
 
     return function compare(width, press) {
         // The Wasm ABI silently truncates fractions and wraps large integers.
-        if (!Number.isInteger(width) || width < 1 || width > 28 ||
+        if (arguments.length !== 2 || !Number.isInteger(width) || width < 1 || width > 28 ||
             !Number.isInteger(press) || press < 7 || press > 18)
             throw new RangeError("Choose a width from 1 to 28 and a jump tick from 7 to 18.")
         const length = api.ledge_compare(width, press, address, capacity)

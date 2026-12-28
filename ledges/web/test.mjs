@@ -31,6 +31,8 @@ for (const bad of [-1, 1.5, 7.2, 2 ** 32 + 12, 0, 29, "12", true, 12n, null, Inf
     assert.throws(() => compare(bad, 12), RangeError)
     assert.throws(() => compare(28, bad), RangeError)
 }
+assert.throws(() => compare(13), RangeError)
+assert.throws(() => compare(13, 12, 99), RangeError)
 assert.throws(() => compare(13, 6), RangeError)
 assert.throws(() => compare(13, 19), RangeError)
 for (const args of [["0", "12"], ["29", "12"], ["13", "6"], ["13", "19"], ["-1", "9"],
@@ -41,7 +43,7 @@ for (const args of [["0", "12"], ["29", "12"], ["13", "6"], ["13", "19"], ["-1",
 }
 
 // Keep the native line intact. This also checks the JSON file downloaded by the page.
-let comparisons = 0
+let comparisons = 0, largest = 0
 for (let press = 7; press <= 18; press++) {
     const reference = compare(1, press).original
     for (let width = 1; width <= 28; width++) {
@@ -49,6 +51,7 @@ for (let press = 7; press <= 18; press++) {
         const expected = execFileSync(demo, ["--json", String(width), String(press)], {timeout: 5000})
         const length = api.ledge_compare(width, press, address, capacity)
         assert.equal(length, expected.length - 1)
+        largest = Math.max(largest, length)
         assert.ok(Buffer.from(api.memory.buffer, address, length).equals(expected.subarray(0, -1)))
         assert.ok(expected.equals(Buffer.from(JSON.stringify(data) + "\n")), `Width ${width}, press ${press}`)
         assert.deepEqual(data.original, reference)
@@ -73,4 +76,5 @@ for (let press = 7; press <= 18; press++) {
 }
 assert.equal(JSON.stringify(first), initial)
 assert.deepEqual(compare(28, 12), first)
+console.log("Largest report:", largest, "bytes of", capacity)
 console.log(comparisons, "native reports match the Wasm comparisons and all 23 boundaries per lane.")
