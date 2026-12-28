@@ -111,6 +111,7 @@ export async function createEngine(wasm) {
         },
         compare: (a, b) => compare(fw.fw_compare, a, b),
         compareAll: (a, b) => compare(fw.fw_compare_all, a, b),
+        comparisons: (a, b) => compare(fw.fw_comparisons, a, b),
         explain(run, tick) {
             if (!Number.isInteger(tick) || tick < 0 || tick >= LIMIT || tick >= run.end)
                 throw new RangeError("Unknown played tick.")

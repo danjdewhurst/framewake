@@ -38,27 +38,42 @@ pub fn edit(scene: [u8], patch: [u8], mut out: [u8]) -> i32 {
     copy(data, mut out)
 }
 
+@derive(Copy)
+priv enum View { World, Samples, Both }
+
+@derive(std.Json)
+priv struct Reports { world: crossing.Comparison, samples: crossing.SampleComparison }
+
 @export("fw_compare")
 pub fn compare(left: [u8], right: [u8], mut out: [u8]) -> i32 {
-    compare_runs(left, right, false, mut out)
+    compare_runs(left, right, .World, mut out)
 }
 
 @export("fw_compare_all")
 pub fn compare_all(left: [u8], right: [u8], mut out: [u8]) -> i32 {
-    compare_runs(left, right, true, mut out)
+    compare_runs(left, right, .Samples, mut out)
 }
 
-priv fn compare_runs(left: [u8], right: [u8], all: bool, mut out: [u8]) -> i32 {
+// Studio needs both answers after an edit. Replay each document just once
+// for the comparison, even when the two first differences are far apart.
+@export("fw_comparisons")
+pub fn comparisons(left: [u8], right: [u8], mut out: [u8]) -> i32 {
+    compare_runs(left, right, .Both, mut out)
+}
+
+priv fn compare_runs(left: [u8], right: [u8], view: View, mut out: [u8]) -> i32 {
     let .Some(a) = read(left) else { return -1 }
     let .Some(b) = read(right) else { return -1 }
     let .Some(original) = a.play() else { return -1 }
     let .Some(trial) = b.play() else { return -1 }
-    if all {
+    if view is .Samples {
         let .Some(report) = original.compare_all(trial) else { return -1 }
         return copy(std.json.encode(report), mut out)
     }
-    let .Some(report) = original.comparison(trial) else { return -1 }
-    copy(std.json.encode(report), mut out)
+    let .Some(world) = original.comparison(trial) else { return -1 }
+    if view is .World { return copy(std.json.encode(world), mut out) }
+    let .Some(samples) = original.compare_all(trial) else { return -1 }
+    copy(std.json.encode(Reports { world, samples }), mut out)
 }
 
 @export("fw_archive")

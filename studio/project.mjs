@@ -27,7 +27,7 @@ export function createProject(engine) {
     function prepare(next) {
         const left = next.original === original?.doc ? original : engine.run(next.original)
         const right = next.trial === trial?.doc ? trial : engine.run(next.trial)
-        const report = left === original && right === trial ? comparison : engine.compare(left.doc, right.doc)
+        const report = left === original && right === trial ? comparison : engine.comparisons(left.doc, right.doc)
         return {next, left, right, report}
     }
     function install({next, left, right, report}) {
@@ -98,7 +98,8 @@ export function createProject(engine) {
         get name() { return state.name },
         get original() { return original },
         get trial() { return trial },
-        get report() { return comparison },
+        get report() { return comparison.world },
+        get samples() { return comparison.samples },
         get dirty() { return saved !== state },
         get canUndo() { return past.length > 0 },
         get canRedo() { return future.length > 0 },
