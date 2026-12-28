@@ -24,22 +24,11 @@ priv fn load(path: str) -> motetape.Tape needs { std.sys.Fs } fails { Problem } 
     move tape
 }
 
-// JSON contains only numbers, booleans, null and fixed names.
-priv fn state_json(value: Option<mote.State>) -> str {
-    let .Some(s) = value else { return "null" }
-    "{\"tick\":${s.tick},\"x\":${s.position.x},\"y\":${s.position.y},\"lit\":${s.lit},\"won\":${s.won()}}"
-}
-
-priv fn input_json(value: Option<mote.Input>) -> str {
-    let .Some(i) = value else { return "null" }
-    "{\"left\":${i.left},\"right\":${i.right},\"up\":${i.up},\"down\":${i.down}}"
-}
-
 priv fn compare(original: motetape.Tape, replay: motetape.Tape) -> str {
     let report = original.compare(replay)
     let equal = report.differences is .None && report.unmatched_a == 0 && report.unmatched_b == 0
     let json = "{\"equal\":$equal,\"original_end\":${original.end()},\"replay_end\":${replay.end()}"
-    json.push(",\"original\":${state_json(.Some(original.current()))},\"replay\":${state_json(.Some(replay.current()))}")
+    json.push(",\"original\":${motetape.state_json(.Some(original.current()))},\"replay\":${motetape.state_json(.Some(replay.current()))}")
     json.push(",\"compared_from\":0,\"compared_through\":${report.compared_through}")
     json.push(",\"unmatched_original\":${report.unmatched_a},\"unmatched_replay\":${report.unmatched_b}")
     if report.differences is .Some(d) {
@@ -61,8 +50,8 @@ priv fn boundary(original: motetape.Tape, text: str) -> u64 fails { Problem } {
 priv fn inspect(original: motetape.Tape, replay: motetape.Tape, text: str) -> str fails { Problem } {
     let i = boundary(original, text)?
     // Input i advances boundary i to i + 1. A replay that won earlier has no state here.
-    let json = "{\"boundary\":$i,\"original\":${state_json(original.at(i))},\"replay\":${state_json(replay.at(i))}"
-    json.push(",\"input\":${input_json(original.input(i))},\"replay_input\":${input_json(replay.input(i))}}")
+    let json = "{\"boundary\":$i,\"original\":${motetape.state_json(original.at(i))},\"replay\":${motetape.state_json(replay.at(i))}"
+    json.push(",\"input\":${motetape.input_json(original.input(i))},\"replay_input\":${motetape.input_json(replay.input(i))}}")
     move json
 }
 
@@ -102,6 +91,12 @@ priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } 
         let original = load(args[1])?
         return retry(original, boundary(original, args[2])?, args[3..])?
     }
+    if args.len() == 3 && args[0] == "--explain" {
+        let original = load(args[1])?
+        let .Some(report) = original.explain(boundary(original, args[2])?)
+            else { fail Problem { message: "the current game cannot explain this boundary in MOTR v1" } }
+        return std.bytes.of_str("${report.json()}\n")
+    }
     if (args.len() == 2 && args[0] == "--compare") || (args.len() == 3 && args[0] == "--inspect") {
         let original = load(args[1])?
         let .Some(replay) = original.replay()
@@ -109,5 +104,5 @@ priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } 
         if args[0] == "--compare" { return std.bytes.of_str("${compare(original, replay)}\n") }
         return std.bytes.of_str("${inspect(original, replay, args[2])?}\n")
     }
-    fail Problem { message: "usage: demo [--record | --compare RUN.mote | --inspect RUN.mote BOUNDARY | --retry RUN.mote BOUNDARY INPUT...]" }
+    fail Problem { message: "usage: demo [--record | --compare RUN.mote | --inspect RUN.mote BOUNDARY | --explain RUN.mote BOUNDARY | --retry RUN.mote BOUNDARY INPUT...]" }
 }

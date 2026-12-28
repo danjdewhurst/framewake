@@ -50,11 +50,15 @@ priv fn valid(s: mote.State) -> bool {
     s.lit <= ALL_LIT
 }
 
+// The file counts inputs independently of the game's tick and win rules.
+priv fn valid_transition(index: u64, prior_lit: u64, after: mote.State) -> bool {
+    index < LIMIT && prior_lit != ALL_LIT && after.tick == index + 1 && valid(after)
+}
+
 /// Record the resolved input and observation only after a successful step.
 /// A full tape keeps its complete prefix, even if play continues.
 pub fn Tape.record(mut t: Tape, input: mote.Input, after: mote.State) -> bool {
-    if t.end() == LIMIT || after.tick != t.end() + 1 ||
-        t.current().lit == ALL_LIT || !valid(after) { return false }
+    if !valid_transition(t.end(), t.current().lit, after) { return false }
     t.ticks.push(Tick { input, after })
     true
 }
@@ -117,4 +121,48 @@ pub fn Tape.compare(a: Tape, b: Tape) -> framewake.ReplayReport<Field> {
     }
     let .Some(report) = scan.report() else { assert false }
     report
+}
+
+/// Historical observations and the current simulation are independent.
+/// The incoming input can exist even when the replay has already won.
+pub struct Explanation {
+    pub original_before: Option<mote.State>
+    pub original: mote.State
+    pub input: Option<mote.Input>
+    pub replay_before: Option<mote.State>
+    pub step: Option<mote.Step>
+    pub replay: Option<mote.State>
+}
+
+/// Replay just the required prefix with constant scratch space. At the first
+/// missing boundary the winning state still exists one boundary earlier.
+pub fn Tape.explain(t: Tape, boundary: u64) -> Option<Explanation> {
+    let original = t.at(boundary)?
+    let state = mote.start()
+    if state.tick != 0 || !valid(state) { return .None }
+    if boundary == 0 {
+        return .Some(Explanation {
+            original_before: .None, original, input: .None
+            replay_before: .None, step: .None, replay: .Some(state)
+        })
+    }
+    let prior = boundary - 1
+    let input = t.ticks[prior].input
+    let report = Explanation {
+        original_before: t.at(prior), original, input: .Some(input)
+        replay_before: .None, step: .None, replay: .None
+    }
+    for i in 0u64..prior {
+        if state.won() { return .Some(report) }
+        let lit = state.lit
+        if !state.step(t.ticks[i].input) || !valid_transition(i, lit, state) { return .None }
+    }
+    report.replay_before = .Some(state)
+    if !state.won() {
+        let step = state.trace(input)?
+        if !valid_transition(prior, state.lit, step.result) { return .None }
+        report.replay = .Some(step.result)
+        report.step = .Some(move step)
+    }
+    .Some(report)
 }

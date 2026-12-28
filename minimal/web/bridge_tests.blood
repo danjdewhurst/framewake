@@ -28,6 +28,7 @@ test "inspection preserves historical evidence after replay wins and leaves live
     let .Some(bytes) = tape.encode() else { assert false; return }
     let dest = Vec.filled(bytes.len(), 99u8)
     assert !inspect(id, 0, mut out) && save(id, 1, mut dest) == -1
+    assert explain(id, 0, mut dest) == -1 && dest[0] == 99
     assert !open(id, bytes, mut out) && out[0] == 99
     assert open(id, bytes, mut out[..18])
     assert out[0] == mote.DEMO_TICKS + 2 && out[5] == mote.DEMO_TICKS
@@ -52,6 +53,17 @@ test "inspection preserves historical evidence after replay wins and leaves live
     assert inspect(id, end + 1, mut out) && out[0] == 2 && out[10] == 0
     assert inspect(id, end + 2, mut out) && out[0] == 1 && out[10] == 0
     assert !inspect(id, end + 3, mut out)
+    assert explain(id, end + 3, mut dest) == -1 && dest[0] == 99
+    for at in [0u32, 1, end, end + 1, end + 2] {
+        let .Some(report) = tape.explain(at.to_u64()) else { assert false; return }
+        let expected = std.bytes.of_str(report.json())
+        let size = expected.len()
+        dest[0] = 99
+        assert explain(id, at, mut dest[..size - 1]) == -1 && dest[0] == 99
+        assert explain(id, at, mut dest[..size]) == size.to_i32()
+        assert std.bytes.cmp(dest[..size], expected) == .Equal
+    }
+    dest[0] = 99
     assert !recording_paint(id, 0, 0, mut pixels)
     assert !recording_paint(id, 2, end + 1, mut pixels)
     assert !recording_paint(id, 1, 0, mut pixels[..1])

@@ -320,6 +320,11 @@ class Scaffold(unittest.TestCase):
         recording = evidence("--record")
         saved.write_bytes(recording)
         self.assertTrue(json.loads(evidence("--compare", saved))["equal"])
+        original_step = json.loads(evidence("--explain", saved, "124"))
+        self.assertEqual(original_step["step"]["lamps"][2], {
+            "id": 2, "centre": {"x": 280, "y": 48}, "distance_squared": 64,
+            "threshold_squared": 64, "lit_this_step": True,
+        })
         self.assertEqual(evidence("--retry", saved, "123", "right"), recording)
         later = project / "target/later.mote"
         later.write_bytes(evidence("--retry", saved, "123", "still", "right"))
@@ -334,6 +339,16 @@ class Scaffold(unittest.TestCase):
 
         rule = project / "game/game.blood"
         original = rule.read_bytes()
+        # If an edited rule moves again after checking the lanterns, use
+        # the position and threshold from the check, not the final state.
+        shifted = original.replace(b"s.tick += 1", b"s.position.x += 1\n    s.tick += 1")
+        rule.write_bytes(shifted.replace(b"8*8", b"80*80"))
+        changed = json.loads(evidence("--explain", saved, "1"))
+        self.assertEqual(changed["replay"]["x"], 27)
+        self.assertEqual(changed["step"]["lamps"][0], {
+            "id": 0, "centre": {"x": 80, "y": 76}, "position": {"x": 26, "y": 130},
+            "distance_squared": 5832, "threshold_squared": 6400, "lit_this_step": True,
+        })
         if desktop and supports_sdl():
             # Start one tick to the left, then reverse. This needs two more
             # ticks to reach the same lamp and exercises all four SDL keys.
@@ -368,6 +383,16 @@ class Scaffold(unittest.TestCase):
         self.assertEqual(before["replay_input"], before["input"])
         self.assertEqual(json.loads(evidence("--inspect", saved, "124")), {
             "boundary": 124, "original": won, "replay": missed, "input": None, "replay_input": None,
+        })
+        explained = json.loads(evidence("--explain", saved, "124"))
+        self.assertEqual(explained["original"], original_step["original"])
+        self.assertNotIn("won", explained["original"])
+        self.assertEqual(explained["input"], before["input"])
+        self.assertEqual(explained["replay_before"], before["replay"])
+        self.assertEqual(explained["replay"], missed)
+        self.assertEqual(explained["step"]["lamps"][2], {
+            "id": 2, "centre": {"x": 284, "y": 48}, "distance_squared": 144,
+            "threshold_squared": 64, "lit_this_step": False,
         })
 
         rule.write_bytes(moved.replace(b"DEMO_TICKS: u64 = 124", b"DEMO_TICKS: u64 = 126"))
@@ -406,6 +431,14 @@ class Scaffold(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(b"cannot replay this recording in MOTR v1", result.stderr)
         self.assertFalse(result.stdout)
+        # Boundary 125 violates MOTR. Reject it both as the incoming
+        # step and as part of the prefix to the next boundary.
+        for boundary in ("125", "126"):
+            result = subprocess.run([*demo, "--", "--explain", extended, boundary], cwd=project,
+                                    env=env, timeout=180, capture_output=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b"cannot explain this boundary in MOTR v1", result.stderr)
+            self.assertFalse(result.stdout)
         self.assertEqual(extended.read_bytes(), longer)
 
         # Neither host should wait for input or invent a first tick when
@@ -421,8 +454,10 @@ class Scaffold(unittest.TestCase):
 
             # A rule that reports a successful step without advancing must
             # not make smoke select input zero forever or drop that input.
-            rule.write_bytes(original.replace(b"let next = s.position",
-                                              b"if input.right { return true }\n    let next = s.position"))
+            broken = original.replace(b"let origin = s.position",
+                                      b"if input.right { return true }\n    let origin = s.position")
+            self.assertNotEqual(broken, original)
+            rule.write_bytes(broken)
             subprocess.run(["blood", "build", "moteplay.main", "--release", "-o", "target/check-step"],
                            cwd=project, env=dummy, check=True, timeout=180)
             result = subprocess.run(["target/check-step", "--smoke", "--record"], cwd=project, env=dummy,

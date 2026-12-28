@@ -35,3 +35,59 @@ test "the tick counter cannot wrap" {
     let before = s
     assert !s.step(Input { left: true }) && s == before
 }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn compare_trace(mut state: State, input: Input) {
+    let before = state
+    let .Some(step) = state.trace(input) else { assert false; return }
+    assert state == before && state.step(input) && step.result == state
+    assert before.position.plus(step.clamped) == state.position
+    for i in 0u64..LAMPS {
+        let .Some(check) = step.check_lamp(i) else { assert false; return }
+        let mask = 1u64 << i
+        assert lamp(i) == .Some(check.centre)
+        assert check.position == state.position && check.threshold_squared == 64
+        assert check.lit_this_step == (before.lit & mask == 0 && state.lit & mask != 0)
+        assert check.lit_this_step == (before.lit & mask == 0 && check.distance_squared <= THRESHOLD_SQUARED)
+    }
+    assert step.check_lamp(LAMPS) is .None
+}
+
+test "tracing matches each ordinary tick and cannot advance a frozen game" {
+    let s = start()
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    for i in 0u64..DEMO_TICKS { compare_trace(mut s, demo(i)) }
+    assert s.won() && s.trace(Input {}) is .None
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+    let full = start()
+    full.tick = std.u64.MAX
+    assert full.trace(Input {}) is .None
+}
+
+test "traces preserve opposite directions, partial clamping and ties at the lamp radius" {
+    let edge = State { position: framewake.Vec2 { x: 9, y: 172 } }
+    let .Some(step) = edge.trace(Input { left: true, down: true }) else { assert false; return }
+    assert step.requested == framewake.Vec2 { x: -2, y: 2 }
+    assert step.clamped == framewake.Vec2 { x: -1, y: 0 }
+    assert step.result.position == framewake.Vec2 { x: 8, y: 172 }
+    let both = Input { left: true, right: true, up: true, down: true }
+    let s = State { position: framewake.Vec2 { x: 72, y: 76 } }
+    let .Some(tie) = s.trace(both) else { assert false; return }
+    assert tie.requested == framewake.Vec2 {} && tie.clamped == framewake.Vec2 {}
+    let .Some(first) = tie.check_lamp(0) else { assert false; return }
+    assert first.distance_squared == 64 && first.lit_this_step
+    let .Some(again) = tie.result.trace(both) else { assert false; return }
+    let .Some(second) = again.check_lamp(0) else { assert false; return }
+    assert second.distance_squared == 64 && !second.lit_this_step
+}
+
+test "lamp evidence retains the evaluation position independently of the final state" {
+    let s = State { position: framewake.Vec2 { x: 70, y: 76 } }
+    let .Some(step) = s.trace(Input { right: true }) else { assert false; return }
+    step.result.position.x = 80
+    step.result.lit = 0
+    let .Some(check) = step.check_lamp(0) else { assert false; return }
+    assert check.position == framewake.Vec2 { x: 72, y: 76 }
+    assert check.distance_squared == 64 && check.threshold_squared == 64 && check.lit_this_step
+}

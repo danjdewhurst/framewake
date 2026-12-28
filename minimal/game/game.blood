@@ -39,22 +39,82 @@ priv fn axis(negative: bool, positive: bool) -> i32 {
     if positive { SPEED } else { -SPEED }
 }
 
+pub const THRESHOLD_SQUARED: i32 = 8*8
+
 /// Move once and light every lamp within eight pixels. A win freezes the game.
 pub fn State.step(mut s: State, input: Input) -> bool {
+    let empty: [Step; 0] = []
+    s.advance(input, mut empty)
+}
+
+// An empty slice omits diagnostics. Only trace supplies a slot for evidence.
+priv fn State.advance(mut s: State, input: Input, mut evidence: [Step]) -> bool {
     if s.won() || s.tick == std.u64.MAX { return false }
-    let next = s.position.plus(framewake.Vec2 {
+    let origin = s.position
+    let requested = framewake.Vec2 {
         x: axis(input.left, input.right), y: axis(input.up, input.down)
-    })
+    }
+    let next = origin.plus(requested)
     s.position.x = std.num.clamp(next.x, 8, WIDTH - 8)
     s.position.y = std.num.clamp(next.y, 8, HEIGHT - 8)
+    if evidence.len() != 0 {
+        evidence[0].requested = requested
+        evidence[0].clamped = framewake.Vec2 {
+            x: s.position.x - origin.x, y: s.position.y - origin.y
+        }
+    }
     for i in 0u64..LAMPS {
         let .Some(at) = lamp(i) else { continue }
-        let dx = at.x - s.position.x
-        let dy = at.y - s.position.y
-        if dx*dx + dy*dy <= 8*8 { s.lit |= 1u64 << i }
+        let position = s.position
+        let dx = at.x - position.x
+        let dy = at.y - position.y
+        let distance = dx*dx + dy*dy
+        let threshold = THRESHOLD_SQUARED
+        let before = s.lit
+        let mask = 1u64 << i
+        if distance <= threshold { s.lit |= mask }
+        if evidence.len() != 0 {
+            evidence[0].checks[i] = .Some(LampCheck {
+                centre: at, position, distance_squared: distance, threshold_squared: threshold
+                lit_this_step: before & mask == 0 && s.lit & mask != 0
+            })
+        }
     }
     s.tick += 1
     true
+}
+
+pub struct Step {
+    pub requested: framewake.Vec2
+    pub clamped: framewake.Vec2
+    pub result: State
+    priv checks: [Option<LampCheck>; 3] = [.None; 3]
+}
+
+@derive(Copy)
+pub struct LampCheck {
+    pub centre: framewake.Vec2
+    pub position: framewake.Vec2
+    pub distance_squared: i32
+    pub threshold_squared: i32
+    pub lit_this_step: bool
+}
+
+/// Run the production step on a copy. Only a requested diagnostic pays for
+/// the deltas and lamp observations. No trace lives in State or on the tape.
+pub fn State.trace(s: State, input: Input) -> Option<Step> {
+    let after = s
+    let evidence = [Step { requested: framewake.Vec2 {}, clamped: framewake.Vec2 {}, result: s }]
+    // Blood requires a literal array length. Reject a course that outgrows it.
+    if LAMPS > evidence[0].checks.len() { return .None }
+    if !after.advance(input, mut evidence) { return .None }
+    evidence[0].result = after
+    .Some(evidence[0].clone())
+}
+
+pub fn Step.check_lamp(step: Step, i: u64) -> Option<LampCheck> {
+    if i >= step.checks.len() { return .None }
+    step.checks[i]
 }
 
 pub const DEMO_TICKS: u64 = 124
