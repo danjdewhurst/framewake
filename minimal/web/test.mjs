@@ -389,6 +389,39 @@ assert.throws(() => trial.finishTrial(false))
 assert.deepEqual(trial.save(), replay)
 assert.deepEqual(trial.save("original"), historical)
 
+// A stored pair is a preview. Only a validated lamp trial may select a
+// different pond for B. A v1 original stays byte-exact throughout.
+const pond = await createMote(wasm)
+assert.throws(() => pond.openLampTrial(2, 284, 48))
+pond.open(historical)
+const unchanged = pond.state()
+assert.equal(pond.openLampTrial(2, 284, 48).equal, true)
+const lantern = pond.save("lamp")
+const revised = structuredClone(current)
+revised.lamps[2].x = 284
+assert.deepEqual(pond.rules(lantern), {recorded: revised, current, equal: false})
+assert.deepEqual(pond.pairPixels("left", 0), initial)
+const movedView = pond.pairPixels("right", 0).slice()
+assert.notDeepEqual(movedView, initial)
+for (const bad of [2.1, 2 ** 32 + 2, -1, Infinity, "2", NaN, 2n, true, null]) {
+    assert.throws(() => pond.openLampTrial(bad, 284, 48), RangeError)
+    assert.throws(() => pond.openLampTrial(2, bad, 48), RangeError)
+    assert.throws(() => pond.openLampTrial(2, 284, bad), RangeError)
+}
+for (const args of [[2, 320, 10], [2, 1, 180], [2, 280, 48], [3, 284, 48]])
+    assert.throws(() => pond.openLampTrial(...args))
+assert.deepEqual(pond.save("lamp"), lantern)
+assert.deepEqual(pond.pairPixels("right", 0), movedView)
+assert.deepEqual(pond.save("original"), historical)
+assert.deepEqual(pond.save("replay"), replay)
+assert.deepEqual(pond.state(), unchanged)
+pond.openPair(replay, lantern)
+assert.deepEqual(pond.pairPixels("right", 0), initial)
+assert.throws(() => pond.save("lamp"))
+pond.openLampTrial(2, 0, 0)
+pond.closePair()
+assert.throws(() => pond.save("lamp"))
+
 const long = await createMote(wasm)
 const empty = long.save()
 assert.equal(long.open(empty).compared_through, 0)
@@ -422,6 +455,19 @@ assert.equal(long.diff(complete, view).unmatched_left, 36000)
 assert.equal(long.open(complete).compared_through, 36000)
 assert.deepEqual(long.activeRules(), matching)
 assert.throws(() => long.replaceInput(36000, 15), RangeError)
+// Repeated full-length previews reuse the high-water mark and leave
+// the source, replay and live player untouched.
+for (let i = 0; i < 6; ++i) {
+    const heap = long.pixels().buffer
+    const comparison = long.openLampTrial(2, 284 + i, 48)
+    assert.equal(comparison.common_through, 36000)
+    assert.equal(comparison.equal, true)
+    assert.equal(long.save("lamp").length, complete.length)
+    if (i >= 2) assert.equal(long.pixels().buffer, heap)
+}
+long.closePair()
+assert.deepEqual(long.save("original"), complete)
+assert.deepEqual(long.save("replay"), complete)
 const changed = long.replaceInput(35999, 15)
 assert.equal(changed.length, long.maxRecordingBytes)
 assert.equal(long.diff(complete, changed).input.first, 36000)

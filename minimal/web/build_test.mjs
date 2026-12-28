@@ -39,7 +39,7 @@ try {
         "mote_max_bytes", "mote_save", "mote_open", "mote_rules", "mote_active_rules",
         "mote_diff", "mote_inspect", "mote_explain", "mote_recording_paint",
         "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_gap", "mote_pair_paint",
-        "mote_replace_input", "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"]) {
+        "mote_replace_input", "mote_open_lamp_trial", "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"]) {
         const old = Buffer.from(wasm)
         // Include the Wasm name length so mote_open cannot match mote_open_pair.
         const offset = old.indexOf(Buffer.from([symbol.length, ...Buffer.from(symbol)])) + 1

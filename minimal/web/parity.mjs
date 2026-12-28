@@ -26,6 +26,17 @@ pub fn main() -> u8 {
     provide { std.sys.SystemStdio } {
         std.sys.Stdio.write_out("\${history.len()}\\n") ?? return 2
         std.sys.Stdio.write_out(history) ?? return 2
+        // The moved view must render its own pond, even when the same
+        // controls stop early in the ordinary replay.
+        let id = mote.LAMPS - 1
+        let .Some(at) = mote.lamp(id) else { return 1 }
+        let x = if at.x == 0 { 1 } else { 0 }
+        let .Some(change) = mote.LanternMove.new(id, x, 0) else { return 1 }
+        let .Some(moved) = old.move_lamp(change) else { return 1 }
+        if !motescene.paint_with(moved.current(), .Some(change), mut pixels) { return 1 }
+        std.sys.Stdio.write_out("[$id,$x,\${moved.end()}]\\n") ?? return 2
+        for pixel in pixels { bytes.push_u32_le(pixel) }
+        std.sys.Stdio.write_out(bytes) ?? return 2
         std.sys.Stdio.write_out("[\${mote.WIDTH},\${mote.HEIGHT},\${mote.DEMO_TICKS}]\\n") ?? return 2
         for tick in 0u64..=mote.DEMO_TICKS {
             let input = mote.demo(tick)
@@ -69,11 +80,11 @@ function nativeDemo(game) {
         const recording = execFileSync(demo, ["--record"], options)
         const path = join(dir, "demo.mote")
         writeFileSync(path, recording)
-        function checkDiff(left, right) {
+        function checkDiff(left, right, preview) {
             const expected = JSON.parse(execFileSync(demo, ["--diff", left, right], options))
             const a = readFileSync(left), b = readFileSync(right)
             assert.deepEqual(game.diff(a, b), expected)
-            assert.deepEqual(game.openPair(a, b), expected)
+            assert.deepEqual(preview ?? game.openPair(a, b), expected)
             const boundaries = new Set([0, expected.common_through, expected.left_end, expected.right_end,
                                         expected.state.first, expected.state.last, expected.input.first])
             if (expected.left_end !== expected.right_end) boundaries.add(expected.common_through + 1)
@@ -194,9 +205,24 @@ function nativeDemo(game) {
             const expected = execFileSync(demo, ["--replace", historical, String(index), name], options)
             assert.ok(expected.equals(game.replaceInput(index, mask)), `Replacement at ${index}: ${name}`)
         }
+        const frame = native.indexOf(10, end) + 1
+        assert.ok(frame > end)
+        const [lamp, x, boundary] = JSON.parse(native.toString("ascii", end, frame))
+        const replay = execFileSync(demo, ["--replay", historical], options)
+        const moved = execFileSync(demo, ["--move-lamp", historical, String(lamp), String(x), "0"], options)
+        const preview = game.openLampTrial(lamp, x, 0)
+        assert.equal(preview.right_end, boundary)
+        assert.ok(recording.equals(replay) && replay.equals(game.save("replay")))
+        assert.ok(moved.equals(game.save("lamp")))
+        const next = frame + game.width * game.height * 4
+        assert.ok(native.subarray(frame, next).equals(Buffer.from(game.pairPixels("right", boundary))),
+            "Native and Wasm lantern views differ")
+        const trial = join(dir, "lamp.mote")
+        writeFileSync(trial, moved)
+        checkDiff(path, trial, preview)
         assert.ok(native.subarray(start, end).equals(game.save("original")))
         check(path)
-        return {native: native.subarray(end), recording}
+        return {native: native.subarray(next), recording}
     } finally {
         rmSync(dir, {recursive: true, force: true})
     }

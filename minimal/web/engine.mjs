@@ -5,7 +5,7 @@ export async function createMote(wasm) {
     for (const name of [
         "mote_new", "mote_width", "mote_height", "mote_event", "mote_aim", "mote_advance",
         "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_rules", "mote_active_rules", "mote_diff", "mote_inspect", "mote_explain",
-        "mote_replace_input", "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_gap", "mote_pair_paint",
+        "mote_replace_input", "mote_open_lamp_trial", "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_gap", "mote_pair_paint",
         "mote_recording_paint", "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"
     ])
         if (typeof api[name] !== "function") throw new Error("Rebuild mote.wasm before making the page.")
@@ -96,7 +96,7 @@ export async function createMote(wasm) {
         },
         // Saves own their bytes. Opening a file leaves live controls and time intact.
         save(side = "live") {
-            const code = side === "live" ? 0 : side === "previous" ? 3 : sideCode(side)
+            const code = side === "live" ? 0 : side === "previous" ? 3 : side === "lamp" ? 4 : sideCode(side)
             const size = api.mote_save(id, code, file, maxRecordingBytes)
             if (size === -2) throw new RangeError("Play exceeded the recording limit. This flight cannot be saved.")
             if (size === -3) throw new Error("Cannot save this run in MOTR.")
@@ -125,6 +125,15 @@ export async function createMote(wasm) {
             return readJSON(scratch + size, written)
         },
         diff(left, right) { return compare(left, right, false) },
+        openLampTrial(lamp, x, y) {
+            // Reject coercions and wrapping before crossing the Wasm ABI.
+            if (!Number.isInteger(lamp) || lamp < 0 || lamp > 0xffffffff ||
+                !Number.isInteger(x) || x < 0 || x >= width || !Number.isInteger(y) || y < 0 || y >= height)
+                throw new RangeError("Choose a lantern and a whole pixel inside the pond.")
+            const size = api.mote_open_lamp_trial(id, lamp, x, y, scratch, capacity)
+            if (size <= 0 || size > capacity) throw new Error("Cannot try this move. Choose a new lantern position.")
+            return readJSON(scratch, size)
+        },
         openPair(left, right) { return compare(left, right, true) },
         closePair() {
             if (!api.mote_close_pair(id)) throw new Error("Cannot close the Mote pair.")
