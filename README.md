@@ -4,9 +4,9 @@
 
 Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/blood). Advance the world at 60 ticks per second in a real-time game or once per turn in a puzzle. The display has its own clock. Run on one thread or split movement across workers.
 
-[Studio](#try-framewake-studio) · [Firefly](#retry-a-flight-in-firefly) · [Tidewatch](#play-tidewatch) · [Quick start](#quick-start) · [Crossing](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
+[Studio](#try-framewake-studio) · [Windpost](#repair-a-route-in-windpost) · [Firefly](#retry-a-flight-in-firefly) · [Tidewatch](#play-tidewatch) · [Quick start](#quick-start) · [Crossing](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
-> **Early development.** The engine API is experimental. The visual editor supports the Crossing platform game. The reusable Blood packages also work without a display.
+> **Early development.** The engine API is experimental. Studio edits Crossing. Windpost has its own terrain and recording editor. The reusable Blood packages also work without a display.
 
 ## Try Framewake Studio
 
@@ -20,6 +20,16 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 ![The trial clears the first gap while the original falls](docs/studio.png)
 
 [Studio guide](studio/EDITOR.md) · [Build from source](studio/README.md#build) · [Edit a recording from the command line](docs/edits.md)
+
+## Repair a route in Windpost
+
+[Build the offline workshop](windpost/web/README.md#build). The courier falls before the first jump. Paint grass in the marked cell. The same buttons now deliver the letter and collect all six stamps.
+
+Choose **First difference** to see the courier lose support at boundary 47. At boundary 58 the cyan ghost of the original is falling. The trial is still rising. Undo the tile and choose **Inputs → Move jump to 49** to repair the recording instead.
+
+![Windpost compares the original jump with the same jump on a longer ledge](docs/windpost-web.png)
+
+[Workshop guide](windpost/web/README.md) · [Touch layout](docs/windpost-touch.png) · [Linux player](windpost/player/README.md) · [Command-line tools](windpost/README.md)
 
 ## Retry a flight in Firefly
 
@@ -265,7 +275,7 @@ The [tile benchmark](docs/tiles.md#measure-a-sweep) compares a grid with one sol
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Terrain editing** — Paint a tile in a paused game, replay a jump on both versions and keep or discard the change.
+- **Reusable input editing** — Give Blood games a shared way to change a recorded button press, replay the new inputs and keep the original recording.
 
 ## Contributing
 

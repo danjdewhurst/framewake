@@ -1,0 +1,122 @@
+# Windpost route workshop
+
+Paint an island or change a recorded jump. Keep the original delivery beside
+the trial. The [Blood game](../game/workshop.blood) and [renderer](../scene/paint.blood)
+run in WebAssembly. The page needs no server, account or network.
+
+## Build
+
+Use Blood 0.0.25, LLVM's `wasm-ld` and Node.js on your path. From the
+repository root, run
+
+```sh
+mkdir -p target
+export BLOOD_WASM_LD="$(command -v wasm-ld)"
+blood build postweb --target wasm32-unknown-unknown --emit cdylib --release -o target/windpost.wasm
+node windpost/web/build.mjs
+```
+
+Open `target/windpost.html` in a current WebAssembly browser. The default
+output replaces an earlier generated page. Pass an unused path to the
+builder to write a separate copy.
+
+## Try two repairs
+
+1. The workshop opens at boundary 46. Tick 46 has yet to run. Select
+   **Play** to watch the fall. The original ends at boundary 60.
+2. Select **Trial** and **Place grass**, or paint the marked cell at
+   (9, 10). The trial now delivers six stamps and the letter in 583 ticks.
+3. Choose **First difference**. The courier loses support on the original
+   route at boundary 47. Step to boundary 58. The cyan ghost shows the
+   fall, while the trial courier is still rising.
+4. **Undo** the tile. In **Inputs**, choose **Move jump to 49**. The jump
+   now happens two ticks earlier. The map is unchanged. The first pose
+   difference moves to boundary 50.
+5. Choose **Swap inputs** to undo that change. Use **Redo** to restore
+   the tile. Both edits are independent.
+
+![Two couriers at boundary 58](../../docs/windpost-web.png)
+
+The comparison covers only the shared boundaries. Selecting an end number
+jumps to that side. If the other side lacks a pose, the ghost disappears.
+Switching to a shorter recording stops at its last available boundary.
+A matching interval says nothing about later poses, unused buttons or
+unvisited terrain.
+
+## Play and edit
+
+| Action | Control |
+| --- | --- |
+| Play or pause a recording | Space or P |
+| Step one boundary | Comma or period |
+| Show the other courier, grid or collision boxes | G, I or H |
+| Pan | Drag on the small route map. Select the crosshair to follow again. |
+| Paint a cell | Click, tap or drag in the paused trial. Alternatively focus the route, move with the arrows and press Enter. |
+| Choose grass, blooms, soil, rock, stamp or erase | 1 through 5, or 0 to erase |
+| Undo or redo terrain | Ctrl Z or Ctrl Shift Z. On macOS use Command. |
+| Start a new ending | T or **Take control** |
+| Move or jump during a take | A and D or arrows to move. W, Up or Space to jump. Use [touch controls](../../docs/windpost-touch.png) on a phone. |
+| Pause or resume a take | P |
+| Cancel a brush stroke, discard a take or leave the expanded player | Escape |
+
+A drag commits one stroke on release. Leaving the route during the drag
+cancels it. Invalid strokes leave the trial and redo history intact.
+Terrain changes replay the current trial inputs. The eight islands in the
+generated route can be edited freely except for the
+[map constraints](../README.md#file-formats). An edited level can be
+impossible to finish.
+
+In **Inputs**, toggle left, right or jump for the tick that follows the
+displayed boundary. The gold dots mark jump presses. A fall leaves later
+recorded inputs available to a repaired route. **Swap inputs** exchanges
+the last two distinct trial recordings. **Use original** copies all of
+the original buttons to the trial.
+
+**Take control** waits for a fresh movement or jump input. Press Play
+to start with no buttons down. **Keep** replaces the remaining recording
+from the chosen boundary, even if the take is shorter. **Discard** restores
+the trial at the starting boundary. The comparison excludes the take
+until you keep it. Focus loss pauses the player and clears held controls.
+
+## Keep your work
+
+Changes stay in memory. Save before closing the page or choosing **New**.
+
+- **Save → Offline workshop** downloads both maps, both input files, the
+  active side and the boundary in one HTML file. Open it directly to
+  continue. If the maps differ, one undo returns to the original terrain.
+  Individual earlier strokes, the spare input recording, overlays and the
+  camera position are omitted.
+- **Save → Map** or **Recording** exports the selected side in the
+  [command-line formats](../README.md#file-formats). A recording includes
+  unused inputs. Keep its map alongside it. **Current frame** downloads
+  the rendered pixels, including enabled game overlays, without editing
+  controls or the brush preview.
+- **Open** replaces only the trial map or the trial inputs. Undo a map
+  import with **Undo**. Restore the previous recording with **Swap inputs**.
+  Use the separate HTML file to reopen a complete workshop.
+- **New** starts both sides with the same generated map and demonstration
+  buttons. The seed describes the starting layout. Save the map to retain
+  any edits.
+
+## Verify
+
+Build the page first. For the native comparison install Clang. For the
+browser test install Chrome, Python 3 and the Playwright Python package.
+
+```sh
+blood check postweb
+blood lint postweb
+blood test postweb --engine native
+blood test postweb --engine native --release --guard
+blood build post.main --release -o target/post
+node windpost/web/test.mjs
+node windpost/web/build_test.mjs
+node windpost/web/parity.mjs target/post
+python3 windpost/web/play_test.py
+```
+
+The parity test compares recorded poses, sound events, selected rendered
+frames and every sample of the five effects. The browser test opens
+local files offline. It covers keyboard and simulated touch, pause and
+catch-up, undo, rejected files, cancelled imports and saved projects.

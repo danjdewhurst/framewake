@@ -4,6 +4,10 @@ Deliver a letter across eight floating islands. Collect the six stamps on
 the way. The first island is missing one tile. The recorded courier falls
 before the jump button takes effect.
 
+Use the [offline route workshop](web/README.md) to paint terrain, move
+the jump earlier or record a new ending in a browser. Save both runs as
+one HTML file or exchange maps and recordings with the command-line tool.
+
 From the repository root, use Blood 0.0.25 and Clang. The game and the
 comparison run offline without a display.
 
