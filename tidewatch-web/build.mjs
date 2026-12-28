@@ -21,7 +21,7 @@ for (let district = 0; district < 5; ++district) {
 }
 const shell = read("game.html")
     .replace("@@CSS@@", () => read("game.css"))
-    .replace("@@SCRIPT@@", () => ["engine", "page", "workshop", "game"].map(id => read(id + ".mjs")).join("\n"))
+    .replace("@@SCRIPT@@", () => ["engine", "page", "workshop", "turns", "game"].map(id => read(id + ".mjs")).join("\n"))
     .replace("@@NOTICES@@", () => notices)
 const html = gamePage(Buffer.from(shell).toString("base64"), wasm.toString("base64"),
     path ? Buffer.from(game.pack()).toString("base64") : "")

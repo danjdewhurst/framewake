@@ -18,6 +18,20 @@ The game keeps one previous voyage in memory. Another branch, restart, district 
 
 Choose **Watch voyage** or **Watch solution** in the Logbook. Pause or drag the slider. Choose **Return** or press Escape to return to your exact turn. Watching a replay leaves both voyages intact.
 
+## Inspect a turn
+
+Choose **Logbook → Inspect turns** after the first move. When a voyage ends, you can also choose **Inspect last turn**. Use the arrows or the slider to browse the full recording, including redo turns. Close the panel or press Escape to return without moving the game.
+
+An order takes the skiff from one turn to the next. For example, order 11 starts at turn 11 and ends at turn 12. **Before** and **After** show those two boards with the current art pack. Mint corners mark the skiff, red corners mark patrols and gold corners mark gates that opened. The list always describes the whole order. Cell (0, 0) is at the top left. Patrol numbers begin at zero in map order.
+
+![The patrol entered the skiff’s cell on the eighteenth wait](../docs/tidewatch-capture.png)
+
+Try this in Gull Haven. Wait 18 times and inspect the last turn. The patrol reached (3, 9) after moving south. Choose **Retry from turn 17**. The skiff returns to the turn before the capture. Redo repeats the wait. Move east instead to escape and keep the original in the other slot. **Logbook → Swap voyages** returns to the branch point.
+
+Retry alone leaves both recordings intact. A different legal order replaces any previous voyage in the spare slot. Save that voyage first if you need it. A failed preview disables Retry. You can still select a different order or close the panel.
+
+Use [the same report from Logbook or WebAssembly](../docs/tidewatch-events.md) for an automated check.
+
 ## Change the art and sound
 
 Open **Logbook → Art & sound**. The preview shows your current turn. Edits apply to all districts and both routes. Closing the panel returns you to the same turn.

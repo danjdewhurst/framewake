@@ -25,6 +25,9 @@
     <symbol id="again" viewBox="0 0 24 24"><path d="M4 5v6h6M4.5 10a8 8 0 1 1 1 7"/></symbol>
     <symbol id="step" viewBox="0 0 24 24"><path d="m9 5-6 6 6 6M3 11h11q7 0 7 8"/></symbol>
     <symbol id="book" viewBox="0 0 24 24"><path d="M5 21V3h15v18ZM3 7h4m-4 5h4m-4 5h4M10 8h6m-6 4h4"/></symbol>
+    <symbol id="inspect" viewBox="0 0 24 24"><circle cx="10" cy="10" r="7"/><path d="m15 15 6 6M7 10h6M10 7v6"/></symbol>
+    <symbol id="gate" viewBox="0 0 24 24"><path d="M3 21V8l9-5 9 5v13M3 9l6 2v7l-6 3m18-12-6 2v7l6 3"/></symbol>
+    <symbol id="timer" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
     <symbol id="on" viewBox="0 0 24 24"><path d="M3 9h4l6-5v16l-6-5H3zm14-1q4 4 0 8m3-11q6 7 0 14"/></symbol>
     <symbol id="off" viewBox="0 0 24 24"><path d="M3 9h4l6-5v16l-6-5H3zm14 1 5 5m0-5-5 5"/></symbol>
     <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
@@ -97,6 +100,7 @@
 <dialog id="logbook" aria-labelledby="bookTitle">
     <div class="top"><h2 id="bookTitle">Logbook</h2><button class="close icon" aria-label="Close"><svg><use href="#close"/></svg></button></div>
     <p id="summary"></p>
+    <button id="inspectRun" class="inspect" aria-haspopup="dialog"><svg><use href="#inspect"/></svg>Inspect turns</button>
     <div class="options">
         <button id="watchRun">Watch voyage</button><button id="solution">Watch solution</button>
         <button id="save">Save voyage</button><button id="open">Open voyage</button>
@@ -153,6 +157,44 @@
     <p id="details"></p>
     <button id="next" class="primary">Next district</button>
     <div class="options"><button id="review">Watch voyage</button><button id="retry">Undo last turn</button></div>
+    <button id="inspectLast" class="inspect" aria-haspopup="dialog"><svg><use href="#inspect"/></svg>Inspect last turn</button>
+</dialog>
+<dialog id="turns" aria-labelledby="turnTitle">
+    <div class="top">
+        <h2 id="turnTitle"></h2>
+        <span id="orderIndex"></span>
+        <button class="close icon" aria-label="Close turn inspector"><svg><use href="#close"/></svg></button>
+    </div>
+    <div class="turn-layout">
+        <section class="turn-preview" aria-label="Recorded board">
+            <canvas id="turnMap" width="456" height="264"></canvas>
+            <div class="phase">
+                <button id="turnBefore" aria-pressed="false"></button>
+                <button id="turnAfter" aria-pressed="true"></button>
+            </div>
+        </section>
+        <section id="decisions" aria-live="polite" aria-atomic="true">
+            <h3 id="turnOutcome"></h3>
+            <div class="turn-order">
+                <strong id="orderName"></strong><span id="skiffRoute"></span>
+            </div>
+            <ol id="turnLog" aria-label="Events in order"></ol>
+            <div class="turn-facts">
+                <span id="turnPursuit"></span>
+                <span><svg><use href="#lantern"/></svg><b id="turnScore"></b></span>
+            </div>
+        </section>
+    </div>
+    <p id="turnError" hidden role="alert">Cannot inspect this order. Your voyage is unchanged.</p>
+    <div class="turn-bar">
+        <div class="turn-nav">
+            <button id="prevOrder" class="icon" aria-label="Previous order" title="Previous order (←)"><svg><use href="#chevron"/></svg></button>
+            <input type="range" id="selectOrder" aria-label="Recorded order" min="0" value="0">
+            <output id="orderProgress" for="selectOrder"></output>
+            <button id="nextOrder" class="icon" aria-label="Next order" title="Next order (→)"><svg><use href="#chevron"/></svg></button>
+        </div>
+        <button class="primary" id="retryOrder"><svg><use href="#step"/></svg><span></span></button>
+    </div>
 </dialog>
 <script type="application/octet-stream" id="source">@@TEMPLATE@@</script>
 <script type="application/octet-stream" id="module">@@WASM@@</script>

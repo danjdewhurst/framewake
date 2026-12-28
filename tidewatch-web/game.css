@@ -136,6 +136,8 @@ dialog .top button { margin-right: -8px }
 #list .won { color: var(--jade); margin-left: auto }
 #logbook #savedHint { font-size: 13px; color: var(--muted); margin-bottom: 0 }
 #swap { width: 100%; margin-top: 10px }
+.inspect { width: 100%; color: var(--jade) }
+#inspectLast { margin-top: 10px }
 @media (max-width: 730px), (max-height: 620px) {
     main { width: min(calc(100vw - 32px), max(320px, (100dvh - 213px) * 19/11)) }
     header { gap: 5px; margin-bottom: 11px }
@@ -320,4 +322,109 @@ dialog .top button { margin-right: -8px }
 @media (max-height: 420px) {
     #workshop .top { padding-block: 4px }
     #workshop h2 { font-size: 23px }
+}
+
+/* Show both the map and its decisions at desktop widths. The order
+   controls stay together when the report needs to scroll. */
+#turns {
+    width: min(1060px, calc(100vw - 32px));
+    padding: 0 26px;
+    background: linear-gradient(135deg, #133846, #0b2431);
+    font-variant-numeric: tabular-nums;
+    scroll-padding-block: 82px;
+}
+#turns::backdrop { background: #020e18c7; backdrop-filter: blur(9px) }
+#turns .top { gap: 16px; padding: 15px 0; justify-content: start }
+#turns .top .close { margin-left: auto }
+#orderIndex { font-size: 15px; color: var(--gold); border-left: 1px solid #617478; padding-left: 16px }
+.turn-layout, .turn-bar { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(300px, 1fr); gap: 28px }
+.turn-layout { align-items: start }
+.turn-preview { display: grid; gap: 14px; min-width: 0 }
+#turnMap {
+    display: block;
+    width: 100%;
+    image-rendering: pixelated;
+    border-radius: 5px;
+    box-shadow: 0 0 0 2px #091b28, 0 0 0 3px #9f8a6b;
+}
+.phase, .turn-nav, .turn-order, .turn-facts, .turn-facts span { display: flex; align-items: center; gap: 10px }
+.phase button { flex: 1; font-size: 14px; color: var(--muted) }
+.phase [aria-pressed="true"] { background: #164747; border-color: var(--jade); color: var(--jade) }
+#decisions { display: grid; min-width: 0; align-self: stretch; grid-template-rows: auto auto 1fr auto }
+#turnOutcome { font: bold 30px/1.15 var(--display); margin: 0; color: var(--gold); letter-spacing: -.025em }
+#turnOutcome[data-state="captured"], #turnOutcome[data-state="timed_out"] { color: var(--alert) }
+#turnOutcome[data-state="arrived"] { color: var(--jade) }
+.turn-order, .turn-facts { justify-content: space-between }
+.turn-order { color: var(--jade); margin: 18px 0 13px }
+#skiffRoute, #turnLog span { font: 14px/1.4 ui-monospace, monospace }
+#turnLog { padding: 0; margin: 0; list-style: none }
+#turnLog li {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    align-items: center;
+    gap: 4px 9px;
+    padding: 14px 0;
+    border-top: 1px solid var(--edge);
+}
+#turnLog svg { width: 18px; height: 18px; color: var(--gold) }
+#turnLog .flag svg, #turnLog .timer svg { color: var(--alert) }
+#turnLog .gate svg { color: var(--jade) }
+#turnLog p { margin: 0; grid-column: 2/-1; color: var(--alert); font-size: 14px }
+#turnLog span { color: #c6dbdc }
+.turn-facts { border-top: 1px solid var(--edge); padding: 14px 0 4px; color: var(--muted) }
+.turn-facts span:last-child { color: var(--gold); gap: 5px }
+.turn-bar { align-items: center; border-top: 1px solid #4d696e; padding: 18px 0 22px; margin-top: 22px }
+#retryOrder { margin: 0; font-size: 15px }
+#selectOrder { min-width: 0; flex: 1; height: 38px; accent-color: var(--gold); cursor: pointer }
+#orderProgress { font-size: 14px; white-space: nowrap; color: var(--muted) }
+#orderProgress::before { content: "Turn " }
+#prevOrder svg { rotate: 90deg }
+#nextOrder svg { rotate: -90deg }
+#turnError { color: var(--alert) }
+@media (max-width: 890px), (max-height: 560px) {
+    #turns { padding-inline: 16px; width: min(950px, calc(100vw - 20px)) }
+    #turns .top { padding: 7px 0 }
+    .turn-layout, .turn-bar { gap: 18px; grid-template-columns: minmax(0, 1.6fr) minmax(262px, 1fr) }
+    #turns h2, #turnOutcome { font-size: 24px }
+    #orderIndex, #decisions { font-size: 14px }
+    .turn-order { margin: 10px 0 }
+    #turnLog li { padding: 9px 0; column-gap: 6px }
+    #skiffRoute, #turnLog span { font-size: 12px }
+    .turn-facts { padding: 8px 0 0 }
+    .turn-bar { margin-top: 14px; padding: 12px 0 16px }
+}
+@media (max-width: 704px) and (min-height: 471px), (max-width: 544px) {
+    #turns { width: min(490px, calc(100vw - 20px)) }
+    #turns .top { gap: 10px }
+    #orderIndex { padding-left: 10px; white-space: nowrap }
+    .turn-layout, .turn-bar { grid-template-columns: minmax(0, 1fr); gap: 16px }
+    .turn-preview { gap: 11px }
+    .phase button { padding: 0 4px }
+    #turns button { min-height: 42px }
+    #turns button.icon { min-width: 42px }
+    #turns .top {
+        position: sticky;
+        top: 0;
+        z-index: 1;
+        background: #133744;
+        box-shadow: 16px 0 #133744, -16px 0 #133744;
+    }
+}
+@media (max-height: 470px) {
+    #turns { scroll-padding-block: 12px }
+    #turnMap { width: clamp(160px, (100dvh - 160px) * 19 / 11, 100%); justify-self: center }
+}
+@media (max-height: 470px) and (min-width: 545px) {
+    #turns { width: min(770px, calc(100vw - 20px)) }
+    #turns .top { padding: 1px 0 5px }
+    .turn-order { margin-block: 5px }
+    #turnLog li { padding: 5px 0 }
+    .turn-preview { gap: 8px }
+    #turnMap { width: clamp(160px, (100dvh - 200px) * 19 / 11, 100%) }
+    .turn-bar { margin-top: 9px; padding: 8px 0 12px }
+}
+@media (max-width: 374px), (max-height: 470px) and (min-width: 545px) and (max-width: 640px) {
+    #orderProgress::before { content: none }
+    .turn-nav { gap: 5px }
+    #orderProgress { font-size: 12px }
 }

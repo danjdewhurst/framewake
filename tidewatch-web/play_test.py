@@ -1,5 +1,6 @@
 """Product checks for the single-file build using offline Chrome and Logbook."""
 
+import base64
 import json
 import subprocess
 from pathlib import Path
@@ -154,6 +155,163 @@ def check_recordings(page, tmp):
     expect(page.locator("#sound")).to_have_attribute("aria-pressed", "false")
 
 
+def check_turn_map(page, path, turn, cells, *pack):
+    # All pixels except the corner marks must come from the selected
+    # native frame. Require a mark at each expected position too.
+    reference = base64.b64encode(native("frame", path, turn, *pack)).decode()
+    page.locator("#turnMap").evaluate("""async (map, [png, cells]) => {
+        const img = new Image()
+        img.src = "data:image/png;base64," + png
+        await img.decode()
+        const frame = document.createElement("canvas")
+        frame.width = img.width
+        frame.height = img.height
+        const ctx = frame.getContext("2d")
+        ctx.drawImage(img, 0, 0)
+        const pixels = c => new Uint32Array(c.getImageData(0, 0, img.width, img.height).data.buffer)
+        const expected = pixels(ctx), actual = pixels(map.getContext("2d"))
+        const marks = new Set()
+        for (let i = 0; i < expected.length; ++i) {
+            if (actual[i] === expected[i]) continue
+            const x = i % img.width, y = Math.floor(i / img.width)
+            const index = cells.findIndex(([a, b]) =>
+                Math.abs(x - a*24 - 12) <= 13 && Math.abs(y - b*24 - 12) <= 13)
+            if (index < 0) throw Error("Unexpected map difference at " + x + ", " + y)
+            marks.add(index)
+        }
+        if (marks.size !== cells.length) throw Error("Missing cell mark")
+    }""", [reference, cells])
+
+
+def check_turns(page, tmp):
+    box = page.locator
+    press = page.keyboard.press
+    box("#log").click()
+    expect(box("#inspectRun")).to_be_disabled()
+    press("Escape")
+    path = tmp / "salt.json"
+    path.write_bytes(native("demo", 1))
+    upload(page, path.read_bytes())
+    box("#log").click()
+    box("#inspectRun").click()
+    expect(box("#turnOutcome")).to_have_text("Safe in port")
+    expect(box("#nextOrder")).to_be_disabled()
+    box("#selectOrder").fill("11")
+    expect(box("#orderIndex")).to_have_text("Order 11")
+    expect(box("#turnLog strong")).to_have_text(["Lantern 1", "Gate opened", "Gate opened", "Patrol 0"])
+    expect(box("#turnLog span")).to_have_text(["(5, 1)", "(10, 3)", "(7, 7)", "(17, 7) → (16, 7)"])
+    check_turn_map(page, path, 12, [(5, 1), (10, 3), (7, 7), (16, 7)])
+    box("#turnBefore").click()
+    check_turn_map(page, path, 11, [(5, 2), (10, 3), (7, 7), (17, 7)])
+    press("ArrowLeft")
+    expect(box("#turnBefore")).to_have_text("Before · 10")
+    press("Escape")
+    expect(box("#inspectRun")).to_be_focused()
+    press("Escape")
+    expect(box("#count")).to_have_text("40")
+    assert export(page, "image", tmp / "arrival.png") == native("frame", path, 40)
+
+    # Retry positions the cursor. Only a different legal move branches.
+    box("#log").click()
+    box("#inspectRun").click()
+    box("#selectOrder").fill("11")
+    box("#retryOrder").click()
+    expect(box("#view")).to_be_focused()
+    expect(box("#count")).to_have_text("11")
+    expect(box("#redo")).to_be_enabled()
+    original = json.loads(path.read_bytes())
+    assert json.loads(export(page, "save", tmp / "restored.json")) == original
+    box("#wait").click()
+    branch = json.loads(export(page, "save", tmp / "branch.json"))
+    assert branch["orders"] == original["orders"][:11] + "."
+    box("#log").click()
+    box("#swap").click()
+    expect(box("#count")).to_have_text("11")
+    box("#log").click()
+    box("#inspectRun").click()
+    expect(box("#orderIndex")).to_have_text("Order 10")
+    box("#nextOrder").click()
+    expect(box("#turnOutcome")).to_have_text("Gates opened")
+    box("#selectOrder").focus()
+    press("Home")
+    expect(box("#prevOrder")).to_be_disabled()
+    press("End")
+    expect(box("#turnOutcome")).to_have_text("Safe in port")
+    box("#turns .close").click()
+    box("#swap").click()
+    assert json.loads(export(page, "save", tmp / "returned.json")) == branch
+    select(page, 0)
+    for _ in range(18):
+        press("Space")
+    box("#inspectLast").click()
+    expect(box("#turnLog p")).to_contain_text("moved onto")
+    box("#prevOrder").click()
+    box("#retryOrder").click()
+    expect(box("#count")).to_have_text("16")
+    press("ArrowUp")
+    box("#inspectLast").click()
+    expect(box("#turnLog p")).to_contain_text("started on")
+    press("Escape")
+    expect(box("#inspectLast")).to_be_focused()
+    press("Escape")
+    upload(page, json.dumps({"tidewatch": 1, "district": 1, "orders": "." * 512}).encode())
+    box("#log").click()
+    box("#inspectRun").click()
+    expect(box("#orderIndex")).to_have_text("Order 511")
+    expect(box("#turnOutcome")).to_have_text("Out of time")
+    expect(box("#turnLog li").last).to_contain_text("512 turns")
+    # Reaching the first order must not strand keyboard focus on the page.
+    box("#selectOrder").fill("1")
+    box("#prevOrder").click()
+    expect(box("#selectOrder")).to_be_focused()
+    press("ArrowRight")
+    expect(box("#orderIndex")).to_have_text("Order 1")
+    # A failed preview must not leave an earlier map or a stale Retry action.
+    box("#turnMap").evaluate("map => map.getContext = () => null")
+    box("#turnBefore").click()
+    expect(box("#turnError")).to_be_visible()
+    expect(box("#turnMap")).to_be_hidden()
+    expect(box("#retryOrder")).to_be_disabled()
+    box("#turnMap").evaluate("map => delete map.getContext")
+    box("#nextOrder").click()
+    expect(box("#orderIndex")).to_have_text("Order 2")
+    expect(box("#turnMap")).to_be_visible()
+    expect(box("#turnError")).to_be_hidden()
+    press("Escape")
+    press("Escape")
+    expect(box("#count")).to_have_text("512")
+    page.context.close()
+
+
+def check_turn_touch(page):
+    box = page.locator
+    box("[data-order=N]").tap()
+    box("[data-order=N]").tap()
+    box("#undo").tap()
+    box("#undo").tap()
+    box("#log").tap()
+    box("#inspectRun").tap()
+    expect(box("#orderIndex")).to_have_text("Order 0")
+    expect(box("#turnBefore")).to_have_attribute("aria-pressed", "true")
+    for w, h in [(280, 500), (320, 568), (390, 844), (568, 320), (844, 390), (1024, 768)]:
+        page.set_viewport_size({"width": w, "height": h})
+        box("#nextOrder").tap()
+        expect(box("#turnOutcome")).to_have_text("Lantern aboard")
+        box("#turnAfter").tap()
+        expect(box("#turnAfter")).to_have_attribute("aria-pressed", "true")
+        box("#turnMap").scroll_into_view_if_needed()
+        expect(box("#turnMap")).to_be_in_viewport(ratio=1)
+        assert box("#turns").evaluate("d => d.scrollWidth <= d.clientWidth + 1")
+        box("#prevOrder").tap()
+        box("#turnBefore").tap()
+    box("#nextOrder").tap()
+    box("#retryOrder").tap()
+    expect(box("#count")).to_have_text("01")
+    box("#redo").tap()
+    expect(box("#score")).to_have_text("1 / 3")
+    page.context.close()
+
+
 def check_touch(page, size):
     check_layout(page, size)
     page.locator("[data-order=N]").tap()
@@ -214,6 +372,8 @@ def main():
         check_routes(page, Path(folder))
         check_recordings(page, Path(folder))
         page.context.close()
+        check_turns(open_game((1280, 720), False), Path(folder))
+        check_turn_touch(open_game((390, 844), True))
         for size in [(280, 210), (320, 240), (280, 500), (320, 568), (390, 844), (768, 1024),
                      (360, 414), (540, 568), (480, 320), (568, 320), (640, 280), (640, 360),
                      (844, 390), (1024, 768)]:
@@ -228,7 +388,7 @@ def main():
             expect(page.locator("main")).to_be_hidden()
             page.context.close()
         assert not errors, errors
-        print("Offline voyages, PNGs, keyboard, touch, resizing and replay passed in Chrome", browser.version)
+        print("Offline voyages, PNGs, turn inspection, keyboard, touch, resizing and replay passed in Chrome", browser.version)
         browser.close()
 
 

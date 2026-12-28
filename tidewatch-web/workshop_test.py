@@ -8,7 +8,7 @@ from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
 
-from play_test import export, native
+from play_test import check_turn_map, export, native
 
 
 def download(page, button, target):
@@ -142,6 +142,11 @@ def check_edit(page, root):
     page.keyboard.press("ArrowUp")
     expect(page.locator("#count")).to_have_text("01")
     assert export(page, "image", root / "one.png") == native("frame", voyage, 1, edited)
+    page.locator("#log").click()
+    page.locator("#inspectRun").click()
+    check_turn_map(page, voyage, 1, [(3, 8), (2, 1)], edited)
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
 
 
 def check_audio_failure(page, root):
