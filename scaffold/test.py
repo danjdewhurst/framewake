@@ -1,0 +1,108 @@
+"""Exercise the release binary away from its build tree."""
+
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+HERE = Path(__file__).resolve().parent
+
+
+class Scaffold(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cwd = Path(tmp.name)
+
+    def test_invalid_manifest_preserves_binary(self):
+        folder = self.cwd / "scaffold"
+        folder.mkdir()
+        shutil.copy(HERE / "build.py", folder)
+        output = self.cwd / "framewake"
+        output.write_bytes(b"old")
+        (self.cwd / "file").write_bytes(b"data")
+        (self.cwd / "link").symlink_to("file")
+        (self.cwd / "alias").symlink_to("scaffold", target_is_directory=True)
+        for manifest in (
+            "", "missing game", "link game", "alias/build.py game", "scaffold game",
+            "../file game", "file ../game", "file /game", "file a\\b", "file a//b",
+            "file a\nfile a", "file A\nfile a", "file a\nfile a/b", "file a/b\nfile a",
+        ):
+            with self.subTest(manifest=manifest):
+                (folder / "files.txt").write_text(manifest, encoding="utf-8")
+                result = subprocess.run([sys.executable, "scaffold/build.py", output],
+                                        cwd=self.cwd, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(b"framewake build:", result.stderr)
+                self.assertNotIn(b"main.blood", result.stderr)
+                self.assertEqual(output.read_bytes(), b"old")
+
+    def test_cli(self):
+        binary = self.cwd / ("framewake.exe" if os.name == "nt" else "framewake")
+        subprocess.run([sys.executable, HERE / "build.py", "--verify", binary],
+                       check=True, timeout=180)
+        run_dir = self.cwd / "elsewhere"
+        run_dir.mkdir()
+
+        def cli(*args, ok=False):
+            result = subprocess.run([binary, *args], cwd=run_dir, capture_output=True,
+                                    env={**os.environ, "PATH": ""}, timeout=10)
+            self.assertEqual(result.returncode, 0 if ok else 1, result.stderr)
+            if ok:
+                return result.stdout
+            self.assertTrue(result.stderr)
+            self.assertFalse(result.stdout)
+
+        for args in (("--help",), ("new", "--help")):
+            self.assertIn(b"framewake new DEST", cli(*args, ok=True))
+        for args in ((), ("bad", "dest"), ("new",), ("new", ""), ("new", "a", "b"),
+                     ("new", "missing/child"), ("new", "--unknown")):
+            cli(*args)
+        if os.name == "posix":
+            cli("new", b"bad\xff")
+        self.assertEqual(list(run_dir.iterdir()), [])
+
+        empty = run_dir / "empty"
+        empty.mkdir()
+        file = run_dir / "file"
+        file.write_bytes(b"keep")
+        (run_dir / "link").symlink_to("empty", target_is_directory=True)
+        (run_dir / "dangling").symlink_to("missing")
+        for dest in ("file", "empty", "link", "dangling"):
+            cli("new", dest)
+        self.assertEqual(file.read_bytes(), b"keep")
+        self.assertEqual(list(empty.iterdir()), [])
+        self.assertEqual(os.readlink(run_dir / "link"), "empty")
+        self.assertEqual(os.readlink(run_dir / "dangling"), "missing")
+        self.assertFalse((run_dir / "missing").exists())
+
+        project = run_dir / "Firefly 夜"
+        message = cli("new", project.name, ok=True)
+        for name in ("headless", "play"):
+            self.assertIn(f"blood run {name}.main --release".encode(), message)
+        if os.name == "posix":
+            self.assertEqual(project.stat().st_mode & 0o077, 0)
+        expected = {}
+        for line in (HERE / "files.txt").read_text(encoding="utf-8").splitlines():
+            source, dest = line.split()
+            expected[project / dest] = (HERE.parent / source).read_bytes()
+
+        def check_files():
+            actual = {p: p.read_bytes() for p in project.rglob("*") if p.is_file()}
+            self.assertEqual(actual.keys(), expected.keys())
+            for path, data in expected.items():
+                self.assertEqual(actual[path], data, path)
+
+        check_files()
+        readme = project / "README.md"
+        expected[readme] = b"local edit"
+        readme.write_bytes(expected[readme])
+        cli("new", project)
+        check_files()
+
+
+if __name__ == "__main__":
+    unittest.main()
