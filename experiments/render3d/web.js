@@ -205,6 +205,14 @@ async function start() {
     perspective.onclick = () => camera(0)
     ortho.onclick = () => camera(1)
     pauseButton.onclick = () => { paused = !paused; sync() }
+    canvas.onkeydown = event => {
+        if (!gpu || !["Enter"," ","Escape"].includes(event.key)) return
+        event.preventDefault()
+        if (event.repeat) return
+        selected = event.key === "Escape" ? false : !selected
+        render()
+        describe()
+    }
     canvas.onclick = event => {
         if (!gpu) return
         const rect = canvas.getBoundingClientRect()

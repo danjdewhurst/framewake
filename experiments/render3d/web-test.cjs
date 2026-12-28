@@ -57,7 +57,7 @@ async function open(browser, mobile) {
     return {page,errors}
 }
 
-async function inspect(page,mobile) {
+async function inspect(page,mobile,capture=true) {
     const point = await page.evaluate(() => {
         const rect = canvas.getBoundingClientRect()
         if (document.body.scrollWidth > innerWidth || document.body.scrollHeight > innerHeight ||
@@ -70,7 +70,7 @@ async function inspect(page,mobile) {
     if (mobile) await page.touchscreen.tap(...point)
     else await page.mouse.click(...point)
     assert.equal(await page.evaluate(() => selected),true)
-    if (captures) await page.screenshot({path:join(captures,mobile ? "After-mobile.png" : "After-desktop.png")})
+    if (capture && captures) await page.screenshot({path:join(captures,mobile ? "After-mobile.png" : "After-desktop.png")})
     await page.locator("canvas").click({position:{x:3,y:3}})
     assert.equal(await page.evaluate(() => selected),false)
 }
@@ -280,6 +280,25 @@ async function main() {
             const {page,errors} = await open(browser,mobile)
             if (mobile) await page.locator("#ortho").tap()
             await inspect(page,mobile)
+            if (mobile) {
+                for (const [width,height] of [[320,568],[568,320],[844,390]]) {
+                    await page.setViewportSize({width,height})
+                    await page.waitForFunction(w => innerWidth === w &&
+                        canvas.width === Math.round(canvas.clientWidth*devicePixelRatio) &&
+                        canvas.height === Math.round(canvas.clientHeight*devicePixelRatio),width)
+                    assert.equal(await page.evaluate(() => new Set(
+                        Array.from(document.querySelectorAll("nav button"),b => b.offsetTop)).size),1)
+                    await inspect(page,true,false)
+                }
+            } else {
+                await page.locator("#pause").focus()
+                await page.keyboard.press("Tab")
+                assert.equal(await page.evaluate(() => document.activeElement === canvas),true)
+                for (const [key,expected] of [["Enter",true],["Space",false],["Space",true],["Escape",false]]) {
+                    await page.keyboard.press(key)
+                    assert.deepEqual(await page.evaluate(() => [selected,paused,elapsedUs]),[expected,true,0])
+                }
+            }
             await page.setViewportSize({width:830,height:480})
             await page.locator("#perspective").click()
             await page.waitForFunction(() => canvas.width === Math.round(canvas.clientWidth*devicePixelRatio))
