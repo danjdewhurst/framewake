@@ -10,7 +10,7 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 
 ## Try Framewake Studio
 
-[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.9.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
+[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.10.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
 
 1. Turn on **Ghost** to see the two actors together. Choose **Left platform** to see the first unsupported pose.
 2. Choose **Position Y differs**. Switch between **Original** and **Trial** at boundary 30. The trial has started moving up.
@@ -23,13 +23,15 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 
 ## Play Tidewatch
 
-[Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.9.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.
+[Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.10.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.
 
 ![The first district of Tidewatch](docs/tidewatch.png)
 
 Press ↑ twice to collect the first lantern. Press Z to undo the second move, then Space to wait instead. Open **Logbook** and choose **Swap voyages** to get back to the original route. Press Y to redo the pickup.
 
-[Play and build guide](tidewatch/README.md) · [Compare two voyages from the command line](logbook/README.md)
+To [change the art and sound](tidewatch/README.md#change-the-art-and-sound), open **Logbook → Art & sound**. Try a sprite sheet or a short WAV effect at the current turn. Save the assets or export a new offline game. Save each voyage separately to keep the recorded orders.
+
+[Play and build guide](tidewatch/README.md) · [Compare voyages or edit asset packs from the command line](logbook/README.md)
 
 ## Quick start
 
@@ -53,7 +55,7 @@ Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The e
 
 ## Play Crossing offline
 
-Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.9.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
+Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.10.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
 
 ![Crossing in the browser](docs/web-player.png)
 
@@ -61,7 +63,7 @@ Download [the standalone game](https://github.com/danjdewhurst/framewake/release
 
 ## Play Crossing on Linux
 
-The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.9.0/framewake-linux-x86_64.tar.gz) includes the player, the `wake` and `logbook` tools and example recordings. It needs Linux x86-64 and glibc 2.34 or later. The [optional player](player/README.md) also needs SDL2 2.0.18 or later in the 2.x series. Build from source with these commands.
+The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.10.0/framewake-linux-x86_64.tar.gz) includes the player, the `wake` and `logbook` tools and example recordings. It needs Linux x86-64 and glibc 2.34 or later. The [optional player](player/README.md) also needs SDL2 2.0.18 or later in the 2.x series. Build from source with these commands.
 
 ```sh
 mkdir -p target
@@ -187,8 +189,8 @@ The [benchmark](bench/main.blood) compares the production step with a serial pac
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Art and sound** — Replace a sprite sheet or a sound effect locally. Check the result against a saved voyage and export a standalone game.
 - **Game systems** — Extend the same repeatable simulation to moving obstacles and interactions between actors.
+- **New projects** — Start an independent Blood game with local engine packages and a playable example. Run it headless or with a display.
 
 ## Contributing
 

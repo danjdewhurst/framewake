@@ -63,3 +63,14 @@ Supply regular files. Each PNG or WAV can be at most 1 MiB including metadata.
 Use a 96 × 96 noninterlaced RGB8 or RGBA8 PNG without tRNS. Effect indices
 run from 0 through 5. Use mono 48 kHz signed 16-bit PCM WAV with 1 to 24,000
 samples (up to half a second).
+
+| Index | Effect |
+| --- | --- |
+| 0 | Paddle |
+| 1 | Lantern |
+| 2 | Capture |
+| 3 | Arrival |
+| 4 | Blocked move |
+| 5 | Wait |
+
+Use **Logbook → Art & sound → Open pack** in [Tidewatch](../tidewatch/README.md#change-the-art-and-sound) to check the result. **Save pack** in the game writes the same format. Packs hold decoded samples and pixels. The [format implementation](../tidewatch/assets.blood) checks the dimensions, counts, total length, version and CRC32 before making an edit available.

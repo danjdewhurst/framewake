@@ -18,6 +18,21 @@ The game keeps one previous voyage in memory. Another branch, restart, district 
 
 Choose **Watch voyage** or **Watch solution** in the Logbook. Pause or drag the slider. Choose **Return** or press Escape to return to your exact turn. Watching a replay leaves both voyages intact.
 
+## Change the art and sound
+
+Open **Logbook → Art & sound**. The preview shows your current turn. Edits apply to all districts and both routes. Closing the panel returns you to the same turn.
+
+![Previewing a sprite sheet and the paddle sound at turn three](../docs/workshop.png)
+
+1. Choose **Save PNG**. Edit one or more of the four sailboat frames in the top row of the sheet. Choose **Open PNG** to see the result in the harbour.
+2. Choose **Lantern** and **Save WAV**. Select **Paddle** and **Open WAV**. Choose the file you saved. Use the play button to hear the new paddle sound. Preview works while game sound is muted.
+3. **Undo** or **Redo** an asset edit. **Reset** restores Framewake's built-in assets. The panel retains the last 12 changes while the page stays open. A failed import leaves the previous assets and history intact.
+4. Use **Save pack** for an editable `.twap` file. Use **Export game** for an offline HTML copy that starts in Gull Haven with the selected sprites and sounds. The copy contains the art and audio. Share only material you have permission to distribute. Save the voyage separately to keep your orders.
+
+Each PNG or WAV input can be up to 1 MiB including metadata. Use a 96 × 96 noninterlaced, 8-bit RGB or RGBA PNG without a colour key. Each row has four 24 × 24 frames. From top to bottom, the rows are sailboat, patrol, lantern and lighthouse. The harbour background and glows are generated separately.
+
+Use mono, 48 kHz, signed 16-bit PCM WAV with a 16-byte format chunk and 1 to 24,000 samples. Effects in file order are paddle, lantern, capture, arrival, blocked move and wait. For playback, a loud clip is scaled to half amplitude so two sounds can play together. Saving preserves the original samples. A pack contains the decoded pixels and samples and omits source file metadata.
+
 ## Build from source
 
 Use Blood 0.0.25, LLVM's `wasm-ld` and Node.js. Run from the repository root.
@@ -30,6 +45,12 @@ node tidewatch-web/build.mjs
 
 Open `target/tidewatch.html` in a browser with WebAssembly support. It contains the engine, maps, sprites, sound effects and licence notices. The default build can replace its own marked output. Pass a new output path to the builder to save a separate copy.
 
+To ship your own [Logbook pack](../logbook/README.md#tidewatch-assets) or one saved from the browser, supply a new destination followed by the pack.
+
+```sh
+node tidewatch-web/build.mjs target/my-game.html my-art.twap
+```
+
 ## Check a recording
 
 Build [Logbook](../logbook/README.md) to inspect, branch, compare and render voyages without a browser. The JSON holds a format version, a district number from 0 to 4 and up to 512 orders. The map, patrols and pickups are reconstructed from those orders. Keep the matching game build with old recordings.
@@ -38,10 +59,13 @@ Build [Logbook](../logbook/README.md) to inspect, branch, compare and render voy
 blood build logbook.main --release -o target/logbook
 logbook/smoke.sh target/logbook
 node tidewatch-web/test.mjs target/logbook
+node tidewatch-web/assets_test.mjs target/logbook
+node tidewatch-web/build_test.mjs
 python3 tidewatch-web/play_test.py
+python3 -B tidewatch-web/workshop_test.py
 ```
 
-The Node test compares every boundary of the five solutions, a capture and a timeout with the native game. It checks positions, results, lantern counts and PNG bytes, including the starting boards. The optional Python test uses Playwright with Chrome offline and emulates touch input.
+The Node tests compare every boundary of the five solutions, a capture and a timeout with the native game. They check positions, results, lantern counts and PNG bytes, including the starting boards. They also check pack edits, memory use after warmup and output collisions. The optional Python tests use Playwright with Chrome offline. They emulate touch and check that exporting the same pack in the browser and on the command line gives the same HTML.
 
 ## How a turn works
 
