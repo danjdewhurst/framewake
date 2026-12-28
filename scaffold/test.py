@@ -230,9 +230,8 @@ class Scaffold(unittest.TestCase):
     def verify_project(self, project, template):
         # Check the private copy. The compiler must resolve every dependency
         # here without reaching back into the checkout or a package registry.
-        env = {**os.environ, "BLOOD_OFFLINE": "1", "BLOOD_NO_VERDICT_CACHE": "1"}
-        if template == "minimal":
-            env["XDG_CACHE_HOME"] = str(self.cwd / "empty-cache")
+        env = {**os.environ, "BLOOD_OFFLINE": "1", "BLOOD_NO_VERDICT_CACHE": "1",
+               "XDG_CACHE_HOME": str(self.cwd / f"{template}-cache")}
         desktop = sys.platform == "linux" and platform.machine().lower() in ("x86_64", "amd64")
         # Only the Linux player links the native SDL host. Other machines
         # can still test their copy of the simulation, CLI and browser game.
@@ -297,8 +296,11 @@ class Scaffold(unittest.TestCase):
             elif template == "windpost":
                 commands.extend([["test.mjs"], ["parity.mjs", "target/post"]])
             else:
-                # The clip comparison compiles effects.blood in isolation.
-                # Project builds alone cannot catch accidental dependencies.
+                # Keep the standalone PCM script under this project's workspace.
+                # An outer Blood checkout in TMPDIR can otherwise claim the
+                # script and reject our disposable cache as an in-tree path.
+                target = str(project / "target")
+                env = {**env, "TMPDIR": target, "TEMP": target, "TMP": target}
                 commands.append(["test.mjs", "--native-sound"])
                 commands.append(["evidence_test.mjs", "target/firefly.wasm",
                                  *(["target/trial.json"] if os.name == "posix" else [])])

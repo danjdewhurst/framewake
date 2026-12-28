@@ -1,6 +1,7 @@
 """Compare trusted Firefly movement rules offline. Native code is not sandboxed."""
 
 import argparse
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -82,7 +83,9 @@ def snapshot(project):
 def run(directory, *args, timeout=10, limit=4 * 1024 * 1024):
     # Drain both pipes while the command runs. A compiler can spawn a linker
     # that still holds a pipe open after the parent exits.
-    env = dict(os.environ, BLOOD_OFFLINE="1", TMPDIR=str(directory))
+    # Blood caches by workspace path and requires the cache outside the workspace.
+    env = dict(os.environ, BLOOD_OFFLINE="1", TMPDIR=str(directory),
+               XDG_CACHE_HOME=str(directory.parent / "cache"))
     env["PATH"] = os.pathsep.join(os.path.join(os.getcwd(), p) for p in os.get_exec_path())
     deadline = time.monotonic() + timeout
     with selectors.DefaultSelector() as pipes, subprocess.Popen(
@@ -113,6 +116,14 @@ def run(directory, *args, timeout=10, limit=4 * 1024 * 1024):
         diagnostic = (err or out)[:2048].decode(errors="replace").strip()
         raise ValueError(f"{args[0]} exited {code} {diagnostic}")
     return bytes(out)
+
+
+@contextmanager
+def workspace():
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "workspace"
+        folder.mkdir()
+        yield folder
 
 
 def build(folder, sources):
@@ -351,8 +362,7 @@ def replay(folder, recording, inputs, fork, baseline=None):
 def retry(project, args):
     sources = snapshot(project)
     recording = read(args.flight) if args.flight else None
-    with tempfile.TemporaryDirectory() as tmp:
-        folder = Path(tmp)
+    with workspace() as folder:
         build(folder, {**sources, RULE: IDENTITY_RULE})
         if recording is None:
             recording = run(folder, "./retry", "--straight", limit=FILE_LIMIT)
@@ -365,8 +375,7 @@ def retry(project, args):
     for path in args.rules:
         published = False
         try:
-            with tempfile.TemporaryDirectory() as tmp:
-                folder = Path(tmp)
+            with workspace() as folder:
                 build(folder, {**sources, RULE: read(path)})
                 candidate = replay(folder, recording, inputs, args.fork, original)
             if args.save is not None:

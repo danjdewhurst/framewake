@@ -79,9 +79,11 @@ def generate():
 def build(output, verify):
     main = generate()
     with tempfile.TemporaryDirectory() as tmp:
-        workspace = Path(tmp)
+        # Blood keys cache entries by workspace path and rejects caches inside it.
+        workspace = Path(tmp) / "workspace"
+        env = dict(os.environ, XDG_CACHE_HOME=str(Path(tmp) / "cache"))
         package = workspace / "cli"
-        package.mkdir()
+        package.mkdir(parents=True)
         (workspace / "workspace.blood").write_text(
             'Workspace { toolchain: "0.0.25", members: ["cli"] }\n', encoding="utf-8")
         (package / "package.blood").write_text(
@@ -93,12 +95,12 @@ def build(output, verify):
                 read_source(Path("scaffold/main_tests.blood")), encoding="utf-8")
             for args in (["check"], ["lint"], ["test", "--engine", "native"],
                          ["test", "--engine", "native", "--release", "--guard"]):
-                subprocess.run(["blood", *args], cwd=workspace, check=True, timeout=180)
+                subprocess.run(["blood", *args], cwd=workspace, env=env, check=True, timeout=180)
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=output.parent.resolve()) as stage:
             binary = Path(stage) / output.name
             subprocess.run(["blood", "build", "scaffold.main", "--release", "-o", binary],
-                           cwd=workspace, check=True, timeout=180)
+                           cwd=workspace, env=env, check=True, timeout=180)
             binary.replace(output)
 
 

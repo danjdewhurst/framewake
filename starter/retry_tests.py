@@ -1,7 +1,7 @@
 """Run with python3 -B retry_tests.py. No compiler required."""
 
 import argparse
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -315,6 +315,28 @@ class Launcher(unittest.TestCase):
         (self.root / "workspace.blood").write_text('Workspace { toolchain: "0.0.26" }')
         with self.assertRaisesRegex(ValueError, "pin Blood"):
             retry.snapshot(self.root)
+
+    def test_private_cache_follows_workspace_on_success_and_failure(self):
+        sentinel = self.root / "sentinel"
+        sentinel.write_bytes(b"keep")
+        script = """import os, sys
+from pathlib import Path
+cache = Path(os.environ["XDG_CACHE_HOME"])
+cache.mkdir(exist_ok=True)
+(cache / "sentinel").write_bytes(b"private")
+sys.exit(int(sys.argv[1]))
+"""
+        with patch.dict(os.environ, XDG_CACHE_HOME=str(self.root)):
+            for code in (0, 3):
+                with self.subTest(code=code):
+                    result = self.assertRaisesRegex(ValueError, "exited 3") if code else nullcontext()
+                    with result, retry.workspace() as folder:
+                        try:
+                            retry.run(folder, sys.executable, "-c", script, str(code))
+                        finally:
+                            self.assertEqual((folder.parent / "cache/sentinel").read_bytes(), b"private")
+                    self.assertFalse(folder.parent.exists())
+                    self.assertEqual(sentinel.read_bytes(), b"keep")
 
     def test_process_limits(self):
         for script, error in (("import time; time.sleep(5)", subprocess.TimeoutExpired),
