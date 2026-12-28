@@ -21,22 +21,35 @@ python3 release/build.py target/downloads
 
 The builder prints the commit and unpacks a local Git archive in temporary
 storage. It sets `BLOOD_OFFLINE=1` and uses `BLOOD_CPU=generic` for Linux only.
-WebAssembly uses Blood's default target settings. All six WebAssembly
+WebAssembly uses Blood's default target settings. All seven WebAssembly
 modules and all ten packaged programs use release mode. The native Clang
 wrapper disables packed relative relocations because they require a newer
 loader than glibc 2.34. The builder checks the stripped binaries' glibc
 version requirements with `readelf`. This check does not run an older loader.
 
 The output contains Studio (`framewake.html`), `crossing.html`, `tidewatch.html`,
-`firefly.html`, `windpost.html`, `mote.html`, `ledges.html`,
+`firefly.html`, `windpost.html`, `mote.html`, `ledges.html`, `motion.html`,
 `framewake-linux-x86_64.tar.gz`,
 `firefly-assist.json`, `far-lantern.mote` and `SHA256SUMS`.
-Open the HTML files directly in a WebAssembly browser. See the
-[Linux quick start](linux.md) for the games and sample files. The builder
-creates no tag and publishes nothing.
+Open the HTML files directly in a WebAssembly browser. Motion also uses
+a local worker. To test its keyboard and touch controls and replay both
+Ledge lab exports, install Python Playwright and Chrome. After building,
+run the following from the repository root. Choose an unused extraction
+directory.
+
+```sh
+mkdir target/motion-check
+tar -xzf target/downloads/framewake-linux-x86_64.tar.gz -C target/motion-check
+python3 -E motion/web/play_test.py target/downloads/motion.html \
+  target/motion-check/framewake-linux-x86_64/motion target/downloads/ledges.html
+```
+
+See the [Linux quick start](linux.md) for the games and sample files.
+The builder creates no tag and publishes nothing.
 
 The Linux archive includes `motion` and its sample `fall.fwmr`. The builder
-runs `./motion --record fall.fwmr` in the package directory. Follow
+runs `./motion --record fall.fwmr` in the package directory. It embeds that
+same recording in `motion.html` before creating the archive. Follow
 [Retry a missed jump](linux.md#retry-a-missed-jump) to compare the fall
 with a landing.
 
@@ -86,10 +99,14 @@ the bytes. It runs `example/terrain_test.py` against that binary to check
 both outcomes, the comparison report and rejection of invalid recordings
 and unsafe output paths.
 
-It rebuilds all seven HTML files from their embedded modules and the source
+It rebuilds all eight HTML files from their embedded modules and the source
 commit. It compares each complete page, including its
-startup code, styles and licence text. For Ledge lab it compares the
-embedded module with a fresh release build. All 336 width and timing
+startup code, styles and licence text. It checks that the sample extracted
+from `motion.html` matches the packaged `fall.fwmr` before rebuilding the
+page with that sample. It checks that the Motion module has no imports
+and tests the browser bridge against the packaged `motion`.
+For Motion and Ledge lab it compares each embedded module with a fresh
+release build. For Ledge lab, all 336 width and timing
 combinations must give the same JSON in the page and the native example.
 For each of the 28 widths it also checks that the two terrain exports are
 identical.
@@ -222,11 +239,12 @@ release/test.sh
 ```
 
 This test builds twice with different temporary paths and permissions.
-It disables the Crossing, Firefly, Windpost, Mote and Ledge lab startup
+It disables the Crossing, Firefly, Windpost, Mote, Ledge lab and Motion startup
 scripts one at a time in a temporary copy and updates the checksums. Verification must
-reject each changed page. It must also reject three changes with updated
+reject each changed page. It must also reject four changes with updated
 checksums. One replaces `fall.fwmr` in the archive with a valid retry.
-Another adds a newline to the Firefly comparison. The last replaces
+A second replaces only the sample in `motion.html` with that retry.
+A third adds a newline to the Firefly comparison. The last replaces
 the Mote recording with a flight that holds both vertical directions on
 the final tick. They cancel, so every recorded position and lantern bit
 stays the same. Verification must still detect the different input.

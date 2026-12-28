@@ -46,7 +46,7 @@ grep -Fx 'tiles.md links outside the offline files: ../outside.md' "$scratch/log
 diff -r "$scratch/first" "$scratch/second"
 
 update_checksums() {
-    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html ledges.html \
+    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html ledges.html motion.html \
         framewake-linux-x86_64.tar.gz firefly-assist.json far-lantern.mote > SHA256SUMS
     sha256sum -c SHA256SUMS
 }
@@ -69,8 +69,33 @@ fi
 grep -Fx "Motion recording differs from the original fall" "$scratch/log"
 cp "$scratch/first/framewake-linux-x86_64.tar.gz" "$scratch/second/"
 
+# The page must carry the same fall, even if a replacement is a valid recording.
+(
+    cd "$scratch/second"
+    python3 - <<'PY'
+from base64 import b64encode
+from pathlib import Path
+import re
+
+page = Path("motion.html")
+trial = b64encode(Path("../modified/fall.fwmr").read_bytes())
+html, count = re.subn(rb'(<script type="application/octet-stream" id="sample">)[^<]+',
+                      rb'\g<1>' + trial, page.read_bytes())
+if count != 1:
+    raise SystemExit("Expected one Motion sample")
+page.write_bytes(html)
+PY
+    update_checksums
+)
+if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
+    echo "verification accepted a different fall in motion.html" >&2
+    exit 1
+fi
+grep -Fx "Motion page sample differs from the packaged fall" "$scratch/log"
+cp "$scratch/first/motion.html" "$scratch/second/"
+
 # Disable each startup script separately while keeping valid checksums and Wasm.
-for page in crossing.html firefly.html windpost.html mote.html ledges.html; do
+for page in crossing.html firefly.html windpost.html mote.html ledges.html motion.html; do
     (
         cd "$scratch/second"
         sed 's|<script type="module"|<script type="text/plain"|' "../first/$page" > "$page"

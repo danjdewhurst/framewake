@@ -20,9 +20,9 @@ test -z "$(ls -A "$tmp/existing")"
 (
     cd "$out"
     printf '%s\n' SHA256SUMS crossing.html far-lantern.mote firefly-assist.json firefly.html "$package.tar.gz" \
-        framewake.html ledges.html mote.html tidewatch.html windpost.html |
+        framewake.html ledges.html mote.html motion.html tidewatch.html windpost.html |
         diff - <(LC_ALL=C ls -A1)
-    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html ledges.html \
+    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html ledges.html motion.html \
         "$package.tar.gz" firefly-assist.json far-lantern.mote | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
@@ -220,7 +220,7 @@ function checkExplanations(tool, file, explain, walk, jump, end, outcome, repair
     assert.throws(() => explain(end), RangeError)
 }
 
-for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost", "mote", "ledges"]) {
+for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost", "mote", "ledges", "motion"]) {
     const html = readFileSync(out + "/" + name + ".html", "utf8")
     assert(html.includes("Blood 0.0.25"))
     const data = id => Buffer.from(html.match(new RegExp('id="' + id + '">([^<]+)</script>'))[1], "base64")
@@ -267,6 +267,11 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost",
     if (name !== "crossing") {
         const module = name === "framewake" ? "studio" : name
         writeFileSync(target + "/" + module + ".wasm", wasm, {flag: "wx"})
+    }
+    if (name === "motion") {
+        assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
+        writeFileSync(target + "/fall.fwmr", data("sample"), {flag: "wx"})
+        continue
     }
     // These modules are tested below against their native programs.
     if (name === "mote" || name === "ledges") continue
@@ -358,7 +363,12 @@ JS
     node minimal/web/test.mjs
     node minimal/web/build.mjs
     node ledges/web/build.mjs
-    for page in framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html ledges.html; do
+    if ! cmp target/fall.fwmr "$pkg/fall.fwmr"; then
+        echo "Motion page sample differs from the packaged fall" >&2
+        exit 1
+    fi
+    node motion/web/build.mjs target/fall.fwmr
+    for page in framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html ledges.html motion.html; do
         if ! cmp "target/$page" "$out/$page"; then
             echo "Bundled page differs from the source build: $page" >&2
             exit 1
@@ -366,13 +376,17 @@ JS
     done
     # Match the builder, even if the caller normally targets a generic native CPU.
     unset BLOOD_CPU
-    export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/ledges-cache"
+    export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/site-cache"
     blood build flight.ledges.main --release -o target/ledges
     node ledges/web/test.mjs
     timeout 90 node ledges/web/recording_test.mjs "$pkg/motion"
     BLOOD_WASM_LD="$(command -v wasm-ld)" blood build ledgeweb \
         --target wasm32-unknown-unknown --emit cdylib --release -o target/rebuilt-ledges.wasm
     cmp target/ledges.wasm target/rebuilt-ledges.wasm
+    BLOOD_WASM_LD="$(command -v wasm-ld)" blood build motionweb \
+        --target wasm32-unknown-unknown --emit cdylib --release -o target/rebuilt-motion.wasm
+    cmp target/motion.wasm target/rebuilt-motion.wasm
+    timeout 90 node motion/web/engine_test.mjs "$pkg/motion"
 )
 
 tools/smoke.sh "$pkg/wake"

@@ -108,6 +108,18 @@ To recreate the original, run `./motion --record fresh.fwmr`. Both
 Keep `fall.fwmr` to try another change. Crossing uses a separate
 recording called `fall.json`.
 
+## Inspect the fall in a browser
+
+Open the separate `motion.html` download in an offline browser with
+WebAssembly and local workers. It includes the same `fall.fwmr` as this
+archive. Select **Original** and **Trial** at boundary 12. Step forward
+to see the effect of the extra tick of grace.
+
+Choose **Open recording** for a file from your game. **Compare** checks
+a second run. **Save** downloads the selected runner as a new FWMR file.
+See [Inspect a jump offline](../docs/movement.md#inspect-a-jump-offline)
+for the controls and the meaning of the path markers.
+
 ## Explore ledges in the browser
 
 For a one-pixel landing experiment, open the separate `ledges.html`
