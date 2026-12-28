@@ -59,7 +59,16 @@ try {
         assert.deepEqual(readFileSync(source), bytes)
     }
     const unused = join(dir, "unused.fwmr")
-    for (const [bytes, side] of [[original, "C"], [Buffer.from("{}"), "A"], [Buffer.alloc(16385), "B"]]) {
+    writeFileSync(source, original)
+    const alias = spawnSync(motion, ["--from-lab", source, "B", source], {timeout: 5000})
+    assert.equal(alias.status, 1)
+    assert.deepEqual(readFileSync(source), original)
+
+    // The other runner belongs to the same evidence, even when exporting A alone.
+    const edited = JSON.parse(original)
+    edited.trial.boundaries.at(-1).x++
+    for (const [bytes, side] of [[original, "C"], [Buffer.from("{}"), "A"],
+        [Buffer.alloc(16385), "B"], [encode(edited), "A"]]) {
         writeFileSync(source, bytes)
         assert.throws(() => compare.recording(bytes, side))
         const bad = spawnSync(motion, ["--from-lab", source, side, unused], {timeout: 5000})
