@@ -179,6 +179,26 @@ def recordings(page, touch):
 
     pair = page.locator("#pairLog")
 
+    def delay_read(data, button="compareFile"):
+        page.evaluate("""() => {
+            delete window.finishRead
+            const read = File.prototype.arrayBuffer
+            File.prototype.arrayBuffer = function() {
+                File.prototype.arrayBuffer = read
+                return window.delayed = new Promise(resolve => {
+                    window.finishRead = () => resolve(read.call(this))
+                })
+            }
+        }""")
+        load(data, button)
+        page.wait_for_function("!!window.finishRead", polling=10)
+        expect(page.locator("#runBusy")).to_be_visible()
+
+    def finish_read():
+        page.evaluate("async () => { finishRead(); await delayed }")
+        expect(page.locator("#runBusy")).to_be_hidden()
+        expect(page.locator("#at")).to_be_enabled()
+
     def back(opener="compareFile"):
         expect(page.locator("#pairBack")).to_be_focused()
         if touch:
@@ -289,6 +309,11 @@ def recordings(page, touch):
     load(bytes(other[:-1]), "compareFile")
     expect(page.locator("#runError")).to_be_visible()
     expect(pair).to_be_hidden()
+    expect(page.locator("#compareFile")).to_be_focused()
+    with page.expect_file_chooser() as retry:
+        page.keyboard.press("Enter")
+    retry.value.set_files({"name": "retry.mote", "mimeType": "application/octet-stream", "buffer": original})
+    back()
     position(1)
     expect(page.locator("#pastPath")).to_have_text("(24, 132) → (27, 132)")
     press("next")
@@ -340,27 +365,38 @@ def recordings(page, touch):
     assert paintings() == before
     # A slow read resolving after the log was closed cannot replace the
     # pair on a later opening.
-    page.evaluate("""() => {
-        const read = File.prototype.arrayBuffer
-        File.prototype.arrayBuffer = function() {
-            File.prototype.arrayBuffer = read
-            return window.delayed = new Promise(resolve => {
-                window.finishRead = () => resolve(read.call(this))
-            })
-        }
-    }""")
-    load(original)
-    page.wait_for_function("!!window.finishRead", polling=10)
-    expect(page.locator("#runBusy")).to_be_visible()
-    for name in ["saveOriginal", "saveReplay", "take"]:
-        expect(page.locator("#" + name)).to_be_disabled()
-    page.keyboard.press("Escape")
-    expect(page.locator("#recorder")).to_be_hidden()
-    expect(page.locator("#resume")).to_be_visible()
-    press("runs")
-    page.evaluate("async () => { finishRead(); await delayed }")
+    for button in ("openRun", "compareFile"):
+        delay_read(original, button)
+        for name in ["saveOriginal", "saveReplay", "take", "compareFile"]:
+            expect(page.locator("#" + name)).to_be_disabled()
+        page.keyboard.press("Escape")
+        expect(page.locator("#recorder")).to_be_hidden()
+        expect(page.locator("#resume")).to_be_visible()
+        press("runs")
+        finish_read()
+        expect(pair).to_be_hidden()
+        expect(page.locator("#saveReplay")).to_be_enabled()
+        position(1)
+        assert save("saveOriginal") == changed
+    # Do not let a modal blur commit a partially typed boundary. The
+    # other navigation controls stay available while the file loads.
+    delay_read(original)
+    expect(at).to_be_disabled()
+    finish_read()
+    back()
+    position(1)
+    delay_read(original[:-1])
+    press("next")
+    page.locator("#next").focus()
+    finish_read()
+    expect(page.locator("#runError")).to_be_visible()
+    expect(page.locator("#next")).to_be_focused()
+    position(2)
+    delay_read(original)
+    load(changed)
     expect(page.locator("#runBusy")).to_be_hidden()
-    expect(page.locator("#saveReplay")).to_be_enabled()
+    finish_read()
+    expect(pair).to_be_hidden()
     position(1)
     assert save("saveOriginal") == changed
     page.keyboard.press("r")
@@ -437,7 +473,10 @@ def recordings(page, touch):
     load(empty, "compareFile")
     expect(pair.locator("#pairTail")).to_have_text("A only · 3 unpaired boundaries, 1–3")
     back()
+    delay_read(original)
     press("live")
+    finish_read()
+    expect(pair).to_be_hidden()
     position(3)
     assert save("saveOriginal") == original
     if touch:

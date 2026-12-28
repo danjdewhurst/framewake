@@ -27,8 +27,10 @@ function setupRuns(game, pause, refresh) {
         byId("takeHint").textContent = reason || "Try the replay and keep your live flight."
     }
 
-    function pending(busy) {
+    function pending(busy, comparing = false) {
         byId("runBusy").hidden = !busy
+        // Opening a modal blurs this field, committing even a partial edit.
+        at.disabled = busy && comparing
         byId("saveOriginal").disabled = byId("saveReplay").disabled = busy
         offerTrial()
     }
@@ -236,9 +238,7 @@ function setupRuns(game, pause, refresh) {
         if (extra) tail.textContent = (d.unmatched_left ? "A" : "B") + " only · " +
             (extra === 1 ? "boundary " + (through + 1) : extra + " unpaired boundaries, " + (through + 1) + "–" + (through + extra))
         error.hidden = true
-        // Restore keyboard focus to the opener when the report closes.
-        const opener = trial.hidden ? compare : byId("compareTrial")
-        opener.focus()
+        if (!trial.hidden) byId("compareTrial").focus()
         pairLog.showModal()
         pairLog.scrollTop = 0
     }
@@ -315,23 +315,30 @@ function setupRuns(game, pause, refresh) {
         const input = event.target, file = input.files[0]
         input.value = ""
         if (!file) return
-        const id = ++request
+        const id = ++request, comparing = input === other
         error.hidden = true
-        byId("runBusy").textContent = input === picker ? "Opening recording…" : "Comparing recordings…"
-        pending(true)
+        byId("runBusy").textContent = comparing ? "Comparing recordings…" : "Opening recording…"
+        pending(true, comparing)
+        let bytes
         try {
             if (!file.size || file.size > game.maxRecordingBytes) throw Error("Invalid .mote size.")
-            const bytes = new Uint8Array(await file.arrayBuffer())
-            if (!panel.open || id !== request) return
-            if (input === picker) review(bytes, file.name || "Opened recording")
-            else {
-                pending(false)
-                compareWith(bytes, file.name || "Second recording")
-            }
+            bytes = new Uint8Array(await file.arrayBuffer())
         } catch (e) {
             if (panel.open && id === request) problem(e)
+            return
         } finally {
-            if (id === request && !byId("runBusy").hidden) pending(false)
+            if (id === request) {
+                pending(false)
+                // Disabling Compare can drop focus. Leave deliberate navigation alone.
+                if (comparing && panel.open && !panel.contains(document.activeElement)) compare.focus()
+            }
+        }
+        if (!panel.open || id !== request) return
+        try {
+            if (comparing) compareWith(bytes, file.name || "Second recording")
+            else review(bytes, file.name || "Opened recording")
+        } catch (e) {
+            problem(e)
         }
     }
     byId("saveOriginal").onclick = () => download("original", imported ? "original" : "live")
