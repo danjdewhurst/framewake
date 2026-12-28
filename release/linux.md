@@ -31,6 +31,11 @@ work without a compiler.
 
 To keep a Mote run before changing the game, use a fresh file in
 `../my-pond`. Run `blood run demo.main --release -- --record > original.mote`.
+After an edit, run `blood run demo.main --release -- --rules original.mote`
+to compare saved settings with this build without playing the route.
+New recordings use MOTR v2. Earlier v1 files still open. Their recorded
+settings are unknown. Use the new player to open v2 files.
+
 To try a different finish with the stock game, run
 `blood run demo.main --release -- --retry original.mote 123 left > trial.mote`.
 Use a fresh filename for the trial. To compare the two saved flights, run

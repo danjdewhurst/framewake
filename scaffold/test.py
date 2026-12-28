@@ -320,6 +320,10 @@ class Scaffold(unittest.TestCase):
         recording = evidence("--record")
         saved.write_bytes(recording)
         self.assertTrue(json.loads(evidence("--compare", saved))["equal"])
+        rules = json.loads(evidence("--rules", saved))
+        self.assertTrue(rules["equal"])
+        self.assertEqual(rules["recorded"], rules["current"])
+        self.assertEqual(rules["recorded"]["lamps"][2], {"x": 280, "y": 48})
         original_step = json.loads(evidence("--explain", saved, "124"))
         self.assertEqual(original_step["step"]["lamps"][2], {
             "id": 2, "centre": {"x": 280, "y": 48}, "distance_squared": 64,
@@ -349,6 +353,10 @@ class Scaffold(unittest.TestCase):
         rule.write_bytes(shifted.replace(b"8*8", b"80*80"))
         changed = json.loads(evidence("--explain", saved, "1"))
         self.assertEqual(changed["replay"]["x"], 27)
+        shifted_rules = json.loads(evidence("--rules", saved))
+        self.assertEqual(shifted_rules["recorded"], rules["recorded"])
+        self.assertEqual(shifted_rules["current"], {**rules["current"], "threshold_squared": 6400})
+        self.assertFalse(shifted_rules["equal"])
         self.assertEqual(changed["step"]["lamps"][0], {
             "id": 0, "centre": {"x": 80, "y": 76}, "position": {"x": 26, "y": 130},
             "distance_squared": 5832, "threshold_squared": 6400, "lit_this_step": True,
@@ -374,6 +382,10 @@ class Scaffold(unittest.TestCase):
         self.assertFalse(result.stdout)
         won = {"tick": 124, "x": 272, "y": 48, "lit": 7, "won": True}
         missed = {**won, "lit": 3, "won": False}
+        lamps = [*rules["current"]["lamps"][:2], {"x": 284, "y": 48}]
+        self.assertEqual(json.loads(evidence("--rules", saved)), {
+            "equal": False, "recorded": rules["recorded"], "current": {**rules["current"], "lamps": lamps},
+        })
         comparison = json.loads(evidence("--compare", saved))
         self.assertEqual(comparison, {
             "equal": False, "original_end": 124, "replay_end": 124,
@@ -424,7 +436,7 @@ class Scaffold(unittest.TestCase):
         subprocess.run(["blood", "test", "--engine", "native", "-k", "demo."],
                        cwd=project, env=env, timeout=180, check=True)
 
-        # A new rule can step past the first all-lit boundary. MOTR v1
+        # A new rule can step past the first all-lit boundary. MOTR
         # cannot represent that replay. Reject it without aborting.
         extended = project / "target/extended.mote"
         longer = evidence("--record")
@@ -433,7 +445,7 @@ class Scaffold(unittest.TestCase):
         result = subprocess.run([*demo, "--", "--compare", extended], cwd=project, env=env,
                                 timeout=180, capture_output=True)
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn(b"cannot replay this recording in MOTR v1", result.stderr)
+        self.assertIn(b"cannot replay this recording in MOTR", result.stderr)
         self.assertFalse(result.stdout)
         # Boundary 125 violates MOTR. Reject it both as the incoming
         # step and as part of the prefix to the next boundary.
@@ -441,7 +453,7 @@ class Scaffold(unittest.TestCase):
             result = subprocess.run([*demo, "--", "--explain", extended, boundary], cwd=project,
                                     env=env, timeout=180, capture_output=True)
             self.assertEqual(result.returncode, 1, result.stderr)
-            self.assertIn(b"cannot explain this boundary in MOTR v1", result.stderr)
+            self.assertIn(b"cannot explain this boundary in MOTR", result.stderr)
             self.assertFalse(result.stdout)
         self.assertEqual(extended.read_bytes(), longer)
 
@@ -452,7 +464,7 @@ class Scaffold(unittest.TestCase):
                            original.replace(b"State { position:", b"State { lit: 7, position:")):
                 rule.write_bytes(edited)
                 empty = evidence("--record")
-                self.assertEqual(len(empty), 42)
+                self.assertEqual(len(empty), 81)
                 played = subprocess.check_output([*smoke, "--record"], cwd=project, env=dummy, timeout=180)
                 self.assertEqual(played, empty)
 
