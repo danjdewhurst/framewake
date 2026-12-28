@@ -1,0 +1,117 @@
+namespace gantry
+
+// Opt-in exports for a private benchmark build. Keep the incoming trace
+// live on both paths, including in release builds.
+struct Plain {
+    sim: Sim
+    row: Option<controller3d.Trace> = .None
+}
+
+struct Meter {
+    plain: Vec<Plain>
+    runs: Vec<Run>
+    expected: Vec<Plain>
+    fork: Option<Run> = .None
+}
+
+@export("yard_bench_counts")
+pub fn bench_counts(control: bool, mut out: [u64]) -> bool {
+    if out.len() != 3 { return false }
+    if control {
+        let v = Vec.filled(100, 3u64)
+        let copy = v.clone()
+        if copy[0].black_box() != v[99] { return false }
+    }
+    out[0] = std.perf.heap_allocs()
+    out[1] = std.perf.heap_bytes()
+    out[2] = std.perf.buffer_copies()
+    true
+}
+
+@export("yard_bench_new")
+pub fn bench_new(lanes: u32, mut states: [u32]) -> u64 {
+    if lanes == 0 || lanes > 128 || framewake.REPLAY_INTERVAL != 120 ||
+        states.len() != (DEMO_TICKS+1)*17 { return 0 }
+    let plain: Vec<Plain> = Vec.with_capacity(lanes.to_u64())
+    let runs: Vec<Run> = Vec.with_capacity(lanes.to_u64())
+    for _ in 0u32..lanes {
+        let .Some(r) = Run.new(4) else { return 0 }
+        plain.push(Plain { sim: start() })
+        runs.push(move r)
+    }
+    let expected: Vec<Plain> = Vec.with_capacity(DEMO_TICKS+1)
+    let s = start()
+    for t in 0u64..DEMO_TICKS+1 {
+        let row: Option<controller3d.Trace> = .None
+        if t != 0 {
+            row = step(mut s, demo(t-1), 4)
+            if row is .None { return 0 }
+        }
+        let i = t*17
+        if !s.actor.save(mut states[i..i+14]) || s.tick != t { return 0 }
+        states[i+14] = s.tick.to_u32()
+        states[i+15] = s.cells
+        states[i+16] = s.status
+        expected.push(Plain { sim: s.clone(), row: move row })
+    }
+    if s.cells != 31 || s.status != 3 { return 0 }
+    std.hot.box_new(Meter { plain: move plain, runs: move runs, expected: move expected })
+}
+
+@export("yard_bench_drop")
+pub fn bench_drop(id: u64) { std.hot.box_drop<Meter>(id) }
+
+@export("yard_bench_do")
+pub fn bench_do(id: u64, op: u32, boundary: u32) -> bool {
+    std.hot.with_box_mut<Meter, bool>(id) { b =>
+        let t = boundary.to_u64()
+        if t > DEMO_TICKS || (t == 0 && op != 2) { return false }
+        match op {
+            0 => {
+                let bits = demo(t-1)
+                for p in mut b.plain {
+                    p.row = step(mut p.sim, bits, 4)
+                    if p.row is .None { return false }
+                }
+            },
+            1 => {
+                let bits = demo(t-1)
+                for r in mut b.runs {
+                    if !r.record(bits) { return false }
+                }
+            },
+            2 => { return b.runs[0].seek(t) },
+            3 => {
+                let .Some(fork) = b.runs[0].branch(t-1) else { return false }
+                if !fork.record(demo(t-1)) { return false }
+                b.fork = .Some(move fork)
+            },
+            _ => { return false }
+        }
+        true
+    }
+}
+
+priv fn agrees(r: Run, p: Plain) -> bool {
+    r.actor() == p.sim && r.trace() == p.row
+}
+
+@export("yard_bench_check")
+pub fn bench_check(id: u64, op: u32, boundary: u32) -> bool {
+    std.hot.with_box_mut<Meter, bool>(id) { b =>
+        let t = boundary.to_u64()
+        if t > DEMO_TICKS { return false }
+        if op == 3 {
+            let .Some(fork) = b.fork else { return false }
+            if !agrees(fork, b.expected[t]) || fork.end() != t { return false }
+            b.fork = .None
+            return agrees(b.runs[0], b.expected[DEMO_TICKS])
+        }
+        if op == 2 { return agrees(b.runs[0], b.expected[t]) }
+        for i in 0u64..b.runs.len() {
+            if b.plain[i].sim != b.expected[t].sim || b.plain[i].row != b.expected[t].row ||
+                !agrees(b.runs[i], b.expected[t]) || b.runs[i].length() != t { return false }
+        }
+        true
+    }
+}
