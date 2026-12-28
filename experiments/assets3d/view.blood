@@ -1,0 +1,100 @@
+namespace assets3d
+
+// A fixed orthographic inspection image. Both hosts run the same rasterizer.
+@derive(Copy)
+priv struct Vertex { x: f64, y: f64, z: f64, u: f64, v: f64, light: f64 }
+
+priv fn axis(m: [i32], p: [i32]) -> f64 {
+    (m[0].to_f64()*p[0].to_f64()+m[1].to_f64()*p[1].to_f64()+
+     m[2].to_f64()*p[2].to_f64())/100000000.0 + m[3].to_f64()/10000.0
+}
+
+// Inverse transpose up to a common scale. Absolute Y handles two-sided mirrored geometry.
+priv fn project(m: [i32], p: [i32]) -> Vertex {
+    let x = axis(m,p)
+    let y = axis(m[4..],p)
+    let z = axis(m[8..],p)
+    let n = p[3..6]
+    let a = cofactor(m[4..],m[8..],n)
+    let b = cofactor(m[8..],m,n)
+    let c = cofactor(m,m[4..],n)
+    Vertex { x: 320.0+51.0*x-23.0*z, y: 235.0+13.8*x-44.8*y+30.6*z,
+             z: 18.4*x+33.6*y+40.8*z, u: p[6].to_f64()/10000.0, v: p[7].to_f64()/10000.0,
+             light: 0.64+0.36*b.abs()/(a*a+b*b+c*c).sqrt() }
+}
+
+priv fn cofactor(a: [i32], b: [i32], n: [i32]) -> f64 {
+    let value = 0.0
+    for i in 0u64..3 {
+        let j = (i+1)%3
+        let k = (i+2)%3
+        value += (a[j].to_f64()*b[k].to_f64()-a[k].to_f64()*b[j].to_f64())*n[i].to_f64()
+    }
+    value
+}
+
+priv fn edge(a: Vertex, b: Vertex, x: f64, y: f64) -> f64 {
+    (b.x-a.x)*(y-a.y)-(b.y-a.y)*(x-a.x)
+}
+
+priv fn shade(rgb: i32, light: f64) -> u32 {
+    let r = ((rgb%256).to_f64()*light).to_u32()
+    let g = ((rgb/256%256).to_f64()*light).to_u32()
+    let b = ((rgb/65536).to_f64()*light).to_u32()
+    0xff000000 | (b << 16) | (g << 8) | r
+}
+
+priv fn triangle(a: Vertex, b: Vertex, c: Vertex, colour: i32, tex: [i32],
+                 mut image: [u32], mut depth: [f64]) {
+    let area = edge(a,b,c.x,c.y)
+    if area.abs() < 0.000001 { return }
+    let left = std.num.max(0,std.num.min(a.x,std.num.min(b.x,c.x)).to_i32())
+    let right = std.num.min(640,std.num.max(a.x,std.num.max(b.x,c.x)).to_i32()+1)
+    let top = std.num.max(0,std.num.min(a.y,std.num.min(b.y,c.y)).to_i32())
+    let bottom = std.num.min(448,std.num.max(a.y,std.num.max(b.y,c.y)).to_i32()+1)
+    if left >= right || top >= bottom { return }
+    for y in top..bottom {
+        for x in left..right {
+            let i = (640*y+x).to_u64()
+            let u = edge(b,c,x.to_f64()+0.5,y.to_f64()+0.5)/area
+            let v = edge(c,a,x.to_f64()+0.5,y.to_f64()+0.5)/area
+            let w = 1.0-u-v
+            if std.num.min(u,std.num.min(v,w)) < -0.00000001 { continue }
+            let z = u*a.z+v*b.z+w*c.z
+            if z <= depth[i] { continue }
+            depth[i] = z
+            let rgb = colour
+            if tex.len() > 0 {
+                let s = std.num.clamp(((u*a.u+v*b.u+w*c.u)*32.0).to_i32(),0,31)
+                let t = std.num.clamp(((u*a.v+v*b.v+w*c.v)*32.0).to_i32(),0,31)
+                rgb = tex[(s+32*t).to_u64()]
+            }
+            image[i] = shade(rgb,a.light)
+        }
+    }
+}
+
+@export("asset_view")
+pub fn view_pack(p: [i32], mut image: [u32], mut depth: [f64]) -> bool {
+    if validate(p) != 0 || image.len() != 640*448 || depth.len() != image.len() { return false }
+    for i in 0u64..image.len() {
+        image[i] = 0xff241910
+        depth[i] = -1000000.0
+    }
+    for j in 0u64..p[9].to_u64() {
+        let at = 1035+14*j
+        let m = p[at+2..at+14]
+        let mesh = p[at+1].to_u64()
+        let start = mesh+4
+        let indices = start+8*p[mesh].to_u64()
+        let tex = p[11..11+1024*p[mesh+3].to_u64()]
+        for k in 0u64..p[mesh+1].to_u64()/3 {
+            let i = indices+3*k
+            let a = project(m,p[start+8*p[i].to_u64()..])
+            let b = project(m,p[start+8*p[i+1].to_u64()..])
+            let c = project(m,p[start+8*p[i+2].to_u64()..])
+            triangle(a,b,c,p[mesh+2],tex,mut image,mut depth)
+        }
+    }
+    true
+}

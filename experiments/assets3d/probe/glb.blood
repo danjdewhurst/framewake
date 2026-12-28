@@ -1,0 +1,54 @@
+namespace glbprobe
+
+// Trusted fixture only. Compare parser cost for one common extraction query.
+@derive(Copy, std.Json)
+priv struct Primitive { indices: u64 }
+@derive(std.Json)
+priv struct Mesh { primitives: Vec<Primitive> }
+@derive(Copy, std.Json)
+priv struct Accessor { count: u64, bufferView: u64, componentType: u64 }
+@derive(Copy, std.Json)
+priv struct BufferView { byteOffset: u64, byteLength: u64 }
+@derive(std.Json)
+priv struct Document {
+    meshes: Vec<Mesh>
+    accessors: Vec<Accessor>
+    bufferViews: Vec<BufferView>
+}
+
+@export("probe_glb")
+pub fn extract(data: [u8]) -> i32 {
+    if data.len() < 28 || data.len() > 524288 || std.bytes.load_u32_le(data,0) != 0x46546c67 ||
+       std.bytes.load_u32_le(data,4) != 2 || std.bytes.load_u32_le(data,8).to_u64() != data.len() ||
+       std.bytes.load_u32_le(data,16) != 0x4e4f534a { return -1 }
+    let end = 20+std.bytes.load_u32_le(data,12).to_u64()
+    if end > 65556 || end+8 > data.len() || std.bytes.load_u32_le(data,end+4) != 0x004e4942 ||
+       std.bytes.load_u32_le(data,end).to_u64() != data.len()-end-8 { return -1 }
+    let .Ok(text) = try std.text.from_utf8_slice(data[20..end]) else { return -2 }
+    let .Ok(doc) = try std.json.decode<Document>(text) else { return -3 }
+    let bin = data[end+8..]
+    let sum = 0u64
+    for mesh in doc.meshes {
+        if mesh.primitives.len() != 1 { return -4 }
+        let id = mesh.primitives[0].indices
+        if id >= doc.accessors.len() { return -4 }
+        let acc = doc.accessors[id]
+        if acc.componentType != 5123 || acc.count > 768 || acc.bufferView >= doc.bufferViews.len() { return -4 }
+        let span = doc.bufferViews[acc.bufferView]
+        if span.byteOffset > bin.len() || span.byteLength != acc.count*2 ||
+           span.byteLength > bin.len()-span.byteOffset { return -4 }
+        for i in 0u64..acc.count {
+            sum += std.bytes.load_u16_le(bin,span.byteOffset+2*i).to_u64()
+        }
+    }
+    if sum > 2147483647 { return -4 }
+    sum.to_i32()
+}
+@export("probe_counts")
+pub fn counters(mut out: [u64]) {
+    if out.len() == 3 {
+        out[0] = std.perf.heap_allocs()
+        out[1] = std.perf.heap_bytes()
+        out[2] = std.perf.buffer_copies()
+    }
+}

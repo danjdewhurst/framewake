@@ -1,0 +1,17 @@
+namespace glbprobe
+
+test "probe rejects absent chunks and invalid JSON" {
+    assert extract(b"glTF") == -1
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(b"glTF")
+    out.push_u32_le(2)
+    out.push_u32_le(32)
+    out.push_u32_le(4)
+    out.push_bytes(b"JSONnull")
+    out.push_u32_le(0)
+    out.push_bytes(b"BIN")
+    out.push_byte(0)
+    assert out.len() == 32
+    assert std.bytes.load_u32_le(out.view_of(),28) == 0x004e4942
+    assert extract(out.view_of()) == -3
+}

@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'">
+<title>Framewake · Parcel deck</title>
+<style>
+* { box-sizing:border-box }
+body { background:#101924; color:#f2f6fc; margin:0; font:16px/1.5 system-ui,sans-serif }
+main { width:min(640px,94%); margin:3vh auto }
+header, footer { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap }
+h1 { font-size:clamp(23px,5vw,32px); line-height:1.2; margin:6px 0; letter-spacing:-.03em }
+header { padding-bottom:10px }
+@media (max-width:440px) { button { padding:10px; font-size:14px } }
+small { color:#87e8dc; font:600 12px monospace; letter-spacing:.14em }
+canvas { display:block; width:100%; height:auto }
+button { background:#87e8dc; border:0; border-radius:6px; padding:11px 16px; font:600 15px system-ui; color:#101924; cursor:pointer }
+button:focus-visible { outline:3px solid #ffbc43; outline-offset:4px }
+footer { border-top:1px solid #375068; padding-top:16px; font-size:14px; color:#b4c8d7 }
+output { color:#ffbc43; font-weight:600 }
+</style>
+<main>
+<header><div><small>FRAMEWAKE &nbsp; / &nbsp; ASSETS</small><h1>Parcel deck</h1></div>
+<button disabled>Swap pointer</button></header>
+<canvas width="640" height="448" aria-label="Two numbered cargo cubes and an orange pointer on a chequered deck"></canvas>
+<footer><output>Loading…</output><span>8 × 6 m deck &nbsp; · &nbsp; Collision unchanged</span></footer>
+</main>
+<script>
+"use strict"
+const bytes = s => Uint8Array.from(atob(s), c => c.charCodeAt(0))
+const api = new WebAssembly.Instance(new WebAssembly.Module(bytes("@WASM@"))).exports
+api.__wasm_call_ctors()
+const allocate = n => {
+    const ptr = api.blood_alloc(n, 16) >>> 0
+    if (!ptr) throw Error("Allocation failed")
+    return ptr
+}
+const packs = ["@ORIGINAL@", "@VISUAL@"].map(s => {
+    const data = bytes(s)
+    if (data.length%4 || data.length > 47037*4) throw Error("Bad pack size")
+    const ptr = allocate(data.length)
+    new Uint8Array(api.memory.buffer, ptr, data.length).set(data)
+    return [ptr, data.length/4]
+})
+const count = 640*448, image = allocate(count*4), depth = allocate(count*8)
+const capacity = Math.max(...packs.map(p => p[1])), live = allocate(capacity*4)
+new Int32Array(api.memory.buffer,live,capacity).fill(0)
+const canvas = document.querySelector("canvas"), context = canvas.getContext("2d")
+const button = document.querySelector("button"), statusLine = document.querySelector("output")
+let selected = 0
+function show(index) {
+    const code = api.asset_replace(live, capacity, ...packs[index])
+    if (code) throw Error("Pack rejected, code " + code)
+    if (!api.asset_view(live, packs[index][1], image, count, depth, count)) throw Error("Cannot draw this pack")
+    context.putImageData(new ImageData(new Uint8ClampedArray(api.memory.buffer,image,count*4),640,448),0,0)
+    statusLine.value = index ? "Revised pointer" : "Original pointer"
+    selected = index
+}
+show(0)
+button.disabled = false
+button.onclick = () => show(1-selected)
+</script>
+</html>

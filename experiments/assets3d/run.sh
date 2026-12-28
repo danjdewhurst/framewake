@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Run from this directory with a prepared private cache. No downloads.
+set -euo pipefail
+cd "$(dirname "$0")"
+: "${D:?Set D to your absolute scratch directory}"
+[[ "$D" == /* && -x "$D/venv/bin/python" ]]
+[[ $(blood --version) == 'blood 0.0.25 '* ]]
+export BLOOD_THREADS=2 BLOOD_JOBS=2 BLOOD_OFFLINE=1 BLOOD_WASM_LD="$(command -v wasm-ld)"
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 PYTHONDONTWRITEBYTECODE=1
+out="$D/out"
+mkdir -p "$out"
+queue=()
+if [[ -x "$HOME/.local/bin/aiq" ]]; then
+    "$HOME/.local/bin/aiq" status
+    queue=("$HOME/.local/bin/aiq" run --)
+fi
+run() { timeout 120 "${queue[@]}" "$@"; }
+run env HOME="$D" XDG_CONFIG_HOME="$D/config" XDG_CACHE_HOME="$D/cache" \
+    taskset -c "${CPUS:-0,1}" "$D/venv/bin/python" export.py "$out"
+for stem in original visual trial; do
+    python3 convert.py "$out/$stem.glb" "$out/$stem.pack"
+done
+for dir in . probe; do
+    (cd "$dir"
+     run blood check
+     run blood lint
+     run blood test --engine native
+     run blood test --engine native --release)
+done
+(cd probe && time run blood build glbprobe --release --emit cdylib -o "$out/probe.so")
+time run blood build assets3d --release --emit cdylib -o "$out/view.so"
+time run blood build assets3d --release --emit cdylib --target wasm32-unknown-unknown -o "$out/view.wasm"
+python3 verify.py "$out"
+python3 host.py offline "$out"
+python3 host.py bundle "$out"
+modes=(blood convert validate replace)
+if [[ -f "$D/cgltf.h" ]]; then
+    echo "e378a21c084bf1f288bb799de827bb26906efb024255f1ecf1705ea13f11c6ec  $D/cgltf.h" | sha256sum -c -
+    time run cc -std=c11 -O2 -fPIC -shared -I"$D" probe/cgltf.c -o "$out/cgltf.so" -lm
+    modes+=(cgltf)
+fi
+for mode in "${modes[@]}"; do
+    run python3 bench.py "$out" "$mode"
+done
+wc -c "$out"/{original.glb,original.pack,view.so,view.wasm,deck.html}
+run env -u DISPLAY "$D/venv/bin/python" browser.py "$out"

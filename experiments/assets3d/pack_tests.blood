@@ -1,0 +1,80 @@
+namespace assets3d
+
+priv fn fixture() -> Vec<i32> {
+    let p = Vec.filled(1080,0i32)
+    p[0] = 0x31415746
+    p[1] = 1080
+    p[2] = 90
+    p[3] = -10
+    p[4] = -10
+    p[5] = -10
+    p[6] = 10
+    p[8] = 10
+    p[9] = 1
+    p[10] = 1
+    p[1035] = 10
+    p[1036] = 1049
+    for i in 0u64..3 {
+        p[1037+5*i] = 10000
+        p[1053+8*i+4] = 10000
+        p[1077+i] = i.to_i32()
+    }
+    p[1049] = 3
+    p[1050] = 3
+    p[1061] = 10000
+    p[1071] = 10000
+    move p
+}
+
+test "all truncated candidates and bad final indices leave every live word intact" {
+    let p = fixture()
+    let live = Vec.filled(1080,0i32)
+    assert replace(mut live,p) == 0
+    for n in 0u64..p.len() {
+        assert replace(mut live,p[..n]) != 0
+        assert live == p
+    }
+    let bad = fixture()
+    bad[1079] = 3
+    assert replace(mut live,bad) == 10 && live == p
+    assert replace(mut live[..1079],p) == 12 && live == p
+}
+
+test "only a fresh trial can change collision" {
+    let original = fixture()
+    let live = fixture()
+    let candidate = fixture()
+    candidate[1061] = 20000
+    let a = [0i32,36000,0,0]
+    let b = [0i32,36000,0,0]
+    for tick in 1..601 {
+        if tick == 13 { assert replace(mut live,candidate) == 0 }
+        assert step(original,mut a) && step(live,mut b)
+        assert a == b && a[0] == tick.to_i32()
+    }
+    assert a == [600i32,0,0,90]
+    candidate[7] = 9000
+    assert replace(mut live,candidate) == 14 && live[7] == 0
+    let trial = Vec.filled(1080,0i32)
+    assert replace(mut trial,candidate) == 0
+    let c = [0i32,36000,0,0]
+    for _ in 0..600 { assert step(trial,mut c) }
+    assert c == [600i32,9000,0,90]
+}
+
+test "capacity and hostile signed fields fail closed" {
+    let p = fixture()
+    for i in [1u64,2,3,7,9,10,11,1035,1036,1037,1049,1050,1051,1052,1053,1056,1060,1079] {
+        let saved = p[i]
+        p[i] = std.i32.MIN
+        assert validate(p) != 0
+        p[i] = saved
+    }
+    assert validate(p) == 0
+    p[1061] = 0
+    assert validate(p) == 10
+    p[1037] = 0
+    assert validate(p) == 6
+    let huge = Vec.filled(47038,0i32)
+    assert validate(huge) == 1
+}

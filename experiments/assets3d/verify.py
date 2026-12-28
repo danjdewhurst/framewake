@@ -1,0 +1,134 @@
+"""Checks against the real Blender export, with deterministic mutations."""
+from copy import deepcopy
+from pathlib import Path
+import struct
+import sys
+import tempfile
+import zlib
+
+from convert import LIMIT, build, chunks, convert, texture
+from host import WORDS, c, load, pack, render, replace
+
+out = Path(sys.argv[1])
+raw = (out/"original.glb").read_bytes()
+doc, binary = chunks(raw)
+original, visual, trial = [pack(out/(name+".pack")) for name in ("original", "visual", "trial")]
+assert convert(doc, binary) == bytes(original)
+assert original[2:11] == [90, -140400, -18000, -104400, 140400, 0, 104400, 7, 4]
+assert visual[:1133] == original[:1133] and bytes(visual) != bytes(original)
+assert trial[4] == -9000 and trial[7] == 9000
+
+# Blender (x,y,z) -> (x,z,-y). The pivot rotates both instances by 90 degrees.
+draws = {original[i]: original[i+1:i+14] for i in range(1035, 1133, 14)}
+assert list(draws) == [10, 21, 22, 31, 32, 33, 40]
+assert draws[10][1:] == [80000,0,0,0, 0,4000,0,-2000, 0,0,60000,0]
+assert draws[21][0] == draws[22][0]
+assert draws[21][1:] == [0,0,15000,-16500, 0,15000,0,7500, -15000,0,0,-6000]
+assert draws[22][1:] == [0,0,-15000,16500, 0,15000,0,7500, -15000,0,0,-6000]
+assert draws[31][0] == draws[32][0] == draws[33][0]
+assert draws[31][4::4] == [-16500,7500,1575]
+assert draws[40][4::4] == [0,2300,14500]
+# Blender uniquifies object names. Rebuild a legal duplicate-name export with reversed arrays.
+other = deepcopy(doc)
+for node in other["nodes"]:
+    node["name"] = "Parcel"
+    if "children" in node:
+        node["children"] = [8-i for i in reversed(node["children"])]
+    if "mesh" in node:
+        node["mesh"] = 4-node["mesh"]
+other["nodes"].reverse()
+other["meshes"].reverse()
+other["scenes"][0]["nodes"] = [8-i for i in reversed(other["scenes"][0]["nodes"])]
+assert convert(other, binary) == bytes(original)
+
+
+def reject(fn, *args):
+    try:
+        fn(*args)
+    except (ValueError, KeyError, zlib.error):
+        return
+    raise AssertionError(f"unexpected acceptance by {fn.__name__}")
+
+
+for data in (raw[:12], raw[:-1], raw+b"x", bytes(LIMIT+1), raw[:12]+b"\xff"*4+raw[16:],
+             raw[:16]+b"AAAA"+raw[20:], raw[:20]+b"["*20+raw[40:]):
+    reject(chunks, data)
+with tempfile.TemporaryDirectory() as temp:
+    source, target = Path(temp)/"bad.glb", Path(temp)/"active.pack"
+    source.write_bytes(raw[:-1])
+    target.write_bytes(bytes(original))
+    reject(build, source, target)
+    assert target.read_bytes() == bytes(original)
+
+for change in (
+    lambda d: d.update(extensionsRequired=["KHR_draco_mesh_compression"]),
+    lambda d: d.update(animations=[]),
+    lambda d: d["buffers"][0].update(uri="file:///unavailable"),
+    lambda d: d["images"][0].update(uri="https://invalid.example/"),
+    lambda d: d["images"][0].update(mimeType="image/jpeg"),
+    lambda d: d["materials"][0].update(alphaMode="BLEND"),
+    lambda d: d["bufferViews"][0].update(byteLength=2**32),
+    lambda d: d["buffers"][0].update(byteLength=0),
+    lambda d: d["accessors"][0].update(count=257),
+    lambda d: d["accessors"][3].update(count=35),
+    lambda d: d["nodes"][0].update(mesh=-1),
+    lambda d: d["nodes"][0].update(children=[0]),
+    lambda d: d["nodes"][7].update(children=[3, 3]),
+    lambda d: d["nodes"][7].update(rotation=[0]*4),
+    lambda d: d["nodes"][0].update(scale=[1,0,1]),
+    lambda d: d["nodes"][0].update(translation=[float("nan"),0,0]),
+    lambda d: d["nodes"][1].update(mesh=4),
+    lambda d: d["nodes"][0]["extras"].update(fw_id=90),
+    lambda d: d["nodes"][0].pop("mesh"),
+    lambda d: d["meshes"][0].update(primitives=[]),
+    lambda d: d["meshes"][0]["primitives"][0]["attributes"].pop("NORMAL"),
+    lambda d: d["scenes"][0].update(nodes=[]),
+    lambda d: d["nodes"].extend([{}]*56),
+):
+    bad = deepcopy(doc)
+    change(bad)
+    reject(convert, bad, binary)
+for view, value in ((0, struct.pack("<f", float("inf"))), (3,b"\xff\xff"), (4,b"\0")):
+    start = doc["bufferViews"][view].get("byteOffset", 0)
+    reject(convert, doc, binary[:start]+value+binary[start+len(value):])
+png = (out/"grid.png").read_bytes()
+reject(texture, png[:-1])
+reject(texture, png[:-1]+b"!")
+bomb = b"IDAT"+zlib.compress(bytes(32000))
+reject(texture, png[:33]+struct.pack(">I",len(bomb)-4)+bomb+struct.pack(">I",zlib.crc32(bomb))+png[-12:])
+
+lib = load(out)
+live = (c.c_int32*WORDS)()
+replace(lib, live, original)
+before = bytes(live)
+for i, value, code in [(0,1,1), (1,1,1), (2,-1,2), (9,64,3), (11,1<<24,4),
+                       (1049,10,5), (1037,0,6), (1036,9999,7), (1133,999,8),
+                       (1137,999999,9), (-1,100,10), (10,3,11)]:
+    bad = type(original).from_buffer_copy(original)
+    bad[i] = value
+    assert lib.asset_replace(live, WORDS, bad, len(bad)) == code, i
+    assert bytes(live) == before and not lib.blood_last_trap_code()
+assert lib.asset_replace(live, WORDS, trial, len(trial)) == 14 and bytes(live) == before
+first = render(lib, live)
+
+
+def rgb(x, y):
+    start = (640*y+x)*4
+    return first[start:start+3].hex()
+
+
+assert rgb(187,106) == "b09cfa" and rgb(430,354) == "ec6351"
+fresh = (c.c_int32*WORDS)()
+replace(lib, fresh, trial)
+states = [(c.c_int32*4)(0,36000,0,0) for _ in range(3)]
+for tick in range(1,601):
+    if tick == 13:
+        replace(lib, live, visual)
+        assert first != render(lib, live)
+    for p, state in zip((original, live, fresh), states):
+        assert lib.asset_step(p, p[1], state, 4)
+    assert states[0][:] == states[1][:]
+    for state, landing, top in [(states[0],27,0), (states[2],23,9000)]:
+        expected = ([tick,36000-50*tick*(tick+1),-100*tick,0] if tick < landing else [tick,top,0,90])
+        assert state[:] == expected
+print("Reimport, hostile GLB/pack, texture landmarks and all 600 ticks passed")
