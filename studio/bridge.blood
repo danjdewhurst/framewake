@@ -132,6 +132,8 @@ pub fn step(scene: [u8], row: [i32], input: u32, mut out: [i32]) -> i32 {
 // against the course. A grounded pose may have just landed or stayed put.
 priv fn valid_start(doc: crossing.Document, before: crossing.Sample, row: [i32], tick: u32) -> bool {
     let c = before.controller
+    // A buffered press would fire on any remaining tick of grace.
+    if c.grace > 0 && c.pending > 0 { return false }
     if c.grace > doc.rules.grace || c.pending > doc.rules.buffer ||
        row[7] != doc.course.camera(before.position) || row[5] != flag(c.jumped) { return false }
     let .Some(rest) = framewake.Controller.start(before.position, doc.course.size, doc.course.solids)

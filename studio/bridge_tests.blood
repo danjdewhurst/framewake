@@ -100,5 +100,12 @@ test "explain rejects malformed or inconsistent transitions without publishing o
         assert explain(scene, before, after, 0, 2, mut out) == -1
         after[i] -= 1
     }
+    // A jump on this tick clears both counters. The next pose alone
+    // cannot expose an impossible simultaneous grace and buffered press.
+    let start = 1+29*STRIDE
+    assert rows[start+10] == 2 && rows[start+11] == 0
+    rows[start+11] = 1
+    assert explain(scene, rows[start..start+STRIDE], rows[start+STRIDE..start+2*STRIDE],
+                   29, 6, mut out) == -1
     assert out == Vec.filled<u8>(1024, 17)
 }

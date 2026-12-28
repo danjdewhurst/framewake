@@ -30,6 +30,9 @@ export async function createEngine(wasm) {
     }
     const pack = doc => encode.encode(JSON.stringify(doc))
     const result = size => JSON.parse(decode.decode(bytes(output, ok(size))))
+    // A fresh press can produce the same pose as a buffered jump. Keep
+    // the played masks private so a later edit cannot change that answer.
+    const played = new WeakMap()
     function scene(doc) {
         return pack({...doc, inputs: []})
     }
@@ -43,7 +46,9 @@ export async function createEngine(wasm) {
         const data = words(poses, 1 + count * STRIDE)
         const rows = live ? new Int32Array((LIMIT + 1) * STRIDE) : data.slice(1)
         if (live) rows.set(data.subarray(1))
-        return {
+        const masks = new Uint8Array(live ? LIMIT : count - 1)
+        for (let i = 0; i < count - 1; ++i) masks[i] = doc.inputs[i]
+        const take = {
             doc, scene: scene(doc), end: count - 1, slip: data[0],
             at(i) {
                 if (!Number.isInteger(i) || i < 0 || i > this.end) throw new RangeError("Unknown boundary.")
@@ -58,10 +63,13 @@ export async function createEngine(wasm) {
                 const next = words(poses, STRIDE)
                 if (this.slip === -1 && previous[4] && !next[4] && !next[5]) this.slip = this.end
                 doc.inputs.push(mask)
+                masks[this.end] = mask
                 rows.set(next, ++this.end * STRIDE)
                 return true
             }
         }
+        played.set(take, masks)
+        return take
     }
     function resetClock() { bytes(carry, 16).fill(0) }
     resetClock()
@@ -100,7 +108,7 @@ export async function createEngine(wasm) {
             if (!Number.isInteger(tick) || tick < 0 || tick >= LIMIT || tick >= run.end)
                 throw new RangeError("Unknown played tick.")
             const mask = run.doc.inputs[tick]
-            if (!Number.isInteger(mask) || mask < 0 || mask > 7)
+            if (!Number.isInteger(mask) || mask !== played.get(run)?.[tick])
                 throw new RangeError("Invalid tick input.")
             sample(run.at(tick))
             sample(run.at(tick + 1), poses)

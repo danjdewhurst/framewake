@@ -48,6 +48,18 @@ assert.deepEqual([landing.input, landing.jump, landing.after.buffer], [7, "none"
 const launch = engine.explain(buffered, 3)
 assert.deepEqual(launch.before, landing.after)
 assert.deepEqual([launch.input, launch.support, launch.jump], [0, "ground", "buffer"])
+// A new press and the buffered press move the courier identically.
+// A changed document must not relabel the jump that was actually played.
+for (const take of [buffered, engine.run(structuredClone(buffered.doc))]) {
+    take.doc.inputs[3] = 4
+    assert.throws(() => engine.explain(take, 3))
+    take.doc.inputs[3] = 0
+    assert.deepEqual(engine.explain(take, 3), launch)
+}
+success.at(29)[11] = 1
+assert.throws(() => engine.explain(success, 29))
+success.at(29)[11] = 0
+assert.deepEqual(engine.explain(success, 29), jump)
 const branch = engine.live(trial, 29)
 assert.throws(() => engine.explain(branch, 29), RangeError)
 assert.ok(branch.append(6))
