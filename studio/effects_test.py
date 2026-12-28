@@ -38,12 +38,15 @@ window.AudioContext = class {
     buffers = 0
     resume() { this.state = "running"; this.onstatechange() }
     suspend() { this.state = "suspended"; this.onstatechange() }
-    createBuffer() { return {id: this.buffers++, copyToChannel() {}} }
+    createBuffer(_, samples, rate) {
+        return {id: this.buffers++, duration: samples / rate, copyToChannel() {}}
+    }
     createBufferSource() {
         return {
             connect() {},
-            start(at = 0) {
+            start(at = 0, offset = 0) {
                 this.at = at
+                this.offset = offset
                 this.now = device.currentTime
                 sources.push(this)
             },
@@ -109,6 +112,26 @@ def crossing(browser):
 def windpost(browser):
     page = load(browser, "windpost")
     assert page.evaluate("events()[0].slice(0, 2)") == [4, 0]  # Immediate speaker feedback
+    for action in ("blur", "hide", "seek"):
+        page.locator("#audio").click()
+        page.evaluate("""action => {
+            sources.length = 0
+            const resume = device.resume
+            let finish
+            device.resume = () => new Promise(ok => { finish = ok })
+            document.getElementById("audio").click()
+            if (action === "blur") window.dispatchEvent(new Event("blur"))
+            if (action === "seek") document.getElementById("restart").click()
+            if (action === "hide") {
+                Object.defineProperty(document, "hidden", {value: true, configurable: true})
+                document.dispatchEvent(new Event("visibilitychange"))
+                delete document.hidden
+            }
+            device.resume = resume
+            finish(device.resume())
+        }""", action)
+        assert page.locator("#audio").get_attribute("title") == "Turn sound off"
+        assert page.evaluate("sources.length === 0"), action
     page.locator("#restart").click()
     page.locator('[data-brush="5"]').click()
     box = page.locator("#screen").bounding_box()
@@ -179,6 +202,27 @@ def studio(browser):
         page.locator("#play").click()
         assert page.evaluate("sources.every(v => v.stopped)")
     page.select_option("#speed", "1")
+    # A quiet tick is already late. The landing and next jump still have
+    # time to play on the original clock.
+    page.locator("#start").click()
+    page.locator("#play").click()
+    page.evaluate("sources.length = 0; advance(0.017); advance(0.050)")
+    check(page, [(1, 0), (3, 1), (4, 0)])
+    # Arriving 10 ms later misses the start of the landing. Play only its
+    # remaining samples, leaving the next jump at its original deadline.
+    page.locator("#start").click()
+    page.locator("#play").click()
+    page.evaluate("sources.length = 0; advance(0.017); advance(0.060)")
+    jump, land, again = page.evaluate("events()")
+    assert isclose(land[2], 0, abs_tol=1e-8)
+    assert isclose(page.evaluate("sources[1].offset"), 0.060 - 0.020 - 2/60, abs_tol=1e-8)
+    assert isclose(again[1] - jump[1], 3/60, abs_tol=1e-8)
+    # Skip an already finished landing. The second jump still has a tail.
+    page.locator("#start").click()
+    page.locator("#play").click()
+    page.evaluate("sources.length = 0; advance(0.017); advance(0.050, 0.180)")
+    assert page.evaluate("sources.map(s => s.buffer.id)") == [0, 0]
+    assert isclose(page.evaluate("sources[1].offset"), 0.110, abs_tol=1e-8)
     page.locator("#start").click()
     page.locator("#play").click()
     page.evaluate("sources.length = 0; advance(0.017); device.suspend(); advance(0.034, 0)")
