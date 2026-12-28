@@ -2,7 +2,12 @@
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {crc32} from "node:zlib"
-import {createMote} from "./engine.mjs"
+import {createMote, parseReport} from "./engine.mjs"
+
+// Match the numeric types used by the binary inspector on either side of
+// the safe integer range, including the highest supported mask.
+assert.deepEqual(parseReport('[{"lit":9007199254740991},{"lit":9007199254740993},{"lit":9223372036854775807}]'),
+    [{lit: Number.MAX_SAFE_INTEGER}, {lit: 9007199254740993n}, {lit: 9223372036854775807n}])
 
 const wasm = readFileSync("target/mote.wasm")
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])

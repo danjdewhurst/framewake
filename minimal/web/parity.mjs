@@ -5,7 +5,14 @@ import {execFileSync, spawnSync} from "node:child_process"
 import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {basename, join, resolve} from "node:path"
-import {createMote} from "./engine.mjs"
+import {createMote, parseReport} from "./engine.mjs"
+
+// Convert only the lit fields back to decimal integers when comparing the
+// complete native JSON line. JSON.stringify cannot emit BigInt directly.
+function reportLine(data) {
+    const text = JSON.stringify(data, (_, value) => typeof value === "bigint" ? String(value) : value)
+    return text.replace(/"lit":"(\d+)"/g, '"lit":$1') + "\n"
+}
 
 // Prefix the demo with a historical tape whose hero never moved. This
 // gives us two unpaired steps even when the edited game starts by waiting.
@@ -42,7 +49,7 @@ pub fn main() -> u8 {
             let input = mote.demo(tick)
             if s.tick != tick || !motescene.paint(s, mut pixels) { return 1 }
             let keys = "\${input.left},\${input.right},\${input.up},\${input.down}"
-            std.sys.Stdio.write_out("[\${s.tick},\${s.position.x},\${s.position.y},\${s.lit},\${s.won()},$keys]\\n") ?? return 2
+            std.sys.Stdio.write_out("[\${s.tick},\${s.position.x},\${s.position.y},\\\"\${s.lit}\\\",\${s.won()},$keys]\\n") ?? return 2
             bytes.clear()
             for pixel in pixels { bytes.push_u32_le(pixel) }
             std.sys.Stdio.write_out(bytes) ?? return 2
@@ -81,7 +88,7 @@ function nativeDemo(game) {
         const path = join(dir, "demo.mote")
         writeFileSync(path, recording)
         function checkDiff(left, right, preview) {
-            const expected = JSON.parse(execFileSync(demo, ["--diff", left, right], options))
+            const expected = parseReport(execFileSync(demo, ["--diff", left, right], options).toString())
             const a = readFileSync(left), b = readFileSync(right)
             assert.deepEqual(game.diff(a, b), expected)
             assert.deepEqual(preview ?? game.openPair(a, b), expected)
@@ -91,14 +98,14 @@ function nativeDemo(game) {
             for (const boundary of boundaries) {
                 if (boundary === null) continue
                 const args = ["--diff-at", left, right, String(boundary)]
-                assert.equal(JSON.stringify(game.pairAt(boundary)) + "\n", execFileSync(demo, args, options).toString(),
+                assert.equal(reportLine(game.pairAt(boundary)), execFileSync(demo, args, options).toString(),
                     `Stored pair at boundary ${boundary}`)
                 if (boundary > expected.common_through) {
                     assert.throws(() => game.pairGap(boundary), RangeError)
                     continue
                 }
                 const search = ["--next-gap", left, right, String(boundary)]
-                assert.equal(JSON.stringify(game.pairGap(boundary)) + "\n", execFileSync(demo, search, options).toString(),
+                assert.equal(reportLine(game.pairGap(boundary)), execFileSync(demo, search, options).toString(),
                     `Stored gaps from boundary ${boundary}`)
             }
             game.closePair()
@@ -106,9 +113,9 @@ function nativeDemo(game) {
         function check(file) {
             checkDiff(file, path)
             checkDiff(path, file)
-            const expected = JSON.parse(execFileSync(demo, ["--compare", file], options))
+            const expected = parseReport(execFileSync(demo, ["--compare", file], options).toString())
             const bytes = readFileSync(file)
-            const rules = JSON.parse(execFileSync(demo, ["--rules", file], options))
+            const rules = parseReport(execFileSync(demo, ["--rules", file], options).toString())
             assert.deepEqual(game.rules(bytes), rules)
             if (file === path) {
                 assert.equal(rules.equal, true)
@@ -123,9 +130,9 @@ function nativeDemo(game) {
             for (const boundary of boundaries) {
                 if (boundary === null) continue
                 const args = ["--inspect", file, String(boundary)]
-                assert.deepEqual(game.inspect(boundary), JSON.parse(execFileSync(demo, args, options)))
+                assert.deepEqual(game.inspect(boundary), parseReport(execFileSync(demo, args, options).toString()))
                 const explanation = execFileSync(demo, ["--explain", file, String(boundary)], options)
-                assert.equal(JSON.stringify(game.explain(boundary)) + "\n", explanation.toString(),
+                assert.equal(reportLine(game.explain(boundary)), explanation.toString(),
                     `Explanation at boundary ${boundary}`)
             }
             // The last shared input can precede a win in just one build.
@@ -246,7 +253,8 @@ const scans = [80, 79, 82, 81]
 let held = scans.map(() => false)
 let elapsed = 0
 for (let tick = 0; tick <= ticks; tick++) {
-    const [boundary, x, y, lit, won, ...input] = line()
+    const [boundary, x, y, mask, won, ...input] = line()
+    const lit = Number.isSafeInteger(Number(mask)) ? Number(mask) : BigInt(mask)
     assert.equal(boundary, tick)
     assert.deepEqual(game.state(), {tick, x, y, lit, won, focused: true}, `State at tick ${tick}`)
     const end = offset + width * height * 4

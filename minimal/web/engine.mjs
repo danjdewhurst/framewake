@@ -1,3 +1,16 @@
+// The engine emits compact JSON with unsigned decimal lamp masks. Quote
+// large masks before parsing so a Number conversion cannot round off bit 0.
+// Keep safe masks numeric, just as for observations read from Wasm memory.
+function mask(bits) {
+    return bits <= Number.MAX_SAFE_INTEGER ? Number(bits) : bits
+}
+
+export function parseReport(text) {
+    const quoted = text.replace(/"lit":(\d{16,})/g, '"lit":"$1"')
+    return JSON.parse(quoted, (key, value) =>
+        key === "lit" && typeof value === "string" ? mask(BigInt(value)) : value)
+}
+
 // One instance per game. State and pixels share scratch space. Read the
 // current buffer after each Wasm call because growth detaches old views.
 export async function createMote(wasm) {
@@ -40,11 +53,7 @@ export async function createMote(wasm) {
     function readJSON(address, size) {
         const bytes = new Uint8Array(api.memory.buffer, address, size)
         const text = new TextDecoder("utf-8", {fatal: true}).decode(bytes)
-        // Preserve high lamp bits in larger projects. Keep ordinary masks
-        // numeric so the binary and JSON observations compare equally.
-        if (lampCount <= 53) return JSON.parse(text)
-        return JSON.parse(text, (key, value, context) =>
-            key === "lit" && !Number.isSafeInteger(value) ? BigInt(context.source) : value)
+        return lampCount <= 53 ? JSON.parse(text) : parseReport(text)
     }
     function compare(left, right, retain) {
         const a = recordingSize(left), b = recordingSize(right)
@@ -74,9 +83,6 @@ export async function createMote(wasm) {
     }
     function validBoundary(i) {
         return Number.isInteger(i) && i >= 0 && i <= 0xffffffff
-    }
-    function mask(bits) {
-        return bits <= Number.MAX_SAFE_INTEGER ? Number(bits) : bits
     }
     function observation(words, at) {
         return {
