@@ -95,6 +95,17 @@ test "off-centre holds converge on one lamp at every frame rate" {
     }
 }
 
+test "releasing after a held tick leaves only the keyboard in control" {
+    let p = Player.new()
+    p.event(80)
+    assert p.aim(80, 76)
+    p.advance(17)
+    assert p.state.position == framewake.Vec2 { x: 24, y: 130 }
+    assert p.aim(-1, -1)
+    p.advance(17)
+    assert p.state.position == framewake.Vec2 { x: 22, y: 130 }
+}
+
 test "winning ends the batch, exposure redraws and R starts fresh" {
     let p = Player.new()
     for t in 0u64..(mote.DEMO_TICKS-1) { assert p.state.step(mote.demo(t)) }

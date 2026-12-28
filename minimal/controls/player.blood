@@ -77,16 +77,20 @@ pub fn Player.advance(mut p: Player, elapsed_ms: u64) {
     for _ in 0..count {
         let frame = p.actions.consume()
         let keys = frame.held | frame.pressed
-        // Re-evaluate after each step, even in a four-tick catch-up frame.
-        let at = p.state.position
-        let goal = p.target ?? (p.tap ?? at)
-        p.tap = .None
-        let margin = mote.SPEED / 2
+        let goal = if p.target is .Some(_) { p.target } else { p.tap }
+        if goal is .Some(point) {
+            // Re-evaluate after each step, even in a four-tick catch-up frame.
+            p.tap = .None
+            let at = p.state.position
+            let margin = mote.SPEED / 2
+            if point.x < at.x-margin { keys = keys | LEFT }
+            if point.x > at.x+margin { keys = keys | RIGHT }
+            if point.y < at.y-margin { keys = keys | UP }
+            if point.y > at.y+margin { keys = keys | DOWN }
+        }
         let _ = p.state.step(mote.Input {
-            left: keys & LEFT != 0 || goal.x < at.x-margin
-            right: keys & RIGHT != 0 || goal.x > at.x+margin
-            up: keys & UP != 0 || goal.y < at.y-margin
-            down: keys & DOWN != 0 || goal.y > at.y+margin
+            left: keys & LEFT != 0, right: keys & RIGHT != 0
+            up: keys & UP != 0, down: keys & DOWN != 0
         })
         p.redraw = true
         if p.state.won() { break }
