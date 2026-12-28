@@ -37,14 +37,22 @@ node web-test.cjs target/screens
 The native probe needs an SDL offscreen driver and a 960 × 640 drawable.
 It checks queued pause transitions, samples interior pixels, compares every
 tick at three synthetic frame rates and saves the last framebuffer.
-The browser check requires Node,
-Playwright available to `require("playwright")` and Chrome. It launches
-sandboxed headless Chrome with the network disabled.
+
+The browser check needs Node, Chrome and Playwright available to
+`require("playwright")`. It launches sandboxed headless Chrome offline.
 The output directory argument is optional. It checks desktop and emulated
 touch controls, resize, winding, UV landmarks, depth with an intentional
 negative control, picking, selection, static upload counts, WebGL context
 loss at startup and during use, restoration, the clock limit and explicit
 deletion on page hide.
+
+The browser probe also drives the packaged animation callbacks at 30, 60
+and 144 Hz. It pauses at 25 ms (before the first 30 Hz frame), resumes at
+75.25 ms, hides the page from 110.5 to 160.25 ms and loses WebGL from
+212 to 262 ms. It checks elapsed time and all three state words at frames
+and transitions. Each run ends at 1150 ms with 1000 active ms and 60 ticks.
+The probe injects a stale clock sample and checks the signed time limit
+both during a pause transition and on a late frame.
 
 The Blood tests compare all three state words against a headless reference
 over 420 ticks at 30, 60 and 144 Hz. Native GL and WebGL2 exercise the
@@ -79,10 +87,14 @@ contact marks are baked into the pad texture.
 The only simulation state is three integers for tick, rotation phase and
 hover phase. Host time determines whole 60 Hz ticks from elapsed milliseconds.
 Camera, selection, GPU objects and platform events stay outside this state.
-Pausing and hiding the browser tab suspend its clock. Both hosts stop at
-2³¹ active milliseconds (about 24.9 days) because `deck_ticks` takes a
-signed 32-bit value. Reload the page or restart the executable to begin
-again. A restored context uploads the retained geometry and texture once.
+The browser samples `performance.now()` at each frame and activity change.
+It accumulates integer microseconds and passes only whole milliseconds to
+Blood. Pausing, hiding the tab or losing WebGL suspends the clock until
+all three conditions clear.
+
+Both hosts stop at 2³¹ active milliseconds (about 24.9 days) because
+`deck_ticks` takes a signed 32-bit value. Reload the page or restart the
+executable to begin again. A restored context uploads the retained geometry and texture once.
 The C host releases GL objects before deleting its context. The hosts use
 the same GLSL source.
 

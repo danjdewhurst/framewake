@@ -49,7 +49,7 @@ async function open(browser, mobile) {
     await page.locator("#pause").click()
     await page.evaluate(() => {
         new Int32Array(api.memory.buffer,state,3).fill(0)
-        elapsed = 0
+        elapsedUs = 0
         advance(0)
         render()
     })
@@ -147,26 +147,130 @@ async function verify(page) {
         selected,paused,gl.getError()]),[4,60,60,60,true,true,0])
     await page.locator("#pause").click()
     await page.waitForFunction(() => new Int32Array(api.memory.buffer,state,3)[0] > 60)
-    await page.evaluate(() => {
-        cancelAnimationFrame(pending)
-        // Seed the preceding tick to skip 24.9 days of simulation.
-        const tick = Math.floor((2**31 - 1)*60/1000) - 1
-        const words = new Int32Array(api.memory.buffer,state,3)
-        words.set([tick,tick%360,tick%120])
-        elapsed = 2**31 - 2
-        last = 0
-        animate(1)
-        cancelAnimationFrame(pending)
-        if (words[0] !== tick + 1 || pauseButton.disabled) throw Error("early stop")
-        animate(2)
-        if (words[0] !== tick + 1) throw Error("clock wrapped")
-    })
+    await verifyClock(page)
     assert.deepEqual(await page.evaluate(() => [pauseButton.disabled,statusLine.textContent]),
                      [true,"Time limit reached. Reload to restart."])
     assert.deepEqual(await page.evaluate(() => {
         dispatchEvent(new PageTransitionEvent("pagehide"))
         return [calls.deleteBuffer,calls.deleteTexture,calls.deleteVertexArray,calls.deleteProgram,gl.getError()]
     }),[2,1,1,1,0])
+}
+
+// Drive the packaged callbacks with synthetic timestamps, visibility and
+// frame delivery. Use Chrome's real WebGL loss and restoration events.
+async function verifyClock(page) {
+    await page.evaluate(async () => {
+        pauseButton.click()
+        canvas.style.width = "240px"
+        canvas.style.height = "160px"
+        resize()
+        let now = Math.ceil(performance.now()), callback
+        const original = {requestAnimationFrame,cancelAnimationFrame}
+        performance.now = () => now
+        window.requestAnimationFrame = fn => {
+            if (callback) throw Error("duplicate frame")
+            callback = fn
+            return 1
+        }
+        window.cancelAnimationFrame = () => { callback = null }
+        const draw = () => {
+            const fn = callback
+            callback = null
+            fn(now-20) // A paint timestamp can precede a resume.
+        }
+        const visible = show => {
+            Object.defineProperty(document,"hidden",{value:!show,configurable:true})
+            document.dispatchEvent(new Event("visibilitychange"))
+        }
+        const event = name => new Promise((resolve,reject) => {
+            const timeout = setTimeout(() => reject(Error(name + " timed out")),5000)
+            canvas.addEventListener(name,() => {
+                clearTimeout(timeout)
+                // Chrome must finish dispatching the loss before restoreContext.
+                setTimeout(resolve,0)
+            },{once:true})
+        })
+        const words = () => new Int32Array(api.memory.buffer,state,3)
+        for (const hz of [30,60,144]) {
+            const start = now
+            words().fill(0)
+            elapsedUs = 0
+            pauseButton.click()
+            let j = 1
+            const check = (ms,active) => {
+                const tick = Math.floor(Math.floor(ms)*60/1000)
+                if (elapsedUs !== Math.round(ms*1000) || !!callback !== active ||
+                    words().join() !== [tick,tick%360,tick%120].join())
+                    throw Error(`${hz} Hz at ${now-start} ms: ${elapsedUs} us, state ${words()}`)
+            }
+            const until = (end,excluded) => {
+                while (1000*j/hz < end) {
+                    const ms = Math.round(1000000*j++/hz)/1000
+                    now = start + ms
+                    if (excluded !== undefined) {
+                        draw()
+                        check(ms-excluded,true)
+                    }
+                }
+                now = start + end
+            }
+            until(25,0) // Before the first 30 Hz frame.
+            pauseButton.click()
+            check(25,false)
+            until(75.25)
+            pauseButton.click()
+            check(25,true)
+            now-- // A stale sample cannot move the baseline backwards.
+            draw()
+            check(25,true)
+            until(110.5,50.25)
+            visible(false)
+            check(60.25,false)
+            until(130)
+            pauseButton.click()
+            until(140)
+            pauseButton.click()
+            check(60.25,false) // Resume while hidden must not restart the clock.
+            until(160.25)
+            visible(true)
+            check(60.25,true)
+            until(212,100)
+            const ext = gl.getExtension("WEBGL_lose_context")
+            const lost = event("webglcontextlost")
+            ext.loseContext()
+            await lost
+            check(112,false)
+            until(262)
+            const restored = event("webglcontextrestored")
+            ext.restoreContext()
+            await restored
+            check(112,true)
+            until(1150,150)
+            pauseButton.click()
+            check(1000,false)
+        }
+        delete document.hidden
+        // Seed the preceding tick to skip 24.9 days of simulation.
+        const tick = Math.floor((2**31 - 1)*60/1000) - 1
+        words().set([tick,tick%360,tick%120])
+        elapsedUs = limitUs - 2000
+        pauseButton.click()
+        now++
+        draw()
+        if (words()[0] !== tick + 1 || pauseButton.disabled) throw Error("early stop")
+        now++
+        pauseButton.click()
+        if (callback || !pauseButton.disabled || words()[0] !== tick + 1) throw Error("clock wrapped")
+        // Also cross the boundary on a late animation frame.
+        elapsedUs = limitUs - 1000
+        sync()
+        pauseButton.click()
+        now += 20
+        draw()
+        if (callback || words()[0] !== tick + 1) throw Error("late frame wrapped")
+        delete performance.now
+        Object.assign(window,original)
+    })
 }
 
 async function main() {

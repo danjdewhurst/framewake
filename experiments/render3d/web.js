@@ -7,9 +7,10 @@ const pauseButton = document.querySelector("#pause")
 const perspective = document.querySelector("#perspective")
 const ortho = document.querySelector("#ortho")
 const stateWords = 3, frameWords = 20 + 26*24
-const timeLimit = 2**31
+const limitUs = 2**31 * 1000
 let gl, api, state, frame, vertices, indices, pixels, gpu
-let projection = 0, selected = false, paused = false, elapsed = 0, last = null, pending = 0
+let projection = 0, selected = false, paused = false
+let elapsedUs = 0, lastUs = 0, running = false, pending = 0
 
 function requireOK(value, message = "Scene generation failed") {
     if (!value) throw new Error(message)
@@ -114,31 +115,44 @@ function advance(ms) {
     clock.value = "TICK " + String(tick).padStart(6,"0")
 }
 
-function animate(now) {
-    if (last !== null) elapsed += now-last
-    last = now
-    // deck_ticks takes signed i32 milliseconds, as in the native host.
-    if (elapsed >= timeLimit) {
-        sync()
-        return
+// RAF timestamps describe the previous paint and can predate a resume.
+// Sample the same monotonic clock in every callback. Accumulate integer
+// microseconds so splitting an interval across frames cannot lose a tick.
+function account() {
+    const nowUs = Math.max(lastUs, Math.round(performance.now()*1000))
+    if (running) {
+        elapsedUs = Math.min(limitUs, elapsedUs + (nowUs-lastUs))
+        // Never pass 2^31 to the signed Wasm export, even on a late frame.
+        advance(Math.floor(Math.min(elapsedUs,limitUs-1)/1000))
     }
-    advance(Math.floor(elapsed))
+    lastUs = nowUs
+}
+
+function animate() {
+    if (!running) return
+    account()
     render()
-    pending = requestAnimationFrame(animate)
+    if (elapsedUs >= limitUs) sync()
+    else pending = requestAnimationFrame(animate)
 }
 
 function describe() {
-    statusLine.textContent = elapsed >= timeLimit ? "Time limit reached. Reload to restart." :
+    statusLine.textContent = elapsedUs >= limitUs ? "Time limit reached. Reload to restart." :
         !gpu ? "Graphics unavailable" :
         selected ? "Cargo selected. Select empty space to clear." : "Select the gold cube to inspect its edges."
 }
 
 function sync() {
     cancelAnimationFrame(pending)
-    last = null
-    pauseButton.disabled = elapsed >= timeLimit
+    // Close the previous interval before applying the new activity flags.
+    if (elapsedUs < limitUs) {
+        account()
+        if (running && gpu) render()
+    }
+    pauseButton.disabled = elapsedUs >= limitUs
     pauseButton.textContent = pauseButton.disabled ? "Stopped" : paused ? "Resume" : "Pause"
-    if (!pauseButton.disabled && !paused && gpu && !document.hidden) pending = requestAnimationFrame(animate)
+    running = !pauseButton.disabled && !paused && !!gpu && !document.hidden
+    if (running) pending = requestAnimationFrame(animate)
     describe()
 }
 
