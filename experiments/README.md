@@ -1,17 +1,19 @@
 # 3D experiments
 
-These packages test choices for [Gantry](https://github.com/danjdewhurst/framewake/issues/80),
-a failed jump that a developer can inspect, change and replay. They run
-separately from the 2D workspace. Nothing here changes the 2D coordinate
-system, recordings or dependencies. The [research plan](https://github.com/danjdewhurst/framewake/issues/72)
-tracks the remaining decisions.
+Try [Gantry](gantry/README.md) to inspect a failed jump, change one
+rule and replay the same controls. The [architecture review](decision.md)
+explains which parts worked and what still needs testing before production.
+
+The [research programme](https://github.com/danjdewhurst/framewake/issues/72)
+runs outside the 2D workspace. It leaves 2D coordinates, recordings and
+dependencies unchanged.
 
 ## Movement and rendering precision
 
 At 60 ticks per second, the f32 jumper landed one tick late on every
 attempt. Both f64 and fixed point landed on time. The fixed grid gives
-the controller an exact unit for contact and support tests. Try this
-model in the controller and scene experiments.
+the controller an exact unit for contact and support tests. The controller
+and scene experiments use this model.
 
 - Store signed i32 positions at 36,000 units per metre within ±50 km
   on each axis. The grid spacing is 1/36 mm. Keep signed fractional
@@ -57,9 +59,10 @@ builds and offline tests.
 
 ## Drawing and inspecting a scene
 
-For the next Gantry experiment, use SDL2 with OpenGL 3.3 core on Linux
-and WebGL 2 in the offline page. Blood supplies the scene, camera and
-selection tests. Each host owns its context, GPU objects and presentation.
+Gantry uses SDL2 with OpenGL 3.3 core on Linux and WebGL 2 in the
+offline page. Blood supplies the scene and camera. The player selects
+boundaries on a timeline. Kestrel tests picking objects in the scene.
+Each host owns its context, GPU objects and presentation.
 Keep the scene runnable without either host.
 
 - [Kestrel 07](render3d/README.md) checks the same indexed geometry,
@@ -67,7 +70,7 @@ Keep the scene runnable without either host.
 - [Instance measurements](instances/README.md) compare one draw per tile
   with one instanced draw. At one million triangles even the faster
   through-read medians exceeded 90 ms on these software renderers.
-  Use a small level for the jump test. Measure again on physical GPUs
+  The jump test uses a small level. Measure again on physical GPUs
   before setting a hardware budget.
 - [Backend alternatives](render3d/alternatives.md) records the shader
   targets, licensing and offline costs. Reconsider the backend when a
