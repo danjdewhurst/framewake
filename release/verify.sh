@@ -47,7 +47,7 @@ done
 
 # Rebuild with the packaged modules. Check startup scripts, styles and notices too.
 mkdir -p "$tmp/site/target"
-git archive "$commit" | tar -x -C "$tmp/site"
+git archive "$commit" LICENSE studio tidewatch-web starter/web windpost/web | tar -x -C "$tmp/site"
 node --input-type=module - "$out" "$pkg" "$tmp/site/target" <<'JS'
 import assert from "node:assert/strict"
 import {readFileSync, writeFileSync} from "node:fs"
@@ -76,7 +76,8 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         assert(game.undo())
         assert.deepEqual(Buffer.from(game.map(1)), original)
         assert.deepEqual(Buffer.from(game.map(0)), original)
-        continue // Also rebuild this module from the source commit below.
+        writeFileSync(target + "/windpost.wasm", wasm, {flag: "wx"})
+        continue
     }
     if (name !== "crossing") {
         const module = name === "framewake" ? "studio" : name
@@ -120,9 +121,6 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
 JS
 (
     cd "$tmp/site"
-    unset BLOOD_CPU
-    BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/cache" BLOOD_WASM_LD="$(command -v wasm-ld)" \
-        blood build postweb --target wasm32-unknown-unknown --emit cdylib --release -o target/windpost.wasm
     node studio/build.mjs
     node tidewatch-web/build.mjs
     node starter/web/build.mjs
@@ -139,19 +137,29 @@ tools/smoke.sh "$pkg/wake"
 logbook/smoke.sh "$pkg/logbook"
 cmp docs/firefly-boxes.png "$pkg/thorn.png"
 env -i PATH= "$pkg/framewake" new "$tmp/fresh project"
-if "$pkg/framewake" new "$tmp/fresh project" 2>"$tmp/error"; then exit 1; fi
+env -i PATH= "$pkg/framewake" new "$tmp/fresh route" --template windpost
+if "$pkg/framewake" new "$tmp/fresh project" --template windpost 2>"$tmp/error"; then exit 1; fi
 grep -q 'already exists' "$tmp/error"
-python3 - "$tmp/fresh project" <<'PY'
+python3 - "$tmp/fresh project" "$tmp/fresh route" <<'PY'
 from pathlib import Path
 import sys
-project = Path(sys.argv[1])
-expected = {}
-for line in Path("scaffold/files.txt").read_text().splitlines():
-    src, dest = line.split()
-    expected[project / dest] = Path(src).read_bytes()
-actual = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
-if actual != expected:
-    raise SystemExit("Generated project differs from the source inventory")
+
+
+def inventory(manifest):
+    return {dest: Path(src).read_bytes()
+            for src, dest in (line.split() for line in Path(manifest).read_text().splitlines())}
+
+
+firefly = inventory("scaffold/files.txt")
+windpost = {path: data for path, data in firefly.items()
+            if path.startswith(("vendor/engine/", "vendor/desktop/", "vendor/draw/", "vendor/sound/"))}
+windpost.update(inventory("scaffold/windpost.txt"))
+for root, expected in zip(sys.argv[1:], (firefly, windpost)):
+    project = Path(root)
+    actual = {path.relative_to(project).as_posix(): path.read_bytes()
+              for path in project.rglob("*") if path.is_file()}
+    if actual != expected:
+        raise SystemExit(f"Generated project differs from the source inventory at {project}")
 PY
 (
     cd "$tmp/fresh project"
@@ -169,6 +177,24 @@ PY
     blood build play.main --release -o "$tmp/play"
     "$tmp/headless" --demo | cmp "$pkg/climb.json" -
     "$tmp/play" --resume "$pkg/glide.json" 143 --boxes --png | cmp "$pkg/thorn.png" -
+)
+(
+    cd "$tmp/fresh route"
+    export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/cache"
+    mkdir target
+    unset BLOOD_CPU
+    BLOOD_WASM_LD="$(command -v wasm-ld)" blood build postweb \
+        --target wasm32-unknown-unknown --emit cdylib --release -o target/windpost.wasm
+    cmp target/windpost.wasm "$tmp/site/target/windpost.wasm"
+    node windpost/web/build.mjs
+    cmp target/windpost.html "$out/windpost.html"
+    blood build post.main --release -o target/post
+    blood build postplay.main --release -o target/windpost-player
+    target/post generate 42 | cmp "$pkg/original.fwtm" -
+    target/post demo | cmp "$pkg/demo.keys" -
+    target/post frame "$pkg/repaired.fwtm" 58 "$pkg/demo.keys" | cmp "$pkg/jump.png" -
+    target/windpost-player --demo --at 52 --boxes --png > "$tmp/airborne.png"
+    "$pkg/windpost-player" --demo --at 52 --boxes --png | cmp "$tmp/airborne.png" -
 )
 docs="$PWD/docs"
 cd "$pkg"

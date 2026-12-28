@@ -43,8 +43,8 @@ release/verify.sh target/downloads
 
 The check covers destination refusal, the file lists and checksums, notices,
 documentation, embedded WebAssembly, CLI smoke tests and regenerated samples.
-It rebuilds Windpost from the source commit and the other four HTML files
-from their embedded modules. It compares each complete page, including its
+It rebuilds all five HTML files from their embedded modules and the source
+commit. It compares each complete page, including its
 startup code, styles and licence text.
 The Firefly check compares the demo with `climb.json` and confirms the loss
 in `glide.json`. It branches at tick 90 and checks that a failed import leaves
@@ -57,11 +57,11 @@ It checks the first difference, the number of changed poses and the final
 outcomes. It compares the jump image and two paused views with the reference
 images. The player must also reproduce `demo.keys` from SDL events.
 
-The packaged generator runs with an empty executable search path. The check
-compares the files in the new project with the source inventory, builds
-both native Firefly programs and compares the recordings and still images.
-It compiles Firefly to WebAssembly again from the generated project,
-then compares both the module and the complete HTML file with the download.
+The packaged generator creates a Firefly project and a Windpost project
+with an empty executable search path. The check compares each project with
+its source inventory, builds its native programs and checks the recordings
+and still images. It compiles both games to WebAssembly from those projects,
+then compares the modules and complete HTML files with the downloads.
 Use the same Blood and LLVM tools as the builder for this byte comparison.
 All four players run with dummy SDL video and audio.
 No display is needed.
