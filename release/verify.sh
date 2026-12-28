@@ -401,6 +401,14 @@ PY
     timeout 15 "$tmp/demo" | grep -Fx 'All lamps lit at tick 124. Replay from tick 120 matched the final state.'
     timeout 15 "$tmp/demo" --record > "$tmp/pond.mote"
     timeout 15 "$tmp/demo" --retry "$out/far-lantern.mote" 123 right | cmp "$tmp/pond.mote" -
+    # The demo also wins at 124 from a fresh start. Give SDL a distinct
+    # prefix and a final input that it must replace at boundary 123.
+    timeout 15 "$tmp/demo" --retry "$tmp/pond.mote" 120 up-right down-right right up-right > "$tmp/detour.mote"
+    timeout 15 "$tmp/demo" --retry "$tmp/detour.mote" 123 right > "$tmp/return.mote"
+    if cmp -s "$tmp/pond.mote" "$tmp/return.mote" || cmp -s "$tmp/detour.mote" "$tmp/return.mote"; then
+        echo "Expected the retry to differ from both the demo and the detour" >&2
+        exit 1
+    fi
     node --input-type=module - "$tmp/demo" "$out/far-lantern.mote" <<'JS'
 import assert from "node:assert/strict"
 import {execFileSync} from "node:child_process"
@@ -585,6 +593,7 @@ export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 timeout 15 "$tmp/moteplay" --smoke --png | cmp "$docs/mote-finish.png" -
 timeout 15 "$tmp/moteplay" --smoke --record | cmp "$tmp/pond.mote" -
 timeout 15 "$tmp/moteplay" --resume "$out/far-lantern.mote" 123 --smoke --record | cmp "$tmp/pond.mote" -
+timeout 15 "$tmp/moteplay" --resume "$tmp/detour.mote" 123 --smoke --record | cmp "$tmp/return.mote" -
 timeout 15 ./windpost-player --smoke --record | cmp demo.keys -
 timeout 15 ./windpost-player --assets dusk.wpap --smoke --record | cmp demo.keys -
 timeout 15 ./crossing-player --demo

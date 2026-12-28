@@ -137,7 +137,11 @@ reproduce the download byte for byte after the two edits.
 
 The headless demo and SDL player must reproduce the original 124-tick
 route by taking control of the longer recording at boundary 123 and
-moving right. For both files, the WebAssembly player tries two routes
+moving right. A second SDL check uses a detour with a different prefix
+and final input. The player must keep that prefix and replace the final
+input. Starting a fresh demo or keeping the whole detour fails the check.
+
+For both the demo and the download, the WebAssembly player tries two routes
 from the last shared input. One moves right and the other waits for one
 tick. Each trial must match the native retry byte for byte. Discard must
 restore a separate live flight that moved left and preserve the imported
