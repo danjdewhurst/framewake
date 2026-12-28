@@ -1,5 +1,9 @@
 # Inspect a Tidewatch turn
 
+Open [Inspect turns](../tidewatch/README.md#inspect-a-turn) to see the report next to the board. In Salt Lock, sail east four times and north eight times. The first lantern opens two gates before the patrol moves.
+
+![Order 11 in Salt Lock, with the skiff and two open gates marked](tidewatch-turn-mobile.png)
+
 ## Explain a recorded order
 
 Build [Logbook](../logbook/README.md). From the repository root, run the

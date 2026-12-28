@@ -306,8 +306,13 @@ async function start() {
     const log = byId("logbook")
     const label = ({run, turn}) => names[run.district] + " · Turn " + turn + " of " + run.end
     workshop(game, sound, () => active, () => { draw(performance.now()); focusMap() })
+    turnInspector(game, () => active, turn => {
+        history(turn - active.turn)
+        focusMap()
+    })
     on("log", () => {
         text("summary", label(active))
+        byId("inspectRun").disabled = !active.run.end
         byId("watchRun").disabled = !active.run.end
         byId("swap").hidden = !spare
         text("savedHint", "Save keeps the full voyage, including redo turns. Save frame captures the selected turn. " +
