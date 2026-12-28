@@ -79,8 +79,17 @@ test "pending edits run first and an invalid later removal rejects the entire at
     assert r.edit([Change.Remove(1), Change.Remove(1)], mut ids) is .None
     let empty: Vec<Change> = Vec.with_capacity(0)
     assert r.edit(empty, mut ids) is .None
-    let excess = [Change.Remove(1); 509]
-    assert r.edit(excess, mut ids) is .None
+    // Four scheduled edits. All extra operations would succeed in isolation.
+    let batch: Vec<Change> = Vec.with_capacity(509)
+    let extra = deck(104, 500, 505, -20, -10, 0)
+    for _ in 0..254 {
+        batch.push(.Spawn(extra))
+        batch.push(.Remove(104))
+    }
+    let .Some(full) = r.edit(batch, mut ids) else { assert false }
+    assert full.recipe.edits.len() == EDIT_LIMIT && full.tile(104) is .None
+    batch.push(.Spawn(extra))
+    assert r.edit(batch, mut ids) is .None
     ids.last = std.u64.MAX-1
     assert r.hold(90, mut ids) is .None
     assert r.actor().tick == 120 && r.live.find(1) == original && r.encode() == saved

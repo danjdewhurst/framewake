@@ -132,11 +132,21 @@ pub fn edited_file(bytes: [u8], at: u32, id: u32, hold: bool, mut saved: [u8], m
     let before = [0u32; 987]
     let after = [0u32; 987]
     let original = source.encode()
+    // The target may already be gone. Track the original lift as well.
     let handle = source.live.find(id)
+    let .Some(lift) = source.live.find(1) else { return std.u32.MAX }
+    let .Some(birth) = source.live.recording(lift) else { return std.u32.MAX }
     if !observe(source.live, source.incoming, mut before) { return std.u32.MAX }
     let count = try_change(source, id, hold, mut ids, mut saved, mut report)
     if !observe(source.live, source.incoming, mut after) || before != after ||
-        source.encode() != original || source.live.find(id) != handle { return std.u32.MAX }
+        source.encode() != original || source.live.find(id) != handle ||
+        source.live.recording(lift) != .Some(birth) { return std.u32.MAX }
+    let away = if at == 0 { source.end() } else { 0u64 }
+    if !source.seek(away, mut ids) || !source.seek(at.to_u64(), mut ids) ||
+        !observe(source.live, source.incoming, mut after) || before != after ||
+        source.encode() != original || source.live.tile(lift) is .Some(_) ||
+        source.live.resolve(birth) != source.live.find(1) ||
+        source.live.resolve(birth) is .None { return std.u32.MAX }
     count
 }
 

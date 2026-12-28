@@ -75,8 +75,8 @@ priv fn finish_scene(move recipe: Recipe, move live: Stage, move marks: Vec<Mark
                      move births: Vec<Option<scene3d.Birth>>, mut ids: SceneIds) -> Option<SceneRun> {
     let scratch = empty_stage(ids.issue()?)
     let incoming: Option<controller3d.Trace> = .None
-    for t in live.sim.tick..recipe.controls.len() {
-        let bits = recipe.controls[t]
+    let start = live.sim.tick
+    for bits in recipe.controls.view_of()[start..] {
         if live.sim.status != 0 { break }
         while births.len() < recipe.edits.len() {
             let edit = recipe.edits[births.len()]
