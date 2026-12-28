@@ -43,6 +43,8 @@ Both views draw the current pond. The log compares position and lit lanterns at 
 
 [Trial controls](docs/mote-trial.png) · [Retry on Linux](minimal/README.md#retry-from-a-saved-boundary) · [Take control of a replay](minimal/README.md#take-control-of-a-replay)
 
+The source build adds [Step details](docs/mote-step.png). It shows the input that led to a boundary and the lantern checks made by the replay. [Read the same evidence from the command line](minimal/README.md#explain-one-step).
+
 ## Repair a route in Windpost
 
 [Download Windpost](https://github.com/danjdewhurst/framewake/releases/download/v0.24.0/windpost.html) and open the workshop offline. The courier falls before the first jump. Paint grass in the marked cell. The same buttons now deliver the letter and collect all six stamps.
