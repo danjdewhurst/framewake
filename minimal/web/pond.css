@@ -232,8 +232,8 @@ body:has(#recorder[open]) { overflow: hidden }
 #recorder button { padding: 0 13px; font-size: .93rem }
 #recorder button:has(svg) { padding: 0 }
 #recorder button[aria-pressed=true] { color: #92ffdf; border-color: #73c4bb }
-#recorder #openRun { background: #9df6da; border-color: #caffed; color: #153436 }
-#recorder #openRun:hover { background: #c5ffec }
+#recorder :is(#openRun, #keepTrial) { background: #9df6da; border-color: #caffed; color: #153436 }
+#recorder :is(#openRun, #keepTrial):hover { background: #c5ffec }
 .fileBar { margin-top: 16px }
 #runBusy, #runError { margin-top: 14px; color: #ffd9bd; overflow-wrap: anywhere }
 .finding { margin: 22px 0 14px; color: #fff0cb }
@@ -262,6 +262,28 @@ body:has(#recorder[open]) { overflow: hidden }
 #next svg { transform: rotate(90deg) }
 #scrub { flex: 1; min-width: 0; height: 42px; cursor: pointer; accent-color: #8effdd }
 .boundary { justify-content: center; font-size: .95rem }
+.branch, .flightRow, .decide {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+#recorder #take { border-color: #80ddc0; color: #9df6da }
+.launch { display: flex; align-items: center; gap: 11px; flex: 1; justify-content: end }
+#takeHint { font-size: .88rem; text-align: right; color: #c9f6e9 }
+#take { flex: none }
+#recorder.trying { width: min(415px, 100% - 20px) }
+.flightRow { padding-block: 15px; border-bottom: 1px solid #51456d }
+.flightRow h3 { margin: 0 0 3px; font-size: 1rem }
+.flightRow + .flightRow h3 { color: #9df6da }
+.flightRow p, #trial > p { color: #d9d1ee; font-size: .93rem }
+#trial > p { line-height: 1.4; margin: 18px 0 }
+.decide button { flex: 1 }
+@media (max-width: 610px) {
+    .launch { flex: 1 0 100%; justify-content: center }
+    .branch { justify-content: center }
+}
 #at {
     border: 2px solid #706097;
     border-radius: 7px;
@@ -285,24 +307,35 @@ body:has(#recorder[open]) { overflow: hidden }
     .finding, .seek { margin-top: 16px }
     .fileBar { gap: 6px }
     .scope { font-size: .79rem }
+    #takeHint { font-size: .81rem }
+    .flightRow h3 { font-size: .92rem }
+    #recorder .decide button { padding: 0 5px }
 }
 @media (min-width: 660px) and (max-height: 520px) {
-    #recorder[open] {
+    #recorder[open]:not(.trying) {
         width: min(900px, 100% - 20px);
         max-height: calc(100dvh - 16px);
         display: grid;
         grid-template-columns: minmax(252px, 34%) minmax(0, 1fr);
-        gap: 10px 18px;
+        gap: 7px 18px;
         align-items: center;
         padding: 12px 16px;
     }
     #comparison { display: contents }
-    .runHead, #runBusy, #runError, .fileBar, .finding, .seek, .boundary, .scope { grid-column: 1; margin: 0 }
-    .lanes { grid-column: 2; grid-row: 1 / span 7; gap: 12px }
+    .runHead, #runBusy, #runError, .fileBar, .finding, .seek, .boundary, .launch { grid-column: 1; margin: 0 }
+    .lanes { grid-column: 2; grid-row: 1 / span 5; gap: 12px }
+    .scope { grid-column: 2; grid-row: 6; margin: 0 }
     #recorder button { padding-inline: 8px; font-size: .85rem }
     #recorder #jump { max-width: 80px; line-height: 1.15 }
     .finding { font-size: .9rem }
-    #interval, .scope, .direction { font-size: .8rem }
+    #interval, #takeHint, .scope, .direction { font-size: .8rem }
+    .branch { display: contents }
+    .launch { justify-content: center }
     #runTitle { font-size: 1.2rem }
     .boundary { gap: 6px }
+}
+@media (max-height: 410px) {
+    #recorder.trying { padding: 9px 15px; max-height: calc(100dvh - 12px) }
+    .flightRow { padding-block: 6px }
+    #trial > p { margin: 8px 0 }
 }

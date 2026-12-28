@@ -40,6 +40,8 @@ Both views draw the current pond. The log compares position and lit lanterns at 
 
 [Flight log guide](minimal/README.md#compare-flights-in-the-browser) · [Phone layout](docs/mote-compare.png) · [Start your own game](#start-your-own-game)
 
+In a build from this checkout, step back to boundary 123 and choose **Take control → Resume**. Fly another route, then choose **Trial** to save either flight. **Discard trial** returns to your live flight. **Keep trial** replaces it. The recording you opened stays available. See [the trial controls](docs/mote-trial.png) or [retry from a saved boundary on Linux](minimal/README.md#retry-from-a-saved-boundary).
+
 ## Repair a route in Windpost
 
 [Download Windpost](https://github.com/danjdewhurst/framewake/releases/download/v0.23.0/windpost.html) and open the workshop offline. The courier falls before the first jump. Paint grass in the marked cell. The same buttons now deliver the letter and collect all six stamps.
@@ -378,10 +380,7 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-[Mote](#compare-a-flight-in-mote) can now replay a saved flight after a rebuild and show the first changed position or lantern. The next steps are for games built from that template.
-
-- **Take control at a difference.** Start a second attempt just before the first changed tick. Keep both attempts so you can try again.
-- **Explain a change.** Inspect the input and the movement or lantern rule that produced the first different result.
+[Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild, show the first changed position or lantern and let you try a different route. The next step is to show which input and which movement or lantern rule produced the first different result. A recording alone cannot tell us which rules ran in the old build.
 
 ## Contributing
 

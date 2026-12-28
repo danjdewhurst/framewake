@@ -149,11 +149,38 @@ elapsed time. The same Blood player as the desktop game advances the pond.
 Both views draw the current pond. For example, if you move a lantern,
 the old and new images show its new location. The recorded position and
 lantern bits on the left still belong to the original game. Files from
-the browser work with `--compare` and `--inspect` on the command line.
-The page holds one live attempt and one comparison in memory. Opening
-another file or choosing **Live** replaces that comparison. Restarting
-replaces the live attempt. Save the runs you want to keep before replacing
-them or closing or reloading the page.
+the browser work with `--compare`, `--inspect`, `--retry` and the SDL
+player's `--resume` on the command line.
+
+## Take control of a replay
+
+1. Open **Runs**. Choose a boundary in the replay. In the unchanged demo,
+   try 123, one tick before the final lantern lights. You can also use
+   your current run to try an earlier move.
+2. Choose **Take control**. The pond pauses at the selected boundary
+   under this build's rules. Choose **Resume** and fly a different route.
+   The trial includes every replayed input up to that point. It starts
+   with no buttons held.
+3. Choose **Trial** to pause. **Save live** downloads the flight you left.
+   **Save trial** downloads the new route. Close the panel and choose
+   **Resume** to continue the trial.
+4. **Discard trial** returns to your live flight. **Keep trial** replaces
+   it with the new route. An imported comparison stays available either
+   way. Choose **Runs → Live** to review the flight you kept.
+
+Step back if the replay has won, has no observation at that boundary or
+has reached 36,000 ticks. A trial that runs past the recording limit
+cannot be saved or kept. You can still discard it. Finish the trial
+before restarting or opening another file.
+
+If the pond cannot draw a frame, the flight stops. Choose **Retry
+drawing** to show the current flight again, then **Resume** to move.
+You can still open **Trial** to save or discard the attempt.
+
+The page keeps these flights in memory. Opening another file or choosing
+**Live** replaces the comparison. Restarting replaces the live flight.
+Save any recordings you want to keep before replacing them, closing the
+page or reloading it.
 
 ## Check the browser build
 

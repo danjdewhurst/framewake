@@ -14,19 +14,39 @@ function playPond(game) {
     const stick = pad.querySelector("span")
     const frames = createFrameLoop(frame, pause, 1)
     let state = game.state(), contact = null
+    let paintFailed = false
 
     function draw() {
-        ctx.putImageData(new ImageData(game.pixels(), game.width, game.height), 0, 0)
+        try {
+            ctx.putImageData(new ImageData(game.pixels(), game.width, game.height), 0, 0)
+            paintFailed = false
+            return true
+        } catch {
+            // Keep the actual flight available for saving or discarding.
+            // Hide any pixels left over from a different flight.
+            paintFailed = true
+            if (state.focused && !state.won) pause()
+            else { frames.stop(); clear(); controls() }
+            return false
+        }
     }
     function controls() {
         const paused = !state.focused
+        const trial = game.inTrial()
+        byId("runs").querySelector("span").textContent = trial ? "Trial" : "Runs"
+        byId("runs").title = trial ? "Save, keep or discard this trial" : "Save or compare a flight"
+        byId("restart").disabled = trial
         lamps.forEach((lamp, i) => lamp.classList.toggle("lit", !!(state.lit & (1 << i))))
         const remaining = lamps.filter(lamp => !lamp.classList.contains("lit")).length
-        byId("status").textContent = state.won ? "All three lanterns lit!" :
-            paused ? "Flight paused" : ["", "One lantern left", "Two lanterns left", "Light the three lanterns"][remaining]
-        veil.hidden = !paused
-        hold.disabled = state.won
-        pad.inert = paused || state.won
+        byId("status").textContent = paintFailed ? "Could not draw the pond" :
+            state.won ? "All three lanterns lit!" :
+            paused ? (trial ? "Trial paused" : "Flight paused") :
+            ["", "One lantern left", "Two lanterns left", "Light the three lanterns"][remaining]
+        canvas.style.visibility = paintFailed ? "hidden" : ""
+        byId("resume").textContent = paintFailed ? "Retry drawing" : "Resume"
+        veil.hidden = !paused && !paintFailed
+        hold.disabled = state.won || paintFailed
+        pad.inert = paused || state.won || paintFailed
         hold.setAttribute("aria-label", paused ? "Resume" : "Pause")
         hold.title = (paused ? "Resume" : "Pause") + " (P)"
         hold.querySelector("use").setAttribute("href", paused ? "#play" : "#pause")
@@ -61,7 +81,7 @@ function playPond(game) {
         game.advance(elapsed)
         const previous = state
         state = game.state()
-        if (state.tick !== previous.tick) draw()
+        if (state.tick !== previous.tick && !draw()) return
         if (state.lit !== previous.lit) controls()
         if (state.won) { frames.stop(); clear() }
     }
@@ -74,20 +94,26 @@ function playPond(game) {
         controls()
     }
     function resume(restart = false) {
-        if (document.hidden || (state.won && !restart)) return
+        if (document.hidden || (state.won && !restart) || (restart && game.inTrial())) return
         frames.stop()
         clear()
         if (!state.focused) game.event(512)
         if (restart) game.event(21)
         state = game.state()
-        draw()
+        if (!draw()) return
         controls()
         frames.start()
     }
     hold.onclick = () => state.focused ? pause() : resume()
-    byId("resume").onclick = () => resume()
+    byId("resume").onclick = () => paintFailed ? refresh() : resume()
     byId("restart").onclick = () => resume(true)
-    setupRuns(game, pause)
+    function refresh() {
+        clear()
+        state = game.state()
+        if (draw()) controls()
+        byId(state.won && !paintFailed ? "runs" : "resume").focus()
+    }
+    setupRuns(game, pause, refresh)
     document.addEventListener("keydown", e => {
         if (byId("recorder").open) return
         if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
@@ -151,7 +177,7 @@ function playPond(game) {
     byId("message").hidden = true
     // The tab can lose focus before Wasm finishes loading and installs the listeners.
     if (document.hidden || !document.hasFocus()) pause()
-    else frames.start()
+    else if (!paintFailed) frames.start()
 }
 
 try {

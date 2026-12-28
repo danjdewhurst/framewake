@@ -7,6 +7,7 @@ priv struct Comparison {
 
 priv struct Session {
     player: motecontrols.Player
+    previous: Option<motecontrols.Player> = .None
     comparison: Option<Comparison> = .None
 }
 
@@ -22,7 +23,7 @@ pub fn new() -> u64 { std.hot.box_new(Session { player: motecontrols.Player.new(
 @export("mote_event")
 pub fn event(id: u64, scan: i32) -> bool {
     std.hot.with_box_mut<Session, bool>(id) { p =>
-        if !p.player.accepts_input(scan) { false } else {
+        if !p.player.accepts_input(scan) || (scan == 21 && p.previous is .Some(_)) { false } else {
             p.player.event(scan)
             true
         }
@@ -78,7 +79,8 @@ priv fn write_tape(move encoded: Option<Vec<u8>>, mut out: [u8]) -> i32 {
     bytes.len().to_i32()
 }
 
-// Side 0 is the live run. Sides 1 and 2 are immutable until the next open.
+// Side 0 is the current player. Sides 1 and 2 stay fixed until the next
+// open. Side 3 is the paused live player while trying a different route.
 @export("mote_save")
 pub fn save(id: u64, side: u32, mut out: [u8]) -> i32 {
     let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
@@ -86,6 +88,11 @@ pub fn save(id: u64, side: u32, mut out: [u8]) -> i32 {
     if side == 0 {
         if s.player.over_limit() { return -2 }
         return write_tape(s.player.save(), mut out)
+    }
+    if side == 3 {
+        let .Some(previous) = s.previous else { return -1 }
+        if previous.over_limit() { return -2 }
+        return write_tape(previous.save(), mut out)
     }
     let .Some(c) = s.comparison else { return -1 }
     match side {
@@ -102,6 +109,7 @@ pub fn open(id: u64, bytes: [u8], mut out: [u64]) -> bool {
     if out.len() != 18 { return false }
     let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
     defer std.hot.box_put(id, move s)
+    if s.previous is .Some(_) { return false }
     let .Some(original) = motetape.Tape.decode(bytes) else { return false }
     let .Some(replay) = original.replay() else { return false }
     let report = original.compare(replay)
@@ -120,6 +128,48 @@ pub fn open(id: u64, bytes: [u8], mut out: [u64]) -> bool {
         for i in 14u64..18 { out[i] = 0 }
     }
     s.comparison = .Some(Comparison { original: move original, replay: move replay })
+    true
+}
+
+// Keep the live player intact until the trial is explicitly accepted.
+// A trial owns a fresh clock and input state, including on the first frame.
+priv fn Session.stopped(s: Session) -> bool { !s.player.focused || s.player.state.won() }
+
+@export("mote_in_trial")
+pub fn in_trial(id: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.previous is .Some(_)
+}
+
+@export("mote_can_take")
+pub fn can_take(id: u64, boundary: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    let .Some(c) = s.comparison else { return false }
+    s.stopped() && s.previous is .None && c.replay.can_continue(boundary.to_u64())
+}
+
+@export("mote_take_control")
+pub fn take_control(id: u64, boundary: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    if !s.stopped() || s.previous is .Some(_) { return false }
+    let .Some(c) = s.comparison else { return false }
+    let .Some(trial) = motecontrols.Player.branch(c.replay, boundary.to_u64()) else { return false }
+    s.previous = .Some(std.mem.replace(mut s.player, move trial))
+    true
+}
+
+@export("mote_finish_trial")
+pub fn finish_trial(id: u64, keep: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    if !s.stopped() || s.previous is .None { return false }
+    // A missed step must never cost the user their last complete run.
+    if keep && s.player.save() is .None { return false }
+    let .Some(prior) = s.previous.take() else { return false }
+    if !keep { s.player = move prior }
     true
 }
 

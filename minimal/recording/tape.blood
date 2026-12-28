@@ -75,9 +75,14 @@ pub fn Tape.replay(t: Tape) -> Option<Tape> {
 pub fn Tape.branch(t: Tape, boundary: u64) -> Option<Tape> {
     if boundary > t.end() || boundary >= LIMIT { return .None }
     let run = t.replay_to(boundary, LIMIT)?
-    let state = run.current()
-    if run.end() != boundary || state.won() || state.lit == ALL_LIT { return .None }
+    if !run.can_continue(boundary) { return .None }
     .Some(move run)
+}
+
+/// Check a replay produced under the current rules, never a historical win.
+pub fn Tape.can_continue(t: Tape, boundary: u64) -> bool {
+    let .Some(state) = t.at(boundary) else { return false }
+    boundary < LIMIT && !state.won() && state.lit != ALL_LIT
 }
 
 priv fn Tape.replay_to(t: Tape, boundary: u64, capacity: u64) -> Option<Tape> {

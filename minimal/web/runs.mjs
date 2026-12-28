@@ -1,15 +1,30 @@
 // The two tapes belong to Blood. Scrubbing only paints those observations,
 // so reviewing an older file never advances or replaces the live player.
-function setupRuns(game, pause) {
+function setupRuns(game, pause, refresh) {
     const panel = byId("recorder"), picker = byId("runFile")
     const range = byId("scrub"), at = byId("at"), jump = byId("jump")
     const live = byId("live"), error = byId("runError")
     const tick = n => `${n} tick${n === 1 ? "" : "s"}`
-    let report, source, cursor = 0, imported = false, request = 0
+    const take = byId("take"), trial = byId("trial")
+    let report, source, cursor = 0, imported = false, request = 0, liveTick = 0
+    let seekFailed = false
+
+    function offerTrial() {
+        // A click can follow a blur or a failed paint. Never accept a
+        // different boundary from the one the player can actually see.
+        let reason = ""
+        if (!at.validity.valid) reason = "Enter a whole number from 0 to " + at.max + "."
+        else if (seekFailed) reason = "Select a boundary to redraw the replay."
+        else if (at.valueAsNumber !== cursor) reason = "Press Enter to preview this boundary."
+        else if (!game.canTake(cursor)) reason = "Step back to a playable boundary."
+        take.disabled = !!reason || !byId("runBusy").hidden
+        byId("takeHint").textContent = reason || "Try the replay and keep your live flight."
+    }
 
     function pending(busy) {
         byId("runBusy").hidden = !busy
         byId("saveOriginal").disabled = byId("saveReplay").disabled = busy
+        offerTrial()
     }
 
     // Paint both sides offscreen before changing either visible canvas.
@@ -51,9 +66,11 @@ function setupRuns(game, pause) {
     }
     function show(pair) {
         const i = cursor = pair.boundary
+        seekFailed = false
         range.value = at.value = i
         byId("previous").disabled = i === 0
         byId("next").disabled = i === report.original_end
+        offerTrial()
         showSide("original", pair.original, pair.input)
         showSide("replay", pair.replay, pair.replay_input)
         for (const name of ["lamplight", "position"]) {
@@ -68,6 +85,8 @@ function setupRuns(game, pause) {
             error.hidden = true
         } catch (e) {
             range.value = at.value = cursor
+            seekFailed = true
+            offerTrial()
             problem(e)
         }
     }
@@ -127,10 +146,10 @@ function setupRuns(game, pause) {
             problem(e)
         }
     }
-    function download(side) {
+    function download(side, name = side) {
         try {
             const link = document.createElement("a")
-            link.download = `pond-${side === "original" && !imported ? "live" : side}.mote`
+            link.download = `pond-${name}.mote`
             link.href = URL.createObjectURL(new Blob([game.save(side)], {type: "application/octet-stream"}))
             link.click()
             setTimeout(() => URL.revokeObjectURL(link.href), 30000)
@@ -139,14 +158,45 @@ function setupRuns(game, pause) {
 
     byId("runs").onclick = () => {
         ++request
-        pending(false)
         pause()
-        live.textContent = "Live · " + tick(game.state().tick)
-        if (!imported) reviewLive()
+        const active = game.inTrial()
+        const current = game.state()
+        error.hidden = true
+        trial.hidden = !active
+        panel.classList.toggle("trying", active)
+        panel.querySelector(".fileBar").hidden = active
+        byId("runTitle").querySelector("span").textContent = active ? "Trial flight" : "Flight log"
+        pending(false)
+        if (active) {
+            byId("comparison").hidden = true
+            byId("liveLength").textContent = tick(liveTick)
+            byId("trialFrom").textContent = "Trial from " + cursor
+            byId("trialLength").textContent = tick(current.tick)
+        } else {
+            liveTick = current.tick
+            live.textContent = "Live · " + tick(liveTick)
+            if (imported) byId("comparison").hidden = false
+            else reviewLive()
+        }
         panel.showModal()
         panel.scrollTop = 0
     }
     byId("closeRuns").onclick = () => panel.close()
+    function switchFlight(action) {
+        try { action() }
+        catch (e) { problem(e); return }
+        ++request
+        panel.close()
+        refresh()
+    }
+    take.onclick = () => {
+        offerTrial()
+        if (!take.disabled) switchFlight(() => game.takeControl(cursor))
+    }
+    byId("keepTrial").onclick = () => switchFlight(() => game.finishTrial(true))
+    byId("discardTrial").onclick = () => switchFlight(() => game.finishTrial(false))
+    byId("savePrevious").onclick = () => download("previous", "live")
+    byId("saveTrial").onclick = () => download("live", "trial")
     live.onclick = reviewLive
     byId("openRun").onclick = () => picker.click()
     picker.onchange = async () => {
@@ -166,12 +216,13 @@ function setupRuns(game, pause) {
             if (id === request) pending(false)
         }
     }
-    byId("saveOriginal").onclick = () => download("original")
+    byId("saveOriginal").onclick = () => download("original", imported ? "original" : "live")
     byId("saveReplay").onclick = () => download("replay")
     byId("previous").onclick = () => seek(range.valueAsNumber - 1)
     byId("next").onclick = () => seek(range.valueAsNumber + 1)
     range.oninput = () => seek(range.valueAsNumber)
     jump.onclick = () => seek(report.first ?? report.compared_through + 1)
-    at.onchange = () => seek(at.validity.valid ? at.valueAsNumber : range.valueAsNumber)
+    at.oninput = offerTrial
+    at.onchange = () => at.validity.valid ? seek(at.valueAsNumber) : offerTrial()
     at.onkeydown = e => { if (e.key === "Enter") at.blur() }
 }
