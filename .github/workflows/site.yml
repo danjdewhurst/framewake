@@ -2,7 +2,7 @@ name: Framewake site
 
 on:
   release:
-    types: [published, edited, released, deleted]
+    types: [published, edited, released, unpublished, deleted]
   workflow_dispatch:
   push:
     branches: [main]
@@ -30,7 +30,16 @@ jobs:
         with:
           node-version: 24
       - run: npm ci
-      - run: npm run build
+      - name: Build from the latest release
+        # A publication event can arrive before GitHub finishes uploading assets.
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            for delay in 15 30 60 120; do
+              npm run build && exit 0
+              sleep "$delay"
+            done
+          fi
+          npm run build
         env:
           GH_TOKEN: ${{ github.token }}
       - run: npm test

@@ -35,3 +35,7 @@ change the site and publishes on site changes to main or GitHub release events.
 Run it manually after changing which release is latest or publishing with
 GitHub Actions' built-in token, which can suppress release events.
 If the build or link check fails, the previous deployment stays live.
+
+Attach all assets to a draft before publishing. Release builds retry for up
+to 225 seconds of backoff. If an upload takes longer, rerun the workflow
+after it finishes. Unpublishing a release rebuilds from the previous stable tag.

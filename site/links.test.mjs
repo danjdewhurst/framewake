@@ -20,3 +20,16 @@ test('all local pages, images and section links resolve', () => {
   }
   assert.deepEqual([...broken], [])
 })
+
+test('guide downloads match the assets on the release page', () => {
+  const release = readFileSync('dist/releases/index.html', 'utf8')
+  const assets = new Set([...release.matchAll(/<li><a href="([^"]+)">/g)].map((match) => match[1]))
+  assert.ok([...assets].some((url) => url.endsWith('/framewake.html')))
+  for (const page of pages) {
+    const html = readFileSync('dist/' + page, 'utf8')
+    for (const [, url] of html.matchAll(
+      /href="(https:\/\/github\.com\/danjdewhurst\/framewake\/releases\/download\/[^"?#]+)/g,
+    ))
+      assert.ok(assets.has(url), page + ' links to ' + url)
+  }
+})

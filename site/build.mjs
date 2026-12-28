@@ -13,7 +13,9 @@ const release = JSON.parse(
 const tag = release.tag_name
 if (!/^v\d+\.\d+\.\d+$/.test(tag) || release.draft || release.prerelease)
   throw Error('Expected a stable Framewake release')
-const downloads = new Set(release.assets.map((asset) => asset.name))
+const downloads = new Set(
+  release.assets.filter((asset) => asset.state === 'uploaded').map((asset) => asset.name),
+)
 if (!downloads.has('framewake.html')) throw Error('Studio is missing from ' + tag)
 const download = (name) => repo + '/releases/download/' + tag + '/' + encodeURIComponent(name)
 const source = (name) => repo + '/blob/' + tag + '/' + name
@@ -44,11 +46,13 @@ function render(markdown, file = 'README.md') {
       const attr = child.type === 'image' ? 'src' : 'href'
       const href = child.attrGet(attr)
       if (!href) continue
-      if (
-        href.startsWith(download('')) &&
-        !downloads.has(decodeURIComponent(href.slice(download('').length)))
-      )
-        throw Error('Missing download ' + href)
+      if (href.startsWith(repo + '/releases/download/')) {
+        const url = new URL(href)
+        const name = decodeURIComponent(url.pathname.split('/').at(-1))
+        if (!downloads.has(name)) throw Error('Missing download ' + href)
+        child.attrSet(attr, download(name) + url.search + url.hash)
+        continue
+      }
       const local = href.startsWith(source('')) ? '/' + href.slice(source('').length) : href
       if (/^(?:[a-z]+:|#|\/\/)/i.test(local)) continue
       const { pathname, hash } = new URL(local, 'https://local/' + file)
