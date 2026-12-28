@@ -72,7 +72,7 @@ pub fn Tape.decode(bytes: [u8]) -> Option<Tape> {
 
     let initial = read_state(bytes, HEADER)
     if initial.tick != 0 || !valid(initial) { return .None }
-    let tape = Tape { initial, ticks: Vec.with_capacity(LIMIT) }
+    let tape = Tape { initial, ticks: Vec.with_capacity(count) }
     let at = HEADER + STATE_BYTES
     for _ in 0u64..count {
         let bits = bytes[at]
