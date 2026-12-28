@@ -204,7 +204,7 @@ test "explain copies only a complete report from the selected run and tape" {
     let .Some(map) = windpost.generate(42) else { assert false; return }
     let tape = windpost.demo()
     let .Some(run) = windpost.Run.replay(move map, tape) else { assert false; return }
-    let .Some(json) = run.explain(tape, 51) else { assert false; return }
+    let .Some(json) = run.explain(51) else { assert false; return }
     assert explain(0, 0, 51, mut out) == -1 && explain(id, 3, 51, mut out) == -1
     assert explain(id, 2, 51, mut out) == -1 && explain(id, 0, 60, mut out) == -1
     assert explain(id, 1, std.u32.MAX, mut out) == -1
