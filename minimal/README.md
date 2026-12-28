@@ -107,6 +107,25 @@ custom movement code can alter a flight without changing these values.
 Use `--compare` to test the observations. The recording contains no
 source code or artwork. Loading it never changes this build's settings.
 
+### Read the bytes
+
+Both versions start with `MOTR`, then five little-endian u32 values for
+version, width, height, lantern count and input count. Read the initial
+observation, then one direction byte and one observation per input. Bits
+0 through 3 mean left, right, up and down. The other bits must be zero.
+An observation has three little-endian u16 values (tick, X, Y) followed
+by a little-endian u64 mask. Bit zero is the first lantern.
+
+After the last observation, v2 stores speed, squared lighting distance
+and inset as little-endian signed i32 values. Each lantern then takes
+nine bytes in index order. A presence byte of 1 precedes X and Y as
+signed little-endian i32 values. An absent centre uses nine zero bytes.
+Version 1 omits this entire section.
+
+Both versions end with the little-endian CRC32 of all preceding bytes.
+For the three-lantern pond, a flight of `N` inputs occupies `42 + 15N`
+bytes in v1 and `81 + 15N` in v2. The 36,000-input limit applies to both.
+
 ## Compare two recordings
 
 Use this when you have two files and want to know what changed in them.
