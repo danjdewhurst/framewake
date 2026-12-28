@@ -69,6 +69,11 @@ function open(saved) {
     return {world, bodies, ids, queue, add, save, close}
 }
 
+const header = ["action", "support", "eventCount", "normalY", "points"]
+const fields = ["id", "position.x", "position.y", "position.z", "rotation.x", "rotation.y",
+    "rotation.z", "rotation.w", "linvel.x", "linvel.y", "linvel.z", "angvel.x",
+    "angvel.y", "angvel.z", "sleeping"]
+
 function step(sim, tick, trial, api, events) {
     const {world, bodies, ids, queue, add} = sim
     const action = api.probe_action(tick, trial)
@@ -82,7 +87,7 @@ function step(sim, tick, trial, api, events) {
         world.removeRigidBody(old)
         check(!world.getRigidBody(old.handle), "stale body")
     }
-    bodies.get(5).setNextKinematicTranslation(v(8, 1 + api.probe_lift(tick) / 1000, 0))
+    bodies.get(5).setNextKinematicTranslation(v(8, Math.fround((1000 + api.probe_lift(tick)) / 1000), 0))
     world.step(queue)
     if (!events) return
     let count = 0
@@ -109,24 +114,81 @@ function step(sim, tick, trial, api, events) {
         })
     })
     // All IDs are inserted in increasing order, including respawn.
-    const row = new Float32Array(5 + bodies.size * 15 + count)
+    const row = new Float32Array(header.length + bodies.size * fields.length + count)
     row.set([action, support, count, normal, points])
-    let i = 5
+    let i = header.length
     for (const [id, b] of bodies) {
         const p = b.translation(), q = b.rotation(), l = b.linvel(), a = b.angvel()
         row.set([id, p.x, p.y, p.z, q.x, q.y, q.z, q.w, l.x, l.y, l.z,
             a.x, a.y, a.z, Number(b.isSleeping())], i)
-        i += 15
+        i += fields.length
     }
     row.set(events.subarray(0, count), i)
     check(row.every(Number.isFinite), "non-finite state")
     return new Uint32Array(row.buffer)
 }
 
-function compare(a, b, tick) {
-    check(a.length === b.length, 'row length at ' + tick)
-    const word = a.findIndex((x, i) => x !== b[i])
-    check(word < 0, 'tick ' + tick + ' word ' + word + ': ' + a[word] + ' vs ' + b[word])
+function field(row, word) {
+    if (word >= row.length) return "end"
+    if (word < header.length) return header[word]
+    const values = new Float32Array(row.buffer, row.byteOffset, row.length)
+    const firstEvent = row.length - values[2]
+    if (word >= firstEvent) return "event[" + (word - firstEvent) + "]"
+    const offset = (word - header.length) % fields.length
+    return "body " + values[word - offset] + " " + fields[offset]
+}
+
+function compare(a, b, tick, label) {
+    // Check the common prefix first. A changed event count can also change row length.
+    const words = Math.max(a.length, b.length)
+    for (let i = 0; i < words; i++) {
+        if (a[i] !== b[i]) {
+            const describe = row => field(row, i) + (i < row.length ? " 0x" + row[i].toString(16) : "")
+            throw Error(label + " tick " + tick + " word " + i + ": " + describe(a) + " vs " + describe(b))
+        }
+    }
+}
+
+function trial(saved, reference, api, events) {
+    const sim = open(saved)
+    const lift = sim.bodies.get(5).collider(0)
+    const rider = sim.bodies.get(6).collider(0)
+    const evidence = []
+    for (let t = 301; t <= 360; t++) {
+        const source = new Float32Array(reference[t].buffer)
+        const row = new Float32Array(step(sim, t, true, api, events).buffer)
+        check(source[1] === 5, "source lost lift at " + t)
+        // The solver can still report support after the shapes have separated.
+        const gap = rider.contactCollider(lift, 2)?.distance
+        check(gap > 0.05, "no rider separation at " + t)
+        const riderY = header.length + 5 * fields.length + 2
+        if (t === 301) check(row[0] === 6 && row[riderY] > source[riderY], "trial had no effect")
+        evidence.push({tick: t, gap, source: [source[1], source[3], source[4]],
+            trial: [row[1], row[3], row[4]]})
+        if (!row[1]) {
+            sim.close()
+            return evidence
+        }
+    }
+    throw Error("trial never lost support")
+}
+
+function withoutCcd(api, events, wall) {
+    const sim = open()
+    const shot = sim.bodies.get(10)
+    // Disable world CCD. Switching only the body flag still clamps this shot.
+    sim.world.maxCcdSubsteps = 0
+    check(sim.world.maxCcdSubsteps === 0, "CCD control still enabled")
+    let x
+    for (let t = 1; t <= 2; t++) {
+        const row = new Float32Array(step(sim, t, false, api, events).buffer)
+        if (t === 1) x = shot.translation().x
+        check(!events.subarray(0, row[2]).includes(wall), "unexpected control hit")
+    }
+    // Clear the far wall face by at least the projectile radius.
+    check(x > 20 + 0.04 + 0.1, "CCD control did not tunnel")
+    sim.close()
+    return x
 }
 
 export function run(api) {
@@ -135,6 +197,10 @@ export function run(api) {
     check(ptr, "no scratch")
     const events = new Uint32Array(api.memory.buffer, ptr, 512)
     const reference = [], saves = new Map()
+    const wall = api.probe_pair(9, 10, true)
+    const ccd = {disabledX: withoutCcd(api, events, wall)}
+    const stairHits = [14, 15, 16, 17, 18].map(id => api.probe_pair(13, id, true))
+    const stairs = []
     const original = open()
     let stale, alias, totalEvents = 0, contact
     for (let t = 1; t <= ticks; t++) {
@@ -143,14 +209,29 @@ export function run(api) {
         const [action, support, count] = new Float32Array(row.buffer, 0, 3)
         totalEvents += count
         const b = id => original.bodies.get(id)
+        if (t === 1) {
+            ccd.enabledX = b(10).translation().x
+            check(original.world.maxCcdSubsteps > 0 && b(10).isCcdEnabled() && ccd.enabledX > 19.5, "CCD travel")
+        }
+        if (t <= 60) {
+            check(b(10).translation().x < 20, "CCD missed wall at " + t)
+            if (events.subarray(0, count).includes(wall)) ccd.hit ??= t
+        }
+        if (stairs.length < stairHits.length && events.subarray(0, count).includes(stairHits[stairs.length])) {
+            stairs.push(t)
+        }
         if (t === 60) {
             check(b(2).translation().y < 0.6 && b(4).translation().z < -0.5, "fall or rotation")
             check(b(8).translation().x > -19 && b(8).angvel().z < 0, "rolling")
-            check(b(10).translation().x < 20 && b(12).translation().z < -0.5, "CCD or hinge")
+            check(ccd.hit && b(12).translation().z < -0.5, "CCD or hinge")
         }
         if (t === 120) {
             check(b(13).translation().x > 2 && b(13).translation().y < 1, "stairs")
-            check(b(6).translation().y < 1.8 && b(199).isSleeping(), "lift or stack")
+            check(b(6).translation().y < 1.8, "lift")
+            for (let id = 100; id < 200; id++) {
+                const y = Math.floor((id - 100) / 10) + 0.5
+                check(b(id).isSleeping() && Math.abs(b(id).translation().y - y) < 0.1, "stack " + id)
+            }
         }
         if (t === 449) stale = b(201).handle
         if (t === 451) {
@@ -163,25 +244,22 @@ export function run(api) {
             saves.set(t, original.save())
         }
     }
+    check(stairs.length === stairHits.length, "stair contacts " + stairs)
     check(totalEvents > 0 && saves.size === 10, "incomplete reference")
     const final = original.save().bytes
     original.close()
+    let departure
     const repeat = open()
     for (let t = 1; t <= ticks; t++) {
-        compare(reference[t], step(repeat, t, false, api, events), t)
-        if (t === 300) {
-            const fork = open(repeat.save())
-            const changed = step(fork, 301, true, api, events)
-            check(changed[5 + 5 * 15 + 2] !== reference[301][5 + 5 * 15 + 2], "trial had no effect")
-            fork.close()
-        }
+        compare(reference[t], step(repeat, t, false, api, events), t, "repeat")
+        if (t === 300) departure = trial(repeat.save(), reference, api, events)
     }
     repeat.close()
     let continued = 0
     for (const [tick, saved] of saves) {
         const sim = open(saved)
         for (let t = tick + 1; t <= ticks; t++) {
-            compare(reference[t], step(sim, t, false, api, events), t)
+            compare(reference[t], step(sim, t, false, api, events), t, "restore " + tick)
             continued++
         }
         sim.close()
@@ -197,14 +275,16 @@ export function run(api) {
                 rows[t] = step(sim, t, false, api, record ? events : null)
             }
             times.push((performance.now() - start) / ticks)
-            compare(final, sim.save().bytes, ticks)
-            if (record) for (let t = 1; t <= ticks; t++) compare(reference[t], rows[t], t)
+            const bytes = sim.save().bytes
+            check(bytes.length === final.length && bytes.every((x, j) => x === final[j]), "final snapshot")
+            if (record) for (let t = 1; t <= ticks; t++) compare(reference[t], rows[t], t, "recording " + i)
             sim.close()
         }
     }
     api.blood_free(ptr, 2048)
-    return {version: R.version(), alias, contact, totalEvents, continued, times,
+    const summary = {ccd, stairs, departure, version: R.version(), alias, contact, totalEvents, continued, times,
         rapierBytes: globalThis.rapierMemory.buffer.byteLength, bloodBytes: api.memory.buffer.byteLength,
         traceBytes: reference.reduce((n, r) => n + r.byteLength, 0),
         snapshots: Array.from(saves.values(), s => s.bytes.length)}
+    return {summary, reference, compare}
 }

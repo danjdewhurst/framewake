@@ -1,26 +1,30 @@
 # Rapier 3D probe
 
-**Reject for authoritative simulation.** The published Wasm build replayed this fixture, but the C path is unverified. On both hosts, after removing ID 201 at tick 450 and spawning ID 202 at 451, `getRigidBody(oldHandle)` returned 202 despite different handles (`alias: true`). The [JS lookup](https://github.com/dimforge/rapier/blob/v0.36.0/bindings/typescript/src.ts/coarena.ts#L60-L70) indexes only the slot. Keep stable IDs outside Rapier and compare full handles before use. No engine integration.
+**Reject this JS binding for authoritative simulation.** The published Wasm build replayed this fixture across both JS hosts and both Blood build modes. On both hosts, after removing ID 201 at tick 450 and spawning ID 202 at 451, `getRigidBody(oldHandle)` returned 202 despite different handles (`alias: true`). The [JS lookup](https://github.com/dimforge/rapier/blob/v0.36.0/bindings/typescript/src.ts/coarena.ts#L60-L70) indexes only the slot. Keep stable IDs outside Rapier and compare full handles before use. No engine integration.
 
 ## What ran
 
-Linux x86-64, Ryzen 7 3800X VM, Node 26.15.1 and offline sandboxed Chrome 159.0.8154.112. Each ran the same npm Wasm with Blood 0.0.25 dev and release separately, one simulation thread, no worker pool. Native Blood tests cover the rules only.
+Linux x86-64, Ryzen 7 3800X VM, Node 26.15.1 and offline sandboxed Chrome 159.0.8154.112. Each ran the same npm Wasm with Blood 0.0.25 dev and release, one simulation thread, no worker pool. Native Blood tests cover the rules only.
 
 - Fixed 60 Hz. The 118 initial bodies include a falling box, ten stacks of ten sleeping boxes, a rotating platform with cargo, a sphere rolling down a slope, a sphere descending five steps, a descending and rising lift with rider, a 600 m/s CCD projectile hitting an 8 cm wall and a hinged door. These are motion checks. No character stair climbing, general walkability or joint stress test. The spheres can leave the floor.
-- Each configuration matched its own reference at **all 3,600 ticks** and on **10 restores** at ticks 300 + 360k through 3,540, each continued to 3,600 (16,800 comparisons). A fork at 300 changed rider velocity at 301 and changed its height. The original still matched every row. No cross-host, native, cross-version or parallel equality claim.
+- All 100 stack boxes slept within 0.1 m of their initial heights at tick 120. Sphere 13 started contacts with steps 14–18 in order at ticks 13, 33, 75, 116 and 156.
+- With continuous collision detection (CCD), projectile 10 moved from X = 15 to 19.865 m in tick 1. It reported a collision start with wall 9 at tick 2 and stayed below X = 20 m through tick 60. A fresh control world changed only `maxCcdSubsteps` to zero. The projectile cleared the wall at X = 21.667 m in tick 1 with no wall start in either of the first two ticks. In a separate Node dev check, disabling only the body flag still gave X = 19.865 m. The control tests world CCD.
+- Node dev matched Node release, Chrome dev and Chrome release on every recorded field at **all 3,600 ticks**. Chrome sends raw row bytes in 100-tick batches. The first mismatch reports the configurations, tick, zero-based word, field and both bit patterns. This compares the same Rapier Wasm on one VM. It does not establish native, cross-version or parallel equality.
+- Each configuration also matched its own reference on a fresh run and on **10 restores** at ticks 300 + 360k through 3,540, each continued to 3,600 (16,800 comparisons per configuration). Lift targets use integer millimetres including the lower stop, divided by 1,000 and rounded to f32.
+- A fork at tick 300 set the rider's upward velocity to 6 m/s at tick 301. The collider distance was already 0.118 m at 301, while both runs reported support 5, normal Y = 1 and four solver points. The trial first reported no support at **302**, with a 0.234 m gap. The source still reported 5, 1 and four points. The output lists support ID, normal Y and point count in that order. The source continued to match every row.
 - Compare exact f32 bits for action, support ID, event count, selected normal Y and solver point count, then each stable ID in order with XYZ position, XYZW rotation, linear and angular velocity and sleep flag, then sorted collision events. One collider per ID. Blood packs `512*lowID + 2*highID + start` and retains duplicates. Drain stops before forgetting retired IDs. 612 events per reference. Blood accepts solver points with inward Y ≥ 0.7 and chooses the lowest ID. At tick 300 rider 6 had support 5, Y = 1 and four points. No full manifold, impulse or internal solver comparison per tick.
 - Save the tick and ordered ID/handle pairs alongside trusted same-build bytes. Rebind in a fresh world with a fresh queue. Free both after use. [C](https://github.com/dimforge/rapier/blob/v0.36.0/bindings/c/src/pipeline.rs#L1317-L1375) prepends a 16-byte RPRS header. [JS](https://github.com/dimforge/rapier/blob/v0.36.0/bindings/typescript/src/pipeline/serialization_pipeline.rs#L125-L145) serializes a separate field list. Never exchange these blobs.
 
 ## Cost
 
-After reference, repeat and continuations, median of three 3,600-tick batch means in ms/tick with release Blood. Baseline includes commands, steps and automatic event discard. Recording adds event drain, support, readback, row allocation and finite checks. Exclude setup, snapshots and comparisons. Both paths matched final snapshot bytes and recorded runs also matched every row.
+After reference, repeat and continuations, median of three 3,600-tick batch means in ms/tick with release Blood. Baseline includes commands, steps and automatic event discard. Recording adds event drain, support, readback, row allocation and finite checks. Exclude setup, snapshots, host transfer and comparisons. Other jobs shared the VM during this run, so these times are indicative. Both paths matched final snapshot bytes and recorded runs also matched every row.
 
 | Host | Baseline | Recording |
 | --- | ---: | ---: |
-| Node | 0.070 | 0.134 |
-| Chrome | 0.070 | 0.132 |
+| Node | 0.097 | 0.164 |
+| Chrome | 0.080 | 0.159 |
 
-The 25,607,388-byte trace and 492,766–495,218-byte snapshots exclude JS metadata. Final linear memory capacities were 4,259,840 bytes for Rapier and 1,114,112 for Blood. The suite took 26.02 s with GNU time max RSS 394,456 KiB (largest process, not combined). No allocation counts. Warm release Blood build including queue wrapper took 0.05 s and produced 3,056 bytes. The npm archive is 1,470,336 bytes including a 3,105,893-byte Wasm after extraction. In-memory esbuild bundling with inline Wasm and fixture took 105 ms for 4,371,236 bytes. No Rust build measurement.
+The 25,607,388-byte trace and 492,766–495,218-byte snapshots exclude JS metadata. Final linear memory capacities were 4,259,840 bytes for Rapier and 1,114,112 for Blood. The suite took 32.42 s with GNU time max RSS 432,968 KiB (largest process, not combined). No allocation counts. Warm release Blood build including queue wrapper took 0.07 s and produced 3,056 bytes. The npm archive is 1,470,336 bytes including a 3,105,893-byte Wasm after extraction. In-memory esbuild bundling with inline Wasm and fixture took 130 ms for 4,373,341 bytes. This suite measures the published Wasm only.
 
 ## Provenance and limits
 
@@ -32,7 +36,7 @@ The 25,607,388-byte trace and 492,766–495,218-byte snapshots exclude JS metada
 
 ## Reproduce
 
-From this directory with Blood 0.0.25, wasm-ld, Node/npm, Chrome, GNU time and Bash installed, prepare an isolated cache once online.
+From this directory with Blood 0.0.25, wasm-ld, Node/npm and Chrome with Uint8Array Base64 support, GNU time and Bash installed, prepare an isolated cache once online.
 
 ```sh
 set -eu

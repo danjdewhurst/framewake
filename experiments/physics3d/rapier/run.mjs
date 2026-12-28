@@ -36,10 +36,32 @@ const browser = await chromium.launch({channel: "chrome", chromiumSandbox: true}
 try {
     const context = await browser.newContext({offline: true})
     const page = await context.newPage()
+    let anchor
     for (const mode of ["dev", "release"]) {
         const args = [bundle.text, readFileSync(cache + "/" + mode + ".wasm").toString("base64")]
-        console.log("node", process.version, mode, execute(args))
-        console.log("chrome", browser.version(), mode, await page.evaluate(execute, args))
+        const node = execute(args)
+        console.log("node", process.version, mode, JSON.stringify(node.summary))
+        anchor ??= node
+        const ticks = anchor.reference.length - 1
+        if (node !== anchor) {
+            for (let t = 1; t <= ticks; t++) {
+                anchor.compare(anchor.reference[t], node.reference[t], t, "node dev vs node " + mode)
+            }
+            console.log("node dev vs node", mode, "matched ticks", ticks)
+        }
+        const chrome = await page.evaluateHandle(execute, args)
+        console.log("chrome", browser.version(), mode, JSON.stringify(await chrome.evaluate(r => r.summary)))
+        // Transfer bounded chunks of raw row bytes. JSON numbers would lose signed zero.
+        for (let first = 1; first <= ticks; first += 100) {
+            const chunk = await chrome.evaluate(({reference}, start) =>
+                reference.slice(start, start + 100).map(row => new Uint8Array(row.buffer).toBase64()), first)
+            for (let i = 0; i < Math.min(100, ticks - first + 1); i++) {
+                const row = new Uint32Array(Uint8Array.fromBase64(chunk[i]).buffer)
+                anchor.compare(anchor.reference[first + i], row, first + i, "node dev vs chrome " + mode)
+            }
+        }
+        await chrome.dispose()
+        console.log("node dev vs chrome", mode, "matched ticks", ticks)
     }
 } finally {
     await browser.close()
