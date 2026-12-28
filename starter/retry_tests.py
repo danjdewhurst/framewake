@@ -316,6 +316,18 @@ class Launcher(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pin Blood"):
             retry.snapshot(self.root)
 
+    def test_private_cache_cleanup_on_failure(self):
+        script = "import os; print(os.environ['XDG_CACHE_HOME'])"
+        with patch.dict(os.environ, XDG_CACHE_HOME=str(self.root)):
+            with self.assertRaisesRegex(ValueError, "compile error"), retry.workspace() as folder:
+                cache = Path(os.fsdecode(retry.run(folder, sys.executable, "-c", script)).strip())
+                self.assertEqual(cache.parent, folder.parent)
+                self.assertNotEqual(cache, folder)
+                cache.mkdir()
+                raise ValueError("compile error")
+            self.assertFalse(cache.exists())
+            self.assertTrue(self.root.is_dir())
+
     def test_process_limits(self):
         for script, error in (("import time; time.sleep(5)", subprocess.TimeoutExpired),
                               ("print('x'*5000)", ValueError),
