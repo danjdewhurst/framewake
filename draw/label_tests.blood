@@ -1,0 +1,117 @@
+namespace draw
+
+test "labels measure cells and gaps and reject unrepresentable extents" {
+    assert label_width("", 1) is .Some(0)
+    assert label_width(" ", 2) is .Some(10)
+    assert label_width("A b!", 3) is .Some(69)
+    assert label_width("x", 306783378) is .Some(1533916890)
+    assert label_width("x", 306783379) is .None
+    assert label_width("xx", 195225786) is .Some(2147483646)
+    assert label_width("xx", 195225787) is .None
+    assert label_width("A", std.i32.MIN) is .None
+    assert label_width("", 0) is .None
+    let buf = Vec.filled(4097, 65u8)
+    let .Ok(line) = try std.text.from_utf8_slice(buf[..4096]) else { assert false; return }
+    let .Ok(long) = try std.text.from_utf8_slice(buf.view_of()) else { assert false; return }
+    assert label_width(line, 1) is .Some(24575)
+    assert label_width(long, 1) is .None
+}
+
+test "every printable ASCII character except space has ink and lowercase matches capitals" {
+    let buf = Vec.filled(95, 0u8)
+    for i in 0u64..95 { buf[i] = (32 + i).to_u8() }
+    let .Ok(line) = try std.text.from_utf8_slice(buf.view_of()) else { assert false; return }
+    let v = View { width: 570, height: 7 }
+    let dst = Vec.filled(3990, 0u32)
+    let pixels = dst.view_of_mut()
+    assert v.label(mut pixels, framewake.Vec2 {}, line, 1, 0xffffffff)
+    for i in 0u64..95 {
+        let ink = false
+        for row in 0u64..7 {
+            let start = row * 570 + i * 6
+            assert pixels[start + 5] == 0
+            for col in 0u64..5 {
+                let pixel = pixels[start + col]
+                if pixel != 0 { ink = true }
+                if i >= 65 && i <= 90 { assert pixel == pixels[start + col - 32 * 6] }
+            }
+        }
+        assert ink == (i != 0)
+    }
+}
+
+test "scaled labels clip through cells and gaps and composite once" {
+    let v = View { width: 5, height: 4, camera: framewake.Vec2 { x: -3, y: 2 } }
+    let buf = Vec.filled(20, 0u32)
+    let pixels = buf.view_of_mut()
+    let blue = rgba(0, 0, 255, 128)
+    for top in -12i32..7 {
+        for left in -25i32..3 {
+            assert v.clear(mut pixels, blue)
+            assert v.label(mut pixels, framewake.Vec2 { x: left, y: top }, "a-", 2, rgba(255, 0, 0, 128))
+            for i in 0u64..20 {
+                let x = (i % 5).to_i32() - 3 - left
+                let y = (i / 5).to_i32() + 2 - top
+                let side = (x < 2 || x >= 8) && y >= 2
+                let bar = x >= 2 && x < 8 && (y < 2 || (y >= 6 && y < 8))
+                let a = x >= 0 && x < 10 && y >= 0 && y < 14 && (side || bar)
+                let dash = x >= 12 && x < 22 && y >= 6 && y < 8
+                assert pixels[i] == if a || dash { rgba(170, 0, 85, 192) } else { blue }
+            }
+        }
+    }
+}
+
+test "labels validate before writing even when clipped or transparent" {
+    let v = View { width: 5, height: 1 }
+    let buf = Vec.filled(5, 17u32)
+    let pixels = buf.view_of_mut()
+    let at = framewake.Vec2 {}
+    let far = framewake.Vec2 { x: std.i32.MIN }
+    let white = 0xffffffffu32
+    assert !v.label(mut pixels, at, "T\n", 1, white)
+    assert !v.label(mut pixels, at, "Té", 1, white)
+    assert !v.label(mut pixels, far, "T\t", 1, white)
+    assert !v.label(mut pixels, at, "T\r", 1, 0)
+    assert !v.label(mut pixels, at, "T", 0, white)
+    assert !v.label(mut pixels, at, "TT", 200000000, white)
+    assert !v.label(mut pixels[..4], at, "", 1, white)
+    assert !v.label(mut pixels[..4], at, "T", 1, white)
+    assert v.label(mut pixels, at, "", 1, white)
+    assert v.label(mut pixels, at, "T", 1, 0)
+    assert v.label(mut pixels, far, "T", 1, white)
+    for pixel in pixels { assert pixel == 17 }
+}
+
+test "labels widen camera offsets and clip before scaling work" {
+    let lo = std.i32.MIN
+    let hi = std.i32.MAX
+    let at = framewake.Vec2 { x: hi, y: hi }
+    let v = View { width: 2, height: 2, camera: at }
+    let buf = Vec.filled(4, 0u32)
+    let pixels = buf.view_of_mut()
+    assert v.label(mut pixels, framewake.Vec2 { x: lo, y: hi }, "T", 1, 0xffffffff)
+    assert v.label(mut pixels, framewake.Vec2 { x: hi, y: lo }, "T", 1, 0xffffffff)
+    let opposite = View { width: 2, height: 2, camera: framewake.Vec2 { x: lo, y: lo } }
+    assert opposite.label(mut pixels, at, "T", 1, 0xffffffff)
+    for pixel in pixels { assert pixel == 0 }
+    let gap = framewake.Vec2 { x: hi - 500000001, y: hi }
+    assert v.label(mut pixels, gap, "TT", 100000000, 0xffffffff)
+    for pixel in pixels { assert pixel == 0 }
+    assert v.label(mut pixels, at, "T", hi / 7, 0xffffffff)
+    for pixel in pixels { assert pixel == 0xffffffff }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn paint_label(mut pixels: [u32], text: str) -> bool {
+    let v = View { width: 64, height: 16 }
+    v.label(mut pixels, framewake.Vec2 {}, text, 2, 0x80ffffff)
+}
+
+test "warmed labels use no heap allocations or buffer copies" {
+    let buf = Vec.filled(1024, 0u32)
+    let pixels = buf.view_of_mut()
+    assert paint_label(mut pixels, "Test 1!")
+    assert paint_label(mut pixels, "Test 1!")
+    assert pixels[0] == 0xc0ffffff
+}

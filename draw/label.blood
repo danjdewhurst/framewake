@@ -1,0 +1,81 @@
+namespace draw
+
+// Five columns, low byte on the left and low bit at the top.
+priv fn glyph(c: u8) -> u64 {
+    match if c >= 'a' && c <= 'z' { c - 32 } else { c } {
+        'A' => 0x7e0909097e, 'B' => 0x364949497f, 'C' => 0x224141413e,
+        'D' => 0x1c2241417f, 'E' => 0x414949497f, 'F' => 0x010909097f,
+        'G' => 0x7a4941413e, 'H' => 0x7f0808087f, 'I' => 0x00417f4100,
+        'J' => 0x013f414120, 'K' => 0x412214087f, 'L' => 0x404040407f,
+        'M' => 0x7f020c027f, 'N' => 0x7f1008047f, 'O' => 0x3e4141413e,
+        'P' => 0x060909097f, 'Q' => 0x5e2151413e, 'R' => 0x462919097f,
+        'S' => 0x3149494946, 'T' => 0x01017f0101, 'U' => 0x3f4040403f,
+        'V' => 0x1f2040201f, 'W' => 0x3f4038403f, 'X' => 0x6314081463,
+        'Y' => 0x0304780403, 'Z' => 0x4345495161,
+        '0' => 0x3e4549513e, '1' => 0x00407f4200, '2' => 0x4649516142,
+        '3' => 0x3649494922, '4' => 0x107f121418, '5' => 0x3945454527,
+        '6' => 0x304949493e, '7' => 0x0305097101, '8' => 0x3649494936,
+        '9' => 0x3e49494906, '/' => 0x0204081020, '-' => 0x0808080808,
+        '!' => 0x00005f0000, '"' => 0x0007000700, '#' => 0x147f147f14,
+        '$' => 0x122a7f2a24, '%' => 0x6264081323, '&' => 0x5020554936,
+        '\'' => 0x0000070000, '(' => 0x0041221c00, ')' => 0x001c224100,
+        '*' => 0x14083e0814, '+' => 0x08083e0808, ',' => 0x0030500000,
+        '.' => 0x0060600000, ':' => 0x0036360000, ';' => 0x0036560000,
+        '<' => 0x0041221408, '=' => 0x1414141414, '>' => 0x0814224100,
+        '?' => 0x0609510102, '@' => 0x1e555d413e, '[' => 0x0041417f00,
+        '\\' => 0x2010080402, ']' => 0x007f414100, '^' => 0x0402010204,
+        '_' => 0x4040404040, '`' => 0x0004020100, '{' => 0x0041360800,
+        '|' => 0x00007f0000, '}' => 0x0008364100, '~' => 0x0810080408,
+        _ => 0
+    }
+}
+
+/// Width of the scaled cells including internal gaps. Bound validation
+/// work even for fully clipped labels and check both extents before drawing.
+pub fn label_width(text: str, scale: i32) -> Option<i32> {
+    let chars: [u8] = text
+    if scale <= 0 || scale > std.i32.MAX / 7 || chars.len() > 4096 { return .None }
+    if chars.len() == 0 { return .Some(0) }
+    let width = (chars.len() * 6 - 1) * scale.to_u64()
+    if width > std.i32.MAX.to_u64() { return .None }
+    for c in chars {
+        if c < ' ' || c > '~' { return .None }
+    }
+    .Some(width.to_i32())
+}
+
+/// Draw one printable ASCII line at a world top left. Lowercase uses capitals.
+pub fn View.label(v: View, mut pixels: [u32], at: framewake.Vec2, text: str, scale: i32, color: u32) -> bool {
+    if !valid(v.width, v.height, pixels.len()) { return false }
+    let .Some(width) = label_width(text, scale) else { return false }
+    if width == 0 || color >> 24 == 0 { return true }
+    let x = clip(at.x, v.camera.x, width, v.width)
+    let y = clip(at.y, v.camera.y, scale * 7, v.height)
+    if x.start == x.end || y.start == y.end { return true }
+
+    // Work in label pixels after clipping. Even at maximum scale, visit
+    // only cells and rows that intersect the view.
+    let chars: [u8] = text
+    let size = scale.to_u64()
+    let advance = 6 * size
+    let right = x.skip + (x.end - x.start)
+    for i in x.skip / advance..(right - 1) / advance + 1 {
+        let bits = glyph(chars[i])
+        if bits == 0 { continue }
+        let left = i * advance
+        let start = std.num.max(left, x.skip)
+        let end = std.num.min(left + 5 * size, right)
+        if start >= end { continue }
+        for row in y.start..y.end {
+            let base = row * v.width.to_u64() + x.start
+            let bit = (y.skip + (row - y.start)) / size
+            for col in start..end {
+                let shift = ((col - left) / size) * 8 + bit
+                if (bits >> shift) & 1 == 0 { continue }
+                let dst = base + (col - x.skip)
+                pixels[dst] = if color >> 24 == 255 { color } else { over(color, pixels[dst]) }
+            }
+        }
+    }
+    true
+}
