@@ -297,14 +297,25 @@ def recordings(page, touch):
     for i in (1, 2):
         other[38 + 15 * i] |= 12
     pack_into("<I", other, len(other) - 4, crc32(other[:-4]))
-    load(bytes(other), "compareFile", "keys.mote")
+    filename = "keys-" + "x" * 160 + ".mote"
+    load(bytes(other), "compareFile", filename)
     expect(pair.locator("#leftName")).to_have_text("flight.mote")
-    expect(pair.locator("#rightName")).to_have_text("keys.mote")
+    expect(pair.locator("#rightName")).to_have_text(filename)
     expect(pair.locator("#pairRange")).to_have_text("Shared boundaries 0–3")
     expect(pair.locator("#inputs p")).to_have_text("First change at 2 · 2 changed · last at 3")
     expect(pair.locator("#inputs span")).to_have_text(["right", "right + up + down"])
     expect(pair.locator("#observations p")).to_have_text("X first differs at 1")
     expect(pair.locator("#observations span")).to_have_text(["(27, 132) · None lit", "(26, 132) · None lit"])
+    if touch:
+        size = page.viewport_size
+        for width, height in [(320, 568), (568, 320)]:
+            page.set_viewport_size({"width": width, "height": height})
+            assert pair.evaluate("el => el.scrollWidth <= el.clientWidth")
+            for item in ["#inputs p", "#observations p", ".scope", "#pairBack"]:
+                row = pair.locator(item)
+                row.scroll_into_view_if_needed()
+                expect(row).to_be_in_viewport(ratio=1)
+        page.set_viewport_size(size)
     back()
     load(bytes(other[:-1]), "compareFile")
     expect(page.locator("#runError")).to_be_visible()
