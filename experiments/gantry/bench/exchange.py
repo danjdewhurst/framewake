@@ -5,7 +5,9 @@ from pathlib import Path
 from struct import pack, unpack_from
 import subprocess
 import sys
+from statistics import median
 from tempfile import TemporaryDirectory
+from time import perf_counter_ns
 from zlib import crc32
 
 from playwright.sync_api import sync_playwright
@@ -27,6 +29,9 @@ def native(path):
     change = lib.yard_scene_edit
     change.argtypes = [ptr, size, ct.c_uint32, ct.c_uint32, ct.c_bool, ptr, size, ptr, size]
     change.restype = ct.c_uint32
+    scan = lib.yard_scene_scan
+    scan.argtypes = [ptr, size, ct.c_bool, ptr, size]
+    scan.restype = ct.c_bool
     words, costs = (ct.c_uint32 * WORDS)(), (ct.c_uint64 * 6)()
 
     def run(data, rule):
@@ -48,7 +53,15 @@ def native(path):
             raise RuntimeError("native scene edit failed")
         return (saved.raw[:n], list(report)) if n else None
 
-    return run, retained, edit
+    def measure(data, sequential):
+        start = perf_counter_ns()
+        ok = scan(data, len(data), sequential, words, WORDS)
+        elapsed = (perf_counter_ns() - start) / 1e6
+        if not ok or lib.blood_last_trap_code():
+            raise RuntimeError("native traversal mismatch or allocation")
+        return elapsed
+
+    return run, retained, edit, measure
 
 
 CHROME = """({wasm, words, width, size}) => {
@@ -75,6 +88,15 @@ CHROME = """({wasm, words, width, size}) => {
         if (!n) return null
         return [new Uint8Array(api.memory.buffer, saved, n).toBase64(),
                 Array.from(new Uint32Array(api.memory.buffer, out, 15))]
+    }
+    window.measure = ([text, sequential]) => {
+        const bytes = Uint8Array.fromBase64(text)
+        new Uint8Array(api.memory.buffer, data, size).set(bytes)
+        const start = performance.now()
+        const ok = api.yard_scene_scan(data, bytes.length, sequential, out, words)
+        const elapsed = performance.now() - start
+        if (!ok) throw Error("Wasm traversal mismatch or allocation")
+        return elapsed
     }
     window.exchange = ([text, rule]) => {
         const bytes = Uint8Array.fromBase64(text)
@@ -111,7 +133,22 @@ def chrome(page, path):
         result = page.evaluate("args => edit(args)", args)
         return (base64.b64decode(result[0]), result[1]) if result else None
 
-    return run, retained, edit
+    def measure(data, sequential):
+        args = [base64.b64encode(data).decode(), sequential]
+        return page.evaluate("args => measure(args)", args)
+
+    return run, retained, edit, measure
+
+
+def scan_times(name, measure, data):
+    samples = [[], []]
+    for n in range(10):
+        for stepping in (n % 2, 1 - n % 2):
+            value = measure(data, bool(stepping))
+            if n >= 2:
+                samples[stepping].append(value)
+    print(name, "all 1287 boundaries, 2 warmups, 8 passes, median ms, seek / step",
+          *(round(median(series), 3) for series in samples))
 
 
 def checked(name, run, data, rule, expected, end, status):
@@ -192,7 +229,7 @@ def edits(cli, tmp, fall, trial, native_edit, web_edit):
 def main():
     directory = Path(sys.argv[1]).resolve()
     cli = directory / "yardcli"
-    linux, native_retained, native_edit = native(directory / "bench.so")
+    linux, native_retained, native_edit, linux_scan = native(directory / "bench.so")
     fall = subprocess.check_output([cli, "--record-scene", "12", "3"])
     if len(fall) != 1394 or fall[:4] != b"GSCN":
         raise ValueError("unexpected held-lift recipe")
@@ -202,7 +239,7 @@ def main():
         browser = p.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         page = browser.new_page(offline=True)
         page.goto(blank.as_uri())
-        web, web_retained, web_edit = chrome(page, directory / "bench.wasm")
+        web, web_retained, web_edit, chrome_scan = chrome(page, directory / "bench.wasm")
         original, a = checked("Linux original", linux, fall, KEEP, fall, 92, 1)
         reopened, b = checked("Chrome import", web, original, KEEP, fall, 92, 1)
         compare(a, b)
@@ -219,6 +256,9 @@ def main():
         removed = edits(cli, tmp, fall, trial, native_edit, web_edit)
         compare(checked("Linux cell removal", linux, removed, KEEP, removed, 1286, 3)[1],
                 checked("Chrome cell removal", web, removed, KEEP, removed, 1286, 3)[1])
+        # Both hosts still have the validated rows for this recipe in scratch.
+        scan_times("Linux", linux_scan, removed)
+        scan_times("Chrome " + browser.version, chrome_scan, removed)
         # The first removal succeeds. The second cannot, despite a valid CRC.
         twice = seal(fall[:-68] + fall[-80:-68])
         for bad in (fall[:-1], twice, seal(fall[:8]+pack("<I", 2)+fall[12:-4])):

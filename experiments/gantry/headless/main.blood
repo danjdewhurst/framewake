@@ -173,6 +173,32 @@ priv fn edit_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem }
     move data
 }
 
+// One row per reached boundary. A dash means the spawn has no incoming step.
+priv fn trace_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let ids = gantry.SceneIds.new()
+    let r = load_scene(args[1], mut ids)?
+    let first = number(args[2], r.end())?
+    let last = number(args[3], r.end())?
+    if first > last || !r.seek(first, mut ids) {
+        fail Problem { message: "expected an ordered range of reachable boundaries" }
+    }
+    let out = "boundary\tinput\tbits\tsupport\tcarry_y\twalked_off\tpress\teligible\tlaunch\tfeet_y\tvy\tgrace\tbuffer\tcells\tstatus\n"
+    for t in first..last+1 {
+        if t != first && !r.advance(mut ids) { fail Problem { message: "cannot advance scene" } }
+        let s = r.actor()
+        if t == 0 { out.push("0\t-\t-\t-\t-\t-\t-\t-\t-") }
+        else {
+            let .Some(row) = r.trace() else { fail Problem { message: "missing incoming trace" } }
+            let .Some(bits) = r.control(t-1) else { fail Problem { message: "missing incoming input" } }
+            let jump = match row.jump { .None => "none", .Press => "press", .Buffer => "buffer" }
+            out.push("$t\t${t-1}\t$bits\t${row.support.id}\t${row.support.delta.y}\t${row.walked_off}")
+            out.push("\t${row.input.jump}\t${row.eligible}\t$jump")
+        }
+        out.push("\t${s.actor.bounds.lo.y}\t${s.actor.velocity.y}\t${s.actor.grace}\t${s.actor.pending}\t${s.cells}\t${s.status}\n")
+    }
+    std.bytes.of_str(out)
+}
+
 priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 0 {
         let .Some(report) = example() else { fail Problem { message: "demo replay failed" } }
@@ -199,6 +225,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(data) = run.encode() else { fail Problem { message: "cannot save scene" } }
         return move data
     }
+    if args.len() == 4 && args[0] == "--trace" { return trace_file(args)? }
     if args.len() == 5 && args[0] == "--edit" { return edit_file(args)? }
     if args.len() == 3 && args[0] == "--compare" { return compare_files(args[1], args[2])? }
     if args.len() == 3 && (args[0] == "--inspect" || args[0] == "--retry") {
@@ -217,7 +244,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(report) = inspect(mut r, boundary) else { fail Problem { message: "cannot restore boundary" } }
         return std.bytes.of_str(report)
     }
-    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --edit FILE BOUNDARY hold|remove ID | --compare LEFT RIGHT]" }
+    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --edit FILE BOUNDARY hold|remove ID | --compare LEFT RIGHT | --trace FILE FIRST LAST]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

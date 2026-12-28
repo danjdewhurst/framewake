@@ -44,6 +44,7 @@ pub struct SceneRun {
     priv scratch: Stage
     priv incoming: Option<controller3d.Trace>
     priv end: u64
+    priv next_edit: u64
 }
 
 // Edit only an unpublished stage. Failure after part of a batch is safe
@@ -95,9 +96,10 @@ priv fn finish_scene(move recipe: Recipe, move live: Stage, move marks: Vec<Mark
     }
     if births.len() != recipe.edits.len() { return .None }
     let end = live.sim.tick
+    let next_edit = births.len()
     .Some(SceneRun {
         recipe: move recipe, marks: move marks, births: move births,
-        live: move live, scratch: move scratch, incoming: move incoming, end
+        live: move live, scratch: move scratch, incoming: move incoming, end, next_edit
     })
 }
 
@@ -131,6 +133,37 @@ pub fn SceneRun.revise(r: SceneRun, grace: u32, mut ids: SceneIds) -> Option<Sce
     SceneRun.play(move trial, mut ids)
 }
 
+// Advance a private candidate only. The caller publishes the whole batch
+// together with its incoming step, even if the first edit would succeed alone.
+priv fn replay_step(mut stage: Stage, recipe: Recipe, births: [Option<scene3d.Birth>], mut pos: u64) -> Option<controller3d.Trace> {
+    let t = stage.sim.tick
+    while pos < recipe.edits.len() && recipe.edits[pos].at.to_u64() == t {
+        if !apply_edit(mut stage, recipe.edits[pos], births[pos]) { return .None }
+        pos += 1
+    }
+    stage.advance(recipe.controls[t], recipe.grace)
+}
+
+/// Advance exactly one input. Ordinary steps keep the same stage. An edit
+/// uses a reserved fork so failure never exposes a partially changed world.
+pub fn SceneRun.advance(mut r: SceneRun, mut ids: SceneIds) -> bool {
+    let t = r.live.sim.tick
+    if t >= r.end { return false }
+    let pos = r.next_edit
+    if pos >= r.recipe.edits.len() || r.recipe.edits[pos].at.to_u64() != t {
+        let .Some(row) = r.live.advance(r.recipe.controls[t], r.recipe.grace) else { return false }
+        r.incoming = .Some(move row)
+        return true
+    }
+    let .Some(run) = ids.issue() else { return false }
+    if !r.live.fork_into(mut r.scratch, run) { return false }
+    let .Some(row) = replay_step(mut r.scratch, r.recipe, r.births, mut pos) else { return false }
+    std.mem.swap(mut r.live, mut r.scratch)
+    r.next_edit = pos
+    r.incoming = .Some(move row)
+    true
+}
+
 /// Restore before the incoming input, even at an exact checkpoint. At most
 /// 120 steps rebuild the trace and the private recording keys on this path.
 pub fn SceneRun.seek(mut r: SceneRun, boundary: u64, mut ids: SceneIds) -> bool {
@@ -142,16 +175,13 @@ pub fn SceneRun.seek(mut r: SceneRun, boundary: u64, mut ids: SceneIds) -> bool 
     if !r.marks[index].restore(mut r.scratch, run) { return false }
     let pos = r.marks[index].edit
     let incoming: Option<controller3d.Trace> = .None
-    for t in r.scratch.sim.tick..boundary {
-        while pos < r.recipe.edits.len() && r.recipe.edits[pos].at.to_u64() == t {
-            if !apply_edit(mut r.scratch, r.recipe.edits[pos], r.births[pos]) { return false }
-            pos += 1
-        }
-        incoming = r.scratch.advance(r.recipe.controls[t], r.recipe.grace)
+    for _ in r.scratch.sim.tick..boundary {
+        incoming = replay_step(mut r.scratch, r.recipe, r.births, mut pos)
         if incoming is .None { return false }
     }
     std.mem.swap(mut r.live, mut r.scratch)
     r.incoming = move incoming
+    r.next_edit = pos
     true
 }
 

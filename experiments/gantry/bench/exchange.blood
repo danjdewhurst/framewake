@@ -12,10 +12,12 @@ priv fn check_seeks(mut r: SceneRun, mut ids: SceneIds, mut stage: Stage, mut ro
             !observe(r.live, r.incoming, mut rows[start..start+OBSERVATION_WORDS]) { return false }
     }
     let current = [0u32; 987]
+    let streamed = [0u32; 987]
     let incoming: Option<controller3d.Trace> = .None
     let pos = 0u64
     for t in 0u64..count {
-        if !observe(stage, incoming, mut current) { return false }
+        if !observe(stage, incoming, mut current) ||
+            !observe(r.live, r.incoming, mut streamed) || streamed != current { return false }
         for i in 0u64..OBSERVATION_WORDS {
             if current[i] != rows[t*OBSERVATION_WORDS+i] { return false }
         }
@@ -25,9 +27,9 @@ priv fn check_seeks(mut r: SceneRun, mut ids: SceneIds, mut stage: Stage, mut ro
             pos += 1
         }
         incoming = stage.advance(r.recipe.controls[t], r.grace())
-        if incoming is .None { return false }
+        if incoming is .None || !r.advance(mut ids) { return false }
     }
-    pos == r.recipe.edits.len()
+    pos == r.recipe.edits.len() && !r.advance(mut ids)
 }
 
 // Rule 9 preserves the input. Other values request a fresh trial.
@@ -161,4 +163,29 @@ priv fn try_change(source: SceneRun, id: u32, hold: bool, mut ids: SceneIds,
     if saved.len() < data.len() { return std.u32.MAX }
     for i in 0u64..data.len() { saved[i] = data[i] }
     data.len().to_u32()
+}
+// Measure the same complete import, restore and observation checks with
+// repeated seeks or single steps. The host supplies independent reference
+// words from the preceding exchange. Only the traversal must allocate zero.
+@export("yard_scene_scan")
+pub fn scan_recording(bytes: [u8], sequential: bool, reference: [u32]) -> bool {
+    let ids = SceneIds.new()
+    let .Some(r) = SceneRun.decode(bytes, mut ids) else { return false }
+    if reference.len() != (r.end()+1)*OBSERVATION_WORDS || !r.seek(0, mut ids) { return false }
+    let row = [0u32; 987]
+    let allocs = std.perf.heap_allocs()
+    let size = std.perf.heap_bytes()
+    let copies = std.perf.buffer_copies()
+    for t in 0u64..r.end()+1 {
+        if t > 0 {
+            if sequential {
+                if !r.advance(mut ids) { return false }
+            } else if !r.seek(t, mut ids) { return false }
+        }
+        if !observe(r.live, r.incoming, mut row) { return false }
+        for i in 0u64..OBSERVATION_WORDS {
+            if row[i] != reference[t*OBSERVATION_WORDS+i] { return false }
+        }
+    }
+    allocs == std.perf.heap_allocs() && size == std.perf.heap_bytes() && copies == std.perf.buffer_copies()
 }

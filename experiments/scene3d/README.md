@@ -50,6 +50,11 @@ remainders and random state alongside this data.
    Restore preserves rows, support keys, slot generations, free order and
    spawn serial. `equivalent` compares these by slot, including birth IDs,
    ignoring run labels and packed order. It compares a single state.
+   For a direct fork into existing storage, call
+   `source.fork_into(mut destination, fresh_run)`. The capacity must
+   match and the new run number must exceed both existing numbers.
+   A refusal leaves the destination and its handles intact. On success
+   resolve recording keys again to get handles for the new run.
 6. Resolve a saved `Recording` (birth run and serial) to a fresh handle.
    `destination.inspect(source, handle)` reports `SameBirth` for a surviving
    birth, `SamePlacement` for another birth at the same authored ID, or

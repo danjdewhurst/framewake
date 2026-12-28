@@ -248,3 +248,26 @@ trials, shared interval, unpaired tails and all three difference reports.
 The test checks the removed cell against a full forward traversal and
 reverse seeks. It also checks the paused state after discarding a trial
 or refusing an invalid hold or removal. See the [expected results](../headless/README.md#edit-a-recording-and-compare-runs).
+## Consecutive playback
+
+The scene exchange also checks every `SceneRun.advance` result against
+both an independent forward run and the checkpoint seeks. The timing
+case uses a delivery with the lift held at 12 and cell 16 removed at 120.
+Both methods import the same recipe, seek to spawn and verify 987 words
+at each of 1,287 boundaries. One calls `seek` for each next boundary.
+The other calls `advance` once per input. Both must preserve every field
+and produce zero calling-thread Blood heap allocations, requested bytes
+and buffer copies during traversal. Import and the initial seek precede
+the counter interval.
+
+The driver alternates method order with two warmups and eight measured
+passes per method. It reports median milliseconds for the entire call,
+including import, initial seek, observation checks and cleanup. It
+excludes file I/O, host buffer preparation, Playwright transport, text
+formatting and rendering. Linux uses a monotonic host clock and Chrome
+uses `performance.now()`. The Chrome timer can round short intervals.
+
+On a shared Linux VM with a Ryzen 7 3800X, Blood 0.0.25 release builds
+took 129.50 ms with repeated seeks and 5.66 ms with stepping. Offline
+Chrome 159 took 160.95 ms and 8.55 ms respectively. These are single
+benchmark runs on a busy host. They do not establish a frame rate.
