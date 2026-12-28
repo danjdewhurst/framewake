@@ -95,6 +95,9 @@ priv fn advance(mut g: Game, input: Input) -> Option<framewake.Vec2> {
     run_tick(mut g, input, false, mut unused)
 }
 
+// Both callers pass a constant flag. Specialize the ordinary tick so it
+// does not carry event collection through the collision loop.
+@inline(always)
 priv fn run_tick(mut g: Game, input: Input, tracing: bool, mut trace: Trace) -> Option<framewake.Vec2> {
     if g.status != .Playing { return .None }
     let .Some(fly) = g.actor(0) else { return .None }
