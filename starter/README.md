@@ -149,6 +149,31 @@ target/play --resume target/climb.json 90 --boxes --png > target/paused.png
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy target/play --smoke --png > target/retry.png
 ```
 
+## Restore a flight in memory
+
+Save the game just before the first light. Step once to collect it, then
+restore the saved game and try the same input again. Add this test to
+the `game` package.
+
+```blood
+test "retry the first pickup" {
+    let .Some(g) = Game.new() else { assert false; return }
+    for _ in 0u64..54 { assert g.step(Input {}) }
+    let saved = g.checkpoint()
+    assert g.step(Input {}) && g.score() == 1
+    let .Some(other) = saved.resume() else { assert false; return }
+    assert other.step(Input {}) && g.same(other)
+    assert g.restore(saved) && g.score() == 0 && g.actor(1) is .Some
+    assert g.step(Input {}) && g.same(other)
+}
+```
+
+A [checkpoint](game/checkpoint.blood) keeps the world, sensors, actor
+handles, score and outcome for this build. Restore checks the state before
+replacing the running game. A rejected restore leaves it unchanged.
+The saved game remains available for another attempt. Keep the inputs
+separately to replay a flight after closing the program.
+
 ## Change the game
 
 Open [game.blood](game/game.blood). In `Game.new`, each course row gives

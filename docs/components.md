@@ -9,7 +9,7 @@ types. It changes health and removes an item on a trial branch, then checks
 the original values. Here is the health update for a live pilot.
 
 ```blood
-@derive(Copy)
+@derive(Copy, Eq)
 struct Health { points: i32 }
 
 fn damage(world: framewake.World, mut health: framewake.Components<Health>,
