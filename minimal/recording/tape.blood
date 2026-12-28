@@ -13,6 +13,7 @@ pub struct Tape {
     priv ticks: Vec<Tick>
     // Canonical description only. An empty block preserves a v1 original.
     priv rules: std.bytes.Bytes
+    priv sealed: bool = false
 }
 
 pub fn Tape.new() -> Tape {
@@ -28,6 +29,7 @@ priv fn fresh(capacity: u64) -> Tape {
 pub fn Tape.reset(mut t: Tape) {
     t.initial = mote.start()
     t.ticks.clear()
+    t.sealed = false
     capture(mut t.rules)
 }
 
@@ -65,9 +67,11 @@ priv fn valid_transition(index: u64, prior_lit: u64, after: mote.State) -> bool 
 }
 
 /// Record the resolved input and observation only after a successful step.
+/// An imported flight is evidence. Branch or replay it before extending
+/// the path so new ticks cannot inherit another build's settings.
 /// A full tape keeps its complete prefix, even if play continues.
 pub fn Tape.record(mut t: Tape, input: mote.Input, after: mote.State) -> bool {
-    if !valid_transition(t.end(), t.current().lit, after) { return false }
+    if t.sealed || !valid_transition(t.end(), t.current().lit, after) { return false }
     t.ticks.push(Tick { input, after })
     true
 }

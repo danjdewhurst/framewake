@@ -349,13 +349,15 @@ function seal(bytes) {
 }
 const alternate = Buffer.from(replay)
 const block = historical.length - 4
-alternate.writeInt32LE(-7, block + 13)
+alternate.writeInt32LE(-2147483648, block + 13)
+alternate.writeInt32LE(2147483647, block + 17)
 alternate.fill(0, block + 21, block + 30)
-const recorded = {...current, lamps: [{x: -7, y: 76}, null, current.lamps[2]]}
+const recorded = {...current, lamps: [{x: -2147483648, y: 2147483647}, null, current.lamps[2]]}
 seal(alternate)
 assert.deepEqual(trial.rules(alternate), {recorded, current, equal: false})
 assert.equal(trial.diff(alternate, replay).equal, true)
 assert.equal(game.open(alternate).equal, true)
+assert.deepEqual(game.activeRules(), {recorded, current, equal: false})
 assert.deepEqual(game.save("original"), new Uint8Array(alternate))
 assert.deepEqual(game.save("replay"), replay)
 for (const presence of [0, 2]) {

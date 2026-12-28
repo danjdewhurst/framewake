@@ -109,6 +109,10 @@ priv fn assert_current(t: Tape) {
 }
 
 priv fn assert_derived(mut original: Tape, bytes: [u8]) {
+    let next = original.current()
+    assert next.step(mote.Input {})
+    assert !original.record(mote.Input {}, next)
+    assert original.encode() == .Some(bytes.to_vec())
     let .Some(replay) = original.replay() else { assert false; return }
     assert_current(replay)
     let .Some(branch) = original.branch(1) else { assert false; return }
@@ -122,6 +126,8 @@ priv fn assert_derived(mut original: Tape, bytes: [u8]) {
     assert std.bytes.cmp(encoded, bytes) == .Equal
     original.reset()
     assert original.end() == 0
+    let fresh = original.current()
+    assert fresh.step(mote.Input {}) && original.record(mote.Input {}, fresh)
     assert_current(original)
 }
 

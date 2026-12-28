@@ -124,6 +124,7 @@ pub fn Tape.decode(bytes: [u8]) -> Option<Tape> {
         if !tape.record(input, read_state(bytes, at + 1)) { return .None }
         at += 1 + STATE_BYTES
     }
+    tape.sealed = true
     .Some(move tape)
 }
 

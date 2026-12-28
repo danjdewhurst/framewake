@@ -77,11 +77,15 @@ cannot open v2 files.
 
 In `--compare` and `--inspect`, the current build computes
 `won` for both observations. The file must have the same pond dimensions
-and lantern count. The loader checks
-length, checksum, order, ranges and the first all-lit ending. Those checks
+and lantern count. The loader checks length, checksum, order, ranges
+and the first all-lit ending. Those checks
 cannot establish which rules produced the original. Recordings cannot
 start outside the pond or continue past the first all-lit boundary.
 An incompatible edit stops export before writing any recording bytes.
+
+In Blood, `Tape.record` refuses to append to a decoded flight. Use
+`branch` or `replay` to obtain a new tape under the current settings.
+`reset` discards the old flight and starts again at boundary zero.
 
 ## Check the settings
 
