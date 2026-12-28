@@ -245,3 +245,37 @@ test "a route take replaces only the future and uses the saved movement rules" {
         assert command(["rules", "/empty"])? == command(["rules", "/trial"])?
     }
 }
+
+test "WPAP edits affect only the selected replay media and leave the source pack intact" {
+    provide { std.sys.MemFs } {
+        let original = command(["pack"])?
+        std.sys.Fs.write("/bank", original)?
+        std.sys.Fs.write("/map", command(["generate", "42"])?)?
+        std.sys.Fs.write("/keys", command(["demo"])?)?
+        std.sys.Fs.write("/route", command(["route", "/map", "/keys"])?)?
+        let image = command(["frame", "/route", "52"])?
+        let audio = command(["audio", "/route"])?
+        assert command(["--assets", "/bank", "frame", "/map", "52", "/keys"])? == image
+        assert command(["--assets", "/bank", "audio", "/map", "/keys"])? == audio
+
+        std.sys.Fs.write("/dusk", command(["pack", "dusk"])?)?
+        assert command(["check-assets", "/dusk"])? == command(["check-assets", "/bank"])?
+        assert command(["--assets", "/dusk", "frame", "/route", "52"])? != image
+        assert command(["--assets", "/dusk", "audio", "/route"])? != audio
+
+        let .Some(sheet) = draw.encode_png(240, 24, Vec.filled<u32>(240*24, 0)) else { assert false; return }
+        std.sys.Fs.write("/sheet", sheet)?
+        std.sys.Fs.write("/clear", command(["set-atlas", "/bank", "/sheet"])?)?
+        assert command(["atlas", "/clear"])? == sheet
+        assert command(["--assets", "/clear", "frame", "/route", "52"])? != image
+        assert command(["--assets", "/clear", "audio", "/route"])? == audio
+
+        let tile = command(["sound", "4"])?
+        std.sys.Fs.write("/tile", tile)?
+        std.sys.Fs.write("/short", command(["set-effect", "/bank", "fall", "/tile"])?)?
+        assert command(["effect", "/short", "fall"])? == tile
+        assert command(["--assets", "/short", "audio", "/route"])?.len() == 44 + 4*(59*800+4800)
+        assert command(["--assets", "/short", "frame", "/route", "52"])? == image
+        assert load_assets("/bank")?.encode() == original
+    }
+}

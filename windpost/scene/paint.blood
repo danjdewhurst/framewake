@@ -21,12 +21,18 @@ pub struct Overlay {
 }
 
 /// Prepare the immutable atlas data outside the frame loop.
-pub fn Scene.new() -> Scene {
-    let bird = courier_atlas()
+pub fn Scene.new() -> Scene { prepare(courier_atlas()) }
+
+priv fn prepare(move bird: Vec<u32>) -> Scene {
     let shade = Vec.filled<u32>(bird.len(), 0)
     for i in 0..bird.len() {
-        if bird[i] == 0 { continue }
-        shade[i] = if bird[i] == ink(0x16213f, 255) { ink(0x07487a, 191) } else { ink(0x51efff, 167) }
+        let alpha = bird[i] >> 24
+        if alpha == 0 { continue }
+        if (bird[i] & 0xffffff) == ink(0x16213f, 0) {
+            shade[i] = ink(0x07487a, ((191 * alpha + 127) / 255).to_u8())
+        } else {
+            shade[i] = ink(0x51efff, ((167 * alpha + 127) / 255).to_u8())
+        }
     }
     Scene { sky: sky_atlas(), bird: move bird, shade: move shade, terrain: land_atlas(), mark: postage() }
 }

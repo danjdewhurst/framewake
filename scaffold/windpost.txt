@@ -2,6 +2,9 @@ LICENSE LICENSE
 starter/.gitignore .gitignore
 scaffold/windpost.md README.md
 scaffold/windpost.in workspace.blood
+assets/pack.blood vendor/assets/pack.blood
+assets/pack_tests.blood vendor/assets/pack_tests.blood
+assets/package.blood vendor/assets/package.blood
 studio/bundle.mjs studio/bundle.mjs
 studio/effects.mjs studio/effects.mjs
 studio/movement.mjs studio/movement.mjs
@@ -31,6 +34,8 @@ windpost/player/player_tests.blood windpost/player/player_tests.blood
 windpost/player/smoke.sh windpost/player/smoke.sh
 windpost/player/window.blood windpost/player/window.blood
 windpost/route.md windpost/route.md
+windpost/scene/assets.blood windpost/scene/assets.blood
+windpost/scene/assets_tests.blood windpost/scene/assets_tests.blood
 windpost/scene/courier.blood windpost/scene/courier.blood
 windpost/scene/courier_tests.blood windpost/scene/courier_tests.blood
 windpost/scene/effects.blood windpost/scene/effects.blood
@@ -54,4 +59,5 @@ windpost/web/parity.mjs windpost/web/parity.mjs
 windpost/web/play_test.py windpost/web/play_test.py
 windpost/web/rules.mjs windpost/web/rules.mjs
 windpost/web/test.mjs windpost/web/test.mjs
+windpost/web/test_pack.mjs windpost/web/test_pack.mjs
 windpost/web/workshop.css windpost/web/workshop.css

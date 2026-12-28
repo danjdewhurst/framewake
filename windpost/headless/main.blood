@@ -251,9 +251,8 @@ priv fn example() -> str fails { Problem } {
     move text
 }
 
-priv fn frame(run: windpost.Run, boundary: u64) -> Vec<u8> fails { Problem } {
+priv fn frame(run: windpost.Run, boundary: u64, scene: postscene.Scene) -> Vec<u8> fails { Problem } {
     if boundary > run.end() { fail Problem { message: "boundary must be 0 through ${run.end()}" } }
-    let scene = postscene.Scene.new()
     let pixels = Vec.filled<u32>((postscene.WIDTH*postscene.HEIGHT).to_u64(), 0)
     if !scene.paint(run, boundary, mut pixels, postscene.Overlay {}) {
         fail Problem { message: "cannot render boundary $boundary" }
@@ -261,6 +260,74 @@ priv fn frame(run: windpost.Run, boundary: u64) -> Vec<u8> fails { Problem } {
     let .Some(png) = draw.encode_png(postscene.WIDTH, postscene.HEIGHT, pixels)
         else { fail Problem { message: "cannot encode PNG" } }
     move png
+}
+
+priv fn load_assets(path: str) -> postscene.Assets needs { std.sys.Fs } fails { Problem } {
+    let .Some(bank) = postscene.Assets.decode(read(path, postscene.MAX_PACK_BYTES)?)
+        else { fail Problem { message: "invalid WPAP in $path" } }
+    move bank
+}
+
+priv fn asset_command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let op = args[0]
+    if op == "pack" && (args.len == 1 || (args.len == 2 && args[1] == "dusk")) {
+        let preset = if args.len == 1 { postscene.Assets.defaults() } else { postscene.Assets.dusk() }
+        let .Some(bank) = preset else { fail Problem { message: "cannot build WPAP" } }
+        return bank.encode()
+    }
+    if (op == "atlas" || op == "check-assets") && args.len == 2 {
+        let bank = load_assets(args[1])?
+        if op == "atlas" {
+            let .Some(png) = bank.png() else { fail Problem { message: "cannot encode atlas" } }
+            return move png
+        }
+        let clips = bank.clips()
+        let report = "WPAP 240x24\n"
+        for i in 0u32..postscene.EFFECT_COUNT.to_u32() {
+            let .Some(name) = postscene.effect_name(i) else { fail Problem { message: "missing effect name" } }
+            report.push("$name ${clips[i.to_u64()].len()} samples\n")
+        }
+        return std.bytes.of_str(report)
+    }
+    if op == "set-atlas" && args.len == 3 {
+        let bank = load_assets(args[1])?
+        if !bank.replace_png(read(args[2], postscene.MAX_ASSET_BYTES)?) {
+            fail Problem { message: "expected a 240x24 PNG" }
+        }
+        return bank.encode()
+    }
+    if (op == "effect" && args.len == 3) || (op == "set-effect" && args.len == 4) {
+        let .Some(index) = postscene.effect_index(args[2])
+            else { fail Problem { message: "unknown effect ${args[2]}" } }
+        let bank = load_assets(args[1])?
+        if op == "effect" {
+            let .Some(wav) = bank.wav(index) else { fail Problem { message: "cannot encode WAV" } }
+            return move wav
+        }
+        if !bank.replace_wav(index, read(args[3], postscene.MAX_ASSET_BYTES)?) {
+            fail Problem { message: "expected mono 48 kHz PCM16 WAV, 1 to ${postscene.MAX_EFFECT_SAMPLES} samples" }
+        }
+        return bank.encode()
+    }
+    fail Problem { message: "unknown command or arguments. Run post --help for usage." }
+}
+
+priv fn media(args: [str], path: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if (args.len == 3 || args.len == 4) && args[0] == "frame" {
+        let a = source(args[1], optional_inputs(args[3..])?)?
+        let boundary = number(args[2], "boundary")?
+        let scene = if path == "" { postscene.Scene.new() } else { load_assets(path)?.scene() }
+        return frame(a.run, boundary, scene)?
+    }
+    if (args.len == 2 || args.len == 3) && args[0] == "audio" {
+        let a = source(args[1], optional_inputs(args[2..])?)?
+        if a.run.end() == 0 { fail Problem { message: "audio requires at least one played tick" } }
+        let mixed = if path == "" { postscene.replay_audio(a.run) } else { load_assets(path)?.replay_audio(a.run) }
+        let .Some(samples) = mixed else { fail Problem { message: "cannot mix all replay effects" } }
+        let .Some(wav) = sound.stereo_wav(samples) else { fail Problem { message: "cannot encode WAV" } }
+        return move wav
+    }
+    fail Problem { message: "unknown command or arguments. Run post --help for usage." }
 }
 
 priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
@@ -289,6 +356,16 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
   post audio MAP [INPUTS]
   post audio ROUTE
   post sound INDEX
+  post pack [dusk]
+  post check-assets PACK
+  post atlas PACK
+  post effect PACK NAME
+  post set-atlas PACK SHEET.png
+  post set-effect PACK NAME SOUND.wav
+  post --assets PACK frame MAP BOUNDARY [INPUTS]
+  post --assets PACK frame ROUTE BOUNDARY
+  post --assets PACK audio MAP [INPUTS]
+  post --assets PACK audio ROUTE
   post compare ORIGINAL TRIAL [INPUTS [TRIAL_INPUTS]]
   post compare ORIGINAL_ROUTE TRIAL_ROUTE
 
@@ -297,6 +374,8 @@ grace 0-120, buffer 0-120. Routes contain their own inputs and rules.
 Paint, input and take write a complete route when given one.
 Explain reports one played tick as JSON, from boundary TICK to TICK+1.
 Audio writes a stereo WAV of all played ticks and their effect tails.
+Pack and set commands write a complete WPAP. Redirect to a new file.
+Effect names are jump, stamp, fall, delivery and tile.
 Run without arguments to check a repair. Redirect maps, routes, recordings,
 PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
 2 for right and 4 for jump. In HELD the jump bit means the button is down.
@@ -308,14 +387,13 @@ PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
             else { fail Problem { message: "invalid generated map" } }
         return run.map().serialize()
     }
-    if (args.len() == 2 || args.len() == 3) && args[0] == "audio" {
-        let a = source(args[1], optional_inputs(args[2..])?)?
-        if a.run.end() == 0 { fail Problem { message: "audio requires at least one played tick" } }
-        let .Some(samples) = postscene.replay_audio(a.run)
-            else { fail Problem { message: "cannot mix all replay effects" } }
-        let .Some(wav) = sound.stereo_wav(samples) else { fail Problem { message: "cannot encode WAV" } }
-        return move wav
+    if args[0] == "--assets" {
+        if args.len < 3 || args[1] == "" || args[1].starts_with("--") {
+            fail Problem { message: "expected --assets PACK followed by frame or audio" }
+        }
+        return media(args[2..], args[1])?
     }
+    if args[0] == "frame" || args[0] == "audio" { return media(args, "")? }
     if args.len() == 2 && args[0] == "sound" {
         let index = number(args[1], "effect")?
         let bank = postscene.clips()
@@ -348,7 +426,7 @@ PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
         return std.bytes.of_str("${compare(a.run, b.run)}\n")
     }
     if (args.len() == 3 || args.len() == 4) &&
-       (args[0] == "inspect" || args[0] == "frame" || args[0] == "explain") {
+       (args[0] == "inspect" || args[0] == "explain") {
         let tape = optional_inputs(args[3..])?
         let a = source(args[1], tape)?
         if args[0] == "explain" {
@@ -358,10 +436,9 @@ PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
             return std.bytes.of_str("$report\n")
         }
         let boundary = number(args[2], "boundary")?
-        if args[0] == "frame" { return frame(a.run, boundary)? }
         return std.bytes.of_str("${inspect(a.run, boundary)?}\n")
     }
-    fail Problem { message: "unknown command or arguments. Run post --help for usage." }
+    asset_command(args)?
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

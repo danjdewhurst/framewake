@@ -8,10 +8,11 @@ import shutil
 import subprocess
 import tempfile
 import wave
+import zlib
 
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGES = ["engine", "sound", "desktop", "draw", "starter/game", "starter/scene",
+PACKAGES = ["engine", "sound", "desktop", "draw", "assets", "starter/game", "starter/scene",
             "starter/play", "starter/headless", "windpost/game", "windpost/scene",
             "windpost/player", "windpost/headless",
             "crossing", "player", "tools"]
@@ -53,6 +54,33 @@ def exported(folder, game):
     else:
         data = command("./wake.bin", "audio", "route")
     return samples(data)
+
+
+def check_packs(folder, run, summary):
+    def post(*args):
+        return subprocess.check_output(["./post.bin", *args], cwd=folder, timeout=10)
+
+    (folder / "dusk.wpap").write_bytes(post("pack", "dusk"))
+    frames, tracks = [], []
+    capture = folder / "device.rgba"
+    for flags in ((), ("--assets", "dusk.wpap")):
+        capture.unlink(missing_ok=True)
+        result, pcm, _ = run(60, "--demo", *flags, CAPTURE="1")
+        assert result == summary
+        expected = samples(post(*flags, "audio", "edited"))
+        assert pcm == expected.ljust(len(pcm), b"\0")
+        tracks.append(pcm)
+
+        # draw.encode_png writes one IDAT chunk with filter zero on every row.
+        rgba = capture.read_bytes()
+        stride = 432 * 4
+        assert len(rgba) == 240 * stride
+        png = post(*flags, "frame", "edited", "0")
+        assert png[37:41] == b"IDAT"
+        rows = b"".join(b"\0" + rgba[i:i+stride] for i in range(0, len(rgba), stride))
+        assert zlib.decompress(png[41:-16]) == rows
+        frames.append(rgba)
+    assert frames[0] != frames[1] and tracks[0] != tracks[1]
 
 
 def busy_route(folder):
@@ -203,6 +231,7 @@ def check(folder, game):
     assert not any(reference[:first*BLOCK]) and any(reference[first*BLOCK:(first+1)*BLOCK])
     assert any(reference[(ticks-1)*BLOCK:ticks*BLOCK]) and any(reference[-2*BLOCK:])
     if game == "postplay":
+        check_packs(folder, run, summary)
         busy = busy_route(folder)
         result, pcm, _ = run(60, "--route", "busy", events="60:41,")
         assert b"boundary 10, stamps 10/" in result, result

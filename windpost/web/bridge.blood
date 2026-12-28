@@ -1,10 +1,11 @@
 namespace postweb
 
 // The host keeps one generation-checked handle for the instance's lifetime.
-// Only the workshop changes on open. The immutable scene survives every edit.
+// Opening a route changes only the workshop. Loading a pack changes only presentation.
 priv struct Session {
     work: windpost.Workshop
     live: Option<windpost.Take> = .None
+    art: postscene.Assets
     scene: postscene.Scene
 }
 
@@ -16,7 +17,26 @@ priv fn generated(seed: u64) -> Option<windpost.Workshop> {
 @export("post_new")
 pub fn new() -> u64 {
     let .Some(work) = generated(42) else { return 0 }
-    std.hot.box_new(Session { work: move work, scene: postscene.Scene.new() })
+    let .Some(art) = postscene.Assets.defaults() else { return 0 }
+    let scene = art.scene()
+    std.hot.box_new(Session { work: move work, art: move art, scene: move scene })
+}
+
+@export("post_assets")
+pub fn assets(id: u64, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    copy_bytes(s.art.encode(), mut out)
+}
+
+@export("post_load_assets")
+pub fn load_assets(id: u64, bytes: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    let .Some(next) = postscene.Assets.decode(bytes) else { return false }
+    s.scene = next.scene()
+    s.art = move next
+    true
 }
 
 // No operation on the committed workshop may invalidate a live fork.
@@ -331,11 +351,23 @@ pub fn advance(mut carry: [u64], nanos: u64) -> i32 {
     count.to_i32()
 }
 
+// Keep the original stateless export for hosts requesting the built-in bank.
 @export("post_sound")
 pub fn sound(index: u32, mut out: [i16]) -> i32 {
     let bank = postscene.clips()
     if index.to_u64() >= bank.len() { return -1 }
-    let clip = bank[index.to_u64()].view_of()
+    copy_sound(bank[index.to_u64()], mut out)
+}
+
+@export("post_session_sound")
+pub fn session_sound(id: u64, index: u32, mut out: [i16]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    let .Some(clip) = s.art.samples(index) else { return -1 }
+    copy_sound(clip, mut out)
+}
+
+priv fn copy_sound(clip: [i16], mut out: [i16]) -> i32 {
     if clip.len > out.len { return -1 }
     for i in 0..clip.len { out[i] = clip[i] }
     clip.len.to_i32()

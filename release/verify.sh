@@ -24,7 +24,7 @@ test -z "$(ls -A "$tmp/existing")"
     sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html "$package.tar.gz" firefly-assist.json | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
-        "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
+        "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,dusk.wpap,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
         "$package"/{grace.fwpr,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,logbook,movement.md,original.fwpr,original.fwtm,paddle.wav} \
         "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,thorn.png} \
         "$package"/{tidewatch-player,tidewatch.png,wake,windpost-player} |
@@ -159,9 +159,9 @@ for (const args of [[], ["--replay", "glide.json"]]) {
 
 // Each of these terminal effects plays alone. Compare both channels to
 // the entire browser clip, including its tail after the last input.
-function checkAudio(tool, file, tick, clip, tailTicks = 0) {
+function checkAudio(tool, file, tick, clip, tailTicks = 0, flags = []) {
     const mode = tool === "firefly" ? "--audio" : "audio"
-    const result = spawnSync("./" + tool, [mode, file], {cwd: pkg, timeout: 15000})
+    const result = spawnSync("./" + tool, [...flags, mode, file], {cwd: pkg, timeout: 15000})
     assert.equal(result.status, 0, result.stderr?.toString())
     const wav = result.stdout
     const start = tick * 800
@@ -234,6 +234,16 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost",
         assert.deepEqual(game.rules(1), {...game.rules(0), grace: 5})
         assert.equal(game.state(1, 583).collected, 63)
         checkAudio("post", "original.fwpr", 59, game.sound(2))
+        const defaults = spawnSync("./post", ["pack"], eventOptions)
+        assert.equal(defaults.status, 0, defaults.stderr?.toString())
+        assert.deepEqual(Buffer.from(game.assets()), defaults.stdout)
+        const dusk = readFileSync(pkg + "/dusk.wpap")
+        assert(game.loadAssets(dusk))
+        assert(!game.loadAssets(readFileSync(pkg + "/default.twap")))
+        assert.deepEqual(Buffer.from(game.assets()), dusk)
+        assert.deepEqual(Buffer.from(game.route(0)), route)
+        assert.deepEqual(Buffer.from(game.route(1)), grace)
+        checkAudio("post", "original.fwpr", 59, game.sound(2), 0, ["--assets", "dusk.wpap"])
         checkExplanations("post", "original.fwpr", tick => game.explain(0, tick),
                           46, 51, 60, "Status.Fell", false)
         checkExplanations("post", "grace.fwpr", tick => game.explain(1, tick),
@@ -424,6 +434,9 @@ PY
     blood build postplay.main --release -o target/windpost-player
     target/post generate 42 | cmp "$pkg/original.fwtm" -
     target/post demo | cmp "$pkg/demo.keys" -
+    target/post pack | cmp <("$pkg/post" pack) -
+    target/post pack dusk | cmp "$pkg/dusk.wpap" -
+    node windpost/web/build.mjs "$tmp/dusk.html" "$pkg/dusk.wpap"
     target/post frame "$pkg/repaired.fwtm" 58 "$pkg/demo.keys" | cmp "$pkg/jump.png" -
     target/windpost-player --demo --at 52 --boxes --png > "$tmp/airborne.png"
     "$pkg/windpost-player" --demo --at 52 --boxes --png | cmp "$tmp/airborne.png" -
@@ -460,6 +473,17 @@ timeout 15 ./windpost-player --help | grep -F 'usage: windpost-player '
 timeout 15 ./post generate 42 | cmp original.fwtm -
 timeout 15 ./post paint original.fwtm 9 10 1 | cmp repaired.fwtm -
 timeout 15 ./post demo | cmp demo.keys -
+timeout 15 ./post pack dusk | cmp dusk.wpap -
+timeout 15 ./post pack > "$tmp/day.wpap"
+timeout 15 ./post atlas dusk.wpap > "$tmp/dusk.png"
+timeout 15 ./post set-atlas "$tmp/day.wpap" "$tmp/dusk.png" > "$tmp/plum.wpap"
+timeout 15 ./post effect dusk.wpap fall > "$tmp/dusk.wav"
+timeout 15 ./post set-effect "$tmp/plum.wpap" fall "$tmp/dusk.wav" > "$tmp/trial.wpap"
+timeout 15 ./post --assets "$tmp/trial.wpap" audio original.fwpr > "$tmp/fall.wav"
+timeout 15 ./post --assets dusk.wpap audio original.fwpr | cmp "$tmp/fall.wav" -
+timeout 15 ./post --assets "$tmp/trial.wpap" frame repaired.fwtm 58 demo.keys > "$tmp/plum.png"
+timeout 15 ./post --assets dusk.wpap frame repaired.fwtm 58 demo.keys | cmp "$tmp/plum.png" -
+if cmp -s jump.png "$tmp/plum.png"; then echo "Courier did not change" >&2; exit 1; fi
 generated="$tmp/fresh route/target/post"
 for tool in ./post "$generated"; do
     timeout 15 "$tool" route original.fwtm demo.keys | cmp original.fwpr -
@@ -519,9 +543,13 @@ if cmp -s "$tmp/original.fwpr.png" "$tmp/grace.fwpr.png"; then
 fi
 timeout 15 ./windpost-player --map original.fwtm --replay demo.keys --at 47 --boxes --png | cmp "$docs/windpost-grace.png" -
 timeout 15 ./windpost-player --demo --at 52 --boxes --png | cmp "$docs/windpost-jump.png" -
+timeout 15 ./windpost-player --assets dusk.wpap --demo --at 52 --boxes --png > "$tmp/dusk-player.png"
+timeout 15 "$tmp/fresh route/target/windpost-player" --assets dusk.wpap --demo --at 52 --boxes --png | cmp "$tmp/dusk-player.png" -
+if cmp -s "$docs/windpost-jump.png" "$tmp/dusk-player.png"; then echo "Player ignored Dusk" >&2; exit 1; fi
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 timeout 15 "$tmp/moteplay" --smoke --png | cmp "$docs/mote-finish.png" -
 timeout 15 ./windpost-player --smoke --record | cmp demo.keys -
+timeout 15 ./windpost-player --assets dusk.wpap --smoke --record | cmp demo.keys -
 timeout 15 ./crossing-player --demo
 timeout 15 ./tidewatch-player --smoke
 timeout 15 ./firefly-player --smoke --png | cmp "$docs/firefly.png" -

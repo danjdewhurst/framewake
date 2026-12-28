@@ -295,3 +295,31 @@ if [ -c /dev/full ] && [ -w /dev/full ]; then
     [ "$status" -eq 2 ]
     grep -q 'stdout write failed' "$tmp/err"
 fi
+
+bank=$tmp/bank
+success pack >"$bank"
+success check-assets "$bank" >"$report"
+printf 'WPAP 240x24\njump 11040 samples\nstamp 3840 samples\nfall 22080 samples\ndelivery 24960 samples\ntile 4800 samples\n' | cmp - "$report"
+success atlas "$bank" >"$tmp/sheet"
+matches "$bank" set-atlas "$bank" "$tmp/sheet"
+index=0
+for name in jump stamp fall delivery tile; do
+    success sound "$index" >"$tmp/clip"
+    matches "$tmp/clip" effect "$bank" "$name"
+    matches "$bank" set-effect "$bank" "$name" "$tmp/clip"
+    index=$((index+1))
+done
+mkfifo "$tmp/pipe"
+reject check-assets "$tmp/pipe"
+reject set-atlas "$bank" "$tmp/pipe"
+reject set-effect "$bank" jump "$tmp/pipe"
+reject set-effect "$bank" jump "$tmp/fall.wav" # stereo replay
+reject set-atlas "$bank" "$tmp/jump" # full frame
+reject effect "$bank" Jump
+reject pack extra
+reject --assets "$bank" sound 0
+reject --assets "$bank" --assets "$bank" audio "$original"
+reject --assets "$bank" frame "$trial" 52 "$keys"
+reject --assets "$bank" audio "$trial" "$keys"
+reject --assets "$original" frame "$trial" 52
+reject --assets "" audio "$trial"

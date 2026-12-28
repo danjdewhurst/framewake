@@ -75,6 +75,12 @@ It checks the first difference, the number of changed poses and the final
 outcomes. It compares the jump image and two paused views with the reference
 images. The player must also reproduce `demo.keys` from SDL events.
 
+The packaged and generated tools must rebuild `dusk.wpap`. The browser
+module must retain both routes across the swap and keep the pack after
+rejecting a Tidewatch file. The verifier checks the exported fall against
+the module's samples, imports the PNG and WAV into the daytime pack,
+and checks the resulting frame, audio and recorded SDL inputs.
+
 The builder runs `post route original.fwtm demo.keys` to make `original.fwpr`
 and `post tune original.fwpr grace 5` to make `grace.fwpr`. Verification
 regenerates both files, extracts the map and full recording and checks

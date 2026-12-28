@@ -5,6 +5,7 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
 import {inflateSync} from "node:zlib"
+import {customPack} from "./test_pack.mjs"
 import {createWorkshop, WIDTH, HEIGHT, SAMPLE_RATE} from "./engine.mjs"
 
 const post = process.argv[2]
@@ -15,8 +16,7 @@ const status = ["Running", "Delivered", "Fell", "Late"]
 let poses = 0, frames = 0, samples = 0
 
 // draw.encode_png emits RGBA8 rows with filter zero.
-function frame(side, tick, source, ...inputs) {
-    const png = native("frame", source, tick, ...inputs)
+function frame(side, tick, png) {
     assert.equal(png.toString("hex", 0, 16), "89504e470d0a1a0a0000000d49484452")
     assert.equal(png.readUInt32BE(16), WIDTH)
     assert.equal(png.readUInt32BE(20), HEIGHT)
@@ -38,6 +38,7 @@ function frame(side, tick, source, ...inputs) {
             `RGBA mismatch on side ${side} at boundary ${tick}, row ${y}`)
     }
     ++frames
+    return pixels
 }
 
 function compare(side, map, keys, end, ticks) {
@@ -64,11 +65,10 @@ grace ${s.grace}, buffer ${s.buffer}, facing ${s.left ? "left" : "right"}, stamp
         previous = mask
         ++poses
     }
-    for (const tick of ticks) frame(side, tick, map, keys)
+    for (const tick of ticks) frame(side, tick, native("frame", map, tick, keys))
 }
 
-for (let i = 0; i < 5; ++i) {
-    const wav = native("sound", i)
+function sound(i, wav) {
     assert.equal(wav.toString("ascii", 8, 16), "WAVEfmt ")
     assert.equal(wav.readUInt16LE(20), 1)
     assert.equal(wav.readUInt16LE(22), 1)
@@ -81,7 +81,11 @@ for (let i = 0; i < 5; ++i) {
     for (let j = 0; j < pcm.length; ++j)
         assert.equal(pcm[j] * 32768, wav.readInt16LE(44 + j * 2), `Clip ${i}, sample ${j}`)
     samples += pcm.length
+    return pcm
 }
+
+const effects = ["jump", "stamp", "fall", "delivery", "tile"]
+const defaults = effects.map((_, i) => sound(i, native("sound", i)))
 
 const dir = mkdtempSync(join(tmpdir(), "windpost-parity-"))
 function save(name, bytes) {
@@ -147,7 +151,30 @@ function routes(map, keys, held) {
     assert.ok(w.loadRoute(high))
     assert.deepEqual(Buffer.from(w.route(1)), high)
     assert.ok(w.state(1, 57).y < 0)
-    frame(1, 57, save("high.fwpr", high))
+    frame(1, 57, native("frame", save("high.fwpr", high), 57))
+
+    // Compare the falling courier at two positions on the same saved route.
+    const before = [55, 58].map(tick => ({
+        tick, pixels: frame(0, tick, native("frame", original, tick)),
+        state: w.state(0, tick), report: explain(0, original, tick)
+    }))
+    assert.deepEqual(Buffer.from(w.assets()), native("pack"))
+    const edited = customPack(w)
+    const pack = save("edited.wpap", edited)
+    assert.ok(w.loadAssets(edited))
+    for (const {tick, pixels, state, report} of before) {
+        const png = native("--assets", pack, "frame", original, tick)
+        assert.ok(!frame(0, tick, png).equals(pixels), `Unchanged courier at boundary ${tick}`)
+        assert.deepEqual(w.state(0, tick), state)
+        assert.deepEqual(explain(0, original, tick), report)
+    }
+    effects.forEach((name, i) => {
+        const pcm = sound(i, native("effect", pack, name))
+        assert.equal(pcm.length, 24960)
+        assert.notDeepEqual(pcm, defaults[i], `Unchanged ${name} effect`)
+    })
+    assert.deepEqual(Buffer.from(w.route(0)), fall)
+    assert.deepEqual(Buffer.from(w.route(1)), high)
 }
 
 try {
@@ -185,7 +212,7 @@ try {
     compare(2, original, live, 55, [55])
     assert.ok(w.finish(true))
     assert.deepEqual(Buffer.from(w.keys(1)), readFileSync(live).subarray(0, -1))
-    frame(1, 55, original, live)
+    frame(1, 55, native("frame", original, 55, live))
     routes(original, demo, held)
 } finally {
     rmSync(dir, {recursive: true, force: true})

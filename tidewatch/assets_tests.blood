@@ -12,6 +12,9 @@ priv fn check_views(a: Assets) {
 test "default pack preserves the generated atlas and every sample through both formats" {
     let .Some(a) = Assets.defaults() else { assert false; return }
     let bytes = a.encode()
+    // Fingerprint the released 0.20.0 default.twap independently of our decoder.
+    assert bytes.len() == 202028
+    assert std.hash.crc32(bytes[..bytes.len() - 4]) == 0x19c7ebd2
     let .Some(b) = Assets.decode(bytes) else { assert false; return }
     assert b.encode() == bytes
     let sheet = Vec.filled(ATLAS_PIXELS, 0u32)
@@ -178,4 +181,18 @@ test "import limits include metadata even when the decoded assets fit" {
     assert draw.decode_png(large_png, ATLAS_PIXELS) is .Some
     assert sound.decode_wav(large_wav, MAX_EFFECT_SAMPLES) is .Some
     assert !a.replace_png(large_png) && !a.replace_wav(1, large_wav)
+}
+
+test "TWAP remains specific to Tidewatch even for another game with the same layout" {
+    let .Some(f) = assets.Format.new(b"TEST", 96, 96, 6) else { assert false; return }
+    assert f.max_pack_bytes() == MAX_PACK_BYTES
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let bytes = a.encode()
+    assert assets.Pack.decode(f, bytes) is .None
+    let other = std.bytes.Bytes.new()
+    other.push_str("TEST")
+    other.push_bytes(bytes[4..bytes.len() - 4])
+    let valid = with_crc(other.view_of())
+    assert assets.Pack.decode(f, valid) is .Some
+    assert Assets.decode(valid) is .None
 }

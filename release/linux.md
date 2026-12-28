@@ -222,6 +222,32 @@ Use the name your browser gave the file.
 **Map** and **Recording** omit movement rules. The player uses the default
 rules when you pass those separate files with `--map` and `--replay`.
 
+### Try the Dusk pack
+
+Run the same jump with a plum cap and quieter sound effects. Omit
+`--assets` to restore the original art and sound. A route and a pack
+are separate files. The same pack applies to both sides of a comparison.
+
+```sh
+./windpost-player --assets dusk.wpap --route grace.fwpr --at 52
+./post check-assets dusk.wpap
+art=$(mktemp -d) || exit 1
+./post --assets dusk.wpap frame grace.fwpr 52 > "${art:?}/jump.png"
+./post --assets dusk.wpap audio grace.fwpr > "${art:?}/delivery.wav"
+./post pack > "${art:?}/day.wpap"
+./post atlas dusk.wpap > "${art:?}/sheet.png"
+./post effect dusk.wpap jump > "${art:?}/leap.wav"
+./post set-atlas "$art/day.wpap" "$art/sheet.png" > "${art:?}/plum.wpap"
+./post set-effect "$art/plum.wpap" jump "$art/leap.wav" > "${art:?}/mine.wpap"
+./windpost-player --assets "$art/mine.wpap" --route grace.fwpr
+```
+
+The last pack uses the Dusk sheet and jump with four daytime effects.
+Keep the ten 24 × 24 cells in a single 240 × 24 RGB8 or RGBA8 PNG.
+Use mono 48 kHz PCM16 WAV files with up to 24,960 samples. Limit each
+file to 1 MiB. Write each pack to a fresh path. The shell clears an
+existing output file before `post` checks the inputs.
+
 ## Crossing
 
 Run `./crossing-player`. Move with A/D or the arrow keys. Tap Space to jump

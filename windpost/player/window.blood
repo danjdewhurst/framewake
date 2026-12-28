@@ -57,8 +57,7 @@ fn draw_player(p: Player, scene: postscene.Scene, mut pixels: [u32]) -> bool {
     view.label(mut pixels, framewake.Vec2 { x: 364, y: y+6 }, condition(pose), 1, draw.rgba(255, 207, 69, 255))
 }
 
-fn snapshot(p: Player) -> Option<Vec<u8>> {
-    let scene = postscene.Scene.new()
+fn snapshot(p: Player, scene: postscene.Scene) -> Option<Vec<u8>> {
     let pixels = Vec.filled<u32>((postscene.WIDTH*postscene.HEIGHT).to_u64(), 0)
     if !draw_player(p, scene, mut pixels) { return .None }
     draw.encode_png(postscene.WIDTH, postscene.HEIGHT, pixels)
@@ -74,16 +73,15 @@ priv fn smoke_input(p: Player) -> bool needs { desktop.Host } {
     true
 }
 
-fn window(mut p: Player) -> bool needs { desktop.Host, std.sys.Stdio } {
+fn window(mut p: Player, bank: postscene.Assets) -> bool needs { desktop.Host, std.sys.Stdio } {
     let device = desktop.Host.open(c"Windpost", postscene.WIDTH, postscene.HEIGHT)
     if device < 0 { return false }
     defer desktop.Host.close()
     let smoke = p.mode == .Smoke
     let audio = device == 1
     if smoke && !audio { return false }
-    let clips = postscene.clips()
-    let track = desktop.Track.new(clips, postscene.VOICES)
-    let scene = postscene.Scene.new()
+    let track = desktop.Track.new(bank.clips(), bank.voices())
+    let scene = bank.scene()
     let pixels = Vec.filled<u32>((postscene.WIDTH*postscene.HEIGHT).to_u64(), 0)
     let previous = desktop.Host.now()
     let delivered: Option<u64> = .None

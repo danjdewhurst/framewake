@@ -92,3 +92,14 @@ usage_error --demo --replay "$tmp/bad"
 usage_error --route "$tmp/demo.fwpr" --map "$tmp/map"
 usage_error --route "$tmp/demo.fwpr" --record --save-route
 usage_error --route "$tmp/demo.fwpr" --at 0 --save-route --png
+
+usage_error --assets
+usage_error --assets ""
+usage_error --assets --demo
+usage_error --assets a --assets b
+for file in bad demo.fwpr pipe; do
+    reject --assets "$tmp/$file" --smoke
+    grep -q '^windpost-player: invalid WPAP' "$tmp/err"
+    reject --demo --at 52 --png --assets "$tmp/$file"
+    grep -q '^windpost-player: invalid WPAP' "$tmp/err"
+done

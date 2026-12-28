@@ -3,7 +3,9 @@
 from base64 import b64encode
 import json
 from pathlib import Path
+from struct import pack
 from tempfile import TemporaryDirectory
+from zlib import crc32
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -602,6 +604,34 @@ def touch_and_layout(page, tape):
     page.context.close()
 
 
+def custom_workshop(page):
+    # A flat violet sheet and five one-sample effects. Exercise the real
+    # browser download and reopen path without requiring a native build.
+    header = pack("<4sIII5I", b"WPAP", 1, 240, 24, 1, 1, 1, 1, 1)
+    payload = header + bytes([152, 33, 211, 255]) * (240 * 24) + pack("<5h", 1, 2, 3, 4, 5)
+    encoded = b64encode(payload + pack("<I", crc32(payload))).decode()
+    sheet = json.dumps(encoded)
+    marker = 'id="assets">null</script>'
+    source = PAGE.read_text()
+    assert source.count(marker) == 1
+    day = save(page, "Image")
+    route = save(page, "Route")
+    with TemporaryDirectory() as tmp:
+        custom = Path(tmp) / "custom.html"
+        custom.write_text(source.replace(marker, f'id="assets">{sheet}</script>'))
+        page.goto(custom.as_uri())
+        expect(page.locator("#tick")).to_have_text("46")
+        frame = save(page, "Image")
+        assert frame != day
+        saved = Path(tmp) / "saved.html"
+        saved.write_bytes(save(page, "Page"))
+        page.goto(saved.as_uri())
+        expect(page.locator("#tick")).to_have_text("46")
+        assert page.locator("#assets").text_content() == sheet
+        assert save(page, "Image") == frame and save(page, "Route") == route
+    page.context.close()
+
+
 def actual_time(page):
     page.locator("#play").click()
     expect(page.locator("#tick")).to_have_text("60")
@@ -619,6 +649,7 @@ def main():
         movement(load(browser, errors), original, fixed, tape)
         playback(load(browser, errors), tape)
         touch_and_layout(load(browser, errors, touch=True), tape)
+        custom_workshop(load(browser, errors))
         actual_time(load(browser, errors, manual=False))
         browser.close()
     assert not errors, errors

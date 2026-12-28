@@ -1,12 +1,17 @@
 export const WIDTH = 432, HEIGHT = 240, CELL = 16, COLUMNS = 80, ROWS = 15, SCROLL = 848
 export const MAP_BYTES = 3636, LIMIT = 1800, SAMPLE_RATE = 48000
 export const ROUTE_LIMIT = 12 + MAP_BYTES + LIMIT
+export const MAX_PACK_BYTES = 272680
 const STATE_WORDS = 33
 
 // One instance owns one workshop. All transfers fit in the frame buffer.
 // Read views only after the Blood call, since memory growth detaches old views.
 export async function createWorkshop(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
+    // Older modules can still paint a frame, but cannot play the selected effects.
+    for (const name of ["post_assets", "post_load_assets", "post_session_sound"]) {
+        if (typeof api[name] !== "function") throw new Error("Rebuild Windpost WebAssembly. Missing " + name)
+    }
     api.__wasm_call_ctors()
     const id = api.post_new()
     const area = WIDTH * HEIGHT
@@ -130,6 +135,15 @@ export async function createWorkshop(wasm) {
             Uint8Array.prototype.set.call(pixels, bytes(area * 4))
             return pixels
         },
+        assets() {
+            const size = api.post_assets(id, scratch, MAX_PACK_BYTES)
+            if (!valid(size, MAX_PACK_BYTES) || !size) throw new Error("Cannot export Windpost assets.")
+            return bytes(size).slice()
+        },
+        loadAssets(data) {
+            const size = copy(data, MAX_PACK_BYTES)
+            return size > 0 && !!api.post_load_assets(id, scratch, size)
+        },
         brushes() {
             const count = 5 * CELL * CELL
             if (!api.post_brushes(scratch, count)) throw new Error("Cannot load brushes.")
@@ -137,7 +151,7 @@ export async function createWorkshop(wasm) {
         },
         sound(index) {
             if (!valid(index, 4)) throw new RangeError("Unknown sound.")
-            const size = api.post_sound(index, scratch, SAMPLE_RATE)
+            const size = api.post_session_sound(id, index, scratch, SAMPLE_RATE)
             if (size <= 0 || size > SAMPLE_RATE) throw new Error("Cannot load sound.")
             return Float32Array.from(new Int16Array(api.memory.buffer, scratch, size), x => x / 32768)
         }

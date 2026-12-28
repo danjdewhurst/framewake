@@ -1,0 +1,5 @@
+Package {
+    name: "assets"
+    deps: [Dep { name: "draw" }, Dep { name: "sound" }]
+    caps: []
+}

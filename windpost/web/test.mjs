@@ -1,6 +1,7 @@
 // node windpost/web/test.mjs
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
+import {customPack} from "./test_pack.mjs"
 import {createWorkshop, WIDTH, HEIGHT, SCROLL, MAP_BYTES, LIMIT, ROUTE_LIMIT} from "./engine.mjs"
 
 const wasm = readFileSync("target/windpost.wasm")
@@ -248,6 +249,54 @@ assert.ok(!w.undo() && !w.redo())
 assert.deepEqual(w.route(0), tuned)
 assert.deepEqual(w.route(1), tuned)
 assert.equal(w.state(0, 583).first, -1)
+
+// A presentation swap during a live recording preserves even the pending
+// input, fractional clock and redo branch. Compare every recorded boundary.
+{
+    const game = await createWorkshop(wasm)
+    const defaults = game.assets(), custom = customPack(game)
+    assert.equal(Buffer.from(defaults.subarray(0, 4)).toString(), "WPAP")
+    assert.ok(game.stroke(repair) && game.stroke(Uint8Array.of(1, 1, 5)) && game.undo())
+    assert.ok(game.take(51) && game.sample(6))
+    const snapshot = () => [0, 1, 2].map(side => [
+        game.route(side), Array.from({length: game.state(side, 0).end + 1}, (_, tick) => game.state(side, tick))
+    ])
+    const before = snapshot()
+    const falling = game.paint(0, 58, 0), rising = game.paint(1, 58, 0), ghost = game.paint(1, 58, 0, 4)
+    assert.equal(game.ticks(16666666), 0)
+    const input = custom.slice()
+    assert.ok(game.loadAssets(input))
+    input.fill(0)
+    game.assets().fill(0)
+    assert.deepEqual(game.assets(), custom)
+    assert.deepEqual(snapshot(), before)
+    const edited = game.paint(0, 58, 0)
+    assert.notDeepEqual(edited, falling)
+    assert.deepEqual([...edited.slice((214 * WIDTH + 160) * 4, (214 * WIDTH + 161) * 4)], [255, 0, 255, 255])
+    assert.deepEqual(game.paint(1, 58, 0), rising)
+    assert.notDeepEqual(game.paint(1, 58, 0, 4), ghost)
+    const bad = custom.slice()
+    bad[bad.length - 1] ^= 1
+    for (const data of [bad, customPack(game, "TWAP"), custom.subarray(0, -1), new Uint8Array(custom.length + 1),
+        detached, null, [], new Uint16Array(custom.buffer), new Uint8Array()]) {
+        assert.equal(game.loadAssets(data), false)
+    }
+    assert.deepEqual(game.assets(), custom)
+    assert.deepEqual(game.paint(0, 58, 0), edited)
+    for (let i = 0; i < 5; ++i) {
+        const samples = game.sound(i)
+        assert.equal(samples.length, 24960)
+        assert.equal(samples[0] * 32768, -100 - i)
+    }
+    assert.deepEqual(snapshot(), before)
+    assert.equal(game.ticks(1), 1)
+    assert.ok(game.step() && game.state(2, 52).jumped && game.finish(false) && game.redo())
+    assert.ok(game.seed(42n) && game.open(original, demo) && game.openRoute(baseline) && game.loadRoute(tuned))
+    assert.deepEqual(game.assets(), custom)
+    assert.ok(game.loadAssets(defaults))
+    assert.deepEqual(game.paint(0, 58, 0), falling)
+    assert.deepEqual(game.sound(3), sound)
+}
 
 // Leave one write available and a redo entry. A multi-cell import cannot fit.
 for (let i = 0; i < 7; ++i) {
