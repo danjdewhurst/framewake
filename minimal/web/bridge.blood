@@ -74,6 +74,10 @@ pub fn max_bytes() -> u32 { motetape.MAX_BYTES.to_u32() }
 
 priv fn write_tape(move encoded: Option<Vec<u8>>, mut out: [u8]) -> i32 {
     let .Some(bytes) = encoded else { return -3 }
+    write_bytes(bytes, mut out)
+}
+
+priv fn write_bytes(bytes: [u8], mut out: [u8]) -> i32 {
     if bytes.len() > out.len() { return -1 }
     for i in 0u64..bytes.len() { out[i] = bytes[i] }
     bytes.len().to_i32()
@@ -198,6 +202,19 @@ pub fn inspect(id: u64, boundary: u32, mut out: [u64]) -> bool {
     sample(c.original, at, mut out[..10])
     sample(c.replay, at, mut out[10..])
     true
+}
+
+// Replay the original inputs only on request. A replay that ended early
+// still has evidence on the original side.
+@export("mote_explain")
+pub fn explain(id: u64, boundary: u32, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    let .Some(c) = s.comparison else { return -1 }
+    let .Some(report) = c.original.explain(boundary.to_u64()) else { return -1 }
+    let json = report.json()
+    let bytes: [u8] = json
+    write_bytes(bytes, mut out)
 }
 
 @export("mote_recording_paint")

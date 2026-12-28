@@ -126,6 +126,7 @@ const historical = Uint8Array.of(
 )
 const reader = await createMote(wasm)
 assert.throws(() => reader.inspect(0))
+assert.throws(() => reader.explain(0), RangeError)
 assert.throws(() => reader.recordingPixels("original", 0))
 assert.throws(() => reader.save("replay"))
 reader.event(79)
@@ -146,6 +147,18 @@ assert.deepEqual(reader.inspect(0), {
 assert.deepEqual(reader.inspect(1), {
     boundary: 1, original: report.original, replay: report.replay, input: null, replay_input: null
 })
+const spawn = reader.explain(report.first)
+assert.deepEqual(spawn, {
+    boundary: 0, original_before: null, original: {tick: 0, x: 319, y: 179, lit: 1},
+    input: null, replay_before: null, step: null, replay: reader.inspect(0).replay
+})
+const incoming = reader.explain(1)
+assert.deepEqual(incoming.original_before, spawn.original)
+assert.deepEqual(incoming.original, {tick: 1, x: 1, y: 0, lit: 5})
+assert.deepEqual(incoming.input, directions)
+assert.deepEqual(incoming.replay_before, spawn.replay)
+assert.deepEqual(incoming.step.requested, {x: -2, y: 2})
+assert.deepEqual(incoming.replay, report.replay)
 assert.deepEqual(reader.recordingPixels("replay", 0), initial)
 assert.notDeepEqual(reader.recordingPixels("original", 0), initial)
 const replay = reader.save("replay")
@@ -163,6 +176,7 @@ for (const bad of [new Uint8Array(), corrupt, historical.subarray(1), new Uint8A
     assert.throws(() => reader.open(bad), /Invalid .mote/)
 for (const bad of [-1, 2, 0.5, NaN, null, "0", 1n, 2 ** 32]) {
     assert.throws(() => reader.inspect(bad), RangeError)
+    assert.throws(() => reader.explain(bad), RangeError)
     assert.throws(() => reader.recordingPixels("original", bad), RangeError)
 }
 for (const side of [null, 1, "other", {}]) {
@@ -172,11 +186,13 @@ for (const side of [null, 1, "other", {}]) {
 assert.throws(() => reader.recordingPixels("live", 0), RangeError)
 assert.deepEqual(reader.save("original"), historical)
 assert.deepEqual(reader.save("replay"), replay)
+assert.deepEqual(reader.explain(1), incoming)
 assert.deepEqual(reader.state(), start)
 reader.advance(1)
 assert.deepEqual(reader.state(), {...start, tick: 1, x: 26})
 assert.equal(reader.open(replay).equal, true)
 assert.deepEqual(reader.save("original"), replay)
+assert.notDeepEqual(reader.explain(1), incoming)
 
 // The historical pose cannot leak into a new trial. Preserve the paused
 // player, both comparison exports and the last good trial on failed actions.
@@ -207,6 +223,7 @@ assert.deepEqual(trial.save("original"), historical)
 trial.event(512)
 assert.throws(() => trial.event(21))
 assert.throws(() => trial.finishTrial(false))
+assert.deepEqual(trial.explain(1), incoming)
 trial.advance(100)
 trial.event(82)
 trial.advance(17)
@@ -233,6 +250,11 @@ assert.equal(long.state().tick, 36000)
 const complete = long.save()
 assert.equal(complete.length, long.maxRecordingBytes)
 assert.equal(long.open(complete).compared_through, 36000)
+const last = long.explain(36000)
+assert.equal(last.replay.tick, 36000)
+const warmed = long.pixels().buffer
+for (let i = 0; i < 512; ++i) assert.equal(long.explain(i).boundary, i)
+assert.equal(long.pixels().buffer, warmed)
 long.advance(0)
 assert.equal(long.state().tick, 36004)
 assert.throws(() => long.save(), /recording limit/)
@@ -261,6 +283,7 @@ for (let i = 0; i < 6; ++i) {
     long.advance(17)
     long.event(513)
     assert.throws(() => long.finishTrial(true))
+    assert.deepEqual(long.explain(36000), last)
     assert.equal(long.inTrial(), true)
     long.finishTrial(false)
     assert.deepEqual(long.save(), empty)

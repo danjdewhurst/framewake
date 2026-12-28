@@ -7,14 +7,25 @@ import {tmpdir} from "node:os"
 import {basename, join, resolve} from "node:path"
 import {createMote} from "./engine.mjs"
 
-// Each boundary has one JSON line followed by a complete raw RGBA frame.
+// Prefix the demo with a historical tape whose hero never moved. Today's
+// replay diverges on the first step and wins two ticks before the file ends.
+// Each demo boundary has one JSON line followed by a complete raw RGBA frame.
 const oracle = `namespace oracle
 
 pub fn main() -> u8 {
     let s = mote.start()
     let pixels = Vec.filled((mote.WIDTH * mote.HEIGHT).to_u64(), 0u32)
     let bytes = Vec.with_capacity<u8>(pixels.len() * 4)
+    let past = mote.start()
+    let old = motetape.Tape.new()
+    for i in 0u64..mote.DEMO_TICKS + 2 {
+        past.tick += 1
+        if !old.record(mote.demo(i), past) { return 1 }
+    }
+    let .Some(history) = old.encode() else { return 1 }
     provide { std.sys.SystemStdio } {
+        std.sys.Stdio.write_out("\${history.len()}\\n") ?? return 2
+        std.sys.Stdio.write_out(history) ?? return 2
         std.sys.Stdio.write_out("[\${mote.WIDTH},\${mote.HEIGHT},\${mote.DEMO_TICKS}]\\n") ?? return 2
         for tick in 0u64..=mote.DEMO_TICKS {
             let input = mote.demo(tick)
@@ -46,7 +57,7 @@ function nativeDemo(game) {
         writeFileSync(join(cwd, "oracle/package.blood"), `Package {
     name: "oracle"
     entry: "oracle.main"
-    deps: [Dep { name: "mote" }, Dep { name: "motescene" }]
+    deps: [Dep { name: "mote" }, Dep { name: "motescene" }, Dep { name: "motetape" }]
     caps: [.Stdio]
 }\n`)
         writeFileSync(join(cwd, "oracle/main.blood"), oracle)
@@ -71,6 +82,9 @@ function nativeDemo(game) {
                 if (boundary === null) continue
                 const args = ["--inspect", file, String(boundary)]
                 assert.deepEqual(game.inspect(boundary), JSON.parse(execFileSync(demo, args, options)))
+                const explanation = execFileSync(demo, ["--explain", file, String(boundary)], options)
+                assert.equal(JSON.stringify(game.explain(boundary)) + "\n", explanation.toString(),
+                    `Explanation at boundary ${boundary}`)
             }
             // The last shared input can precede a win in just one build.
             // Leave a distinct live flight so resetting to spawn cannot
@@ -103,11 +117,20 @@ function nativeDemo(game) {
                 game.event(21)
                 game.advance(0)
             }
+            return report
         }
         if (process.argv[2]) check(resolve(process.argv[2]))
-        check(path)
         const native = execFileSync("blood", ["run", "oracle.main", "--release"], options)
-        return {native, recording}
+        const start = native.indexOf(10) + 1
+        const end = start + Number(native.toString("ascii", 0, start - 1))
+        assert.ok(start > 0 && end > start && end < native.length)
+        const historical = join(dir, "historical.mote")
+        writeFileSync(historical, native.subarray(start, end))
+        const past = check(historical)
+        assert.equal(past.first, 1)
+        assert.equal(past.unmatched_original, 2)
+        check(path)
+        return {native: native.subarray(end), recording}
     } finally {
         rmSync(dir, {recursive: true, force: true})
     }

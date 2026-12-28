@@ -4,7 +4,7 @@ export async function createMote(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
     for (const name of [
         "mote_new", "mote_width", "mote_height", "mote_event", "mote_aim", "mote_advance",
-        "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_inspect",
+        "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_inspect", "mote_explain",
         "mote_recording_paint", "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"
     ])
         if (typeof api[name] !== "function") throw new Error("Rebuild mote.wasm before making the page.")
@@ -87,6 +87,13 @@ export async function createMote(wasm) {
                 boundary, original: observation(r, 1), replay: r[10] ? observation(r, 11) : null,
                 input: input(r, 0), replay_input: input(r, 10)
             }
+        },
+        explain(boundary) {
+            if (!validBoundary(boundary)) throw new RangeError("Missing Mote boundary.")
+            const size = api.mote_explain(id, boundary, file, maxRecordingBytes)
+            if (size <= 0 || size > maxRecordingBytes) throw new RangeError("Cannot explain this Mote boundary.")
+            const bytes = new Uint8Array(api.memory.buffer, file, size)
+            return JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes))
         },
         // Like pixels(), this RGBA view expires on the next call.
         recordingPixels(side, boundary) {
