@@ -543,6 +543,9 @@ if cmp -s "$tmp/original.fwpr.png" "$tmp/grace.fwpr.png"; then
 fi
 timeout 15 ./windpost-player --map original.fwtm --replay demo.keys --at 47 --boxes --png | cmp "$docs/windpost-grace.png" -
 timeout 15 ./windpost-player --demo --at 52 --boxes --png | cmp "$docs/windpost-jump.png" -
+timeout 15 ./windpost-player --assets dusk.wpap --demo --at 52 --boxes --png > "$tmp/dusk-player.png"
+timeout 15 "$tmp/fresh route/target/windpost-player" --assets dusk.wpap --demo --at 52 --boxes --png | cmp "$tmp/dusk-player.png" -
+if cmp -s "$docs/windpost-jump.png" "$tmp/dusk-player.png"; then echo "Player ignored Dusk" >&2; exit 1; fi
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 timeout 15 "$tmp/moteplay" --smoke --png | cmp "$docs/mote-finish.png" -
 timeout 15 ./windpost-player --smoke --record | cmp demo.keys -
