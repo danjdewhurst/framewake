@@ -295,7 +295,7 @@ body:has(#recorder[open]) { overflow: hidden }
     #recorder .fileBar { gap: 5px; flex-wrap: nowrap }
     #recorder .fileBar button { flex: 1 1 0; padding: 3px 4px; font-size: .83rem; line-height: 1.15 }
 }
-@media (min-width: 640px) and (max-height: 520px) {
+@media (min-width: 555px) and (max-height: 520px) {
     #pairLog[open] {
         display: grid;
         grid-template-columns: minmax(230px, 42%) minmax(0, 1fr);
@@ -334,9 +334,9 @@ body:has(#recorder[open]) { overflow: hidden }
 .lanes .direction { margin-bottom: 12px }
 .lanes button { margin-top: auto }
 .seek { margin: 20px 0 10px }
-#previous svg { transform: rotate(-90deg) }
-#next svg { transform: rotate(90deg) }
-#scrub { flex: 1; min-width: 0; height: 42px; cursor: pointer; accent-color: #8effdd }
+#previous svg, #pairPrevious svg { transform: rotate(-90deg) }
+#next svg, #pairNext svg { transform: rotate(90deg) }
+#scrub, #pairScrub { flex: 1; min-width: 0; height: 42px; cursor: pointer; accent-color: #8effdd }
 .boundary { justify-content: center; font-size: .95rem }
 .branch, .flightRow, .decide {
     display: flex;
@@ -360,7 +360,7 @@ body:has(#recorder[open]) { overflow: hidden }
     .launch { flex: 1 0 100%; justify-content: center }
     .branch { justify-content: center }
 }
-#at {
+#at, #pairAt {
     border: 2px solid #706097;
     border-radius: 7px;
     color: #fff4d5;
@@ -371,7 +371,7 @@ body:has(#recorder[open]) { overflow: hidden }
     font: 600 1rem/1 system-ui, sans-serif;
     text-align: center;
 }
-#recorder input:focus-visible { outline: 2px solid #92ffdf; outline-offset: 2px }
+#recorder input:focus-visible, #pairLog input:focus-visible { outline: 2px solid #92ffdf; outline-offset: 2px }
 .scope { text-align: center; margin-top: 14px; font-size: .84rem }
 @media (max-width: 500px) {
     #recorder { width: calc(100% - 16px); max-height: calc(100dvh - 16px); padding: 13px }
@@ -438,4 +438,67 @@ body:has(#recorder[open]) { overflow: hidden }
     #recorder.trying { padding: 9px 15px; max-height: calc(100dvh - 12px) }
     .flightRow { padding-block: 6px }
     #trial > p { margin: 8px 0 }
+}
+#pairReport, #pairViews { display: contents }
+#pairStep {
+    width: 100%;
+    margin-top: 14px;
+    color: #14283a;
+    border-color: #c7ffed;
+    background: #95f3d7;
+}
+#pairStep:hover { background: #bcffec }
+#pairLog:has(#pairReport[hidden]) { width: min(662px, 100% - 16px) }
+#pairProblem { margin-top: 12px; color: #ffcb99 }
+#right h3 { color: #89f4d0 }
+#right canvas { border-color: #6ab6ad }
+#pairViews .lanes h3 { line-height: 1.5 }
+#pairViews .position { max-width: 100%; white-space: pre-wrap }
+#pairViews .direction { margin: 4px 0 0; overflow-wrap: anywhere }
+#pairViews .seek { margin: 6px 0 }
+#pairStatus { font-size: .92rem; font-weight: 650; color: #ffdf99; text-align: center; margin-top: 12px }
+.pairJumps { display: flex; gap: 8px; justify-content: center }
+.pairJumps button {
+    flex: 1;
+    margin-top: 12px;
+    padding: 5px 8px;
+    font-size: .85rem;
+    line-height: 1.15;
+    color: #9ef2d8;
+    border-color: #648a91;
+}
+@media (max-width: 355px), (max-height: 520px) {
+    #pairStep, .pairJumps button, #pairStatus { margin-top: 8px }
+    .pairJumps button { font-size: .78rem; padding: 3px 5px }
+    #pairLog .scope { margin-top: 9px; font-size: .8rem }
+    #pairViews .direction, #pairViews .position, #pairViews h3, #pairStatus { font-size: .8rem }
+}
+@media (min-width: 555px) and (max-height: 520px) {
+    #pairReport > * { grid-column: 1 }
+    #pairLog:has(#pairReport[hidden]) { width: min(960px, 100% - 16px) }
+    #pairViews .lanes { grid-column: 2; grid-row: 1 / span 4; align-self: center }
+    #pairControls { grid-column: 1 }
+    #pairViews .lanes, #pairViews .seek, .pairJumps { gap: 6px }
+    #pairViews .scope { display: none }
+    #pairStatus { margin: 0 }
+    #pairViews .seek { margin: 3px 0 }
+}
+@media (max-width: 355px) {
+    #pairViews .scope { display: none }
+}
+@media (min-width: 555px) and (max-height: 355px) {
+    #pairLog { padding: 8px 10px; column-gap: 10px }
+    #pairTitle { font-size: 1rem }
+    #pairBack { padding-inline: 10px }
+    #pairLog .pairNames { margin: 5px 0 }
+    #pairLog .pairNames div { gap: 5px; font-size: .81rem }
+    #pairLog .pairNames div + div { margin-top: 2px }
+    #pairLog .pairNames b { width: 19px; height: 19px }
+    #pairControls { display: contents }
+    #pairControls > * { grid-column: 1 }
+    #pairLog:has(#pairReport[hidden]) #pairStep { grid-column: 2; grid-row: 5 / span 2; align-self: center }
+    #pairControls .boundary { gap: 5px; font-size: .8rem }
+    #pairControls .seek { margin: 0 }
+    #pairStep, .pairJumps button { margin-top: 5px }
+    .pairJumps button { font-size: .76rem; padding-inline: 3px }
 }

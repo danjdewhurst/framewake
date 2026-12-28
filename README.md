@@ -46,9 +46,9 @@ Both views draw the current pond. The log compares position and lit lanterns at 
 
 [Step details on a phone](docs/mote-step.png) · [Explain a step from the command line](minimal/README.md#explain-one-step)
 
-To compare two saved flights, open `far-lantern.mote`, choose **Save replay**, then choose **Compare file** and select the replay you saved. Both flights used the same controls through boundary 124. The lanterns differ there, and only the original continues to 126. During a trial, **Trial → Compare** compares the new route with the original.
+To compare two saved flights, open `far-lantern.mote`, choose **Save replay**, then choose **Compare file** and select the replay you saved. Choose **Step through**. At boundary 124 the spirit is at (272, 48) in both flights. The third lantern is lit only in the replay. Step back once to see where the flights agree. Only the original continues to 126. During a trial, **Trial → Compare** compares the new route with the original.
 
-[Compare saved flights](docs/mote-pair.png) · [Compare a trial](docs/mote-trial-diff.png) · [Read the report in a terminal](minimal/README.md#compare-two-recordings)
+[Compare saved flights](docs/mote-pair.png) · [Step through two flights](docs/mote-stored.png) · [Compare a trial](docs/mote-trial-diff.png) · [Read the report in a terminal](minimal/README.md#compare-two-recordings)
 
 ## Repair a route in Windpost
 
@@ -390,7 +390,7 @@ The goal is to make a bug in a running game easy to reproduce. If a character fa
 
 [Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. A recording alone cannot tell us which rules ran in the old build.
 
-Two saved flights can have different controls but identical movement. Mote now reports the first changed input separately from the first changed position or lantern. The next step is to follow both saved paths one boundary at a time and see where they meet again.
+Two saved flights can have different controls but identical movement. Mote can show both recorded paths one boundary at a time. The next step is to find where the paths meet again without stepping through a long recording by hand.
 
 ## Contributing
 

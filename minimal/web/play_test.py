@@ -214,7 +214,7 @@ def recordings(page, touch):
         expect(page.locator("#scrub")).to_have_value(str(value))
 
     def paintings():
-        return page.locator(".lanes canvas").evaluate_all("items => items.map(c => c.toDataURL())")
+        return page.locator("#recorder .lanes canvas").evaluate_all("items => items.map(c => c.toDataURL())")
 
     def fail_paint():
         page.evaluate("""() => {
@@ -263,6 +263,12 @@ def recordings(page, touch):
     expect(pair.locator("#pairSummary")).to_have_text("Flights match")
     expect(pair.locator("#inputs p")).to_have_text("No shared inputs")
     expect(pair.locator("#pairTail")).to_be_hidden()
+    press("pairStep")
+    expect(pair.locator("#pairAt")).to_have_value("0")
+    expect(pair.locator("#pairNext")).to_be_disabled()
+    expect(pair.locator("#pairPrevious")).to_be_disabled()
+    expect(pair.locator(".pairJumps button:visible")).to_have_count(0)
+    pair.locator("#pairBack").focus()
     back()
     press("closeRuns")
     press("resume")
@@ -311,11 +317,51 @@ def recordings(page, touch):
         for width, height in [(320, 568), (568, 320)]:
             page.set_viewport_size({"width": width, "height": height})
             assert pair.evaluate("el => el.scrollWidth <= el.clientWidth")
-            for item in ["#inputs p", "#observations p", ".scope", "#pairBack"]:
+            for item in ["#inputs p", "#observations p", "#pairReport .scope", "#pairBack"]:
                 row = pair.locator(item)
                 row.scroll_into_view_if_needed()
                 expect(row).to_be_in_viewport(ratio=1)
         page.set_viewport_size(size)
+    press("pairStep")
+    expect(pair.locator("#pairAt")).to_have_value("1")
+    expect(pair.locator("#pairStatus")).to_have_text("Same controls · observations differ")
+    expect(pair.locator(".position.changed")).to_have_text(["X 27 Y 132", "X 26 Y 132"])
+    assert pair.locator("#left canvas").evaluate("c => c.toDataURL()") != pair.locator("#right canvas").evaluate("c => c.toDataURL()")
+    press("toInput")
+    expect(pair.locator("#pairAt")).to_have_value("2")
+    expect(pair.locator("#pairStatus")).to_have_text("Controls differ · same observations")
+    expect(pair.locator(".direction.changed")).to_have_text(["In · right", "In · right + up + down"])
+    expect(pair.locator(".position.changed")).to_have_count(0)
+    assert pair.locator("#left canvas").evaluate("c => c.toDataURL()") == pair.locator("#right canvas").evaluate("c => c.toDataURL()")
+    if touch:
+        size = page.viewport_size
+        for width, height in [(320, 568), (568, 320)]:
+            page.set_viewport_size({"width": width, "height": height})
+            assert pair.evaluate("el => el.scrollWidth <= el.clientWidth")
+            for item in ["#left canvas", "#right .direction", "#pairScrub", "#toState", "#pairStep"]:
+                row = pair.locator(item)
+                row.scroll_into_view_if_needed()
+                expect(row).to_be_in_viewport(ratio=1)
+        page.set_viewport_size(size)
+    else:
+        pair.locator("#pairScrub").press("End")
+        expect(pair.locator("#pairAt")).to_have_value("3")
+        expect(pair.locator("#pairNext")).to_be_disabled()
+        pair.locator("#pairAt").fill("4")
+        pair.locator("#pairAt").press("Enter")
+        expect(pair.locator("#pairAt")).to_have_value("3")
+        pair.locator("#pairAt").fill("0")
+        pair.locator("#pairAt").press("Enter")
+        expect(pair.locator("#pairScrub")).to_have_value("0")
+        expect(pair.locator("#pairPrevious")).to_be_disabled()
+        expect(pair.locator(".direction")).to_have_text(["Start", "Start"])
+    press("toState")
+    press("pairPrevious")
+    expect(pair.locator("#pairAt")).to_have_value("0")
+    press("pairNext")
+    press("pairStep")
+    expect(pair.locator("#pairReport")).to_be_visible()
+    pair.locator("#pairBack").focus()
     back()
     load(bytes(other[:-1]), "compareFile")
     expect(page.locator("#runError")).to_be_visible()
@@ -337,7 +383,7 @@ def recordings(page, touch):
     assert save("saveReplay") == original
     press("next")
     position(2)
-    expect(page.locator(".lanes .changed")).to_have_count(0)
+    expect(page.locator("#recorder .lanes .changed")).to_have_count(0)
     at = page.locator("#at")
     at.fill("0")
     at.press("Enter")
@@ -468,6 +514,15 @@ def recordings(page, touch):
     expect(pair.locator("#inputs p")).to_have_text("First change at 2")
     expect(pair.locator("#observations p")).to_have_text("X first differs at 1 · 2 changed · last at 2")
     expect(pair.locator("#pairTail")).to_have_text("A only · boundary 3")
+    press("pairStep")
+    press("toTail")
+    expect(pair.locator("#pairAt")).to_have_value("3")
+    expect(pair.locator("#left canvas")).to_be_visible()
+    expect(pair.locator("#right canvas")).to_be_hidden()
+    expect(pair.locator("#pairStatus")).to_have_text("A only · no comparison")
+    press("pairPrevious")
+    expect(pair.locator("#right canvas")).to_be_visible()
+    pair.locator("#pairBack").focus()
     back("compareTrial")
     assert save("savePrevious") == original
     assert save("saveTrial") == fork
@@ -548,12 +603,12 @@ def recordings(page, touch):
     expect(page.locator("#take")).to_be_disabled()
     expect(page.locator("#replay canvas")).to_be_hidden()
     expect(page.locator("#replay .position")).to_have_text("Ended at 124")
-    expect(page.locator(".lanes .changed")).to_have_count(0)
+    expect(page.locator("#recorder .lanes .changed")).to_have_count(0)
     assert save("saveReplay") == demo
     press("jump")
     position(124)
     expect(page.locator("#replay canvas")).to_be_visible()
-    expect(page.locator(".lamplight.changed")).to_have_count(2)
+    expect(page.locator("#recorder .lamplight.changed")).to_have_count(2)
     press("previous")
     position(123)
     press("explain")

@@ -88,6 +88,7 @@ above and fly left for one step after boundary 123.
 ```sh
 blood run demo.main --release -- --retry original.mote 123 left > trial.mote
 blood run demo.main --release -- --diff original.mote trial.mote
+blood run demo.main --release -- --diff-at original.mote trial.mote 124
 ```
 
 The two histories share boundaries 0 through 124. Their incoming controls
@@ -115,6 +116,19 @@ this build would do with one recording, use `--compare` instead.
 In Blood, use `left.diff(right)` on two decoded tapes. In the browser
 module, `game.diff(left, right)` takes two `Uint8Array` recordings and
 returns the same report as the CLI. It leaves the active flight alone.
+
+Use `--diff-at` for one boundary. Each side has a saved `state` (tick, X,
+Y and lit bits) and the incoming `input`. At the start, both inputs and
+`input_equal` are null. Beyond one flight's end that side and both
+comparison flags are null. Beyond both ends the command fails. Check
+`input_equal` and `state_equal` separately. A match here says nothing
+about the rest of the recording.
+
+Use `left.diff_at(right, boundary)` in Blood. In the browser module,
+`game.openPair(left, right)` returns the summary and retains the decoded
+tapes. Call `game.pairAt(boundary)` for the same result as `--diff-at`.
+Copy the pixels returned by `game.pairPixels("left", boundary)` before
+asking for the right side. Call `game.closePair()` when finished.
 
 ## Explain one step
 
@@ -217,7 +231,7 @@ elapsed time. The same Blood player as the desktop game advances the pond.
 Both views draw the current pond. For example, if you move a lantern,
 the old and new images show its new location. The recorded position and
 lantern bits on the left still belong to the original game. Files from
-the browser work with `--compare`, `--diff`, `--inspect`, `--explain`, `--retry` and the SDL
+the browser work with `--compare`, `--diff`, `--diff-at`, `--inspect`, `--explain`, `--retry` and the SDL
 player's `--resume` on the command line.
 
 Choose **Step details** to see the input into this boundary, the two
@@ -230,8 +244,17 @@ save either flight.
 Choose **Compare file** and select a second recording. A is the
 original on the left, or the paused live flight if you chose **Live**.
 B is the file you just selected. This [comparison](#compare-two-recordings)
-reads both histories as saved. **Back** or Escape returns to the same
-boundary and view. The second file never replaces the first.
+reads both histories as saved. Choose **Step through** to see both
+recorded positions at the first change. Use the arrows or slider to
+move through the two flights, or enter a boundary number. **In** shows
+the controls that led into this boundary. The pictures use the current
+pond. A missing view means that flight ended earlier.
+
+The shortcuts jump to the first change in controls, the first change
+in position or lanterns, or the first boundary with only one flight.
+**Show summary** returns to the report. **Back** or Escape returns to
+the same boundary and view in the flight log. The second file never
+replaces the first.
 
 ## Take control of a replay
 
