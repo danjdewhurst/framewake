@@ -74,6 +74,29 @@ def check_routes(page, tmp):
         expect(page.locator("#guard")).to_have_text("Arrived")
 
 
+def check_mixed_input(page, tmp):
+    def orders():
+        return json.loads(export(page, "save", tmp / "mixed.json"))["orders"]
+
+    select(page, 0)
+    page.locator("[data-order=N]").click()
+    page.keyboard.press("Space")
+    assert orders() == "N."
+    page.locator("#undo").click()
+    page.keyboard.press("Space")
+    expect(page.locator("#count")).to_have_text("02")
+    assert orders() == "N."
+    page.locator("#undo").click()
+    page.locator("#redo").click()
+    page.keyboard.press("Space")
+    assert orders() == "N.."
+    north = page.locator("[data-order=N]")
+    north.focus()
+    page.keyboard.press("Space")
+    expect(north).to_be_focused()
+    assert orders() == "N..N"
+
+
 def check_recordings(page, tmp):
     def click(name):
         page.locator("#" + name).click()
@@ -151,12 +174,18 @@ def check_touch(page, size):
     page.locator("#log").tap()
     page.locator("#solution").tap()
     check_layout(page, size)
+    expect(page.locator("#mode")).to_be_visible()
+    expect(page.locator("#mode")).to_have_text("Replay")
+    badge = page.locator("#mode").bounding_box()
+    chart = page.locator("#view").bounding_box()
+    assert badge["x"] >= chart["x"] + chart["width"] or badge["y"] >= chart["y"] + chart["height"]
     page.locator("#pauseReplay").tap()
     page.locator("#seek").press("End")
     expect(page.locator("#count")).to_have_text("56")
     check_layout(page, size)
     page.locator("#leave").tap()
     expect(page.locator("#count")).to_have_text("00")
+    expect(page.locator("#mode")).to_have_text("Turn")
     page.locator("#help").tap()
     page.locator("#directions .primary").tap()
     expect(page.locator("#directions")).to_be_hidden()
@@ -181,6 +210,7 @@ def main():
 
         page = open_game((1280, 720), False)
         check_layout(page, (1280, 720))
+        check_mixed_input(page, Path(folder))
         check_routes(page, Path(folder))
         check_recordings(page, Path(folder))
         page.context.close()
@@ -189,6 +219,13 @@ def main():
                      (844, 390), (1024, 768)]:
             page = open_game(size, True)
             check_touch(page, size)
+            page.context.close()
+        for size in [(640, 280), (1280, 720)]:
+            page = open_game(size, False)
+            page.add_init_script("window.WebAssembly = undefined")
+            page.reload()
+            expect(page.locator("#startup")).to_be_in_viewport(ratio=1)
+            expect(page.locator("main")).to_be_hidden()
             page.context.close()
         assert not errors, errors
         print("Offline voyages, PNGs, keyboard, touch, resizing and replay passed in Chrome", browser.version)

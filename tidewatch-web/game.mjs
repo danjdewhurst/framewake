@@ -5,8 +5,6 @@ const two = n => String(n).padStart(2, "0")
 const openDialog = () => document.querySelector("dialog[open]")
 const reduced = matchMedia("(prefers-reduced-motion: reduce)")
 const canvas = byId("view")
-const context = canvas.getContext("2d", {alpha: false})
-const image = context.createImageData(WIDTH, HEIGHT)
 const controls = [...document.querySelectorAll("button[data-order]")]
 const lamps = [...byId("lights").querySelectorAll("svg")]
 
@@ -78,6 +76,8 @@ function audioBank(game) {
 }
 
 async function start() {
+    const context = canvas.getContext("2d", {alpha: false})
+    const image = context.createImageData(WIDTH, HEIGHT)
     const game = await createGame(Uint8Array.from(atob(byId("module").textContent), c => c.charCodeAt(0)))
     const sound = audioBank(game)
     const wins = new Set()
@@ -140,7 +140,9 @@ async function start() {
         for (const el of controls) el.disabled = status !== 0
         for (const id of ["log", "district"]) byId(id).disabled = !!replay
         byId("controls").hidden = !!replay
-        byId("badge").hidden = byId("replay").hidden = !replay
+        byId("replay").hidden = !replay
+        text("mode", replay ? "Replay" : "Turn")
+        byId("mode").classList.toggle("replaying", !!replay)
         byId("hint").hidden = true
         if (replay) {
             const b = byId("pauseReplay")
@@ -314,9 +316,17 @@ async function start() {
         finally { loading = false; main.inert = false; focusMap() }
     }
 
-    on("undo", () => history(-1))
-    on("redo", () => history(1))
-    for (const button of controls) button.onclick = () => move(button.dataset.order)
+    // A pointer click should leave Space available to wait. Keep focus on
+    // buttons activated with the keyboard so Tab navigation still works.
+    function action(button, run) {
+        button.onclick = event => {
+            if (event.detail) focusMap()
+            run()
+        }
+    }
+    action(byId("undo"), () => history(-1))
+    action(byId("redo"), () => history(1))
+    for (const button of controls) action(button, () => move(button.dataset.order))
     const keys = {ArrowUp: "N", ArrowRight: "E", ArrowDown: "S", ArrowLeft: "W",
         KeyW: "N", KeyD: "E", KeyS: "S", KeyA: "W", Space: "."}
     window.addEventListener("keydown", event => {
@@ -380,4 +390,7 @@ async function start() {
     changed()
     requestAnimationFrame(animate)
 }
-start().catch(error => text("objective", "Cannot start Tidewatch. " + error.message))
+start().catch(() => {
+    document.querySelector("main").hidden = true
+    byId("startup").hidden = false
+})

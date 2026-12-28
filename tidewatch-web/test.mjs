@@ -14,21 +14,27 @@ const file = folder + "/test.json"
 const cli = (...args) => execFileSync(logbook, args.map(String), {timeout: 10000})
 const position = id => ({x: id % 19, y: Math.floor(id / 19)})
 const outcomes = ["playing", "arrived", "captured", "timed_out"]
+const fall = game.run(0, ".".repeat(18))
+const long = game.run(0, ".N" + "NNNNEEEEEEEEEEESSSSWWWWWWWWWWW".repeat(17))
+assert.equal(fall.at(18)[214], 2)
+assert.equal(long.end, LIMIT)
+assert.equal(long.at(LIMIT)[214], 3)
 let checked = 0
 try {
-    for (let i = 0; i < 5; i++) {
-        const demo = game.demo(i)
+    const wins = Array.from({length: 5}, (_, i) => game.demo(i))
+    for (const demo of [...wins, fall, long]) {
+        const i = demo.district
         assert.ok(game.title(i))
         assert.equal(demo.at(0)[214], 0)
-        assert.equal(demo.at(demo.end)[214], 1)
-        assert.equal(demo.at(demo.end)[215], 3)
+        if (wins.includes(demo)) {
+            assert.equal(demo.at(demo.end)[214], 1)
+            assert.equal(demo.at(demo.end)[215], 3)
+            if (logbook) assert.equal(game.open(cli("demo", i)).orders, demo.orders)
+        }
         const saved = game.save(demo)
         const loaded = game.open(saved)
         assert.equal(loaded.orders, demo.orders)
-        if (logbook) {
-            writeFileSync(file, saved, {flag: i ? "w" : "wx"})
-            assert.equal(game.open(cli("demo", i)).orders, demo.orders)
-        }
+        if (logbook) writeFileSync(file, saved, {flag: checked ? "w" : "wx"})
         for (let t = 0; t <= demo.end; ++t) {
             const row = loaded.at(t)
             assert.deepEqual(game.run(i, demo.orders.slice(0, t)).at(t), row)
@@ -52,8 +58,6 @@ try {
 console.log(checked, logbook ? "turns including native positions, outcomes, scores and PNGs matched." :
     "turns matched after round trip and replay from spawn.")
 
-const fall = game.run(0, ".".repeat(18))
-assert.equal(fall.at(18)[214], 2)
 const original = game.png(fall, 18)
 for (const invalid of [Buffer.from([0xff]), Buffer.alloc(4097), Buffer.from("{}"),
         Buffer.from('{"tidewatch":1,"district":0,"orders":"NS","orders":"."}'),
@@ -64,10 +68,6 @@ assert.throws(() => game.run(1, "EEEEENNE"))
 assert.throws(() => game.run(0, "X"))
 assert.throws(() => game.run(2 ** 32))
 assert.deepEqual(game.png(fall, 18), original)
-const long = game.run(0, ".N" + "NNNNEEEEEEEEEEESSSSWWWWWWWWWWW".repeat(17))
-assert.equal(long.end, LIMIT)
-assert.equal(long.at(LIMIT)[214], 3)
-assert.equal(game.open(game.save(long)).orders, long.orders)
 for (let i = 0; i < 6; ++i) {
     const clip = game.effect(i)
     assert.equal(clip.at(-1), 0)

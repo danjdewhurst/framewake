@@ -46,13 +46,11 @@
     <div id="chart">
         <canvas id="view" width="456" height="264" tabindex="0" aria-label="Harbour map. Steer with arrow keys, WASD or a swipe. Press Space to wait."></canvas>
         <div id="hint" hidden></div>
-        <div id="badge" hidden>Replay</div>
-        <div id="flash" hidden role="status"></div>
     </div>
     <div class="strip">
         <span id="lights"><svg><use href="#lantern"/></svg><svg><use href="#lantern"/></svg><svg><use href="#lantern"/></svg><b id="score">0 / 3</b></span>
         <span id="watch"><svg><use href="#flag"/></svg><span id="guard">Patrol rests next</span></span>
-        <span id="turn"><span>Turn</span> <b id="count">00</b></span>
+        <span id="turn"><span id="mode">Turn</span> <b id="count">00</b></span>
     </div>
     <div id="controls">
         <div class="history">
@@ -74,7 +72,12 @@
         <button id="leave"><svg><use href="#stop"/></svg>Return</button>
     </div>
     <p id="objective" role="status">Collect three lanterns. Reach the green lighthouse.</p>
+    <div id="flash" hidden role="status"></div>
 </main>
+<section id="startup" hidden role="alert">
+    <h2>Tidewatch could not start</h2>
+    <p>Open a fresh copy of the game in a browser with WebAssembly enabled.</p>
+</section>
 <dialog id="districts" aria-labelledby="districtTitle">
     <div class="top"><h2 id="districtTitle">Choose a district</h2><button class="close icon" aria-label="Close"><svg><use href="#close"/></svg></button></div>
     <p>Each chart starts a fresh voyage.</p>

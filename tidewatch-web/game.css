@@ -56,7 +56,9 @@ button.plain, nav button, .close.icon { box-shadow: none; border-color: transpar
 @media (hover: hover) {
     button:enabled:hover { border-color: var(--gold); filter: brightness(1.13) }
 }
-main { width: min(calc(100vw - 48px), max(400px, (100dvh - 246px) * 19/11), 1140px); max-width: 100%; min-width: 0 }
+main { position: relative; width: min(calc(100vw - 48px), max(400px, (100dvh - 246px) * 19/11), 1140px); max-width: 100%; min-width: 0 }
+#startup { max-width: 400px; text-align: center }
+#startup p { color: var(--muted) }
 header, nav, .strip, .strip span, .history, #controls, #replay, #compass, .top, h1 { display: flex; align-items: center }
 header, .top, #controls, .strip { justify-content: space-between }
 header { margin-bottom: 15px; gap: 12px }
@@ -80,13 +82,14 @@ nav { gap: 2px; color: #c8d9d7 }
 #view { display: block; width: 100%; height: 100%; border-radius: inherit; image-rendering: pixelated; cursor: crosshair; touch-action: none }
 #hint { position: absolute; width: calc(100% / 19); height: calc(100% / 11); border: 2px solid var(--jade); border-radius: 22%; background: #71ffd52b; pointer-events: none }
 #hint.blocked { background: #fa525226; border-color: var(--alert) }
-#flash, #badge {
-    position: absolute; z-index: 1; top: 9px;
+#flash {
+    position: absolute; z-index: 1; bottom: -6px;
+    left: 50%; transform: translateX(-50%); max-width: 100%; text-align: center; width: max-content;
     border-radius: 6px; padding: 6px 12px; color: var(--paper); background: #071821ea;
     font-size: 13px; font-weight: 600; pointer-events: none;
 }
-#flash { left: 50%; transform: translateX(-50%); max-width: 95%; text-align: center; width: max-content }
-#badge { left: 9px; color: var(--gold) }
+#turn #mode.replaying { display: inline; color: var(--gold) }
+main:has(#flash:not([hidden])) #objective { visibility: hidden }
 .strip { position: relative; margin: 17px 0 14px; height: 28px; font-size: 14px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums }
 .strip b { margin-left: 9px; color: var(--paper); font-size: 16px }
 #lights { color: #69888e; gap: 2px }
@@ -174,7 +177,7 @@ dialog .top button { margin-right: -8px }
     #replay { flex-wrap: wrap; align-content: center; min-height: calc(81px + 2 * clamp(44px, 7.5dvh, 66px)) }
     #seek { flex: 1 }
     #leave { padding: 0 8px; font-size: 13px }
-    #flash, #badge { top: 4px; font-size: 11px; padding: 4px 7px }
+    #flash { font-size: 12px; padding: 4px 7px }
 }
 @media (max-width: 359px) {
     .strip { font-size: 11px }
@@ -198,6 +201,7 @@ dialog .top button { margin-right: -8px }
     header { margin-bottom: 6px; height: 40px }
     h1 { font-size: 20px }
     h1 svg, #number, #objective { display: none }
+    #flash { top: 0; bottom: auto; font-size: 11px; padding: 3px 6px }
     #chart { width: min(100%, (100dvh - 129px) * 19/11); align-self: center }
     .strip { margin: 9px 0 0; height: 18px; font-size: 11px }
     #lights svg { height: 16px; width: 16px }
@@ -253,5 +257,5 @@ dialog .top button { margin-right: -8px }
     #controls svg { height: 16px; width: 16px }
     #compass button { width: 33px }
     #progress { font-size: 12px }
-    #flash, #badge { padding: 2px 4px; top: 3px; left: 50%; transform: translateX(-50%); font-size: 10px }
+    #flash { font-size: 10px }
 }

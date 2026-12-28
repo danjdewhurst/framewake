@@ -41,7 +41,7 @@ node tidewatch-web/test.mjs target/logbook
 python3 tidewatch-web/play_test.py
 ```
 
-The Node test compares every boundary of the five solutions with the native game, including the starting boards, positions, results, counts and PNG bytes. The optional Python test uses Playwright with Chrome offline and emulates touch input.
+The Node test compares every boundary of the five solutions, a capture and a timeout with the native game. It checks positions, results, lantern counts and PNG bytes, including the starting boards. The optional Python test uses Playwright with Chrome offline and emulates touch input.
 
 ## How a turn works
 
