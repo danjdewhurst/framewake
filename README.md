@@ -159,7 +159,7 @@ target/crossing-audio > target/crossing.wav
 
 The [renderer](draw/raster.blood) paints the 480×270 frame at boundary 38. It clips world rectangles and atlas sprites against a camera, flips sprites and blends straight RGBA8. [PNG support](draw/png.blood) reads noninterlaced 8-bit RGB and RGBA textures with a pixel limit. It rejects colour-key transparency and ignores colour profiles.
 
-The [mixer](sound/lib.blood) accepts mono signed 16-bit clips at 48 kHz and produces stereo samples. [WAV import](sound/wav.blood) accepts PCM with a 16-byte format chunk. Each voice has a generation-checked handle, gain and pan. The example mixes 800 stereo frames per simulation tick, followed by half a second for the last effect. Rendering, sound and encoding run outside the simulation.
+The [mixer](sound/lib.blood) accepts mono signed 16-bit clips at 48 kHz and produces stereo samples. [WAV import](sound/wav.blood) accepts PCM with a 16-byte format chunk. Each voice has a generation-checked handle, gain and pan. The example mixes 800 stereo frames per simulation tick, followed by half a second for the last effect. Use `mixer.playing()` to check whether any voices still have samples to mix. Audio already queued on a device can continue after it returns false. Rendering, sound and encoding run outside the simulation.
 
 ## Rewind a flight
 
