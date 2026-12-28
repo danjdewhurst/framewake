@@ -2,6 +2,6 @@ Workspace {
     toolchain: "0.0.25"
     members: [
         "vendor/engine", "vendor/draw", "vendor/sound", "vendor/desktop",
-        "game", "scene", "headless", "controls", "play"
+        "game", "scene", "headless", "controls", "play", "web"
     ]
 }

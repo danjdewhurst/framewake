@@ -1,4 +1,6 @@
 LICENSE vendor/LICENSE
+studio/bundle.mjs vendor/studio/bundle.mjs
+studio/frames.mjs vendor/studio/frames.mjs
 starter/.gitignore .gitignore
 scaffold/minimal.in workspace.blood
 minimal/README.md README.md
@@ -16,3 +18,13 @@ minimal/play/package.blood play/package.blood
 minimal/scene/package.blood scene/package.blood
 minimal/scene/paint.blood scene/paint.blood
 minimal/scene/paint_tests.blood scene/paint_tests.blood
+minimal/web/bridge.blood web/bridge.blood
+minimal/web/bridge_tests.blood web/bridge_tests.blood
+minimal/web/build.mjs web/build.mjs
+minimal/web/engine.mjs web/engine.mjs
+minimal/web/index.html web/index.html
+minimal/web/package.blood web/package.blood
+minimal/web/parity.mjs web/parity.mjs
+minimal/web/pond.css web/pond.css
+minimal/web/pond.mjs web/pond.mjs
+minimal/web/test.mjs web/test.mjs

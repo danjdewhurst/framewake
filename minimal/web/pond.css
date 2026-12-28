@@ -1,0 +1,189 @@
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+:root {
+    color-scheme: dark;
+    font: 500 16px/1.4 system-ui, sans-serif;
+    color: #fff4d5;
+    background: #100e24;
+}
+body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: max(16px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right))
+             max(16px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    place-items: center;
+    background: radial-gradient(ellipse at 48% 48%, #452958 0, #211940 56%, #100e24 95%);
+}
+body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    opacity: .7;
+    background:
+        radial-gradient(1px 1px at 12px 53px, #bb94f8, transparent) 0 0 / 93px 103px,
+        radial-gradient(1.5px 1.5px at 174px 93px, #fbe5bc, transparent) 0 0 / 327px 239px,
+        radial-gradient(1px 1px at 99px 72px, #9ab9ed, transparent) 0 0 / 134px 183px;
+    pointer-events: none;
+}
+main {
+    position: relative;
+    width: min(100%, 960px, max(450px, (100dvh - 172px) * 16 / 9));
+    user-select: none;
+}
+p, h1 { margin: 0 }
+header, footer, .actions, #lamps, #help, .keys { display: flex; align-items: center }
+header, footer { justify-content: space-between; gap: 8px }
+header { margin-bottom: 18px }
+h1 { width: min(31%, clamp(90px, 18vw, 152px)); color: #fff5d4; filter: drop-shadow(0 4px #70426a) }
+h1 svg { display: block; width: 100% }
+.spark { fill: #8affda }
+.icons { position: absolute; width: 0; height: 0 }
+svg { fill: currentColor }
+.actions { gap: 10px }
+button {
+    display: grid;
+    place-items: center;
+    min-width: 46px;
+    min-height: 44px;
+    margin: 0;
+    padding: 0;
+    border-radius: 9px;
+    border: 2px solid #605280;
+    color: #f2e8ff;
+    background: #2d234c;
+    box-shadow: 0 3px #100c23;
+    font: 700 1rem/1 system-ui, sans-serif;
+    touch-action: manipulation;
+    cursor: pointer;
+}
+button svg { width: 20px; height: 20px }
+@media (hover: hover) { button:hover:enabled { background: #493666; border-color: #a091c9 } }
+button:disabled { opacity: .5; cursor: default }
+button:focus-visible { outline: 3px solid #83ffda; outline-offset: 4px }
+button:active:enabled { transform: translateY(2px); box-shadow: none }
+#lamps {
+    gap: clamp(7px, 2vw, 16px);
+    position: absolute;
+    left: 50%;
+    transform: translateX(-50%);
+    color: #877cb5;
+}
+#lamps svg { width: 21px; height: 30px; --wick: #4d426f }
+#lamps svg.lit { --wick: #fffde2; color: #ffc86a; filter: drop-shadow(0 0 9px #ffa02e95) }
+.wick { fill: var(--wick) }
+.pond {
+    position: relative;
+    isolation: isolate;
+    box-shadow: 0 0 0 3px #9484be, 0 0 0 7px #22193e, 0 16px 42px #0a08185c;
+}
+canvas {
+    display: block;
+    width: 100%;
+    height: auto;
+    image-rendering: pixelated;
+    touch-action: none;
+    cursor: crosshair;
+    -webkit-touch-callout: none;
+}
+#veil { position: absolute; inset: 0; display: grid; place-items: center; background: #0a062399 }
+#resume { color: #192d39; background: #8df3ce; padding: 0 26px; border-color: #cefce3 }
+#resume:hover { background: #a2ffdc }
+footer { margin-top: 24px; min-height: 32px }
+#status { font-weight: 650; letter-spacing: .01em }
+#help { color: #ccc3e4; font-size: .9rem }
+kbd {
+    display: grid;
+    place-items: center;
+    min-width: 26px;
+    height: 26px;
+    padding: 0 4px;
+    border: 1px solid #645781;
+    border-bottom-width: 3px;
+    border-radius: 5px;
+    background: #271e45;
+    color: #eee6ff;
+    font: 650 .8rem/1 system-ui, sans-serif;
+    margin-left: 4px;
+}
+kbd:first-child, kbd:nth-child(5) { margin-left: 10px }
+kbd:nth-child(4) { margin-right: 10px }
+.touch, .slide, #pad { display: none }
+@media (pointer: coarse), (max-width: 650px) {
+    .touch { display: inline }
+    .keys { display: none }
+}
+#pad {
+    margin: clamp(16px, 5vh, 48px) auto 0;
+    width: clamp(154px, 26dvh, 212px);
+    aspect-ratio: 1;
+    border-radius: 50%;
+    align-items: center;
+    justify-items: center;
+    grid-template-columns: repeat(3, 1fr);
+    grid-template-rows: repeat(3, 1fr);
+    background: radial-gradient(circle, #2d234e 24%, #150f30 26%, #2b2248 70%);
+    box-shadow: 0 0 0 2px #62567d, 0 5px 0 3px #0f0c22, inset 0 0 0 7px #261e41;
+    touch-action: none;
+    -webkit-touch-callout: none;
+}
+#pad button {
+    background: none;
+    width: 100%;
+    height: 100%;
+    color: #b6add4;
+    box-shadow: none;
+    border: none;
+}
+#pad button.active { color: #89ffdb }
+#pad button:first-child { grid-column: 2; grid-row: 1 }
+#pad button:nth-child(2) { grid-column: 1; grid-row: 2 }
+#pad button:nth-child(3) { grid-column: 3; grid-row: 2 }
+#pad button:last-of-type { grid-column: 2; grid-row: 3 }
+#pad button:nth-child(2) svg { transform: rotate(-90deg) }
+#pad button:nth-child(3) svg { transform: rotate(90deg) }
+#pad button:last-of-type svg { transform: rotate(180deg) }
+#pad span {
+    position: relative;
+    grid-area: 2 / 2;
+    width: 100%;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: radial-gradient(circle, #c1ffdf 10%, #68e6cb 13%, #529faa 19%, #483d72 22%, #30264f 70%);
+    box-shadow: inset 0 2px 1px #9485bb, 0 5px #150d2c;
+    pointer-events: none;
+}
+@media (pointer: coarse) and (orientation: portrait) and (min-height: 500px),
+       (max-width: 650px) and (orientation: portrait) and (min-height: 500px) {
+    #pad { display: grid }
+    .slide { display: inline }
+    main { width: min(100%, max(280px, (100dvh - 190px - clamp(154px, 26dvh, 212px) - 5dvh) * 16 / 9)) }
+    footer { flex-direction: column; gap: 6px; margin-top: 22px }
+}
+@media (max-width: 520px) {
+    #lamps svg { width: 16px; height: 24px }
+    .actions { gap: 6px }
+    button { min-width: 42px }
+    footer { flex-direction: column; gap: 6px; margin-top: 22px }
+}
+@media (max-width: 350px) {
+    h1 { width: 75px }
+    #lamps { left: 47%; gap: 4px }
+}
+@media (max-height: 500px) and (orientation: landscape),
+       (pointer: coarse) and (orientation: landscape) {
+    body { padding-block: 10px }
+    main { width: min(100%, 1076px, (100dvh - 20px) * 16 / 9 + 116px); display: grid;
+           grid-template-columns: 1fr 96px; align-items: center; gap: 20px }
+    .pond { grid-row: 1 / 3 }
+    header { align-self: end; flex-direction: column; gap: 16px; margin: 0 }
+    h1 { width: 90px }
+    #lamps { position: static; transform: none; gap: 8px }
+    .actions { gap: 6px }
+    button { min-width: 44px }
+    footer { align-self: start; text-align: center; margin: 0; font-size: .87rem }
+    #help { display: none }
+    #pad { display: none }
+}
