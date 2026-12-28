@@ -65,11 +65,18 @@ operations scan capacity without allocating. Check
 `world.difference(other_world)` separately for motion, ticks and allocation
 state.
 
+Use `world.same_allocation(other_world)` when you can reconstruct the
+expected handles without replaying movement. It compares capacity, slot
+generations, occupancy and the order of free slots. It ignores ticks,
+positions and velocities.
+
 [Firefly](../starter/game/checkpoint.blood) takes a typed in-memory copy
 with `g.checkpoint()`. Use `saved.resume()` for an independent game or
 `g.restore(saved)` to replace a game. A failed restore leaves the game
 unchanged. The saved boundary remains reusable. The game checks the current
-course, actor handles, live sensors, movement, light count and outcome, then
+course, actor handles, live sensors, movement, light count and outcome.
+It removes collected lights in course order on a temporary world and checks
+that future spawns will receive the same handles. The restored game
 starts with fresh collision scratch space. `g.same(other)` compares the
 world, live sensors, actor list, score and status. Verifying the inputs
 that led to that boundary still requires replay.

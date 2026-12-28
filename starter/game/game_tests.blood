@@ -45,6 +45,8 @@ test "a missed light costs a point but leaves the course open" {
     }
     assert g.status() == .Won && g.score() == LIGHTS-1
     assert g.actor(1) is .Some
+    let .Some(restored) = g.checkpoint().resume() else { assert false; return }
+    assert restored.same(g)
 }
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)

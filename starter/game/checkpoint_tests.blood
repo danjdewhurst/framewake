@@ -66,6 +66,31 @@ fn reject(mut live: Game, expected: Game, candidate: Checkpoint) {
     assert !live.restore(candidate) && live.same(expected)
 }
 
+test "reject a checkpoint with a hidden spawn and despawn" {
+    let .Some(g) = Game.new() else { assert false; return }
+    let bad = g.checkpoint()
+    let .Some(extra) = bad.world.spawn(framewake.Vec2 {}, .None) else { assert false; return }
+    assert bad.world.despawn(extra)
+    assert bad.world.len() == g.world.len()
+    let .Some(live) = Game.new() else { assert false; return }
+    assert live.step(Input { up: true })
+    let .Some(expected) = live.checkpoint().resume() else { assert false; return }
+    reject(mut live, expected, bad)
+}
+
+test "reject a checkpoint with an impossible first pickup" {
+    for up in [true, false] {
+        let .Some(g) = Game.new() else { assert false; return }
+        for _ in 0u64..55 { assert g.step(Input { up, down: !up }) }
+        let .Some(live) = g.checkpoint().resume() else { assert false; return }
+        assert g.score() == 0 && live.same(g)
+        let bad = g.checkpoint()
+        assert bad.world.despawn(g.actors[1].0)
+        bad.score = 1
+        reject(mut live, g, bad)
+    }
+}
+
 test "invalid candidate never replaces the running game" {
     let .Some(live) = Game.new() else { assert false; return }
     for tick in 0u64..100 { assert live.step(demo(tick)) }
