@@ -1,0 +1,93 @@
+namespace motetape
+
+// Repair the checksum after each edit so the decoder must check the payload.
+priv fn seal(payload: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(payload.len() + 4)
+    out.push_bytes(payload)
+    out.push_u32_le(std.hash.crc32(payload))
+    out.into_vec()
+}
+
+priv fn two_ticks() -> Vec<u8> {
+    let t = Tape.new()
+    let s = mote.start()
+    for _ in 0u64..2 {
+        let input = mote.Input { up: true, right: true }
+        assert s.step(input) && t.record(input, s)
+    }
+    t.encode()
+}
+
+test "reject short, long, corrupt and incompatible recordings" {
+    let bytes = two_ticks()
+    let end = bytes.len() - 4
+    for size in 0u64..bytes.len() { assert Tape.decode(bytes[..size]) is .None }
+    assert Tape.decode(seal(bytes[..end - 1])) is .None
+    assert Tape.decode(seal(bytes[..end + 1])) is .None
+    assert Tape.decode(Vec.filled(MAX_BYTES + 1, 0u8)) is .None
+    // Magic, version, canvas, lamp count, input count and high count byte.
+    for i in [0u64, 4, 8, 12, 16, 20, 23] {
+        bytes[i] += 1
+        assert Tape.decode(seal(bytes[..end])) is .None
+        bytes[i] -= 1
+    }
+    bytes[38] = 0
+    assert Tape.decode(bytes) is .None
+}
+
+test "reject bad tick numbers, invalid canvas positions, flags, unknown lamps and tails after victory" {
+    let bytes = two_ticks()
+    let end = bytes.len() - 4
+    // Boundary zero starts at byte 24. Inputs at 38 and 53 precede their states.
+    for start in [24u64, 39, 54] {
+        for offset in [0u64, 3, 5, 6, 13] {
+            let i = start + offset
+            let old = bytes[i]
+            bytes[i] = 255
+            assert Tape.decode(seal(bytes[..end])) is .None
+            bytes[i] = old
+        }
+    }
+    for i in [38u64, 53] {
+        bytes[i] |= 16
+        assert Tape.decode(seal(bytes[..end])) is .None
+        bytes[i] = 6
+    }
+    for i in [30u64, 45] {
+        bytes[i] = 7
+        assert Tape.decode(seal(bytes[..end])) is .None
+        bytes[i] = 0
+    }
+    bytes[60] = 7
+    assert Tape.decode(seal(bytes[..end])) is .Some
+}
+
+test "historical spawn and lamp evidence survive edits without seeding replay" {
+    let bytes = two_ticks()
+    let end = bytes.len() - 4
+    bytes[28] = 0
+    bytes[30] = 1
+    let .Some(saved) = Tape.decode(seal(bytes[..end])) else { assert false; return }
+    let run = saved.replay()
+    assert run.at(0) == .Some(mote.start())
+    let .Some(d) = saved.compare(run).differences else { assert false; return }
+    assert d.first == 0 && d.last == 0 && d.field == .Y && d.count == 1
+    bytes[28] = mote.start().position.y.to_u8()
+    let .Some(lamps) = Tape.decode(seal(bytes[..end])) else { assert false; return }
+    let .Some(change) = lamps.compare(run).differences else { assert false; return }
+    assert change.first == 0 && change.field == .Lit
+}
+
+test "MOTR v1 agrees with independent little endian packing and CRC32" {
+    // Python struct.pack("<4sIIIIIHHHQBHHHQ", ...) and zlib.crc32.
+    let bytes: Vec<u8> = [
+        77, 79, 84, 82, 1, 0, 0, 0, 64, 1, 0, 0, 180, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0,
+        0, 0, 63, 1, 179, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+        9, 1, 0, 1, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0,
+        155, 152, 35, 206
+    ]
+    let .Some(t) = Tape.decode(bytes) else { assert false; return }
+    assert t.input(0) == .Some(mote.Input { left: true, down: true })
+    assert t.current().position == framewake.Vec2 { x: 1, y: 0 } && t.current().lit == 5
+    assert std.bytes.cmp(t.encode(), bytes) == .Equal
+}

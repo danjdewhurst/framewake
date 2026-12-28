@@ -1,0 +1,85 @@
+namespace motetape
+
+// .mote v1, little endian. MOTR, then u32 version, width, height, lamps,
+// input count. Boundary zero, then one input byte and boundary per tick.
+// A boundary is u16 tick, x, y and u64 lit. Final u32 CRC32 covers all
+// preceding bytes. Even the longest recording fits in 540038 bytes.
+priv const HEADER: u64 = 24
+priv const STATE_BYTES: u64 = 14
+priv const FIXED: u64 = HEADER + STATE_BYTES + 4
+pub const MAX_BYTES: u64 = FIXED + LIMIT * (1 + STATE_BYTES)
+
+priv fn flags(input: mote.Input) -> u8 {
+    let bits = 0u8
+    if input.left { bits |= 1 }
+    if input.right { bits |= 2 }
+    if input.up { bits |= 4 }
+    if input.down { bits |= 8 }
+    bits
+}
+
+priv fn write_state(mut out: std.bytes.Bytes, state: mote.State) {
+    out.push_u16_le(state.tick.to_u16())
+    out.push_u16_le(state.position.x.to_u16())
+    out.push_u16_le(state.position.y.to_u16())
+    out.push_u64_le(state.lit)
+}
+
+pub fn Tape.encode(t: Tape) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(FIXED + t.end() * (1 + STATE_BYTES))
+    out.push_str("MOTR")
+    out.push_u32_le(1)
+    out.push_u32_le(mote.WIDTH.to_u32())
+    out.push_u32_le(mote.HEIGHT.to_u32())
+    out.push_u32_le(mote.LAMPS.to_u32())
+    out.push_u32_le(t.end().to_u32())
+    write_state(mut out, t.initial)
+    for tick in t.ticks {
+        out.push_byte(flags(tick.input))
+        write_state(mut out, tick.after)
+    }
+    let crc = std.hash.crc32(out.view_of())
+    out.push_u32_le(crc)
+    out.into_vec()
+}
+
+priv fn read_state(bytes: [u8], at: u64) -> mote.State {
+    mote.State {
+        tick: std.bytes.load_u16_le(bytes, at).to_u64()
+        position: framewake.Vec2 {
+            x: std.bytes.load_u16_le(bytes, at + 2).to_i32()
+            y: std.bytes.load_u16_le(bytes, at + 4).to_i32()
+        }
+        lit: std.bytes.load_u64_le(bytes, at + 6)
+    }
+}
+
+/// Check the file structure without simulating a single historical tick.
+pub fn Tape.decode(bytes: [u8]) -> Option<Tape> {
+    if bytes.len() < FIXED || bytes.len() > MAX_BYTES ||
+        std.bytes.cmp(bytes[..4], b"MOTR") != .Equal ||
+        std.bytes.load_u32_le(bytes, 4) != 1 ||
+        std.bytes.load_u32_le(bytes, 8) != mote.WIDTH.to_u32() ||
+        std.bytes.load_u32_le(bytes, 12) != mote.HEIGHT.to_u32() ||
+        std.bytes.load_u32_le(bytes, 16) != mote.LAMPS.to_u32() { return .None }
+    let count = std.bytes.load_u32_le(bytes, 20).to_u64()
+    if count > LIMIT || bytes.len() != FIXED + count * (1 + STATE_BYTES) { return .None }
+    let end = bytes.len() - 4
+    if std.hash.crc32(bytes[..end]) != std.bytes.load_u32_le(bytes, end) { return .None }
+
+    let initial = read_state(bytes, HEADER)
+    if initial.tick != 0 || !valid(initial) { return .None }
+    let tape = Tape { initial, ticks: Vec.with_capacity(LIMIT) }
+    let at = HEADER + STATE_BYTES
+    for _ in 0u64..count {
+        let bits = bytes[at]
+        if bits > 15 { return .None }
+        let input = mote.Input {
+            left: bits & 1 != 0, right: bits & 2 != 0
+            up: bits & 4 != 0, down: bits & 8 != 0
+        }
+        if !tape.record(input, read_state(bytes, at + 1)) { return .None }
+        at += 1 + STATE_BYTES
+    }
+    .Some(move tape)
+}
