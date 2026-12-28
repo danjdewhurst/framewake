@@ -26,6 +26,7 @@ Use one window on the main thread. Make every call on that thread. The host owns
 - `title(c"...")` changes the caption. `present(pixels)` requires exactly width × height row-major u32 pixels with RGBA bytes in memory. It returns 0 on success or -1 on error. The software window starts at 2×, resizes down to 1× and scales by whole numbers with black borders.
 - `now()` reads SDL monotonic milliseconds. `delay(ms)` waits in milliseconds.
 - Drain `poll()` until it returns 0. SDL scancodes 1–511 mean press and their negatives mean release. Repeated keydowns are ignored. Codes 512–515 mean focus gained, focus lost, quit or close, and redraw respectively. `key(scan)` injects a signed key edge and returns 1 if accepted, 0 if filtered or -1 on error.
+- Use `poll_game()` for a game that should ignore shortcuts. It skips presses with Ctrl, Alt or a GUI key held. Shift is allowed. Releases still arrive so a modifier change cannot leave an action stuck. Both polling calls drain the same queue.
 - Audio starts paused. Use `pause(0)` to play and `pause(1)` to suspend. `queue(samples)` accepts exactly 1,600 interleaved i16 samples (800 left/right frames at 48 kHz). It returns 0 on success or -1 on error, including absent audio. `queued()` counts bytes. `clear()` discards pending sound. The caller limits queue depth. Device hot swapping is unsupported.
 
 ## Native smoke test

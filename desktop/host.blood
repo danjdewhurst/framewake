@@ -8,6 +8,7 @@ pub extern service Host {
     fn title(text: std.ffi.CStr) = "fw_title";
     fn present(pixels: [u32]) -> i32 = "fw_present";
     fn poll() -> i32 = "fw_poll";
+    fn poll_game() -> i32 = "fw_poll_game";
     fn key(scan: i32) -> i32 = "fw_key";
     fn pause(paused: i32) = "fw_pause";
     fn clear() = "fw_clear";
