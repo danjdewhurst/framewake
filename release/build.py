@@ -15,7 +15,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "framewake-linux-x86_64"
-PAGES = ("framewake.html", "crossing.html", "tidewatch.html", "firefly.html", "windpost.html", "mote.html", "ledges.html")
+PAGES = ("framewake.html", "crossing.html", "tidewatch.html", "firefly.html", "windpost.html",
+         "mote.html", "ledges.html", "motion.html")
 PROGRAMS = {
     "framewake": None,  # The generator embeds the source tree before compilation.
     "firefly": "headless.main",
@@ -173,20 +174,22 @@ def main():
         os.chdir("source")
         target = Path("target")
         target.mkdir()
-        for entry, wasm, builder in [
-            ("studio", "studio", "studio"),
-            ("tidewatch_web", "tidewatch", "tidewatch-web"),
-            ("firefly_web", "firefly", "starter/web"),
-            ("postweb", "windpost", "windpost/web"),
-            ("moteweb", "mote", "minimal/web"),
-            ("ledgeweb", "ledges", "ledges/web"),
-        ]:
+
+        def build_page(entry, wasm, builder, *args):
             run("blood", "build", entry, "--target", "wasm32-unknown-unknown",
                 "--emit", "cdylib", "--release", "-o", target / f"{wasm}.wasm")
-            run("node", f"{builder}/build.mjs")
+            run("node", f"{builder}/build.mjs", *args)
+
+        build_page("studio", "studio", "studio")
+        build_page("tidewatch_web", "tidewatch", "tidewatch-web")
+        build_page("firefly_web", "firefly", "starter/web")
+        build_page("postweb", "windpost", "windpost/web")
+        build_page("moteweb", "mote", "minimal/web")
+        build_page("ledgeweb", "ledges", "ledges/web")
 
         package = target / PACKAGE
         build_linux(package, compiler, commit)
+        build_page("motionweb", "motion", "motion/web", package / "fall.fwmr")
         bundle = PACKAGE + ".tar.gz"
         archive(package, target / bundle, int(timestamp))
         evidence = "firefly-assist.json"
