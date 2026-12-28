@@ -54,9 +54,13 @@ class Scaffold(unittest.TestCase):
         minimal = dict(line.split() for line in (HERE / "minimal.txt").read_text().splitlines())
         self.assertEqual(minimal["minimal/README.md"], "README.md")
         self.assertEqual(minimal["LICENSE"], "vendor/LICENSE")
-        for source in (root / "minimal").glob("*/*.blood"):
-            self.assertEqual(minimal.get(source.relative_to(root).as_posix()),
-                             source.relative_to(root / "minimal").as_posix())
+        for helper in ("bundle.mjs", "frames.mjs"):
+            for manifest in (minimal, sources):
+                self.assertEqual(manifest[f"studio/{helper}"], f"vendor/studio/{helper}")
+        for source in (root / "minimal").glob("*/*"):
+            if source.suffix in {".blood", ".html", ".css", ".mjs", ".py"}:
+                self.assertEqual(minimal.get(source.relative_to(root).as_posix()),
+                                 source.relative_to(root / "minimal").as_posix())
 
     def test_invalid_manifest_preserves_binary(self):
         folder = self.cwd / "scaffold"
@@ -236,7 +240,7 @@ class Scaffold(unittest.TestCase):
         if not desktop:
             packages = ["framewake", "draw", "sound"]
             if template == "minimal":
-                packages.extend(["mote", "demo", "motescene"])
+                packages.extend(["mote", "demo", "motescene", "motecontrols", "moteweb"])
             elif template == "windpost":
                 packages.extend(["windpost", "post", "postscene", "postweb"])
             else:
@@ -249,13 +253,15 @@ class Scaffold(unittest.TestCase):
         for args in (["check", *packages], ["lint", *packages], native,
                      [*native, "--release"], [*native, "--release", "--guard"]):
             subprocess.run(["blood", *args], cwd=project, env=env, timeout=180, check=True)
+        (project / "target").mkdir(exist_ok=True)
         if template == "minimal":
+            # Compare both builds before the exercise changes the demo.
+            self.verify_web(project, env, template)
             self.verify_mote(project, env, desktop)
             return
         entry = "post" if template == "windpost" else "headless"
         report = subprocess.check_output(
             ["blood", "run", entry + ".main", "--release"], cwd=project, env=env, timeout=180)
-        (project / "target").mkdir(exist_ok=True)
         if template == "windpost":
             self.assertIn(b"First difference at boundary 47:", report)
             self.assertIn(b"Status.Delivered at boundary 583, stamps 6/6", report)
@@ -274,15 +280,21 @@ class Scaffold(unittest.TestCase):
             if os.name == "posix":
                 self.verify_retry(project, env)
 
+        self.verify_web(project, env, template)
+
+    def verify_web(self, project, env, template):
         if shutil.which("wasm-ld") and shutil.which("node"):
             env["BLOOD_WASM_LD"] = shutil.which("wasm-ld")
             web = "windpost/web" if template == "windpost" else "web"
-            package = "postweb" if template == "windpost" else "firefly_web"
+            package, name = {"windpost": ("postweb", "windpost"), "minimal": ("moteweb", "mote"),
+                             "firefly": ("firefly_web", "firefly")}[template]
             subprocess.run(["blood", "build", package, "--target", "wasm32-unknown-unknown",
-                            "--emit", "cdylib", "--release", "-o", f"target/{template}.wasm"],
+                            "--emit", "cdylib", "--release", "-o", f"target/{name}.wasm"],
                            cwd=project, env=env, timeout=180, check=True)
             commands = [["build.mjs"], ["build_test.mjs"]]
-            if template == "windpost":
+            if template == "minimal":
+                commands.extend([["test.mjs"], ["parity.mjs"]])
+            elif template == "windpost":
                 commands.extend([["test.mjs"], ["parity.mjs", "target/post"]])
             else:
                 # The clip comparison compiles effects.blood in isolation.
@@ -291,7 +303,8 @@ class Scaffold(unittest.TestCase):
                 commands.append(["evidence_test.mjs", "target/firefly.wasm",
                                  *(["target/trial.json"] if os.name == "posix" else [])])
             for script, *args in commands:
-                subprocess.run(["node", f"{web}/{script}", *args], cwd=project, env=env, timeout=60, check=True)
+                subprocess.run(["node", f"{web}/{script}", *args], cwd=project, env=env,
+                               timeout=200 if script == "parity.mjs" else 60, check=True)
 
     def verify_mote(self, project, env, desktop):
         demo = ["blood", "run", "demo.main", "--release"]

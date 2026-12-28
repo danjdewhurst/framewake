@@ -10,6 +10,8 @@ pub struct Player {
     priv clock: framewake.Clock = framewake.Clock {}
     priv actions: framewake.Actions = framewake.Actions.new()
     priv bindings: Vec<framewake.Binding>
+    priv target: Option<framewake.Vec2> = .None
+    priv tap: Option<framewake.Vec2> = .None
     pub focused: bool = true
     priv rebase: bool = false
     pub redraw: bool = true
@@ -42,9 +44,30 @@ pub fn Player.event(mut p: Player, scan: i32) {
     }
     // A restart or focus change starts a fresh input and timing interval.
     p.actions.reset()
+    p.target = .None
+    p.tap = .None
     p.clock = framewake.Clock {}
     p.rebase = true
     p.redraw = true
+}
+
+/// Aim at the centre when a pointer lands on any part of a paper lantern.
+/// Releasing between ticks keeps one tap, like a short arrow key press.
+pub fn Player.aim(mut p: Player, x: i32, y: i32) -> bool {
+    if x == -1 && y == -1 { p.target = .None; return true }
+    if x < 0 || y < 0 || x >= mote.WIDTH || y >= mote.HEIGHT { return false }
+    if !p.focused || p.state.won() { return true }
+    let point = framewake.Vec2 { x, y }
+    for i in 0u64..mote.LAMPS {
+        let .Some(at) = mote.lamp(i) else { continue }
+        if std.i32.abs(x-at.x) <= 9 && std.i32.abs(y-at.y) <= 14 {
+            point = at
+            break
+        }
+    }
+    p.target = .Some(point)
+    p.tap = p.target
+    true
 }
 
 pub fn Player.advance(mut p: Player, elapsed_ms: u64) {
@@ -53,11 +76,17 @@ pub fn Player.advance(mut p: Player, elapsed_ms: u64) {
     let count = p.clock.advance(elapsed_ms * 1_000_000, 4)
     for _ in 0..count {
         let frame = p.actions.consume()
-        // A tap between ticks moves once. Only held keys repeat.
         let keys = frame.held | frame.pressed
+        // Re-evaluate after each step, even in a four-tick catch-up frame.
+        let at = p.state.position
+        let goal = p.target ?? (p.tap ?? at)
+        p.tap = .None
+        let margin = mote.SPEED / 2
         let _ = p.state.step(mote.Input {
-            left: keys & LEFT != 0, right: keys & RIGHT != 0
-            up: keys & UP != 0, down: keys & DOWN != 0
+            left: keys & LEFT != 0 || goal.x < at.x-margin
+            right: keys & RIGHT != 0 || goal.x > at.x+margin
+            up: keys & UP != 0 || goal.y < at.y-margin
+            down: keys & DOWN != 0 || goal.y > at.y+margin
         })
         p.redraw = true
         if p.state.won() { break }

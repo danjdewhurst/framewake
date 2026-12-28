@@ -13,7 +13,7 @@ function playPond(game) {
     const hold = byId("hold"), veil = byId("veil"), pad = byId("pad")
     const stick = pad.querySelector("span")
     const frames = createFrameLoop(frame, pause, 1)
-    let state = game.state(), target = null
+    let state = game.state(), contact = null
 
     function draw() {
         ctx.putImageData(new ImageData(game.pixels(), game.width, game.height), 0, 0)
@@ -41,11 +41,7 @@ function playPond(game) {
         else source.delete(scan)
         if (!other.has(scan)) game.event(down ? scan : -scan)
     }
-    function steer() {
-        const x = target ? target.dx ?? target.x - state.x : 0
-        const y = target ? target.dy ?? target.y - state.y : 0
-        // A single frame can move at most eight pixels on each axis.
-        // Stop within half that distance to avoid overshooting back and forth.
+    function steer(x, y) {
         change(pointer, keyboard, 80, x < -4)
         change(pointer, keyboard, 79, x > 4)
         change(pointer, keyboard, 82, y < -4)
@@ -58,11 +54,10 @@ function playPond(game) {
     function clear() {
         keyboard.clear()
         pointer.clear()
-        target = null
+        contact = null
         centrePad()
     }
     function frame(elapsed) {
-        if (target) steer()
         game.advance(elapsed)
         const previous = state
         state = game.state()
@@ -113,24 +108,30 @@ function playPond(game) {
         const rect = e.currentTarget.getBoundingClientRect()
         const x = (e.clientX - rect.left) / rect.width
         const y = (e.clientY - rect.top) / rect.height
-        if (e.currentTarget === pad) {
-            const length = Math.max(.18, Math.hypot(x - .5, y - .5))
-            const dx = 10 * (x - .5) / length, dy = 10 * (y - .5) / length
-            stick.style.transform = `translate(${dx * 6}%, ${dy * 6}%)`
-            target = {id: e.pointerId, dx, dy}
-        } else target = {id: e.pointerId, x: x * canvas.width, y: y * canvas.height}
-        steer()
+        if (e.currentTarget === canvas) {
+            const pixel = (v, size) => Math.max(0, Math.min(size - 1, Math.floor(v * size)))
+            game.aim(pixel(x, canvas.width), pixel(y, canvas.height))
+            return
+        }
+        const length = Math.max(.18, Math.hypot(x - .5, y - .5))
+        const dx = 10 * (x - .5) / length, dy = 10 * (y - .5) / length
+        stick.style.transform = `translate(${dx * 6}%, ${dy * 6}%)`
+        steer(dx, dy)
         for (const b of pad.querySelectorAll("button")) b.classList.toggle("active", pointer.has(+b.dataset.scan))
     }
     for (const surface of [canvas, pad]) {
         surface.onpointerdown = e => {
-            if (e.button !== 0 || target || !state.focused || state.won) return
+            if (e.button !== 0 || contact !== null || !state.focused || state.won) return
             surface.setPointerCapture(e.pointerId)
+            contact = e.pointerId
             aim(e)
         }
-        surface.onpointermove = e => { if (e.pointerId === target?.id) aim(e) }
+        surface.onpointermove = e => { if (e.pointerId === contact) aim(e) }
         surface.onpointercancel = surface.onpointerup = surface.onlostpointercapture = e => {
-            if (e.pointerId === target?.id) { target = null; steer(); centrePad() }
+            if (e.pointerId !== contact) return
+            contact = null
+            if (surface === canvas) game.release()
+            else { steer(0, 0); centrePad() }
         }
         surface.oncontextmenu = e => e.preventDefault()
     }
@@ -146,7 +147,8 @@ function playPond(game) {
     controls()
     document.querySelector("main").hidden = false
     byId("message").hidden = true
-    frames.start()
+    if (document.hidden) pause()
+    else frames.start()
 }
 
 try {

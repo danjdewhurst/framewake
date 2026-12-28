@@ -176,7 +176,7 @@ kbd:nth-child(4) { margin-right: 10px }
        (pointer: coarse) and (orientation: landscape) {
     body { padding-block: 10px }
     main { width: min(100%, 1076px, (100dvh - 20px) * 16 / 9 + 116px); display: grid;
-           grid-template-columns: 1fr 96px; align-items: center; gap: 20px }
+           grid-template-columns: minmax(0, 1fr) 96px; align-items: center; gap: 20px }
     .pond { grid-row: 1 / 3 }
     header { align-self: end; flex-direction: column; gap: 16px; margin: 0 }
     h1 { width: 90px }

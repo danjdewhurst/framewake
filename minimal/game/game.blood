@@ -3,7 +3,7 @@ namespace mote
 pub const WIDTH: i32 = 320
 pub const HEIGHT: i32 = 180
 pub const LAMPS: u64 = 3
-priv const SPEED: i32 = 2
+pub const SPEED: i32 = 2
 
 @derive(Copy, Eq)
 pub struct Input {

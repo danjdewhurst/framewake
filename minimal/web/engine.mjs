@@ -2,6 +2,8 @@
 // current buffer after each Wasm call because growth detaches old views.
 export async function createMote(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
+    for (const name of ["mote_new", "mote_width", "mote_height", "mote_event", "mote_aim", "mote_advance", "mote_state", "mote_paint"])
+        if (typeof api[name] !== "function") throw new Error("Rebuild mote.wasm before making the page.")
     api.__wasm_call_ctors()
     const id = api.mote_new()
     const width = api.mote_width(), height = api.mote_height()
@@ -15,6 +17,12 @@ export async function createMote(wasm) {
             if (!Number.isInteger(scan) || scan < -513 || scan > 513 || !api.mote_event(id, scan))
                 throw new RangeError("Invalid Mote input.")
         },
+        aim(x, y) {
+            if (!Number.isInteger(x) || x < 0 || x >= width ||
+                !Number.isInteger(y) || y < 0 || y >= height || !api.mote_aim(id, x, y))
+                throw new RangeError("Invalid point on the pond.")
+        },
+        release() { api.mote_aim(id, -1, -1) },
         advance(elapsedMs) {
             if (!Number.isInteger(elapsedMs) || elapsedMs < 0 || elapsedMs > 0x7fffffff ||
                 !api.mote_advance(id, elapsedMs)) throw new RangeError("Invalid elapsed time.")

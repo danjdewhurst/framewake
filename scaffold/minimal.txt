@@ -21,6 +21,7 @@ minimal/scene/paint_tests.blood scene/paint_tests.blood
 minimal/web/bridge.blood web/bridge.blood
 minimal/web/bridge_tests.blood web/bridge_tests.blood
 minimal/web/build.mjs web/build.mjs
+minimal/web/build_test.mjs web/build_test.mjs
 minimal/web/engine.mjs web/engine.mjs
 minimal/web/index.html web/index.html
 minimal/web/package.blood web/package.blood
