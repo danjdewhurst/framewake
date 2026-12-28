@@ -125,6 +125,54 @@ priv fn scene_command(args: [str], bytes: [u8]) -> Vec<u8> fails { Problem } {
     std.bytes.of_str(out)
 }
 
+priv fn read_tape(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, gantry.RECIPE_LIMIT)
+        else { fail Problem { message: "expected a readable regular file of at most ${gantry.RECIPE_LIMIT} bytes" } }
+    move bytes
+}
+
+priv fn load_scene(path: str, mut ids: gantry.SceneIds) -> gantry.SceneRun needs { std.sys.Fs } fails { Problem } {
+    let bytes = read_tape(path)?
+    let .Some(r) = gantry.SceneRun.from_recording(bytes, mut ids)
+        else { fail Problem { message: "invalid GTRY or GSCN recording" } }
+    move r
+}
+
+priv fn compare_files(left: str, right: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let ids = gantry.SceneIds.new()
+    let a = load_scene(left, mut ids)?
+    let b = load_scene(right, mut ids)?
+    let .Some(result) = a.compare(b, mut ids) else { fail Problem { message: "cannot compare scenes" } }
+    let out = "Compared boundaries 0 through ${result.actor.compared_through}.\n"
+    for (label, report) in [("Courier", result.actor), ("Trace", result.trace), ("Colliders", result.colliders)] {
+        if report.differences is .Some(d) {
+            out.push("$label differences=${d.count}, first=${d.first}, last=${d.last}")
+            if label == "Colliders" { out.push(", first ID=${d.field}") }
+            out.push(".\n")
+        } else { out.push("$label matched.\n") }
+    }
+    out.push("Unpaired boundaries on left=${result.actor.unmatched_a}, right=${result.actor.unmatched_b}.\n")
+    std.bytes.of_str(out)
+}
+
+priv fn edit_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let ids = gantry.SceneIds.new()
+    let r = load_scene(args[1], mut ids)?
+    let at = number(args[2], r.end())?
+    let id = number(args[4], std.u32.MAX.to_u64())?.to_u32()
+    if id == 0 || at == r.end() || !r.seek(at, mut ids) {
+        fail Problem { message: "expected a nonzero collision ID and a boundary with a reachable input" }
+    }
+    let candidate = match args[3] {
+        "hold" => r.hold(id, mut ids),
+        "remove" => r.edit([gantry.Change.Remove(id)], mut ids),
+        _ => fail Problem { message: "expected hold or remove" }
+    }
+    let .Some(trial) = candidate else { fail Problem { message: "cannot apply scene edit or replay remaining edits" } }
+    let .Some(data) = trial.encode() else { fail Problem { message: "cannot encode scene trial" } }
+    move data
+}
+
 priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 0 {
         let .Some(report) = example() else { fail Problem { message: "demo replay failed" } }
@@ -151,9 +199,10 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(data) = run.encode() else { fail Problem { message: "cannot save scene" } }
         return move data
     }
+    if args.len() == 5 && args[0] == "--edit" { return edit_file(args)? }
+    if args.len() == 3 && args[0] == "--compare" { return compare_files(args[1], args[2])? }
     if args.len() == 3 && (args[0] == "--inspect" || args[0] == "--retry") {
-        let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(args[1], gantry.RECIPE_LIMIT)
-            else { fail Problem { message: "expected a readable regular file of at most ${gantry.RECIPE_LIMIT} bytes" } }
+        let bytes = read_tape(args[1])?
         let data = bytes.view_of()
         if data.len() >= 4 && std.bytes.cmp(data[..4], b"GSCN") == .Equal {
             return scene_command(args, bytes)?
@@ -168,7 +217,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(report) = inspect(mut r, boundary) else { fail Problem { message: "cannot restore boundary" } }
         return std.bytes.of_str(report)
     }
-    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE]" }
+    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --edit FILE BOUNDARY hold|remove ID | --compare LEFT RIGHT]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

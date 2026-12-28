@@ -1,0 +1,131 @@
+namespace gantry
+
+priv fn comparison_recipe(n: u64) -> Recipe {
+    let controls: Vec<u8> = Vec.with_capacity(n)
+    for t in 0u64..n { controls.push(demo(t)) }
+    Recipe { grace: 3, controls: move controls, edits: Vec.with_capacity(4) }
+}
+
+test "scene comparison separates changed rules from actor divergence and preserves both cursors" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(a) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let .Some(b) = a.revise(4, mut ids) else { assert false }
+    assert a.seek(13, mut ids) && b.seek(120, mut ids)
+    let left = a.actor()
+    let right = b.actor()
+    let x = a.trace()
+    let y = b.trace()
+    let h = a.live.find(1)
+    let k = b.live.find(1)
+    let .Some(result) = a.compare(b, mut ids) else { assert false }
+    let .Some(actor) = result.actor.differences else { assert false }
+    let .Some(trace) = result.trace.differences else { assert false }
+    assert actor.field == 1 && actor.first == 33 && actor.last == 92 && actor.count == 60
+    assert trace.field == 1 && trace.first == 1 && trace.last == 92 && trace.count == 92
+    assert result.colliders.differences is .None
+    for report in [result.actor, result.trace, result.colliders] {
+        assert report.common_through == 92 && report.compared_through == 92
+        assert report.unmatched_a == 0 && report.unmatched_b == DEMO_TICKS-92
+    }
+    ids.last = std.u64.MAX-1
+    assert a.compare(b, mut ids) is .None
+    assert a.actor() == left && b.actor() == right && a.trace() == x && b.trace() == y
+    assert a.live.find(1) == h && b.live.find(1) == k
+}
+
+test "scene comparison includes the final input and counts equal prefix tails in either direction" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(a) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let .Some(b) = SceneRun.play(comparison_recipe(13), mut ids) else { assert false }
+    let .Some(result) = a.compare(b, mut ids) else { assert false }
+    for report in [result.actor, result.trace, result.colliders] {
+        let .Some(d) = report.differences else { assert false }
+        assert d.first == 13 && d.last == 13 && d.count == 1 && d.field == 1
+    }
+    let .Some(short) = SceneRun.play(comparison_recipe(12), mut ids) else { assert false }
+    let .Some(forward) = short.compare(a, mut ids) else { assert false }
+    let .Some(back) = a.compare(short, mut ids) else { assert false }
+    for report in [forward.actor, forward.trace, forward.colliders] {
+        assert report.differences is .None && report.compared_through == 12
+        assert report.unmatched_a == 0 && report.unmatched_b == 80
+    }
+    for report in [back.actor, back.trace, back.colliders] {
+        assert report.differences is .None && report.compared_through == 12
+        assert report.unmatched_a == 80 && report.unmatched_b == 0
+    }
+}
+
+test "scene comparison ignores spawn order and reports the lowest missing ID even after reconvergence" {
+    let ids = SceneIds.new()
+    let a = comparison_recipe(4)
+    let b = comparison_recipe(4)
+    let high = deck(99, 300, 310, 300, 310, 0)
+    let low = deck(41, 320, 330, 300, 310, 0)
+    for tile in [high, low] { a.edits.push(Edit { at: 0, change: .Spawn(tile) }) }
+    for tile in [low, high] { b.edits.push(Edit { at: 0, change: .Spawn(tile) }) }
+    for id in [99u32, 41] {
+        a.edits.push(Edit { at: 2, change: .Remove(id) })
+        b.edits.push(Edit { at: 2, change: .Remove(id) })
+    }
+    let .Some(left) = SceneRun.play(move a, mut ids) else { assert false }
+    let .Some(right) = SceneRun.play(move b, mut ids) else { assert false }
+    let .Some(same) = left.compare(right, mut ids) else { assert false }
+    for report in [same.actor, same.trace, same.colliders] {
+        assert report.differences is .None && report.compared_through == 4
+        assert report.unmatched_a == 0 && report.unmatched_b == 0
+    }
+    let .Some(base) = SceneRun.play(comparison_recipe(4), mut ids) else { assert false }
+    let .Some(forward) = left.compare(base, mut ids) else { assert false }
+    let .Some(back) = base.compare(left, mut ids) else { assert false }
+    for report in [forward.colliders, back.colliders] {
+        let .Some(d) = report.differences else { assert false }
+        assert d.first == 1 && d.last == 2 && d.count == 2 && d.field == 41
+        assert report.compared_through == 4
+    }
+}
+
+test "scene comparison detects scripted motion before matching tiles turn apart" {
+    let ids = SceneIds.new()
+    let recipe = comparison_recipe(1)
+    recipe.edits.push(Edit { at: 0, change: .Remove(1) })
+    recipe.edits.push(Edit { at: 0, change: .Spawn(course(0)[0]) })
+    let .Some(a) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let .Some(b) = SceneRun.play(comparison_recipe(1), mut ids) else { assert false }
+    assert a.tile(1) == b.tile(1)
+    let .Some(result) = a.compare(b, mut ids) else { assert false }
+    assert result.actor.differences is .None && result.trace.differences is .None
+    let .Some(d) = result.colliders.differences else { assert false }
+    assert d.first == 1 && d.field == 1 && d.count == 1
+}
+
+test "scene comparison covers boundary zero and identical recordings with fresh births" {
+    let ids = SceneIds.new()
+    for n in [0u64, 3] {
+        let recipe = comparison_recipe(n)
+        if n != 0 {
+            recipe.edits.push(Edit { at: 0, change: .Spawn(deck(99, 300, 310, 300, 310, 0)) })
+        }
+        let .Some(a) = SceneRun.play(move recipe, mut ids) else { assert false }
+        let .Some(b) = a.revise(a.grace(), mut ids) else { assert false }
+        let .Some(result) = a.compare(b, mut ids) else { assert false }
+        for report in [result.actor, result.trace, result.colliders] {
+            assert report.common_through == n && report.compared_through == n
+            assert report.differences is .None && report.unmatched_a == 0 && report.unmatched_b == 0
+        }
+    }
+}
+
+test "scene comparison uses world positions for otherwise identical static tiles" {
+    let ids = SceneIds.new()
+    let recipe = comparison_recipe(1)
+    recipe.edits.push(Edit { at: 0, change: .Remove(2) })
+    recipe.edits.push(Edit { at: 0, change: .Spawn(deck(2, 55, 120, -23, 27, -3)) })
+    let .Some(a) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let .Some(b) = SceneRun.play(comparison_recipe(1), mut ids) else { assert false }
+    let .Some(result) = a.compare(b, mut ids) else { assert false }
+    assert result.actor.differences is .None && result.trace.differences is .None
+    let .Some(d) = result.colliders.differences else { assert false }
+    assert d.first == 1 && d.field == 2 && d.count == 1
+}

@@ -24,6 +24,9 @@ def native(path):
     reject = lib.yard_scene_reject
     reject.argtypes = [ptr, size, ptr, size]
     reject.restype = ct.c_bool
+    change = lib.yard_scene_edit
+    change.argtypes = [ptr, size, ct.c_uint32, ct.c_uint32, ct.c_bool, ptr, size, ptr, size]
+    change.restype = ct.c_uint32
     words, costs = (ct.c_uint32 * WORDS)(), (ct.c_uint64 * 6)()
 
     def run(data, rule):
@@ -38,7 +41,14 @@ def native(path):
     def retained(good, bad):
         return reject(good, len(good), bad, len(bad)) and not lib.blood_last_trap_code()
 
-    return run, retained
+    def edit(data, at, target, hold):
+        report, saved = (ct.c_uint32 * 15)(), ct.create_string_buffer(68800)
+        n = change(data, len(data), at, target, hold, saved, len(saved), report, 15)
+        if lib.blood_last_trap_code() or n > len(saved):
+            raise RuntimeError("native scene edit failed")
+        return (saved.raw[:n], list(report)) if n else None
+
+    return run, retained, edit
 
 
 CHROME = """({wasm, words, width, size}) => {
@@ -56,6 +66,15 @@ CHROME = """({wasm, words, width, size}) => {
         new Uint8Array(api.memory.buffer, data, size).set(a)
         new Uint8Array(api.memory.buffer, saved, size).set(b)
         return api.yard_scene_reject(data, a.length, saved, b.length)
+    }
+    window.edit = ([text, at, target, hold]) => {
+        const bytes = Uint8Array.fromBase64(text)
+        new Uint8Array(api.memory.buffer, data, size).set(bytes)
+        const n = api.yard_scene_edit(data, bytes.length, at, target, hold, saved, size, out, 15) >>> 0
+        if (n > size) throw Error("Wasm scene edit failed")
+        if (!n) return null
+        return [new Uint8Array(api.memory.buffer, saved, n).toBase64(),
+                Array.from(new Uint32Array(api.memory.buffer, out, 15))]
     }
     window.exchange = ([text, rule]) => {
         const bytes = Uint8Array.fromBase64(text)
@@ -87,7 +106,12 @@ def chrome(page, path):
         args = [base64.b64encode(blob).decode() for blob in (good, bad)]
         return page.evaluate("args => retained(args)", args)
 
-    return run, retained
+    def edit(data, at, target, hold):
+        args = [base64.b64encode(data).decode(), at, target, hold]
+        result = page.evaluate("args => edit(args)", args)
+        return (base64.b64decode(result[0]), result[1]) if result else None
+
+    return run, retained, edit
 
 
 def checked(name, run, data, rule, expected, end, status):
@@ -126,10 +150,49 @@ def seal(data):
     return data + pack("<I", crc32(data))
 
 
+def edits(cli, tmp, fall, trial, native_edit, web_edit):
+    source = Path(tmp, "source")
+    output = Path(tmp, "edited")
+    gtry = subprocess.check_output([cli, "--record", "3"])
+
+    def attempt(data, at, target, action, expected):
+        source.write_bytes(data)
+        checked = subprocess.run([cli, "--edit", source, str(at), action, str(target)],
+                                 capture_output=True, check=False)
+        a = native_edit(data, at, target, action == "hold")
+        b = web_edit(data, at, target, action == "hold")
+        if source.read_bytes() != data or a != b:
+            raise ValueError("source changed or edit results diverged")
+        if expected is None:
+            if a is not None or checked.returncode != 1 or checked.stdout:
+                raise ValueError("invalid edit was published")
+            return None
+        if not a or checked.returncode or checked.stdout != a[0] or a[1] != expected:
+            raise ValueError(f"unexpected {action} at {at}, ID {target}, report {a and a[1]}")
+        output.write_bytes(b[0])
+        text = subprocess.check_output([cli, "--compare", source, output], text=True)
+        if f"through {expected[0]}." not in text or f"first ID={target}." not in text:
+            raise ValueError(text)
+        return a[0]
+
+    first = [13, 91, 79, 1]
+    if attempt(gtry, 12, 1, "hold", [91, 0, 1] + 3*first) != fall:
+        raise ValueError("the paused edit and demo recipe differ")
+    attempt(gtry, 91, 1, "hold", None)
+    attempt(fall, 12, 1, "hold", None)
+    attempt(trial, 120, 16, "hold", None)
+    # The cell is already collected at 120. Only the remaining contacts
+    # with that cell change. Its shape remains absent through delivery.
+    change = [1286, 0, 0] + [0]*4 + [121, 122, 2, 1] + [121, 1286, 1166, 16]
+    removed = attempt(trial, 120, 16, "remove", change)
+    attempt(removed, 120, 16, "remove", None)
+    return removed
+
+
 def main():
     directory = Path(sys.argv[1]).resolve()
     cli = directory / "yardcli"
-    linux, native_retained = native(directory / "bench.so")
+    linux, native_retained, native_edit = native(directory / "bench.so")
     fall = subprocess.check_output([cli, "--record-scene", "12", "3"])
     if len(fall) != 1394 or fall[:4] != b"GSCN":
         raise ValueError("unexpected held-lift recipe")
@@ -139,7 +202,7 @@ def main():
         browser = p.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         page = browser.new_page(offline=True)
         page.goto(blank.as_uri())
-        web, web_retained = chrome(page, directory / "bench.wasm")
+        web, web_retained, web_edit = chrome(page, directory / "bench.wasm")
         original, a = checked("Linux original", linux, fall, KEEP, fall, 92, 1)
         reopened, b = checked("Chrome import", web, original, KEEP, fall, 92, 1)
         compare(a, b)
@@ -153,6 +216,9 @@ def main():
         compare(a, b)
         compare(a, checked("Linux import", linux, saved, KEEP, trial, 1286, 3)[1])
         compare(b, checked("Chrome reopen", web, other, KEEP, trial, 1286, 3)[1])
+        removed = edits(cli, tmp, fall, trial, native_edit, web_edit)
+        compare(checked("Linux cell removal", linux, removed, KEEP, removed, 1286, 3)[1],
+                checked("Chrome cell removal", web, removed, KEEP, removed, 1286, 3)[1])
         # The first removal succeeds. The second cannot, despite a valid CRC.
         twice = seal(fall[:-68] + fall[-80:-68])
         for bad in (fall[:-1], twice, seal(fall[:8]+pack("<I", 2)+fall[12:-4])):

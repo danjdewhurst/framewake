@@ -102,3 +102,63 @@ priv fn reject_both(mut run: SceneRun, bad: [u8], mut ids: SceneIds, mut before:
     let h = run.live.find(1)?
     .Some((h, run.live.recording(h)?))
 }
+// Shared interval and tails, then first, last, count and first field for
+// each category. All values fit in u32 at the 36,000-input limit.
+priv fn describe(result: SceneComparison, mut out: [u32]) {
+    out[0] = result.actor.compared_through.to_u32()
+    out[1] = result.actor.unmatched_a.to_u32()
+    out[2] = result.actor.unmatched_b.to_u32()
+    let i = 3u64
+    for item in [result.actor, result.trace, result.colliders] {
+        if item.differences is .Some(d) {
+            out[i] = d.first.to_u32()
+            out[i+1] = d.last.to_u32()
+            out[i+2] = d.count.to_u32()
+            out[i+3] = d.field
+        } else {
+            for j in i..i+4 { out[j] = 0 }
+        }
+        i += 4
+    }
+}
+
+// Zero means an expected refusal. Any test harness failure returns MAX.
+@export("yard_scene_edit")
+pub fn edited_file(bytes: [u8], at: u32, id: u32, hold: bool, mut saved: [u8], mut report: [u32]) -> u32 {
+    if report.len() != 15 { return std.u32.MAX }
+    let ids = SceneIds.new()
+    let .Some(source) = SceneRun.from_recording(bytes, mut ids) else { return std.u32.MAX }
+    if !source.seek(at.to_u64(), mut ids) { return std.u32.MAX }
+    let before = [0u32; 987]
+    let after = [0u32; 987]
+    let original = source.encode()
+    // The target may already be gone. Track the original lift as well.
+    let handle = source.live.find(id)
+    let .Some(lift) = source.live.find(1) else { return std.u32.MAX }
+    let .Some(birth) = source.live.recording(lift) else { return std.u32.MAX }
+    if !observe(source.live, source.incoming, mut before) { return std.u32.MAX }
+    let count = try_change(source, id, hold, mut ids, mut saved, mut report)
+    if !observe(source.live, source.incoming, mut after) || before != after ||
+        source.encode() != original || source.live.find(id) != handle ||
+        source.live.recording(lift) != .Some(birth) { return std.u32.MAX }
+    let away = if at == 0 { source.end() } else { 0u64 }
+    if !source.seek(away, mut ids) || !source.seek(at.to_u64(), mut ids) ||
+        !observe(source.live, source.incoming, mut after) || before != after ||
+        source.encode() != original || source.live.tile(lift) is .Some(_) ||
+        source.live.resolve(birth) != source.live.find(1) ||
+        source.live.resolve(birth) is .None { return std.u32.MAX }
+    count
+}
+
+priv fn try_change(source: SceneRun, id: u32, hold: bool, mut ids: SceneIds,
+                   mut saved: [u8], mut report: [u32]) -> u32 {
+    let result = if hold { source.hold(id, mut ids) }
+                 else { source.edit([Change.Remove(id)], mut ids) }
+    let .Some(trial) = result else { return 0 }
+    let .Some(summary) = source.compare(trial, mut ids) else { return std.u32.MAX }
+    describe(summary, mut report)
+    let .Some(data) = trial.encode() else { return std.u32.MAX }
+    if saved.len() < data.len() { return std.u32.MAX }
+    for i in 0u64..data.len() { saved[i] = data[i] }
+    data.len().to_u32()
+}

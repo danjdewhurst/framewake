@@ -50,6 +50,54 @@ The [private exchange test](bench/README.md#edited-scene-exchange) checks
 the current Linux and WebAssembly builds. The graphical GTRY players
 cannot load a GSCN recipe.
 
+## Edit from a pause
+
+Use `SceneRun.from_recording(bytes, mut ids)` to start from either GTRY
+or GSCN. The GTRY path validates the scripted recording, then replays its
+controls on an editable stage. The original file remains valid in its
+player. The edited trial encodes as GSCN.
+
+Seek to the input you want to change. Call `run.edit(changes, mut ids)`
+with an ordered slice of `Change.Remove(id)` and `Change.Spawn(tile)`
+operations. A trial needs a nonempty batch, a reachable next input and
+room for every edit in the 512-edit limit. At that input the old edits
+run first, followed by the batch in the order supplied. Later controls
+and edits stay in the recipe. The new trial opens at its own last
+reachable boundary. The source stays paused, even when the trial fails.
+
+`run.hold(id, mut ids)` uses the same operation. It targets the body
+after any existing edits at that input and uses two edit slots. It
+rejects a missing ID, a trigger or a stationary deck. Only the
+replacement loses its motion.
+
+Each trial owns a copy of the earlier checkpoints and a fork of the
+paused stage. Bodies born before the input keep their recording keys.
+Spawns at the input or later have independent births, even for inherited
+edits with matching IDs and serial numbers. A handle only works in its
+own stage. Discard a trial by dropping it.
+
+## Compare two attempts
+
+`left.compare(right, mut ids)` uses two temporary stages. It starts
+at spawn and replays through the shorter end, independent of the paused
+cursors. It returns three `framewake.ReplayReport` values.
+
+- **Courier** covers the full simulation state, including the controller
+  state, tick, collected cells and result.
+- **Trace** covers the incoming controller step, including rules, input,
+  support, motion, contacts and the jump decision. Spawn has no step.
+- **Colliders** compares world-space tiles, filters, deltas and scripted
+  motion by collision ID. It ignores storage order, handles and births.
+  The first field is the lowest differing ID at the first mismatch.
+  The courier and trace use field 1 for the whole record.
+
+Each count includes a boundary once, even when several fields differ.
+First and last describe measured differences, including runs that later
+agree. The unpaired tails count boundaries outside the shared interval.
+They say nothing about agreement. Matching reports do not imply identical
+input bytes or unreachable suffixes. The operation does not collect a
+history of snapshots. See the [terminal example](headless/README.md#edit-a-recording-and-compare-runs).
+
 ## GSCN version 1
 
 All words are little-endian u32 unless marked signed. There is no padding,

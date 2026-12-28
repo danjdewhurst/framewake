@@ -64,7 +64,10 @@ pub fn Stage.resolve(s: Stage, id: scene3d.Recording) -> Option<scene3d.Handle> 
 }
 
 pub fn Stage.tile(s: Stage, h: scene3d.Handle) -> Option<Tile> {
-    let slot = s.world.slot(h)?
+    s.tile_at(s.world.slot(h)?, h)
+}
+
+priv fn Stage.tile_at(s: Stage, slot: u64, h: scene3d.Handle) -> Option<Tile> {
     let body = s.world.body(h)?
     let p = body.position
     let shape = s.shapes[slot]
@@ -131,18 +134,24 @@ pub fn Stage.fork(s: Stage, run: u64) -> Option<Stage> {
 }
 
 pub fn Stage.advance(mut s: Stage, bits: u8, grace: u32) -> Option<controller3d.Trace> {
-    let tiles = [vacant().tile; 32]
+    let empty = vacant().tile
+    let tiles = [empty; 32]
+    let bodies = [empty.body; 32]
     let slots = [0u64; 32]
     let n = 0u64
     for slot in 0u64..32 {
         if s.world.at_slot(slot) is .Some(h) {
-            tiles[n] = s.tile(h)?
+            // A stage validated each tile at insertion. Collect the matching
+            // solver body while the slot and its current handle are in hand.
+            let tile = s.tile_at(slot, h)?
+            tiles[n] = tile
+            bodies[n] = tile.body
             slots[n] = slot
             n += 1
         }
     }
     let next = s.sim.clone()
-    let trace = step_in(mut next, bits, grace, tiles[..n])?
+    let trace = advance(mut next, bits, grace, tiles[..n], bodies[..n])?
     // The solver checked both corners of every translated box before
     // publishing a trace. Their centre is in range too. No world rider
     // links exist here. The controller already applied support exactly once.

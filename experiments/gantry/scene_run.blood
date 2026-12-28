@@ -63,12 +63,20 @@ priv fn apply_edit(mut stage: Stage, edit: Edit, birth: Option<scene3d.Birth>) -
 pub fn SceneRun.play(move recipe: Recipe, mut ids: SceneIds) -> Option<SceneRun> {
     if !recipe.valid() { return .None }
     let live = Stage.new(ids.issue()?)?
-    let scratch = empty_stage(ids.issue()?)
     let marks: Vec<Mark> = Vec.with_capacity(1 + recipe.controls.len()/framewake.REPLAY_INTERVAL)
     let births: Vec<Option<scene3d.Birth>> = Vec.with_capacity(recipe.edits.len())
     marks.push(save_stage(live, 0))
+    finish_scene(move recipe, move live, move marks, move births, mut ids)
+}
+
+// Prefix marks and births already describe the scene immediately before
+// this input. Materialise the rest in independent storage before publishing.
+priv fn finish_scene(move recipe: Recipe, move live: Stage, move marks: Vec<Mark>,
+                     move births: Vec<Option<scene3d.Birth>>, mut ids: SceneIds) -> Option<SceneRun> {
+    let scratch = empty_stage(ids.issue()?)
     let incoming: Option<controller3d.Trace> = .None
-    for bits in recipe.controls {
+    let start = live.sim.tick
+    for bits in recipe.controls.view_of()[start..] {
         if live.sim.status != 0 { break }
         while births.len() < recipe.edits.len() {
             let edit = recipe.edits[births.len()]

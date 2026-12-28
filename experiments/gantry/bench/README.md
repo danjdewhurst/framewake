@@ -241,3 +241,10 @@ the original and trial must keep their paused observations and handles,
 encode the same files and reproduce their observations after a seek.
 Each host checks the full local lift recording key across seeks. It
 checks the original again after the trial goes out of scope.
+The same driver imports a scripted GTRY, holds the lift at 12 and
+compares the trial to the original. It then removes an already collected
+cell at 120 from the delivery. Both builds must agree on the encoded
+trials, shared interval, unpaired tails and all three difference reports.
+The test checks the removed cell against a full forward traversal and
+reverse seeks. It also checks the paused state after discarding a trial
+or refusing an invalid hold or removal. See the [expected results](../headless/README.md#edit-a-recording-and-compare-runs).
