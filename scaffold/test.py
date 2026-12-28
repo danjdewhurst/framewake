@@ -320,6 +320,10 @@ class Scaffold(unittest.TestCase):
         recording = evidence("--record")
         saved.write_bytes(recording)
         self.assertTrue(json.loads(evidence("--compare", saved))["equal"])
+        self.assertEqual(evidence("--retry", saved, "123", "right"), recording)
+        later = project / "target/later.mote"
+        later.write_bytes(evidence("--retry", saved, "123", "still", "right"))
+        self.assertEqual(json.loads(evidence("--compare", later))["replay_end"], 125)
         broken = project / "target/truncated.mote"
         broken.write_bytes(recording[:-1])
         result = subprocess.run([*demo, "--", "--compare", broken], cwd=project, env=env,
@@ -371,6 +375,14 @@ class Scaffold(unittest.TestCase):
                          report.replace(b"124", b"126"))
         # Extending the demo must not add two inputs to the saved run.
         self.assertEqual(json.loads(evidence("--compare", saved)), comparison)
+        extended_demo = evidence("--record")
+        self.assertEqual(evidence("--retry", saved, "124", "right", "right"), extended_demo)
+        if desktop and supports_sdl():
+            # A resumed input sequence gets its own 17, 17, 16 ms phase.
+            for at in ("121", "122", "124"):
+                resume = ["blood", "run", "moteplay.main", "--release", "--",
+                          "--resume", saved, at, "--smoke", "--record"]
+                self.assertEqual(subprocess.check_output(resume, cwd=project, env=dummy, timeout=180), extended_demo)
         if shutil.which("wasm-ld") and shutil.which("node"):
             subprocess.run(["blood", "build", "moteweb", "--target", "wasm32-unknown-unknown",
                             "--emit", "cdylib", "--release", "-o", "target/mote.wasm"],

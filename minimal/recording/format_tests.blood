@@ -89,6 +89,8 @@ test "historical spawn and lamp evidence survive edits without seeding replay" {
     assert run.at(0) == .Some(mote.start())
     let .Some(d) = saved.compare(run).differences else { assert false; return }
     assert d.first == 0 && d.last == 0 && d.field == .Y && d.count == 1
+    let .Some(start) = saved.branch(0) else { assert false; return }
+    assert start.end() == 0 && start.current() == mote.start()
     bytes[28] = mote.start().position.y.to_u8()
     let .Some(lamps) = Tape.decode(seal(bytes[..end])) else { assert false; return }
     let .Some(change) = lamps.compare(run).differences else { assert false; return }

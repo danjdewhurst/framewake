@@ -1,5 +1,50 @@
 namespace moteplay
 
+test "parse player output modes without accepting conflicting flags" {
+    assert mode([]) == .Some((false, .Normal))
+    assert mode(["--record"]) == .Some((false, .Record))
+    assert mode(["--smoke", "--record"]) == .Some((true, .Record))
+    assert mode(["--smoke", "--png"]) == .Some((true, .Png))
+    assert mode(["--png"]) is .None
+    assert mode(["--smoke", "--png", "--record"]) is .None
+    assert mode(["--resume", "file"]) is .None
+}
+
+test "a paused retry can start anywhere before a win and preserves the source" {
+    let state = mote.start()
+    let tape = motetape.Tape.new()
+    for i in 0u64..mote.DEMO_TICKS {
+        let input = mote.demo(i)
+        assert state.step(input) && tape.record(input, state)
+    }
+    let .Some(bytes) = tape.encode() else { assert false; return }
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("/flight", bytes)?
+        std.sys.Fs.write("/bad", b"MOTR")?
+        assert resume("/missing", "0") is .None
+        assert resume("/bad", "0") is .None
+        assert resume("/flight", "-1") is .None
+        assert resume("/flight", "${mote.DEMO_TICKS + 1}") is .None
+        assert resume("/flight", "${mote.DEMO_TICKS}") is .None
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        let errors = std.sys.Stdio.Capture.stderr_text()?
+        for reason in ["cannot read", "invalid .mote", "nonnegative", "recording ends", "cannot continue"] {
+            assert errors.contains(reason)
+        }
+        for i in [0u64, 1, mote.DEMO_TICKS - 1] {
+            let .Some(p) = resume("/flight", "$i") else { assert false; return }
+            assert !p.focused && p.state.tick == i
+            assert tape.at(i) == .Some(p.state)
+            p.event(512)
+            p.advance(5000)
+            assert p.state.tick == i
+            p.advance(17)
+            assert p.state.tick == i + 1
+        }
+        assert std.sys.Fs.read_regular_bounded("/flight", motetape.MAX_BYTES)? == bytes
+    }
+}
+
 test "save writes only a complete recording, even when quitting before tick one" {
     let p = motecontrols.Player.new()
     provide { std.sys.Stdio.Capture } {

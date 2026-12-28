@@ -21,8 +21,20 @@ pub struct Player {
 }
 
 pub fn Player.new() -> Player {
+    Player.from_tape(motetape.Tape.new(), true)
+}
+
+/// Resume with scan 512. The first frame then rebases elapsed time.
+pub fn Player.branch(original: motetape.Tape, boundary: u64) -> Option<Player> {
+    let prefix = original.branch(boundary)?
+    .Some(Player.from_tape(move prefix, false))
+}
+
+priv fn Player.from_tape(move tape: motetape.Tape, focused: bool) -> Player {
+    let state = tape.current()
     // SDL scancodes for the arrows and A, D, W, S.
     Player {
+        state, tape: move tape, focused,
         bindings: [
             framewake.Binding { source: 80, mask: LEFT }, framewake.Binding { source: 4, mask: LEFT },
             framewake.Binding { source: 79, mask: RIGHT }, framewake.Binding { source: 7, mask: RIGHT },

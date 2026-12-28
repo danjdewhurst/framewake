@@ -66,10 +66,25 @@ pub fn Tape.record(mut t: Tape, input: mote.Input, after: mote.State) -> bool {
 pub fn Tape.replay(t: Tape) -> Option<Tape> {
     // A comparison can consume at most the inputs in this file.
     // Reserve the full live budget only for a player that can keep flying.
-    let run = Tape { initial: mote.start(), ticks: Vec.with_capacity(t.end()) }
+    t.replay_to(t.end(), t.end())
+}
+
+/// Build a new, playable prefix under the current rules. Only the replay
+/// must still be playable. A changed course might need more inputs after
+/// the old run won, or it might end before the requested boundary.
+pub fn Tape.branch(t: Tape, boundary: u64) -> Option<Tape> {
+    if boundary > t.end() || boundary >= LIMIT { return .None }
+    let run = t.replay_to(boundary, LIMIT)?
+    let state = run.current()
+    if run.end() != boundary || state.won() || state.lit == ALL_LIT { return .None }
+    .Some(move run)
+}
+
+priv fn Tape.replay_to(t: Tape, boundary: u64, capacity: u64) -> Option<Tape> {
+    let run = Tape { initial: mote.start(), ticks: Vec.with_capacity(capacity) }
     let state = run.current()
     if state.tick != 0 || !valid(state) { return .None }
-    for tick in t.ticks {
+    for tick in t.ticks[..boundary] {
         if state.won() { break }
         if !state.step(tick.input) || !run.record(tick.input, state) { return .None }
     }

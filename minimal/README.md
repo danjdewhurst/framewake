@@ -78,6 +78,38 @@ cannot establish which rules produced the original. Recordings cannot
 start outside the pond or continue past the first all-lit boundary.
 An incompatible edit stops export before writing any recording bytes.
 
+## Retry from a saved boundary
+
+Start with the demo recording from [Keep a run across builds](#keep-a-run-across-builds).
+Use a new output path for each attempt. Shell redirection truncates an
+existing file before the game can read it.
+
+```sh
+blood run demo.main --release -- --retry original.mote 123 still right > later.mote
+blood run demo.main --release -- --inspect later.mote 124
+```
+
+The retry starts at the current spawn and plays the first 123 saved
+inputs under the current rules. It replaces the rest of the flight with
+one tick of waiting and one tick to the right. In the unchanged pond the
+spirit lights the final lantern at 125. The original still wins at 124.
+
+Give one word per new tick. Use `still`, `left`, `right`, `up`, `down`,
+`up-left`, `up-right`, `down-left` or `down-right`. An invalid input,
+an input after a win or a result longer than 36,000 ticks rejects the
+whole retry. Errors go to stderr. No partial recording goes to stdout.
+
+On Linux with SDL2, continue the same prefix with the keyboard.
+
+```sh
+blood run moteplay.main --release -- --resume original.mote 123 --record > played.mote
+```
+
+Play begins when the window opens. The previous buttons start released.
+Close the window or press Escape to finish saving. Omit `--record` to
+play without saving. Both commands need a boundary present in the file
+where the current game can still advance and record another tick.
+
 ## Share a browser game
 
 Add LLVM's `wasm-ld` and Node.js to your build tools. From the generated
@@ -148,6 +180,13 @@ blood run demo.main --release -- --inspect original.mote 124
 
 Only boundary 124 differs. Both positions are (272, 48). The original
 lit mask is 7 (all three lanterns). The replay has 3 (only the first two).
+
+The changed pond can continue from the old win. Add two more inputs.
+
+```sh
+blood run demo.main --release -- --retry original.mote 124 right right > farther.mote
+blood run demo.main --release -- --inspect farther.mote 126
+```
 
 Change `DEMO_TICKS` from `124` to `126` in the same file. Run
 
