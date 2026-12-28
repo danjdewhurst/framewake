@@ -10,7 +10,7 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 
 ## Try Framewake Studio
 
-[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.12.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
+[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.13.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
 
 1. Turn on **Ghost** to see the two actors together. Choose **Left platform** to see the first unsupported pose.
 2. Choose **Position Y differs**. Switch between **Original** and **Trial** at boundary 30. The trial has started moving up.
@@ -23,11 +23,13 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 
 ## Retry a flight in Firefly
 
-From the [Linux package](release/linux.md#firefly), run `./firefly`. From source, run `blood run headless.main --release`. Flying straight hits a thorn. Starting a climb at tick 90 saves the flight. The example restores the original and identifies the first different actor field at boundary 91.
+[Download Firefly](https://github.com/danjdewhurst/framewake/releases/download/v0.13.0/firefly.html) and open it offline. Choose **Play** and fly straight until you hit a thorn. Choose **Rewind**, drag to tick 90 and choose **Fly**. Hold **Up** for about a third of a second. The cyan ghost shows your first flight. Pause and choose **Swap** to return to it.
+
+Run `./firefly` in the [Linux package](release/linux.md#firefly) or `blood run headless.main --release` from source. The example compares both routes and identifies the first different actor field at boundary 91.
 
 ![The browser retry flies above the cyan ghost of the original at boundary 120](docs/firefly-web.png)
 
-[Build a standalone browser game](starter/README.md#share-a-browser-game) from this checkout. Open a Linux flight in the browser, pause and drag the timeline. Choose **Fly** to steer from that tick. **Swap** returns to the original. Save each flight separately to compare them with the command-line program.
+**Save** downloads the active flight, including the remaining recorded inputs. Swap and save again to keep both. You can open a Linux flight in the browser or compare browser flights with the command-line program.
 
 On Linux with SDL2, run `blood run play.main --release`. Fly straight until you hit the first thorn. Press **H** to show collision boxes, then **Left** to step back one tick. **Right** repeats the collision. Press **Z** to rewind a second and **P** to resume. Steer with **Up** and **Down**. Press **X** to swap flights after a change.
 
@@ -37,7 +39,7 @@ On Linux with SDL2, run `blood run play.main --release`. Fly straight until you 
 
 ## Play Tidewatch
 
-[Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.12.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.
+[Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.13.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.
 
 ![The first district of Tidewatch](docs/tidewatch.png)
 
@@ -69,7 +71,7 @@ Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The e
 
 ### Start your own game
 
-Download the [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.12.0/framewake-linux-x86_64.tar.gz), extract it and run `./framewake new ../my-game` from the extracted folder. Choose an unused name under an existing directory.
+Download the [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.13.0/framewake-linux-x86_64.tar.gz), extract it and run `./framewake new ../my-game` from the extracted folder. Choose an unused name under an existing directory.
 
 To build the [project generator](scaffold/README.md) from source, use Python 3.9 or later and run these commands from the repository root.
 
@@ -83,9 +85,11 @@ blood test --engine native
 
 The executable creates projects offline without Python or Blood. Each project has its own copy of Firefly, tests, guide and engine packages. Building the game needs Blood 0.0.25 and Clang. Edit `game/game.blood` to change the course. On Linux with SDL2 run `blood run play.main --release` to fly it.
 
+To [build a standalone browser game](starter/README.md#share-a-browser-game), add LLVM's `wasm-ld` and Node.js. The generated project includes the web builder and controls. Share `target/firefly.html` on its own.
+
 ## Play Crossing offline
 
-Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.12.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
+Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.13.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
 
 ![Crossing in the browser](docs/web-player.png)
 
@@ -93,7 +97,7 @@ Download [the standalone game](https://github.com/danjdewhurst/framewake/release
 
 ## Play Crossing on Linux
 
-The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.12.0/framewake-linux-x86_64.tar.gz) includes all three players, command-line tools, a project generator and example recordings. It needs Linux x86-64 and glibc 2.34 or later. The players also need SDL2 2.0.18 or later in the 2.x series. Build the [Crossing player](player/README.md) from source with these commands.
+The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.13.0/framewake-linux-x86_64.tar.gz) includes all three players, command-line tools, a project generator and example recordings. It needs Linux x86-64 and glibc 2.34 or later. The players also need SDL2 2.0.18 or later in the 2.x series. Build the [Crossing player](player/README.md) from source with these commands.
 
 ```sh
 mkdir -p target

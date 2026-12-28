@@ -51,9 +51,10 @@ both flights intact.
 
 The packaged generator runs with an empty executable search path. The check
 compares the files in the new project with the source inventory, builds
-both Firefly programs from those files and compares the recordings and
-still images. It also runs the generated project's web builder with the
-download's embedded Firefly module and compares the complete HTML file.
+both native Firefly programs and compares the recordings and still images.
+It compiles Firefly to WebAssembly again from the generated project,
+then compares both the module and the complete HTML file with the download.
+Use the same Blood and LLVM tools as the builder for this byte comparison.
 All three players run with dummy SDL video and audio.
 No display is needed.
 The checksums detect changes against a trusted copy of the manifest.

@@ -136,7 +136,12 @@ PY
     cd "$tmp/fresh project"
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/cache"
     mkdir target
-    cp "$tmp/site/target/firefly.wasm" target/
+    # Rebuild from the generator's own Blood sources as well. Reusing the
+    # download's module here would let a stale but playable game pass.
+    unset BLOOD_CPU
+    BLOOD_WASM_LD="$(command -v wasm-ld)" blood build firefly_web \
+        --target wasm32-unknown-unknown --emit cdylib --release -o target/firefly.wasm
+    cmp target/firefly.wasm "$tmp/site/target/firefly.wasm"
     node web/build.mjs
     cmp target/firefly.html "$out/firefly.html"
     blood build headless.main --release -o "$tmp/headless"
