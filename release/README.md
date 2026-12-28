@@ -145,6 +145,12 @@ both final positions and all three lanterns match. The stock comparison
 also checks the start, the lantern change at 124 and the first unpaired
 step at 125 in both file orders.
 
+The [two short flights](../minimal/README.md#find-where-two-paths-meet-again)
+must split at 1 and 3 and meet at 2 and 4. Starting a search at 2 must
+find the second split. Starting at 4 must find none. In the far lantern
+sample, the positions match throughout. The lights differ at 124 with
+no later shared boundary to check.
+
 At boundary 124 the release check verifies the input into that boundary,
 the positions on each side of the step and the replay's lantern check.
 The last lantern is eight pixels from the spirit. The squared distance
