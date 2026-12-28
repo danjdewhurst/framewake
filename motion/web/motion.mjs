@@ -48,6 +48,8 @@ async function request(kind, file, edit) {
     const focus = main.contains(document.activeElement) ? document.activeElement : null
     get("progress").hidden = false
     main.inert = true
+    // Compare must bind to an installed A, even if the file picker stays open.
+    get("compare").disabled = true
     problem("")
     const fail = message => {
         if (id !== revision) return
@@ -185,20 +187,34 @@ function controls(keys) {
     return [keys.left && "Left", keys.right && "Right", keys.jump && "Jump"].filter(Boolean).join(" + ") || "None"
 }
 
-function reason(p, next) {
+function decision(p, next) {
     if (!p) return "No pose was recorded here."
     const step = p.next
     if (!step) return "This is the final pose. No further input was recorded."
-    if (step.jump === "buffer") return "A buffered press launches the player on this tick."
+    if (step.jump === "buffer") return "The player uses a buffered press to jump."
     if (step.jump === "press") return step.support === "grace" ?
-        "Grace lets the player jump after leaving the floor." : "The jump press launches the player from the ground."
+        "Grace lets the player jump after leaving the floor." : "The ground supports this jump press."
     if (step.input.jump) return next?.pending ?
         "No support yet. The jump press stays buffered for " + count(next.pending, "tick.", "ticks.") :
         "The player has no support for this jump press."
     if (step.walked_off) return "The player loses ground contact during this tick."
-    if (step.requested.x !== step.resolved.x || step.requested.y !== step.resolved.y)
-        return "The resolved movement differs from the request."
-    return "The player moves by the requested amount on this tick."
+    return ""
+}
+
+function reason(p, next) {
+    const what = decision(p, next)
+    const step = p?.next
+    if (!step) return what
+    const {requested, resolved} = step
+    const notes = []
+    if (what) notes.push(what)
+    if (requested.x !== resolved.x) notes.push("Horizontal movement was limited.")
+    if (requested.y !== resolved.y) {
+        if (requested.y < 0 && next.ceiling)
+            notes.push(resolved.y ? "The ceiling cut the rise short." : "The ceiling stopped all upward movement.")
+        else notes.push("Vertical movement was limited.")
+    }
+    return notes.join(" ") || "The player moves by the requested amount on this tick."
 }
 
 function refreshMarks() {

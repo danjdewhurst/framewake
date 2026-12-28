@@ -1,12 +1,31 @@
 """Test the self-contained Motion inspector against the native FWMR tool."""
 
 from pathlib import Path
-from struct import pack_into, unpack_from
+from struct import pack, pack_into, unpack_from
 from subprocess import run
 import sys
 from tempfile import TemporaryDirectory
 
 from playwright.sync_api import expect, sync_playwright
+
+
+def one_tick(fall, ceiling):
+    # Use the native example's 10 by 3 grid. Stand under a low ceiling or
+    # leave a single floor tile with a large horizontal then vertical move.
+    terrain = 52 + unpack_from("<I", fall, 8)[0]
+    data = bytearray(fall[:terrain])
+    pack_into("<IiiiiiiiII", data, 12, 1, 8, 8, 8, 8, 16, 24, 8, 0, 0)
+    data[88:] = bytes(terrain - 88)
+    data[88 + 21 * 3:88 + 22 * 3] = b"\x01\x00\x01"
+    if ceiling:
+        data[91:94] = b"\x01\x00\x01"
+    data.append(4 if ceiling else 2)
+    data += pack("<iiiiIIB", 8, 8, 0, 0, 0, 0, 3 if ceiling else 1)
+    if ceiling:
+        data += pack("<iiiiIIB", 8, 8, 0, 0, 0, 0, 11)
+    else:
+        data += pack("<iiiiIIB", 24, 32, 16, 24, 0, 0, 0)
+    return bytes(data)
 
 
 def examples(root, native):
@@ -49,6 +68,36 @@ def check_width(page):
     assert page.locator("#view").evaluate(
         "c => c.getBoundingClientRect().right <= innerWidth && c.clientWidth > 0"
     )
+
+
+def collisions(page, fall):
+    loc = page.locator
+    load(page, "open", one_tick(fall, True), "ceiling.fwmr")
+    expect(loc("#filename")).to_have_text("ceiling.fwmr")
+    expect(loc("#cause")).to_contain_text("supports this jump press")
+    expect(loc("#cause")).to_contain_text("ceiling stopped all upward movement")
+    loc("#next").click()
+    expect(loc("#pose tr").filter(has_text="Ceiling").locator("td").first).to_have_text("Yes")
+    expect(loc("#pose tr").filter(has_text="Jumped").locator("td").first).to_have_text("Yes")
+
+    # Capture only the selected runner's stroke, without relying on pixel
+    # colours, the grid scale or the canvas device-pixel ratio.
+    page.evaluate("""() => {
+        const ctx = document.getElementById("view").getContext("2d")
+        window.segments = []
+        for (const name of ["moveTo", "lineTo"]) {
+            const fn = ctx[name]
+            ctx[name] = function(x, y) {
+                if (this.lineWidth === 2.5) window.segments.push([x, y])
+                return fn.call(this, x, y)
+            }
+        }
+    }""")
+    load(page, "open", one_tick(fall, False), "corner.fwmr")
+    expect(loc("#filename")).to_have_text("corner.fwmr")
+    expect(loc("#cause")).to_contain_text("loses ground contact")
+    start, corner, end = page.evaluate("window.segments.slice(-3)")
+    assert start[0] < corner[0] == end[0] and start[1] == corner[1] < end[1]
 
 
 def inspect(page, files):
@@ -131,13 +180,20 @@ def inspect(page, files):
         load(page, "open", spawn, "late.fwmr")
         expect(loc("#progress")).to_be_visible()
         expect(loc("main")).to_have_attribute("inert", "")
+        expect(loc("#compare")).to_be_disabled()
         loc("#" + button).click()
         expect(loc("#progress")).to_be_hidden()
         page.evaluate("async () => { await window.finish(); await new Promise(requestAnimationFrame) }")
         expect(loc("#now")).to_have_text("12")
         expect(loc("#filename")).to_have_text("grace-1.fwmr")
         expect(loc("#error")).to_be_hidden()
+        expect(loc("#compare")).to_be_enabled()
 
+    load(page, "open", spawn, "late.fwmr")
+    expect(loc("#compare")).to_be_disabled()
+    page.evaluate("window.finish()")
+    expect(loc("#filename")).to_have_text("late.fwmr")
+    expect(loc("#compare")).to_be_enabled()
     load(page, "open", spawn, "spawn.fwmr")
     expect(loc("#filename")).to_have_text("spawn.fwmr")
     expect(loc("#result")).to_have_text("Spawn pose verified")
@@ -188,6 +244,30 @@ def touch_controls(page, files):
     check_saved(page, "A", files[0], touch=True)
 
 
+def full_recording(page, fall):
+    # The entire 256 by 256 map is solid except for the spawn cell.
+    data = bytearray(fall[:88])
+    pack_into("<II", data, 8, 36 + 3 * 256 * 256, 36_000)
+    pack_into("<II", data, 60, 256, 256)
+    data += b"\x01\x00\x01" * (256 * 256)
+    cell = 88 + 3 * (256 + 1)
+    data[cell:cell + 3] = bytes(3)
+    data += bytes(36_000)
+    data += pack("<iiiiIIB", 8, 10, 0, 0, 0, 0, 5) * 36_001
+    assert len(data) == 1_132_721
+    load(page, "open", bytes(data), "full.fwmr")
+    loc = page.locator
+    expect(loc("#end")).to_have_text("36000", timeout=30_000)
+    loc("#cursor").press("End")
+    expect(loc("#now")).to_have_text("36000")
+    loc("#rule").select_option("buffer")
+    loc("#retry").click()
+    expect(loc("#detail")).to_contain_text("0 of 36001", timeout=30_000)
+    loc("#discard").click()
+    expect(loc("#now")).to_have_text("36000")
+    check_saved(page, "A", data)
+
+
 def from_lab(page, source, lab):
     page.goto(lab)
     loc = page.locator
@@ -206,7 +286,7 @@ def from_lab(page, source, lab):
     expect(loc("#filename")).to_have_text("ledge.fwmr")
     load(page, "compare", recordings[1], "trial.fwmr")
     expect(loc("#result")).to_have_text("Buffered press changes at boundary 12")
-    expect(loc("#cause")).to_contain_text("buffered press launches")
+    expect(loc("#cause")).to_contain_text("uses a buffered press")
     loc("#rule").select_option("buffer")
     loc("#retry").click()
     expect(loc("#filename")).to_have_text("buffer-1.fwmr")
@@ -230,8 +310,11 @@ def main():
             page.goto(source)
             expect(page.locator("main")).to_be_visible()
             check(page, files)
-            if not mobile and len(sys.argv) > 3:
-                from_lab(page, source, Path(sys.argv[3]).resolve().as_uri())
+            if not mobile:
+                collisions(page, files[0])
+                full_recording(page, files[0])
+                if len(sys.argv) > 3:
+                    from_lab(page, source, Path(sys.argv[3]).resolve().as_uri())
             assert not errors, errors
             page.context.close()
         browser.close()

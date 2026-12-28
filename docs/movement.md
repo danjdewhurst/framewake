@@ -188,8 +188,9 @@ recordings in place. Playback stops when you open the file chooser.
 
 The selected runner supplies the terrain, solid player and jump marks.
 The outline shows the other runner in the same world coordinates.
-Orange edges stop movement. Blue edges mark one-way ledges. Dots show
-up to 24 steps in each direction. Violet marks below the slider show jump
+Orange edges mark solid tiles. Blue edges mark one-way ledges. Dots show
+up to 24 steps in each direction. The line follows the controller sweep,
+first horizontally and then vertically. Violet marks below the slider show jump
 presses. Orange marks show different poses. **Next change** wraps to the
 first difference. **Jump press** finds the next press in the selected run.
 

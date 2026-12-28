@@ -116,10 +116,11 @@ function drawScene(canvas, runs, selected, at) {
         c.fillStyle = colors[index]
         for (let i = 1; i < points.length; i++) {
             const [u, v] = points[i - 1], [px, py] = points[i]
-            // A dash pattern would expand along jumps of billions of world units.
+            // The controller sweeps X before Y. A straight diagonal can cross a solid corner.
             c.globalAlpha = from + i <= at ? .84 : .48
             c.beginPath()
             c.moveTo(u, v)
+            c.lineTo(px, v)
             c.lineTo(px, py)
             c.stroke()
         }
