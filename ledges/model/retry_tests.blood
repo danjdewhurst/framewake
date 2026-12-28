@@ -72,3 +72,59 @@ test "the report limit includes otherwise valid surrounding whitespace" {
     padded.push(32)
     assert SavedJump.open(padded) is .None
 }
+
+priv fn check_export(saved: SavedJump, side: LaneSide, expected: Lane,
+                     grid: framewake.TileMap, ledge: Option<framewake.Ledge>, rules: framewake.Movement) {
+    let .Some(exported) = saved.recording(side) else { assert false; return }
+    let bytes = exported.serialize()
+    let .Verified { recording } = framewake.MovementRecording.verify(bytes) else { assert false; return }
+    assert recording.serialize() == bytes
+    assert recording.map().serialize() == grid.serialize()
+    assert recording.rules() == rules && recording.size() == xy(4, 6)
+    assert std.json.encode(lane(recording.run(), recording.size(), ledge)) == std.json.encode(expected)
+}
+
+test "terrain recordings preserve different maps even when every pose matches" {
+    let .Some(json) = compare(12, 12) else { assert false; return }
+    let .Some(saved) = SavedJump.open(json) else { assert false; return }
+    let report = std.json.decode<Report>(json)?
+    assert report.first_difference is .None
+    let .Some(grid) = course(piers()) else { assert false; return }
+    let .Some(e) = experiment(12, 12) else { assert false; return }
+    check_export(saved, .Original, report.original, grid, .None, base_rules())
+    check_export(saved, .Trial, report.trial, e.history.map(), .Some(e.ledge), base_rules())
+
+    // The runner misses the ledge, so grace never activates.
+    let .Some(next) = saved.retry(.Grace, 6) else { assert false; return }
+    let .Some(reopened) = SavedJump.open(next) else { assert false; return }
+    let retry = std.json.decode<RuleReport>(next)?
+    assert retry.first_difference is .None
+    check_export(reopened, .Trial, retry.trial, e.history.map(), .Some(e.ledge),
+                 framewake.Movement { grace: 6, ..base_rules() })
+}
+
+test "reopened recordings replace the edit and keep both lanes on the ledge" {
+    let .Some(json) = compare(13, 13) else { assert false; return }
+    let .Some(saved) = SavedJump.open(json) else { assert false; return }
+    let .Some(e) = experiment(13, 13) else { assert false; return }
+    let ledge: Option<framewake.Ledge> = .Some(e.ledge)
+    let rules = base_rules()
+    let .Some(late) = saved.retry(.Grace, 1) else { assert false; return }
+    let .Some(grace) = SavedJump.open(late) else { assert false; return }
+    let a = std.json.decode<RuleReport>(late)?
+    assert grace.retry(.Buffer, 7) is .None
+    check_export(grace, .Original, a.original, e.history.map(), ledge, rules)
+    check_export(grace, .Trial, a.trial, e.history.map(), ledge, framewake.Movement { grace: 1, ..rules })
+
+    let .Some(next) = grace.retry(.Buffer, 6) else { assert false; return }
+    let .Some(buffer) = SavedJump.open(next) else { assert false; return }
+    let b = std.json.decode<RuleReport>(next)?
+    check_export(buffer, .Original, b.original, e.history.map(), ledge, rules)
+    check_export(buffer, .Trial, b.trial, e.history.map(), ledge, framewake.Movement { buffer: 6, ..rules })
+
+    let .Some(reset) = buffer.retry(.Grace, 0) else { assert false; return }
+    let .Some(zero) = SavedJump.open(reset) else { assert false; return }
+    let c = std.json.decode<RuleReport>(reset)?
+    check_export(zero, .Original, c.original, e.history.map(), ledge, rules)
+    check_export(zero, .Trial, c.trial, e.history.map(), ledge, rules)
+}

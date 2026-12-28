@@ -119,6 +119,19 @@ give B a longer jump window on the same ledge. Choose **Restore file**
 to return to the report you opened. The [movement guide](../docs/movement.md)
 includes an early press and a late one.
 
+To keep just one runner from a downloaded comparison, use its JSON
+filename in place of `jump.json`. Choose new output paths.
+
+```sh
+./motion --from-lab jump.json A left.fwmr
+./motion --from-lab jump.json B right.fwmr
+./motion --compare left.fwmr right.fwmr
+./motion --inspect right.fwmr 12
+```
+
+Both files include the terrain, controls and rules for that runner.
+The JSON file stays intact. Keep it to reopen both runners in Ledge lab.
+
 To reuse the map, read the [terrain file format](../docs/tile-archive.md).
 The [tile map guide](../docs/tiles.md) explains collision. Use
 [tile history](../docs/tile-history.md) to undo a brush stroke. To add art,

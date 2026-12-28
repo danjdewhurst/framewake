@@ -369,6 +369,7 @@ JS
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/ledges-cache"
     blood build flight.ledges.main --release -o target/ledges
     node ledges/web/test.mjs
+    timeout 90 node ledges/web/recording_test.mjs "$pkg/motion"
     BLOOD_WASM_LD="$(command -v wasm-ld)" blood build ledgeweb \
         --target wasm32-unknown-unknown --emit cdylib --release -o target/rebuilt-ledges.wasm
     cmp target/ledges.wasm target/rebuilt-ledges.wasm

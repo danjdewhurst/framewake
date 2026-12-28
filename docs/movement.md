@@ -377,6 +377,29 @@ result or an unsupported format causes the command to fail with no
 report on standard output. Keep the original file to inspect separately
 if a future build produces a different run.
 
+### Save a runner for another game
+
+Use a [verified comparison](#retry-a-saved-jump) to make separate
+[FWMR recordings](#keep-a-tile-movement-recording). Use new filenames.
+
+```sh
+blood build flight.terrain.main --release -o target/motion
+target/motion --from-lab waiting-press.json A baseline.fwmr
+target/motion --from-lab waiting-press.json B buffered.fwmr
+target/motion --compare baseline.fwmr buffered.fwmr
+target/motion --inspect buffered.fwmr 12
+```
+
+For a terrain comparison, A keeps the bare gap and B keeps the ledge.
+For a rule comparison, both keep the ledge. Only B receives the saved
+rule setting. This distinction survives even when all poses match.
+The tool verifies the whole comparison before writing either runner.
+Keep the JSON to reopen both sides together in the lab.
+
+After building both tools and the WebAssembly module, run
+`node ledges/web/recording_test.mjs` to compare the exported bytes,
+poses, controls and decisions through the native and browser interfaces.
+
 ## Inspect a recording
 
 Tick `n` starts at boundary `n` and produces boundary `n+1`. A final

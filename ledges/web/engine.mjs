@@ -2,7 +2,7 @@
 // A successful operation replaces both lanes with one decoded report.
 export async function createLedgeTrial(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
-    if (["ledge_compare", "ledge_terrain", "ledge_reopen", "ledge_retry"].some(k => typeof api[k] !== "function"))
+    if (["ledge_compare", "ledge_terrain", "ledge_reopen", "ledge_retry", "ledge_recording"].some(k => typeof api[k] !== "function"))
         throw new Error("Rebuild ledges.wasm.")
     api.__wasm_call_ctors()
     const capacity = 16384
@@ -57,6 +57,14 @@ export async function createLedgeTrial(wasm) {
             !Number.isInteger(ticks) || ticks < 0 || ticks > 6)
             throw new RangeError("Choose grace or buffer and 0 to 6 ticks.")
         return read(api.ledge_retry(input, upload(bytes), Number(rule === "buffer"), ticks, address, capacity))
+    }
+    compare.recording = function(bytes, side) {
+        if (arguments.length !== 2 || (side !== "A" && side !== "B"))
+            throw new RangeError("Choose runner A or B.")
+        const length = api.ledge_recording(input, upload(bytes), Number(side === "B"), address, capacity)
+        if (length <= 0 || length > capacity)
+            throw new Error("Could not verify the source for this recording.")
+        return new Uint8Array(api.memory.buffer, address, length).slice()
     }
     return compare
 }
