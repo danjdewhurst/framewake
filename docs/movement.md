@@ -83,8 +83,8 @@ support for another jump. Starting at rest on the same surface gives
 ground contact.
 
 Keep the ledges with the level when replaying. To resume during a jump,
-restore the controller as well as the position. The tile map format does
-not store ledges.
+restore the controller as well as the position. For [tile maps](tiles.md#motion), paint
+`Tile { ledge: true }`. Terrain archives store these cells in version 2.
 
 ### Find the smallest ledge that catches the runner
 

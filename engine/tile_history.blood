@@ -34,7 +34,7 @@ pub fn TileHistory.paint(mut h: TileHistory, edits: [TileEdit]) -> bool {
     let changed = false
     for edit in edits {
         let .Some(old) = h.grid.get(edit.at) else { return false }
-        if edit.tile.frame > h.grid.frames() { return false }
+        if !valid_tile(h.grid, edit.tile) { return false }
         if old != edit.tile { changed = true }
     }
     if !changed { return true }

@@ -315,7 +315,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Sensors](docs/sensors.md) | Find moving actors that overlap during a tick. Filter by layer and read pairs in slot order. |
 | [Contact events](docs/contacts.md) | React when a pair starts or ends contact. Fork the tracker with the world to preserve active contacts. |
 | [Moving boxes](docs/sweep.md) | Check straight paths between ticks or [collect a pickup after platform motion](docs/sweep.md#check-a-platform-path). |
-| [Tile maps](docs/tiles.md) | Sweep a body through solid cells, draw visible tiles and save a terrain edit separately from the original. |
+| [Tile maps](docs/tiles.md) | Sweep a body across solids and jump-through ledges, draw visible tiles and save a terrain edit separately from the original. |
 | [Tile history](docs/tile-history.md) | Apply a whole brush stroke or reject it. Undo and redo strokes without copying the map each time. |
 | [Navigation](docs/grid.md) | Find a shortest step for each actor towards a shared target on a grid. Wall edits invalidate old routes. |
 | [Sprite sheets](docs/sheets.md) | Select a frame by tick. Loop a sequence or hold its final frame. Clip, flip and blend it through the camera. |
@@ -357,7 +357,7 @@ Run `blood run flight.ledges.main --release` to [jump through a ledge](docs/move
 
 Run `blood run flight.terrain.main --release`. The runner loses support at boundary 12. The jump at tick 12 comes too late. The [example](example/terrain.blood) adds one floor tile at column 4, row 2 on a copy of the map and replays the same 20 inputs. The runner jumps and lands. Undo restores the fall. Redo restores the jump. The example checks the position and controller at all 21 boundaries and keeps the original map unchanged.
 
-[Tile maps](docs/tiles.md) use one grid for [sprite drawing](docs/draw-tiles.md) and collision. A tile can be passable decoration or an invisible wall. A [terrain archive](docs/tile-archive.md) saves the grid. Keep the atlas, game rules and recordings with it to reproduce a run.
+[Tile maps](docs/tiles.md) use one grid for [sprite drawing](docs/draw-tiles.md) and collision. A tile can be passable decoration, an invisible wall or a jump-through ledge. A [terrain archive](docs/tile-archive.md) saves the grid. Keep the atlas, game rules and recordings with it to reproduce a run.
 
 For a larger example, run `blood run post.main --release`. In [Windpost](windpost/README.md), repair the first of eight floating islands. The courier falls at boundary 60 on the original map. With one more grass tile, the same controls deliver the letter and collect six stamps. The command-line tool can generate a map from a seed, paint a cell, compare two routes and [render any recorded boundary](windpost/README.md#save-a-frame-or-sound).
 
@@ -401,7 +401,7 @@ The [Firefly benchmark](docs/flight-benchmark.md) measures the same 1,200 ticks 
 
 The [sensor benchmark](docs/sensors.md#measure-a-scan) checks ordered results in 13 layouts. It measures the scan separately from movement and game logic. The grid reduces work for separated actors. Overlapping crowds can still produce a pair for every two actors.
 
-The [tile benchmark](docs/tiles.md#measure-a-sweep) compares a grid with one solid per blocking cell. It checks both local motion and movement across an entire row. A short list of solids can be faster for a small level.
+The [tile benchmark](docs/tiles.md#measure-a-sweep) compares a grid with a list of solids and ledges. It checks local motion, mixed terrain and movement across an entire row. A short list of solids can be faster for a small level.
 
 The [controller benchmark](docs/movement.md#measure-the-controller) compares a normal tick with a traced tick on three courses. Each uses the same route over five solids, three solids and two ledges, or five solid tiles. It verifies each result and checks allocations and buffer copies after warmup.
 

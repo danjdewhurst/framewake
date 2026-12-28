@@ -231,3 +231,27 @@ test "trial routes change rules and tape independently of terrain undo and redo"
     assert fresh.original_inputs() == tape.view_of() && fresh.inputs() == tape.view_of()
     assert fresh.original().rules() == rules && fresh.trial().rules() == rules
 }
+
+test "workshop rejects one-way ledges in brushes, maps and routes without losing work" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let tape = demo()
+    let .Some(w) = Workshop.new(map.fork(), tape) else { assert false; return }
+    let mark = stroke(2, 1, 5)
+    assert w.paint([stroke(9, FLOOR, 1)]) && w.paint([mark]) && w.undo()
+    let before = w.trial().map().serialize()
+    let edit = framewake.TileEdit { at: mark.at, tile: framewake.Tile { ledge: true } }
+    let candidate = map.fork()
+    assert candidate.set(edit.at, edit.tile)
+    let archive = candidate.serialize()
+    assert archive.len() == MAP_BYTES && framewake.TileMap.deserialize(archive) is .Some
+    let .Some(route) = route_bytes(w.original(), tape.view_of()[..1]) else { assert false; return }
+    assert Route.decode(route) is .Some
+    for i in 0u64..MAP_BYTES { route[12 + i] = archive[i] }
+    assert Route.decode(route) is .None
+    assert !w.paint([edit]) && !w.load_map(archive) && !w.load_route(route)
+    assert w.original().map().serialize() == map.serialize() && w.trial().map().serialize() == before
+    assert w.original_inputs() == tape.view_of() && w.inputs() == tape.view_of()
+    check_delivery(w)
+    assert w.remaining() == 8191 && w.can_undo() && w.can_redo()
+    assert w.redo() && w.trial().map().get(mark.at) == .Some(mark.tile)
+}

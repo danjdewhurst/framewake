@@ -1,7 +1,7 @@
 # Orthogonal tile maps
 
 Use a `framewake.TileMap` for a rectangular grid of static terrain. Each
-cell stores a `Tile` with an image number and an independent collision flag.
+cell stores a `Tile` with an image number and an independent collision type.
 Use the same map to [draw the visible cells](draw-tiles.md) and
 [save or load a terrain archive](tile-archive.md).
 
@@ -48,12 +48,17 @@ returns `Option<TileMap>`. Read these values with `columns()`, `rows()`,
 
 `get(pos: Vec2)` takes zero-based cell coordinates. It returns `Some(Tile {})`
 for an untouched cell and `None` outside the map. `Tile {}` has `frame: 0`
-and `solid: false`. Zero skips drawing. For frames 1 through `frames()`,
+and both `solid` and `ledge` set to `false`. Zero skips drawing. For frames 1 through `frames()`,
 subtract one to get the [sprite sheet](sheets.md) index. A map with zero
 frames can still have invisible walls. A visible tile can be passable.
 
-`set(pos: Vec2, tile: Tile)` replaces both fields. An outside cell or a
-frame above the limit returns `false` and leaves the map unchanged. To undo
+Use `Tile { solid: true }` to block all four faces. Use
+`Tile { ledge: true }` to catch a falling body at the top of the cell.
+The [archive](tile-archive.md) uses version 2 while a ledge is present.
+
+`set(pos: Vec2, tile: Tile)` replaces the entire tile. An outside cell, a
+frame above the limit or a tile with both collision flags set returns
+`false` and leaves the map unchanged. To undo
 a successful edit, restore the previous tile. For a batch, call `fork()`
 and edit the independent copy. Discard it if any edit fails. Keep the
 original map with its world when branching a run. Forking copies the full
@@ -66,13 +71,20 @@ undo step. A rejected stroke leaves the grid and the redo history unchanged.
 ## Motion
 
 `motion(position: Vec2, size: Vec2, requested: Vec2)` uses world units.
-It returns the same `Option<PlatformMotion>` as `platform_motion` with
-one full-cell solid per blocking tile. A nonpositive body size or initial
-penetration returns `None`. Otherwise apply the returned velocity for one
+It returns the same `Option<PlatformMotion>` as `platform_motion_with_ledges`
+with one solid per solid cell and one horizontal surface per ledge cell.
+A nonpositive body size or initial overlap with a solid returns `None`. Otherwise apply the returned velocity for one
 tick. The sweep clamps the body's top left to the coordinate limits,
 resolves X first, then resolves Y at the new X. Outside space is open.
 Ground, ceiling and wall flags describe the final pose, even at rest.
 Touching only a corner sets no flag.
+
+A [jump-through ledge](movement.md#jump-through-a-ledge) needs positive
+horizontal overlap after X movement. A falling body stops at the nearest
+top it reaches from above. A resting body can stand on that top. A body
+that rises to the same position has no support from the ledge until a
+later tick. Neither the sides nor the bottom of a ledge block motion.
+A body that starts below the top can continue through it.
 
 The query checks the starting box, the strips crossed by its leading
 edges up to the first obstacle on each axis, and the four final faces.
@@ -99,6 +111,10 @@ For live edits, edit a fork and replace the map and controller together
 only after restart succeeds. If a new solid overlaps the body, restart
 returns `None`. Discard the fork or correct the edit and try again.
 
+A restart samples the pose at rest. To preserve upward motion through a
+ledge, replay the same inputs from the start or restore a compatible
+checkpoint with the controller state.
+
 The [missed jump example](../example/terrain.blood) edits the starting
 terrain and replays all inputs. This reconstructs velocity and contacts
 without carrying stale state from the original run.
@@ -106,12 +122,15 @@ without carrying stale state from the original run.
 ## Measure a sweep
 
 Run `blood run movement.tiles.main --release`. The [benchmark](../bench/tiles.blood)
-compares `TileMap.motion` with `platform_motion` for identical 8 × 8 bodies.
+compares `TileMap.motion` with `platform_motion_with_ledges` for identical
+8 × 8 bodies.
 Each 4 × 4 group of 16-unit cells has one solid in its bottom right corner.
 The small map has four solids. The large one has 4,096. Each batch makes
 8,192 queries on the 8 × 8 map or 1,024 queries on the 256 × 256 map.
 Local sweeps approach all four faces. Crossing sweeps traverse a clear
-row from alternating ends.
+row from alternating ends. The mixed local sweep adds one ledge two
+rows above each solid and alternates groups of four queries between
+the two kinds of terrain.
 
 The timer covers reading a query, resolving it and writing the result
 on one thread. Setup and output checks are outside the timer. The test

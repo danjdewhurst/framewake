@@ -33,8 +33,9 @@ pub fn main() -> u8 {
 - Construction reserves space for `limit` writes. Zero disables painting.
   Limits above 65,536 return `None`. No group is evicted to make room.
 - `paint` checks the entire brush before changing the map or history.
-  A brush longer than `limit`, a cell outside the grid or a frame above
-  `map().frames()` returns `false`. Use zero-based cell coordinates.
+  A brush longer than `limit`, a cell outside the grid, a frame above
+  `map().frames()` or a tile with both `solid` and `ledge` set returns
+  `false`. Use zero-based cell coordinates.
 - Empty brushes and valid brushes that repeat only current values return
   `true` without consuming space or clearing redo, even at full capacity.
 - If any write changes a tile, all writes count, including repeats. A

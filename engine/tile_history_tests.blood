@@ -109,3 +109,27 @@ test "tile history bounds storage and accepts exactly the maximum group" {
     assert h.undo() && h.map().get(edit.at) == .Some(Tile {})
     assert h.redo() && h.map().get(edit.at) == .Some(edit.tile)
 }
+
+test "tile history keeps invisible ledges and redo after a conflicting brush" {
+    let .Some(m) = TileMap.new(1, 1, xy(1, 1), Vec2 {}, 0) else { assert false; return }
+    let empty = m.serialize()
+    let .Some(h) = TileHistory.new(move m, 3) else { assert false; return }
+    let at = Vec2 {}
+    let ledge = TileEdit { at, tile: Tile { ledge: true } }
+    let wall = TileEdit { at, tile: Tile { solid: true } }
+    let clear = TileEdit { at, tile: Tile {} }
+    assert h.paint([ledge])
+    let saved = h.map().serialize()
+    let .Some(copy) = TileMap.deserialize(saved) else { assert false; return }
+    assert copy.get(at) == .Some(ledge.tile)
+    assert h.paint([wall, clear]) && h.map().serialize() == empty
+    assert h.undo() && h.map().serialize() == saved
+    let invalid = TileEdit { at, tile: Tile { solid: true, ledge: true } }
+    assert !h.paint([clear, invalid])
+    assert h.can_undo() && h.can_redo() && h.remaining() == 2
+    assert h.map().serialize() == saved
+    assert h.redo() && h.remaining() == 0 && h.map().serialize() == empty
+    assert h.undo() && h.map().serialize() == saved
+    assert h.undo() && h.map().serialize() == empty
+    assert h.redo() && h.map().serialize() == saved
+}

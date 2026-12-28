@@ -5,12 +5,12 @@ priv struct Query { position: framewake.Vec2, velocity: framewake.Vec2 }
 
 priv fn xy(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
 
-// Each 4x4 block has one solid in its bottom right cell. Approach all four
-// faces locally, or cross a clear row from alternating ends of the map.
-priv fn query(i: i32, side: i32, crossing: bool) -> Query {
+// Aim at each solid from all four sides or cross a clear row. In a mixed
+// map, alternate four-approach groups between the solids and ledges.
+priv fn query(i: i32, side: i32, crossing: bool, mixed: bool) -> Query {
     let blocks = side / 4
     let x = (i * 17 % blocks) * 64 + 48
-    let y = (i * 13 / blocks % blocks) * 64 + 48
+    let y = (i * 13 / blocks % blocks) * 64 + (if mixed && i / 4 % 2 == 1 { 16 } else { 48 })
     let gap = i / 4 % 8
     if crossing {
         let right = side * 16
@@ -27,25 +27,32 @@ priv fn query(i: i32, side: i32, crossing: bool) -> Query {
     }
 }
 
-priv fn measure(side: i32, crossing: bool, n: u64) -> u8 needs { std.sys.Stdio } {
+priv fn measure(side: i32, crossing: bool, n: u64, mixed: bool) -> u8 needs { std.sys.Stdio } {
     let cell = xy(16, 16)
     let size = xy(8, 8)
     let .Some(map) = framewake.TileMap.new(side, side, cell, xy(0, 0), 0) else { return 1 }
     let solids: Vec<framewake.Solid> = Vec.with_capacity((side * side / 16).to_u64())
+    let ledges: Vec<framewake.Ledge> = []
     for row in 0i32..(side / 4) {
         for col in 0i32..(side / 4) {
             let at = xy(col * 4 + 3, row * 4 + 3)
             if !map.set(at, framewake.Tile { solid: true }) { return 2 }
             solids.push(framewake.Solid { position: xy(at.x * 16, at.y * 16), size: cell })
+            if mixed {
+                let top = xy(at.x, at.y - 2)
+                if !map.set(top, framewake.Tile { ledge: true }) { return 2 }
+                ledges.push(framewake.Ledge { position: xy(top.x * 16, top.y * 16), width: 16 })
+            }
         }
     }
     let terrain = solids.view_of()
+    let platforms = ledges.view_of()
     let queries: Vec<Query> = Vec.with_capacity(n)
     let expected: Vec<Option<framewake.PlatformMotion>> = Vec.with_capacity(n)
     let results: Vec<Option<framewake.PlatformMotion>> = Vec.filled(n, .None)
     for i in 0..n {
-        let q = query(i.to_i32(), side, crossing)
-        let hit = framewake.platform_motion(q.position, size, q.velocity, terrain)
+        let q = query(i.to_i32(), side, crossing, mixed)
+        let hit = framewake.platform_motion_with_ledges(q.position, size, q.velocity, terrain, platforms)
         if hit is .None || map.motion(q.position, size, q.velocity) != hit { return 3 }
         queries.push(q)
         expected.push(hit)
@@ -65,7 +72,7 @@ priv fn measure(side: i32, crossing: bool, n: u64) -> u8 needs { std.sys.Stdio }
             for i in 0..n {
                 let q = queries[i]
                 results[i] = if grid { map.motion(q.position, size, q.velocity) }
-                             else { framewake.platform_motion(q.position, size, q.velocity, terrain) }
+                             else { framewake.platform_motion_with_ledges(q.position, size, q.velocity, terrain, platforms) }
             }
             let elapsed = std.perf.now_ns() - start
             if pair >= 2 {
@@ -83,7 +90,7 @@ priv fn measure(side: i32, crossing: bool, n: u64) -> u8 needs { std.sys.Stdio }
     flat.sort()
     let tile_ns = (tiles[4] + tiles[5]) / (2 * n)
     let solid_ns = (flat[4] + flat[5]) / (2 * n)
-    std.sys.Stdio.write_out("side=$side solids=${terrain.len()} crossing=$crossing queries=$n median ns/query tiles=$tile_ns platform=$solid_ns allocs=$allocs copies=$copies\n") ?? return 5
+    std.sys.Stdio.write_out("side=$side solids=${terrain.len()} ledges=${platforms.len()} crossing=$crossing queries=$n median ns/query tiles=$tile_ns platform=$solid_ns allocs=$allocs copies=$copies\n") ?? return 5
     if allocs == 0 && copies == 0 { 0 } else { 6 }
 }
 
@@ -92,9 +99,11 @@ pub fn main() -> u8 {
         for side in [8i32, 256] {
             let n = if side == 8 { 8192u64 } else { 1024u64 }
             for crossing in [false, true] {
-                let status = measure(side, crossing, n)
+                let status = measure(side, crossing, n, false)
                 if status != 0 { return status }
             }
+            let status = measure(side, false, n, true)
+            if status != 0 { return status }
         }
         0
     }

@@ -2,7 +2,12 @@ namespace framewake
 
 /// Frame zero draws nothing. Collision is independent of the image.
 @derive(Copy, Eq)
-pub struct Tile { pub frame: u16 = 0, pub solid: bool = false }
+pub struct Tile {
+    pub frame: u16 = 0
+    pub solid: bool = false
+    /// A one-way surface at the cell top. Mutually exclusive with solid.
+    pub ledge: bool = false
+}
 
 pub struct TileMap {
     priv width: i32
@@ -53,9 +58,13 @@ pub fn TileMap.get(m: TileMap, pos: Vec2) -> Option<Tile> {
     .Some(m.tiles[i])
 }
 
+priv fn valid_tile(m: TileMap, tile: Tile) -> bool {
+    tile.frame <= m.frame_count && !(tile.solid && tile.ledge)
+}
+
 pub fn TileMap.set(mut m: TileMap, pos: Vec2, tile: Tile) -> bool {
     let .Some(i) = m.index(pos) else { return false }
-    if tile.frame > m.frame_count { return false }
+    if !valid_tile(m, tile) { return false }
     m.tiles[i] = tile
     true
 }
@@ -83,19 +92,20 @@ priv fn TileAxis.cells(a: TileAxis, lo: i64, hi: i64) -> CellRange {
     }
 }
 
-priv fn TileMap.blocked(m: TileMap, xs: CellRange, ys: CellRange) -> bool {
+priv fn TileMap.blocked(m: TileMap, xs: CellRange, ys: CellRange, ledges: bool) -> bool {
     if xs.lo == xs.hi { return false }
     for y in ys.lo..ys.hi {
         let row = y * m.width.to_i64()
         for x in xs.lo..xs.hi {
-            if m.tiles[(row + x).to_u64()].solid { return true }
+            let tile = m.tiles[(row + x).to_u64()]
+            if tile.solid || (ledges && tile.ledge) { return true }
         }
     }
     false
 }
 
 // The starting box is clear. Scan only the strip crossed by its leading
-// edge, nearest first. A single solid anywhere across a slice stops motion.
+// edge, nearest first. A ledge only blocks a downward crossing of its top.
 priv fn TileMap.clip(m: TileMap, axis: TileAxis, horizontal: bool, cross: CellRange,
                      lo: i64, hi: i64, delta: i64) -> i64 {
     if delta == 0 || cross.lo == cross.hi { return delta }
@@ -104,17 +114,18 @@ priv fn TileMap.clip(m: TileMap, axis: TileAxis, horizontal: bool, cross: CellRa
     for i in 0i64..(path.hi - path.lo) {
         let at = if forward { path.lo + i } else { path.hi - 1 - i }
         let slice = CellRange { lo: at, hi: at + 1 }
-        let hit = if horizontal { m.blocked(slice, cross) } else { m.blocked(cross, slice) }
+        let edge = axis.origin + at * axis.step
+        let hit = if horizontal { m.blocked(slice, cross, false) }
+                  else { m.blocked(cross, slice, forward && edge >= hi) }
         if hit {
-            let edge = axis.origin + at * axis.step
             return if forward { edge - hi } else { edge + axis.step - lo }
         }
     }
     delta
 }
 
-/// Same X-then-Y sweep and final contacts as platform_motion with one Solid
-/// per blocking cell. The space outside the map is open.
+/// Same X-then-Y sweep and contacts as platform_motion_with_ledges with
+/// one Solid or Ledge per blocking cell. Space outside the map is open.
 pub fn TileMap.motion(m: TileMap, position: Vec2, size: Vec2, requested: Vec2) -> Option<PlatformMotion> {
     if size.x <= 0 || size.y <= 0 { return .None }
     let x = TileAxis { origin: m.offset.x.to_i64(), step: m.spacing.x.to_i64(), count: m.width.to_i64() }
@@ -124,7 +135,7 @@ pub fn TileMap.motion(m: TileMap, position: Vec2, size: Vec2, requested: Vec2) -
     let right = left + size.x.to_i64()
     let bottom = top + size.y.to_i64()
     let start_rows = y.cells(top, bottom)
-    if m.blocked(x.cells(left, right), start_rows) { return .None }
+    if m.blocked(x.cells(left, right), start_rows, false) { return .None }
 
     let target = position.plus(requested)
     let dx = m.clip(x, true, start_rows, left, right, target.x.to_i64() - left)
@@ -133,11 +144,14 @@ pub fn TileMap.motion(m: TileMap, position: Vec2, size: Vec2, requested: Vec2) -
     let rows = y.cells(top + dy, bottom + dy)
 
     // Probe one world unit beyond each face. Exclude the corners.
+    // Only a flush, non-rising body can stand on a ledge.
+    let feet = y.cells(bottom + dy, bottom + dy + 1)
+    let on_top = requested.y >= 0 && y.origin + feet.lo * y.step == bottom + dy
     .Some(PlatformMotion {
         velocity: Vec2 { x: dx.to_i32(), y: dy.to_i32() }
-        grounded: m.blocked(cols, y.cells(bottom + dy, bottom + dy + 1))
-        ceiling: m.blocked(cols, y.cells(top + dy - 1, top + dy))
-        wall: m.blocked(x.cells(left + dx - 1, left + dx), rows) ||
-              m.blocked(x.cells(right + dx, right + dx + 1), rows)
+        grounded: m.blocked(cols, feet, on_top)
+        ceiling: m.blocked(cols, y.cells(top + dy - 1, top + dy), false)
+        wall: m.blocked(x.cells(left + dx - 1, left + dx), rows, false) ||
+              m.blocked(x.cells(right + dx, right + dx + 1), rows, false)
     })
 }
