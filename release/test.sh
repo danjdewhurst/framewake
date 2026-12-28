@@ -25,6 +25,15 @@ grep -Fx 'movement.md links outside the offline files: tiles.md#motion' "$scratc
 touch "$scratch/guides/tiles.md"
 python3 release/check_guides.py "$scratch/guides"
 
+# The file exists on the build host, but a reader only has the guide directory.
+touch "$scratch/outside.md"
+printf '%s\n' '[Outside](../outside.md)' > "$scratch/guides/tiles.md"
+if python3 release/check_guides.py "$scratch/guides" >"$scratch/log" 2>&1; then
+    echo "accepted a link outside the offline guides" >&2
+    exit 1
+fi
+grep -Fx 'tiles.md links outside the offline files: ../outside.md' "$scratch/log"
+
 # No absolute fallback paths. The first file named blood is not executable.
 (
     relative=$(python3 -c 'import os; print(os.pathsep.join(os.path.relpath(p or ".") for p in os.get_exec_path()))')
