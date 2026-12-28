@@ -5,10 +5,16 @@ priv struct Comparison {
     replay: motetape.Tape
 }
 
+priv struct StoredPair {
+    left: motetape.Tape
+    right: motetape.Tape
+}
+
 priv struct Session {
     player: motecontrols.Player
     previous: Option<motecontrols.Player> = .None
     comparison: Option<Comparison> = .None
+    pair: Option<StoredPair> = .None
 }
 
 @export("mote_width")
@@ -77,6 +83,11 @@ priv fn write_tape(move encoded: Option<Vec<u8>>, mut out: [u8]) -> i32 {
     write_bytes(bytes, mut out)
 }
 
+priv fn write_json(json: str, mut out: [u8]) -> i32 {
+    let bytes: [u8] = json
+    write_bytes(bytes, mut out)
+}
+
 priv fn write_bytes(bytes: [u8], mut out: [u8]) -> i32 {
     if bytes.len() > out.len() { return -1 }
     for i in 0u64..bytes.len() { out[i] = bytes[i] }
@@ -106,14 +117,58 @@ pub fn save(id: u64, side: u32, mut out: [u8]) -> i32 {
     }
 }
 
+priv fn StoredPair.decode(left: [u8], right: [u8]) -> Option<StoredPair> {
+    let a = motetape.Tape.decode(left)?
+    let b = motetape.Tape.decode(right)?
+    .Some(StoredPair { left: move a, right: move b })
+}
+
+priv fn StoredPair.report(pair: StoredPair, mut out: [u8]) -> i32 {
+    write_json(pair.left.diff(pair.right).json(), mut out)
+}
+
 // Compare stored evidence without opening either recording in a session.
 @export("mote_diff")
 pub fn diff(left: [u8], right: [u8], mut out: [u8]) -> i32 {
-    let .Some(a) = motetape.Tape.decode(left) else { return -1 }
-    let .Some(b) = motetape.Tape.decode(right) else { return -1 }
-    let json = a.diff(b).json()
-    let bytes: [u8] = json
-    write_bytes(bytes, mut out)
+    let .Some(pair) = StoredPair.decode(left, right) else { return -1 }
+    pair.report(mut out)
+}
+
+// Keep both decoded tapes independent of the replay and trial. Commit
+// only once both files are valid and the whole report fits.
+@export("mote_open_pair")
+pub fn open_pair(id: u64, left: [u8], right: [u8], mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    let .Some(pair) = StoredPair.decode(left, right) else { return -1 }
+    let size = pair.report(mut out)
+    if size > 0 { s.pair = .Some(move pair) }
+    size
+}
+
+@export("mote_close_pair")
+pub fn close_pair(id: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.pair = .None
+    true
+}
+
+@export("mote_pair_at")
+pub fn pair_at(id: u64, boundary: u32, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    let .Some(pair) = s.pair else { return -1 }
+    let .Some(report) = pair.left.diff_at(pair.right, boundary.to_u64()) else { return -1 }
+    write_json(report.json(), mut out)
+}
+
+@export("mote_pair_paint")
+pub fn pair_paint(id: u64, side: u32, boundary: u32, mut pixels: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    let .Some(pair) = s.pair else { return false }
+    paint_side(pair.left, pair.right, side, boundary, mut pixels)
 }
 
 // Return both final observations and the scan in one call. Only replace
@@ -222,9 +277,7 @@ pub fn explain(id: u64, boundary: u32, mut out: [u8]) -> i32 {
     defer std.hot.box_put(id, move s)
     let .Some(c) = s.comparison else { return -1 }
     let .Some(report) = c.original.explain(boundary.to_u64()) else { return -1 }
-    let json = report.json()
-    let bytes: [u8] = json
-    write_bytes(bytes, mut out)
+    write_json(report.json(), mut out)
 }
 
 @export("mote_recording_paint")
@@ -232,9 +285,13 @@ pub fn recording_paint(id: u64, side: u32, boundary: u32, mut pixels: [u32]) -> 
     let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
     defer std.hot.box_put(id, move s)
     let .Some(c) = s.comparison else { return false }
+    paint_side(c.original, c.replay, side, boundary, mut pixels)
+}
+
+priv fn paint_side(a: motetape.Tape, b: motetape.Tape, side: u32, boundary: u32, mut pixels: [u32]) -> bool {
     let value: Option<mote.State> = match side {
-        1 => c.original.at(boundary.to_u64()),
-        2 => c.replay.at(boundary.to_u64()),
+        1 => a.at(boundary.to_u64()),
+        2 => b.at(boundary.to_u64()),
         _ => .None
     }
     let .Some(frame) = value else { return false }

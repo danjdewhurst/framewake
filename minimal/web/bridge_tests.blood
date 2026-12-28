@@ -122,3 +122,44 @@ test "diff validates both tapes and requires space for the entire report" {
     assert diff(a, b, mut out) == expected.len().to_i32()
     assert std.bytes.cmp(out, expected) == .Equal
 }
+
+test "stored pair survives busy sessions, short reports and rejected replacements" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let left = motetape.Tape.new()
+    let right = motetape.Tape.new()
+    let past = mote.start()
+    past.tick = 1
+    assert right.record(mote.Input { right: true }, past)
+    let .Some(a) = left.encode() else { assert false; return }
+    let .Some(b) = right.encode() else { assert false; return }
+    let out = Vec.filled(1024, 99u8)
+    let pixels = Vec.filled((width() * height()).to_u64(), 99u32)
+    assert pair_at(id, 0, mut out) == -1 && out[0] == 99
+    assert !pair_paint(id, 1, 0, mut pixels)
+    let expected = std.bytes.of_str(left.diff(right).json())
+    assert open_pair(id, a, b, mut out) == expected.len().to_i32()
+    assert std.bytes.cmp(out[..expected.len()], expected) == .Equal
+    out[0] = 99
+    let busy = std.hot.box_take<Session>(id)
+    assert open_pair(id, b, a, mut out) == -1 && !close_pair(id)
+    assert pair_at(id, 0, mut out) == -1 && !pair_paint(id, 2, 1, mut pixels)
+    std.hot.box_put(id, move busy)
+    assert open_pair(id, b, a, mut out[..1]) == -1
+    assert open_pair(id, b, a[1..], mut out) == -1
+    assert open_pair(id, b[1..], a, mut out) == -1
+    assert pair_at(id, std.u32.MAX, mut out) == -1 && out[0] == 99
+    let .Some(pair) = left.diff_at(right, 1) else { assert false; return }
+    let tail = std.bytes.of_str(pair.json())
+    assert pair_at(id, 1, mut out[..tail.len() - 1]) == -1 && out[0] == 99
+    assert pair_at(id, 1, mut out[..tail.len()]) == tail.len().to_i32()
+    assert std.bytes.cmp(out[..tail.len()], tail) == .Equal
+    assert !pair_paint(id, 0, 0, mut pixels) && !pair_paint(id, 1, 1, mut pixels)
+    assert !pair_paint(id, 2, 1, mut pixels[..1]) && pixels[0] == 99
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    assert pair_paint(id, 1, 0, mut pixels) && pair_paint(id, 2, 1, mut pixels)
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+    assert close_pair(id) && close_pair(id)
+    assert pair_at(id, 0, mut out) == -1 && !pair_paint(id, 2, 1, mut pixels)
+}
