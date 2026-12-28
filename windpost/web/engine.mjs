@@ -1,0 +1,110 @@
+export const WIDTH = 432, HEIGHT = 240, CELL = 16, COLUMNS = 80, ROWS = 15, SCROLL = 848
+export const MAP_BYTES = 3636, LIMIT = 1800, SAMPLE_RATE = 48000
+
+// One instance owns one workshop. All transfers fit in the frame buffer.
+// Read views only after the Blood call, since memory growth detaches old views.
+export async function createWorkshop(wasm) {
+    const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
+    api.__wasm_call_ctors()
+    const id = api.post_new()
+    const area = WIDTH * HEIGHT
+    const scratch = api.blood_alloc(area * 4, 16) >>> 0
+    const clock = api.blood_alloc(16, 16) >>> 0
+    if (!id || !scratch || !clock) throw new Error("Cannot start Windpost.")
+    const resetClock = () => { new BigUint64Array(api.memory.buffer, clock, 2).fill(0n) }
+    resetClock()
+
+    const valid = (n, max) => Number.isInteger(n) && n >= 0 && n <= max
+    const bytes = size => new Uint8Array(api.memory.buffer, scratch, size)
+    // Use the intrinsic type and length even for subclasses with shadowed properties.
+    function copy(data, max, offset = 0) {
+        if (Reflect.get(Uint8Array.prototype, Symbol.toStringTag, data) !== "Uint8Array") return -1
+        const size = Reflect.get(Uint8Array.prototype, "length", data)
+        if (size > max) return -1
+        try {
+            new Uint8Array(api.memory.buffer, scratch + offset, size).set(data)
+        } catch {
+            // Detached input must not be mistaken for a valid empty recording.
+            return -1
+        }
+        return size
+    }
+    function read(side, fn, max) {
+        if (!valid(side, 2)) throw new RangeError("Invalid side.")
+        const size = fn(id, side, scratch, max)
+        if (!valid(size, max)) throw new RangeError("Run unavailable.")
+        return bytes(size).slice()
+    }
+
+    return {
+        get memoryBytes() { return api.memory.buffer.byteLength },
+        resetClock,
+        ticks(nanos) {
+            if (!Number.isSafeInteger(nanos) || nanos < 0) throw new RangeError("Invalid elapsed time.")
+            return api.post_clock(clock, 2, BigInt(nanos))
+        },
+        state(side, boundary) {
+            if (!valid(side, 2) || !valid(boundary, LIMIT) || !api.post_state(id, side, boundary, scratch, 32))
+                throw new RangeError("Run or boundary unavailable.")
+            const s = new Int32Array(api.memory.buffer, scratch, 32)
+            return {
+                end: s[0], x: s[1], y: s[2], vx: s[3], vy: s[4], grounded: !!s[5], ceiling: !!s[6],
+                wall: !!s[7], jumped: !!s[8], grace: s[9], buffer: s[10], left: !!s[11], score: s[12],
+                total: s[13], status: s[14], input: s[15], camera: s[16], cues: s[17], originalEnd: s[18],
+                originalStatus: s[19], trialEnd: s[20], trialStatus: s[21], canUndo: !!s[22], canRedo: !!s[23],
+                remaining: s[24], through: s[25], first: s[26], field: s[27], last: s[28], different: s[29],
+                liveEnd: s[30], liveStatus: s[31]
+            }
+        },
+        map(side) { return read(side, api.post_map, MAP_BYTES) },
+        keys(side) { return read(side, api.post_keys, LIMIT) },
+        open(map, keys) {
+            if (copy(map, MAP_BYTES) !== MAP_BYTES) return false
+            const size = copy(keys, LIMIT + 2, MAP_BYTES)
+            return size >= 0 && !!api.post_open(id, scratch, MAP_BYTES, scratch + MAP_BYTES, size)
+        },
+        seed(value) {
+            return typeof value === "bigint" && value >= 0n && value < (1n << 64n) && !!api.post_seed(id, value)
+        },
+        loadMap(map) {
+            return copy(map, MAP_BYTES) === MAP_BYTES && !!api.post_load_map(id, scratch, MAP_BYTES)
+        },
+        record(keys) {
+            const size = copy(keys, LIMIT + 2)
+            return size >= 0 && !!api.post_record(id, scratch, size)
+        },
+        stroke(triples) {
+            const size = copy(triples, COLUMNS * ROWS * 3)
+            return size >= 0 && !!api.post_stroke(id, scratch, size)
+        },
+        undo() { return !!api.post_undo(id) },
+        redo() { return !!api.post_redo(id) },
+        take(boundary) { return valid(boundary, LIMIT) && !!api.post_take(id, boundary) },
+        sample(mask) { return valid(mask, 7) && !!api.post_sample(id, mask) },
+        step() { return !!api.post_step(id) },
+        release() { return !!api.post_release(id) },
+        finish(keep) { return typeof keep === "boolean" && !!api.post_finish(id, keep) },
+        paint(side, boundary, camera = -1, flags = 0, pixels = new Uint8ClampedArray(area * 4)) {
+            const type = Reflect.get(Uint8Array.prototype, Symbol.toStringTag, pixels)
+            if ((type !== "Uint8ClampedArray" && type !== "Uint8Array") ||
+                Reflect.get(Uint8Array.prototype, "length", pixels) !== area * 4)
+                throw new RangeError("Expected a 432 × 240 RGBA frame.")
+            if (!valid(side, 2) || !valid(boundary, LIMIT) || !(camera === -1 || valid(camera, SCROLL)) ||
+                !valid(flags, 7) || !api.post_paint(id, side, boundary, camera, flags, scratch, area))
+                throw new RangeError("Invalid frame request.")
+            Uint8Array.prototype.set.call(pixels, bytes(area * 4))
+            return pixels
+        },
+        brushes() {
+            const count = 5 * CELL * CELL
+            if (!api.post_brushes(scratch, count)) throw new Error("Cannot load brushes.")
+            return new Uint8ClampedArray(bytes(count * 4))
+        },
+        sound(index) {
+            if (!valid(index, 4)) throw new RangeError("Unknown sound.")
+            const size = api.post_sound(index, scratch, SAMPLE_RATE)
+            if (size <= 0 || size > SAMPLE_RATE) throw new Error("Cannot load sound.")
+            return Float32Array.from(new Int16Array(api.memory.buffer, scratch, size), x => x / 32768)
+        }
+    }
+}
