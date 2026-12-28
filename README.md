@@ -44,7 +44,9 @@ Both views draw the current pond. The log compares position and lit lanterns at 
 
 [Trial controls](docs/mote-trial.png) · [Retry on Linux](minimal/README.md#retry-from-a-saved-boundary) · [Take control of a replay](minimal/README.md#take-control-of-a-replay)
 
-[Step details on a phone](docs/mote-step.png) · [Explain a step from the command line](minimal/README.md#explain-one-step)
+To test just one input in a build from this checkout, open **Step details** at 124. Choose **Up** under **Try instead**, then choose **Preview**. A replays the saved controls in this build. B changes input 123 and keeps the two remaining controls. **Save edit** downloads B. **Back** returns to the original step.
+
+[Change one input](minimal/README.md#change-one-input) · [Step details on a phone](docs/mote-step.png) · [Preview the edit](docs/mote-edit.png) · [Explain a step from the command line](minimal/README.md#explain-one-step)
 
 To compare two saved flights, open `far-lantern.mote`, choose **Save replay**, then choose **Compare file** and select the replay you saved. Choose **Step through**. At boundary 124 the spirit is at (272, 48) in both flights. The third lantern is lit only in the replay. Choose **Split & rejoin**. The positions match at 124, but the lights differ through this last shared boundary. Only the original continues to 126. During a trial, **Trial → Compare** compares the new route with the original.
 
