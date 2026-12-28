@@ -11,6 +11,10 @@ from convert import LIMIT, build, chunks, collision_axis, compose, convert, loca
 from host import WORDS, c, load, pack, render, replace
 
 
+if not __debug__:
+    raise SystemExit("Verification requires assertions. Disable Python optimization.")
+
+
 def check_export(out, original, visual, trial):
     raw = (out/"original.glb").read_bytes()
     doc, binary = chunks(raw)
@@ -112,6 +116,9 @@ def check_export(out, original, visual, trial):
         lambda d: d["buffers"][0].update(uri="file:///unavailable"),
         lambda d: d["images"][0].update(uri="https://invalid.example/"),
         lambda d: d["images"][0].update(mimeType="image/jpeg"),
+        lambda d: d["textures"][0].update(sampler=False),
+        lambda d: d["textures"][0].update(source=False),
+        lambda d: d["materials"][0]["pbrMetallicRoughness"]["baseColorTexture"].update(index=False),
         lambda d: d["materials"][0].update(alphaMode="BLEND"),
         lambda d: d["bufferViews"][0].update(byteLength=2**32),
         lambda d: d["buffers"][0].update(byteLength=0),

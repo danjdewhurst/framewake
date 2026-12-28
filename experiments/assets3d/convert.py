@@ -163,8 +163,12 @@ def convert(doc, binary):
         views.append(memoryview(binary)[offset:offset+size])
     image, = array(doc["images"], 1, 1, "image")
     only(image, "bufferView name mimeType")
-    check(image["mimeType"] == "image/png" and doc["textures"] == [{"sampler": 0, "source": 0}]
-          and doc["samplers"] == [{"magFilter": 9728, "minFilter": 9984}], "need one embedded nearest PNG")
+    tex, = array(doc["textures"], 1, 1, "texture")
+    only(tex, "sampler source")
+    integer(tex["sampler"], 0, 0, "texture sampler")
+    integer(tex["source"], 0, 0, "texture source")
+    check(image["mimeType"] == "image/png" and doc["samplers"] == [{"magFilter": 9728, "minFilter": 9984}],
+          "need one embedded nearest PNG")
     pixels = texture(bytes(ref(views, image["bufferView"], "PNG view")))
     materials = []
     for mat in array(doc["materials"], 1, 16, "material"):
@@ -173,8 +177,10 @@ def convert(doc, binary):
         only(pbr, "baseColorFactor baseColorTexture metallicFactor roughnessFactor")
         rgba = vector(pbr.get("baseColorFactor", [1]*4), 4, 0, 1)
         textured = "baseColorTexture" in pbr
-        check(rgba[3] == 1 and (not textured or (pbr["baseColorTexture"] == {"index": 0}
-              and rgba == [1]*4)), "need opaque colour or untinted texture")
+        if textured:
+            only(pbr["baseColorTexture"], "index")
+            integer(pbr["baseColorTexture"]["index"], 0, 0, "base colour texture")
+        check(rgba[3] == 1 and (not textured or rgba == [1]*4), "need opaque colour or untinted texture")
         def srgb(c):
             return round(255*(12.92*c if c <= .0031308 else 1.055*c**(1/2.4)-.055))
         materials.append((int.from_bytes(bytes(map(srgb, rgba[:3])), "little"), int(textured)))

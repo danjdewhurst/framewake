@@ -9,6 +9,9 @@ from time import perf_counter_ns
 from convert import chunks, convert
 from host import WORDS, load, pack
 
+if not __debug__:
+    raise SystemExit("Benchmark requires assertions. Disable Python optimization.")
+
 out, mode = Path(sys.argv[1]), sys.argv[2]
 raw = (out/"original.glb").read_bytes()
 source = pack(out/"original.pack")
