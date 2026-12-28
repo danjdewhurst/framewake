@@ -339,7 +339,7 @@ blood run flight.terrain.main --release
 blood run post.main --release
 BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS=4 blood test --engine native --release
 BLOOD_THREADS=4 blood run movement.main --release
-blood run movement.main --release -- --flight
+blood run movement.flight.main --release
 blood run movement.sensors.main --release
 blood run movement.tiles.main --release
 blood run movement.controller.main --release

@@ -1,4 +1,4 @@
-namespace movement
+namespace movement.flight
 
 test "the flight rejects missing, incomplete and blank paints" {
     let frame = [0xff123456u32, 0xffabcdef]

@@ -1,4 +1,4 @@
-namespace movement
+namespace movement.flight
 
 priv const RUNS: u64 = 3
 
@@ -141,7 +141,7 @@ priv fn fly(pass: u64, mut samples: [Samples], mut frames: [u64]) -> bool needs 
         verify_flight(mut tape) && verify_flight(mut screen)
 }
 
-fn flight() -> u8 needs { std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Stdio } {
     let samples = [Samples.new(), Samples.new(), Samples.new()]
     let frames = Vec.filled(game.FINISH, 0u64)
     for pass in 0u64..=RUNS {

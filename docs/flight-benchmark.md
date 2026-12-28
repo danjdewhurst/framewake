@@ -3,7 +3,7 @@
 From the workspace root with Blood 0.0.25, run
 
 ```sh
-blood run movement.main --release -- --flight
+blood run movement.flight.main --release
 ```
 
 The benchmark runs offline without a window. It plays the same 1,200 inputs
