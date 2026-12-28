@@ -1,0 +1,178 @@
+# Should Framewake ship a 3D engine?
+
+**Revise before production.** [Gantry](gantry/README.md) shows that a developer
+can explain a missed jump, change a rule and test the same controls without
+losing the original. The remaining risks are a changing scene, replay across
+builds and frame time on real hardware. Keep 2D development independent.
+This [architecture review](https://github.com/danjdewhurst/framewake/issues/81)
+proposes a sequence for separate approval. It makes no commitment to a 3D
+API, platform, release or hardware floor.
+
+## What the jump proves
+
+Open the [fall](gantry/samples/fall.gtry) and
+[retry](gantry/samples/win.gtry) with the
+[offline player or Linux build](gantry/README.md#build-and-run).
+The two recipes contain the same 1,286 controls. Input 36 advances boundary
+36 to 37. The incoming trace describes support at the start of that step.
+
+| Boundary | Original · grace 3 | Trial · grace 4 |
+| --- | --- | --- |
+| 32 | Last supported start on lift 1 | Same support |
+| 33 | Three ticks of grace | Four ticks. First state difference |
+| 37 | The jump is buffered | The same press starts a jump |
+| 91 | The courier falls | The courier continues |
+| 1,286 | No observation | Five cells delivered |
+
+The [demo route](gantry/TAPE.md) supplies controls beyond the fall.
+A live recording stops at failure. Changing grace cannot recover missing
+controls. Compare through 91 and report the rest as unpaired. Inspection,
+discard and rejected imports preserve the original bytes and selection.
+Keeping a trial replaces the original, so save a copy before committing.
+
+Run `bash experiments/gantry/build.sh --check` from the repository root
+with the [listed tools](gantry/README.md). The check reproduced both
+files, exercised the Linux SDL host and offline Chrome and exchanged
+recordings. It covered orbit, scrolling, resizing, keyboard, mouse, touch
+emulation, scrubbing, pause and elapsed-time debt. The 30, 60 and 144 Hz
+tests drive presentation schedules independently of the simulation clock.
+The [cross-host check](gantry/bench/README.md) compared all 14 actor
+words, tick, cells and status at every boundary from 0 through 1,286 of
+the winning flight. It checked additional trace fields locally. These
+results cover a single simulation thread.
+
+## A · Coordinates and graphics
+
+**Keep the grid.** [Movement](numerics/README.md) and
+[coordinate tests](coordinates/README.md) support signed i32 positions
+at 36,000 units per metre within ±50 km per axis. Use checked i64
+intermediates, bound products and preserve signed fractional carry. Use
+right-handed coordinates, +Y up, −Z forward and radians. The f32 jumper
+landed one tick late in all 10,000 attempts. Both grid and f64 landed on
+time. The grid still accumulated 4.274 mm of diagonal error in 100,000
+steps. Repeating a result does not establish accuracy.
+
+**Revise rendering.** Keep generation, camera and picking in Blood.
+Subtract the camera origin before narrowing to f32. The
+[Gantry renderer](gantryart/mesh.blood) narrows world vertices directly.
+Its results cannot establish precision near the world limits. The
+[optional math adapter](math-probe/README.md) remains a probe.
+
+[Kestrel](render3d/README.md) and the [instance test](instances/README.md)
+justify a first Linux SDL2 and OpenGL 3.3 core path plus offline Wasm and
+WebGL 2. The host owns device resources and rebuilds uploads on context
+restoration. SDL2 uses the zlib licence. These paths require no additional
+shader toolchain. Even instanced draws of a million visible triangles took
+over 90 ms through readback on both software renderers. Keep the small
+scene and defer [other backends](render3d/alternatives.md) until a second
+native API or measured bottleneck warrants the build and support cost.
+
+## B · Movement and scene identity
+
+**Retain the controller and revise its integration.** The
+[60 Hz sweeps](controller3d/README.md) resolve X, Z and Y in order.
+Support uses the lowest eligible ID. Record the support displacement,
+press eligibility, buffer and grace with each decision. Advance actor,
+body bounds and input cursor together on success. Reject a failed tick
+without publishing any of them. Limit this contract to axis-aligned
+solids and translating platforms. Reject more than 32 bodies or a fifth
+distinct trigger hit in one tick.
+Slopes, rotating colliders and interacting actors need new evidence.
+
+The [scene prototype](scene3d/README.md) distinguishes authored IDs,
+live run/slot/generation handles and birth identities that survive a
+fork. Use a fresh run number on restore. Keep visual parenting outside
+collision. [Gantry](gantry/simulation.blood) uses a fixed deck array
+indexed by ID. It does not exercise this dynamic world. Keep 3D storage
+separate. Defer a shared component registry or 2D handle migration.
+
+## C · Recording and optional dependencies
+
+**Retain 120 ticks between checkpoints for the next test.** In the
+[three-slot replay](replay3d/README.md), two 36,000-tick runs used
+694,544 bytes on Linux and 646,064 in Chrome. Median arbitrary seeks
+took 11.596 and 16.342 µs respectively. The slowest observed rule rebuild
+took 16.10 ms in Chrome across the tested intervals. Prepare a candidate away from
+presentation and keep the previous run until validation succeeds.
+
+FW3R and GTRY are different experimental formats. Each replays a recipe
+against compatible code and collision content. Neither preserves an old
+build's observations. Version inputs, rules, initial state and collision
+content. Keep selection, inspection camera and platform resources out of
+saved state. For historical comparisons retain observations or rerun the
+old build. A checksum cannot establish which rules executed.
+
+- **Reject solver callbacks as jump authority.** In the
+  [lift trial](physics3d/README.md) Jolt and both Rapier bindings
+  retained four points across an 11.7–11.8 cm gap. Limit these adapters
+  to isolated decorative work. Never persist raw solver handles or
+  exchange snapshots across bindings.
+- **Revise the build-time importer.** [Parcel deck](assets3d/README.md)
+  kept the landing at tick 27 through a visual replacement. Raising
+  the collision surface in a separate trial moved the landing to 23. Keep Blender and cgltf out of
+  players. Resolve the wheel metadata mismatch and test real projects
+  with the same graphics path before choosing a supported export profile.
+
+## D · Budget and regression checks
+
+The [Gantry measurements](gantry/bench/README.md) used release builds
+on a shared Ryzen 7 3800X Linux x86-64 VM. Both renderers ran in software.
+The window measured 1280 × 720. Chrome drew into a 1280 × 548 surface.
+The table gives p95 costs in milliseconds except where marked.
+Each frame advanced exactly one tick, even when rendering took longer
+than 16.67 ms. The tests did not pace a real display.
+
+| Operation | Target | Linux | Offline Chrome |
+| --- | ---: | ---: | ---: |
+| Gameplay, ordinary tick, batched | 2 | 0.00149 | 0.00156 |
+| Extra recording work, checkpoint tick, batched | 0.5 | 0.00039 | 0.00156 |
+| Scene preparation | 1 | 0.282 | 0.500 |
+| Rewind, median | 50 | 0.060 | 0.100 |
+| Physical GPU work | 12 | Unknown | Unknown |
+| Frame wall time to the measured completion point | 16.67 | 41.56 | 234.0 |
+
+Frame measurements began after 60 warmup frames. The run covered 1,226 frames
+including ten checkpoints. Linux waited through swap and finish on
+llvmpipe. Chrome waited for a pixel readback on SwiftShader. Neither
+measures display latency. Do not rank the hosts by these figures. Both
+missed the frame target. Checkpoint frame maxima were 41.30 and 204.8 ms.
+The [full report](gantry/bench/README.md#frames) includes p99, maxima,
+timing resolution and the separate measurement boundaries.
+
+After reservation, tick, rewind and playback had zero counted Blood heap
+allocations and buffer copies on the simulation thread. Creating 22
+branches allocated 1,481,040 bytes in 44 allocations. Count branch
+creation separately. Include device allocations and uploads in a future
+hardware run.
+
+The 0.29 regression run used Blood 0.0.25. Check and lint passed.
+Gantry passed 158 workspace and three art tests per mode. All 572
+[2D workspace tests](../README.md#tests-and-benchmarks) passed in
+development, release and guarded release builds. The flight example
+reached (90, 225) at all three presentation rates in serial and parallel.
+Terrain undo and redo matched all 21 boundaries.
+
+## Proposed work after approval
+
+1. **Keep the jump as the acceptance test.** Require the same failure,
+   trial and discard on both hosts. Keep the current 2D workspace,
+   examples, formats and release checks independent of every 3D dependency.
+2. **Connect scene storage to movement.** Replace the fixed deck lookup.
+   Test deletion, reuse, reordered bodies and independent spawns across
+   a fork. Check that a moving platform carries the rider exactly once.
+   Compare every boundary and leave both timelines intact on failure.
+3. **Test the integrated history.** Reopen each host's recording on the
+   other. Compare every authoritative field, also after failed imports.
+   Repeat seek, branch, allocation and checkpoint measurements on a
+   changing scene. Resolve observation retention before promising
+   comparisons across builds.
+4. **Measure a real display.** Test camera-relative rendering at the
+   world limit. Name the hardware and driver. Measure physical GPU work,
+   input latency, pacing and presentation with a running display. Check
+   a 3.3-only device, device recovery, real touch input and browser
+   coverage. Require platform-specific build, input, graphics and replay
+   evidence before offering Windows or macOS support.
+5. **Review scope again.** Consider a small Linux and offline web release
+   only if the jump, dynamic scenes, compatibility and physical frame
+   budgets pass. Keep general dynamics, artist tooling and large-scene
+   rendering separate decisions.
