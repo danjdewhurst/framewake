@@ -29,6 +29,14 @@ class Scaffold(unittest.TestCase):
             if source.suffix in {".blood", ".html", ".css", ".mjs", ".py"}:
                 self.assertIn(source.relative_to(root).as_posix(), sources)
 
+        windpost = dict(line.split() for line in (HERE / "windpost.txt").read_text().splitlines())
+        self.assertEqual(windpost["studio/bundle.mjs"], "studio/bundle.mjs")
+        self.assertEqual(windpost["LICENSE"], "LICENSE")
+        for source in (root / "windpost").glob("*/*"):
+            if source.suffix in {".blood", ".html", ".css", ".mjs", ".py", ".sh"}:
+                name = source.relative_to(root).as_posix()
+                self.assertEqual(windpost.get(name), name)
+
     def test_invalid_manifest_preserves_binary(self):
         folder = self.cwd / "scaffold"
         folder.mkdir()
@@ -38,19 +46,27 @@ class Scaffold(unittest.TestCase):
         (self.cwd / "file").write_bytes(b"data")
         (self.cwd / "link").symlink_to("file")
         (self.cwd / "alias").symlink_to("scaffold", target_is_directory=True)
-        for manifest in (
-            "", "missing game", "link game", "alias/build.py game", "scaffold game",
-            "../file game", "file ../game", "file /game", "file a\\b", "file a//b",
-            "file a\nfile a", "file A\nfile a", "file a\nfile a/b", "file a/b\nfile a",
-        ):
-            with self.subTest(manifest=manifest):
-                (folder / "files.txt").write_text(manifest, encoding="utf-8")
+
+        def reject(name, manifest):
+            with self.subTest(name=name, manifest=manifest):
+                (folder / name).write_text(manifest, encoding="utf-8")
                 result = subprocess.run([sys.executable, "scaffold/build.py", output],
                                         cwd=self.cwd, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 1)
                 self.assertIn(b"framewake build:", result.stderr)
                 self.assertNotIn(b"main.blood", result.stderr)
                 self.assertEqual(output.read_bytes(), b"old")
+
+        (folder / "windpost.txt").write_text("file valid")
+        for manifest in (
+            "", "missing game", "link game", "alias/build.py game", "scaffold game",
+            "../file game", "file ../game", "file /game", "file a\\b", "file a//b",
+            "file a\nfile a", "file A\nfile a", "file a\nfile a/b", "file a/b\nfile a",
+        ):
+            reject("files.txt", manifest)
+        (folder / "files.txt").write_text("file vendor/engine/game")
+        for manifest in ("", "file ../game", "file vendor/engine/game", "file Vendor/engine/new"):
+            reject("windpost.txt", manifest)
 
     def test_cli(self):
         binary = self.cwd / ("framewake.exe" if os.name == "nt" else "framewake")
@@ -69,12 +85,19 @@ class Scaffold(unittest.TestCase):
             self.assertFalse(result.stdout)
 
         for args in (("--help",), ("new", "--help")):
-            self.assertIn(b"framewake new DEST", cli(*args, ok=True))
+            usage = cli(*args, ok=True)
+            self.assertIn(b"framewake new DEST", usage)
+            self.assertIn(b"--template firefly|windpost", usage)
         for args in ((), ("bad", "dest"), ("new",), ("new", ""), ("new", "a", "b"),
-                     ("new", "missing/child"), ("new", "--unknown")):
+                     ("new", "missing/child"), ("new", "--unknown"),
+                     ("new", "a", "--template"), ("new", "a", "--template", "unknown"),
+                     ("new", "a", "--other", "windpost"), ("new", "a", "--template", "windpost", "extra"),
+                     ("new", "--help", "--template", "windpost"), ("new", "", "--template", "windpost"),
+                     ("new", "missing/child", "--template", "windpost")):
             cli(*args)
         if os.name == "posix":
             cli("new", b"bad\xff")
+            cli("new", "a", "--template", b"windpost\xff")
         self.assertEqual(list(run_dir.iterdir()), [])
 
         empty = run_dir / "empty"
@@ -85,6 +108,7 @@ class Scaffold(unittest.TestCase):
         (run_dir / "dangling").symlink_to("missing")
         for dest in ("file", "empty", "link", "dangling"):
             cli("new", dest)
+            cli("new", dest, "--template", "windpost")
         self.assertEqual(file.read_bytes(), b"keep")
         self.assertEqual(list(empty.iterdir()), [])
         self.assertEqual(os.readlink(run_dir / "link"), "empty")
@@ -93,47 +117,74 @@ class Scaffold(unittest.TestCase):
 
         project = run_dir / "Firefly 夜"
         message = cli("new", project.name, ok=True)
-        for name in ("headless", "play"):
-            self.assertIn(f"blood run {name}.main --release".encode(), message)
+        self.assertEqual(message, b"Created a Framewake project. Run these commands from the new directory.\n"
+                                  b"  blood run headless.main --release\n  blood run play.main --release\n")
         if os.name == "posix":
             self.assertEqual(project.stat().st_mode & 0o077, 0)
-        expected = {}
-        for line in (HERE / "files.txt").read_text(encoding="utf-8").splitlines():
-            source, dest = line.split()
-            expected[project / dest] = (HERE.parent / source).read_bytes()
 
-        def check_files():
-            actual = {p: p.read_bytes() for p in project.rglob("*") if p.is_file()}
+        def inventory(name):
+            return {dest: (HERE.parent / source).read_bytes()
+                    for source, dest in (line.split() for line in (HERE / name).read_text().splitlines())}
+
+        def check_files(folder, expected):
+            actual = {p.relative_to(folder).as_posix(): p for p in folder.rglob("*") if p.is_file()}
             self.assertEqual(actual.keys(), expected.keys())
             for path, data in expected.items():
-                self.assertEqual(actual[path], data, path)
+                self.assertEqual(actual[path].read_bytes(), data, path)
 
-        check_files()
-        readme = project / "README.md"
-        expected[readme] = b"local edit"
-        readme.write_bytes(expected[readme])
+        firefly = inventory("files.txt")
+        check_files(project, firefly)
+        self.assertEqual(cli("new", "explicit", "--template", "firefly", ok=True), message)
+        check_files(run_dir / "explicit", firefly)
+        firefly["README.md"] = b"local edit"
+        (project / "README.md").write_bytes(firefly["README.md"])
         cli("new", project)
-        check_files()
+        cli("new", project, "--template", "windpost")
+        check_files(project, firefly)
 
+        wind = run_dir / "Windpost 夜"
+        message = cli("new", wind.name, "--template", "windpost", ok=True)
+        for name in ("post", "postplay"):
+            self.assertIn(f"blood run {name}.main --release".encode(), message)
+        vendor = {path: data for path, data in firefly.items()
+                  if path.startswith(("vendor/engine/", "vendor/desktop/", "vendor/draw/", "vendor/sound/"))}
+        check_files(wind, vendor | inventory("windpost.txt"))
+        self.verify_project(project, "firefly")
+        self.verify_project(wind, "windpost")
+
+    def verify_project(self, project, template):
         # Check the private copy. The compiler must resolve every dependency
         # here without reaching back into the checkout or a package registry.
         env = {**os.environ, "BLOOD_OFFLINE": "1", "BLOOD_NO_VERDICT_CACHE": "1"}
         for args in (["check"], ["lint"], ["test", "--engine", "native"],
                      ["test", "--engine", "native", "--release", "--guard"]):
             subprocess.run(["blood", *args], cwd=project, env=env, timeout=180, check=True)
+        entry = "post" if template == "windpost" else "headless"
         report = subprocess.check_output(
-            ["blood", "run", "headless.main", "--release"], cwd=project, env=env, timeout=180)
-        self.assertIn(b"First difference at tick 91.", report)
-        self.assertIn(b"Status.Won, score 12/12", report)
+            ["blood", "run", entry + ".main", "--release"], cwd=project, env=env, timeout=180)
+        (project / "target").mkdir(exist_ok=True)
+        if template == "windpost":
+            self.assertIn(b"First difference at boundary 47:", report)
+            self.assertIn(b"Status.Delivered at boundary 583, stamps 6/6", report)
+            for name in ("post", "postplay"):
+                subprocess.run(["blood", "build", name + ".main", "--release", "-o", "target/" + name],
+                               cwd=project, env=env, timeout=180, check=True)
+        else:
+            self.assertIn(b"First difference at tick 91.", report)
+            self.assertIn(b"Status.Won, score 12/12", report)
 
         if shutil.which("wasm-ld") and shutil.which("node"):
             env["BLOOD_WASM_LD"] = shutil.which("wasm-ld")
-            (project / "target").mkdir(exist_ok=True)
-            subprocess.run(["blood", "build", "firefly_web", "--target", "wasm32-unknown-unknown",
-                            "--emit", "cdylib", "--release", "-o", "target/firefly.wasm"],
+            web = "windpost/web" if template == "windpost" else "web"
+            package = "postweb" if template == "windpost" else "firefly_web"
+            subprocess.run(["blood", "build", package, "--target", "wasm32-unknown-unknown",
+                            "--emit", "cdylib", "--release", "-o", f"target/{template}.wasm"],
                            cwd=project, env=env, timeout=180, check=True)
-            for command in ("build.mjs", "build_test.mjs"):
-                subprocess.run(["node", "web/" + command], cwd=project, env=env, timeout=60, check=True)
+            commands = [["build.mjs"], ["build_test.mjs"]]
+            if template == "windpost":
+                commands.extend([["test.mjs"], ["parity.mjs", "target/post"]])
+            for script, *args in commands:
+                subprocess.run(["node", f"{web}/{script}", *args], cwd=project, env=env, timeout=60, check=True)
 
 
 if __name__ == "__main__":
