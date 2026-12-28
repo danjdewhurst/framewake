@@ -174,12 +174,19 @@ def check_turn_map(page, path, turn, cells, *pack):
         for (let i = 0; i < expected.length; ++i) {
             if (actual[i] === expected[i]) continue
             const x = i % img.width, y = Math.floor(i / img.width)
-            const index = cells.findIndex(([a, b]) =>
-                Math.abs(x - a*24 - 12) <= 13 && Math.abs(y - b*24 - 12) <= 13)
+            // Pixel centres can differ only along the four six-pixel
+            // brackets. The skiff (first) is inset two pixels farther.
+            const index = cells.findIndex(([a, b], j) => {
+                const dx = Math.abs(x + 0.5 - a*24 - 12)
+                const dy = Math.abs(y + 0.5 - b*24 - 12)
+                const radius = j === 0 ? 9 : 11
+                return Math.abs(Math.max(dx, dy) - radius) <= 1.5 && Math.min(dx, dy) >= radius - 6
+            })
             if (index < 0) throw Error("Unexpected map difference at " + x + ", " + y)
-            marks.add(index)
+            const [a, b] = cells[index]
+            marks.add([index, x < a*24 + 12, y < b*24 + 12].join())
         }
-        if (marks.size !== cells.length) throw Error("Missing cell mark")
+        if (marks.size !== cells.length * 4) throw Error("Missing corner mark")
     }""", [reference, cells])
 
 
