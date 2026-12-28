@@ -104,3 +104,83 @@ test "movement trace rejects invalid rules, size and penetration like resolve" {
     rejected_trace(c, pos, xy(1, 0), map, floor, rules)
     rejected_trace(c, xy(0, 1), size, map, floor, rules)
 }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn ledge_tick(c: Controller, pos: Vec2, solids: [Solid], ledges: [Ledge],
+              rules: Movement, input: Buttons) -> Option<MovementTrace> {
+    let size = xy(1, 1)
+    let step = c.trace_with_ledges(pos, size, solids, ledges, rules, input)?
+    assert c.resolve_with_ledges(pos, size, solids, ledges, rules, input) == .Some(step.next)
+    .Some(step)
+}
+
+test "ledge jump ending flush cannot jump again until landing and then consumes the buffer" {
+    let rules = Movement { speed: 2, gravity: 2, jump_speed: 3, grace: 1, buffer: 2 }
+    let press = Buttons { jump: true }
+    let idle = Buttons {}
+    let size = xy(1, 1)
+    let ledges: Vec<Ledge> = [ledge(0, 1, 2), ledge(0, -2, 2)]
+    let .Some(c) = Controller.start_with_ledges(Vec2 {}, size, [], ledges) else { assert false; return }
+    assert c.motion.grounded
+    let .Some(up) = ledge_tick(c, Vec2 {}, [], ledges, rules, press) else { assert false; return }
+    assert up.support == .Ground && up.jump == .Press && up.next.jumped && !up.walked_off
+    assert up.next.motion == PlatformMotion { velocity: xy(0, -3) } && up.next.grace == 0
+    let .Some(miss) = ledge_tick(up.next, xy(0, -3), [], ledges, rules, press) else { assert false; return }
+    assert miss.support == .Unsupported && miss.jump == .None && !miss.next.jumped
+    assert miss.next.motion.velocity == xy(0, -1) && miss.next.pending == 2
+    let .Some(land) = ledge_tick(miss.next, xy(0, -4), [], ledges, rules, idle) else { assert false; return }
+    assert land.jump == .None && land.next.pending == 1
+    assert land.next.motion == PlatformMotion { velocity: xy(0, 1), grounded: true }
+    let .Some(buffered) = ledge_tick(land.next, xy(0, -3), [], ledges, rules, idle) else { assert false; return }
+    assert buffered.support == .Ground && buffered.jump == .Buffer && buffered.next.pending == 0
+    assert buffered.next == up.next
+
+    let right = Buttons { right: true }
+    let .Some(off) = ledge_tick(c, Vec2 {}, [], ledges, rules, right) else { assert false; return }
+    assert off.walked_off && off.next.grace == 1 && off.next.motion.velocity == xy(2, 2)
+    let .Some(late) = ledge_tick(off.next, xy(2, 2), [], ledges, rules, press) else { assert false; return }
+    assert late.support == .Grace && late.jump == .Press && late.next == up.next
+}
+
+test "ledge APIs reject invalid widths even off path after a hit or while jumping" {
+    let size = xy(1, 1)
+    let p = Vec2 {}
+    let floor: Vec<Solid> = [block(0, 1, 1, 1)]
+    let .Some(c) = Controller.start(p, size, floor) else { assert false; return }
+    let rules = Movement { speed: 1, gravity: 1, jump_speed: 2 }
+    let press = Buttons { jump: true }
+    for width in [0i32, -1, std.i32.MIN] {
+        let bad: Vec<Ledge> = [ledge(0, 1, 1), ledge(50, 50, width)]
+        assert platform_motion_with_ledges(p, size, xy(0, 1), floor, bad) is .None
+        assert Controller.start_with_ledges(p, size, floor, bad) is .None
+        assert c.resolve_with_ledges(p, size, floor, bad, rules, press) is .None
+        assert c.trace_with_ledges(p, size, floor, bad, rules, press) is .None
+    }
+    let valid: Vec<Ledge> = [ledge(0, 1, 1)]
+    assert Controller.start_with_ledges(xy(0, 1), size, floor, valid) is .None
+    assert Controller.start_with_ledges(p, Vec2 {}, floor, valid) is .None
+    let invalid = Movement { speed: -1, ..rules }
+    assert c.resolve_with_ledges(p, size, floor, valid, invalid, press) is .None
+    assert c.trace_with_ledges(p, size, floor, valid, invalid, press) is .None
+}
+
+test "ledge APIs preserve empty terrain behaviour and use no managed allocations or buffer copies" {
+    let size = xy(1, 1)
+    let p = Vec2 {}
+    let solids: Vec<Solid> = [block(0, 4, 5, 1)]
+    let ledges: Vec<Ledge> = [ledge(0, 2, 3)]
+    let rules = Movement { speed: 1, gravity: 5, jump_speed: 2, buffer: 1 }
+    let input = Buttons { right: true, jump: true }
+    let .Some(c) = Controller.start(p, size, solids) else { assert false; return }
+    let .Some(step) = ledge_tick(c, p, solids, ledges, rules, input) else { assert false; return }
+    assert step.requested == xy(1, 5) && step.next.motion.velocity == xy(1, 1)
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    assert Controller.start_with_ledges(p, size, solids, ledges) == .Some(c)
+    assert platform_motion_with_ledges(p, size, step.requested, solids, ledges) == .Some(step.next.motion)
+    assert ledge_tick(c, p, solids, ledges, rules, input) == .Some(step)
+    assert Controller.start_with_ledges(p, size, solids, []) == Controller.start(p, size, solids)
+    assert c.trace_with_ledges(p, size, solids, [], rules, input) == c.trace(p, size, solids, rules, input)
+    assert c.resolve_with_ledges(p, size, solids, [], rules, input) == c.resolve(p, size, solids, rules, input)
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+}
