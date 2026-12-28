@@ -109,6 +109,9 @@ libraries. Tar entries have fixed ownership, modes and order. Tar and gzip
 use the commit time. A different linker, compiler or compression library
 can change the output.
 
+The test sets its own `TMPDIR` under `target`. The filesystem there must
+support hard links and allow programs to run.
+
 ```sh
 release/test.sh
 ```
