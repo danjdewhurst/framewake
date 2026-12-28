@@ -1,0 +1,8 @@
+Package {
+    name: "scene3d"
+    toolchain: "0.0.25"
+    deps: []
+    caps: [.Stdio]
+    ffi: Ffi { symbols: ["scene3d_*"] }
+    entry: "scene3d.main"
+}

@@ -1,0 +1,166 @@
+namespace scene3d
+
+@derive(Copy, Eq)
+priv struct Counts { allocs: u64, bytes: u64, copies: u64 }
+
+priv fn counts() -> Counts {
+    Counts {
+        allocs: std.perf.heap_allocs()
+        bytes: std.perf.heap_bytes()
+        copies: std.perf.buffer_copies()
+    }
+}
+
+priv fn delta(start: Counts) -> Counts {
+    let end = counts()
+    Counts {
+        allocs: end.allocs-start.allocs
+        bytes: end.bytes-start.bytes
+        copies: end.copies-start.copies
+    }
+}
+
+priv fn report(n: u64, pair: u64, label: str, start: u64, before: Counts) needs { std.sys.Stdio } {
+    let ns = std.perf.now_ns()-start
+    let c = delta(before)
+    if pair >= 2 {
+        std.sys.Stdio.write_out("$n $pair $label $ns ${c.allocs} ${c.bytes} ${c.copies}\n") ?? return
+    }
+}
+
+priv fn body_at(i: u64) -> Body {
+    Body {
+        origin: .Spawned { source: Authored { id: 1 }, tick: 0, ordinal: i.to_u32() }
+        position: Point { x: i.to_i32() }
+    }
+}
+
+priv fn build_forest(w: World, handles: [Handle]) -> Forest {
+    let f = Forest.new(handles.len().to_u32())
+    for i in 0u64..handles.len() {
+        let id = NodeId { value: (i+1).to_u32() }
+        let v = Visual { id, mesh: .Some(1), local: Affine { t: Vector { z: -1.0 } } }
+        if i%10 == 0 { v.attachment = .Some(handles[i]) }
+        else { v.parent = NodeId { value: (i-i%10+1).to_u32() } }
+        assert f.add(w, move v)
+    }
+    assert f.sync(w,false) == handles.len()
+    f
+}
+
+priv fn update(mut f: Forest, w: World, sparse: bool, force: bool, height: f64) -> u64 {
+    let stride = if sparse { 100u64 } else { 1u64 }
+    let i = stride
+    while i <= f.len() {
+        let local = Affine { t: Vector { y: height, z: -1.0 } }
+        assert f.set_local(NodeId { value: i.to_u32() }, move local)
+        i += stride
+    }
+    f.sync(w,force)
+}
+
+priv fn equal(a: Vector, b: Vector) -> bool { a.x == b.x && a.y == b.y && a.z == b.z }
+
+priv fn compare(a: Forest, b: Forest, sparse: bool) {
+    assert a.len() == b.len()
+    for i in 0u64..a.len() {
+        let id = NodeId { value: (i+1).to_u32() }
+        assert a.at(i) == .Some(id) && b.at(i) == .Some(id) && a.visible(id) && b.visible(id)
+        let .Some(x) = a.matrix(id) else { assert false; return }
+        let .Some(y) = b.matrix(id) else { assert false; return }
+        assert equal(x.x,y.x) && equal(x.y,y.y) && equal(x.z,y.z) && equal(x.t,y.t)
+        let expected = if sparse {
+            if i%100 == 99 { 1.0 } else { 0.0 }
+        } else { if i%10 == 0 { 2.0 } else { 4.0 } }
+        assert x.t.y == expected
+    }
+}
+
+priv fn verify_bodies(w: World, ids: [Handle]) {
+    for i in 0u64..ids.len() { assert w.body(ids[i]) == .Some(body_at(i)) }
+}
+
+priv fn measure(n: u64, pair: u64) needs { std.sys.Stdio } {
+    let run = n*100+pair*4
+    let ids: Vec<Handle> = Vec.with_capacity(n)
+    let before = counts()
+    let start = std.perf.now_ns()
+    let w = World.new(run,n)
+    for i in 0u64..n {
+        let .Some(h) = w.spawn(body_at(i)) else { assert false; return }
+        ids.push(h)
+    }
+    report(n,pair,"world",start,before)
+    verify_bodies(w,ids.view_of())
+    before = counts()
+    start = std.perf.now_ns()
+    let f = build_forest(w,ids.view_of())
+    report(n,pair,"forest",start,before)
+    let baseline = build_forest(w,ids.view_of())
+    for sparse in [true,false] {
+        let h = if sparse { 1.0f64 } else { 2.0f64 }
+        for pass in 0u64..2 {
+            if pass == pair%2 {
+                let label = if sparse { "sparse" } else { "full" }
+                before = counts()
+                start = std.perf.now_ns()
+                let updates = update(mut f,w,sparse,false,h)
+                report(n,pair,label,start,before)
+                assert updates == (if sparse { n/100 } else { n })
+            } else {
+                let label = if sparse { "sparse_force" } else { "full_force" }
+                before = counts()
+                start = std.perf.now_ns()
+                let updates = update(mut baseline,w,sparse,true,h)
+                report(n,pair,label,start,before)
+                assert updates == n
+            }
+        }
+        compare(f,baseline,sparse)
+    }
+    before = counts()
+    start = std.perf.now_ns()
+    let cp = Checkpoint.new(n)
+    report(n,pair,"reserve",start,before)
+    before = counts()
+    start = std.perf.now_ns()
+    assert cp.capture(w)
+    report(n,pair,"capture",start,before)
+    let branch = World.new(run+1,n)
+    before = counts()
+    start = std.perf.now_ns()
+    assert cp.restore(mut branch,run+2)
+    report(n,pair,"restore",start,before)
+    assert w.equivalent(branch)
+    before = counts()
+    start = std.perf.now_ns()
+    for h in ids { assert w.despawn(h) }
+    report(n,pair,"remove",start,before)
+    assert w.len() == 0
+    before = counts()
+    start = std.perf.now_ns()
+    for i in 0u64..n {
+        let .Some(h) = w.spawn(body_at(i)) else { assert false; return }
+        ids[i] = h
+    }
+    report(n,pair,"spawn",start,before)
+    verify_bodies(w,ids.view_of())
+    assert cp.restore(mut w,run+3) && w.equivalent(branch)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        if !smoke() { return 1 }
+        let before = counts()
+        let data = Vec.filled(100,3u64)
+        let duplicate = data.clone()
+        if duplicate[0].black_box() != data[99] { return 2 }
+        let c = delta(before)
+        if c.allocs == 0 || c.bytes == 0 || c.copies == 0 { return 3 }
+        std.sys.Stdio.write_out("control ${c.allocs} ${c.bytes} ${c.copies}\n") ?? return 4
+        for n in [100u64,1000,10000] {
+            for pair in 0u64..11 { measure(n,pair) }
+        }
+        0
+    }
+}

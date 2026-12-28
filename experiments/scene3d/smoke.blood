@@ -1,0 +1,40 @@
+namespace scene3d
+
+// Small end-to-end check shared by the native driver and the Wasm harness.
+@export("scene3d_smoke")
+pub fn smoke() -> bool {
+    let w = World.new(1, 2)
+    let lift = Body { origin: .Placed(Authored { id: 10 }), position: Point {}, platform: true }
+    let p = w.spawn(lift) ?? return false
+    let rider = Body {
+        origin: .Spawned { source: Authored { id: 10 }, tick: 0, ordinal: 1 }
+        position: Point { y: 36000 }
+    }
+    let h = w.spawn(rider) ?? return false
+    if w.at_slot(1) != .Some(h) || !w.set_support(h, .Some(p)) || w.support(h) != .Some(p) { return false }
+    let cp = Checkpoint.new(w.capacity())
+    let branch = World.new(2, w.capacity())
+    if !cp.capture(w) || !cp.restore(mut branch, 3) || !branch.equivalent(w) { return false }
+    let id = w.recording(h) ?? return false
+    let copy = branch.resolve(id) ?? return false
+    if branch.inspect(w,h) != .SameBirth(copy) || branch.body(h) is .Some(_) { return false }
+
+    let root = NodeId { value: 2 }
+    let child = NodeId { value: 1 }
+    let f = Forest.new(2)
+    if !f.add(w, Visual { id: root, attachment: .Some(h) }) { return false }
+    let local = Affine.yaw(std.f64.PI/4.0)
+    local.y.y = -2.0
+    if !f.add(w, Visual { id: child, parent: root, local: move local, mesh: .Some(3) }) { return false }
+    if f.sync(w,false) != 2 || f.at(0) != .Some(root) || f.len() != 2 { return false }
+    if !w.translate(p, Point { z: -36000 }) || f.sync(w,false) != 2 { return false }
+    let pose = f.matrix(child) ?? return false
+    if !pose.mirrored() || pose.t.z != -1.0 || pose.t.y != 1.0 { return false }
+    if !f.show(root,false) || f.sync(w,false) != 2 || f.visible(child) { return false }
+    if !f.reparent(w,child,NodeId { value: 0 },.World) || !f.remove(root) { return false }
+    if f.sync(w,false) != 1 || !f.visible(child) { return false }
+    let view = f.visual(child) ?? return false
+    if view.mesh != .Some(3) || view.local.t.z != -1.0 { return false }
+    if !w.despawn(h) || w.spawn(rider) is .None || w.body(h) is .Some(_) { return false }
+    branch.inspect(w,h) == .Missing && w.len() == 2
+}

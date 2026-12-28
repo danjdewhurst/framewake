@@ -1,0 +1,100 @@
+namespace scene3d
+
+@derive(Copy)
+pub struct Vector { pub x: f64 = 0.0, pub y: f64 = 0.0, pub z: f64 = 0.0 }
+
+fn Vector.plus(a: Vector, b: Vector) -> Vector {
+    Vector { x: a.x+b.x, y: a.y+b.y, z: a.z+b.z }
+}
+
+fn Vector.times(a: Vector, k: f64) -> Vector {
+    Vector { x: a.x*k, y: a.y*k, z: a.z*k }
+}
+
+fn Vector.cross(a: Vector, b: Vector) -> Vector {
+    Vector { x: a.y*b.z-a.z*b.y, y: a.z*b.x-a.x*b.z, z: a.x*b.y-a.y*b.x }
+}
+
+fn Vector.dot(a: Vector, b: Vector) -> f64 { a.x*b.x + a.y*b.y + a.z*b.z }
+
+fn Vector.finite(a: Vector) -> bool { a.x.is_finite() && a.y.is_finite() && a.z.is_finite() }
+
+// Three basis columns and a translation in metres. Never decompose a product.
+pub struct Affine {
+    pub x: Vector = Vector { x: 1.0 }
+    pub y: Vector = Vector { y: 1.0 }
+    pub z: Vector = Vector { z: 1.0 }
+    pub t: Vector = Vector {}
+}
+
+pub fn Affine.yaw(angle: f64) -> Affine {
+    let (s, c) = angle.sin_cos()
+    Affine { x: Vector { x: c, z: -s }, z: Vector { x: s, z: c } }
+}
+
+fn Affine.finite(a: Affine) -> bool {
+    a.x.finite() && a.y.finite() && a.z.finite() && a.t.finite()
+}
+
+pub fn Affine.direction(a: Affine, v: Vector) -> Vector {
+    a.x.times(v.x).plus(a.y.times(v.y)).plus(a.z.times(v.z))
+}
+
+pub fn Affine.compose(a: Affine, b: Affine) -> Affine {
+    Affine {
+        x: a.direction(b.x), y: a.direction(b.y), z: a.direction(b.z)
+        t: a.direction(b.t).plus(a.t)
+    }
+}
+
+// Dividing each column by its own positive maximum preserves the sign.
+// A reciprocal multiply can overflow even when the result is bounded.
+fn Vector.scaled_column(a: Vector) -> Vector {
+    let m = a.x.abs()
+    if a.y.abs() > m { m = a.y.abs() }
+    if a.z.abs() > m { m = a.z.abs() }
+    if m == 0.0 || !m.is_finite() { return Vector {} }
+    Vector { x: a.x/m, y: a.y/m, z: a.z/m }
+}
+
+fn Affine.orientation(a: Affine) -> i32 {
+    let d = a.x.scaled_column().dot(a.y.scaled_column().cross(a.z.scaled_column()))
+    if d < -1e-12 { return -1 }
+    if d > 1e-12 { return 1 }
+    0
+}
+
+pub fn Affine.mirrored(a: Affine) -> bool { a.orientation() < 0 }
+
+fn Affine.inverse(a: Affine) -> Option<Affine> {
+    // Large dependent columns can leave a nonzero rounding residual in
+    // the raw determinant. A collapsed child cannot expose a bad inverse.
+    if a.orientation() == 0 { return .None }
+    let det = a.x.dot(a.y.cross(a.z))
+    if !det.is_finite() || det.abs() < 1e-12 { return .None }
+    let u = a.y.cross(a.z).times(1.0/det)
+    let v = a.z.cross(a.x).times(1.0/det)
+    let w = a.x.cross(a.y).times(1.0/det)
+    let inv = Affine {
+        x: Vector { x: u.x, y: v.x, z: w.x }
+        y: Vector { x: u.y, y: v.y, z: w.y }
+        z: Vector { x: u.z, y: v.z, z: w.z }
+        t: Vector { x: -u.dot(a.t), y: -v.dot(a.t), z: -w.dot(a.t) }
+    }
+    if !inv.finite() { return .None }
+    .Some(move inv)
+}
+
+fn Point.metres(p: Point) -> Vector {
+    let scale = UNITS_PER_METRE.to_f64()
+    Vector { x: p.x.to_f64()/scale, y: p.y.to_f64()/scale, z: p.z.to_f64()/scale }
+}
+
+// Finite inversion alone cannot detect cancellation against a distant parent.
+fn Vector.close(a: Vector, b: Vector) -> bool {
+    (a.x-b.x).abs() <= 1e-9 && (a.y-b.y).abs() <= 1e-9 && (a.z-b.z).abs() <= 1e-9
+}
+
+fn Affine.close(a: Affine, b: Affine) -> bool {
+    a.x.close(b.x) && a.y.close(b.y) && a.z.close(b.z) && a.t.close(b.t)
+}

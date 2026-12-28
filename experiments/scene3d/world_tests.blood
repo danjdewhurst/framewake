@@ -1,0 +1,118 @@
+namespace scene3d
+
+fn placed_body(id: u32) -> Body {
+    Body { origin: .Placed(Authored { id }), position: Point { x: id.to_i32() } }
+}
+
+fn spawned_body(id: u32) -> Body {
+    Body { origin: .Spawned { source: Authored { id }, tick: 15, ordinal: 1 }, position: Point {} }
+}
+
+test "empty, full, invalid and retired slots leave future allocation intact" {
+    let empty = World.new(1, 0)
+    assert empty.spawn(placed_body(1)) is .None && empty.len() == 0
+    let cp = Checkpoint.new(0)
+    assert cp.capture(empty) && cp.restore(mut empty, 2)
+    let w = World.new(3, 3)
+    assert w.spawn(placed_body(0)) is .None && w.spawn(spawned_body(0)) is .None
+    let bad = placed_body(7)
+    bad.position.z = -1800000001
+    assert w.spawn(bad) is .None
+    let .Some(a) = w.spawn(placed_body(1)) else { assert false; return }
+    assert w.spawn(placed_body(1)) is .None
+    let .Some(b) = w.spawn(placed_body(2)) else { assert false; return }
+    let .Some(c) = w.spawn(placed_body(3)) else { assert false; return }
+    assert w.spawn(placed_body(4)) is .None && w.len() == 3 && w.serial == 3
+    assert w.despawn(b) && w.body(c) == .Some(placed_body(3))
+    assert w.despawn(c) && w.body(a) == .Some(placed_body(1))
+    let .Some(d) = w.spawn(placed_body(4)) else { assert false; return }
+    assert d.key.slot == c.key.slot && d != c
+    assert !w.despawn(c) && !w.translate(c, Point { x: 1 }) && !w.set_support(c, .None)
+    assert w.body(c) is .None && w.recording(c) is .None && w.body(d) == .Some(placed_body(4))
+    w.slots[d.key.slot].generation = std.u64.MAX
+    w.rows[1].key.generation = std.u64.MAX
+    assert w.despawn(Handle { run: 3, key: w.rows[1].key })
+    assert w.spawn(placed_body(5)) is .Some && w.spawn(placed_body(6)) is .None
+}
+
+test "checkpoint forks preserve allocation order and distinguish births in equal slots" {
+    let w = World.new(1, 3)
+    let .Some(a) = w.spawn(placed_body(1)) else { assert false; return }
+    let .Some(b) = w.spawn(placed_body(2)) else { assert false; return }
+    let .Some(c) = w.spawn(placed_body(3)) else { assert false; return }
+    assert w.despawn(b) && w.despawn(a)
+    let cp = Checkpoint.new(3)
+    let branch = World.new(2, 3)
+    assert !cp.restore(mut branch, 3)
+    assert cp.capture(w)
+    let wrong = World.new(4, 2)
+    let .Some(live) = wrong.spawn(placed_body(8)) else { assert false; return }
+    assert !cp.capture(wrong) && !cp.restore(mut wrong, 5)
+    assert wrong.run == 4 && wrong.len() == 1 && wrong.body(live) == .Some(placed_body(8))
+    assert !cp.restore(mut branch, 0) && !cp.restore(mut branch, 1) && !cp.restore(mut branch, 2)
+    assert branch.run == 2 && branch.len() == 0
+    assert cp.restore(mut branch, 3) && w.equivalent(branch)
+    let .Some(original) = branch.placed(Authored { id: 3 }) else { assert false; return }
+    assert branch.inspect(w, c) == .SameBirth(original) && branch.body(c) is .None
+    let .Some(x) = w.spawn(spawned_body(4)) else { assert false; return }
+    let .Some(y) = branch.spawn(spawned_body(5)) else { assert false; return }
+    assert x.key == y.key && x.key.slot == a.key.slot && w.recording(x) != branch.recording(y)
+    assert w.body(y) is .None && branch.body(x) is .None
+    assert w.inspect(branch, y) == .Missing && branch.inspect(w, x) == .Missing
+    let .Some(p) = w.spawn(placed_body(9)) else { assert false; return }
+    let .Some(q) = branch.spawn(placed_body(9)) else { assert false; return }
+    assert p.key == q.key && p.key.slot == b.key.slot && branch.inspect(w, p) == .SamePlacement(q)
+    assert cp.restore(mut branch, 6) && branch.body(original) is .None && branch.body(q) is .None
+    let .Some(z) = branch.spawn(spawned_body(4)) else { assert false; return }
+    assert z.key == x.key && w.inspect(branch, z) == .Missing
+    assert !cp.restore(mut branch, 3) && branch.body(z) == .Some(spawned_body(4))
+}
+
+test "checked movement and rider transport ignore packed order and reject partial motion" {
+    let w = World.new(1, 3)
+    let lift = placed_body(1)
+    lift.platform = true
+    let rider = placed_body(3)
+    rider.position = Point { x: 1800000000, y: -1800000000 }
+    let .Some(p) = w.spawn(lift) else { assert false; return }
+    let .Some(a) = w.spawn(placed_body(2)) else { assert false; return }
+    let .Some(b) = w.spawn(rider) else { assert false; return }
+    assert w.set_support(a, .Some(p)) && w.set_support(b, .Some(p))
+    assert !w.set_support(p, .Some(p)) && !w.set_support(b, .Some(a))
+    assert w.support(b) == .Some(p)
+    let cp = Checkpoint.new(3)
+    assert cp.capture(w)
+    let other = World.new(2, 3)
+    assert cp.restore(mut other, 3)
+    other.rows.swap(0, 2)
+    other.slots[0].row = 2
+    other.slots[2].row = 0
+    assert !w.translate(p, Point { x: 1800000000 })
+    assert !w.translate(p, Point { y: -1 }) && w.equivalent(other)
+    assert other.at_slot(3) is .None
+    for i in 0u64..w.capacity() {
+        let .Some(left) = w.at_slot(i) else { assert false; return }
+        let .Some(right) = other.at_slot(i) else { assert false; return }
+        assert w.recording(left) == other.recording(right)
+    }
+    let .Some(q) = other.placed(Authored { id: 1 }) else { assert false; return }
+    let delta = Point { x: -36000, y: 1, z: -1 }
+    assert w.translate(p, delta) && other.translate(q, delta) && w.equivalent(other)
+    assert w.body(b) is .Some(body) && body.position == Point { x: 1799964000, y: -1799999999, z: -1 }
+    assert w.despawn(p) && w.spawn(lift) is .Some
+    assert w.support(a) is .None && !w.set_support(a, .Some(p))
+}
+
+test "all nonzero authored bits survive slot reuse, capture and lookup" {
+    let w = World.new(1, 1)
+    let id = Authored { id: std.u32.MAX }
+    let body = Body { origin: .Placed(id), position: Point { z: -1800000000 } }
+    let .Some(h) = w.spawn(body) else { assert false; return }
+    assert w.placed(id) == .Some(h) && w.despawn(h) && w.at_slot(0) is .None
+    assert w.placed(id) is .None && w.spawn(body) is .Some
+    let cp = Checkpoint.new(1)
+    assert cp.capture(w) && cp.restore(mut w,2)
+    let .Some(next) = w.placed(id) else { assert false; return }
+    assert w.body(next) == .Some(body) && w.body(h) is .None
+    assert !w.translate(next, Point { z: -1 }) && w.body(next) == .Some(body)
+}
