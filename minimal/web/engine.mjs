@@ -5,7 +5,7 @@ export async function createMote(wasm) {
     for (const name of [
         "mote_new", "mote_width", "mote_height", "mote_event", "mote_aim", "mote_advance",
         "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_inspect",
-        "mote_recording_paint"
+        "mote_recording_paint", "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"
     ])
         if (typeof api[name] !== "function") throw new Error("Rebuild mote.wasm before making the page.")
     api.__wasm_call_ctors()
@@ -41,16 +41,27 @@ export async function createMote(wasm) {
 
     return {
         width, height, maxRecordingBytes,
+        inTrial() { return !!api.mote_in_trial(id) },
+        canTake(i) { return validBoundary(i) && !!api.mote_can_take(id, i) },
+        takeControl(i) {
+            if (!validBoundary(i) || !api.mote_take_control(id, i))
+                throw new RangeError("The replay cannot continue at this boundary.")
+        },
+        finishTrial(keep) {
+            if (typeof keep !== "boolean" || !api.mote_finish_trial(id, keep))
+                throw Error("Cannot finish this trial. Pause first. An incomplete flight can only be discarded.")
+        },
         // Saves own their bytes. Opening a file leaves live controls and time intact.
         save(side = "live") {
-            const code = side === "live" ? 0 : sideCode(side)
+            const code = side === "live" ? 0 : side === "previous" ? 3 : sideCode(side)
             const size = api.mote_save(id, code, file, maxRecordingBytes)
-            if (size === -2) throw new RangeError("Play exceeded the recording limit. Restart to record again.")
+            if (size === -2) throw new RangeError("Play exceeded the recording limit. This flight cannot be saved.")
             if (size === -3) throw new Error("Cannot save this run in MOTR v1.")
             if (size <= 0 || size > maxRecordingBytes) throw new Error("Cannot save this Mote recording.")
             return new Uint8Array(api.memory.buffer, file, size).slice()
         },
         open(bytes) {
+            if (api.mote_in_trial(id)) throw Error("Keep or discard the trial first.")
             if (Reflect.get(Uint8Array.prototype, Symbol.toStringTag, bytes) !== "Uint8Array")
                 throw new TypeError("Expected Uint8Array recording bytes.")
             // A subclass may shadow length. Never read an old suffix from Wasm scratch.
