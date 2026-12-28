@@ -286,6 +286,8 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
   post inspect ROUTE BOUNDARY
   post explain ROUTE TICK
   post frame ROUTE BOUNDARY
+  post audio MAP [INPUTS]
+  post audio ROUTE
   post sound INDEX
   post compare ORIGINAL TRIAL [INPUTS [TRIAL_INPUTS]]
   post compare ORIGINAL_ROUTE TRIAL_ROUTE
@@ -294,6 +296,7 @@ Tune each rule at most once: speed 1-16, gravity 1-16, jump_speed 1-32,
 grace 0-120, buffer 0-120. Routes contain their own inputs and rules.
 Paint, input and take write a complete route when given one.
 Explain reports one played tick as JSON, from boundary TICK to TICK+1.
+Audio writes a stereo WAV of all played ticks and their effect tails.
 Run without arguments to check a repair. Redirect maps, routes, recordings,
 PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
 2 for right and 4 for jump. In HELD the jump bit means the button is down.
@@ -304,6 +307,14 @@ PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
         let .Some(run) = windpost.Run.start(generate(number(args[1], "seed")?)?)
             else { fail Problem { message: "invalid generated map" } }
         return run.map().serialize()
+    }
+    if (args.len() == 2 || args.len() == 3) && args[0] == "audio" {
+        let a = source(args[1], optional_inputs(args[2..])?)?
+        if a.run.end() == 0 { fail Problem { message: "audio requires at least one played tick" } }
+        let .Some(samples) = postscene.replay_audio(a.run)
+            else { fail Problem { message: "cannot mix all replay effects" } }
+        let .Some(wav) = sound.stereo_wav(samples) else { fail Problem { message: "cannot encode WAV" } }
+        return move wav
     }
     if args.len() == 2 && args[0] == "sound" {
         let index = number(args[1], "effect")?

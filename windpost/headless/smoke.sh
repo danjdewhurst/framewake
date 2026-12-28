@@ -31,6 +31,8 @@ for flag in --help -h; do
     success "$flag" >"$tmp/help"
     grep -Fxq 'usage: post' "$tmp/help"
     grep -Fq 'post tune ROUTE NAME VALUE' "$tmp/help"
+    grep -Fq 'post audio ROUTE' "$tmp/help"
+    grep -Fq 'post audio MAP [INPUTS]' "$tmp/help"
     grep -Fq 'post compare ORIGINAL TRIAL' "$tmp/help"
 done
 reject --help demo
@@ -80,6 +82,23 @@ original=$tmp/original-route
 trial=$tmp/trial-route
 success route "$a" "$keys" >"$original"
 success tune "$original" grace 5 >"$trial"
+success audio "$original" >"$tmp/fall.wav"
+[ "$(wc -c <"$tmp/fall.wav")" -eq $((44 + 4 * (59 * 800 + 22080))) ]
+matches "$tmp/fall.wav" audio "$a"
+matches "$tmp/fall.wav" audio "$a" "$keys"
+# Five grace ticks and the repaired ledge yield the same jumps and pickups.
+success audio "$trial" >"$tmp/delivery.wav"
+[ "$(wc -c <"$tmp/delivery.wav")" -eq $((44 + 4 * (582 * 800 + 24960))) ]
+matches "$tmp/delivery.wav" audio "$b" "$keys"
+printf 'WAVEfmt \020\000\000\000\001\000\002\000\200\273\000\000\000\356\002\000\004\000\020\000data' >"$tmp/stereo"
+dd if="$tmp/delivery.wav" bs=1 skip=8 count=32 2>/dev/null | cmp - "$tmp/stereo"
+: >"$tmp/empty"
+success route "$a" "$tmp/empty" >"$tmp/empty-route"
+reject audio "$tmp/empty-route"
+reject audio "$a" "$tmp/empty"
+reject audio "$trial" "$keys"
+reject audio "$a" "$keys" extra
+reject audio
 success compare "$original" "$trial" >"$report"
 grep -Fq 'Compared boundaries 0 through 60. First difference at boundary 47: Field.Grace.' "$report"
 grep -Fq 'Original: Status.Fell at boundary 60, stamps 0/6' "$report"
@@ -154,6 +173,7 @@ reject rules "$bad"
 reject compare "$original" "$bad"
 cp "$original" "$bad"
 printf '8' | dd of="$bad" bs=1 seek=$((3648 + 582)) conv=notrunc 2>/dev/null
+reject audio "$bad"
 reject keys "$bad"
 reject map "$bad"
 reject frame "$bad" 0
@@ -164,6 +184,10 @@ reject inspect "$bad" 0
 printf '%01800d\r\n' 0 >"$tmp/full"
 success route "$a" "$tmp/full" >"$bad"
 [ "$(wc -c <"$bad")" -eq 5448 ]
+success audio "$bad" >"$tmp/silent.wav"
+[ "$(wc -c <"$tmp/silent.wav")" -eq $((44 + 4 * 1800 * 800)) ]
+tail -c +45 "$tmp/silent.wav" >"$tmp/pcm"
+dd if=/dev/zero bs=3200 count=1800 2>/dev/null | cmp - "$tmp/pcm"
 success inspect "$bad" 1800 >"$report"
 grep -Fq 'Status.Late' "$report"
 printf '0' >>"$bad"
@@ -244,11 +268,13 @@ grep -q '3636 bytes' "$tmp/err"
 cp "$a" "$bad"
 printf '\000\000\000' | dd of="$bad" bs=1 seek=$((36 + 3 * (80 * 10 + 3))) conv=notrunc 2>/dev/null
 reject inspect "$bad" 0
+reject audio "$bad"
 reject paint "$bad" 3 10 1
 reject compare "$a" "$bad"
 
 printf '222\n2' >"$keys"
 reject inspect "$a" 0 "$keys"
+reject audio "$a" "$keys"
 reject frame "$b" 0 "$keys"
 printf '8' >"$keys"
 reject compare "$a" "$b" "$keys"

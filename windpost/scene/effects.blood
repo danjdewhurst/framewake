@@ -76,3 +76,27 @@ pub fn cues(run: windpost.Run, boundary: u64) -> u32 {
     if pose.status == .Delivered { bits = bits | 8 }
     bits
 }
+
+/// Render the played ticks and any remaining effect tails as interleaved stereo.
+pub fn replay_audio(run: windpost.Run) -> Option<Vec<i16>> {
+    if run.end() == 0 { return .None }
+    let bank = clips()
+    // At most one jump per tick, one pickup per stamp and one terminal cue.
+    // At 800 frames per tick, up to 14 jumps and 5 pickups can still be playing
+    // when the last effect starts.
+    let capacity = (windpost.LIMIT + windpost.STAMP_LIMIT + 1).to_u16()
+    let effects = sound.Cues.new(bank, 14 + 5 + 1, capacity, 0)
+    let frames = run.end() * sound.FRAMES_PER_TICK
+    for tick in 0u64..run.end() {
+        let bits = cues(run, tick + 1)
+        for i in 0u32..4 {
+            if bits & (1u32 << i) == 0 { continue }
+            let id = i.to_u64()
+            if !effects.submit(tick, id, 256, 0) { return .None }
+            frames = std.num.max(frames, tick * sound.FRAMES_PER_TICK + bank[id].len())
+        }
+    }
+    let samples = Vec.filled<i16>(2 * frames, 0)
+    if effects.render(mut samples) != .Some(0) { return .None }
+    .Some(move samples)
+}

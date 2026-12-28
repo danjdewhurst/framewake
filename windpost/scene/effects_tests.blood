@@ -61,3 +61,58 @@ test "playback cues belong to transitions and never repeat for held state" {
     ]) else { assert false; return }
     assert cues(together, 4) == 3
 }
+
+// Independent reference for these fixtures. At most two clips overlap and
+// each peak is below half scale, so direct signed addition is exact.
+priv fn add_clip(mut stereo: [i16], tick: u64, clip: [i16]) {
+    for i in 0..clip.len {
+        let at = 2 * (tick * 800 + i)
+        stereo[at] += clip[i]
+        stereo[at + 1] += clip[i]
+    }
+}
+
+test "replay audio ignores the unplayed suffix and retains the entire terminal effect" {
+    let bank = clips()
+    let .Some(map) = windpost.generate(42) else { assert false; return }
+    let .Some(fall) = windpost.Run.replay(move map, windpost.demo()) else { assert false; return }
+    let missed = Vec.filled<i16>(2 * (59 * 800 + 22080), 0)
+    add_clip(mut missed, 59, bank[2])
+    assert replay_audio(fall) == .Some(missed)
+
+    let .Some(repaired) = route() else { assert false; return }
+    let delivered = Vec.filled<i16>(2 * (582 * 800 + 24960), 0)
+    for gap in 0u64..7 { add_clip(mut delivered, 51 + gap * 80, bank[0]) }
+    for stamp in 0u64..6 { add_clip(mut delivered, 91 + stamp * 80, bank[1]) }
+    add_clip(mut delivered, 582, bank[3])
+    assert replay_audio(repaired) == .Some(delivered)
+}
+
+test "stamp and jump mix from the same tick or from consecutive ticks" {
+    let bank = clips()
+    let .Some(map) = windpost.generate(42) else { assert false; return }
+    assert map.set(framewake.Vec2 { x: 4, y: 9 }, framewake.Tile { frame: 5 })
+    for jump in [2u64, 3, 4] {
+        let keys = Vec.filled(5, framewake.Buttons { right: true })
+        keys[jump].jump = true
+        let .Some(run) = windpost.Run.replay(map.fork(), keys) else { assert false; return }
+        let expected = Vec.filled<i16>(2 * (jump * 800 + 11040), 0)
+        add_clip(mut expected, 3, bank[1])
+        add_clip(mut expected, jump, bank[0])
+        assert replay_audio(run) == .Some(expected)
+    }
+}
+
+test "audio requires a tick and preserves silence through the last played tick" {
+    let .Some(map) = windpost.generate(42) else { assert false; return }
+    let .Some(run) = windpost.Run.start(move map) else { assert false; return }
+    assert replay_audio(run) is .None
+    assert run.step(framewake.Buttons {})
+    assert replay_audio(run) == .Some(Vec.filled<i16>(1600, 0))
+    assert run.step(framewake.Buttons { jump: true })
+    for i in 0..20 { assert run.step(framewake.Buttons {}) }
+    let expected = Vec.filled<i16>(2 * 22 * 800, 0)
+    let bank = clips()
+    add_clip(mut expected, 1, bank[0])
+    assert replay_audio(run) == .Some(expected)
+}
