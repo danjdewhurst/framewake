@@ -36,6 +36,47 @@ through SDL without a display, run
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy blood run moteplay.main --release -- --smoke
 ```
 
+## Keep a run across builds
+
+Before you change the pond, save its 124 inputs and 125 observations.
+Use a new filename for each run. Shell redirection replaces an existing file.
+
+```sh
+blood run demo.main --release -- --record > original.mote
+blood run demo.main --release -- --compare original.mote
+blood run demo.main --release -- --inspect original.mote 123
+```
+
+The first command writes a binary recording. The next two print JSON.
+Boundary zero is the starting state. Input 123 takes the spirit from
+boundary 123 to 124. The last boundary has no next input.
+To keep your own flight on Linux, run
+
+```sh
+blood run moteplay.main --release -- --record > flight.mote
+```
+
+Quit with Escape or close the window to finish writing. Pressing R starts
+a new recording. The file contains the last attempt only. You can play
+past 36,000 ticks (ten minutes at 60 Hz), but you must restart to save a
+complete run after that.
+
+Opening a recording uses the current starting state and replays only the
+recorded directions. It never rewrites your file. The comparison checks X,
+Y and then the lit lantern bits at each shared boundary, including zero.
+`count` counts changed boundaries. `first`, `field` and `last` locate the
+first change, its first field and the last change. An early win can leave
+extra original boundaries. These are unpaired. Inspecting one shows
+`null` for the replay. A valid comparison exits successfully even when
+`equal` is false.
+
+MOTR v1 stores directions and observations, without source code or
+artwork. The current build computes `won` for both observations. The file
+must have the same pond dimensions and lantern count. The loader checks
+length, checksum, order, ranges and the first all-lit ending. Those checks
+cannot establish which rules produced the original. A replay that needs
+an invalid position or another step after all lanterns light is rejected.
+
 ## Share a browser game
 
 Add LLVM's `wasm-ld` and Node.js to your build tools. From the generated
@@ -70,13 +111,25 @@ Open `game/game.blood`. In `lamp`, change the last centre from
 status 1 and no success message. At tick 124 the spirit is at (272, 48),
 twelve pixels away. It moves two pixels right per tick.
 
+If you saved the demo above, compare it with this build.
+
+```sh
+blood run demo.main --release -- --compare original.mote
+blood run demo.main --release -- --inspect original.mote 124
+```
+
+Only boundary 124 differs. Both positions are (272, 48). The original
+lit mask is 7 (all three lanterns). The replay has 3 (only the first two).
+
 Change `DEMO_TICKS` from `124` to `126` in the same file. Run
 
 ```sh
 blood run demo.main --release
 ```
 
-The last lantern now lights at tick 126. The replay still matches.
+The last lantern now lights at tick 126. The new demo's replay matches.
+Comparing `original.mote` still stops at 124 because it contains no more
+inputs.
 In `headless/main_tests.blood`, change the tick in the test name and
 assertion from `124` to `126` and the expected X position from `272` to
 `276`. Check the route at 30, 60 and 144 frames per second.

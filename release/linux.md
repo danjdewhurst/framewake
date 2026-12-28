@@ -29,6 +29,12 @@ with the arrow keys, run `blood run moteplay.main --release`. Open the new
 `README.md` to try changing the game. The programs in the download already
 work without a compiler.
 
+To keep a Mote run before changing the game, use a fresh file in
+`../my-pond`. Run `blood run demo.main --release -- --record > original.mote`.
+After editing, run `blood run demo.main --release -- --compare original.mote`.
+The generated guide explains how to save a flight with the SDL player
+and inspect the first changed boundary.
+
 To share Firefly or Windpost as one offline web page, install LLVM's `wasm-ld`
 and Node.js. Follow the browser build instructions in the new project's
 `README.md`. Share `target/firefly.html` or `target/windpost.html`.
