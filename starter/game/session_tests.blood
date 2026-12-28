@@ -67,3 +67,15 @@ test "a full flight can resume at the last input but cannot extend past the fini
     assert !copy.replay_one() && !copy.step(Input { up: true })
     assert copy.current().status() == .Won && copy.encode() == s.encode()
 }
+
+test "input follows the active flight independently of the cursor" {
+    let .Some(s) = Session.new() else { assert false; return }
+    assert s.input(0) is .None
+    let up = Input { up: true }
+    let down = Input { down: true }
+    assert s.step(up) && s.seek(0)
+    assert s.input(0) == .Some(up) && s.input(1) is .None
+    assert s.step(down) && s.input(0) == .Some(down)
+    assert s.swap() && s.input(0) == .Some(up)
+    assert s.current().ticks() == 0
+}

@@ -16,6 +16,12 @@ pub fn Session.new() -> Option<Session> {
 pub fn Session.current(s: Session) -> view Game { s.live }
 pub fn Session.end(s: Session) -> u64 { s.inputs.len() }
 
+/// The active flight's control from tick to tick + 1, even after rewinding.
+pub fn Session.input(s: Session, tick: u64) -> Option<Input> {
+    if tick >= s.end() { return .None }
+    .Some(s.inputs[tick])
+}
+
 // A branch always has at least one input beyond the fork.
 pub fn Session.has_spare(s: Session) -> bool { s.spare.len() > 0 }
 

@@ -4,7 +4,9 @@ test "the offline example changes the first climb and replays a win" {
     let report = example()?
     assert report.contains("tick 144, Status.Lost, score 1/12")
     assert report.contains("tick 1200, Status.Won, score 12/12")
-    assert report.contains("First difference at tick 91.")
+    assert report.contains("First difference at tick 91. Slot 0 (firefly), position.y: left 104, right 102.")
+    assert report.contains("Controls at tick 90: left neutral, right up.")
+    assert report.contains("ticks 0 through 91. Flights end at ticks 144 and 1200.")
 }
 
 test "inspect validates the entire flight before selecting a tick" {
@@ -29,10 +31,66 @@ test "compare detects a transient change and ignores equivalent controls" {
         std.sys.write_text("/b", r#"{"firefly":1,"inputs":"BUD"}"#)?
         assert command(["--inspect", "/a"])? == command(["--inspect", "/b"])?
         let diff = command(["--compare", "/a", "/b"])?
-        assert diff.contains("ticks 0 through 2. First difference at tick 2.")
+        assert diff.contains("First difference at tick 2. Slot 0 (firefly), position.y: left 104, right 102.")
+        assert diff.contains("Controls at tick 1: left neutral, right up.")
+        assert diff.contains("ticks 0 through 2. Flights end at ticks 3 and 3.")
         std.sys.write_text("/short", r#"{"firefly":1,"inputs":"B"}"#)?
         let equal = command(["--compare", "/a", "/short"])?
         assert equal.contains("ticks 0 through 1. No difference in that interval.")
         assert equal.contains("Flights end at ticks 3 and 1.")
     }
+}
+
+test "compare includes the last shared boundary and labels the controls in file order" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/down", r#"{"firefly":1,"inputs":"D"}"#)?
+        std.sys.write_text("/both", r#"{"firefly":1,"inputs":"BU"}"#)?
+        let diff = command(["--compare", "/down", "/both"])?
+        assert diff.contains("First difference at tick 1. Slot 0 (firefly), position.y: left 106, right 104.")
+        assert diff.contains("Controls at tick 0: left down, right up and down.")
+        assert diff.contains("ticks 0 through 1. Flights end at ticks 1 and 2.")
+    }
+}
+
+test "compare limits a match to the shared interval including tick zero" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/empty", r#"{"firefly":1,"inputs":""}"#)?
+        std.sys.write_text("/demo", command(["--demo"])?)?
+        let empty = command(["--compare", "/empty", "/demo"])?
+        assert empty.contains("ticks 0 through 0. No difference in that interval. Flights end at ticks 0 and 1200.")
+        assert !empty.contains("Controls")
+        let same = command(["--compare", "/demo", "/demo"])?
+        assert same.contains("ticks 0 through 1200. No difference in that interval. Flights end at ticks 1200 and 1200.")
+    }
+}
+
+test "actor comparison checks occupancy then kind then position then size" {
+    let .Some(g) = game.Game.new() else { assert false; return }
+    let .Some(fly) = g.actor(0) else { assert false; return }
+    let .Some(light) = g.actor(1) else { assert false; return }
+    assert actor_difference(.None, .None) is .None
+    assert actor_difference(.None, .Some(light)) == .Some("occupancy: left empty, right occupied")
+    assert actor_difference(.Some(light), .None) == .Some("occupancy: left occupied, right empty")
+    assert actor_difference(.Some(fly), .Some(light)) == .Some("kind: left firefly, right light")
+    let changed = fly
+    changed.size.y += 1
+    assert actor_difference(.Some(fly), .Some(changed)) == .Some("size.y: left 8, right 9")
+    changed.size.x += 1
+    assert actor_difference(.Some(fly), .Some(changed)) == .Some("size.x: left 10, right 11")
+    changed.position.y += 1
+    changed.position.x += 1
+    assert actor_difference(.Some(fly), .Some(changed)) == .Some("position.x: left 64, right 65")
+}
+
+test "status precedes score and score precedes actor changes at one boundary" {
+    let .Some(neutral) = game.Game.new() else { assert false; return }
+    let .Some(high) = game.Game.new() else { assert false; return }
+    for tick in 0u64..144 {
+        assert neutral.step(game.Input {})
+        assert high.step(game.Input { up: tick < 10 })
+        if neutral.ticks() == 55 {
+            assert difference(neutral, high) == .Some("Score: left 1, right 0")
+        }
+    }
+    assert difference(neutral, high) == .Some("Status: left Status.Lost, right Status.Playing")
 }

@@ -15,12 +15,45 @@ priv fn inspect(g: game.Game) -> str fails { Problem } {
     "tick ${g.ticks()}, ${g.status()}, score ${g.score()}/${game.LIGHTS}, firefly at (${fly.position.x}, ${fly.position.y})"
 }
 
-priv fn same(a: game.Game, b: game.Game) -> bool {
-    if a.status() != b.status() || a.score() != b.score() || a.count() != b.count() { return false }
-    for i in 0..a.count() {
-        if a.actor(i) != b.actor(i) { return false }
+priv fn kind_name(kind: game.Kind) -> str {
+    match kind {
+        .Firefly => "firefly",
+        .Light => "light",
+        .Thorn => "thorn"
     }
-    true
+}
+
+priv fn actor_difference(a: Option<game.Actor>, b: Option<game.Actor>) -> Option<str> {
+    let .Some(x) = a else {
+        if b is .None { return .None }
+        return .Some("occupancy: left empty, right occupied")
+    }
+    let .Some(y) = b else { return .Some("occupancy: left occupied, right empty") }
+    if x.kind != y.kind { return .Some("kind: left ${kind_name(x.kind)}, right ${kind_name(y.kind)}") }
+    if x.position.x != y.position.x { return .Some("position.x: left ${x.position.x}, right ${y.position.x}") }
+    if x.position.y != y.position.y { return .Some("position.y: left ${x.position.y}, right ${y.position.y}") }
+    if x.size.x != y.size.x { return .Some("size.x: left ${x.size.x}, right ${y.size.x}") }
+    if x.size.y != y.size.y { return .Some("size.y: left ${x.size.y}, right ${y.size.y}") }
+    .None
+}
+
+priv fn difference(a: game.Game, b: game.Game) -> Option<str> {
+    if a.status() != b.status() { return .Some("Status: left ${a.status()}, right ${b.status()}") }
+    if a.score() != b.score() { return .Some("Score: left ${a.score()}, right ${b.score()}") }
+    if a.count() != b.count() { return .Some("Slot count: left ${a.count()}, right ${b.count()}") }
+    for i in 0..a.count() {
+        if actor_difference(a.actor(i), b.actor(i)) is .Some(field) {
+            if i == 0 { return .Some("Slot 0 (firefly), $field") }
+            return .Some("Slot $i, $field")
+        }
+    }
+    .None
+}
+
+priv fn control(input: game.Input) -> str {
+    if input.up { return if input.down { "up and down" } else { "up" } }
+    if input.down { return "down" }
+    "neutral"
 }
 
 priv fn compare(mut a: game.Session, mut b: game.Session) -> str fails { Problem } {
@@ -29,8 +62,15 @@ priv fn compare(mut a: game.Session, mut b: game.Session) -> str fails { Problem
     let fields = "Compared status, score and actor slots (kind, position, size) at ticks 0"
     let lengths = "Flights end at ticks ${a.end()} and ${b.end()}."
     for tick in 0..(end+1) {
-        if !same(a.current(), b.current()) {
-            return "$fields through $tick. First difference at tick $tick. $lengths"
+        if difference(a.current(), b.current()) is .Some(detail) {
+            let report = "First difference at tick $tick. $detail."
+            if tick > 0 {
+                let previous = tick - 1
+                let .Some(left) = a.input(previous) else { fail Problem { message: "missing left control" } }
+                let .Some(right) = b.input(previous) else { fail Problem { message: "missing right control" } }
+                report.push("\nControls at tick $previous: left ${control(left)}, right ${control(right)}.")
+            }
+            return "$report\n$fields through $tick. $lengths"
         }
         if tick < end && (!a.replay_one() || !b.replay_one()) {
             fail Problem { message: "cannot replay after tick $tick" }
@@ -56,7 +96,7 @@ priv fn example() -> str fails { Problem } {
     let win = inspect(replay.current())?
     if !flight.swap() { fail Problem { message: "cannot restore original" } }
     let result = compare(mut flight, mut replay)?
-    "Neutral flight: $loss\nReplay after changing controls at tick 90: $win\n$result"
+    "Left (neutral flight): $loss\nRight (replay with a climb from tick 90): $win\n$result"
 }
 
 priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
