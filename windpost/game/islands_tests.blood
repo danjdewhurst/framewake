@@ -1,0 +1,68 @@
+namespace windpost
+
+priv fn island_tile(map: framewake.TileMap, x: i32, y: i32) -> framewake.Tile {
+    let .Some(tile) = map.get(framewake.Vec2 { x, y }) else { assert false; return framewake.Tile {} }
+    tile
+}
+
+priv fn check_column(map: framewake.TileMap, x: i32, row: i32, left: i32, right: i32, stamp: bool) {
+    let floor = x >= left && x <= right
+    let depth = 0i32
+    for y in 0i32..15 {
+        let tile = island_tile(map, x, y)
+        if stamp && y == row - 1 { assert tile == framewake.Tile { frame: 5 } }
+        else if floor && y == row { assert tile.solid && (tile.frame == 1 || tile.frame == 2) }
+        else if floor && y > row && depth == 0 {
+            assert tile.solid && (tile.frame == 3 || tile.frame == 4)
+            if tile.frame == 4 { depth = y - row }
+        } else { assert tile == framewake.Tile {} }
+    }
+    if floor {
+        assert depth >= 1 && depth <= 3
+        if x == left || x == right { assert depth == 1 }
+        if x % 10 == 5 { assert depth == 3 }
+    }
+}
+
+test "the same seed reproduces every byte of the islands" {
+    for seed in [0u64, 42, std.u64.MAX] {
+        let .Some(a) = generate(seed) else { assert false; return }
+        let .Some(b) = generate(seed) else { assert false; return }
+        assert a.serialize() == b.serialize()
+    }
+}
+
+test "seeds vary gaps and heights while preserving the ledge, stamps and mailbox" {
+    let high = false
+    let low = false
+    let narrow = false
+    let wide = false
+    for seed in 0u64..32 {
+        let .Some(map) = generate(seed) else { assert false; return }
+        assert map.columns() == 80 && map.rows() == 15 && map.frames() == 5
+        assert map.origin() == framewake.Vec2 {} && map.cell() == framewake.Vec2 { x: 16, y: 16 }
+        let previous = 10i32
+        for i in 0i32..8 {
+            let base = 10*i
+            let row = 9i32
+            while row <= 11 && !island_tile(map, base + 5, row).solid { row += 1 }
+            assert row <= 11 && std.i32.abs(row - previous) <= 1
+            if i < 2 || i == 7 { assert row == 10 }
+            previous = row
+            let left = if i == 0 { 0i32 } else { base + 1 }
+            if i >= 2 && !island_tile(map, left, row).solid { left += 1 }
+            if i == 2 {
+                high = high || row == 9
+                low = low || row == 11
+                narrow = narrow || left == 21
+                wide = wide || left == 22
+            }
+            let right = if i == 0 { 8i32 } else { base + 9 }
+            for x in base..(base + 10) {
+                let stamp = i > 0 && i < 7 && x == base + 5
+                check_column(map, x, row, left, right, stamp)
+            }
+        }
+    }
+    assert high && low && narrow && wide
+}
