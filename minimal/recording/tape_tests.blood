@@ -26,6 +26,8 @@ test "reserve once for ten minutes, refuse overflow and reuse after reset" {
     let t = Tape.new()
     fill(mut t)
     assert t.end() == LIMIT && t.current().tick == LIMIT
+    assert t.branch(LIMIT) is .None
+    assert t.branch(LIMIT - 1) is .Some
     assert t.input(std.u64.MAX) is .None && t.at(std.u64.MAX) is .None
     let .Some(bytes) = t.encode() else { assert false; return }
     assert bytes.len() == MAX_BYTES && MAX_BYTES < 1048576
@@ -75,6 +77,9 @@ test "a different rule can win early without discarding the historical tail" {
     let .Some(run) = saved.replay() else { assert false; return }
     let report = saved.compare(run)
     assert run.end() == mote.DEMO_TICKS && run.current().won()
+    assert saved.branch(run.end() - 1) is .Some
+    assert saved.branch(run.end()) is .None
+    assert saved.branch(saved.end()) is .None
     assert report.unmatched_a == 2 && report.unmatched_b == 0
     assert report.compared_through == mote.DEMO_TICKS
     assert saved.current() == historical && saved.input(run.end()) is .Some

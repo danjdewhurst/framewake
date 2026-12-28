@@ -183,3 +183,60 @@ test "returning to the saved state cannot hide a missing step" {
     p.event(21)
     assert p.save() is .Some
 }
+
+test "branch replays only the prefix and records a new route after resume" {
+    let original = motetape.Tape.new()
+    let historical = mote.start()
+    for i in 0u64..32 {
+        historical.tick += 1
+        assert original.record(mote.demo(i), historical)
+    }
+    let .Some(before) = original.encode() else { assert false; return }
+    let .Some(p) = Player.branch(original, 30) else { assert false; return }
+    assert !p.focused && p.redraw && p.recording().end() == 30
+    p.event(79)
+    assert p.aim(80, 76)
+    p.advance(1000)
+    p.event(512)
+    p.advance(1000)
+
+    let expected = motetape.Tape.new()
+    let reference = mote.start()
+    for i in 0u64..30 {
+        let input = mote.demo(i)
+        assert reference.step(input) && expected.record(input, reference)
+    }
+    assert p.state == reference && original.at(30) != .Some(reference)
+    for input in [mote.Input {}, mote.Input { left: true }] {
+        if input.left { p.event(80) }
+        p.advance(17)
+        assert reference.step(input) && expected.record(input, reference)
+        assert p.state == reference
+    }
+    let .Some(actual) = p.save() else { assert false; return }
+    let .Some(wanted) = expected.encode() else { assert false; return }
+    assert std.bytes.cmp(actual, wanted) == .Equal
+
+    p.event(21)
+    p.advance(1000)
+    assert p.state == mote.start() && p.recording().end() == 0
+    let .Some(untouched) = original.encode() else { assert false; return }
+    assert std.bytes.cmp(untouched, before) == .Equal
+}
+
+test "branch uses the new rules even at the last original boundary" {
+    let t = motetape.Tape.new()
+    let .Some(start) = Player.branch(t, 0) else { assert false; return }
+    assert !start.focused && start.state == mote.start()
+    assert Player.branch(t, std.u64.MAX) is .None
+    let s = mote.start()
+    assert s.step(mote.Input {}) && t.record(mote.Input {}, s)
+    let .Some(last) = Player.branch(t, 1) else { assert false; return }
+    assert last.state == s && last.recording().end() == 1
+    s.tick += 1
+    s.lit = (1u64 << mote.LAMPS) - 1
+    assert t.record(mote.Input {}, s)
+    // Winning under the old rules must not block extension in a new build.
+    let .Some(continued) = Player.branch(t, 2) else { assert false; return }
+    assert continued.state.tick == 2 && !continued.state.won() && t.current().won()
+}
