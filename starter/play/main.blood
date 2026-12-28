@@ -1,6 +1,6 @@
 namespace play
 
-priv const USAGE: str = "usage: play [--demo | --smoke | --replay FILE | --resume FILE [TICK]] [--boxes] [--record | --png]"
+priv const USAGE: str = "usage: play [--demo | --smoke | --replay FILE | --resume FILE [TICK]] [--break FILTER] [--boxes] [--record | --png]"
 
 @derive(Copy, Eq)
 enum Mode { Live, Demo, Replay, Resume, Smoke }
@@ -11,6 +11,7 @@ enum Output { Summary, Record, Png }
 struct Options {
     mode: Mode, output: Output
     file: str = ""
+    filter: Option<game.EventFilter> = .None
     boxes: bool = false
     tick: Option<u64> = .None
 }
@@ -23,9 +24,15 @@ fn options(args: [str]) -> Option<Options> {
     if output != .Summary { n -= 1 }
     let opt = Options { mode: .Live, output }
     if n > 0 && args[n-1] == "--boxes" { opt.boxes = true; n -= 1 }
+    if n >= 2 && args[n-2] == "--break" {
+        if output == .Png { return .None }
+        opt.filter = game.event_filter(args[n-1])
+        if opt.filter is .None { return .None }
+        n -= 2
+    }
     if n == 0 { return .Some(move opt) }
     if n == 1 && args[0] == "--demo" { opt.mode = .Demo }
-    else if n == 1 && args[0] == "--smoke" { opt.mode = .Smoke }
+    else if n == 1 && args[0] == "--smoke" && opt.filter is .None { opt.mode = .Smoke }
     else if (n == 2 || n == 3) && args[0] == "--resume" {
         opt.mode = .Resume
         opt.file = args[1].clone()
@@ -50,6 +57,8 @@ fn prepare(opt: Options) -> Option<Player> needs { std.sys.Fs } {
     // Decoding validated every tick. A still can use that final state directly.
     let p = Player.new(move flight, opt.mode)
     p.boxes = opt.boxes
+    p.filter = opt.filter
+    if opt.filter is .Some { p.trace = game.Trace.new(game.EVENT_LIMIT) }
     if p.playback() && opt.output != .Png && !p.flight.seek(0) { return .None }
     if opt.tick is .Some(tick) && !p.flight.seek(tick) { return .None }
     .Some(move p)

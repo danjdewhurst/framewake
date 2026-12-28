@@ -67,16 +67,22 @@ fn Trace.emit(mut t: Trace, kind: EventKind, target: Option<Target>) {
 
 /// Overflow advances the game normally. Only Ready publishes a trace.
 pub fn Game.step_traced(mut g: Game, input: Input, mut trace: Trace) -> TraceResult {
+    let (result, _) = g.advance_traced(input, mut trace)
+    result
+}
+
+fn Game.advance_traced(mut g: Game, input: Input, mut trace: Trace) -> (TraceResult, Option<framewake.Vec2>) {
     trace.clear()
-    if run_tick(mut g, input, true, mut trace) is .None {
+    let after = run_tick(mut g, input, true, mut trace)
+    if after is .None {
         trace.clear()
-        return .Missing
+        return (.Missing, .None)
     }
     if trace.overflow {
         trace.clear()
-        return .Overflow
+        return (.Overflow, after)
     }
-    .Ready
+    (.Ready, after)
 }
 
 priv fn Event.matches(e: Event, filter: EventFilter) -> bool {
@@ -112,10 +118,9 @@ pub fn Session.next_event(s: Session, boundary: u64, filter: EventFilter, mut tr
     replay_events(s, boundary, s.end(), .Some(filter), false, mut trace)
 }
 
-priv fn Trace.matches(t: Trace, filter: Option<EventFilter>) -> bool {
-    let .Some(kind) = filter else { return true }
+pub fn Trace.matches(t: Trace, filter: EventFilter) -> bool {
     for event in t.events() {
-        if event.matches(kind) { return true }
+        if event.matches(filter) { return true }
     }
     false
 }
@@ -137,7 +142,7 @@ priv fn replay_events(s: Session, start: u64, end: u64, filter: Option<EventFilt
         let state = g.step_traced(sample.input, mut scratch)
         let .Some(detail) = scratch.detail else { trace.clear(); return state }
         if detail.after.position != sample.after { trace.clear(); return .Missing }
-        if !scratch.matches(filter) { continue }
+        if filter is .Some(kind) && !scratch.matches(kind) { continue }
         trace.clear()
         if scratch.records.len() > trace.limit {
             result = .Overflow

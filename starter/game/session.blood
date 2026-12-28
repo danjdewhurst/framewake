@@ -112,6 +112,23 @@ pub fn Session.step(mut s: Session, input: Input) -> bool {
     if s.input(tick) == .Some(input) { return s.replay_one() }
     if !s.can_edit(tick) { return false }
     let .Some(after) = advance(mut s.live, input) else { return false }
+    s.record(tick, input, after)
+    true
+}
+
+/// Follow or branch just as in step. Even an overflowing trace records the tick.
+pub fn Session.step_traced(mut s: Session, input: Input, mut trace: Trace) -> TraceResult {
+    let tick = s.live.ticks()
+    let changed = s.input(tick) != .Some(input)
+    if changed && !s.can_edit(tick) { trace.clear(); return .Missing }
+    let (result, after) = s.live.advance_traced(input, mut trace)
+    if after is .Some(position) && changed {
+        s.record(tick, input, position)
+    }
+    result
+}
+
+priv fn Session.record(mut s: Session, tick: u64, input: Input, after: framewake.Vec2) {
     if tick < s.end() && !s.has_spare() {
         std.mem.swap(mut s.spare, mut s.active)
         assert s.active.copy_prefix(s.spare, tick) { dst, src =>
@@ -124,7 +141,6 @@ pub fn Session.step(mut s: Session, input: Input) -> bool {
     assert s.active.record(tick, Sample { input, after }) { slot =>
         slot.capture(live.world, live.sensors, live.score, live.status)
     }
-    true
 }
 
 /// To abandon the active trial, swap back first and discard the spare.

@@ -69,11 +69,53 @@ def busy_route(folder):
     return samples(post("audio", "busy"))
 
 
+def breakpoints(folder, run):
+    def explain(path, tick):
+        return subprocess.check_output(["./headless.bin", "--explain", path, str(tick)],
+                                       cwd=folder, timeout=10)
+
+    straight = b'{"firefly":1,"inputs":"' + b"." * 144 + b'"}\n'
+    (folder / "straight").write_bytes(straight)
+    pickup = explain("straight", 54)
+    loss = explain("straight", 143)
+    win = explain("demo.json", 1199)
+    assert [json.loads(line)["boundary"] for line in (pickup, loss, win)] == [55, 144, 1200]
+
+    # Frame 14 owes four ticks. Stop after three, clear pending audio and
+    # take just the remaining tick when P resumes without new elapsed time.
+    for events, count in (("20:41,", 55), ("20:19,21:41,", 56)):
+        result, pcm, clears = run(15, "--break", "pickup", "--record", phase=14,
+                                  events=events, reports=pickup)
+        assert json.loads(result) == {"firefly": 1, "inputs": "." * count}
+        assert clears[1][0] == 14 and not any(pcm)
+
+    result, _, _ = run(60, "--resume", "straight", "90", "--break", "loss", "--record",
+                       events="1:19,100:41,", reports=loss)
+    assert result == straight
+
+    # The replay must stay open on loss for longer than its normal timeout.
+    # Navigate both ways, missing once at each end, then resume to auto-exit.
+    result, _, clears = run(60, "--replay", "straight", "--break", "any", "--record",
+                            events="70:19,400:48,401:47,402:47,403:48,404:19,",
+                            reports=pickup + loss + pickup + loss)
+    assert result == straight
+    assert [at for at, _ in clears if at >= 400] == [401, 403, 404]
+
+    result, _, clears = run(15, "--demo", "--break", "win", "--boxes", "--record",
+                            events="400:19,", reports=win)
+    assert result == (folder / "demo.json").read_bytes()
+    assert clears[-1][0] == 400
+
+
 def check(folder, game):
-    def run(hz, *args, events="", phase=0, pull=0, **flags):
+    def run(hz, *args, events="", phase=0, pull=0, reports=b"", **flags):
         env = {"HZ": str(hz), "EVENTS": events, "PHASE": str(phase), "PULL": str(pull), **flags}
         proc = subprocess.run(["./" + game + ".bin", *args], cwd=folder, env=env,
                               capture_output=True, timeout=10, check=True)
+        if "--break" in args:
+            traces = re.sub(rb"^(?:clear \d+ \d+|peak \d+ gaps \d+ remaining \d+)\n", b"",
+                            proc.stderr, flags=re.MULTILINE)
+            assert traces == reports, (args, events, traces, reports)
         pcm = (folder / "device.pcm").read_bytes()
         stats = re.search(rb"peak (\d+) gaps (\d+) remaining (\d+)", proc.stderr)
         peak, gaps, remaining = map(int, stats.groups())
@@ -147,6 +189,7 @@ def check(folder, game):
     assert clears == expected and pcm == reference[:55*BLOCK] + bytes(22*BLOCK)
 
     if game == "play":
+        breakpoints(folder, run)
         # A pause or focus loss on the final frame must hold it until resume.
         for stop, resume in ((19, 19), (513, 512)):
             _, pcm, clears = run(60, "--demo", events=f"1202:{stop},1400:{resume},")

@@ -45,6 +45,7 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
             let scan = desktop.Host.poll_game()
             if scan == 0 { break }
             if !p.event(scan) { return 1 }
+            if p.hit { std.sys.Stdio.eprintln(p.trace.report_json(.Ready)) }
             if p.quit {
                 if smoke {
                     if index != 187 || p.flight.end() != 120 { return 1 }
@@ -64,6 +65,13 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
             let original = p.flight.input(tick)
             let score = p.flight.current().score()
             if !p.tick() { return 1 }
+            if p.hit {
+                // due reserved the whole batch. Resume owes its unused ticks.
+                p.clock.debt += count - i - 1
+                if audio { track.reset() }
+                std.sys.Stdio.eprintln(p.trace.report_json(.Ready))
+                break
+            }
             if audio {
                 // Matching recorded inputs can play for many ticks after
                 // resume. Discard that timeline only at the actual fork.

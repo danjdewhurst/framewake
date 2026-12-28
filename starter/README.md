@@ -158,6 +158,30 @@ position. Matching positions share one sprite. Later changes replace the
 active future and keep the other slot. Press **X** to check the original.
 Losing focus suspends play and clears held keys.
 
+### Stop on a gameplay event
+
+Add `--break FILTER` after the flight selection and before `--boxes` or
+`--record`. Use `any`, `contact`, `light`, `thorn`, `pickup`, `loss` or `win`,
+as in the offline queries. Breakpoints require an interactive window.
+They cannot be combined with `--smoke` or `--png`.
+
+```sh
+target/play --break any --record > target/flight.json
+target/play --replay target/flight.json --break thorn --boxes
+target/play --resume target/flight.json 90 --break loss
+target/play --demo --break win
+```
+
+In the first command, fly straight. The pickup at tick 54 pauses play at
+boundary 55. Press **P** to continue to the loss at tick 143, boundary 144.
+Each stop writes one JSON line to stderr, identical to `--explain` for
+that tick. **Escape** closes the player and leaves the recording on stdout.
+
+While paused, press **[** or **]** to jump to the previous or next matching
+boundary in the active recording. Each jump reports the selected tick and
+keeps the game paused. A missing match leaves the cursor in place.
+Demos and replays also wait at a final hit. Press **P** to let them close.
+
 ## Save and inspect a flight
 
 Use a fresh output path for each recording. Shell redirection truncates an
