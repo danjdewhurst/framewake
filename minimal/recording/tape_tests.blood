@@ -334,9 +334,7 @@ test "replace one saved input and replay both sides from the current spawn" {
     let before = t.encode()
     assert before is .Some
     assert t.replace_input(t.end(), left) is .None
-    let .Some(unchanged) = t.replace_input(1, right) else { assert false; return }
-    let .Some(replay) = t.replay() else { assert false; return }
-    assert unchanged.diff(replay).equal()
+    assert t.replace_input(1, right) is .None
     let .Some(run) = t.replace_input(1, left) else { assert false; return }
     let state = mote.start()
     assert run.at(0) == .Some(state) && run.end() == 4

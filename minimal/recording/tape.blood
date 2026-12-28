@@ -75,8 +75,10 @@ pub fn Tape.replay(t: Tape) -> Option<Tape> {
 
 /// Replay from today's spawn with one saved input replaced. A win before
 /// the edit makes it unreachable. A win on or after it ends the new tape.
+/// Reject a no-op. Use replay() to run the original controls.
 pub fn Tape.replace_input(t: Tape, index: u64, input: mote.Input) -> Option<Tape> {
-    if index >= t.end() { return .None }
+    let saved = t.input(index)?
+    if saved == input { return .None }
     let run = t.replay_to(index, t.end())?
     let state = run.current()
     if state.won() || !state.step(input) || !run.record(input, state) { return .None }

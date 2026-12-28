@@ -218,12 +218,10 @@ pub fn replace_input(id: u64, index: u32, mask: u32, mut out: [u8]) -> i32 {
     defer std.hot.box_put(id, move s)
     let .Some(c) = s.comparison else { return -1 }
     let i = index.to_u64()
-    let .Some(saved) = c.original.input(i) else { return -1 }
     let input = mote.Input {
         left: mask & 1 != 0, right: mask & 2 != 0
         up: mask & 4 != 0, down: mask & 8 != 0
     }
-    if saved == input { return -1 }
     let .Some(run) = c.original.replace_input(i, input) else { return -1 }
     write_tape(run.encode(), mut out)
 }
