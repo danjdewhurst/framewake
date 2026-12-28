@@ -24,13 +24,24 @@ priv fn save(p: motecontrols.Player) -> u8 needs { std.sys.Stdio } {
     0
 }
 
-priv fn window(smoke: bool, output: Output) -> u8 needs { desktop.Host, std.sys.Stdio } {
+priv fn resume(path: str, text: str) -> Option<motecontrols.Player> needs { std.sys.Fs } {
+    let boundary: Option<u64> = try std.num.parse_u64(text)
+    let .Some(i) = boundary else { return .None }
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, motetape.MAX_BYTES) else { return .None }
+    let original = motetape.Tape.decode(bytes)?
+    motecontrols.Player.branch(original, i)
+}
+
+priv fn window(move p: motecontrols.Player, smoke: bool, output: Output) -> u8 needs { desktop.Host, std.sys.Stdio } {
     if desktop.Host.open(c"Mote", mote.WIDTH, mote.HEIGHT) < 0 { return 1 }
     defer desktop.Host.close()
     let pixels = Vec.filled<u32>((mote.WIDTH*mote.HEIGHT).to_u64(), 0)
-    let p = motecontrols.Player.new()
+    // Opening the window starts a new clock, even in the middle of a flight.
+    p.event(512)
+    p.advance(0)
     let previous = desktop.Host.now()
-    let expected = mote.start()
+    let expected = p.state
+    let start = expected.tick
     let held = mote.Input {}
     loop {
         // An empty demo or an already won game presents boundary zero.
@@ -58,7 +69,7 @@ priv fn window(smoke: bool, output: Output) -> u8 needs { desktop.Host, std.sys.
         let now = desktop.Host.now()
         // 17, 17, 16 ms gives exactly three ticks in 50 ms.
         let elapsed = if !smoke { now - previous } else if finished { 0 }
-            else if expected.tick % 3 == 0 { 16 } else { 17 }
+            else if (expected.tick - start) % 3 == 0 { 16 } else { 17 }
         previous = now
         p.advance(elapsed)
         if p.redraw {
@@ -81,17 +92,31 @@ priv fn window(smoke: bool, output: Output) -> u8 needs { desktop.Host, std.sys.
     0
 }
 
+priv fn mode(args: [str]) -> Option<(bool, Output)> {
+    if args.len() == 0 { return .Some((false, .Normal)) }
+    if args.len() == 1 && args[0] == "--record" { return .Some((false, .Record)) }
+    if args[0] == "--smoke" {
+        if args.len() == 1 { return .Some((true, .Normal)) }
+        if args.len() == 2 && args[1] == "--png" { return .Some((true, .Png)) }
+        if args.len() == 2 && args[1] == "--record" { return .Some((true, .Record)) }
+    }
+    .None
+}
+
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemStdio, desktop.Host } {
+    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Host } {
         let args = std.os.args()
-        if args.len() == 0 { return window(false, .Normal) }
-        if args.len() == 1 && args[0] == "--record" { return window(false, .Record) }
-        if args[0] == "--smoke" {
-            if args.len() == 1 { return window(true, .Normal) }
-            if args.len() == 2 && args[1] == "--png" { return window(true, .Png) }
-            if args.len() == 2 && args[1] == "--record" { return window(true, .Record) }
+        let branch = args.len() >= 3 && args[0] == "--resume"
+        let index = if branch { 3u64 } else { 0u64 }
+        let .Some((smoke, output)) = mode(args[index..]) else {
+            std.sys.Stdio.eprintln("usage: moteplay [--resume RUN.mote BOUNDARY] [--record | --smoke [--png | --record]]")
+            return 2
         }
-        std.sys.Stdio.eprintln("usage: moteplay [--record | --smoke [--png | --record]]")
-        return 2
+        if !branch { return window(motecontrols.Player.new(), smoke, output) }
+        let .Some(p) = resume(args[1], args[2]) else {
+            std.sys.Stdio.eprintln("cannot continue recording at this boundary")
+            return 1
+        }
+        window(move p, smoke, output)
     }
 }
