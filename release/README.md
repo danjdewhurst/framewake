@@ -135,6 +135,13 @@ including the inspected states at boundaries 124, 125 and 126. A
 separate copy of the generated project must
 reproduce the download byte for byte after the two edits.
 
+The headless demo and SDL player must reproduce the original 124-tick
+route by taking control of the longer recording at boundary 123 and
+moving right. For both files, the WebAssembly player tries one idle tick
+in place of the last shared input. Its trial must match the native retry
+byte for byte. Discard must restore the live recording and preserve the
+imported file.
+
 The verifier compiles all three generated projects to WebAssembly and compares
 their modules and pages with the downloads.
 Use the same Blood and LLVM tools as the builder for this byte comparison.

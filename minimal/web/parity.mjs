@@ -72,6 +72,27 @@ function nativeDemo(game) {
                 const args = ["--inspect", file, String(boundary)]
                 assert.deepEqual(game.inspect(boundary), JSON.parse(execFileSync(demo, args, options)))
             }
+            // Replace the last shared input with one idle tick. In a
+            // changed pond the original can continue past the replay's win.
+            if (report.compared_through > 0) {
+                const at = report.compared_through - 1
+                const expected = execFileSync(demo, ["--retry", file, String(at), "still"], options)
+                const prior = game.save()
+                game.event(513)
+                assert.ok(game.canTake(at))
+                game.takeControl(at)
+                game.event(512)
+                game.advance(0)
+                game.advance(17)
+                game.event(513)
+                assert.ok(expected.equals(game.save()), "Wasm trial differs from native retry")
+                assert.deepEqual(game.save("previous"), prior)
+                game.finishTrial(false)
+                assert.deepEqual(game.save(), prior)
+                assert.ok(bytes.equals(game.save("original")))
+                game.event(512)
+                game.advance(0)
+            }
         }
         if (process.argv[2]) check(resolve(process.argv[2]))
         check(path)

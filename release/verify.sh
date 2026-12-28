@@ -400,6 +400,7 @@ PY
     blood build moteplay.main --release -o "$tmp/moteplay"
     timeout 15 "$tmp/demo" | grep -Fx 'All lamps lit at tick 124. Replay from tick 120 matched the final state.'
     timeout 15 "$tmp/demo" --record > "$tmp/pond.mote"
+    timeout 15 "$tmp/demo" --retry "$out/far-lantern.mote" 123 right | cmp "$tmp/pond.mote" -
     node --input-type=module - "$tmp/demo" "$out/far-lantern.mote" <<'JS'
 import assert from "node:assert/strict"
 import {execFileSync} from "node:child_process"
@@ -583,6 +584,7 @@ if cmp -s "$docs/windpost-jump.png" "$tmp/dusk-player.png"; then echo "Player ig
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 timeout 15 "$tmp/moteplay" --smoke --png | cmp "$docs/mote-finish.png" -
 timeout 15 "$tmp/moteplay" --smoke --record | cmp "$tmp/pond.mote" -
+timeout 15 "$tmp/moteplay" --resume "$out/far-lantern.mote" 123 --smoke --record | cmp "$tmp/pond.mote" -
 timeout 15 ./windpost-player --smoke --record | cmp demo.keys -
 timeout 15 ./windpost-player --assets dusk.wpap --smoke --record | cmp demo.keys -
 timeout 15 ./crossing-player --demo
