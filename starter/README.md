@@ -22,6 +22,39 @@ and replays the retry, then compares it with the original.
 At boundary 91 the two Y positions are 104 and 102. Both flights were at
 104 before the input at tick 90. Y increases downwards.
 
+## Share a browser game
+
+With Blood 0.0.25, LLVM's `wasm-ld` and Node.js, build one HTML file.
+These commands run in a generated project. In the Framewake checkout,
+use `starter/web/` in place of `web/` in all commands below.
+
+```sh
+mkdir -p target
+BLOOD_WASM_LD="$(command -v wasm-ld)" blood build firefly_web --target wasm32-unknown-unknown --emit cdylib --release -o target/firefly.wasm
+node web/build.mjs
+```
+
+Open `target/firefly.html` locally. Share that file on its own. It contains
+the compiled game, artwork, sounds, controls and licence notices. Playing
+needs a WebAssembly browser. It works offline. Enable sound with the speaker
+button. Choose **Play** and steer with **Up** and **Down** or the touch
+buttons. **Watch demo** follows the supplied route.
+
+Pause or finish a flight and drag the slider. **Watch** follows recorded
+controls. **Fly** takes control at the selected tick. The first change
+keeps the old flight in the other slot. Choose **Swap** to go back. With
+both slots full, a changed input replaces the active flight's remaining
+controls, even if you have swapped back to the original.
+**Save** downloads the entire active flight including its recorded future.
+Swap and save again to keep both. **Open** accepts the same JSON as
+`target/play --resume`. A failed import keeps your flights. Restarting,
+opening a valid file or reloading the page clears both old slots.
+
+After changing the course, rerun both build commands. The demo may no
+longer finish. Update `game.demo` to fit your rules. The default output
+can replace a previous marked build. Keep hand edits elsewhere. To write
+a separate copy, pass a new filename as in `node web/build.mjs target/dusk.html`.
+
 ## Play on Linux
 
 Use Linux x86-64 and SDL2 2.0.18 or later in the 2.x series. The desktop
@@ -119,3 +152,21 @@ blood lint
 blood test --engine native
 blood test --engine native --release --guard
 ```
+
+## Check the browser build
+
+Build the browser game and both native programs above first. Use Node.js
+22 or later. The last check uses Python, Playwright and installed Chrome.
+
+```sh
+node web/build_test.mjs
+node web/test.mjs target/headless target/firefly.wasm --native-sound
+node web/parity.mjs target/play target/firefly.wasm
+python3 web/play_test.py
+```
+
+The tests compare status, score and position at every boundary of three
+sample flights. They also compare nine frames and the three effects before
+mixing. Chrome runs offline and checks touch, keyboard, replay, branching
+and file recovery. To check just the WebAssembly session, run
+`node web/test.mjs` after building the module.

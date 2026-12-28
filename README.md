@@ -25,13 +25,15 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 
 From the [Linux package](release/linux.md#firefly), run `./firefly`. From source, run `blood run headless.main --release`. Flying straight hits a thorn. Starting a climb at tick 90 saves the flight. The example restores the original and identifies the first different actor field at boundary 91.
 
-![The retry flies above the cyan ghost of the original at boundary 120](docs/firefly.png)
+![The browser retry flies above the cyan ghost of the original at boundary 120](docs/firefly-web.png)
+
+[Build a standalone browser game](starter/README.md#share-a-browser-game) from this checkout. Open a Linux flight in the browser, pause and drag the timeline. Choose **Fly** to steer from that tick. **Swap** returns to the original. Save each flight separately to compare them with the command-line program.
 
 On Linux with SDL2, run `blood run play.main --release`. Fly straight until you hit the first thorn. Press **H** to show collision boxes, then **Left** to step back one tick. **Right** repeats the collision. Press **Z** to rewind a second and **P** to resume. Steer with **Up** and **Down**. Press **X** to swap flights after a change.
 
 ![The firefly just touches the thorn before the fatal step](docs/firefly-boxes.png)
 
-[Play, record and edit Firefly](starter/README.md) · [Game rules](starter/game/game.blood) · [Replay and compare](starter/headless/main.blood)
+[Play, record and edit Firefly](starter/README.md) · [Touch controls](docs/firefly-touch.png) · [Game rules](starter/game/game.blood) · [Replay and compare](starter/headless/main.blood)
 
 ## Play Tidewatch
 
@@ -237,7 +239,6 @@ The [sensor benchmark](docs/sensors.md#measure-a-scan) checks ordered results in
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Sharing** — Build a standalone browser version of a new project and open its recordings in the native player.
 - **Tile maps** — Use the same grid for rendering and collision. Try a terrain change on a branch and check it against the original.
 
 ## Contributing

@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#0c0e22">
+<title>Firefly · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="folder" viewBox="0 0 24 24"><path d="M3 18V5h7l2 3h8v3M3 19h16l3-8H6z"/></symbol>
+    <symbol id="download" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5"/></symbol>
+    <symbol id="speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3ZM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+    <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3ZM16 9l6 6m0-6-6 6"/></symbol>
+    <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.5 2.6Q12 12.5 12 14m0 3h.01"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8z"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+    <symbol id="replay" viewBox="0 0 24 24"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 1 7"/></symbol>
+    <symbol id="film" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path fill="currentColor" d="M10 9v6l5-3z"/></symbol>
+    <symbol id="rewind" viewBox="0 0 24 24"><path d="M12 12l9-7v14l-9-7V5l-9 7 9 7z"/></symbol>
+    <symbol id="arrows" viewBox="0 0 24 24"><path d="M4 7h16l-4-4m4 14H4l4 4"/></symbol>
+    <symbol id="outline" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2" stroke-dasharray="4 4"/></symbol>
+    <symbol id="up" viewBox="0 0 24 24"><path d="M12 21V3m-7 7 7-7 7 7"/></symbol>
+    <symbol id="before" viewBox="0 0 24 24"><path d="M5 5v14m14-13-9 6 9 6z"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+</svg>
+
+<main hidden>
+    <header>
+        <h1 aria-label="Firefly">
+            <svg viewBox="0 0 64 16" aria-hidden="true" class="wordmark" shape-rendering="crispEdges">
+                <g fill="#8ffbea">
+                    <path d="M5 1h4v2h2v4H9V5H7V3H5zm-4 3h4v1h2v2H3V6H1z"/>
+                </g>
+                <path fill="#524579" d="M3 8h7V6h3v1h2v5h-2v1H8v1H3z"/>
+                <path fill="#ffad40" d="M2 9h6v5H2z"/>
+                <path fill="#fff297" d="M3 8h4v1h1v3H7v1H3v-1H2V9h1zm11-4h2v2h-2z"/>
+                <path fill="#fff" d="M3 9h3v2H3zm8-1h2v2h-2z"/>
+                <g fill="currentColor" transform="translate(20 4)">
+                    <path d="M0 0h5v2H2v1h2v2H2v3H0zm7 0h2v8H7z"/>
+                    <path fill-rule="evenodd" d="M11 0h5v1h1v4h-2v1h1v1h1v1h-3V6h-1v2h-2zm2 2v2h2V2z"/>
+                    <path d="M19 0h5v2h-3v1h3v2h-3v1h3v2h-5zm7 0h5v2h-3v1h2v2h-2v3h-2zm7 0h2v6h3v2h-5zm5 0h2v3h2V0h2v4h-2v4h-2V4h-2z"/>
+                </g>
+            </svg>
+        </h1>
+        <button id="open" aria-label="Open flight" title="Open a flight"><svg><use href="#folder"/></svg><span>Open</span></button>
+        <input id="file" type="file" accept=".json,application/json" hidden>
+        <button id="save" aria-label="Save flight" title="Save the active flight"><svg><use href="#download"/></svg><span>Save</span></button>
+        <span class="divider"></span>
+        <button id="audio" aria-label="Sound" title="Enable sound" aria-pressed="false"><svg><use href="#mute"/></svg></button>
+        <button id="help" aria-label="How to play" title="How to play"><svg><use href="#question"/></svg></button>
+    </header>
+    <div class="screen">
+        <canvas id="sky" width="384" height="216" aria-label="Firefly over a forest lake"></canvas>
+    </div>
+    <section aria-label="Flight controls">
+        <div class="actions">
+            <button id="primary" class="gold"><svg><use href="#play"/></svg><span>Play</span></button>
+            <button id="rew" title="Rewind one second (Z)" aria-label="Rewind one second"><svg><use href="#rewind"/></svg>−1 s</button>
+            <button id="watch"><svg><use href="#film"/></svg><span>Watch demo</span></button>
+            <p id="goal">Collect 12 lights. Dodge the briars.</p>
+            <button id="swap" title="Switch flights (X)"><svg><use href="#arrows"/></svg>Swap</button>
+            <div id="steer">
+                <button id="climb" aria-label="Climb" title="Climb (Up or W)"><svg><use href="#up"/></svg><span>Up</span></button>
+                <button id="dive" aria-label="Dive" title="Dive (Down or S)"><svg class="flip"><use href="#up"/></svg><span>Down</span></button>
+            </div>
+            <span id="watching">Watching flight</span>
+            <div id="tools">
+                <button id="boxes" aria-label="Collision boxes" aria-pressed="false" title="Collision boxes (H)"><svg><use href="#outline"/></svg><span>Boxes</span></button>
+                <button id="again" aria-label="Restart" title="Restart (R)"><svg><use href="#replay"/></svg></button>
+            </div>
+        </div>
+        <div id="timeline">
+            <button id="back" title="Back one tick (Left)" aria-label="Back one tick"><svg><use href="#before"/></svg></button>
+            <input id="cursor" type="range" min="0" max="0" step="1" value="0" aria-label="Flight tick">
+            <button id="next" title="Forward one tick (Right)" aria-label="Forward one tick"><svg class="flip"><use href="#before"/></svg></button>
+            <span id="time"></span>
+        </div>
+        <p id="hint"></p>
+        <p class="sr" id="status" role="status"></p>
+    </section>
+</main>
+<p id="message" role="alert">Starting Firefly…</p>
+<dialog id="guide" aria-labelledby="guideTitle">
+    <button id="closeGuide" aria-label="Close help" autofocus><svg><use href="#close"/></svg></button>
+    <h2 id="guideTitle">How to play</h2>
+    <p>Guide the firefly through eleven gaps. Catch golden lights on the way to daybreak.</p>
+    <dl>
+        <dt>↑ W &nbsp; ↓ S</dt><dd>Climb or dive. Release to fly level.</dd>
+        <dt>P</dt><dd>Pause or fly from here.</dd>
+        <dt>Z</dt><dd>Rewind one second.</dd>
+        <dt>← &nbsp; →</dt><dd>Step back or follow a recorded tick.</dd>
+        <dt>H</dt><dd>Show collision boxes.</dd>
+        <dt>X</dt><dd>Swap flights.</dd>
+        <dt>R</dt><dd>Start a new flight.</dd>
+    </dl>
+    <p>Pause and drag the timeline. The first changed input keeps the old flight in a second slot. A cyan ghost follows it. With both slots full, changing an input replaces the rest of the active flight, even after a swap.</p>
+    <p>Save includes the active flight’s recorded future. Swap and save again to keep both. Opening a flight or restarting clears both slots.</p>
+    <small>Firefly &nbsp;·&nbsp; Made with Framewake</small>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirmTitle">
+    <h2 id="confirmTitle">Start a new flight?</h2>
+    <p id="warning"></p>
+    <div class="choices">
+        <button id="cancel" autofocus>Cancel</button>
+        <button id="replace" class="gold">Restart</button>
+    </div>
+</dialog>
+<script type="application/octet-stream" id="module">@@WASM@@</script>
+<script type="module">@@SCRIPT@@</script>
+<script type="text/plain" id="notices">@@NOTICES@@</script>
+</body>
+</html>

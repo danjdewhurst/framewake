@@ -1,0 +1,6 @@
+Package {
+    name: "firefly_web"
+    deps: [Dep { name: "framewake" }, Dep { name: "game" }, Dep { name: "scene" }]
+    caps: []
+    ffi: Ffi { symbols: ["fly_*"] }
+}
