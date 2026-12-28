@@ -4,6 +4,7 @@ import argparse
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -117,6 +118,129 @@ class Reports(unittest.TestCase):
             self.candidate(obj)
 
 
+class Evidence(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.path = self.root / "evidence.json"
+        self.flight = self.root / "private-flight.json"
+        self.flight.write_bytes(b' { "inputs": ".UDB", "firefly": 1 }\n')
+        self.rule = self.root / "private-rule.blood"
+        self.rule.write_bytes(b"private source")
+        self.args = ["--flight", self.flight, "--fork", "1", "--save", self.path, self.rule]
+        self.original = report()
+        self.candidate = report(loss=2)
+
+    def cli(self, *args, expected=0):
+        out, err = io.StringIO(), io.StringIO()
+        with patch.object(sys, "argv", ["retry.py", *map(str, args)]), \
+                redirect_stdout(out), redirect_stderr(err):
+            try:
+                status = retry.main()
+            except SystemExit as error:
+                status = error.code
+        self.assertEqual(status, expected, err.getvalue())
+        self.assertEqual(bool(err.getvalue()), bool(expected))
+        return out.getvalue()
+
+    def launch(self, expected=0, build_error=None, replay_error=None):
+        with patch.object(retry, "snapshot", return_value={}), \
+                patch.object(retry, "build", side_effect=[None, build_error]), \
+                patch.object(retry, "run", side_effect=[encode(self.original),
+                                                       replay_error or encode(self.candidate)]):
+            return self.cli(*self.args, expected=expected)
+
+    def test_round_trip(self):
+        summary = self.launch()
+        obj = json.loads(self.path.read_bytes())
+        self.assertEqual(obj, dict(evidence=1, course=1, flight=self.original["flight"], fork=1,
+                                   baseline=self.original["ticks"], candidate=self.candidate["ticks"],
+                                   comparison=dict(first=2, last=2, field="status", left="playing",
+                                                   right="lost", differing=1, unmatched=2)))
+        # Sorting keys would put events before status in this loss.
+        self.path.write_text(json.dumps(obj, sort_keys=True))
+        self.rule.unlink()
+        self.flight.unlink()
+        with patch.object(retry, "snapshot", side_effect=AssertionError), \
+                patch.object(subprocess, "Popen", side_effect=AssertionError):
+            self.assertEqual(self.cli("--show", self.path), summary.replace(str(self.rule), "Candidate"))
+
+    def test_equal(self):
+        self.candidate = report()
+        self.launch()
+        facts = json.loads(self.path.read_bytes())["comparison"]
+        self.assertEqual(facts, dict(first=None, last=None, field=None, left=None, right=None,
+                                     differing=0, unmatched=0))
+        self.assertIn("0 differing", self.cli("--show", self.path))
+
+    def test_invalid_evidence(self):
+        self.launch()
+        valid = self.path.read_bytes()
+        for section, key, value in [
+                ("", "evidence", True), ("", "course", 2), ("", "fork", -1),
+                ("", "source", "unexpected"), ("", "candidate", {}), ("", "baseline", []),
+                ("flight", "inputs", ".UD."), ("flight", "firefly", 2),
+                ("comparison", "first", 2.0), ("comparison", "last", 3),
+                ("comparison", "unmatched", 0), ("comparison", "differing", True),
+                ("comparison", "field", "events.length"), ("comparison", "left", "won"),
+                ("comparison", "right", None), ("comparison", "extra", 0),
+                ("baseline", "boundary", 8), ("candidate", "requested", vector(2))]:
+            obj = json.loads(valid)
+            target = obj[section] if section else obj
+            if isinstance(target, list):
+                target = target[0]
+            target[key] = value
+            with self.subTest(section=section, key=key):
+                self.path.write_bytes(encode(obj))
+                self.assertEqual(self.cli("--show", self.path, expected=1), "")
+        for data in (valid[:-5], b'{"course":1,' + valid[1:], b"[" * 2000, b"\xff"):
+            self.path.write_bytes(data)
+            self.assertEqual(self.cli("--show", self.path, expected=1), "")
+
+    def test_modes(self):
+        with patch.object(retry, "snapshot", side_effect=AssertionError):
+            for args in ([], self.args[:-1], [*self.args, self.rule], ["--show", self.path, self.rule],
+                         ["--show", self.path, "--fork", 137], ["--show", self.path, "--flight", self.flight],
+                         ["--show", self.path, "--save", self.path]):
+                self.cli(*args, expected=2)
+        self.assertFalse(self.path.exists())
+
+    def test_no_clobber(self):
+        before = self.flight.read_bytes()
+        for create in (lambda: self.path.write_bytes(before), self.path.mkdir,
+                       lambda: self.path.symlink_to(self.flight),
+                       lambda: self.path.symlink_to("missing"),
+                       lambda: os.link(self.flight, self.path)):
+            create()
+            stat = self.path.lstat()
+            self.launch(expected=1)
+            self.assertEqual(self.path.lstat(), stat)
+            self.assertEqual(self.flight.read_bytes(), before)
+            if self.path.is_dir():
+                self.path.rmdir()
+            else:
+                self.path.unlink()
+            self.assertEqual(set(self.root.iterdir()), {self.flight, self.rule})
+
+    def test_failures_leave_no_evidence(self):
+        initial = set(self.root.iterdir())
+        self.launch(expected=1, build_error=ValueError("compile error"))
+        self.launch(expected=1, replay_error=subprocess.TimeoutExpired("retry", 10))
+        self.launch(expected=1, replay_error=b"{}")
+        for operation in ("fsync", "link"):
+            with patch.object(retry.os, operation, side_effect=OSError("disk error")):
+                self.launch(expected=1)
+            self.assertEqual(set(self.root.iterdir()), initial)
+        with patch.object(retry, "EVIDENCE_LIMIT", 10):
+            self.launch(expected=1)
+            self.assertEqual(set(self.root.iterdir()), initial)
+        self.launch()
+        with patch.object(retry, "EVIDENCE_LIMIT", self.path.stat().st_size - 1):
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                retry.show(self.path)
+
+
 class Launcher(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -160,7 +284,7 @@ class Launcher(unittest.TestCase):
             dy = -2 if y > 92 else 0
             tick.update(before=actor(y), after=actor(y + dy), requested=vector(dy), resolved=vector(dy))
             y += dy
-        args = argparse.Namespace(fork=137, flight=None, rules=[self.root / retry.RULE])
+        args = argparse.Namespace(fork=137, flight=None, save=None, rules=[self.root / retry.RULE])
         out = io.StringIO()
         with patch.object(retry, "build"), redirect_stdout(out), patch.object(
                 retry, "run", side_effect=[encode(original["flight"]), encode(original), encode(assisted)]) as run:

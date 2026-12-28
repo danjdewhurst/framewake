@@ -19,6 +19,10 @@ FINISH = 1200
 LIGHTS = 12
 TARGETS = 3 * LIGHTS  # One light and at most two thorns per opening.
 FILE_LIMIT = 65536
+EVIDENCE_LIMIT = 8 * 1024 * 1024  # Two native reports, each capped at 4 MiB.
+# Preserve Trace.report_json traversal even if a viewer reorders object keys.
+FIELD_ORDER = ("result tick boundary input before after requested resolved score status events "
+               "up down kind target index actor motion position size x y").split()
 
 
 def require(condition, message):
@@ -185,9 +189,16 @@ def validate(data, inputs, fork, baseline=None):
     fields(report, "retry course flight fork end ticks")
     require(number(report["retry"]) == number(report["course"]) == 1, "wrong report version")
     require(flight(report["flight"]) == inputs, "changed recording")
-    require(number(report["fork"]) == fork and 0 <= fork < len(inputs), "invalid fork")
+    require(number(report["fork"]) == fork, "invalid fork")
     ticks, end = report["ticks"], number(report["end"])
-    require(isinstance(ticks, list) and fork < end == len(ticks) <= len(inputs), "invalid end")
+    require(isinstance(ticks, list) and end == len(ticks), "invalid end")
+    return validate_ticks(ticks, inputs, fork, baseline)
+
+
+def validate_ticks(ticks, inputs, fork, baseline=None):
+    require(0 <= fork < len(inputs), "invalid fork")
+    require(isinstance(ticks, list) and fork < len(ticks) <= len(inputs), "invalid end")
+    end = len(ticks)
     require(baseline is not None or end == len(inputs), "short baseline")
     score = 0
     for i, tick in enumerate(ticks):
@@ -224,15 +235,15 @@ def validate(data, inputs, fork, baseline=None):
 
 def first_field(left, right, path=""):
     if isinstance(left, dict) and isinstance(right, dict):
-        for name in left:
+        for name in sorted(left, key=FIELD_ORDER.index):
             if left[name] != right[name]:
                 return first_field(left[name], right[name], f"{path}.{name}".lstrip("."))
     if isinstance(left, list):
         for i, (a, b) in enumerate(zip(left, right)):
             if a != b:
                 return first_field(a, b, f"{path}[{i}]")
-        return f"{path}.length {len(left)} -> {len(right)}"
-    return f"{path} {left} -> {right}"
+        return f"{path}.length", len(left), len(right)
+    return path, left, right
 
 
 def outcome(ticks):
@@ -240,16 +251,65 @@ def outcome(ticks):
     return f"{last['status']} at boundary {len(ticks)}, score {last['score']}"
 
 
-def compare(original, candidate):
+def comparison(original, candidate):
     changed = [i for i, (a, b) in enumerate(zip(original, candidate), 1) if a != b]
-    common = len(candidate)
-    summary = (f"trace boundaries 1..{common}, {len(changed)} differing, "
-               f"{len(original) - common} unmatched baseline")
+    first = last = field = left = right = None
     if changed:
-        first = changed[0]
-        field = first_field(original[first - 1], candidate[first - 1])
-        summary += f"\n  first change at boundary {first} ({field}), last at {changed[-1]}"
+        first, last = changed[0], changed[-1]
+        field, left, right = first_field(original[first - 1], candidate[first - 1])
+    return dict(first=first, last=last, field=field, left=left, right=right,
+                differing=len(changed), unmatched=len(original) - len(candidate))
+
+
+def compare(original, candidate):
+    facts = comparison(original, candidate)
+    summary = (f"trace boundaries 1..{len(candidate)}, {facts['differing']} differing, "
+               f"{facts['unmatched']} unmatched baseline")
+    if facts["first"] is not None:
+        summary += (f"\n  first change at boundary {facts['first']} "
+                    f"({facts['field']} {facts['left']} -> {facts['right']}), last at {facts['last']}")
     return summary
+
+
+def save(path, inputs, fork, original, candidate):
+    evidence = dict(evidence=1, course=1, flight=dict(firefly=1, inputs=inputs), fork=fork,
+                    baseline=original, candidate=candidate, comparison=comparison(original, candidate))
+    data = json.dumps(evidence, separators=(",", ":")).encode() + b"\n"
+    require(len(data) <= EVIDENCE_LIMIT, "evidence exceeds size limit")
+    # A same-directory hard link publishes a complete file only if the name
+    # is still free. A preflight existence check followed by rename could clobber it.
+    stream = tempfile.NamedTemporaryFile(dir=path.parent, delete=False)
+    try:
+        with stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(stream.name, path)
+    finally:
+        os.unlink(stream.name)
+
+
+def show(path):
+    obj = decode(read(path, EVIDENCE_LIMIT))
+    fields(obj, "evidence course flight fork baseline candidate comparison")
+    require(number(obj["evidence"]) == number(obj["course"]) == 1, "wrong evidence version or course")
+    inputs = flight(obj["flight"])
+    fork = number(obj["fork"])
+    original = validate_ticks(obj["baseline"], inputs, fork)
+    candidate = validate_ticks(obj["candidate"], inputs, fork, original)
+    facts = comparison(original, candidate)
+    saved = obj["comparison"]
+    fields(saved, " ".join(facts))
+    # Python compares True and 1 (and 1.0) as equal. Require exact JSON types.
+    require(all(type(saved[k]) is type(v) and saved[k] == v for k, v in facts.items()),
+            "inconsistent comparison")
+    print(f"Baseline (fork {fork}): {outcome(original)}")
+    print_trial("Candidate", fork, original, candidate)
+
+
+def print_trial(label, fork, original, candidate):
+    print(f"{label}: {outcome(candidate)}\n  {fork} pre-fork traces matched, "
+          f"{compare(original, candidate)}", flush=True)
 
 
 def replay(folder, recording, inputs, fork, baseline=None):
@@ -278,8 +338,9 @@ def retry(project, args):
                 folder = Path(tmp)
                 build(folder, {**sources, RULE: read(path)})
                 candidate = replay(folder, recording, inputs, args.fork, original)
-            print(f"{path}: {outcome(candidate)}\n  {args.fork} pre-fork traces matched, "
-                  f"{compare(original, candidate)}", flush=True)
+            if args.save is not None:
+                save(args.save, inputs, args.fork, original, candidate)
+            print_trial(path, args.fork, original, candidate)
         except (OSError, ValueError, subprocess.TimeoutExpired) as error:
             print(f"{path}: failed: {error}", file=sys.stderr)
             failed = True
@@ -289,9 +350,24 @@ def retry(project, args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--flight", type=Path, help="recorded JSON flight (default: fly straight)")
-    parser.add_argument("--fork", type=int, default=137, help="first retry tick (default: 137)")
-    parser.add_argument("rules", type=Path, nargs="+", help="trusted replacements for game/rule.blood")
+    parser.add_argument("--fork", type=int, help="first retry tick (default: 137)")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--save", type=Path, help="save one validated comparison to a new file")
+    mode.add_argument("--show", type=Path, help="validate and print saved evidence without Blood")
+    parser.add_argument("rules", type=Path, nargs="*", help="trusted replacements for game/rule.blood")
     args = parser.parse_args()
+    if args.show is not None:
+        if args.rules or args.flight is not None or args.fork is not None:
+            parser.error("--show takes no rules, --flight or --fork")
+        try:
+            show(args.show)
+            return 0
+        except (OSError, ValueError) as error:
+            parser.exit(1, f"invalid evidence: {error}\n")
+    if not args.rules or (args.save is not None and len(args.rules) != 1):
+        parser.error("provide at least one rule, exactly one with --save")
+    if args.fork is None:
+        args.fork = 137
     try:
         return retry(HERE, args)
     except (OSError, ValueError, subprocess.TimeoutExpired) as error:

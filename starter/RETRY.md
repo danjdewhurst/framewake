@@ -1,6 +1,7 @@
 # Try a movement rule offline
 
-Use Python 3.9 or later on Linux or macOS with Blood 0.0.25 and Clang.
+Use Python 3.9 or later on Linux or macOS. Building trials also requires
+Blood 0.0.25 and Clang.
 Only run projects and rules you trust. They compile to native code and run
 with your permissions. The temporary workspace is not a sandbox.
 
@@ -33,8 +34,8 @@ python3 retry.py --flight target/first.json --fork 90 game/rule.blood assist.blo
 Each build uses a fresh copy of the same six headless packages. Only
 `game/rule.blood` changes. The launcher keeps the recording bytes and
 validated baseline in memory and prints the baseline before running
-candidates. It writes no result files. A failed candidate leaves the
-other trials available. Any failure gives a nonzero exit status.
+candidates. By default it writes no result files. A failed candidate leaves
+the other trials available. Any failure gives a nonzero exit status.
 
 The comparison checks the initial firefly and every pre-fork trace. It
 counts each differing boundary once across all shared tick reports,
@@ -45,3 +46,47 @@ boundaries. Equal traces say nothing about hidden state or future inputs.
 Recordings and rules are limited to 65,536 bytes each. The source snapshot
 allows 256 files, 1 MiB each and 4 MiB total. Each build has 180 seconds.
 Each replay has 10 seconds. Both have a 4 MiB output limit.
+
+## Save and inspect one comparison
+
+Choose a new file in an existing directory. From the project directory run
+
+```sh
+python3 retry.py --save trial.json assist.blood.example
+python3 retry.py --show trial.json
+```
+
+Use exactly one rule with `--save`. You can also set `--flight` and `--fork`.
+The runner validates both runs, writes and syncs a temporary file in the
+destination directory, then publishes it with a hard link. The filesystem
+must support hard links. An existing name, including a dangling symlink,
+causes an error and stays untouched. Check the exit status before using
+the result. An earlier file at that name still describes the earlier run.
+
+Use `--show` alone. It needs only Python, this script and the saved file.
+It validates both traces and recomputes the comparison before printing
+the summary. The label `Candidate` replaces the rule path. This checks
+internal consistency. It cannot authenticate the file or prove that a
+particular rule produced the traces.
+
+### Evidence version 1
+
+The file is one UTF-8 JSON object of at most 8 MiB. It contains only
+these fields. Object key order has no meaning.
+
+- `evidence` and `course` are both the integer 1.
+- `flight` contains `firefly` (integer 1) and `inputs` (the complete
+  string of 1 to 1,200 buttons, one of `.`, `U`, `D` or `B` per tick).
+- `fork` is the zero-based first tick eligible for the candidate rule.
+- `baseline` and `candidate` are arrays of the native retry version 1
+  tick objects. Array index `i` holds tick `i` ending at boundary `i + 1`.
+  Each array length is its end boundary. The baseline covers every input.
+  The candidate can end early on a loss.
+- `comparison` contains `differing` (count of unequal shared boundaries)
+  and `unmatched` (number of baseline boundaries after the candidate end).
+  `first` and `last` are the first and last differing shared boundaries.
+  `field` is the first differing path at `first`, in native trace field
+  order, for example `after.position.y` or `events[0].target.index`.
+  Arrays compare shared elements before their length. `left` and `right`
+  are the baseline and candidate values at that path. When all shared
+  boundaries match, `first`, `last`, `field`, `left` and `right` are null.
