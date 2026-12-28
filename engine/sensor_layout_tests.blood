@@ -1,0 +1,28 @@
+namespace framewake
+
+test "sensor grid handles repeated maximum spans and excludes endpoint contact" {
+    // Each right-hand sweep spans 2^32 - 1 units. Repeating it forces
+    // the grid itself to use a 2^32 cell instead of isolating one outlier.
+    let w = World.new(66)
+    let sensors: Components<Sensor> = Components.new(w)
+    let unit = Sensor { size: Vec2 { x: 1, y: 1 } }
+    let hi = std.i32.MAX
+    let lo = std.i32.MIN
+    let expected: Vec<SensorPair> = []
+    for y in 0i32..22 {
+        let .Some(left) = w.spawn(Vec2 { x: lo, y }, .Some(Vec2 { x: hi })) else { assert false; return }
+        let .Some(middle) = w.spawn(Vec2 { y }, .None) else { assert false; return }
+        let .Some(right) = w.spawn(Vec2 { x: hi, y }, .Some(Vec2 { x: lo })) else { assert false; return }
+        assert sensors.set(w, left, unit)
+        assert sensors.set(w, middle, unit)
+        assert sensors.set(w, right, Sensor { size: Vec2 { x: hi, y: 1 } })
+        // Both moving origins finish at -1. The left box only touches
+        // the middle box, while the right box overlaps both.
+        expected.push(SensorPair { a: left, b: right })
+        expected.push(SensorPair { a: middle, b: right })
+    }
+    let q = SensorPairs.new(w, expected.len())
+    assert q.scan(w, sensors)
+    assert q.pairs().len() == expected.len()
+    for i in 0..expected.len() { assert q.pairs()[i] == expected[i] }
+}
