@@ -61,9 +61,9 @@ assert.equal(project.name, "Test 7")
 assert.ok(!project.undo())
 // Both reports must be ready before committing an edit or moving history.
 let reject = false
-const guarded = createProject({...engine, comparisons(a, b) {
+const guarded = createProject({...engine, prepare(a, b) {
     if (reject) throw new Error("Report unavailable")
-    return engine.comparisons(a, b)
+    return engine.prepare(a, b)
 }})
 guarded.reset()
 const clean = guarded.samples

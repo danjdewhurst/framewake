@@ -29,8 +29,6 @@ test "short browser buffers and invalid data leave prior output alone" {
     assert archive(bytes, mut small) == -1 && small[0] == 17
     assert compare(bytes, bytes, mut small) == -1 && small[0] == 17
     assert compare_all(bytes, bytes, mut small) == -1 && small[0] == 17
-    assert comparisons(bytes, bytes, mut small) == -1 && small[0] == 17
-    assert comparisons([], bytes, mut small) == -1 && small[0] == 17
     assert simulate(bytes, mut pose) == -1 && pose[0] == 23
     assert step(bytes, [0], 8, mut pose) == -1 && pose[0] == 23
     assert frame(bytes, [0], 0, 0, mut pixels) == -1 && pixels[0] == 19
@@ -117,4 +115,24 @@ test "explain rejects malformed or inconsistent transitions without publishing o
     ground[11] = 1
     assert explain(scene, ground, after, 1, 4, mut out) == -1
     assert out == Vec.filled<u8>(1024, 17)
+}
+
+test "pair preparation checks both row buffers and the report before writing" {
+    let .Some(doc) = crossing.Document.demo() else { assert false; return }
+    let .Some(bytes) = doc.encode() else { assert false; return }
+    doc.rules.grace = 0
+    let .Some(fall) = doc.encode() else { assert false; return }
+    let a = Vec.filled<i32>(1 + 40*STRIDE, -99)
+    let b = Vec.filled<i32>(1 + 342*STRIDE, -77)
+    let out = Vec.filled<u8>(1024, 23)
+    assert prepare([], bytes, mut a, mut b, mut out) == -1
+    assert prepare(fall, [], mut a, mut b, mut out) == -1
+    assert prepare(fall, bytes, mut a[..40*STRIDE], mut b, mut out) == -1
+    assert prepare(fall, bytes, mut a, mut b[..342*STRIDE], mut out) == -1
+    assert prepare(fall, bytes, mut a, mut b, mut out[..3]) == -1
+    assert a == Vec.filled<i32>(a.len(), -99) && b == Vec.filled<i32>(b.len(), -77)
+    assert out == Vec.filled<u8>(1024, 23)
+    assert prepare(fall, bytes, mut a, mut b, mut out) > 0
+    assert a[0] == 27 && b[0] == 27
+    assert a[1+39*STRIDE+6] == 1 && b[1+341*STRIDE+6] == 2
 }

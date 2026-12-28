@@ -105,6 +105,14 @@ def test_comparison(page, tmp):
     expect(grace).to_be_visible()
     expect(summary.locator("button")).to_have_count(0)
 
+    # Neither run has grace. A press in midair only changes the jump buffer.
+    compare(inputs[:29] + [2], inputs[:29] + [6], rules=saved["original"]["rules"])
+    pending = events.get_by_role("button", name="Jump buffer differs Boundary 30")
+    expect(pending.locator("small")).to_have_text("0 → 3")
+    expect(events).to_contain_text("Worlds match")
+    pending.click()
+    expect(page.locator("#tick")).to_have_value("30")
+
     # Two temporary excursions. The first difference belongs to both reports.
     compare([0] * 6, [2, 1, 0, 2, 1, 0])
     expect(summary).to_have_text("4 boundaries differ · Last at 5")

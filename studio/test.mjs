@@ -46,12 +46,22 @@ assert.deepEqual(engine.compareAll(original, trial), {
     last_difference: 39, different_boundaries: 12, unmatched_a: 0, unmatched_b: 302
 })
 assert.throws(() => engine.compareAll(trial, {...trial, inputs: [8]}))
-for (const [left, right] of [[original, trial], [trial, spawn], [idle, cancel], [idle, returnTwice]]) {
-    assert.deepEqual(engine.comparisons(left, right), {
-        world: engine.compare(left, right), samples: engine.compareAll(left, right)
-    })
+function checkPair(a, b) {
+    const {left, right, report} = engine.prepare(a, b)
+    assert.deepEqual(report, {world: engine.compare(a, b), samples: engine.compareAll(a, b)})
+    for (const take of [left, right]) {
+        const single = engine.run(take.doc)
+        assert.equal(take.end, single.end)
+        assert.equal(take.slip, single.slip)
+        for (let i = 0; i <= single.end; ++i) assert.deepEqual(take.at(i), single.at(i))
+        if (take.end) assert.deepEqual(engine.explain(take, take.end-1), engine.explain(single, single.end-1))
+    }
 }
-assert.throws(() => engine.comparisons(original, {...trial, inputs: [8]}))
+checkPair(original, trial)
+checkPair(trial, spawn)
+checkPair(idle, cancel)
+checkPair(idle, returnTwice)
+assert.throws(() => engine.prepare(original, {...trial, inputs: [8]}))
 assert.throws(() => fall.at(40))
 assert.throws(() => engine.live(original, 40))
 assert.equal(fall.append(2), false)
@@ -209,9 +219,7 @@ assert.equal(engine.live(long, LIMIT).append(0), false)
 const full = engine.run(long)
 assert.equal(full.end, LIMIT)
 assert.deepEqual(engine.compareAll(long, long), {...match, common_through: LIMIT, compared_through: LIMIT})
-assert.deepEqual(engine.comparisons(long, long), {
-    world: engine.compare(long, long), samples: {...match, common_through: LIMIT, compared_through: LIMIT}
-})
+checkPair(long, long)
 // No iteration, slicing or serialization of the recording during inspection.
 long.inputs = new Proxy(long.inputs, {get(inputs, key) {
     assert.equal(key, String(LIMIT - 1))
