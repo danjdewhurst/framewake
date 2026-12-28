@@ -1,14 +1,12 @@
 namespace player
 
-// SDL scancodes. Keep aliases independent when both are held.
-@derive(Copy)
+priv const LEFT: u64 = 1
+priv const RIGHT: u64 = 2
+priv const JUMP: u64 = 4
+
 struct Input {
-    controls: framewake.Controls
-    left: bool = false
-    right: bool = false
-    a: bool = false
-    d: bool = false
-    space: bool = false
+    actions: framewake.Actions
+    bindings: Vec<framewake.Binding>
     paused: bool = false
     focused: bool = true
     restart: bool = false
@@ -17,7 +15,24 @@ struct Input {
     rebase: bool = true
 }
 
-fn Input.new() -> Input { Input { controls: framewake.Controls.new() } }
+fn Input.new() -> Input {
+    // Keep the SDL scancode rows fixed across pauses and restarts.
+    Input {
+        actions: framewake.Actions.new()
+        bindings: [
+            framewake.Binding { source: 80, mask: LEFT }, framewake.Binding { source: 4, mask: LEFT },
+            framewake.Binding { source: 79, mask: RIGHT }, framewake.Binding { source: 7, mask: RIGHT },
+            framewake.Binding { source: 44, mask: JUMP }
+        ]
+    }
+}
+
+fn Input.consume(mut input: Input) -> framewake.Buttons {
+    let tick = input.actions.consume()
+    framewake.Buttons {
+        left: (tick.held & LEFT) != 0, right: (tick.held & RIGHT) != 0, jump: (tick.pressed & JUMP) != 0
+    }
+}
 
 fn Input.stopped(input: Input) -> bool { input.paused || !input.focused }
 
@@ -33,25 +48,9 @@ fn Input.event(mut input: Input, code: i32) {
         else { input.focused = code == 512 }
         input.rebase = true
         input.redraw = true
-        input.controls.reset()
-        input.left = false
-        input.right = false
-        input.a = false
-        input.d = false
-        input.space = false
+        input.actions.reset()
         return
     }
     if input.stopped() { return }
-    let down = code > 0
-    match std.i32.abs(code) {
-        80 => input.left = down
-        79 => input.right = down
-        4 => input.a = down
-        7 => input.d = down
-        44 => input.space = down
-        _ => return
-    }
-    input.controls.sample(framewake.Buttons {
-        left: input.left || input.a, right: input.right || input.d, jump: input.space
-    })
+    input.actions.event(input.bindings, std.i32.abs(code), code > 0)
 }
