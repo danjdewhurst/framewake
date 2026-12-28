@@ -41,7 +41,8 @@ field or wrong length returns `None`. Discard the failed load and keep
 using the current map. On success, keep the previous map to undo a
 replacement. To undo one edit, restore the tile returned by `get` before
 the edit with `set`. For a batch, edit a `fork()` and discard it if any
-edit fails.
+edit fails. [Tile history](tile-history.md) keeps undo and redo groups
+in memory. The archive stores the resulting cells only.
 
 When saving, write a separate candidate and check the bytes against the
 serialized output before replacing a known good copy. A valid archive can
