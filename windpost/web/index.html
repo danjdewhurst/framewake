@@ -1,0 +1,256 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#faf6e9">
+<title>Windpost · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-new" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 18V5h7l2 3h8v3M3 19h16l3-8H6z"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M4 15v5h16v-5M12 3v12m-5-5 5 5 5-5"/></symbol>
+    <symbol id="i-speaker" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3ZM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+    <symbol id="i-mute" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3ZM16 9l6 6m0-6-6 6"/></symbol>
+    <symbol id="i-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.5 2.6Q12 12.5 12 14m0 3h.01"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
+    <symbol id="i-replay" viewBox="0 0 24 24"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 1 7"/></symbol>
+    <symbol id="i-back" viewBox="0 0 24 24"><path d="M6 5v14"/><path fill="currentColor" d="M18 5v14l-9-7z"/></symbol>
+    <symbol id="i-next" viewBox="0 0 24 24"><path d="M18 5v14"/><path fill="currentColor" d="M6 5v14l9-7z"/></symbol>
+    <symbol id="i-ghost" viewBox="0 0 24 24"><path d="M4 20V10a8 8 0 0 1 16 0v10l-4-2-4 2-4-2z"/><path stroke-width="3" d="M9 10h.01m6 0h.01"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18m6-18v18M3 9h18M3 15h18"/></symbol>
+    <symbol id="i-boxes" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" stroke-dasharray="3 3"/><path d="M8 8h8v8H8Z"/></symbol>
+    <symbol id="i-expand" viewBox="0 0 24 24"><path d="M4 10V4h6m4 0h6v6m0 4v6h-6m-4 0H4v-6"/></symbol>
+    <symbol id="i-contract" viewBox="0 0 24 24"><path d="M4 10h6V4m4 0v6h6m0 4h-6v6m-4 0v-6H4"/></symbol>
+    <symbol id="i-stick" viewBox="0 0 24 24"><path d="M8 6h8c3 0 4 2 5 7 1 7-1 8-5 3H8c-4 5-6 4-5-3 1-5 2-7 5-7Z"/><path d="M6.5 11h4M8.5 9v4m6-1h.1m2.5-2h.1"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M8 5 3 10l5 5M4 10h10a6 6 0 0 1 0 12" transform="translate(0 -2)"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m16 5 5 5-5 5m4-5H10a6 6 0 0 0 0 12" transform="translate(0 -2)"/></symbol>
+    <symbol id="i-clear" viewBox="0 0 24 24"><path d="m3 13 10-10 8 8-10 10H8zM8 8l8 8m-6 5h11"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="m5 9 7 7 7-7"/></symbol>
+    <symbol id="i-left" viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></symbol>
+    <symbol id="i-right" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></symbol>
+    <symbol id="i-map" viewBox="0 0 24 24"><path d="M3 6 9 3l6 3 6-3v15l-6 3-6-3-6 3ZM9 3v15M15 6v15"/></symbol>
+    <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><path d="M2 12h4m12 0h4M12 2v4m0 12v4m0-8v-4m-2 2h4"/></symbol>
+    <symbol id="i-pencil" viewBox="0 0 24 24"><path d="m3 21 5-1L21 7l-4-4L4 16zm11-15 4 4"/></symbol>
+    <symbol id="i-compare" viewBox="0 0 24 24"><path d="M6 7v11m12 0v-5c0-5-12-2-12-6"/><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="19" r="2"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M5 3h9l5 5v13H5ZM14 3v6h5M9 13h6m-6 4h4"/></symbol>
+    <symbol id="i-image" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8" cy="9" r="2"/><path d="m4 19 5-5 3 3 4-6 5 6"/></symbol>
+    <symbol id="i-envelope" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></symbol>
+    <symbol id="i-dice" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="3" transform="rotate(12 12 12)"/><path stroke-width="3" d="M9 8h.1m3 4h.1m3 4h.1"/></symbol>
+</svg>
+<header>
+    <div class="bar">
+        <div class="wordmark">
+            <svg viewBox="0 0 62 46" aria-hidden="true" class="logo">
+                <g fill="none" stroke-linejoin="round" stroke-linecap="round" stroke-width="3.3">
+                    <path stroke="#14887f" d="M7 25h14M2 32h12m-4 7h12"/>
+                    <g transform="rotate(-11 36 22)">
+                        <rect x="17" y="10" width="39" height="28" rx="4" fill="#ee5440" stroke="#18374a"/>
+                        <path stroke="#8e3435" d="m18 35 15-13h8l14 13"/>
+                        <path fill="#fffbdd" stroke="#18374a" d="m17 13 19 14 20-14-2-3H20Z"/>
+                        <circle cx="36" cy="25" r="4" fill="#ffc644" stroke="#18374a" stroke-width="2"/>
+                    </g>
+                </g>
+            </svg>
+            <h1>Windpost</h1><span class="subtitle">Route workshop</span>
+        </div>
+        <nav aria-label="Workshop">
+            <button id="newMap" title="New route" aria-label="New route"><svg aria-hidden="true"><use href="#i-new"/></svg><span>New</span></button>
+            <button id="open" title="Open a map or recording" aria-label="Open a map or recording"><svg aria-hidden="true"><use href="#i-folder"/></svg><span>Open</span></button>
+            <button id="save" class="teal" aria-label="Save"><svg aria-hidden="true"><use href="#i-save"/></svg><span>Save</span></button>
+            <span class="divider"></span>
+            <button id="audio" class="square" title="Turn sound on" aria-label="Turn sound on"><svg aria-hidden="true"><use href="#i-mute"/></svg></button>
+            <button id="help" class="square" title="Help and shortcuts" aria-label="Help and shortcuts"><svg aria-hidden="true"><use href="#i-help"/></svg></button>
+        </nav>
+    </div>
+</header>
+<p id="loading" role="status">Preparing your route…</p>
+<main hidden>
+    <section id="editor" aria-label="Recorded route">
+        <div class="tools">
+            <div class="tabs" role="group" aria-label="View recording">
+                <button id="original" aria-pressed="false">Original</button>
+                <button id="trial" aria-pressed="true">Trial</button>
+            </div>
+            <span id="liveLabel" hidden><i></i>Recording</span>
+            <div class="views">
+                <button id="ghost" aria-pressed="false" aria-label="Ghost" title="Show the other courier (G)"><svg aria-hidden="true"><use href="#i-ghost"/></svg><span>Ghost</span></button>
+                <button id="grid" aria-pressed="false" aria-label="Grid" title="Show grid (I)"><svg aria-hidden="true"><use href="#i-grid"/></svg><span>Grid</span></button>
+                <button id="boxes" aria-pressed="false" aria-label="Boxes" title="Show collision boxes (H)"><svg aria-hidden="true"><use href="#i-boxes"/></svg><span>Boxes</span></button>
+                <button id="expand" class="square" title="Expand player" aria-label="Expand player"><svg aria-hidden="true"><use href="#i-expand"/></svg></button>
+            </div>
+        </div>
+        <div class="field" id="field">
+            <canvas id="screen" tabindex="0" width="432" height="240" aria-label="Windpost route. Use the arrow keys to choose a cell and Enter to paint."></canvas>
+            <canvas id="preview" width="432" height="240" aria-hidden="true"></canvas>
+            <span class="target" id="target" aria-hidden="true"></span>
+            <div id="notice" hidden role="status"></div>
+            <div id="outcome" hidden></div>
+        </div>
+        <div class="navigator">
+            <div id="route">
+                <canvas id="mini" width="800" height="48" aria-hidden="true"></canvas>
+                <div id="viewport"></div>
+                <input type="range" min="0" max="848" value="0" id="pan" aria-label="Pan across the route">
+            </div>
+            <button id="follow" class="square" aria-pressed="true" aria-label="Follow courier" title="Follow courier"><svg aria-hidden="true"><use href="#i-target"/></svg></button>
+        </div>
+        <div class="transport">
+            <div class="buttons">
+                <button id="restart" class="square" title="Return to start" aria-label="Return to start"><svg aria-hidden="true"><use href="#i-replay"/></svg></button>
+                <button id="back" class="square" title="Previous boundary (comma)" aria-label="Previous boundary (comma)"><svg aria-hidden="true"><use href="#i-back"/></svg></button>
+                <button id="play" class="coral square" aria-label="Play" title="Play recording (Space)"><svg aria-hidden="true"><use href="#i-play"/></svg></button>
+                <button id="next" class="square" title="Next boundary (period)" aria-label="Next boundary (period)"><svg aria-hidden="true"><use href="#i-next"/></svg></button>
+            </div>
+            <div class="ruler">
+                <div class="time">
+                    <label for="scrub">Boundary <strong id="tick">46</strong><span id="end"> / 60</span></label>
+                    <span id="motion"></span>
+                </div>
+                <div class="slider"><div id="markers"></div>
+                    <input type="range" min="0" max="60" value="46" id="scrub" aria-label="Boundary">
+                </div>
+            </div>
+            <button id="take" class="teal" title="Record from the displayed boundary (T)"><svg aria-hidden="true"><use href="#i-stick"/></svg>Take control</button>
+            <div id="finish" hidden>
+                <button id="discard"><svg aria-hidden="true"><use href="#i-close"/></svg>Discard</button>
+                <button id="keep" class="teal"><svg aria-hidden="true"><use href="#i-check"/></svg>Keep</button>
+            </div>
+        </div>
+        <div id="pad" hidden>
+            <button data-key="1" aria-label="Move left"><svg aria-hidden="true"><use href="#i-left"/></svg></button>
+            <button data-key="2" aria-label="Move right"><svg aria-hidden="true"><use href="#i-right"/></svg></button>
+            <span>Hold to move</span>
+            <button data-key="4" class="coral"><svg aria-hidden="true"><use href="#i-up"/></svg>Jump</button>
+        </div>
+        <div class="readout" aria-label="Courier status">
+            <span id="position"></span><span id="velocity"></span><span id="contacts"></span>
+            <span id="score"></span>
+        </div>
+    </section>
+    <aside aria-label="Edit and compare">
+        <section id="mission">
+            <div class="route-no"><span>Delivery route</span><span id="seedName">Seed 42</span></div>
+            <h2 id="objective">Repair the ledge</h2>
+            <p id="task"></p>
+            <button id="hint"></button>
+        </section>
+        <section id="palette">
+            <div class="tool-head">
+                <div class="tabs" role="group" aria-label="Edit mode">
+                    <button id="tilesTab" aria-pressed="true">Terrain</button>
+                    <button id="keysTab" aria-pressed="false">Inputs</button>
+                </div>
+                <div class="buttons">
+                    <button id="undo" class="square" title="Undo map edit (Ctrl Z)" aria-label="Undo map edit (Ctrl Z)"><svg aria-hidden="true"><use href="#i-undo"/></svg></button>
+                    <button id="redo" class="square" title="Redo map edit (Ctrl Shift Z)" aria-label="Redo map edit (Ctrl Shift Z)"><svg aria-hidden="true"><use href="#i-redo"/></svg></button>
+                </div>
+            </div>
+            <div id="terrain">
+                <div id="brushes" role="group" aria-label="Brush">
+                    <button data-brush="1" aria-pressed="true" title="Grass (1)"><canvas width="16" height="16" aria-hidden="true"></canvas>Grass</button>
+                    <button data-brush="2" aria-pressed="false" title="Blooms (2)"><canvas width="16" height="16" aria-hidden="true"></canvas>Blooms</button>
+                    <button data-brush="3" aria-pressed="false" title="Soil (3)"><canvas width="16" height="16" aria-hidden="true"></canvas>Soil</button>
+                    <button data-brush="4" aria-pressed="false" title="Rock (4)"><canvas width="16" height="16" aria-hidden="true"></canvas>Rock</button>
+                    <button data-brush="5" aria-pressed="false" title="Stamp (5)"><canvas width="16" height="16" aria-hidden="true"></canvas>Stamp</button>
+                    <button data-brush="0" aria-pressed="false" title="Erase (0)"><svg aria-hidden="true"><use href="#i-clear"/></svg>Erase</button>
+                </div>
+                <div class="description" id="cellNote"></div>
+            </div>
+            <div id="inputs" hidden>
+                <p id="inputLabel"></p>
+                <div id="masks" role="group" aria-label="Toggle recorded buttons">
+                    <button data-bit="1"><svg aria-hidden="true"><use href="#i-left"/></svg>Left</button>
+                    <button data-bit="2"><svg aria-hidden="true"><use href="#i-right"/></svg>Right</button>
+                    <button data-bit="4"><svg aria-hidden="true"><use href="#i-up"/></svg>Jump</button>
+                </div>
+                <div class="row">
+                    <button id="previousKeys">Swap inputs</button>
+                    <button id="resetKeys">Use original</button>
+                </div>
+                <p class="description" id="inputNote">Switch a button to change one recorded tick.</p>
+            </div>
+        </section>
+        <section id="results">
+            <h2><svg aria-hidden="true"><use href="#i-compare"/></svg>Route comparison</h2>
+            <div class="run-row"><b>Original</b><span id="aResult"></span><button id="aEnd" title="Go to the original end"></button></div>
+            <div class="run-row"><b>Trial</b><span id="bResult"></span><button id="bEnd" title="Go to the trial end"></button></div>
+            <button id="diff"></button>
+            <p id="interval" class="description"></p>
+        </section>
+    </aside>
+</main>
+<footer><span>Made with <strong>Framewake</strong></span><button id="license">Licences</button></footer>
+<dialog id="create" aria-labelledby="createTitle">
+    <div class="heading">
+        <h2 id="createTitle">New route</h2>
+        <button class="square" aria-label="Close" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <p>This replaces both maps, both recordings and all undo history. Save your work first.</p>
+    <label for="seed">Route seed</label>
+    <div class="seed">
+        <input id="seed" autocomplete="off" inputmode="numeric" spellcheck="false" required>
+        <button class="square" id="roll" aria-label="Random seed" title="Random seed"><svg aria-hidden="true"><use href="#i-dice"/></svg></button>
+    </div>
+    <p id="seedError" class="error" role="alert"></p>
+    <button id="generate" class="teal">Create route</button>
+</dialog>
+<dialog id="importer" aria-labelledby="importerTitle">
+    <div class="heading">
+        <h2 id="importerTitle">Open in Trial</h2>
+        <button class="square" aria-label="Close" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <p>Load a local file. The original stays intact.</p>
+    <button class="choice" id="openMap"><svg aria-hidden="true"><use href="#i-map"/></svg><span>Map <small>Windpost .fwtm · Undo restores the last map</small></span></button>
+    <button class="choice" id="openKeys"><svg aria-hidden="true"><use href="#i-file"/></svg><span>Recording <small>Windpost .keys · Swap inputs restores the last take</small></span></button>
+    <input type="file" id="file" hidden>
+    <p id="importError" role="alert" class="error"></p>
+</dialog>
+<dialog id="exporter" aria-labelledby="exporterTitle">
+    <div class="heading">
+        <h2 id="exporterTitle">Save a copy</h2>
+        <button class="square" aria-label="Close" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <button class="choice" id="savePage"><svg aria-hidden="true"><use href="#i-envelope"/></svg><span>Offline workshop <small>Open this HTML file to edit both routes again. Map history becomes one change. Previous inputs are omitted.</small></span></button>
+    <p id="saveSide"></p>
+    <button class="choice" id="saveMap"><svg aria-hidden="true"><use href="#i-map"/></svg><span>Map <small>Terrain and stamps · .fwtm</small></span></button>
+    <button class="choice" id="saveKeys"><svg aria-hidden="true"><use href="#i-file"/></svg><span>Recording <small>Every recorded tick · .keys</small></span></button>
+    <button class="choice" id="saveImage"><svg aria-hidden="true"><use href="#i-image"/></svg><span>Current frame <small>432 × 240 with the selected overlays · .png</small></span></button>
+</dialog>
+<dialog id="guide" aria-labelledby="guideTitle">
+    <div class="heading">
+        <h2 id="guideTitle">How to play</h2>
+        <button class="square" aria-label="Close" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <p>Get the letter to the red mailbox. Collect stamps on the way. The first recording ends in a fall. Try adding a tile or jumping earlier.</p>
+    <h3>Review a jump</h3>
+    <p>Boundary 46 is the state before tick 46. Move the slider or step with <kbd>,</kbd> and <kbd>.</kbd> Press <kbd>Space</kbd> to play or pause. A dot marks a recorded jump press.</p>
+    <p>Choose the first difference to see both couriers. Ghost <kbd>G</kbd> shows the other recording only where both have a pose. Grid <kbd>I</kbd> and Boxes <kbd>H</kbd> show cells and collision bounds.</p>
+    <h3>Edit the trial</h3>
+    <p>Pause on Trial. Select a brush with <kbd>1</kbd> to <kbd>5</kbd> or erase with <kbd>0</kbd>. Drag to paint one stroke. With the route focused, use the arrows and <kbd>Enter</kbd>. Pan along the small map to reach other islands.</p>
+    <p>Keep the courier and mailbox cells clear, the ground below each solid and at most 32 stamps. Undo and redo change only terrain. Save a workshop to start with more history space.</p>
+    <p>In Inputs, switch a button on or off at one tick. Swap inputs exchanges the last two recordings. Use original copies the original buttons to the trial.</p>
+    <h3>Record a new ending</h3>
+    <p>Choose Take control <kbd>T</kbd>. Move with <kbd>←</kbd> <kbd>→</kbd> or <kbd>A</kbd> <kbd>D</kbd>. Jump with <kbd>↑</kbd>, <kbd>W</kbd> or <kbd>Space</kbd>. Press <kbd>P</kbd> to pause. Keep replaces the trial from the chosen boundary. Discard <kbd>Esc</kbd> abandons the take.</p>
+    <p>This workshop runs offline. Save a copy before closing the page.</p>
+</dialog>
+<dialog id="notices" aria-labelledby="noticesTitle">
+    <div class="heading">
+        <h2 id="noticesTitle">Licences</h2>
+        <button class="square" aria-label="Close" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <pre>@@NOTICES@@</pre>
+</dialog>
+<script type="application/json" id="pageSource">@@SHELL@@</script>
+<script type="application/octet-stream" id="wasm">@@WASM@@</script>
+<script type="application/json" id="project">@@PROJECT@@</script>
+<script type="module" id="code">@@CODE@@</script>
+</body>
+</html>

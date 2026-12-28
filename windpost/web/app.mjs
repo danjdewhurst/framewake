@@ -1,0 +1,830 @@
+// The bundle supplies the engine and packer in this module.
+const $ = id => document.getElementById(id)
+const all = selector => Array.from(document.querySelectorAll(selector))
+const equal = (a, b) => a.length === b.length && a.every((n, i) => b[i] === n)
+const base64 = bytes => btoa(String.fromCharCode(...bytes))
+const decode = text => Uint8Array.from(atob(text), c => c.charCodeAt(0))
+const pressed = (button, on) => button.setAttribute("aria-pressed", String(!!on))
+const clamp = (n, max) => Math.max(0, Math.min(max, n))
+
+function icon(id, name, label) {
+    const button = $(id)
+    button.querySelector("use").setAttribute("href", "#i-" + name)
+    button.setAttribute("aria-label", label)
+    button.title = label
+}
+
+function audioBank(w) {
+    let context, clips, enabled = false
+    const voices = new Set()
+    const off = () => {
+        enabled = false
+        for (const node of voices) node.stop()
+        voices.clear()
+        icon("audio", "mute", "Turn sound on")
+    }
+    $("audio").onclick = async () => {
+        try {
+            if (enabled) {
+                off()
+                await context.suspend()
+                return
+            }
+            if (!context) {
+                context = new AudioContext()
+                clips = Array.from({length: 5}, (_, i) => {
+                    const pcm = w.sound(i)
+                    const clip = context.createBuffer(1, pcm.length, SAMPLE_RATE)
+                    clip.copyToChannel(pcm, 0)
+                    return clip
+                })
+            }
+            await context.resume()
+            enabled = true
+            icon("audio", "speaker", "Turn sound off")
+            play(16)
+        } catch {
+            off()
+            $("audio").title = "Sound unavailable"
+            $("audio").disabled = true
+        }
+    }
+    function play(mask) {
+        if (!enabled) return
+        for (let i = 0; i < clips.length; ++i) {
+            if (!(mask & (1 << i))) continue
+            const node = context.createBufferSource()
+            node.buffer = clips[i]
+            node.connect(context.destination)
+            node.onended = () => voices.delete(node)
+            voices.add(node)
+            node.start()
+        }
+    }
+    return play
+}
+
+const labels = ["Recording ends", "Delivered", "Fell", "Timed out"]
+const fields = ["Position X", "Position Y", "Velocity X", "Velocity Y", "Ground contact",
+    "Ceiling contact", "Wall contact", "Jump", "Grace", "Buffer", "Facing", "Stamps", "Status"]
+const names = ["Empty", "Grass", "Blooms", "Soil", "Rock", "Stamp"]
+const seedValid = value => typeof value === "string" && /^[0-9]{1,20}$/.test(value) && BigInt(value) < (1n << 64n)
+
+async function start() {
+    const w = await createWorkshop(decode($("wasm").textContent))
+    const sound = audioBank(w)
+    const demo = w.keys(0)
+    let side = 1, tick = 46, seed = "42", previous = null
+    const data = JSON.parse($("project").textContent)
+    if (data !== null) {
+        if (!seedValid(data.seed) || ![0, 1].includes(data.side) || !Number.isInteger(data.tick) ||
+            !w.open(decode(data.aMap), decode(data.aKeys)) || !w.loadMap(decode(data.bMap)) ||
+            !w.record(decode(data.bKeys))) throw new Error("Cannot restore the saved workshop.")
+        side = data.side
+        tick = data.tick
+        seed = data.seed
+        w.state(side, tick)
+    }
+
+    const screen = $("screen"), ctx = screen.getContext("2d", {alpha: false})
+    const frame = ctx.createImageData(WIDTH, HEIGHT)
+    const overlay = $("preview").getContext("2d")
+    const mini = $("mini").getContext("2d")
+    const atlas = document.createElement("canvas")
+    atlas.width = 5 * CELL
+    atlas.height = CELL
+    atlas.getContext("2d").putImageData(new ImageData(w.brushes(), atlas.width, CELL), 0, 0)
+    const brushes = all("[data-brush]"), masks = all("[data-bit]"), pad = all("[data-key]")
+    for (const el of brushes) {
+        const brush = Number(el.dataset.brush)
+        if (brush) el.querySelector("canvas").getContext("2d").drawImage(atlas, (1 - brush) * CELL, 0)
+        el.onclick = () => choose(brush)
+    }
+    let state, maps, keys, demoKeys, markerKey
+    let running = false, live = false, from = 0, last = null, request = 0
+    let camera = 0, follow = true, flags = 0, editingKeys = false
+    let brush = 1, cursor = null, stroke = null, panPointer = null, timer
+    const sources = new Map()
+    const canEdit = () => side === 1 && !running
+    const canPaint = () => canEdit() && !editingKeys
+    // FWTM v1. Blood validates the file before the host reads the frame numbers.
+    const tile = (x, y) => maps[live ? 1 : side][36 + 3 * (y * COLUMNS + x)]
+    function notice(message) {
+        clearTimeout(timer)
+        $("notice").hidden = !message
+        $("notice").textContent = message
+        if (message) timer = setTimeout(() => { $("notice").hidden = true }, 3500)
+    }
+
+    function refresh() {
+        w.resetClock()
+        maps = [w.map(0), w.map(1)]
+        keys = [w.keys(0), w.keys(1)]
+        demoKeys = equal(keys[1], demo)
+        tick = Math.min(tick, w.state(side, 0).end)
+        markerKey = null
+        draw()
+    }
+
+    function markers() {
+        const key = live ? "live" : side
+        if (key === markerKey) return
+        markerKey = key
+        const dots = []
+        if (!live) {
+            for (let i = 0; i < state.end; ++i) {
+                if (keys[side][i] & 4) {
+                    const dot = document.createElement("i")
+                    dot.style.left = i / state.end * 100 + "%"
+                    dots.push(dot)
+                }
+            }
+        }
+        $("markers").replaceChildren(...dots)
+    }
+
+    function overview() {
+        mini.clearRect(0, 0, 800, 48)
+        for (let y = 0; y < ROWS; ++y) {
+            for (let x = 0; x < COLUMNS; ++x) {
+                const id = tile(x, y)
+                if (!id) continue
+                if (id === 5) {
+                    mini.fillStyle = "#e9a527"
+                    mini.fillRect(x * 10 + 2, y * 3 - 4, 6, 6)
+                } else {
+                    mini.fillStyle = id < 3 ? "#258777" : "#849b8c"
+                    mini.fillRect(x * 10, y * 3, 10, 3)
+                }
+            }
+        }
+        mini.fillStyle = "#e34930"
+        mini.fillRect(clamp(Math.round((state.x + 5) * 10 / CELL) - 4, 792), clamp(state.y * 3 / CELL - 8, 37), 8, 11)
+        $("viewport").style.left = camera / (COLUMNS * CELL) * 100 + "%"
+        $("pan").value = camera
+        pressed($("follow"), follow)
+    }
+
+    function preview() {
+        overlay.clearRect(0, 0, WIDTH, HEIGHT)
+        const target = $("target")
+        const left = 9 * CELL - camera
+        target.hidden = !canPaint() || stroke || left < 0 || left + CELL > WIDTH ||
+            tile(9, 10) !== 0 || !demoKeys || state.trialStatus === 1
+        target.style.left = left / WIDTH * 100 + "%"
+        if (canPaint() && cursor) {
+            const {x, y} = cursor
+            $("cellNote").textContent = "Cell (" + x + ", " + y + ") · " + names[tile(x, y)]
+            overlay.globalAlpha = .76
+            for (const cell of stroke ? stroke.cells.values() : [cursor]) {
+                const px = cell.x * CELL - camera, py = cell.y * CELL
+                if (brush) overlay.drawImage(atlas, (brush - 1) * CELL, 0, CELL, CELL, px, py, CELL, CELL)
+                else {
+                    overlay.fillStyle = "#ff625e"
+                    overlay.fillRect(px, py, CELL, CELL)
+                }
+                overlay.strokeStyle = "#132f44"
+                overlay.strokeRect(px + .5, py + .5, CELL - 1, CELL - 1)
+            }
+            overlay.globalAlpha = 1
+            if (x === 9 && y === 10) target.hidden = true
+        } else {
+            $("cellNote").textContent = live ? "Keep or discard this take before editing."
+                : side === 0 ? "Switch to Trial to edit the terrain."
+                : running ? "Pause to paint the route." : "Click or drag to paint one stroke."
+        }
+    }
+
+    function mission() {
+        const delivered = state.trialStatus === 1
+        $("mission").classList.toggle("done", delivered && !live)
+        $("seedName").textContent = "Seed " + seed
+        let heading, task, label, action
+        if (live) {
+            heading = state.status ? labels[state.status] : running ? "You have control" : "Ready to fly"
+            task = state.status ? "Keep this ending or discard it to return to the trial."
+                : "Use the arrows to move and Space to jump. You can also use the buttons below the route."
+            label = state.status ? "Keep take" : running ? "Pause take" : "Start recording"
+            action = state.status ? () => finish(true) : toggle
+        } else if (side === 0) {
+            heading = "Original route"
+            task = "This recording is protected. Try a change on the trial, then compare the two runs."
+            label = "Edit trial"
+            action = () => seek(tick, 1)
+        } else if (delivered) {
+            heading = "Letter delivered!"
+            const end = w.state(1, state.trialEnd)
+            task = "The courier collected " + end.score + " of " + end.total + " stamps in " + end.end + " ticks."
+            label = "Replay delivery"
+            action = () => { seek(0, 1, true); toggle() }
+        } else if (editingKeys && demoKeys) {
+            heading = "Jump earlier"
+            task = "Move the first jump from tick 51 to tick 49. Keep every tile in place."
+            label = "Move jump to 49"
+            action = () => {
+                const next = demo.slice()
+                next[49] = 54
+                next[51] = 50
+                replace(next)
+            }
+        } else if (!editingKeys && !tile(9, 10) && demoKeys && state.trialStatus === 2 && state.trialEnd === 60) {
+            heading = "Repair the ledge"
+            task = "The courier falls before the jump. Paint grass in the marked square to extend the island."
+            label = "Place grass"
+            action = () => edit(() => w.stroke(Uint8Array.of(9, 10, 1)))
+        } else {
+            heading = "Reach the mailbox"
+            task = "Try a different jump or edit the islands. Keep the original for comparison."
+            label = "Replay trial"
+            action = () => { seek(0, 1, true); if (state.end) toggle() }
+        }
+        $("objective").textContent = heading
+        $("task").textContent = task
+        $("hint").textContent = label
+        $("hint").onclick = action
+        $("hint").disabled = !live && running
+    }
+
+    function comparison() {
+        const {originalEnd, originalStatus, trialEnd, trialStatus, first, through, field, different} = state
+        for (const [id, end, status] of [["a", originalEnd, originalStatus], ["b", trialEnd, trialStatus]]) {
+            const result = $(id + "Result")
+            result.textContent = status ? labels[status] : "Stopped"
+            result.className = !status ? "" : status === 1 ? "good" : "bad"
+            $(id + "End").textContent = end
+            $(id + "End").disabled = live
+        }
+        $("diff").disabled = live || first < 0
+        $("diff").textContent = first < 0 ? "No pose differences" : "First difference · " + fields[field] + " at " + first
+        $("interval").textContent = live ? "Comparison excludes the live take." : "Compared 0–" + through +
+            (different ? " · " + different + " differ · Last at " + state.last : " · " + (through + 1) + " poses match")
+    }
+
+    function controls() {
+        for (const id of ["original", "trial", "newMap", "open", "save", "tilesTab", "keysTab"])
+            $(id).disabled = live
+        for (const id of ["liveLabel", "finish", "pad"]) $(id).hidden = !live
+        document.body.classList.toggle("recording", live)
+        $("take").hidden = live
+        $("take").disabled = side !== 1 || state.status !== 0
+        $("restart").disabled = live
+        $("scrub").disabled = live || !state.end
+        $("play").disabled = live ? !!state.status : !state.end
+        const action = running ? "Pause" : live ? "Start recording" : "Play"
+        icon("play", running ? "pause" : "play", action)
+        $("play").title = action + (live ? " (P)" : " (Space)")
+        pressed($("original"), side === 0)
+        pressed($("trial"), side !== 0)
+        $("undo").disabled = !canEdit() || !state.canUndo
+        $("redo").disabled = !canEdit() || !state.canRedo
+        $("terrain").hidden = editingKeys
+        $("inputs").hidden = !editingKeys
+        pressed($("tilesTab"), !editingKeys)
+        pressed($("keysTab"), editingKeys)
+        for (const el of brushes) {
+            pressed(el, Number(el.dataset.brush) === brush)
+            el.disabled = !canEdit()
+        }
+        $("previousKeys").disabled = !canEdit() || !previous
+        $("resetKeys").disabled = !canEdit() || equal(keys[0], keys[1])
+        screen.classList.toggle("editing", canPaint())
+        $("pan").disabled = live
+        $("follow").disabled = live
+        markers()
+        mission()
+        comparison()
+    }
+
+    function draw(advancing = false) {
+        state = w.state(side, tick)
+        if (follow) camera = state.camera
+        w.paint(side, tick, camera, flags, frame.data)
+        ctx.putImageData(frame, 0, 0)
+        if (!advancing) controls()
+        overview()
+        preview()
+        $("tick").textContent = tick
+        $("end").textContent = " / " + (live ? LIMIT : state.end)
+        $("scrub").max = live ? LIMIT : state.end
+        $("scrub").value = tick
+        $("scrub").style.setProperty("--progress", tick / (live ? LIMIT : state.end || 1) * 100 + "%")
+        $("back").disabled = live || tick === 0
+        $("next").disabled = live || tick >= state.end
+        $("position").textContent = "X " + state.x + "  Y " + state.y
+        $("velocity").textContent = "Vx " + state.vx + "  Vy " + state.vy
+        $("score").textContent = state.score + "/" + state.total + " stamps"
+        $("contacts").textContent = [
+            state.grounded && "Ground", state.ceiling && "Ceiling", state.wall && "Wall"
+        ].filter(Boolean).join(" + ") || "Air"
+        $("motion").textContent = state.jumped ? "Jump" : state.grace ? "Grace " + state.grace :
+            state.buffer ? "Buffer " + state.buffer : state.status ? labels[state.status] :
+            running ? "60 ticks/s" : live ? "Waiting for input" : "Paused"
+        $("outcome").hidden = tick !== state.end || !state.status
+        $("outcome").textContent = (state.status === 1 ? "Letter delivered!" : labels[state.status]) +
+            " · " + state.score + "/" + state.total + " stamps"
+        if (editingKeys) {
+            const available = state.input >= 0 && !state.status
+            $("inputLabel").textContent = available ? "Recorded buttons at tick " + tick : "No next tick in this run"
+            for (const el of masks) {
+                pressed(el, available && (state.input & Number(el.dataset.bit)))
+                el.disabled = !canEdit() || !available
+            }
+            $("inputNote").textContent = side === 0 ? "Switch to Trial to edit the inputs."
+                : live ? "Keep or discard the take to edit the inputs."
+                : available ? "Toggle a button to edit this tick." : "Step back to edit a recorded tick."
+        }
+    }
+
+    function stop() {
+        running = false
+        cancelAnimationFrame(request)
+        if (live) release()
+    }
+
+    function animate(now) {
+        if (!running) return
+        const stamp = Math.round(now * 1000000)
+        const elapsed = last === null ? 0 : Math.max(0, stamp - last)
+        last = stamp
+        const steps = w.ticks(elapsed)
+        for (let i = 0; i < steps; ++i) {
+            if (live && !w.step()) {
+                stop()
+                notice("Recording stopped. Discard to recover the trial.")
+                break
+            }
+            const next = w.state(side, ++tick)
+            sound(next.cues)
+            if (next.status || (!live && tick === next.end)) {
+                stop()
+                break
+            }
+        }
+        if (steps) draw(running)
+        if (running) request = requestAnimationFrame(animate)
+    }
+
+    function toggle() {
+        cancelStroke()
+        if (running) stop()
+        else {
+            if (live ? state.status : !state.end) return
+            if (!live && tick === state.end) {
+                tick = 0
+                w.resetClock()
+            }
+            notice("")
+            follow = true
+            running = true
+            last = null
+            // Pause excludes wall time. Keep the partial tick and any debt
+            // until seeking, replacing a run or switching to live controls.
+            request = requestAnimationFrame(animate)
+        }
+        draw()
+    }
+
+    function seek(at, run = side, recenter = false) {
+        if (live) return
+        stop()
+        cancelStroke()
+        w.resetClock()
+        notice("")
+        side = run
+        tick = clamp(at, w.state(side, 0).end)
+        if (recenter) follow = true
+        draw()
+    }
+
+    $("restart").onclick = () => seek(0, side, true)
+    $("original").onclick = () => seek(tick, 0)
+    $("trial").onclick = () => seek(tick, 1)
+    $("scrub").oninput = e => seek(e.target.valueAsNumber)
+    $("back").onclick = () => seek(tick - 1)
+    $("next").onclick = () => seek(tick + 1)
+    $("play").onclick = toggle
+    $("aEnd").onclick = () => seek(state.originalEnd, 0, true)
+    $("bEnd").onclick = () => seek(state.trialEnd, 1, true)
+    $("diff").onclick = () => {
+        flags |= 4
+        pressed($("ghost"), true)
+        seek(state.first, 1, true)
+    }
+    for (const [id, value] of [["ghost", 4], ["boxes", 2], ["grid", 1]]) {
+        $(id).onclick = () => {
+            flags ^= value
+            pressed($(id), flags & value)
+            draw()
+        }
+    }
+    $("expand").onclick = () => {
+        cancelStroke()
+        const big = document.body.classList.toggle("expanded")
+        icon("expand", big ? "contract" : "expand", big ? "Exit expanded player" : "Expand player")
+        if (big) window.scrollTo(0, 0)
+    }
+    $("follow").onclick = () => {
+        cancelStroke()
+        follow = !follow
+        draw()
+    }
+
+    function pan(x) {
+        if (live) return
+        cancelStroke()
+        follow = false
+        camera = clamp(Math.round(x), SCROLL)
+        draw()
+    }
+    const slider = $("pan")
+    function panToPointer(e) {
+        const box = slider.getBoundingClientRect()
+        pan((e.clientX - box.left) / box.width * COLUMNS * CELL - WIDTH / 2)
+    }
+    slider.oninput = e => pan(e.target.valueAsNumber)
+    slider.onpointerdown = e => {
+        if (live || panPointer !== null || e.button) return
+        e.preventDefault()
+        slider.focus({preventScroll: true})
+        slider.setPointerCapture(e.pointerId)
+        panPointer = e.pointerId
+        panToPointer(e)
+    }
+    slider.onpointermove = e => { if (e.pointerId === panPointer) panToPointer(e) }
+    slider.onlostpointercapture = () => { panPointer = null }
+
+    // Collect a whole gesture in screen order, then submit one validated stroke.
+    function edit(apply) {
+        if (!canEdit()) return
+        cancelStroke()
+        if (!apply()) {
+            notice(state.remaining === 0 ? "History full. Save and reopen the workshop."
+                : "No change. Check the courier, mailbox, stamp limit and history space.")
+            return
+        }
+        notice("")
+        sound(16)
+        refresh()
+    }
+    $("undo").onclick = () => edit(w.undo)
+    $("redo").onclick = () => edit(w.redo)
+    function mode(inputs) {
+        if (live) return
+        cancelStroke()
+        editingKeys = inputs
+        draw()
+    }
+    $("tilesTab").onclick = () => mode(false)
+    $("keysTab").onclick = () => mode(true)
+    function choose(next) {
+        if (!canEdit()) return
+        brush = next
+        mode(false)
+    }
+
+    function point(e) {
+        const rect = screen.getBoundingClientRect()
+        if (e.clientX < rect.left || e.clientX >= rect.right || e.clientY < rect.top || e.clientY >= rect.bottom)
+            return null
+        const x = Math.floor((camera + WIDTH * (e.clientX - rect.left) / rect.width) / CELL)
+        const y = Math.floor(ROWS * (e.clientY - rect.top) / rect.height)
+        return {x, y}
+    }
+
+    function cancelStroke() {
+        const id = stroke?.pointer
+        stroke = null
+        cursor = null
+        if (id !== undefined && screen.hasPointerCapture(id)) screen.releasePointerCapture(id)
+        preview()
+    }
+    function extend(e) {
+        const here = point(e)
+        if (!here) {
+            cancelStroke()
+            return
+        }
+        const {x, y} = cursor
+        const dx = here.x - x, dy = here.y - y
+        const n = Math.max(1, Math.abs(dx), Math.abs(dy))
+        for (let i = 1; i <= n; ++i) {
+            const cell = {x: x + Math.round(i * dx / n), y: y + Math.round(i * dy / n)}
+            stroke.cells.set(cell.y * COLUMNS + cell.x, cell)
+        }
+        cursor = here
+        preview()
+    }
+    screen.onpointerdown = e => {
+        if (!canPaint() || e.button || stroke || !(cursor = point(e))) return
+        e.preventDefault()
+        screen.focus({preventScroll: true})
+        screen.setPointerCapture(e.pointerId)
+        stroke = {pointer: e.pointerId, cells: new Map()}
+        extend(e)
+    }
+    screen.onpointermove = e => {
+        if (!canPaint()) return
+        if (!stroke) {
+            cursor = point(e)
+            preview()
+        } else if (stroke.pointer === e.pointerId) extend(e)
+    }
+    screen.onpointerleave = () => { if (!stroke) cancelStroke() }
+    screen.onpointercancel = screen.onlostpointercapture = e => {
+        if (stroke?.pointer === e.pointerId) cancelStroke()
+    }
+    screen.onpointerup = e => {
+        if (stroke?.pointer !== e.pointerId) return
+        extend(e)
+        if (!stroke) return
+        const batch = []
+        for (const {x, y} of stroke.cells.values()) if (tile(x, y) !== brush) batch.push(x, y, brush)
+        cancelStroke()
+        if (batch.length) edit(() => w.stroke(Uint8Array.from(batch)))
+    }
+
+    function keyboardCell(code) {
+        if (!canPaint() || stroke) return
+        if (!cursor) cursor = {x: clamp(Math.floor(camera / CELL) + 9, COLUMNS - 1), y: 10}
+        if (code === "Enter") {
+            const here = cursor
+            edit(() => w.stroke(Uint8Array.of(here.x, here.y, brush)))
+            cursor = here
+            preview()
+            return
+        }
+        const dx = Number(code === "ArrowRight") - Number(code === "ArrowLeft")
+        const dy = Number(code === "ArrowDown") - Number(code === "ArrowUp")
+        cursor.x = clamp(cursor.x + dx, COLUMNS - 1)
+        cursor.y = clamp(cursor.y + dy, ROWS - 1)
+        const left = cursor.x * CELL
+        if (left < camera || left + CELL > camera + WIDTH) {
+            follow = false
+            camera = clamp(left - WIDTH / 2, SCROLL)
+            draw()
+        } else preview()
+    }
+
+    function replace(tape) {
+        if (!canEdit()) return
+        cancelStroke()
+        if (!w.record(tape)) {
+            notice("Cannot use those inputs. Both runs are intact.")
+            return
+        }
+        previous = keys[1]
+        refresh()
+    }
+    for (const el of masks) {
+        el.onclick = () => {
+            const next = keys[1].slice()
+            next[tick] ^= Number(el.dataset.bit)
+            replace(next)
+        }
+    }
+    $("previousKeys").onclick = () => replace(previous)
+    $("resetKeys").onclick = () => replace(keys[0])
+
+    function take() {
+        if (side !== 1 || state.status) return
+        stop()
+        cancelStroke()
+        if (!w.take(tick)) {
+            notice("Choose a running boundary to take control.")
+            draw()
+            return
+        }
+        from = tick
+        w.resetClock()
+        side = 2
+        live = true
+        follow = true
+        notice("Use the arrows to move. Press Space or tap Jump.")
+        draw()
+        screen.focus({preventScroll: true})
+    }
+    function finish(keep) {
+        if (!live) return
+        stop()
+        if (!w.finish(keep)) {
+            notice("Unable to keep this take. Discard to return to the trial.")
+            draw()
+            return
+        }
+        if (keep) previous = keys[1]
+        else tick = from
+        side = 1
+        live = false
+        notice(keep ? "Trial recording saved in this workshop." : "Trial restored.")
+        refresh()
+    }
+    $("take").onclick = take
+    $("discard").onclick = () => finish(false)
+    $("keep").onclick = () => finish(true)
+
+    function reflect(mask) {
+        for (const button of pad) button.classList.toggle("held", !!(mask & Number(button.dataset.key)))
+    }
+    function release() {
+        sources.clear()
+        reflect(0)
+        w.release()
+    }
+    function held(source, bit) {
+        if (!live || state.status) return
+        if (bit) sources.set(source, bit)
+        else if (!sources.delete(source)) return
+        let mask = 0
+        for (const value of sources.values()) mask |= value
+        w.sample(mask)
+        reflect(mask)
+        if (!running && bit) toggle()
+    }
+    for (const el of pad) {
+        const bit = Number(el.dataset.key)
+        el.onpointerdown = e => {
+            if (e.button) return
+            e.preventDefault()
+            el.setPointerCapture(e.pointerId)
+            held(e.pointerId, bit)
+        }
+        el.onpointerup = el.onpointercancel = el.onlostpointercapture = e => held(e.pointerId, 0)
+        el.onkeydown = e => {
+            if (!["Enter", "Space"].includes(e.code)) return
+            e.preventDefault()
+            e.stopPropagation()
+            if (!e.repeat) held("pad" + e.code, bit)
+        }
+        el.onblur = () => { held("padEnter", 0); held("padSpace", 0) }
+    }
+    const buttons = {KeyA: 1, ArrowLeft: 1, KeyD: 2, ArrowRight: 2, ArrowUp: 4, KeyW: 4, Space: 4}
+    let tabbing = false
+    window.addEventListener("pointerdown", () => { tabbing = false }, true)
+    window.addEventListener("keydown", e => {
+        if (e.code === "Tab") tabbing = true
+        if (document.querySelector("dialog[open]") || e.altKey) return
+        const code = e.code
+        if (e.ctrlKey || e.metaKey) {
+            if (!["KeyZ", "KeyY"].includes(code) || !canEdit()) return
+            e.preventDefault()
+            $(code === "KeyY" || e.shiftKey ? "redo" : "undo").click()
+            return
+        }
+        if (code === "Space" && tabbing && e.target instanceof HTMLButtonElement) return
+        if (live && buttons[code]) {
+            e.preventDefault()
+            if (!e.repeat) held(code, buttons[code])
+            return
+        }
+        if (e.target === screen && canPaint() && (code.startsWith("Arrow") || code === "Enter")) {
+            e.preventDefault()
+            keyboardCell(code)
+            return
+        }
+        if (code === "Space") e.preventDefault()
+        if (e.repeat && !["Comma", "Period"].includes(code)) return
+        const shortcut = {KeyG: "ghost", KeyH: "boxes", KeyI: "grid", KeyT: "take", KeyP: "play",
+            Comma: "back", Period: "next", Space: "play"}[code]
+        if (shortcut) $(shortcut).click()
+        else if (code === "Escape" && stroke) cancelStroke()
+        else if (code === "Escape" && live) finish(false)
+        else if (code === "Escape" && document.body.classList.contains("expanded")) $("expand").click()
+        else if (/^Digit[0-5]$/.test(code)) choose(Number(code.slice(-1)))
+        else return
+        e.preventDefault()
+    })
+    window.addEventListener("keyup", e => {
+        held(e.code, 0)
+        held("pad" + e.code, 0)
+    })
+    function pause() {
+        stop()
+        cancelStroke()
+        draw()
+    }
+    window.addEventListener("blur", pause)
+    document.addEventListener("visibilitychange", () => { if (document.hidden) pause() })
+
+    function show(id) {
+        pause()
+        $(id).showModal()
+    }
+    for (const button of all("[data-close]")) button.onclick = () => button.closest("dialog").close()
+    $("help").onclick = () => show("guide")
+    $("license").onclick = () => show("notices")
+    $("newMap").onclick = () => {
+        $("seed").value = seed
+        $("seedError").textContent = ""
+        show("create")
+        $("seed").select()
+    }
+    $("roll").onclick = () => {
+        $("seed").value = crypto.getRandomValues(new Uint32Array(1))[0]
+    }
+    $("generate").onclick = () => {
+        const value = $("seed").value
+        if (!seedValid(value) || !w.seed(BigInt(value))) {
+            $("seedError").textContent = "Enter a whole number from 0 to 18446744073709551615."
+            return
+        }
+        $("create").close()
+        side = 1
+        follow = true
+        seed = BigInt(value).toString()
+        tick = 46
+        editingKeys = false
+        brush = 1
+        previous = null
+        flags = 0
+        for (const id of ["grid", "boxes", "ghost"]) pressed($(id), false)
+        notice("")
+        refresh()
+    }
+    $("seed").onkeydown = e => { if (e.code === "Enter") $("generate").click() }
+
+    // The browser may finish reading after the dialog closes or another file wins.
+    const importer = $("importer"), picker = $("file")
+    let read = 0
+    importer.onclose = () => { if (!importer.open) ++read }
+    $("open").onclick = () => {
+        ++read
+        $("importError").textContent = ""
+        show("importer")
+    }
+    function openFile(map) {
+        const token = ++read
+        picker.value = ""
+        picker.accept = map ? ".fwtm" : ".keys,.txt"
+        picker.onchange = async () => {
+            const file = picker.files[0]
+            if (!file) return
+            const current = () => read === token && importer.open
+            const error = map ? "Use a valid 3,636-byte Windpost map. Check available history space."
+                : "Use up to 1,800 digits from 0 to 7, with an optional final line break."
+            try {
+                if (map ? file.size !== MAP_BYTES : file.size > LIMIT + 2) throw new Error(error)
+                const bytes = new Uint8Array(await file.arrayBuffer())
+                if (!current()) return
+                if (!(map ? w.loadMap(bytes) : w.record(bytes))) throw new Error(error)
+            } catch {
+                if (current()) $("importError").textContent = error
+                return
+            }
+            if (!map) previous = keys[1]
+            importer.close()
+            side = 1
+            editingKeys = !map
+            follow = true
+            refresh()
+            notice(map ? "Opened map in Trial." : "Opened recording in Trial.")
+        }
+        picker.click()
+    }
+    $("openMap").onclick = () => openFile(true)
+    $("openKeys").onclick = () => openFile(false)
+    function download(blob, suffix) {
+        if (!blob) {
+            notice("Could not create that file.")
+            return
+        }
+        const link = document.createElement("a")
+        link.href = URL.createObjectURL(blob)
+        link.download = "windpost-" + suffix
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+    }
+    $("save").onclick = () => {
+        $("saveSide").textContent = (side ? "Trial" : "Original") + " · Boundary " + tick
+        show("exporter")
+    }
+    const filename = () => side ? "trial" : "original"
+    $("saveMap").onclick = () => {
+        download(new Blob([maps[side]], {type: "application/octet-stream"}), filename() + ".fwtm")
+        $("exporter").close()
+    }
+    $("saveKeys").onclick = () => {
+        download(new Blob([keys[side], "\n"], {type: "text/plain"}), filename() + ".keys")
+        $("exporter").close()
+    }
+    $("saveImage").onclick = () => {
+        const name = filename() + "-" + tick + ".png"
+        screen.toBlob(blob => download(blob, name))
+        $("exporter").close()
+    }
+    $("savePage").onclick = () => {
+        const project = {seed, side, tick, aMap: base64(maps[0]), aKeys: base64(keys[0]),
+            bMap: base64(maps[1]), bKeys: base64(keys[1])}
+        const html = pack(JSON.parse($("pageSource").textContent), $("wasm").textContent, $("code").textContent, project)
+        download(new Blob([html], {type: "text/html;charset=utf-8"}), "route-" + seed + ".html")
+        $("exporter").close()
+    }
+
+    refresh()
+    $("loading").hidden = true
+    document.querySelector("main").hidden = false
+}
+
+start().catch(error => {
+    $("loading").textContent = "Could not load Windpost. Open an intact workshop in a browser with WebAssembly."
+    console.error(error)
+})
