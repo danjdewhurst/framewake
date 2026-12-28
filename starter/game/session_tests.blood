@@ -199,3 +199,38 @@ test "a malformed cached score cannot replace live state on seek or swap" {
     assert !s.swap() && s.has_spare() && s.current().same(expected)
     assert s.encode() == trial && s.spare_tick == 120
 }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn scrub(mut s: Session) {
+    for _ in 0u64..3 {
+        assert s.seek(0) && s.replay_one()
+        assert s.seek(119) && s.replay_one()
+        assert s.seek(120) && !s.seek(121)
+        assert s.swap() && s.current().ticks() == 119
+        assert s.seek(FINISH) && !s.replay_one()
+        assert s.seek(119) && s.swap() && s.current().ticks() == 120
+    }
+}
+
+test "seek and swap reuse game storage across both flights" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    assert s.seek(119) && s.step(Input { up: true })
+    let .Some(trial) = s.current().checkpoint().resume() else { assert false; return }
+    scrub(mut s)
+    assert s.current().same(trial)
+}
+
+test "a suffix past a loss leaves the live flight intact and the candidate reusable" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0u64..144 { assert s.step(Input {}) }
+    let .Some(loss) = s.current().checkpoint().resume() else { assert false; return }
+    // A normal recording stops at the loss. Force one impossible input.
+    let extra = Sample { input: Input {}, after: framewake.Vec2 {} }
+    assert s.active.record(144, extra) { _ => assert false }
+    assert s.seek(55)
+    let .Some(before) = s.current().checkpoint().resume() else { assert false; return }
+    let recording = s.encode()
+    assert !s.seek(145) && s.current().same(before) && s.encode() == recording
+    assert s.seek(144) && s.current().same(loss)
+    assert s.seek(55) && s.current().same(before)
+}

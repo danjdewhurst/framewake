@@ -6,6 +6,7 @@ priv struct Sample { input: Input, after: framewake.Vec2 }
 /// The live tick is the cursor. Inputs after it are still available for replay.
 pub struct Session {
     priv live: Game
+    priv candidate: Game
     priv active: framewake.Replay<Sample, Checkpoint>
     priv spare: framewake.Replay<Sample, Checkpoint>
     priv spare_tick: u64 = 0
@@ -20,9 +21,13 @@ priv fn recording(g: Game) -> Option<framewake.Replay<Sample, Checkpoint>> {
 
 pub fn Session.new() -> Option<Session> {
     let .Some(live) = Game.new() else { return .None }
+    let candidate = Game.new()?
     let active = recording(live)?
     let spare = recording(live)?
-    .Some(Session { live: move live, active: move active, spare: move spare })
+    .Some(Session {
+        live: move live, candidate: move candidate
+        active: move active, spare: move spare
+    })
 }
 
 pub fn Session.current(s: Session) -> view Game { s.live }
@@ -46,29 +51,30 @@ pub fn Session.ghost(s: Session) -> Option<framewake.Vec2> {
     .Some(s.spare.inputs()[tick-1].after)
 }
 
-priv fn restore(run: framewake.Replay<Sample, Checkpoint>, turn: u64) -> Option<Game> {
-    let window = run.seek(turn)?
-    if window.saved.ticks() != window.start { return .None }
-    let g = window.saved.resume()?
+priv fn restore_into(run: framewake.Replay<Sample, Checkpoint>, turn: u64, mut g: Game) -> bool {
+    let .Some(window) = run.seek(turn) else { return false }
+    if window.saved.ticks() != window.start { return false }
+    let .Some(origin) = run.seek(0) else { return false }
+    if !window.saved.resume_into(origin.saved, mut g) { return false }
     for sample in window.inputs {
-        if !g.step(sample.input) { return .None }
+        if !g.step(sample.input) { return false }
     }
-    .Some(move g)
+    true
 }
 
 pub fn Session.seek(mut s: Session, turn: u64) -> bool {
-    let .Some(g) = restore(s.active, turn) else { return false }
-    s.live = move g
+    if !restore_into(s.active, turn, mut s.candidate) { return false }
+    std.mem.swap(mut s.live, mut s.candidate)
     true
 }
 
 /// Each flight remembers where you left it.
 pub fn Session.swap(mut s: Session) -> bool {
     if !s.has_spare() { return false }
-    let .Some(g) = restore(s.spare, s.spare_tick) else { return false }
+    if !restore_into(s.spare, s.spare_tick, mut s.candidate) { return false }
     s.spare_tick = s.live.ticks()
     std.mem.swap(mut s.active, mut s.spare)
-    s.live = move g
+    std.mem.swap(mut s.live, mut s.candidate)
     true
 }
 
