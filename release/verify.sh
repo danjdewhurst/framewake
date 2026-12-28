@@ -59,7 +59,8 @@ if ! cmp "$tmp/fall.fwmr" "$pkg/fall.fwmr"; then
     echo "Motion recording differs from the original fall" >&2
     exit 1
 fi
-timeout 60 python3 -B example/terrain_test.py "$pkg/motion"
+# The CLI checks use assertions, even when the caller sets PYTHONOPTIMIZE.
+timeout 60 python3 -E -B example/terrain_test.py "$pkg/motion"
 
 # Rebuild with the packaged modules. Check startup scripts, styles and notices too.
 mkdir -p "$tmp/site/target"
