@@ -59,6 +59,22 @@ test "tile history preserves map and redo after late invalid edits, no-ops and o
     assert h.undo() && !h.undo() && h.redo() && !h.redo()
 }
 
+test "tile history replaces redo without losing an earlier group" {
+    let .Some(m) = TileMap.new(2, 1, xy(1, 1), Vec2 {}, 2) else { assert false; return }
+    let .Some(h) = TileHistory.new(move m, 3) else { assert false; return }
+    let a = TileEdit { at: Vec2 {}, tile: Tile { frame: 1 } }
+    let b = TileEdit { at: xy(1, 0), tile: Tile { frame: 2 } }
+    assert h.paint([a]) && h.paint([b]) && h.paint([a, b])
+    assert h.undo() && h.can_redo() && h.can_undo()
+    assert h.paint([a]) && h.can_redo()
+    let clear = TileEdit { at: a.at, tile: Tile {} }
+    assert h.paint([b, clear]) && !h.can_redo() && h.remaining() == 0
+    assert h.undo() && h.map().get(a.at) == .Some(a.tile) && h.map().get(b.at) == .Some(Tile {})
+    assert h.undo() && h.map().get(a.at) == .Some(Tile {}) && !h.can_undo()
+    assert h.redo() && h.redo() && !h.can_redo()
+    assert h.map().get(a.at) == .Some(Tile {}) && h.map().get(b.at) == .Some(b.tile)
+}
+
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 fn tile_history_cycle(mut h: TileHistory, brush: [TileEdit]) {
     assert h.paint(brush[..1]) && h.undo() && h.can_redo()
