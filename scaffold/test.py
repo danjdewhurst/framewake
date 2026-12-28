@@ -19,7 +19,8 @@ class Scaffold(unittest.TestCase):
 
     def test_source_inventory(self):
         root = HERE.parent
-        sources = {line.split()[0] for line in (HERE / "files.txt").read_text().splitlines()}
+        sources = dict(line.split() for line in (HERE / "files.txt").read_text().splitlines())
+        self.assertEqual(sources.get("studio/bundle.mjs"), "vendor/studio/bundle.mjs")
         for package in ("engine", "desktop", "draw", "sound"):
             for source in (root / package).glob("*.blood"):
                 if not source.name.endswith("_tests.blood"):
@@ -124,6 +125,15 @@ class Scaffold(unittest.TestCase):
             ["blood", "run", "headless.main", "--release"], cwd=project, env=env, timeout=180)
         self.assertIn(b"First difference at tick 91.", report)
         self.assertIn(b"Status.Won, score 12/12", report)
+
+        if shutil.which("wasm-ld") and shutil.which("node"):
+            env["BLOOD_WASM_LD"] = shutil.which("wasm-ld")
+            (project / "target").mkdir(exist_ok=True)
+            subprocess.run(["blood", "build", "firefly_web", "--target", "wasm32-unknown-unknown",
+                            "--emit", "cdylib", "--release", "-o", "target/firefly.wasm"],
+                           cwd=project, env=env, timeout=180, check=True)
+            for command in ("build.mjs", "build_test.mjs"):
+                subprocess.run(["node", "web/" + command], cwd=project, env=env, timeout=60, check=True)
 
 
 if __name__ == "__main__":
