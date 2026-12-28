@@ -159,6 +159,12 @@ rule. Its explanation must report just the recorded observations. The
 replay has no step at boundary 125. When the edited build reads the stock
 recording, the squared distance is 144 and the lantern stays dark.
 
+Changing input 123 of the download to Up delays the win from 124 to 126
+in the current game. The generated demo must keep the two remaining
+Right inputs. Its output must match a retry with Up, Right, Right from
+boundary 123 byte for byte. An edit at 124 must fail without writing a
+recording because the unedited replay has already won.
+
 The headless demo and SDL player must reproduce the original 124-tick
 route by taking control of the longer recording at boundary 123 and
 moving right. A second SDL check uses a detour with a different prefix

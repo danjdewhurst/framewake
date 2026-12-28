@@ -386,9 +386,20 @@ for root, expected in zip(sys.argv[1:], (firefly, windpost, minimal)):
 PY
 (
     cp -R "$tmp/fresh pond" "$tmp/far pond"
-    cd "$tmp/fresh pond"
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/pond-cache"
     unset BLOOD_CPU
+    # Check the supplied file before using its final controls in an edit.
+    # Different inputs can produce identical positions after the replay wins.
+    cd "$tmp/far pond"
+    sed -i 's/x: 280, y: 48/x: 284, y: 48/; s/DEMO_TICKS: u64 = 124/DEMO_TICKS: u64 = 126/' game/game.blood
+    blood build demo.main --release -o "$tmp/far-demo"
+    timeout 15 "$tmp/far-demo" --record > "$tmp/far-lantern.mote"
+    if ! cmp "$tmp/far-lantern.mote" "$out/far-lantern.mote"; then
+        echo "Mote recording differs from the far lantern demo" >&2
+        exit 1
+    fi
+
+    cd "$tmp/fresh pond"
     mkdir target
     BLOOD_WASM_LD="$(command -v wasm-ld)" blood build moteweb \
         --target wasm32-unknown-unknown --emit cdylib --release -o target/mote.wasm
@@ -401,6 +412,14 @@ PY
     timeout 15 "$tmp/demo" | grep -Fx 'All lamps lit at tick 124. Replay from tick 120 matched the final state.'
     timeout 15 "$tmp/demo" --record > "$tmp/pond.mote"
     timeout 15 "$tmp/demo" --retry "$out/far-lantern.mote" 123 right | cmp "$tmp/pond.mote" -
+    # Turning before today's win keeps both remaining controls from the download.
+    timeout 15 "$tmp/demo" --replace "$out/far-lantern.mote" 123 up > "$tmp/turn.mote"
+    timeout 15 "$tmp/demo" --retry "$out/far-lantern.mote" 123 up right right | cmp "$tmp/turn.mote" -
+    if timeout 15 "$tmp/demo" --replace "$out/far-lantern.mote" 124 up > "$tmp/rejected.mote" 2> "$tmp/error"; then
+        exit 1
+    fi
+    test ! -s "$tmp/rejected.mote"
+    grep -q 'input 124 is unreachable because replay ended at boundary 124' "$tmp/error"
     # The demo also wins at 124 from a fresh start. Give SDL a distinct
     # prefix and a final input that it must replace at boundary 123.
     timeout 15 "$tmp/demo" --retry "$tmp/pond.mote" 120 up-right right down-right up-right > "$tmp/detour.mote"
@@ -413,11 +432,11 @@ PY
     timeout 15 "$tmp/demo" --retry "$tmp/pond.mote" 0 up right up right > "$tmp/high.mote"
     timeout 15 "$tmp/demo" --retry "$tmp/pond.mote" 0 right up right up > "$tmp/low.mote"
     node --input-type=module - "$tmp/demo" "$out/far-lantern.mote" "$tmp/pond.mote" \
-        "$tmp/high.mote" "$tmp/low.mote" <<'JS'
+        "$tmp/high.mote" "$tmp/low.mote" "$tmp/turn.mote" <<'JS'
 import assert from "node:assert/strict"
 import {execFileSync} from "node:child_process"
 
-const [, , demo, file, pond, high, low] = process.argv
+const [, , demo, file, pond, high, low, turn] = process.argv
 function read(...args) {
     return JSON.parse(execFileSync(demo, args, {timeout: 15000}))
 }
@@ -435,6 +454,20 @@ const pondState = {...farState, lit: 7}
 const start = {state: {tick: 0, x: 24, y: 132, lit: 0}, input: null}
 const buttons = {left: false, right: true, up: false, down: false}
 const beyond = {state: {tick: 125, x: 274, y: 48, lit: 3}, input: buttons}
+assert.equal(read("--diff", pond, turn).equal, false)
+assert.deepEqual(read("--diff", file, turn), {
+    equal: false, left_end: 126, right_end: 126, common_through: 126,
+    shared_boundaries: 127, unmatched_left: 0, unmatched_right: 0,
+    state: {first: 124, field: "x", last: 126, count: 3,
+        left: farState, right: {tick: 124, x: 270, y: 46, lit: 3}},
+    input: {first: 124, last: 124, count: 1,
+        left: buttons, right: {...buttons, right: false, up: true}},
+})
+for (const [tick, x, lit] of [[125, 272, 3], [126, 274, 7]]) {
+    assert.deepEqual(read("--diff-at", file, turn, String(tick)).right, {
+        state: {tick, x, y: 46, lit}, input: buttons,
+    })
+}
 for (const [a, b, left, right, extraA, extraB] of [
     [file, pond, farState, pondState, 2, 0],
     [pond, file, pondState, farState, 0, 2],
@@ -491,10 +524,6 @@ assert.equal(past.replay, null)
 assert.equal(past.step, null)
 JS
 
-    # The report alone cannot distinguish different inputs after the replay wins.
-    cd "$tmp/far pond"
-    sed -i 's/x: 280, y: 48/x: 284, y: 48/; s/DEMO_TICKS: u64 = 124/DEMO_TICKS: u64 = 126/' game/game.blood
-    blood build demo.main --release -o "$tmp/far-demo"
     timeout 15 "$tmp/far-demo" --explain "$tmp/pond.mote" 124 > "$tmp/miss.json"
     node --input-type=module - "$tmp/miss.json" <<'JS'
 import assert from "node:assert/strict"
@@ -506,11 +535,6 @@ assert.deepEqual(miss.replay, {tick: 124, x: 272, y: 48, lit: 3, won: false})
 assert.deepEqual(miss.step.lamps[2], {id: 2, centre: {x: 284, y: 48},
     distance_squared: 144, threshold_squared: 64, lit_this_step: false})
 JS
-    timeout 15 "$tmp/far-demo" --record > "$tmp/far-lantern.mote"
-    if ! cmp "$tmp/far-lantern.mote" "$out/far-lantern.mote"; then
-        echo "Mote recording differs from the far lantern demo" >&2
-        exit 1
-    fi
 )
 (
     cd "$tmp/fresh project"
