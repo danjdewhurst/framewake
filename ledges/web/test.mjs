@@ -6,7 +6,7 @@ import {createLedgeTrial} from "./engine.mjs"
 
 const wasm = readFileSync("target/ledges.wasm")
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
-const {compare, terrain} = await createLedgeTrial(wasm)
+const compare = await createLedgeTrial(wasm)
 const demo = process.argv[2] ?? "target/ledges"
 // Check both the raw bytes that cross the ABI and the browser's serialized report.
 const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
@@ -28,11 +28,11 @@ assert.match(summary[1], /^First difference at boundary 12 /)
 assert.match(summary[4], /matched all 23 boundaries/)
 
 for (const bad of [-1, 1.5, 7.2, 2 ** 32 + 12, 0, 29, "12", true, 12n, null, Infinity, NaN]) {
-    assert.throws(() => terrain(bad), RangeError)
+    assert.throws(() => compare.terrain(bad), RangeError)
     assert.throws(() => compare(bad, 12), RangeError)
     assert.throws(() => compare(28, bad), RangeError)
 }
-assert.throws(() => terrain(13, 12), RangeError)
+assert.throws(() => compare.terrain(13, 12), RangeError)
 assert.throws(() => compare(13), RangeError)
 assert.throws(() => compare(13, 12, 99), RangeError)
 assert.throws(() => compare(13, 6), RangeError)
@@ -43,7 +43,7 @@ for (const args of [[], ["0"], ["29"], ["-1"], ["13", "12"], ["4294967309"], ["1
     assert.equal(r.stdout.length, 0)
 }
 for (let width = 1; width <= 28; width++) {
-    const bytes = terrain(width)
+    const bytes = compare.terrain(width)
     compare(28, 18)
     const map = Buffer.from(bytes)
     assert.ok(map.equals(execFileSync(demo, ["--map", String(width)], {timeout: 5000})))

@@ -94,7 +94,7 @@ function explain(data, n) {
     return ["B is in the air", "The first change was at boundary " + first + ". Inspect movement to compare the two positions and velocities."]
 }
 
-function openLab({compare, terrain}) {
+function openLab(compare) {
     const draw = shoreView()
     const lanes = [describeLane("original", "Original", "A", draw), describeLane("trial", "Trial", "B", draw)]
     const markers = Array.from({length: 23}, () => get("marks").appendChild(document.createElement("i")))
@@ -205,7 +205,7 @@ function openLab({compare, terrain}) {
     get("save").onclick = () => save("ledges-" + data.ledge.width + "-" + data.press + ".json",
         "application/json", () => JSON.stringify(data) + "\n")
     get("map").onclick = () => save("ledges-" + data.ledge.width + ".fwtm",
-        "application/octet-stream", () => terrain(data.ledge.width))
+        "application/octet-stream", () => compare.terrain(data.ledge.width))
     get("reset").onclick = () => {
         inspect = false
         get("boxes").setAttribute("aria-pressed", "false")

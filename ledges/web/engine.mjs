@@ -34,5 +34,7 @@ export async function createLedgeTrial(wasm) {
         // A later comparison reuses this buffer, so give the caller an owned copy.
         return new Uint8Array(api.memory.buffer, address, length).slice()
     }
-    return {compare, terrain}
+    // Keep the original await createLedgeTrial(wasm) callable.
+    compare.terrain = terrain
+    return compare
 }
