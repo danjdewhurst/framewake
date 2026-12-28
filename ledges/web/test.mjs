@@ -1,6 +1,7 @@
 // From the repository root, after building target/ledges.wasm and target/ledges.
 import assert from "node:assert/strict"
 import {execFileSync, spawnSync} from "node:child_process"
+import {createHash} from "node:crypto"
 import {readFileSync} from "node:fs"
 import {createLedgeTrial} from "./engine.mjs"
 import {checkRetries} from "./retry_test.mjs"
@@ -66,12 +67,16 @@ for (const args of [["0", "12"], ["29", "12"], ["13", "6"], ["13", "19"], ["-1",
 }
 
 // Keep the native line intact. This also checks the JSON file downloaded by the page.
+// Freeze the 336 compact downloads from the published v0.32.0 ledges.html,
+// in press-major order with one newline after each JSON document.
+const previous = createHash("sha256")
 let comparisons = 0, largest = 0
 for (let press = 7; press <= 18; press++) {
     const reference = compare(1, press).original
     for (let width = 1; width <= 28; width++) {
         const data = compare(width, press)
         const expected = execFileSync(demo, ["--json", String(width), String(press)], {timeout: 5000})
+        previous.update(expected)
         assert.deepEqual(compare.reopen(expected), data)
         const length = api.ledge_compare(width, press, address, capacity)
         assert.equal(length, expected.length - 1)
@@ -98,6 +103,7 @@ for (let press = 7; press <= 18; press++) {
         comparisons++
     }
 }
+assert.equal(previous.digest("hex"), "47e59d8d821dc30e8f093e0edbbaa2074eca9656e8c13313134680d5159f5a94")
 checkRetries(compare, demo)
 assert.equal(JSON.stringify(first), initial)
 assert.deepEqual(compare(28, 12), first)

@@ -49,13 +49,22 @@ export function checkRetries(compare, demo) {
         rejects("--reopen", join(dir, "missing"))
         rejects("--reopen", dir)
         rejects("--retry", source, "buffer")
+        // Surround a valid report with allowed whitespace. Only the final
+        // byte makes the second file invalid.
+        const compact = file(compare(13, 11))
+        const padded = Buffer.concat([compact, Buffer.alloc(16384 - compact.length, 32)])
+        writeFileSync(source, padded)
+        assert.deepEqual(run("--reopen", source), compact)
+        assert.deepEqual(file(compare.reopen(padded)), compact)
+        assert.deepEqual(run("--retry", source, "buffer", "1"), file(compare.retry(padded, "buffer", 1)))
+        const oversized = Buffer.concat([padded, Buffer.from(" ")])
         const badPose = compare(13, 13)
         badPose.original.boundaries[9].velocity.x++
         const badEvidence = compare.retry(file(compare(13, 13)), "grace", 1)
         badEvidence.different--
         const badVersion = {...badEvidence, different: badEvidence.different + 1, jump_rule: 2}
         for (const bytes of [file(badPose), file(badEvidence), file(badVersion),
-                             Buffer.from([255]), Buffer.alloc(0), Buffer.alloc(16385, 32),
+                             Buffer.from([255]), Buffer.alloc(0), oversized,
                              Buffer.from("{}"), file(compare(13, 12)).subarray(0, 1000)]) {
             writeFileSync(source, bytes)
             rejects("--reopen", source)
