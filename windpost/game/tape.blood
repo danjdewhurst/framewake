@@ -25,7 +25,7 @@ pub fn decode(bytes: [u8]) -> Option<Vec<framewake.Buttons>> {
     let inputs: Vec<framewake.Buttons> = Vec.with_capacity(n)
     for c in bytes[..n] {
         if c < 48 { return .None }
-        let .Some(keys) = framewake.Buttons.from_mask(c - 48) else { return .None }
+        let .Some(keys) = framewake.Buttons.from_mask(c.to_u64() - 48) else { return .None }
         inputs.push(keys)
     }
     .Some(move inputs)

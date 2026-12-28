@@ -60,6 +60,24 @@ pub fn record(id: u64, bytes: [u8]) -> bool {
     }
 }
 
+// The editor, like post input, replaces existing samples only. Validate
+// the entire batch before replaying so a later error cannot lose a take.
+@export("post_revise")
+pub fn revise(id: u64, pairs: [u32]) -> bool {
+    if pairs.len == 0 || pairs.len % 2 != 0 || pairs.len / 2 > windpost.LIMIT { return false }
+    edit(id) { work =>
+        let changes: Vec<framewake.ButtonEdit> = Vec.with_capacity(pairs.len / 2)
+        for i in 0u64..(pairs.len / 2) {
+            let tick = pairs[2*i].to_u64()
+            if tick >= work.inputs().len { return false }
+            let .Some(buttons) = framewake.Buttons.from_mask(pairs[2*i+1].to_u64()) else { return false }
+            changes.push(.Set { tick, buttons })
+        }
+        let .Some(tape) = framewake.edited_buttons(work.inputs(), changes, windpost.LIMIT) else { return false }
+        work.record(tape)
+    }
+}
+
 @export("post_stroke")
 pub fn stroke(id: u64, triples: [u8]) -> bool {
     if triples.len % 3 != 0 || triples.len / 3 > windpost.BRUSH_LIMIT { return false }
@@ -99,9 +117,9 @@ priv fn with_take(id: u64, f: |mut windpost.Take| -> bool) -> bool {
 
 @export("post_sample")
 pub fn sample(id: u64, held: u32) -> bool {
-    if held > 7 { return false }
+    let .Some(buttons) = framewake.Buttons.from_mask(held.to_u64()) else { return false }
     with_take(id) { t =>
-        t.sample(framewake.Buttons { left: held & 1 != 0, right: held & 2 != 0, jump: held & 4 != 0 })
+        t.sample(buttons)
         true
     }
 }
@@ -220,10 +238,7 @@ pub fn state(id: u64, side: u32, at: u32, mut out: [i32]) -> bool {
         out[13] = run.stamps().len.to_i32()
         out[14] = status(p.status)
         out[15] = -1
-        if tick < inputs.len {
-            let b = inputs[tick]
-            out[15] = bit(b.left) + 2*bit(b.right) + 4*bit(b.jump)
-        }
+        if tick < inputs.len { out[15] = inputs[tick].mask().to_i32() }
         out[16] = postscene.follow(p.at)
         out[17] = postscene.cues(run, tick).to_i32()
         out[18] = s.work.original().end().to_i32()

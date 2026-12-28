@@ -33,6 +33,9 @@ test "short browser buffers and invalid data leave prior output alone" {
     assert frame(bytes, [0], 0, 0, mut pixels) == -1 && pixels[0] == 19
     let rows = Vec.filled<i32>(1 + 342*STRIDE, 0)
     assert simulate(bytes, mut rows) == 342
+    for mask in [8u32, 255, 256, 262, std.u32.MAX] {
+        assert step(bytes, rows[1..1+STRIDE], mask, mut pose) == -1 && pose == Vec.filled<i32>(STRIDE, 23)
+    }
     assert frame(bytes, rows[1..1+STRIDE], 0, -1, mut pixels) == -1 && pixels[0] == 19
     assert frame(bytes, rows[1..1+STRIDE], 0, 16_385, mut pixels) == -1 && pixels[0] == 19
 }

@@ -9,7 +9,8 @@ pub fn Buttons.mask(keys: Buttons) -> u8 {
     bits
 }
 
-pub fn Buttons.from_mask(mask: u8) -> Option<Buttons> {
+/// Accept a wide input so invalid file or host values cannot wrap into a byte.
+pub fn Buttons.from_mask(mask: u64) -> Option<Buttons> {
     if mask > 7 { return .None }
     .Some(Buttons { left: (mask & 1) != 0, right: (mask & 2) != 0, jump: (mask & 4) != 0 })
 }

@@ -226,12 +226,7 @@ async function start() {
             heading = "Jump earlier"
             task = "Move the first jump from tick 51 to tick 49. Keep every tile in place."
             label = "Move jump to 49"
-            action = () => {
-                const next = demo.slice()
-                next[49] = 54
-                next[51] = 50
-                replace(next)
-            }
+            action = () => changeInputs(() => w.revise(49, 6, 51, 2))
         } else if (!editingKeys && !tile(9, 10) && demoKeys && state.trialStatus === 2 && state.trialEnd === 60) {
             heading = "Repair the ledge"
             task = "The courier falls before the jump. Paint grass in the marked square to extend the island."
@@ -587,24 +582,20 @@ async function start() {
         } else preview()
     }
 
-    function replace(tape) {
+    function changeInputs(apply) {
         if (!canEdit()) return
         cancelStroke()
-        if (!w.record(tape)) {
+        if (!apply()) {
             notice("Cannot use those inputs. Both runs are intact.")
             return
         }
         refresh(true)
     }
     for (const el of masks) {
-        el.onclick = () => {
-            const next = keys[1].slice()
-            next[tick] ^= Number(el.dataset.bit)
-            replace(next)
-        }
+        el.onclick = () => changeInputs(() => w.revise(tick, state.input ^ Number(el.dataset.bit)))
     }
-    $("previousKeys").onclick = () => replace(previous)
-    $("resetKeys").onclick = () => replace(keys[0])
+    $("previousKeys").onclick = () => changeInputs(() => w.record(previous))
+    $("resetKeys").onclick = () => changeInputs(() => w.record(keys[0]))
 
     function take() {
         if (side !== 1 || state.status) return

@@ -81,8 +81,8 @@ priv fn apply_edit(mut doc: Document, row: [i32]) -> bool {
         else { return false }
         return valid_rules(doc.rules)
     } else if op == 8 {
-        if row.len() != 3 || row[2] > std.u8.MAX.to_i32() { return false }
-        let .Some(buttons) = framewake.Buttons.from_mask(row[2].to_u8()) else { return false }
+        if row.len() != 3 { return false }
+        let .Some(buttons) = framewake.Buttons.from_mask(row[2].to_u64()) else { return false }
         let edit = framewake.ButtonEdit.Set { tick: index, buttons }
         return edit.apply(mut doc.inputs, 36_000)
     } else if op == 9 {
