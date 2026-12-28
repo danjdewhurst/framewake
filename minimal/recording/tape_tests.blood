@@ -134,3 +134,13 @@ test "explanations use the replay prefix even when no historical positions match
     assert t.explain(t.end() + 1) is .None && t.explain(std.u64.MAX) is .None
     assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
 }
+
+test "MOTR requires one tick per input and ends at all lamps even under edited rules" {
+    let after = mote.start()
+    assert !valid_transition(0, 0, after)
+    after.tick = 2
+    assert !valid_transition(0, 0, after)
+    after.lit = ALL_LIT
+    assert valid_transition(1, 0, after)
+    assert !valid_transition(1, ALL_LIT, after)
+}

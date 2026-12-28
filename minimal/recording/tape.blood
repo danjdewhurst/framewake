@@ -50,11 +50,15 @@ priv fn valid(s: mote.State) -> bool {
     s.lit <= ALL_LIT
 }
 
+// The file counts inputs independently of the game's tick and win rules.
+priv fn valid_transition(index: u64, prior_lit: u64, after: mote.State) -> bool {
+    index < LIMIT && prior_lit != ALL_LIT && after.tick == index + 1 && valid(after)
+}
+
 /// Record the resolved input and observation only after a successful step.
 /// A full tape keeps its complete prefix, even if play continues.
 pub fn Tape.record(mut t: Tape, input: mote.Input, after: mote.State) -> bool {
-    if t.end() == LIMIT || after.tick != t.end() + 1 ||
-        t.current().lit == ALL_LIT || !valid(after) { return false }
+    if !valid_transition(t.end(), t.current().lit, after) { return false }
     t.ticks.push(Tick { input, after })
     true
 }
@@ -148,14 +152,15 @@ pub fn Tape.explain(t: Tape, boundary: u64) -> Option<Explanation> {
         original_before: t.at(prior), original, input: .Some(input)
         replay_before: .None, step: .None, replay: .None
     }
-    for tick in t.ticks[..prior] {
+    for i in 0u64..prior {
         if state.won() { return .Some(report) }
-        if !state.step(tick.input) || !valid(state) { return .None }
+        let lit = state.lit
+        if !state.step(t.ticks[i].input) || !valid_transition(i, lit, state) { return .None }
     }
     report.replay_before = .Some(state)
     if !state.won() {
         let step = state.trace(input)?
-        if !valid(step.result) { return .None }
+        if !valid_transition(prior, state.lit, step.result) { return .None }
         report.step = .Some(step)
         report.replay = .Some(step.result)
     }
