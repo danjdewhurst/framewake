@@ -74,12 +74,17 @@ fn Player.event(mut p: Player, scan: i32) -> bool {
         p.clock = framewake.Clock {}
     } else if p.playback() { return true }
     else if scan == 29 || scan == 27 || scan == 21 || scan == 80 || scan == 79 {
-        if scan == 29 || scan == 80 { // Z or Left
-            let tick = p.flight.current().ticks()
+        let tick = p.flight.current().ticks()
+        // Pressing against either end can pause play, but it does not
+        // start a new timeline. Keep any unused part of the last batch.
+        let at_limit = ((scan == 29 || scan == 80) && tick == 0) || (scan == 79 && tick == p.flight.end())
+        if at_limit {
+            if p.paused { return true }
+        } else if scan == 29 || scan == 80 { // Z or Left
             let back = if scan == 29 { 60u64 } else { 1 }
             if !p.flight.seek(tick - std.num.min(tick, back)) { return false }
         } else if scan == 79 { // Right follows only the recorded future.
-            if p.flight.current().ticks() < p.flight.end() && !p.follow() { return false }
+            if !p.follow() { return false }
         } else if scan == 27 { // X
             if !p.flight.has_spare() { return true }
             if !p.flight.swap() { return false }
@@ -88,7 +93,7 @@ fn Player.event(mut p: Player, scan: i32) -> bool {
             p.flight = move fresh
         }
         p.paused = scan != 21
-        p.clock = framewake.Clock {}
+        if !at_limit { p.clock = framewake.Clock {} }
     } else {
         if !p.paused { p.actions.event(p.bindings, std.i32.abs(scan), scan > 0) }
         return true

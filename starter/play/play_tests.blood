@@ -124,6 +124,23 @@ test "show collision boxes in a still with a validated resume tick" {
     }
 }
 
+test "stepping against the recording limits preserves pending ticks until a move" {
+    let .Some(flight) = game.Session.new() else { assert false; return }
+    let p = Player.new(move flight, .Live)
+    assert p.due(0) == 0 && p.due(125) == 4
+    for _ in 0..4 { assert p.tick() }
+    assert p.event(19) && p.event(79) && p.paused
+    assert p.event(19) && p.due(900) == 3
+    for _ in 0..3 { assert p.tick() }
+    assert p.due(9) == 1 && p.tick()
+    assert p.due(120) == 4
+    for _ in 0..4 { assert p.tick() }
+    assert p.event(29) && p.paused
+    assert p.event(19) && p.due(0) == 0 && p.due(9) == 0
+    assert p.event(80) && p.paused && p.event(29)
+    assert p.event(19) && p.due(0) == 0 && p.due(8) == 1
+}
+
 test "break requires one known filter and an interactive flight" {
     assert options(["--break"]) is .None
     assert options(["--break", ""]) is .None

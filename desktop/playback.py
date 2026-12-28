@@ -83,7 +83,8 @@ def breakpoints(folder, run):
 
     # Frame 14 owes four ticks. Stop after three, clear pending audio and
     # take just the remaining tick when P resumes without new elapsed time.
-    for events, count in (("20:41,", 55), ("20:19,21:41,", 56)):
+    for events, count in (("20:41,", 55), ("20:19,21:41,", 56),
+                          ("19:79,20:19,21:41,", 56)):  # Right at the end changes nothing.
         result, pcm, clears = run(15, "--break", "pickup", "--record", phase=14,
                                   events=events, reports=pickup)
         assert json.loads(result) == {"firefly": 1, "inputs": "." * count}
