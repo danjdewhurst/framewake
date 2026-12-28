@@ -19,29 +19,62 @@ pub fn MovementRun.traces(run: MovementRun) -> [MovementTrace] { run.traces.view
 /// then carry them through each step, including upward crossings of ledges.
 pub fn MovementRun.record(map: TileMap, start: Vec2, size: Vec2, rules: Movement,
                           inputs: [Buttons]) -> Option<MovementRun> {
-    if inputs.len > 36000 || !valid_movement(rules) { return .None }
+    let writer = start_movement_run(map, start, size, rules, inputs.len)?
+    for buttons in inputs { advance_movement_run(mut writer, map, buttons)? }
+    .Some(move writer.run)
+}
+
+priv const MAX_MOVEMENT_TICKS: u64 = 36000
+
+// Share the production tick with the archive reader. A mismatched recording
+// can stop at the first differing pose without constructing the rest of the run.
+priv struct MovementWriter {
+    world: World
+    runner: Entity
+    size: Vec2
+    rules: Movement
+    run: MovementRun
+}
+
+priv fn start_movement_run(map: TileMap, start: Vec2, size: Vec2, rules: Movement,
+                           ticks: u64) -> Option<MovementWriter> {
+    if ticks > MAX_MOVEMENT_TICKS || !valid_movement(rules) { return .None }
     let control = Controller.start_tiles(start, size, map)?
     let world = World.new(1)
     let runner = world.spawn(start, .Some(Vec2 {}))?
-    let tape = inputs.to_vec()
-    let poses: Vec<MovementPose> = Vec.with_capacity(inputs.len + 1)
-    let traces: Vec<MovementTrace> = Vec.with_capacity(inputs.len)
-    poses.push(MovementPose { at: start, control })
-    for buttons in tape {
-        let at = world.position(runner)?
-        let trace = control.trace_tiles(at, size, map, rules, buttons)?
-        let next = trace.next
-        let jump: JumpSource = if !next.jumped { .None } else if buttons.jump { .Press } else { .Buffer }
-        if trace.jump != jump { return .None }
-        if !world.set_velocity(runner, .Some(next.motion.velocity)) { return .None }
-        world.step()
-        let after = world.position(runner)?
-        if after != at.plus(trace.next.motion.velocity) { return .None }
-        control = next
-        poses.push(MovementPose { at: after, control })
-        traces.push(trace)
+    let run = MovementRun {
+        inputs: Vec.with_capacity(ticks)
+        poses: Vec.with_capacity(ticks + 1)
+        traces: Vec.with_capacity(ticks)
     }
-    .Some(MovementRun { inputs: move tape, poses: move poses, traces: move traces })
+    run.poses.push(MovementPose { at: start, control })
+    .Some(MovementWriter { world: move world, runner, size, rules, run: move run })
+}
+
+priv fn advance_movement_run(mut w: MovementWriter, map: TileMap,
+                             buttons: Buttons) -> Option<MovementPose> {
+    let i = w.run.inputs.len()
+    let current = w.run.poses[i]
+    let at = current.at
+    // The map, size and rules stay fixed for the entire run. A repeated
+    // state and command produce the same trace, even for a very large body.
+    let trace = if i > 0 && w.run.inputs[i - 1] == buttons && w.run.poses[i - 1] == current {
+        w.run.traces[i - 1]
+    } else {
+        current.control.trace_tiles(at, w.size, map, w.rules, buttons)?
+    }
+    let next = trace.next
+    let jump: JumpSource = if !next.jumped { .None } else if buttons.jump { .Press } else { .Buffer }
+    if trace.jump != jump { return .None }
+    if !w.world.set_velocity(w.runner, .Some(next.motion.velocity)) { return .None }
+    w.world.step()
+    let after = w.world.position(w.runner)?
+    if after != at.plus(next.motion.velocity) { return .None }
+    let pose = MovementPose { at: after, control: next }
+    w.run.inputs.push(buttons)
+    w.run.poses.push(pose)
+    w.run.traces.push(trace)
+    .Some(pose)
 }
 
 /// Field order for the first difference, including contacts and jump windows.

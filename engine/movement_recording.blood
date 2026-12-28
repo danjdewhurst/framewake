@@ -1,0 +1,133 @@
+namespace framewake
+
+priv const MAX_MAP_BYTES: u64 = 36 + 3 * 65536
+
+/// Header, largest FWTM, spawn pose, then one input and pose per tick.
+pub const MOVEMENT_RECORDING_LIMIT: u64 = 52 + MAX_MAP_BYTES + 25 + 26 * MAX_MOVEMENT_TICKS
+
+pub struct MovementRecording {
+    priv terrain: TileMap
+    priv body: Vec2
+    priv settings: Movement
+    priv history: MovementRun
+}
+
+pub fn MovementRecording.map(r: MovementRecording) -> view TileMap { r.terrain }
+pub fn MovementRecording.run(r: MovementRecording) -> view MovementRun { r.history }
+pub fn MovementRecording.size(r: MovementRecording) -> Vec2 { r.body }
+pub fn MovementRecording.rules(r: MovementRecording) -> Movement { r.settings }
+
+pub fn MovementRecording.record(map: TileMap, start: Vec2, size: Vec2, rules: Movement,
+                                inputs: [Buttons]) -> Option<MovementRecording> {
+    let history = MovementRun.record(map, start, size, rules, inputs)?
+    .Some(MovementRecording { terrain: map.fork(), body: size, settings: rules, history: move history })
+}
+
+/// Replay from rest on the original terrain. Keep both runs independent.
+pub fn MovementRecording.retry(r: MovementRecording, rules: Movement) -> Option<MovementRecording> {
+    MovementRecording.record(r.terrain, r.history.poses()[0].at, r.body, rules, r.history.inputs())
+}
+
+/// FWMR v1, little endian. Magic, u32 version, u32 map bytes, u32 ticks,
+/// start and size (i32 pairs), i32 speed, gravity and jump speed, u32 grace
+/// and buffer. Append FWTM, one Buttons mask per tick, then all boundaries
+/// from spawn through the end. Each pose stores position and velocity (i32
+/// pairs), u32 grace and pending, then grounded, ceiling, wall and jumped
+/// in bits 0..3 of one byte. Traces are recomputed on verification.
+pub fn MovementRecording.serialize(r: MovementRecording) -> Vec<u8> {
+    let map = r.terrain.serialize()
+    let inputs = r.history.inputs()
+    let poses = r.history.poses()
+    let out: Vec<u8> = Vec.filled(52 + map.len() + inputs.len + 25 * poses.len, 0)
+    out.clear()
+    out.append_copy(b"FWMR")
+    out.push_u32_le(1)
+    out.push_u32_le(map.len().to_u32())
+    out.push_u32_le(inputs.len.to_u32())
+    write_pair(mut out, poses[0].at)
+    write_pair(mut out, r.body)
+    out.push_u32_le(r.settings.speed.to_u32())
+    out.push_u32_le(r.settings.gravity.to_u32())
+    out.push_u32_le(r.settings.jump_speed.to_u32())
+    out.push_u32_le(r.settings.grace)
+    out.push_u32_le(r.settings.buffer)
+    out.append_copy(map)
+    for keys in inputs { out.push(keys.mask()) }
+    for pose in poses {
+        let c = pose.control
+        write_pair(mut out, pose.at)
+        write_pair(mut out, c.motion.velocity)
+        out.push_u32_le(c.grace)
+        out.push_u32_le(c.pending)
+        let flags = 0u8
+        if c.motion.grounded { flags += 1 }
+        if c.motion.ceiling { flags += 2 }
+        if c.motion.wall { flags += 4 }
+        if c.jumped { flags += 8 }
+        out.push(flags)
+    }
+    move out
+}
+
+pub enum MovementVerification {
+    Invalid
+    Diverged { boundary: u64, field: MovementField }
+    Verified { recording: MovementRecording }
+}
+
+priv fn read_movement_pose(data: [u8], at: u64) -> MovementPose {
+    let flags = data[at + 24]
+    let motion = PlatformMotion {
+        velocity: read_pair(data, at + 8)
+        grounded: (flags & 1) != 0, ceiling: (flags & 2) != 0, wall: (flags & 4) != 0
+    }
+    let control = Controller {
+        motion, jumped: (flags & 8) != 0
+        grace: std.bytes.load_u32_le(data, at + 16)
+        pending: std.bytes.load_u32_le(data, at + 20)
+    }
+    MovementPose { at: read_pair(data, at), control }
+}
+
+/// Validate the entire encoding before replay. A malformed tail must never
+/// be reported as a difference at an earlier boundary.
+pub fn MovementRecording.verify(data: [u8]) -> MovementVerification {
+    if data.len < 52 || data.len > MOVEMENT_RECORDING_LIMIT { return .Invalid }
+    if data[..4] != b"FWMR" || std.bytes.load_u32_le(data, 4) != 1 { return .Invalid }
+    let bytes = std.bytes.load_u32_le(data, 8).to_u64()
+    let ticks = std.bytes.load_u32_le(data, 12).to_u64()
+    if bytes > MAX_MAP_BYTES || ticks > MAX_MOVEMENT_TICKS { return .Invalid }
+    let tape = 52 + bytes
+    let poses = tape + ticks
+    if data.len != poses + 25 * (ticks + 1) { return .Invalid }
+    let start = read_pair(data, 16)
+    let size = read_pair(data, 24)
+    let rules = Movement {
+        speed: std.bytes.load_u32_le(data, 32).to_i32()
+        gravity: std.bytes.load_u32_le(data, 36).to_i32()
+        jump_speed: std.bytes.load_u32_le(data, 40).to_i32()
+        grace: std.bytes.load_u32_le(data, 44)
+        buffer: std.bytes.load_u32_le(data, 48)
+    }
+    let .Some(map) = TileMap.deserialize(data[52..tape]) else { return .Invalid }
+    for mask in data[tape..poses] {
+        if Buttons.from_mask(mask.to_u64()) is .None { return .Invalid }
+    }
+    for i in 0u64..=ticks {
+        if data[poses + 25 * i + 24] > 15 { return .Invalid }
+    }
+    let .Some(writer) = start_movement_run(map, start, size, rules, ticks) else { return .Invalid }
+    for i in 0u64..=ticks {
+        let saved = read_movement_pose(data, poses + 25 * i)
+        if saved.difference(writer.run.poses()[i]) is .Some(field) {
+            return .Diverged { boundary: i, field }
+        }
+        if i < ticks {
+            let .Some(keys) = Buttons.from_mask(data[tape + i].to_u64()) else { return .Invalid }
+            if advance_movement_run(mut writer, map, keys) is .None { return .Invalid }
+        }
+    }
+    .Verified { recording: MovementRecording {
+        terrain: move map, body: size, settings: rules, history: move writer.run
+    } }
+}

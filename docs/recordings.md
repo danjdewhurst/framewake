@@ -2,6 +2,53 @@
 
 A Crossing document stores a starting scene, one movement rule set and the raw buttons for every tick. A Framewake timeline stores an initial world and resolved velocity changes. Keep the document if you want to change a rule and try the same jump.
 
+## Tile movement recording version 1
+
+Use `.fwmr` for one controller starting at rest on a static tile map.
+A [movement recording](movement.md#keep-a-tile-movement-recording)
+stores the inputs that reached the simulation and the poses that came
+out. Boundary 0 is the spawn. Input `i` takes pose `i` to pose `i+1`.
+A recording with no inputs still has one pose.
+
+Each integer occupies the stated number of bytes, least significant
+byte first. Signed values use two’s complement. There is no padding.
+
+| Byte offset | Contents |
+| --- | --- |
+| 0 | Four ASCII bytes `FWMR` |
+| 4 | Version 1, u32 |
+| 8 | Map length M in bytes, u32 |
+| 12 | Tick count N, u32 |
+| 16 | Starting X and Y, two i32 values |
+| 24 | Body width and height, two i32 values |
+| 32 | Speed, gravity and jump speed, three i32 values |
+| 44 | Extra grace and buffer ticks, two u32 values |
+| 52 | M bytes of [tile map data](tile-archive.md), including the FWTM header |
+| 52 + M | N input bytes in tick order |
+| 52 + M + N | N + 1 poses in boundary order, 25 bytes each |
+
+Each input byte combines Left (1), Right (2) and a jump press (4).
+Keep both direction bits when the player presses both. A pose starts
+with position X, position Y, velocity X and velocity Y as i32 values.
+Two u32 counters follow for remaining grace and a pending jump.
+The last byte combines ground contact (1), ceiling contact (2), wall
+contact (4) and a jump on the preceding tick (8). All unused bits
+must be zero.
+
+The file length must equal `52 + M + N + 25 × (N + 1)`. Read no more
+than `framewake.MOVEMENT_RECORDING_LIMIT` bytes (1,132,721).
+A map holds at most 65,536 cells and a run holds up to 36,000 ticks.
+Apply the [movement rules](movement.md) recorded in the header and
+check every field of every pose, including the first and last.
+The first changed field follows the [pose comparison order](movement.md#compare-two-runs-on-a-tile-map).
+
+A match means this build reproduces the recorded poses with the
+supplied inputs, terrain and settings. It does not prove who created
+the file. A different set of inputs can produce identical poses.
+The file excludes timing between ticks, other actors, game events,
+assets and host resources. The current build computes the decision
+traces when it replays the inputs.
+
 ## Crossing JSON version 1
 
 Use `wake demo` to generate a complete route. A small valid document looks like this.

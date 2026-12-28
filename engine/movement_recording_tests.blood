@@ -1,0 +1,185 @@
+namespace framewake
+
+// One jump from a solid tile. Both directions held, so X stays at -2.
+priv fn jump_bytes() -> Vec<u8> {
+    [
+        70, 87, 77, 82, 1, 0, 0, 0, 39, 0, 0, 0, 1, 0, 0, 0,
+        254, 255, 255, 255, 255, 255, 255, 255, 1, 0, 0, 0, 1, 0, 0, 0,
+        3, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1, 1, 0, 0, 255, 255, 255, 255,
+        70, 87, 84, 77, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+        1, 0, 0, 0, 1, 0, 0, 0, 254, 255, 255, 255, 0, 0, 0, 0,
+        1, 0, 0, 0, 1, 0, 1,
+        7,
+        254, 255, 255, 255, 255, 255, 255, 255, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 1,
+        254, 255, 255, 255, 253, 255, 255, 255, 0, 0, 0, 0, 254, 255, 255, 255,
+        0, 0, 0, 0, 0, 0, 0, 0, 8
+    ]
+}
+
+test "movement recording v1 preserves a signed jump and both direction bits" {
+    let data = jump_bytes()
+    let .Verified { recording } = MovementRecording.verify(data) else { assert false; return }
+    assert recording.serialize() == data
+    assert recording.map().serialize().view_of() == data[52..91]
+    assert recording.size() == xy(1, 1)
+    assert recording.rules() == Movement {
+        speed: 3, gravity: 1, jump_speed: 2, grace: 257, buffer: std.u32.MAX
+    }
+    assert recording.run().inputs()[0] == Buttons { left: true, right: true, jump: true }
+    assert recording.run().traces()[0].jump == .Press
+    assert recording.run().poses()[1].at == xy(-2, -3)
+    data.clear()
+    assert recording.serialize() == jump_bytes()
+}
+
+test "movement recording owns ledges and controls through edits and retries" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(1, 7, size, Vec2 {}, 0) else { assert false; return }
+    for y in [3i32, 6] { assert map.set(xy(0, y), Tile { ledge: true }) }
+    let rules = Movement { speed: 1, gravity: 2, jump_speed: 3, buffer: 1 }
+    let press = Buttons { jump: true }
+    let inputs = [press, Buttons {}, press, Buttons {}]
+    let .Some(first) = MovementRecording.record(map, xy(0, 5), size, rules, inputs)
+        else { assert false; return }
+    let data = first.serialize()
+    assert data[56] == 2 && data[52..109] == map.serialize().view_of()
+    assert map.set(xy(0, 6), Tile {})
+    inputs[0] = Buttons {}
+    let .Verified { recording } = MovementRecording.verify(data) else { assert false; return }
+    assert recording.run() == first.run() && recording.serialize() == data
+    assert recording.run().traces()[3].jump == .Buffer
+    assert first.retry(Movement { speed: -1, ..rules }) is .None
+    let changed = Movement { buffer: 0, ..rules }
+    let .Some(next) = first.retry(changed) else { assert false; return }
+    assert next.rules() == changed && next.map().serialize() == recording.map().serialize()
+    assert next.run().inputs() == recording.run().inputs()
+    assert next.run().poses()[0] == recording.run().poses()[0]
+    assert next.run().traces()[3].jump == .None
+    assert first.serialize() == data
+}
+
+priv fn expect_divergence(data: [u8], expected: u64, which: MovementField) {
+    let .Diverged { boundary, field } = MovementRecording.verify(data) else { assert false; return }
+    assert boundary == expected && field == which
+}
+
+test "movement recording validates spawn alone and checks every controller field" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(1, 1, size, Vec2 {}, 0) else { assert false; return }
+    let rules = Movement { speed: 1, gravity: 1, jump_speed: 2 }
+    assert MovementRecording.record(map, Vec2 {}, Vec2 {}, rules, []) is .None
+    let bad = Movement { jump_speed: 0, ..rules }
+    assert MovementRecording.record(map, Vec2 {}, size, bad, []) is .None
+    let .Some(empty) = MovementRecording.record(map, Vec2 {}, size, rules, []) else { assert false; return }
+    let data = empty.serialize()
+    let .Verified { recording } = MovementRecording.verify(data) else { assert false; return }
+    assert recording.run().poses().len == 1 && recording.run().inputs().len == 0
+    assert data.len() == 116
+    data[115] = 1
+    expect_divergence(data, 0, .Grounded)
+    data[115] = 2
+    expect_divergence(data, 0, .Ceiling)
+    data[115] = 4
+    expect_divergence(data, 0, .Wall)
+    data[115] = 8
+    expect_divergence(data, 0, .Jumped)
+    data[115] = 0
+    data[111] = 1
+    expect_divergence(data, 0, .Pending)
+    data[107] = 1
+    expect_divergence(data, 0, .Grace)
+    data[103] = 1
+    expect_divergence(data, 0, .VelocityY)
+    data[99] = 1
+    expect_divergence(data, 0, .VelocityX)
+    data[95] = 1
+    expect_divergence(data, 0, .PositionY)
+    data[91] = 1
+    expect_divergence(data, 0, .PositionX)
+}
+
+test "movement recording catches a detour and a counter change before a matching end" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(1, 1, size, Vec2 {}, 0) else { assert false; return }
+    let rules = Movement { speed: 1, gravity: 0, jump_speed: 2 }
+    let idle = Buttons {}
+    let .Some(run) = MovementRecording.record(map, Vec2 {}, size, rules, [idle, idle, idle])
+        else { assert false; return }
+    let data = run.serialize()
+    data[94 + 25 + 16] = 1
+    expect_divergence(data, 1, .Grace)
+    data[94 + 25 + 16] = 0
+    data[91] = 2
+    data[92] = 1
+    expect_divergence(data, 1, .PositionX)
+    let tail = jump_bytes()
+    tail[117 + 20] = 1
+    expect_divergence(tail, 1, .Pending)
+    tail[92] = 0
+    expect_divergence(tail, 0, .PositionX)
+    tail[141] = 16
+    assert MovementRecording.verify(tail) is .Invalid
+}
+
+test "movement recording rejects truncations, tails, invalid settings, counts and reserved bits" {
+    let data = jump_bytes()
+    for n in 0u64..data.len() { assert MovementRecording.verify(data[..n]) is .Invalid }
+    for at in [0u64, 4, 8, 12, 27, 31, 35, 39, 43, 52, 86, 90, 91, 116, 141] {
+        let bad = data.clone()
+        bad[at] = 255
+        assert MovementRecording.verify(bad) is .Invalid
+    }
+    for at in [8u64, 12, 24, 28, 40] {
+        let bad = data.clone()
+        bad.put_u32_le(at, 0)
+        assert MovementRecording.verify(bad) is .Invalid
+    }
+    // The complete payload fits the byte budget but exceeds the tick budget.
+    let long = Vec.filled(52 + 39 + 25 + 26 * 36001, 0u8)
+    for i in 0u64..91 { long[i] = data[i] }
+    long.put_u32_le(12, 36001)
+    assert MovementRecording.verify(long) is .Invalid
+    data.push(0)
+    assert MovementRecording.verify(data) is .Invalid
+    data.append_copy(Vec.filled(25, 0u8))
+    assert MovementRecording.verify(data) is .Invalid
+}
+
+test "movement recording reaches the exact byte limit with maximum terrain and ticks" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(256, 256, size, Vec2 {}, 0) else { assert false; return }
+    let rules = Movement { speed: 1, gravity: 0, jump_speed: 1 }
+    let inputs = Vec.filled(36000, Buttons { right: true })
+    let .Some(run) = MovementRecording.record(map, Vec2 {}, size, rules, inputs)
+        else { assert false; return }
+    let data = run.serialize()
+    assert data.len() == MOVEMENT_RECORDING_LIMIT && data.len() == 1132721
+    let .Verified { recording } = MovementRecording.verify(data) else { assert false; return }
+    assert recording.run() == run.run()
+    data.push(0)
+    assert MovementRecording.verify(data) is .Invalid
+    inputs.push(Buttons {})
+    assert MovementRecording.record(map, Vec2 {}, size, rules, inputs) is .None
+}
+
+test "movement recording retains a maximum pending count and decrements while stationary" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(3, 3, size, Vec2 {}, 0) else { assert false; return }
+    let rules = Movement { speed: 1, gravity: 0, jump_speed: 1, buffer: std.u32.MAX }
+    let wait = Buttons {}
+    let inputs = [wait, wait, Buttons { jump: true }, wait, wait, Buttons { right: true }]
+    let .Some(saved) = MovementRecording.record(map, Vec2 {}, size, rules, inputs) else { assert false; return }
+    let bytes = saved.serialize()
+    let .Verified { recording } = MovementRecording.verify(bytes) else { assert false; return }
+    assert recording.run() == saved.run()
+    let run = recording.run()
+    assert run.poses()[3].control.pending == std.u32.MAX
+    assert run.poses()[4].control.pending == std.u32.MAX - 1
+    assert run.poses()[5].control.pending == std.u32.MAX - 2
+    assert run.poses()[6].at == xy(1, 0)
+    for i in 0u64..run.inputs().len {
+        let p = run.poses()[i]
+        assert p.control.trace_tiles(p.at, size, map, rules, inputs[i]) == .Some(run.traces()[i])
+    }
+}
