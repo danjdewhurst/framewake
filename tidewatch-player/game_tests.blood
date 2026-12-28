@@ -118,6 +118,32 @@ test "a late branch retains earlier checkpoints and the original redo suffix" {
     assert g.active.board.same(original) && g.active.recording() == v.encode()
 }
 
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn try_again(mut g: Game, fork: tidewatch.Board, edited: tidewatch.Board) {
+    for _ in 0..24 {
+        assert g.key(27) == .Seek && g.active.board.same(fork)
+        assert g.order(1) == .Blocked
+        assert g.key(27) == .Seek && g.active.board.same(edited)
+        assert g.key(27) == .Seek
+        assert g.order(0) == .Sail(5) && g.active.board.same(edited)
+        assert g.key(29) == .Seek && g.active.board.same(fork)
+        assert g.key(28) == .Seek && g.active.board.same(edited)
+    }
+}
+
+test "repeated edits in one district reuse both attempts and keep the original future" {
+    let v = long_voyage()
+    let .Some(active) = Attempt.resume(v, 120) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    let fork = g.active.board.fork()
+    assert g.order(0) == .Sail(5)
+    let edited = g.active.board.fork()
+    try_again(mut g, fork, edited)
+    assert g.key(27) == .Seek && g.active.recording() == v.encode()
+    let .Some(original) = v.play(121) else { assert false; return }
+    assert g.key(28) == .Seek && g.active.board.same(original)
+}
+
 test "a failed replay never publishes a partially advanced candidate" {
     let .Some(active) = Attempt.start(0) else { assert false; return }
     let .Some(spare) = Attempt.start(1) else { assert false; return }

@@ -88,6 +88,19 @@ priv fn Game.replace(mut g: Game, move next: Attempt) {
 @derive(Copy, Eq)
 enum Change { Ignore, Seek, Blocked, Sail(u64) }
 
+// The new board is ready in candidate. A legal edit will displace the
+// spare, so its buffers are available when both voyages use this chart.
+priv fn Game.branch(mut g: Game) -> Option<Attempt> {
+    if g.spare is .Some(old) && old.district == g.active.district {
+        let next = g.spare.take()?
+        std.mem.swap(mut next.board, mut g.active.orders.candidate)
+        return .Some(move next)
+    }
+    let board = g.active.orders.candidate.fork()
+    let orders = Orders.new(board)?
+    .Some(Attempt { district: g.active.district, board: move board, orders: move orders })
+}
+
 fn Game.order(mut g: Game, order: u8) -> Change {
     let turn = g.active.board.turns()
     if g.active.board.status() != 0 { return .Ignore }
@@ -97,13 +110,11 @@ fn Game.order(mut g: Game, order: u8) -> Change {
     } else if g.active.orders.at(turn) == order {
         if !g.active.board.turn(order) { return .Blocked }
     } else {
-        // Validate on a fork so a blocked move cannot evict the spare.
-        let board = g.active.board.fork()
-        if !board.turn(order) { return .Blocked }
-        let .Some(orders) = Orders.new(board) else { return .Ignore }
-        // The legal edit has a nonempty future. Reserve a fresh replay
-        // because cloning a short input vector loses its spare capacity.
-        g.replace(Attempt { district: g.active.district, board: move board, orders: move orders })
+        // A blocked move cannot evict either voyage or allocate a new one.
+        if !g.active.orders.candidate.restore(g.active.board.checkpoint()) { return .Ignore }
+        if !g.active.orders.candidate.turn(order) { return .Blocked }
+        let .Some(next) = g.branch() else { return .Ignore }
+        g.replace(move next)
         let .Some(old) = g.spare else { assert false; return .Ignore }
         // Both writes fit because turn < the previous length <= LIMIT.
         assert g.active.orders.replay.copy_prefix(old.orders.replay, turn) { dst, src =>
