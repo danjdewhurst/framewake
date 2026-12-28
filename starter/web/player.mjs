@@ -64,7 +64,7 @@ function player(game) {
     const primary = el("primary"), watch = el("watch"), cursor = el("cursor")
     const guide = el("guide"), confirm = el("confirm")
     let state = game.state(), mode = "ready", boxes = false
-    let last, request, pressed = 0
+    let last, request, clockSource, pressed = 0
     const running = () => mode === "live" || mode === "watch"
 
     function draw() {
@@ -147,7 +147,7 @@ function player(game) {
         stop()
         sound.quiet()
         message.hidden = true
-        game.resetClock()
+        clockSource = undefined
         state = game.state()
         controls()
         return true
@@ -174,9 +174,6 @@ function player(game) {
             if (state.score > score) sound.play(0)
             if (state.status !== "playing") sound.play(state.status === "won" ? 2 : 1)
             if (state.status !== "playing" || (mode === "watch" && state.tick === state.end)) {
-                // A slow replay frame can cover time beyond the recording.
-                // Live steering starts a new clock interval at this boundary.
-                if (mode === "watch") game.resetClock()
                 stop()
                 controls()
                 return
@@ -188,6 +185,10 @@ function player(game) {
     function run(next) {
         if (document.hidden) return
         message.hidden = true
+        // Retain debt only when continuing the same source of controls.
+        // A slow replay frame must never drive the first live inputs.
+        if (clockSource !== next) game.resetClock()
+        clockSource = next
         mode = next
         controls()
         request = requestAnimationFrame(frame)

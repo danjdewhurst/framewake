@@ -196,6 +196,23 @@ def short_replay(page):
     page.keyboard.press("p")
     page.evaluate("elapse(0)")
     assert save(page) == "U" + "." * 16
+
+    # Switching who supplies the controls must not spend time accrued by
+    # the other mode. Pausing and resuming the same replay keeps its debt.
+    upload(page, b'{"firefly":1,"inputs":"UUUUUUUUUUUUUUUUU"}')
+    page.locator("#replace").click()
+    page.locator("#watch").click()
+    page.evaluate("elapse(0); elapse(1000000000)")
+    page.keyboard.press("p")
+    expect(page.locator("#time")).to_have_text("Tick 8 / 17")
+    page.locator("#watch").click()
+    page.evaluate("elapse(0)")
+    page.keyboard.press("p")
+    expect(page.locator("#time")).to_have_text("Tick 16 / 17")
+    page.locator("#primary").click()
+    page.evaluate("elapse(0)")
+    assert save(page) == "U" * 17
+    expect(page.locator("#time")).to_have_text("Tick 16 / 17")
     page.context.close()
 
 
