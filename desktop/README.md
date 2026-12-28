@@ -30,7 +30,7 @@ Use one window on the main thread. Make every call on that thread. The host owns
 
 ## Native smoke test
 
-Run from the workspace root with SDL2 installed. The test selects dummy drivers, simulates missing drivers and checks both window sizes, event delivery, buffer rejection and repeated sessions. Expect diagnostics for missing video and audio.
+Run from the workspace root with SDL2 installed. The test selects dummy drivers, simulates missing drivers and checks both window sizes, event delivery, buffer rejection and repeated sessions. It resizes the window to nonintegral multiples of each logical size and verifies whole-number scaling at 1×, 2× and 3×. Expect diagnostics for missing video and audio.
 
 ```sh
 mkdir -p target

@@ -25,6 +25,9 @@ static void closed(void) {
 static void events(void) {
     while (fw_poll()) {} // drain initial window events
     assert(fw_key(0) == -1 && fw_key(512) == -1 && fw_key(-512) == -1);
+    Event repeat = {.key = {.type = 0x300, .repeat = 1, .scancode = 44}};
+    assert(PushEvent(&repeat) == 1);
+    assert(fw_key(1) == 1 && fw_key(-511) == 1);
     assert(fw_key(44) == 1 && fw_key(-44) == 1);
     Event e = {.win = {.type = 0x200, .event = 13}};
     assert(PushEvent(&e) == 1);
@@ -34,10 +37,35 @@ static void events(void) {
     assert(PushEvent(&e) == 1);
     e.type = 0x100;
     assert(PushEvent(&e) == 1);
+    assert(fw_poll() == 1 && fw_poll() == -511);
     assert(fw_poll() == 44 && fw_poll() == -44);
     assert(fw_poll() == 513 && fw_poll() == 512);
     assert(fw_poll() == 515 && fw_poll() == 514);
     assert(fw_poll() == 0);
+}
+
+static void resize(int w, int h) {
+    void (*set_size)(void *, int, int) = dlsym(lib, "SDL_SetWindowSize");
+    int (*output_size)(void *, int *, int *) = dlsym(lib, "SDL_GetRendererOutputSize");
+    void (*get_scale)(void *, float *, float *) = dlsym(lib, "SDL_RenderGetScale");
+    assert(set_size && output_size && get_scale);
+    const size_t n = (size_t)w * (size_t)h;
+    for (int scale = 1; scale <= 3; ++scale) {
+        // Leave spare pixels on both axes to catch a fractional stretch.
+        set_size(window, scale*w + 17, scale*h + 9);
+        int redraw = 0, code;
+        while ((code = fw_poll())) {
+            if (code == 515) redraw = 1;
+        }
+        assert(redraw);
+        assert(fw_present(pixels, n) == 0);
+        int width_px, height_px;
+        assert(output_size(renderer, &width_px, &height_px) == 0);
+        assert(width_px == scale*w + 17 && height_px == scale*h + 9);
+        float sx, sy;
+        get_scale(renderer, &sx, &sy);
+        assert(sx == (float)scale && sy == (float)scale);
+    }
 }
 
 static void dimensions(int w, int h) {
@@ -69,6 +97,7 @@ static void exercise(int w, int h, int audio) {
     assert(fw_present(pixels, SIZE_MAX) == -1);
     assert(fw_present(pixels, n) == 0);
     events();
+    resize(w, h);
 
     fw_pause(1);
     assert(fw_queue(NULL, 1600) == -1);
