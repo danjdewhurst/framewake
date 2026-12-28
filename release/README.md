@@ -20,7 +20,7 @@ python3 release/build.py target/downloads
 The builder prints the commit and unpacks a local Git archive in temporary
 storage. It sets `BLOOD_OFFLINE=1` and uses `BLOOD_CPU=generic` for Linux only.
 WebAssembly uses Blood's default target settings. Both WebAssembly
-modules and all four native programs use release mode. The native Clang
+modules and all seven native programs use release mode. The native Clang
 wrapper disables packed relative relocations because they require a newer
 loader than glibc 2.34. The builder checks the stripped binaries' glibc
 version requirements with `readelf`. This check does not run an older loader.
@@ -44,7 +44,11 @@ The check covers destination refusal, the file lists and checksums, notices,
 documentation, embedded WebAssembly, CLI smoke tests and regenerated samples.
 It rebuilds all three HTML files from their embedded modules and compares
 each complete page, including its startup code, styles and licence text.
-Both players run with dummy SDL video and audio. No display is needed.
+The packaged generator runs with an empty executable search path. The check
+compares the files in the new project with the source inventory, builds
+both Firefly programs from those files and compares the recordings and
+still images. All three players run with dummy SDL video and audio.
+No display is needed.
 The checksums detect changes against a trusted copy of the manifest.
 They cannot establish who built a download.
 
