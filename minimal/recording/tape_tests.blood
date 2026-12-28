@@ -437,5 +437,32 @@ test "moving a lamp can miss, win early or consume the original tail past a stoc
     let .Some(near) = mote.LanternMove.new(2, 276, 48) else { assert false; return }
     let .Some(earlier) = saved.move_lamp(near) else { assert false; return }
     assert earlier.end() == 122 && earlier.current().won()
+    let .Some(tail) = lamp_evidence(stock_run, later, far, 126) else { assert false; return }
+    assert tail.contains(r#""left":null,"right":{"centre":{"x":284,"y":48}"#)
+    assert tail.contains(r#""lit_before":false,"lit_this_step":true"#)
+    let .Some(end) = lamp_evidence(stock_run, earlier, near, 124) else { assert false; return }
+    assert end.contains(r#""lit_this_step":true},"right":null"#)
+    assert lamp_evidence(stock_run, earlier, near, 125) is .None
+    assert lamp_evidence(stock_run, later, far, std.u64.MAX) is .None
     assert saved.encode() == .Some(move bytes)
+}
+
+test "lamp evidence verifies only the incoming controls and both resulting states" {
+    let t = Tape.new()
+    let state = mote.start()
+    for _ in 0u64..2 {
+        assert state.step(mote.Input {}) && t.record(mote.Input {}, state)
+    }
+    let .Some(change) = mote.LanternMove.new(0, 24, 132) else { assert false; return }
+    let .Some(a) = t.replay() else { assert false; return }
+    let .Some(b) = t.move_lamp(change) else { assert false; return }
+    // Opposing controls leave the position unchanged, but are different inputs.
+    b.ticks[0].input = mote.Input { left: true, right: true }
+    assert lamp_evidence(a, b, change, 1) is .None
+    assert lamp_evidence(a, b, change, 2) is .Some
+    b.ticks[1].after.lit = 0
+    assert lamp_evidence(a, b, change, 2) is .None
+    b.ticks[1].after.lit = 1
+    a.ticks[1].after.position.x += 1
+    assert lamp_evidence(a, b, change, 2) is .None
 }

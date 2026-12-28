@@ -47,6 +47,8 @@ pub fn LanternMove.new(id: u64, x: i32, y: i32) -> Option<LanternMove> {
     .Some(LanternMove { id, centre })
 }
 
+pub fn LanternMove.id(change: LanternMove) -> u64 { change.id }
+
 /// Simulation, drawing and MOTR declarations use the same effective centre.
 pub fn lamp_with(i: u64, change: Option<LanternMove>) -> Option<framewake.Vec2> {
     if change is .Some(edit) && edit.id == i { return .Some(edit.centre) }

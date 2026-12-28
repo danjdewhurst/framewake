@@ -171,6 +171,34 @@ pub fn Explanation.json(e: Explanation) -> str {
     move json
 }
 
+priv fn lamp_check_json(run: Tape, change: Option<mote.LanternMove>, id: u64, boundary: u64) -> Option<str> {
+    if boundary == 0 || boundary > run.end() { return .Some("null") }
+    let prior = boundary - 1
+    let before = run.at(prior)?
+    let step = before.trace_with(run.input(prior)?, change)?
+    if step.result != run.at(boundary)? { return .None }
+    let check = step.check_lamp(id)?
+    let lit_before = before.lit & (1u64 << id) != 0
+    let json = "{\"centre\":{\"x\":${check.centre.x},\"y\":${check.centre.y}}"
+    json.push(",\"position\":{\"x\":${check.position.x},\"y\":${check.position.y}}")
+    json.push(",\"distance_squared\":${check.distance_squared},\"threshold_squared\":${check.threshold_squared}")
+    json.push(",\"lit_before\":$lit_before,\"lit_this_step\":${check.lit_this_step}}")
+    .Some(move json)
+}
+
+/// Pass the unchanged results of original.replay() and original.move_lamp(change).
+/// Only the incoming controls and transitions at this boundary are checked.
+/// Earlier states and the association with this move are trusted from staging.
+pub fn lamp_evidence(a: Tape, b: Tape, change: mote.LanternMove, boundary: u64) -> Option<str> {
+    if boundary > std.num.max(a.end(), b.end()) { return .None }
+    if boundary > 0 && boundary <= std.num.min(a.end(), b.end()) &&
+        a.input(boundary - 1) != b.input(boundary - 1) { return .None }
+    let id = change.id()
+    let left = lamp_check_json(a, .None, id, boundary)?
+    let right = lamp_check_json(b, .Some(change), id, boundary)?
+    .Some("{\"boundary\":$boundary,\"id\":$id,\"left\":$left,\"right\":$right}")
+}
+
 pub fn Diff.json(d: Diff) -> str {
     let end = d.common_through
     let json = "{\"equal\":${d.equal()},\"left_end\":${end + d.unmatched_left},\"right_end\":${end + d.unmatched_right}"
