@@ -98,6 +98,7 @@ existing file before the player starts. Never redirect to the input file.
 
 ```sh
 target/headless --demo > target/climb.json
+target/headless --audio target/climb.json > target/climb.wav
 target/play --record > target/first.json
 target/headless --inspect target/first.json
 target/headless --compare target/first.json target/climb.json
@@ -114,6 +115,13 @@ target/play --replay target/second.json
   or its end. Use **P** to take control. `--demo` and `--replay FILE`
   play automatically and close at the end. They accept pause, boxes and
   quit, and ignore steering and edits.
+- `--audio FILE` writes the whole flight's sound effects to standard output
+  as a stereo 48 kHz, signed 16-bit PCM WAV. It runs offline without SDL.
+  Each tick occupies 800 audio frames, including silent ticks. A pickup,
+  thorn impact or win starts on the first frame of the tick that caused it.
+  For example, the straight flight hits the thorn at tick 143, so the impact
+  starts at frame 114,400. Effects play to the end even if the recording
+  stops sooner. Empty and invalid flights produce no WAV.
 - `--inspect FILE [TICK]` validates the complete recording before reading a
   boundary. `--compare A B` reports the first difference or the shared
   interval checked. It compares status, score and actor slots in order,

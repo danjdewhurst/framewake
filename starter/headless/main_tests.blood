@@ -146,3 +146,18 @@ test "both scans preserve rewound sessions and only compare-all continues past t
     assert a.current().ticks() == 10 && b.current().ticks() == 100
     assert a.encode() == original && b.encode() == demo
 }
+
+test "audio writes only WAV bytes and requires a complete nonempty flight" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/one", r#"{"firefly":1,"inputs":"."}"#)?
+        let silent = Vec.filled<i16>(1600, 0)
+        assert sound.stereo_wav(silent) == .Some(output_bytes(["--audio", "/one"])?)
+        std.sys.write_text("/empty", r#"{"firefly":1,"inputs":""}"#)?
+        std.sys.write_text("/bad", r#"{"firefly":1,"inputs":"..?"}"#)?
+        for path in ["/missing", "/empty", "/bad"] {
+            assert (try output_bytes(["--audio", path.clone()])) is .Err(_)
+        }
+        assert (try output_bytes(["--audio"])) is .Err(_)
+        assert (try output_bytes(["--audio", "/one", "0"])) is .Err(_)
+    }
+}

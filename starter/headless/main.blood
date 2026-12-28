@@ -155,15 +155,26 @@ priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
         let b = load(args[2])?
         return compare(a, b, args[0] == "--compare-all")?
     }
-    fail Problem { message: "usage: headless [--demo | --inspect FILE [TURN] | --compare A B | --compare-all A B]" }
+    fail Problem { message: "usage: headless [--demo | --audio FILE | --inspect FILE [TURN] | --compare A B | --compare-all A B]" }
+}
+
+priv fn output_bytes(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if args.len() == 2 && args[0] == "--audio" {
+        let flight = load(args[1])?
+        if flight.end() == 0 { fail Problem { message: "audio requires at least one played tick" } }
+        let .Some(samples) = scene.replay_audio(flight)
+            else { fail Problem { message: "cannot mix all flight effects" } }
+        let .Some(wav) = sound.stereo_wav(samples) else { fail Problem { message: "cannot encode WAV" } }
+        return move wav
+    }
+    std.bytes.of_str("${command(args)?}\n")
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let output = try { command(std.os.args())? } catch {
+    let output = try { output_bytes(std.os.args())? } catch {
         Problem { message } => { std.sys.Stdio.eprintln(message); return 1 }
     }
-    output.push("\n")
-    if (try std.sys.Stdio.write_out(std.bytes.of_str(output))) is .Err(_) {
+    if (try std.sys.Stdio.write_out(output)) is .Err(_) {
         std.sys.Stdio.eprintln("stdout write failed")
         return 2
     }

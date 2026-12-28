@@ -37,3 +37,30 @@ pub fn clips() -> Vec<Vec<i16>> {
     }
     move bank
 }
+
+/// Replay the entire active flight without moving its cursor. Sessions store
+/// controls and positions, so recover score changes in one forward pass.
+pub fn replay_audio(flight: game.Session) -> Option<Vec<i16>> {
+    if flight.end() == 0 { return .None }
+    let g = game.Game.new()?
+    let bank = clips()
+    // One chirp per collected light at most, plus one terminal effect.
+    let effects = sound.Cues.new(bank, 4, (game.LIGHTS + 1).to_u16(), 0)
+    let frames = flight.end() * sound.FRAMES_PER_TICK
+    for tick in 0u64..flight.end() {
+        let score = g.score()
+        if !g.step(flight.input(tick)?) { return .None }
+        if g.score() > score {
+            if !effects.submit(tick, 0, 256, 0) { return .None }
+            frames = std.num.max(frames, tick * sound.FRAMES_PER_TICK + bank[0].len())
+        }
+        if g.status() != .Playing {
+            let id = if g.status() == .Lost { 1u64 } else { 2 }
+            if !effects.submit(tick, id, 256, 0) { return .None }
+            frames = std.num.max(frames, tick * sound.FRAMES_PER_TICK + bank[id].len())
+        }
+    }
+    let samples = Vec.filled<i16>(2 * frames, 0)
+    if effects.render(mut samples) != .Some(0) { return .None }
+    .Some(move samples)
+}
