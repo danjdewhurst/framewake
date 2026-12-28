@@ -380,6 +380,14 @@ assert.deepEqual(game.pairPixels("left", 0), a)
 """)
             subprocess.run(["node", "web/parity.mjs"], cwd=project, env=env, timeout=200, check=True)
             rule.write_bytes(original)
+        # Custom games can change the predicate without changing the radius.
+        strict = original.replace(b"distance <= threshold", b"distance < threshold")
+        self.assertNotEqual(strict, original)
+        rule.write_bytes(strict)
+        exact = json.loads(evidence("--explain-lamp", saved, "2", "279", "48", "124"))
+        self.assertEqual(exact["left"]["distance_squared"], exact["left"]["threshold_squared"])
+        self.assertFalse(exact["left"]["lit_this_step"])
+        self.assertTrue(exact["right"]["lit_this_step"])
         # If an edited rule moves again after checking the lanterns, use
         # the position and threshold from the check, not the final state.
         shifted = original.replace(b"s.tick += 1", b"s.position.x += 1\n    s.tick += 1")

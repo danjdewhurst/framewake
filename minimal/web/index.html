@@ -233,7 +233,10 @@
             </section>
         </div>
         <div id="pairControls">
-            <p id="pairStatus" role="status"></p>
+            <div role="status" aria-atomic="true">
+                <p id="pairStatus"></p>
+                <span id="lampReading"></span>
+            </div>
             <div class="seek">
                 <button id="pairPrevious" aria-label="Previous saved boundary"><svg aria-hidden="true"><use href="#north"/></svg></button>
                 <input id="pairScrub" type="range" min="0" aria-label="Seek through saved flights">

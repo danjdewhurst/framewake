@@ -777,10 +777,13 @@ def recordings(page, touch):
     right_check = pair.locator("#right .lampCheck")
     expect(left_check.locator("strong")).to_have_text("Lit now")
     expect(left_check.locator(".centre")).to_have_text("Lamp (280, 48)")
-    expect(left_check.locator(".distance")).to_have_text("Distance² 64 ≤ 64")
+    expect(left_check.locator(".distance")).to_have_text("Distance² 64 = 64")
     expect(right_check.locator("strong")).to_have_text("Still dark")
     expect(right_check.locator(".centre")).to_have_text("Lamp (282, 48)")
     expect(right_check.locator(".distance")).to_have_text("Distance² 100 > 64")
+    reading = pair.locator('[role="status"] #lampReading')
+    expect(reading).to_contain_text("A. Lit now. Squared distance 64, limit 64.")
+    expect(reading).to_contain_text("B. Still dark. Squared distance 100, limit 64.")
     if touch:
         initial = page.viewport_size
         for width, height in [(320, 568), (568, 320), (844, 390)]:
@@ -797,8 +800,9 @@ def recordings(page, touch):
     expect(pair.locator("#pairCaption")).to_have_text("No lantern check before the first step.")
     press("toTail")
     expect(left_check).to_be_hidden()
+    expect(reading).to_contain_text("A. No step. B. Lit now.")
     expect(right_check.locator("strong")).to_have_text("Lit now")
-    expect(right_check.locator(".distance")).to_have_text("Distance² 64 ≤ 64")
+    expect(right_check.locator(".distance")).to_have_text("Distance² 64 = 64")
     expect(pair.locator("#right .lamplight")).to_have_text("Lit 1 · 2 · 3")
     candidate = bytearray(late)
     pack_into("<i", candidate, len(candidate) - 12, 282)
@@ -831,6 +835,7 @@ def recordings(page, touch):
     press("pairStep")
     expect(pair.locator("#pairAt")).to_have_value("124")
     expect(pair.locator(".lampCheck:visible")).to_have_count(0)
+    expect(reading).to_have_text("")
     press("toTail")
     expect(pair.locator("#pairStatus")).to_have_text("B only · no comparison")
     edited = save("saveEdit")

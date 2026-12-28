@@ -464,11 +464,11 @@ test "explain-lamp prints the two incoming checks and preserves the recording" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
         let original = record()?
         std.sys.Fs.write("/demo", original)?
-        for arg in ["--explain-lamp", "/demo", "2", "284", "48", "124"] { std.sys.Env.Test.push_arg(arg) }
+        for arg in ["--explain-lamp", "/demo", "0", "84", "76", "26"] { std.sys.Env.Test.push_arg(arg) }
         assert main() == 0 && std.sys.Stdio.Capture.stderr_text()? == ""
-        let a = r#"{"centre":{"x":280,"y":48},"position":{"x":272,"y":48},"distance_squared":64,"threshold_squared":64,"lit_before":false,"lit_this_step":true}"#
-        let b = r#"{"centre":{"x":284,"y":48},"position":{"x":272,"y":48},"distance_squared":144,"threshold_squared":64,"lit_before":false,"lit_this_step":false}"#
-        assert std.sys.Stdio.Capture.stdout_text()? == "{\"boundary\":124,\"id\":2,\"left\":$a,\"right\":$b}\n"
+        let a = r#"{"centre":{"x":80,"y":76},"position":{"x":76,"y":80},"distance_squared":32,"threshold_squared":64,"lit_before":false,"lit_this_step":true}"#
+        let b = r#"{"centre":{"x":84,"y":76},"position":{"x":76,"y":80},"distance_squared":80,"threshold_squared":64,"lit_before":false,"lit_this_step":false}"#
+        assert std.sys.Stdio.Capture.stdout_text()? == "{\"boundary\":26,\"id\":0,\"left\":$a,\"right\":$b}\n"
         let start = evidence(["--explain-lamp", "/demo", "0", "81", "76", "0"])?.into_str()?
         assert start == "{\"boundary\":0,\"id\":0,\"left\":null,\"right\":null}\n"
         let lit = evidence(["--explain-lamp", "/demo", "0", "81", "76", "28"])?.into_str()?
@@ -481,16 +481,16 @@ test "explain-lamp prints the two incoming checks and preserves the recording" {
 test "explain-lamp rejects malformed recordings, moves and boundaries without output" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
         std.sys.Fs.write("/demo", record()?)?
-        for n in ["-1", "1x", "125", "18446744073709551616"] {
-            assert (try evidence(["--explain-lamp", "/demo", "2", "284", "48", n.clone()])) is .Err(_)
+        for n in ["-1", "1x", "36001", "18446744073709551616"] {
+            assert (try evidence(["--explain-lamp", "/demo", "0", "84", "76", n.clone()])) is .Err(_)
         }
         assert (try evidence(["--explain-lamp", "/demo", "3", "284", "48", "1"])) is .Err(_)
         assert (try evidence(["--explain-lamp", "/demo", "2", "320", "48", "1"])) is .Err(_)
-        assert (try evidence(["--explain-lamp", "/demo", "2", "280", "48", "1"])) is .Err(_)
-        for arg in ["--explain-lamp", "/demo", "2", "284", "48"] { std.sys.Env.Test.push_arg(arg) }
+        assert (try evidence(["--explain-lamp", "/demo", "0", "80", "76", "1"])) is .Err(_)
+        for arg in ["--explain-lamp", "/demo", "0", "84", "76"] { std.sys.Env.Test.push_arg(arg) }
         assert main() == 1
         std.sys.Fs.write("/demo", b"MOTR")?
-        std.sys.Env.Test.push_arg("124")
+        std.sys.Env.Test.push_arg("26")
         assert main() == 1 && std.sys.Stdio.Capture.stdout_bytes().len() == 0
         assert std.sys.Stdio.Capture.stderr_text()?.contains("--explain-lamp FILE.mote ID X Y BOUNDARY")
         assert std.sys.Stdio.Capture.stderr_text()?.contains("invalid .mote recording")

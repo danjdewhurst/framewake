@@ -573,6 +573,13 @@ body:has(#recorder[open]) { overflow: hidden }
 .lampCheck .centre, .lampCheck .checkedAt { color: #d9d1ee }
 #pairLog button, #pairLog input { scroll-margin-block: 6px }
 #pairViews .seek { margin: 6px 0 }
+#lampReading {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
 #pairStatus { font-size: .92rem; font-weight: 650; color: #ffdf99; text-align: center; margin-top: 12px }
 .pairJumps { display: flex; gap: 8px; justify-content: center }
 .pairJumps button {

@@ -427,14 +427,17 @@ function setupRuns(game, pause, refresh) {
         const point = p => `(${p.x}, ${p.y})`
         const lit = check.lit_before || check.lit_this_step
         detail.classList.toggle("lit", lit)
-        detail.querySelector("strong").textContent = check.lit_before ? "Already lit" :
+        const status = check.lit_before ? "Already lit" :
             check.lit_this_step ? "Lit now" : "Still dark"
+        detail.querySelector("strong").textContent = status
         text("centre", "Lamp " + point(check.centre))
-        const compare = check.distance_squared <= check.threshold_squared ? "≤" : ">"
+        const compare = check.distance_squared === check.threshold_squared ? "=" :
+            check.distance_squared < check.threshold_squared ? "<" : ">"
         text("distance", `Distance² ${check.distance_squared} ${compare} ${check.threshold_squared}`)
         // A custom rule can move the spirit again after checking the lamp.
         const {x, y} = check.position
         text("checkedAt", x === entry.state.x && y === entry.state.y ? "" : "Checked from " + point(check.position))
+        return `${status}. Squared distance ${check.distance_squared}, limit ${check.threshold_squared}.`
     }
     function storedSeek(i) {
         if (!storedReport || !pairLog.open) return false
@@ -446,8 +449,8 @@ function setupRuns(game, pause, refresh) {
             for (const side of ["left", "right"]) {
                 if (pair[side]) paint(side, game.pairPixels(side, i))
             }
-            storedSide("left", pair.left, storedReport.left_end, evidence?.left)
-            storedSide("right", pair.right, storedReport.right_end, evidence?.right)
+            const left = storedSide("left", pair.left, storedReport.left_end, evidence?.left)
+            const right = storedSide("right", pair.right, storedReport.right_end, evidence?.right)
             const a = pair.left?.state, b = pair.right?.state
             const paired = a && b
             const highlight = (name, yes) => {
@@ -459,8 +462,11 @@ function setupRuns(game, pause, refresh) {
             byId("pairStatus").textContent = !paired ? (a ? "A" : "B") + " only · no comparison" :
                 (i === 0 ? "Start" : pair.input_equal ? "Same controls" : "Controls differ") +
                 (pair.state_equal ? " · same observations" : " · observations differ")
-            if (storedMove) byId("pairCaption").textContent = i === 0 ? "No lantern check before the first step." :
-                `Lantern ${evidence.id + 1} lights when the squared distance is within the limit. Only B moves the lantern.`
+            const start = "No lantern check before the first step."
+            if (storedMove) byId("pairCaption").textContent = i === 0 ? start :
+                `Each side shows the squared distance to lantern ${evidence.id + 1} and the limit in px².`
+            byId("lampReading").textContent = !storedMove ? "" : i === 0 ? start :
+                `Lantern ${evidence.id + 1}. A. ${left ?? "No step."} B. ${right ?? "No step."}`
             storedCursor = i
             hideGaps()
             findGap.disabled = !paired
