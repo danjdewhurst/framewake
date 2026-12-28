@@ -39,7 +39,11 @@ build() {
     run blood build "$1" --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/$2.wasm"
 }
 if [[ $mode == --check ]]; then
-    for package in "$work/ws/gantry" "$work/ws/headless" "$work/art"; do
+    cd "$work/ws/headless"
+    run blood check
+    run blood lint
+    # Blood discovers all four workspace members from the gantry directory.
+    for package in "$work/ws/gantry" "$work/art"; do
         cd "$package"
         run blood check
         run blood lint
