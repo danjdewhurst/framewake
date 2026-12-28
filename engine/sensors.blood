@@ -11,12 +11,14 @@ pub struct Sensor {
 @derive(Copy, Eq)
 pub struct SensorPair { pub a: Entity, pub b: Entity }
 
+@derive(Copy)
 priv struct SensorBody {
     id: Entity, box: Solid, end: Vec2, layer: u32, mask: u32
 }
 
 priv const GRID_MIN: u64 = 64
 
+@derive(Copy)
 priv struct SensorLink {
     // One hash table slot per reserved body, independent of its own cell.
     head: u64 = 0
@@ -90,7 +92,7 @@ pub fn SensorPairs.scan(mut q: SensorPairs, w: World, sensors: Components<Sensor
         if n < GRID_MIN || i == wide {
             if i == wide { wide = q.links[i].first }
             for j in (i + 1)..n {
-                if !consider(mut q.scratch, q.limit, a, q.bodies[j]) { return false }
+                if !collect_pair(mut q.scratch, q.limit, a, q.bodies[j]) { return false }
             }
             continue
         }
@@ -102,7 +104,7 @@ pub fn SensorPairs.scan(mut q: SensorPairs, w: World, sensors: Components<Sensor
             let j = std.num.min(cursor, extra)
             if extra < cursor { extra = q.links[j].first }
             else { cursor = q.links[j].next[lane] }
-            if !consider(mut q.scratch, q.limit, a, q.bodies[j]) { return false }
+            if !collect_pair(mut q.scratch, q.limit, a, q.bodies[j]) { return false }
         }
     }
     std.mem.swap(mut q.result, mut q.scratch)
@@ -110,7 +112,7 @@ pub fn SensorPairs.scan(mut q: SensorPairs, w: World, sensors: Components<Sensor
 }
 
 @inline(always)
-priv fn consider(mut out: Vec<SensorPair>, limit: u64, a: SensorBody, b: SensorBody) -> bool {
+priv fn collect_pair(mut out: Vec<SensorPair>, limit: u64, a: SensorBody, b: SensorBody) -> bool {
     if (a.mask & b.layer) == 0 || (b.mask & a.layer) == 0 { return true }
     if !swept_between(a.box, a.end, b.box, b.end) { return true }
     if out.len() == limit { return false }

@@ -26,3 +26,27 @@ test "sensor grid handles repeated maximum spans and excludes endpoint contact" 
     assert q.pairs().len() == expected.len()
     for i in 0..expected.len() { assert q.pairs()[i] == expected[i] }
 }
+
+test "one query can alternate between indexed, linear and empty scans" {
+    let w = World.new(131)
+    let tags: Components<Sensor> = Components.new(w)
+    let ids: Vec<Entity> = []
+    for i in 0..w.capacity() {
+        let .Some(id) = w.spawn(Vec2 { x: i.to_i32() }, .None) else { assert false; return }
+        ids.push(id)
+    }
+    let q = SensorPairs.new(w, w.capacity() - 1)
+    // Only immediate neighbours overlap. Muting later slots changes both
+    // the hash table size and the index used to end each linked list.
+    for count in [131u64, 64, 63, 0, 65, 1, 97, 2, 131] {
+        for i in 0..w.capacity() {
+            let mask = if i < count { 1u32 } else { 0u32 }
+            assert tags.set(w, ids[i], Sensor { size: Vec2 { x: 2, y: 1 }, mask })
+        }
+        assert q.scan(w, tags)
+        assert q.pairs().len() == (if count > 0 { count - 1 } else { 0 })
+        for i in 0u64..q.pairs().len() {
+            assert q.pairs()[i] == SensorPair { a: ids[i], b: ids[i + 1] }
+        }
+    }
+}
