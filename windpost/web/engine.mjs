@@ -1,15 +1,16 @@
 export const WIDTH = 432, HEIGHT = 240, CELL = 16, COLUMNS = 80, ROWS = 15, SCROLL = 848
 export const MAP_BYTES = 3636, LIMIT = 1800, SAMPLE_RATE = 48000
 export const ROUTE_LIMIT = 12 + MAP_BYTES + LIMIT
-export const MAX_PACK_BYTES = 272680
+export const MAX_PACK_BYTES = 272680, MAX_ASSET_BYTES = 1048576
 const STATE_WORDS = 33
 
-// One instance owns one workshop. All transfers fit in the frame buffer.
+// One instance owns one workshop. Large imports use a separate buffer.
 // Read views only after the Blood call, since memory growth detaches old views.
 export async function createWorkshop(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
-    // Older modules can still paint a frame, but cannot play the selected effects.
-    for (const name of ["post_assets", "post_load_assets", "post_session_sound"]) {
+    // Reject stale builds before embedding them in an offline workshop.
+    for (const name of ["post_assets", "post_load_assets", "post_session_sound",
+        "post_atlas", "post_effect", "post_load_atlas", "post_load_effect", "post_preset"]) {
         if (typeof api[name] !== "function") throw new Error("Rebuild Windpost WebAssembly. Missing " + name)
     }
     api.__wasm_call_ctors()
@@ -24,17 +25,30 @@ export async function createWorkshop(wasm) {
     const valid = (n, max) => Number.isInteger(n) && n >= 0 && n <= max
     const bytes = size => new Uint8Array(api.memory.buffer, scratch, size)
     // Use the intrinsic type and length even for subclasses with shadowed properties.
-    function copy(data, max, offset = 0) {
+    function copy(data, max, address = scratch) {
         if (Reflect.get(Uint8Array.prototype, Symbol.toStringTag, data) !== "Uint8Array") return -1
         const size = Reflect.get(Uint8Array.prototype, "length", data)
         if (size > max) return -1
         try {
-            new Uint8Array(api.memory.buffer, scratch + offset, size).set(data)
+            new Uint8Array(api.memory.buffer, address, size).set(data)
         } catch {
             // Detached input must not be mistaken for a valid empty recording.
             return -1
         }
         return size
+    }
+    let staging = 0
+    function loadFile(data, fn, ...args) {
+        staging ||= api.blood_alloc(MAX_ASSET_BYTES, 16) >>> 0
+        if (!staging) return false
+        const size = copy(data, MAX_ASSET_BYTES, staging)
+        return size > 0 && !!fn(id, ...args, staging, size)
+    }
+    // The canonical WPAP, PNG and WAV encodings all fit in the frame buffer.
+    function exportAsset(fn, ...args) {
+        const size = fn(id, ...args, scratch, MAX_PACK_BYTES)
+        if (!valid(size, MAX_PACK_BYTES) || !size) throw new Error("Cannot export Windpost assets.")
+        return bytes(size).slice()
     }
     function read(side, fn, max) {
         if (!valid(side, 2)) throw new RangeError("Invalid side.")
@@ -92,7 +106,7 @@ export async function createWorkshop(wasm) {
         },
         open(map, keys) {
             if (copy(map, MAP_BYTES) !== MAP_BYTES) return false
-            const size = copy(keys, LIMIT + 2, MAP_BYTES)
+            const size = copy(keys, LIMIT + 2, scratch + MAP_BYTES)
             return size >= 0 && !!api.post_open(id, scratch, MAP_BYTES, scratch + MAP_BYTES, size)
         },
         seed(value) {
@@ -135,10 +149,18 @@ export async function createWorkshop(wasm) {
             Uint8Array.prototype.set.call(pixels, bytes(area * 4))
             return pixels
         },
-        assets() {
-            const size = api.post_assets(id, scratch, MAX_PACK_BYTES)
-            if (!valid(size, MAX_PACK_BYTES) || !size) throw new Error("Cannot export Windpost assets.")
-            return bytes(size).slice()
+        assets() { return exportAsset(api.post_assets) },
+        atlas() { return exportAsset(api.post_atlas) },
+        effect(index) {
+            if (!valid(index, 4)) throw new RangeError("Unknown sound.")
+            return exportAsset(api.post_effect, index)
+        },
+        preset(name) {
+            return (name === "day" || name === "dusk") && !!api.post_preset(id, name === "dusk" ? 1 : 0)
+        },
+        loadAtlas(data) { return loadFile(data, api.post_load_atlas) },
+        loadEffect(index, data) {
+            return valid(index, 4) && loadFile(data, api.post_load_effect, index)
         },
         loadAssets(data) {
             const size = copy(data, MAX_PACK_BYTES)

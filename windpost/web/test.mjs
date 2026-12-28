@@ -1,8 +1,9 @@
 // node windpost/web/test.mjs
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
+import {crc32} from "node:zlib"
 import {customPack} from "./test_pack.mjs"
-import {createWorkshop, WIDTH, HEIGHT, SCROLL, MAP_BYTES, LIMIT, ROUTE_LIMIT} from "./engine.mjs"
+import {createWorkshop, WIDTH, HEIGHT, SCROLL, MAP_BYTES, LIMIT, ROUTE_LIMIT, MAX_ASSET_BYTES} from "./engine.mjs"
 
 const wasm = readFileSync("target/windpost.wasm")
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
@@ -275,6 +276,61 @@ assert.equal(w.state(0, 583).first, -1)
     assert.deepEqual([...edited.slice((214 * WIDTH + 160) * 4, (214 * WIDTH + 161) * 4)], [255, 0, 255, 255])
     assert.deepEqual(game.paint(1, 58, 0), rising)
     assert.notDeepEqual(game.paint(1, 58, 0, 4), ghost)
+    const png = game.atlas(), clips = Array.from({length: 5}, (_, i) => game.effect(i))
+    assert.ok(png instanceof Uint8Array && clips.every(wav => wav instanceof Uint8Array))
+    game.atlas().fill(0)
+    game.effect(4).fill(0)
+    assert.deepEqual(game.atlas(), png)
+    assert.deepEqual(game.effect(4), clips[4])
+    assert.ok(game.preset("dusk"))
+    assert.notDeepEqual(game.paint(0, 58, 0), falling)
+    assert.notDeepEqual(game.sound(3), sound)
+    assert.ok(game.preset("day"))
+    assert.deepEqual(game.assets(), defaults)
+    assert.deepEqual(game.paint(0, 58, 0), falling)
+
+    // A short view must never borrow the tail of the previous valid import.
+    for (const [load, file] of [[game.loadAtlas, png], [data => game.loadEffect(4, data), clips[4]]]) {
+        assert.ok(load(file))
+        const short = file.subarray(0, 8)
+        Object.defineProperty(short, "length", {value: file.length})
+        assert.equal(load(short), false)
+    }
+    assert.deepEqual(game.paint(0, 58, 0), edited)
+    assert.deepEqual(game.sound(3), sound)
+    for (let i = 0; i < 4; ++i) assert.ok(game.loadEffect(i, clips[i]))
+    assert.deepEqual(game.assets(), custom)
+
+    // Valid ancillary chunks can take either file up to the full import limit.
+    assert.equal(MAX_ASSET_BYTES, 1048576)
+    const paddedPNG = Buffer.alloc(MAX_ASSET_BYTES)
+    paddedPNG.set(png.subarray(0, 33))
+    const crcOffset = paddedPNG.length - (png.length - 33) - 4
+    paddedPNG.writeUInt32BE(crcOffset - 41, 33)
+    paddedPNG.write("wpAT", 37)
+    paddedPNG.writeUInt32BE(crc32(paddedPNG.subarray(37, crcOffset)), crcOffset)
+    paddedPNG.set(png.subarray(33), crcOffset + 4)
+    const paddedWAV = Buffer.alloc(MAX_ASSET_BYTES)
+    paddedWAV.set(clips[4])
+    paddedWAV.writeUInt32LE(paddedWAV.length - 8, 4)
+    paddedWAV.write("JUNK", clips[4].length)
+    paddedWAV.writeUInt32LE(paddedWAV.length - clips[4].length - 8, clips[4].length + 4)
+    assert.ok(game.loadAtlas(paddedPNG) && game.loadEffect(4, paddedWAV))
+    assert.deepEqual(game.assets(), custom)
+
+    for (const index of [...invalid, 5, undefined]) {
+        assert.throws(() => game.effect(index), RangeError)
+        assert.equal(game.loadEffect(index, clips[0]), false)
+    }
+    for (const name of [undefined, null, 0, 1, "Day", "night", ["day"]]) assert.equal(game.preset(name), false)
+    const oversized = new Uint8Array(MAX_ASSET_BYTES + 1)
+    Object.defineProperty(oversized, "length", {value: 1})
+    for (const data of [oversized, detached, null, [], new Uint16Array(4), new Uint8Array()]) {
+        assert.equal(game.loadAtlas(data), false)
+        assert.equal(game.loadEffect(4, data), false)
+    }
+    assert.equal(game.loadAtlas(clips[0]), false)
+    assert.equal(game.loadEffect(4, png), false)
     const bad = custom.slice()
     bad[bad.length - 1] ^= 1
     for (const data of [bad, customPack(game, "TWAP"), custom.subarray(0, -1), new Uint8Array(custom.length + 1),
@@ -291,6 +347,10 @@ assert.equal(w.state(0, 583).first, -1)
     assert.deepEqual(snapshot(), before)
     assert.equal(game.ticks(1), 1)
     assert.ok(game.step() && game.state(2, 52).jumped && game.finish(false) && game.redo())
+    assert.ok(game.undo())
+    assert.deepEqual(game.route(1), before[1][0])
+    assert.ok(game.undo())
+    assert.deepEqual(game.route(1), before[0][0])
     assert.ok(game.seed(42n) && game.open(original, demo) && game.openRoute(baseline) && game.loadRoute(tuned))
     assert.deepEqual(game.assets(), custom)
     assert.ok(game.loadAssets(defaults))

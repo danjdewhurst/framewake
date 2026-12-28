@@ -34,9 +34,58 @@ pub fn load_assets(id: u64, bytes: [u8]) -> bool {
     let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
     defer std.hot.box_put(id, move s)
     let .Some(next) = postscene.Assets.decode(bytes) else { return false }
+    s.install(move next)
+    true
+}
+
+priv fn Session.install(mut s: Session, move next: postscene.Assets) {
     s.scene = next.scene()
     s.art = move next
+}
+
+@export("post_preset")
+pub fn preset(id: u64, index: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    let .Some(next) = match index {
+        0 => postscene.Assets.defaults(),
+        1 => postscene.Assets.dusk(),
+        _ => return false
+    } else { return false }
+    s.install(move next)
     true
+}
+
+@export("post_atlas")
+pub fn atlas(id: u64, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    let .Some(png) = s.art.png() else { return -1 }
+    copy_bytes(png, mut out)
+}
+
+@export("post_effect")
+pub fn effect(id: u64, index: u32, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    let .Some(wav) = s.art.wav(index) else { return -1 }
+    copy_bytes(wav, mut out)
+}
+
+@export("post_load_atlas")
+pub fn load_atlas(id: u64, bytes: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    if !s.art.replace_png(bytes) { return false }
+    s.scene = s.art.scene()
+    true
+}
+
+@export("post_load_effect")
+pub fn load_effect(id: u64, index: u32, bytes: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.art.replace_wav(index, bytes)
 }
 
 // No operation on the committed workshop may invalidate a live fork.
