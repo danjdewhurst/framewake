@@ -33,7 +33,7 @@ success generate 42 >"$a"
 success demo >"$keys"
 [ "$(wc -c <"$keys")" -eq 584 ]
 [ "$(wc -l <"$keys")" -eq 1 ]
-grep -Eq '^[0-7]{583}$' "$keys"
+grep -Eq '^[0-7]+$' "$keys"
 success paint "$a" 9 10 1 >"$b"
 success compare "$a" "$b" >"$report"
 grep -Fq 'Common boundaries 0 through 60. First difference at boundary 47: Field.PositionY.' "$report"

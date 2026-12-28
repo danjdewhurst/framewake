@@ -148,3 +148,25 @@ test "compare collected locations even when a new uncollected stamp shifts the b
     assert field == .Stamps && boundary < 110
     assert !same_stamps(a, a.current().collected, c, c.current().collected)
 }
+
+test "the last stamp fits in bit 31 and an outcome on the final tick beats timeout" {
+    let cell = framewake.Vec2 { x: CELL, y: CELL }
+    let .Some(map) = framewake.TileMap.new(COLUMNS, ROWS, cell, framewake.Vec2 {}, FRAMES) else {
+        assert false
+        return
+    }
+    for x in 0i32..COLUMNS {
+        assert map.set(framewake.Vec2 { x, y: FLOOR }, framewake.Tile { frame: 1, solid: true })
+    }
+    for x in 4i32..36 {
+        assert map.set(framewake.Vec2 { x, y: FLOOR - 1 }, framewake.Tile { frame: 5 })
+    }
+    let tape = Vec.filled(LIMIT, framewake.Buttons {})
+    for i in (LIMIT - 583)..LIMIT { tape[i].right = true }
+    let .Some(a) = Run.replay(map.fork(), tape) else { assert false; return }
+    assert a.end() == LIMIT && a.current().status == .Delivered
+    assert a.current().collected == std.u32.MAX && a.current().score() == 32
+    for i in (LIMIT - 583)..LIMIT { tape[i] = framewake.Buttons { left: i >= LIMIT - 31 } }
+    let .Some(b) = Run.replay(move map, tape) else { assert false; return }
+    assert b.end() == LIMIT && b.current().status == .Fell
+}
