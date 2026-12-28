@@ -135,6 +135,12 @@ including the inspected states at boundaries 124, 125 and 126. A
 separate copy of the generated project must
 reproduce the download byte for byte after the two edits.
 
+The generated demo must also compare the two files directly in either
+order. The inputs match through 124. Only the lantern mask differs.
+Reversing the order swaps the reported values and the side with two
+extra boundaries. The negative test changes only the final input of
+the longer recording. The comparison must find it at boundary 126.
+
 At boundary 124 the release check verifies the input into that boundary,
 the positions on each side of the step and the replay's lantern check.
 The last lantern is eight pixels from the spirit. The squared distance

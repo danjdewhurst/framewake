@@ -409,15 +409,31 @@ PY
         echo "Expected the retry to differ from both the demo and the detour" >&2
         exit 1
     fi
-    node --input-type=module - "$tmp/demo" "$out/far-lantern.mote" <<'JS'
+    node --input-type=module - "$tmp/demo" "$out/far-lantern.mote" "$tmp/pond.mote" <<'JS'
 import assert from "node:assert/strict"
 import {execFileSync} from "node:child_process"
 
-const [, , demo, file] = process.argv
+const [, , demo, file, pond] = process.argv
 function read(...args) {
     return JSON.parse(execFileSync(demo, args, {timeout: 15000}))
 }
 const replay = {tick: 124, x: 272, y: 48, lit: 7, won: true}
+// A stored comparison must work in both directions. Replaying either
+// input stream here would light the last lantern at the same boundary.
+const farState = {tick: 124, x: 272, y: 48, lit: 3}
+const pondState = {...farState, lit: 7}
+for (const [a, b, left, right, extraA, extraB] of [
+    [file, pond, farState, pondState, 2, 0],
+    [pond, file, pondState, farState, 0, 2],
+]) {
+    assert.deepEqual(read("--diff", a, b), {
+        equal: false, left_end: 124 + extraA, right_end: 124 + extraB,
+        common_through: 124, shared_boundaries: 125,
+        unmatched_left: extraA, unmatched_right: extraB,
+        state: {first: 124, field: "lit", last: 124, count: 1, left, right},
+        input: {first: null, last: null, count: 0, left: null, right: null},
+    })
+}
 assert.deepEqual(read("--compare", file), {
     equal: false, original_end: 126, replay_end: 124,
     original: {tick: 126, x: 276, y: 48, lit: 7, won: true}, replay,
