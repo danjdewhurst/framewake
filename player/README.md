@@ -36,4 +36,6 @@ env -u DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 15 target/cro
 
 The demo pushes real SDL key events, including both edges of each Space tap before polling. It advances one tick per scripted frame, checks the consumed buttons against Crossing’s recorded route and exits after presenting arrival at boundary 341. It reports whether audio stayed available. A mismatched route, unavailable video or presentation error exits nonzero. Use an invalid audio driver to check silent fallback.
 
+Run `python3 player/recovery.py` from the repository root to test a device failure during play. It builds a temporary player with SDL dummy drivers. The test fails each of the first two audio writes in turn, with and without a later video failure. It sends Ctrl+R during the attempt and replays each saved route.
+
 The [desktop host](../desktop/README.md) owns one window and one audio device. It loads a small SDL2 ABI subset at runtime, including the 56-byte event union and 32-byte audio specification. It does not target SDL3 or support device hot swapping.
