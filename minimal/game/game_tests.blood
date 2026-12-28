@@ -46,6 +46,7 @@ priv fn compare_trace(mut state: State, input: Input) {
         let .Some(check) = step.check_lamp(i) else { assert false; return }
         let mask = 1u64 << i
         assert lamp(i) == .Some(check.centre)
+        assert check.position == state.position && check.threshold_squared == 64
         assert check.lit_this_step == (before.lit & mask == 0 && state.lit & mask != 0)
         assert check.lit_this_step == (before.lit & mask == 0 && check.distance_squared <= THRESHOLD_SQUARED)
     }
@@ -79,4 +80,14 @@ test "traces preserve opposite directions, partial clamping and ties at the lamp
     let .Some(again) = tie.result.trace(both) else { assert false; return }
     let .Some(second) = again.check_lamp(0) else { assert false; return }
     assert second.distance_squared == 64 && !second.lit_this_step
+}
+
+test "lamp evidence retains the evaluation position independently of the final state" {
+    let s = State { position: framewake.Vec2 { x: 70, y: 76 } }
+    let .Some(step) = s.trace(Input { right: true }) else { assert false; return }
+    step.result.position.x = 80
+    step.result.lit = 0
+    let .Some(check) = step.check_lamp(0) else { assert false; return }
+    assert check.position == framewake.Vec2 { x: 72, y: 76 }
+    assert check.distance_squared == 64 && check.threshold_squared == 64 && check.lit_this_step
 }

@@ -161,8 +161,8 @@ pub fn Tape.explain(t: Tape, boundary: u64) -> Option<Explanation> {
     if !state.won() {
         let step = state.trace(input)?
         if !valid_transition(prior, state.lit, step.result) { return .None }
-        report.step = .Some(step)
         report.replay = .Some(step.result)
+        report.step = .Some(move step)
     }
     .Some(report)
 }

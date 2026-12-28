@@ -113,7 +113,11 @@ priv fn step_json(value: Option<mote.Step>) -> str {
     for i in 0u64..mote.LAMPS {
         let .Some(check) = step.check_lamp(i) else { continue }
         json.push("$comma{\"id\":$i,\"centre\":{\"x\":${check.centre.x},\"y\":${check.centre.y}}")
-        json.push(",\"distance_squared\":${check.distance_squared},\"threshold_squared\":${mote.THRESHOLD_SQUARED},\"lit_this_step\":${check.lit_this_step}}")
+        // Stock play checks the final position, already present in replay.
+        if check.position != step.result.position {
+            json.push(",\"position\":{\"x\":${check.position.x},\"y\":${check.position.y}}")
+        }
+        json.push(",\"distance_squared\":${check.distance_squared},\"threshold_squared\":${check.threshold_squared},\"lit_this_step\":${check.lit_this_step}}")
         comma = ","
     }
     json.push("]}")
