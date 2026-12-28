@@ -1,0 +1,53 @@
+namespace reload
+
+// Run the installed compiler directly. Only the copied source is editable.
+// The destination is private to the host and no trial library is open here.
+priv fn compile(mode: str, source: str) -> bool needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError } {
+    let text = std.sys.Fs.read_regular_bounded(source, 65536)?
+    std.sys.Fs.write("sprint/rule.blood", text.into_vec())?
+    let cmd = std.sys.command("blood")
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    cmd.timeout_ns = 60000000000
+    for arg in ["build", "sprint.step", mode.clone(), "--emit", "dylib", "--state-type", "motion.Step", "-o", "trial.so"] {
+        cmd.args.push(arg.clone())
+    }
+    let output = std.sys.Process.run_status(cmd)?
+    output.status == .Code { code: 0 }
+}
+
+/// Keep cruise loaded and the same original timeline in memory between edits.
+fn session(mut live: Flight, saved: framewake.Timeline, id: framewake.Entity, abi: str, mode: str, source: str)
+    needs { Loader, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("Cruise paused at boundary 9 (20, 9). Edit $source\n")?
+    let input = std.bytes.Bytes.with_capacity(1)
+    loop {
+        std.sys.Stdio.write_out("Press Enter to rebuild and try the rule, or q to quit.\n")?
+        loop {
+            input.clear()
+            if std.sys.Stdio.read_in_max(mut input, 1)? == 0 { return }
+            let key = input.view_of()[0]
+            if key == 'q' || key == 'Q' { return }
+            if key == '\n' { break }
+        }
+        // Failed builds may leave an old output file. Never open it on error.
+        let built = try { compile(mode, source)? } catch {
+            std.sys.IoError { kind, path } => {
+                std.sys.Stdio.eprintln("Could not build $path ($kind)")
+                false
+            }
+        }
+        if built {
+            let result = try experiment(mut live, id, c"./trial.so", abi)
+            assert unloaded(c"./trial.so")
+            match result {
+                .Ok(r) => std.sys.Stdio.write_out(describe(r))?,
+                .Err(reason) => std.sys.Stdio.write_out("Trial rejected: $reason\n")?
+            }
+        } else {
+            std.sys.Stdio.write_out("Build failed. No trial loaded.\n")?
+        }
+        restored(live, saved)
+        std.sys.Stdio.write_out("Original intact through boundary 9.\n")?
+    }
+}

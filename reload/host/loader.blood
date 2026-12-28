@@ -10,7 +10,7 @@ extern service Loader {
 // One owner. No entry address escapes the synchronous call path.
 linear struct Rule { handle: u64, entry: u64 }
 
-@derive(Copy, Eq)
+@derive(Copy, Eq, Show)
 enum Rejection {
     Sidecar
     Library

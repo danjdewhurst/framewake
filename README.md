@@ -163,6 +163,12 @@ Keep handles and schedules with the world that created them. Different worlds ca
 
 The world has two built-in layouts for stationary and moving entities. Serial and parallel steps share one movement function. Parallel steps wait for all workers before returning. A game can add a typed store for each extra component. Fork those stores with the world. World comparisons, checkpoints and archives exclude game-owned stores.
 
+### Try a code change without restarting
+
+On 64-bit Linux, run `BLOOD_OFFLINE=1 ./reload/run.sh --dev --live` from a trusted source checkout. Press Enter to try a new acceleration rule on a branch of the paused flight. [Edit the rule](reload/README.md) and press Enter again. The host rebuilds it, reports the first different world boundary and restores the original flight. Enter **q** to resume the original.
+
+This example loads local native code. It supports one synchronous movement rule with a fixed state layout. A crash or hang inside a rule can stop the host.
+
 ## Tests and benchmarks
 
 ```sh
@@ -181,7 +187,6 @@ The [benchmark](bench/main.blood) compares the production step with a serial pac
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Gameplay code** — Test a new movement rule against a recording. Keep a way back to the last working rule and the game state it used.
 - **Art and sound** — Replace a sprite sheet or a sound effect locally. Check the result against a saved voyage and export a standalone game.
 - **Game systems** — Extend the same repeatable simulation to moving obstacles and interactions between actors.
 
