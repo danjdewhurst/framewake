@@ -1,0 +1,104 @@
+namespace firefly_web
+
+// One generation-checked handle per WebAssembly instance. The JS closure
+// keeps it for the instance's lifetime. Only file bytes cross into a save.
+@export("fly_new")
+pub fn new() -> u64 {
+    let .Some(s) = game.Session.new() else { return 0 }
+    std.hot.box_new(move s)
+}
+
+@export("fly_step")
+pub fn step(id: u64, buttons: u32) -> bool {
+    let input = game.Input { up: (buttons & 1) != 0, down: (buttons & 2) != 0 }
+    std.hot.with_box_mut<game.Session, bool>(id) { s => s.step(input) }
+}
+
+@export("fly_seek")
+pub fn seek(id: u64, tick: u32) -> bool {
+    std.hot.with_box_mut<game.Session, bool>(id) { s => s.seek(tick.to_u64()) }
+}
+
+@export("fly_replay")
+pub fn replay(id: u64) -> bool {
+    std.hot.with_box_mut<game.Session, bool>(id) { s => s.replay_one() }
+}
+
+@export("fly_swap")
+pub fn swap(id: u64) -> bool {
+    std.hot.with_box_mut<game.Session, bool>(id) { s => s.swap() }
+}
+
+priv fn replace(id: u64, move next: Option<game.Session>) -> bool {
+    let .Some(s) = next else { return false }
+    let _ = std.hot.box_take<game.Session>(id)
+    std.hot.box_put(id, move s)
+    true
+}
+
+@export("fly_restart")
+pub fn restart(id: u64) -> bool { replace(id, game.Session.new()) }
+
+@export("fly_demo")
+pub fn demo(id: u64) -> bool { replace(id, game.Session.demo()) }
+
+@export("fly_open")
+pub fn open(id: u64, bytes: [u8]) -> bool {
+    if bytes.len() > 65536 { return false }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return false }
+    replace(id, game.Session.decode(text))
+}
+
+@export("fly_save")
+pub fn save(id: u64, mut out: [u8]) -> i32 {
+    let text = std.hot.with_box<game.Session, str>(id) { s => s.encode() }
+    let bytes: [u8] = text
+    if bytes.len() > out.len() { return -1 }
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i32()
+}
+
+@export("fly_state")
+pub fn state(id: u64, mut out: [u32]) -> bool {
+    if out.len() != 7 { return false }
+    let s = std.hot.box_take<game.Session>(id)
+    defer std.hot.box_put(id, move s)
+    let g = s.current()
+    let .Some(fly) = g.actor(0) else { return false }
+    out[0] = g.ticks().to_u32()
+    out[1] = s.end().to_u32()
+    out[2] = g.score().to_u32()
+    out[3] = match g.status() { .Playing => 0, .Won => 1, .Lost => 2 }
+    out[4] = if s.has_spare() { 1 } else { 0 }
+    out[5] = fly.position.x.to_u32()
+    out[6] = fly.position.y.to_u32()
+    true
+}
+
+@export("fly_paint")
+pub fn paint(id: u64, mut pixels: [u32], paused: bool) -> bool {
+    let s = std.hot.box_take<game.Session>(id)
+    defer std.hot.box_put(id, move s)
+    scene.paint(s.current(), mut pixels, paused, s.has_spare())
+}
+
+@export("fly_sound")
+pub fn sound(index: u32, mut out: [i16]) -> i32 {
+    let bank = scene.clips()
+    if index.to_u64() >= bank.len() { return -1 }
+    let clip = bank[index.to_u64()].view_of()
+    if clip.len() > out.len() { return -1 }
+    for i in 0..clip.len() { out[i] = clip[i] }
+    clip.len().to_i32()
+}
+
+test "short outputs and failed imports leave the flight usable" {
+    let id = new()
+    defer std.hot.box_drop<game.Session>(id)
+    assert step(id, 3) && seek(id, 0) && step(id, 1)
+    let out = Vec.filled(128, 0u8)
+    assert save(id, mut out[..1]) == -1 && out[0] == 0
+    assert !open(id, "{}") && swap(id) && replay(id)
+    let n = save(id, mut out)
+    assert n > 0 && out[..n.to_u64()] == std.bytes.of_str(r#"{"firefly":1,"inputs":"B"}"#)
+}
