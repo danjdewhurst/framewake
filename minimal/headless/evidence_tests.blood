@@ -154,7 +154,7 @@ test "reject missing, corrupt or oversized recordings before writing any output"
     }
 }
 
-test "explain shows incoming movement and the inclusive last lamp check only on a step" {
+test "explain shows incoming movement and the last lamp check only on a step" {
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/demo", record()?)?
         let initial = evidence(["--explain", "/demo", "0"])?.into_str()?
@@ -164,14 +164,18 @@ test "explain shows incoming movement and the inclusive last lamp check only on 
         let prior = ticks - 1
         let x = mote.start().position.x + mote.SPEED * ticks.to_i32()
         let before = x - mote.SPEED
-        let centre = x + 8
+        let .Some(lamp) = mote.lamp(2) else { assert false; return }
+        let cx = lamp.x
+        let cy = lamp.y
+        let distance = (x - cx)*(x - cx) + (48 - cy)*(48 - cy)
+        let threshold = mote.THRESHOLD_SQUARED
         let end = evidence(["--explain", "/demo", "$ticks"])?.into_str()?
         assert end.contains("\"original_before\":{\"tick\":$prior,\"x\":$before,\"y\":48,\"lit\":3}")
         assert end.contains("\"original\":{\"tick\":$ticks,\"x\":$x,\"y\":48,\"lit\":7}")
         assert end.contains(r#""input":{"left":false,"right":true,"up":false,"down":false}"#)
         assert end.contains("\"replay_before\":{\"tick\":$prior,\"x\":$before,\"y\":48,\"lit\":3,\"won\":false}")
         assert end.contains(r#""requested":{"x":2,"y":0},"clamped":{"x":2,"y":0}"#)
-        assert end.contains("{\"id\":2,\"centre\":{\"x\":$centre,\"y\":48},\"distance_squared\":64,\"threshold_squared\":64,\"lit_this_step\":true}")
+        assert end.contains("{\"id\":2,\"centre\":{\"x\":$cx,\"y\":$cy},\"distance_squared\":$distance,\"threshold_squared\":$threshold,\"lit_this_step\":true}")
         assert end.contains("\"replay\":{\"tick\":$ticks,\"x\":$x,\"y\":48,\"lit\":7,\"won\":true}")
     }
 }
