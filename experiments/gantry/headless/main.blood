@@ -117,9 +117,10 @@ priv fn scene_command(args: [str], bytes: [u8]) -> Vec<u8> fails { Problem } {
     let .Some(description) = report(r.actor(), r.trace(), bits, end)
         else { fail Problem { message: "missing incoming input" } }
     let out = "GSCN. Feet y=${r.actor().actor.bounds.lo.y}. "
-    if r.tile(1) is .Some(lift) {
-        out.push("Deck 1 top y=${lift.body.bounds.hi.y}, next delta y=${lift.body.delta.y}.\n")
-    } else { out.push("Deck 1 absent.\n") }
+    if r.tile(1) is .Some(tile) {
+        let name = match tile.kind { 2 => "Cell", 3 => "Vent", 4 => "Exit", _ => "Deck" }
+        out.push("$name 1 top y=${tile.body.bounds.hi.y}, next delta y=${tile.body.delta.y}.\n")
+    } else { out.push("Collider 1 absent.\n") }
     out.push(description)
     std.bytes.of_str(out)
 }

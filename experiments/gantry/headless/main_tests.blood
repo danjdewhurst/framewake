@@ -43,3 +43,17 @@ test "scene files preserve the edited deck and all controls on a rule retry" {
         assert (try command(["--retry", "/bad", "4"])) is .Err(_)
     }
 }
+test "a cell reusing the lift ID is labelled as a cell" {
+    provide { std.sys.MemFs } {
+        let .Some(r) = gantry.Recipe.held_lift(0, 3) else { assert false }
+        let reward = gantry.course(0)[15]
+        reward.body.id = 1
+        r.controls.truncate(1)
+        r.edits[1].change = .Spawn(reward)
+        let .Some(bytes) = r.encode() else { assert false }
+        std.sys.Fs.write("/cell", bytes)?
+        let result = command(["--inspect", "/cell", "1"])?
+        let first = b"GSCN. Feet y=-60. Cell 1 top y="
+        assert std.bytes.cmp(result.view_of()[..first.len()], first) == .Equal
+    }
+}

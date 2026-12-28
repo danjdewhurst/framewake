@@ -239,3 +239,5 @@ Both hosts also reject truncation, an unknown simulation revision and
 two removals of the same deck under a valid checksum. After rejection
 the original and trial must keep their paused observations and handles,
 encode the same files and reproduce their observations after a seek.
+Each host checks the full local lift recording key across seeks. It
+checks the original again after the trial goes out of scope.

@@ -64,23 +64,33 @@ pub fn exchange(bytes: [u8], rule: u32, mut canonical: [u8], mut rows: [u32], mu
     count.to_u32()
 }
 priv fn retained(mut run: SceneRun, at: u64, bad: [u8], mut ids: SceneIds) -> bool {
+    let .Some(initial) = run.live.find(1) else { return false }
+    let .Some(birth) = run.live.recording(initial) else { return false }
     if !run.seek(at, mut ids) { return false }
     let before = [0u32; 987]
     let after = [0u32; 987]
     let saved = run.encode()
     let h = run.live.find(1)
-    if h is .None || !observe(run.live, run.incoming, mut before) ||
+    if h is .None || run.live.resolve(birth) != h || !observe(run.live, run.incoming, mut before) ||
         run.open(bad, mut ids) || !observe(run.live, run.incoming, mut after) ||
         before != after || h != run.live.find(1) || saved != run.encode() { return false }
     return run.seek(0, mut ids) && run.seek(at, mut ids) &&
+           run.live.resolve(birth) == run.live.find(1) && run.live.resolve(birth) is .Some(_) &&
            observe(run.live, run.incoming, mut after) && before == after
 }
 
 // Check both private timelines after rejecting the same incoming file.
 @export("yard_scene_reject")
-pub fn reject_scene(original: [u8], bad: [u8]) -> bool {
+pub fn reject_import(original: [u8], bad: [u8]) -> bool {
     let ids = SceneIds.new()
     let .Some(run) = SceneRun.decode(original, mut ids) else { return false }
+    if !reject_both(mut run, bad, mut ids) { return false }
+    // The trial is now out of scope. Re-check the original after disposal.
+    let .Some(saved) = run.encode() else { return false }
+    return std.bytes.cmp(saved, original) == .Equal && retained(mut run, 13, bad, mut ids)
+}
+
+priv fn reject_both(mut run: SceneRun, bad: [u8], mut ids: SceneIds) -> bool {
     let .Some(trial) = run.revise(4, mut ids) else { return false }
     retained(mut run, 13, bad, mut ids) && retained(mut trial, 120, bad, mut ids)
 }
