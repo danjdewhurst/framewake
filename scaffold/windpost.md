@@ -88,8 +88,9 @@ file. Rebuilding replaces the generated page.
   in `windpost/scene/effects.blood`. Rebuild the workshop
   after source changes.
 
-Run these checks on the original project before changing the rules.
-Tests use the original jump timing and recorded poses.
+Test the original project before changing the rules. Tests use the
+original jump timing and recorded poses. On Linux x86-64, include the
+desktop player in the checks.
 
 ```sh
 blood check
@@ -97,6 +98,15 @@ blood lint
 blood test --engine native
 blood test --engine native --release
 blood test --engine native --release --guard
+```
+
+On other hosts, select the portable packages. Blood 0.0.25 also runs
+tests of dependent packages, so filter the native tests by namespace.
+
+```sh
+blood check framewake draw sound windpost post postscene postweb
+blood lint framewake draw sound windpost post postscene postweb
+blood test --engine native --release -k framewake. -k draw. -k sound. -k windpost. -k post. -k postscene. -k postweb.
 ```
 
 After building both `target/post` and the browser workshop, check the
