@@ -1,0 +1,76 @@
+#!/bin/bash
+# Run only against trusted local output. This executes the packaged programs.
+set -euo pipefail
+[[ $# == 1 ]] || { echo "usage: $0 DIRECTORY" >&2; exit 1; }
+out=$(realpath -e "$1")
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+package=framewake-linux-x86_64
+
+# A second invocation must refuse even an empty existing directory.
+mkdir "$tmp/existing"
+if python3 release/build.py "$tmp/existing" 2>"$tmp/error"; then exit 1; fi
+grep -q 'destination already exists' "$tmp/error"
+test -z "$(ls -A "$tmp/existing")"
+
+(
+    cd "$out"
+    printf '%s\n' SHA256SUMS crossing.html "$package.tar.gz" framewake.html tidewatch.html |
+        diff - <(LC_ALL=C ls -A1)
+    sha256sum framewake.html crossing.html tidewatch.html "$package.tar.gz" | diff SHA256SUMS -
+    sha256sum -c SHA256SUMS
+    printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
+        "$package"/{crossing-player,default.twap,edits.md,fall.json,gull-haven.json,harbour.json,jump.fw.json} \
+        "$package"/{logbook,paddle.wav,recordings.md,resize-after.png,resize-before.png,tidewatch-player,tidewatch.png,wake} |
+        diff - <(tar -tzf "$package.tar.gz")
+    tar -xzf "$package.tar.gz" -C "$tmp"
+)
+pkg=$tmp/$package
+cmp LICENSE "$pkg/LICENSE"
+cmp release/linux.md "$pkg/README.md"
+for file in edits.md recordings.md resize-{before,after}.png; do cmp "docs/$file" "$pkg/$file"; done
+blood=$(dirname "$(realpath "$(command -v blood)")")
+for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
+    cmp "$blood/$file" "$pkg/blood/$file"
+done
+
+# Run the modules embedded in the delivered pages against the native samples.
+node --input-type=module - "$out" "$pkg" <<'JS'
+import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
+import {createEngine} from "./studio/engine.mjs"
+import {createGame} from "./tidewatch-web/engine.mjs"
+
+const [out, pkg] = process.argv.slice(2)
+const harbour = JSON.parse(readFileSync(pkg + "/harbour.json"))
+for (const name of ["crossing", "framewake", "tidewatch"]) {
+    const html = readFileSync(out + "/" + name + ".html", "utf8")
+    assert(html.includes("Blood 0.0.25"))
+    const data = id => Buffer.from(html.match(new RegExp('id="' + id + '">([^<]+)</script>'))[1], "base64")
+    const wasm = data(name === "framewake" ? "wasm" : "module")
+    if (name === "tidewatch") {
+        const game = await createGame(wasm)
+        assert.deepEqual(Buffer.from(game.pack()), readFileSync(pkg + "/default.twap"))
+    } else {
+        const engine = await createEngine(wasm)
+        assert.deepEqual(engine.demo(), harbour)
+        if (name === "crossing") assert.deepEqual(JSON.parse(data("recording")), harbour)
+    }
+}
+JS
+
+tools/smoke.sh "$pkg/wake"
+logbook/smoke.sh "$pkg/logbook"
+cd "$pkg"
+./wake demo | cmp harbour.json -
+./wake set harbour.json grace 0 | cmp fall.json -
+./wake pair fall.json harbour.json 38 | cmp jump.fw.json -
+./logbook demo 0 | cmp gull-haven.json -
+./logbook pack | cmp default.twap -
+./logbook frame gull-haven.json 2 default.twap | cmp tidewatch.png -
+./logbook effect default.twap 0 | cmp paddle.wav -
+unset DISPLAY
+export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+timeout 15 ./crossing-player --demo
+timeout 15 ./tidewatch-player --smoke

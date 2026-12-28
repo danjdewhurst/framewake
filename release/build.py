@@ -45,10 +45,11 @@ def build_linux(package, compiler):
     cc = str(Path("release/cc").resolve())
     env = dict(os.environ, BLOOD_CC=cc, BLOOD_RELEASE_CC=cc, BLOOD_DIRECT_LD="0")
     for name, entry in PROGRAMS.items():
-        binary = package / name
+        binary = package.parent / name
         run("blood", "build", entry, "--release", "-o", binary, env=env)
         run("strip", binary)
         check_glibc(binary)
+        binary.rename(package / name)
 
     def sample(name, *command):
         with (package / name).open("xb") as stream:
@@ -109,12 +110,18 @@ def main():
 
     with tempfile.TemporaryDirectory() as tmp:
         os.chdir(tmp)
+        # A new source path would otherwise leave a new workspace cache on every run.
+        os.environ["XDG_CACHE_HOME"] = str(Path.cwd() / ".cache")
         run("git", "-C", ROOT, "archive", "-o", Path.cwd() / "source.tar", commit)
-        run("tar", "-xf", "source.tar")
+        Path("source").mkdir()
+        run("tar", "-xf", "source.tar", "-C", "source")
+        os.chdir("source")
         target = Path("target")
         target.mkdir()
-        for entry, wasm, builder in (("studio", "studio", "studio"),
-                                     ("tidewatch_web", "tidewatch", "tidewatch-web")):
+        for entry, wasm, builder in [
+            ("studio", "studio", "studio"),
+            ("tidewatch_web", "tidewatch", "tidewatch-web"),
+        ]:
             run("blood", "build", entry, "--target", "wasm32-unknown-unknown",
                 "--emit", "cdylib", "--release", "-o", target / f"{wasm}.wasm")
             run("node", f"{builder}/build.mjs")
