@@ -101,6 +101,7 @@ async function startPlayer() {
     byId("audio").onclick = async () => {
         try {
             const on = await player.toggleSound()
+            if (on === undefined) return
             const button = byId("audio")
             button.title = on ? "Mute sound" : "Enable sound"
             button.setAttribute("aria-label", button.title)

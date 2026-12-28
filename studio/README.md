@@ -50,6 +50,17 @@ python3 studio/editor_test.py
 
 The Node tests check the compiled module, live and recorded poses, the fixed clock, effects, native PNG equality, safe file creation and project history. The second command also compares [movement reports](../docs/movement.md) with the native `wake` executable built above. The optional Python tests need Playwright and installed Chrome. They open the two HTML files with the network disabled and exercise keyboard, touch, recording, edits, undo, save and export.
 
+After building the browser versions of [Windpost](../windpost/web/README.md) and [Firefly](../starter/README.md) as well, run `python3 studio/effects_test.py`. It drives all four offline pages in Chrome with a controlled Web Audio clock. It checks start times, cancellation, replay speed and mute clicks during device startup.
+
+To compare both channels with the native WAV exports, run these commands in the Framewake checkout. Chrome renders the Crossing and Firefly demos and the original Windpost fall at 15, 30, 60 and 144 Hz. This checks the scheduled audio down to the sample. It cannot measure speaker latency.
+
+```sh
+blood build wake.main --release -o target/wake
+blood build headless.main --release -o target/firefly
+blood build post.main --release -o target/post
+python3 studio/effects_test.py --render
+```
+
 Run `node studio/stress.mjs` for a longer check. It paints 36,000 frames with 128 solids and compares each new pose to a separate replay. After 600 warmup ticks it reports the 50th, 95th and 99th percentile times in milliseconds for appending input, painting into an RGBA buffer and explaining a tick. These include calls across the JavaScript and WebAssembly boundary. They exclude browser presentation and audio. Memory counts cover WebAssembly linear memory only.
 
 ## Boundaries
@@ -60,4 +71,6 @@ Use `engine.explain(run, tick)` on a played tick. The host keeps three bytes per
 
 Use `engine.prepare(original, trial)` on two documents to get the playable runs and both [comparison reports](../docs/compare.md). The `world` report stops at the first changed world field. The `samples` report covers every shared boundary. Studio replays each document once to produce both reports and the poses. It reuses them during playback, seeks and renames. The first call reserves a second replay buffer of about 1.8 MiB in WebAssembly.
 
-Rendering reads the chosen sample. An explicit camera offset changes the view without advancing the simulation. The browser plays the four synthesized effects through Web Audio. Audio scheduling and display timing are outside the replay. Layout and input tests use emulated viewports. They cannot establish physical device support.
+Rendering reads the chosen sample. An explicit camera offset changes the view without advancing the simulation. The browser plays the four synthesized effects through Web Audio. At normal speed the browser schedules the first tick’s effects 20 ms ahead of the audio clock. Effects on one tick share a start time. Each tick advances that time by 1/60 second, including silent ticks. Studio scales these intervals with replay speed.
+
+If a frame arrives late, skip the missed part of each effect. Keep future effects on their original schedule. When the next tick falls more than 150 ms of game time behind the device or the batch would schedule a tick more than 150 ms ahead, cancel the old sounds and start a new interval. Audio scheduling and display timing are outside the replay. Layout and input tests use emulated viewports. They cannot establish physical device support.

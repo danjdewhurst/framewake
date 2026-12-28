@@ -13,47 +13,19 @@ function warn(text) {
 }
 
 function audioOutput(game) {
-    let context, clips, enabled = false
-    const voices = new Set()
+    const sound = createEffects(game, 3, SAMPLE_RATE)
     const toggle = el("audio")
-    function quiet() {
-        for (const voice of voices) voice.stop()
-        voices.clear()
-    }
     toggle.onclick = async () => {
-        toggle.disabled = true
+        let enabled = false
         try {
-            if (enabled) {
-                enabled = false
-                quiet()
-            } else {
-                context ??= new AudioContext()
-                clips ??= [0, 1, 2].map(i => {
-                    const pcm = game.sound(i)
-                    const clip = context.createBuffer(1, pcm.length, SAMPLE_RATE)
-                    clip.copyToChannel(pcm, 0)
-                    return clip
-                })
-                await context.resume()
-                enabled = context.state === "running"
-                if (!enabled) warn("Sound is unavailable. You can still play.")
-            }
+            enabled = await sound.toggle()
+            if (enabled === undefined) return
         } catch { warn("Sound is unavailable. You can still play.") }
         toggle.setAttribute("aria-pressed", enabled)
         toggle.querySelector("use").setAttribute("href", enabled ? "#speaker" : "#mute")
         toggle.title = enabled ? "Mute sound" : "Enable sound"
-        toggle.disabled = false
     }
-    function play(index) {
-        if (!enabled || context.state !== "running") return
-        const voice = context.createBufferSource()
-        voice.buffer = clips[index]
-        voice.connect(context.destination)
-        voice.onended = () => voices.delete(voice)
-        voices.add(voice)
-        voice.start()
-    }
-    return {quiet, play}
+    return sound
 }
 
 function player(game) {
@@ -132,9 +104,9 @@ function player(game) {
         mode = "paused"
     }
     function pause() {
+        sound.quiet()
         if (!running()) return
         stop()
-        sound.quiet()
         controls()
     }
     function edit(change) {
@@ -160,6 +132,7 @@ function player(game) {
         const now = Math.max(last ?? 0, Math.round(timestamp * 1e6))
         const count = game.ticks(now - (last ?? now))
         last = now
+        sound.frame(count)
         for (let i = 0; i < count; ++i) {
             let mask = pressed
             for (const value of held.values()) mask |= value
@@ -171,8 +144,9 @@ function player(game) {
             }
             const score = state.score
             state = game.state()
-            if (state.score > score) sound.play(0)
-            if (state.status !== "playing") sound.play(state.status === "won" ? 2 : 1)
+            const when = sound.tick()
+            if (state.score > score) sound.play(0, when)
+            if (state.status !== "playing") sound.play(state.status === "won" ? 2 : 1, when)
             if (state.status !== "playing" || (mode === "watch" && state.tick === state.end)) {
                 stop()
                 controls()
@@ -187,6 +161,7 @@ function player(game) {
         message.hidden = true
         // Retain debt only when continuing the same source of controls.
         // A slow replay frame must never drive the first live inputs.
+        sound.quiet()
         if (clockSource !== next) game.resetClock()
         clockSource = next
         mode = next

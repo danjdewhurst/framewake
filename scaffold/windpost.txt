@@ -3,6 +3,7 @@ starter/.gitignore .gitignore
 scaffold/windpost.md README.md
 scaffold/windpost.in workspace.blood
 studio/bundle.mjs studio/bundle.mjs
+studio/effects.mjs studio/effects.mjs
 studio/movement.mjs studio/movement.mjs
 windpost/game/compare.blood windpost/game/compare.blood
 windpost/game/explain.blood windpost/game/explain.blood

@@ -19,7 +19,7 @@ const source = recording ? readScene(recording) : engine.demo()
 const {notices, savePage} = await import("./bundle.mjs")
 const template = read("player.html")
     .replace("@@CSS@@", () => read("player.css"))
-    .replace("@@SCRIPT@@", () => [read("engine.mjs"), read("runtime.mjs"), read("player.mjs")].join("\n"))
+    .replace("@@SCRIPT@@", () => [read("engine.mjs"), read("effects.mjs"), read("runtime.mjs"), read("player.mjs")].join("\n"))
     .replace("@@NOTICES@@", () => notices)
 const html = template.replace("@@ENGINE@@", wasm.toString("base64"))
     .replace("@@DOCUMENT@@", Buffer.from(engine.save(source)).toString("base64"))
@@ -27,7 +27,7 @@ const html = template.replace("@@ENGINE@@", wasm.toString("base64"))
 savePage("target/crossing.html", html, destination)
 
 if (!recording) {
-    const modules = ["engine", "runtime", "project", "tracks", "movement", "inspector", "scene", "inputs", "editor"]
+    const modules = ["engine", "effects", "runtime", "project", "tracks", "movement", "inspector", "scene", "inputs", "editor"]
     const editor = read("editor.html")
         .replace("@@CSS@@", () => read("editor.css"))
         .replace("@@ENGINE@@", wasm.toString("base64"))
