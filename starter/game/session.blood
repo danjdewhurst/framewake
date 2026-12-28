@@ -56,8 +56,14 @@ priv fn restore_into(run: framewake.Replay<Sample, Checkpoint>, turn: u64, mut g
     if window.saved.ticks() != window.start { return false }
     let .Some(origin) = run.seek(0) else { return false }
     if !window.saved.resume_into(origin.saved, mut g) { return false }
+    // Check the ghost against the checkpoint itself and every step we
+    // replay. Earlier positions are outside this seek's interval.
+    if window.start > 0 {
+        let .Some(fly) = g.actor(0) else { return false }
+        if fly.position != run.inputs()[window.start-1].after { return false }
+    }
     for sample in window.inputs {
-        if !g.step(sample.input) { return false }
+        if advance(mut g, sample.input) != .Some(sample.after) { return false }
     }
     true
 }

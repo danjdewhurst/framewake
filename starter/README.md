@@ -191,9 +191,10 @@ source with a recording to reproduce it after a rule change.
 Each flight reserves eleven in-memory checkpoints, from tick 0 to 1,200
 in steps of 120. The session reserves a second game for seeks and swaps.
 It validates the last checkpoint at or before the target and plays up to
-119 inputs in that game. If either step fails, the live game and both
-cursors stay where they were. Loading a file rebuilds the checkpoints
-from its inputs.
+119 inputs in that game. From the checkpoint through the target it checks
+the firefly's position against the recorded ghost. A failed seek leaves
+the live game and both cursors where they were. Loading a file rebuilds
+the checkpoints from its inputs.
 
 In Blood, call `session.swap()` to return to the other flight. After a
 successful swap, `session.discard_spare()` drops the flight you just left

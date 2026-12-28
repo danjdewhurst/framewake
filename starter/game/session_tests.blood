@@ -234,3 +234,17 @@ test "a suffix past a loss leaves the live flight intact and the candidate reusa
     assert s.seek(144) && s.current().same(loss)
     assert s.seek(55) && s.current().same(before)
 }
+
+test "seek checks the saved position at and after the checkpoint before swapping" {
+    for tick in [119u64, 120] {
+        let .Some(s) = Session.demo() else { assert false; return }
+        let .Some(win) = s.current().checkpoint().resume() else { assert false; return }
+        let sample = s.active.inputs()[tick]
+        let wrong = Sample { input: sample.input, after: framewake.Vec2 {} }
+        // Leave the valid checkpoint itself intact. Only the ghost is wrong.
+        assert s.active.record(tick, wrong) { _ => }
+        assert !s.seek(tick+1) && s.current().same(win)
+        assert s.active.record(tick, sample) { _ => }
+        assert s.seek(tick+1) && s.current().ticks() == tick+1
+    }
+}
