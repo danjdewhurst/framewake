@@ -417,8 +417,19 @@ def recordings(page, touch):
     expect(pair.locator("#gapPosition button")).to_have_text(["Split 1", "Meet at 2"])
     expect(pair.locator("#gapState button:visible")).to_have_text("Split 1–3")
     expect(pair.locator("#gapState span").last).to_have_text("No rejoin by 3")
+    if touch:
+        size = page.viewport_size
+        for width, height in [(320, 568), (568, 320)]:
+            page.set_viewport_size({"width": width, "height": height})
+            assert pair.evaluate("el => el.scrollWidth <= el.clientWidth")
+            for selector in ("#gapPosition button:last-of-type", "#gapState button:first-of-type", "#pairStep"):
+                item = pair.locator(selector)
+                item.scroll_into_view_if_needed()
+                expect(item).to_be_in_viewport(ratio=1)
+        page.set_viewport_size(size)
     meet = pair.locator("#gapPosition button").last
-    meet.tap() if touch else meet.click()
+    meet.tap() if touch else meet.press("Enter")
+    expect(pair.locator("#findGap")).to_be_focused()
     expect(pair.locator("#pairAt")).to_have_value("2")
     expect(pair.locator(".lamplight.changed")).to_have_count(2)
     expect(pair.locator(".position.changed")).to_have_count(0)

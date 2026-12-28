@@ -486,7 +486,7 @@ body:has(#recorder[open]) { overflow: hidden }
     align-items: center;
 }
 #gapResults > :not([hidden]) + div { margin-top: 7px }
-#gapResults:not([hidden]) + .scope { display: none }
+#gapNotice:has(#gapResults:not([hidden])) + .scope { display: none }
 #gapResults button { padding: 3px 6px; color: #ffe49f; font-size: inherit; line-height: 1.2 }
 #gapResults button + button { color: #9ef2d8 }
 #gapResults span:last-child { grid-column-end: -1; text-align: center; color: #dbd3f4 }

@@ -392,7 +392,7 @@ The goal is to make a bug in a running game easy to reproduce. If a character fa
 
 [Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. A recording alone cannot tell us which rules ran in the old build.
 
-Two saved flights can have different controls but identical movement. Mote can show both recorded paths one boundary at a time. The next step is to find where the paths meet again without stepping through a long recording by hand.
+Two saved flights can have different controls but identical movement. Mote can now find where the paths meet again and check whether the same lanterns are lit. The next step is to change one recorded input and replay the remaining controls unchanged.
 
 ## Contributing
 

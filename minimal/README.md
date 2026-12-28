@@ -288,7 +288,7 @@ in position or lanterns, or the first boundary with only one flight.
 When the observations differ, choose **Split & rejoin** at any shared
 boundary. Choose a split to jump to its start. **Meet at** goes to the
 next matching position. If the lanterns make a difference, a separate
-**Position + lights** row shows when all saved values match. Search
+**Position + lights** row shows when the positions and lit lanterns match. Search
 again there to find the next split. The search stops at the last
 shared boundary.
 
