@@ -89,7 +89,8 @@ def build_linux(package, compiler, commit):
     guide = Path("release/linux.md").read_text().replace("](../docs/", "](")
     (package / "README.md").write_text(guide + f"\n[Source revision {commit}]({source}README.md)\n")
     shutil.copyfile("LICENSE", package / "LICENSE")
-    for name in ("compare.md", "edits.md", "movement.md", "recordings.md"):
+    for name in ("compare.md", "draw-tiles.md", "edits.md", "movement.md", "recordings.md",
+                 "sheets.md", "tile-archive.md", "tile-history.md", "tiles.md"):
         text = (Path("docs") / name).read_text().replace("](../", f"]({source}")
         (package / name).write_text(text)
     for name in ("resize-before.png", "resize-after.png", "ledges-contact.png", "ledges-phone.png"):

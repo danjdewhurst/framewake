@@ -26,11 +26,11 @@ test -z "$(ls -A "$tmp/existing")"
         "$package.tar.gz" firefly-assist.json far-lantern.mote | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
-        "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,dusk.wpap,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
+        "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,draw-tiles.md,dusk.wpap,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
         "$package"/{grace.fwpr,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,ledges-contact.png,ledges-phone.png} \
         "$package"/{logbook,movement.md,original.fwpr,original.fwtm,paddle.wav} \
-        "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,thorn.png} \
-        "$package"/{tidewatch-player,tidewatch.png,wake,windpost-player} |
+        "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,sheets.md,thorn.png} \
+        "$package"/{tidewatch-player,tidewatch.png,tile-archive.md,tile-history.md,tiles.md,wake,windpost-player} |
         diff - <(tar -tzf "$package.tar.gz")
     tar -xzf "$package.tar.gz" -C "$tmp"
 )
@@ -42,7 +42,8 @@ source_url=https://github.com/danjdewhurst/framewake/blob/$commit
     sed 's|](\.\./docs/|](|g' release/linux.md
     printf '\n[Source revision %s](%s/README.md)\n' "$commit" "$source_url"
 } | cmp - "$pkg/README.md"
-for file in compare.md edits.md movement.md recordings.md; do
+python3 release/check_guides.py "$pkg"
+for file in compare.md draw-tiles.md edits.md movement.md recordings.md sheets.md tile-archive.md tile-history.md tiles.md; do
     grep -Fq "](../docs/$file)" release/linux.md
     grep -Fq "]($file)" "$pkg/README.md"
     sed "s|](\\.\\./|]($source_url/|g" "docs/$file" | cmp - "$pkg/$file"

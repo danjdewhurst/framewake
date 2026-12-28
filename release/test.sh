@@ -14,6 +14,17 @@ printf '#!/bin/sh\nexit 1\n' > "$scratch/bin/blood"
 chmod +x "$scratch/bin/blood"
 export TMPDIR="$scratch/tmp"
 
+# A linked guide can be missing even when every listed file is present.
+mkdir "$scratch/guides"
+printf '%s\n' '[Grid](tiles.md#motion)' > "$scratch/guides/movement.md"
+if python3 release/check_guides.py "$scratch/guides" >"$scratch/log" 2>&1; then
+    echo "accepted a missing offline guide" >&2
+    exit 1
+fi
+grep -Fx 'movement.md links outside the offline files: tiles.md#motion' "$scratch/log"
+touch "$scratch/guides/tiles.md"
+python3 release/check_guides.py "$scratch/guides"
+
 # No absolute fallback paths. The first file named blood is not executable.
 (
     relative=$(python3 -c 'import os; print(os.pathsep.join(os.path.relpath(p or ".") for p in os.get_exec_path()))')
