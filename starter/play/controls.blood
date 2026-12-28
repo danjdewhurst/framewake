@@ -9,6 +9,9 @@ struct Player {
     actions: framewake.Actions
     bindings: Vec<framewake.Binding>
     clock: framewake.Clock = framewake.Clock {}
+    filter: Option<game.EventFilter> = .None
+    trace: game.Trace = game.Trace.new(0)
+    hit: bool = false
     focused: bool = true
     paused: bool = false
     boxes: bool = false
@@ -45,6 +48,7 @@ fn Player.finished(p: Player) -> bool {
 
 // Apply commands in poll order, including commands and taps in the same frame.
 fn Player.event(mut p: Player, scan: i32) -> bool {
+    p.hit = false
     if scan == 41 || scan == 514 { p.quit = true; return true }
     if scan == 515 { p.redraw = true; return true }
     if scan == 512 || scan == 513 {
@@ -56,14 +60,31 @@ fn Player.event(mut p: Player, scan: i32) -> bool {
         p.redraw = true
         return true
     } else if scan == 19 { p.paused = !p.paused } // P
-    else if p.playback() { return true }
+    else if p.paused && (scan == 47 || scan == 48) { // [ or ]
+        let .Some(filter) = p.filter else { return true }
+        let cursor = p.flight.current().ticks()
+        // Compare post-tick boundaries strictly, skipping the current hit.
+        if scan == 47 && cursor == 0 { return true }
+        let result = if scan == 47 { p.flight.previous_event(cursor-1, filter, mut p.trace) }
+            else { p.flight.next_event(cursor, filter, mut p.trace) }
+        if result == .Missing { return true }
+        let .Some(detail) = p.trace.tick() else { return false }
+        if !p.flight.seek(detail.tick+1) { return false }
+        p.hit = true
+        p.clock = framewake.Clock {}
+    } else if p.playback() { return true }
     else if scan == 29 || scan == 27 || scan == 21 || scan == 80 || scan == 79 {
-        if scan == 29 || scan == 80 { // Z or Left
-            let tick = p.flight.current().ticks()
+        let tick = p.flight.current().ticks()
+        // Pressing against either end can pause play, but it does not
+        // start a new timeline. Keep any unused part of the last batch.
+        let at_limit = ((scan == 29 || scan == 80) && tick == 0) || (scan == 79 && tick == p.flight.end())
+        if at_limit {
+            if p.paused { return true }
+        } else if scan == 29 || scan == 80 { // Z or Left
             let back = if scan == 29 { 60u64 } else { 1 }
             if !p.flight.seek(tick - std.num.min(tick, back)) { return false }
         } else if scan == 79 { // Right follows only the recorded future.
-            if p.flight.current().ticks() < p.flight.end() && !p.flight.replay_one() { return false }
+            if !p.follow() { return false }
         } else if scan == 27 { // X
             if !p.flight.has_spare() { return true }
             if !p.flight.swap() { return false }
@@ -72,7 +93,7 @@ fn Player.event(mut p: Player, scan: i32) -> bool {
             p.flight = move fresh
         }
         p.paused = scan != 21
-        p.clock = framewake.Clock {}
+        if !at_limit { p.clock = framewake.Clock {} }
     } else {
         if !p.paused { p.actions.event(p.bindings, std.i32.abs(scan), scan > 0) }
         return true
@@ -93,11 +114,29 @@ fn Player.due(mut p: Player, elapsed_ms: u64) -> u64 {
 }
 
 fn Player.tick(mut p: Player) -> bool {
+    p.hit = false
     if p.stopped() || p.finished() { return false }
     p.redraw = true
-    if p.playback() { return p.flight.replay_one() }
+    if p.playback() { return p.follow() }
     let frame = p.actions.consume()
     // A complete press and release between ticks still moves once.
     let keys = frame.held | frame.pressed
-    p.flight.step(game.Input { up: (keys & UP) != 0, down: (keys & DOWN) != 0 })
+    p.advance(game.Input { up: (keys & UP) != 0, down: (keys & DOWN) != 0 })
+}
+
+priv fn Player.follow(mut p: Player) -> bool {
+    if p.filter is .None { return p.flight.replay_one() }
+    let .Some(input) = p.flight.input(p.flight.current().ticks()) else { return false }
+    p.advance(input)
+}
+
+priv fn Player.advance(mut p: Player, input: game.Input) -> bool {
+    let .Some(filter) = p.filter else { return p.flight.step(input) }
+    if p.flight.step_traced(input, mut p.trace) != .Ready { return false }
+    if p.trace.matches(filter) {
+        p.hit = true
+        p.paused = true
+        p.actions.reset()
+    }
+    true
 }

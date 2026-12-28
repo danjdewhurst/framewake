@@ -86,6 +86,24 @@ if (loss.result === "ready") {
 }
 ```
 
+To stop during play, replace one call to `game.step(up, down)` with
+`game.stepWatching("thorn", up, down)`. Use `game.replayWatching("thorn")`
+to follow the recording without adding inputs. The filter names are the
+same as for search. An invalid filter throws before taking a step.
+
+Both methods return `"advanced"` for an ordinary step or `"hit"` for a
+match. Stop the current batch on a hit. Read the whole step with
+`game.explain(game.state().tick - 1)`. A result of `"end"` means no
+step was taken. On `"overflow"` the game advanced but the events did
+not fit. Do not repeat the input.
+
+`game.ticks(elapsedNanos)` takes the whole batch from the clock. If a
+breakpoint stops the loop after step `i` (starting at zero), call
+`game.deferTicks(count - i - 1)` once, where `count` was the batch size.
+Resume the same flight with `game.ticks(0)` to collect pending work
+without counting time spent paused. Call `game.resetClock()` after a
+seek, swap, replacement or change between live play and replay.
+
 ## Share a browser game
 
 With Blood 0.0.25, LLVM's `wasm-ld` and Node.js, build one HTML file.
@@ -157,6 +175,35 @@ ghost shows where it was at the same boundary, through its last recorded
 position. Matching positions share one sprite. Later changes replace the
 active future and keep the other slot. Press **X** to check the original.
 Losing focus suspends play and clears held keys.
+
+### Stop on a gameplay event
+
+Add `--break FILTER` after the flight selection and before `--boxes` or
+`--record`. Use `any`, `contact`, `light`, `thorn`, `pickup`, `loss` or `win`,
+as in the offline queries. Breakpoints require an interactive window.
+They cannot be combined with `--smoke` or `--png`.
+
+```sh
+target/play --break any --record > target/flight.json
+target/play --replay target/flight.json --break thorn --boxes
+target/play --resume target/flight.json 90 --break loss
+target/play --demo --break win
+```
+
+In the first command, fly straight. The pickup at tick 54 pauses play at
+boundary 55. Press **P** to continue to the loss at tick 143, boundary 144.
+Each stop writes one JSON line to stderr, identical to `--explain` for
+that tick. **Escape** closes the player and leaves the recording on stdout.
+
+The pause clears queued sound, including the triggering effect. Resume
+keeps any unplayed ticks from that frame. If one or three ticks remain,
+the Linux player adds a silent audio block before the first resumed tick
+so the next slow frame has time to arrive.
+
+While paused, press **[** or **]** to jump to the previous or next matching
+boundary in the active recording. Each jump reports the selected tick and
+keeps the game paused. A missing match leaves the cursor in place.
+Demos and replays also wait at a final hit. Press **P** to let them close.
 
 ## Save and inspect a flight
 

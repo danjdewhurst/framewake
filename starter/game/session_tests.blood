@@ -196,6 +196,10 @@ test "a malformed cached score cannot replace live state on seek, edit or swap" 
     let change = Input { up: true }
     // A good checkpoint at 240 cannot make the earlier one safe to copy.
     assert s.seek(240) && !s.step(change) && !s.has_spare()
+    let trace = Trace.new(EVENT_LIMIT)
+    assert s.inspect(54, mut trace) == .Ready && trace.matches(.Pickup)
+    assert s.step_traced(change, mut trace) == .Missing
+    assert trace.tick() is .None && !trace.matches(.Any) && !s.has_spare()
     assert s.current().ticks() == 240 && s.encode() == original
     assert s.seek(119) && s.replay_one()
     assert !s.seek(121) && s.current().same(expected) && s.encode() == original
@@ -276,6 +280,9 @@ test "a broken ghost in the fork interval cannot strand either flight" {
     let .Some(before) = s.current().checkpoint().resume() else { assert false; return }
     let change = Input { up: true }
     assert !s.step(change) && !s.has_spare() && s.spare_tick == 0
+    let trace = Trace.new(EVENT_LIMIT)
+    assert s.step_traced(change, mut trace) == .Missing && !s.has_spare()
+    assert trace.tick() is .None && s.spare_tick == 0
     assert s.current().same(before) && s.encode() == original
     assert s.active.record(120, good) { _ => assert false }
     assert s.active.record(121, future) { _ => assert false }
@@ -298,4 +305,43 @@ test "swap verifies the cursor it will leave behind" {
     // Move to a recoverable boundary, then return to both flights.
     assert s.seek(120) && s.swap() && s.encode() == trial
     assert s.swap() && s.encode() == original && s.current().ticks() == 120
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn trace_flight(mut s: Session, mut trace: Trace, straight: bool) {
+    let end = if straight { 144u64 } else { FINISH }
+    for tick in 0u64..end {
+        let input = if straight { Input {} } else { demo(tick) }
+        assert s.step_traced(input, mut trace) == .Ready
+        assert trace.matches(.Loss) == (straight && tick == 143)
+        assert trace.matches(.Win) == (tick == FINISH-1)
+    }
+    assert s.step_traced(Input {}, mut trace) == .Missing
+    assert trace.tick() is .None && !trace.matches(.Any)
+}
+
+test "traced recording, following and branching reuse storage and preserve both flights" {
+    let .Some(s) = Session.new() else { assert false; return }
+    let trace = Trace.new(EVENT_LIMIT)
+    trace_flight(mut s, mut trace, false)
+    let original = s.encode()
+    assert s.seek(0)
+    trace_flight(mut s, mut trace, false)
+    assert !s.has_spare() && s.encode() == original && s.seek(0)
+    trace_flight(mut s, mut trace, true)
+    assert s.end() == 144 && s.current().score() == 1 && s.has_spare()
+    let .Some(reference) = Session.decode(s.encode()) else { assert false; return }
+    assert s.seek(144) && s.current().same(reference.current())
+    assert s.swap() && s.current().ticks() == 90 && s.encode() == original
+    assert s.swap() && s.current().same(reference.current())
+}
+
+test "overflow hides incomplete events but still records the completed input" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0..54 { assert s.step(Input {}) }
+    let trace = Trace.new(1)
+    assert s.step_traced(Input {}, mut trace) == .Overflow
+    assert !trace.matches(.Any) && trace.tick() is .None
+    assert s.end() == 55 && s.input(54) == .Some(Input {}) && s.current().score() == 1
+    assert s.seek(55) && s.current().score() == 1
 }

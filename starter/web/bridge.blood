@@ -2,37 +2,82 @@ namespace firefly_web
 
 // One generation-checked handle per WebAssembly instance. The JS closure
 // keeps it for the instance's lifetime. Only file bytes cross into a save.
+priv struct Player {
+    session: game.Session
+    trace: game.Trace
+    filter: game.EventFilter = .Any
+}
+
 @export("fly_new")
 pub fn new() -> u64 {
     let .Some(s) = game.Session.new() else { return 0 }
-    std.hot.box_new(move s)
+    std.hot.box_new(Player { session: move s, trace: game.Trace.new(game.EVENT_LIMIT) })
+}
+
+priv fn controls(buttons: u32) -> game.Input {
+    game.Input { up: (buttons & 1) != 0, down: (buttons & 2) != 0 }
 }
 
 @export("fly_step")
 pub fn step(id: u64, buttons: u32) -> bool {
-    let input = game.Input { up: (buttons & 1) != 0, down: (buttons & 2) != 0 }
-    std.hot.with_box_mut<game.Session, bool>(id) { s => s.step(input) }
+    let input = controls(buttons)
+    std.hot.with_box_mut<Player, bool>(id) { p => p.session.step(input) }
+}
+
+@export("fly_filter")
+pub fn select_filter(id: u64, name: [u8]) -> bool {
+    let .Some(filter) = read_filter(name) else { return false }
+    std.hot.with_box_mut<Player, bool>(id) { p =>
+        p.filter = filter
+        true
+    }
+}
+
+// Codes index WATCH in engine.mjs. Replaying past the end must never
+// append an input, even if the flight is still playable.
+@export("fly_watch")
+pub fn watch(id: u64, buttons: u32, recorded: bool) -> u32 {
+    std.hot.with_box_mut<Player, u32>(id) { p =>
+        watched_step(mut p, buttons, recorded)
+    }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn watched_step(mut p: Player, buttons: u32, recorded: bool) -> u32 {
+    let input = if recorded {
+        let .Some(sample) = p.session.input(p.session.current().ticks()) else { return 0 }
+        sample
+    } else {
+        controls(buttons)
+    }
+    match p.session.step_traced(input, mut p.trace) {
+        .Missing => 0,
+        .Ready => if p.trace.matches(p.filter) { 2 } else { 1 },
+        .Overflow => 3
+    }
 }
 
 @export("fly_seek")
 pub fn seek(id: u64, tick: u32) -> bool {
-    std.hot.with_box_mut<game.Session, bool>(id) { s => s.seek(tick.to_u64()) }
+    std.hot.with_box_mut<Player, bool>(id) { p => p.session.seek(tick.to_u64()) }
 }
 
 @export("fly_replay")
 pub fn replay(id: u64) -> bool {
-    std.hot.with_box_mut<game.Session, bool>(id) { s => s.replay_one() }
+    std.hot.with_box_mut<Player, bool>(id) { p => p.session.replay_one() }
 }
 
 @export("fly_swap")
 pub fn swap(id: u64) -> bool {
-    std.hot.with_box_mut<game.Session, bool>(id) { s => s.swap() }
+    std.hot.with_box_mut<Player, bool>(id) { p => p.session.swap() }
 }
 
 priv fn replace(id: u64, move next: Option<game.Session>) -> bool {
     let .Some(s) = next else { return false }
-    let _ = std.hot.box_take<game.Session>(id)
-    std.hot.box_put(id, move s)
+    // The instance keeps its reserved trace and selected filter across loads.
+    let p = std.hot.box_take<Player>(id)
+    p.session = move s
+    std.hot.box_put(id, move p)
     true
 }
 
@@ -51,7 +96,7 @@ pub fn open(id: u64, bytes: [u8]) -> bool {
 
 @export("fly_save")
 pub fn save(id: u64, mut out: [u8]) -> i32 {
-    let text = std.hot.with_box<game.Session, str>(id) { s => s.encode() }
+    let text = std.hot.with_box<Player, str>(id) { p => p.session.encode() }
     write_text(text, mut out)
 }
 
@@ -66,9 +111,9 @@ priv fn write_text(text: str, mut out: [u8]) -> i32 {
 // match is a valid JSON report. Negative lengths signal request errors.
 @export("fly_report")
 pub fn report(id: u64, mode: u32, at: u32, name: [u8], mut out: [u8]) -> i32 {
-    let s = std.hot.box_take<game.Session>(id)
-    defer std.hot.box_put(id, move s)
-    query(s, mode, at.to_u64(), name, game.EVENT_LIMIT, mut out)
+    let p = std.hot.box_take<Player>(id)
+    defer std.hot.box_put(id, move p)
+    query(p.session, mode, at.to_u64(), name, mut p.trace, mut out)
 }
 
 priv fn read_filter(name: [u8]) -> Option<game.EventFilter> {
@@ -79,9 +124,8 @@ priv fn read_filter(name: [u8]) -> Option<game.EventFilter> {
     game.event_filter(text)
 }
 
-priv fn query(s: game.Session, mode: u32, at: u64, name: [u8], limit: u64, mut out: [u8]) -> i32 {
+priv fn query(s: game.Session, mode: u32, at: u64, name: [u8], mut trace: game.Trace, mut out: [u8]) -> i32 {
     if at > s.end() { return -2 }
-    let trace = game.Trace.new(limit)
     let result = if mode == 0 {
         s.inspect(at, mut trace)
     } else {
@@ -96,15 +140,15 @@ priv fn query(s: game.Session, mode: u32, at: u64, name: [u8], limit: u64, mut o
 @export("fly_state")
 pub fn state(id: u64, mut out: [u32]) -> bool {
     if out.len() != 7 { return false }
-    let s = std.hot.box_take<game.Session>(id)
-    defer std.hot.box_put(id, move s)
-    let g = s.current()
+    let p = std.hot.box_take<Player>(id)
+    defer std.hot.box_put(id, move p)
+    let g = p.session.current()
     let .Some(fly) = g.actor(0) else { return false }
     out[0] = g.ticks().to_u32()
-    out[1] = s.end().to_u32()
+    out[1] = p.session.end().to_u32()
     out[2] = g.score().to_u32()
     out[3] = match g.status() { .Playing => 0, .Won => 1, .Lost => 2 }
-    out[4] = if s.has_spare() { 1 } else { 0 }
+    out[4] = if p.session.has_spare() { 1 } else { 0 }
     out[5] = fly.position.x.to_u32()
     out[6] = fly.position.y.to_u32()
     true
@@ -112,11 +156,11 @@ pub fn state(id: u64, mut out: [u32]) -> bool {
 
 @export("fly_paint")
 pub fn paint(id: u64, mut pixels: [u32], flags: u32) -> bool {
-    let s = std.hot.box_take<game.Session>(id)
-    defer std.hot.box_put(id, move s)
-    scene.paint(s.current(), mut pixels, scene.Overlay {
+    let p = std.hot.box_take<Player>(id)
+    defer std.hot.box_put(id, move p)
+    scene.paint(p.session.current(), mut pixels, scene.Overlay {
         paused: (flags & 1) != 0, boxes: (flags & 2) != 0, playback: (flags & 4) != 0,
-        spare: s.has_spare(), ghost: s.ghost()
+        spare: p.session.has_spare(), ghost: p.session.ghost()
     })
 }
 
@@ -142,7 +186,7 @@ pub fn sound(index: u32, mut out: [i16]) -> i32 {
 
 test "short outputs and failed imports leave the flight usable" {
     let id = new()
-    defer std.hot.box_drop<game.Session>(id)
+    defer std.hot.box_drop<Player>(id)
     assert step(id, 3) && seek(id, 0) && step(id, 1)
     let out = Vec.filled(128, 0u8)
     assert save(id, mut out[..1]) == -1 && out[0] == 0
@@ -153,7 +197,7 @@ test "short outputs and failed imports leave the flight usable" {
 
 test "report errors preserve the output and overflow publishes no partial evidence" {
     let id = new()
-    defer std.hot.box_drop<game.Session>(id)
+    defer std.hot.box_drop<Player>(id)
     assert demo(id)
     let out = Vec.filled(128, 0u8)
     assert report(id, 0, 0, "", mut out) == -1
@@ -164,8 +208,23 @@ test "report errors preserve the output and overflow publishes no partial eviden
     assert report(id, 2, 0, [255u8], mut out) == -3
     assert report(id, 3, 0, "any", mut out) == -4
     for byte in out { assert byte == 0 }
-    let s = std.hot.box_take<game.Session>(id)
-    defer std.hot.box_put(id, move s)
-    let n = query(s, 1, 1200, "win", 0, mut out)
+    let p = std.hot.box_take<Player>(id)
+    defer std.hot.box_put(id, move p)
+    let trace = game.Trace.new(0)
+    let n = query(p.session, 1, 1200, "win", mut trace, mut out)
     assert n > 0 && out[..n.to_u64()] == std.bytes.of_str(r#"{"result":"overflow"}"#)
+}
+
+test "watch overflow advances once, hides partial matches and clears on the next tick" {
+    let .Some(s) = game.Session.new() else { assert false; return }
+    let id = std.hot.box_new(Player { session: move s, trace: game.Trace.new(1) })
+    defer std.hot.box_drop<Player>(id)
+    assert !select_filter(id, Vec.filled(65536, 97u8))
+    assert !select_filter(id, [255u8]) && !select_filter(id, "unknown")
+    for _ in 0..54 { assert watch(id, 0, false) == 1 }
+    assert watch(id, 0, false) == 3
+    assert watch(id, 0, false) == 1
+    assert watch(id, 0, true) == 0
+    let out = Vec.filled(7, 0u32)
+    assert state(id, mut out) && out[0] == 56 && out[1] == 56 && out[2] == 1
 }

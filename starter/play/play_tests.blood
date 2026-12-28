@@ -123,3 +123,62 @@ test "show collision boxes in a still with a validated resume tick" {
         assert options(["--boxes", "--png", "--record"]) is .None
     }
 }
+
+test "stepping against the recording limits preserves pending ticks until a move" {
+    let .Some(flight) = game.Session.new() else { assert false; return }
+    let p = Player.new(move flight, .Live)
+    assert p.due(0) == 0 && p.due(125) == 4
+    for _ in 0..4 { assert p.tick() }
+    assert p.event(19) && p.event(79) && p.paused
+    assert p.event(19) && p.due(900) == 3
+    for _ in 0..3 { assert p.tick() }
+    assert p.due(9) == 1 && p.tick()
+    assert p.due(120) == 4
+    for _ in 0..4 { assert p.tick() }
+    assert p.event(29) && p.paused
+    assert p.event(19) && p.due(0) == 0 && p.due(9) == 0
+    assert p.event(80) && p.paused && p.event(29)
+    assert p.event(19) && p.due(0) == 0 && p.due(8) == 1
+}
+
+test "break requires one known filter and an interactive flight" {
+    assert options(["--break"]) is .None
+    assert options(["--break", ""]) is .None
+    assert options(["--break", "lost"]) is .None
+    assert options(["--break", "any", "--break", "win"]) is .None
+    assert options(["--smoke", "--break", "any"]) is .None
+    assert options(["--demo", "--break", "pickup", "--boxes", "--png"]) is .None
+    let .Some(o) = options(["--resume", "flight", "90", "--break", "thorn", "--boxes", "--record"])
+        else { assert false; return }
+    assert o.filter == .Some(.Thorn) && o.tick == .Some(90) && o.boxes && o.output == .Record
+}
+
+test "breaks clear steering, skip the current hit and preserve the spare on misses" {
+    provide { std.sys.MemFs } {
+        let .Some(demo) = game.Session.demo() else { assert false; return }
+        let original = demo.encode()
+        std.sys.write_text("/demo", original)?
+        let .Some(o) = options(["--resume", "/demo", "0", "--break", "any"]) else { assert false; return }
+        let .Some(p) = prepare(o) else { assert false; return }
+        assert p.event(47) && !p.hit && p.flight.current().ticks() == 0
+        assert p.event(19) && p.event(48) && !p.paused
+        for _ in 0..54 { assert p.tick() && !p.hit }
+        assert p.event(26) && p.tick() && p.hit && p.paused
+        assert p.flight.current().ticks() == 55 && p.flight.current().score() == 1
+        assert p.flight.has_spare() && p.event(19) && p.tick()
+        assert p.flight.input(55) == .Some(game.Input {})
+        for _ in 56..144 { assert p.tick() }
+        assert p.hit && p.paused && p.finished()
+        let trial = p.flight.encode()
+        assert p.event(48) && !p.hit && p.flight.current().ticks() == 144
+        assert p.event(47) && p.hit && p.flight.current().ticks() == 55
+        assert p.event(47) && !p.hit && p.flight.current().ticks() == 55
+        assert p.event(48) && p.hit && p.finished() && p.flight.encode() == trial
+        assert p.event(80) && p.event(79) && p.hit && p.paused && p.finished()
+        assert p.event(27) && !p.hit && p.flight.encode() == original && p.flight.current().ticks() == 54
+        assert p.event(48) && p.hit && p.flight.current().ticks() == 55
+        assert p.event(21) && !p.hit && !p.paused && !p.flight.has_spare()
+        for _ in 0..55 { assert p.tick() }
+        assert p.paused && p.hit
+    }
+}

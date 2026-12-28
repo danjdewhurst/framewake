@@ -12,6 +12,7 @@ const [native, path = "target/firefly.wasm"] = positionals
 const wasm = readFileSync(path)
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
 const g = await createGame(wasm)
+const watched = await createGame(wasm)
 assert.throws(() => g.ticks(-1))
 assert.throws(() => g.ticks(0.1))
 assert.equal(g.ticks(16666666), 0)
@@ -20,6 +21,29 @@ assert.equal(g.ticks(983333333), 8)
 assert.equal(g.ticks(0), 8)
 g.resetClock()
 assert.equal(g.ticks(0), 0)
+
+// Hit on tick 54 in a four-tick batch. Resume at the same timestamp.
+for (let i = 0; i < 54; ++i) assert.ok(watched.step())
+assert.equal(watched.ticks(75000000), 4)
+assert.equal(watched.stepWatching("pickup"), "hit")
+assert.equal(watched.state().tick, 55)
+for (const bad of [-1, 0.5, 5, NaN, "3"]) assert.throws(() => watched.deferTicks(bad), RangeError)
+watched.deferTicks(3)
+assert.throws(() => watched.deferTicks(3), RangeError)
+assert.equal(watched.ticks(0), 3)
+for (let i = 0; i < 3; ++i) assert.equal(watched.stepWatching("pickup"), "advanced")
+assert.equal(watched.state().tick, 58)
+assert.equal(watched.ticks(8333333), 0)
+assert.equal(watched.ticks(1), 1)
+assert.equal(watched.ticks(250000000), 8)
+watched.deferTicks(5)
+assert.equal(watched.ticks(0), 8)
+assert.equal(watched.ticks(0), 4)
+watched.resetClock()
+assert.throws(() => watched.deferTicks(1), RangeError)
+assert.equal(watched.ticks(0), 0)
+assert.ok(watched.restart())
+
 const cli = (...args) => execFileSync(native, args.map(String), {timeout: 10000, encoding: "utf8"}).trimEnd()
 const flight = inputs => Buffer.from(JSON.stringify({firefly: 1, inputs}))
 const saved = () => Buffer.from(g.save())
@@ -88,6 +112,35 @@ function checkReports() {
     assert.deepEqual(g.paint(true, undefined, true), frame)
 }
 
+// Compare both live recording and playback with ordinary play. Use the
+// recorded search as an independent oracle for where each watch should hit.
+function checkWatching(data, inputs, states) {
+    for (const filter of ["any", "contact", "light", "thorn", "pickup", "loss", "win"]) {
+        for (const replay of [false, true]) {
+            if (replay) assert.ok(watched.open(data) && watched.seek(0))
+            else assert.ok(watched.restart())
+            let next = g.nextEvent(0, filter)
+            for (let tick = 0; tick < inputs.length; ++tick) {
+                const c = inputs[tick]
+                const result = replay ? watched.replayWatching(filter)
+                    : watched.stepWatching(filter, c === "U" || c === "B", c === "D" || c === "B")
+                assert.equal(result, tick === next.tick ? "hit" : "advanced")
+                const state = states[tick + 1]
+                assert.deepEqual(watched.state(), replay ? state : {...state, end: tick + 1})
+                if (result === "hit") {
+                    assert.deepEqual(watched.explain(tick), next)
+                    next = g.nextEvent(tick + 1, filter)
+                }
+            }
+            assert.deepEqual(next, {result: "missing"})
+            assert.equal(watched.replayWatching(filter), "end")
+            if (states.at(-1).status !== "playing") assert.equal(watched.stepWatching(filter), "end")
+            assert.deepEqual(watched.state(), states.at(-1))
+            assert.deepEqual(Buffer.from(watched.save()), data)
+        }
+    }
+}
+
 try {
     if (values["native-sound"]) compareNativeSound(folder)
     for (const data of [flight(""), demo, flight(".".repeat(144)), flight(".UDB")]) {
@@ -116,6 +169,7 @@ try {
         if (g.state().status !== "playing") assert.ok(!g.step())
         assert.ok(g.open(data) && g.seek(0))
         checkReports()
+        checkWatching(data, inputs, states)
         for (const state of states) {
             assert.deepEqual(g.state(), state)
             assert.deepEqual(saved(), data)
@@ -139,6 +193,53 @@ try {
 } finally { rmSync(folder, {recursive: true}) }
 console.log(reports, native ? "reports matched native JSON." : "reports checked.")
 console.log(checked, native ? "boundaries matched native inspection and replay." : "boundaries matched replay.")
+
+// A matching live input follows the future. A changed one forks it.
+// The selected filter survives replacement and unrelated report requests.
+assert.ok(watched.demo() && watched.seek(89))
+assert.equal(watched.stepWatching("thorn"), "advanced")
+assert.equal(watched.state().spare, false)
+assert.equal(watched.stepWatching("thorn"), "advanced")
+assert.equal(watched.state().spare, true)
+assert.ok(watched.seek(90))
+assert.equal(watched.stepWatching("thorn", false, true), "advanced")
+const branch = watched.save(), branchState = watched.state()
+assert.deepEqual(Buffer.from(branch), flight(".".repeat(90) + "D"))
+assert.ok(watched.swap() && watched.seek(54))
+const fork = watched.state()
+assert.equal(watched.nextEvent(54, "pickup").tick, 54)
+for (const invalid of [undefined, null, false, 0, {}, "", "Any", "any\0", "☀", "x".repeat(MAX_BYTES)]) {
+    assert.throws(() => watched.stepWatching(invalid, true), RangeError)
+    assert.throws(() => watched.replayWatching(invalid), RangeError)
+}
+assert.throws(() => watched.open(flight("U?")))
+assert.deepEqual(watched.state(), fork)
+assert.deepEqual(Buffer.from(watched.save()), demo)
+assert.equal(watched.replayWatching("thorn"), "advanced")
+assert.ok(watched.swap())
+assert.deepEqual(watched.state(), branchState)
+assert.deepEqual(watched.save(), branch)
+assert.ok(watched.swap())
+assert.equal(watched.state().tick, 55)
+assert.ok(watched.open(demo) && watched.seek(54))
+assert.equal(watched.replayWatching("thorn"), "advanced")
+assert.ok(watched.restart())
+for (let i = 0; i < 143; ++i) assert.equal(watched.stepWatching("thorn"), "advanced")
+assert.equal(watched.stepWatching("thorn"), "hit")
+assert.equal(watched.state().status, "lost")
+
+function watchDemo() {
+    assert.ok(watched.seek(0))
+    for (let i = 0; i < 1199; ++i) assert.equal(watched.replayWatching("win"), "advanced")
+    assert.equal(watched.replayWatching("win"), "hit")
+    assert.equal(watched.replayWatching("win"), "end")
+}
+assert.ok(watched.demo())
+watchDemo()
+const watchMemory = watched.memoryBytes
+for (let pass = 0; pass < 50; ++pass) watchDemo()
+assert.equal(watched.memoryBytes, watchMemory)
+console.log("60,000 watched replay ticks passed. WebAssembly bytes after warmup", watchMemory)
 
 assert.ok(g.open(demo) && g.seek(89) && g.step())
 assert.equal(g.state().spare, false)
