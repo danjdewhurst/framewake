@@ -327,7 +327,29 @@ def recordings(page, touch):
     expect(pair.locator("#pairStatus")).to_have_text("Same controls · observations differ")
     expect(pair.locator(".position.changed")).to_have_text(["X 27 Y 132", "X 26 Y 132"])
     assert pair.locator("#left canvas").evaluate("c => c.toDataURL()") != pair.locator("#right canvas").evaluate("c => c.toDataURL()")
+    expect(pair.locator("#pairScrub")).to_be_focused()
+    # The second context can disappear without putImageData throwing.
+    # Do not publish the first new painting or a misleading cursor.
+    page.evaluate("""() => {
+        const proto = CanvasRenderingContext2D.prototype
+        const lost = proto.isContextLost
+        let checks = 0
+        proto.isContextLost = function() {
+            if (!this.canvas.isConnected && ++checks === 2) {
+                proto.isContextLost = lost
+                return true
+            }
+            return false
+        }
+    }""")
+    before = pair.locator("canvas").evaluate_all("a => a.map(c => c.toDataURL())")
+    press("pairNext")
+    expect(pair.locator("#pairProblem")).to_be_visible()
+    expect(pair.locator("#pairAt")).to_have_value("1")
+    expect(pair.locator("#pairScrub")).to_have_value("1")
+    assert before == pair.locator("canvas").evaluate_all("a => a.map(c => c.toDataURL())")
     press("toInput")
+    expect(pair.locator("#pairProblem")).to_be_hidden()
     expect(pair.locator("#pairAt")).to_have_value("2")
     expect(pair.locator("#pairStatus")).to_have_text("Controls differ · same observations")
     expect(pair.locator(".direction.changed")).to_have_text(["In · right", "In · right + up + down"])
@@ -340,7 +362,7 @@ def recordings(page, touch):
             assert pair.evaluate("el => el.scrollWidth <= el.clientWidth")
             for item in ["#left canvas", "#right .direction", "#pairScrub", "#toState", "#pairStep"]:
                 row = pair.locator(item)
-                row.scroll_into_view_if_needed()
+                row.evaluate("el => el.scrollIntoView({block: 'center'})")
                 expect(row).to_be_in_viewport(ratio=1)
         page.set_viewport_size(size)
     else:
@@ -361,7 +383,7 @@ def recordings(page, touch):
     press("pairNext")
     press("pairStep")
     expect(pair.locator("#pairReport")).to_be_visible()
-    pair.locator("#pairBack").focus()
+    expect(pair.locator("#pairBack")).to_be_in_viewport(ratio=1)
     back()
     load(bytes(other[:-1]), "compareFile")
     expect(page.locator("#runError")).to_be_visible()
@@ -514,6 +536,14 @@ def recordings(page, touch):
     expect(pair.locator("#inputs p")).to_have_text("First change at 2")
     expect(pair.locator("#observations p")).to_have_text("X first differs at 1 · 2 changed · last at 2")
     expect(pair.locator("#pairTail")).to_have_text("A only · boundary 3")
+    # Reopen a comparison before the first close event is delivered.
+    # Its handler must leave the newly decoded pair alive.
+    pair.evaluate("""el => {
+        const closed = new Promise(resolve => el.addEventListener("close", () => resolve(), {once:true}))
+        el.close()
+        document.getElementById("compareTrial").click()
+        return closed
+    }""")
     press("pairStep")
     press("toTail")
     expect(pair.locator("#pairAt")).to_have_value("3")

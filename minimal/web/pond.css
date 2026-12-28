@@ -455,6 +455,7 @@ body:has(#recorder[open]) { overflow: hidden }
 #pairViews .lanes h3 { line-height: 1.5 }
 #pairViews .position { max-width: 100%; white-space: pre-wrap }
 #pairViews .direction { margin: 4px 0 0; overflow-wrap: anywhere }
+#pairLog button, #pairLog input { scroll-margin-block: 6px }
 #pairViews .seek { margin: 6px 0 }
 #pairStatus { font-size: .92rem; font-weight: 650; color: #ffdf99; text-align: center; margin-top: 12px }
 .pairJumps { display: flex; gap: 8px; justify-content: center }

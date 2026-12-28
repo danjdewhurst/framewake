@@ -45,6 +45,10 @@ function setupRuns(game, pause, refresh) {
         const ctx = canvas.getContext("2d", {alpha: false})
         if (!ctx) throw Error("Cannot draw the recording.")
         ctx.putImageData(new ImageData(pixels, game.width, game.height), 0, 0)
+        if (ctx.isContextLost?.()) {
+            delete spare[side]
+            throw Error("Cannot draw the recording.")
+        }
     }
     function present(side, canvas) {
         spare[side].hidden = false
@@ -268,6 +272,7 @@ function setupRuns(game, pause, refresh) {
             pairAt.value = pairScrub.value = storedCursor
             pairProblem.textContent = "Cannot draw the saved flights at this boundary."
             pairProblem.hidden = false
+            pairProblem.scrollIntoView({block: "nearest"})
             return false
         }
     }
@@ -279,6 +284,7 @@ function setupRuns(game, pause, refresh) {
         pairLog.setAttribute("aria-describedby", show ? "pairStatus" : "pairSummary")
         pairProblem.hidden = true
         pairLog.scrollTop = 0
+        if (pairLog.open) (show ? pairScrub : byId("pairBack")).focus()
     }
     pairStep.onclick = () => {
         if (!pairViews.hidden) toggleStored(false)
