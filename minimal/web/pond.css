@@ -255,6 +255,28 @@ body:has(#recorder[open]) { overflow: hidden }
 #checks .justLit { color: #ffdb87; background: #543150; font-weight: 700 }
 #checks td:last-child { padding-left: 7px }
 #checks td[colspan] { color: #d0c3ea; font-size: .95em }
+#editStep {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 6px 10px;
+    align-items: center;
+    margin-top: 14px;
+    font-size: .9rem;
+}
+#editStep label { color: #a5f6df; font-weight: 650 }
+#replacement {
+    width: 100%;
+    height: 44px;
+    padding-inline: 8px;
+    font: inherit;
+    color: #fff0cb;
+    background: #171333;
+    border: 2px solid #746298;
+    border-radius: 8px;
+}
+#replacement:focus-visible { outline: 3px solid #83ffda; outline-offset: 2px }
+#editHint { grid-column: 1 / -1; color: #d9d1ee; font-size: .9em }
+#recorder #previewInput:enabled { background: #95f3d7; border-color: #c7ffed; color: #14283a }
 #recorder button { padding: 0 13px; font-size: .93rem }
 #recorder button:has(svg) { padding: 0 }
 #recorder button[aria-pressed=true] { color: #92ffdf; border-color: #73c4bb }
@@ -378,6 +400,8 @@ body:has(#recorder[open]) { overflow: hidden }
     .runHead { gap: 6px }
     #recorder #explain { padding-inline: 6px }
     #details { padding: 10px }
+    #editStep { gap: 5px; margin-top: 10px; font-size: .85rem }
+    #replacement { padding-inline: 3px }
     .stepHead h3 { font-size: .96rem }
     .outcomes { gap: 6px; margin-block: 9px }
     .outcomes div { padding: 7px; font-size: .83rem }
@@ -440,9 +464,10 @@ body:has(#recorder[open]) { overflow: hidden }
     #trial > p { margin: 8px 0 }
 }
 #pairReport, #pairViews { display: contents }
+.pairActions { display: flex; gap: 8px; margin-top: 14px }
+.pairActions button { flex: 1; padding-inline: 5px }
+#saveEdit { color: #a5f6df; border-color: #648a91 }
 #pairStep {
-    width: 100%;
-    margin-top: 14px;
     color: #14283a;
     border-color: #c7ffed;
     background: #95f3d7;
@@ -500,7 +525,7 @@ body:has(#recorder[open]) { overflow: hidden }
     .pairJumps:has(:nth-child(4 of :not([hidden]))) button { margin: 0 }
 }
 @media (max-width: 355px), (max-height: 520px) {
-    #pairStep, .pairJumps button, #pairStatus { margin-top: 8px }
+    .pairActions, .pairJumps button, #pairStatus { margin-top: 8px }
     .pairJumps button { font-size: .78rem; padding: 3px 5px }
     #pairLog .scope { margin-top: 9px; font-size: .8rem }
     #pairViews .direction, #pairViews .position, #pairViews h3, #pairStatus { font-size: .8rem }
@@ -528,9 +553,9 @@ body:has(#recorder[open]) { overflow: hidden }
     #pairLog .pairNames b { width: 19px; height: 19px }
     #pairControls { display: contents }
     #pairControls > * { grid-column: 1 }
-    #pairLog:has(#pairReport[hidden]) #pairStep { grid-column: 2; grid-row: 5 / span 2; align-self: center }
+    #pairLog:has(#pairReport[hidden]) .pairActions { grid-column: 2; grid-row: 5 / span 2; align-self: center }
     #pairControls .boundary { gap: 5px; font-size: .8rem }
     #pairControls .seek { margin: 0 }
-    #pairStep, .pairJumps button { margin-top: 5px }
+    .pairActions, .pairJumps button { margin-top: 5px }
     .pairJumps button { font-size: .76rem; padding-inline: 3px }
 }

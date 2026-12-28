@@ -108,6 +108,23 @@
                 <thead><tr><th>Lantern</th><th>Centre</th><th>Distance²</th><th>Limit²</th><th>Result</th></tr></thead>
                 <tbody></tbody>
             </table>
+            <div id="editStep" hidden>
+                <label for="replacement">Try instead</label>
+                <select id="replacement" aria-describedby="editHint">
+                    <option value="">Choose</option>
+                    <option value="0">Still</option>
+                    <option value="1">Left</option>
+                    <option value="2">Right</option>
+                    <option value="4">Up</option>
+                    <option value="8">Down</option>
+                    <option value="5">Up left</option>
+                    <option value="6">Up right</option>
+                    <option value="9">Down left</option>
+                    <option value="10">Down right</option>
+                </select>
+                <button id="previewInput" aria-haspopup="dialog" aria-describedby="editHint" disabled>Preview</button>
+                <p id="editHint"></p>
+            </div>
         </section>
         <div class="lanes">
             <section id="original">
@@ -166,7 +183,7 @@
             <div class="examples"><div><b>A</b><span></span></div><div><b>B</b><span></span></div></div>
         </section>
         <p id="pairTail"></p>
-        <p class="scope">This compares the two recordings without replaying them.</p>
+        <p class="scope" id="pairScope"></p>
     </div>
     <div id="pairViews" hidden>
         <div class="lanes">
@@ -208,7 +225,10 @@
         </div>
     </div>
     <p id="pairProblem" role="alert" hidden></p>
-    <button id="pairStep" aria-controls="pairViews" aria-expanded="false">Step through</button>
+    <div class="pairActions">
+        <button id="pairStep" aria-controls="pairViews" aria-expanded="false">Step through</button>
+        <button id="saveEdit" hidden>Save edit</button>
+    </div>
 </dialog>
 <script type="application/octet-stream" id="module">@@WASM@@</script>
 <script type="module">@@SCRIPT@@</script>
