@@ -27,3 +27,31 @@ test "compare stops at the end of a short shared tape and includes its last boun
         }
     }
 }
+
+test "exported PNG pixels match a selected pose on a custom tape" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/map", command(["generate", "42"])?)?
+        std.sys.write_text("/keys", "55550000")?
+        let run = replay(load("/map")?, inputs("/keys")?, "/map")?
+        let scene = postscene.Scene.new()
+        let expected = Vec.filled<u32>(432*240, 0)
+        assert scene.paint(run, 5, mut expected, postscene.Overlay {})
+        let png = command(["frame", "/map", "5", "/keys"])?
+        let .Some(image) = draw.decode_png(png, 432*240) else { assert false; return }
+        assert image.width == 432 && image.height == 240
+        assert image.pixels == expected
+        assert png != command(["frame", "/map", "5"])?
+        assert (try command(["frame", "/map", "9", "/keys"])) is .Err(_)
+    }
+}
+
+test "all exported WAV files contain exactly the selected mono clip" {
+    provide { std.sys.MemFs } {
+        let bank = postscene.clips()
+        for index in 0..bank.len() {
+            let wav = command(["sound", "$index"])?
+            let .Some(samples) = sound.decode_wav(wav, bank[index].len()) else { assert false; return }
+            assert samples == bank[index]
+        }
+    }
+}
