@@ -1,0 +1,43 @@
+namespace crossing
+
+test "sample differences use recorded state in field order and ignore buttons" {
+    let .Some(a) = Course.harbour().initial() else { assert false; return }
+    let b = a
+    b.buttons.jump = true
+    assert a.difference(b) is .None
+    b.outcome = .Arrived
+    assert a.difference(b) == .Some(.Outcome)
+    b.controller.pending = 1
+    assert a.difference(b) == .Some(.Pending)
+    b.controller.grace = 1
+    assert a.difference(b) == .Some(.Grace)
+    b.controller.jumped = true
+    assert a.difference(b) == .Some(.Jumped)
+    b.controller.motion.wall = !a.controller.motion.wall
+    assert a.difference(b) == .Some(.Wall)
+    b.controller.motion.ceiling = !a.controller.motion.ceiling
+    assert a.difference(b) == .Some(.Ceiling)
+    b.controller.motion.grounded = !a.controller.motion.grounded
+    assert a.difference(b) == .Some(.Grounded)
+    b.controller.motion.velocity.y = 1
+    assert a.difference(b) == .Some(.VelocityY)
+    b.controller.motion.velocity.x = 1
+    assert a.difference(b) == .Some(.VelocityX)
+    b.position.y += 1
+    assert a.difference(b) == .Some(.PositionY)
+    b.position.x += 1
+    assert a.difference(b) == .Some(.PositionX)
+}
+
+test "a zero tick run still compares its spawn" {
+    let .Some(a) = Run.start(Course.harbour(), movement(0), 0) else { assert false; return }
+    let course = Course.harbour()
+    course.spawn.x += 1
+    let .Some(b) = Run.start(move course, movement(3), 0) else { assert false; return }
+    let .Some(report) = a.compare_all(b) else { assert false; return }
+    let .Some(d) = report.first_difference else { assert false; return }
+    assert d.boundary == 0 && d.field == "SampleField.PositionX" && d.slot is .None
+    assert report.last_difference == .Some(0) && report.different_boundaries == 1
+    assert report.first == 0 && report.common_through == 0 && report.compared_through == 0
+    assert report.unmatched_a == 0 && report.unmatched_b == 0
+}

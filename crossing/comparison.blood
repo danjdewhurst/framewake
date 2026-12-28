@@ -31,3 +31,61 @@ pub fn Run.comparison(a: Run, b: Run) -> Option<Comparison> {
     }
     .Some(move result)
 }
+
+@derive(Copy, Eq, Show)
+enum SampleField {
+    PositionX, PositionY, VelocityX, VelocityY, Grounded, Ceiling, Wall,
+    Jumped, Grace, Pending, Outcome
+}
+
+// Buttons explain how a sample was reached. Only compare the resulting state.
+fn Sample.difference(a: Sample, b: Sample) -> Option<SampleField> {
+    if a.position.x != b.position.x { return .Some(.PositionX) }
+    if a.position.y != b.position.y { return .Some(.PositionY) }
+    let left = a.controller.motion
+    let right = b.controller.motion
+    if left.velocity.x != right.velocity.x { return .Some(.VelocityX) }
+    if left.velocity.y != right.velocity.y { return .Some(.VelocityY) }
+    if left.grounded != right.grounded { return .Some(.Grounded) }
+    if left.ceiling != right.ceiling { return .Some(.Ceiling) }
+    if left.wall != right.wall { return .Some(.Wall) }
+    if a.controller.jumped != b.controller.jumped { return .Some(.Jumped) }
+    if a.controller.grace != b.controller.grace { return .Some(.Grace) }
+    if a.controller.pending != b.controller.pending { return .Some(.Pending) }
+    if a.outcome != b.outcome { return .Some(.Outcome) }
+    .None
+}
+
+@derive(std.Json)
+pub struct SampleComparison {
+    first: u64
+    common_through: u64
+    compared_through: u64
+    first_difference: Option<Divergence>
+    last_difference: Option<u64>
+    different_boundaries: u64
+    unmatched_a: u64
+    unmatched_b: u64
+}
+
+/// Every run includes spawn, even when neither player pressed a button.
+pub fn Run.compare_all(a: Run, b: Run) -> Option<SampleComparison> {
+    let .Some(scan) = framewake.ReplayComparison.new<SampleField>(a.ticks(), b.ticks()) else { return .None }
+    let left = a.history()
+    let right = b.history()
+    for i in 0u64..=scan.common_through() {
+        if !scan.observe(i, left[i].difference(right[i])) { return .None }
+    }
+    let .Some(report) = scan.report() else { return .None }
+    let result = SampleComparison {
+        first: 0, common_through: report.common_through, compared_through: report.compared_through
+        first_difference: .None, last_difference: .None, different_boundaries: 0
+        unmatched_a: report.unmatched_a, unmatched_b: report.unmatched_b
+    }
+    if report.differences is .Some(d) {
+        result.first_difference = .Some(Divergence { boundary: d.first, field: "${d.field}", slot: .None })
+        result.last_difference = .Some(d.last)
+        result.different_boundaries = d.count
+    }
+    .Some(move result)
+}

@@ -40,10 +40,23 @@ pub fn edit(scene: [u8], patch: [u8], mut out: [u8]) -> i32 {
 
 @export("fw_compare")
 pub fn compare(left: [u8], right: [u8], mut out: [u8]) -> i32 {
+    compare_runs(left, right, false, mut out)
+}
+
+@export("fw_compare_all")
+pub fn compare_all(left: [u8], right: [u8], mut out: [u8]) -> i32 {
+    compare_runs(left, right, true, mut out)
+}
+
+priv fn compare_runs(left: [u8], right: [u8], all: bool, mut out: [u8]) -> i32 {
     let .Some(a) = read(left) else { return -1 }
     let .Some(b) = read(right) else { return -1 }
     let .Some(original) = a.play() else { return -1 }
     let .Some(trial) = b.play() else { return -1 }
+    if all {
+        let .Some(report) = original.compare_all(trial) else { return -1 }
+        return copy(std.json.encode(report), mut out)
+    }
     let .Some(report) = original.comparison(trial) else { return -1 }
     copy(std.json.encode(report), mut out)
 }
