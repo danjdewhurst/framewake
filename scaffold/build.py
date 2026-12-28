@@ -72,7 +72,8 @@ def generate():
     vendor = [(src, dest) for src, dest in firefly
               if dest.as_posix().startswith(("vendor/engine/", "vendor/draw/", "vendor/sound/", "vendor/desktop/"))]
     windpost_code = populate("windpost", vendor + inventory("windpost.txt"))
-    return "\n".join([read_source(Path("scaffold/main.blood")), firefly_code, windpost_code])
+    minimal_code = populate("minimal", vendor + inventory("minimal.txt"))
+    return "\n".join([read_source(Path("scaffold/main.blood")), firefly_code, windpost_code, minimal_code])
 
 
 def build(output, verify):
