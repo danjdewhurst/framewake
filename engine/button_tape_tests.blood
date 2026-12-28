@@ -1,0 +1,71 @@
+namespace framewake
+
+test "button masks preserve both directions and jump and reject every unused bit" {
+    for n in 0u64..256 {
+        let mask = n.to_u8()
+        if n >= 8 {
+            assert Buttons.from_mask(mask) is .None
+            continue
+        }
+        let .Some(keys) = Buttons.from_mask(mask) else { assert false; return }
+        assert keys.left == (n % 2 == 1)
+        assert keys.right == (n % 4 >= 2)
+        assert keys.jump == (n >= 4)
+        assert keys.mask() == mask
+    }
+}
+
+test "button edits reject gaps and oversized tapes before changing any sample" {
+    let tape: Vec<Buttons> = []
+    let first = ButtonEdit.Set { tick: 0, buttons: Buttons { left: true } }
+    assert !first.apply(mut tape, 0) && tape.len() == 0
+    assert first.apply(mut tape, 1)
+    let before = tape.clone()
+    let clear = ButtonEdit.Truncate { boundary: 0 }
+    assert !clear.apply(mut tape, 0)
+    assert edited_buttons(tape, [], 0) is .None
+    assert edited_buttons(tape, [clear], 0) is .None
+    let append = ButtonEdit.Set { tick: 1, buttons: Buttons {} }
+    assert !append.apply(mut tape, 1)
+    for index in [2u64, std.u64.MAX] {
+        let gap = ButtonEdit.Set { tick: index, buttons: Buttons {} }
+        let extend = ButtonEdit.Truncate { boundary: index }
+        assert !gap.apply(mut tape, std.u64.MAX)
+        assert !extend.apply(mut tape, std.u64.MAX)
+    }
+    assert tape == before
+}
+
+test "button batches allow empty recordings and size storage by the recording" {
+    let .Some(empty) = edited_buttons([], [], 0) else { assert false; return }
+    assert empty.len() == 0
+    let jump = Buttons { jump: true }
+    let .Some(tape) = edited_buttons([], [
+        ButtonEdit.Truncate { boundary: 0 },
+        ButtonEdit.Set { tick: 0, buttons: jump },
+        ButtonEdit.Set { tick: 1, buttons: jump }
+    ], std.u64.MAX) else { assert false; return }
+    assert tape.len() == 2 && tape[0] == jump && tape[1] == jump
+}
+
+test "button batches use current boundaries and discard late failures" {
+    let both = Buttons { left: true, right: true }
+    let press = Buttons { jump: true }
+    let source: Vec<Buttons> = [both, press, both]
+    let before = source.clone()
+    let edits: Vec<ButtonEdit> = [
+        .Set { tick: 0, buttons: Buttons {} },
+        .Set { tick: 0, buttons: press },
+        .Truncate { boundary: 3 }
+    ]
+    let .Some(copy) = edited_buttons(source, edits, 3) else { assert false; return }
+    assert copy.len() == 3 && copy[0] == press && copy[1] == press && copy[2] == both
+    edits.push(.Truncate { boundary: 1 })
+    edits.push(.Set { tick: 1, buttons: both })
+    let .Some(short) = edited_buttons(source, edits, 3) else { assert false; return }
+    assert short.len() == 2 && short[0] == press && short[1] == both
+    edits.push(.Set { tick: 3, buttons: press })
+    edits.push(.Truncate { boundary: 0 })
+    assert edited_buttons(source, edits, 3) is .None
+    assert source == before
+}
