@@ -112,14 +112,17 @@ def crossing(browser):
 def windpost(browser):
     page = load(browser, "windpost")
     assert page.evaluate("events()[0].slice(0, 2)") == [4, 0]  # Immediate speaker feedback
-    for action in ("blur", "hide", "seek"):
+    for action in ("blur", "hide", "seek", "frame"):
         page.locator("#audio").click()
+        if action == "frame":
+            page.locator("#play").click()
         page.evaluate("""action => {
             sources.length = 0
             const resume = device.resume
             let finish
             device.resume = () => new Promise(ok => { finish = ok })
             document.getElementById("audio").click()
+            if (action === "frame") { advance(0); advance(0.017) }
             if (action === "blur") window.dispatchEvent(new Event("blur"))
             if (action === "seek") document.getElementById("restart").click()
             if (action === "hide") {
@@ -131,7 +134,11 @@ def windpost(browser):
             finish(device.resume())
         }""", action)
         assert page.locator("#audio").get_attribute("title") == "Turn sound off"
-        assert page.evaluate("sources.length === 0"), action
+        if action == "frame":
+            assert page.evaluate("sources.map(s => s.buffer.id)") == [4]
+            page.locator("#play").click()
+        else:
+            assert page.evaluate("sources.length === 0"), action
     page.locator("#restart").click()
     page.locator('[data-brush="5"]').click()
     box = page.locator("#screen").bounding_box()
@@ -201,6 +208,16 @@ def studio(browser):
         check(page, [(1, 0), (3, 1), (4, 0)], rate)
         page.locator("#play").click()
         assert page.evaluate("sources.every(v => v.stopped)")
+    page.select_option("#speed", "1")
+    # Switch speed mid-run. Cancel the old lead and start the next
+    # interval at the new rate, without replaying the first jump.
+    page.locator("#start").click()
+    page.locator("#play").click()
+    page.evaluate("sources.length = 0; advance(0.017)")
+    page.select_option("#speed", "2")
+    assert page.evaluate("sources.shift().stopped")
+    page.evaluate("advance(0.025)")
+    check(page, [(3, 1), (4, 0)], 2)
     page.select_option("#speed", "1")
     # A quiet tick is already late. The landing and next jump still have
     # time to play on the original clock.

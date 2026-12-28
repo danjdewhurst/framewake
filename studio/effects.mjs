@@ -4,17 +4,23 @@ export function createEffects(game, count, sampleRate = 48000) {
     let context, clips, enabled = false, next, interval, change = 0, resets = 0
     const voices = new Set()
 
-    function quiet() {
-        ++resets
+    function clearVoices() {
         next = undefined
         for (const voice of voices) voice.stop()
         voices.clear()
+    }
+
+    // Explicit interruptions cancel feedback too. A suspended device
+    // can simply be waiting for the user's resume request to finish.
+    function quiet() {
+        ++resets
+        clearVoices()
     }
     function prepare() {
         if (!context) {
             context = new AudioContext()
             context.onstatechange = () => {
-                if (context.state !== "running") quiet()
+                if (context.state !== "running") clearVoices()
             }
         }
         clips ??= Array.from({length: count}, (_, i) => {
@@ -52,7 +58,7 @@ export function createEffects(game, count, sampleRate = 48000) {
 
     function frame(ticks, rate = 1) {
         if (!enabled) return
-        if (context.state !== "running") return quiet()
+        if (context.state !== "running") return clearVoices()
         if (!ticks) return
         const now = context.currentTime
         interval = 1 / (60 * rate)
