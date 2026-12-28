@@ -1,0 +1,25 @@
+namespace postscene
+
+test "courier poses have clear margins and share a ground line" {
+    let atlas = courier_atlas()
+    assert atlas.len() == 240*24
+    for cell in 0u64..10 {
+        let left = cell*24
+        let bottom = 0u64
+        for y in 0u64..24 {
+            let row = atlas[y*240+left..y*240+left+24]
+            assert row[0] == 0 && row[23] == 0
+            for pixel in row {
+                if pixel != 0 {
+                    assert y > 0 && pixel >> 24 == 255
+                    bottom = y
+                }
+            }
+        }
+        if cell == 6 || cell == 7 {
+            assert bottom > 0 && bottom < 23
+        } else {
+            assert bottom == 23
+        }
+    }
+}

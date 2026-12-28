@@ -1,0 +1,92 @@
+namespace postscene
+
+priv fn route() -> Option<windpost.Run> {
+    let map = windpost.generate(42)?
+    if !map.set(framewake.Vec2 { x: 9, y: 10 }, windpost.tile(1)?) { return .None }
+    windpost.Run.replay(move map, windpost.demo())
+}
+
+priv fn pixels() -> Vec<u32> { Vec.filled((WIDTH*HEIGHT).to_u64(), 0u32) }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn render(scene: Scene, run: windpost.Run, tick: u64, mut frame: [u32], overlay: Overlay) {
+    assert scene.paint(run, tick, mut frame, overlay)
+}
+
+test "seeking either way gives the same opaque scene as advancing to the pose" {
+    let .Some(replay) = route() else { assert false; return }
+    let .Some(live) = windpost.Run.start(replay.map().fork()) else { assert false; return }
+    let scene = Scene.new()
+    let a = pixels()
+    let b = pixels()
+    let tape = windpost.demo()
+    for tick in [0u64, 46, 52, 60, 92, 106, 175, 300, 510, 583] {
+        while live.end() < tick { assert live.step(tape[live.end()]) }
+        render(scene, replay, tick, mut a, Overlay {})
+        render(scene, live, tick, mut b, Overlay {})
+        assert a == b
+        for pixel in a { assert pixel >> 24 == 255 }
+        render(scene, replay, 0, mut a, Overlay {})
+        render(scene, replay, tick, mut a, Overlay {})
+        assert a == b
+    }
+    assert live.current().status == .Delivered
+    assert follow(live.current().at) == SCROLL
+    assert follow(framewake.Vec2 { x: std.i32.MIN }) == 0
+    assert follow(framewake.Vec2 { x: std.i32.MAX }) == SCROLL
+}
+
+test "the grid, contact boxes and a second pose share the camera without editing the replay" {
+    let .Some(run) = route() else { assert false; return }
+    let scene = Scene.new()
+    let a = pixels()
+    let b = pixels()
+    let before = run.map().serialize()
+    let end = run.current()
+    let option = Overlay { camera: .Some(10) }
+    render(scene, run, 0, mut a, option)
+    render(scene, run, 0, mut b, Overlay { grid: true, ..option })
+    assert a[432+6] != b[432+6] && a[432+7] == b[432+7]
+    render(scene, run, 0, mut b, Overlay { boxes: true, ..option })
+    assert b[146*432+41] == ink(0x1720df, 255)
+    assert b[147*432+233] == ink(0xbc175c, 255)
+    assert b[160*432+134] == ink(0x28524a, 255)
+    render(scene, run, 0, mut b, Overlay { ghost: run.at(40), ..option })
+    assert a != b
+    let off = windpost.Pose { at: framewake.Vec2 { x: std.i32.MIN, y: std.i32.MAX }, ..end }
+    render(scene, run, 0, mut b, Overlay { ghost: .Some(off), ..option })
+    assert a == b
+    render(scene, run, 0, mut b, Overlay { camera: .Some(SCROLL), boxes: true, grid: true, ghost: .Some(end) })
+    assert a != b
+    assert run.map().serialize() == before && run.current() == end
+}
+
+test "after pickup the same stamp cell shows the background" {
+    let .Some(run) = route() else { assert false; return }
+    let scene = Scene.new()
+    let frame = pixels()
+    let option = Overlay { camera: .Some(0), boxes: true }
+    render(scene, run, 0, mut frame, option)
+    assert frame[147*432+243] == ink(0xbc175c, 255)
+    let .Some(pose) = run.at(120) else { assert false; return }
+    assert pose.score() == 1
+    render(scene, run, 120, mut frame, option)
+    assert frame[147*432+243] != ink(0xbc175c, 255)
+    let strip = brushes()
+    assert strip.len() == 80*16
+    assert strip[8*80+72] == scene.mark[8*16+8] && scene.terrain[8*80+72] == 0
+}
+
+test "an invalid request leaves the previous frame intact" {
+    let .Some(run) = route() else { assert false; return }
+    let scene = Scene.new()
+    let a = pixels()
+    let b = pixels()
+    render(scene, run, 42, mut a, Overlay {})
+    render(scene, run, 42, mut b, Overlay {})
+    assert !scene.paint(run, 584, mut b, Overlay {}) && a == b
+    assert !scene.paint(run, 0, mut b, Overlay { camera: .Some(-1) }) && a == b
+    assert !scene.paint(run, 0, mut b, Overlay { camera: .Some(SCROLL+1) }) && a == b
+    let small = [1u32, 2, 3]
+    assert !scene.paint(run, 0, mut small, Overlay {}) && small == [1u32, 2, 3]
+}

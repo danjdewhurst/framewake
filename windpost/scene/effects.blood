@@ -1,0 +1,78 @@
+namespace postscene
+
+// One parabolic half-wave per 24,000 phase units. Advancing by Hz per
+// sample gives a full cycle in 48,000 / Hz samples.
+priv fn resonance(phase: i32) -> i32 {
+    let x = phase%24000
+    let y = x*(24000-x)/144000
+    if phase%48000 < 24000 { y } else { -y }
+}
+
+// Linear attack, squared decay. Negative times allow delayed strokes.
+priv fn stroke(t: i32, attack: i32, length: i32) -> i32 {
+    if t <= 0 || t >= length-1 { return 0 }
+    if t < attack { return t*1000/attack }
+    let tail = (length-1-t)*1000/(length-1-attack)
+    tail*tail/1000
+}
+
+/// Build once before play. Mono 48 kHz, in jump, stamp, fall, delivery, tile order.
+pub fn clips() -> Vec<Vec<i16>> {
+    let bank: Vec<Vec<i16>> = []
+    for length in [11040i32, 3840, 22080, 24960, 4800] {
+        let id = bank.len()
+        let samples = Vec.with_capacity<i16>(length.to_u64())
+        let seed = 1987i32
+        let air = 0i32
+        let low = 0i32
+        let phase = 0i32
+        for i in 0..length {
+            seed = (seed*673+517)%65521
+            let noise = seed%2001-1000
+            // Two smoothing rates separate the air noise from the low rumble.
+            // Close the upper filter as the falling player passes by.
+            let rate = if id == 2 { 290-i/100 } else { 240 }
+            air += (noise-air)*rate/1000
+            low += (air-low)/24
+            let hiss = air-low
+            let sample = 0i32
+            if id == 0 {
+                // A lighter return stroke follows the first wing beat.
+                let flap = stroke(i, 1200, 6000)+stroke(i-4200, 960, length-4200)*2/3
+                sample = (14*hiss+22*low)*flap/1000
+            } else if id == 1 {
+                // Folded paper flicks, then hits the envelope.
+                sample = 7*(noise-air)*stroke(i, 60, 1080)/1000
+                    + 18*hiss*stroke(i-720, 36, length-720)/1000
+            } else if id == 2 {
+                sample = (18*hiss+32*low)*stroke(i, 9600, length)/1000
+            } else if id == 3 {
+                // One strike. The inharmonic overtones fade before the body.
+                let ring = 5*resonance(i*1327)+resonance(i*1341)
+                let strike = 3*resonance(i*3521)+2*resonance(i*5717)+2*noise
+                sample = ring*stroke(i, 96, length)/1000+strike*stroke(i, 24, 4320)/1000
+            } else {
+                // A short grit transient above a settling thud.
+                phase += 115+stroke(i, 20, 1680)/5
+                sample = 12*air*stroke(i, 36, 1248)/1000
+                    + 5*resonance(phase)*stroke(i, 144, length)/1000
+            }
+            samples.push(sample.to_i16())
+        }
+        bank.push(move samples)
+    }
+    move bank
+}
+
+/// One bit per effect in clips(). Trigger only for forward playback or live
+/// steps. A seek is silent. A stamp and a jump can occur in the same tick.
+pub fn cues(run: windpost.Run, boundary: u64) -> u32 {
+    if boundary == 0 { return 0 }
+    let .Some(pose) = run.at(boundary) else { return 0 }
+    let .Some(before) = run.at(boundary-1) else { return 0 }
+    let bits = if pose.control.jumped { 1u32 } else { 0u32 }
+    if pose.collected != before.collected { bits = bits | 2 }
+    if pose.status == .Fell { bits = bits | 4 }
+    if pose.status == .Delivered { bits = bits | 8 }
+    bits
+}

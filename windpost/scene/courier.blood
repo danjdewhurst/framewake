@@ -1,0 +1,147 @@
+namespace postscene
+
+// Dots leave the layer below visible. All coordinates are local to one cell.
+priv fn stamp(mut pixels: [u32], cell: u64, x: u64, y: u64, rows: [str]) {
+    for row in 0..rows.len() {
+        let line: [u8] = rows[row]
+        for col in 0..line.len() {
+            if line[col] == '.' { continue }
+            pixels[(y+row)*240 + cell*24 + x+col] = match line[col] {
+                'W' => draw.rgba(255, 253, 241, 255),
+                's' => draw.rgba(183, 215, 234, 255),
+                'T' => draw.rgba(10, 155, 183, 255),
+                't' => draw.rgba(27, 85, 136, 255),
+                'C' => draw.rgba(84, 230, 224, 255),
+                'Y' => draw.rgba(255, 207, 56, 255),
+                'o' => draw.rgba(235, 127, 28, 255),
+                'R' => draw.rgba(248, 46, 57, 255),
+                'r' => draw.rgba(164, 30, 64, 255),
+                'P' => draw.rgba(255, 142, 112, 255),
+                _ => draw.rgba(22, 33, 63, 255)
+            }
+        }
+    }
+}
+
+priv fn stride(mut pixels: [u32], cell: u64) {
+    match cell {
+        2 => stamp(mut pixels, cell, 4, 19, [
+            ".##..###....##", "#Yo##o#...##YY#", "#oooo#...#YYo#", ".####....#Yo#", "..........##"
+        ]),
+        3 => stamp(mut pixels, cell, 6, 20, [
+            "###.#####", "#oo##o#Y#", ".####.#YY##", "......#####"
+        ]),
+        4 => stamp(mut pixels, cell, 4, 19, [
+            ".##..###....##", "#YY##Y#...##oo#", "#oYYY#...#ooo#", ".####....#oo#", "..........##"
+        ]),
+        5 => stamp(mut pixels, cell, 8, 20, [
+            "####..####", "#Y#..#oo##", "#YY##.###", "#####"
+        ]),
+        6 => stamp(mut pixels, cell, 6, 19, ["..###.###", ".#Yo##oo#", "#YY#.#o#", ".##...#"]),
+        7 => stamp(mut pixels, cell, 9, 19, ["###.###", "#o###Y###", "#oo##YYY#", ".##..###"]),
+        _ => stamp(mut pixels, cell, 8, 20, ["###..###", "#o##.#Y##", "#oYo##YYY#", "##########"])
+    }
+}
+
+priv fn courier(mut pixels: [u32], cell: u64) {
+    stride(mut pixels, cell)
+    let run = cell >= 2 && cell <= 5
+    let x = if run { 7u64 } else { 6u64 }
+    let y = if cell == 2 || cell == 4 || cell == 6 { 2u64 } else { 3u64 }
+
+    // The scarf trails behind the head and changes direction on each step.
+    if cell == 6 || cell == 8 {
+        stamp(mut pixels, cell, 1, y+12, ["....####", "...#RRRR#", ".##RRr##", "#RRr##", ".#r#", "..#"])
+    } else if cell == 2 || cell == 5 || cell == 7 {
+        stamp(mut pixels, cell, 1, y+6, ["####", ".#PR###", "#RRRRR##", ".###rRRR#", "....####"])
+    } else if run {
+        stamp(mut pixels, cell, 1, y+8, ["..######", "##PRRRRR#", ".#RRr###", "#rr##", ".##"])
+    } else {
+        stamp(mut pixels, cell, 1, y+9, ["....####", "...#PRRR#", ".##RRr##", "#RRr##", ".#r#", "..#"])
+    }
+    stamp(mut pixels, cell, x, y, [
+        "...#######",
+        ".##CCCTTTT#",
+        "#CTTTTTTYo#",
+        "#TTtttttYY####",
+        ".#tt####ttTTTT#",
+        ".###sWWW######",
+        ".#sWWWWWWWW#",
+        "#sWWWWWWWWW####",
+        "#sWWPPWWWWW#YYo#",
+        ".#sWWWWWWWW#oo#",
+        ".#r###########",
+        "#RPRRRRRRR#",
+        ".#rrrRRRRr#",
+        ".#sWW####W#",
+        "#sWWWWWWWW#",
+        "#ssWWWWWW#",
+        ".##sssss#",
+        "...#####"
+    ])
+    if cell == 1 {
+        stamp(mut pixels, cell, x+7, y+7, ["###"])
+    } else if cell == 8 {
+        stamp(mut pixels, cell, x+7, y+6, [".#.", "#.#"])
+    } else {
+        stamp(mut pixels, cell, x+7, y+6, ["#W", "##", "##"])
+    }
+
+    if cell == 6 || cell == 8 {
+        stamp(mut pixels, cell, 2, y+7, [
+            "##", "#W##", "#WWW##", ".#WWWW#", "#sWWWWW#", ".#sWWWW#", "..##ss#", "....##"
+        ])
+    } else if cell == 7 {
+        stamp(mut pixels, cell, 1, y+12, [
+            ".######", "#WWWWWs#", ".#WWWWs#", "#WWWWs#", ".##ss#", "...##"
+        ])
+    } else if cell == 2 || cell == 3 {
+        stamp(mut pixels, cell, 4, y+11, ["####", "#WWW###", ".#WWWW#", ".#sss#", "..###"])
+    } else if run {
+        stamp(mut pixels, cell, x+1, y+12, ["..###", ".#WWW##", ".#sWWWW#", "..#sss#s#", "...#####"])
+    } else {
+        stamp(mut pixels, cell, x, y+12, ["..###", ".#WWW#", "#sWWW#", "#sss#", ".###"])
+    }
+    if cell == 8 {
+        stamp(mut pixels, cell, 15, 14, ["....##", "...#W#", "..#WW#", ".#WWs#", "#WWs#", ".###"])
+        stamp(mut pixels, cell, 2, 4, [".Y.", "YWY", ".Y."])
+        stamp(mut pixels, cell, 19, 2, [".Y.", "YWY", ".Y."])
+    }
+}
+
+priv fn post_box(mut pixels: [u32]) {
+    stamp(mut pixels, 9, 5, 1, [
+        "............#####",
+        "............#YYY#",
+        "............#Yo##",
+        "...##########Y#",
+        "..#PPPRRRRRr#Y#",
+        ".#PRRRRRRRRr#Y#",
+        "#PYYYYYYYYYr#Y#",
+        "#R#########r#Y#",
+        "#Rrrrrrrrrrr#o#",
+        "#RRRRRRRRRRr###",
+        "#RR#WWWWW#Rrr#",
+        "#RRWsWWWsWRrr#",
+        "#RRWWsssWWRrr#",
+        "#RRWWWWWWWRrr#",
+        "#rrrrrrrrrrrr#",
+        "#YYYYYYYYYYoo#",
+        ".############",
+        ".....#oY#",
+        ".....#oY#",
+        ".....#oY#",
+        ".....#oY#",
+        "....#tttt#",
+        "....######"
+    ])
+}
+
+/// Ten 24×24 cells, anchored at (12, 24). Idle, blink, four strides,
+/// ascent, descent, arrival, then the destination post box.
+pub fn courier_atlas() -> Vec<u32> {
+    let pixels = Vec.filled<u32>(240*24, 0)
+    for cell in 0u64..9 { courier(mut pixels, cell) }
+    post_box(mut pixels)
+    pixels
+}

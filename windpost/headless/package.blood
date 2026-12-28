@@ -1,6 +1,9 @@
 Package {
     name: "post"
     entry: "post.main"
-    deps: [Dep { name: "windpost" }, Dep { name: "framewake" }]
+    deps: [
+        Dep { name: "windpost" }, Dep { name: "framewake" }, Dep { name: "postscene" },
+        Dep { name: "draw" }, Dep { name: "sound" }
+    ]
     caps: [.Env, .Fs, .Stdio]
 }

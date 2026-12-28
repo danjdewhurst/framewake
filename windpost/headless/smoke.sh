@@ -46,6 +46,17 @@ success inspect "$a" 47 >"$report"
 grep -Fq 'position (145, 147)' "$report"
 success inspect "$b" 52 "$keys" >"$report"
 grep -Fq 'jumped true' "$report"
+success frame "$b" 56 >"$tmp/jump"
+success frame "$b" 56 "$keys" >"$tmp/explicit"
+cmp "$tmp/jump" "$tmp/explicit"
+printf '\211PNG\r\n\032\n\000\000\000\015IHDR\000\000\001\260\000\000\000\360\010\006' >"$tmp/png-header"
+dd if="$tmp/jump" bs=1 count=26 2>/dev/null | cmp - "$tmp/png-header"
+success sound 0 >"$tmp/jump.wav"
+[ "$(wc -c <"$tmp/jump.wav")" -eq 22124 ]
+success sound 4 >"$tmp/tile.wav"
+[ "$(wc -c <"$tmp/tile.wav")" -eq 9644 ]
+printf 'WAVEfmt ' >"$tmp/wave-header"
+dd if="$tmp/tile.wav" bs=1 skip=8 count=8 2>/dev/null | cmp - "$tmp/wave-header"
 success paint "$b" 9 10 0 >"$tmp/restored"
 cmp "$a" "$tmp/restored"
 
@@ -55,6 +66,11 @@ reject generate 18446744073709551616
 reject inspect /dev/null 0
 reject inspect "$a" 61
 reject inspect "$b" 584
+reject frame "$a" 61
+reject frame "$b" 18446744073709551615
+reject sound 5
+reject sound -1
+reject sound 4294967296
 reject paint "$a" 80 0 1
 reject paint "$a" 0 15 1
 reject paint "$a" 4294967296 0 1
@@ -79,6 +95,7 @@ reject compare "$a" "$bad"
 
 printf '222\n2' >"$keys"
 reject inspect "$a" 0 "$keys"
+reject frame "$b" 0 "$keys"
 printf '8' >"$keys"
 reject compare "$a" "$b" "$keys"
 printf '%01800d\r\n' 0 >"$keys"

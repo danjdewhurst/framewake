@@ -1,0 +1,181 @@
+namespace postscene
+
+// Palette literals follow the RGB order used by colour pickers.
+priv fn ink(rgb: u32, alpha: u8) -> u32 {
+    draw.rgba((rgb >> 16).to_u8(), ((rgb >> 8) & 255).to_u8(), (rgb & 255).to_u8(), alpha)
+}
+
+priv fn rock(pixel: u8, deep: bool) -> u32 {
+    let color = match pixel {
+        '+' => if deep { 0xe28b55u32 } else { 0xffca6du32 },
+        '*' => if deep { 0xc26a51u32 } else { 0xf9a551u32 },
+        'o' => if deep { 0x8b4354u32 } else { 0xd47441u32 },
+        'x' => if deep { 0x663b55u32 } else { 0xb1553fu32 },
+        '#' => if deep { 0x48354au32 } else { 0x914344u32 },
+        _ => if deep { 0xA7524eu32 } else { 0xe88b47u32 }
+    }
+    ink(color, 255)
+}
+
+priv fn turf(pixel: u8) -> u32 {
+    let color = match pixel {
+        'L' => 0xe3fa67u32, 'Y' => 0xb9e83cu32, 'G' => 0x75ce3fu32,
+        'g' => 0x3faf4du32, 'v' => 0x208650u32, 'V' => 0x28524au32,
+        'r' => 0xfd6044u32, 'w' => 0xfffeedu32, 'y' => 0xffbf21u32,
+        _ => return rock(pixel, false)
+    }
+    ink(color, 255)
+}
+
+priv fn land_atlas() -> Vec<u32> {
+    // The last frame is transparent. Each stamp is drawn separately until picked up.
+    let p = Vec.filled<u32>(80*16, 0)
+    let stones = [
+        "ooo...*....ooxoo", "xoo.............", "....++*....**...",
+        "...+****...oo..o", "...***oo.......o", "....oox...oo....",
+        "o.......ooxxo...", "oo......ox##o...", "x...*....oxx....",
+        "....o.....oo..*+", ".....o........**", "...ooxx...*....o",
+        "..oox##o.....o..", "...oxxx.....ooo.", ".*..ooo..*..oxo.", ".........o...oo."
+    ]
+    let grass = [
+        "LYYLLLLLYYYYLLLY", "YYYGGYYYYGGYYGYY", "GGGGGGYGGGGGGGGG",
+        "gGGgGGGGGggGGGgG", "vggggvgggvggGggg", "VvgvvVvgvvVvggvv",
+        "xVvVxxVvVxxVvgVx", "oxVxoooxoooovVxo", "..o..o...*..Voo."
+    ]
+    let flowers = [
+        "LLYYLLYYLLLYYYLL", "YYwYYGGYYYrrYGGY", "GwywGGGGGryrrGGG",
+        "gGwGGGgGGgrrGGgg", "gvgggGGGgvgGggvg", "vgvgggggvVvggvVv",
+        "VvVvgvvvVxVgvVxV", "xVxvgVVVxoovVxox", ".ooVvxo...oVo..o"
+    ]
+    for y in 0u64..16 {
+        let row: [u8] = stones[y]
+        for x in 0u64..16 {
+            let i = y*80+x
+            let base = rock(row[x], false)
+            p[i] = base
+            p[i+16] = base
+            p[i+32] = base
+            p[i+48] = rock(row[15-x], true)
+        }
+        if y < grass.len() {
+            let a: [u8] = grass[y]
+            let b: [u8] = flowers[y]
+            for x in 0u64..16 {
+                p[y*80+x] = turf(a[x])
+                p[y*80+x+16] = turf(b[x])
+            }
+        }
+    }
+    p
+}
+
+priv fn postage() -> Vec<u32> {
+    let p = Vec.filled<u32>(16*16, 0)
+    let rows = [
+        "..##.##.##..", ".#WW#WW#WW#.", "#WWYYYYYYWW#", "#WYYYWWYYYW#",
+        ".#YYWrrWYY#.", "#WYWrrrrWYW#", "#WYYWrrWYYW#", ".#YYYWwYyo#.",
+        "#WYYYYyyyoW#", "#WWyyyyyoWW#", ".#oo#oo#oo#.", "..##.##.##.."
+    ]
+    for y in 0..rows.len() {
+        let row: [u8] = rows[y]
+        for x in 0..row.len() {
+            if row[x] == '.' { continue }
+            let color = match row[x] {
+                'W' => 0xffffedu32, 'Y' => 0xffe44cu32, 'y' => 0xffb01cu32,
+                'o' => 0xf07921u32, 'r' => 0xfb4342u32, 'w' => 0xff8c43u32,
+                _ => 0x8b402du32
+            }
+            p[(y+2)*16+x+2] = ink(color, 255)
+        }
+    }
+    p
+}
+
+/// An 80 by 16 strip for a palette. Left to right, tiles one through five.
+pub fn brushes() -> Vec<u32> {
+    let p = land_atlas()
+    let mark = postage()
+    for y in 0u64..16 {
+        for x in 0u64..16 { p[y*80+64+x] = mark[y*16+x] }
+    }
+    p
+}
+
+priv fn flower(mut p: [u32], x: i32, y: i32, color: u32) {
+    rect(mut p, x, y-5, 1, 6, 0x267744)
+    rect(mut p, x+1, y-3, 2, 1, 0x68bd2e)
+    rect(mut p, x-2, y-2, 2, 1, 0x3aa744)
+    rect(mut p, x-2, y-6, 5, 2, color)
+    rect(mut p, x-1, y-7, 3, 4, color)
+    rect(mut p, x, y-6, 2, 2, 0xffa513)
+}
+
+priv fn sprout(mut p: [u32], x: i32, y: i32, seed: i32, blooms: bool) {
+    let n = x + 4 + seed%8
+    rect(mut p, n, y-3, 2, 3, 0x75ce3f)
+    rect(mut p, n+2, y-2, 1, 2, 0x3faf4d)
+    rect(mut p, n+3, y-3, 1, 2, 0x75ce3f)
+    rect(mut p, n-2, y-2, 2, 1, 0x75ce3f)
+    rect(mut p, n-1, y-1, 3, 2, 0xb9e83c)
+    if blooms {
+        flower(mut p, x+5, y-1, 0xff4951)
+        flower(mut p, x+11, y, 0xfffce4)
+    }
+}
+
+priv fn ivy(mut p: [u32], x: i32, y: i32, count: i32) {
+    rect(mut p, x, y, 1, count*4, 0x174b44)
+    let side = 1i32
+    for i in 0i32..count {
+        let a = x + side - 1
+        let b = y + i*4
+        rect(mut p, a, b, 3, 4, 0x156052)
+        rect(mut p, a+1, b+4, 1, 1, 0x156052)
+        rect(mut p, a, b, 3, 2, if i%2 == 0 { 0x85d639u32 } else { 0x35b548u32 })
+        rect(mut p, a+1, b+2, 1, 1, 0x53b731)
+        side = -side
+    }
+}
+
+priv fn solid(map: framewake.TileMap, x: i32, y: i32) -> bool {
+    let .Some(tile) = map.get(framewake.Vec2 { x, y }) else { return false }
+    tile.solid
+}
+
+// The cliff rim depends on neighbours. Keep it out of the collision map.
+priv fn edges(mut p: [u32], map: framewake.TileMap, camera: i32, boxes: bool) {
+    let from = camera/windpost.CELL
+    let to = (camera+WIDTH-1)/windpost.CELL
+    for row in 0i32..windpost.ROWS {
+        for col in from..=to {
+            let .Some(tile) = map.get(framewake.Vec2 { x: col, y: row }) else { continue }
+            if !tile.solid { continue }
+            let x = col*windpost.CELL-camera
+            let y = row*windpost.CELL
+            let seed = (col*13 + row*7 + col*col*5)%41
+            let grass = tile.frame <= 2
+            let left = !solid(map, col-1, row)
+            let right = !solid(map, col+1, row)
+            let bottom = !solid(map, col, row+1)
+            if left { rect(mut p, x, y, 1, 16, if grass { 0x28524au32 } else { 0x723a46u32 }) }
+            if right {
+                rect(mut p, x+14, y, 2, 16, if grass { 0x28524au32 } else { 0x723a46u32 })
+                rect(mut p, x+15, y+6, 1, 10, 0x452f48)
+            }
+            if bottom {
+                rect(mut p, x, y+14, 16, 2, 0x53344c)
+                rect(mut p, x+seed%9, y+13, 6, 1, 0x73364a)
+                rect(mut p, x+seed%9+1, y+12, 3, 1, 0x73364a)
+            }
+            if grass && !solid(map, col, row-1) {
+                if seed%3 != 0 || tile.frame == 2 { sprout(mut p, x, y, seed, tile.frame == 2) }
+                if left || right || seed%7 == 0 {
+                    let start = if right { x+13 } else { x+2 }
+                    ivy(mut p, start, y+4, 4+seed%4)
+                    if left || right { ivy(mut p, if right { x+8 } else { x+7 }, y+4, 2+seed%2) }
+                }
+            }
+            if boxes { outline(mut p, x, y, 16, 16, 0x28524a) }
+        }
+    }
+}

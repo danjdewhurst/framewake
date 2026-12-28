@@ -1,0 +1,63 @@
+namespace postscene
+
+test "post effects repeat exactly and leave headroom between silent endpoints" {
+    let bank = clips()
+    let repeat = clips()
+    let lengths = [11040u64, 3840, 22080, 24960, 4800]
+    assert bank.len() == lengths.len()
+    for id in 0..bank.len() {
+        let clip = bank[id]
+        assert clip == repeat[id]
+        assert clip.len() == lengths[id] && clip.len() <= 26400
+        assert clip[0] == 0 && clip[clip.len()-1] == 0
+        let peak = 0i32
+        for sample in clip {
+            let x = sample.to_i32()
+            peak = std.num.max(peak, std.num.max(x, -x))
+        }
+        assert peak >= 4000 && peak <= 16000
+    }
+}
+
+test "each post effect plays to completion and frees its mixer slot" {
+    let bank = clips()
+    let mixer = sound.Mixer.new(bank, 1)
+    for id in 0..bank.len() {
+        let clip = bank[id]
+        let output = Vec.filled<i16>(2*clip.len()+2, 99)
+        let allocations = std.perf.heap_allocs()
+        let copies = std.perf.buffer_copies()
+        assert mixer.play(id, 256, 0).is_some()
+        assert mixer.mix(mut output)
+        assert std.perf.heap_allocs() == allocations
+        assert std.perf.buffer_copies() == copies
+        for i in 0..clip.len() {
+            assert output[2*i] == clip[i] && output[2*i+1] == clip[i]
+        }
+        assert output[2*clip.len()] == 0 && output[2*clip.len()+1] == 0
+    }
+}
+
+test "playback cues belong to transitions and never repeat for held state" {
+    let .Some(original) = windpost.generate(42) else { assert false; return }
+    let .Some(fall) = windpost.Run.replay(move original, windpost.demo()) else { assert false; return }
+    assert cues(fall, 0) == 0 && cues(fall, 52) == 0
+    assert cues(fall, 60) == 4 && cues(fall, 61) == 0
+    let .Some(run) = route() else { assert false; return }
+    let jumps = 0u32
+    let stamps = 0u32
+    for i in 0..=run.end() {
+        let events = cues(run, i)
+        if events & 1 != 0 { jumps += 1 }
+        if events & 2 != 0 { stamps += 1 }
+        if i < run.end() { assert events < 4 }
+    }
+    assert jumps == 7 && stamps == 6 && cues(run, 52) == 1 && cues(run, 583) == 8
+    let map = run.map().fork()
+    assert map.set(framewake.Vec2 { x: 4, y: 9 }, framewake.Tile { frame: 5 })
+    let .Some(together) = windpost.Run.replay(move map, [
+        framewake.Buttons { right: true }, framewake.Buttons { right: true },
+        framewake.Buttons { right: true }, framewake.Buttons { right: true, jump: true }
+    ]) else { assert false; return }
+    assert cues(together, 4) == 3
+}
