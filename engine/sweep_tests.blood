@@ -1,0 +1,98 @@
+namespace framewake
+
+// With each component in -1..=1, relative speeds are at most two.
+// All edge crossings occur at 0, 1/2 or 1 within the tick. Sample each
+// open half at its midpoint in quarter units. Positive area persists
+// for a nonzero interval, even when present at a tick boundary.
+fn quarter_overlap(a: Solid, da: Vec2, b: Solid, db: Vec2) -> bool {
+    for t in [1i32, 3] {
+        let ax = 4 * a.position.x + t * da.x
+        let ay = 4 * a.position.y + t * da.y
+        let bx = 4 * b.position.x + t * db.x
+        let by = 4 * b.position.y + t * db.y
+        if ax < bx + 4 * b.size.x && bx < ax + 4 * a.size.x &&
+           ay < by + 4 * b.size.y && by < ay + 4 * a.size.y { return true }
+    }
+    false
+}
+
+test "swept overlap matches independent samples for small boxes and motions" {
+    let sizes = [Vec2 { x: 1, y: 1 }, Vec2 { x: 1, y: 2 }, Vec2 { x: 2, y: 1 }, Vec2 { x: 2, y: 2 }]
+    for sa in sizes {
+        for sb in sizes {
+            let a = Solid { position: Vec2 {}, size: sa }
+            for x in -4i32..5 {
+                for y in -4i32..5 {
+                    let b = Solid { position: Vec2 { x, y }, size: sb }
+                    for i in 0i32..9 {
+                        let da = Vec2 { x: i % 3 - 1, y: i / 3 - 1 }
+                        for j in 0i32..9 {
+                            let db = Vec2 { x: j % 3 - 1, y: j / 3 - 1 }
+                            let expected = quarter_overlap(a, da, b, db)
+                            assert swept_overlap(a, da, b, db) == .Some(expected)
+                            assert swept_overlap(b, db, a, da) == .Some(expected)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "swept overlap rejects invalid dimensions and excludes touching" {
+    let a = block(0, 0, 2, 2)
+    let b = block(2, 0, 2, 2)
+    assert overlaps(a, a) == .Some(true)
+    assert overlaps(a, b) == .Some(false)
+    assert overlaps(a, block(2, 2, 1, 1)) == .Some(false)
+    assert overlaps(block(0, 0, 0, 1), b) is .None
+    assert overlaps(block(0, 0, 1, -1), b) is .None
+    assert overlaps(a, block(8, 8, -1, 1)) is .None
+    assert overlaps(a, block(8, 8, 1, 0)) is .None
+    let right = Vec2 { x: 2 }
+    assert swept_overlap(a, right, b, right) == .Some(false)
+    assert swept_overlap(a, right, a, right) == .Some(true)
+    assert swept_overlap(a, right, a, Vec2 {}) == .Some(true)
+    assert swept_overlap(a, right, b, Vec2 {}) == .Some(true)
+    assert swept_overlap(a, right, block(4, 0, 1, 1), Vec2 {}) == .Some(false)
+    assert swept_overlap(a, Vec2 { y: 6 }, b, Vec2 {}) == .Some(false)
+    assert swept_overlap(a, Vec2 { x: 4, y: 4 }, block(4, 0, 1, 1), Vec2 {}) == .Some(false)
+}
+
+test "swept overlap detects swaps and diagonal tunnelling" {
+    let a = block(0, 0, 1, 1)
+    let b = block(100, 100, 1, 1)
+    let d = b.position
+    assert swept_overlap(a, d, b, Vec2 { x: -100, y: -100 }) == .Some(true)
+    assert swept_overlap(a, d, block(63, 63, 1, 1), Vec2 {}) == .Some(true)
+    assert swept_overlap(a, d, block(63, 0, 1, 1), Vec2 {}) == .Some(false)
+}
+
+test "swept overlap interpolates to the clamped endpoint on both axes" {
+    let hi = std.i32.MAX
+    let lo = std.i32.MIN
+    let a = block(hi - 4, lo + 4, 1, 1)
+    let d = Vec2 { x: hi, y: -4 }
+    assert swept_overlap(a, d, block(hi - 2, lo + 2, 1, 1), Vec2 {}) == .Some(true)
+    assert swept_overlap(a, d, block(hi, lo + 3, 1, 1), Vec2 {}) == .Some(false)
+    assert swept_overlap(block(hi - 2, lo + 2, 1, 1), Vec2 {}, a, Vec2 { x: 4, y: lo }) == .Some(true)
+    assert overlaps(block(hi, hi, hi, hi), block(1, 1, hi, hi)) == .Some(true)
+}
+
+// For N = 2^32 - 1 the X exit and Y entry are (N-1)/N and
+// (N-2)/(N-1). Their cross products differ by one. Exchange the
+// two fractions to turn the narrow hit into a miss.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn extreme_sweep(b: Solid, db: Vec2) -> Option<bool> {
+    let hi = std.i32.MAX
+    let lo = std.i32.MIN
+    let a = block(lo, lo, 1, 1)
+    swept_overlap(a, Vec2 { x: hi, y: hi }, b, db)
+}
+
+test "swept overlap compares near-unit times at full relative speed" {
+    let lo = std.i32.MIN
+    let hi = std.i32.MAX
+    assert extreme_sweep(block(hi - 2, hi - 1, 1, 1), Vec2 { x: lo, y: lo + 1 }) == .Some(true)
+    assert extreme_sweep(block(hi - 3, hi, 1, 1), Vec2 { x: lo + 1, y: lo }) == .Some(false)
+}
