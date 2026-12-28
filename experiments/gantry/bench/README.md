@@ -248,6 +248,7 @@ trials, shared interval, unpaired tails and all three difference reports.
 The test checks the removed cell against a full forward traversal and
 reverse seeks. It also checks the paused state after discarding a trial
 or refusing an invalid hold or removal. See the [expected results](../headless/README.md#edit-a-recording-and-compare-runs).
+
 ## Consecutive playback
 
 The scene exchange also checks every `SceneRun.advance` result against
@@ -271,3 +272,82 @@ On a shared Linux VM with a Ryzen 7 3800X, Blood 0.0.25 release builds
 took 129.50 ms with repeated seeks and 5.66 ms with stepping. Offline
 Chrome 159 took 160.95 ms and 8.55 ms respectively. These are single
 benchmark runs on a busy host. They do not establish a frame rate.
+
+## Checkpoint spacing in a changing scene
+
+Keep 120 ticks for now. Changing the interval trades memory for seek
+time. It does little for the cost of replaying every input on open or
+retry. Prepare a long recording outside the presentation loop. Keep the
+old scene available until all edits and ticks have passed validation.
+
+From the repository root, with the same tools as above, run
+
+```sh
+bash experiments/gantry/build.sh --intervals
+```
+
+This builds four private copies with only the replay interval changed.
+Each build checks its actual interval and number of checkpoints. The
+[fixture](interval_fixture.blood) walks the courier back and forth on a
+lift for 36,000 ticks. The lift reverses 256 times. Each turn removes
+and replaces the support under the same collision ID. This consumes all
+512 edits and keeps 23 bodies alive. The retry changes grace from three
+to four. It changes the rules in the trace but leaves the courier's path
+unchanged.
+
+### What gets checked
+
+One Linux build runs the editable stage directly, without checkpoint
+reads. It supplies the same 55,488-byte recipe and reference observations
+to all eight builds. Before timing, each build checks 2,166 distinct
+boundaries. These include spawn, the end, every multiple of 30, both
+sides of each edit and the 512 random seeks used for timing. Every seek
+must change the cursor and match all 987 observation words, including
+the incoming step and all collider slots. The check also resolves the
+full local recording key of every live body. Each retry must produce
+fresh identities and match the direct four-grace **final** observation.
+The source must still match at its selected boundary after disposal.
+The direct path shares the controller and edit operations with playback.
+The solver's physical accuracy is outside this check.
+
+### Reference measurement
+
+Blood 0.0.25 release on a shared Ubuntu 26.04 Linux x86-64 VM with a
+Ryzen 7 3800X. The second host is offline Chrome 159.0.8154.112 on the
+same VM. After qualification, discard two warmups. Rotate the four
+intervals across eight measured passes. Each pass imports once, seeks
+to the same 512 distinct targets in a seeded random order, then retries
+once. Times include the native or Wasm call. Linux uses a monotonic
+nanosecond clock. Chrome uses `performance.now()` and can round a short
+call to zero. Use the means to interpret that column.
+
+| Host | Ticks | Import bytes requested | Import median ms | Seek mean µs | Seek p95 µs | Retry median ms | Retry max ms |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Linux | 30 | 8,665,352 | 53.97 | 24.8 | 44.8 | 53.99 | 56.18 |
+| Linux | 60 | 4,393,352 | 53.06 | 45.8 | 86.8 | 53.15 | 54.58 |
+| Linux | 120 | 2,257,352 | 52.51 | 90.0 | 168.5 | 52.74 | 59.34 |
+| Linux | 240 | 1,189,352 | 52.94 | 179.9 | 339.9 | 52.91 | 54.06 |
+| Chrome | 30 | 8,617,232 | 67.30 | 29.9 | 100 | 66.85 | 68.70 |
+| Chrome | 60 | 4,369,232 | 65.85 | 55.1 | 200 | 66.20 | 68.30 |
+| Chrome | 120 | 2,245,232 | 66.60 | 112.2 | 200 | 65.80 | 66.80 |
+| Chrome | 240 | 1,183,232 | 65.50 | 217.3 | 400 | 65.50 | 68.20 |
+
+Import includes decode, full replay, checkpoint construction and the
+boxed session. Each seek times only the export. The nearest-rank p95
+uses 4,096 calls. Retry includes cloning, rebuilding, checking the end
+and dropping the trial. The timings exclude host setup, transport, file
+I/O, rendering and the reference table. The test measures one workload
+on one VM. It gives no frame rate or device memory limit.
+
+Bytes are cumulative Blood heap requests on the calling thread. They
+exclude stack traffic, host allocations and allocator overhead. They
+do not measure retained or peak memory. At 120 ticks, retry requested
+2,252,416 bytes on Linux and 2,240,296 in Chrome. Seeks and their
+checks recorded zero allocations, requested bytes and buffer copies in
+all builds. A separate allocating clone must raise all three counters.
+
+At 120 ticks each host used about half the import bytes of 60, and mean
+seek cost was about half that of 240. Keep that compromise with the 2D
+engine's existing interval. Median retry time exceeded the 16.67 ms
+frame budget at every spacing on both hosts. Plan for multiple frames
+when preparing a ten-minute recording.

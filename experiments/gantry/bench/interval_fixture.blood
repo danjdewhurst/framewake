@@ -1,0 +1,52 @@
+namespace gantry
+
+fn interval_recipe() -> Recipe {
+    let controls: Vec<u8> = Vec.with_capacity(LIMIT)
+    let edits: Vec<Edit> = Vec.with_capacity(EDIT_LIMIT)
+    let lift = course(0)[0]
+    lift.kind = 0
+    for t in 0u32..36000 {
+        // Walk six ticks, brake to rest, then retrace the same distance.
+        let phase = t % 24
+        controls.push(if phase < 6 { 1u8 } else if phase >= 12 && phase < 18 { 2 } else { 0 })
+
+        // Bracket the first checkpoints. Spread 242 more reversals across
+        // the run, then replace the support on both final inputs.
+        if (t >= 29 && t <= 31) || (t >= 59 && t <= 61) ||
+            (t >= 119 && t <= 121) || (t >= 239 && t <= 241) ||
+            (t > 294 && t % 147 == 0) || t >= 35998 {
+            lift.body.delta.y = -lift.body.delta.y
+            edits.push(Edit { at: t, change: .Remove(1) })
+            edits.push(Edit { at: t, change: .Spawn(lift) })
+        }
+        // A replacement starts flush with the rider at the old deck's height.
+        lift.body.bounds.lo.y += lift.body.delta.y
+        lift.body.bounds.hi.y += lift.body.delta.y
+    }
+    Recipe { grace: 3, controls: move controls, edits: move edits }
+}
+
+test "interval fixture retries all inputs with fresh lift births and preserves the original" {
+    let recipe = interval_recipe()
+    assert recipe.controls.len() == 36000 && recipe.edits.len() == 512
+    let ids = SceneIds.new()
+    let .Some(original) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let end = original.actor()
+    assert original.grace() == 3 && original.end() == 36000 && end.status == 0
+    let .Some(handle) = original.live.find(1) else { assert false }
+    let .Some(key) = original.live.recording(handle) else { assert false }
+    let row = original.trace()
+    let .Some(trial) = original.revise(4, mut ids) else { assert false }
+    assert trial.grace() == 4 && trial.end() == 36000 && trial.actor() == end
+    let .Some(other) = trial.live.find(1) else { assert false }
+    let .Some(fresh) = trial.live.recording(other) else { assert false }
+    assert fresh != key && trial.live.resolve(key) is .None
+    assert trial.seek(35999, mut ids) && trial.live.resolve(fresh) is .None
+    let .Some(before) = trial.trace() else { assert false }
+    assert trial.advance(mut ids) && trial.actor() == end
+    let .Some(after) = trial.trace() else { assert false }
+    assert before.support.delta.y == 300 && after.support.delta.y == -300
+    assert trial.live.resolve(fresh) is .Some(_)
+    assert original.actor() == end && original.trace() == row && original.grace() == 3
+    assert original.live.resolve(key) == .Some(handle)
+}

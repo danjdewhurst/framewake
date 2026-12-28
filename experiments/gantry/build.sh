@@ -2,12 +2,12 @@
 # Build a self-contained browser game, a Linux SDL host and a headless tool.
 set -euo pipefail
 if [[ $# != 1 ]]; then
-    echo "usage: bash build.sh NEW_OUTPUT_DIRECTORY | --check | --bench" >&2
+    echo "usage: bash build.sh NEW_OUTPUT_DIRECTORY | --check | --bench | --intervals" >&2
     exit 2
 fi
 mode=build
 case $1 in
-    --check|--bench) mode=$1 ;;
+    --check|--bench|--intervals) mode=$1 ;;
     *) [[ ! -e "$1" && ! -L "$1" ]] || { echo "Output already exists" >&2; exit 2; }
        out=$(realpath -m -- "$1") ;;
 esac
@@ -43,6 +43,27 @@ build() {
     run blood build "$1" --release --emit cdylib --emit-header "$bin/$2.h" -o "$bin/$2.so"
     run blood build "$1" --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/$2.wasm"
 }
+browser() {
+    timeout 600 "${queue[@]}" uv run --offline --no-project --with playwright python -E -B "$@"
+}
+if [[ $mode == --intervals ]]; then
+    # Vary only the existing constant in private copies. The benchmark
+    # checks the compiled value and checkpoint count before every pass.
+    cp bench/{stages,observation,interval_fixture,intervals}.blood "$work/ws/gantry/"
+    cd "$work/ws/gantry"
+    run blood check
+    run blood lint
+    run blood test --engine native --release
+    cp ../engine/replay.blood "$work/default.blood"
+    grep -qx 'pub const REPLAY_INTERVAL: u64 = 120' "$work/default.blood"
+    for gap in 120 30 60 240; do
+        sed "s/^pub const REPLAY_INTERVAL: u64 = 120$/pub const REPLAY_INTERVAL: u64 = $gap/" \
+            "$work/default.blood" > ../engine/replay.blood
+        build gantry "$gap"
+    done
+    browser "$here/bench/intervals.py" "$bin"
+    exit 0
+fi
 if [[ $mode == --check ]]; then
     cd "$work/ws/headless"
     run blood check
@@ -81,9 +102,6 @@ export SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1
 "$bin/yardcli" --retry "$bin/fall.gtry" 4 > "$bin/win.gtry"
 cmp "$bin/fall.gtry" samples/fall.gtry
 cmp "$bin/win.gtry" samples/win.gtry
-browser() {
-    timeout 600 "${queue[@]}" uv run --offline --no-project --with playwright python -E -B "$@"
-}
 if [[ $mode == --check ]]; then
     run "$bin/yardcli"
     run "$bin/yardcli" --hold-lift 12

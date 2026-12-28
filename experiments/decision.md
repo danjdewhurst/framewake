@@ -99,12 +99,21 @@ Defer a shared component registry or 2D handle migration.
 
 ## C · Recording and optional dependencies
 
-**Retain 120 ticks between checkpoints for the next test.** In the
+**Retain 120 ticks between checkpoints.** In the
 [three-slot replay](replay3d/README.md), two 36,000-tick runs used
 694,544 bytes on Linux and 646,064 in Chrome. Median arbitrary seeks
 took 11.596 and 16.342 µs respectively. The slowest observed rule rebuild
 took 16.10 ms in Chrome across the tested intervals. Prepare a candidate away from
 presentation and keep the previous run until validation succeeds.
+
+The [changing lift](gantry/bench/README.md#checkpoint-spacing-in-a-changing-scene)
+has 512 edits across 36,000 inputs. With 120 ticks between checkpoints,
+import requested about 2.25 MB on each host. The p95 seek took 169 µs
+on Linux and 200 µs in offline Chrome. Doubling the interval roughly
+halved the requested bytes and doubled mean seek time. Median retry
+time exceeded 16.67 ms at every interval. At 120 ticks it was
+52.74 ms and 65.80 ms respectively. Bound preparation work before adding
+edited recordings to a running player.
 
 FW3R, GTRY and [GSCN](gantry/SCENE.md) are separate experimental
 formats. Each replays a recipe against compatible code and collision
@@ -176,7 +185,8 @@ Terrain undo and redo matched all 21 boundaries.
    checks the held lift, rule retry, rejected imports, seeks and allocations
    across Linux and offline Chrome. The [paused edit](gantry/headless/README.md#edit-a-recording-and-compare-runs)
    comparison separates controller traces, courier state and collider
-   changes. Measure checkpoint trade-offs on changing scenes. Resolve
+   changes. The interval test covers a full recording with a changing
+   lift. Bound candidate work and test cancellation in the players. Resolve
    observation retention before promising cross-build comparisons.
 4. **Measure a real display.** Test camera-relative rendering at the
    world limit. Name the hardware and driver. Measure physical GPU work,
