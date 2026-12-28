@@ -59,6 +59,7 @@
     <div class="runHead">
         <h2 id="runTitle"><svg aria-hidden="true"><use href="#film"/></svg><span>Flight log</span></h2>
         <button id="explain" aria-controls="details" aria-expanded="false">Step details</button>
+        <button id="compareTrial" aria-haspopup="dialog" title="Compare trial to original" aria-label="Compare trial to original" hidden>Compare</button>
         <button id="closeRuns" aria-label="Back to the pond" autofocus>
             <svg aria-hidden="true" viewBox="0 0 16 16"><path d="M2 2h3v2h2v2h2V4h2V2h3v3h-2v2h-2v2h2v2h2v3h-3v-2H9v-2H7v2H5v2H2v-3h2V9h2V7H4V5H2z"/></svg>
         </button>
@@ -67,6 +68,8 @@
         <button id="live" title="Review the paused live run">Live run</button>
         <button id="openRun">Open .mote</button>
         <input type="file" id="runFile" accept=".mote" hidden>
+        <button id="compareFile" aria-haspopup="dialog" title="Compare another file with the original flight">Compare file</button>
+        <input type="file" id="otherFile" accept=".mote" hidden>
     </div>
     <p id="runBusy" role="status" hidden>Opening recording…</p>
     <p id="runError" role="alert" hidden></p>
@@ -139,6 +142,30 @@
         <p class="scope">Both views use this pond. Only position and lit lanterns are compared.</p>
         <p class="scope" id="explainScope" hidden>Only the replay shows its rules. The recording stores inputs, positions and lit lanterns.</p>
     </div>
+</dialog>
+<dialog id="pairLog" aria-labelledby="pairTitle" aria-describedby="pairSummary">
+    <div class="runHead">
+        <h2 id="pairTitle">Compare flights</h2>
+        <button id="pairBack" autofocus>Back</button>
+    </div>
+    <div class="pairNames">
+        <div><b>A</b><bdi id="leftName"></bdi><span id="leftEnd"></span></div>
+        <div><b>B</b><bdi id="rightName"></bdi><span id="rightEnd"></span></div>
+    </div>
+    <p id="pairSummary"></p>
+    <p id="pairRange"></p>
+    <section class="pairRow" id="inputs">
+        <h3>Incoming controls</h3>
+        <p></p>
+        <div class="examples"><div><b>A</b><span></span></div><div><b>B</b><span></span></div></div>
+    </section>
+    <section class="pairRow" id="observations">
+        <h3>Position and lanterns</h3>
+        <p></p>
+        <div class="examples"><div><b>A</b><span></span></div><div><b>B</b><span></span></div></div>
+    </section>
+    <p id="pairTail"></p>
+    <p class="scope">This compares the two recordings without replaying them.</p>
 </dialog>
 <script type="application/octet-stream" id="module">@@WASM@@</script>
 <script type="module">@@SCRIPT@@</script>

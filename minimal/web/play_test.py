@@ -172,10 +172,22 @@ def recordings(page, touch):
         assert event.value.suggested_filename.endswith(".mote")
         return Path(event.value.path()).read_bytes()
 
-    def load(data):
+    def load(data, button="openRun", filename="flight.mote"):
         with page.expect_file_chooser() as event:
-            press("openRun")
-        event.value.set_files({"name": "flight.mote", "mimeType": "application/octet-stream", "buffer": data})
+            press(button)
+        event.value.set_files({"name": filename, "mimeType": "application/octet-stream", "buffer": data})
+
+    pair = page.locator("#pairLog")
+
+    def back(opener="compareFile"):
+        expect(page.locator("#pairBack")).to_be_focused()
+        if touch:
+            press("pairBack")
+        else:
+            page.keyboard.press("Escape")
+        expect(pair).to_be_hidden()
+        expect(page.locator("#" + opener)).to_be_focused()
+        expect(page.locator("#recorder")).to_be_visible()
 
     def position(value):
         expect(page.locator("#at")).to_have_value(str(value))
@@ -226,6 +238,12 @@ def recordings(page, touch):
         expect(page.locator("#details")).to_be_hidden()
     empty = save("saveOriginal")
     assert len(empty) == 42
+    load(empty, "compareFile")
+    expect(pair.locator("#leftName")).to_have_text("Live flight")
+    expect(pair.locator("#pairSummary")).to_have_text("Flights match")
+    expect(pair.locator("#inputs p")).to_have_text("No shared inputs")
+    expect(pair.locator("#pairTail")).to_be_hidden()
+    back()
     press("closeRuns")
     press("resume")
     page.keyboard.down("d")
@@ -253,6 +271,26 @@ def recordings(page, touch):
     expect(page.locator("#incoming")).to_have_text("Input · right")
     expect(page.locator("#pastPath")).to_have_text("(24, 132) → (27, 132)")
     expect(page.locator("#nowPath")).to_have_text("(24, 132) → (26, 132)")
+    # Only the stored first X changed. Opposite keys later in the second
+    # file cancel. Comparing just the last poses would miss both changes.
+    other = bytearray(original)
+    for i in (1, 2):
+        other[38 + 15 * i] |= 12
+    pack_into("<I", other, len(other) - 4, crc32(other[:-4]))
+    load(bytes(other), "compareFile", "keys.mote")
+    expect(pair.locator("#leftName")).to_have_text("flight.mote")
+    expect(pair.locator("#rightName")).to_have_text("keys.mote")
+    expect(pair.locator("#pairRange")).to_have_text("Shared boundaries 0–3")
+    expect(pair.locator("#inputs p")).to_have_text("First change at 2 · 2 changed · last at 3")
+    expect(pair.locator("#inputs span")).to_have_text(["right", "right + up + down"])
+    expect(pair.locator("#observations p")).to_have_text("X first differs at 1")
+    expect(pair.locator("#observations span")).to_have_text(["(27, 132) · None lit", "(26, 132) · None lit"])
+    back()
+    load(bytes(other[:-1]), "compareFile")
+    expect(page.locator("#runError")).to_be_visible()
+    expect(pair).to_be_hidden()
+    position(1)
+    expect(page.locator("#pastPath")).to_have_text("(24, 132) → (27, 132)")
     press("next")
     expect(page.locator("#stepTitle")).to_have_text("Step 1 → 2")
     expect(page.locator("#pastPath")).to_have_text("(27, 132) → (28, 132)")
@@ -378,6 +416,14 @@ def recordings(page, touch):
     fork += pack("<BHHHQ", 4, 2, 26, 130, 0)
     fork += pack("<I", crc32(fork))
     assert save("saveTrial") == fork
+    press("compareTrial")
+    expect(pair.locator("#rightName")).to_have_text("Trial from 1")
+    expect(pair.locator("#inputs p")).to_have_text("First change at 2")
+    expect(pair.locator("#observations p")).to_have_text("X first differs at 1 · 2 changed · last at 2")
+    expect(pair.locator("#pairTail")).to_have_text("A only · boundary 3")
+    back("compareTrial")
+    assert save("savePrevious") == original
+    assert save("saveTrial") == fork
     page.keyboard.press("Escape")
     expect(page.locator("#status")).to_have_text("Trial paused")
     press("runs")
@@ -388,6 +434,9 @@ def recordings(page, touch):
     position(1)
     assert save("saveOriginal") == changed
     assert save("saveReplay") == original
+    load(empty, "compareFile")
+    expect(pair.locator("#pairTail")).to_have_text("A only · 3 unpaired boundaries, 1–3")
+    back()
     press("live")
     position(3)
     assert save("saveOriginal") == original

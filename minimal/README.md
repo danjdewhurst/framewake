@@ -79,6 +79,43 @@ cannot establish which rules produced the original. Recordings cannot
 start outside the pond or continue past the first all-lit boundary.
 An incompatible edit stops export before writing any recording bytes.
 
+## Compare two recordings
+
+Use this when you have two files and want to know what changed in them.
+Neither file needs its original build. To try it, keep `original.mote` from
+above and fly left for one step after boundary 123.
+
+```sh
+blood run demo.main --release -- --retry original.mote 123 left > trial.mote
+blood run demo.main --release -- --diff original.mote trial.mote
+```
+
+The two histories share boundaries 0 through 124. Their incoming controls
+first differ at 124. The original moved right to (272, 48) and lit the
+last lantern. The trial moved left to (268, 48) and left it dark.
+
+`--diff` reads the stored data without running the game. To see what
+this build would do with one recording, use `--compare` instead.
+
+- `left_end` and `right_end` are the final boundary numbers.
+  `shared_boundaries` includes boundary zero and `common_through`.
+  `unmatched_left` and `unmatched_right` count any later boundaries.
+- `input` compares the four directions that led **into** each shared
+  boundary after zero. For example, `input.first` of 124 refers to
+  the step from 123 to 124. Opposite directions can cancel in the
+  game and still show up as different controls.
+- `state` compares position and lit lanterns, including at boundary zero.
+  `field` is the first changed field in order of X, Y and lantern bits.
+  Recordings do not contain the old rules or a separate win flag.
+- Each section counts changed boundaries once. `first`, `last` and
+  the two values at the first change are null when `count` is zero.
+  A valid comparison exits successfully. `equal` requires matching
+  lengths, observations and inputs.
+
+In Blood, use `left.diff(right)` on two decoded tapes. In the browser
+module, `game.diff(left, right)` takes two `Uint8Array` recordings and
+returns the same report as the CLI. It leaves the active flight alone.
+
 ## Explain one step
 
 Use the recording above. To see how the spirit reached boundary 124,
@@ -180,7 +217,7 @@ elapsed time. The same Blood player as the desktop game advances the pond.
 Both views draw the current pond. For example, if you move a lantern,
 the old and new images show its new location. The recorded position and
 lantern bits on the left still belong to the original game. Files from
-the browser work with `--compare`, `--inspect`, `--explain`, `--retry` and the SDL
+the browser work with `--compare`, `--diff`, `--inspect`, `--explain`, `--retry` and the SDL
 player's `--resume` on the command line.
 
 Choose **Step details** to see the input into this boundary, the two
@@ -189,6 +226,12 @@ as you move. **Lit now** marks a lantern that turned on in this step.
 The table numbers lanterns from 1. The [JSON report](#explain-one-step)
 numbers them from 0. Choose **Show views** to return to the pictures and
 save either flight.
+
+Choose **Compare file** and select a second recording. A is the
+original on the left, or the paused live flight if you chose **Live**.
+B is the file you just selected. This [comparison](#compare-two-recordings)
+reads both histories as saved. **Back** or Escape returns to the same
+boundary and view. The second file never replaces the first.
 
 ## Take control of a replay
 
@@ -199,7 +242,9 @@ save either flight.
    under this build's rules. Choose **Resume** and fly a different route.
    The trial includes every replayed input up to that point. It starts
    with no buttons held.
-3. Choose **Trial** to pause. **Save live** downloads the flight you left.
+3. Choose **Trial** to pause. Choose **Compare** to check the trial
+   against the original you started from, including its earlier inputs.
+   **Save live** downloads the flight you left.
    **Save trial** downloads the new route. Close the panel and choose
    **Resume** to continue the trial.
 4. **Discard trial** returns to your live flight. **Keep trial** replaces

@@ -7,9 +7,10 @@ function setupRuns(game, pause, refresh) {
     const tick = n => `${n} tick${n === 1 ? "" : "s"}`
     const take = byId("take"), trial = byId("trial")
     const explain = byId("explain"), details = byId("details")
+    const compare = byId("compareFile"), other = byId("otherFile"), pairLog = byId("pairLog")
     const lanes = panel.querySelector(".lanes"), scope = panel.querySelector(".scope")
-    let report, source, cursor = 0, imported = false, request = 0, liveTick = 0
-    let seekFailed = false
+    let report, source, cursor = 0, request = 0, liveTick = 0
+    let seekFailed = false, imported = ""
 
     function offerTrial() {
         // A click can follow a blur or a failed paint. Never accept a
@@ -20,6 +21,7 @@ function setupRuns(game, pause, refresh) {
         else if (at.valueAsNumber !== cursor) reason = "Press Enter to preview this boundary."
         else if (!game.canTake(cursor)) reason = "Step back to a playable boundary."
         take.disabled = !!reason || !byId("runBusy").hidden
+        compare.disabled = byId("comparison").hidden || !byId("runBusy").hidden
         explain.disabled = byId("comparison").hidden || !byId("runBusy").hidden ||
             details.hidden && (seekFailed || !at.validity.valid || at.valueAsNumber !== cursor)
         byId("takeHint").textContent = reason || "Try the replay and keep your live flight."
@@ -145,7 +147,7 @@ function setupRuns(game, pause, refresh) {
             problem(e)
         }
     }
-    function review(bytes, fromFile) {
+    function review(bytes, filename) {
         const candidate = game.open(bytes)
         let pair
         try {
@@ -158,7 +160,7 @@ function setupRuns(game, pause, refresh) {
                 try { game.open(source) }
                 catch {
                     byId("comparison").hidden = true
-                    imported = false
+                    imported = ""
                     source = null
                 }
             }
@@ -166,7 +168,7 @@ function setupRuns(game, pause, refresh) {
         }
         source = bytes
         report = candidate
-        imported = fromFile
+        imported = filename || ""
         live.setAttribute("aria-pressed", !imported)
         byId("original").querySelector("h3").textContent = imported ? "Original" : "Live run"
         byId("saveOriginal").textContent = imported ? "Save original" : "Save live"
@@ -195,12 +197,55 @@ function setupRuns(game, pause, refresh) {
     function reviewLive() {
         ++request
         pending(false)
-        try { review(game.save(), false) }
+        try { review(game.save()) }
         catch (e) {
             // Never label the previous live run as the current one.
             if (!imported) byId("comparison").hidden = true
+            offerTrial()
             problem(e)
         }
+    }
+    function differences(id, d, first, match, format) {
+        const row = byId(id), examples = row.querySelector(".examples")
+        row.querySelector("p").textContent = !d.count ? match :
+            first + " at " + d.first + (d.count > 1 ? " · " + d.count + " changed · last at " + d.last : "")
+        examples.hidden = !d.count
+        if (d.count) {
+            const [a, b] = examples.querySelectorAll("span")
+            a.textContent = format(d.left)
+            b.textContent = format(d.right)
+        }
+    }
+    // Read two saved histories. The paused replay, scrubber and trial remain intact.
+    function compareWith(bytes, label) {
+        const d = game.diff(source, bytes)
+        byId("leftName").textContent = imported || "Live flight"
+        byId("rightName").textContent = label
+        byId("leftEnd").textContent = tick(d.left_end)
+        byId("rightEnd").textContent = tick(d.right_end)
+        const through = d.common_through
+        byId("pairSummary").textContent = d.equal ? "Flights match" :
+            d.input.count || d.state.count ? "Flights differ" : "Match over the shared interval"
+        byId("pairRange").textContent = through ? "Shared boundaries 0–" + through : "Only boundary 0 is shared"
+        differences("inputs", d.input, "First change", through ? "All shared inputs match" : "No shared inputs", direction)
+        const field = {x: "X first differs", y: "Y first differs", lit: "Lanterns first differ"}[d.state.field]
+        differences("observations", d.state, field, "All shared observations match",
+            s => "(" + s.x + ", " + s.y + ") · " + lights(s))
+        const tail = byId("pairTail"), extra = d.unmatched_left || d.unmatched_right
+        tail.hidden = !extra
+        if (extra) tail.textContent = (d.unmatched_left ? "A" : "B") + " only · " +
+            (extra === 1 ? "boundary " + (through + 1) : extra + " unpaired boundaries, " + (through + 1) + "–" + (through + extra))
+        error.hidden = true
+        // Restore keyboard focus to the opener when the report closes.
+        const opener = trial.hidden ? compare : byId("compareTrial")
+        opener.focus()
+        pairLog.showModal()
+        pairLog.scrollTop = 0
+    }
+    byId("pairBack").onclick = () => pairLog.close()
+    byId("compareTrial").onclick = () => {
+        try { compareWith(game.save(), "Trial from " + cursor) }
+        catch (e) { problem(e) }
     }
     function download(side, name = side) {
         try {
@@ -221,6 +266,7 @@ function setupRuns(game, pause, refresh) {
         // Returning from a trial must expose the two downloads again.
         showDetails(false)
         trial.hidden = !active
+        byId("compareTrial").hidden = !active
         explain.hidden = active
         panel.classList.toggle("trying", active)
         panel.querySelector(".fileBar").hidden = active
@@ -264,21 +310,28 @@ function setupRuns(game, pause, refresh) {
     byId("saveTrial").onclick = () => download("live", "trial")
     live.onclick = reviewLive
     byId("openRun").onclick = () => picker.click()
-    picker.onchange = async () => {
-        const file = picker.files[0]
-        picker.value = ""
+    compare.onclick = () => other.click()
+    picker.onchange = other.onchange = async event => {
+        const input = event.target, file = input.files[0]
+        input.value = ""
         if (!file) return
         const id = ++request
         error.hidden = true
+        byId("runBusy").textContent = input === picker ? "Opening recording…" : "Comparing recordings…"
         pending(true)
         try {
             if (!file.size || file.size > game.maxRecordingBytes) throw Error("Invalid .mote size.")
             const bytes = new Uint8Array(await file.arrayBuffer())
-            if (panel.open && id === request) review(bytes, true)
+            if (!panel.open || id !== request) return
+            if (input === picker) review(bytes, file.name || "Opened recording")
+            else {
+                pending(false)
+                compareWith(bytes, file.name || "Second recording")
+            }
         } catch (e) {
             if (panel.open && id === request) problem(e)
         } finally {
-            if (id === request) pending(false)
+            if (id === request && !byId("runBusy").hidden) pending(false)
         }
     }
     byId("saveOriginal").onclick = () => download("original", imported ? "original" : "live")

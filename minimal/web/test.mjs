@@ -299,6 +299,21 @@ for (let i = 0; i < 8; i++) {
     if (i >= 2) assert.equal(long.pixels().buffer, heap)
 }
 assert.deepEqual(long.save(), complete)
+// A maximum-size comparison can grow Wasm memory while all four
+// histories (original, replay, paused player and trial) are live.
+const reviewing = await createMote(wasm)
+reviewing.event(513)
+reviewing.open(complete)
+reviewing.takeControl(35999)
+const trialBytes = reviewing.save()
+assert.equal(reviewing.diff(complete, complete).equal, true)
+assert.throws(() => reviewing.diff(corrupt, complete), /Invalid .mote/)
+assert.deepEqual(reviewing.save("previous"), empty)
+assert.deepEqual(reviewing.save("original"), complete)
+assert.deepEqual(reviewing.save("replay"), complete)
+assert.deepEqual(reviewing.save(), trialBytes)
+reviewing.finishTrial(false)
+assert.deepEqual(reviewing.save(), empty)
 const last = long.explain(36000)
 assert.equal(last.replay.tick, 36000)
 const warmed = long.pixels().buffer
