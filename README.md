@@ -17,6 +17,8 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 3. In **Trial**, set **Jump grace** to 0. Both attempts now fall. Undo to restore the successful jump.
 4. Choose **Jump pressed**, then **Take control**. The game waits at boundary 29. Press Space to jump, then hold Right to cross the gap. **Discard** returns to the recording. **Keep trial** replaces only the trial.
 
+In the current source, choose **Jump pressed** and switch between runs. The inspector shows why the same press at tick 29 fails in **Original** and works in **Trial**. It also shows the position after that tick.
+
 ![The trial clears the first gap while the original falls](docs/studio.png)
 
 [Studio guide](studio/EDITOR.md) · [Build from source](studio/README.md#build) · [Edit a recording from the command line](docs/edits.md)
@@ -298,7 +300,7 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Movement inspection** — Bring the command-line tick explanations to the paused views in Studio and Windpost.
+- **Movement inspection** — Bring the command-line tick explanations to the Windpost workshop.
 - **Portable trials** — Keep terrain, movement rules and input together when moving a Windpost trial between the workshop and the Linux player.
 
 ## Contributing

@@ -1,24 +1,31 @@
-function explainMovement(step) {
+function describeMovement(step) {
     const {before, after, input, jump, support, requested, resolved} = step
     const ticks = n => n + (n === 1 ? " tick" : " ticks")
     const buttons = ["Left", "Right", "Jump"].filter((_, i) => input & (1 << i))
     const title = "Tick " + step.tick + " · " + (buttons.join(" + ") || "No input")
     const footing = support === "ground" ? "On ground" :
         support === "grace" ? ticks(before.grace) + " of grace" : "No ground or grace"
-    let action = "No jump press"
-    if (jump === "press") action = "Jumped on press"
-    else if (jump === "buffer") action = "Jumped from buffer"
-    else if (input & 4) action = "No jump"
-    else if (before.buffer) action = after.buffer ? "No jump" : "Buffered press expired"
-    const details = [footing + " · " + action]
-    if (step.walked_off) details.push("Walked off the pier")
+    const details = []
+    if (jump === "press") details.push(footing, "Jumped on press")
+    else if (jump === "buffer") details.push(footing, "Jumped from buffer")
+    else if (input & 4) details.push(footing, "No jump")
+    else if (step.walked_off) details.push("Walked off the platform", ticks(after.grace) + " of grace")
+    else if (before.buffer && !after.buffer) details.push("Buffered press expired")
+    else if (before.grounded) details.push("On ground")
+    else if (!after.grounded) {
+        details.push(support === "grace" ? footing : "Airborne")
+        if (resolved.y) details.push(resolved.y < 0 ? "Rising" : "Falling")
+    }
+    if (!before.grounded && after.grounded) details.push("Landed")
     for (const axis of ["x", "y"]) {
+        // The floor cancels gravity on every ordinary walking tick.
+        if (axis === "y" && before.grounded && after.grounded && requested.y > 0) continue
         if (requested[axis] !== resolved[axis])
-            details.push(axis.toUpperCase() + " motion clipped from " + requested[axis] + " to " + resolved[axis] + " px")
+            details.push(axis.toUpperCase() + " clipped from " + requested[axis] + " to " + resolved[axis] + " px")
     }
     let result = "Boundary " + after.boundary + " · X " + after.x + " · Y " + after.y
     if (after.buffer) result += " · Buffered for " + ticks(after.buffer)
-    return [make("b", title), details.join(". "), make("br"), make("span", result)]
+    return {title, detail: details.join(" · "), result}
 }
 
 function setupInspector(editor, engine) {
@@ -93,7 +100,8 @@ function setupInspector(editor, engine) {
                 run.doc.inputs.length > tick ? "Remaining inputs were not played." : "No next tick.")
         } else {
             try {
-                box.replaceChildren(...explainMovement(engine.explain(run, tick)))
+                const {title, detail, result} = describeMovement(engine.explain(run, tick))
+                box.replaceChildren(make("b", title), detail, make("br"), make("span", result))
             } catch {
                 box.textContent = "Cannot explain tick " + tick + "."
             }
