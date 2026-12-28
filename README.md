@@ -230,7 +230,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Replay comparison](docs/compare.md) | Check each shared boundary, find the first changed field and count differences even if the runs later agree. |
 | [Movement traces](docs/movement.md) | Inspect one controller decision. Check the jump source, ground contact and motion before and after collisions. |
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
-| [Game components](docs/components.md) | Attach game-defined values to entities. Visit live values in slot order and fork them alongside the world. |
+| [Game components](docs/components.md) | Attach values to entities. Visit live owners in slot order, validate a store and compare it with a branch. |
 | [Sensors](docs/sensors.md) | Find moving actors that overlap during a tick. Filter by layer and read pairs in slot order. |
 | [Contact events](docs/contacts.md) | React when a pair starts or ends contact. Fork the tracker with the world to preserve active contacts. |
 | [Moving boxes](docs/sweep.md) | Test two moving boxes for positive overlap, including when they pass through each other between snapshots. |
@@ -242,7 +242,8 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Sound effects](docs/cues.md) | Schedule effects by tick, mix stereo audio in blocks and report missed starts. |
 | [Desktop host](desktop/README.md) | Open an SDL2 window on Linux, read keyboard and focus changes, present RGBA pixels and queue stereo sound. |
 | [Schedule](engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
-| [Checkpoints](engine/checkpoint.blood) | Copies allocation state and entity data. Compares slots in stable order, independent of packed rows. |
+| [World checkpoints](engine/checkpoint.blood) | Copy allocation state and entity data. Compare slots in stable order, independent of packed rows. |
+| [Game checkpoints](starter/README.md#restore-a-flight-in-memory) | Restore Firefly's world, actors, sensors, score and outcome together. Reject an invalid snapshot before changing the game. |
 | [Archives](engine/archive.blood) | Validates and loads a new timeline with explicit memory and replay limits. |
 | [Timeline](engine/timeline.blood) | Records velocity changes, forks runs and finds the first different field in a replay. |
 | [Math](engine/math.blood) | Adds integer vectors and clamps each coordinate at the signed 32-bit limits. |
@@ -311,7 +312,7 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Game checkpoints** — Restore game-owned state alongside a world. Use it to seek through a long recording without always starting at spawn.
+- **Seeking** — Use game checkpoints to seek through a long recording without always starting at spawn.
 - **Game events** — Stop at a contact in Firefly and inspect how it changed the flight.
 - **Rule changes** — Try an edited Blood movement rule on the same inputs from a selected boundary. Keep the original flight available if the new build fails.
 

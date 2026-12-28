@@ -42,3 +42,33 @@ pub fn Components.each<T: Copy>(store: Components<T>, w: World, visit: (Entity, 
         }
     }
 }
+
+/// Old generations are harmless. Reject misplaced entries and handles that
+/// could become live on a future spawn, including the next free generation.
+pub fn Components.valid<T: Copy>(store: Components<T>, w: World) -> bool {
+    if store.entries.len() != w.capacity() { return false }
+    for i in 0u64..store.entries.len() {
+        let .Some((id, _)) = store.entries[i] else { continue }
+        if id.slot != i || i >= w.slots.len() || id.generation == 0 { return false }
+        let loc = w.slots[i]
+        if id.generation > loc.generation { return false }
+    }
+    // Vacant slots outside the free stack are permanently retired.
+    for slot in w.free {
+        if store.entries[slot] is .Some(entry) && entry.0.generation == w.slots[slot].generation { return false }
+    }
+    true
+}
+
+/// Compare live owners and values. World state is compared separately.
+pub fn Components.same<T: Copy + Eq>(a: Components<T>, left: World, b: Components<T>, right: World) -> bool {
+    if left.capacity() != right.capacity() || !a.valid(left) || !b.valid(right) { return false }
+    for i in 0u64..left.capacity() {
+        let x = a.entries[i]
+        let y = b.entries[i]
+        let live_x = x is .Some(first) && left.locate(first.0) is .Some
+        let live_y = y is .Some(second) && right.locate(second.0) is .Some
+        if live_x != live_y || (live_x && x != y) { return false }
+    }
+    true
+}

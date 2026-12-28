@@ -1,5 +1,25 @@
 namespace framewake
 
+test "allocation comparison ignores motion but retains every future handle" {
+    let w = World.new(3)
+    assert w.same_allocation(World.new(3)) && !w.same_allocation(World.new(0))
+    let .Some(a) = w.spawn(xy(1, 2), .None) else { assert false; return }
+    let .Some(b) = w.spawn(xy(3, 4), .None) else { assert false; return }
+    let other = w.fork()
+    assert other.set_velocity(a, .Some(xy(1, -1)))
+    other.step()
+    assert w.same_allocation(other) && w.difference(other) is .Some
+    assert w.despawn(a) && !w.same_allocation(other)
+    assert w.despawn(b) && other.despawn(b) && other.despawn(a)
+    assert !w.same_allocation(other)
+    let copy = w.fork()
+    assert w.same_allocation(copy)
+    let .Some(next) = copy.spawn(xy(0, 0), .None) else { assert false; return }
+    assert copy.despawn(next) && !w.same_allocation(copy)
+    let empty = World.new(0)
+    assert empty.same_allocation(empty)
+}
+
 test "empty checkpoints preserve tick, capacity and storage for future changes" {
     let empty = World.new(0)
     empty.step()

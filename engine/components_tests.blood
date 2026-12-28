@@ -107,3 +107,45 @@ test "components use reserved storage through repeated updates and recycling" {
     let values: Components<i32> = Components.new(w)
     assert cycle_components(mut w, mut values)
 }
+
+test "component comparison follows live owners through removal and reuse" {
+    let empty = World.new(0)
+    let none: Components<i32> = Components.new(empty)
+    assert none.valid(empty) && none.same(empty, none, empty)
+    let w = World.new(1)
+    let values: Components<i32> = Components.new(w)
+    assert !none.valid(w) && !values.valid(empty) && !none.same(empty, values, w)
+    let .Some(old) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    assert values.set(w, old, 3)
+    let other = w.fork()
+    let copy = values.fork()
+    assert values.same(w, copy, other)
+    assert copy.set(other, old, 4) && !values.same(w, copy, other)
+    assert copy.remove(other, old) && !copy.same(other, values, w)
+    assert w.despawn(old) && values.valid(w) && values.same(w, copy, other)
+    let .Some(next) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    assert values.same(w, copy, other)
+    assert values.set(w, next, 3) && copy.set(other, old, 3)
+    assert !values.same(w, copy, other) && !values.valid(other)
+    assert other.despawn(old) && !values.valid(other)
+    assert other.spawn(Vec2 {}, .None) == .Some(next)
+    assert values.valid(other) && !values.same(w, copy, other)
+    assert copy.set(other, next, 3) && values.same(w, copy, other)
+}
+
+test "component validation rejects impossible owners and accepts retired slots" {
+    let w = World.new(2)
+    let values: Components<bool> = Components.new(w)
+    let .Some(id) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    values.entries[1] = .Some((id, true))
+    assert !values.valid(w) && !values.same(w, values, w)
+    values.entries[1] = .Some((Entity { slot: 1, generation: 1 }, true))
+    assert !values.valid(w)
+    values.entries[1] = .None
+    values.entries[0] = .Some((Entity { slot: 0, generation: 0 }, true))
+    assert !values.valid(w)
+    w.slots[0].generation = std.u64.MAX
+    let last = Entity { slot: 0, generation: std.u64.MAX }
+    assert values.set(w, last, true) && w.despawn(last)
+    assert values.valid(w) && values.same(w, Components.new(w), w)
+}

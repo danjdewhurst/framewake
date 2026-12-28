@@ -38,6 +38,8 @@ sound/package.blood vendor/sound/package.blood
 sound/wav.blood vendor/sound/wav.blood
 starter/.gitignore .gitignore
 starter/README.md README.md
+starter/game/checkpoint.blood game/checkpoint.blood
+starter/game/checkpoint_tests.blood game/checkpoint_tests.blood
 starter/game/game.blood game/game.blood
 starter/game/game_tests.blood game/game_tests.blood
 starter/game/package.blood game/package.blood

@@ -1,0 +1,108 @@
+namespace game
+
+/// A reusable boundary in this build of the course. SensorPairs is scratch.
+pub struct Checkpoint {
+    priv world: framewake.World
+    priv sensors: framewake.Components<framewake.Sensor>
+    priv actors: Vec<(framewake.Entity, Kind)>
+    priv score: u64
+    priv status: Status
+}
+
+pub fn Game.checkpoint(g: Game) -> Checkpoint {
+    Checkpoint {
+        world: g.world.fork(), sensors: g.sensors.fork(), actors: g.actors.clone()
+        score: g.score, status: g.status
+    }
+}
+
+pub fn Checkpoint.ticks(saved: Checkpoint) -> u64 { saved.world.ticks() }
+
+/// Include the next spawn order, hidden velocities and collision filters.
+pub fn Game.same(a: Game, b: Game) -> bool {
+    a.score == b.score && a.status == b.status && a.actors == b.actors &&
+        a.world.difference(b.world) is .None && a.sensors.same(a.world, b.sensors, b.world)
+}
+
+priv fn valid_motion(start: Actor, p: framewake.Vec2, v: framewake.Vec2, tick: u64) -> bool {
+    if p.x != start.position.x || v.x != 0 || v.y < -2 || v.y > 2 { return false }
+    let bottom = HEIGHT - start.size.y
+    if p.y < 0 || p.y > bottom || p.y-v.y < 0 || p.y-v.y > bottom { return false }
+    if tick == 0 { return p == start.position && v.y == 0 }
+    // The start and both edges lie on the two-pixel movement grid.
+    let distance = p.y-v.y-start.position.y
+    let reach = 2 * (tick-1).to_i32()
+    distance >= -reach && distance <= reach && distance % 2 == 0 && v.y % 2 == 0
+}
+
+// The last velocity gives us the start of the final step. Check its
+// sweep even if the two actors were apart at both ends.
+priv fn Checkpoint.valid(saved: Checkpoint, mut course: Game) -> bool {
+    let tick = saved.ticks()
+    if tick > FINISH || saved.score > LIGHTS || saved.actors != course.actors { return false }
+    if saved.world.capacity() != course.world.capacity() || !saved.sensors.valid(saved.world) { return false }
+    let player = course.actors[0].0
+    let .Some(start) = course.actor(0) else { return false }
+    let .Some(p) = saved.world.position(player) else { return false }
+    let .Some(v) = saved.world.velocity(player) else { return false }
+    if saved.sensors.get(saved.world, player) != course.sensors.get(course.world, player) { return false }
+    if !valid_motion(start, p, v, tick) { return false }
+    let fly = framewake.Solid { position: framewake.Vec2 { x: p.x, y: p.y-v.y }, size: start.size }
+    let right = p.x + fly.size.x
+    let removed = 0u64
+    let lost = false
+    for i in 1u64..course.count() {
+        let (id, kind) = course.actors[i]
+        let .Some(initial) = course.actor(i) else { return false }
+        let position = framewake.Vec2 { x: initial.position.x - SCROLL*tick.to_i32(), y: initial.position.y }
+        let current = saved.world.position(id)
+        let other = framewake.Solid {
+            position: framewake.Vec2 { x: position.x + SCROLL, y: position.y }, size: initial.size
+        }
+        let hit = tick > 0 && position.x < right && other.position.x + other.size.x > p.x &&
+            framewake.swept_overlap(fly, v, other, framewake.Vec2 { x: -SCROLL }) == .Some(true)
+        if current is .None {
+            if kind != .Light || tick == 0 || position.x >= right { return false }
+            // At the first possible horizontal overlap the light could only
+            // have been collected by this step. After that it may be gone
+            // because of an earlier sweep.
+            if other.position.x >= right && !hit { return false }
+            // Lights pass the firefly in course order. Rebuild the free
+            // stack on the disposable course to check future generations.
+            if !course.world.despawn(id) { return false }
+            removed += 1
+            continue
+        }
+        if current != .Some(position) ||
+            saved.world.velocity(id) != course.world.velocity(id) ||
+            saved.sensors.get(saved.world, id) != course.sensors.get(course.world, id) { return false }
+        if hit {
+            if kind == .Light { return false }
+            // An earlier tick ending inside a thorn already ended the flight.
+            if tick > 1 && framewake.overlaps(fly, other) == .Some(true) { return false }
+            lost = true
+        }
+    }
+    if saved.score != removed || !saved.world.same_allocation(course.world) { return false }
+    if lost { return saved.status == .Lost }
+    if tick == FINISH { return saved.status == .Won }
+    saved.status == .Playing
+}
+
+/// Validate against the current course without replaying the input history.
+/// Game.new also reserves clean scan storage and supplies the checked actor list.
+pub fn Checkpoint.resume(saved: Checkpoint) -> Option<Game> {
+    let .Some(g) = Game.new() else { return .None }
+    if !saved.valid(mut g) { return .None }
+    g.world = saved.world.fork()
+    g.sensors = saved.sensors.fork()
+    g.score = saved.score
+    g.status = saved.status
+    .Some(move g)
+}
+
+pub fn Game.restore(mut g: Game, saved: Checkpoint) -> bool {
+    let .Some(next) = saved.resume() else { return false }
+    g = move next
+    true
+}

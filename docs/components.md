@@ -9,7 +9,7 @@ types. It changes health and removes an item on a trial branch, then checks
 the original values. Here is the health update for a live pilot.
 
 ```blood
-@derive(Copy)
+@derive(Copy, Eq)
 struct Health { points: i32 }
 
 fn damage(world: framewake.World, mut health: framewake.Components<Health>,
@@ -48,3 +48,35 @@ world alone can make an unrelated value appear valid.
 World comparisons, timeline checkpoints, replay and archive serialization
 do not include these stores. To rewind, restore matching game state or rebuild
 it from the same inputs. Compare game values separately when checking replay.
+
+## Validate and compare a branch
+
+Call `health.valid(world)` before accepting a store. It checks capacity and
+the owner of every occupied entry. An older generation can safely remain
+after despawn. A handle for a slot the world has yet to issue, or for a
+generation a future spawn could issue, fails validation. This check cannot
+prove which world produced a handle.
+
+For a value type that also implements `Eq`, use
+`health.same(world, other_health, other_world)`. Both stores must be valid
+and the capacities must match. The comparison checks each live component's
+handle and value. A stale entry compares equal to an empty entry. Both
+operations scan capacity without allocating. Check
+`world.difference(other_world)` separately for motion, ticks and allocation
+state.
+
+Use `world.same_allocation(other_world)` when you can reconstruct the
+expected handles without replaying movement. It compares capacity, slot
+generations, occupancy and the order of free slots. It ignores ticks,
+positions and velocities.
+
+[Firefly](../starter/game/checkpoint.blood) takes a typed in-memory copy
+with `g.checkpoint()`. Use `saved.resume()` for an independent game or
+`g.restore(saved)` to replace a game. A failed restore leaves the game
+unchanged. The saved boundary remains reusable. The game checks the current
+course, actor handles, live sensors, movement, light count and outcome.
+It removes collected lights in course order on a temporary world and checks
+that future spawns will receive the same handles. The restored game
+starts with fresh collision scratch space. `g.same(other)` compares the
+world, live sensors, actor list, score and status. Verifying the inputs
+that led to that boundary still requires replay.
