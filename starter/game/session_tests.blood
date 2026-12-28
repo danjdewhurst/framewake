@@ -263,3 +263,22 @@ test "seek checks the saved position at and after the checkpoint before swapping
         assert s.seek(tick+1) && s.current().ticks() == tick+1
     }
 }
+
+test "a broken ghost in the fork interval cannot strand either flight" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let good = s.active.inputs()[120]
+    let future = s.active.inputs()[121]
+    let wrong = Sample { input: good.input, after: framewake.Vec2 {} }
+    assert s.active.record(120, wrong) { _ => assert false }
+    assert s.active.record(121, future) { _ => assert false }
+    assert s.seek(120) && s.replay_one()
+    let original = s.encode()
+    let .Some(before) = s.current().checkpoint().resume() else { assert false; return }
+    let change = Input { up: true }
+    assert !s.step(change) && !s.has_spare() && s.spare_tick == 0
+    assert s.current().same(before) && s.encode() == original
+    assert s.active.record(120, good) { _ => assert false }
+    assert s.active.record(121, future) { _ => assert false }
+    assert s.step(change) && s.seek(121) && s.swap()
+    assert s.current().same(before) && s.encode() == original
+}
