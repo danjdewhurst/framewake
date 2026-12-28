@@ -24,8 +24,9 @@ test -z "$(ls -A "$tmp/existing")"
     sha256sum framewake.html crossing.html tidewatch.html "$package.tar.gz" | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
-        "$package"/{crossing-player,default.twap,edits.md,fall.json,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json} \
-        "$package"/{logbook,paddle.wav,recordings.md,resize-after.png,resize-before.png,tidewatch-player,tidewatch.png,wake} |
+        "$package"/{climb.json,crossing-player,default.twap,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
+        "$package"/{gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,logbook,paddle.wav,recordings.md} \
+        "$package"/{resize-after.png,resize-before.png,thorn.png,tidewatch-player,tidewatch.png,wake} |
         diff - <(tar -tzf "$package.tar.gz")
     tar -xzf "$package.tar.gz" -C "$tmp"
 )
@@ -86,7 +87,37 @@ JS
 
 tools/smoke.sh "$pkg/wake"
 logbook/smoke.sh "$pkg/logbook"
+cmp docs/firefly-boxes.png "$pkg/thorn.png"
+env -i PATH= "$pkg/framewake" new "$tmp/fresh project"
+if "$pkg/framewake" new "$tmp/fresh project" 2>"$tmp/error"; then exit 1; fi
+grep -q 'already exists' "$tmp/error"
+python3 - "$tmp/fresh project" <<'PY'
+from pathlib import Path
+import sys
+project = Path(sys.argv[1])
+expected = {}
+for line in Path("scaffold/files.txt").read_text().splitlines():
+    src, dest = line.split()
+    expected[project / dest] = Path(src).read_bytes()
+actual = {path: path.read_bytes() for path in project.rglob("*") if path.is_file()}
+if actual != expected:
+    raise SystemExit("Generated project differs from the source inventory")
+PY
+(
+    cd "$tmp/fresh project"
+    export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/cache"
+    blood build headless.main --release -o "$tmp/headless"
+    blood build play.main --release -o "$tmp/play"
+    "$tmp/headless" --demo | cmp "$pkg/climb.json" -
+    "$tmp/play" --resume "$pkg/glide.json" 143 --boxes --png | cmp "$pkg/thorn.png" -
+)
+retry_frame="$PWD/docs/firefly.png"
 cd "$pkg"
+./firefly --demo | cmp climb.json -
+./firefly --inspect glide.json | grep -Fx 'tick 144, Status.Lost, score 1/12, firefly at (64, 104)'
+./firefly --inspect climb.json | grep -Fx 'tick 1200, Status.Won, score 12/12, firefly at (64, 124)'
+./firefly --compare glide.json climb.json | grep -Fx 'First difference at tick 91. Slot 0 (firefly), position.y: left 104, right 102.'
+./firefly-player --resume glide.json 143 --boxes --png | cmp thorn.png -
 ./wake demo | cmp harbour.json -
 ./wake set harbour.json grace 0 | cmp fall.json -
 ./wake pair fall.json harbour.json 38 | cmp jump.fw.json -
@@ -102,3 +133,5 @@ unset DISPLAY
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 timeout 15 ./crossing-player --demo
 timeout 15 ./tidewatch-player --smoke
+timeout 15 ./firefly-player --smoke --png | cmp "$retry_frame" -
+timeout 15 "$tmp/play" --smoke --png | cmp "$retry_frame" -

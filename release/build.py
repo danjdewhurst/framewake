@@ -3,6 +3,7 @@
 import argparse
 import gzip
 import hashlib
+import json
 import os
 from pathlib import Path
 import platform
@@ -16,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "framewake-linux-x86_64"
 PAGES = ("framewake.html", "crossing.html", "tidewatch.html")
 PROGRAMS = {
+    "framewake": None,  # The generator embeds the source tree before compilation.
+    "firefly": "headless.main",
+    "firefly-player": "play.main",
     "wake": "wake.main",
     "logbook": "logbook.main",
     "crossing-player": "player.main",
@@ -46,7 +50,10 @@ def build_linux(package, compiler, commit):
     env = dict(os.environ, BLOOD_CPU="generic", BLOOD_CC=cc, BLOOD_RELEASE_CC=cc, BLOOD_DIRECT_LD="0")
     for name, entry in PROGRAMS.items():
         binary = package.parent / name
-        run("blood", "build", entry, "--release", "-o", binary, env=env)
+        if entry is None:
+            run("python3", "scaffold/build.py", binary.resolve(), env=env)
+        else:
+            run("blood", "build", entry, "--release", "-o", binary, env=env)
         run("strip", binary)
         check_glibc(binary)
         binary.rename(package / name)
@@ -58,6 +65,11 @@ def build_linux(package, compiler, commit):
     sample("harbour.json", "./wake", "demo")
     sample("fall.json", "./wake", "set", "harbour.json", "grace", "0")
     sample("jump.fw.json", "./wake", "pair", "fall.json", "harbour.json", "38")
+    sample("climb.json", "./firefly", "--demo")
+    # A neutral flight reaches the first lower thorn at boundary 144.
+    with (package / "glide.json").open("x") as stream:
+        print(json.dumps({"firefly": 1, "inputs": "." * 144}, separators=(",", ":")), file=stream)
+    sample("thorn.png", "./firefly-player", "--resume", "glide.json", "143", "--boxes", "--png")
     sample("gull-haven.json", "./logbook", "demo", "0")
     sample("default.twap", "./logbook", "pack")
     sample("tidewatch.png", "./logbook", "atlas", "default.twap")

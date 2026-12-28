@@ -1,8 +1,51 @@
 # Framewake for Linux
 
-Start in this folder on Linux x86-64 with glibc 2.34 or later. The two games
-also need SDL2 (2.0.18 or later in the 2.x series). All four programs run
+Start in this folder on Linux x86-64 with glibc 2.34 or later. The three games
+also need SDL2 (2.0.18 or later in the 2.x series). All seven programs run
 offline. You can use the command-line tools without a display or SDL.
+
+## Create your own game
+
+Choose a fresh directory name under an existing, trusted parent. Run
+`./framewake new ../my-game`. This copies the Firefly project with its
+game rules, art, effects, tests, guide and engine packages. The generator
+refuses existing paths. If a write fails, inspect the partial directory
+and use a fresh name.
+
+To build and change your copy, install Blood 0.0.25 and Clang. From inside
+`../my-game`, run `blood run headless.main --release`. Open the new
+`README.md` for an exercise that changes the course. The programs in the
+download already work without a compiler.
+
+## Firefly
+
+Run `./firefly-player`. Steer with Up and Down or W and S. Fly through
+eleven openings and collect up to twelve lights. Use P to pause or resume,
+H to show the collision boxes and Escape to quit.
+
+Try the two included flights. One hits a thorn and the other flies through.
+
+```sh
+./firefly --compare glide.json climb.json
+./firefly-player --resume glide.json 143 --boxes
+```
+
+The screen matches `thorn.png`. The firefly just touches the thorn. Press
+Right to see the collision. Press Z to rewind one second, then Right six
+times to reach tick 90. Press P, then hold Up for about a third of a second.
+The cyan ghost tracks the original until it ends. Press X to swap flights.
+Use Left and Right to inspect single ticks. R restarts and clears both runs.
+
+To save, use a fresh path. The shell overwrites an existing output file
+before the game starts. Close the window to write the full active flight,
+including any remaining recorded inputs. The other flight stays in memory
+only until you restart or quit.
+
+```sh
+./firefly-player --resume glide.json 90 --record > retry.json
+./firefly --inspect retry.json
+./firefly-player --replay retry.json
+```
 
 ## Crossing
 
