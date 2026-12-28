@@ -15,7 +15,7 @@ const frame = new Uint8Array(WIDTH * HEIGHT * 4)
 assert.equal(history.end, LIMIT)
 const live = engine.live(scene)
 const warmup = 600
-const stepMs = [], paintMs = []
+const stepMs = [], paintMs = [], explainMs = []
 let start, peak, digest = 0
 for (let i = 0; i < LIMIT; ++i) {
     const before = performance.now()
@@ -23,14 +23,22 @@ for (let i = 0; i < LIMIT; ++i) {
     const step = performance.now()
     engine.paint(live, i+1, frame)
     const paint = performance.now()
+    const report = engine.explain(live, i)
+    const explained = performance.now()
     const bytes = engine.memoryBytes
     if (i === warmup-1) start = peak = bytes
     if (i >= warmup) {
         stepMs.push(step - before)
         paintMs.push(paint - step)
+        explainMs.push(explained - paint)
         peak = Math.max(peak, bytes)
     }
-    assert.deepEqual(live.at(i+1), history.at(i+1))
+    const next = history.at(i+1)
+    assert.deepEqual(live.at(i+1), next)
+    assert.equal(report.input, input(i))
+    assert.equal(report.after.boundary, i+1)
+    assert.equal(report.after.x, next[0])
+    assert.equal(report.after.y, next[1])
     digest = (Math.imul(digest, 31) ^ frame[(i*997) % frame.length]) >>> 0
 }
 assert.equal(live.end, LIMIT)
@@ -44,4 +52,5 @@ function stats(values) {
 }
 console.log({cpu: cpus()[0].model, node: process.version, ticks: live.end, warmup, digest,
     stepMsP50P95P99: stats(stepMs), paintMsP50P95P99: stats(paintMs),
+    explainMsP50P95P99: stats(explainMs),
     wasmBytesAfterWarmup: start, peakWasmBytes: peak, finalWasmBytes: engine.memoryBytes})

@@ -39,3 +39,66 @@ test "short browser buffers and invalid data leave prior output alone" {
     assert frame(bytes, rows[1..1+STRIDE], 0, -1, mut pixels) == -1 && pixels[0] == 19
     assert frame(bytes, rows[1..1+STRIDE], 0, 16_385, mut pixels) == -1 && pixels[0] == 19
 }
+
+test "one pose pair matches the recorded trace through clipping, grace, buffering and terminal ticks" {
+    let .Some(doc) = crossing.Document.demo() else { assert false; return }
+    let fall = doc.clone()
+    fall.rules.grace = 0
+    let buffered = fall.clone()
+    buffered.rules.jump_speed = 1
+    let press = framewake.Buttons { jump: true }
+    let idle = framewake.Buttons {}
+    buffered.inputs = [press, idle, press, idle]
+    let cases: Vec<(crossing.Document, Vec<u32>)> = [
+        (doc, [0, 27, 29, 340]), (fall, [29, 38]), (buffered, [2, 3])
+    ]
+    for case in cases {
+        let doc = case.0
+        let .Some(bytes) = doc.encode() else { assert false; return }
+        let rows = Vec.filled<i32>(1 + (doc.inputs.len()+1)*STRIDE, 0)
+        let count = simulate(bytes, mut rows)
+        let scene = crossing.Document { course: doc.course.clone(), rules: doc.rules, inputs: [] }
+        let .Some(data) = scene.encode() else { assert false; return }
+        let out = Vec.filled<u8>(1024, 0)
+        for tick in case.1 {
+            assert count > tick.to_i32()+1
+            let i = tick.to_u64()
+            let .Some(step) = doc.explain(i) else { assert false; return }
+            let .Some(expected) = step.trace.report(i, step.before.position, step.before.controller,
+                step.after.buttons, "${step.after.outcome}") else { assert false; return }
+            let base = 1+i*STRIDE
+            let n = explain(data, rows[base..base+STRIDE], rows[base+STRIDE..base+2*STRIDE],
+                            tick, doc.inputs[i].mask().to_u32(), mut out)
+            assert n > 0
+            let .Ok(json) = try std.text.from_utf8_slice(out[..n.to_u64()]) else { assert false; return }
+            assert json == expected
+        }
+    }
+}
+
+test "explain rejects malformed or inconsistent transitions without publishing output" {
+    let .Some(doc) = crossing.Document.demo() else { assert false; return }
+    let .Some(bytes) = doc.encode() else { assert false; return }
+    let rows = Vec.filled<i32>(1 + 342*STRIDE, 0)
+    assert simulate(bytes, mut rows) == 342
+    doc.inputs.clear()
+    let .Some(scene) = doc.encode() else { assert false; return }
+    let before = rows[1..1+STRIDE]
+    let after = Vec.filled<i32>(STRIDE, 0)
+    assert step(scene, before, 2, mut after) == 0
+    let out = Vec.filled<u8>(1024, 17)
+    assert explain(scene, before, after, 0, 2, mut out[..4]) == -1
+    assert explain(bytes, before, after, 0, 2, mut out) == -1
+    assert explain(scene, before[..12], after, 0, 2, mut out) == -1
+    assert explain(scene, before, after[..12], 0, 2, mut out) == -1
+    assert explain(scene, before, after, 36_000, 2, mut out) == -1
+    for mask in [0u32, 8, 258, std.u32.MAX] {
+        assert explain(scene, before, after, 0, mask, mut out) == -1
+    }
+    for i in 0..STRIDE {
+        after[i] += 1
+        assert explain(scene, before, after, 0, 2, mut out) == -1
+        after[i] -= 1
+    }
+    assert out == Vec.filled<u8>(1024, 17)
+}

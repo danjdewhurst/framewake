@@ -128,6 +128,40 @@ pub fn step(scene: [u8], row: [i32], input: u32, mut out: [i32]) -> i32 {
     0
 }
 
+// Only the two adjacent poses are available. Check the starting contacts
+// against the course. A grounded pose may have just landed or stayed put.
+priv fn valid_start(doc: crossing.Document, before: crossing.Sample, row: [i32], tick: u32) -> bool {
+    let c = before.controller
+    if c.grace > doc.rules.grace || c.pending > doc.rules.buffer ||
+       row[7] != doc.course.camera(before.position) || row[5] != flag(c.jumped) { return false }
+    let .Some(rest) = framewake.Controller.start(before.position, doc.course.size, doc.course.solids)
+        else { return false }
+    if row[4] != flag(rest.motion.grounded) || row[8] != flag(rest.motion.ceiling) ||
+       row[9] != flag(rest.motion.wall) { return false }
+    if tick == 0 { return doc.course.initial() == .Some(before) && row[12] == -1 }
+    if c.jumped { return row[12] == crossing.Effect.Jump.index().to_i32() && c.grace == 0 && c.pending == 0 }
+    if c.motion.grounded && c.grace != 0 { return false }
+    row[12] == -1 || (c.motion.grounded && row[12] == crossing.Effect.Land.index().to_i32())
+}
+
+// Recompute just this transition. Pose rows omit buttons, so the host
+// supplies the mask that drove the tick, even for a live take.
+@export("fw_explain")
+pub fn explain(scene: [u8], row: [i32], following: [i32], tick: u32, input: u32, mut out: [u8]) -> i32 {
+    if tick >= 36_000 || following.len != STRIDE { return -1 }
+    let .Some(buttons) = framewake.Buttons.from_mask(input.to_u64()) else { return -1 }
+    let .Some(doc) = read(scene) else { return -1 }
+    let .Some(before) = load(row) else { return -1 }
+    if doc.inputs.len() != 0 || !valid_start(doc, before, row, tick) { return -1 }
+    let .Some(step) = doc.course.explain_step(before, doc.rules, buttons) else { return -1 }
+    let expected = Vec.filled<i32>(STRIDE, 0)
+    store(doc.course, before, step.after, mut expected)
+    if expected.view_of() != following { return -1 }
+    let .Some(json) = step.trace.report(tick.to_u64(), before.position, before.controller,
+                                      buttons, "${step.after.outcome}") else { return -1 }
+    copy(json, mut out)
+}
+
 @export("fw_frame")
 pub fn frame(scene: [u8], row: [i32], tick: u32, camera: i32, mut pixels: [u32]) -> i32 {
     let .Some(doc) = read(scene) else { return -1 }

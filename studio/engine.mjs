@@ -33,9 +33,9 @@ export async function createEngine(wasm) {
     function scene(doc) {
         return pack({...doc, inputs: []})
     }
-    function sample(row) {
+    function sample(row, address = current) {
         if (row.length !== STRIDE) throw new RangeError("Invalid sample.")
-        words(current, STRIDE).set(row)
+        words(address, STRIDE).set(row)
     }
     function run(doc, live = false) {
         const packed = pack(doc)
@@ -95,6 +95,17 @@ export async function createEngine(wasm) {
         compare(a, b) {
             const left = put(pack(a)), right = put(pack(b), second)
             return result(fw.fw_compare(source, left, second, right, output, OUTPUT))
+        },
+        explain(run, tick) {
+            if (!Number.isInteger(tick) || tick < 0 || tick >= LIMIT || tick >= run.end)
+                throw new RangeError("Unknown played tick.")
+            const mask = run.doc.inputs[tick]
+            if (!Number.isInteger(mask) || mask < 0 || mask > 7)
+                throw new RangeError("Invalid tick input.")
+            sample(run.at(tick))
+            sample(run.at(tick + 1), poses)
+            return result(fw.fw_explain(source, put(run.scene), current, STRIDE, poses, STRIDE,
+                                        tick, mask, output, OUTPUT))
         },
         paint(run, i, target, camera = run.at(i)[7]) {
             sample(run.at(i))
