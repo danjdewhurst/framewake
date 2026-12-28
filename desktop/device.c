@@ -73,6 +73,14 @@ int fw_queue(const int16_t *samples, size_t n) {
     return 0;
 }
 
-int fw_present(const uint32_t *pixels, size_t n) { return !pixels || !n; }
+int fw_present(const uint32_t *pixels, size_t n) {
+    if (!pixels || !n) return -1;
+    if (!frame && getenv("CAPTURE")) {
+        FILE *first = fopen("device.rgba", "wb");
+        assert(first && fwrite(pixels, sizeof(*pixels), n, first) == n);
+        assert(!fclose(first));
+    }
+    return 0;
+}
 void fw_title(const char *title) { (void)title; }
 int fw_key(int scan) { return scan != 0; }

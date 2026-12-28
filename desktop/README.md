@@ -60,6 +60,8 @@ Run `python3 desktop/playback.py` from the repository root to compare all
 three players with their WAV exports at 15, 30, 60 and 144 Hz. The test
 uses a simulated device that reads 512 frames at a time. It checks PCM,
 queue depth, controls, stalls, missing audio and write failures.
+For Windpost it also compares the first displayed frame and all queued
+samples at 60 Hz with the headless PNG and WAV for both Day and Dusk.
 
 ## Native smoke test
 
