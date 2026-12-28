@@ -103,6 +103,7 @@ dependencies. From the root, run each command separately.
 ```sh
 bash experiments/gantry/build.sh --check
 bash experiments/gantry/build.sh --bench
+bash experiments/gantry/build.sh --intervals
 ```
 
 The checks rebuild from local files. They exercise file interchange,
@@ -110,5 +111,7 @@ The checks rebuild from local files. They exercise file interchange,
 edits, a real WebGL context loss when supported, touch input,
 timing and replay across presentation rates. The [measurements and
 limitations](bench/README.md) distinguish simulation costs from renderer
-and readback time. These experiments do not establish a physical GPU
+and readback time. The [interval test](bench/README.md#checkpoint-spacing-in-a-changing-scene)
+compares four checkpoint spacings through 256 lift replacements.
+These experiments do not establish a physical GPU
 requirement or a production frame rate.

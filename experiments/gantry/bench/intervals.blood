@@ -1,0 +1,110 @@
+namespace gantry
+
+// Private exports for the interval experiment. One direct traversal of the
+// lift course supplies the same reference to every native and Wasm build.
+priv fn direct_rows(recipe: Recipe, grace: u32, targets: [u32], mut out: [u32]) -> bool {
+    if targets.len() == 0 || out.len() != targets.len()*OBSERVATION_WORDS { return false }
+    let .Some(stage) = Stage.new(1) else { return false }
+    let edit = 0u64
+    let sample = 0u64
+    let row: Option<controller3d.Trace> = .None
+    for t in 0u64..LIMIT+1 {
+        if sample < targets.len() && t == targets[sample].to_u64() {
+            let offset = sample*OBSERVATION_WORDS
+            if !observe(stage, row, mut out[offset..offset+OBSERVATION_WORDS]) { return false }
+            sample += 1
+        }
+        if t == LIMIT { break }
+        while edit < recipe.edits.len() && recipe.edits[edit].at.to_u64() == t {
+            if !apply_edit(mut stage, recipe.edits[edit], .None) { return false }
+            edit += 1
+        }
+        row = stage.advance(recipe.controls[t], grace)
+        if row is .None || stage.sim.status != 0 { return false }
+    }
+    sample == targets.len() && edit == EDIT_LIMIT
+}
+
+@export("yard_interval_prepare")
+pub fn interval_prepare(mut bytes: [u8], targets: [u32], mut rows: [u32]) -> u32 {
+    let recipe = interval_recipe()
+    let .Some(data) = recipe.encode() else { return 0 }
+    let end = targets.len()*OBSERVATION_WORDS
+    if recipe.controls.len() != LIMIT || data.len() > bytes.len() ||
+        rows.len() != end+OBSERVATION_WORDS ||
+        !direct_rows(recipe, 3, targets, mut rows[..end]) ||
+        !direct_rows(recipe, 4, [LIMIT.to_u32()], mut rows[end..]) { return 0 }
+    for i in 0u64..data.len() { bytes[i] = data[i] }
+    data.len().to_u32()
+}
+
+struct IntervalProbe {
+    source: SceneRun
+    ids: SceneIds
+    birth_run: u64
+}
+
+priv fn lift_key(r: SceneRun) -> Option<scene3d.Recording> {
+    r.live.recording(r.live.find(1)?)
+}
+
+priv fn complete_run(r: SceneRun, grace: u32) -> bool {
+    r.grace() == grace && r.end() == LIMIT && r.live.sim.tick == LIMIT &&
+        r.births.len() == EDIT_LIMIT && r.marks.len() == LIMIT/framewake.REPLAY_INTERVAL+1
+}
+
+@export("yard_interval_open")
+pub fn interval_open(interval: u32, data: [u8]) -> u64 {
+    if interval.to_u64() != framewake.REPLAY_INTERVAL { return 0 }
+    let ids = SceneIds.new()
+    let .Some(source) = SceneRun.decode(data, mut ids) else { return 0 }
+    if !complete_run(source, 3) { return 0 }
+    let .Some(key) = lift_key(source) else { return 0 }
+    std.hot.box_new(IntervalProbe { source: move source, ids: move ids, birth_run: key.birth_run })
+}
+
+@export("yard_interval_seek")
+pub fn interval_seek(id: u64, target: u32) -> bool {
+    std.hot.with_box_mut<IntervalProbe, bool>(id) { p =>
+        if p.source.live.sim.tick == target.to_u64() { return false }
+        p.source.seek(target.to_u64(), mut p.ids)
+    }
+}
+
+// All bodies in this unbranched import were born in the initial run.
+// Observation rows include serials but omit host-local run numbers.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn agrees_at(r: SceneRun, birth_run: u64, expected: [u32]) -> bool {
+    let row = [0u32; 987]
+    if expected.len() != OBSERVATION_WORDS || !observe(r.live, r.incoming, mut row) { return false }
+    for i in 0u64..OBSERVATION_WORDS {
+        if row[i] != expected[i] { return false }
+    }
+    for slot in 0u64..32 {
+        if r.live.world.at_slot(slot) is .Some(h) {
+            let .Some(key) = r.live.recording(h) else { return false }
+            if key.birth_run != birth_run || r.live.resolve(key) != .Some(h) { return false }
+        }
+    }
+    true
+}
+
+@export("yard_interval_check")
+pub fn interval_check(id: u64, expected: [u32]) -> bool {
+    let probe = std.hot.box_take<IntervalProbe>(id)
+    defer std.hot.box_put(id, move probe)
+    agrees_at(probe.source, probe.birth_run, expected)
+}
+
+@export("yard_interval_retry")
+pub fn interval_retry(id: u64, expected: [u32]) -> bool {
+    let probe = std.hot.box_take<IntervalProbe>(id)
+    defer std.hot.box_put(id, move probe)
+    let .Some(trial) = probe.source.revise(4, mut probe.ids) else { return false }
+    let .Some(key) = lift_key(trial) else { return false }
+    key.birth_run != probe.birth_run && complete_run(trial, 4) &&
+        agrees_at(trial, key.birth_run, expected)
+}
+
+@export("yard_interval_drop")
+pub fn interval_drop(id: u64) { std.hot.box_drop<IntervalProbe>(id) }
