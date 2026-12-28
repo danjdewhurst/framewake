@@ -120,6 +120,15 @@
         </section>
     </div>
     <section id="movement" hidden aria-label="Movement before and after the selected boundary">
+        <section class="recordings" aria-labelledby="recordingTitle">
+            <div>
+                <h2 id="recordingTitle">Movement recordings</h2>
+                <p>Each .fwmr file keeps one runner’s map, rules and all 22 ticks.</p>
+            </div>
+            <button id="saveA" aria-label="Save A as a movement recording"><svg aria-hidden="true"><use href="#saveIcon"/></svg>Save <b>A</b></button>
+            <button id="saveB" aria-label="Save B as a movement recording"><svg aria-hidden="true"><use href="#saveIcon"/></svg>Save <b>B</b></button>
+            <p id="recordingError" role="alert" hidden></p>
+        </section>
         <template id="trace">
             <table>
                 <caption></caption>

@@ -208,6 +208,7 @@ function openLab(compare) {
     function apply(replay, goToChange = false) {
         revision++
         stop()
+        get("recordingError").hidden = true
         try {
             data = replay()
             if (goToChange) n = data.first_difference ?? data.press
@@ -222,9 +223,11 @@ function openLab(compare) {
     function edit(width, press) {
         apply(() => compare(width, press))
     }
+    function reportBytes() {
+        return new TextEncoder().encode(JSON.stringify(data))
+    }
     function retry(rule, ticks) {
-        const report = new TextEncoder().encode(JSON.stringify(data))
-        apply(() => compare.retry(report, rule, ticks), true)
+        apply(() => compare.retry(reportBytes(), rule, ticks), true)
     }
     get("terrain").onclick = () => {
         if (data.jump_rule) edit(data.ledge.width, data.press)
@@ -291,13 +294,15 @@ function openLab(compare) {
     }
     document.addEventListener("visibilitychange", () => { if (document.hidden) stop() })
     get("inspect").onclick = () => {
+        get("recordingError").hidden = true
         movement.hidden = !movement.hidden
         get("inspect").setAttribute("aria-expanded", String(!movement.hidden))
         stop()
         show(n)
     }
-    function save(name, type, contents) {
+    function save(name, type, contents, error = get("error")) {
         stop()
+        get("recordingError").hidden = true
         try {
             const url = URL.createObjectURL(new Blob([contents()], {type}))
             setTimeout(() => URL.revokeObjectURL(url), 10000)
@@ -307,14 +312,19 @@ function openLab(compare) {
             link.click()
             get("error").hidden = true
         } catch {
-            get("error").textContent = "Could not start the download. The comparison is still open."
-            get("error").hidden = false
+            error.textContent = "Could not start the download. The comparison is still open."
+            error.hidden = false
         }
     }
-    get("save").onclick = () => {
+    function reportName() {
         const suffix = data.jump_rule ? "-" + data.change.rule + "-" + data.change.ticks : ""
-        save("ledges-" + data.ledge.width + "-" + data.press + suffix + ".json",
-            "application/json", () => JSON.stringify(data) + "\n")
+        return "ledges-" + data.ledge.width + "-" + data.press + suffix
+    }
+    get("save").onclick = () => save(reportName() + ".json",
+        "application/json", () => JSON.stringify(data) + "\n")
+    for (const side of ["A", "B"]) {
+        get("save" + side).onclick = () => save(reportName() + "-" + side + ".fwmr",
+            "application/octet-stream", () => compare.recording(reportBytes(), side), get("recordingError"))
     }
     get("map").onclick = () => save("ledges-" + data.ledge.width + ".fwtm",
         "application/octet-stream", () => compare.terrain(data.ledge.width))

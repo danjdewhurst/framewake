@@ -349,6 +349,8 @@ Set velocities before scanning and check that the scan succeeded before using th
 
 [Download Ledge lab](https://github.com/danjdewhurst/framewake/releases/download/v0.33.0/ledges.html) or [build it from source](docs/movement.md#inspect-the-landing-in-ledge-lab). Open `ledges.html` offline. Change the width from **13 px** to **12 px**. B loses support and misses the second jump. Restore **13 px** and choose **Inspect movement** to see the landing and the jump side by side. Both runners use the same input sequence. Choose **Save map** to [keep B’s terrain](docs/movement.md#save-the-terrain) for another game.
 
+Build Ledge lab from this checkout for the new recording controls. The 0.33.0 download supports JSON and map export. Under **Inspect movement**, choose **Save A** or **Save B** to [keep a runner’s complete recording](docs/movement.md#save-a-runner-for-another-game).
+
 ![Two runs in Ledge lab at the first change, boundary 12](docs/ledges.png)
 
 Run `blood run flight.ledges.main --release` to [jump through a ledge](docs/movement.md#jump-through-a-ledge). Compare the same 22 inputs over a gap and with a ledge above it. The example repeats the trial to verify the replay. The runner passes through the ledge from below, lands on it and jumps again. After landing back on the ledge, the runner steps off onto the far floor. The example checks all 23 boundaries and compares each controller update with its trace.

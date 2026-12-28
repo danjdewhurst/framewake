@@ -69,11 +69,12 @@ button:enabled:active { transform: translateY(1px) }
     border-radius: var(--radius);
     min-width: 0;
 }
-.lanes section { overflow: hidden; --accent: #c2b3ff }
-#trial { --accent: var(--mint) }
+.lanes section { overflow: hidden }
+.lanes section, #saveA { --accent: #c2b3ff }
+#trial, #saveB { --accent: var(--mint) }
 .laneHead { padding: 13px 18px }
 h2 { font-size: 1.04rem; letter-spacing: -.015em }
-h2 b {
+h2 b, .recordings b {
     display: grid;
     place-items: center;
     background: var(--accent);
@@ -134,8 +135,12 @@ summary { padding: 10px 0; font-size: .88rem; color: var(--mint); font-weight: 6
 #inspect[aria-expanded=true]::before { transform: rotate(90deg); margin: 4px 0 0 -2px }
 #boxes { padding-inline: 10px }
 #movement { margin-top: 18px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 18px }
-#movement > div { border: 1px solid #303b50; padding: 14px 22px 18px; background: var(--panel); border-radius: var(--radius) }
+#movement > div, .recordings { border: 1px solid #303b50; padding: 14px 22px 18px; background: var(--panel); border-radius: var(--radius) }
 #movement p { grid-column: 1 / -1; font-size: .82rem }
+.recordings { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto auto; align-items: center; gap: 10px; padding-block: 14px }
+.recordings h2 { margin-bottom: 3px }
+.recordings b { width: 22px; height: 22px; border-radius: 5px }
+#movement #recordingError { color: var(--amber) }
 .changed td:last-child { color: var(--mint); font-weight: 680 }
 table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: .84rem; overflow-wrap: anywhere }
 caption { text-align: left; margin: 5px 0 9px; color: #e4ebf7 }
@@ -172,7 +177,9 @@ footer { text-align: center; margin-top: 18px; font-size: .82rem; color: var(--s
 }
 @media (max-width: 740px) {
     #movement { grid-template-columns: 1fr }
-    #movement > div { padding: 10px 13px 14px }
+    #movement > div, .recordings { padding: 10px 13px 14px }
+    .recordings { grid-template-columns: 1fr 1fr }
+    .recordings > div { grid-column: 1 / -1 }
 }
 @media (max-width: 620px) {
     .actions { gap: 3px }
@@ -216,6 +223,8 @@ footer { text-align: center; margin-top: 18px; font-size: .82rem; color: var(--s
     #reason { font-size: .84rem }
 }
 @media (max-width: 359px) {
+    table { font-size: .78rem }
+    th:first-child { width: 32% }
     .brand span, h1::before { display: none }
     .controls { padding-inline: 10px }
     .modes button { padding-inline: 7px; font-size: .77rem }
