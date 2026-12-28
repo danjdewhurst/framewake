@@ -101,6 +101,7 @@ target/headless --demo > target/climb.json
 target/play --record > target/first.json
 target/headless --inspect target/first.json
 target/headless --compare target/first.json target/climb.json
+target/headless --compare-all target/first.json target/climb.json
 target/play --resume target/climb.json 90 --record > target/second.json
 target/play --replay target/second.json
 ```
@@ -118,6 +119,15 @@ target/play --replay target/second.json
   interval checked. It compares status, score and actor slots in order,
   including presence, kind, position and size. It ignores hidden engine
   state. Different inputs can produce identical visible states.
+- `--compare-all A B` checks the same fields from boundary zero through
+  the end of the shorter flight, even if the flights differ and later
+  agree again. It reports the first and last differing boundaries and
+  counts each differing boundary once. It lists extra boundaries in
+  either flight as unmatched. Both commands leave the recordings intact.
+
+For example, compare a straight flight that ends at 144 with the demo.
+They differ at 54 boundaries, from 91 through 144. The demo has 1,056
+more boundaries with no straight flight to compare against.
 
 Use `--png` instead of `--record` to write a 384 × 216 still. This works
 without a display. For an automated window test, `--smoke` uses the SDL

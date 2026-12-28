@@ -1,6 +1,6 @@
 Package {
     name: "headless"
     entry: "headless.main"
-    deps: [Dep { name: "game" }]
+    deps: [Dep { name: "framewake" }, Dep { name: "game" }]
     caps: [.Env, .Fs, .Stdio]
 }

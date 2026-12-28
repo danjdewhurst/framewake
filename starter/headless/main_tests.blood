@@ -21,6 +21,7 @@ test "inspect validates the entire flight before selecting a tick" {
         std.sys.write_text("/bad", r#"{"firefly":1,"inputs":"..?"}"#)?
         assert (try command(["--inspect", "/bad", "0"])) is .Err(_)
         assert (try command(["--compare", "/demo", "/bad"])) is .Err(_)
+        assert (try command(["--compare-all", "/demo", "/bad"])) is .Err(_)
         assert (try command(["--inspect", "/missing"])) is .Err(_)
     }
 }
@@ -89,8 +90,59 @@ test "status precedes score and score precedes actor changes at one boundary" {
         assert neutral.step(game.Input {})
         assert high.step(game.Input { up: tick < 10 })
         if neutral.ticks() == 55 {
-            assert difference(neutral, high) == .Some("Score: left 1, right 0")
+            let .Some(diff) = difference(neutral, high) else { assert false }
+            assert describe(diff) == "Score: left 1, right 0"
         }
     }
-    assert difference(neutral, high) == .Some("Status: left Status.Lost, right Status.Playing")
+    let .Some(diff) = difference(neutral, high) else { assert false }
+    assert describe(diff) == "Status: left Status.Lost, right Status.Playing"
+}
+
+test "compare-all counts separate differences even when the flights finish together" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", r#"{"firefly":1,"inputs":"....."}"#)?
+        std.sys.write_text("/b", r#"{"firefly":1,"inputs":"BUDUD"}"#)?
+        let report = command(["--compare-all", "/a", "/b"])?
+        assert report.contains("First difference at tick 2. Slot 0 (firefly), position.y: left 104, right 102.")
+        assert report.contains("Last difference at tick 4. Differing boundaries: 2.")
+        assert report.contains("ticks 0 through 5. Flights end at ticks 5 and 5.")
+        assert report.contains("Unmatched boundaries: left 0, right 0.")
+    }
+}
+
+test "compare-all separates a matching prefix from unmatched boundaries on either side" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/empty", r#"{"firefly":1,"inputs":""}"#)?
+        std.sys.write_text("/short", r#"{"firefly":1,"inputs":"B"}"#)?
+        std.sys.write_text("/long", r#"{"firefly":1,"inputs":".UU"}"#)?
+        let prefix = command(["--compare-all", "/long", "/short"])?
+        assert prefix.contains("Differing boundaries: 0.")
+        assert prefix.contains("ticks 0 through 1. No difference in that interval.")
+        assert prefix.contains("Unmatched boundaries: left 2, right 0.")
+        let empty = command(["--compare-all", "/empty", "/long"])?
+        assert empty.contains("ticks 0 through 0. No difference in that interval.")
+        assert empty.contains("Unmatched boundaries: left 0, right 3.")
+        let both = command(["--compare-all", "/empty", "/empty"])?
+        assert both.contains("Differing boundaries: 0.")
+        assert both.contains("ticks 0 through 0. No difference in that interval.")
+        assert both.contains("Unmatched boundaries: left 0, right 0.")
+    }
+}
+
+test "both scans preserve rewound sessions and only compare-all continues past tick 91" {
+    let .Some(a) = game.Session.new() else { assert false }
+    for _ in 0..144 { assert a.step(game.Input {}) }
+    let .Some(b) = game.Session.demo() else { assert false }
+    assert a.seek(10)
+    assert b.seek(100)
+    let original = a.encode()
+    let demo = b.encode()
+    let first = "First difference at tick 91. Slot 0 (firefly), position.y: left 104, right 102.\nControls at tick 90: left neutral, right up.\n"
+    assert compare(a, b, false)? == "${first}Compared status, score and actor slots (kind, position, size) at ticks 0 through 91. Flights end at ticks 144 and 1200."
+    let full = compare(a, b, true)?
+    assert full.contains("${first}Last difference at tick 144. Differing boundaries: 54.")
+    assert full.contains("ticks 0 through 144. Flights end at ticks 144 and 1200.")
+    assert full.contains("Unmatched boundaries: left 0, right 1056.")
+    assert a.current().ticks() == 10 && b.current().ticks() == 100
+    assert a.encode() == original && b.encode() == demo
 }
