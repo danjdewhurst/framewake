@@ -1,4 +1,4 @@
-"""Build the seven offline downloads from a clean local commit."""
+"""Build the eight offline downloads from a clean local commit."""
 
 import argparse
 import gzip
@@ -15,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "framewake-linux-x86_64"
-PAGES = ("framewake.html", "crossing.html", "tidewatch.html", "firefly.html", "windpost.html")
+PAGES = ("framewake.html", "crossing.html", "tidewatch.html", "firefly.html", "windpost.html", "mote.html")
 PROGRAMS = {
     "framewake": None,  # The generator embeds the source tree before compilation.
     "firefly": "headless.main",
@@ -156,6 +156,7 @@ def main():
             ("tidewatch_web", "tidewatch", "tidewatch-web"),
             ("firefly_web", "firefly", "starter/web"),
             ("postweb", "windpost", "windpost/web"),
+            ("moteweb", "mote", "minimal/web"),
         ]:
             run("blood", "build", entry, "--target", "wasm32-unknown-unknown",
                 "--emit", "cdylib", "--release", "-o", target / f"{wasm}.wasm")

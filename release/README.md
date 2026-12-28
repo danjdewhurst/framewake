@@ -21,14 +21,14 @@ python3 release/build.py target/downloads
 
 The builder prints the commit and unpacks a local Git archive in temporary
 storage. It sets `BLOOD_OFFLINE=1` and uses `BLOOD_CPU=generic` for Linux only.
-WebAssembly uses Blood's default target settings. All four WebAssembly
+WebAssembly uses Blood's default target settings. All five WebAssembly
 modules and all nine native programs use release mode. The native Clang
 wrapper disables packed relative relocations because they require a newer
 loader than glibc 2.34. The builder checks the stripped binaries' glibc
 version requirements with `readelf`. This check does not run an older loader.
 
 The output contains Studio (`framewake.html`), `crossing.html`, `tidewatch.html`,
-`firefly.html`, `windpost.html`, `framewake-linux-x86_64.tar.gz`, the standalone
+`firefly.html`, `windpost.html`, `mote.html`, `framewake-linux-x86_64.tar.gz`, the standalone
 `firefly-assist.json` and `SHA256SUMS`.
 Open the HTML files directly in a WebAssembly browser. See the
 [Linux quick start](linux.md) for the games and sample files. The builder
@@ -51,7 +51,7 @@ release/verify.sh target/downloads
 
 The check covers destination refusal, the file lists and checksums, notices,
 documentation, embedded WebAssembly, CLI smoke tests and regenerated samples.
-It rebuilds all five HTML files from their embedded modules and the source
+It rebuilds all six HTML files from their embedded modules and the source
 commit. It compares each complete page, including its
 startup code, styles and licence text.
 For Crossing, Firefly and Windpost, it checks a native WAV export against
@@ -97,8 +97,10 @@ The packaged generator creates Firefly, Windpost and Mote projects with
 an empty executable search path. The check compares each project with its
 source inventory, builds its native programs and checks the recordings
 and still images. Mote must replay from tick 120 and light the last lantern
-at tick 124. The check compiles Firefly and Windpost to WebAssembly from
-the generated projects and compares the modules and pages with the downloads.
+at tick 124. The embedded Mote module must pass the input, timing and
+rendering tests and finish the same route at tick 124. The check compiles
+all three generated projects to WebAssembly and compares their modules
+and pages with the downloads.
 Use the same Blood and LLVM tools as the builder for this byte comparison.
 The four packaged players and the generated Mote player run with dummy
 SDL video and audio.
@@ -119,7 +121,7 @@ release/test.sh
 ```
 
 This test builds twice with different temporary paths and permissions.
-It disables the Crossing, Firefly and Windpost startup scripts one at a
-time in a temporary copy and updates the checksums. Verification must
+It disables the Crossing, Firefly, Windpost and Mote startup scripts one
+at a time in a temporary copy and updates the checksums. Verification must
 reject each changed page. It must also reject a copy of the comparison
 with an extra newline and an updated checksum.
