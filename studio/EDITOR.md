@@ -9,8 +9,12 @@ Open the project menu next to the Framewake logo and choose **Load harbour demo*
 | Choose in Compare runs | What to check |
 | --- | --- |
 | Left platform | Tick 27 ends at boundary 28. The courier is airborne. |
-| Jump pressed | Input 29 holds Right and presses Jump. The next tick will consume it. |
+| Jump pressed | Pause at boundary 29. Tick 29 uses Right and Jump in both runs. |
 | Position Y differs | At boundary 30 the original is at Y 190. The trial is at Y 177. |
+
+In **Inspector**, look below the input buttons. Select **Original**. The courier has no ground or grace, so the jump fails. The press stays buffered for three ticks. Select **Trial**. Two ticks of grace remain, so the courier jumps immediately. The position above the input is the starting position. The explanation shows where the tick ends.
+
+The inspector explains one played tick while paused. It shows when a buffered press triggers a jump, when the courier walks off a pier and when a collision shortens a move. The final boundary has no next tick, even if the recording has unused inputs. Finish a live take before inspecting its ticks.
 
 A tick advances the game once. Boundary 0 is the spawn. Boundary 30 shows the result of tick 29. The comparison follows world state until the first differing field. It excludes controller counters and scenery. A match covers only the interval shown. The original falls at boundary 39. The trial reaches the beacon at 341. The trial has 302 more boundaries.
 

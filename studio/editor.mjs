@@ -37,7 +37,7 @@ async function startStudio() {
         get side() { return side }, get tab() { return tab },
         get editable() { return side === "trial" && !player.live }
     }
-    const tracks = setupTracks(editor), inspector = setupInspector(editor)
+    const tracks = setupTracks(editor), inspector = setupInspector(editor, engine)
     const inputs = setupInputs(editor), scene = setupScene(editor)
     function draw() {
         const {run, tick} = player

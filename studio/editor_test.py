@@ -69,6 +69,59 @@ def test_files_and_keys(page, tmp):
     expect(page.locator("#rule-grace")).to_have_value("4")
 
 
+def test_explanation(page):
+    report = page.locator("#explanation")
+    page.get_by_role("button", name="Jump pressed Tick 29").click()
+    expect(report).to_contain_text("Tick 29 · Right + Jump")
+    expect(report).to_contain_text("2 ticks of grace · Jumped on press")
+    expect(report).to_contain_text("Boundary 30 · X 138 · Y 177")
+    page.locator("#original").click()
+    expect(report).to_contain_text("Tick 29 · Right + Jump")
+    expect(report).to_contain_text("No ground or grace · No jump")
+    expect(report).to_contain_text("Boundary 30 · X 138 · Y 190 · Buffered for 3 ticks")
+    expect(page.locator("#interval")).to_have_text("Compared 0–30 · 302 extra in Trial")
+    page.keyboard.press("End")
+    expect(report).to_contain_text("Final boundary 39")
+    expect(report).to_contain_text("Remaining inputs were not played")
+    expect(report).not_to_contain_text("Tick 29")
+    page.locator("#trial").click()
+    page.keyboard.press("End")
+    expect(report).to_contain_text("Final boundary 341")
+    expect(report).to_contain_text("No next tick")
+    number(page, "#tick", 27)
+    expect(report).to_contain_text("Walked off the pier")
+    expect(report).to_contain_text("Boundary 28")
+    number(page, "#tick", 29)
+    number(page, "#rule-grace", 0)
+    expect(report).to_contain_text("No ground or grace · No jump")
+    page.locator("#undo").click()
+    expect(report).to_contain_text("Jumped on press")
+    page.locator("#take").click()
+    expect(report).to_have_text("Keep or discard the take to inspect a tick.")
+    page.keyboard.press("Escape")
+    expect(report).to_contain_text("Jumped on press")
+    page.keyboard.press("p")
+    expect(report).to_have_text("Pause to inspect a tick.")
+    page.keyboard.press("p")
+    expect(report).to_contain_text("Tick " + page.locator("#tick").input_value() + " ·")
+
+    # A fresh press on the landing tick launches the courier one tick later.
+    number(page, "#rule-jump_speed", 1)
+    page.locator("#inputTab").click()
+    number(page, "#logTick", 0)
+    for tick in [0, 2]:
+        page.get_by_role("button", name=f"Jump at tick {tick}", exact=True).click()
+    page.locator("#inspectTab").click()
+    expect(report).to_contain_text("Buffered for 3 ticks")
+    page.keyboard.press("ArrowRight")
+    expect(report).to_contain_text("Tick 3 · Right")
+    expect(report).to_contain_text("On ground · Jumped from buffer")
+    page.keyboard.press("Home")
+    page.locator("#undo").click()
+    page.locator("#undo").click()
+    expect(report).to_contain_text("Y motion clipped from 1 to 0 px")
+
+
 def test_touch(page, width, height):
     if width <= 500:
         page.locator("#projectMenu").tap()
@@ -76,6 +129,15 @@ def test_touch(page, width, height):
         expect(page.locator("#instructions")).to_be_visible()
         page.locator("#instructions button").tap()
     if width <= 820 and width < height:
+        page.get_by_role("button", name="Jump pressed Tick 29").tap()
+        report = page.locator("#explanation")
+        report.scroll_into_view_if_needed()
+        expect(report).to_contain_text("2 ticks of grace · Jumped on press")
+        assert report.evaluate("""e => {
+            const r = e.getBoundingClientRect()
+            return r.top >= document.querySelector("#view").getBoundingClientRect().bottom &&
+                r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && e.scrollWidth <= e.clientWidth
+        }"""), (width, height)
         page.locator("#events button").first.tap()
         expect(page.locator("#tick")).to_have_value("28")
         screen = page.locator("#view").bounding_box()
@@ -222,6 +284,11 @@ def test_workflow(page, tmp):
     click("discard")
     tick(39)
     expect(page.locator("#logTick")).to_have_value("340")
+    click("inspectTab")
+    expect(page.locator("#explanation")).to_contain_text("Final boundary 39")
+    expect(page.locator("#explanation")).to_contain_text("Remaining inputs were not played")
+    click("inputTab")
+    number(page, "#logTick", 340)
     click("trim")
     expect(page.locator("#inputCount")).to_have_text("340 ticks")
     click("undo")
@@ -328,6 +395,8 @@ def main():
             return page
 
         page = open_studio(1440, 900)
+        test_explanation(page)
+        page.reload()
         test_files_and_keys(page, Path(tmp))
         page.reload()
         test_workflow(page, Path(tmp))

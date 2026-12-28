@@ -136,6 +136,7 @@ aside { overflow: hidden }
 .tabs button svg { width: 16px }
 .tabs button[aria-pressed=true] { color: var(--accent); border-bottom-color: var(--accent) }
 .group { padding: 17px 19px }
+:where(#inspectPanel) .group { padding-block: 14px }
 .group + .group, .comparison { border-top: 1px solid var(--line) }
 .sectionTitle { justify-content: space-between; min-height: 25px; margin-bottom: 12px }
 .sectionTitle .small { margin-right: -6px; color: var(--muted) }
@@ -151,7 +152,10 @@ aside { overflow: hidden }
 kbd { display: inline-grid; place-items: center; flex: 1; font: 550 12px system-ui, sans-serif; height: 26px; min-width: 32px; padding-inline: 7px; background: var(--raised); border: 1px solid #343a50; border-radius: 5px; color: var(--muted) }
 kbd:last-child { flex: 1.6 }
 kbd.active { color: var(--mint); background: #1e3737; border-color: #3b6864 }
-.rule { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 40px; color: var(--soft); font-size: 13px }
+#explanation { margin-top: 8px; min-height: 4.5em; font-size: 12px; line-height: 1.5; color: var(--soft) }
+#explanation b { display: block; color: var(--ink); font-weight: 600 }
+#explanation span { color: var(--muted) }
+.rule { display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 38px; color: var(--soft); font-size: 13px }
 .rule label { flex: 1 }
 .rule small { color: var(--muted); font-size: 11px; margin-right: 4px }
 .rule > div { display: flex; background: var(--well); border: 1px solid var(--line); border-radius: 6px; align-items: center }
