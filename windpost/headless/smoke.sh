@@ -13,6 +13,12 @@ success() {
     post "$@"
     [ ! -s "$tmp/err" ]
 }
+matches() {
+    expected=$1
+    shift
+    success "$@" >"$tmp/actual"
+    cmp "$expected" "$tmp/actual"
+}
 reject() {
     status=0
     post "$@" >"$tmp/out" || status=$?
@@ -163,15 +169,15 @@ success inspect "$a" 50 "$tmp/live" >"$report"
 grep -Fq 'jumped true' "$report"
 
 success paint "$trial" 9 10 1 >"$tmp/grass.fwpr"
-success map "$tmp/grass.fwpr" | cmp - "$b"
-success paint "$tmp/grass.fwpr" 9 10 0 | cmp - "$trial"
+matches "$b" map "$tmp/grass.fwpr"
+matches "$trial" paint "$tmp/grass.fwpr" 9 10 0
 success input "$trial" 51 2 49 6 >"$tmp/early.fwpr"
-success keys "$tmp/early.fwpr" | cmp - "$tmp/early"
-success input "$tmp/early.fwpr" 49 2 51 6 | cmp - "$trial"
+matches "$tmp/early" keys "$tmp/early.fwpr"
+matches "$trial" input "$tmp/early.fwpr" 49 2 51 6
 success take "$trial" 49 "$tmp/held" >"$tmp/take.fwpr"
-success keys "$tmp/take.fwpr" | cmp - "$tmp/live"
+matches "$tmp/live" keys "$tmp/take.fwpr"
 success rules "$trial" >"$tmp/tuned-rules"
-success rules "$tmp/take.fwpr" | cmp - "$tmp/tuned-rules"
+matches "$tmp/tuned-rules" rules "$tmp/take.fwpr"
 reject paint "$trial" 9 10 1 76 10 0
 reject input "$trial" 582 0 583 0
 reject take "$original" 60 "$tmp/held"
