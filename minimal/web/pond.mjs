@@ -147,7 +147,8 @@ function playPond(game) {
     controls()
     document.querySelector("main").hidden = false
     byId("message").hidden = true
-    if (document.hidden) pause()
+    // The tab can lose focus before Wasm finishes loading and installs the listeners.
+    if (document.hidden || !document.hasFocus()) pause()
     else frames.start()
 }
 

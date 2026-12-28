@@ -48,8 +48,10 @@ function nativeDemo() {
     caps: [.Stdio]
 }\n`)
         writeFileSync(join(cwd, "oracle/main.blood"), oracle)
+        // Blood caches each workspace by path. Retire this one with its temporary sources.
+        const env = {...process.env, XDG_CACHE_HOME: join(cwd, ".cache")}
         return execFileSync("blood", ["run", "oracle.main", "--release"],
-            {cwd, timeout: 180000, maxBuffer: 64 * 1024 * 1024})
+            {cwd, env, timeout: 180000, maxBuffer: 64 * 1024 * 1024})
     } finally {
         rmSync(cwd, {recursive: true, force: true})
     }

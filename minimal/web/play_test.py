@@ -154,11 +154,17 @@ def touch(page):
     fit(page)
 
 
-def background(page):
-    page.add_init_script("Object.defineProperty(document, 'hidden', {value: true, configurable: true})")
+def background(page, hidden):
+    if hidden:
+        page.add_init_script("Object.defineProperty(document, 'hidden', {value: true, configurable: true})")
+    else:
+        page.add_init_script("Object.defineProperty(document, 'hasFocus', {value: () => false, configurable: true})")
     page.reload()
     expect(page.locator("#resume")).to_be_visible()
-    page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+    if hidden:
+        page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+    else:
+        page.evaluate("delete document.hasFocus; window.dispatchEvent(new Event('focus'))")
     page.evaluate("elapse(60000)")
     expect(page.locator("#status")).to_have_text("Flight paused")
     page.locator("#resume").click()
@@ -186,8 +192,7 @@ if __name__ == "__main__":
             expect(page.locator("canvas")).to_be_visible()
             progress(page, 0)
             test(page)
-            if test is keyboard:
-                background(page)
+            background(page, hidden=test is keyboard)
             context.close()
         assert not errors, errors
         print("Offline Mote keyboard, touch, pause, reset and layout passed in Chrome", browser.version)
