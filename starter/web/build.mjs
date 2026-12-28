@@ -11,11 +11,12 @@ const game = await createGame(wasm)
 game.paint()
 
 const vendor = new URL("../vendor/studio/bundle.mjs", import.meta.url)
-const {notices, savePage} = await import(existsSync(vendor) ? vendor : new URL("../../studio/bundle.mjs", import.meta.url))
+const bundle = existsSync(vendor) ? vendor : new URL("../../studio/bundle.mjs", import.meta.url)
+const {notices, savePage} = await import(bundle)
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8")
 const parts = {
     CSS: read("player.css"),
-    SCRIPT: read("engine.mjs") + "\n" + read("player.mjs"),
+    SCRIPT: [read("engine.mjs"), read(new URL("effects.mjs", bundle)), read("player.mjs")].join("\n"),
     WASM: wasm.toString("base64"),
     NOTICES: notices
 }

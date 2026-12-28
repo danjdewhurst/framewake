@@ -14,41 +14,10 @@ function download(data, type, name) {
 function createPlayback(engine, canvas, changed, failed) {
     const context = canvas.getContext("2d", {alpha: false})
     const image = context.createImageData(WIDTH, HEIGHT)
-    const held = new Map(), voices = new Set()
+    const held = new Map()
     let run, boundary = 0, live = false, armed = false, playing = false, pressed = 0
-    let audio, clips, audible = false, last = 0, request = 0, rate = 1
-    function quiet() {
-        for (const voice of voices) voice.stop()
-        voices.clear()
-    }
-    async function toggleSound() {
-        if (audible) {
-            audible = false
-            quiet()
-            return false
-        }
-        if (!audio) {
-            audio = new AudioContext()
-            clips = [0, 1, 2, 3].map(i => {
-                const samples = engine.sound(i)
-                const clip = audio.createBuffer(1, samples.length, 48000)
-                clip.copyToChannel(samples, 0)
-                return clip
-            })
-        }
-        await audio.resume()
-        audible = audio.state === "running"
-        return audible
-    }
-    function sound(index) {
-        if (!audible || index < 0 || audio.state !== "running") return
-        const source = audio.createBufferSource()
-        source.buffer = clips[index]
-        source.connect(audio.destination)
-        source.onended = () => voices.delete(source)
-        voices.add(source)
-        source.start()
-    }
+    let last = 0, request = 0, rate = 1
+    const sound = createEffects(engine, 4)
     function controls(id, mask, pulse = false) {
         if (!mask) return held.delete(id)
         if (armed) resume()
@@ -75,9 +44,9 @@ function createPlayback(engine, canvas, changed, failed) {
         pressed = 0
     }
     function pause() {
+        sound.quiet()
         if (!playing) return
         stop()
-        quiet()
         changed("pause")
     }
     function ended() {
@@ -91,9 +60,10 @@ function createPlayback(engine, canvas, changed, failed) {
             const elapsed = Math.round(now * rate) - Math.round(last * rate)
             last = now
             const due = engine.ticks(elapsed)
+            sound.frame(due, rate)
             for (let i = 0; i < due && !ended(); ++i) {
                 if (live && !run.append(consume())) throw new Error("Cannot advance this recording.")
-                sound(run.at(++boundary)[12])
+                sound.play(run.at(++boundary)[12], sound.tick())
             }
             if (ended()) {
                 stop()
@@ -104,6 +74,7 @@ function createPlayback(engine, canvas, changed, failed) {
             }
         } catch (error) {
             stop()
+            sound.quiet()
             failed(error)
         }
     }
@@ -120,7 +91,7 @@ function createPlayback(engine, canvas, changed, failed) {
         next.at(i)
         if (mode !== "replay" && i !== next.end) throw new Error("Live input needs a branch at the selected tick.")
         stop()
-        quiet()
+        sound.quiet()
         engine.resetClock()
         run = next
         boundary = i
@@ -134,7 +105,7 @@ function createPlayback(engine, canvas, changed, failed) {
         if (live) throw new Error("Stop recording before seeking.")
         run.at(i)
         stop()
-        quiet()
+        sound.quiet()
         engine.resetClock()
         boundary = i
         changed("seek")
@@ -144,8 +115,8 @@ function createPlayback(engine, canvas, changed, failed) {
     return {
         get run() { return run }, get tick() { return boundary },
         get live() { return live }, get playing() { return playing }, get armed() { return armed },
-        setRate(value) { rate = value },
-        draw, load, pause, resume, seek, controls, ended, toggleSound
+        setRate(value) { sound.quiet(); rate = value },
+        draw, load, pause, resume, seek, controls, ended, toggleSound: () => sound.toggle()
     }
 }
 

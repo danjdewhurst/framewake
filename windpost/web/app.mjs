@@ -15,53 +15,21 @@ function icon(id, name, label) {
 }
 
 function audioBank(w) {
-    let context, clips, enabled = false
-    const voices = new Set()
-    const off = () => {
-        enabled = false
-        for (const node of voices) node.stop()
-        voices.clear()
-        icon("audio", "mute", "Turn sound on")
-    }
+    const sound = createEffects(w, 5, SAMPLE_RATE)
     $("audio").onclick = async () => {
         try {
-            if (enabled) {
-                off()
-                await context.suspend()
-                return
-            }
-            if (!context) {
-                context = new AudioContext()
-                clips = Array.from({length: 5}, (_, i) => {
-                    const pcm = w.sound(i)
-                    const clip = context.createBuffer(1, pcm.length, SAMPLE_RATE)
-                    clip.copyToChannel(pcm, 0)
-                    return clip
-                })
-            }
-            await context.resume()
-            enabled = true
-            icon("audio", "speaker", "Turn sound off")
-            play(16)
+            if (await sound.toggle(true)) {
+                icon("audio", "speaker", "Turn sound off")
+                sound.play(4)
+            } else icon("audio", "mute", "Turn sound on")
         } catch {
-            off()
+            sound.quiet()
+            icon("audio", "mute", "Turn sound on")
             $("audio").title = "Sound unavailable"
             $("audio").disabled = true
         }
     }
-    function play(mask) {
-        if (!enabled) return
-        for (let i = 0; i < clips.length; ++i) {
-            if (!(mask & (1 << i))) continue
-            const node = context.createBufferSource()
-            node.buffer = clips[i]
-            node.connect(context.destination)
-            node.onended = () => voices.delete(node)
-            voices.add(node)
-            node.start()
-        }
-    }
-    return play
+    return sound
 }
 
 const labels = ["Recording ends", "Delivered", "Fell", "Timed out"]
@@ -130,6 +98,7 @@ async function start() {
     }
 
     function refresh(remember = false) {
+        sound.quiet()
         w.resetClock()
         maps = [w.map(0), w.map(1)]
         const trial = w.keys(1)
@@ -403,7 +372,8 @@ async function start() {
         }
     }
 
-    function stop() {
+    function stop(ended = false) {
+        if (!ended) sound.quiet()
         running = false
         ready = false
         cancelAnimationFrame(request)
@@ -416,6 +386,7 @@ async function start() {
         const elapsed = last === null ? 0 : Math.max(0, stamp - last)
         last = stamp
         const steps = w.ticks(elapsed)
+        sound.frame(steps)
         for (let i = 0; i < steps; ++i) {
             if (live && !w.step()) {
                 stop()
@@ -423,9 +394,12 @@ async function start() {
                 break
             }
             const next = w.state(side, ++tick)
-            sound(next.cues)
+            const when = sound.tick()
+            for (let bit = 0; bit < 5; ++bit) {
+                if (next.cues & (1 << bit)) sound.play(bit, when)
+            }
             if (next.status || (!live && tick === next.end)) {
-                stop()
+                stop(true)
                 break
             }
         }
@@ -439,6 +413,7 @@ async function start() {
         else {
             if (live ? state.status : !state.end) return
             if (!live && tick === state.end) {
+                sound.quiet()
                 tick = 0
                 w.resetClock()
             }
@@ -535,8 +510,8 @@ async function start() {
             return
         }
         notice("")
-        sound(16)
         refresh()
+        sound.play(4)
     }
     $("undo").onclick = () => edit(w.undo)
     $("redo").onclick = () => edit(w.redo)
