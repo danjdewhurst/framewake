@@ -1,0 +1,129 @@
+const capacity = 1_132_721 // MOVEMENT_RECORDING_LIMIT
+const traceWords = 2 + 5 * 36_000
+const fields = ["position.x", "position.y", "velocity.x", "velocity.y",
+    "grounded", "ceiling", "wall", "jumped", "grace", "pending"]
+// An own length property can hide a short view. TypedArray.set copies the
+// internal element count, so the verifier must use that same count.
+const lengthOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "length").get
+const supports = ["unsupported", "ground", "grace"]
+const jumps = ["none", "press", "buffer"]
+
+// Read only verified FWMR bytes. The engine supplies the decisions that the
+// recording omits. A tick's resolved movement is the following pose's velocity.
+function decode(bytes, trace) {
+    const data = new DataView(bytes.buffer)
+    const signed = offset => data.getInt32(offset, true)
+    const unsigned = offset => data.getUint32(offset, true)
+    const pair = offset => ({x: signed(offset), y: signed(offset + 4)})
+    const ticks = trace(0)
+    const map = 52
+    const inputs = map + unsigned(8)
+    const poses = []
+    for (let boundary = 0; boundary <= ticks; boundary++) {
+        const at = inputs + ticks + 25 * boundary
+        const flags = bytes[at + 24]
+        const mask = bytes[inputs + boundary]
+        const step = 2 + 5 * boundary
+        poses.push({
+            boundary, position: pair(at), velocity: pair(at + 8),
+            grounded: !!(flags & 1), ceiling: !!(flags & 2),
+            wall: !!(flags & 4), jumped: !!(flags & 8),
+            grace: unsigned(at + 16), pending: unsigned(at + 20),
+            next: boundary === ticks ? null : {
+                tick: boundary,
+                input: {left: !!(mask & 1), right: !!(mask & 2), jump: !!(mask & 4)},
+                support: supports[trace(step)], jump: jumps[trace(step + 1)],
+                requested: {x: trace(step + 2), y: trace(step + 3)},
+                resolved: pair(at + 25 + 8), walked_off: trace(step + 4) === 1
+            }
+        })
+    }
+    return {
+        bytes, ticks, size: pair(24),
+        terrain: {
+            columns: unsigned(map + 8), rows: unsigned(map + 12),
+            cell: pair(map + 16), origin: pair(map + 24), frames: data.getUint16(map + 32, true)
+        },
+        rules: {
+            speed: signed(32), gravity: signed(36), jump_speed: signed(40),
+            grace: unsigned(44), buffer: unsigned(48)
+        },
+        poses
+    }
+}
+
+export async function createMotion(wasm) {
+    const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
+    if (["motion_check", "motion_retry", "motion_compare"].some(k => typeof api[k] !== "function"))
+        throw new Error("Rebuild motion.wasm.")
+    api.__wasm_call_ctors()
+
+    // Two recordings share one allocation with the aligned trace/summary area.
+    // Recreate views after engine calls because Wasm memory can grow.
+    const output = api.blood_alloc(4 * traceWords + 2 * capacity, 16) >>> 0
+    if (!output) throw new Error("Cannot allocate space for movement recordings.")
+    const left = output + 4 * traceWords
+    const right = left + capacity
+
+    function upload(address, bytes) {
+        const length = bytes instanceof Uint8Array ? lengthOf.call(bytes) : 0
+        if (!length || length > capacity)
+            throw new RangeError(`Choose a movement recording up to ${capacity} bytes.`)
+        new Uint8Array(api.memory.buffer, address, length).set(bytes)
+        return length
+    }
+
+    function check(address, length) {
+        const status = api.motion_check(address, length, output, traceWords)
+        const data = new DataView(api.memory.buffer, output, 4 * traceWords)
+        const trace = index => data.getInt32(4 * index, true)
+        if (status === 0)
+            throw new Error(`Replay differs at boundary ${trace(0)} in ${fields[trace(1)]}.`)
+        if (status !== 1) throw new Error("Invalid movement recording.")
+        return trace
+    }
+
+    function read(address, length) {
+        const trace = check(address, length)
+        return decode(new Uint8Array(api.memory.buffer, address, length).slice(), trace)
+    }
+
+    function open(bytes) {
+        if (arguments.length !== 1) throw new RangeError("Open one movement recording.")
+        return read(left, upload(left, bytes))
+    }
+
+    function retry(bytes, rule, ticks) {
+        if (arguments.length !== 3 || (rule !== "grace" && rule !== "buffer") ||
+            !Number.isInteger(ticks) || ticks < 0 || ticks > 0xffffffff)
+            throw new RangeError("Choose grace or buffer and 0 to 4294967295 ticks.")
+        const length = upload(left, bytes)
+        const written = api.motion_retry(left, length, Number(rule === "buffer"), ticks, right, capacity)
+        if (written <= 0 || written > capacity) {
+            // Retry and compare return only a failure code. Ask the verifier for details.
+            check(left, length)
+            throw new Error("Cannot replay that change.")
+        }
+        return read(right, written)
+    }
+
+    function compare(leftBytes, rightBytes) {
+        if (arguments.length !== 2) throw new RangeError("Compare two movement recordings.")
+        const a = upload(left, leftBytes)
+        const b = upload(right, rightBytes)
+        if (api.motion_compare(left, a, right, b, output, 7) !== 1) {
+            check(left, a)
+            check(right, b)
+            throw new Error("Cannot compare movement recordings.")
+        }
+        const data = new DataView(api.memory.buffer, output, 28)
+        const word = index => data.getInt32(4 * index, true)
+        return {
+            common_through: word(0), unmatched_a: word(1), unmatched_b: word(2),
+            differences: word(3) === 0 ? null : {
+                first: word(4), last: word(5), field: fields[word(6)], count: word(3)
+            }
+        }
+    }
+    return {open, retry, compare}
+}

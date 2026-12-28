@@ -1,0 +1,6 @@
+Package {
+    name: "motionweb"
+    deps: [Dep { name: "framewake" }]
+    caps: []
+    ffi: Ffi { symbols: ["motion_*"] }
+}
