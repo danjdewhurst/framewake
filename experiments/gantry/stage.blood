@@ -40,7 +40,7 @@ pub fn Stage.new(run: u64) -> Option<Stage> {
     let s = empty_stage(run)
     for tile in course(0) {
         let id = scene3d.Authored { id: tile.body.id }
-        if s.insert(tile, .Placed(id), tile.kind == 1) is .None { return .None }
+        if s.insert(tile, .Placed(id), tile.kind == 1, .None) is .None { return .None }
     }
     .Some(move s)
 }
@@ -77,7 +77,8 @@ pub fn Stage.tile(s: Stage, h: scene3d.Handle) -> Option<Tile> {
     .Some(tile)
 }
 
-fn Stage.insert(mut s: Stage, tile: Tile, origin: scene3d.Origin, shuttle: bool) -> Option<scene3d.Handle> {
+fn Stage.insert(mut s: Stage, tile: Tile, origin: scene3d.Origin, shuttle: bool,
+                birth: Option<scene3d.Birth>) -> Option<scene3d.Handle> {
     if !valid_tile(tile) || s.find(tile.body.id) is .Some(_) ||
         controller3d.inspect(s.sim.actor.bounds, controller3d.Filter {}, [tile.body]) is .None {
         return .None
@@ -88,7 +89,11 @@ fn Stage.insert(mut s: Stage, tile: Tile, origin: scene3d.Origin, shuttle: bool)
     let local = tile
     local.body.bounds = tile.body.bounds.shift(controller3d.V3 { x: -p.x, y: -p.y, z: -p.z })?
     let body = scene3d.Body { origin, position: p, platform: !tile.body.trigger }
-    let h = s.world.spawn(body)?
+    let found = match birth {
+        .Some(saved) => s.world.replay_spawn(body, saved),
+        .None => s.world.spawn(body)
+    }
+    let h = found?
     let .Some(slot) = s.world.slot(h) else { assert false; return .None }
     s.shapes[slot] = Shape { tile: local, shuttle }
     .Some(h)
@@ -96,9 +101,14 @@ fn Stage.insert(mut s: Stage, tile: Tile, origin: scene3d.Origin, shuttle: bool)
 
 /// New bodies repeat their supplied delta. Only original shuttles turn around.
 pub fn Stage.spawn(mut s: Stage, tile: Tile) -> Option<scene3d.Handle> {
+    s.spawn_edit(tile, .None)
+}
+
+// Only a validated history supplies the original birth during a seek.
+fn Stage.spawn_edit(mut s: Stage, tile: Tile, birth: Option<scene3d.Birth>) -> Option<scene3d.Handle> {
     if s.ordinal == std.u32.MAX { return .None }
     let source = scene3d.Authored { id: tile.body.id }
-    let h = s.insert(tile, .Spawned { source, tick: s.sim.tick, ordinal: s.ordinal }, false)?
+    let h = s.insert(tile, .Spawned { source, tick: s.sim.tick, ordinal: s.ordinal }, false, birth)?
     s.ordinal += 1
     .Some(h)
 }

@@ -106,10 +106,10 @@ took 11.596 and 16.342 µs respectively. The slowest observed rule rebuild
 took 16.10 ms in Chrome across the tested intervals. Prepare a candidate away from
 presentation and keep the previous run until validation succeeds.
 
-FW3R and GTRY are different experimental formats. Each replays a recipe
-against compatible code and collision content. Neither preserves an old
-build's observations. Version inputs, rules, initial state and collision
-content. Keep selection, inspection camera and platform resources out of
+FW3R, GTRY and [GSCN](gantry/SCENE.md) are separate experimental
+formats. Each replays a recipe against compatible code and collision
+content. None preserves an old build's observations. Version inputs,
+rules, initial state and collision content. Keep selection, inspection camera and platform resources out of
 saved state. For historical comparisons retain observations or rerun the
 old build. A checksum cannot establish which rules executed.
 
@@ -172,11 +172,11 @@ Terrain undo and redo matched all 21 boundaries.
    reuse, reordered bodies and independent spawns across a fork. They
    check platform carry and compare each boundary with the route through
    the fall and delivery. Keep both timelines intact on failure.
-3. **Test the integrated history.** Reopen each host's recording on the
-   other. Compare every authoritative field, also after failed imports.
-   Repeat seek, branch, allocation and checkpoint measurements on a
-   changing scene. Resolve observation retention before promising
-   comparisons across builds.
+3. **Test the integrated history.** The [scene exchange](gantry/bench/README.md#edited-scene-exchange)
+   checks the held lift, rule retry, rejected imports, seeks and allocations
+   across Linux and offline Chrome. Next, test arbitrary edits from a
+   paused boundary and measure checkpoint trade-offs on changing scenes.
+   Resolve observation retention before promising cross-build comparisons.
 4. **Measure a real display.** Test camera-relative rendering at the
    world limit. Name the hardware and driver. Measure physical GPU work,
    input latency, pacing and presentation with a running display. Check

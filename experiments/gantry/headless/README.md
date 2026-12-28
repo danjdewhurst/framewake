@@ -19,7 +19,9 @@ Grace is 0 through 8 ticks. The retry replays every stored control from
 spawn, including those after the original fall. Redirect binary output
 to a fresh path. The shell truncates an existing destination before launch.
 
-Inspect accepts a regular [GTRY v1](../TAPE.md) file up to 36,028 bytes.
+Inspect and retry read regular files. A [GTRY v1](../TAPE.md) file
+holds up to 36,028 bytes. A [GSCN v1](../SCENE.md) file with scene edits
+holds up to 68,800 bytes. The first four bytes select the format.
 Boundary 0 is spawn. Boundary 33 shows input 32 leaving the lift.
 Boundary 37 shows input 36 filling the jump buffer or launching the actor.
 Support describes the start of the step. Contact pairs give low/high body
@@ -44,7 +46,32 @@ coordinates are in 36,000 units per metre. The original lift moves the
 courier exactly once. The command writes a text report and leaves no
 edited scene on disk.
 
-### Using a stage in Blood
+## Save a changed scene
+
+Record the same edit with all 1,286 demo controls. Pick a lift boundary
+from 0 through 31 and a jump grace from 0 through 8. Use fresh paths.
+
+```sh
+./yardcli --record-scene 12 3 > held.gscn
+./yardcli --inspect held.gscn 12
+./yardcli --inspect held.gscn 13
+./yardcli --retry held.gscn 4 > delivered.gscn
+./yardcli --inspect delivered.gscn 1286
+./yardcli --inspect held.gscn 92
+```
+
+Boundary 12 still shows the moving lift. Its next delta is −300. Input
+12 removes it and spawns the stationary deck before the courier moves.
+Boundary 13 shows zero carry and zero next delta. At grace 3 the courier
+falls at boundary 92. The four-tick trial reaches the powered exit with
+all five cells. Remove the trial file to discard it. Changing the hold
+boundary can also change the time of the fall.
+
+The graphical players open GTRY only. The [scene history](../SCENE.md)
+runs in the terminal and in the private WebAssembly test build. A file
+recomputes results on compatible code. It does not store historical traces.
+
+## Using a stage in Blood
 
 - Use `gantry.Stage.new(run)` for the route and `stage.fork(next_run)`
   for a trial at the current boundary. Supply a fresh, increasing nonzero

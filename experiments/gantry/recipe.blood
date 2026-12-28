@@ -1,0 +1,132 @@
+namespace gantry
+
+pub const EDIT_LIMIT: u64 = 512
+priv const SCENE_HEADER: u64 = 28
+priv const SPAWN_BYTES: u64 = 64
+pub const RECIPE_LIMIT: u64 = SCENE_HEADER + LIMIT + EDIT_LIMIT * SPAWN_BYTES + 4
+priv const SCENE_FORMAT: u32 = 1
+
+@derive(Copy, Eq)
+pub enum Change { Remove(u32), Spawn(Tile) }
+
+@derive(Eq)
+pub struct Edit {
+    pub at: u32
+    pub change: Change
+}
+
+pub struct Recipe {
+    pub grace: u32
+    pub controls: Vec<u8>
+    pub edits: Vec<Edit>
+}
+
+/// Structural checks only. Replay must check each edit against the live stage.
+pub fn Recipe.valid(r: Recipe) -> bool {
+    if r.grace > 8 || r.controls.len() > LIMIT || r.edits.len() > EDIT_LIMIT { return false }
+    for bits in r.controls.view_of() {
+        if bits >= 64 { return false }
+    }
+    let previous = 0u32
+    for edit in r.edits.view_of() {
+        if edit.at < previous || edit.at.to_u64() >= r.controls.len() { return false }
+        previous = edit.at
+        match edit.change {
+            .Remove(id) => { if id == 0 { return false } },
+            .Spawn(tile) => {
+                // Ignore contact with the initial actor, but check both endpoints.
+                let filter = controller3d.Filter { mask: 0 }
+                if !valid_tile(tile) ||
+                    controller3d.inspect(start().actor.bounds, filter, [tile.body]) is .None {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+pub fn Recipe.encode(r: Recipe) -> Option<Vec<u8>> {
+    if !r.valid() { return .None }
+    let out: Vec<u8> = Vec.with_capacity(SCENE_HEADER + r.controls.len() + r.edits.len()*SPAWN_BYTES + 4)
+    out.append_copy(b"GSCN")
+    for word in [SCENE_FORMAT, SIMULATION, COURSE, r.controls.len().to_u32(), r.grace, r.edits.len().to_u32()] {
+        out.push_u32_le(word)
+    }
+    out.append_copy(r.controls)
+    for edit in r.edits.view_of() {
+        out.push_u32_le(edit.at)
+        match edit.change {
+            .Remove(id) => {
+                out.push_u32_le(0)
+                out.push_u32_le(id)
+            },
+            .Spawn(tile) => {
+                let b = tile.body
+                for word in [1u32, b.id, tile.kind, tile.index, b.filter.layer, b.filter.mask] {
+                    out.push_u32_le(word)
+                }
+                for v in [b.bounds.lo, b.bounds.hi, b.delta] {
+                    for n in [v.x, v.y, v.z] { out.push_u32_le(n.to_u32()) }
+                }
+            }
+        }
+    }
+    let crc = std.hash.crc32(out.view_of())
+    out.push_u32_le(crc)
+    .Some(move out)
+}
+
+priv fn read_point(mut src: std.bytes.Reader) -> Option<controller3d.V3> {
+    let x = src.u32_le()?.to_i32()
+    let y = src.u32_le()?.to_i32()
+    let z = src.u32_le()?.to_i32()
+    .Some(controller3d.V3 { x, y, z })
+}
+
+priv fn read_spawn(mut src: std.bytes.Reader, id: u32) -> Option<Tile> {
+    let kind = src.u32_le()?
+    let index = src.u32_le()?
+    let layer = src.u32_le()?
+    let mask = src.u32_le()?
+    let lo = read_point(mut src)?
+    let hi = read_point(mut src)?
+    let delta = read_point(mut src)?
+    let bounds = controller3d.Bounds { lo, hi }
+    let filter = controller3d.Filter { layer, mask }
+    let body = controller3d.Body { id, bounds, delta, filter, trigger: kind >= 2 }
+    .Some(Tile { body, kind, index })
+}
+
+pub fn Recipe.decode(bytes: [u8]) -> Option<Recipe> {
+    if bytes.len() < SCENE_HEADER + 4 || bytes.len() > RECIPE_LIMIT { return .None }
+    let end = bytes.len()-4
+    let src = std.bytes.Reader.new(bytes[..end])
+    if std.bytes.cmp(src.take(4)?, b"GSCN") != .Equal ||
+        src.u32_le()? != SCENE_FORMAT || src.u32_le()? != SIMULATION ||
+        src.u32_le()? != COURSE { return .None }
+    let count = src.u32_le()?.to_u64()
+    let grace = src.u32_le()?
+    let size = src.u32_le()?.to_u64()
+    if count > LIMIT || grace > 8 || size > EDIT_LIMIT ||
+        std.hash.crc32(bytes[..end]) != std.bytes.load_u32_le(bytes, end) { return .None }
+    let inputs = src.take(count)?
+    let edits: Vec<Edit> = Vec.with_capacity(size)
+    for _ in 0u64..size {
+        let at = src.u32_le()?
+        let tag = src.u32_le()?
+        let id = src.u32_le()?
+        let change: Change = match tag {
+            0 => .Remove(id),
+            1 => .Spawn(read_spawn(mut src, id)?),
+            _ => return .None
+        }
+        edits.push(Edit { at, change })
+    }
+    if src.remaining() != 0 { return .None }
+    let controls: Vec<u8> = Vec.with_capacity(count)
+    for bits in inputs { controls.push(bits) }
+    let recipe = Recipe { grace, controls: move controls, edits: move edits }
+    if !recipe.valid() { return .None }
+    .Some(move recipe)
+}

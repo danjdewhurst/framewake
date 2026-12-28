@@ -25,3 +25,35 @@ test "hold the lift on a fork and compare the same input while still riding" {
         assert (try command(["--hold-lift", "-1"])) is .Err(_)
     }
 }
+test "scene files preserve the edited deck and all controls on a rule retry" {
+    provide { std.sys.MemFs } {
+        let fall = command(["--record-scene", "12", "3"])?
+        std.sys.Fs.write("/held", fall)?
+        let trial = command(["--retry", "/held", "4"])?
+        assert trial == command(["--record-scene", "12", "4"])?
+        assert std.sys.Fs.read_regular_bounded("/held", gantry.RECIPE_LIMIT)? == fall
+        let result = command(["--inspect", "/held", "13"])?
+        let first = b"GSCN. Feet y=-3600. Deck 1 top y=-3600, next delta y=0."
+        assert std.bytes.cmp(result.view_of()[..first.len()], first) == .Equal
+        assert (try command(["--record-scene", "32", "4"])) is .Err(_)
+        assert (try command(["--record-scene", "0", "9"])) is .Err(_)
+        assert (try command(["--inspect", "/held", "93"])) is .Err(_)
+        fall[18] ^= 1
+        std.sys.Fs.write("/bad", fall)?
+        assert (try command(["--retry", "/bad", "4"])) is .Err(_)
+    }
+}
+test "a cell reusing the lift ID is labelled as a cell" {
+    provide { std.sys.MemFs } {
+        let .Some(r) = gantry.Recipe.held_lift(0, 3) else { assert false }
+        let reward = gantry.course(0)[15]
+        reward.body.id = 1
+        r.controls.truncate(1)
+        r.edits[1].change = .Spawn(reward)
+        let .Some(bytes) = r.encode() else { assert false }
+        std.sys.Fs.write("/cell", bytes)?
+        let result = command(["--inspect", "/cell", "1"])?
+        let first = b"GSCN. Feet y=-60. Cell 1 top y="
+        assert std.bytes.cmp(result.view_of()[..first.len()], first) == .Equal
+    }
+}

@@ -31,6 +31,7 @@ for package in ../../engine ../controller3d ../gantry headless; do
     mkdir "$work/ws/${package##*/}"
     cp "$package"/*.blood "$work/ws/${package##*/}/"
 done
+cp blood-lint.json "$work/ws/"
 # Use the scene store without the standalone benchmark's entry point or stdio.
 mkdir "$work/ws/scene3d"
 cp ../scene3d/{world,world_tests}.blood "$work/ws/scene3d/"
@@ -97,14 +98,18 @@ else
 fi
 
 # Keep measurement exports outside the two game builds.
-cp bench/stages.blood "$work/ws/gantry/"
+cp bench/{stages,observation,exchange}.blood "$work/ws/gantry/"
 cd "$work/ws/gantry"
 run blood check
 run blood lint
+if [[ $mode == --check ]]; then
+    run blood test --engine native --release
+fi
 run blood build gantry --release --emit cdylib -o "$bin/bench.so"
 run blood build gantry --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/bench.wasm"
 cd "$here"
 browser bench/stages.py "$bin/bench.so" "$bin/bench.wasm"
+browser bench/exchange.py "$bin"
 if [[ $mode == --bench ]]; then
     browser bench/measure.py "$bin/bench.so" "$bin/bench.wasm"
     browser bench/frames.py "$bin"
