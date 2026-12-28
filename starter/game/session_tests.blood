@@ -124,3 +124,78 @@ test "the flight file limit includes trailing JSON whitespace" {
     text.push(" ")
     assert Session.decode(text) is .None
 }
+
+test "indexed seeks match uninterrupted play at every boundary including the finish" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let .Some(reference) = Game.new() else { assert false; return }
+    for turn in 0u64..(FINISH+1) {
+        assert s.seek(turn) && s.current().same(reference)
+        if turn < FINISH { assert reference.step(demo(turn)) }
+    }
+    assert !s.seek(std.u64.MAX) && !s.step(Input {}) && s.current().same(reference)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn edit_at_checkpoint(mut s: Session) {
+    assert s.step(Input { up: true })
+    assert s.has_spare() && s.end() == 1080
+}
+
+test "a late first edit replaces the checkpoint and preserves both complete states and cursors" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let original = s.encode()
+    assert !s.discard_spare() && s.seek(1079)
+    let .Some(before) = s.current().checkpoint().resume() else { assert false; return }
+    let .Some(trial) = before.checkpoint().resume() else { assert false; return }
+    edit_at_checkpoint(mut s)
+    assert trial.step(Input { up: true }) && s.current().same(trial)
+    for t in 1080u64..1100 { assert s.step(demo(t)) && trial.step(demo(t)) }
+    assert s.seek(959) && s.seek(1100) && s.current().same(trial)
+    assert s.swap() && s.current().same(before) && s.encode() == original
+    assert s.seek(FINISH)
+    let .Some(win) = s.current().checkpoint().resume() else { assert false; return }
+    assert s.swap() && s.current().same(trial)
+    assert s.seek(1079) && s.current().same(before)
+    assert s.swap() && s.current().same(win)
+    assert s.discard_spare() && !s.swap() && s.ghost() is .None
+    assert s.current().same(win) && s.encode() == original
+    assert s.seek(1079)
+    edit_at_checkpoint(mut s)
+    assert s.swap() && s.current().same(before)
+}
+
+test "100 successive edits leave the first displaced flight intact" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let original = s.encode()
+    assert s.seek(719)
+    let .Some(before) = s.current().checkpoint().resume() else { assert false; return }
+    for i in 0u64..100 {
+        assert s.seek(719) && s.current().same(before)
+        let changed = Input { up: i%2 == 0, down: i%2 != 0 }
+        assert s.step(changed) && s.end() == 720
+        let .Some(reference) = before.checkpoint().resume() else { assert false; return }
+        assert reference.step(changed)
+        assert s.seek(720) && s.current().same(reference)
+        assert s.swap() && s.encode() == original && s.current().same(before)
+        assert s.swap() && s.current().same(reference)
+    }
+    assert s.swap() && s.discard_spare() && s.seek(FINISH)
+    assert s.encode() == original && s.current().status() == .Won
+}
+
+test "a malformed cached score cannot replace live state on seek or swap" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for t in 0u64..119 { assert s.step(demo(t)) }
+    // Inject a bad score only into the next checkpoint.
+    s.live.score = LIGHTS + 1
+    assert s.step(demo(119)) && s.step(demo(120))
+    assert s.seek(119) && s.replay_one()
+    let .Some(expected) = s.current().checkpoint().resume() else { assert false; return }
+    let original = s.encode()
+    assert !s.seek(121) && s.current().same(expected) && s.encode() == original
+    let change = Input { up: true }
+    assert s.step(change) && expected.step(change)
+    let trial = s.encode()
+    assert !s.swap() && s.has_spare() && s.current().same(expected)
+    assert s.encode() == trial && s.spare_tick == 120
+}

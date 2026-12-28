@@ -242,6 +242,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Sound effects](docs/cues.md) | Schedule effects by tick, mix stereo audio in blocks and report missed starts. |
 | [Desktop host](desktop/README.md) | Open an SDL2 window on Linux, read keyboard and focus changes, present RGBA pixels and queue stereo sound. |
 | [Schedule](engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
+| [Indexed replay](engine/replay.blood) | Store typed inputs and a game checkpoint every 120 ticks. [Firefly](starter/game/session.blood) can seek to a boundary by replaying at most 119 inputs. |
 | [World checkpoints](engine/checkpoint.blood) | Copy allocation state and entity data. Compare slots in stable order, independent of packed rows. |
 | [Game checkpoints](starter/README.md#restore-a-flight-in-memory) | Restore Firefly's world, actors, sensors, score and outcome together. Reject an invalid snapshot before changing the game. |
 | [Archives](engine/archive.blood) | Validates and loads a new timeline with explicit memory and replay limits. |
@@ -312,7 +313,6 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Seeking** — Use game checkpoints to seek through a long recording without always starting at spawn.
 - **Game events** — Stop at a contact in Firefly and inspect how it changed the flight.
 - **Rule changes** — Try an edited Blood movement rule on the same inputs from a selected boundary. Keep the original flight available if the new build fails.
 
