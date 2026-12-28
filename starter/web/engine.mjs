@@ -9,11 +9,19 @@ export async function createGame(wasm) {
     const id = api.fly_new()
     const frame = api.blood_alloc(AREA * 4, 16) >>> 0
     const scratch = api.blood_alloc(SAMPLE_RATE * 2, 16) >>> 0
-    if (!id || !frame || !scratch) throw new Error("Cannot start Firefly.")
+    const clock = api.blood_alloc(16, 16) >>> 0
+    if (!id || !frame || !scratch || !clock) throw new Error("Cannot start Firefly.")
+    const resetClock = () => new BigUint64Array(api.memory.buffer, clock, 2).fill(0n)
+    resetClock()
     const bytes = size => new Uint8Array(api.memory.buffer, scratch, size)
 
     return {
         get memoryBytes() { return api.memory.buffer.byteLength },
+        resetClock,
+        ticks(nanos) {
+            if (!Number.isSafeInteger(nanos) || nanos < 0) throw new RangeError("Invalid elapsed time.")
+            return api.fly_clock(clock, 2, BigInt(nanos))
+        },
         state() {
             if (!api.fly_state(id, scratch, 7)) throw new Error("Cannot read flight.")
             const [tick, end, score, status, spare, x, y] = new Uint32Array(api.memory.buffer, scratch, 7)
@@ -43,10 +51,11 @@ export async function createGame(wasm) {
             if (size <= 0) throw new Error("Cannot save flight.")
             return bytes(size).slice()
         },
-        paint(paused = false, pixels = new Uint8ClampedArray(AREA * 4)) {
+        paint(paused = false, pixels = new Uint8ClampedArray(AREA * 4), boxes = false, playback = false) {
             if (!(pixels instanceof Uint8ClampedArray || pixels instanceof Uint8Array) || pixels.length !== AREA * 4)
                 throw new RangeError("Expected a 384 × 216 RGBA frame.")
-            if (!api.fly_paint(id, frame, AREA, !!paused)) throw new Error("Cannot paint flight.")
+            const flags = (paused ? 1 : 0) | (boxes ? 2 : 0) | (playback ? 4 : 0)
+            if (!api.fly_paint(id, frame, AREA, flags)) throw new Error("Cannot paint flight.")
             Uint8Array.prototype.set.call(pixels, new Uint8Array(api.memory.buffer, frame, AREA * 4))
             return pixels
         },

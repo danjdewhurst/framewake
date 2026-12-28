@@ -48,4 +48,10 @@ starter/scene/hud.blood scene/hud.blood
 starter/scene/package.blood scene/package.blood
 starter/scene/paint.blood scene/paint.blood
 starter/scene/scene_tests.blood scene/scene_tests.blood
+starter/web/bridge.blood web/bridge.blood
+starter/web/engine.mjs web/engine.mjs
+starter/web/package.blood web/package.blood
+starter/web/parity.mjs web/parity.mjs
+starter/web/test.mjs web/test.mjs
+studio/bundle.mjs vendor/studio/bundle.mjs
 scaffold/workspace.in workspace.blood

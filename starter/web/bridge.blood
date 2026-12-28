@@ -76,10 +76,23 @@ pub fn state(id: u64, mut out: [u32]) -> bool {
 }
 
 @export("fly_paint")
-pub fn paint(id: u64, mut pixels: [u32], paused: bool) -> bool {
+pub fn paint(id: u64, mut pixels: [u32], flags: u32) -> bool {
     let s = std.hot.box_take<game.Session>(id)
     defer std.hot.box_put(id, move s)
-    scene.paint(s.current(), mut pixels, paused, s.has_spare())
+    scene.paint(s.current(), mut pixels, scene.Overlay {
+        paused: (flags & 1) != 0, boxes: (flags & 2) != 0, playback: (flags & 4) != 0,
+        spare: s.has_spare(), ghost: s.ghost()
+    })
+}
+
+@export("fly_clock")
+pub fn advance(mut carry: [u64], nanos: u64) -> i32 {
+    if carry.len() != 2 { return -1 }
+    let clock = framewake.Clock { debt: carry[0], fraction: carry[1] }
+    let count = clock.advance(nanos, 8)
+    carry[0] = clock.debt
+    carry[1] = clock.fraction
+    count.to_i32()
 }
 
 @export("fly_sound")
