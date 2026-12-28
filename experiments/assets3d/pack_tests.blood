@@ -78,3 +78,67 @@ test "capacity and hostile signed fields fail closed" {
     let huge = Vec.filled(47038,0i32)
     assert validate(huge) == 1
 }
+
+test "only entirely zeroed storage permits initial load" {
+    let candidate = fixture()
+    let live = Vec.filled(1094,0i32)
+    for i in [0u64,9,1079,1093] {
+        live[i] = 1
+        let before = live.clone()
+        assert replace(mut live,candidate) == 13 && live == before
+        live[i] = 0
+    }
+    assert replace(mut live,candidate) == 0
+    for length in [0i32,-1,1,1079,1095] {
+        live[1] = length
+        let before = live.clone()
+        assert replace(mut live,candidate) == 13 && live == before
+    }
+    live[1] = 1080
+    for i in [9u64,1079] {
+        live[i] = 0
+        let before = live.clone()
+        assert replace(mut live,candidate) == 13 && live == before
+        live[i] = candidate[i]
+    }
+}
+
+priv fn two_draws() -> Vec<i32> {
+    let single = fixture()
+    let pair = Vec.filled(1094,0i32)
+    for i in 0u64..1049 { pair[i] = single[i] }
+    // Both draws reference the same mesh after the enlarged draw table.
+    for i in 1035u64..1080 { pair[i+14] = single[i] }
+    pair[1] = 1094
+    pair[9] = 2
+    pair[1036] = 1063
+    pair[1049] = 20
+    pair[1050] = 1063
+    move pair
+}
+
+test "replacement preserves every authored draw ID and the complete live buffer on failure" {
+    let single = fixture()
+    let pair = two_draws()
+    assert validate(single) == 0 && validate(pair) == 0
+    let live = Vec.filled(1094,0i32)
+    assert replace(mut live,single) == 0
+    live[1093] = 123
+    let before = live.clone()
+    assert replace(mut live,pair) == 5 && live == before
+
+    let current = two_draws()
+    assert replace(mut current,single) == 5 && current == pair
+    let edit = two_draws()
+    edit[1049] = 21
+    assert validate(edit) == 0
+    assert replace(mut current,edit) == 5 && current == pair
+    edit[7] = 9000
+    assert validate(edit) == 0
+    assert replace(mut current,edit) == 5 && current == pair
+    edit[1049] = 20
+    assert replace(mut current,edit) == 14 && current == pair
+    edit[7] = 0
+    edit[1075] = 20000
+    assert replace(mut current,edit) == 0 && current == edit
+}

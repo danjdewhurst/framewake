@@ -87,15 +87,23 @@ pub fn validate(p: [i32]) -> i32 {
     0
 }
 
-// The caller owns two disjoint buffers. Zero length in the live header denotes initial load.
+// The caller owns two disjoint buffers. Only zeroed storage denotes initial load.
 // A trial starts with empty storage, keeping the original run and its collision box intact.
 @export("asset_replace")
 pub fn replace(mut live: [i32], candidate: [i32]) -> i32 {
     let error = validate(candidate)
     if error != 0 { return error }
     if live.len() < candidate.len() { return 12 }
-    if live[1] != 0 {
+    if live[1] == 0 {
+        for word in live { if word != 0 { return 13 } }
+    } else {
         if live[1] < 0 || live[1].to_u64() > live.len() || validate(live[..live[1].to_u64()]) != 0 { return 13 }
+        // Both tables are strictly sorted by ID. Mesh offsets can change.
+        if live[9] != candidate[9] { return 5 }
+        for j in 0u64..live[9].to_u64() {
+            let i = FIRST+14*j
+            if live[i] != candidate[i] { return 5 }
+        }
         for i in 2u64..9 { if live[i] != candidate[i] { return 14 } }
     }
     for i in 0u64..candidate.len() { live[i] = candidate[i] }
