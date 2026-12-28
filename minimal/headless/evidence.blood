@@ -51,18 +51,57 @@ priv fn compare(original: motetape.Tape, replay: motetape.Tape) -> str {
     move json
 }
 
-priv fn inspect(original: motetape.Tape, replay: motetape.Tape, text: str) -> str fails { Problem } {
+priv fn boundary(original: motetape.Tape, text: str) -> u64 fails { Problem } {
     let parsed: Option<u64> = try std.num.parse_u64(text)
     let .Some(i) = parsed else { fail Problem { message: "expected a nonnegative boundary" } }
     if i > original.end() { fail Problem { message: "boundary must be in 0..${original.end()} inclusive" } }
+    i
+}
+
+priv fn inspect(original: motetape.Tape, replay: motetape.Tape, text: str) -> str fails { Problem } {
+    let i = boundary(original, text)?
     // Input i advances boundary i to i + 1. A replay that won earlier has no state here.
     let json = "{\"boundary\":$i,\"original\":${state_json(original.at(i))},\"replay\":${state_json(replay.at(i))}"
     json.push(",\"input\":${input_json(original.input(i))},\"replay_input\":${input_json(replay.input(i))}}")
     move json
 }
 
+priv fn direction(name: str) -> mote.Input fails { Problem } {
+    match name {
+        "still" => mote.Input {},
+        "left" => mote.Input { left: true },
+        "right" => mote.Input { right: true },
+        "up" => mote.Input { up: true },
+        "down" => mote.Input { down: true },
+        "up-left" => mote.Input { up: true, left: true },
+        "up-right" => mote.Input { up: true, right: true },
+        "down-left" => mote.Input { down: true, left: true },
+        "down-right" => mote.Input { down: true, right: true },
+        _ => fail Problem { message: "expected still, left, right, up, down, up-left, up-right, down-left or down-right" }
+    }
+}
+
+priv fn retry(original: motetape.Tape, i: u64, inputs: [str]) -> Vec<u8> fails { Problem } {
+    let .Some(run) = original.branch(i)
+        else { fail Problem { message: "the current game cannot continue at boundary $i" } }
+    if inputs.len() > motetape.LIMIT - i { fail Problem { message: "retry exceeds ${motetape.LIMIT} ticks" } }
+    let state = run.current()
+    for name in inputs {
+        let input = direction(name)?
+        if state.won() || !state.step(input) || !run.record(input, state) {
+            fail Problem { message: "cannot apply input at boundary ${run.end()}" }
+        }
+    }
+    let .Some(bytes) = run.encode() else { fail Problem { message: "cannot record this retry in MOTR v1" } }
+    move bytes
+}
+
 priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 1 && args[0] == "--record" { return record()? }
+    if args.len() >= 4 && args[0] == "--retry" {
+        let original = load(args[1])?
+        return retry(original, boundary(original, args[2])?, args[3..])?
+    }
     if (args.len() == 2 && args[0] == "--compare") || (args.len() == 3 && args[0] == "--inspect") {
         let original = load(args[1])?
         let .Some(replay) = original.replay()
@@ -70,5 +109,5 @@ priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } 
         if args[0] == "--compare" { return std.bytes.of_str("${compare(original, replay)}\n") }
         return std.bytes.of_str("${inspect(original, replay, args[2])?}\n")
     }
-    fail Problem { message: "usage: demo [--record | --compare RUN.mote | --inspect RUN.mote BOUNDARY]" }
+    fail Problem { message: "usage: demo [--record | --compare RUN.mote | --inspect RUN.mote BOUNDARY | --retry RUN.mote BOUNDARY INPUT...]" }
 }

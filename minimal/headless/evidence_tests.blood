@@ -67,6 +67,43 @@ test "an earlier win leaves historical states inspectable beyond the replay" {
     }
 }
 
+test "retry keeps the prefix, replaces the suffix and leaves the original intact" {
+    provide { std.sys.MemFs } {
+        let original = record()?
+        std.sys.Fs.write("/demo", original)?
+        let at = mote.DEMO_TICKS - 1
+        assert evidence(["--retry", "/demo", "$at", "right"])? == original
+        let bytes = evidence(["--retry", "/demo", "$at", "still", "right"])?
+        let .Some(run) = motetape.Tape.decode(bytes) else { assert false; return }
+        assert run.end() == at + 2 && run.current().won()
+        for i in 0u64..at { assert run.input(i) == .Some(mote.demo(i)) }
+        assert run.input(at) == .Some(mote.Input {})
+        assert run.input(at + 1) == .Some(mote.Input { right: true })
+        let fresh = evidence(["--retry", "/demo", "0", "up-right", "down-left"])?
+        let .Some(other) = motetape.Tape.decode(fresh) else { assert false; return }
+        assert other.end() == 2 && other.current().position == mote.start().position
+        assert other.input(0) == .Some(mote.Input { up: true, right: true })
+        assert other.input(1) == .Some(mote.Input { down: true, left: true })
+        assert std.sys.Fs.read_regular_bounded("/demo", motetape.MAX_BYTES)? == original
+    }
+}
+
+test "invalid retries never emit a partial recording" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("/demo", record()?)?
+        let end = mote.DEMO_TICKS
+        for i in ["-1", "1.5", "$end", "${end + 1}", "18446744073709551616"] {
+            assert (try evidence(["--retry", "/demo", i.clone(), "right"])) is .Err(_)
+        }
+        assert (try evidence(["--retry", "/demo", "0"])) is .Err(_)
+        assert (try evidence(["--retry", "/demo", "0", "up", "sideways"])) is .Err(_)
+        for arg in ["--retry", "/demo", "${end - 1}", "right", "still"] { std.sys.Env.Test.push_arg(arg) }
+        assert main() == 1
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("cannot apply input")
+    }
+}
+
 test "matching shared boundaries alone do not imply equality" {
     let short = motetape.Tape.new()
     let long = motetape.Tape.new()
