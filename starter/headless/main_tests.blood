@@ -1,0 +1,38 @@
+namespace headless
+
+test "the offline example changes the first climb and replays a win" {
+    let report = example()?
+    assert report.contains("tick 144, Status.Lost, score 1/12")
+    assert report.contains("tick 1200, Status.Won, score 12/12")
+    assert report.contains("First difference at tick 91.")
+}
+
+test "inspect validates the entire flight before selecting a tick" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/demo", command(["--demo"])?)?
+        assert command(["--inspect", "/demo", "0"])?.contains("tick 0, Status.Playing, score 0/12")
+        assert command(["--inspect", "/demo", "91"])?.contains("firefly at (64, 102)")
+        assert command(["--inspect", "/demo"])?.contains("tick 1200, Status.Won")
+        for tick in ["-1", "1201", "91x"] {
+            assert (try command(["--inspect", "/demo", tick.clone()])) is .Err(_)
+        }
+        std.sys.write_text("/bad", r#"{"firefly":1,"inputs":"..?"}"#)?
+        assert (try command(["--inspect", "/bad", "0"])) is .Err(_)
+        assert (try command(["--compare", "/demo", "/bad"])) is .Err(_)
+        assert (try command(["--inspect", "/missing"])) is .Err(_)
+    }
+}
+
+test "compare detects a transient change and ignores equivalent controls" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", r#"{"firefly":1,"inputs":"..."}"#)?
+        std.sys.write_text("/b", r#"{"firefly":1,"inputs":"BUD"}"#)?
+        assert command(["--inspect", "/a"])? == command(["--inspect", "/b"])?
+        let diff = command(["--compare", "/a", "/b"])?
+        assert diff.contains("ticks 0 through 2. First difference at tick 2.")
+        std.sys.write_text("/short", r#"{"firefly":1,"inputs":"B"}"#)?
+        let equal = command(["--compare", "/a", "/short"])?
+        assert equal.contains("ticks 0 through 1. No difference in that interval.")
+        assert equal.contains("Flights end at ticks 3 and 1.")
+    }
+}

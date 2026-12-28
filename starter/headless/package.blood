@@ -1,0 +1,6 @@
+Package {
+    name: "headless"
+    entry: "headless.main"
+    deps: [Dep { name: "game" }]
+    caps: [.Env, .Fs, .Stdio]
+}
