@@ -1,0 +1,91 @@
+# Gantry art
+
+This experiment builds a single triangle stream from a supplied presentation
+snapshot. It has no simulation, file, network or clock dependencies. Geometry
+and animation come from Blood 0.0.25. Both hosts use the same shader sources.
+
+## Build in isolation
+
+From this directory, copy the package outside the main Blood workspace.
+
+```sh
+set -eu
+export BLOOD_OFFLINE=1 BLOOD_THREADS=2 BLOOD_JOBS=2
+export BLOOD_WASM_LD="$(command -v wasm-ld)"
+work=$(mktemp -d)
+mkdir "$work/gantryart"
+cp *.blood "$work/gantryart/"
+cd "$work/gantryart"
+blood check
+blood lint
+blood test gantryart --engine native --dev
+blood test gantryart --engine native --release
+blood build gantryart --release --emit cdylib --emit-header "$work/art.h" -o "$work/art.so"
+blood build gantryart --release --target wasm32-unknown-unknown --emit cdylib -o "$work/art.wasm"
+```
+
+## Snapshot
+
+Call `art_frame(state,24,tiles,207,camera,4,out,655392)`. Pass a separate
+pointer and element count for each slice. Allocate the output once. The
+return value is the vertex count. Discard the output on zero, which indicates
+an invalid slice length, invalid camera or insufficient geometry capacity.
+
+All positions are signed integers at 36,000 units per metre. Y points up.
+The 24 signed 32-bit state words are as follows.
+
+| Offset | Meaning |
+| --- | --- |
+| 0–3 | 60 Hz tick, cell mask, status, facing bits |
+| 4–9 | Courier minimum XYZ, maximum XYZ |
+| 10–13 | Ghost visibility, minimum XYZ |
+| 14–15 | Collision display, support ID or zero |
+| 16–18 | Contact normal XYZ |
+| 19–21 | Velocity XYZ in units per tick |
+| 22–23 | Ghost facing bits, reserved |
+
+Facing bits 1, 2, 4 and 8 point along +X, −X, −Z and +Z. Bit 32 selects
+the running cadence. With no direction the courier stands facing +X.
+
+Supply 23 records of nine signed 32-bit words in route order. Each record
+holds ID, kind, cell index, minimum XYZ and maximum XYZ. Kinds 0–4 are fixed
+deck, moving deck, power cell, vent and gate. The numbered deck arrows use
+the next deck's centre. Supports below collision boxes and distant buildings
+are scenery. Collision diagnostics trace the supplied boxes and use depth
+testing, including for the normal and velocity arrows.
+
+Use four floats for yaw, pitch, distance and width divided by height.
+Start with `[0.28, 0.40, 7.5, aspect]`. Angles are radians. Zero yaw looks
+along +X. Positive yaw moves the eye toward +Z. Positive pitch looks down.
+The camera steepens its downward angle when the feet drop below −1 m.
+Try `[2.0, -0.46, 8, aspect]` to inspect the lift edge at tick 32.
+
+## Draw
+
+The first 32 floats are uniforms.
+
+| Offset | Uniform | Value |
+| --- | --- | --- |
+| 0 | uVP | Column-major view-projection matrix |
+| 16 | uData[0] | Eye XYZ and animation time in seconds |
+| 20 | uData[1] | Feet XYZ and status |
+| 24 | uData[2] | Forward XYZ and projection scale |
+| 28 | uData[3] | Right XYZ and aspect ratio |
+
+The remaining space holds up to 65,536 unindexed vertices. Use a 40-byte
+stride with attributes 0–3 at byte offsets 0, 12, 24 and 36. Read three
+floats each for position, normal and colour, then one for material. The
+vertex shader interprets these slots specially for sky, deck and glow quads.
+
+For desktop OpenGL, prepend `#version 330 core` and a newline to each
+shader. Upload one matrix without transposing and four consecutive vec4s.
+Enable depth writes, LESS and blending with ONE and ONE_MINUS_SRC_ALPHA.
+Disable face culling. Clear colour and depth (1.0) and submit one TRIANGLES
+draw. The sky follows opaque geometry. Cell halos add light after the sky.
+Deck shading approximates contact and cast shadows for the player only.
+
+For WebGL2, pass the raw shader strings to
+`createRenderer(canvas, vertexSource, fragmentSource)` from `viewer.mjs`.
+Call `draw(float32Array, vertexCount)` with the uniforms and vertices together.
+The caller sets the canvas dimensions and owns context recovery. Call
+`destroy()` when done.

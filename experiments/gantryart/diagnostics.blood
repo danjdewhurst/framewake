@@ -1,0 +1,34 @@
+namespace gantryart
+
+pub fn Pen.bounds(mut p: Pen, mut out: [f32], lo: V, hi: V, tint: u32) {
+    p.reset(v(0.0,0.0,0.0))
+    p.mat = 2
+    for x in [lo.x,hi.x] {
+        for y in [lo.y,hi.y] {
+            p.beam(mut out,v(x,y,lo.z),v(x,y,hi.z),0.031,tint)
+        }
+        for z in [lo.z,hi.z] {
+            p.beam(mut out,v(x,lo.y,z),v(x,hi.y,z),0.031,tint)
+        }
+    }
+    for z in [lo.z,hi.z] {
+        for y in [lo.y,hi.y] {
+            p.beam(mut out,v(lo.x,y,z),v(hi.x,y,z),0.031,tint)
+        }
+    }
+}
+pub fn Pen.arrow(mut p: Pen, mut out: [f32], delta: V, tint: u32) {
+    if delta.dot(delta) < 0.01 { return }
+    let wing = delta.unit().cross(v(1.0,0.0,0.0))
+    if wing.dot(wing) < 0.1 { wing = v(0.0,1.0,0.0) }
+    p.beam(mut out,v(0.0,0.0,0.0),delta,0.04,tint)
+    for s in [-0.12f64,0.12] {
+        p.beam(mut out,delta,delta.sub(delta.unit().mul(0.22)).add(wing.mul(s)),0.05,tint)
+    }
+}
+pub fn Pen.vectors(mut p: Pen, mut out: [f32], state: [i32], centre: V) {
+    p.reset(centre)
+    p.mat = 2
+    p.arrow(mut out,point(state,16).mul(54000.0),0xff9532)
+    p.arrow(mut out,point(state,19).mul(19.0),0xdfff26)
+}

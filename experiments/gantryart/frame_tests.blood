@@ -1,0 +1,59 @@
+namespace gantryart
+
+priv fn sample() -> [i32; 207] {
+    let tiles = [0i32; 207]
+    for i in 0u64..23 {
+        let k = i*9
+        let x = i.to_i32()*324000
+        tiles[k] = i.to_i32()+1
+        tiles[k+1] = if i == 0 { 1 } else if i < 15 { 0 } else if i < 20 { 2 } else if i < 22 { 3 } else { 4 }
+        tiles[k+2] = i.to_i32()-15
+        tiles[k+3] = x-108000
+        tiles[k+4] = -18000
+        tiles[k+5] = -90000
+        tiles[k+6] = x+108000
+        tiles[k+8] = 90000
+    }
+    tiles
+}
+
+test "reject short slices and invalid projection before writing a frame" {
+    let state = [0i32;24]
+    let tiles = sample()
+    let out = Vec.filled(WORDS,17.0f32)
+    let camera = [0.28f32,0.4,7.5,1.6]
+    assert art_frame(state[..23],tiles,camera,mut out) == 0
+    assert art_frame(state,tiles[..206],camera,mut out) == 0
+    assert art_frame(state,tiles,camera[..3],mut out) == 0
+    assert art_frame(state,tiles,camera,mut out[..WORDS-1]) == 0
+    camera[3] = 0.0
+    assert art_frame(state,tiles,camera,mut out) == 0
+    assert out[0] == 17.0 && out[32] == 17.0
+}
+
+test "orbit, collection, ghost and diagnostics use bounded scratch space" {
+    let state = [0i32,0,0,0,-10800,0,-10800,10800,64800,10800,0,0,0,0,0,1,0,1,0,2700,0,0,1,0]
+    let tiles = sample()
+    let camera = [0.28f32,0.4,7.5,1.6]
+    let out = Vec.filled(WORDS+1,17.0f32)
+    let n = art_frame(state,tiles,camera,mut out)
+    assert n > 0 && n%3 == 0 && n <= 65536
+    assert out[17] > 0.95 && out[20] == 0.0 && out[31] == camera[3]
+    assert out[32+n.to_u64()*10-1] == 5.0
+    state[1] = 31
+    let collected = art_frame(state,tiles,camera,mut out)
+    assert collected > 0 && collected < n
+    assert out[32+collected.to_u64()*10-1] == 1.0
+    state[10] = 1
+    state[13] = 54000
+    let ghost = art_frame(state,tiles,camera,mut out)
+    assert ghost > collected
+    state[14] = 1
+    assert art_frame(state,tiles,camera,mut out) > ghost
+    camera[1] = -0.45
+    camera[3] = 0.56
+    let under = art_frame(state,tiles,camera,mut out)
+    assert under > 0 && under%3 == 0 && out[17] < 0.0
+    for i in 0u64..32+under.to_u64()*10 { assert out[i].is_finite() }
+    assert out[WORDS] == 17.0
+}

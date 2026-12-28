@@ -1,0 +1,102 @@
+namespace gantryart
+
+@derive(Copy)
+pub struct V { x: f64, y: f64, z: f64 }
+pub fn v(x: f64, y: f64, z: f64) -> V { V { x,y,z } }
+pub fn V.add(a: V, b: V) -> V { v(a.x+b.x,a.y+b.y,a.z+b.z) }
+pub fn V.sub(a: V, b: V) -> V { v(a.x-b.x,a.y-b.y,a.z-b.z) }
+pub fn V.mul(a: V, k: f64) -> V { v(a.x*k,a.y*k,a.z*k) }
+pub fn V.dot(a: V, b: V) -> f64 { a.x*b.x+a.y*b.y+a.z*b.z }
+pub fn V.cross(a: V, b: V) -> V {
+    v(a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x)
+}
+pub fn V.unit(a: V) -> V { a.mul(1.0/std.num.max(0.000001,a.dot(a).sqrt())) }
+pub fn rgb(c: u32) -> V {
+    v((c>>16).to_f64(),((c>>8)&255).to_f64(),(c&255).to_f64()).mul(1.0/255.0)
+}
+
+pub const WORDS: u64 = 32+65536*10
+
+// Local X is forward, local Z is right. A single cursor covers the whole draw.
+pub struct Pen {
+    at: u64 = 32
+    eye: V
+    forward: V
+    base: V
+    axis: V
+    mat: i32 = 0
+}
+pub fn Pen.turn(mut p: Pen, centre: V, forward: V) {
+    p.base = centre
+    p.axis = forward
+}
+pub fn Pen.reset(mut p: Pen, centre: V) {
+    p.turn(centre,v(1.0,0.0,0.0))
+    p.mat = 0
+}
+pub fn Pen.rotate(p: Pen, a: V) -> V {
+    v(p.axis.x*a.x-p.axis.z*a.z,a.y,p.axis.z*a.x+p.axis.x*a.z)
+}
+pub fn vector(mut out: [f32], i: u64, xyz: V, w: f64) {
+    out[i] = xyz.x.to_f32()
+    out[i+1] = xyz.y.to_f32()
+    out[i+2] = xyz.z.to_f32()
+    out[i+3] = w.to_f32()
+}
+pub fn vertex(mut out: [f32], i: u64, a: V, n: V, colour: V, mat: i32) {
+    out[i] = a.x.to_f32()
+    out[i+1] = a.y.to_f32()
+    out[i+2] = a.z.to_f32()
+    out[i+3] = n.x.to_f32()
+    out[i+4] = n.y.to_f32()
+    out[i+5] = n.z.to_f32()
+    vector(mut out,i+6,colour,mat.to_f64())
+}
+pub fn Pen.quad(mut p: Pen, mut out: [f32], a: V, b: V, c: V, d: V, n: V, colour: V) {
+    let i = p.at
+    p.at += 60
+    if p.at > WORDS { return }
+    vertex(mut out,i,a,n,colour,p.mat)
+    vertex(mut out,i+10,b,n,colour,p.mat)
+    vertex(mut out,i+20,c,n,colour,p.mat)
+    vertex(mut out,i+30,a,n,colour,p.mat)
+    vertex(mut out,i+40,c,n,colour,p.mat)
+    vertex(mut out,i+50,d,n,colour,p.mat)
+}
+pub fn Pen.solid(mut p: Pen, mut out: [f32], centre: V, x: V, y: V, z: V, tint: u32) {
+    // Project the half-extents on the view axis before writing 36 vertices.
+    let depth = p.forward.dot(centre.sub(p.eye))
+    if depth < 0.08 {
+        let reach = p.forward.dot(x).abs()+p.forward.dot(y).abs()+p.forward.dot(z).abs()
+        if depth+reach*0.5 < 0.08 { return }
+    }
+    let col = rgb(tint)
+    let a = centre.sub(x.add(y).add(z).mul(0.5))
+    let b = a.add(x)
+    let c = b.add(z)
+    let d = a.add(z)
+    let e = a.add(y)
+    let f = b.add(y)
+    let g = c.add(y)
+    let h = d.add(y)
+    p.quad(mut out,e,h,g,f,y,col)
+    p.quad(mut out,a,b,c,d,y.mul(-1.0),col)
+    p.quad(mut out,a,e,f,b,z.mul(-1.0),col)
+    p.quad(mut out,d,c,g,h,z,col)
+    p.quad(mut out,b,f,g,c,x,col)
+    p.quad(mut out,a,d,h,e,x.mul(-1.0),col)
+}
+pub fn Pen.block(mut p: Pen, mut out: [f32], pos: V, size: V, tint: u32) {
+    let centre = p.base.add(p.rotate(pos))
+    let x = p.axis.mul(size.x)
+    let z = v(-p.axis.z,0.0,p.axis.x).mul(size.z)
+    p.solid(mut out,centre,x,v(0.0,size.y,0.0),z,tint)
+}
+pub fn Pen.beam(mut p: Pen, mut out: [f32], start: V, end: V, width: f64, tint: u32) {
+    let dir = p.rotate(end.sub(start))
+    let ref = if dir.x == 0.0 && dir.z == 0.0 { v(0.0,0.0,1.0) } else { v(0.0,1.0,0.0) }
+    let side = dir.cross(ref).unit().mul(width)
+    let up = side.cross(dir).unit().mul(width)
+    let centre = p.base.add(p.rotate(start.add(end).mul(0.5)))
+    p.solid(mut out,centre,dir,up,side,tint)
+}
