@@ -192,6 +192,7 @@ Keep the previous route before replacing it. Both operations and
 
 Build the page first. For the native comparison install Clang. For the
 browser test install Chrome, Python 3 and the Playwright Python package.
+The test fixtures use `node:zlib` CRC32 support. Node.js 24 includes it.
 
 ```sh
 blood check postweb

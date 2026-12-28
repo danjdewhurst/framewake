@@ -107,6 +107,40 @@ Trial** replaces both sides and clears edit history.
 Choose **Save → Offline workshop** to keep both runs in a separate HTML
 file. Rebuilding replaces the generated page.
 
+## Swap the art and sound
+
+After building `target/post` and the browser module, try another pack.
+Keep the files from the earlier exercises. Dusk gives the courier a
+plum cap and softens all five effects. Both routes keep the same inputs
+and movement rules.
+
+```sh
+target/post pack dusk > "${route:?}/dusk.wpap"
+target/post check-assets "$route/dusk.wpap"
+target/post --assets "$route/dusk.wpap" frame "$route/jump.fwpr" 52 > "${route:?}/dusk.png"
+node windpost/web/build.mjs "$route/dusk.html" "$route/dusk.wpap"
+```
+
+Open `dusk.html` directly. To use the same pack on Linux, run
+`target/windpost-player --assets "$route/dusk.wpap" --route "$route/jump.fwpr"`.
+Omit the pack to return to the original look and sound.
+
+To make your own pack, export the sheet and one sound. Edit either file
+before the last two commands. Always redirect into a new file. A shell
+can erase an existing file before the command runs.
+
+```sh
+target/post atlas "$route/dusk.wpap" > "${route:?}/sheet.png"
+target/post effect "$route/dusk.wpap" jump > "${route:?}/jump.wav"
+target/post set-atlas "$route/dusk.wpap" "$route/sheet.png" > "${route:?}/art.wpap"
+target/post set-effect "$route/art.wpap" jump "$route/jump.wav" > "${route:?}/mine.wpap"
+```
+
+Keep the 240 × 24 sheet in ten 24 × 24 cells. Use a noninterlaced RGB8
+or RGBA8 PNG without tRNS. Effects named `jump`, `stamp`, `fall`,
+`delivery` and `tile` take mono 48 kHz PCM16 WAV files with 1 to 24,960
+samples. Limit each PNG or WAV to 1 MiB.
+
 ## Change the game
 
 - Edit the islands in `windpost/game/islands.blood`.
@@ -135,13 +169,14 @@ On other hosts, select the portable packages. Blood 0.0.25 also runs
 tests of dependent packages, so filter the native tests by namespace.
 
 ```sh
-blood check framewake draw sound windpost post postscene postweb
-blood lint framewake draw sound windpost post postscene postweb
-blood test --engine native --release -k framewake. -k draw. -k sound. -k windpost. -k post. -k postscene. -k postweb.
+blood check framewake draw sound assets windpost post postscene postweb
+blood lint framewake draw sound assets windpost post postscene postweb
+blood test --engine native --release -k framewake. -k draw. -k sound. -k assets. -k windpost. -k post. -k postscene. -k postweb.
 ```
 
 After building both `target/post` and the browser workshop, check the
 WebAssembly game, the saved page and agreement with the native game.
+Use Node.js 24 or another version with `node:zlib` CRC32 support.
 
 ```sh
 node windpost/web/test.mjs

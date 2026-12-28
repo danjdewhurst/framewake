@@ -75,8 +75,9 @@ Put the template option after the destination. An unknown name or extra
 argument fails before the CLI creates a directory. Building any project
 needs Blood 0.0.25 and Clang. See the generated README for desktop
 requirements and instructions to build a single offline HTML file.
-The [Windpost guide](windpost.md) explains how to edit the route and
-compare the results.
+The [Windpost guide](windpost.md) explains how to edit the route,
+compare the results and swap the courier sheet and effects. The project
+includes the shared Blood asset package. Use Node.js 24 for its web tests.
 
 Use a UTF-8 destination under an existing trusted parent. Keep
 that parent stable during creation. The CLI creates a private directory
