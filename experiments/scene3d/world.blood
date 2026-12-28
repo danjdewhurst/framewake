@@ -1,0 +1,241 @@
+namespace scene3d
+
+pub const UNITS_PER_METRE: i32 = 36000
+pub const TICKS_PER_SECOND: u32 = 60
+priv const LIMIT: i64 = 1800000000
+
+@derive(Copy, Eq)
+pub struct Point { pub x: i32 = 0, pub y: i32 = 0, pub z: i32 = 0 }
+
+priv fn axis(a: i32, b: i32) -> Option<i32> {
+    let v = a.to_i64() + b.to_i64()
+    if v < -LIMIT || v > LIMIT { return .None }
+    .Some(v.to_i32())
+}
+
+pub fn Point.offset(p: Point, delta: Point) -> Option<Point> {
+    let .Some(x) = axis(p.x, delta.x) else { return .None }
+    let .Some(y) = axis(p.y, delta.y) else { return .None }
+    let .Some(z) = axis(p.z, delta.z) else { return .None }
+    .Some(Point { x, y, z })
+}
+
+@derive(Copy, Eq)
+pub struct Authored { pub id: u32 }
+
+@derive(Copy, Eq)
+pub enum Origin {
+    Placed(Authored)
+    Spawned { source: Authored, tick: u64, ordinal: u32 }
+}
+
+// A recording key survives a fork. A handle never does.
+@derive(Copy, Eq)
+pub struct Recording { pub birth_run: u64, pub serial: u64 }
+
+@derive(Copy, Eq)
+struct Key { slot: u64, generation: u64 }
+
+@derive(Copy, Eq)
+pub struct Handle { priv run: u64, priv key: Key }
+
+@derive(Copy, Eq)
+pub struct Body {
+    pub origin: Origin
+    pub position: Point
+    pub platform: bool = false
+}
+
+@derive(Eq)
+struct Row { key: Key, recording: Recording, body: Body, support: Option<Key> = .None }
+
+@derive(Copy)
+struct Slot { generation: u64, row: u64 }
+
+pub struct World {
+    priv run: u64
+    priv limit: u64
+    priv serial: u64 = 0
+    priv slots: Vec<Slot>
+    priv rows: Vec<Row>
+    priv free: Vec<u64>
+}
+
+// The owner issues a fresh, nonzero run number for every world and restore.
+pub fn World.new(run: u64, capacity: u64) -> World {
+    assert run != 0
+    World {
+        run, limit: capacity
+        slots: Vec.with_capacity(capacity)
+        rows: Vec.with_capacity(capacity)
+        free: Vec.with_capacity(capacity)
+    }
+}
+
+pub fn World.len(w: World) -> u64 { w.rows.len() }
+pub fn World.capacity(w: World) -> u64 { w.limit }
+
+// Enumerate 0..capacity in slot order. Vacant and retired slots are absent.
+pub fn World.at_slot(w: World, slot: u64) -> Option<Handle> {
+    if slot >= w.slots.len() || w.slots[slot].row == w.limit { return .None }
+    .Some(Handle { run: w.run, key: Key { slot, generation: w.slots[slot].generation } })
+}
+
+fn World.locate(w: World, h: Handle) -> Option<u64> {
+    if h.run != w.run || h.key.slot >= w.slots.len() { return .None }
+    let s = w.slots[h.key.slot]
+    if s.generation != h.key.generation || s.row == w.limit { return .None }
+    .Some(s.row)
+}
+
+pub fn World.body(w: World, h: Handle) -> Option<Body> {
+    let .Some(i) = w.locate(h) else { return .None }
+    .Some(w.rows[i].body)
+}
+
+pub fn World.recording(w: World, h: Handle) -> Option<Recording> {
+    let .Some(i) = w.locate(h) else { return .None }
+    .Some(w.rows[i].recording)
+}
+
+pub fn World.resolve(w: World, id: Recording) -> Option<Handle> {
+    for r in w.rows {
+        if r.recording == id { return .Some(Handle { run: w.run, key: r.key }) }
+    }
+    .None
+}
+
+pub fn World.placed(w: World, id: Authored) -> Option<Handle> {
+    for r in w.rows {
+        if r.body.origin == .Placed(id) { return .Some(Handle { run: w.run, key: r.key }) }
+    }
+    .None
+}
+
+pub fn World.spawn(mut w: World, body: Body) -> Option<Handle> {
+    if w.serial == std.u64.MAX || body.position.offset(Point {}) is .None { return .None }
+    match body.origin {
+        .Placed(id) => { if id.id == 0 || w.placed(id) is .Some(_) { return .None } },
+        .Spawned { source, .. } => { if source.id == 0 { return .None } }
+    }
+    let slot = w.free.pop() ?? w.slots.len()
+    if slot == w.limit { return .None }
+    if slot == w.slots.len() { w.slots.push(Slot { generation: 1, row: w.limit }) }
+    let key = Key { slot, generation: w.slots[slot].generation }
+    w.slots[slot].row = w.rows.len()
+    w.serial += 1
+    let recording = Recording { birth_run: w.run, serial: w.serial }
+    w.rows.push(Row { key, recording, body })
+    .Some(Handle { run: w.run, key })
+}
+
+pub fn World.despawn(mut w: World, h: Handle) -> bool {
+    let .Some(i) = w.locate(h) else { return false }
+    let last = w.rows.pop() ?? return false
+    if i < w.rows.len() {
+        w.slots[last.key.slot].row = i
+        w.rows[i] = move last
+    }
+    w.slots[h.key.slot].row = w.limit
+    if h.key.generation < std.u64.MAX {
+        w.slots[h.key.slot].generation += 1
+        w.free.push(h.key.slot)
+    }
+    true
+}
+
+pub fn World.set_support(mut w: World, rider: Handle, platform: Option<Handle>) -> bool {
+    let .Some(i) = w.locate(rider) else { return false }
+    if w.rows[i].body.platform { return false }
+    if platform is .Some(h) {
+        let .Some(b) = w.body(h) else { return false }
+        if !b.platform { return false }
+        w.rows[i].support = .Some(h.key)
+    } else { w.rows[i].support = .None }
+    true
+}
+
+// A removed support becomes absent immediately, even after slot reuse.
+pub fn World.support(w: World, rider: Handle) -> Option<Handle> {
+    let .Some(i) = w.locate(rider) else { return .None }
+    let .Some(key) = w.rows[i].support else { return .None }
+    let h = Handle { run: w.run, key }
+    if w.locate(h) is .None { return .None }
+    .Some(h)
+}
+
+// Validate all riders before moving any. Each body receives the same delta once.
+pub fn World.translate(mut w: World, h: Handle, delta: Point) -> bool {
+    let .Some(i) = w.locate(h) else { return false }
+    let .Some(next) = w.rows[i].body.position.offset(delta) else { return false }
+    if w.rows[i].body.platform {
+        for r in w.rows {
+            if r.support == .Some(h.key) && r.body.position.offset(delta) is .None { return false }
+        }
+        for r in mut w.rows {
+            if r.support == .Some(h.key) {
+                r.body.position = r.body.position.offset(delta) ?? r.body.position
+            }
+        }
+    }
+    w.rows[i].body.position = next
+    true
+}
+
+pub struct Checkpoint { priv state: World, priv ready: bool = false }
+
+pub fn Checkpoint.new(capacity: u64) -> Checkpoint {
+    Checkpoint { state: World.new(1, capacity) }
+}
+
+fn World.copy_from(mut dst: World, src: World) {
+    dst.serial = src.serial
+    dst.slots.clear()
+    dst.rows.clear()
+    dst.free.clear()
+    dst.slots.append_copy(src.slots)
+    for r in src.rows { dst.rows.push(r.clone()) }
+    dst.free.append_copy(src.free)
+}
+
+pub fn Checkpoint.capture(mut c: Checkpoint, w: World) -> bool {
+    if c.state.limit != w.limit { return false }
+    c.ready = true
+    c.state.run = w.run
+    c.state.copy_from(w)
+    true
+}
+
+pub fn Checkpoint.restore(c: Checkpoint, mut dst: World, run: u64) -> bool {
+    if !c.ready || dst.limit != c.state.limit { return false }
+    // Never revive an old handle by rolling a destination back to its former run.
+    if run <= dst.run || run <= c.state.run { return false }
+    dst.run = run
+    dst.copy_from(c.state)
+    true
+}
+
+pub fn World.equivalent(a: World, b: World) -> bool {
+    if a.limit != b.limit || a.serial != b.serial || a.slots.len() != b.slots.len() || a.free != b.free { return false }
+    for i in 0u64..a.slots.len() {
+        let x = a.slots[i]
+        let y = b.slots[i]
+        if x.generation != y.generation || (x.row == a.limit) != (y.row == b.limit) { return false }
+        if x.row != a.limit && a.rows[x.row] != b.rows[y.row] { return false }
+    }
+    true
+}
+
+// Report the evidence for a comparison. Matching an authored location
+// after a respawn is weaker than finding the original recording.
+@derive(Copy, Eq)
+pub enum Match { SameBirth(Handle), SamePlacement(Handle), Missing }
+
+pub fn World.inspect(w: World, source: World, h: Handle) -> Match {
+    let i = source.locate(h) ?? return .Missing
+    if w.resolve(source.rows[i].recording) is .Some(found) { return .SameBirth(found) }
+    if source.rows[i].body.origin is .Placed(id) {
+        if w.placed(id) is .Some(other) { return .SamePlacement(other) }
+    }
+    .Missing
+}
