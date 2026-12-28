@@ -44,28 +44,55 @@ static void events(void) {
     assert(fw_poll() == 0);
 }
 
+// Read the completed software back buffer just before SDL presents it.
+static void (*present)(void *);
+static int expected_scale;
+static void check_frame(void *r) {
+    int (*read_pixels)(void *, const void *, U, void *, int) = dlsym(lib, "SDL_RenderReadPixels");
+    int w = width * expected_scale + 24, h = height * expected_scale + 12;
+    const int area[] = {0, 0, w, h};
+    U *frame = calloc((size_t)w * (size_t)h, sizeof(U));
+    assert(frame && read_pixels && read_pixels(r, area, ABGR8888, frame, w * 4) == 0);
+    for (int y = 0; y < h; ++y) {
+        for (int x = 0; x < w; ++x) {
+            U expected = 0;
+            if (x >= 12 && x < w - 12 && y >= 6 && y < h - 6) {
+                expected = pixels[(y - 6) / expected_scale * width + (x - 12) / expected_scale];
+            }
+            assert((frame[y*w+x] & 0xffffff) == (expected & 0xffffff));
+        }
+    }
+    free(frame);
+    present(r);
+}
+
 static void resize(int w, int h) {
     void (*set_size)(void *, int, int) = dlsym(lib, "SDL_SetWindowSize");
     int (*output_size)(void *, int *, int *) = dlsym(lib, "SDL_GetRendererOutputSize");
     void (*get_scale)(void *, float *, float *) = dlsym(lib, "SDL_RenderGetScale");
     assert(set_size && output_size && get_scale);
     const size_t n = (size_t)w * (size_t)h;
+    for (size_t i = 0; i < n; ++i) pixels[i] = 0xff000000u | (U)(i + 1);
+    present = RenderPresent;
+    RenderPresent = check_frame;
     for (int scale = 1; scale <= 3; ++scale) {
         // Leave spare pixels on both axes to catch a fractional stretch.
-        set_size(window, scale*w + 17, scale*h + 9);
+        set_size(window, scale*w + 24, scale*h + 12);
         int redraw = 0, code;
         while ((code = fw_poll())) {
             if (code == 515) redraw = 1;
         }
         assert(redraw);
-        assert(fw_present(pixels, n) == 0);
         int width_px, height_px;
         assert(output_size(renderer, &width_px, &height_px) == 0);
-        assert(width_px == scale*w + 17 && height_px == scale*h + 9);
+        assert(width_px == scale*w + 24 && height_px == scale*h + 12);
         float sx, sy;
         get_scale(renderer, &sx, &sy);
         assert(sx == (float)scale && sy == (float)scale);
+        expected_scale = scale;
+        assert(fw_present(pixels, n) == 0);
     }
+    RenderPresent = present;
 }
 
 static void dimensions(int w, int h) {
@@ -122,7 +149,7 @@ int main(void) {
     assert(fw_open("Invalid", 1, INT32_MAX) == -1);
     assert(setenv("SDL_VIDEODRIVER", "missing", 1) == 0);
     assert(fw_open("Missing video", 480, 270) == -1);
-    closed();
+    // A failed open must clean up without help from the caller.
     assert(setenv("SDL_VIDEODRIVER", "dummy", 1) == 0);
     assert(setenv("SDL_AUDIODRIVER", "dummy", 1) == 0);
     exercise(480, 270, 1);
