@@ -162,6 +162,7 @@ target/wake inspect target/fall.json 29
 target/wake explain target/fall.json 29
 target/wake explain target/harbour.json 29
 target/wake compare target/fall.json target/harbour.json
+target/wake compare-all target/fall.json target/harbour.json
 target/wake pair target/fall.json target/harbour.json 38 > target/jump.fw.json
 target/wake extract target/jump.fw.json original > target/original.json
 target/wake frame target/harbour.json 38 > target/jump.png
@@ -171,7 +172,9 @@ target/wake archive-info target/run.fwtl
 
 The two `explain` commands show what happened between boundaries 29 and 30. Both receive input 6, Right and Jump. Without grace, the courier drops three pixels and remembers the press. With two grace ticks left, the courier jumps up ten pixels.
 
-The two worlds first differ at boundary 30. The fall ends at boundary 39, leaving 302 later boundaries unique to the successful run. Open `target/jump.fw.json` in Studio to compare both runs. Keep the JSON to replay buttons under new rules. Use the binary timeline to restore world motion, allocation state and pending time. See [recording formats and limits](docs/recordings.md).
+`compare` stops at the first world difference. The couriers have different Y positions at boundary 30. `compare-all` also checks controller state and the outcome at every shared boundary. It finds an earlier difference in jump grace at 28. The runs differ at 12 boundaries through the fall at 39. Only the successful run has the next 302 boundaries.
+
+Open `target/jump.fw.json` in Studio to compare both runs. Keep the JSON to replay buttons under new rules. Use the binary timeline to restore world motion, allocation state and pending time. See [recording formats and limits](docs/recordings.md).
 
 ### Capture a frame and sound effects
 
@@ -218,6 +221,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Random streams](docs/random.md) | Reproduce a level from a seed. Save a stream's state alongside the world and resume it independently on each branch. |
 | [Digital actions](docs/actions.md) | Bind several keys to one action. Keep short taps until the next tick and track held keys across frames. |
 | [Recorded buttons](docs/buttons.md) | Move a jump, append a tick or trim a recording. Replay the edited copy and keep the original intact. |
+| [Replay comparison](docs/compare.md) | Check each shared boundary, find the first changed field and count differences even if the runs later agree. |
 | [Movement traces](docs/movement.md) | Inspect one controller decision. Check the jump source, ground contact and motion before and after collisions. |
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
 | [Game components](docs/components.md) | Attach game-defined values to entities. Visit live values in slot order and fork them alongside the world. |
@@ -300,7 +304,7 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Replay comparison** — Extend Windpost’s comparison to Crossing and Firefly. Show which field changed first and how often the runs differed over the shared interval.
+- **Studio comparison** — Show the first change in controller state alongside the first change in the world. Let the developer inspect both boundaries.
 - **Sound timing** — Keep recorded effects aligned with simulation ticks when a slow frame advances the game several times.
 - **Game checkpoints** — Restore game-owned state alongside a world. Use it to seek through a long recording without always starting at spawn.
 

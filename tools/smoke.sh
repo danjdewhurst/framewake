@@ -31,6 +31,13 @@ grep -Fq '"buffer":3' "$tmp/report"
 wake explain "$tmp/fall.json" 38 >"$tmp/report"
 grep -Fq '"outcome":"Outcome.Fell"' "$tmp/report"
 
+wake compare "$tmp/fall.json" "$scene" >"$tmp/report"
+grep -Fq '"first_difference":{"boundary":30,"field":"Field.PositionY","slot":0}' "$tmp/report"
+wake compare-all "$tmp/fall.json" "$scene" >"$tmp/report"
+grep -Fq '"common_through":39,"compared_through":39' "$tmp/report"
+grep -Fq '"first_difference":{"boundary":28,"field":"SampleField.Grace","slot":null}' "$tmp/report"
+grep -Fq '"last_difference":39,"different_boundaries":12,"unmatched_a":0,"unmatched_b":302' "$tmp/report"
+
 reject_report() {
     status=0
     wake "$@" >"$tmp/out" 2>"$tmp/err" || status=$?

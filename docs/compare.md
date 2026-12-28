@@ -37,3 +37,21 @@ Any remaining shared boundaries are unknown. A complete shared match
 requires both `differences is .None` and `compared_through == common_through`.
 The counts `unmatched_a` and `unmatched_b` cover only the tails beyond
 `common_through`, even when the scan stops early.
+
+## Choose the fields
+
+Each game defines what counts as a difference. The same inputs can produce
+different states after a rule edit. Different inputs can also cancel out.
+
+| Command | Fields checked | Where the scan stops |
+| --- | --- | --- |
+| [`wake compare`](recordings.md) | Engine world, including position and velocity | First difference or shared end |
+| [`wake compare-all`](recordings.md#compare-every-recorded-state) | Courier position, controller state and outcome | Shared end |
+| [`firefly --compare-all`](../starter/README.md#save-and-inspect-a-flight) | Status, score and actor slots, including empty slots | Shared end |
+| [`post compare`](../windpost/README.md#try-a-longer-jump-window) | Courier pose, controller state, facing, collected stamps and status | Shared end |
+
+In Crossing, grace changes at boundary 28 in the harbour example. The two
+worlds still agree there. They first differ at boundary 30, after the jump.
+In Firefly, the straight flight and demo first differ at 91. They differ
+at 54 shared boundaries through 144. The demo continues for 1,056 more
+ticks. Those later boundaries have no partner in the straight flight.
