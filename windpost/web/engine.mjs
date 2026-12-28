@@ -1,5 +1,6 @@
 export const WIDTH = 432, HEIGHT = 240, CELL = 16, COLUMNS = 80, ROWS = 15, SCROLL = 848
 export const MAP_BYTES = 3636, LIMIT = 1800, SAMPLE_RATE = 48000
+const STATE_WORDS = 33
 
 // One instance owns one workshop. All transfers fit in the frame buffer.
 // Read views only after the Blood call, since memory growth detaches old views.
@@ -44,16 +45,16 @@ export async function createWorkshop(wasm) {
             return api.post_clock(clock, 2, BigInt(nanos))
         },
         state(side, boundary) {
-            if (!valid(side, 2) || !valid(boundary, LIMIT) || !api.post_state(id, side, boundary, scratch, 32))
+            if (!valid(side, 2) || !valid(boundary, LIMIT) || !api.post_state(id, side, boundary, scratch, STATE_WORDS))
                 throw new RangeError("Run or boundary unavailable.")
-            const s = new Int32Array(api.memory.buffer, scratch, 32)
+            const s = new Int32Array(api.memory.buffer, scratch, STATE_WORDS)
             return {
                 end: s[0], x: s[1], y: s[2], vx: s[3], vy: s[4], grounded: !!s[5], ceiling: !!s[6],
                 wall: !!s[7], jumped: !!s[8], grace: s[9], buffer: s[10], left: !!s[11], score: s[12],
                 total: s[13], status: s[14], input: s[15], camera: s[16], cues: s[17], originalEnd: s[18],
                 originalStatus: s[19], trialEnd: s[20], trialStatus: s[21], canUndo: !!s[22], canRedo: !!s[23],
                 remaining: s[24], through: s[25], first: s[26], field: s[27], last: s[28], different: s[29],
-                liveEnd: s[30], liveStatus: s[31]
+                liveEnd: s[30], liveStatus: s[31], collected: s[32] >>> 0
             }
         },
         map(side) { return read(side, api.post_map, MAP_BYTES) },

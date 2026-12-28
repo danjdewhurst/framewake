@@ -77,6 +77,7 @@ to start with no buttons down. **Keep** replaces the remaining recording
 from the chosen boundary, even if the take is shorter. **Discard** restores
 the trial at the starting boundary. The comparison excludes the take
 until you keep it. Focus loss pauses the player and clears held controls.
+After a pause, choose Play or press P before using movement controls again.
 
 ## Keep your work
 
@@ -116,7 +117,7 @@ node windpost/web/parity.mjs target/post
 python3 windpost/web/play_test.py
 ```
 
-The parity test compares recorded poses, sound events, selected rendered
+The parity test compares recorded poses, collected stamp masks, sound events, selected rendered
 frames and every sample of the five effects. The browser test opens
 local files offline. It covers keyboard and simulated touch, pause and
 catch-up, undo, rejected files, cancelled imports and saved projects.

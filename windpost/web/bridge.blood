@@ -186,17 +186,20 @@ priv fn field_index(field: windpost.Field) -> i32 {
 
 priv fn bit(value: bool) -> i32 { if value { 1 } else { 0 } }
 
-// Sides 0 original, 1 committed trial, 2 live. Exactly 32 signed words.
+const STATE_WORDS: u64 = 33
+
+// Sides 0 original, 1 committed trial, 2 live. Exactly 33 words.
 //  0..7  end, x, y, vx, vy, grounded, ceiling, wall
 //  8..15 jumped, grace, buffer, facing left, score, total, status, tape[boundary]
 // 16..23 follow camera, cues, original end/status, trial end/status, undo, redo
 // 24..31 history remaining, through, first, field, last, different, live end/status
+//     32 collected stamps as an unsigned 32-bit mask in this map's row order
 // Status and field use the codes above. Missing values are -1. Input bits are
 // left/right/jump (1/2/4), including unused tape digits after a terminal step.
 // Cue bits are jump/stamp/fall/delivery (1/2/4/8). Compare only committed runs.
 @export("post_state")
 pub fn state(id: u64, side: u32, at: u32, mut out: [i32]) -> bool {
-    if out.len != 32 { return false }
+    if out.len != STATE_WORDS { return false }
     selected<bool>(id, side) { s, run, inputs =>
         let tick = at.to_u64()
         let .Some(p) = run.at(tick) else { return false }
@@ -252,6 +255,7 @@ pub fn state(id: u64, side: u32, at: u32, mut out: [i32]) -> bool {
             out[30] = t.run().end().to_i32()
             out[31] = status(t.run().current().status)
         }
+        out[32] = p.collected.to_i32()
         true
     } ?? false
 }

@@ -53,6 +53,7 @@ function compare(side, map, keys, end, ticks) {
         const text = native("inspect", map, tick, keys).toString().trimEnd()
         const [pose, mask] = text.split(", mask ")
         assert.match(mask, /^\d+$/)
+        assert.equal(s.collected, Number(mask), `Stamp mask on side ${side} at boundary ${tick}`)
         assert.equal(pose, `Boundary ${tick}: Status.${status[s.status]}, position (${s.x}, ${s.y}), velocity (${s.vx}, ${s.vy})
 grounded ${s.grounded}, ceiling ${s.ceiling}, wall ${s.wall}, jumped ${s.jumped}
 grace ${s.grace}, buffer ${s.buffer}, facing ${s.left ? "left" : "right"}, stamps ${s.score}/${s.total}`)
@@ -101,6 +102,14 @@ try {
     assert.ok(w.stroke(Uint8Array.of(9, 10, 1)))
     compare(1, fixed, demo, 583, [52, 92, 332, 583])
 
+    // Move the six reachable stamps to bits 26..31 by placing 26 above the route.
+    const high = Array.from({length: 26}, (_, x) => [x, 0, 5]).flat()
+    const shifted = save("shifted", native("paint", fixed, ...high))
+    assert.ok(w.stroke(Uint8Array.from(high)))
+    compare(1, shifted, demo, 583, [583])
+    assert.equal(w.state(1, 583).collected, 0xfc000000)
+    assert.ok(w.undo())
+
     const early = save("early", native("input", demo, 51, 2, 49, 6))
     const tape = w.keys(0)
     tape[51] = "2".charCodeAt(0)
@@ -119,4 +128,4 @@ try {
 } finally {
     rmSync(dir, {recursive: true, force: true})
 }
-console.log(poses, "Windpost poses and cue masks,", frames, "RGBA frames and", samples, "PCM samples matched native output.")
+console.log(poses, "Windpost poses, stamp and cue masks,", frames, "RGBA frames and", samples, "PCM samples matched native output.")

@@ -15,7 +15,7 @@ assert.deepEqual(w.state(0, 0), {
     jumped: false, grace: 0, buffer: 0, left: false, score: 0, total: 6, status: 0,
     input: 2, camera: 0, cues: 0, originalEnd: 60, originalStatus: 2, trialEnd: 60,
     trialStatus: 2, canUndo: false, canRedo: false, remaining: 8192, through: 60,
-    first: -1, field: -1, last: -1, different: 0, liveEnd: -1, liveStatus: -1
+    first: -1, field: -1, last: -1, different: 0, liveEnd: -1, liveStatus: -1, collected: 0
 })
 assert.equal(w.state(0, 60).input, 2)
 assert.ok(!w.take(60) && !w.take(61) && !w.step() && !w.release() && !w.finish(false))

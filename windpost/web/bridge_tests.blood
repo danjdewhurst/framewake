@@ -7,17 +7,17 @@ test "repair, undo and import preserve the original and report the common interv
     let fixed = original.clone()
     let bytes = original.clone()
     let demo = windpost.encode(windpost.demo())
-    let out = Vec.filled(32, -99i32)
+    let out = Vec.filled(STATE_WORDS, -99i32)
     assert map(id, 0, mut original) == 3636
     assert keys(id, 0, mut bytes) == 583 && bytes[..583] == demo.view_of()
     assert state(id, 0, 60, mut out)
     assert out[14] == 2 && out[15] == 2 && out[17] == 4
-    assert out[25..] == [60i32, -1, -1, -1, 0, -1, -1]
+    assert out[25..] == [60i32, -1, -1, -1, 0, -1, -1, 0]
     assert stroke(id, [9u8, 10, 5, 9, 10, 1])
     assert map(id, 1, mut fixed) == 3636 && fixed != original
     assert state(id, 1, 583, mut out)
     assert out[12..18] == [6i32, 6, 1, -1, postscene.SCROLL, 8]
-    assert out[18..] == [60i32, 2, 583, 1, 1, 0, 8190, 60, 47, 1, 60, 14, -1, -1]
+    assert out[18..] == [60i32, 2, 583, 1, 1, 0, 8190, 60, 47, 1, 60, 14, -1, -1, 63]
     assert undo(id) && map(id, 1, mut bytes) == 3636 && bytes == original
     assert redo(id) && map(id, 1, mut bytes) == 3636 && bytes == fixed
     assert seed(id, 42) && !undo(id) && load_map(id, fixed)
@@ -40,8 +40,8 @@ test "rejected edits and short buffers preserve history, runs and output" {
     let original = Vec.filled(windpost.MAP_BYTES, 0u8)
     let fixed = original.clone()
     let bytes = original.clone()
-    let before = Vec.filled(32, 0i32)
-    let out = Vec.filled(32, 99i32)
+    let before = Vec.filled(STATE_WORDS, 0i32)
+    let out = Vec.filled(STATE_WORDS, 99i32)
     assert map(id, 0, mut original) == 3636
     assert stroke(id, [9u8, 10, 1]) && map(id, 1, mut fixed) == 3636
     assert undo(id) && state(id, 1, 0, mut before)
@@ -56,9 +56,9 @@ test "rejected edits and short buffers preserve history, runs and output" {
     assert map(id, 0, mut bytes[..32]) == -1 && keys(id, 1, mut bytes[..32]) == -1
     assert keys(id, 2, mut bytes) == -1 && map(id, 3, mut bytes) == -1
     assert bytes == Vec.filled(windpost.MAP_BYTES, 0u8)
-    assert !state(id, 0, 61, mut out) && !state(id, 1, 0, mut out[..31])
+    assert !state(id, 0, 61, mut out) && !state(id, 1, 0, mut out[..32])
     assert !state(id, 2, 0, mut out) && !state(id, 3, 0, mut out)
-    assert !state(0, 0, 0, mut out) && out == Vec.filled(32, 99i32)
+    assert !state(0, 0, 0, mut out) && out == Vec.filled(STATE_WORDS, 99i32)
     assert state(id, 1, 0, mut out) && out == before
     for side in [0u32, 1] {
         assert map(id, side, mut bytes) == 3636 && bytes == original
@@ -73,7 +73,7 @@ test "live controls, discard and keep use only the repaired trial" {
     let original = Vec.filled(windpost.MAP_BYTES, 0u8)
     let fixed = original.clone()
     let bytes = original.clone()
-    let before = Vec.filled(32, 0i32)
+    let before = Vec.filled(STATE_WORDS, 0i32)
     let out = before.clone()
     assert !step(id) && !sample(id, 2) && !release(id) && !finish(id, false)
     assert !take(id, 60) && !take(id, 61)
@@ -86,7 +86,7 @@ test "live controls, discard and keep use only the repaired trial" {
     assert !seed(id, 1) && !open(id, original, b"1") && !load_map(id, original)
     assert !record(id, b"7") && !stroke(id, [9u8, 10, 0]) && !undo(id) && !redo(id)
     assert sample(id, 6) && !sample(id, 8) && step(id)
-    assert state(id, 2, 62, mut out) && out[18..30] == before[18..30] && out[30..] == [62i32, 0]
+    assert state(id, 2, 62, mut out) && out[18..30] == before[18..30] && out[30..32] == [62i32, 0]
     assert finish(id, false) && state(id, 1, 61, mut out) && out == before
     assert take(id, 1) && sample(id, 6) && !sample(id, 8) && step(id) && step(id)
     assert sample(id, 0) && sample(id, 5) && release(id) && step(id)
