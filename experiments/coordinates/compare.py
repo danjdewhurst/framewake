@@ -17,7 +17,7 @@ def cases():
     for sign in (1, -1):
         edge = sign * 50000
         for value in (0.0, 0.001, math.nextafter(1/64, 0), 1/64, math.nextafter(1/64, 1),
-                      49999.999, 50000 - 1/36000, 50000.0, -50000.0):
+                      49999.998045, 49999.999, 50000 - 1/36000, 50000.0, -50000.0):
             yield probe("axis", sign * value, edge)
         for value in (math.nextafter(50000, math.inf), 60000, 1e308):
             yield probe("axis", sign * value, 0, valid=False)
@@ -74,7 +74,8 @@ def units(m):
 
 def check_axis(args, row):
     m, eye = args
-    expected = [units(m), units(m)/36000, units(f32(m)), f32((units(m)-units(eye))/36000),
+    stored = units(m) / 36000
+    expected = [units(m), stored, units(f32(stored)), f32((units(m)-units(eye))/36000),
                 f32(f32(m)-f32(eye)), m-eye, f32(m-eye)]
     if list(row) != expected or abs(row[1]-m) > 0.5/36000 + math.ulp(m):
         raise RuntimeError(f"axis {args}: expected {expected}, got {list(row)}")
@@ -101,6 +102,10 @@ def check_turn(args, row):
     for step, (xi, zi, xf, zf, x, z) in enumerate(struct.iter_unpack("<6d", row), 1):
         angle = args[0] * min(step, 20000-step)
         expected = complex(3, -4) * complex(math.cos(angle), -math.sin(angle))
+        if not xi.is_integer() or not zi.is_integer() or xf != f32(xf) or zf != f32(zf):
+            raise RuntimeError(f"turn step={step} did not preserve storage precision")
+        if step == 1 and (xi, zi) != (units(expected.real), units(expected.imag)):
+            raise RuntimeError("first grid turn differs from the rounded reference")
         actual = [complex(xi, zi)/36000, complex(xf, zf), complex(x, z)]
         errors = [abs(p-expected) for p in actual]
         for i, limit in enumerate((0.01, 0.005, 1e-10)):

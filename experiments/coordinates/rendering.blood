@@ -26,9 +26,10 @@ pub fn render(x: f64, y: f64, z: f64, angle: f64, mut out: [f64]) -> bool {
     let px = rx + 1.0
     let py = y.to_f32() + 0.5
     let d = -pz
-    let length = (px*px + py*py + pz*pz).sqrt()
-    if !length.is_finite() || length < 0.000000001 { return false }
+    // A visible point is at least the near distance from the camera.
+    // Clip before normalizing the ray or dividing by its depth.
     if d < 0.1 || d > 1000.0 || px.abs() > d || py.abs() > d { return false }
+    let length = (px*px + py*py + pz*pz).sqrt()
     let (ix, iz) = yaw32(px - 1.0, pz, -s, c)
     out[0] = px.to_f64()
     out[1] = py.to_f64()

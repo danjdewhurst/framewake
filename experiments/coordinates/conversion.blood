@@ -25,9 +25,10 @@ pub fn axis(m: f64, eye: f64, mut out: [f64]) -> bool {
     if out.len() != 7 { return false }
     let .Some(p) = quantize(m) else { return false }
     let .Some(origin) = quantize(eye) else { return false }
-    let .Some(back) = quantize(m.to_f32().to_f64()) else { return false }
+    let stored = p.to_f64() / SCALE
+    let .Some(back) = quantize(stored.to_f32().to_f64()) else { return false }
     out[0] = p.to_f64()
-    out[1] = p.to_f64() / SCALE
+    out[1] = stored
     out[2] = back.to_f64()
     out[3] = ((p.to_i64() - origin.to_i64()).to_f64() / SCALE).to_f32().to_f64()
     out[4] = (m.to_f32() - eye.to_f32()).to_f64()

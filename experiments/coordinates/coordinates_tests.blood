@@ -24,6 +24,15 @@ test "subtract the origin before narrowing" {
     assert row[3] == -0.001f32.to_f64() && row[4] == 0.0
 }
 
+test "absolute float round trip starts from the stored grid position" {
+    let row = [0.0f64; 7]
+    for sign in [-1.0f64, 1.0] {
+        assert axis(sign*49999.998045, sign*50000.0, mut row)
+        assert row[0] == sign*1799999930.0
+        assert row[2] == sign*1800000000.0
+    }
+}
+
 test "positive yaw turns forward toward negative X" {
     let row = [0.0f64; 12]
     assert render(2.0, 0.0, -2.0, std.f64.HALF_PI, mut row)
