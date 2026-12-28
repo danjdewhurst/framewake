@@ -1,0 +1,116 @@
+namespace sitegen
+
+// Read one batch per kind so even a large guide tree takes only two Git
+// processes after discovery. Keep binary output out of the text stream.
+priv fn blobs(ref: str, files: Vec<str>, stage: str) -> Vec<Vec<u8>>
+    needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-C", "..", "cat-file", "--batch=%(objecttype) %(objectsize)"]
+    cmd.stdout = .File { path: "$stage/data" }
+    let requests = ""
+    for file in files { requests.push("$ref:$file\n") }
+    let child = std.sys.spawn_stdin(cmd)?
+    try { child.write_all(requests)? } catch {
+        std.sys.IoError { kind, path } => {
+            child.abort()
+            fail std.sys.IoError { kind, path }
+        },
+    }
+    if child.close()?.status != (.Code { code: 0 }) { fail invalid("Cannot read $ref") }
+    let data = std.sys.Fs.read("$stage/data")?
+    let result: Vec<Vec<u8>> = []
+    let offset = 0u64
+    for file in files {
+        let error = invalid("Expected a blob for $ref:$file")
+        let end = std.bytes.find_byte(data, offset, data.len(), 10)
+        if end == data.len() { fail error }
+        let header = std.text.from_utf8_slice(data[offset..end]) ?? fail error
+        if !header.starts_with("blob ") { fail error }
+        let size = std.num.parse_u64(header[5..header.len()]) ?? fail error
+        if size >= data.len() - end - 1 || data[end + 1 + size] != 10 { fail error }
+        result.push(std.slice.to_vec(data[end + 1..end + 1 + size]))
+        offset = end + 2 + size
+    }
+    result
+}
+
+priv fn overview(text: str) -> str {
+    let end = text.find("\n") ?? text.len()
+    if text.starts_with("![") && text[0..end].ends_with("](docs/framewake.svg)") {
+        return "# Documentation\n\n${text[end..text.len()].trim()}"
+    }
+    "# Documentation\n\n$text"
+}
+
+priv fn build(release: Release)
+    needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic, std.Malformed } {
+    let downloads = uploaded(release)?
+    let tag = release.tag_name
+    let ref = "refs/tags/$tag"
+    let files = run("git", ["-C", "..", "ls-tree", "-r", "--name-only", ref.clone()])?.lines()
+    let docs = [f.clone() for f in files if f.ends_with(".md") && !f.ends_with("AGENTS.md") && !f.starts_with("site/")]
+    let links = Links { tag: tag.clone(), docs: docs.clone(), downloads: downloads.clone(), images: Set.new<str>() }
+    for file in files {
+        if file.starts_with("docs/") && (file.ends_with(".png") || file.ends_with(".svg")) {
+            links.images.insert(file.clone())
+        }
+    }
+    let stage = ".framewake-${std.sys.Process.pid()}"
+    std.sys.Fs.create_dir_mode(stage, 0o700)?
+    defer { std.sys.Fs.remove_tree(stage) ?? () }
+    let site = redweft.StaticSite.new()
+    let assets = Set.new<str>()
+    collect_files("public", "", mut assets)?
+    for path in assets.items_view() { site.asset(path, std.sys.Fs.read("public$path")?)? }
+    for name in ["style.css", "wake.svg", "cube.svg"] { site.asset("/$name", std.sys.Fs.read(name)?)? }
+    page(mut site, tag, "/", "2D game engine in Blood", home(tag))?
+    page(mut site, tag, "/404.html", "Page not found", html"""
+    <article class="release"><h1>Page not found</h1>
+    <p><a href="/docs/">Browse the documentation for $tag</a></p></article>
+    """)?
+    let guides = blobs(ref, docs, stage)?
+    for i in 0..docs.len() {
+        let file = docs[i]
+        let text = std.text.from_utf8(guides[i].clone()) ?? fail invalid("Invalid UTF-8 in $file")
+        let title = "Documentation"
+        for line in text.lines() {
+            if line.starts_with("# ") && line.len() > 2 {
+                title = line[2..line.len()].clone()
+                break
+            }
+        }
+        let source = if file == "README.md" { overview(text) } else { text.clone() }
+        let body = markdown(mut links, file, source)?
+        page(mut site, tag, route(file), title, guide(tag, file, body))?
+    }
+    let body = markdown(mut links, "README.md", release.body ?? "")?
+    page(mut site, tag, "/releases/", "Releases", notes(release, downloads, body))?
+    let images = [path.clone() for path in links.images.items_view()]
+    let data = blobs(ref, images, stage)?
+    for i in 0..images.len() { site.asset("/${images[i]}", data[i].clone())? }
+
+    let output = "$stage/output"
+    site.write_staged(output)?
+    validate(output, tag, downloads)?
+    // Redweft stages files with mode 0600. Let a separate static host read the validated tree.
+    let _ = run("chmod", ["-R", "a+rX", output.clone()])?
+    if std.sys.Fs.exists("dist")? { std.sys.Fs.exchange(output, "dist")? }
+    else { std.sys.Fs.rename(output, "dist")? }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        try {
+            let release = latest(std.os.args())?
+            build(release)?
+            std.sys.Stdio.write_out("Built and validated dist for ${release.tag_name}\n")?
+            return 0
+        } catch {
+            redweft.Diagnostic { message, .. } => std.sys.Stdio.eprintln(message),
+            std.sys.IoError { path, .. } => std.sys.Stdio.eprintln("Cannot access $path"),
+            std.json.Bad { .. } => std.sys.Stdio.eprintln("Expected GitHub latest release JSON"),
+            std.Malformed { .. } => std.sys.Stdio.eprintln("Invalid text or URL encoding"),
+        }
+        1
+    }
+}

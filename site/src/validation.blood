@@ -1,0 +1,118 @@
+namespace sitegen
+
+priv fn collect_files(root: str, dir: str, mut files: Set<str>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for item in std.sys.Fs.list("$root$dir")? {
+        let path = "$dir/${item.name}"
+        if item.kind == .Dir { collect_files(root, path, mut files)? }
+        if item.kind == .File { files.insert(path.clone()) }
+    }
+}
+
+priv fn check_page(path: str, page: str) fails { redweft.Diagnostic } {
+    if std.text.ascii_lower_str(page).contains("<script") { fail invalid("Unexpected script in $path") }
+    if path == "/404.html" {
+        if !page.contains("name=\"robots\" content=\"noindex\"") { fail invalid("Missing noindex in $path") }
+        return
+    }
+    let origin = "https://framewake.ddewhurst.com"
+    let url = "$origin${path.replace("/index.html", "/")}"
+    if !page.contains("rel=\"canonical\" href=\"$url\"") ||
+        !page.contains("property=\"og:url\" content=\"$url\"") ||
+        !page.contains("property=\"og:image\" content=\"$origin/social.png\"") ||
+        !page.contains("name=\"twitter:image\" content=\"$origin/social.png\"") {
+        fail invalid("Check the canonical URL and share cards in $path")
+    }
+}
+
+// The templates and Markdown renderer produce double-quoted attributes.
+// Check file membership before reading any target supplied by a guide.
+priv fn check_links(root: str, path: str, page: str, files: Set<str>, urls: Set<str>, mut captures: Set<str>)
+    needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError, std.Malformed } {
+    for attr in [" href=\"", " src=\""] {
+        let cursor = 0u64
+        while cursor < page.len() {
+            let start = (page.find_from(attr, cursor) ?? break) + attr.len()
+            let end = page.find_from("\"", start) ?? fail invalid("Unclosed attribute in $path")
+            cursor = end + 1
+            let link = page[start..end].clone()
+            if link.starts_with("//") { continue }
+            if !link.starts_with("/") && !link.starts_with("#") && !link.starts_with("$REPO/releases/download/") {
+                continue
+            }
+            let parts = link.split("#")
+            let target = parts[0].split("?")[0].clone()
+            if target.starts_with("$REPO/releases/download/") {
+                if !urls.contains(target) { fail invalid("Unknown download $link in $path") }
+                continue
+            }
+            if target.is_empty() { target = path.clone() }
+            if target.ends_with("/") { target.push("index.html") }
+            if !files.contains(target) { fail invalid("Missing target $link in $path") }
+            if target.starts_with("/experiments/") && target.ends_with(".png") { captures.insert(target.clone()) }
+            if parts.len() > 1 && !parts[1].is_empty() {
+                let anchor = " id=\"${parts[1]}\""
+                let found = if target == path { page.contains(anchor) }
+                    else { std.sys.Fs.read_text("$root$target")?.contains(anchor) }
+                if !found { fail invalid("Missing anchor $link in $path") }
+            }
+        }
+    }
+}
+
+@derive(std.Json)
+priv struct Icon {
+    src: str,
+    sizes: str,
+    purpose: Option<str> = .None,
+}
+
+@derive(std.Json)
+priv struct WebManifest {
+    start_url: str,
+    icons: Vec<Icon>,
+}
+
+priv fn check_png(root: str, files: Set<str>, path: str, size: str)
+    needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    if !files.contains(path) { fail invalid("Missing PNG $path") }
+    let data = std.sys.Fs.read("$root$path")?
+    if data.len() < 24 || std.bytes.load_u32_be(data, 0) != 0x89504e47 { fail invalid("Invalid PNG $path") }
+    let width = std.bytes.load_u32_be(data, 16)
+    let height = std.bytes.load_u32_be(data, 20)
+    if "${width}x$height" != size { fail invalid("Expected $size at $path") }
+}
+
+priv fn validate(root: str, tag: str, downloads: Vec<str>)
+    needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError, std.Malformed } {
+    let files = Set.new<str>()
+    collect_files(root, "", mut files)?
+    for required in ["/index.html", "/404.html", "/docs/index.html", "/releases/index.html"] {
+        if !files.contains(required) { fail invalid("Missing page $required") }
+    }
+    let release = std.sys.Fs.read_text("$root/releases/index.html")?
+    let urls = Set.new<str>()
+    for name in downloads {
+        let url = download(tag, name)
+        if !release.contains("<li><a href=\"$url\"") { fail invalid("Missing download $name on the release page") }
+        urls.insert(url.clone())
+    }
+    let captures = Set.new<str>()
+    for path in files.items_view() {
+        if !path.ends_with(".html") { continue }
+        let page = std.sys.Fs.read_text("$root$path")?
+        check_page(path, page)?
+        check_links(root, path, page, files, urls, mut captures)?
+    }
+    for path in files.items_view() {
+        if path.starts_with("/experiments/") && !captures.contains(path) { fail invalid("Unused capture $path") }
+    }
+    check_png(root, files, "/social.png", "1200x630")?
+    check_png(root, files, "/apple-touch-icon.png", "180x180")?
+    check_png(root, files, "/favicon-32.png", "32x32")?
+    let manifest = std.json.decode<WebManifest>(std.sys.Fs.read_text("$root/site.webmanifest")?) ??
+        fail invalid("Invalid site.webmanifest")
+    if manifest.start_url != "/" || !(manifest.icons.any { icon => icon.purpose == .Some("maskable") }) {
+        fail invalid("Check the start URL and maskable icon in site.webmanifest")
+    }
+    for icon in manifest.icons { check_png(root, files, icon.src, icon.sizes)? }
+}

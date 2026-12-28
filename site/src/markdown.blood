@@ -1,0 +1,90 @@
+namespace sitegen
+
+priv fn route(file: str) -> str {
+    let start = if file.starts_with("docs/") { 5u64 } else { 0u64 }
+    if file.ends_with("README.md") { return "/docs/${file[start..file.len() - 9]}" }
+    "/docs/${file[start..file.len() - 3]}/"
+}
+
+priv struct Links {
+    tag: str,
+    docs: Vec<str>,
+    downloads: Vec<str>,
+    images: Set<str>,
+}
+
+priv fn resolve(mut links: Links, file: str, href: str) -> str fails { redweft.Diagnostic, std.Malformed } {
+    let source = "$REPO/blob/${links.tag}/"
+    let hash = href.find("#") ?? href.len()
+    let end = std.num.min(hash, href.find("?") ?? href.len())
+    let path = href[0..end].clone()
+    if path.starts_with("$REPO/releases/download/") {
+        let name = ""
+        let parts = path.split("/")
+        std.url.decode_segment(parts[parts.len() - 1], mut name)?
+        if !links.downloads.contains(name) { fail invalid("Missing download $href") }
+        return "${download(links.tag, name)}${href[end..href.len()]}"
+    }
+    if path.starts_with(source) { path = "/${path[source.len()..path.len()]}" }
+    else if href.starts_with("#") || href.starts_with("//") || path.contains(":") { return href.clone() }
+    let parent = std.path.parent("/$file") ?? "/"
+    let absolute = if path.is_empty() { "/$file" } else { std.path.normalize(std.path.join(parent, path)) }
+    let key = absolute[1..absolute.len()].clone()
+    let target = if links.docs.contains(key) { route(key) }
+        else if key.ends_with(".png") || key.ends_with(".svg") {
+            if key.starts_with("experiments/") && key.ends_with(".png") { links.images.insert(key.clone()) }
+            absolute.clone()
+        } else if path.ends_with("/") && !key.ends_with("/") { "$source$key/" }
+        else { "$source$key" }
+    "$target${href[hash..href.len()]}"
+}
+
+// Preserve published GitHub anchors, including repeated spaces and literal dashes.
+priv fn anchors(text: str) -> Vec<str> {
+    let ids: Vec<str> = []
+    md.parse_events(text, .Document, |batch, mut _| {
+        for block in batch.events {
+            if block is .Heading { text: span, .. } {
+                let raw = std.text.from_utf8_lossy(span.slice(batch.text))
+                let base = ""
+                for c in std.text.lower(raw).chars() {
+                    if c == ' ' { base.push("-") }
+                    else if std.text.is_alphanumeric(c) || c == '_' || c == '-' { std.text.push_char(mut base, c) }
+                }
+                let id = base.clone()
+                let i = 0u64
+                while ids.contains(id) {
+                    i += 1
+                    id = "$base-$i"
+                }
+                ids.push(move id)
+            }
+        }
+    })
+    ids
+}
+
+// The safe renderer escapes raw HTML. Only its own tags can start with '<'.
+priv fn markdown(mut links: Links, file: str, text: str) -> html.Html fails { redweft.Diagnostic, std.Malformed } {
+    let rendered = md.to_html_with(text, md.Options { heading_ids: false })
+    let ids = anchors(text)
+    let index = 0u64
+    let result = ""
+    let first = true
+    for part in rendered.split("<") {
+        if first { first = false } else { result.push("<") }
+        if part.starts_with("a href=\"") || part.starts_with("img src=\"") {
+            let begin = (part.find("\"") ?? fail invalid(file)) + 1
+            let end = part.find_from("\"", begin) ?? fail invalid(file)
+            let url = resolve(mut links, file, part[begin..end].clone())?
+            result.push("${part[0..begin]}$url${part[end..part.len()]}")
+        } else if part.len() >= 3 && part.byte(0) == 'h' && part.byte(1) >= '1' && part.byte(1) <= '6' && part.byte(2) == '>' {
+            if index >= ids.len() { fail invalid("Unexpected heading in $file") }
+            result.push("${part[0..2]} id=\"${ids[index]}\"${part[2..part.len()]}")
+            index += 1
+        } else { result.push(part) }
+    }
+    if index != ids.len() { fail invalid("Missing heading in $file") }
+    // Preserve the final newline when copying a fenced example.
+    html.Html.raw_trusted(result.replace("</code></pre>", "\n</code></pre>"))
+}

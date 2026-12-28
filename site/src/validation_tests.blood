@@ -1,0 +1,45 @@
+namespace sitegen
+
+test "check links against staged files and the current release" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("out/docs")?
+        std.sys.Fs.make_dir_all("out/experiments")?
+        std.sys.write_text("out/docs/index.html", "<h1 id=\"top\">Guide</h1>")?
+        std.sys.write_text("out/index.html", "")?
+        std.sys.write_text("out/experiments/jump.png", "")?
+        let files = Set.new<str>()
+        collect_files("out", "", mut files)?
+        let captures = Set.new<str>()
+        let urls = Set.new<str>()
+        let studio = download("v1.2.3", "framewake.html")
+        urls.insert(studio.clone())
+        check_links("out", "/index.html", """
+        <h1 id="games">Examples</h1><a href="#games">Games</a>
+        <a href="/docs/#top">Start</a><img src="/experiments/jump.png">
+        <a href="$studio?test=1#jump">Studio</a>
+        """, files, urls, mut captures)?
+        assert captures.contains("/experiments/jump.png")
+        for missing in ["/docs/#unknown", "#missing", "/experiments/other.png", download("v1.0.0", "framewake.html")] {
+            try {
+                check_links("out", "/index.html", "<a href=\"$missing\">Link</a>", files, urls, mut captures)?
+                assert false
+            } catch {
+                redweft.Diagnostic { message, .. } => assert message.contains(missing),
+                _ => ?,
+            }
+        }
+    }
+}
+
+test "the error page stays out of search and contains no client scripts" {
+    let robots = "<meta name=\"robots\" content=\"noindex\">"
+    check_page("/404.html", robots)?
+    for bad in ["", "$robots<SCRIPT src=\"/app.js\"></SCRIPT>"] {
+        try {
+            check_page("/404.html", bad)?
+            assert false
+        } catch {
+            redweft.Diagnostic { message, .. } => assert message.contains("/404.html"),
+        }
+    }
+}
