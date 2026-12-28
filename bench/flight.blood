@@ -38,24 +38,35 @@ priv fn Stats.line(s: Stats) -> str {
     "samples=${s.count} mean=${s.mean} median=${s.median} p95=${s.p95} max=${s.worst}"
 }
 
+@derive(Copy)
+priv struct Peaks {
+    slowest: u64 = 0
+    over_budget: u64 = 0
+}
+
 // Classify by the resulting boundary before sorting destroys tick order.
-priv fn split_ticks(times: [u64], mut ordinary: Vec<u64>, mut checkpoints: Vec<u64>) {
+priv fn split_ticks(times: [u64], mut ordinary: Vec<u64>, mut checkpoints: Vec<u64>) -> Peaks {
+    let peaks = Peaks {}
     for i in 0u64..times.len() {
+        if times[i] > times[peaks.slowest] { peaks.slowest = i }
+        if times[i] > 1_000_000_000 / 60 { peaks.over_budget += 1 }
         let boundary = i % game.FINISH + 1
         if boundary % framewake.REPLAY_INTERVAL == 0 { checkpoints.push(times[i]) }
         else { ordinary.push(times[i]) }
     }
+    peaks
 }
 
 priv fn Samples.report(mut s: Samples, label: str) -> bool needs { std.sys.Stdio } {
     if s.times.len() != RUNS * game.FINISH { return false }
     let ordinary: Vec<u64> = []
     let checkpoints: Vec<u64> = []
-    split_ticks(s.times.view_of(), mut ordinary, mut checkpoints)
+    let peaks = split_ticks(s.times.view_of(), mut ordinary, mut checkpoints)
     let .Some(all) = summarize(mut s.times) else { return false }
     let .Some(normal) = summarize(mut ordinary) else { return false }
     let .Some(saved) = summarize(mut checkpoints) else { return false }
     std.sys.Stdio.write_out("$label ${all.line()} heap_allocs=${s.allocations} heap_bytes=${s.bytes} buffer_copies=${s.copies}\n") ?? return false
+    std.sys.Stdio.write_out("  slowest_pass=${peaks.slowest/game.FINISH+1} boundary=${peaks.slowest%game.FINISH+1} over_60hz=${peaks.over_budget}\n") ?? return false
     std.sys.Stdio.write_out("  ordinary ${normal.line()}\n  checkpoint ${saved.line()}\n") ?? return false
     s.allocations == 0 && s.bytes == 0 && s.copies == 0
 }

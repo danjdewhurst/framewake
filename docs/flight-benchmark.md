@@ -31,6 +31,12 @@ All times are elapsed nanoseconds per tick or frame, including dispatch and
 clock overhead. The mean and median round down to whole nanoseconds. The
 median averages the middle pair for even counts. The p95 uses nearest rank.
 Check the maximum in each subset. The overall p95 can miss every checkpoint.
+`slowest_pass` and `boundary` locate the first maximum across all samples
+for that row. Both start at one. `over_60hz` counts samples longer than
+one sixtieth of a second (at least 16,666,667 ns). Repeated spikes at the
+same boundary are worth investigating. A slow sample alone cannot tell
+you how much time the process spent waiting to run.
+
 Scheduling and cache effects can obscure small differences. Compare repeated
 release runs on the same hardware under similar load. Record the CPU, OS,
 Blood version and build mode with results.
@@ -39,7 +45,7 @@ Setup, input selection, sample storage, checks and reporting are outside
 the timer. Each path totals Blood's calling-thread heap allocations, allocated
 bytes and buffer copies around the timed operations after warmup. A nonzero
 total fails the run. These counters exclude other threads and do not measure
-all memory traffic. There is no time threshold.
+all memory traffic. Slow samples alone do not fail a run.
 
 The benchmark checks `Game.same` at boundaries 0 through 1,200, checks the
 recording lengths and each newly appended input, and requires a win with

@@ -37,10 +37,19 @@ test "checkpoint samples include the last tick of each flight" {
     for i in 0u64..(RUNS * game.FINISH) { times.push(i+1) }
     let ordinary: Vec<u64> = []
     let checkpoints: Vec<u64> = []
-    split_ticks(times.view_of(), mut ordinary, mut checkpoints)
+    let peaks = split_ticks(times.view_of(), mut ordinary, mut checkpoints)
+    assert peaks.slowest == 3599 && peaks.over_budget == 0
     assert checkpoints.len() == 30 && ordinary.len() == 3570
     for i in 0u64..30 { assert checkpoints[i] == (i+1)*120 }
     assert ordinary[119] == 121 && ordinary[3569] == 3599
+}
+
+test "slowest time keeps the first tie and the 60 Hz budget uses exact nanoseconds" {
+    let times = [16_666_666u64, 16_666_667, 17_000_000, 17_000_000, 0]
+    let ordinary: Vec<u64> = []
+    let checkpoints: Vec<u64> = []
+    let peaks = split_ticks(times, mut ordinary, mut checkpoints)
+    assert peaks.slowest == 2 && peaks.over_budget == 3
 }
 
 test "a missing final recording fails even after the last ordinary tick" {
