@@ -30,6 +30,20 @@ costs no time. You have 512 turns.
 After undo, repeating an order follows the same route. A different legal
 order keeps the original at the branch point. Press X then Y to resume it.
 A new branch or replacing a nonempty voyage can displace the previous one.
+Blocked moves leave both voyages intact.
+
+The Linux player stores [checkpoints](../docs/replay.md) at turns 0, 120,
+240, 360 and 480. Undo restores the nearest one and replays at most 119
+orders on a separate board. A checkpoint belongs to the exact starting
+chart, including the original gates and lanterns. The voyage file still
+contains only the district, orders and format version. Opening it validates
+all orders, including the ones after the selected turn.
+
+Each voyage reserves its board and undo buffers at startup. A branch
+reuses the spare voyage's buffers when it belongs to the same district.
+If there is no spare or it belongs to another district, the player
+allocates a new set before replacing it.
+
 The player runs offline. It ignores gameplay presses while unfocused or
 while Ctrl, Alt or a GUI key is down. It continues silently if audio is
 unavailable or queuing fails during play.

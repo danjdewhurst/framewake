@@ -154,3 +154,51 @@ test "comparison distinguishes terrain, pickup history and last velocity" {
     play(mut still, 0)
     assert a.same(still)
 }
+
+test "checkpoint restore updates gate collisions in both directions and rejects incompatible actors" {
+    let .Some(b) = Board.parse(harbour("*S+**E#P", "###################")) else { assert false; return }
+    let closed = b.checkpoint().fork()
+    play(mut b, 4)
+    play(mut b, 2)
+    let opened = b.fork()
+    let slot = closed.fork()
+    assert slot.copy_from(b.checkpoint())
+    assert b.restore(closed)
+    rejected(mut b, 2)
+    assert b.restore(slot) && b.same(opened)
+    play(mut b, 2)
+    play(mut opened, 2)
+    assert b.same(opened)
+    let .Some(other) = Board.parse(harbour("*S+**E#PP", "")) else { assert false; return }
+    assert !b.restore(other.checkpoint()) && b.same(opened)
+    assert !slot.copy_from(other.checkpoint())
+    assert b.restore(slot) && b.turns() == 2
+    play(mut b, 2)
+    assert b.same(opened)
+}
+
+test "matching handles and exit do not make different charts interchangeable" {
+    let map = harbour("*S+**E#P", "###################")
+    let .Some(b) = Board.parse(map) else { assert false; return }
+    let closed = b.checkpoint().fork()
+    let .Some(wall) = Board.parse(harbour("*S#**E#P", "###################"))
+        else { assert false; return }
+    let .Some(other) = Board.parse(map) else { assert false; return }
+    assert b.same(other)
+    assert !b.restore(wall.checkpoint()) && b.same(other)
+    assert !closed.copy_from(wall.checkpoint())
+    play(mut other, 4)
+    assert b.restore(other.checkpoint()) && b.same(other)
+    assert b.restore(closed) && b.tile(xy(2, 0)) == '+'
+    rejected(mut b, 2)
+}
+
+test "an opened gate and open water can reach the same live state" {
+    let .Some(a) = Board.parse(harbour("*S+**E#P", "###################")) else { assert false; return }
+    let .Some(b) = Board.parse(harbour("*S.**E#P", "###################")) else { assert false; return }
+    assert !a.same(b)
+    play(mut a, 4)
+    play(mut b, 4)
+    assert a.same(b)
+    assert !a.restore(b.checkpoint()) && a.same(b)
+}

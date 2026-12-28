@@ -4,31 +4,77 @@ namespace tidewatch_player
 struct Attempt {
     district: u64
     board: tidewatch.Board
-    orders: Vec<u8>
+    orders: Orders
 }
 
 struct Game { active: Attempt, spare: Option<Attempt> }
 
+const LIMIT: u64 = 512
+
+struct Orders {
+    replay: framewake.Replay<u8, tidewatch.Checkpoint>
+    candidate: tidewatch.Board
+}
+
+fn Orders.new(board: tidewatch.Board) -> Option<Orders> {
+    let count = LIMIT / framewake.REPLAY_INTERVAL + 1
+    let slots = Vec.with_capacity<tidewatch.Checkpoint>(count)
+    for _ in 0..count { slots.push(board.checkpoint().fork()) }
+    let replay = framewake.Replay.new<u8, tidewatch.Checkpoint>(LIMIT, move slots)?
+    .Some(Orders { replay: move replay, candidate: board.fork() })
+}
+
+fn Orders.len(o: Orders) -> u64 { o.replay.inputs().len }
+
+fn Orders.at(o: Orders, turn: u64) -> u8 { o.replay.inputs()[turn] }
+
+// Replay off the live board. A failed seek can only change the candidate.
+fn Orders.restore(mut o: Orders, mut board: tidewatch.Board, turn: u64) -> bool {
+    let .Some(window) = o.replay.seek(turn) else { return false }
+    if window.saved.turns() != window.start || !o.candidate.restore(window.saved) { return false }
+    for order in window.inputs {
+        if !o.candidate.turn(order) { return false }
+    }
+    std.mem.swap(mut board, mut o.candidate)
+    true
+}
+
 fn Attempt.start(district: u64) -> Option<Attempt> {
     let map = tidewatch.chart(district)?
     let board = tidewatch.Board.parse(map)?
-    .Some(Attempt { district, board: move board, orders: Vec.with_capacity(512) })
+    let orders = Orders.new(board)?
+    .Some(Attempt { district, board: move board, orders: move orders })
 }
 
-// Validate the entire future, including turns beyond the selected one.
+// Only append at the end. Following an existing order must retain the future.
+fn Attempt.append(mut a: Attempt, order: u8) -> bool {
+    let turn = a.board.turns()
+    if turn != a.orders.len() || turn >= LIMIT || !a.board.turn(order) { return false }
+    a.orders.save(turn, order, a.board)
+}
+
+fn Orders.save(mut o: Orders, turn: u64, order: u8, board: tidewatch.Board) -> bool {
+    o.replay.record(turn, order) { slot => assert slot.copy_from(board.checkpoint()) }
+}
+
+// Save the selected board while validating and indexing the entire future.
 fn Attempt.resume(v: tidewatch.Voyage, boundary: u64) -> Option<Attempt> {
-    let board = v.play(boundary)?
     let bytes: [u8] = v.orders
-    let orders = Vec.with_capacity<u8>(512)
-    for c in bytes { orders.push(tidewatch.command(c)?) }
-    .Some(Attempt { district: v.district, board: move board, orders: move orders })
+    if bytes.len > LIMIT || boundary > bytes.len { return .None }
+    let a = Attempt.start(v.district)?
+    for c in bytes {
+        if a.board.turns() == boundary { assert a.orders.candidate.restore(a.board.checkpoint()) }
+        if !a.append(tidewatch.command(c)?) { return .None }
+    }
+    if boundary < bytes.len { std.mem.swap(mut a.board, mut a.orders.candidate) }
+    .Some(move a)
 }
 
 // Like the browser, preserve the redo suffix when recording after an undo.
 fn Attempt.recording(a: Attempt) -> Option<str> {
     let symbols: [u8] = ".NESW"
     let out = Vec.with_capacity<u8>(a.orders.len())
-    for c in a.orders { out.push(symbols[c.to_u64()]) }
+    for c in a.orders.replay.inputs() { out.push(symbols[c.to_u64()]) }
     let .Ok(orders) = try std.text.from_utf8_slice(out) else { return .None }
     let v = tidewatch.Voyage { district: a.district, orders: move orders }
     v.encode()
@@ -36,26 +82,46 @@ fn Attempt.recording(a: Attempt) -> Option<str> {
 
 priv fn Game.replace(mut g: Game, move next: Attempt) {
     let old = std.mem.replace(mut g.active, move next)
-    if !old.orders.is_empty() { g.spare = .Some(move old) }
+    if old.orders.len() != 0 { g.spare = .Some(move old) }
 }
 
 @derive(Copy, Eq)
 enum Change { Ignore, Seek, Blocked, Sail(u64) }
 
+// The new board is ready in candidate. A legal edit will displace the
+// spare, so its buffers are available when both voyages use this chart.
+priv fn Game.branch(mut g: Game) -> Option<Attempt> {
+    if g.spare is .Some(old) && old.district == g.active.district {
+        let next = g.spare.take()?
+        std.mem.swap(mut next.board, mut g.active.orders.candidate)
+        return .Some(move next)
+    }
+    let board = g.active.orders.candidate.fork()
+    let orders = Orders.new(board)?
+    .Some(Attempt { district: g.active.district, board: move board, orders: move orders })
+}
+
 fn Game.order(mut g: Game, order: u8) -> Change {
     let turn = g.active.board.turns()
     if g.active.board.status() != 0 { return .Ignore }
     let lights = g.active.board.collected()
-    if turn < g.active.orders.len() && g.active.orders[turn] != order {
-        // Validate on a fork so a blocked move cannot evict the spare.
-        let branch = Attempt {
-            district: g.active.district, board: g.active.board.fork(),
-            orders: g.active.orders.slice(0, turn)
+    if turn == g.active.orders.len() {
+        if !g.active.append(order) { return .Blocked }
+    } else if g.active.orders.at(turn) == order {
+        if !g.active.board.turn(order) { return .Blocked }
+    } else {
+        // A blocked move cannot evict either voyage or allocate a new one.
+        if !g.active.orders.candidate.restore(g.active.board.checkpoint()) { return .Ignore }
+        if !g.active.orders.candidate.turn(order) { return .Blocked }
+        let .Some(next) = g.branch() else { return .Ignore }
+        g.replace(move next)
+        let .Some(old) = g.spare else { assert false; return .Ignore }
+        // Both writes fit because turn < the previous length <= LIMIT.
+        assert g.active.orders.replay.copy_prefix(old.orders.replay, turn) { dst, src =>
+            assert dst.copy_from(src)
         }
-        if !branch.board.turn(order) { return .Blocked }
-        g.replace(move branch)
-    } else if !g.active.board.turn(order) { return .Blocked }
-    if g.active.orders.len() == turn { g.active.orders.push(order) }
+        assert g.active.orders.save(turn, order, g.active.board)
+    }
     if g.active.board.status() == 1 { return .Sail(3) }
     if g.active.board.status() == 2 { return .Sail(2) }
     if g.active.board.collected() != lights { return .Sail(1) }
@@ -73,16 +139,12 @@ fn Game.key(mut g: Game, scan: i32) -> Change {
         44 => g.order(0),
         29 => {
             if turn == 0 { return .Ignore }
-            let .Some(start) = Attempt.start(g.active.district) else { return .Ignore }
-            for i in 0..turn-1 {
-                if !start.board.turn(g.active.orders[i]) { return .Ignore }
-            }
-            g.active.board = move start.board
+            if !g.active.orders.restore(mut g.active.board, turn-1) { return .Ignore }
             .Seek
         }
         28 => {
             if turn == g.active.orders.len() { return .Ignore }
-            let order = g.active.orders[turn]
+            let order = g.active.orders.at(turn)
             if !g.active.board.turn(order) { return .Ignore }
             .Seek
         }

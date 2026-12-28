@@ -39,12 +39,149 @@ test "resume keeps redo orders, branches at the chosen turn and records the sele
     assert g.active.recording() == .Some(move recorded)
 }
 
+fn long_voyage() -> tidewatch.Voyage {
+    let orders = ".N"
+    for _ in 0..17 { orders.push("NNNNEEEEEEEEEEESSSSWWWWWWWWWWW") }
+    tidewatch.Voyage { district: 0, orders: move orders }
+}
+
+test "indexed undo and redo match Voyage across checkpoint boundaries and preserve the full future" {
+    let v = long_voyage()
+    let .Some(encoded) = v.encode() else { assert false; return }
+    let .Some(active) = Attempt.resume(v, 512) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    assert g.order(0) == .Ignore && g.key(28) == .Ignore
+    for turn in [512u64, 511, 240, 121, 120, 119, 0] {
+        while g.active.board.turns() > turn { assert g.key(29) == .Seek }
+        let .Some(expected) = v.play(turn) else { assert false; return }
+        assert g.active.board.same(expected)
+        let .Some(window) = g.active.orders.replay.seek(turn) else { assert false; return }
+        assert window.inputs.len <= 119 && window.start + window.inputs.len == turn
+        assert g.active.recording() == .Some(encoded.clone())
+        if turn > 0 {
+            assert g.key(29) == .Seek && g.key(28) == .Seek
+            assert g.active.board.same(expected)
+        }
+    }
+    assert g.key(29) == .Ignore
+    let bytes: [u8] = v.orders
+    let .Ok(prefix) = try std.text.from_utf8_slice(bytes[0..120]) else { assert false; return }
+    prefix.push("N") // North is blocked at turn 120.
+    assert Attempt.resume(tidewatch.Voyage { district: 0, orders: move prefix }, 119) is .None
+    let overflow = long_voyage()
+    overflow.orders.push(".")
+    assert Attempt.resume(overflow, 0) is .None
+}
+
+test "a blocked edit keeps both voyages and a legal edit replaces only its checkpoint" {
+    let v = long_voyage()
+    let .Some(active) = Attempt.resume(v, 121) else { assert false; return }
+    let .Some(spare) = Attempt.start(1) else { assert false; return }
+    let g = Game { active: move active, spare: .Some(move spare) }
+    assert g.key(29) == .Seek
+    assert g.order(1) == .Blocked
+    let .Some(expected) = v.play(120) else { assert false; return }
+    assert g.active.board.same(expected)
+    assert g.key(27) == .Seek && g.active.district == 1
+    assert g.key(27) == .Seek && g.active.board.same(expected)
+    assert g.key(29) == .Seek
+    assert g.order(0) == .Sail(5)
+    assert g.key(28) == .Ignore
+    let bytes: [u8] = v.orders
+    let .Ok(prefix) = try std.text.from_utf8_slice(bytes[0..119]) else { assert false; return }
+    prefix.push(".")
+    let edited = tidewatch.Voyage { district: 0, orders: move prefix }
+    let .Some(branch) = edited.play(120) else { assert false; return }
+    assert g.active.board.same(branch) && !branch.same(expected)
+    assert g.active.recording() == edited.encode()
+    assert g.order(4) is .Sail(_) && g.key(29) == .Seek
+    assert g.active.board.same(branch)
+    assert g.key(27) == .Seek && g.active.board.turns() == 119
+    assert g.active.recording() == v.encode()
+    assert g.key(28) == .Seek && g.active.board.same(expected)
+    assert g.key(28) == .Seek && g.key(29) == .Seek
+    assert g.active.board.same(expected)
+    assert g.key(27) == .Seek && g.active.board.same(branch)
+}
+
+test "a late branch retains earlier checkpoints and the original redo suffix" {
+    let v = long_voyage()
+    let .Some(active) = Attempt.resume(v, 240) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    assert g.order(0) == .Sail(5)
+    for turn in [240u64, 239] {
+        let .Some(expected) = v.play(turn) else { assert false; return }
+        assert g.key(29) == .Seek && g.active.board.same(expected)
+    }
+    assert g.key(27) == .Seek && g.key(28) == .Seek
+    let .Some(original) = v.play(241) else { assert false; return }
+    assert g.active.board.same(original) && g.active.recording() == v.encode()
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn try_again(mut g: Game, fork: tidewatch.Board, edited: tidewatch.Board) {
+    for _ in 0..24 {
+        assert g.key(27) == .Seek && g.active.board.same(fork)
+        assert g.order(1) == .Blocked
+        assert g.key(27) == .Seek && g.active.board.same(edited)
+        assert g.key(27) == .Seek
+        assert g.order(0) == .Sail(5) && g.active.board.same(edited)
+        assert g.key(29) == .Seek && g.active.board.same(fork)
+        assert g.key(28) == .Seek && g.active.board.same(edited)
+    }
+}
+
+test "repeated edits in one district reuse both attempts and keep the original future" {
+    let v = long_voyage()
+    let .Some(active) = Attempt.resume(v, 120) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    let fork = g.active.board.fork()
+    assert g.order(0) == .Sail(5)
+    let edited = g.active.board.fork()
+    try_again(mut g, fork, edited)
+    assert g.key(27) == .Seek && g.active.recording() == v.encode()
+    let .Some(original) = v.play(121) else { assert false; return }
+    assert g.key(28) == .Seek && g.active.board.same(original)
+}
+
+test "recycling the spare replaces its earlier checkpoints as well as its orders" {
+    let v = long_voyage()
+    let .Some(active) = Attempt.resume(v, 119) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    assert g.order(0) == .Sail(5)
+    let .Some(original) = v.play(120) else { assert false; return }
+    assert !g.active.board.same(original)
+    // The spare now holds a different board at turn 120.
+    assert g.key(27) == .Seek
+    while g.active.board.turns() < 240 { assert g.key(28) == .Seek }
+    assert g.order(0) == .Sail(5)
+    let edited = g.active.board.fork()
+    while g.active.board.turns() > 120 { assert g.key(29) == .Seek }
+    assert g.active.board.same(original)
+    assert g.key(27) == .Seek && g.active.board.turns() == 240
+    assert g.active.recording() == v.encode()
+    assert g.key(27) == .Seek
+    while g.active.board.turns() < 241 { assert g.key(28) == .Seek }
+    assert g.active.board.same(edited)
+}
+
+test "a failed replay never publishes a partially advanced candidate" {
+    let .Some(active) = Attempt.start(0) else { assert false; return }
+    let .Some(spare) = Attempt.start(1) else { assert false; return }
+    let g = Game { active: move active, spare: .Some(move spare) }
+    for _ in 0..3 { assert g.order(1) is .Sail(_) }
+    let before = g.active.board.fork()
+    // Simulate an invalid second order after a valid first move.
+    assert g.active.orders.replay.record(1, 255) { _ => assert false }
+    assert g.key(29) == .Ignore && g.active.board.same(before)
+    assert g.key(27) == .Seek && g.active.district == 1
+    assert g.key(27) == .Seek && g.active.board.same(before)
+}
+
 test "resume checks every future turn and the full 512 turn history" {
     let bad = tidewatch.Voyage { district: 0, orders: "NSS" }
     assert Attempt.resume(bad, 1) is .None
-    let orders = ".N"
-    for _ in 0..17 { orders.push("NNNNEEEEEEEEEEESSSSWWWWWWWWWWW") }
-    let v = tidewatch.Voyage { district: 0, orders: move orders }
+    let v = long_voyage()
     assert Attempt.resume(v, 513) is .None
     let .Some(first) = Attempt.resume(v, 0) else { assert false; return }
     let .Some(last) = Attempt.resume(v, 512) else { assert false; return }
@@ -86,7 +223,7 @@ test "reset and district changes save nonempty routes even at boundary zero" {
     for scan in 30i32..35 {
         assert g.key(scan) == .Seek
         assert g.active.district == (scan-30).to_u64()
-        assert g.active.orders.is_empty()
+        assert g.active.orders.len() == 0
     }
     assert g.key(27) == .Seek && g.active.district == 0
     assert g.key(28) == .Seek
@@ -118,7 +255,7 @@ test "all five solutions agree with Voyage at every turn and across arrival undo
     }
 }
 
-test "capture and turn limit end play without discarding undo" {
+test "capture ends play without discarding undo" {
     let .Some(active) = Attempt.start(0) else { assert false; return }
     let g = Game { active: move active, spare: .None }
     for _ in 0..30 {
@@ -127,18 +264,36 @@ test "capture and turn limit end play without discarding undo" {
     assert g.active.board.status() == 2 && g.key(44) == .Ignore
     assert g.key(29) == .Seek && g.key(28) == .Seek
     assert g.active.board.status() == 2
-    assert g.key(21) == .Seek
-    let path = ".N"
-    for _ in 0..17 { path.push("NNNNEEEEEEEEEEESSSSWWWWWWWWWWW") }
-    let bytes: [u8] = path
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn sail_to_limit(mut g: Game, mut reference: tidewatch.Board, bytes: [u8]) {
     for c in bytes {
         let .Some(order) = tidewatch.command(c) else { assert false; return }
         assert g.order(order) is .Sail(_)
+        assert reference.turn(order) && g.active.board.same(reference)
     }
-    assert g.active.board.status() == 3 && g.active.board.turns() == 512
-    assert g.key(44) == .Ignore
+    assert g.active.board.turns() == 512
+    assert g.active.board.status() == 3 && g.key(44) == .Ignore
     assert g.key(29) == .Seek && g.active.board.status() == 0
     assert g.key(28) == .Seek && g.active.board.status() == 3
+    assert g.active.board.same(reference)
+}
+
+test "normal turns and undo reuse storage on a fresh attempt and after branching" {
+    let v = long_voyage()
+    let bytes: [u8] = v.orders
+    let .Some(active) = Attempt.start(0) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    let reference = g.active.board.fork()
+    sail_to_limit(mut g, mut reference, bytes)
+    assert g.key(21) == .Seek
+    assert g.order(1) is .Sail(_) && g.key(29) == .Seek
+    assert g.order(0) == .Sail(5)
+    let branch = g.active.board.fork()
+    sail_to_limit(mut g, mut branch, bytes[1..bytes.len])
+    assert g.key(27) == .Seek && g.key(28) == .Seek
+    assert g.active.board.turns() == 1
 }
 
 test "full scale negative samples and overlapping effects stay in range" {

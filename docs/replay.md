@@ -32,6 +32,10 @@ Reserve `limit / framewake.REPLAY_INTERVAL + 1` slots. Initialize the
 first with the state before input zero. Reserve any storage your save
 and copy functions need in the other slots. In [Firefly](../starter/game/session.blood)
 these hold the world, sensors, actors, score and outcome.
+The [Tidewatch Linux player](../tidewatch-player/game.blood) records
+orders and the state of the board. Its checkpoints omit routing buffers.
+On restore the board updates passable tiles, so undo can close a gate
+that opened when the skiff picked up a lantern.
 
 ## Keep the original
 
