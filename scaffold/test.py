@@ -144,11 +144,17 @@ class Scaffold(unittest.TestCase):
 
         wind = run_dir / "Windpost 夜"
         message = cli("new", wind.name, "--template", "windpost", ok=True)
+        if os.name == "posix":
+            self.assertEqual(wind.stat().st_mode & 0o077, 0)
         for name in ("post", "postplay"):
             self.assertIn(f"blood run {name}.main --release".encode(), message)
         vendor = {path: data for path, data in firefly.items()
                   if path.startswith(("vendor/engine/", "vendor/desktop/", "vendor/draw/", "vendor/sound/"))}
-        check_files(wind, vendor | inventory("windpost.txt"))
+        expected = vendor | inventory("windpost.txt")
+        check_files(wind, expected)
+        cli("new", wind.name, "--template", "windpost")
+        cli("new", wind.name)
+        check_files(wind, expected)
         self.verify_project(project, "firefly")
         self.verify_project(wind, "windpost")
 
@@ -157,6 +163,7 @@ class Scaffold(unittest.TestCase):
         # here without reaching back into the checkout or a package registry.
         env = {**os.environ, "BLOOD_OFFLINE": "1", "BLOOD_NO_VERDICT_CACHE": "1"}
         for args in (["check"], ["lint"], ["test", "--engine", "native"],
+                     ["test", "--engine", "native", "--release"],
                      ["test", "--engine", "native", "--release", "--guard"]):
             subprocess.run(["blood", *args], cwd=project, env=env, timeout=180, check=True)
         entry = "post" if template == "windpost" else "headless"
@@ -166,9 +173,12 @@ class Scaffold(unittest.TestCase):
         if template == "windpost":
             self.assertIn(b"First difference at boundary 47:", report)
             self.assertIn(b"Status.Delivered at boundary 583, stamps 6/6", report)
-            for name in ("post", "postplay"):
-                subprocess.run(["blood", "build", name + ".main", "--release", "-o", "target/" + name],
+            for entry, name in (("post", "post"), ("postplay", "windpost-player")):
+                subprocess.run(["blood", "build", entry + ".main", "--release", "-o", "target/" + name],
                                cwd=project, env=env, timeout=180, check=True)
+                help_text = subprocess.check_output([project / "target" / name, "--help"],
+                                                    cwd=project, env=env, timeout=10)
+                self.assertTrue(help_text.startswith(f"usage: {name}".encode()))
         else:
             self.assertIn(b"First difference at tick 91.", report)
             self.assertIn(b"Status.Won, score 12/12", report)

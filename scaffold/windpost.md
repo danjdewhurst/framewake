@@ -43,12 +43,21 @@ Use little-endian Linux x86-64 with libdl and SDL2 2.0.18 or later in
 the 2.x series. SDL2 loads at runtime.
 
 ```sh
-blood run postplay.main --release
+mkdir -p target
+blood build postplay.main --release -o target/windpost-player
+target/windpost-player
 ```
 
 Move with the arrow keys and jump with Space. Press P to pause. Use
 comma and period to step back and forward. Press T to retry from a
 running pose. Press V to switch between attempts. Escape quits.
+
+To play a repaired recording, use the map and buttons from the first
+exercise in the same shell.
+
+```sh
+target/windpost-player --map "$route/trial.fwtm" --replay "$route/demo.keys" --at 52 --boxes
+```
 
 ## Build the offline browser workshop
 
@@ -83,6 +92,7 @@ Tests use the original jump timing and recorded poses.
 blood check
 blood lint
 blood test --engine native
+blood test --engine native --release
 blood test --engine native --release --guard
 ```
 
@@ -94,3 +104,14 @@ node windpost/web/test.mjs
 node windpost/web/build_test.mjs
 node windpost/web/parity.mjs target/post
 ```
+
+On Linux with SDL2 and GNU coreutils, test both programs without a display.
+Build the two programs above first. The scripts run through `sh`.
+
+```sh
+sh windpost/headless/smoke.sh target/post
+sh windpost/player/smoke.sh target/windpost-player
+```
+
+To test the workshop in Chrome, install the Playwright Python package
+and Chrome. Run `python3 windpost/web/play_test.py` after building the page.
