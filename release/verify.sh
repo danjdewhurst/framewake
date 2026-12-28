@@ -60,6 +60,8 @@ import {createWorkshop} from "./windpost/web/engine.mjs"
 const [out, pkg, target] = process.argv.slice(2)
 const harbour = JSON.parse(readFileSync(pkg + "/harbour.json"))
 const fall = JSON.parse(readFileSync(pkg + "/fall.json"))
+// The unused buttons after the fall must survive the rule edit too.
+assert.deepEqual(fall, {...harbour, rules: {...harbour.rules, grace: 0}})
 
 function checkExplanations(tool, file, explain, walk, jump, end, outcome, repaired) {
     function native(tick) {
@@ -263,11 +265,28 @@ timeout 15 ./windpost-player --help | grep -F 'usage: windpost-player '
 timeout 15 ./post generate 42 | cmp original.fwtm -
 timeout 15 ./post paint original.fwtm 9 10 1 | cmp repaired.fwtm -
 timeout 15 ./post demo | cmp demo.keys -
-timeout 15 ./post route original.fwtm demo.keys | cmp original.fwpr -
-timeout 15 ./post tune original.fwpr grace 5 | cmp grace.fwpr -
+generated="$tmp/fresh route/target/post"
+for tool in ./post "$generated"; do
+    timeout 15 "$tool" route original.fwtm demo.keys | cmp original.fwpr -
+    timeout 15 "$tool" tune original.fwpr grace 5 | cmp grace.fwpr -
+done
 for route in original.fwpr grace.fwpr; do
     timeout 15 ./post map "$route" | cmp original.fwtm -
     timeout 15 ./post keys "$route" | cmp demo.keys -
+    end=60
+    if [[ $route == grace.fwpr ]]; then end=583; fi
+    for tick in 46 51 "$((end - 1))"; do
+        timeout 15 ./post explain "$route" "$tick" > "$tmp/report"
+        timeout 15 "$generated" explain "$route" "$tick" | cmp "$tmp/report" -
+    done
+    if timeout 15 "$generated" explain "$route" "$end" > "$tmp/unused" 2> "$tmp/error"; then
+        echo "Generated post accepted unused tick $end in $route" >&2
+        exit 1
+    else
+        test "$?" = 1
+    fi
+    test ! -s "$tmp/unused"
+    grep -q '^post:' "$tmp/error"
 done
 timeout 15 ./post frame repaired.fwtm 58 demo.keys | cmp jump.png -
 cmp "$docs/windpost.png" jump.png
