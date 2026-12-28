@@ -403,7 +403,7 @@ PY
     timeout 15 "$tmp/demo" --retry "$out/far-lantern.mote" 123 right | cmp "$tmp/pond.mote" -
     # The demo also wins at 124 from a fresh start. Give SDL a distinct
     # prefix and a final input that it must replace at boundary 123.
-    timeout 15 "$tmp/demo" --retry "$tmp/pond.mote" 120 up-right down-right right up-right > "$tmp/detour.mote"
+    timeout 15 "$tmp/demo" --retry "$tmp/pond.mote" 120 up-right right down-right up-right > "$tmp/detour.mote"
     timeout 15 "$tmp/demo" --retry "$tmp/detour.mote" 123 right > "$tmp/return.mote"
     if cmp -s "$tmp/pond.mote" "$tmp/return.mote" || cmp -s "$tmp/detour.mote" "$tmp/return.mote"; then
         echo "Expected the retry to differ from both the demo and the detour" >&2
