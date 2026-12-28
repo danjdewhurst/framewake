@@ -35,8 +35,11 @@ The last byte combines ground contact (1), ceiling contact (2), wall
 contact (4) and a jump on the preceding tick (8). All unused bits
 must be zero.
 
-The file length must equal `52 + M + N + 25 × (N + 1)`. Read no more
-than `framewake.MOVEMENT_RECORDING_LIMIT` bytes (1,132,721).
+The file length must equal `52 + M + N + 25 × (N + 1)`. Reject any file
+larger than `framewake.MOVEMENT_RECORDING_LIMIT` (1,132,721 bytes).
+Use `std.sys.Fs.read_regular_bounded` or check for end of input after the
+last allowed byte. Passing only a prefix to the verifier can hide trailing
+data.
 A map holds at most 65,536 cells and a run holds up to 36,000 ticks.
 Apply the [movement rules](movement.md) recorded in the header and
 check every field of every pose, including the first and last.

@@ -168,12 +168,14 @@ test "movement recording retains a maximum pending count and decrements while st
     let .Some(map) = TileMap.new(3, 3, size, Vec2 {}, 0) else { assert false; return }
     let rules = Movement { speed: 1, gravity: 0, jump_speed: 1, buffer: std.u32.MAX }
     let wait = Buttons {}
-    let inputs = [wait, wait, Buttons { jump: true }, wait, wait, Buttons { right: true }]
+    let both = Buttons { left: true, right: true }
+    let inputs = [wait, both, Buttons { jump: true }, both, wait, Buttons { right: true }]
     let .Some(saved) = MovementRecording.record(map, Vec2 {}, size, rules, inputs) else { assert false; return }
     let bytes = saved.serialize()
     let .Verified { recording } = MovementRecording.verify(bytes) else { assert false; return }
     assert recording.run() == saved.run()
     let run = recording.run()
+    assert run.inputs()[1] == both && run.poses()[1] == run.poses()[2]
     assert run.poses()[3].control.pending == std.u32.MAX
     assert run.poses()[4].control.pending == std.u32.MAX - 1
     assert run.poses()[5].control.pending == std.u32.MAX - 2
@@ -181,5 +183,33 @@ test "movement recording retains a maximum pending count and decrements while st
     for i in 0u64..run.inputs().len {
         let p = run.poses()[i]
         assert p.control.trace_tiles(p.at, size, map, rules, inputs[i]) == .Some(run.traces()[i])
+    }
+}
+test "movement recording matches checked tile sweeps across stops, ledges and landings" {
+    let .Some(map) = TileMap.new(12, 8, xy(2, 2), xy(-12, -8), 0) else { assert false; return }
+    for x in 0i32..12 {
+        assert map.set(xy(x, 7), Tile { solid: true })
+        if x >= 3 && x <= 8 { assert map.set(xy(x, 5), Tile { ledge: true }) }
+        if x < 8 {
+            assert map.set(xy(0, x), Tile { solid: true })
+            assert map.set(xy(11, x), Tile { solid: true })
+        }
+    }
+    let start = xy(-3, 3)
+    let size = xy(3, 3)
+    let rules = Movement { speed: 2, gravity: 1, jump_speed: 3, grace: 2, buffer: 2 }
+    let inputs: Vec<Buttons> = Vec.with_capacity(256)
+    for i in 0u64..256 {
+        inputs.push(Buttons { left: i % 36 < 18, right: i % 36 >= 18, jump: i % 13 == 0 })
+    }
+    let .Some(run) = MovementRun.record(map, start, size, rules, inputs) else { assert false; return }
+    let .Some(controller) = Controller.start_tiles(start, size, map) else { assert false; return }
+    let at = start
+    for i in 0u64..inputs.len() {
+        let .Some(step) = controller.trace_tiles(at, size, map, rules, inputs[i]) else { assert false; return }
+        assert step == run.traces()[i]
+        controller = step.next
+        at = at.plus(controller.motion.velocity)
+        assert run.poses()[i + 1] == MovementPose { at, control: controller }
     }
 }

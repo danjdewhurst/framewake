@@ -181,3 +181,16 @@ pub fn Controller.trace_tiles(c: Controller, position: Vec2, size: Vec2, map: Ti
     let motion = map.motion(position, size, request.velocity)?
     .Some(c.describe(request, motion, rules, buttons))
 }
+// A movement run never changes the map, rules or size. The previous
+// request is available only if the last step left the position unchanged.
+// Share collision work even when timers or equivalent buttons differ.
+priv fn continue_tile_run(pose: MovementPose, map: TileMap, size: Vec2, rules: Movement,
+                          buttons: Buttons, stationary_request: Option<Vec2>) -> Option<MovementTrace> {
+    let request = pose.control.request(rules, buttons)?
+    let motion = if stationary_request == .Some(request.velocity) {
+        pose.control.motion
+    } else {
+        tile_sweep(map, pose.at, size, request.velocity, false)?
+    }
+    .Some(pose.control.describe(request, motion, rules, buttons))
+}

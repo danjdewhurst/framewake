@@ -127,6 +127,13 @@ priv fn TileMap.clip(m: TileMap, axis: TileAxis, horizontal: bool, cross: CellRa
 /// Same X-then-Y sweep and contacts as platform_motion_with_ledges with
 /// one Solid or Ledge per blocking cell. Space outside the map is open.
 pub fn TileMap.motion(m: TileMap, position: Vec2, size: Vec2, requested: Vec2) -> Option<PlatformMotion> {
+    tile_sweep(m, position, size, requested, true)
+}
+
+// Only the movement writer may skip the overlap test. Its spawn passed
+// validation and every prior step ended clear on the same static map.
+priv fn tile_sweep(m: TileMap, position: Vec2, size: Vec2, requested: Vec2,
+                   check_overlap: bool) -> Option<PlatformMotion> {
     if size.x <= 0 || size.y <= 0 { return .None }
     let x = TileAxis { origin: m.offset.x.to_i64(), step: m.spacing.x.to_i64(), count: m.width.to_i64() }
     let y = TileAxis { origin: m.offset.y.to_i64(), step: m.spacing.y.to_i64(), count: m.height.to_i64() }
@@ -135,7 +142,7 @@ pub fn TileMap.motion(m: TileMap, position: Vec2, size: Vec2, requested: Vec2) -
     let right = left + size.x.to_i64()
     let bottom = top + size.y.to_i64()
     let start_rows = y.cells(top, bottom)
-    if m.blocked(x.cells(left, right), start_rows, false) { return .None }
+    if check_overlap && m.blocked(x.cells(left, right), start_rows, false) { return .None }
 
     let target = position.plus(requested)
     let dx = m.clip(x, true, start_rows, left, right, target.x.to_i64() - left)
