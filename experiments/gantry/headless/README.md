@@ -62,3 +62,9 @@ edited scene on disk.
   The stage accepts up to 32 colliders and four distinct trigger hits
   per tick. The [GTRY player](../TAPE.md) still replays only the scripted
   course. It cannot save scene edits.
+
+Trigger effects run once each in increasing collision ID order. Give the
+last cell a lower ID than the exit to power it on the same tick. An exit
+that runs first needs a later contact to see that cell. A vent and a
+powered exit both set the final status. If both fire, the higher ID wins.
+Reordering storage does not change these rules.

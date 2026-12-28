@@ -199,3 +199,23 @@ test "a fifth overlapping trigger rejects the entire tick" {
     assert step_in(mut s, 1, 3, tiles) is .None && s == start()
     assert step_in(mut s, 1, 3, tiles[..4]) is .Some(_) && s.cells == 15
 }
+
+test "simultaneous effects apply by increasing ID including competing terminal outcomes" {
+    let exit = zone(7, 4, corner(-2, 0, -2), corner(2, 10, 2))
+    let reward = cell(4, 0, 0, 0)
+    let s = Sim { cells: 15, ..start() }
+    // The exit sees only four cells on the first tick.
+    assert step_in(mut s, 0, 4, [reward, exit]) is .Some(_)
+    assert s.cells == 31 && s.status == 0
+    assert step_in(mut s, 0, 4, [exit, reward]) is .Some(_) && s.status == 3
+
+    for id in [6u32, 8] {
+        let vent = Tile { kind: 3, ..exit }
+        vent.body.id = id
+        let a = Sim { cells: 31, ..start() }
+        let b = a.clone()
+        let row = step_in(mut a, 0, 4, [exit, vent])
+        assert row is .Some(_) && row == step_in(mut b, 0, 4, [vent, exit])
+        assert a == b && a.status == (if id < 7 { 3 } else { 2 })
+    }
+}

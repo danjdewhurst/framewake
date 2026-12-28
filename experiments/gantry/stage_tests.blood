@@ -106,3 +106,13 @@ test "empty and full stages preserve future slot allocation and exact limits" {
     assert s.advance(0, 3) is .None && same_stage(s, at_limit)
     assert s.remove(h) && s.advance(0, 3) is .Some(_)
 }
+
+test "the last run can advance but cannot fork with a reused number" {
+    let .Some(stage) = Stage.new(std.u64.MAX-1) else { assert false }
+    let .Some(last) = stage.fork(std.u64.MAX) else { assert false }
+    assert last.fork(std.u64.MAX) is .None && last.fork(0) is .None
+    last.ordinal = std.u32.MAX
+    let extra = deck(401, 7, 14, 7, 14, 0)
+    assert last.spawn(extra) is .None && last.find(401) is .None
+    assert last.advance(0, 3) is .Some(_) && last.spawn(extra) is .Some(_)
+}
