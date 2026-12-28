@@ -1,0 +1,77 @@
+namespace rapierprobe
+
+// Millimetres above the lower stop. Move for two seconds each way.
+@export("probe_lift")
+pub fn lift(tick: u32) -> u32 {
+    let phase = tick % 240
+    if phase <= 120 { 2400 - phase * 20 } else { (phase - 120) * 20 }
+}
+
+// Positive IDs spawn. Negative IDs retire. One trial changes the rider's velocity.
+@export("probe_action")
+pub fn action(tick: u32, trial: bool) -> i32 {
+    if trial && tick == 301 { return 6 }
+    match tick {
+        150 => 201,
+        450 => -201,
+        451 => 202,
+        900 => -202,
+        _ => 0,
+    }
+}
+
+// Evaluate the normal pointing into the rider, with the lowest ID breaking ties.
+@export("probe_support")
+pub fn support(previous: u32, other: u32, normal_y: f32, points: u32) -> u32 {
+    if points > 0 && normal_y >= 0.7 && (previous == 0 || other < previous) {
+        return other
+    }
+    previous
+}
+
+// One collider per ID. Pack two 8-bit IDs and a start flag. Sort independently
+// of callback order, retaining duplicate events. Zero means an invalid pair.
+@export("probe_pair")
+pub fn pair(a: u32, b: u32, started: bool) -> u32 {
+    if a == 0 || b == 0 || a == b || a > 255 || b > 255 { return 0 }
+    let flag = if started { 1u32 } else { 0u32 }
+    if a < b { a * 512 + b * 2 + flag } else { b * 512 + a * 2 + flag }
+}
+
+@export("probe_order")
+pub fn order(mut events: [u32]) -> bool {
+    if events.len() > 512 { return false }
+    for i in 0u64..events.len() {
+        if events[i] == 0 { return false }
+        let key = events[i]
+        let j = i
+        while j > 0 && events[j-1] > key {
+            events[j] = events[j-1]
+            j -= 1
+        }
+        events[j] = key
+    }
+    true
+}
+
+test "input cursor and trial isolation" {
+    assert lift(0) == 2400 && lift(120) == 0 && lift(240) == 2400
+    assert action(301, true) == 6 && action(301, false) == 0
+    assert action(450, false) == -201 && action(451, false) == 202
+}
+
+test "support requires solver points and an upward normal" {
+    assert support(0, 5, 1.0, 0) == 0 && support(0, 5, -1.0, 4) == 0
+    assert support(support(0, 7, 1.0, 2), 5, 0.8, 1) == 5
+    assert support(5, 7, 1.0, 2) == 5
+}
+
+test "order is stable across callback permutations" {
+    let a = pair(5, 6, true)
+    let b = pair(6, 5, false)
+    let events = [a, b, a]
+    assert order(mut events[..]) && events[0] == b && events[1] == a && events[2] == a
+    assert a == pair(6, 5, true) && pair(256, 5, false) == 0
+    let invalid = [0u32]
+    assert !order(mut invalid[..])
+}

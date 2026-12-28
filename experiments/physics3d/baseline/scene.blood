@@ -1,0 +1,106 @@
+namespace baseline
+
+// Millimetres in the fixture, 36,000 units per metre in controller3d.
+fn point(x: i32, y: i32, z: i32) -> controller3d.V3 {
+    controller3d.V3 { x: x*36, y: y*36, z: z*36 }
+}
+
+fn bounds(x: i32, y: i32, z: i32, a: i32, b: i32, c: i32) -> controller3d.Bounds {
+    controller3d.Bounds { lo: point(x-a, y-b, z-c), hi: point(x+a, y+b, z+c) }
+}
+
+fn lift(t: u32) -> i32 {
+    let phase = (t % 240).to_i32()
+    let offset = if phase <= 120 { 2400 - phase*20 } else { (phase-120)*20 }
+    1000 + offset
+}
+
+fn scene(t: u32) -> [controller3d.Body; 9] {
+    let y = lift(t)
+    let floor = controller3d.Body { id: 1, bounds: bounds(0,-500,0,45000,500,20000) }
+    let bodies = [floor; 9]
+    bodies[1] = controller3d.Body {
+        id: 5, bounds: bounds(8000,y,0,2000,200,2000), delta: point(0,lift(t+1)-y,0)
+    }
+    bodies[2] = controller3d.Body { id: 9, bounds: bounds(20000,2000,0,40,2000,1000) }
+    for i in 0u64..5 {
+        let h = (5-i.to_i32())*150
+        bodies[3+i] = controller3d.Body {
+            id: 14+i.to_u32(), bounds: bounds(i.to_i32()*1000,h,12000,500,h,1000)
+        }
+    }
+    // The shot crosses both faces in tick one, before reaching the wall.
+    bodies[8] = controller3d.Body { id: 19, bounds: bounds(17000,1000,0,10,500,500), trigger: true }
+    bodies
+}
+
+fn actor(x: i32, y: i32, z: i32, radius: i32, vx: i32) -> controller3d.State {
+    controller3d.State { bounds: bounds(x,y,z,radius,radius,radius), velocity: point(vx,0,0) }
+}
+
+struct World {
+    turn: u32 = 0
+    extra: u32 = 0
+    actors: [controller3d.State; 5]
+}
+
+fn initial() -> World {
+    World { actors: [
+        actor(0,5000,0,500,0), actor(8000,4100,0,500,0), actor(15000,1000,0,100,600000),
+        actor(0,2000,12000,300,2000), actor(16000,3000,-8000,500,0)
+    ] }
+}
+
+fn action(t: u32, trial: bool) -> i32 {
+    if trial && t == 301 { return 6 }
+    match t {
+        150 => 201,
+        450 => -201,
+        451 => 202,
+        900 => -202,
+        _ => 0
+    }
+}
+
+// Turn, action and target, then five (ID, controller trace) slots.
+const SLOT: u64 = 1 + 71
+const WIDTH: u64 = 3 + 5*SLOT
+const RIDER: u64 = 3 + SLOT + 1
+const LOWER_Y: u64 = 40
+
+// Empty output skips retention. Any failure discards this private run.
+fn World.step(mut w: World, trial: bool, mut row: [u32]) -> bool {
+    let bodies = scene(w.turn)
+    w.turn += 1
+    let edit = action(w.turn, trial)
+    if edit < 0 {
+        if w.extra != (-edit).to_u32() { return false }
+        w.extra = 0
+    } else if edit > 6 {
+        if w.extra != 0 { return false }
+        w.extra = edit.to_u32()
+        w.actors[4] = actor(16000,3000,-8000,500,0)
+    }
+    let ids = [2u32,6,10,13,w.extra]
+    if row.len() != 0 {
+        row[0] = w.turn
+        row[1] = edit.to_u32()
+        row[2] = lift(w.turn).to_u32()
+    }
+    let rules = controller3d.Rules { acceleration: 0, gravity: 5886, jump_speed: 216000 }
+    for i in 0u64..5 {
+        let at = 3+i*SLOT
+        if ids[i] == 0 {
+            if row.len() != 0 { for j in at..at+SLOT { row[j] = 0 } }
+            break
+        }
+        let input = controller3d.Input { jump: ids[i] == 6 && edit == 6 }
+        let .Some(trace) = controller3d.tick(w.actors[i], rules, input, bodies) else { return false }
+        w.actors[i] = trace.next
+        if row.len() != 0 {
+            row[at] = ids[i]
+            controller3d.write_trace(trace, mut row[at+1..at+SLOT])
+        }
+    }
+    true
+}

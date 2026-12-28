@@ -1,0 +1,6 @@
+Package {
+    name: "rapierprobe"
+    deps: []
+    caps: []
+    ffi: Ffi { symbols: ["probe_*"] }
+}
