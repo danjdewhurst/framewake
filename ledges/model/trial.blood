@@ -1,0 +1,80 @@
+namespace ledgetrial
+
+@derive(Copy, Eq)
+pub struct Pose { pub at: framewake.Vec2, pub control: framewake.Controller }
+
+pub struct Run {
+    pub poses: Vec<Pose>
+    traces: Vec<framewake.MovementTrace>
+}
+
+pub struct Experiment {
+    pub original: Run
+    pub trial: Run
+    pub first_difference: Option<u64>
+    inputs: Vec<framewake.Buttons>
+    floor: Vec<framewake.Solid>
+    size: framewake.Vec2
+    ledge: framewake.Ledge
+}
+
+priv fn xy(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
+priv fn replay(size: framewake.Vec2, floor: [framewake.Solid], ledges: [framewake.Ledge],
+               inputs: [framewake.Buttons]) -> Option<Run> {
+    let start = xy(8, 10)
+    let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 3 }
+    let world = framewake.World.new(1)
+    let runner = world.spawn(start, .Some(framewake.Vec2 {}))?
+    let control = framewake.Controller.start_with_ledges(start, size, floor, ledges)?
+    let poses: Vec<Pose> = Vec.with_capacity(inputs.len() + 1)
+    let traces: Vec<framewake.MovementTrace> = Vec.with_capacity(inputs.len())
+    poses.push(Pose { at: start, control })
+    for buttons in inputs {
+        let at = world.position(runner)?
+        let next = control.resolve_with_ledges(at, size, floor, ledges, rules, buttons)?
+        let trace = control.trace_with_ledges(at, size, floor, ledges, rules, buttons)?
+        if trace.next != next || (trace.jump == .Press) != next.jumped { return .None }
+        if !world.set_velocity(runner, .Some(next.motion.velocity)) { return .None }
+        world.step()
+        let after = world.position(runner)?
+        if after != at.plus(trace.next.motion.velocity) { return .None }
+        control = next
+        poses.push(Pose { at: after, control })
+        traces.push(trace)
+    }
+    .Some(Run { poses: move poses, traces: move traces })
+}
+
+/// Compare complete controller states and positions, excluding terrain annotations.
+pub fn experiment(width: i32, press: u64) -> Option<Experiment> {
+    if width < 1 || width > 28 || press < 7 || press > 18 { return .None }
+    let inputs = Vec.filled(22, framewake.Buttons { right: true })
+    inputs[6].jump = true
+    inputs[press].jump = true
+    let floor: Vec<framewake.Solid> = [
+        framewake.Solid { position: xy(0, 16), size: xy(32, 8) },
+        framewake.Solid { position: xy(48, 16), size: xy(32, 8) }
+    ]
+    let size = xy(4, 6)
+    let ledge = framewake.Ledge { position: xy(20, 12), width }
+    let original = replay(size, floor, [], inputs)?
+    let trial = replay(size, floor, [ledge], inputs)?
+    let first_difference: Option<u64> = .None
+    for i in 0u64..trial.poses.len() {
+        if original.poses[i] != trial.poses[i] {
+            first_difference = .Some(i)
+            break
+        }
+    }
+    .Some(Experiment {
+        original: move original, trial: move trial, first_difference
+        inputs: move inputs, floor: move floor, size, ledge
+    })
+}
+
+/// Replay the trial independently from its initial state and the same tape.
+pub fn Experiment.verify(e: Experiment) -> bool {
+    let .Some(again) = replay(e.size, e.floor, [e.ledge], e.inputs) else { return false }
+    again.poses == e.trial.poses && again.traces == e.trial.traces
+}

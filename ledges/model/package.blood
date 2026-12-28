@@ -1,0 +1,5 @@
+Package {
+    name: "ledgetrial"
+    deps: [Dep { name: "framewake" }]
+    caps: []
+}

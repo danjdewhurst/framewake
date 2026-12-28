@@ -1,0 +1,12 @@
+namespace ledgeweb
+
+// The page retains its last comparison. Publish either a complete pair of
+// runs or no bytes so a rejected edit cannot leave a half-updated history.
+@export("ledge_compare")
+pub fn compare(width: i32, press: u32, mut out: [u8]) -> i32 {
+    let .Some(report) = ledgetrial.compare(width, press.to_u64()) else { return -1 }
+    let bytes: [u8] = report
+    if bytes.len() > out.len() { return -1 }
+    for i in 0u64..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i32()
+}

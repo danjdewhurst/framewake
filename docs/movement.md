@@ -86,6 +86,52 @@ Keep the ledges with the level when replaying. To resume during a jump,
 restore the controller as well as the position. The tile map format does
 not store ledges.
 
+### Find the smallest ledge that catches the runner
+
+Run these two experiments from the repository root. Each command
+prints one JSON document. The arguments are the ledge width in pixels
+(1 to 28) and the tick for the second jump press (7 to 18).
+
+```sh
+blood run flight.ledges.main --release -- --json 12 12
+blood run flight.ledges.main --release -- --json 13 12
+```
+
+The ledge starts at X 20. At boundary 12 the runner covers X 32 to 36,
+excluding 36. At width 12 the edges only touch. At width 13 the first
+pixel of the runner overlaps the ledge. The runner lands during tick 11
+and can jump at tick 12. Try moving the press to tick 11. Both runners
+are still in the air when the controller reads it.
+
+The report includes the course, body size and two runs. `original` has
+no ledge. `trial` adds the ledge. Changing the press changes the inputs
+for **both** runs. Changing the width leaves the original run intact.
+
+- `first_difference` is the first boundary with a different position or
+  controller state. It is `null` if they match at all 23 boundaries.
+  The comparison excludes the level geometry and overlap annotation.
+- `boundaries[n]` is the pose before tick *n*. Its velocity and
+  `jumped` flag describe the preceding step. `overlap` is the horizontal
+  distance shared with the ledge, even in midair. Check `grounded` and
+  `feet_y` to distinguish a landing from a pass through the ledge.
+  `wall` and `ceiling` describe contact at the boundary, even when the
+  full step was possible. Try width 19 and press 7 at boundary 18.
+  The grace and pending jump counters stay at zero in this example.
+- `ticks[n]` describes the input (2 for Right, 6 for Right and Jump),
+  starting support, jump decision and requested and resolved movement
+  to boundary *n + 1*. The last pose is boundary 22. There is no tick 22.
+
+For a native and WebAssembly comparison, build both targets and run
+the following test with Node.js 24. It checks all 336 combinations
+against the native JSON output, including the final newline.
+
+```sh
+mkdir -p target
+blood build flight.ledges.main --release -o target/ledges
+blood build ledgeweb --target wasm32-unknown-unknown --emit cdylib --release -o target/ledges.wasm
+node ledges/web/test.mjs
+```
+
 ## Inspect a recording
 
 Tick `n` starts at boundary `n` and produces boundary `n+1`. A final
