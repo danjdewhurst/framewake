@@ -6,13 +6,17 @@ import sys
 from playwright.sync_api import sync_playwright
 
 from host import WORDS, c, load, pack, render, replace
+from verify import check_reimport, identity_edits
 
 out = Path(sys.argv[1]).resolve()
 lib = load(out)
 live = (c.c_int32*WORDS)()
 expected = []
-for name in ("original", "visual"):
-    replace(lib, live, pack(out / (name+".pack")))
+original, visual, trial = [pack(out/(name+".pack")) for name in ("original", "visual", "trial")]
+edits = identity_edits(out)
+native = check_reimport(lib, original, visual, trial, edits)
+for candidate in (original, visual):
+    replace(lib, live, candidate)
     expected.append(render(lib, live))
 assert expected[0] != expected[1]
 url = (out / "deck.html").as_uri()
@@ -46,29 +50,79 @@ with sync_playwright() as playwright:
         assert base64.b64decode(actual) == expected[index%2], action
         if index in (0, 3):
             page.screenshot(path=out / ("chrome.png" if index == 0 else "mobile.png"))
-    # Exercise the same trust boundary in Wasm. Mutate a disposable copy.
-    assert page.evaluate("""() => {
-        const scratch = allocate(4*capacity), state = allocate(16)
+    fixtures = dict(original=original, visual=visual, trial=trial, **edits)
+    encoded = {name: base64.b64encode(data).decode() for name, data in fixtures.items()}
+    actual = page.evaluate("""({encoded, size}) => {
         const words = (p,n) => new Int32Array(api.memory.buffer,p,n)
-        const bad = words(scratch,capacity), saved = words(live,capacity).slice()
-        bad.set(words(...packs[0]))
-        for (const [offset,value,code] of [[packs[0][1]-1,-1,10],[7,9000,14]]) {
-            const old = bad[offset]
-            bad[offset] = value
-            if (api.asset_replace(live,capacity,scratch,packs[0][1]) !== code ||
-                words(live,capacity).some((x,i) => x !== saved[i])) return false
-            bad[offset] = old
+        const equal = (a,b) => a.length === b.length && a.every((x,i) => x === b[i])
+        const check = (ok,label) => { if (!ok) throw Error(label) }
+        const inputs = {}
+        for (const [name,text] of Object.entries(encoded)) {
+            const data = bytes(text)
+            const ptr = allocate(data.length)
+            new Uint8Array(api.memory.buffer,ptr,data.length).set(data)
+            inputs[name] = [ptr,data.length/4]
         }
-        words(state,4).set([0,36000,0,0])
-        show(0)
-        for (let i=1;i<=600;i++) {
-            if (i===13) show(1)
-            const expected = i<27 ? [i,36000-50*i*(i+1),-100*i,0] : [i,0,0,90]
-            if (!api.asset_step(live,words(live,2)[1],state,4) ||
-                words(state,4).some((x,j) => x !== expected[j])) return false
+        const {original,visual,trial} = inputs
+        check(equal(words(...packs[0]),words(...original)), "embedded original")
+        check(equal(words(...packs[1]),words(...visual)), "embedded visual")
+        const current = allocate(4*size), fresh = allocate(4*size)
+        const scratch = allocate(4*original[1])
+        const saved = words(...original).slice()
+        const accept = (dest,source) => {
+            check(api.asset_replace(dest,size,...source) === 0, "replacement")
+            check(equal(words(dest,source[1]),words(...source)), "loaded bytes")
         }
-        return true
-    }""")
+        const reject = (source,code,label) => {
+            const before = words(current,size).slice()
+            check(api.asset_replace(current,size,...source) === code, label)
+            check(equal(words(current,size),before), label+" changed live storage")
+        }
+        words(current,size).fill(0)
+        words(current,size)[size-1] = 123
+        reject(original,13,"dirty tail with zero header")
+        words(current,size).fill(0)
+        accept(current,original)
+        words(current,size).fill(123,original[1])
+        words(current,size)[original[1]-1] = -1
+        reject(visual,13,"invalid live index")
+        words(current,size)[original[1]-1] = saved.at(-1)
+        for (const name of ["changed","added","removed"]) {
+            check(api.asset_validate(...inputs[name]) === 0, "invalid fixture "+name)
+            reject(inputs[name],5,name)
+        }
+        words(scratch,original[1]).set(saved)
+        words(scratch,original[1])[original[1]-1] = -1
+        reject([scratch,original[1]],10,"invalid candidate index")
+
+        function run(scene,swap=false) {
+            const state = allocate(16), history = []
+            words(state,4).set([0,36000,0,0])
+            for (let tick=1;tick<=600;tick++) {
+                if (swap && tick===13) accept(scene,visual)
+                check(api.asset_step(scene,words(scene,2)[1],state,4), "step "+tick)
+                history.push(Array.from(words(state,4)))
+            }
+            return history
+        }
+        const baseline = run(original[0])
+        const revised = run(current,true)
+        const ids = ptr => {
+            const data = words(ptr,words(ptr,2)[1])
+            return [data[2], ...Array.from({length:data[9]},(_,i) => data[1035+14*i])]
+        }
+        check(equal(ids(current),ids(trial[0])) && equal(ids(current),ids(original[0])), "trial IDs")
+        reject(trial,14,"collision only")
+        const before = words(current,size).slice()
+        words(fresh,size).fill(0)
+        accept(fresh,trial)
+        const approved = run(fresh)
+        check(equal(words(current,size),before) && equal(words(...original),saved), "trial isolation")
+        return [baseline,revised,approved]
+    }""", {"encoded": encoded, "size": WORDS})
+    for name, wasm, reference in zip(("original","visual","trial"), actual, native, strict=True):
+        for tick, (got, want) in enumerate(zip(wasm, reference, strict=True), 1):
+            assert got == want, (name, tick, got, want)
     assert not errors and requests == [url], (errors, requests)
     browser.close()
-print("Four offline canvas readbacks match native RGBA at every pixel")
+print("Four offline canvas readbacks and all 600 ticks of each run match native")
