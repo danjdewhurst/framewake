@@ -1,6 +1,6 @@
 namespace gantry
 
-@derive(Copy, Eq)
+@derive(Eq)
 pub struct Sim {
     pub tick: u64 = 0
     pub actor: controller3d.State

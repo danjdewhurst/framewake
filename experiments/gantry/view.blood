@@ -1,0 +1,118 @@
+namespace gantry
+
+// A snapshot is shared by the CLI, browser and Linux host. The renderer
+// accepts only the first 24 words. Camera and overlay flags stay host-local.
+fn xyz(v: controller3d.V3, mut out: [i32]) {
+    out[0] = v.x
+    out[1] = v.y
+    out[2] = v.z
+}
+
+fn stamp(tick: Option<u64>) -> i32 {
+    if tick is .Some(t) { return t.to_i32() }
+    -1
+}
+
+fn direction(r: Run) -> i32 {
+    let t = r.actor().tick
+    if t == 0 { return 0 }
+    let .Some(bits) = r.control(t - 1) else { assert false }
+    bits.to_i32()
+}
+
+fn source(r: Run, mut out: [i32]) {
+    out[49] = r.end().to_i32()
+    out[50] = r.grace().to_i32()
+    out[51] = stamp(r.rejected())
+    out[52] = stamp(r.last_support())
+    out[59] = r.result().to_i32()
+}
+
+fn normal(c: controller3d.Contacts) -> i32 {
+    if c.low > 0 && c.high == 0 { return 1 }
+    if c.high > 0 && c.low == 0 { return -1 }
+    0
+}
+
+fn incoming(row: controller3d.Trace, mut out: [i32]) {
+    out[16] = normal(row.motion.x)
+    out[17] = normal(row.motion.y)
+    out[18] = normal(row.motion.z)
+    out[32] = if row.eligible { 1 } else { 0 }
+    out[33] = match row.jump {
+        .None => if row.input.jump { 3 } else { 0 },
+        .Press => 1,
+        .Buffer => 2
+    }
+    out[34] = row.support.id.to_i32()
+    out[35] = row.before.grace.to_i32()
+    out[36] = row.next.grace.to_i32()
+    out[37] = row.before.pending.to_i32()
+    out[38] = row.next.pending.to_i32()
+    xyz(row.requested, mut out[39..42])
+    xyz(row.motion.resolved, mut out[42..45])
+    out[48] = if row.walked_off { 1 } else { 0 }
+    out[53] = row.motion.x.low.to_i32()
+    out[54] = row.motion.x.high.to_i32()
+    out[55] = row.motion.y.low.to_i32()
+    out[56] = row.motion.y.high.to_i32()
+    out[57] = row.motion.z.low.to_i32()
+    out[58] = row.motion.z.high.to_i32()
+}
+
+@export("yard_view")
+pub fn view(id: u64, mut out: [i32], mut tiles: [i32]) -> i32 {
+    read_view(id, mut out, mut tiles)
+}
+
+fn read_view(id: u64, mut out: [i32], mut tiles: [i32]) -> i32 {
+    if out.len() != 64 || tiles.len() != TILE_COUNT * 9 { return 0 }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    let sim = d.active.actor()
+    let .Some(floor) = support(sim) else { return 0 }
+    for i in 0u64..out.len() { out[i] = 0 }
+    out[0] = sim.tick.to_i32()
+    out[1] = sim.cells.to_i32()
+    out[2] = sim.status.to_i32()
+    out[3] = direction(d.active)
+    xyz(sim.actor.bounds.lo, mut out[4..7])
+    xyz(sim.actor.bounds.hi, mut out[7..10])
+    if d.trial {
+        source(d.original, mut out)
+        if sim.tick <= d.original.end() {
+            let ghost = d.original.actor()
+            assert ghost.tick == sim.tick
+            out[10] = 1
+            xyz(ghost.actor.bounds.lo, mut out[11..14])
+            out[22] = direction(d.original)
+        }
+    } else { source(d.active, mut out) }
+    out[15] = floor.id.to_i32()
+    out[19] = sim.actor.velocity.x / 60
+    out[20] = sim.actor.velocity.y / 60
+    out[21] = sim.actor.velocity.z / 60
+    out[24] = d.active.end().to_i32()
+    out[25] = d.active.length().to_i32()
+    out[26] = d.active.grace().to_i32()
+    out[27] = if d.trial { 1 } else { 0 }
+    out[28] = stamp(d.change)
+    out[29] = stamp(d.active.rejected())
+    out[30] = stamp(d.active.last_support())
+    out[31] = out[3]
+    if d.active.trace() is .Some(trace) { incoming(trace, mut out) }
+    xyz(sim.actor.velocity, mut out[45..48])
+    out[60] = d.active.result().to_i32()
+    out[61] = if d.manual { 1 } else { 0 }
+    let layout = course(sim.tick)
+    for i in 0u64..TILE_COUNT {
+        let at = i * 9
+        let tile = layout[i]
+        tiles[at] = tile.body.id.to_i32()
+        tiles[at+1] = tile.kind.to_i32()
+        tiles[at+2] = tile.index.to_i32()
+        xyz(tile.body.bounds.lo, mut tiles[at+3..at+6])
+        xyz(tile.body.bounds.hi, mut tiles[at+6..at+9])
+    }
+    1
+}

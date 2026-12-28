@@ -37,7 +37,7 @@ pub fn Run.new(grace: u32) -> Option<Run> {
     .Some(Run { history: move history, rule: grace, tail: initial.clone(), current: move initial })
 }
 
-pub fn Run.actor(r: Run) -> Sim { r.current.sim }
+pub fn Run.actor(r: Run) -> Sim { r.current.sim.clone() }
 pub fn Run.end(r: Run) -> u64 { r.tail.sim.tick }
 pub fn Run.length(r: Run) -> u64 { r.history.inputs().len() }
 pub fn Run.grace(r: Run) -> u32 { r.rule }

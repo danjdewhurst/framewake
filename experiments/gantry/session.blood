@@ -1,0 +1,133 @@
+namespace gantry
+
+// Both histories own their checkpoints. A second cursor follows the ghost.
+// Remember the original selection independently so discard can return to it.
+struct Desk {
+    active: Run
+    original: Run
+    trial: bool = false
+    manual: bool = false
+    selection: u64 = 0
+    change: Option<u64> = .None
+}
+
+fn Run.result(r: Run) -> u32 { r.tail.sim.status }
+
+fn Desk.seek(mut d: Desk, at: u64) -> bool {
+    if !d.active.seek(at) { return false }
+    if d.trial && at <= d.original.end() { assert d.original.seek(at) }
+    true
+}
+
+fn Desk.record(mut d: Desk, bits: u32) -> bool {
+    if bits >= 64 || (d.trial && !d.manual) || !d.active.record(bits.to_u8()) { return false }
+    if d.trial {
+        let now = d.active.actor()
+        let shared = now.tick <= d.original.end()
+        if shared { assert d.original.seek(now.tick) }
+        // Appending replaces any old "first unpaired" at this boundary.
+        // Earlier differences are permanent within this branch.
+        if d.change is .Some(first) && first < now.tick { return true }
+        d.change = .None
+        if !shared || d.original.actor() != now { d.change = .Some(now.tick) }
+        else if now.tick < d.original.end() { d.change = .Some(now.tick + 1) }
+    }
+    true
+}
+
+fn Desk.try_run(mut d: Desk, move candidate: Run, manual: bool) -> bool {
+    let at = d.active.actor().tick
+    if !candidate.seek(std.num.min(at, candidate.end())) { return false }
+    if !d.trial {
+        d.selection = at
+        std.mem.swap(mut d.active, mut d.original)
+    }
+    d.active = move candidate
+    d.manual = manual
+    d.trial = true
+    d.change = d.active.first(d.original)
+    let cursor = d.active.actor().tick
+    if cursor <= d.original.end() { assert d.original.seek(cursor) }
+    true
+}
+
+fn Desk.finish(mut d: Desk, keep: bool) -> bool {
+    if !d.trial { return false }
+    if !keep {
+        if !d.original.seek(d.selection) { return false }
+        std.mem.swap(mut d.active, mut d.original)
+    }
+    d.trial = false
+    d.manual = false
+    d.change = .None
+    true
+}
+
+fn Desk.edit(mut d: Desk, op: u32, value: u32) -> bool {
+    if op == 1 { return d.seek(value.to_u64()) }
+    if op == 2 { return d.record(value) }
+    if op == 3 || op == 4 {
+        if d.trial { return false }
+        let next = if op == 3 { Run.new(value) } else { Run.example(value) }
+        let .Some(fresh) = next else { return false }
+        if !fresh.seek(0) { return false }
+        d.active = move fresh
+        return true
+    }
+    if op == 5 {
+        if d.manual { return false }
+        // Every grace edit starts from the source, even after an earlier
+        // edit has shortened the visible timeline.
+        let next = if d.trial { d.original.revise(value) } else { d.active.revise(value) }
+        let .Some(revised) = next else { return false }
+        return d.try_run(move revised, false)
+    }
+    if op == 6 || op == 8 { return d.finish(op == 8) }
+    if op == 7 && !d.trial {
+        let s = d.active.actor()
+        if s.status != 0 || s.tick >= LIMIT { return false }
+        let .Some(branch) = d.active.branch(s.tick) else { return false }
+        return d.try_run(move branch, true)
+    }
+    false
+}
+
+@export("yard_new")
+pub fn create() -> u64 {
+    let .Some(active) = Run.example(3) else { return 0 }
+    let .Some(original) = Run.new(3) else { return 0 }
+    if !active.seek(0) { return 0 }
+    std.hot.box_new(Desk { active: move active, original: move original })
+}
+
+@export("yard_drop")
+pub fn release(id: u64) { std.hot.box_drop<Desk>(id) }
+
+@export("yard_command")
+pub fn command(id: u64, op: u32, value: u32) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    if d.edit(op, value) { 1 } else { 0 }
+}
+
+@export("yard_open")
+pub fn open_tape(id: u64, data: [u8]) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    if d.trial { return 0 }
+    let .Some(next) = Run.decode(data) else { return 0 }
+    if !next.seek(0) { return 0 }
+    d.active = move next
+    1
+}
+
+@export("yard_save")
+pub fn save_tape(id: u64, original: u32, mut out: [u8]) -> i32 {
+    if original > 1 { return 0 }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    let data = if d.trial && original == 1 { d.original.encode() } else { d.active.encode() }
+    if data.len() > out.len() { return 0 }
+    for i in 0u64..data.len() { out[i] = data[i] }
+    data.len().to_i32()
+}

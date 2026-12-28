@@ -1,0 +1,68 @@
+namespace gantry
+
+priv fn state_row(id: u64) -> [i32; 64] {
+    let info = [0i32; 64]
+    let tiles = [0i32; 207]
+    assert read_view(id, mut info, mut tiles) == 1
+    for i in 0u64..TILE_COUNT { assert tiles[9*i] == i.to_i32() + 1 }
+    info
+}
+
+test "a grace trial shows the incoming jump, aligns the ghost and restores the selected boundary" {
+    let id = create()
+    defer release(id)
+    let original = [0u8; 1314]
+    assert save_tape(id, 0, mut original) == 1314
+    assert command(id, 1, 37) == 1
+    let miss = state_row(id)
+    assert miss[24] == 91 && miss[25] == 1286 && miss[29] == 37 && miss[30] == 32
+    assert miss[32] == 0 && miss[33] == 3 && miss[34] == 0 && miss[35] == 0
+    assert miss[37] == 0 && miss[38] == 3
+    assert command(id, 5, 4) == 1
+    let jump = state_row(id)
+    assert jump[0] == 37 && jump[24] == 1286 && jump[28] == 33 && jump[31] == miss[31]
+    assert jump[32] == 1 && jump[33] == 1 && jump[35] == 1 && jump[38] == 0
+    assert jump[10] == 1 && jump[12] == miss[5] && jump[5] > miss[5]
+    for op in [2u32, 3, 4, 7, 55] { assert command(id, op, 3) == 0 }
+    assert command(id, 5, 9) == 0 && command(id, 1, 1287) == 0
+    assert open_tape(id, original) == 0 && state_row(id) == jump
+    assert command(id, 1, 91) == 1 && state_row(id)[10] == 1
+    assert command(id, 1, 92) == 1 && state_row(id)[10] == 0
+    assert command(id, 1, 1286) == 1
+    let win = state_row(id)
+    assert win[1] == 31 && win[2] == 3 && win[59] == 1 && win[60] == 3
+    let copy = [0u8; 1314]
+    assert save_tape(id, 1, mut copy) == 1314 && copy == original
+    assert save_tape(id, 0, mut copy) == 1314 && copy != original
+    assert command(id, 5, 3) == 1 && state_row(id)[0] == 91
+    assert command(id, 6, 0) == 1 && state_row(id) == miss
+    copy[24] = 255
+    assert open_tape(id, copy) == 0 && state_row(id) == miss
+    assert command(id, 5, 4) == 1 && command(id, 8, 0) == 1
+    assert state_row(id)[27] == 0 && state_row(id)[24] == 1286
+    assert open_tape(id, original) == 1 && state_row(id)[0] == 0
+}
+
+test "manual trial compares new controls only while both runs have a state" {
+    let id = create()
+    defer release(id)
+    assert command(id, 1, 35) == 1 && command(id, 7, 0) == 1
+    assert command(id, 5, 4) == 0 && command(id, 2, 64) == 0
+    assert state_row(id)[28] == 36
+    assert command(id, 2, demo(35).to_u32()) == 1
+    assert state_row(id)[28] == 37
+    assert command(id, 2, 0) == 1 && state_row(id)[28] == 37
+    assert command(id, 1, 0) == 1 && command(id, 2, 0) == 0
+    assert command(id, 6, 0) == 1 && state_row(id)[0] == 35
+    assert command(id, 1, 91) == 1 && command(id, 7, 0) == 0
+    assert command(id, 3, 4) == 1
+    for t in 0u64..DEMO_TICKS { assert command(id, 2, demo(t).to_u32()) == 1 }
+    assert state_row(id)[2] == 3 && command(id, 2, 0) == 0
+    let short = [47u8; 24]
+    assert save_tape(id, 0, mut short) == 0 && short[0] == 47
+    let out = [21i32; 64]
+    let tiles = [37i32; 207]
+    assert view(id, mut out[..63], mut tiles) == 0
+    assert view(id, mut out, mut tiles[..206]) == 0
+    assert out[0] == 21 && tiles[0] == 37
+}
