@@ -1,6 +1,7 @@
 // node minimal/web/test.mjs
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
+import {crc32} from "node:zlib"
 import {createMote} from "./engine.mjs"
 
 const wasm = readFileSync("target/mote.wasm")
@@ -140,6 +141,13 @@ const historical = Uint8Array.of(
     155, 152, 35, 206
 )
 const reader = await createMote(wasm)
+const current = {
+    speed: 2, threshold_squared: 64, inset: 8,
+    lamps: [{x: 80, y: 76}, {x: 176, y: 136}, {x: 280, y: 48}]
+}
+const matching = {recorded: current, current, equal: true}
+assert.deepEqual(reader.rules(historical), {recorded: null, current, equal: null})
+assert.deepEqual(reader.rules(live), matching)
 assert.throws(() => reader.replaceInput(0, 2), RangeError)
 assert.throws(() => reader.inspect(0))
 assert.throws(() => reader.explain(0), RangeError)
@@ -184,6 +192,9 @@ assert.deepEqual(incoming.replay, report.replay)
 assert.deepEqual(reader.recordingPixels("replay", 0), initial)
 assert.notDeepEqual(reader.recordingPixels("original", 0), initial)
 const replay = reader.save("replay")
+assert.equal(Buffer.from(replay).readUInt32LE(4), 2)
+assert.equal(replay.length, historical.length + 39)
+assert.deepEqual(reader.rules(replay), matching)
 const corrupt = historical.slice()
 corrupt[38] ^= 1
 // Prime the whole buffer, then offer a shorter file with a shadowed length.
@@ -234,6 +245,7 @@ assert.throws(() => reader.replaceInput(1, 2), RangeError)
 assert.throws(() => reader.replaceInput(0, 9), RangeError)
 const corrected = reader.replaceInput(0, 2)
 assert.ok(corrected instanceof Uint8Array)
+assert.deepEqual(reader.rules(corrected), matching)
 const another = reader.replaceInput(0, 2)
 another.fill(0)
 assert.equal(reader.diff(replay, corrected).input.first, 1)
@@ -244,6 +256,7 @@ assert.deepEqual(reader.state(), start)
 for (const bad of [null, [], historical.buffer, new Uint16Array(4), new Uint8ClampedArray(historical),
                    new DataView(historical.buffer), {[Symbol.toStringTag]: "Uint8Array"}]) {
     assert.throws(() => reader.open(bad), TypeError)
+    assert.throws(() => reader.rules(bad), TypeError)
     assert.throws(() => reader.diff(bad, replay), TypeError)
     assert.throws(() => reader.diff(replay, bad), TypeError)
     assert.throws(() => reader.openPair(replay, bad), TypeError)
@@ -254,6 +267,7 @@ structuredClone(detached.buffer, {transfer: [detached.buffer]})
 for (const bad of [new Uint8Array(), detached, corrupt, short, historical.subarray(1),
                    new Uint8Array(reader.maxRecordingBytes + 1)]) {
     assert.throws(() => reader.open(bad), /Invalid .mote/)
+    assert.throws(() => reader.rules(bad), /Invalid .mote/)
     assert.throws(() => reader.diff(bad, replay), /Invalid .mote/)
     assert.throws(() => reader.diff(replay, bad), /Invalid .mote/)
     assert.throws(() => reader.openPair(replay, bad), /Invalid .mote/)
@@ -324,6 +338,27 @@ assert.deepEqual(trial.explain(1), incoming)
 trial.advance(100)
 trial.event(82)
 assert.equal(trial.openPair(paused, live).input.first, 1)
+// Change only the rule block. Identical observations can have different rules.
+function seal(bytes) {
+    bytes.writeUInt32LE(crc32(bytes.subarray(0, -4)), bytes.length - 4)
+    return bytes
+}
+const alternate = Buffer.from(replay)
+const block = historical.length - 4
+alternate.writeInt32LE(-7, block + 13)
+alternate.fill(0, block + 21, block + 30)
+const recorded = {...current, lamps: [{x: -7, y: 76}, null, current.lamps[2]]}
+seal(alternate)
+assert.deepEqual(trial.rules(alternate), {recorded, current, equal: false})
+assert.equal(trial.diff(alternate, replay).equal, true)
+assert.equal(game.open(alternate).equal, true)
+assert.deepEqual(game.save("original"), new Uint8Array(alternate))
+assert.deepEqual(game.save("replay"), replay)
+for (const presence of [0, 2]) {
+    const malformed = Buffer.from(replay)
+    malformed[block + 12] = presence // Absent with nonzero coordinates, or invalid flag.
+    assert.throws(() => trial.rules(seal(malformed)), /Invalid .mote/)
+}
 assert.deepEqual(trial.replaceInput(0, 2), paused)
 assert.throws(() => trial.openPair(live, corrupt), /Invalid .mote/)
 assert.equal(trial.pairAt(1).input_equal, false)
