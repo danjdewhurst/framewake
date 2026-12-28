@@ -10,7 +10,9 @@ pub struct Session {
 
 pub fn Session.new() -> Option<Session> {
     let .Some(live) = Game.new() else { return .None }
-    .Some(Session { live: move live, inputs: Vec.with_capacity(FINISH), spare: [] })
+    .Some(Session {
+        live: move live, inputs: Vec.with_capacity(FINISH), spare: Vec.with_capacity(FINISH)
+    })
 }
 
 pub fn Session.current(s: Session) -> view Game { s.live }
@@ -55,18 +57,21 @@ pub fn Session.replay_one(mut s: Session) -> bool {
     tick < s.end() && s.live.step(s.inputs[tick])
 }
 
-/// Reuse matching inputs. Keep the first displaced flight until a swap.
+/// Reuse matching inputs. Keep the first displaced flight in the other slot.
 pub fn Session.step(mut s: Session, input: Input) -> bool {
     let tick = s.live.ticks()
     if tick < s.end() && s.inputs[tick] == input { return s.replay_one() }
     if !s.live.step(input) { return false }
     if tick < s.end() {
         if !s.has_spare() {
-            s.spare = Vec.with_capacity(FINISH)
-            for old in s.inputs { s.spare.push(old) }
+            // Leave the original in its own buffer. Only the prefix is
+            // shared by the new flight, even after a long recording.
+            std.mem.swap(mut s.spare, mut s.inputs)
+            for i in 0..tick { s.inputs.push(s.spare[i]) }
             s.spare_tick = tick
+        } else {
+            s.inputs.truncate(tick)
         }
-        s.inputs.truncate(tick)
     }
     s.inputs.push(input)
     true

@@ -79,3 +79,18 @@ test "input follows the active flight independently of the cursor" {
     assert s.swap() && s.input(0) == .Some(up)
     assert s.current().ticks() == 0
 }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn take_control(mut s: Session) {
+    assert s.step(Input { up: true })
+    assert s.has_spare() && s.end() == 90
+}
+
+test "the first edit reuses reserved space and leaves the entire original available" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let original = s.encode()
+    assert s.seek(89)
+    take_control(mut s)
+    for t in 0u64..89 { assert s.input(t) == .Some(demo(t)) }
+    assert s.swap() && s.encode() == original && s.current().ticks() == 89
+}
