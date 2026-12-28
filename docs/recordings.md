@@ -64,11 +64,9 @@ On tick 27 the character walks off the pier. On tick 29 both recordings have inp
 
 Contacts describe the pose at each boundary. A wall can be on either side. For example, tick 27 ends beside the pier with `wall` true even though the character moved the full requested distance.
 
-To produce the same JSON for solids or tiles, call `trace.report(tick, at, before, buttons, outcome)` on the result of `Controller.trace` or `Controller.trace_tiles`. Pass the starting position and controller, the exact buttons used for that tick and the game's outcome string at the next boundary. The formatter adds the resolved velocity to the starting position with `Vec2.plus`. It returns `None` at `u64.MAX` because the next boundary would overflow.
-
-For a recording, use the rules and terrain that applied to that tick. Check that the next controller and position match the recorded boundary before reporting it. The formatter cannot verify that history. Only call it for inspected ticks. Ordinary movement does not build JSON.
-
 The command replays the document with its own rules and leaves it unchanged. The tick that ends play is valid. The last boundary has no outgoing tick, even when unused inputs remain. For example, `wake explain target/fall.json 38` reports `Outcome.Fell`. Tick 39 fails with status 1 and empty standard output.
+
+The [movement trace guide](movement.md) shows how to inspect a controller in Blood and verify the same report for solids or tiles.
 
 ## Framewake timeline version 1
 

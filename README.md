@@ -157,6 +157,8 @@ blood build wake.main --release -o target/wake
 target/wake demo > target/harbour.json
 target/wake set target/harbour.json grace 0 > target/fall.json
 target/wake inspect target/fall.json 29
+target/wake explain target/fall.json 29
+target/wake explain target/harbour.json 29
 target/wake compare target/fall.json target/harbour.json
 target/wake pair target/fall.json target/harbour.json 38 > target/jump.fw.json
 target/wake extract target/jump.fw.json original > target/original.json
@@ -164,6 +166,8 @@ target/wake frame target/harbour.json 38 > target/jump.png
 target/wake archive target/harbour.json > target/run.fwtl
 target/wake archive-info target/run.fwtl
 ```
+
+The two `explain` commands show what happened between boundaries 29 and 30. Both receive input 6, Right and Jump. Without grace, the courier drops three pixels and remembers the press. With two grace ticks left, the courier jumps up ten pixels.
 
 The two worlds first differ at boundary 30. The fall ends at boundary 39, leaving 302 later boundaries unique to the successful run. Open `target/jump.fw.json` in Studio to compare both runs. Keep the JSON to replay buttons under new rules. Use the binary timeline to restore world motion, allocation state and pending time. See [recording formats and limits](docs/recordings.md).
 
@@ -212,6 +216,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Random streams](docs/random.md) | Reproduce a level from a seed. Save a stream's state alongside the world and resume it independently on each branch. |
 | [Digital actions](docs/actions.md) | Bind several keys to one action. Keep short taps until the next tick and track held keys across frames. |
 | [Recorded buttons](docs/buttons.md) | Move a jump, append a tick or trim a recording. Replay the edited copy and keep the original intact. |
+| [Movement traces](docs/movement.md) | Inspect one controller decision. Check the jump source, ground contact and motion before and after collisions. |
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
 | [Game components](docs/components.md) | Attach game-defined values to entities. Visit live values in slot order and fork them alongside the world. |
 | [Sensors](docs/sensors.md) | Find moving actors that overlap during a tick. Filter by layer and read pairs in slot order. |
@@ -278,6 +283,7 @@ BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS=4 blood test --engine native --release
 BLOOD_THREADS=4 blood run movement.main --release
 blood run movement.sensors.main --release
 blood run movement.tiles.main --release
+blood run movement.controller.main --release
 ```
 
 The [benchmark](bench/main.blood) compares the production step with a serial packed array. Half of 100,000 entities move. It alternates run order and verifies all positions after each pair. It reports the median of ten timed batches of 100 ticks after two warmup batches. Setup, scheduling input and verification are outside the timer.
@@ -286,11 +292,13 @@ The [sensor benchmark](docs/sensors.md#measure-a-scan) checks ordered results in
 
 The [tile benchmark](docs/tiles.md#measure-a-sweep) compares a grid with one solid per blocking cell. It checks both local motion and movement across an entire row. A short list of solids can be faster for a small level.
 
+The [controller benchmark](docs/movement.md#measure-the-controller) compares a normal tick with a traced tick on both solids and tiles. It verifies each result and checks allocations and buffer copies after warmup.
+
 ## Roadmap
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Movement inspection** — Explain why a jump succeeded or failed. Show which input, contact and grace period the controller used.
+- **Movement inspection** — Bring the command-line tick explanations to the paused views in Studio and Windpost.
 - **Portable trials** — Keep terrain, movement rules and input together when moving a Windpost trial between the workshop and the Linux player.
 
 ## Contributing

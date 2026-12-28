@@ -41,15 +41,16 @@ In the second file, **Watch demo** should end with a fall at tick 39. Try the fi
 
 ```sh
 node studio/test.mjs
+node studio/test.mjs target/studio.wasm target/wake
 node studio/build_test.mjs
 node studio/project_test.mjs
 python3 studio/player_test.py
 python3 studio/editor_test.py
 ```
 
-The Node tests check the compiled module, live and recorded poses, the fixed clock, effects, native PNG equality, safe file creation and project history. The optional Python tests need Playwright and installed Chrome. They open the two HTML files with the network disabled and exercise keyboard, touch, recording, edits, undo, save and export.
+The Node tests check the compiled module, live and recorded poses, the fixed clock, effects, native PNG equality, safe file creation and project history. The second command also compares [movement reports](../docs/movement.md) with the native `wake` executable built above. The optional Python tests need Playwright and installed Chrome. They open the two HTML files with the network disabled and exercise keyboard, touch, recording, edits, undo, save and export.
 
-Run `node studio/stress.mjs` for a longer check. It paints 36,000 frames with 128 solids and compares each new pose to a separate replay. After 600 warmup ticks it reports the 50th, 95th and 99th percentile times in milliseconds for appending input and painting into an RGBA buffer. These include calls across the JavaScript and WebAssembly boundary. They exclude browser presentation and audio. Memory counts cover WebAssembly linear memory only.
+Run `node studio/stress.mjs` for a longer check. It paints 36,000 frames with 128 solids and compares each new pose to a separate replay. After 600 warmup ticks it reports the 50th, 95th and 99th percentile times in milliseconds for appending input, painting into an RGBA buffer and explaining a tick. These include calls across the JavaScript and WebAssembly boundary. They exclude browser presentation and audio. Memory counts cover WebAssembly linear memory only.
 
 ## Boundaries
 
