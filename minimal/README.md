@@ -209,6 +209,14 @@ right to up. In the stock demo, the controls differ only at 121. The
 positions differ at 121 through 124 because the last three right inputs
 still run. The edited flight ends with two lanterns lit.
 
+With an older recording, `--diff` also reports differences caused by
+changes to the game. To isolate your edit, open the original in this
+build and choose **Save replay**. Give that replay to `--diff` as the
+first file. Keep the original as the input to `--replace` so delayed
+wins can use any remaining controls. In Blood, compare the tapes from
+`original.replay()` and `original.replace_input(index, input)` after
+checking that both returned `.Some`.
+
 The index starts at zero. Use the same [directions as a retry](#retry-from-a-saved-boundary).
 The game runs from today's spawn, changes one input and keeps the later
 controls until the first win or the end of the file. Delaying a win can

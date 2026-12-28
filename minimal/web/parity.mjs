@@ -166,7 +166,9 @@ function nativeDemo(game) {
         rejectReplacement(-1, "left", 1, /nonnegative/)
         rejectReplacement(2 ** 32, "left", 1, /no input/)
         rejectReplacement(0, "sideways", 16, /expected still/)
-        rejectReplacement(past.replay_end, "left", 1, /unreachable/)
+        // A custom demo may hold left after its win. Avoid testing a no-op here.
+        if (savedMask(past.replay_end) === 1) rejectReplacement(past.replay_end, "right", 2, /unreachable/)
+        else rejectReplacement(past.replay_end, "left", 1, /unreachable/)
         rejectReplacement(past.original_end, "left", 1, /no input/)
         const directions = {
             still: 0, left: 1, right: 2, up: 4, down: 8,
