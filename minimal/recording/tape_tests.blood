@@ -2,7 +2,8 @@ namespace motetape
 
 test "an empty tape still compares boundary zero" {
     let t = Tape.new()
-    let .Some(saved) = Tape.decode(t.encode()) else { assert false; return }
+    let .Some(bytes) = t.encode() else { assert false; return }
+    let .Some(saved) = Tape.decode(bytes) else { assert false; return }
     assert saved.end() == 0 && saved.at(0) == .Some(mote.start())
     assert saved.input(0) is .None && saved.at(1) is .None
     let .Some(run) = saved.replay() else { assert false; return }
@@ -26,7 +27,7 @@ test "reserve once for ten minutes, refuse overflow and reuse after reset" {
     fill(mut t)
     assert t.end() == LIMIT && t.current().tick == LIMIT
     assert t.input(std.u64.MAX) is .None && t.at(std.u64.MAX) is .None
-    let bytes = t.encode()
+    let .Some(bytes) = t.encode() else { assert false; return }
     assert bytes.len() == MAX_BYTES && MAX_BYTES < 1048576
     let .Some(saved) = Tape.decode(bytes) else { assert false; return }
     assert saved.end() == LIMIT && saved.compare(t).differences is .None
@@ -52,7 +53,8 @@ test "record a held direction through boundary 120 and preserve every direction 
         }
         assert s.step(input) && t.record(input, s)
     }
-    let .Some(saved) = Tape.decode(t.encode()) else { assert false; return }
+    let .Some(bytes) = t.encode() else { assert false; return }
+    let .Some(saved) = Tape.decode(bytes) else { assert false; return }
     assert saved.at(120) == .Some(boundary) && saved.input(119) == .Some(held)
     for i in 0u64..t.end() { assert saved.input(i) == t.input(i) }
     let .Some(run) = saved.replay() else { assert false; return }
@@ -68,7 +70,8 @@ test "a different rule can win early without discarding the historical tail" {
         historical.tick += 1
         assert t.record(mote.demo(i), historical)
     }
-    let .Some(saved) = Tape.decode(t.encode()) else { assert false; return }
+    let .Some(bytes) = t.encode() else { assert false; return }
+    let .Some(saved) = Tape.decode(bytes) else { assert false; return }
     let .Some(run) = saved.replay() else { assert false; return }
     let report = saved.compare(run)
     assert run.end() == mote.DEMO_TICKS && run.current().won()

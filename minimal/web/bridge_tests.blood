@@ -25,7 +25,7 @@ test "inspection preserves historical evidence after replay wins and leaves live
         past.tick += 1
         assert tape.record(mote.demo(i), past)
     }
-    let bytes = tape.encode()
+    let .Some(bytes) = tape.encode() else { assert false; return }
     let dest = Vec.filled(bytes.len(), 99u8)
     assert !inspect(id, 0, mut out) && save(id, 1, mut dest) == -1
     assert !open(id, bytes, mut out) && out[0] == 99

@@ -74,8 +74,9 @@ MOTR v1 stores directions and observations, without source code or
 artwork. The current build computes `won` for both observations. The file
 must have the same pond dimensions and lantern count. The loader checks
 length, checksum, order, ranges and the first all-lit ending. Those checks
-cannot establish which rules produced the original. A replay that needs
-an invalid position or another step after all lanterns light is rejected.
+cannot establish which rules produced the original. Recordings cannot
+start outside the pond or continue past the first all-lit boundary.
+An incompatible edit stops export before writing any recording bytes.
 
 ## Share a browser game
 

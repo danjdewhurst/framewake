@@ -9,11 +9,15 @@ priv fn edge(scan: i32, before: bool, after: bool) -> bool needs { desktop.Host 
 priv enum Output { Normal, Png, Record }
 
 priv fn save(p: motecontrols.Player) -> u8 needs { std.sys.Stdio } {
-    if p.recording().end() != p.state.tick {
-        std.sys.Stdio.eprintln("incomplete recording (maximum ${motetape.LIMIT} ticks), restart with R")
+    let .Some(bytes) = p.save() else {
+        if p.over_limit() {
+            std.sys.Stdio.eprintln("incomplete recording (maximum ${motetape.LIMIT} ticks), restart with R")
+        } else {
+            std.sys.Stdio.eprintln("cannot save this run in MOTR v1")
+        }
         return 1
     }
-    if (try std.sys.Stdio.write_out(p.recording().encode())) is .Err(_) {
+    if (try std.sys.Stdio.write_out(bytes)) is .Err(_) {
         std.sys.Stdio.eprintln("stdout write failed")
         return 2
     }
@@ -29,7 +33,9 @@ priv fn window(smoke: bool, output: Output) -> u8 needs { desktop.Host, std.sys.
     let expected = mote.start()
     let held = mote.Input {}
     loop {
-        if smoke {
+        // An empty demo or an already won game presents boundary zero.
+        let finished = smoke && (expected.tick >= mote.DEMO_TICKS || expected.won())
+        if smoke && !finished {
             let next = mote.demo(expected.tick)
             if !edge(80, held.left, next.left) || !edge(79, held.right, next.right) ||
                 !edge(26, held.up, next.up) || !edge(81, held.down, next.down) ||
@@ -47,7 +53,8 @@ priv fn window(smoke: bool, output: Output) -> u8 needs { desktop.Host, std.sys.
         }
         let now = desktop.Host.now()
         // 17, 17, 16 ms gives exactly three ticks in 50 ms.
-        let elapsed = if !smoke { now - previous } else if expected.tick % 3 == 0 { 16 } else { 17 }
+        let elapsed = if !smoke { now - previous } else if finished { 0 }
+            else if expected.tick % 3 == 0 { 16 } else { 17 }
         previous = now
         p.advance(elapsed)
         if p.redraw {
@@ -56,7 +63,7 @@ priv fn window(smoke: bool, output: Output) -> u8 needs { desktop.Host, std.sys.
         }
         if smoke {
             if p.state != expected { return 1 }
-            if expected.tick == mote.DEMO_TICKS || expected.won() { break }
+            if expected.tick >= mote.DEMO_TICKS || expected.won() { break }
         } else { desktop.Host.delay(if p.focused && !p.state.won() { 2 } else { 10 }) }
     }
     if output == .Record { return save(p) }

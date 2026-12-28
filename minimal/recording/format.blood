@@ -25,7 +25,10 @@ priv fn write_state(mut out: std.bytes.Bytes, state: mote.State) {
     out.push_u64_le(state.lit)
 }
 
-pub fn Tape.encode(t: Tape) -> Vec<u8> {
+pub fn Tape.encode(t: Tape) -> Option<Vec<u8>> {
+    // record() checks the steps, but a new tape starts with the game's
+    // unverified spawn. A later movement can hide an invalid boundary zero.
+    if t.initial.tick != 0 || !valid(t.initial) { return .None }
     let out = std.bytes.Bytes.with_capacity(FIXED + t.end() * (1 + STATE_BYTES))
     out.push_str("MOTR")
     out.push_u32_le(1)
@@ -40,7 +43,7 @@ pub fn Tape.encode(t: Tape) -> Vec<u8> {
     }
     let crc = std.hash.crc32(out.view_of())
     out.push_u32_le(crc)
-    out.into_vec()
+    .Some(out.into_vec())
 }
 
 priv fn read_state(bytes: [u8], at: u64) -> mote.State {

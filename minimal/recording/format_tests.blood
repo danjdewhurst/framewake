@@ -15,7 +15,24 @@ priv fn two_ticks() -> Vec<u8> {
         let input = mote.Input { up: true, right: true }
         assert s.step(input) && t.record(input, s)
     }
-    t.encode()
+    let .Some(bytes) = t.encode() else { assert false }
+    move bytes
+}
+
+test "a valid later boundary cannot repair an invalid spawn on save" {
+    let t = Tape.new()
+    let after = mote.start()
+    assert after.step(mote.Input {}) && t.record(mote.Input {}, after)
+    t.initial.position.x = mote.WIDTH
+    assert t.encode() is .None
+    t.initial.position.x = -1
+    assert t.encode() is .None
+    t.initial = mote.start()
+    t.initial.tick = 1
+    assert t.encode() is .None
+    t.initial = mote.start()
+    t.initial.lit = 1u64 << mote.LAMPS
+    assert t.encode() is .None
 }
 
 test "reject short, long, corrupt and incompatible recordings" {
@@ -89,5 +106,6 @@ test "MOTR v1 agrees with independent little endian packing and CRC32" {
     let .Some(t) = Tape.decode(bytes) else { assert false; return }
     assert t.input(0) == .Some(mote.Input { left: true, down: true })
     assert t.current().position == framewake.Vec2 { x: 1, y: 0 } && t.current().lit == 5
-    assert std.bytes.cmp(t.encode(), bytes) == .Equal
+    let .Some(encoded) = t.encode() else { assert false; return }
+    assert std.bytes.cmp(encoded, bytes) == .Equal
 }

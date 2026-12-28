@@ -46,6 +46,7 @@ export async function createMote(wasm) {
             const code = side === "live" ? 0 : sideCode(side)
             const size = api.mote_save(id, code, file, maxRecordingBytes)
             if (size === -2) throw new RangeError("Play exceeded the recording limit. Restart to record again.")
+            if (size === -3) throw new Error("Cannot save this run in MOTR v1.")
             if (size <= 0 || size > maxRecordingBytes) throw new Error("Cannot save this Mote recording.")
             return new Uint8Array(api.memory.buffer, file, size).slice()
         },

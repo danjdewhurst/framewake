@@ -51,7 +51,8 @@ test "an earlier win leaves historical states inspectable beyond the replay" {
         assert original.record(mote.Input {}, state)
     }
     provide { std.sys.MemFs } {
-        std.sys.Fs.write("/old", original.encode())?
+        let .Some(bytes) = original.encode() else { assert false; return }
+        std.sys.Fs.write("/old", bytes)?
         let report = evidence(["--compare", "/old"])?.into_str()?
         let ticks = mote.DEMO_TICKS
         let last = ticks + 2

@@ -71,8 +71,8 @@ priv fn observation(s: mote.State, mut out: [u64]) {
 @export("mote_max_bytes")
 pub fn max_bytes() -> u32 { motetape.MAX_BYTES.to_u32() }
 
-priv fn write_tape(tape: motetape.Tape, mut out: [u8]) -> i32 {
-    let bytes = tape.encode()
+priv fn write_tape(move encoded: Option<Vec<u8>>, mut out: [u8]) -> i32 {
+    let .Some(bytes) = encoded else { return -3 }
     if bytes.len() > out.len() { return -1 }
     for i in 0u64..bytes.len() { out[i] = bytes[i] }
     bytes.len().to_i32()
@@ -84,13 +84,13 @@ pub fn save(id: u64, side: u32, mut out: [u8]) -> i32 {
     let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
     defer std.hot.box_put(id, move s)
     if side == 0 {
-        if s.player.recording().end() != s.player.state.tick { return -2 }
-        return write_tape(s.player.recording(), mut out)
+        if s.player.over_limit() { return -2 }
+        return write_tape(s.player.save(), mut out)
     }
     let .Some(c) = s.comparison else { return -1 }
     match side {
-        1 => write_tape(c.original, mut out),
-        2 => write_tape(c.replay, mut out),
+        1 => write_tape(c.original.encode(), mut out),
+        2 => write_tape(c.replay.encode(), mut out),
         _ => -1
     }
 }

@@ -34,6 +34,17 @@ pub fn Player.new() -> Player {
 /// A shorter tape than state.tick means play continued past the recording limit.
 pub fn Player.recording(p: Player) -> view motetape.Tape { p.tape }
 
+/// Every saved observation must fit the format. Distinguish a recording
+/// that ran out of space from one that stopped at an invalid step.
+pub fn Player.over_limit(p: Player) -> bool {
+    p.tape.end() == motetape.LIMIT && p.state.tick > motetape.LIMIT
+}
+
+pub fn Player.save(p: Player) -> Option<Vec<u8>> {
+    if p.tape.current() != p.state { return .None }
+    p.tape.encode()
+}
+
 pub fn Player.event(mut p: Player, scan: i32) {
     if scan == 41 || scan == 514 { p.quit = true; return } // Escape or close
     if scan == 515 { p.redraw = true; return }

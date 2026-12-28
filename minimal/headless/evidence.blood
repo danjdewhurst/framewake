@@ -10,10 +10,11 @@ priv fn record() -> Vec<u8> fails { Problem } {
         if state.won() { break }
         let input = mote.demo(tick)
         if !state.step(input) || !tape.record(input, state) {
-            fail Problem { message: "cannot record demo tick $tick" }
+            fail Problem { message: "cannot record demo tick $tick in MOTR v1" }
         }
     }
-    tape.encode()
+    let .Some(file) = tape.encode() else { fail Problem { message: "invalid start for MOTR v1" } }
+    move file
 }
 
 priv fn load(path: str) -> motetape.Tape needs { std.sys.Fs } fails { Problem } {

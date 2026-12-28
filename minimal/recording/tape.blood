@@ -45,8 +45,8 @@ pub fn Tape.current(t: Tape) -> mote.State {
 priv const ALL_LIT: u64 = (1u64 << mote.LAMPS) - 1
 
 priv fn valid(s: mote.State) -> bool {
-    s.position.x >= 0 && s.position.x < mote.WIDTH &&
-    s.position.y >= 0 && s.position.y < mote.HEIGHT &&
+    s.position.x >= 0 && s.position.x < mote.WIDTH && s.position.x <= 65535 &&
+    s.position.y >= 0 && s.position.y < mote.HEIGHT && s.position.y <= 65535 &&
     s.lit <= ALL_LIT
 }
 

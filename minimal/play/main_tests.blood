@@ -20,6 +20,9 @@ test "save accepts the last slot and refuses an incomplete run before writing an
         assert save(p) == 1 && std.sys.Stdio.Capture.stdout_bytes().len() == 0
         assert std.sys.Stdio.Capture.stderr_text()?.contains("incomplete recording")
         p.event(21)
-        assert save(p) == 0 && std.sys.Stdio.Capture.stdout_bytes() == motetape.Tape.new().encode()
+        let .Some(fresh) = motetape.Tape.new().encode() else { assert false; return }
+        assert save(p) == 0 && std.sys.Stdio.Capture.stdout_bytes() == fresh
+        p.state.tick = 1
+        assert !p.over_limit() && p.save() is .None
     }
 }

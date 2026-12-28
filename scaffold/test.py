@@ -390,6 +390,17 @@ class Scaffold(unittest.TestCase):
         self.assertFalse(result.stdout)
         self.assertEqual(extended.read_bytes(), longer)
 
+        # Neither host should wait for input or invent a first tick when
+        # the demo ends at its starting boundary.
+        if desktop and supports_sdl():
+            for edited in (original.replace(b"DEMO_TICKS: u64 = 124", b"DEMO_TICKS: u64 = 0"),
+                           original.replace(b"State { position:", b"State { lit: 7, position:")):
+                rule.write_bytes(edited)
+                empty = evidence("--record")
+                self.assertEqual(len(empty), 42)
+                played = subprocess.check_output([*smoke, "--record"], cwd=project, env=dummy, timeout=180)
+                self.assertEqual(played, empty)
+
     def verify_retry(self, project, env):
         # A local edit to the candidate rule must never run in the baseline.
         rule = project / "game/rule.blood"
