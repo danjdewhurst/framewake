@@ -1,0 +1,47 @@
+namespace draw
+
+@derive(Copy)
+priv struct VisibleCells { start: i64, end: i64 }
+
+// Round the near edge down and the exclusive far edge up. Clamp before
+// dividing so cameras before the map never require signed floor division.
+priv fn visible_cells(camera: i32, extent: i32, origin: i32, size: i32, count: i32) -> VisibleCells {
+    let near = camera.to_i64() - origin.to_i64()
+    let far = near + extent.to_i64()
+    let step = size.to_i64()
+    let limit = step * count.to_i64()
+    VisibleCells {
+        start: std.num.clamp(near, 0, limit) / step
+        end: (std.num.clamp(far, 0, limit) + step - 1) / step
+    }
+}
+
+/// Draw one atlas frame per visible cell. Frame zero leaves pixels intact.
+/// Validate the full declared range even when the map is empty or off screen.
+pub fn View.tiles(v: View, mut pixels: [u32], atlas: [u32], sheet: Sheet, map: framewake.TileMap) -> bool {
+    let cell = map.cell()
+    if sheet.frame_width != cell.x || sheet.frame_height != cell.y ||
+       !valid(v.width, v.height, pixels.len()) || !valid(sheet.width, sheet.height, atlas.len()) { return false }
+    // Check the grid even for a collision-only map. TileMap.set enforces
+    // this upper bound for every cell, so no validation pass is needed.
+    let last = std.num.max(1u64, map.frames().to_u64()) - 1
+    if sheet.frame(last) is .None { return false }
+
+    let origin = map.origin()
+    let xs = visible_cells(v.camera.x, v.width, origin.x, cell.x, map.columns())
+    if xs.start == xs.end { return true }
+    let ys = visible_cells(v.camera.y, v.height, origin.y, cell.y, map.rows())
+    for y in ys.start..ys.end {
+        let top = origin.y.to_i64() + y * cell.y.to_i64()
+        for x in xs.start..xs.end {
+            let .Some(tile) = map.get(framewake.Vec2 { x: x.to_i32(), y: y.to_i32() }) else { return false }
+            if tile.frame == 0 { continue }
+            let .Some(source) = sheet.frame(tile.frame.to_u64() - 1) else { return false }
+            // TileMap.new guarantees each origin fits, even if the end does not.
+            let left = origin.x.to_i64() + x * cell.x.to_i64()
+            let at = framewake.Vec2 { x: left.to_i32(), y: top.to_i32() }
+            if !v.sprite(mut pixels, atlas, sheet.width, sheet.height, source, at, false) { return false }
+        }
+    }
+    true
+}

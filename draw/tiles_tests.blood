@@ -1,0 +1,116 @@
+namespace draw
+
+fn tile_xy(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
+// Leave all clipping to sprite. Walk the entire map even when no cell is visible.
+fn all_tiles(v: View, mut pixels: [u32], atlas: [u32], sheet: Sheet, map: framewake.TileMap) -> bool {
+    let cell = map.cell()
+    let origin = map.origin()
+    for y in 0i32..map.rows() {
+        for x in 0i32..map.columns() {
+            let .Some(tile) = map.get(tile_xy(x, y)) else { return false }
+            if tile.frame == 0 { continue }
+            let .Some(source) = sheet.frame(tile.frame.to_u64() - 1) else { return false }
+            let at = tile_xy(origin.x + x * cell.x, origin.y + y * cell.y)
+            if !v.sprite(mut pixels, atlas, sheet.width, sheet.height, source, at, false) { return false }
+        }
+    }
+    true
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn compare_tiles(v: View, mut actual: [u32], mut expected: [u32], atlas: [u32], sheet: Sheet, map: framewake.TileMap) {
+    let background = rgba(9, 26, 41, 127)
+    assert v.clear(mut actual, background)
+    assert v.clear(mut expected, background)
+    assert v.tiles(mut actual, atlas, sheet, map)
+    assert all_tiles(v, mut expected, atlas, sheet, map)
+    for i in 0u64..actual.len() { assert actual[i] == expected[i] }
+}
+
+test "tiles match all sprites at every partial edge and across i32 limits" {
+    let sheet = Sheet { width: 6, height: 4, frame_width: 3, frame_height: 2 }
+    let atlas = Vec.filled(24, 0u32)
+    for i in 0u64..24 {
+        atlas[i] = rgba(i.to_u8(), 13, 127, ((i % 4) * 85).to_u8())
+    }
+    let actual = Vec.filled(20, 0u32)
+    let expected = Vec.filled(20, 0u32)
+    let hi = std.i32.MAX
+    let lo = std.i32.MIN
+    for origin in [tile_xy(-5, -3), tile_xy(hi - 9, hi - 4), tile_xy(lo, lo)] {
+        let .Some(map) = framewake.TileMap.new(4, 3, tile_xy(3, 2), origin, 4) else { assert false; return }
+        for y in 0i32..3 {
+            for x in 0i32..4 {
+                let frame = ((x + y * 4 + 1) % 5).to_u16()
+                assert map.set(tile_xy(x, y), framewake.Tile { frame, solid: x % 2 == 0 })
+            }
+        }
+        for dy in -5i32..8 {
+            for dx in -6i32..14 {
+                let camera = origin.plus(tile_xy(dx, dy))
+                let v = View { width: 5, height: 4, camera }
+                compare_tiles(v, mut actual.view_of_mut(), mut expected.view_of_mut(), atlas.view_of(), sheet, map)
+            }
+        }
+        for camera in [tile_xy(lo, hi), tile_xy(hi, lo), tile_xy(lo, lo), tile_xy(hi, hi)] {
+            let v = View { width: 5, height: 4, camera }
+            compare_tiles(v, mut actual.view_of_mut(), mut expected.view_of_mut(), atlas.view_of(), sheet, map)
+        }
+    }
+}
+
+test "tiles use one-based frames across atlas rows independently of collision" {
+    let v = View { width: 3, height: 1 }
+    let sheet = Sheet { width: 2, height: 2, frame_width: 1, frame_height: 1 }
+    let blue = rgba(0, 0, 255, 255)
+    let green = rgba(0, 255, 0, 255)
+    let atlas: Vec<u32> = [green, 0, 0, rgba(255, 0, 0, 128)]
+    let buf = Vec.filled(3, blue)
+    let .Some(map) = framewake.TileMap.new(3, 1, tile_xy(1, 1), tile_xy(0, 0), 4) else { assert false; return }
+    assert map.set(tile_xy(0, 0), framewake.Tile { frame: 1 })
+    assert map.set(tile_xy(1, 0), framewake.Tile { solid: true })
+    assert map.set(tile_xy(2, 0), framewake.Tile { frame: 4, solid: true })
+    assert v.tiles(mut buf.view_of_mut(), atlas.view_of(), sheet, map)
+    assert buf[0] == green && buf[1] == blue && buf[2] == rgba(128, 0, 127, 255)
+}
+
+test "tiles validate buffers, cell geometry and unused frames before writing" {
+    let v = View { width: 2, height: 1 }
+    let sheet = Sheet { width: 4, height: 2, frame_width: 2, frame_height: 1 }
+    let buf = Vec.filled(3, 17u32)
+    let pixels = buf.view_of_mut()
+    let atlas = Vec.filled(9, 0xffffffffu32)
+    let src = atlas.view_of()
+    let cell = tile_xy(2, 1)
+    let .Some(map) = framewake.TileMap.new(2, 1, cell, tile_xy(0, 0), 4) else { assert false; return }
+    assert map.set(tile_xy(0, 0), framewake.Tile { frame: 1 })
+    assert !v.tiles(mut pixels, src[0..8], sheet, map)
+    assert !v.tiles(mut pixels[0..1], src[0..8], sheet, map)
+    assert !v.tiles(mut pixels[0..2], src, sheet, map)
+    assert !v.tiles(mut pixels[0..2], src[0..7], sheet, map)
+    assert !v.tiles(mut pixels[0..2], src[0..8], grid(4, 2, 1, 1), map)
+    assert !v.tiles(mut pixels[0..2], src[0..8], grid(4, 2, 2, 2), map)
+    assert !v.tiles(mut pixels[0..2], src[0..6], grid(2, 3, 2, 1), map)
+    let invalid = View { width: 0, height: 1 }
+    assert !invalid.tiles(mut pixels[0..0], src[0..8], sheet, map)
+    let far = View { width: 2, height: 1, camera: tile_xy(std.i32.MIN, 0) }
+    assert !far.tiles(mut pixels[0..2], src[0..6], grid(2, 3, 2, 1), map)
+    assert !far.tiles(mut pixels[0..2], src, sheet, map)
+    let .Some(empty) = framewake.TileMap.new(1, 1, cell, tile_xy(0, 0), 0) else { assert false; return }
+    assert empty.set(tile_xy(0, 0), framewake.Tile { solid: true })
+    assert !v.tiles(mut pixels[0..2], src[0..3], grid(3, 1, 2, 1), empty)
+    assert v.tiles(mut pixels[0..2], src[0..8], sheet, empty)
+    for pixel in pixels { assert pixel == 17 }
+}
+
+test "tiles draw the last legal frame in the last cell of a full map" {
+    let .Some(map) = framewake.TileMap.new(65536, 1, tile_xy(1, 1), tile_xy(-65535, 0), 65535) else { assert false; return }
+    assert map.set(tile_xy(65535, 0), framewake.Tile { frame: 65535 })
+    let atlas = Vec.filled(65535, 0u32)
+    atlas[65534] = 0xffffffff
+    let buf = Vec.filled(1, 0u32)
+    let v = View { width: 1, height: 1 }
+    assert v.tiles(mut buf.view_of_mut(), atlas.view_of(), grid(65535, 1, 1, 1), map)
+    assert buf[0] == 0xffffffff
+}
