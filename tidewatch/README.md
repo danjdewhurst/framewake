@@ -55,6 +55,8 @@ node tidewatch-web/build.mjs target/my-game.html my-art.twap
 
 Build [Logbook](../logbook/README.md) to inspect, branch, compare and render voyages without a browser. The JSON holds a format version, a district number from 0 to 4 and up to 512 orders. The map, patrols and pickups are reconstructed from those orders. Keep the matching game build with old recordings.
 
+Use [explain](../docs/tidewatch-events.md) to see why a move ended the voyage. For example, wait 18 times in Gull Haven and save the result as `wait.json`. Run `target/logbook explain wait.json 17`. Patrol 0 moved onto your cell. The report calls this `after_motion`. If you sail into a patrol's starting cell, the report says `at_start`, even if the patrol moves away.
+
 ```sh
 blood build logbook.main --release -o target/logbook
 logbook/smoke.sh target/logbook

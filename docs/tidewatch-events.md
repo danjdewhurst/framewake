@@ -2,15 +2,15 @@
 
 ## Explain a recorded order
 
-Build [Logbook](../logbook/README.md) and the [WebAssembly game](../tidewatch/README.md#build-from-source)
-from the same checkout. From the repository root, run the following commands
-with a new output path.
+Build [Logbook](../logbook/README.md). From the repository root, run the
+following commands with a new output path.
 
 ```sh
 target/logbook demo 1 > target/salt-lock.json
 target/logbook explain target/salt-lock.json 11
 ```
 
+For JavaScript, build the [WebAssembly game](../tidewatch/README.md#build-from-source).
 On the object returned by `createGame(wasm)`, pass the same UTF-8 file
 bytes as a `Uint8Array`. To query a voyage already in memory, use its saved
 bytes.
