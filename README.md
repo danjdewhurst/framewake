@@ -10,7 +10,7 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 
 ## Try Framewake Studio
 
-[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
+[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
 
 1. Turn on **Ghost** to see the two actors together. Choose **Left platform** to see the first unsupported pose.
 2. Choose **Position Y differs**. Switch between **Original** and **Trial** at boundary 30. The trial has started moving up.
@@ -27,7 +27,7 @@ Choose **Grace differs** to go back to boundary 28. The trial has three ticks of
 
 ## Compare a flight in Mote
 
-Download [Mote](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/mote.html) and [a recording from a different build](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/far-lantern.mote). Open the HTML file offline. Steer the spirit with the arrow keys or hold a lantern on the pond.
+Download [Mote](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/mote.html) and [a recording from a different build](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/far-lantern.mote). Open the HTML file offline. Steer the spirit with the arrow keys or hold a lantern on the pond.
 
 1. Choose **Runs** to pause. Choose **Open .mote** and select `far-lantern.mote`.
 2. The log jumps to boundary 124. Both spirits are at (272, 48). The original lit two lanterns. The replay lit all three. Expand **Rule settings**. The last lantern moved from (284, 48) to (280, 48). Close the settings.
@@ -62,7 +62,7 @@ To compare two saved flights, open `far-lantern.mote`, choose **Save replay**, t
 
 ## Repair a route in Windpost
 
-[Download Windpost](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/windpost.html) and open the workshop offline. The courier falls before the first jump. Paint grass in the marked cell. The same buttons now deliver the letter and collect all six stamps.
+[Download Windpost](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/windpost.html) and open the workshop offline. The courier falls before the first jump. Paint grass in the marked cell. The same buttons now deliver the letter and collect all six stamps.
 
 Choose **First difference** to see the courier lose support at boundary 47. At boundary 58 the cyan ghost of the original is falling. The trial is still rising. Undo the tile and choose **Inputs → Move jump to 49** to repair the recording instead.
 
@@ -76,7 +76,7 @@ Start from the original demo and choose **Rules → Set grace to 5**. [Inspect t
 
 ## Retry a flight in Firefly
 
-[Download Firefly](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/firefly.html) and open it offline. Choose **Play** and fly straight until you hit a thorn. Choose **Rewind**, drag to tick 90 and choose **Fly**. Hold **Up** for about a third of a second. The cyan ghost shows your first flight. Pause and choose **Swap** to return to it.
+[Download Firefly](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/firefly.html) and open it offline. Choose **Play** and fly straight until you hit a thorn. Choose **Rewind**, drag to tick 90 and choose **Fly**. Hold **Up** for about a third of a second. The cyan ghost shows your first flight. Pause and choose **Swap** to return to it.
 
 Run `./firefly` in the [Linux package](release/linux.md#firefly) or `blood run headless.main --release` from source. The example compares both routes and identifies the first different actor field at boundary 91.
 
@@ -98,7 +98,7 @@ In the [Linux package](release/linux.md#firefly), run `./firefly-player --break 
 
 ### Try a Blood rule on the same flight
 
-Download [Firefly](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/firefly.html) and [the saved rule comparison](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/firefly-assist.json). Open the HTML file offline. Choose **Open** and select `firefly-assist.json`. You can inspect both runs without a compiler or a change to either of your flight slots.
+Download [Firefly](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/firefly.html) and [the saved rule comparison](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/firefly-assist.json). Open the HTML file offline. Choose **Open** and select `firefly-assist.json`. You can inspect both runs without a compiler or a change to either of your flight slots.
 
 Both runs use the same 144 inputs. The [new rule](starter/assist.blood.example) starts at tick 137. At boundary 138 the trial rises two pixels. Press **]** to visit the next change. Choose **End 144** to see the original hit thorn 4. The trial is still flying when the recording stops.
 
@@ -116,7 +116,7 @@ Open `target/trial.json` in Firefly to [compare both runs](starter/README.md#com
 
 ## Play Tidewatch
 
-[Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.
+[Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.
 
 ![The first district of Tidewatch](docs/tidewatch.png)
 
@@ -154,7 +154,7 @@ Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The e
 
 ### Start your own game
 
-Download the [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/framewake-linux-x86_64.tar.gz), extract it and run `./framewake new ../my-game` from the extracted folder. Choose an unused name under an existing directory.
+Download the [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/framewake-linux-x86_64.tar.gz), extract it and run `./framewake new ../my-game` from the extracted folder. Choose an unused name under an existing directory.
 
 To build the [project generator](scaffold/README.md) from source, use Python 3.9 or later and run these commands from the repository root.
 
@@ -168,7 +168,7 @@ blood test --engine native
 
 The executable creates projects offline without Python or Blood. Each project includes the game, tests, guide and engine packages. Building the game needs Blood 0.0.25 and Clang.
 
-[Download Mote](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/mote.html) and open it offline to try the smallest project. To make your own copy, run these commands from the extracted Linux package. From a source checkout use `target/framewake` in place of `./framewake`.
+[Download Mote](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/mote.html) and open it offline to try the smallest project. To make your own copy, run these commands from the extracted Linux package. From a source checkout use `target/framewake` in place of `./framewake`.
 
 ```sh
 ./framewake new ../my-pond --template minimal
@@ -198,7 +198,7 @@ To share an offline browser game, add LLVM's `wasm-ld` and Node.js. Follow the [
 
 ## Play Crossing offline
 
-Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
+Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
 
 ![Crossing in the browser](docs/web-player.png)
 
@@ -206,7 +206,7 @@ Download [the standalone game](https://github.com/danjdewhurst/framewake/release
 
 ## Play Crossing on Linux
 
-The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/framewake-linux-x86_64.tar.gz) includes all four players, command-line tools, a project generator and example recordings. Compare the [two Windpost routes](release/linux.md) to see how changing one rule affects the same jump. It needs Linux x86-64 and glibc 2.34 or later. The players also need SDL2 2.0.18 or later in the 2.x series. Build the [Crossing player](player/README.md) from source with these commands.
+The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/framewake-linux-x86_64.tar.gz) includes all four players, command-line tools, a project generator and example recordings. Compare the [two Windpost routes](release/linux.md) to see how changing one rule affects the same jump. It needs Linux x86-64 and glibc 2.34 or later. The players also need SDL2 2.0.18 or later in the 2.x series. Build the [Crossing player](player/README.md) from source with these commands.
 
 ```sh
 mkdir -p target
@@ -347,7 +347,7 @@ Set velocities before scanning and check that the scan succeeded before using th
 
 ### Test a one-pixel landing
 
-[Download Ledge lab](https://github.com/danjdewhurst/framewake/releases/download/v0.34.0/ledges.html) or [build it from source](docs/movement.md#inspect-the-landing-in-ledge-lab). Open `ledges.html` offline. Change the width from **13 px** to **12 px**. B loses support and misses the second jump. Restore **13 px** and choose **Inspect movement** to see the landing and the jump side by side. Both runners use the same input sequence. Choose **Save map** to [keep B’s terrain](docs/movement.md#save-the-terrain) for another game.
+[Download Ledge lab](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/ledges.html) or [build it from source](docs/movement.md#inspect-the-landing-in-ledge-lab). Open `ledges.html` offline. Change the width from **13 px** to **12 px**. B loses support and misses the second jump. Restore **13 px** and choose **Inspect movement** to see the landing and the jump side by side. Both runners use the same input sequence. Choose **Save map** to [keep B’s terrain](docs/movement.md#save-the-terrain) for another game.
 
 Under **Inspect movement**, choose **Save A** or **Save B** to [keep a runner’s complete recording](docs/movement.md#save-a-runner-for-another-game).
 
@@ -361,7 +361,7 @@ Run `blood run flight.ledges.main --release` to [jump through a ledge](docs/move
 
 ### Inspect a saved jump
 
-[Build Motion from source](docs/movement.md#build-the-inspector) and open `target/motion.html` offline. At boundary 12 the two runners are in the same place. Only B has one tick of grace left. Step forward to see the jump separate from the fall.
+[Download Motion](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/motion.html) or [build it from source](docs/movement.md#build-the-inspector). Open `motion.html` offline. At boundary 12 the two runners are in the same place. Only B has one tick of grace left. Step forward to see the jump separate from the fall.
 
 ![Motion at boundary 13 with the original falling and the trial rising](docs/motion.png)
 

@@ -31,7 +31,20 @@ The output contains Studio (`framewake.html`), `crossing.html`, `tidewatch.html`
 `firefly.html`, `windpost.html`, `mote.html`, `ledges.html`, `motion.html`,
 `framewake-linux-x86_64.tar.gz`,
 `firefly-assist.json`, `far-lantern.mote` and `SHA256SUMS`.
-Open the HTML files directly in a WebAssembly browser. See the
+Open the HTML files directly in a WebAssembly browser. Motion also uses
+a local worker. To test its keyboard and touch controls and replay both
+Ledge lab exports, install Python Playwright and Chrome. After building,
+run the following from the repository root. Choose an unused extraction
+directory.
+
+```sh
+mkdir target/motion-check
+tar -xzf target/downloads/framewake-linux-x86_64.tar.gz -C target/motion-check
+python3 motion/web/play_test.py target/downloads/motion.html \
+  target/motion-check/framewake-linux-x86_64/motion target/downloads/ledges.html
+```
+
+See the
 [Linux quick start](linux.md) for the games and sample files. The builder
 creates no tag and publishes nothing.
 
