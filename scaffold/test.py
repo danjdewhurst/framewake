@@ -247,6 +247,8 @@ class Scaffold(unittest.TestCase):
                 # The clip comparison compiles effects.blood in isolation.
                 # Project builds alone cannot catch accidental dependencies.
                 commands.append(["test.mjs", "--native-sound"])
+                commands.append(["evidence_test.mjs", "target/firefly.wasm",
+                                 *(["target/trial.json"] if os.name == "posix" else [])])
             for script, *args in commands:
                 subprocess.run(["node", f"{web}/{script}", *args], cwd=project, env=env, timeout=60, check=True)
 

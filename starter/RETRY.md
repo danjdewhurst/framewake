@@ -90,6 +90,15 @@ motion, event pairs, scores and terminal outcomes. It does not replay the
 course or check whether each contact was possible. It cannot authenticate
 the file or prove that a particular rule produced the traces.
 
+To check contacts against the game, [open the comparison in Firefly](README.md#compare-a-rule-in-the-browser).
+The browser runs the original buttons in one WebAssembly instance.
+In a second it follows the same buttons up to the fork, then uses each
+recorded vertical move to drive the game. It restores the original button
+labels and checks both reports for every recorded tick. It also checks
+the end boundaries and recomputes the differences. This verifies that
+the traces are possible under the bundled course. No Blood source is
+loaded from the file.
+
 ### Evidence version 1
 
 The file is one UTF-8 JSON object of at most 8 MiB. It contains only

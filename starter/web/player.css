@@ -428,3 +428,135 @@ small { color: var(--dim) }
     #inspector button, #filter { padding-inline: 4px; font-size: 12px }
     #facts dd, #stepNumber { font-size: 11px }
 }
+
+/* Both frames always show identical world bounds, including in close-up. */
+#comparison {
+    width: min(1020px, calc(100vw - 32px));
+    max-height: calc(100dvh - 32px);
+    padding: 20px 26px;
+    line-height: 1.4;
+    font-variant-numeric: tabular-nums;
+    background: linear-gradient(155deg, #242246, #151730 72%);
+    box-shadow: 0 18px 70px #030413a6;
+}
+#comparison::backdrop { background: #06071bee }
+.compare-head, .pair-step, .pair-track, .pair-nav, #boundaries, #firstChange,
+.pair figure > div:first-child, .pair figcaption {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+}
+#comparisonTitle { margin-right: auto; color: var(--cream); font-size: 24px; letter-spacing: -.025em }
+#closePair { padding: 0; margin-right: -8px; border-color: transparent; background: transparent; box-shadow: none }
+#firstChange { margin: 4px 0 20px; color: var(--dim); flex-wrap: wrap; gap: 4px 12px }
+#firstChange code { color: #f1edff; font-size: 14px }
+#firstChange strong, #pairMatch.different { color: var(--gold) }
+.pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px }
+.pair figure { margin: 0; min-width: 0; --accent: var(--gold) }
+#candidate { --accent: var(--mint) }
+.pair figure > div:first-child { justify-content: space-between; color: var(--dim); margin-bottom: 8px }
+.pair strong { color: var(--accent); font-size: 17px }
+.pair [data-state="lost"] div span { color: #ffa09d }
+.pair [data-state="won"] div span { color: var(--mint) }
+.pair canvas, #noTrial {
+    border-radius: 8px;
+    box-shadow: 0 0 0 1px #776595, 0 4px 0 #0e1124;
+}
+#noTrial {
+    display: grid;
+    aspect-ratio: 16/9;
+    place-items: center;
+    text-align: center;
+    color: var(--dim);
+    background: repeating-linear-gradient(-45deg, #171832, #171832 10px, #14162d 10px, #14162d 20px);
+}
+.pair figcaption { margin-top: 14px; justify-content: space-between; font-size: 14px; color: var(--dim) }
+.pair b { font: 600 15px ui-monospace, monospace; color: var(--accent) }
+.pair p { margin: 5px 0 0; font-size: 14px; color: #e8e5fa }
+.pair-step { border-top: 1px solid var(--line); margin-top: 20px; padding-top: 16px; flex-wrap: wrap }
+#pairStep { font: 600 15px ui-monospace, monospace; color: var(--cream) }
+#pairInput { color: var(--dim) }
+#pairMatch { margin-left: auto; color: var(--mint) }
+.pair-track { gap: 8px; margin: 9px 0 16px }
+.pair-track button { padding: 0 }
+.pair-track > div { position: relative; flex: 1; min-width: 0 }
+#pairCursor { display: block; width: 100%; margin: 0; height: 44px; accent-color: var(--mint); cursor: ew-resize; touch-action: pan-y }
+#differences { position: absolute; left: 8px; bottom: 4px; width: calc(100% - 16px); height: 4px; image-rendering: auto; pointer-events: none }
+.pair-nav, #boundaries { justify-content: space-between; gap: 8px }
+#comparison button { font-size: 14px; padding-inline: 12px; gap: 7px }
+#comparison .pair-track button, #comparison #closePair { padding: 0 }
+#boundaries { flex-wrap: wrap; justify-content: center }
+#boundaries button { color: var(--cream); background: #171933 }
+#boundaries button[aria-current="true"] { color: var(--gold); background: #393146; border-color: #af8359 }
+#pairExtent { color: var(--dim); font-size: 13px; margin: 14px 0 0; text-align: center }
+@media (hover: hover) {
+    #comparison button:enabled:hover { background: #373862; border-color: #77739e; color: white }
+}
+@media (max-width: 885px) {
+    #comparison { padding: 12px 16px }
+    .pair { gap: 12px }
+    .pair-nav { flex-wrap: wrap }
+    .pair-nav > button { flex: 1 }
+    #boundaries { order: 1; width: 100% }
+    #boundaries button { flex: 1 0 auto }
+    #comparison button { padding-inline: 8px }
+}
+@media (max-height: 745px) {
+    #comparison { padding-block: 12px; max-height: calc(100dvh - 16px) }
+    #firstChange { margin-bottom: 12px }
+    .pair-step { margin-top: 12px; padding-top: 10px }
+    .pair-track { margin-block: 6px 10px }
+    #pairExtent { margin-top: 9px }
+}
+@media (max-width: 560px), (max-height: 680px) {
+    #comparison { width: min(1020px, calc(100vw - 12px)); max-width: 100%; max-height: calc(100dvh - 12px); padding: 8px 13px 12px }
+    #comparisonTitle { font-size: 18px }
+    #comparison button { font-size: 13px; padding-inline: 6px; gap: 4px }
+    #firstChange, .pair-step, .pair figure > div:first-child, .pair p, .pair figcaption { font-size: 13px; gap: 3px 7px }
+    #firstChange { margin: 3px 0 12px }
+    #firstChange code, #pairStep, .pair b { font-size: 13px }
+    .pair strong { font-size: 15px }
+    .pair figcaption { margin-top: 11px; flex-wrap: wrap }
+    .pair-nav, #boundaries, .compare-head { gap: 6px }
+}
+@media (max-width: 560px) {
+    #firstChange { display: block }
+    #firstChange code { margin-right: 7px }
+    #firstChange code::before { content: ""; display: block }
+    .pair figcaption { flex-direction: column; align-items: start }
+    #pairInput { order: 1; width: 100% }
+}
+@media (max-width: 380px) {
+    #zoomPair svg, .pair-nav svg { display: none }
+    #comparisonTitle { font-size: 16px }
+    #comparison button { font-size: 12px }
+    .pair strong { font-size: 14px }
+    .pair figure > div:first-child { flex-wrap: wrap }
+}
+@media (max-height: 680px) and (orientation: landscape) and (min-width: 520px) {
+    #comparison[open] {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) max(215px, 34%);
+        gap: 4px 18px;
+        align-items: center;
+    }
+    .compare-head { grid-column: 1/-1 }
+    .pair { grid-column: 1; grid-row: 2/5 }
+    #firstChange { grid-column: 1; grid-row: 5; margin: 0 }
+    .pair-step { grid-column: 2; grid-row: 2; margin: 0; padding: 0; border: 0 }
+    #pairInput { order: 1; width: 100% }
+    .pair-track { grid-column: 2; grid-row: 3; margin: 0 }
+    .pair-nav { grid-column: 2; grid-row: 4; flex-wrap: wrap }
+    .pair-nav > button { flex: 1 }
+    #boundaries { order: 1; width: 100% }
+    #boundaries button { flex: 1 0 auto }
+    .pair-nav span { display: none }
+    #pairExtent { grid-column: 2; grid-row: 5; margin: 0; font-size: 12px }
+    .pair figcaption { flex-direction: column; align-items: start; margin-top: 9px }
+    #comparison button { min-height: 38px }
+}
+@media (max-height: 345px) and (orientation: landscape) {
+    #comparison { padding-block: 4px 8px }
+    #comparison button { min-height: 35px; font-size: 12px }
+    .pair-nav, #boundaries { gap: 4px }
+}
