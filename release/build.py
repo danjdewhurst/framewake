@@ -106,7 +106,7 @@ def main():
     if os.getenv("TMPDIR"):
         os.environ["TMPDIR"] = os.path.realpath(os.environ["TMPDIR"], strict=True)
     os.chdir(ROOT)
-    os.environ.update(LC_ALL="C", BLOOD_OFFLINE="1", GIT_NO_LAZY_FETCH="1")
+    os.environ.update(LC_ALL="C", BLOOD_OFFLINE="1", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1")
     # The generic native CPU flag also changes Blood's WebAssembly code generation.
     os.environ.pop("BLOOD_CPU", None)
     for tool in ("git", "tar", "blood", "clang", "wasm-ld", "node", "strip", "readelf"):
@@ -115,7 +115,7 @@ def main():
     compiler = Path(shutil.which("blood")).resolve()
     if not re.match(r"blood 0\.0\.25(\s|$)", output("blood", "--version")):
         parser.error("use Blood 0.0.25")
-    if output("git", "status", "--porcelain"):
+    if output("git", "status", "--porcelain", "--untracked-files=normal"):
         parser.error("commit or set aside local changes first")
     commit, timestamp = output("git", "log", "-1", "--format=%H %ct").split()
     print(f"Building {commit}", flush=True)

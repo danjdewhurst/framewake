@@ -5,7 +5,7 @@ set -euo pipefail
 out=$(realpath -e -- "$1")
 PATH=$(python3 -c 'import os; print(os.pathsep.join(os.path.join(os.getcwd(), p) for p in os.get_exec_path()))')
 TMPDIR=$(realpath -e -- "${TMPDIR:-/tmp}")
-export TMPDIR
+export TMPDIR GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
