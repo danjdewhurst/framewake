@@ -1,0 +1,32 @@
+namespace framewake
+
+/// SplitMix64 for deterministic game logic. Unsuitable for secrets.
+@derive(Copy)
+pub struct Random {
+    /// Save this word at a tick boundary and pass it to new to resume.
+    pub state: u64
+}
+
+pub fn Random.new(seed: u64) -> Random { Random { state: seed } }
+
+/// Advance once. SplitMix64 defines addition and multiplication modulo 2^64.
+@overflow(wrap)
+pub fn Random.next(mut stream: Random) -> u64 {
+    stream.state += 0x9e3779b97f4a7c15u64
+    let z = stream.state
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9u64
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebu64
+    z ^ (z >> 31)
+}
+
+/// Return a uniform value in [0, limit). Zero consumes no draws.
+pub fn Random.below(mut stream: Random, limit: u32) -> Option<u32> {
+    if limit == 0 { return .None }
+    // Discard the short prefix so each residue has equally many candidates.
+    let threshold = (4_294_967_296u64 % limit.to_u64()).to_u32()
+    let candidate = (stream.next() >> 32).to_u32()
+    while candidate < threshold {
+        candidate = (stream.next() >> 32).to_u32()
+    }
+    .Some(candidate % limit)
+}

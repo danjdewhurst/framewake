@@ -1,0 +1,67 @@
+namespace framewake
+
+test "random matches SplitMix64 vectors across unsigned boundaries" {
+    let stream = Random.new(0)
+    assert stream.next() == 0xe220a8397b1dcdafu64
+    assert stream.next() == 0x6e789e6aa1b965f4u64
+    assert stream.next() == 0x06c45d188009454fu64
+    assert stream.next() == 0xf88bb8a8724c81ecu64
+    assert stream.state == 0x78dde6e5fd29f054u64
+
+    let mixed = Random.new(0x123456789abcdef0u64)
+    assert mixed.next() == 0x161922c645ce50e8u64
+    let high = Random.new(0x8000000000000000u64)
+    assert high.next() == 0x481ec0a212a9f3dbu64
+    let last = Random.new(std.u64.MAX)
+    assert last.next() == 0xe4d971771b652c20u64
+    let wrap = Random.new(0x61c8864680b583ebu64)
+    assert wrap.next() == 0
+    assert wrap.state == 0
+}
+
+test "random zero preserves state and every positive bound draws" {
+    let stream = Random.new(0x61c8864680b583ebu64)
+    assert stream.below(0) == .None
+    assert stream.state == 0x61c8864680b583ebu64
+    assert stream.below(1) == .Some(0)
+    assert stream.state == 0
+    assert stream.below(std.u32.MAX) == .Some(0xe220a839u32)
+    assert stream.below(0x80000000u32) == .Some(0x6e789e6au32)
+    assert stream.below(10) == .Some(4)
+}
+
+test "random rejects the incomplete prefix and consumes each retry" {
+    let stream = Random.new(0)
+    assert stream.below(10) == .Some(3)
+    // Threshold 0x7fffffff rejects 0x6e789e6a and 0x06c45d18.
+    assert stream.below(0x80000001u32) == .Some(2_022_422_695)
+    assert stream.state == 0x78dde6e5fd29f054u64
+
+    let edge = Random.new(0x61c8864680b583ebu64)
+    // For u32.MAX only zero is rejected.
+    assert edge.below(std.u32.MAX) == .Some(0xe220a839u32)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn random_replay(mut stream: Random, saved: u64) -> bool {
+    let replay = Random.new(saved)
+    for _ in 0u64..512 {
+        for limit in [1u32, 2, 7, 0x7fffffff, 0x80000000, 0x80000001, std.u32.MAX] {
+            let .Some(value) = stream.below(limit) else { return false }
+            if value >= limit || replay.below(limit) != .Some(value) { return false }
+            if stream.state != replay.state || stream.next() != replay.next() { return false }
+        }
+    }
+    true
+}
+
+test "random copies fork independently and a saved word replays mixed draws" {
+    let original = Random.new(1)
+    assert original.next() == 0x910a2dec89025cc1u64
+    let saved = original.state
+    let fork = original
+    assert random_replay(mut fork, saved)
+    assert fork.state != saved
+    assert original.state == saved
+    assert original.next() == 0xbeeb8da1658eec67u64
+}
