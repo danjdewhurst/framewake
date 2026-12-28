@@ -18,6 +18,30 @@ wake set "$scene" grace 0 >"$tmp/fall.json"
 wake inspect "$tmp/fall.json" >"$tmp/report"
 grep -Fq 'Outcome.Fell' "$tmp/report"
 
+wake explain "$scene" 27 >"$tmp/report"
+grep -Fq '"walked_off":true' "$tmp/report"
+wake explain "$scene" 29 >"$tmp/report"
+grep -Fq '"support":"grace","jump":"press"' "$tmp/report"
+grep -Fq '"resolved":{"x":3,"y":-10}' "$tmp/report"
+wake explain "$tmp/fall.json" 29 >"$tmp/report"
+grep -Fq '"support":"unsupported","jump":"none"' "$tmp/report"
+grep -Fq '"buffer":3' "$tmp/report"
+wake explain "$tmp/fall.json" 38 >"$tmp/report"
+grep -Fq '"outcome":"Outcome.Fell"' "$tmp/report"
+
+reject_explanation() {
+    status=0
+    wake explain "$@" >"$tmp/out" 2>"$tmp/err" || status=$?
+    [ "$status" -eq 1 ]
+    [ ! -s "$tmp/out" ]
+    grep -q '^wake:' "$tmp/err"
+}
+reject_explanation "$tmp/fall.json" 39
+reject_explanation "$scene" 341
+reject_explanation "$scene" -1
+reject_explanation "$scene" 18446744073709551616
+reject_explanation "$scene"
+
 wake pair "$tmp/fall.json" "$scene" 38 >"$tmp/project.fw.json"
 wake extract "$tmp/project.fw.json" original >"$tmp/a.json"
 wake extract "$tmp/project.fw.json" trial >"$tmp/b.json"
