@@ -1,0 +1,83 @@
+namespace gantry
+
+pub const TILE_COUNT: u64 = 23
+
+@derive(Copy)
+pub struct Tile {
+    pub body: controller3d.Body
+    pub kind: u32
+    pub index: u32 = 0
+}
+
+// Author corners in decimetres. Y is the top for decks and the base for triggers.
+priv fn corner(x: i32, y: i32, z: i32) -> controller3d.V3 {
+    controller3d.V3 { x: x*3600, y: y*3600, z: z*3600 }
+}
+
+priv fn deck(id: u32, x0: i32, x1: i32, z0: i32, z1: i32, y: i32) -> Tile {
+    let bounds = controller3d.Bounds { lo: corner(x0, y-5, z0), hi: corner(x1, y, z1) }
+    Tile { body: controller3d.Body { id, bounds }, kind: 0 }
+}
+
+// A triangular wave gives identical integer endpoints in either direction.
+// Use the same samples to place a deck and to carry its rider into the next tick.
+priv fn travel(phase: i32, half: i32) -> i32 {
+    std.num.min(phase, 2*half-phase) - half/2
+}
+
+priv fn scaled(axis: controller3d.V3, n: i32) -> controller3d.V3 {
+    controller3d.V3 { x: axis.x*n, y: axis.y*n, z: axis.z*n }
+}
+
+priv fn shuttle(tile: Tile, t: u64, axis: controller3d.V3, half: i32, phase: i32) -> Tile {
+    let p = (t % (2*half).to_u64()).to_i32()
+    let a = (p+phase) % (2*half)
+    let b = (a+1) % (2*half)
+    let here = travel(a, half)
+    let offset = scaled(axis, here)
+    let delta = scaled(axis, travel(b, half)-here)
+    let .Some(bounds) = tile.body.bounds.shift(offset) else { assert false; return tile }
+    Tile { body: controller3d.Body { bounds, delta, ..tile.body }, kind: 1 }
+}
+
+priv fn zone(id: u32, kind: u32, lo: controller3d.V3, hi: controller3d.V3) -> Tile {
+    let bounds = controller3d.Bounds { lo, hi }
+    Tile { body: controller3d.Body { id, bounds, trigger: true }, kind }
+}
+
+priv fn cell(index: u32, x: i32, y: i32, z: i32) -> Tile {
+    let tile = zone(16+index, 2, corner(x-4, y+5, z-4), corner(x+4, y+15, z+4))
+    Tile { index, ..tile }
+}
+
+/// One-based body IDs follow route order, then cells, hot vents and the exit.
+pub fn course(tick: u64) -> [Tile; 23] {
+    [
+        // Freight lift, receiving bay and cross rail.
+        shuttle(deck(1, -32, 20, -22, 22, 0), tick, controller3d.V3 { y: -300 }, 180, 90),
+        deck(2, 54, 119, -23, 27, -3),
+        deck(3, 148, 212, 20, 69, 3),
+        shuttle(deck(4, 237, 307, 86, 138, 3), tick, controller3d.V3 { z: 1200 }, 120, 5),
+        // The return dogleg drops between the two banks of machinery.
+        deck(5, 338, 408, 73, 134, 10),
+        deck(6, 426, 486, -11, 49, 4),
+        deck(7, 511, 585, -56, -10, 8),
+        deck(8, 615, 675, -23, 36, 0),
+        shuttle(deck(9, 700, 769, 21, 81, 0), tick, controller3d.V3 { x: 720 }, 100, 50),
+        // Climb the switchback and cross the last span into the substation.
+        deck(10, 783, 857, 87, 130, 6),
+        deck(11, 887, 952, 53, 118, 12),
+        deck(12, 969, 1032, -29, 34, 18),
+        deck(13, 1055, 1130, -67, -18, 12),
+        deck(14, 1165, 1237, -66, -10, 6),
+        deck(15, 1261, 1358, -17, 42, 12),
+        cell(0, 91, -3, 0),
+        cell(1, 378, 10, 93),
+        cell(2, 646, 0, 8),
+        cell(3, 923, 12, 79),
+        cell(4, 1210, 6, -39),
+        zone(21, 3, corner(165, 3, 20), corner(195, 13, 35)),
+        zone(22, 3, corner(1008, 18, 11), corner(1024, 28, 34)),
+        zone(23, 4, corner(1310, 12, -6), corner(1330, 42, 28))
+    ]
+}

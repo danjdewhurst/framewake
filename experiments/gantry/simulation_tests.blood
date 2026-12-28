@@ -1,0 +1,127 @@
+namespace gantry
+
+test "the descending lift supports boundary 32 and the press misses by one tick" {
+    let original = start()
+    let trial = start()
+    for t in 0u64..37 {
+        let bits = demo(t)
+        let inspected = support(original)
+        let .Some(a) = step(mut original, bits, 3) else { assert false; return }
+        let .Some(b) = step(mut trial, bits, 4) else { assert false; return }
+        assert inspected == .Some(a.support)
+        assert a.walked_off == (t == 32) && b.walked_off == a.walked_off
+        if t <= 32 {
+            assert a.support.id == 1 && a.support.delta.y == -300
+            if t < 32 { assert original == trial && a.motion.resolved.y == -300 }
+        } else { assert a.support.id == 0 }
+        if t < 36 {
+            assert !a.input.jump && a.next.bounds == b.next.bounds
+            if t >= 32 {
+                assert a.next.grace == 35-t.to_u32() && b.next.grace == 36-t.to_u32()
+            }
+        } else {
+            assert a.input.jump && a.input == b.input
+            assert !a.eligible && a.jump == .None && a.next.pending == 3 && a.requested.y < 0
+            assert b.eligible && b.jump == .Press && b.next.pending == 0 && b.requested.y > 0
+        }
+    }
+    while original.tick < 91 {
+        let bits = demo(original.tick)
+        assert step(mut original, bits, 3) is .Some(_)
+    }
+    assert original.status == 1 && original.cells == 0
+    let ended = original
+    assert step(mut original, 0, 3) is .None && original == ended
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn complete_route(grace: u32, early: bool) {
+    let s = start()
+    let last = 0u32
+    let presses = 0u32
+    for t in 0u64..DEMO_TICKS {
+        let bits = demo(t)
+        if early && (t == 35 || t == 36) { bits ^= 16 }
+        let .Some(row) = step(mut s, bits, grace) else { assert false; return }
+        if row.jump == .Press { presses += 1 }
+        if row.support.id != 0 && row.support.id != last {
+            assert row.support.id == last+1
+            last = row.support.id
+        }
+    }
+    assert last == 15 && presses == 14
+    assert s.cells == 31 && s.status == 3 && s.tick == DEMO_TICKS
+}
+
+test "both a grace edit and an earlier press can clear all fifteen decks" {
+    complete_route(4, false)
+    complete_route(3, true)
+}
+
+test "cutting the turns short hits each hot vent on the real route" {
+    for hazard in [21u32, 22] {
+        let s = start()
+        for t in 0u64..DEMO_TICKS {
+            let bits = demo(t)
+            if (hazard == 21 && t >= 154 && t < 166) ||
+               (hazard == 22 && t >= 970 && t < 990) { bits = 33 }
+            let .Some(row) = step(mut s, bits, 4) else { assert false; return }
+            if s.status != 0 {
+                assert row.motion.triggers[0] == hazard
+                break
+            }
+        }
+        assert s.status == 2
+    }
+}
+
+test "the door stays inactive if any one cell is missing" {
+    let s = start()
+    for t in 0u64..DEMO_TICKS-1 { assert step(mut s, demo(t), 4) is .Some(_) }
+    assert s.cells == 31 && s.status == 0
+    for index in 0u32..5 {
+        let missing = Sim { cells: 31-(1u32 << index), ..s }
+        let .Some(row) = step(mut missing, demo(s.tick), 4) else { assert false; return }
+        assert row.motion.triggers[0] == 23 && missing.status == 0
+    }
+}
+
+test "invalid bits, overflow and penetration reject without changing the boundary" {
+    let s = start()
+    assert step(mut s, 64, 3) is .None && s == start()
+    assert step(mut s, 128, 3) is .None && s == start()
+    s.tick = std.u64.MAX
+    let limit = s
+    assert step(mut s, 0, 3) is .None && s == limit
+    s = start()
+    s.actor.bounds.lo.y -= 1
+    let bad = s
+    assert support(s) is .None && step(mut s, 1, 3) is .None && s == bad
+}
+
+test "platform deltas predict the next scene across every reversal" {
+    for t in 0u64..360 {
+        let tiles = course(t)
+        let next = course(t+1)
+        assert tiles.len() == TILE_COUNT
+        for i in 0u64..TILE_COUNT {
+            let body = tiles[i].body
+            assert body.id == i.to_u32()+1
+            assert body.trigger == (tiles[i].kind >= 2)
+            assert body.bounds.shift(body.delta) == .Some(next[i].body.bounds)
+            assert (body.delta != controller3d.V3 {}) == (tiles[i].kind == 1)
+        }
+    }
+}
+
+test "opposing inputs cancel and running changes speed in both directions" {
+    let s = start()
+    let .Some(idle) = step(mut s, 15, 3) else { assert false; return }
+    assert idle.input == controller3d.Input {} && idle.motion.resolved.y == -300
+    for bits in [1u8, 2, 33, 34] {
+        s = start()
+        for _ in 0u64..8 { assert step(mut s, bits, 3) is .Some(_) }
+        let speed: i32 = if bits >= 32 { 270000 } else { 162000 }
+        assert s.actor.velocity.x == (if bits & 1 != 0 { speed } else { -speed })
+    }
+}

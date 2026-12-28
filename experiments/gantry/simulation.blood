@@ -1,0 +1,52 @@
+namespace gantry
+
+@derive(Copy, Eq)
+pub struct Sim {
+    pub tick: u64 = 0
+    pub actor: controller3d.State
+    pub cells: u32 = 0
+    pub status: u32 = 0
+}
+
+pub fn start() -> Sim {
+    let bounds = controller3d.Bounds {
+        lo: corner(-3, 0, -3)
+        hi: corner(3, 18, 3)
+    }
+    Sim { actor: controller3d.State { bounds } }
+}
+
+priv fn bodies(tiles: [Tile]) -> [controller3d.Body; 23] {
+    let scene = [tiles[0].body; 23]
+    for i in 1u64..TILE_COUNT { scene[i] = tiles[i].body }
+    scene
+}
+
+pub fn support(s: Sim) -> Option<controller3d.Support> {
+    controller3d.inspect(s.actor.bounds, controller3d.Filter {}, bodies(course(s.tick)))
+}
+
+/// Input is a pair of opposing buttons per axis, a jump edge and a run level.
+/// Status 0 plays, 1 fell, 2 touched a vent, 3 powered the exit.
+pub fn step(mut s: Sim, bits: u8, grace: u32) -> Option<controller3d.Trace> {
+    if bits >= 64 || s.status != 0 || s.tick == std.u64.MAX { return .None }
+    let input = controller3d.Input {
+        x: (bits & 1).to_i32() - ((bits >> 1) & 1).to_i32()
+        z: ((bits >> 3) & 1).to_i32() - ((bits >> 2) & 1).to_i32()
+        jump: bits & 16 != 0
+    }
+    let rules = controller3d.Rules { grace, speed: if bits & 32 != 0 { 270000 } else { 162000 } }
+    let tiles = course(s.tick)
+    let trace = controller3d.tick(s.actor, rules, input, bodies(tiles))?
+    s.tick += 1
+    s.actor = trace.next
+    if s.actor.bounds.lo.y < -216000 { s.status = 1 }
+    for id in trace.motion.triggers {
+        if id == 0 { break }
+        let tile = tiles[id.to_u64()-1]
+        if tile.kind == 2 { s.cells |= 1u32 << tile.index }
+        if tile.kind == 3 { s.status = 2 }
+        if tile.kind == 4 && s.cells == 31 { s.status = 3 }
+    }
+    .Some(move trace)
+}
