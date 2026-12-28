@@ -39,8 +39,13 @@ Try the two included flights. One hits a thorn and the other flies through.
 
 ```sh
 ./firefly --compare glide.json climb.json
+./firefly --compare-all glide.json climb.json
 ./firefly-player --resume glide.json 143 --boxes
 ```
+
+At tick 90 the second flight climbs. The first position change appears
+at boundary 91. The flights differ at 54 boundaries through 144, when
+the first flight ends. The second has 1,056 more boundaries to inspect.
 
 The screen matches `thorn.png`. The firefly just touches the thorn. Press
 Right to see the collision. Press Z to rewind one second, then Right six
@@ -158,15 +163,25 @@ The second can still jump for three ticks after leaving a ledge.
 ./wake explain harbour.json 29
 ./wake inspect fall.json 38
 ./wake compare fall.json harbour.json
+./wake compare-all fall.json harbour.json
 ```
 
-The courier walks off at tick 27. Compare `support` and `jump` at tick 29
-to see why only the second jump succeeds.
+The courier walks off at tick 27. At boundary 28 the positions still
+match. Only the second courier has jump grace left. Compare `support`
+and `jump` at tick 29 to see why only the second jump succeeds.
+
+`compare` finds the first world change at boundary 30 in the Y position.
+`compare-all` includes the controller. It finds the change in grace at 28
+and counts 12 differences across all 40 shared boundaries. The first
+run ends at 39. The remaining 302 boundaries belong to the second run.
 
 Open `jump.fw.json` in the separate Framewake Studio download to see the two
-runs at boundary 38. For the file formats see [Recordings](recordings.md)
-and [Edits](edits.md). Their build instructions refer to the source tree.
-Here, use `./wake` and the supplied `harbour.json`.
+runs at boundary 38. Choose **Grace differs** to visit boundary 28.
+
+See [Compare game recordings](compare.md) for the fields each game checks.
+[Movement](movement.md) explains the jump. [Recordings](recordings.md)
+and [Edits](edits.md) describe the file formats. Their build instructions
+refer to the source tree. Here, use `./wake` and the supplied `harbour.json`.
 
 ## Export the sound of a replay
 

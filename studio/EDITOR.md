@@ -6,7 +6,7 @@ Open [the offline editor](../README.md#try-framewake-studio) in a browser or [bu
 
 Open the project menu next to the Framewake logo and choose **Load harbour demo**. The original falls. The trial uses the same buttons with three extra ticks of jump grace. Turn on **Ghost** to draw the other actor at the same boundary. The ghost disappears when the other run has no sample.
 
-The [source build](README.md#build) adds the grace comparison and the count of differing boundaries to the world comparison in v0.17.0.
+The first change in the controller happens two ticks before the first change in position. Use the buttons in **Compare runs** to visit each change.
 
 | Choose in Compare runs | What to check |
 | --- | --- |
