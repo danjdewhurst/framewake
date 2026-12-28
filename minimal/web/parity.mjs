@@ -32,8 +32,10 @@ pub fn main() -> u8 {
 `
 
 function nativeDemo() {
-    const cwd = mkdtempSync(join(tmpdir(), "mote-parity-"))
+    const dir = mkdtempSync(join(tmpdir(), "mote-parity-"))
     try {
+        const cwd = join(dir, "source")
+        mkdirSync(cwd)
         const packages = existsSync("vendor/engine")
             ? ["vendor/engine", "vendor/draw", "game", "scene"]
             : ["engine", "draw", "minimal/game", "minimal/scene"]
@@ -48,12 +50,12 @@ function nativeDemo() {
     caps: [.Stdio]
 }\n`)
         writeFileSync(join(cwd, "oracle/main.blood"), oracle)
-        // Blood caches each workspace by path. Retire this one with its temporary sources.
-        const env = {...process.env, XDG_CACHE_HOME: join(cwd, ".cache")}
+        // Blood requires a cache outside the workspace. Remove both after the comparison.
+        const env = {...process.env, XDG_CACHE_HOME: join(dir, "cache")}
         return execFileSync("blood", ["run", "oracle.main", "--release"],
             {cwd, env, timeout: 180000, maxBuffer: 64 * 1024 * 1024})
     } finally {
-        rmSync(cwd, {recursive: true, force: true})
+        rmSync(dir, {recursive: true, force: true})
     }
 }
 

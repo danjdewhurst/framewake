@@ -98,7 +98,9 @@ an empty executable search path. The check compares each project with its
 source inventory, builds its native programs and checks the recordings
 and still images. Mote must replay from tick 120 and light the last lantern
 at tick 124. The embedded Mote module must pass the input, timing and
-rendering tests and finish the same route at tick 124. The check compiles
+rendering tests and finish the same route at tick 124. The generated
+project checks every demo state and RGBA frame against native output.
+The check compiles
 all three generated projects to WebAssembly and compares their modules
 and pages with the downloads.
 Use the same Blood and LLVM tools as the builder for this byte comparison.
