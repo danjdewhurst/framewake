@@ -36,6 +36,10 @@ To compare two saved flights, run
 `blood run demo.main --release -- --diff original.mote trial.mote`.
 The report compares the recorded controls and observations separately.
 A changed button can leave the position and lit lanterns unchanged.
+To inspect one boundary, run
+`blood run demo.main --release -- --diff-at original.mote trial.mote 124`.
+The report shows each recorded position, the lit lanterns and the
+controls leading into that boundary. It marks missing values as null.
 The generated guide explains how to save a flight with the SDL player
 and inspect the first changed boundary.
 

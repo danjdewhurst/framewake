@@ -140,6 +140,10 @@ order. The inputs match through 124. Only the lantern mask differs.
 Reversing the order swaps the reported values and the side with two
 extra boundaries. The negative test changes only the final input of
 the longer recording. The comparison must find it at boundary 126.
+The single-boundary query must identify that changed input even though
+both final positions and all three lanterns match. The stock comparison
+also checks the start, the lantern change at 124 and the first unpaired
+step at 125 in both file orders.
 
 At boundary 124 the release check verifies the input into that boundary,
 the positions on each side of the step and the replay's lantern check.

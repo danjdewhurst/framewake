@@ -69,7 +69,8 @@ done
         exit 1
     fi
     timeout 15 ../detour-demo --diff ../first/far-lantern.mote far-lantern.mote > ../difference.json
-    node --input-type=module - ../difference.json <<'JS'
+    timeout 15 ../detour-demo --diff-at ../first/far-lantern.mote far-lantern.mote 126 > ../last.json
+    node --input-type=module - ../difference.json ../last.json <<'JS'
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 
@@ -80,6 +81,11 @@ assert.equal(diff.shared_boundaries, 127)
 assert.equal(diff.state.count, 0)
 assert.deepEqual(diff.input, {
     first: 126, last: 126, count: 1, left: straight, right: {...straight, up: true, down: true},
+})
+const state = {tick: 126, x: 276, y: 48, lit: 7}
+assert.deepEqual(JSON.parse(readFileSync(process.argv[3], "utf8")), {
+    boundary: 126, input_equal: false, state_equal: true,
+    left: {state, input: diff.input.left}, right: {state, input: diff.input.right},
 })
 JS
     update_checksums
