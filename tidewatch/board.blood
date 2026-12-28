@@ -157,14 +157,10 @@ pub fn Board.fork(b: Board) -> Board {
     Board { state: b.state.fork(), grid: b.grid.clone() }
 }
 
-priv fn Checkpoint.compatible(a: Checkpoint, b: Checkpoint) -> bool {
-    a.chart == b.chart
-}
-
 /// Parsing the same chart always assigns the same handles and exit. The
 /// tables have four slots and 209 tiles, so the copies fit after this check.
 pub fn Checkpoint.copy_from(mut dst: Checkpoint, src: Checkpoint) -> bool {
-    if !dst.compatible(src) { return false }
+    if dst.chart != src.chart { return false }
     assert dst.world.copy_from(src.world)
     assert dst.skiffs.copy_from(src.skiffs)
     dst.tiles.clear()
@@ -184,7 +180,10 @@ pub fn Board.restore(mut b: Board, src: Checkpoint) -> bool {
     true
 }
 
+/// Compare the current simulation. Opening a gate can make two different
+/// starting charts play identically, even though restores stay chart-specific.
 pub fn Board.same(b: Board, other: Board) -> bool {
-    b.state.compatible(other.state) && b.state.tiles == other.state.tiles &&
+    b.state.pilot == other.state.pilot && b.state.patrols == other.state.patrols &&
+    b.state.goal == other.state.goal && b.state.tiles == other.state.tiles &&
     b.skiff() == other.skiff() && b.state.world.difference(other.state.world) is .None
 }

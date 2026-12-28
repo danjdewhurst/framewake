@@ -192,3 +192,13 @@ test "matching handles and exit do not make different charts interchangeable" {
     assert b.restore(closed) && b.tile(xy(2, 0)) == '+'
     rejected(mut b, 2)
 }
+
+test "an opened gate and open water can reach the same live state" {
+    let .Some(a) = Board.parse(harbour("*S+**E#P", "###################")) else { assert false; return }
+    let .Some(b) = Board.parse(harbour("*S.**E#P", "###################")) else { assert false; return }
+    assert !a.same(b)
+    play(mut a, 4)
+    play(mut b, 4)
+    assert a.same(b)
+    assert !a.restore(b.checkpoint()) && a.same(b)
+}
