@@ -498,7 +498,7 @@ small { color: var(--dim) }
     .pair-nav { flex-wrap: wrap }
     .pair-nav > button { flex: 1 }
     #boundaries { order: 1; width: 100% }
-    #boundaries button { flex: 1 }
+    #boundaries button { flex: 1 0 auto }
     #comparison button { padding-inline: 8px }
 }
 @media (max-height: 745px) {
@@ -549,7 +549,7 @@ small { color: var(--dim) }
     .pair-nav { grid-column: 2; grid-row: 4; flex-wrap: wrap }
     .pair-nav > button { flex: 1 }
     #boundaries { order: 1; width: 100% }
-    #boundaries button { flex: 1 }
+    #boundaries button { flex: 1 0 auto }
     .pair-nav span { display: none }
     #pairExtent { grid-column: 2; grid-row: 5; margin: 0; font-size: 12px }
     .pair figcaption { flex-direction: column; align-items: start; margin-top: 9px }

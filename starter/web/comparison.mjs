@@ -19,7 +19,7 @@ function showComparison(view) {
         lead.replaceChildren(`First change at boundary ${first}`, key, values)
     }
     el("pairExtent").textContent = `${differing} of ${candidate.end} shared steps differ.` +
-        (unmatched ? ` Original only from boundary ${candidate.end + 1} (${unmatched} unmatched).` : "")
+        (unmatched ? ` ${unmatched} unmatched in the original.` : "")
 
     const marks = el("differences")
     marks.width = end
@@ -78,6 +78,12 @@ function showComparison(view) {
         events.textContent = at ? report.events.map(eventLabel).join(" → ") || "Free flight" : "Before tick 0"
     }
 
+    function disable(id, disabled) {
+        const button = el(id)
+        // A disabled button loses focus to the document outside the dialog.
+        if (disabled && document.activeElement === button) cursor.focus({preventScroll: true})
+        button.disabled = disabled
+    }
     function seek(at) {
         if (at < 0 || at > end) return
         const index = at ? at - 1 : 0
@@ -96,10 +102,10 @@ function showComparison(view) {
         el("pairMatch").textContent = !b ? "Unmatched" : position < 0 ? "Match" :
             `Change ${position + 1} of ${differing}`
         el("pairMatch").classList.toggle("different", position >= 0)
-        el("pairBack").disabled = at === 0
-        el("pairNext").disabled = at === end
-        el("prevChange").disabled = first === null || first >= at
-        el("nextChange").disabled = last === null || last <= at
+        disable("pairBack", at === 0)
+        disable("pairNext", at === end)
+        disable("prevChange", first === null || first >= at)
+        disable("nextChange", last === null || last <= at)
         for (const button of nav.children) button.setAttribute("aria-current", +button.value === at)
     }
 
