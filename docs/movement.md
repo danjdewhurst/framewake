@@ -113,8 +113,10 @@ outside the simulation loop.
 
 Run `blood run movement.controller.main --release` in the repository
 root with Blood 0.0.25. The [benchmark](../bench/controller.blood) uses
-the same five blocks as individual solids and as tiles. It repeats an
-eight-tick sequence 4,096 times per batch. The character walks off a
+three versions of one course. The first uses five solids. The second
+replaces the two floor blocks with jump-through ledges while keeping
+the walls and ceiling solid. The third uses five solid tiles. Each
+version repeats an eight-tick sequence 4,096 times per batch. The character walks off a
 ledge, jumps on the last grace tick, hits a ceiling and wall, lands and
 uses a buffered jump.
 

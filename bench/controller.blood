@@ -44,7 +44,10 @@ priv fn decisions(route: [Boundary]) -> Vec<Traced> {
     expected
 }
 
-priv fn measure(tiles: bool) -> u8 needs { std.sys.Stdio } {
+@derive(Copy, Eq)
+priv enum Course { Blocks, Ledges, Tiles }
+
+priv fn measure(course: Course) -> u8 needs { std.sys.Stdio } {
     let size = xy(1, 1)
     let .Some(map) = framewake.TileMap.new(4, 9, size, xy(0, 0), 0) else { return 1 }
     let solids: Vec<framewake.Solid> = Vec.with_capacity(5)
@@ -53,6 +56,12 @@ priv fn measure(tiles: bool) -> u8 needs { std.sys.Stdio } {
         solids.push(framewake.Solid { position, size })
     }
     let terrain = solids.view_of()
+    // Replace just the two floor blocks. The ceiling and walls keep their
+    // solid faces. All three courses must produce exactly the same route.
+    let walls = terrain[1..4]
+    let ledges = [framewake.Ledge { position: terrain[0].position, width: 1 },
+                  framewake.Ledge { position: terrain[4].position, width: 1 }]
+    let label = match course { .Blocks => "solids", .Ledges => "ledges", .Tiles => "tiles" }
     let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 5, grace: 2, buffer: 2 }
     let right = framewake.Buttons { right: true }
     let press = framewake.Buttons { jump: true }
@@ -62,6 +71,7 @@ priv fn measure(tiles: bool) -> u8 needs { std.sys.Stdio } {
     let traces = decisions(expected)
     let start = expected[0] // The first idle tick leaves the starting pose unchanged.
     if framewake.Controller.start(start.position, size, terrain) != .Some(start.controller)
+        || framewake.Controller.start_with_ledges(start.position, size, walls, ledges) != .Some(start.controller)
         || framewake.Controller.start_tiles(start.position, size, map) != .Some(start.controller) { return 3 }
 
     if expected.len() != inputs.len() { return 3 }
@@ -87,15 +97,21 @@ priv fn measure(tiles: bool) -> u8 needs { std.sys.Stdio } {
                 let c = start.controller
                 for buttons in inputs {
                     if trace {
-                        let next = if tiles { c.trace_tiles(pos, size, map, rules, buttons) }
-                                   else { c.trace(pos, size, terrain, rules, buttons) }
+                        let next = match course {
+                            .Blocks => c.trace(pos, size, terrain, rules, buttons),
+                            .Ledges => c.trace_with_ledges(pos, size, walls, ledges, rules, buttons),
+                            .Tiles => c.trace_tiles(pos, size, map, rules, buttons)
+                        }
                         let .Some(step) = next else { return 4 }
                         c = step.next
                         pos = pos.plus(c.motion.velocity)
                         diagnostics[i] = .Some(Traced { position: pos, trace: step })
                     } else {
-                        let next = if tiles { c.resolve_tiles(pos, size, map, rules, buttons) }
-                                   else { c.resolve(pos, size, terrain, rules, buttons) }
+                        let next = match course {
+                            .Blocks => c.resolve(pos, size, terrain, rules, buttons),
+                            .Ledges => c.resolve_with_ledges(pos, size, walls, ledges, rules, buttons),
+                            .Tiles => c.resolve_tiles(pos, size, map, rules, buttons)
+                        }
                         let .Some(step) = next else { return 4 }
                         c = step
                         pos = pos.plus(c.motion.velocity)
@@ -115,29 +131,31 @@ priv fn measure(tiles: bool) -> u8 needs { std.sys.Stdio } {
                 let ok = if trace { diagnostics[tick] == .Some(traces[index]) }
                          else { results[tick] == .Some(expected[index]) }
                 if !ok {
-                    std.sys.Stdio.write_out("mismatch tiles=$tiles trace=$trace tick=$tick\n") ?? return 5
+                    std.sys.Stdio.write_out("mismatch course=$label trace=$trace tick=$tick\n") ?? return 5
                     return 6
                 }
                 if trace { diagnostics[tick] = .None } else { results[tick] = .None }
             }
         }
     }
-    if !report(mut plain, tiles, false, n) || !report(mut traced, tiles, true, n) { return 7 }
+    if !report(mut plain, label, false, n) || !report(mut traced, label, true, n) { return 7 }
     std.sys.Stdio.write_out("allocs=$allocs copies=$copies\n") ?? return 8
     if allocs == 0 && copies == 0 { 0 } else { 9 }
 }
 
-priv fn report(mut times: Vec<u64>, tiles: bool, trace: bool, n: u64) -> bool needs { std.sys.Stdio } {
+priv fn report(mut times: Vec<u64>, label: str, trace: bool, n: u64) -> bool needs { std.sys.Stdio } {
     times.sort()
     let median = (times[4] + times[5]) / (2 * n)
-    std.sys.Stdio.write_out("tiles=$tiles trace=$trace ticks=$n ns/tick median=$median min=${times[0] / n} max=${times[9] / n}\n") ?? return false
+    std.sys.Stdio.write_out("course=$label trace=$trace ticks=$n ns/tick median=$median min=${times[0] / n} max=${times[9] / n}\n") ?? return false
     true
 }
 
 pub fn main() -> u8 {
     provide { std.sys.SystemStdio } {
-        let status = measure(false)
-        if status != 0 { return status }
-        measure(true)
+        for course in [Course.Blocks, Course.Ledges, Course.Tiles] {
+            let status = measure(course)
+            if status != 0 { return status }
+        }
+        0
     }
 }
