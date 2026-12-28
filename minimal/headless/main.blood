@@ -1,0 +1,22 @@
+namespace demo
+
+pub fn main() -> u8 {
+    let state = mote.start()
+    let slots = Vec.filled(mote.DEMO_TICKS / framewake.REPLAY_INTERVAL + 1, state)
+    let .Some(run) = framewake.Replay.new<mote.Input, mote.State>(mote.DEMO_TICKS, move slots) else { return 1 }
+    for tick in 0u64..mote.DEMO_TICKS {
+        let input = mote.demo(tick)
+        if !state.step(input) { return 1 }
+        if !run.record(tick, input, { saved => saved = state }) { return 1 }
+    }
+    let .Some(window) = run.seek(state.tick) else { return 1 }
+    let replay = window.saved.to_owned()
+    for input in window.inputs {
+        if !replay.step(input) { return 1 }
+    }
+    if !state.won() || replay != state { return 1 }
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.write_out("All lamps lit at tick ${state.tick}. Replay from tick ${window.start} matched the final state.\n") ?? return 2
+    }
+    0
+}

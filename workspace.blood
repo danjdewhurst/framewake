@@ -5,6 +5,6 @@ Workspace {
         "desktop", "player", "studio", "tidewatch", "logbook", "tidewatch-web",
         "tidewatch-player", "starter/game", "starter/headless", "starter/scene",
         "starter/play", "starter/web", "windpost/game", "windpost/headless", "windpost/scene",
-        "windpost/player", "windpost/web"
+        "windpost/player", "windpost/web", "minimal/game", "minimal/headless"
     ]
 }

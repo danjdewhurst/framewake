@@ -1,0 +1,37 @@
+namespace demo
+
+test "the last lamp lights at tick 124 and replay matches every boundary at three display rates" {
+    let s = mote.start()
+    let slots = Vec.filled(mote.DEMO_TICKS / framewake.REPLAY_INTERVAL + 1, s)
+    let .Some(run) = framewake.Replay.new<mote.Input, mote.State>(mote.DEMO_TICKS, move slots) else { assert false; return }
+    for tick in 0u64..mote.DEMO_TICKS {
+        let input = mote.demo(tick)
+        assert !s.won() && s.step(input)
+        assert run.record(tick, input) { saved => saved = s }
+    }
+    assert s.won() && s.tick == 124 && s.position == framewake.Vec2 { x: 272, y: 48 }
+    assert !run.record(s.tick, mote.Input {}) { _ => assert false }
+    assert run.inputs().len == s.tick && run.seek(s.tick + 1) is .None
+
+    for hz in [30u64, 60, 144] {
+        let clock = framewake.Clock {}
+        let live = mote.start()
+        let previous = 0u64
+        let frames = (s.tick * hz + 59) / 60
+        for frame in 1u64..(frames + 1) {
+            let now = (frame * 1_000_000_000 + hz - 1) / hz
+            let ticks = clock.advance(now - previous, s.tick - live.tick)
+            previous = now
+            for _ in 0u64..ticks {
+                let input = run.inputs()[live.tick]
+                assert live.step(input)
+                let .Some(window) = run.seek(live.tick) else { assert false; return }
+                let restored = window.saved.to_owned()
+                for input in window.inputs { assert restored.step(input) }
+                assert live == restored
+            }
+            assert live.tick == std.num.min(now * 60 / 1_000_000_000, s.tick)
+        }
+        assert live == s
+    }
+}
