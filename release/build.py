@@ -1,4 +1,4 @@
-"""Build the nine offline downloads from a clean local commit."""
+"""Build the offline downloads from a clean local commit."""
 
 import argparse
 import gzip
@@ -15,7 +15,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "framewake-linux-x86_64"
-PAGES = ("framewake.html", "crossing.html", "tidewatch.html", "firefly.html", "windpost.html", "mote.html")
+PAGES = ("framewake.html", "crossing.html", "tidewatch.html", "firefly.html", "windpost.html", "mote.html", "ledges.html")
 PROGRAMS = {
     "framewake": None,  # The generator embeds the source tree before compilation.
     "firefly": "headless.main",
@@ -92,7 +92,7 @@ def build_linux(package, compiler, commit):
     for name in ("compare.md", "edits.md", "movement.md", "recordings.md"):
         text = (Path("docs") / name).read_text().replace("](../", f"]({source}")
         (package / name).write_text(text)
-    for name in ("resize-before.png", "resize-after.png"):
+    for name in ("resize-before.png", "resize-after.png", "ledges-contact.png", "ledges-phone.png"):
         shutil.copyfile(Path("docs") / name, package / name)
     (package / "blood").mkdir()
     for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
@@ -176,6 +176,7 @@ def main():
             ("firefly_web", "firefly", "starter/web"),
             ("postweb", "windpost", "windpost/web"),
             ("moteweb", "mote", "minimal/web"),
+            ("ledgeweb", "ledges", "ledges/web"),
         ]:
             run("blood", "build", entry, "--target", "wasm32-unknown-unknown",
                 "--emit", "cdylib", "--release", "-o", target / f"{wasm}.wasm")

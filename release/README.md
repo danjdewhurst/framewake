@@ -21,14 +21,15 @@ python3 release/build.py target/downloads
 
 The builder prints the commit and unpacks a local Git archive in temporary
 storage. It sets `BLOOD_OFFLINE=1` and uses `BLOOD_CPU=generic` for Linux only.
-WebAssembly uses Blood's default target settings. All five WebAssembly
+WebAssembly uses Blood's default target settings. All six WebAssembly
 modules and all nine packaged programs use release mode. The native Clang
 wrapper disables packed relative relocations because they require a newer
 loader than glibc 2.34. The builder checks the stripped binaries' glibc
 version requirements with `readelf`. This check does not run an older loader.
 
 The output contains Studio (`framewake.html`), `crossing.html`, `tidewatch.html`,
-`firefly.html`, `windpost.html`, `mote.html`, `framewake-linux-x86_64.tar.gz`,
+`firefly.html`, `windpost.html`, `mote.html`, `ledges.html`,
+`framewake-linux-x86_64.tar.gz`,
 `firefly-assist.json`, `far-lantern.mote` and `SHA256SUMS`.
 Open the HTML files directly in a WebAssembly browser. See the
 [Linux quick start](linux.md) for the games and sample files. The builder
@@ -73,9 +74,11 @@ release/verify.sh target/downloads
 
 The check covers destination refusal, the file lists and checksums, notices,
 documentation, embedded WebAssembly, CLI smoke tests and regenerated samples.
-It rebuilds all six HTML files from their embedded modules and the source
+It rebuilds all seven HTML files from their embedded modules and the source
 commit. It compares each complete page, including its
-startup code, styles and licence text.
+startup code, styles and licence text. For Ledge lab it compares the
+embedded module with a fresh release build. All 336 width and timing
+combinations must give the same JSON in the page and the native example.
 For Crossing, Firefly and Windpost, it checks a native WAV export against
 the matching browser effect. Both channels must include the entire final
 effect, starting on the tick that triggered it.
@@ -205,8 +208,8 @@ release/test.sh
 ```
 
 This test builds twice with different temporary paths and permissions.
-It disables the Crossing, Firefly, Windpost and Mote startup scripts one
-at a time in a temporary copy and updates the checksums. Verification must
+It disables the Crossing, Firefly, Windpost, Mote and Ledge lab startup
+scripts one at a time in a temporary copy and updates the checksums. Verification must
 reject each changed page. It must also reject two changes with updated
 checksums. One adds a newline to the Firefly comparison. The other replaces
 the Mote recording with a flight that holds both vertical directions on
