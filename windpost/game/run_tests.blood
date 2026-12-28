@@ -19,7 +19,9 @@ test "one repair turns a missed jump into six stamps and a delivery on 256 route
         assert a.current().status == .Fell && a.end() < b.end() && a.current().score() == 0
         assert a.at(a.end() + 1) is .None && b.end() == tape.len()
         assert b.current().status == .Delivered && b.current().score() == 6
-        assert a.compare(b) == Comparison.Diverged { boundary: 47, field: .PositionY }
+        assert a.compare(b) == Comparison.Diverged {
+            boundary: 47, field: .PositionY, last: 60, different: 14, through: 60
+        }
         let .Some(ledge) = a.at(46) else { assert false; return }
         let .Some(fall) = a.at(47) else { assert false; return }
         let .Some(safe) = b.at(47) else { assert false; return }
@@ -144,9 +146,26 @@ test "compare collected locations even when a new uncollected stamp shifts the b
     assert a.current().collected != b.current().collected
     assert a.compare(b) == Comparison.Matched { through: 583 }
     assert a.current() == c.current()
-    let .Diverged { boundary, field } = a.compare(c) else { assert false; return }
+    let .Diverged { boundary, field, last, different, through } = a.compare(c) else { assert false; return }
     assert field == .Stamps && boundary < 110
+    assert last == through && through == 583 && different == through - boundary + 1
     assert !same_stamps(a, a.current().collected, c, c.current().collected)
+}
+
+test "comparison counts separate differences and the matching tail" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let right = framewake.Buttons { right: true }
+    let left = framewake.Buttons { left: true }
+    let rest = framewake.Buttons {}
+    let .Some(a) = Run.replay(map.fork(), [right, left, right, right, left, right, rest])
+        else { assert false; return }
+    let .Some(b) = Run.replay(move map, [rest, rest, right, rest, rest, right, rest])
+        else { assert false; return }
+    assert a.at(3) == b.at(3) && a.current() == b.current()
+    assert a.compare(b) == Comparison.Diverged {
+        boundary: 1, field: .PositionX, last: 5, different: 4, through: 7
+    }
+    assert b.compare(a) == a.compare(b)
 }
 
 test "the last stamp fits in bit 31 and an outcome on the final tick beats timeout" {

@@ -67,11 +67,13 @@ priv fn outcome(run: windpost.Run) -> str {
 }
 
 priv fn compare(a: windpost.Run, b: windpost.Run) -> str {
-    let common = std.num.min(a.end(), b.end())
-    let text = "Common boundaries 0 through $common. "
-    match a.compare(b) {
-        .Matched { through } => text.push("Courier and stamps match through boundary $through."),
-        .Diverged { boundary, field } => text.push("First difference at boundary $boundary: $field. Compared 0 through $boundary.")
+    let text = match a.compare(b) {
+        .Matched { through } => "Compared boundaries 0 through $through. Courier and stamps match.",
+        .Diverged { boundary, field, last, different, through } => {
+            let result = "Compared boundaries 0 through $through. First difference at boundary $boundary: $field."
+            result.push("\nDiffering poses: $different. Last difference at boundary $last.")
+            move result
+        }
     }
     text.push("\nOriginal: ${outcome(a)}\nTrial: ${outcome(b)}")
     move text

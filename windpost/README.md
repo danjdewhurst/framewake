@@ -24,9 +24,11 @@ also drops one pixel. Boundary 47 is the first different pose.
 
 The [comparison](game/compare.blood) checks the position, velocity,
 ground, ceiling and wall contacts, jump, grace and buffer state, facing,
-collected stamp locations and status. It checks each common boundary
-in order until it finds a difference. The map and the input file are
-separate. A change to an unvisited tile can leave every pose unchanged.
+collected stamp locations and status. It checks every common boundary
+and reports the first changed field, the last differing boundary and the
+number of differing poses. Here 14 poses differ from boundary 47 through
+60. The map and the input file are separate. A change to an unvisited
+tile can leave every pose unchanged.
 
 ## Repair the route
 

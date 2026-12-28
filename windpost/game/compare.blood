@@ -9,7 +9,7 @@ pub enum Field {
 @derive(Copy, Eq)
 pub enum Comparison {
     Matched { through: u64 }
-    Diverged { boundary: u64, field: Field }
+    Diverged { boundary: u64, field: Field, last: u64, different: u64, through: u64 }
 }
 
 // Adding a stamp can change every subsequent bit index. Compare the
@@ -54,10 +54,16 @@ priv fn changed(a: Run, x: Pose, b: Run, y: Pose) -> Option<Field> {
 /// may differ, and neither side supplies a pose after its run ends.
 pub fn Run.compare(a: Run, b: Run) -> Comparison {
     let through = std.num.min(a.end(), b.end())
+    let first: Option<(u64, Field)> = .None
+    let last = 0u64
+    let different = 0u64
     for boundary in 0u64..=through {
         if changed(a, a.poses[boundary], b, b.poses[boundary]) is .Some(field) {
-            return .Diverged { boundary, field }
+            if first is .None { first = .Some((boundary, field)) }
+            last = boundary
+            different += 1
         }
     }
-    .Matched { through }
+    let .Some((boundary, field)) = first else { return .Matched { through } }
+    .Diverged { boundary, field, last, different, through }
 }
