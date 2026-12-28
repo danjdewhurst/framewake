@@ -186,6 +186,8 @@ This example loads local native code. It supports one synchronous movement rule 
 
 ## Tests and benchmarks
 
+The [release guide](release/README.md) shows how to build and verify the offline HTML files and the Linux archive from a clean checkout.
+
 ```sh
 blood check
 blood lint

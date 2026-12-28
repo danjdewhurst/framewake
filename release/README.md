@@ -31,8 +31,9 @@ and sample files. The builder creates no tag and publishes nothing.
 
 ## Verify the package
 
-Use Bash, GNU coreutils, diffutils, `cmp` and SDL2 2.0.18 or newer in the
-2.x series. Verify only trusted local builds. This runs the packaged code.
+Use Bash, GNU coreutils, sed, diffutils and SDL2 2.0.18 or newer in the
+2.x series. Run from the source commit that produced the downloads.
+Verify only trusted local builds. This runs the packaged code.
 
 ```sh
 release/verify.sh target/downloads

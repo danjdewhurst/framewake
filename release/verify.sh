@@ -21,15 +21,20 @@ test -z "$(ls -A "$tmp/existing")"
     sha256sum framewake.html crossing.html tidewatch.html "$package.tar.gz" | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
-        "$package"/{crossing-player,default.twap,edits.md,fall.json,gull-haven.json,harbour.json,jump.fw.json} \
+        "$package"/{crossing-player,default.twap,edits.md,fall.json,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json} \
         "$package"/{logbook,paddle.wav,recordings.md,resize-after.png,resize-before.png,tidewatch-player,tidewatch.png,wake} |
         diff - <(tar -tzf "$package.tar.gz")
     tar -xzf "$package.tar.gz" -C "$tmp"
 )
 pkg=$tmp/$package
 cmp LICENSE "$pkg/LICENSE"
-cmp release/linux.md "$pkg/README.md"
-for file in edits.md recordings.md resize-{before,after}.png; do cmp "docs/$file" "$pkg/$file"; done
+commit=$(git rev-parse HEAD)
+source_url=https://github.com/danjdewhurst/framewake/blob/$commit
+{ cat release/linux.md; printf '\n[Source revision %s](%s/README.md)\n' "$commit" "$source_url"; } | cmp - "$pkg/README.md"
+for file in edits.md recordings.md; do
+    sed "s|](\\.\\./|]($source_url/|g" "docs/$file" | cmp - "$pkg/$file"
+done
+for file in resize-{before,after}.png; do cmp "docs/$file" "$pkg/$file"; done
 blood=$(dirname "$(realpath "$(command -v blood)")")
 for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
     cmp "$blood/$file" "$pkg/blood/$file"
@@ -68,8 +73,12 @@ cd "$pkg"
 ./wake pair fall.json harbour.json 38 | cmp jump.fw.json -
 ./logbook demo 0 | cmp gull-haven.json -
 ./logbook pack | cmp default.twap -
-./logbook frame gull-haven.json 2 default.twap | cmp tidewatch.png -
+./logbook atlas default.twap | cmp tidewatch.png -
+./logbook frame gull-haven.json 2 default.twap | cmp gull-haven.png -
 ./logbook effect default.twap 0 | cmp paddle.wav -
+./logbook set-effect default.twap 5 paddle.wav > "$tmp/trial.twap"
+./logbook effect "$tmp/trial.twap" 5 | cmp paddle.wav -
+./logbook set-atlas "$tmp/trial.twap" tidewatch.png | cmp "$tmp/trial.twap" -
 unset DISPLAY
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 timeout 15 ./crossing-player --demo

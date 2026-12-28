@@ -40,7 +40,7 @@ def check_glibc(binary):
         raise SystemExit(f"{binary} exceeds glibc 2.34 or has unknown requirements: {versions}")
 
 
-def build_linux(package, compiler):
+def build_linux(package, compiler, commit):
     package.mkdir()
     cc = str(Path("release/cc").resolve())
     env = dict(os.environ, BLOOD_CC=cc, BLOOD_RELEASE_CC=cc, BLOOD_DIRECT_LD="0")
@@ -60,12 +60,18 @@ def build_linux(package, compiler):
     sample("jump.fw.json", "./wake", "pair", "fall.json", "harbour.json", "38")
     sample("gull-haven.json", "./logbook", "demo", "0")
     sample("default.twap", "./logbook", "pack")
-    sample("tidewatch.png", "./logbook", "frame", "gull-haven.json", "2", "default.twap")
+    sample("tidewatch.png", "./logbook", "atlas", "default.twap")
+    sample("gull-haven.png", "./logbook", "frame", "gull-haven.json", "2", "default.twap")
     sample("paddle.wav", "./logbook", "effect", "default.twap", "0")
 
-    shutil.copyfile("release/linux.md", package / "README.md")
+    source = f"https://github.com/danjdewhurst/framewake/blob/{commit}/"
+    guide = Path("release/linux.md").read_text()
+    (package / "README.md").write_text(guide + f"\n[Source revision {commit}]({source}README.md)\n")
     shutil.copyfile("LICENSE", package / "LICENSE")
-    for name in ("edits.md", "recordings.md", "resize-before.png", "resize-after.png"):
+    for name in ("edits.md", "recordings.md"):
+        text = (Path("docs") / name).read_text().replace("](../", f"]({source}")
+        (package / name).write_text(text)
+    for name in ("resize-before.png", "resize-after.png"):
         shutil.copyfile(Path("docs") / name, package / name)
     (package / "blood").mkdir()
     for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
@@ -127,7 +133,7 @@ def main():
             run("node", f"{builder}/build.mjs")
 
         package = target / PACKAGE
-        build_linux(package, compiler)
+        build_linux(package, compiler, commit)
         bundle = PACKAGE + ".tar.gz"
         archive(package, target / bundle, int(timestamp))
         downloads = (*PAGES, bundle)
