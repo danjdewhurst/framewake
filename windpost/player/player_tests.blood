@@ -100,3 +100,86 @@ test "validate map and tape independently before opening SDL" {
         assert prepare(o) is .None
     }
 }
+
+test "rewind a live fall, keep the original, compare and switch at the last shared pose" {
+    provide { std.sys.MemFs } {
+        let .Some(p) = prepare(Options {}) else { assert false; return }
+        assert p.event(79)
+        for _ in 0..60 { assert p.tick() }
+        let original = p.inputs().to_vec()
+        assert p.pose().status == .Fell && p.other() is .None
+        for _ in 0..11 { assert p.event(54) }
+        assert p.cursor == 49 && p.paused && p.pose().control.grace == 1
+        assert p.inputs() == original.view_of()
+        assert p.event(23) && p.ready && p.branched && !p.playback && p.cursor == 49
+        assert p.event(79) && p.event(44) && p.event(-44) && p.due(6000) == 0
+        assert p.tick() && p.pose().control.jumped
+        let jumped = p.pose()
+        assert p.other() == p.source.at(50) && p.other() != .Some(jumped)
+        assert p.event(10) && p.other() is .None && p.event(10)
+        assert p.event(25) && p.paused && p.playback && p.pose() != jumped
+        assert p.inputs() == original.view_of() && p.other() == .Some(jumped)
+        assert p.event(27) && p.cursor == 60 && p.other() is .None
+        assert p.event(25) && p.cursor == 50 && p.pose() == jumped && !p.playback
+        assert p.event(19) && p.event(79)
+        for _ in 0..15 { assert p.tick() }
+        assert p.cursor == 65 && p.other() is .None && p.inputs().len == 65
+        assert p.event(25) && p.cursor == 60 && p.pose().status == .Fell
+        assert p.event(29) && p.cursor == 0 && p.event(54) && p.cursor == 0
+        assert p.event(55) && p.cursor == 1
+        assert p.event(21) && !p.branched && p.ready && !p.playback && p.inputs().len == 0
+    }
+}
+
+test "a paused seek clears old clock debt and playback never extends a live recording" {
+    provide { std.sys.MemFs } {
+        let .Some(p) = prepare(Options {}) else { assert false; return }
+        assert p.event(7) && p.due(0) == 0 && p.due(1000) == 4
+        for _ in 0..4 { assert p.tick() }
+        assert p.event(54) && p.paused && p.cursor == 3 && p.event(19)
+        assert p.due(9999) == 0 && p.due(0) == 0
+        assert p.event(44) && p.event(-44) && p.due(100) == 4 && p.tick()
+        assert p.paused && !p.tick() && p.cursor == 4
+        assert p.event(19) && p.due(9999) == 0 && p.due(17) == 1 && p.tick()
+        assert windpost.encode(p.inputs()) == std.bytes.of_str("22220")
+    }
+}
+
+test "taking control and rewinding the trial never replaces the file recording" {
+    provide { std.sys.MemFs } {
+        let tape = windpost.encode(windpost.demo())
+        std.sys.Fs.write("/keys", tape)?
+        let .Some(opt) = options(["--at", "49", "--replay", "/keys"]) else { assert false; return }
+        let .Some(p) = prepare(opt) else { assert false; return }
+        assert p.cursor == 49 && p.paused && p.playback && p.inputs().len == 583
+        assert p.event(23) && p.ready && p.event(4) && p.tick() && p.tick()
+        assert p.event(54) && p.event(23) && p.event(7) && p.tick()
+        assert p.inputs().len == 51 && p.inputs()[49].left && p.inputs()[50].right
+        assert p.event(25) && windpost.encode(p.inputs()) == tape
+        assert p.event(21) && !p.paused && p.playback && !p.branched && p.cursor == 0
+        assert windpost.encode(p.inputs()) == tape
+    }
+}
+
+test "snapshot validates the cursor and renders exactly the same paused frame without SDL" {
+    assert options(["--at", "0"]) is .None && options(["--demo", "--at", "0", "--at", "1"]) is .None
+    assert options(["--demo", "--at", "-1"]) is .None && options(["--smoke", "--at", "3"]) is .None
+    assert options(["--demo", "--png"]) is .None
+    assert options(["--demo", "--at", "1", "--png", "--record"]) is .None
+    provide { std.sys.MemFs } {
+        let .Some(bad) = options(["--demo", "--at", "584"]) else { assert false; return }
+        assert prepare(bad) is .None
+        let .Some(opt) = options(["--demo", "--at", "52", "--boxes", "--png"]) else { assert false; return }
+        let .Some(p) = prepare(opt) else { assert false; return }
+        assert p.pose().control.jumped && !p.tick()
+        let .Some(png) = snapshot(p) else { assert false; return }
+        let .Some(image) = draw.decode_png(png, 432*240) else { assert false; return }
+        let pixels = Vec.filled<u32>(432*240, 0)
+        let scene = postscene.Scene.new()
+        assert draw_player(p, scene, mut pixels) && pixels == image.pixels
+        assert p.event(11) && draw_player(p, scene, mut pixels) && pixels != image.pixels
+        assert p.event(19) && draw_player(p, scene, mut pixels)
+        assert scene.paint(p.run(), p.cursor, mut image.pixels, postscene.Overlay {})
+        assert pixels == image.pixels
+    }
+}

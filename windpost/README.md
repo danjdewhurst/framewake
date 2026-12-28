@@ -11,6 +11,10 @@ comparison run offline without a display.
 blood run post.main --release
 ```
 
+On Linux with SDL2, [play Windpost](player/README.md) or start a replay
+at a chosen boundary. Rewind a live run, press T to try a different jump
+and press V to return to the original attempt.
+
 At boundary 46 both runs still have support. During tick 46 the courier
 moves right from X = 143 to X = 145. On the shorter ledge, the courier
 also drops one pixel. Boundary 47 is the first different pose.

@@ -38,6 +38,16 @@ reject --replay "$tmp/bad"
 grep -q '^postplay: invalid' "$tmp/err"
 reject --map "$tmp/bad"
 grep -q '^postplay: invalid' "$tmp/err"
+reject --demo --at 584 --png
+grep -q '^postplay: invalid' "$tmp/err"
+printf '262\n' >"$tmp/keys"
+reject --replay "$tmp/keys" --at 4 --png
+grep -q '^postplay: invalid' "$tmp/err"
+# A paused still is independent of the video and audio drivers.
+play --replay "$tmp/keys" --at 3 --png --boxes
+[ ! -s "$tmp/err" ]
+printf '\211PNG\r\n\032\n' >"$tmp/png"
+dd if="$tmp/out" bs=1 count=8 2>/dev/null | cmp - "$tmp/png"
 status=0
 play --demo --replay "$tmp/bad" || status=$?
 [ "$status" -eq 2 ]

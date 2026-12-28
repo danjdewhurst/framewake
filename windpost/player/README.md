@@ -22,8 +22,12 @@ Try jumping a little earlier than the recorded courier on the first island.
 | Space, W or Up | Press to jump. Release before the next press. |
 | P | Pause or resume. |
 | H | Toggle collision boxes. |
-| R | Discard the active attempt and restart the original route or replay. |
-| T | Take control of a replay at the current running boundary. |
+| Comma / period | Pause and step one tick back / forward. |
+| Z / X | Pause and step 60 ticks back / forward. |
+| T | Take control of a replay or a paused attempt at a running boundary. |
+| V | Switch between the original and trial after T. |
+| G | Show or hide the other courier at the same boundary. |
+| R | Discard the attempts in memory and restart the original game or file replay. |
 | Escape | Exit. Closing the window also exits. |
 
 The window title shows the current state. Losing focus suspends play and
@@ -34,7 +38,7 @@ device. Play continues silently if audio fails.
 ## Replay and record
 
 ```text
-postplay [--demo | --smoke | [--map FILE] [--replay INPUTS]] [--boxes] [--record]
+postplay [--demo | --smoke | [--map FILE] [--replay INPUTS]] [--at BOUNDARY] [--boxes] [--record | --png]
 ```
 
 `--demo` repairs the missing tile at (9, 10) on seed 42 and plays the
@@ -47,7 +51,17 @@ to play live. A file replay stays open at its last boundary. Press T
 during playback, while paused, or at the end of a tape if the courier
 is still running. The game waits for movement or a jump. The new take
 keeps the prefix through that boundary. R restores the original replay.
-After a fall, timeout or delivery, restart to try again.
+
+To retry a live run after a fall, press comma to step back. Go to the
+last safe pose, press T and try a different move. The first T keeps your
+whole live attempt as the original. Later takes replace the trial.
+Seeking alone preserves the recording, including the part after the
+cursor. P plays the saved steps. When playback catches up to an
+unfinished live attempt it pauses before adding any new inputs.
+
+V pauses at the same boundary on the other recording, or at its final
+pose if that recording is shorter. The cyan ghost is visible only when
+the other recording has a pose at the displayed boundary.
 
 On exit, `--record` writes only the active tape and a newline to stdout.
 A replay retains its entire tape, including unused ticks after a fall.
@@ -65,6 +79,25 @@ target/post demo > "$route/demo.keys"
 target/postplay --map "$route/trial.fwtm" --replay "$route/demo.keys" --record > "$route/take.keys"
 target/post compare "$route/original.fwtm" "$route/trial.fwtm" "$route/take.keys"
 ```
+
+## Inspect the jump
+
+Use `--at` with `--replay` or `--demo` to start paused. The display shows
+the boundary, position, stamp count and movement state. Add `--png` to
+save that paused view without opening SDL. Use a new output path.
+
+```sh
+target/postplay --replay "$route/demo.keys" --at 47 --boxes --png > "$route/grace.png"
+target/postplay --demo --at 52 --boxes --png > "$route/jumped.png"
+```
+
+| Original at 47 | Repaired at 52 |
+| --- | --- |
+| ![Three ticks of jump grace](../../docs/windpost-grace.png) | ![The first airborne pose](../../docs/windpost-jump.png) |
+
+Try `target/postplay --replay "$route/demo.keys" --at 49`. Press T,
+then press Right and Space together. This is the last tick when the
+courier can still jump on the shorter ledge.
 
 ## Headless check
 

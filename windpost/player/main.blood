@@ -1,6 +1,6 @@
 namespace postplay
 
-priv const USAGE: str = "usage: postplay [--demo | --smoke | [--map FILE] [--replay INPUTS]] [--boxes] [--record]"
+priv const USAGE: str = "usage: postplay [--demo | --smoke | [--map FILE] [--replay INPUTS]] [--at BOUNDARY] [--boxes] [--record | --png]"
 
 @derive(Copy, Eq)
 enum Mode { Live, Replay, Demo, Smoke }
@@ -9,8 +9,10 @@ struct Options {
     mode: Mode = .Live
     map: str = ""
     tape: str = ""
+    start: Option<u64> = .None
     boxes: bool = false
     record: bool = false
+    png: bool = false
 }
 
 fn options(args: [str]) -> Option<Options> {
@@ -21,8 +23,14 @@ fn options(args: [str]) -> Option<Options> {
         i += 1
         if arg == "--boxes" && !opt.boxes { opt.boxes = true }
         else if arg == "--record" && !opt.record { opt.record = true }
+        else if arg == "--png" && !opt.png { opt.png = true }
         else if arg == "--demo" && opt.mode == .Live { opt.mode = .Demo }
         else if arg == "--smoke" && opt.mode == .Live { opt.mode = .Smoke }
+        else if arg == "--at" && opt.start is .None && i < args.len {
+            opt.start = try std.num.parse_u64(args[i])
+            if opt.start is .None { return .None }
+            i += 1
+        }
         else if arg == "--map" || arg == "--replay" {
             if i == args.len || args[i] == "" || args[i].starts_with("--") { return .None }
             if arg == "--map" && opt.map == "" { opt.map = args[i].clone() }
@@ -34,6 +42,8 @@ fn options(args: [str]) -> Option<Options> {
         } else { return .None }
     }
     if opt.map != "" && (opt.mode == .Demo || opt.mode == .Smoke) { return .None }
+    if opt.start is .Some(_) && opt.mode != .Demo && opt.mode != .Replay { return .None }
+    if opt.png && (opt.record || opt.start is .None) { return .None }
     .Some(move opt)
 }
 
@@ -57,9 +67,12 @@ fn prepare(opt: Options) -> Option<Player> needs { std.sys.Fs } {
     } else if opt.mode != .Live { tape = windpost.demo() }
     let source = windpost.Run.replay(course(opt)?, tape)?
     let take = windpost.Take.new(source, tape, 0)?
+    let cursor = opt.start ?? 0
+    if cursor > source.end() { return .None }
     .Some(Player {
         source: move source, tape: move tape, take: move take, mode: opt.mode, boxes: opt.boxes
         playback: opt.mode == .Demo || opt.mode == .Replay, ready: opt.mode == .Live
+        cursor, paused: opt.start is .Some(_)
     })
 }
 
@@ -79,8 +92,13 @@ pub fn main() -> u8 {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Host } {
         let .Some(opt) = options(std.os.args()) else { std.sys.Stdio.eprintln(USAGE); return 2 }
         let .Some(p) = prepare(opt) else {
-            std.sys.Stdio.eprintln("postplay: invalid or unreadable Windpost map or input tape")
+            std.sys.Stdio.eprintln("postplay: invalid map, recording or start boundary")
             return 1
+        }
+        if opt.png {
+            let .Some(png) = snapshot(p) else { std.sys.Stdio.eprintln("postplay: cannot encode frame"); return 1 }
+            std.sys.Stdio.write_out(png) ?? return 2
+            return 0
         }
         if !window(mut p) { std.sys.Stdio.eprintln("postplay: player failed"); return 1 }
         return finish(p, opt.record)

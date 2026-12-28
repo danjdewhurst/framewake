@@ -2,15 +2,59 @@ namespace postplay
 
 priv fn title(p: Player) needs { desktop.Host } {
     if !p.focused { desktop.Host.title(c"Windpost | Paused while away") }
-    else if p.paused && p.playback { desktop.Host.title(c"Windpost | Paused | P resume | T take control | R restart") }
-    else if p.paused { desktop.Host.title(c"Windpost | Paused | P resume | R restart") }
+    else if p.paused && p.branched { desktop.Host.title(c"Windpost | Paused | ,/. step | V swap | G ghost | T take control | P resume") }
+    else if p.paused { desktop.Host.title(c"Windpost | Paused | ,/. step | T take control | P resume | R restart") }
     else if p.ready { desktop.Host.title(c"Windpost | Ready | A/D or arrows to move | Space to jump | Esc exit") }
-    else if p.pose().status == .Delivered { desktop.Host.title(c"Windpost | Delivered! | R restart | Esc exit") }
-    else if p.pose().status == .Fell { desktop.Host.title(c"Windpost | Fell | R restart | Esc exit") }
-    else if p.pose().status == .Late { desktop.Host.title(c"Windpost | Out of time | R restart | Esc exit") }
+    else if p.pose().status == .Delivered { desktop.Host.title(c"Windpost | Delivered! | Z rewind | R restart | Esc exit") }
+    else if p.pose().status == .Fell { desktop.Host.title(c"Windpost | Fell | Z rewind | R restart | Esc exit") }
+    else if p.pose().status == .Late { desktop.Host.title(c"Windpost | Out of time | Z rewind | R restart | Esc exit") }
     else if p.finished() { desktop.Host.title(c"Windpost | Replay ended | T take control | R restart | Esc exit") }
-    else if p.playback { desktop.Host.title(c"Windpost | Replay | T take control | P pause | H boxes | R restart | Esc exit") }
+    else if p.playback || p.cursor < p.run().end() { desktop.Host.title(c"Windpost | Replay | P pause | Z rewind | H boxes | R restart | Esc exit") }
     else { desktop.Host.title(c"Windpost | A/D move | Space jump | P pause | H boxes | R restart | Esc exit") }
+}
+
+priv fn condition(pose: windpost.Pose) -> str {
+    if pose.status == .Delivered { return "Delivered" }
+    if pose.status == .Fell { return "Fell" }
+    if pose.status == .Late { return "Time up" }
+    if pose.control.jumped { return "Jumped" }
+    let m = pose.control.motion
+    if m.ceiling { return "Ceiling" }
+    if m.wall { return "Wall" }
+    if m.grounded { return "Ground" }
+    if pose.control.grace > 0 { return "Grace ${pose.control.grace}" }
+    if m.velocity.y < 0 { "Rising" } else { "Airborne" }
+}
+
+// Only format labels for a paused frame. The simulation and the replay
+// do not need the window, and normal playback still has a clean picture.
+fn draw_player(p: Player, scene: postscene.Scene, mut pixels: [u32]) -> bool {
+    let overlay = postscene.Overlay { boxes: p.boxes, ghost: p.other() }
+    if !scene.paint(p.run(), p.cursor, mut pixels, overlay) { return false }
+    if !p.paused { return true }
+    let view = draw.View { width: postscene.WIDTH, height: postscene.HEIGHT }
+    let pose = p.pose()
+    let y = if pose.at.y < 40 { 213i32 } else { 6i32 }
+    let header = draw.Rect { x: 6, y, width: 420, height: 19 }
+    let track = draw.Rect { x: 6, y: y+19, width: 420, height: 2 }
+    let span = std.num.max(1u64, p.run().end())
+    let width = (p.cursor*420/span).to_i32()
+    let name = if p.branched { if p.playback { "Original" } else { "Trial" } }
+        else if p.mode == .Demo { "Demo" } else if p.playback { "Replay" } else { "Live" }
+    let pos = "${pose.at.x},${pose.at.y}"
+    let info = "$name   Boundary ${p.cursor}/${p.run().end()}   XY $pos   Stamps ${pose.score()}/${p.run().stamps().len}"
+    view.fill(mut pixels, header, draw.rgba(18, 42, 75, 244)) &&
+    view.fill(mut pixels, track, draw.rgba(82, 131, 157, 255)) &&
+    (width == 0 || view.fill(mut pixels, draw.Rect { width, ..track }, draw.rgba(255, 207, 69, 255))) &&
+    view.label(mut pixels, framewake.Vec2 { x: 14, y: y+6 }, info, 1, draw.rgba(255, 255, 228, 255)) &&
+    view.label(mut pixels, framewake.Vec2 { x: 364, y: y+6 }, condition(pose), 1, draw.rgba(255, 207, 69, 255))
+}
+
+fn snapshot(p: Player) -> Option<Vec<u8>> {
+    let scene = postscene.Scene.new()
+    let pixels = Vec.filled<u32>((postscene.WIDTH*postscene.HEIGHT).to_u64(), 0)
+    if !draw_player(p, scene, mut pixels) { return .None }
+    draw.encode_png(postscene.WIDTH, postscene.HEIGHT, pixels)
 }
 
 priv fn pump(mut mixer: sound.Mixer, mut block: [i16]) -> bool needs { desktop.Host } {
@@ -76,7 +120,7 @@ fn window(mut p: Player) -> bool needs { desktop.Host, std.sys.Stdio } {
                     if bits & (1u32 << i) != 0 { let _ = mixer.play(i.to_u64(), 256, 0) }
                 }
             }
-            if p.finished() { title(p); break }
+            if p.stopped() { title(p); break }
         }
         if audio && !p.paused && p.focused && !p.ready && !pump(mut mixer, mut block) {
             if smoke { return false }
@@ -88,14 +132,13 @@ fn window(mut p: Player) -> bool needs { desktop.Host, std.sys.Stdio } {
         if smoke && p.source.at(p.cursor) != .Some(p.pose()) { return false }
         // Smoke skips most presentations, never simulation ticks.
         if p.redraw && (!smoke || p.cursor == 1 || p.cursor % 60 == 0 || p.finished()) {
-            if !scene.paint(p.run(), p.cursor, mut pixels, postscene.Overlay { boxes: p.boxes }) ||
-                desktop.Host.present(pixels) != 0 { return false }
+            if !draw_player(p, scene, mut pixels) || desktop.Host.present(pixels) != 0 { return false }
             p.redraw = false
         }
         if smoke && p.finished() {
             return p.pose().status == .Delivered && p.inputs() == p.tape.view_of()
         }
-        if p.mode == .Demo && p.playback && p.finished() {
+        if p.mode == .Demo && p.playback && !p.branched && p.finished() && !p.paused && p.focused {
             if p.pose().status != .Delivered { return false }
             if end == 0 { end = now + 750 }
             if now >= end { return true }

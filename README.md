@@ -228,6 +228,8 @@ For a larger example, run `blood run post.main --release`. In [Windpost](windpos
 
 Keep the original map to [try the jump two ticks earlier](windpost/README.md#change-the-controls). Compare both input files or take control from any running boundary. In the [Blood workshop](windpost/game/workshop.blood), edits and new recordings change the trial. The original map, recording and poses remain available.
 
+From source on Linux with SDL2, run `blood run postplay.main --release`. In the [Windpost player](windpost/player/README.md), press comma to rewind one tick or Z to rewind a second. Press T to take control. Press V to switch between the original and trial, or G to hide the ghost.
+
 ### Try a code change without restarting
 
 On 64-bit Linux, run `BLOOD_OFFLINE=1 ./reload/run.sh --dev --live` from a trusted source checkout. Press Enter to try a new acceleration rule on a branch of the paused flight. [Edit the rule](reload/README.md) and press Enter again. The host rebuilds it, reports the first different world boundary and restores the original flight. Enter **q** to resume the original.
