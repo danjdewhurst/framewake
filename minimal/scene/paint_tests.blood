@@ -1,0 +1,59 @@
+namespace motescene
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn render(s: mote.State, mut pixels: [u32]) {
+    assert paint(s, mut pixels)
+}
+
+test "reject both sides of the frame size without touching the buffer" {
+    for size in [57599u64, 57601] {
+        let p = Vec.filled(size, 19u32)
+        assert !paint(mote.start(), mut p)
+        for pixel in p { assert pixel == 19 }
+    }
+}
+
+test "demo frames are opaque and independent of previous pixels and paint order" {
+    let a = Vec.filled(57600, 0u32)
+    let b = Vec.filled(57600, 0xffffffffu32)
+    let s = mote.start()
+    for boundary in [0u64, 46, 90, mote.DEMO_TICKS] {
+        while s.tick < boundary { assert s.step(mote.demo(s.tick)) }
+        let original = s
+        render(s, mut a)
+        render(mote.start(), mut b)
+        render(s, mut b)
+        assert s == original && a == b
+        for pixel in a { assert pixel >> 24 == 255 }
+    }
+    assert s.won()
+}
+
+test "each bit lights its own paper lantern and the third adds the win message" {
+    let p = Vec.filled(57600, 0u32)
+    let s = mote.start()
+    for count in 0u64..=mote.LAMPS {
+        s.lit = (1u64 << count) - 1
+        render(s, mut p)
+        for i in 0u64..mote.LAMPS {
+            let .Some(at) = mote.lamp(i) else { assert false; return }
+            let centre = (at.y*mote.WIDTH + at.x).to_u64()
+            let colour = if i < count { 0xffffedu32 } else { 0x30265f }
+            assert p[centre] == ink(colour, 255)
+        }
+        assert (p[11*320+85] == ink(0xffed9d, 255)) == s.won()
+    }
+}
+
+test "the spirit stays centred when its glow clips at the screen edges" {
+    let p = Vec.filled(57600, 0u32)
+    let s = mote.start()
+    s.tick = std.u64.MAX
+    for x in [8i32, mote.WIDTH-8] {
+        for y in [8i32, mote.HEIGHT-8] {
+            s.position = framewake.Vec2 { x, y }
+            render(s, mut p)
+            assert p[(y*mote.WIDTH+x).to_u64()] == ink(0xeefff0, 255)
+        }
+    }
+}

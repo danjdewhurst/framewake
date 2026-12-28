@@ -1,0 +1,135 @@
+namespace motescene
+
+priv fn ink(rgb: u32, alpha: u8) -> u32 {
+    draw.rgba((rgb >> 16).to_u8(), ((rgb >> 8) & 255).to_u8(), (rgb & 255).to_u8(), alpha)
+}
+
+priv fn box(mut p: [u32], x: i32, y: i32, w: i32, h: i32, rgb: u32, alpha: u8 = 255) {
+    let view = draw.View { width: mote.WIDTH, height: mote.HEIGHT }
+    let _ = view.fill(mut p, draw.Rect { x, y, width: w, height: h }, ink(rgb, alpha))
+}
+
+priv fn disc(mut p: [u32], x: i32, y: i32, r: i32, rgb: u32, alpha: u8) {
+    let w = 0
+    for dy in -r..=r {
+        while w*w + dy*dy > r*r { w -= 1 }
+        while (w+1)*(w+1) + dy*dy <= r*r { w += 1 }
+        box(mut p, x-w, y+dy, 2*w+1, 1, rgb, alpha)
+    }
+}
+
+priv fn spark(mut p: [u32], x: i32, y: i32, r: i32, rgb: u32) {
+    box(mut p, x-r, y, 2*r+1, 1, rgb)
+    box(mut p, x, y-r, 1, 2*r+1, rgb)
+}
+
+priv fn wave(x: i32, span: i32) -> i32 { std.i32.abs(x % (2*span) - span) }
+
+priv fn twilight(mut p: [u32], t: i32) {
+    for y in 0i32..120 {
+        let sky = 0x191648 + (y*y/85)*0x10000 + (y/2)*0x100 + y
+        box(mut p, 0, y, 320, 1, sky.to_u32())
+    }
+    for i in 1i32..100 {
+        let x = (i*197 + i*i*3) % 319
+        let y = (i*73 + i*i) % 91
+        box(mut p, x, y, 1, 1, 0xfff4df, (60+wave(t/2+i*41, 180)).to_u8())
+        if i%17 == 0 { spark(mut p, x, y, 1, 0xfff1cc) }
+    }
+    disc(mut p, 214, 47, 19, 0xf6bbff, 16)
+    disc(mut p, 214, 47, 9, 0xffefbf, 255)
+    disc(mut p, 218, 44, 8, 0x3b2d79, 255)
+
+    // Successively closer ridges descend to the waterline.
+    for x in 0i32..320 {
+        let rough = wave(x, 9)/3 + wave(x+2, 4)/2
+        let far = 72 + wave(x+42, 51)/2 + wave(x, 23)/2 + rough
+        let near = 88 + wave(x+15, 73)/3 + wave(x, 19)/3 + rough
+        box(mut p, x, far, 1, 120-far, 0x573f90)
+        box(mut p, x, near, 1, 120-near, 0x342e70)
+        let bank = 99 + wave(x+160, 160)/5 + rough
+        if bank < 120 { box(mut p, x, bank, 1, 120-bank, 0x201e51) }
+    }
+    for i in 0i32..54 {
+        let x = i*53%320
+        let h = 24 - wave(x+160, 160)/4 - i%9
+        for j in 0i32..h {
+            let w = j/5
+            box(mut p, x-w, 120-h+j, 2*w+1, 1, 0x201e51)
+        }
+    }
+    for y in 120i32..180 {
+        box(mut p, 0, y, 320, 1, 0x151640)
+        box(mut p, 0, y, 320, 1, 0xb473ce, ((180-y)*3).to_u8())
+        let x = 206 + wave(y*17+t/3, 16) - 8
+        if y%3 == 0 { box(mut p, x, y, 4+wave(y, 11), 1, 0xffcda7, 148) }
+    }
+    for i in 1i32..110 {
+        box(mut p, (i*137+i*i*7)%320, 120+(i*i*13+i*37)%59, 2+i%13, 1, 0xa3adff, 62)
+    }
+}
+
+priv fn lantern(mut p: [u32], x: i32, y: i32, lit: bool, t: i32) {
+    let rim = if lit { 0xff9b46u32 } else { 0xb7acff }
+    let paper = if lit { 0xffdf74u32 } else { 0x65569e }
+    if lit {
+        for r in 4i32..=10 { disc(mut p, x, y, 3*r, 0xff932e, 23) }
+        for i in 0i32..6 {
+            let rise = (t/2+i*7)%32
+            spark(mut p, x+wave(i*11+t/4, 24)-12, y-9-rise, i%2, 0xffdd76)
+        }
+    }
+    box(mut p, x-3, y-12, 7, 6, rim)
+    box(mut p, x-2, y-11, 5, 4, 0x25204d)
+    box(mut p, x, y+8, 1, 6, rim)
+    box(mut p, x-1, y+12, 3, 3, rim)
+    box(mut p, x-5, y-9, 11, 19, 0x211942)
+    for dy in [-8i32, 8] { box(mut p, x-4, y+dy, 9, 1, 0xffab70) }
+    box(mut p, x-7, y-6, 15, 13, rim)
+    box(mut p, x-5, y-7, 11, 15, rim)
+    box(mut p, x-5, y-6, 11, 13, paper)
+    for dy in [-4i32, 0, 4] { box(mut p, x-7, y+dy, 15, 1, 0x291843, 64) }
+    if lit {
+        disc(mut p, x, y, 3, 0xfffbd4, 255)
+        spark(mut p, x, y, 4, 0xffffed)
+    } else {
+        box(mut p, x-1, y-1, 3, 3, 0x30265f)
+    }
+}
+
+priv fn spirit(mut p: [u32], x: i32, y: i32, t: i32) {
+    for r in 3i32..=7 { disc(mut p, x, y, 3*r, 0x45ffcd, 23) }
+    for i in 0i32..5 {
+        spark(mut p, x+wave(t/2+i*9, 30)-15, y+11-(t/3+i*11)%24, i%2, 0x97ffdf)
+    }
+    disc(mut p, x, y, 7, 0x32dcbc, 255)
+    box(mut p, x-5, y-8, 3, 6, 0x7affdb)
+    box(mut p, x+2, y-8, 3, 6, 0x7affdb)
+    disc(mut p, x, y, 6, 0xb1ffdf, 255)
+    box(mut p, x-4, y-4, 9, 7, 0xeefff0)
+    for dx in [-3i32, 3] {
+        box(mut p, x+dx, y-2, 2, 3, 0x192149)
+        box(mut p, x+dx-1, y+1, 2, 1, 0xff979a)
+    }
+    box(mut p, x, y+1, 2, 1, 0x216478)
+}
+
+/// Paint one simulation boundary. The caller owns the tightly packed RGBA8 frame.
+pub fn paint(state: mote.State, mut pixels: [u32]) -> bool {
+    if pixels.len() != (mote.WIDTH*mote.HEIGHT).to_u64() { return false }
+    // All animation periods divide 2880 ticks. Reduce before narrowing to i32.
+    let t = (state.tick % 2880).to_i32()
+    twilight(mut pixels, t)
+    for i in 0u64..mote.LAMPS {
+        let .Some(at) = mote.lamp(i) else { continue }
+        lantern(mut pixels, at.x, at.y, state.lit & (1u64 << i) != 0, t)
+    }
+    if state.won() {
+        let view = draw.View { width: mote.WIDTH, height: mote.HEIGHT }
+        let _ = view.label(mut pixels, framewake.Vec2 { x: 83, y: 13 }, "ALL LAMPS LIT", 2, ink(0x4d2850, 255))
+        let _ = view.label(mut pixels, framewake.Vec2 { x: 83, y: 11 }, "ALL LAMPS LIT", 2, ink(0xffed9d, 255))
+        for x in [72i32, 248] { spark(mut pixels, x, 17, 3, 0xffed9d) }
+    }
+    spirit(mut pixels, state.position.x, state.position.y, t)
+    true
+}

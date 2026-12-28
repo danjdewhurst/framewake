@@ -18,3 +18,17 @@ test "a second invocation leaves local edits intact" {
         assert std.sys.Fs.read_text("/demo/README.md")? == "edited"
     }
 }
+
+test "minimal creates Mote and preserves a changed rule" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg("new")
+        std.sys.Env.Test.push_arg("/pond")
+        std.sys.Env.Test.push_arg("--template")
+        std.sys.Env.Test.push_arg("minimal")
+        assert main() == 0
+        assert std.sys.Fs.read_text("/pond/game/game.blood")?.starts_with("namespace mote")
+        std.sys.write_text("/pond/game/game.blood", "edited")?
+        assert main() != 0
+        assert std.sys.Fs.read_text("/pond/game/game.blood")? == "edited"
+    }
+}

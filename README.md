@@ -131,6 +131,18 @@ blood test --engine native
 
 The executable creates projects offline without Python or Blood. Each project includes the game, tests, guide and engine packages. Building the game needs Blood 0.0.25 and Clang.
 
+For the smallest starting point, use the generator **built from source**. The 0.20.0 download predates this template. Run these commands from the repository root.
+
+```sh
+target/framewake new ../my-pond --template minimal
+cd ../my-pond
+blood run demo.main --release
+```
+
+In **Mote**, steer a spirit over a pond to light three lanterns. The demo lights the last one at tick 124. It restores tick 120 and checks the result after four more inputs. [Move one lantern](minimal/README.md#move-the-last-lantern) to see the same route fall short. On Linux x86-64 with SDL2, run `blood run moteplay.main --release` and steer with WASD or the arrow keys.
+
+![The spirit approaches the last lantern above a moonlit pond](docs/mote.png)
+
 **Firefly** is the default. Edit `game/game.blood` to change the course. On Linux with SDL2 run `blood run play.main --release` to fly it.
 
 For a platformer with editable terrain and a replay workshop, start a **Windpost** project. Run these commands from the extracted Linux package. From a source checkout use `target/framewake` in place of `./framewake`.
@@ -344,8 +356,9 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Start a small game.** Generate a project with a short, editable simulation and a playable scene. Reproduce its first recording at several display rates.
+- **Share a small game.** Build one offline HTML file from the minimal project. Check that touch and keyboard input reach the same game code as the desktop player.
 - **Measure a full frame.** Compare a game with and without recording. Report the cost of drawing it and check that the recorded run still matches.
+- **Bring your own art and sound.** Replace a sprite sheet or a sound effect without changing a recorded run.
 
 ## Contributing
 

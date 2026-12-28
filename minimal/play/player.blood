@@ -1,0 +1,65 @@
+namespace moteplay
+
+priv const LEFT: u64 = 1
+priv const RIGHT: u64 = 2
+priv const UP: u64 = 4
+priv const DOWN: u64 = 8
+
+struct Player {
+    state: mote.State = mote.start()
+    clock: framewake.Clock = framewake.Clock {}
+    actions: framewake.Actions = framewake.Actions.new()
+    bindings: Vec<framewake.Binding>
+    focused: bool = true
+    rebase: bool = false
+    redraw: bool = true
+    quit: bool = false
+}
+
+fn Player.new() -> Player {
+    // SDL scancodes for the arrows and A, D, W, S.
+    Player {
+        bindings: [
+            framewake.Binding { source: 80, mask: LEFT }, framewake.Binding { source: 4, mask: LEFT },
+            framewake.Binding { source: 79, mask: RIGHT }, framewake.Binding { source: 7, mask: RIGHT },
+            framewake.Binding { source: 82, mask: UP }, framewake.Binding { source: 26, mask: UP },
+            framewake.Binding { source: 81, mask: DOWN }, framewake.Binding { source: 22, mask: DOWN }
+        ]
+    }
+}
+
+fn Player.event(mut p: Player, scan: i32) {
+    if scan == 41 || scan == 514 { p.quit = true; return } // Escape or close
+    if scan == 515 { p.redraw = true; return }
+    if scan == 512 || scan == 513 {
+        if p.focused == (scan == 512) { return }
+        p.focused = scan == 512
+    } else if !p.focused { return }
+    else if scan == 21 { p.state = mote.start() } // R
+    else {
+        p.actions.event(p.bindings, std.i32.abs(scan), scan > 0)
+        return
+    }
+    // A restart or focus change starts a fresh input and timing interval.
+    p.actions.reset()
+    p.clock = framewake.Clock {}
+    p.rebase = true
+    p.redraw = true
+}
+
+fn Player.advance(mut p: Player, elapsed_ms: u64) {
+    if p.rebase { p.rebase = false; return }
+    if !p.focused || p.state.won() { return }
+    let count = p.clock.advance(elapsed_ms * 1_000_000, 4)
+    for _ in 0..count {
+        let frame = p.actions.consume()
+        // A tap between ticks moves once. Only held keys repeat.
+        let keys = frame.held | frame.pressed
+        let _ = p.state.step(mote.Input {
+            left: keys & LEFT != 0, right: keys & RIGHT != 0
+            up: keys & UP != 0, down: keys & DOWN != 0
+        })
+        p.redraw = true
+        if p.state.won() { break }
+    }
+}

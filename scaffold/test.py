@@ -1,5 +1,6 @@
 """Exercise the release binary away from its build tree."""
 
+import ctypes
 import json
 import os
 import platform
@@ -11,6 +12,15 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
+
+
+def supports_sdl():
+    # The desktop host uses SDL_GetTicks64, added in SDL 2.0.18.
+    try:
+        sdl = ctypes.CDLL("libSDL2-2.0.so.0")
+    except OSError:
+        return False
+    return hasattr(sdl, "SDL_GetTicks64")
 
 
 class Scaffold(unittest.TestCase):
@@ -41,6 +51,13 @@ class Scaffold(unittest.TestCase):
                 name = source.relative_to(root).as_posix()
                 self.assertEqual(windpost.get(name), name)
 
+        minimal = dict(line.split() for line in (HERE / "minimal.txt").read_text().splitlines())
+        self.assertEqual(minimal["minimal/README.md"], "README.md")
+        self.assertEqual(minimal["LICENSE"], "vendor/LICENSE")
+        for source in (root / "minimal").glob("*/*.blood"):
+            self.assertEqual(minimal.get(source.relative_to(root).as_posix()),
+                             source.relative_to(root / "minimal").as_posix())
+
     def test_invalid_manifest_preserves_binary(self):
         folder = self.cwd / "scaffold"
         folder.mkdir()
@@ -62,6 +79,7 @@ class Scaffold(unittest.TestCase):
                 self.assertEqual(output.read_bytes(), b"old")
 
         (folder / "windpost.txt").write_text("file valid")
+        (folder / "minimal.txt").write_text("file valid")
         for manifest in (
             "", "missing game", "link game", "alias/build.py game", "scaffold game",
             "../file game", "file ../game", "file /game", "file a\\b", "file a//b",
@@ -71,6 +89,8 @@ class Scaffold(unittest.TestCase):
         (folder / "files.txt").write_text("file vendor/engine/game")
         for manifest in ("", "file ../game", "file vendor/engine/game", "file Vendor/engine/new"):
             reject("windpost.txt", manifest)
+        (folder / "windpost.txt").write_text("file valid")
+        reject("minimal.txt", "file vendor/engine/game")
 
     def test_cli(self):
         binary = self.cwd / ("framewake.exe" if os.name == "nt" else "framewake")
@@ -91,13 +111,14 @@ class Scaffold(unittest.TestCase):
         for args in (("--help",), ("new", "--help")):
             usage = cli(*args, ok=True)
             self.assertIn(b"framewake new DEST", usage)
-            self.assertIn(b"--template firefly|windpost", usage)
+            self.assertIn(b"--template firefly|windpost|minimal", usage)
         for args in ((), ("bad", "dest"), ("new",), ("new", ""), ("new", "a", "b"),
                      ("new", "missing/child"), ("new", "--unknown"),
                      ("new", "a", "--template"), ("new", "a", "--template", "unknown"),
                      ("new", "a", "--other", "windpost"), ("new", "a", "--template", "windpost", "extra"),
                      ("new", "--help", "--template", "windpost"), ("new", "", "--template", "windpost"),
-                     ("new", "missing/child", "--template", "windpost")):
+                     ("new", "missing/child", "--template", "windpost"),
+                     ("new", "-a", "--template", "minimal"), ("new", "a", "--template", "minimal", "extra")):
             cli(*args)
         if os.name == "posix":
             cli("new", b"bad\xff")
@@ -113,6 +134,7 @@ class Scaffold(unittest.TestCase):
         for dest in ("file", "empty", "link", "dangling"):
             cli("new", dest)
             cli("new", dest, "--template", "windpost")
+            cli("new", dest, "--template", "minimal")
         self.assertEqual(file.read_bytes(), b"keep")
         self.assertEqual(list(empty.iterdir()), [])
         self.assertEqual(os.readlink(run_dir / "link"), "empty")
@@ -186,6 +208,18 @@ class Scaffold(unittest.TestCase):
         cli("new", wind.name, "--template", "windpost")
         cli("new", wind.name)
         check_files(wind, expected)
+
+        mote = run_dir / "Mote 夜"
+        message = cli("new", mote.name, "--template", "minimal", ok=True)
+        if os.name == "posix":
+            self.assertEqual(mote.stat().st_mode & 0o077, 0)
+        for name in ("demo", "moteplay"):
+            self.assertIn(f"blood run {name}.main --release".encode(), message)
+        expected = vendor | inventory("minimal.txt")
+        check_files(mote, expected)
+        cli("new", mote.name, "--template", "minimal")
+        check_files(mote, expected)
+        self.verify_project(mote, "minimal")
         self.verify_project(project, "firefly")
         self.verify_project(wind, "windpost")
 
@@ -193,13 +227,17 @@ class Scaffold(unittest.TestCase):
         # Check the private copy. The compiler must resolve every dependency
         # here without reaching back into the checkout or a package registry.
         env = {**os.environ, "BLOOD_OFFLINE": "1", "BLOOD_NO_VERDICT_CACHE": "1"}
+        if template == "minimal":
+            env["XDG_CACHE_HOME"] = str(self.cwd / "empty-cache")
         desktop = sys.platform == "linux" and platform.machine().lower() in ("x86_64", "amd64")
         # Only the Linux player links the native SDL host. Other machines
         # can still test their copy of the simulation, CLI and browser game.
         packages = []
         if not desktop:
             packages = ["framewake", "draw", "sound"]
-            if template == "windpost":
+            if template == "minimal":
+                packages.extend(["mote", "demo", "motescene"])
+            elif template == "windpost":
                 packages.extend(["windpost", "post", "postscene", "postweb"])
             else:
                 packages.extend(["game", "headless", "scene", "firefly_web"])
@@ -211,6 +249,9 @@ class Scaffold(unittest.TestCase):
         for args in (["check", *packages], ["lint", *packages], native,
                      [*native, "--release"], [*native, "--release", "--guard"]):
             subprocess.run(["blood", *args], cwd=project, env=env, timeout=180, check=True)
+        if template == "minimal":
+            self.verify_mote(project, env, desktop)
+            return
         entry = "post" if template == "windpost" else "headless"
         report = subprocess.check_output(
             ["blood", "run", entry + ".main", "--release"], cwd=project, env=env, timeout=180)
@@ -251,6 +292,37 @@ class Scaffold(unittest.TestCase):
                                  *(["target/trial.json"] if os.name == "posix" else [])])
             for script, *args in commands:
                 subprocess.run(["node", f"{web}/{script}", *args], cwd=project, env=env, timeout=60, check=True)
+
+    def verify_mote(self, project, env, desktop):
+        demo = ["blood", "run", "demo.main", "--release"]
+        report = b"All lamps lit at tick 124. Replay from tick 120 matched the final state.\n"
+        self.assertEqual(subprocess.check_output(demo, cwd=project, env=env, timeout=180), report)
+        rule = project / "game/game.blood"
+        original = rule.read_bytes()
+        if desktop and supports_sdl():
+            # Start one tick to the left, then reverse. This needs two more
+            # ticks to reach the same lamp and exercises all four SDL keys.
+            turn = original.replace(b"right: tick < DEMO_TICKS", b"left: tick == 0, right: tick > 0")
+            self.assertNotEqual(turn, original)
+            rule.write_bytes(turn.replace(b"DEMO_TICKS: u64 = 124", b"DEMO_TICKS: u64 = 126"))
+            smoke = ["blood", "run", "moteplay.main", "--release", "--", "--smoke"]
+            dummy = {**env, "SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy"}
+            output = subprocess.check_output(smoke, cwd=project, env=dummy, timeout=180)
+            self.assertEqual(output, b"All lamps lit at tick 126.\n")
+
+        # Follow the README exercise in the generated copy.
+        moved = original.replace(b"x: 280", b"x: 284")
+        rule.write_bytes(moved)
+        result = subprocess.run(demo, cwd=project, env=env, timeout=180, capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertFalse(result.stdout)
+        rule.write_bytes(moved.replace(b"DEMO_TICKS: u64 = 124", b"DEMO_TICKS: u64 = 126"))
+        self.assertEqual(subprocess.check_output(demo, cwd=project, env=env, timeout=180),
+                         report.replace(b"124", b"126"))
+        test = project / "headless/main_tests.blood"
+        test.write_bytes(test.read_bytes().replace(b"124", b"126").replace(b"x: 272", b"x: 276"))
+        subprocess.run(["blood", "test", "--engine", "native", "-k", "demo."],
+                       cwd=project, env=env, timeout=180, check=True)
 
     def verify_retry(self, project, env):
         # A local edit to the candidate rule must never run in the baseline.

@@ -1,0 +1,65 @@
+namespace moteplay
+
+// Send the demo through SDL, including releases when the direction changes.
+priv fn edge(scan: i32, before: bool, after: bool) -> bool needs { desktop.Host } {
+    before == after || desktop.Host.key(if after { scan } else { -scan }) == 1
+}
+
+priv fn window(smoke: bool, png: bool) -> u8 needs { desktop.Host, std.sys.Stdio } {
+    if desktop.Host.open(c"Mote", mote.WIDTH, mote.HEIGHT) < 0 { return 1 }
+    defer desktop.Host.close()
+    let pixels = Vec.filled<u32>((mote.WIDTH*mote.HEIGHT).to_u64(), 0)
+    let p = Player.new()
+    let previous = desktop.Host.now()
+    let expected = mote.start()
+    let held = mote.Input {}
+    loop {
+        if smoke {
+            let next = mote.demo(expected.tick)
+            if !edge(80, held.left, next.left) || !edge(79, held.right, next.right) ||
+                !edge(26, held.up, next.up) || !edge(81, held.down, next.down) ||
+                !expected.step(next) { return 1 }
+            held = next
+        }
+        loop {
+            let scan = desktop.Host.poll_game()
+            if scan == 0 { break }
+            p.event(scan)
+            if p.quit { return if smoke { 1 } else { 0 } }
+        }
+        let now = desktop.Host.now()
+        // 17, 17, 16 ms gives exactly three ticks in 50 ms.
+        let elapsed = if !smoke { now - previous } else if expected.tick % 3 == 0 { 16 } else { 17 }
+        previous = now
+        p.advance(elapsed)
+        if p.redraw {
+            if !motescene.paint(p.state, mut pixels) || desktop.Host.present(pixels) != 0 { return 1 }
+            p.redraw = false
+        }
+        if smoke {
+            if p.state != expected { return 1 }
+            if expected.tick == mote.DEMO_TICKS { break }
+        } else { desktop.Host.delay(if p.focused && !p.state.won() { 2 } else { 10 }) }
+    }
+    if !p.state.won() { return 1 }
+    if png {
+        let .Some(data) = draw.encode_png(mote.WIDTH, mote.HEIGHT, pixels) else { return 1 }
+        std.sys.Stdio.write_out(data) ?? return 2
+    } else {
+        std.sys.Stdio.write_out("All lamps lit at tick ${p.state.tick}.\n") ?? return 2
+    }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, desktop.Host } {
+        let args = std.os.args()
+        if args.len() == 0 { return window(false, false) }
+        if args[0] == "--smoke" {
+            if args.len() == 1 { return window(true, false) }
+            if args.len() == 2 && args[1] == "--png" { return window(true, true) }
+        }
+        std.sys.Stdio.eprintln("usage: moteplay [--smoke [--png]]")
+        return 2
+    }
+}

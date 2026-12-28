@@ -93,13 +93,15 @@ The generated Windpost tool must reproduce both route files, the same reports
 and the same rejections. The Crossing recordings must differ only in jump
 grace. Both must keep the full input sequence, even after a fall.
 
-The packaged generator creates a Firefly project and a Windpost project
-with an empty executable search path. The check compares each project with
-its source inventory, builds its native programs and checks the recordings
-and still images. It compiles both games to WebAssembly from those projects,
-then compares the modules and complete HTML files with the downloads.
+The packaged generator creates Firefly, Windpost and Mote projects with
+an empty executable search path. The check compares each project with its
+source inventory, builds its native programs and checks the recordings
+and still images. Mote must replay from tick 120 and light the last lantern
+at tick 124. The check compiles Firefly and Windpost to WebAssembly from
+the generated projects and compares the modules and pages with the downloads.
 Use the same Blood and LLVM tools as the builder for this byte comparison.
-All four players run with dummy SDL video and audio.
+The four packaged players and the generated Mote player run with dummy
+SDL video and audio.
 No display is needed.
 The checksums detect changes against a trusted copy of the manifest.
 They cannot establish who built a download.
