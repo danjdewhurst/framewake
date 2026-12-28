@@ -46,6 +46,9 @@ documentation, embedded WebAssembly, CLI smoke tests and regenerated samples.
 It rebuilds all five HTML files from their embedded modules and the source
 commit. It compares each complete page, including its
 startup code, styles and licence text.
+For Crossing, Firefly and Windpost, it checks a native WAV export against
+the matching browser effect. Both channels must include the entire final
+effect, starting on the tick that triggered it.
 The Firefly check compares the demo with `climb.json` and confirms the loss
 in `glide.json`. It branches at tick 90 and checks that a failed import leaves
 both flights intact.
