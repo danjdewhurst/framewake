@@ -1,0 +1,103 @@
+namespace yardcli
+
+priv fn summary(r: gantry.Run) -> str {
+    let s = r.actor()
+    let result = match s.status {
+        0 => "playing", 1 => "fell", 2 => "hit a vent", _ => "powered the exit"
+    }
+    "grace=${r.grace()} $result at boundary ${s.tick}, cell mask=${s.cells}, controls=${r.length()}\n"
+}
+
+priv fn example() -> Option<str> {
+    let original = gantry.Run.example(3)?
+    let saved = original.encode()
+    let tail = original.actor()
+    let support = original.last_support()?
+    let rejected = original.rejected()?
+    let trial = original.revise(4)?
+    let first = original.first(trial)?
+    let report = "Original: ${summary(original)}"
+    report.push("Last support at boundary $support. Jump input ${rejected-1} rejected at boundary $rejected.\n")
+    report.push("Retry: ${summary(trial)}")
+    if !original.seek(first) || !trial.seek(first) { return .None }
+    report.push("First difference at boundary $first: grace counter ${original.actor().actor.grace} vs ${trial.actor().actor.grace}.\n")
+    if !original.seek(rejected) || !trial.seek(rejected) { return .None }
+    let miss = original.trace()?
+    let retry = trial.trace()?
+    if !miss.eligible && retry.jump == .Press {
+        report.push("The same press fills the original buffer for ${miss.next.pending} ticks and launches the retry.\n")
+    }
+    if !original.seek(tail.tick) || original.actor() != tail || original.encode() != saved { return .None }
+    report.push("Original recording and final state unchanged.\n")
+    .Some(move report)
+}
+
+priv fn xyz(v: controller3d.V3) -> str { "(${v.x},${v.y},${v.z})" }
+
+priv fn contacts(c: controller3d.Contacts) -> str { "${c.low}/${c.high}" }
+
+priv fn inspect(mut r: gantry.Run, boundary: u64) -> Option<str> {
+    let end = summary(r)
+    if !r.seek(boundary) { return .None }
+    let s = r.actor()
+    let a = s.actor
+    let out = "Boundary $boundary: velocity=${xyz(a.velocity)} grace=${a.grace} buffer=${a.pending} cell mask=${s.cells}\n"
+    if r.trace() is .Some(t) {
+        let bits = r.control(boundary-1)?
+        let jump = match t.jump { .None => "none", .Press => "press", .Buffer => "buffer" }
+        out.push("Input ${boundary-1}: controls=$bits x=${t.input.x} z=${t.input.z} run=${bits & 32 != 0} press=${t.input.jump}\n")
+        out.push("Start support=${t.support.id} delta=${xyz(t.support.delta)} walked_off=${t.walked_off}\n")
+        out.push("Eligible=${t.eligible} jump=$jump start grace=${t.before.grace} buffer=${t.before.pending}\n")
+        out.push("XYZ requested=${xyz(t.requested)} resolved=${xyz(t.motion.resolved)}\n")
+        out.push("Contacts low/high x=${contacts(t.motion.x)} y=${contacts(t.motion.y)} z=${contacts(t.motion.z)}\n")
+    } else {
+        out.push("Spawn. No incoming input or trace.\n")
+    }
+    out.push("Final: $end")
+    .Some(move out)
+}
+
+priv struct Problem { message: str }
+
+priv fn number(text: str, limit: u64) -> u64 fails { Problem } {
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    if parsed is .Some(n) && n <= limit && !text.starts_with("+") { return n }
+    fail Problem { message: "expected an integer from 0 to $limit" }
+}
+
+priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if args.len() == 0 {
+        let .Some(report) = example() else { fail Problem { message: "demo replay failed" } }
+        return std.bytes.of_str(report)
+    }
+    if args.len() == 2 && args[0] == "--record" {
+        let .Some(r) = gantry.Run.example(number(args[1], 8)?.to_u32())
+            else { fail Problem { message: "cannot record demo" } }
+        return r.encode()
+    }
+    if args.len() == 3 && (args[0] == "--inspect" || args[0] == "--retry") {
+        let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(args[1], gantry.LIMIT + 28)
+            else { fail Problem { message: "expected a readable regular file of at most ${gantry.LIMIT + 28} bytes" } }
+        let .Some(r) = gantry.Run.decode(bytes) else { fail Problem { message: "invalid GTRY recording" } }
+        if args[0] == "--retry" {
+            let .Some(trial) = r.revise(number(args[2], 8)?.to_u32())
+                else { fail Problem { message: "cannot replay recording" } }
+            return trial.encode()
+        }
+        let boundary = number(args[2], r.end())?
+        let .Some(report) = inspect(mut r, boundary) else { fail Problem { message: "cannot restore boundary" } }
+        return std.bytes.of_str(report)
+    }
+    fail Problem { message: "Usage: yardcli [--record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE]" }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let output = try { command(std.os.args())? } catch {
+        Problem { message } => { std.sys.Stdio.eprintln(message); return 1 }
+    }
+    if (try std.sys.Stdio.write_out(output)) is .Err(_) {
+        std.sys.Stdio.eprintln("stdout write failed")
+        return 2
+    }
+    0
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "yardcli"
+    entry: "yardcli.main"
+    deps: [Dep { name: "gantry" }, Dep { name: "controller3d" }]
+    caps: [.Env, .Fs, .Stdio]
+}
