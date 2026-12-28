@@ -72,25 +72,35 @@ function nativeDemo(game) {
                 const args = ["--inspect", file, String(boundary)]
                 assert.deepEqual(game.inspect(boundary), JSON.parse(execFileSync(demo, args, options)))
             }
-            // Replace the last shared input with one idle tick. In a
-            // changed pond the original can continue past the replay's win.
+            // The last shared input can precede a win in just one build.
+            // Leave a distinct live flight so resetting to spawn cannot
+            // pass as a successful discard.
             if (report.compared_through > 0) {
                 const at = report.compared_through - 1
-                const expected = execFileSync(demo, ["--retry", file, String(at), "still"], options)
-                const prior = game.save()
-                game.event(513)
-                assert.ok(game.canTake(at))
-                game.takeControl(at)
-                game.event(512)
-                game.advance(0)
+                game.event(80)
                 game.advance(17)
+                game.event(-80)
                 game.event(513)
-                assert.ok(expected.equals(game.save()), "Wasm trial differs from native retry")
-                assert.deepEqual(game.save("previous"), prior)
-                game.finishTrial(false)
-                assert.deepEqual(game.save(), prior)
-                assert.ok(bytes.equals(game.save("original")))
+                assert.equal(game.state().tick, 1)
+                const prior = game.save()
+                for (const input of ["right", "still"]) {
+                    const retry = execFileSync(demo, ["--retry", file, String(at), input], options)
+                    assert.ok(game.canTake(at))
+                    game.takeControl(at)
+                    game.event(512)
+                    game.advance(0)
+                    if (input === "right") game.event(79)
+                    game.advance(17)
+                    if (input === "right") game.event(-79)
+                    game.event(513)
+                    assert.ok(retry.equals(game.save()), "Wasm trial differs from native retry: " + input)
+                    assert.deepEqual(game.save("previous"), prior)
+                    game.finishTrial(false)
+                    assert.deepEqual(game.save(), prior)
+                    assert.ok(bytes.equals(game.save("original")))
+                }
                 game.event(512)
+                game.event(21)
                 game.advance(0)
             }
         }
