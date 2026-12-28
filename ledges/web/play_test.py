@@ -121,6 +121,7 @@ def inspect(page, native):
         expect(find("#when")).to_have_text("13")
         expect(find("#result")).to_have_text("Only B can jump")
     find("#saveA").click()
+    expect(find("#recordingError")).to_be_visible()
     expect(find("#recordingError")).to_contain_text("Could not start the download")
     expect(find("#when")).to_have_text("13")
     page.evaluate("""() => {
