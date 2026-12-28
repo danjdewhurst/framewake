@@ -100,7 +100,8 @@ and still images. Mote must replay from tick 120 and light the last lantern
 at tick 124. The check compiles Firefly and Windpost to WebAssembly from
 the generated projects and compares the modules and pages with the downloads.
 Use the same Blood and LLVM tools as the builder for this byte comparison.
-All four players run with dummy SDL video and audio.
+The four packaged players and the generated Mote player run with dummy
+SDL video and audio.
 No display is needed.
 The checksums detect changes against a trusted copy of the manifest.
 They cannot establish who built a download.

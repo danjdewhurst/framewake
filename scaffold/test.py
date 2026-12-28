@@ -1,6 +1,6 @@
 """Exercise the release binary away from its build tree."""
 
-from ctypes.util import find_library
+import ctypes
 import json
 import os
 import platform
@@ -12,6 +12,15 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
+
+
+def supports_sdl():
+    # The desktop host uses SDL_GetTicks64, added in SDL 2.0.18.
+    try:
+        sdl = ctypes.CDLL("libSDL2-2.0.so.0")
+    except OSError:
+        return False
+    return hasattr(sdl, "SDL_GetTicks64")
 
 
 class Scaffold(unittest.TestCase):
@@ -290,7 +299,7 @@ class Scaffold(unittest.TestCase):
         self.assertEqual(subprocess.check_output(demo, cwd=project, env=env, timeout=180), report)
         rule = project / "game/game.blood"
         original = rule.read_bytes()
-        if desktop and find_library("SDL2-2.0"):
+        if desktop and supports_sdl():
             # Start one tick to the left, then reverse. This needs two more
             # ticks to reach the same lamp and exercises all four SDL keys.
             turn = original.replace(b"right: tick < DEMO_TICKS", b"left: tick == 0, right: tick > 0")
