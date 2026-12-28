@@ -1,6 +1,6 @@
 Package {
     name: "moteweb"
-    deps: [Dep { name: "motecontrols" }, Dep { name: "mote" }, Dep { name: "motescene" }]
+    deps: [Dep { name: "motecontrols" }, Dep { name: "mote" }, Dep { name: "motescene" }, Dep { name: "motetape" }]
     caps: []
     ffi: Ffi { symbols: ["mote_*"] }
 }

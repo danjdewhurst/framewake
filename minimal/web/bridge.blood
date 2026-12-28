@@ -1,5 +1,15 @@
 namespace moteweb
 
+priv struct Comparison {
+    original: motetape.Tape
+    replay: motetape.Tape
+}
+
+priv struct Session {
+    player: motecontrols.Player
+    comparison: Option<Comparison> = .None
+}
+
 @export("mote_width")
 pub fn width() -> i32 { mote.WIDTH }
 
@@ -7,13 +17,13 @@ pub fn width() -> i32 { mote.WIDTH }
 pub fn height() -> i32 { mote.HEIGHT }
 
 @export("mote_new")
-pub fn new() -> u64 { std.hot.box_new(motecontrols.Player.new()) }
+pub fn new() -> u64 { std.hot.box_new(Session { player: motecontrols.Player.new() }) }
 
 @export("mote_event")
 pub fn event(id: u64, scan: i32) -> bool {
-    std.hot.with_box_mut<motecontrols.Player, bool>(id) { p =>
-        if !p.accepts_input(scan) { false } else {
-            p.event(scan)
+    std.hot.with_box_mut<Session, bool>(id) { p =>
+        if !p.player.accepts_input(scan) { false } else {
+            p.player.event(scan)
             true
         }
     }
@@ -21,14 +31,14 @@ pub fn event(id: u64, scan: i32) -> bool {
 
 @export("mote_aim")
 pub fn aim(id: u64, x: i32, y: i32) -> bool {
-    std.hot.with_box_mut<motecontrols.Player, bool>(id) { p => p.aim(x, y) }
+    std.hot.with_box_mut<Session, bool>(id) { p => p.player.aim(x, y) }
 }
 
 @export("mote_advance")
 pub fn advance(id: u64, elapsed_ms: i32) -> bool {
     if elapsed_ms < 0 { return false }
-    std.hot.with_box_mut<motecontrols.Player, bool>(id) { p =>
-        p.advance(elapsed_ms.to_u64())
+    std.hot.with_box_mut<Session, bool>(id) { p =>
+        p.player.advance(elapsed_ms.to_u64())
         true
     }
 }
@@ -36,20 +46,120 @@ pub fn advance(id: u64, elapsed_ms: i32) -> bool {
 @export("mote_state")
 pub fn state(id: u64, mut out: [u64]) -> bool {
     if out.len() != 6 { return false }
-    let p = std.hot.box_take<motecontrols.Player>(id)
+    let p = std.hot.box_take<Session>(id)
     defer std.hot.box_put(id, move p)
-    out[0] = p.state.tick
-    out[1] = p.state.position.x.to_u64()
-    out[2] = p.state.position.y.to_u64()
-    out[3] = p.state.lit
-    out[4] = if p.state.won() { 1 } else { 0 }
-    out[5] = if p.focused { 1 } else { 0 }
+    observation(p.player.state, mut out[..5])
+    out[5] = if p.player.focused { 1 } else { 0 }
     true
 }
 
 @export("mote_paint")
 pub fn paint(id: u64, mut pixels: [u32]) -> bool {
-    let p = std.hot.box_take<motecontrols.Player>(id)
+    let p = std.hot.box_take<Session>(id)
     defer std.hot.box_put(id, move p)
-    motescene.paint(p.state, mut pixels)
+    motescene.paint(p.player.state, mut pixels)
+}
+
+priv fn observation(s: mote.State, mut out: [u64]) {
+    out[0] = s.tick
+    out[1] = s.position.x.to_u64()
+    out[2] = s.position.y.to_u64()
+    out[3] = s.lit
+    out[4] = if s.won() { 1 } else { 0 }
+}
+
+@export("mote_max_bytes")
+pub fn max_bytes() -> u32 { motetape.MAX_BYTES.to_u32() }
+
+priv fn write_tape(tape: motetape.Tape, mut out: [u8]) -> i32 {
+    let bytes = tape.encode()
+    if bytes.len() > out.len() { return -1 }
+    for i in 0u64..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i32()
+}
+
+// Side 0 is the live run. Sides 1 and 2 are immutable until the next open.
+@export("mote_save")
+pub fn save(id: u64, side: u32, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    if side == 0 {
+        if s.player.recording().end() != s.player.state.tick { return -2 }
+        return write_tape(s.player.recording(), mut out)
+    }
+    let .Some(c) = s.comparison else { return -1 }
+    match side {
+        1 => write_tape(c.original, mut out),
+        2 => write_tape(c.replay, mut out),
+        _ => -1
+    }
+}
+
+// Return both final observations and the scan in one call. Only replace
+// the previous pair after validating the file and replaying all usable inputs.
+@export("mote_open")
+pub fn open(id: u64, bytes: [u8], mut out: [u64]) -> bool {
+    if out.len() != 18 { return false }
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    let .Some(original) = motetape.Tape.decode(bytes) else { return false }
+    let replay = original.replay()
+    let report = original.compare(replay)
+    observation(original.current(), mut out[..5])
+    observation(replay.current(), mut out[5..10])
+    out[10] = report.compared_through
+    out[11] = report.unmatched_a
+    out[12] = report.unmatched_b
+    out[13] = if report.differences is .None && report.unmatched_a == 0 && report.unmatched_b == 0 { 1 } else { 0 }
+    if report.differences is .Some(d) {
+        out[14] = d.first
+        out[15] = match d.field { .X => 1, .Y => 2, .Lit => 3 }
+        out[16] = d.last
+        out[17] = d.count
+    } else {
+        for i in 14u64..18 { out[i] = 0 }
+    }
+    s.comparison = .Some(Comparison { original: move original, replay: move replay })
+    true
+}
+
+// A missing boundary and a final boundary with no outgoing input differ.
+priv fn sample(t: motetape.Tape, at: u64, mut out: [u64]) {
+    out[0] = 0
+    let .Some(value) = t.at(at) else { return }
+    observation(value, mut out[1..6])
+    out[0] = 1
+    let .Some(input) = t.input(at) else { return }
+    out[0] = 2
+    out[6] = if input.left { 1 } else { 0 }
+    out[7] = if input.right { 1 } else { 0 }
+    out[8] = if input.up { 1 } else { 0 }
+    out[9] = if input.down { 1 } else { 0 }
+}
+
+@export("mote_inspect")
+pub fn inspect(id: u64, boundary: u32, mut out: [u64]) -> bool {
+    if out.len() != 20 { return false }
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    let .Some(c) = s.comparison else { return false }
+    let at = boundary.to_u64()
+    if at > c.original.end() { return false }
+    sample(c.original, at, mut out[..10])
+    sample(c.replay, at, mut out[10..])
+    true
+}
+
+@export("mote_recording_paint")
+pub fn recording_paint(id: u64, side: u32, boundary: u32, mut pixels: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    let .Some(c) = s.comparison else { return false }
+    let value: Option<mote.State> = match side {
+        1 => c.original.at(boundary.to_u64()),
+        2 => c.replay.at(boundary.to_u64()),
+        _ => .None
+    }
+    let .Some(frame) = value else { return false }
+    motescene.paint(frame, mut pixels)
 }

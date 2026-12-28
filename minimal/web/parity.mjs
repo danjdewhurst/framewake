@@ -31,17 +31,17 @@ pub fn main() -> u8 {
 }
 `
 
-function nativeDemo() {
+function nativeDemo(game) {
     const dir = mkdtempSync(join(tmpdir(), "mote-parity-"))
     try {
         const cwd = join(dir, "source")
         mkdirSync(cwd)
         const packages = existsSync("vendor/engine")
-            ? ["vendor/engine", "vendor/draw", "game", "scene"]
-            : ["engine", "draw", "minimal/game", "minimal/scene"]
+            ? ["vendor/engine", "vendor/draw", "game", "scene", "recording", "headless"]
+            : ["engine", "draw", "minimal/game", "minimal/scene", "minimal/recording", "minimal/headless"]
         for (const path of packages) cpSync(path, join(cwd, basename(path)), {recursive: true})
         writeFileSync(join(cwd, "workspace.blood"),
-            'Workspace { toolchain: "0.0.25", members: ["engine", "draw", "game", "scene", "oracle"] }\n')
+            'Workspace { toolchain: "0.0.25", members: ["engine", "draw", "game", "scene", "recording", "headless", "oracle"] }\n')
         mkdirSync(join(cwd, "oracle"))
         writeFileSync(join(cwd, "oracle/package.blood"), `Package {
     name: "oracle"
@@ -52,15 +52,27 @@ function nativeDemo() {
         writeFileSync(join(cwd, "oracle/main.blood"), oracle)
         // Blood requires a cache outside the workspace. Remove both after the comparison.
         const env = {...process.env, XDG_CACHE_HOME: join(dir, "cache")}
-        return execFileSync("blood", ["run", "oracle.main", "--release"],
-            {cwd, env, timeout: 180000, maxBuffer: 64 * 1024 * 1024})
+        const options = {cwd, env, timeout: 180000, maxBuffer: 64 * 1024 * 1024}
+        const demo = join(dir, "demo")
+        execFileSync("blood", ["build", "demo.main", "--release", "-o", demo], options)
+        const recording = execFileSync(demo, ["--record"], options)
+        const path = join(dir, "demo.mote")
+        writeFileSync(path, recording)
+        const report = game.open(recording)
+        assert.deepEqual(report, JSON.parse(execFileSync(demo, ["--compare", path], options)))
+        for (const boundary of [0, Math.floor(report.original_end / 2), report.original_end]) {
+            const args = ["--inspect", path, String(boundary)]
+            assert.deepEqual(game.inspect(boundary), JSON.parse(execFileSync(demo, args, options)))
+        }
+        const native = execFileSync("blood", ["run", "oracle.main", "--release"], options)
+        return {native, recording}
     } finally {
         rmSync(dir, {recursive: true, force: true})
     }
 }
 
 const game = await createMote(readFileSync("target/mote.wasm"))
-const native = nativeDemo()
+const {native, recording} = nativeDemo(game)
 let offset = 0
 function line() {
     const end = native.indexOf(10, offset)
@@ -80,7 +92,16 @@ for (let tick = 0; tick <= ticks; tick++) {
     assert.equal(boundary, tick)
     assert.deepEqual(game.state(), {tick, x, y, lit, won, focused: true}, `State at tick ${tick}`)
     const end = offset + width * height * 4
-    assert.ok(native.subarray(offset, end).equals(Buffer.from(game.pixels())), `RGBA mismatch at tick ${tick}`)
+    const frame = native.subarray(offset, end)
+    assert.ok(frame.equals(Buffer.from(game.pixels())), `RGBA mismatch at tick ${tick}`)
+    const sample = game.inspect(tick)
+    for (const side of ["original", "replay"]) {
+        assert.deepEqual(sample[side], {tick, x, y, lit, won})
+        assert.ok(frame.equals(Buffer.from(game.recordingPixels(side, tick))), `${side} RGBA mismatch at tick ${tick}`)
+    }
+    const [left, right, up, down] = input
+    assert.deepEqual(sample.input, tick === ticks ? null : {left, right, up, down})
+    assert.deepEqual(sample.replay_input, sample.input)
     offset = end
     if (tick === ticks) break
     scans.forEach((scan, i) => {
@@ -92,4 +113,5 @@ for (let tick = 0; tick <= ticks; tick++) {
     elapsed = next
 }
 assert.equal(offset, native.length)
-console.log(ticks + 1, "Mote states and RGBA frames matched native output.")
+for (const side of ["live", "original", "replay"]) assert.ok(recording.equals(game.save(side)), side)
+console.log(ticks + 1, "Mote states and RGBA frames matched native output. Recording and CLI reports matched.")

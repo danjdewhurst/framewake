@@ -102,3 +102,86 @@ game.aim(76, 80)
 for (let i = 0; i < 15; ++i) game.advance([67, 67, 66][i % 3])
 game.release()
 assert.deepEqual(game.state(), {...start, tick: 61, lit: 1, x: 80, y: 76})
+
+// A pointer's resolved directions survive export. Opening does not reset play.
+const live = game.save()
+const before = game.state()
+assert.equal(game.open(live).equal, true)
+assert.deepEqual(game.inspect(1).input, {left: false, right: true, up: true, down: false})
+assert.equal(game.inspect(61).input, null)
+assert.deepEqual(game.save("replay"), live)
+assert.deepEqual(game.state(), before)
+
+// Independently packed MOTR v1 fixture from motetape's format tests.
+// Its spawn and result differ from current rules.
+const historical = Uint8Array.of(
+    77, 79, 84, 82, 1, 0, 0, 0, 64, 1, 0, 0, 180, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0,
+    0, 0, 63, 1, 179, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+    9, 1, 0, 1, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0,
+    155, 152, 35, 206
+)
+const reader = await createMote(wasm)
+assert.throws(() => reader.inspect(0))
+assert.throws(() => reader.recordingPixels("original", 0))
+assert.throws(() => reader.save("replay"))
+reader.event(79)
+reader.advance(16)
+const report = reader.open(historical)
+assert.deepEqual(report, {
+    equal: false, original_end: 1, replay_end: 1,
+    original: {tick: 1, x: 1, y: 0, lit: 5, won: false},
+    replay: {tick: 1, x: 22, y: 134, lit: 0, won: false},
+    compared_from: 0, compared_through: 1, unmatched_original: 0, unmatched_replay: 0,
+    first: 0, field: "x", last: 1, count: 2
+})
+const directions = {left: true, right: false, up: false, down: true}
+assert.deepEqual(reader.inspect(0), {
+    boundary: 0, original: {tick: 0, x: 319, y: 179, lit: 1, won: false},
+    replay: {tick: 0, x: 24, y: 132, lit: 0, won: false}, input: directions, replay_input: directions
+})
+assert.deepEqual(reader.inspect(1), {
+    boundary: 1, original: report.original, replay: report.replay, input: null, replay_input: null
+})
+assert.deepEqual(reader.recordingPixels("replay", 0), initial)
+assert.notDeepEqual(reader.recordingPixels("original", 0), initial)
+const replay = reader.save("replay")
+const corrupt = historical.slice()
+corrupt[38] ^= 1
+for (const bad of [null, [], historical.buffer, new Uint16Array(4)])
+    assert.throws(() => reader.open(bad), TypeError)
+for (const bad of [new Uint8Array(), corrupt, historical.subarray(1), new Uint8Array(reader.maxRecordingBytes + 1)])
+    assert.throws(() => reader.open(bad), /Invalid .mote/)
+for (const bad of [-1, 2, 0.5, NaN, null, "0", 1n, 2 ** 32]) {
+    assert.throws(() => reader.inspect(bad), RangeError)
+    assert.throws(() => reader.recordingPixels("original", bad), RangeError)
+}
+for (const side of [null, 1, "other", {}]) {
+    assert.throws(() => reader.save(side), RangeError)
+    assert.throws(() => reader.recordingPixels(side, 0), RangeError)
+}
+assert.throws(() => reader.recordingPixels("live", 0), RangeError)
+assert.deepEqual(reader.save("original"), historical)
+assert.deepEqual(reader.save("replay"), replay)
+assert.deepEqual(reader.state(), start)
+reader.advance(1)
+assert.deepEqual(reader.state(), {...start, tick: 1, x: 26})
+assert.equal(reader.open(replay).equal, true)
+assert.deepEqual(reader.save("original"), replay)
+
+const long = await createMote(wasm)
+const empty = long.save()
+assert.equal(long.open(empty).compared_through, 0)
+const memory = long.pixels().buffer
+for (let i = 0; i < 9000; ++i) long.advance(100)
+assert.equal(long.pixels().buffer, memory)
+assert.equal(long.state().tick, 36000)
+const complete = long.save()
+assert.equal(complete.length, long.maxRecordingBytes)
+assert.equal(long.open(complete).compared_through, 36000)
+long.advance(0)
+assert.equal(long.state().tick, 36004)
+assert.throws(() => long.save(), /recording limit/)
+assert.deepEqual(long.save("original"), complete)
+long.event(21)
+assert.deepEqual(long.save(), empty)
+assert.deepEqual(long.save("replay"), complete)
