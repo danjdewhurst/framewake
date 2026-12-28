@@ -197,6 +197,14 @@ pub fn keys(id: u64, side: u32, mut out: [u8]) -> i32 {
     selected<i32>(id, side) { _, _, inputs => copy_bytes(windpost.encode(inputs), mut out) } ?? -1
 }
 
+@export("post_explain")
+pub fn explain(id: u64, side: u32, tick: u32, mut out: [u8]) -> i32 {
+    selected<i32>(id, side) { _, run, inputs =>
+        let .Some(json) = run.explain(inputs, tick.to_u64()) else { return -1 }
+        copy_bytes(json, mut out)
+    } ?? -1
+}
+
 @export("post_rules")
 pub fn rules(id: u64, side: u32, mut out: [u8]) -> i32 {
     selected<i32>(id, side) { _, run, _ =>

@@ -31,7 +31,7 @@ const invalid = [-1, 0.5, NaN, Infinity, "0", false, null, 0n, 2 ** 32]
 for (const n of invalid) {
     assert.equal(w.take(n), false)
     for (const read of [w.map, w.keys, w.rules, w.route, w.sound]) assert.throws(() => read(n))
-    for (const read of [w.state, w.paint]) {
+    for (const read of [w.state, w.paint, w.explain]) {
         assert.throws(() => read(n, 0))
         assert.throws(() => read(0, n))
     }
@@ -39,7 +39,13 @@ for (const n of invalid) {
     if (n !== -1) assert.throws(() => w.paint(0, 0, n))
 }
 for (const n of [42, "42", -1n, 1n << 64n]) assert.equal(w.seed(n), false)
-for (const read of [w.map, w.keys, w.rules, w.route, w.state, w.paint]) assert.throws(() => read(2, 0))
+for (const read of [w.map, w.keys, w.rules, w.route, w.state, w.paint, w.explain]) assert.throws(() => read(2, 0))
+assert.throws(() => w.explain(3, 0), RangeError)
+for (const tick of [60, 582, LIMIT]) assert.throws(() => w.explain(0, tick), RangeError)
+assert.equal(w.explain(0, 46).walked_off, true)
+assert.equal(w.explain(0, 59).outcome, "Status.Fell")
+assert.deepEqual(w.explain(0, 0).requested, {x: 2, y: 1})
+assert.deepEqual(w.explain(0, 0).resolved, {x: 2, y: 0})
 assert.throws(() => w.sound(5))
 assert.throws(() => w.state(0, 61))
 assert.throws(() => w.paint(0, 0, SCROLL + 1))
@@ -124,6 +130,10 @@ assert.deepEqual(w.state(1, 583), end)
 assert.ok(w.take(1) && w.sample(6) && w.step() && w.step() && w.release() && w.step())
 assert.equal(w.state(2, 4).liveEnd, 4)
 assert.equal(Buffer.from(w.keys(2)).toString(), "2620")
+assert.equal(w.explain(2, 1).input, 6)
+assert.equal(w.explain(2, 2).input, 2)
+assert.equal(w.explain(1, 1).input, 2)
+assert.throws(() => w.explain(2, 4), RangeError)
 const live = w.paint(2, 4)
 assert.ok(w.finish(true))
 assert.deepEqual(w.paint(1, 4), live)
@@ -139,6 +149,7 @@ assert.equal(w.keys(1).length, LIMIT)
 assert.equal(w.state(1, LIMIT).status, 3)
 assert.ok(!w.take(LIMIT) && w.take(LIMIT - 1) && w.step() && !w.step())
 assert.equal(w.state(2, LIMIT).liveStatus, 3)
+assert.equal(w.explain(2, LIMIT - 1).outcome, "Status.Late")
 assert.ok(w.finish(true))
 
 const full = w.route(1)
@@ -169,12 +180,27 @@ assert.equal(w.state(0, 52).jumped, false)
 assert.equal(w.state(0, 60).status, 2)
 assert.equal(w.state(1, 583).status, 1)
 assert.equal(w.state(1, 583).collected, 63)
+const motion = (side, boundary) => {
+    const {x, y, grounded, wall, ceiling, grace, buffer} = w.state(side, boundary)
+    return {boundary, x, y, grounded, wall, ceiling, grace, buffer}
+}
+for (const side of [0, 1]) {
+    const delta = {x: 2, y: side ? -9 : 6}
+    assert.deepEqual(w.explain(side, 51), {
+        tick: 51, input: 6, before: motion(side, 51), after: motion(side, 52),
+        support: side ? "grace" : "unsupported", jump: side ? "press" : "none",
+        requested: delta, resolved: delta, walked_off: false, outcome: "Status.Running"
+    })
+}
+assert.equal(w.explain(1, 582).outcome, "Status.Delivered")
+assert.throws(() => w.explain(1, 583), RangeError)
 const tuned = w.route(1)
 const expected = baseline.slice()
 expected[8] = 5
 assert.deepEqual(tuned, expected)
 assert.ok(w.take(51) && w.sample(6) && w.step())
 assert.deepEqual(w.rules(2), custom)
+assert.deepEqual(w.explain(2, 51), w.explain(1, 51))
 const fork = w.route(2)
 assert.deepEqual(fork.slice(12 + MAP_BYTES), demo.slice(0, 52))
 assert.ok(!w.retune(defaults) && !w.openRoute(baseline) && !w.loadRoute(baseline))
