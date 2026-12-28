@@ -2,7 +2,24 @@ namespace numerics
 
 priv const JUMP: i32 = 8
 priv const PLATFORM: i32 = 9
+priv const REVERSAL: i32 = 10
 priv const UNITS: i32 = 36000
+
+// Call immediately before and after a whole trace on its calling thread.
+// The positive control distinguishes a supported zero from a stub counter.
+@export("numerics_counts")
+pub fn counts(allocate: bool, mut out: [u64]) -> bool {
+    if out.len() != 3 { return false }
+    if allocate {
+        let data = Vec.filled(100, 3u64)
+        let duplicate = data.clone()
+        if duplicate[0].black_box() != data[99] { return false }
+    }
+    out[0] = std.perf.heap_allocs()
+    out[1] = std.perf.heap_bytes()
+    out[2] = std.perf.buffer_copies()
+    true
+}
 
 // Scenarios 0..7 walk clockwise from forward when viewed from above.
 priv fn direction(kind: i32) -> (i32, i32) {
@@ -13,8 +30,13 @@ priv fn direction(kind: i32) -> (i32, i32) {
 }
 
 priv fn valid(kind: i32, n: u64, width: u64) -> bool {
-    let limit = if kind == JUMP { 610000u64 } else if kind == PLATFORM { 1200000u64 } else { 100000u64 }
-    kind >= 0 && kind <= PLATFORM && n > 0 && n % width == 0 && n / width <= limit
+    let limit = match kind {
+        JUMP => 610000u64,
+        PLATFORM => 1200000u64,
+        REVERSAL => 740000u64,
+        _ => 100000u64
+    }
+    kind >= 0 && kind <= REVERSAL && n > 0 && n % width == 0 && n / width <= limit
 }
 
 priv fn position(value: i64) -> Option<i32> {
@@ -33,9 +55,20 @@ priv fn step(axis: Axis, speed: i32) -> Option<Axis> {
     .Some(Axis { p, remainder: (numerator % 60).to_i32() })
 }
 
+// Keep the rejection path in the same native and Wasm exports as motion.
+@export("numerics_limits")
+pub fn limits() -> bool {
+    let edge = Axis { p: 1800000000 }
+    position(4294967296) is .None && step(edge, 60) is .None &&
+        step(Axis { p: -1800000000 }, -60) is .None &&
+        !bounded_f32(std.f32.from_bits(0x7fc00000)) && !bounded_f32(std.f32.from_bits(0xff800000)) &&
+        !bounded_f64(std.f64.from_bits(0x7ff0000000000000)) && !bounded_f64(std.f64.from_bits(0x7ff8000000000000)) &&
+        !valid(-1, 4, 4) && !valid(JUMP, 1220002, 2) && !valid(PLATFORM, 2400002, 2)
+}
+
 @export("numerics_i32")
 pub fn trace_fixed(kind: i32, mut out: [i32]) -> bool {
-    let width = if kind < JUMP { 4u64 } else { 2u64 }
+    let width = if kind < JUMP { 4u64 } else if kind == REVERSAL { 3u64 } else { 2u64 }
     if !valid(kind, out.len(), width) { return false }
     let n = out.len() / width
     if kind == JUMP {
@@ -51,14 +84,17 @@ pub fn trace_fixed(kind: i32, mut out: [i32]) -> bool {
             out[2*t] = y
             out[2*t+1] = vy
         }
-    } else if kind == PLATFORM {
+    } else if kind >= PLATFORM {
         let x = Axis {}
+        let half = if kind == REVERSAL { 37u64 } else { 60u64 }
+        let magnitude = if kind == REVERSAL { 82801i32 } else { 82800i32 }
         for t in 0u64..n {
-            let speed = if t % 120 < 60 { 82800i32 } else { -82800i32 }
+            let speed = if t % (2*half) < half { magnitude } else { -magnitude }
             let .Some(next) = step(x, speed) else { return false }
             x = next
-            out[2*t] = x.p
-            out[2*t+1] = speed
+            out[width*t] = x.p
+            out[width*t+1] = speed
+            if kind == REVERSAL { out[width*t+2] = x.remainder }
         }
     } else {
         let (dx, dz) = direction(kind)
@@ -100,6 +136,9 @@ pub fn trace_f32(kind: i32, mut out: [f32]) -> bool {
                 a = 0.0
                 b = 0.0
             }
+        } else if kind == REVERSAL {
+            b = if t % 74 < 37 { 82801.0f32 / 36000.0 } else { -82801.0f32 / 36000.0 }
+            a += b / 60.0
         } else if kind == PLATFORM {
             b = if t % 120 < 60 { 2.3f32 } else { -2.3f32 }
             a += b / 60.0
@@ -135,6 +174,9 @@ pub fn trace_f64(kind: i32, mut out: [f64]) -> bool {
                 a = 0.0
                 b = 0.0
             }
+        } else if kind == REVERSAL {
+            b = if t % 74 < 37 { 82801.0f64 / 36000.0 } else { -82801.0f64 / 36000.0 }
+            a += b / 60.0
         } else if kind == PLATFORM {
             b = if t % 120 < 60 { 2.3f64 } else { -2.3f64 }
             a += b / 60.0

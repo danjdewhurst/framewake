@@ -1,6 +1,7 @@
 namespace numerics
 
 test "limits reject overflow before narrowing" {
+    assert limits()
     assert position(1800000000) is .Some(_)
     assert position(-1800000000) is .Some(_)
     assert position(4294967296) is .None
@@ -35,11 +36,27 @@ test "carry mirrors diagonals and recovers a full second" {
     assert x.p == 152735 && x.remainder == 0
 }
 
+test "reversing with a fractional remainder returns to the same position and phase" {
+    for speed in [82801i32, -82801] {
+        let axis = Axis {}
+        for t in 0..74 {
+            let v = if t < 37 { speed } else { -speed }
+            let .Some(next) = step(axis, v) else { assert false; return }
+            axis = next
+            let n = if t < 37 { t + 1 } else { 73 - t }
+            assert axis.p*60 + axis.remainder == n.to_i32()*speed
+            if t == 36 { assert axis.remainder != 0 }
+        }
+        assert axis.p == 0 && axis.remainder == 0
+    }
+}
+
 test "reject bad shapes and out of scope scenarios before writing" {
     let data = [7i32; 4]
     assert !trace_fixed(0, mut data[..2])
     assert !trace_fixed(-1, mut data)
-    assert !trace_fixed(10, mut data)
+    assert !trace_fixed(11, mut data)
+    assert !valid(REVERSAL, 2220003, 3)
     assert !trace_fixed(0, mut data[..0])
     assert !valid(0, 400004, 4)
     assert !valid(JUMP, 1220002, 2)
