@@ -144,6 +144,27 @@ test "repeated edits in one district reuse both attempts and keep the original f
     assert g.key(28) == .Seek && g.active.board.same(original)
 }
 
+test "recycling the spare replaces its earlier checkpoints as well as its orders" {
+    let v = long_voyage()
+    let .Some(active) = Attempt.resume(v, 119) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    assert g.order(0) == .Sail(5)
+    let .Some(original) = v.play(120) else { assert false; return }
+    assert !g.active.board.same(original)
+    // The spare now holds a different board at turn 120.
+    assert g.key(27) == .Seek
+    while g.active.board.turns() < 240 { assert g.key(28) == .Seek }
+    assert g.order(0) == .Sail(5)
+    let edited = g.active.board.fork()
+    while g.active.board.turns() > 120 { assert g.key(29) == .Seek }
+    assert g.active.board.same(original)
+    assert g.key(27) == .Seek && g.active.board.turns() == 240
+    assert g.active.recording() == v.encode()
+    assert g.key(27) == .Seek
+    while g.active.board.turns() < 241 { assert g.key(28) == .Seek }
+    assert g.active.board.same(edited)
+}
+
 test "a failed replay never publishes a partially advanced candidate" {
     let .Some(active) = Attempt.start(0) else { assert false; return }
     let .Some(spare) = Attempt.start(1) else { assert false; return }
