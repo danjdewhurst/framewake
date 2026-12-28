@@ -1,0 +1,199 @@
+namespace tidewatch_player
+
+test "a device failure leaves a recordable voyage and preserves exit status" {
+    let .Some(active) = Attempt.start(0) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    assert g.key(26) == .Sail(0)
+    let .Some(assets) = tidewatch.Assets.defaults() else { assert false; return }
+    let audio = Audio.new(assets)
+    let block = Vec.filled(1600, 0i16)
+    audio.trigger(0)
+    // The host has no open device. Queueing the real block must fail.
+    provide { desktop.Host, std.sys.Stdio.Capture } {
+        assert !audio.pump(mut block)
+        assert g.key(26) == .Sail(1)
+        assert record(g, 1) == 1
+        let .Some(v) = tidewatch.Voyage.decode(std.sys.Stdio.Capture.stdout_text()?)
+            else { assert false; return }
+        assert v.district == 0 && v.orders == "NN"
+    }
+}
+
+test "resume keeps redo orders, branches at the chosen turn and records the selected voyage" {
+    let v = tidewatch.Voyage { district: 0, orders: "NNEN" }
+    let .Some(active) = Attempt.resume(v, 2) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    let .Some(original) = v.encode() else { assert false; return }
+    assert g.active.board.turns() == 2 && g.active.board.collected() == 1
+    assert g.active.recording() == .Some(original.clone())
+    assert g.key(44) == .Sail(5)
+    let .Some(recorded) = g.active.recording() else { assert false; return }
+    let .Some(branch) = tidewatch.Voyage.decode(recorded) else { assert false; return }
+    assert branch.district == 0 && branch.orders == "NN."
+    assert g.key(27) == .Seek && g.active.board.turns() == 2
+    assert g.key(28) == .Seek && g.key(28) == .Seek
+    assert g.active.recording() == .Some(original.clone())
+    let .Some(end) = v.play(4) else { assert false; return }
+    assert g.active.board.same(end)
+    assert g.key(27) == .Seek && g.key(29) == .Seek
+    assert g.active.recording() == .Some(move recorded)
+}
+
+test "resume checks every future turn and the full 512 turn history" {
+    let bad = tidewatch.Voyage { district: 0, orders: "NSS" }
+    assert Attempt.resume(bad, 1) is .None
+    let orders = ".N"
+    for _ in 0..17 { orders.push("NNNNEEEEEEEEEEESSSSWWWWWWWWWWW") }
+    let v = tidewatch.Voyage { district: 0, orders: move orders }
+    assert Attempt.resume(v, 513) is .None
+    let .Some(first) = Attempt.resume(v, 0) else { assert false; return }
+    let .Some(last) = Attempt.resume(v, 512) else { assert false; return }
+    assert first.board.turns() == 0 && last.board.status() == 3
+    let .Some(expected) = v.encode() else { assert false; return }
+    assert first.recording() == .Some(expected.clone())
+    assert last.recording() == .Some(move expected)
+}
+
+test "ignored edges and blocked branches preserve both futures" {
+    let .Some(active) = Attempt.start(0) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    for scan in [-82i32, 0, 29, 28, 27, 512, 515] { assert g.key(scan) == .Ignore }
+    assert g.key(81) == .Blocked
+    assert g.key(82) == .Sail(0)
+    assert g.key(26) == .Sail(1)
+    let pickup = g.active.board.fork()
+    assert g.key(29) == .Seek
+    assert g.key(44) == .Sail(5)
+    let wait = g.active.board.fork()
+    assert g.key(27) == .Seek
+    assert g.active.board.turns() == 1
+    assert g.key(29) == .Seek
+    assert g.key(22) == .Blocked
+    assert g.key(26) == .Sail(0)
+    assert g.key(28) == .Seek
+    assert g.active.board.same(pickup)
+    assert g.key(27) == .Seek
+    assert g.active.board.same(wait)
+    assert g.key(28) == .Ignore
+}
+
+test "reset and district changes save nonempty routes even at boundary zero" {
+    let .Some(active) = Attempt.start(0) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    assert g.key(80) == .Sail(0)
+    assert g.key(29) == .Seek
+    assert g.key(21) == .Seek
+    for scan in 30i32..35 {
+        assert g.key(scan) == .Seek
+        assert g.active.district == (scan-30).to_u64()
+        assert g.active.orders.is_empty()
+    }
+    assert g.key(27) == .Seek && g.active.district == 0
+    assert g.key(28) == .Seek
+    assert g.key(31) == .Seek
+    assert g.key(27) == .Seek && g.active.board.turns() == 1
+    assert g.key(27) == .Seek && g.active.district == 1
+    assert Attempt.start(5) is .None
+}
+
+test "all five solutions agree with Voyage at every turn and across arrival undo" {
+    for district in 0u64..5 {
+        let .Some(active) = Attempt.start(district) else { assert false; return }
+        let g = Game { active: move active, spare: .None }
+        let .Some(orders) = tidewatch.route(district) else { assert false; return }
+        let v = tidewatch.Voyage { district, orders: move orders }
+        let bytes: [u8] = v.orders
+        for i in 0..bytes.len() {
+            let .Some(order) = tidewatch.command(bytes[i]) else { assert false; return }
+            let .Sail(effect) = g.order(order) else { assert false; return }
+            let .Some(expected) = v.play(i+1) else { assert false; return }
+            assert g.active.board.same(expected)
+            if i+1 == bytes.len() { assert effect == 3 }
+        }
+        assert g.key(44) == .Ignore
+        let .Some(encoded) = v.encode() else { assert false; return }
+        assert g.active.recording() == .Some(move encoded)
+        assert g.key(29) == .Seek && g.active.board.status() == 0
+        assert g.key(28) == .Seek && g.active.board.status() == 1
+    }
+}
+
+test "capture and turn limit end play without discarding undo" {
+    let .Some(active) = Attempt.start(0) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    for _ in 0..30 {
+        if g.key(44) == .Sail(2) { break }
+    }
+    assert g.active.board.status() == 2 && g.key(44) == .Ignore
+    assert g.key(29) == .Seek && g.key(28) == .Seek
+    assert g.active.board.status() == 2
+    assert g.key(21) == .Seek
+    let path = ".N"
+    for _ in 0..17 { path.push("NNNNEEEEEEEEEEESSSSWWWWWWWWWWW") }
+    let bytes: [u8] = path
+    for c in bytes {
+        let .Some(order) = tidewatch.command(c) else { assert false; return }
+        assert g.order(order) is .Sail(_)
+    }
+    assert g.active.board.status() == 3 && g.active.board.turns() == 512
+    assert g.key(44) == .Ignore
+    assert g.key(29) == .Seek && g.active.board.status() == 0
+    assert g.key(28) == .Seek && g.active.board.status() == 3
+}
+
+test "full scale negative samples and overlapping effects stay in range" {
+    assert gain([0i16, -16384, 16384]) == 256
+    assert gain([32767i16]) == 128
+    assert gain([-32768i16]) == 128
+    let .Some(assets) = tidewatch.Assets.defaults() else { assert false; return }
+    let audio = Audio.new(assets)
+    audio.trigger(0)
+    audio.trigger(1)
+    audio.trigger(2)
+    let output = Vec.filled(1600, 0i16)
+    assert audio.mixer.mix(mut output)
+    let expected = sound.Mixer.new(assets.clips(), 2)
+    for i in 1u64..3 { assert expected.play(i, audio.gains[i], 0) is .Some }
+    let reference = Vec.filled(1600, 0i16)
+    assert expected.mix(mut reference)
+    assert output == reference
+}
+
+test "selected pack changes playback without changing its stored samples" {
+    let .Some(a) = tidewatch.Assets.defaults() else { assert false; return }
+    let .Some(wav) = sound.mono_wav([-32768i16, 32766]) else { assert false; return }
+    assert a.replace_wav(5, wav)
+    let bytes = a.encode()
+    let .Some(pack) = tidewatch.Assets.decode(bytes) else { assert false; return }
+    let audio = Audio.new(pack)
+    audio.trigger(5)
+    let block = Vec.filled(6, 0i16)
+    assert audio.mixer.mix(mut block)
+    assert block == [-16384i16, -16384, 16383, 16383, 0, 0]
+    assert pack.encode() == bytes
+}
+
+test "animation and repeated redraws cannot change a turn or a captured frame" {
+    let .Some(active) = Attempt.start(0) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    let view = View.new(false)
+    let atlas = Vec.filled(tidewatch.ATLAS_PIXELS, 0u32)
+    assert tidewatch.icons(mut atlas)
+    assert view.update(g, .Seek, 0)
+    let change = g.key(26)
+    assert view.update(g, change, 10)
+    let board = g.active.board.fork()
+    assert view.paint(atlas, 75, .None)
+    let moving = view.pixels.clone()
+    assert view.paint(atlas, 100, .Some(1))
+    let captured = view.pixels.clone()
+    assert moving != captured
+    assert view.paint(atlas, 9999, .None)
+    assert view.paint(atlas, 10000, .Some(1))
+    assert view.pixels == captured && g.active.board.same(board)
+    for scan in 30i32..35 {
+        let seek = g.key(scan)
+        assert view.update(g, seek, 10001)
+        assert view.paint(atlas, 10001, .None)
+    }
+}

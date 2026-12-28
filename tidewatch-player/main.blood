@@ -1,0 +1,223 @@
+namespace tidewatch_player
+
+priv const USAGE: str = r#"Usage
+  tidewatch-player [--resume VOYAGE [TURN]] [--pack PACK] [--record]
+  tidewatch-player --resume VOYAGE [TURN] [--pack PACK] --png
+  tidewatch-player (--demo | --replay VOYAGE) [--pack PACK] [--png]
+  tidewatch-player --smoke [--pack PACK] [--record | --png]
+
+Use arrows or WASD to steer, Space to wait, Z/Y to undo/redo, X to swap
+voyages and Esc to quit. Resume opens at the last turn by default.
+Record writes the active route including redo turns to stdout on exit.
+Use a fresh output path. PNG writes a still including the controls."#
+
+@derive(Copy, Eq)
+enum Mode { Live, Resume, Demo, Replay, Smoke }
+
+@derive(Copy, Eq)
+enum Output { Default, Png, Record }
+
+struct Options {
+    mode: Mode, output: Output
+    file: Option<str> = .None, pack: Option<str> = .None, turn: Option<u64> = .None
+}
+
+fn options(args: [str]) -> Option<Options> {
+    let n = args.len()
+    let output = if n > 0 && args[n-1] == "--record" { Output.Record }
+        else if n > 0 && args[n-1] == "--png" { Output.Png }
+        else { Output.Default }
+    if output != .Default { n -= 1 }
+    let opt = Options { mode: .Live, output }
+    if n >= 2 && args[n-2] == "--pack" {
+        opt.pack = .Some(args[n-1].clone())
+        n -= 2
+    }
+    if n == 0 {
+        if output == .Png { return .None }
+    } else if n == 1 && args[0] == "--smoke" { opt.mode = .Smoke }
+    else if n == 1 && args[0] == "--demo" { opt.mode = .Demo }
+    else if n == 2 && args[0] == "--replay" {
+        opt.mode = .Replay
+        opt.file = .Some(args[1].clone())
+    } else if (n == 2 || n == 3) && args[0] == "--resume" {
+        opt.mode = .Resume
+        opt.file = .Some(args[1].clone())
+        if n == 3 {
+            let turn: Option<u64> = try std.num.parse_u64(args[2])
+            if turn is .None { return .None }
+            opt.turn = turn
+        }
+    } else { return .None }
+    if output == .Record && (opt.mode == .Demo || opt.mode == .Replay) { return .None }
+    .Some(move opt)
+}
+
+priv fn voyage(path: str) -> Option<tidewatch.Voyage> needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, 4096) else { return .None }
+    let .Ok(text) = try bytes.into_str() else { return .None }
+    tidewatch.Voyage.decode(text)
+}
+
+priv fn pack(path: str) -> Option<tidewatch.Assets> needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, tidewatch.MAX_PACK_BYTES)
+        else { return .None }
+    tidewatch.Assets.decode(bytes)
+}
+
+// Recording belongs to the session, independent of rendering and sound.
+// A failed live presentation still leaves a valid route to recover.
+fn record(game: Game, status: u8) -> u8 needs { std.sys.Stdio } {
+    let .Some(text) = game.active.recording() else { return 1 }
+    std.sys.Stdio.write_out("$text\n") ?? return 2
+    if status != 0 { std.sys.Stdio.eprintln("Play stopped early. Saved the last valid voyage.") }
+    status
+}
+
+priv fn finish(game: Game, pixels: [u32], output: Output, audio: bool) -> u8 needs { std.sys.Stdio } {
+    if output == .Png {
+        let .Some(data) = draw.encode_png(tidewatch.WIDTH, HEIGHT, pixels) else { return 1 }
+        std.sys.Stdio.write_out(data) ?? return 2
+    } else if output == .Default {
+        let b = game.active.board
+        let name = tidewatch.title(game.active.district) ?? ""
+        let state = match b.status() {
+            1 => "arrived", 2 => "captured", 3 => "timed_out", _ => "playing"
+        }
+        std.sys.Stdio.write_out("$name | turn ${b.turns()} | $state | lanterns ${b.collected()} | audio $audio\n") ?? return 2
+    }
+    0
+}
+
+priv fn play(mut game: Game, assets: tidewatch.Assets, mode: Mode, output: Output,
+             opened_audio: bool) -> u8 needs { desktop.Host, std.sys.Stdio } {
+    let replay = mode == .Demo || mode == .Replay
+    let smoke = mode == .Smoke
+    let audio = opened_audio
+    let focused = true
+    let view = View.new(replay)
+    let start = desktop.Host.now()
+    if !view.update(game, .Seek, start) { return 1 }
+    if mode == .Resume && output == .Png {
+        if !view.paint(assets.atlas(), start, .Some(game.active.board.turns())) ||
+           desktop.Host.present(view.pixels) != 0 { return 1 }
+        return finish(game, view.pixels, output, audio)
+    }
+    let soundboard = Audio.new(assets)
+    let block = Vec.filled(1600, 0i16)
+    let due = start+350
+    // Exercise the live dispatcher with complete taps. Sail, reset, switch
+    // district, play seven orders, branch, swap, redo and quit.
+    let script = [26i32, 21, 31, 7, 79, 7, 79, 26, 82, 26, 29, 44, 27, 28, 41]
+    let step = 0u64
+    if audio { desktop.Host.pause(0) }
+    loop {
+        if smoke {
+            if step >= script.len() { return 1 }
+            let key = script[step]
+            if desktop.Host.key(key) != 1 || desktop.Host.key(-key) != 1 { return 1 }
+            step += 1
+        }
+        let now = desktop.Host.now()
+        let done = false
+        loop {
+            let scan = desktop.Host.poll_game()
+            if scan == 0 { break }
+            if scan == 41 || scan == 514 {
+                if !smoke {
+                    if output == .Png {
+                        std.sys.Stdio.eprintln("Replay stopped before capture")
+                        return 1
+                    }
+                    return 0
+                }
+                if scan != 41 || step != script.len() { return 1 }
+                done = true
+                break
+            }
+            if scan == 512 || scan == 513 { focused = scan == 512 }
+            if scan == 515 { view.next = now }
+            if replay || !focused || scan < 1 || scan > 511 { continue }
+            let change = game.key(scan)
+            if change == .Ignore { continue }
+            if !view.update(game, change, now) { return 1 }
+            if audio && change == .Blocked { soundboard.trigger(4) }
+            if audio && change is .Sail(effect) { soundboard.trigger(effect) }
+        }
+        if replay && now >= due {
+            let turn = game.active.board.turns()
+            if turn == game.active.orders.len() { done = true }
+            else {
+                let order = game.active.orders[turn]
+                let .Sail(effect) = game.order(order) else { return 1 }
+                if audio { soundboard.trigger(effect) }
+                if !view.update(game, .Sail(effect), now) { return 1 }
+                due = now + if turn+1 == game.active.orders.len() { 600u64 } else { 280u64 }
+            }
+        }
+        if audio && !soundboard.pump(mut block) {
+            desktop.Host.pause(1)
+            desktop.Host.clear()
+            audio = false
+            std.sys.Stdio.eprintln("Audio queue failed. Continuing without sound.")
+        }
+        if now >= view.next || done {
+            let capture: Option<u64> = if done || smoke { .Some(game.active.board.turns()) } else { .None }
+            if !view.paint(assets.atlas(), now, capture) || desktop.Host.present(view.pixels) != 0 { return 1 }
+        }
+        if done {
+            if smoke {
+                let expected = tidewatch.Voyage { district: 1, orders: "EEEENNN" }
+                let .Some(board) = expected.play(7) else { return 1 }
+                if !game.active.board.same(board) || game.spare is .None { return 1 }
+            }
+            return finish(game, view.pixels, output, audio)
+        }
+        if !smoke { desktop.Host.delay(5) }
+    }
+}
+
+priv fn prepare(opt: Options) -> Option<Attempt> needs { std.sys.Fs } {
+    if opt.file is .Some(path) {
+        let v = voyage(path)?
+        let at = if opt.mode == .Replay { 0u64 } else { opt.turn ?? v.orders.len() }
+        return Attempt.resume(v, at)
+    }
+    if opt.mode == .Demo {
+        let orders = tidewatch.route(0)?
+        return Attempt.resume(tidewatch.Voyage { district: 0, orders: move orders }, 0)
+    }
+    Attempt.start(0)
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs, desktop.Host } {
+        let args = std.os.args()
+        if args.len() == 1 && args[0] == "--help" {
+            std.sys.Stdio.write_out("$USAGE\n") ?? return 2
+            return 0
+        }
+        let .Some(opt) = options(args) else {
+            std.sys.Stdio.eprintln(USAGE)
+            return 2
+        }
+        let .Some(active) = prepare(opt) else {
+            std.sys.Stdio.eprintln("Cannot load that voyage or turn")
+            return 1
+        }
+        let selected = if opt.pack is .Some(path) { pack(path) } else { tidewatch.Assets.defaults() }
+        let .Some(assets) = selected else {
+            std.sys.Stdio.eprintln("Cannot load Tidewatch assets")
+            return 1
+        }
+        let audio = desktop.Host.open(c"Tidewatch", tidewatch.WIDTH, HEIGHT)
+        if audio < 0 { return 1 }
+        defer desktop.Host.close()
+        let game = Game { active: move active, spare: .None }
+        let status = play(mut game, assets, opt.mode, opt.output, audio == 1)
+        if opt.output == .Record && (status == 0 || opt.mode != .Smoke) {
+            return record(game, status)
+        }
+        status
+    }
+}

@@ -1,0 +1,99 @@
+namespace tidewatch_player
+
+const HEIGHT: i32 = 312
+const TOP: u64 = 28*456
+const END: u64 = TOP + tidewatch.PIXELS
+
+priv fn label(mut pixels: [u32], x: i32, y: i32, text: str, colour: u32) -> bool {
+    let screen = draw.View { width: tidewatch.WIDTH, height: HEIGHT }
+    screen.label(mut pixels, framewake.Vec2 { x, y }, text, 1, colour)
+}
+
+priv fn hud(mut pixels: [u32], game: Game, replay: bool, blocked: bool) -> bool {
+    let a = game.active
+    let name = tidewatch.title(a.district) ?? ""
+    let turn = a.board.turns()
+    let lights = a.board.collected()
+    let status = a.board.status()
+    let warning = status == 2 || status == 3 || (status == 0 && turn%2 == 1)
+    let watch = match status {
+        1 => "Safe in port",
+        2 => "Captured",
+        3 => "Time limit",
+        _ => if warning { "Patrol moves next" } else { "Patrol rests next" }
+    }
+    let mint = draw.rgba(111, 242, 209, 255)
+    let gold = draw.rgba(255, 203, 100, 255)
+    let white = draw.rgba(223, 241, 247, 255)
+    let coral = draw.rgba(255, 126, 116, 255)
+    let mode = if replay { "Replay $turn" }
+        else if turn < a.orders.len() { "Turn $turn/${a.orders.len()}" }
+        else { "Turn $turn" }
+    if !label(mut pixels, 9, 5, "${a.district+1} / $name", mint) { return false }
+    if !label(mut pixels, 143, 5, mode, white) { return false }
+    if !label(mut pixels, 227, 5, "Lanterns $lights/3", gold) { return false }
+    if !label(mut pixels, 345, 5, watch, if warning { coral } else { mint }) { return false }
+    let hint = if blocked { "Route blocked" }
+        else if status == 1 { "All lanterns delivered" }
+        else if status != 0 { "Voyage over" }
+        else if lights == 3 { "Reach the green lighthouse" }
+        else { "Collect three lanterns and reach the green lighthouse" }
+    if !label(mut pixels, 9, 17, hint, if blocked { coral } else { white }) { return false }
+    if !replay && game.spare is .Some && !label(mut pixels, 345, 17, "X swap voyages", gold) { return false }
+    if replay {
+        label(mut pixels, 9, 299, "Watching voyage    Esc quit", white)
+    } else {
+        label(mut pixels, 9, 299, "WASD move   Space wait   Z/Y undo/redo   R reset   1-5 district   Esc quit", white)
+    }
+}
+
+// Only changes to the selected turn refresh poses and text. The harbour
+// remains valid until a district change, even when the gates open.
+struct View {
+    pixels: Vec<u32>
+    bg: Vec<u32>
+    before: Vec<u8>
+    after: Vec<u8>
+    district: u64 = 5
+    started: Option<u64> = .None
+    next: u64 = 0
+    replay: bool
+}
+
+fn View.new(replay: bool) -> View {
+    View {
+        pixels: Vec.filled(456*HEIGHT.to_u64(), 0u32), bg: Vec.filled(tidewatch.PIXELS, 0u32),
+        before: Vec.filled(tidewatch.SAMPLE, 0u8), after: Vec.filled(tidewatch.SAMPLE, 0u8), replay
+    }
+}
+
+fn View.update(mut v: View, game: Game, change: Change, now: u64) -> bool {
+    let a = game.active
+    if v.district != a.district {
+        if !a.board.harbour(mut v.bg) { return false }
+        v.district = a.district
+    }
+    v.started = .None
+    if change is .Sail(_) {
+        std.mem.swap(mut v.before, mut v.after)
+        v.started = .Some(now)
+    }
+    if !a.board.sample(mut v.after) { return false }
+    for i in 0..TOP { v.pixels[i] = 0xff302011 }
+    for i in END..v.pixels.len() { v.pixels[i] = 0xff302011 }
+    if !hud(mut v.pixels, game, v.replay, change == .Blocked) { return false }
+    v.next = now
+    true
+}
+
+fn View.paint(mut v: View, atlas: [u32], now: u64, capture: Option<u64>) -> bool {
+    let travel = 24i32
+    if v.started is .Some(start) && now-start < 144 && capture is .None {
+        travel = ((now-start)/6).to_i32()
+    }
+    v.next = now + if travel < 24 { 16u64 } else { 66u64 }
+    // A still uses Logbook's clock and a single pose (no trailing wake).
+    let clock = if capture is .Some(turn) { turn*8 } else { now*60/1000 }
+    let prev = if travel < 24 { v.before.view_of() } else { v.after.view_of() }
+    tidewatch.paint(mut v.pixels[TOP..END], v.bg, atlas, prev, v.after, travel, clock)
+}

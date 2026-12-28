@@ -18,11 +18,17 @@ typedef struct {
 typedef union {
     uint64_t alignment;
     U type;
-    struct { U type, timestamp, window; uint8_t state, repeat, pad[2]; int scancode; } key;
+    struct {
+        U type, timestamp, window;
+        uint8_t state, repeat, pad[2];
+        int scancode, symbol;
+        uint16_t modifiers;
+    } key;
     struct { U type, timestamp, window; uint8_t event; } win;
     uint8_t bytes[56];
 } Event;
 _Static_assert(sizeof(Event) == 56 && offsetof(Event, key.scancode) == 16 &&
+               offsetof(Event, key.modifiers) == 24 &&
                sizeof(Spec) == 32 && offsetof(Spec, callback) == 16, "unexpected SDL ABI");
 
 #define API(X) \
@@ -105,7 +111,7 @@ int fw_present(const U *pixels, size_t count) {
 }
 
 // Return one edge at a time. SDL scancodes occupy 1..511. Releases are negative.
-int fw_poll(void) {
+static int poll_edge(int plain) {
     if (!window) return 0;
     Event e;
     while (PollEvent(&e)) {
@@ -118,12 +124,18 @@ int fw_poll(void) {
                 case 3: case 6: return 515; // exposed or size changed
             }
         }
+        // Use the modifiers at the time of the press. Preserve releases
+        // even if a shortcut modifier went down while the key was held.
+        if (plain && e.type == 0x300 && (e.key.modifiers & 0x0fc0)) continue; // Ctrl, Alt or GUI
         if ((e.type == 0x300 || e.type == 0x301) && !e.key.repeat &&
             e.key.scancode > 0 && e.key.scancode < 512)
             return e.type == 0x300 ? e.key.scancode : -e.key.scancode;
     }
     return 0;
 }
+
+int fw_poll(void) { return poll_edge(0); }
+int fw_poll_game(void) { return poll_edge(1); }
 
 int fw_key(int scan) {
     Event e = {0};

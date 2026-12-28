@@ -42,6 +42,27 @@ static void events(void) {
     assert(fw_poll() == 513 && fw_poll() == 512);
     assert(fw_poll() == 515 && fw_poll() == 514);
     assert(fw_poll() == 0);
+
+    // Never reset a voyage on Ctrl+R. A later plain press still counts.
+    for (U mod = 0x40; mod <= 0x800; mod <<= 1) {
+        Event chord = {.key = {.type = 0x300, .scancode = 21, .modifiers = (uint16_t)mod}};
+        assert(PushEvent(&chord) == 1);
+        assert(fw_poll() == 21); // Raw input remains available.
+        while (fw_poll()) {}
+        assert(PushEvent(&chord) == 1);
+        chord.key.type = 0x301;
+        assert(PushEvent(&chord) == 1);
+        assert(fw_poll_game() == -21);
+        assert(fw_poll_game() == 0);
+    }
+    Event focus = {.win = {.type = 0x200, .event = 13}};
+    assert(PushEvent(&focus) == 1);
+    focus.win.event = 12;
+    assert(PushEvent(&focus) == 1);
+    Event shift_w = {.key = {.type = 0x300, .scancode = 26, .modifiers = 1}};
+    assert(PushEvent(&shift_w) == 1 && fw_key(21) == 1);
+    assert(fw_poll_game() == 513 && fw_poll_game() == 512);
+    assert(fw_poll_game() == 26 && fw_poll_game() == 21 && fw_poll_game() == 0);
 }
 
 // Read the completed software back buffer just before SDL presents it.
