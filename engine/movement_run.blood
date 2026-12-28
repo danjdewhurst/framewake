@@ -1,0 +1,81 @@
+namespace framewake
+
+@derive(Copy, Eq)
+pub struct MovementPose { pub at: Vec2, pub control: Controller }
+
+/// Input and trace i describe the step from pose i to pose i + 1.
+@derive(Eq)
+pub struct MovementRun {
+    priv inputs: Vec<Buttons>
+    priv poses: Vec<MovementPose>
+    priv traces: Vec<MovementTrace>
+}
+
+pub fn MovementRun.inputs(run: MovementRun) -> [Buttons] { run.inputs.view_of() }
+pub fn MovementRun.poses(run: MovementRun) -> [MovementPose] { run.poses.view_of() }
+pub fn MovementRun.traces(run: MovementRun) -> [MovementTrace] { run.traces.view_of() }
+
+/// Record up to 36,000 ticks offline. Sample contacts once on this terrain,
+/// then carry them through each step, including upward crossings of ledges.
+pub fn MovementRun.record(map: TileMap, start: Vec2, size: Vec2, rules: Movement,
+                          inputs: [Buttons]) -> Option<MovementRun> {
+    if inputs.len > 36000 || !valid_movement(rules) { return .None }
+    let control = Controller.start_tiles(start, size, map)?
+    let world = World.new(1)
+    let runner = world.spawn(start, .Some(Vec2 {}))?
+    let tape = inputs.to_vec()
+    let poses: Vec<MovementPose> = Vec.with_capacity(inputs.len + 1)
+    let traces: Vec<MovementTrace> = Vec.with_capacity(inputs.len)
+    poses.push(MovementPose { at: start, control })
+    for buttons in tape {
+        let at = world.position(runner)?
+        let next = control.resolve_tiles(at, size, map, rules, buttons)?
+        let trace = control.trace_tiles(at, size, map, rules, buttons)?
+        let jump: JumpSource = if !next.jumped { .None } else if buttons.jump { .Press } else { .Buffer }
+        if trace.next != next || trace.jump != jump { return .None }
+        if !world.set_velocity(runner, .Some(next.motion.velocity)) { return .None }
+        world.step()
+        let after = world.position(runner)?
+        if after != at.plus(trace.next.motion.velocity) { return .None }
+        control = next
+        poses.push(MovementPose { at: after, control })
+        traces.push(trace)
+    }
+    .Some(MovementRun { inputs: move tape, poses: move poses, traces: move traces })
+}
+
+/// Field order for the first difference, including contacts and jump windows.
+@derive(Copy, Eq)
+pub enum MovementField {
+    PositionX, PositionY, VelocityX, VelocityY, Grounded, Ceiling, Wall,
+    Jumped, Grace, Pending
+}
+
+pub fn MovementPose.difference(a: MovementPose, b: MovementPose) -> Option<MovementField> {
+    if a.at.x != b.at.x { return .Some(.PositionX) }
+    if a.at.y != b.at.y { return .Some(.PositionY) }
+    let x = a.control.motion
+    let y = b.control.motion
+    if x.velocity.x != y.velocity.x { return .Some(.VelocityX) }
+    if x.velocity.y != y.velocity.y { return .Some(.VelocityY) }
+    if x.grounded != y.grounded { return .Some(.Grounded) }
+    if x.ceiling != y.ceiling { return .Some(.Ceiling) }
+    if x.wall != y.wall { return .Some(.Wall) }
+    if a.control.jumped != b.control.jumped { return .Some(.Jumped) }
+    if a.control.grace != b.control.grace { return .Some(.Grace) }
+    if a.control.pending != b.control.pending { return .Some(.Pending) }
+    .None
+}
+
+/// Compare full poses over the common prefix. Different inputs and traces
+/// can produce the same poses. Run equality also checks those sequences.
+pub fn MovementRun.compare(a: MovementRun, b: MovementRun) -> ReplayReport<MovementField> {
+    // Every recorded run has a spawn pose and at most 36,000 inputs.
+    let .Some(scan) = ReplayComparison.new<MovementField>(a.inputs.len(), b.inputs.len())
+        else { assert false }
+    for i in 0u64..=scan.common_through() {
+        assert scan.observe(i, a.poses[i].difference(b.poses[i]))
+    }
+    let .Some(report) = scan.report() else { assert false }
+    report
+}

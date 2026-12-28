@@ -309,6 +309,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Digital actions](docs/actions.md) | Bind several keys to one action. Keep short taps until the next tick and track held keys across frames. |
 | [Recorded buttons](docs/buttons.md) | Move a jump, append a tick or trim a recording. Replay the edited copy and keep the original intact. |
 | [Replay comparison](docs/compare.md) | Check each shared boundary, find the first changed field and count differences even if the runs later agree. |
+| [Movement runs](docs/movement.md#compare-two-runs-on-a-tile-map) | Replay a tape on two tile maps or with different rules. Find the first field that changed and count all differing poses. |
 | [Movement traces](docs/movement.md) | Inspect one controller decision. Check the jump source, ground contact and motion before and after collisions. |
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
 | [Game components](docs/components.md) | Attach values to entities. Visit live owners in slot order, validate a store and compare it with a branch. |

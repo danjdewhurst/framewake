@@ -61,11 +61,14 @@ priv fn overlap(x: i32, width: i32, ledge: Option<framewake.Ledge>) -> i32 {
     if right > left { right - left } else { 0 }
 }
 
-priv fn lane(run: Run, inputs: [framewake.Buttons], size: framewake.Vec2,
+priv fn lane(run: framewake.MovementRun, size: framewake.Vec2,
              ledge: Option<framewake.Ledge>) -> Lane {
-    let boundaries: Vec<Boundary> = Vec.with_capacity(run.poses.len())
-    for i in 0u64..run.poses.len() {
-        let pose = run.poses[i]
+    let inputs = run.inputs()
+    let poses = run.poses()
+    let traces = run.traces()
+    let boundaries: Vec<Boundary> = Vec.with_capacity(poses.len)
+    for i in 0u64..poses.len {
+        let pose = poses[i]
         let motion = pose.control.motion
         boundaries.push(Boundary {
             boundary: i, x: pose.at.x, y: pose.at.y, velocity: vector(motion.velocity)
@@ -75,9 +78,9 @@ priv fn lane(run: Run, inputs: [framewake.Buttons], size: framewake.Vec2,
             overlap: overlap(pose.at.x, size.x, ledge)
         })
     }
-    let ticks: Vec<Tick> = Vec.with_capacity(inputs.len())
-    for i in 0u64..inputs.len() {
-        let trace = run.traces[i]
+    let ticks: Vec<Tick> = Vec.with_capacity(inputs.len)
+    for i in 0u64..inputs.len {
+        let trace = traces[i]
         let support = match trace.support {
             .Ground => "ground", .Grace => "grace", .Unsupported => "unsupported"
         }
@@ -104,7 +107,7 @@ pub fn compare(width: i32, press: u64) -> Option<str> {
         size: vector(e.size), floor: move floor
         ledge: Platform { x: e.ledge.position.x, y: e.ledge.position.y, width }
         press, first_difference: e.first_difference
-        original: lane(e.original, e.inputs, e.size, .None)
-        trial: lane(e.trial, e.inputs, e.size, .Some(e.ledge))
+        original: lane(e.original, e.size, .None)
+        trial: lane(e.trial, e.size, .Some(e.ledge))
     }))
 }

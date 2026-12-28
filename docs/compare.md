@@ -3,7 +3,9 @@
 Use [ReplayComparison](../engine/compare.blood) when the game owns the
 state or decides which fields matter. For two engine worlds recorded in
 timelines, [Timeline.compare](../engine/timeline.blood) already finds the
-first difference in a requested interval.
+first difference in a requested interval. For a single platform body,
+[MovementRun.compare](movement.md#compare-two-runs-on-a-tile-map) checks
+position and the full controller at every shared boundary.
 
 Pass the last boundary of each run to `ReplayComparison.new<Field>`.
 Boundary zero is the initial state. Two ends of `u64.MAX` would require
