@@ -1,6 +1,6 @@
 Package {
     name: "demo"
     entry: "demo.main"
-    deps: [Dep { name: "framewake" }, Dep { name: "mote" }]
-    caps: [.Stdio]
+    deps: [Dep { name: "framewake" }, Dep { name: "mote" }, Dep { name: "motetape" }]
+    caps: [.Env, .Fs, .Stdio]
 }
