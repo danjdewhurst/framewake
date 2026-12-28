@@ -1,0 +1,7 @@
+Package {
+    name: "assets3d"
+    toolchain: "0.0.25"
+    deps: []
+    caps: []
+    ffi: Ffi { symbols: ["asset_*"] }
+}

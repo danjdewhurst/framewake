@@ -1,0 +1,139 @@
+namespace assets3d
+
+// FWA1 words. IDs and offsets are positive signed integers on both hosts.
+priv const FIRST: u64 = 1035
+priv const MAX_WORDS: u64 = 47037
+
+priv fn valid_transform(m: [i32]) -> bool {
+    for v in m { if v < -320000 || v > 320000 { return false } }
+    // Six products of three bounded coefficients fit i64.
+    let det = m[0].to_i64()*(m[5].to_i64()*m[10].to_i64()-m[6].to_i64()*m[9].to_i64())
+            - m[1].to_i64()*(m[4].to_i64()*m[10].to_i64()-m[6].to_i64()*m[8].to_i64())
+            + m[2].to_i64()*(m[4].to_i64()*m[9].to_i64()-m[5].to_i64()*m[8].to_i64())
+    det.abs() >= 1000000
+}
+
+priv fn has_area(p: [i32], base: u64, tri: [i32]) -> bool {
+    let a = base+8*tri[0].to_u64()
+    let b = base+8*tri[1].to_u64()
+    let c = base+8*tri[2].to_u64()
+    for i in 0u64..3 {
+        let j = (i+1)%3
+        if (p[b+i]-p[a+i]).to_i64()*(p[c+j]-p[a+j]).to_i64() !=
+           (p[b+j]-p[a+j]).to_i64()*(p[c+i]-p[a+i]).to_i64() { return true }
+    }
+    false
+}
+
+@export("asset_validate")
+pub fn validate(p: [i32]) -> i32 {
+    if p.len() < FIRST || p.len() > MAX_WORDS || p[0] != 0x31415746 ||
+       p[1] != p.len().to_i32() { return 1 }
+    if p[2] <= 0 { return 2 }
+    for j in 3u64..6 {
+        if p[j] < -1800000 || p[j+3] > 1800000 || p[j] >= p[j+3] { return 2 }
+    }
+    if p[9] < 1 || p[9] > 63 || p[10] < 1 || p[10] > 16 ||
+       p.len() < FIRST+14*p[9].to_u64() { return 3 }
+    for rgb in p[11..FIRST] { if rgb < 0 || rgb > 0xffffff { return 4 } }
+
+    let at = FIRST+14*p[9].to_u64()
+    let previous = 0i32
+    let count = 0i32
+    let triangles = 0i32
+    // A new reference must point exactly at the next complete mesh.
+    for j in 0u64..p[9].to_u64() {
+        let i = FIRST+14*j
+        if p[i] <= previous || p[i] == p[2] { return 5 }
+        previous = p[i]
+        if !valid_transform(p[i+2..i+14]) { return 6 }
+        if p[i+1] != at.to_i32() {
+            let known = for k in 0u64..j {
+                if p[FIRST+14*k+1] == p[i+1] { break true }
+            } else { false }
+            if !known { return 7 }
+            triangles += p[p[i+1].to_u64()+1]/3
+            continue
+        }
+        count += 1
+        if at+4 > p.len() || p[at] < 3 || p[at] > 256 ||
+           p[at+1] < 3 || p[at+1] > 768 || p[at+1]%3 != 0 { return 8 }
+        if p[at+2] < 0 || p[at+2] > 0xffffff || (p[at+3] != 0 && p[at+3] != 1) { return 4 }
+        let vertices = p[at]
+        let indices = p[at+1].to_u64()
+        triangles += p[at+1]/3
+        at += 4
+        if at + 8*vertices.to_u64()+indices > p.len() { return 8 }
+        let base = at
+        for _ in 0..vertices {
+            for v in p[at..at+3] { if v < -160000 || v > 160000 { return 9 } }
+            let n = 0i32
+            for v in p[at+3..at+6] {
+                if v < -10000 || v > 10000 { return 9 }
+                n += v*v
+            }
+            if n < 99800000 || n > 100200000 { return 9 }
+            for v in p[at+6..at+8] { if v < 0 || v > 10000 { return 9 } }
+            at += 8
+        }
+        for _ in 0u64..indices/3 {
+            for index in p[at..at+3] { if index < 0 || index >= vertices { return 10 } }
+            if !has_area(p,base,p[at..at+3]) { return 10 }
+            at += 3
+        }
+    }
+    if triangles > 256 { return 15 }
+    if count != p[10] || at != p.len() { return 11 }
+    0
+}
+
+// The caller owns two disjoint buffers. Only zeroed storage denotes initial load.
+// A trial starts with empty storage, keeping the original run and its collision box intact.
+@export("asset_replace")
+pub fn replace(mut live: [i32], candidate: [i32]) -> i32 {
+    let error = validate(candidate)
+    if error != 0 { return error }
+    if live.len() < candidate.len() { return 12 }
+    if live[1] == 0 {
+        for word in live { if word != 0 { return 13 } }
+    } else {
+        if live[1] < 0 || live[1].to_u64() > live.len() || validate(live[..live[1].to_u64()]) != 0 { return 13 }
+        // Both tables are strictly sorted by ID. Mesh offsets can change.
+        if live[9] != candidate[9] { return 5 }
+        for j in 0u64..live[9].to_u64() {
+            let i = FIRST+14*j
+            if live[i] != candidate[i] { return 5 }
+        }
+        for i in 2u64..9 { if live[i] != candidate[i] { return 14 } }
+    }
+    for i in 0u64..candidate.len() { live[i] = candidate[i] }
+    0
+}
+
+// Synthetic falling point at x=z=0. State is tick, y, vertical speed and support ID.
+// Only the seven validated collision words may affect this headless workload.
+@export("asset_step")
+pub fn step(p: [i32], mut state: [i32]) -> bool {
+    if p.len() < 9 || state.len() != 4 || state[0] < 0 || state[0] >= 600 ||
+       state[1] < -100000000 || state[1] > 100000000 ||
+       state[2] < -1000000 || state[2] > 1000000 { return false }
+    state[0] += 1
+    state[2] -= 100
+    state[3] = 0
+    if p[3] <= 0 && p[6] >= 0 && p[5] <= 0 && p[8] >= 0 &&
+       state[1] >= p[7] && state[1]+state[2] <= p[7] {
+        state[1] = p[7]
+        state[2] = 0
+        state[3] = p[2]
+    } else { state[1] += state[2] }
+    true
+}
+
+@export("asset_counts")
+pub fn counters(mut out: [u64]) {
+    if out.len() == 3 {
+        out[0] = std.perf.heap_allocs()
+        out[1] = std.perf.heap_bytes()
+        out[2] = std.perf.buffer_copies()
+    }
+}

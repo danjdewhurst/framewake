@@ -1,0 +1,163 @@
+namespace assets3d
+
+priv fn fixture() -> Vec<i32> {
+    let p = Vec.filled(1080,0i32)
+    p[0] = 0x31415746
+    p[1] = 1080
+    p[2] = 90
+    p[3] = -10
+    p[4] = -10
+    p[5] = -10
+    p[6] = 10
+    p[8] = 10
+    p[9] = 1
+    p[10] = 1
+    p[1035] = 10
+    p[1036] = 1049
+    for i in 0u64..3 {
+        p[1037+5*i] = 10000
+        p[1053+8*i+4] = 10000
+        p[1077+i] = i.to_i32()
+    }
+    p[1049] = 3
+    p[1050] = 3
+    p[1061] = 10000
+    p[1071] = 10000
+    move p
+}
+
+test "all truncated candidates and bad final indices leave every live word intact" {
+    let p = fixture()
+    let live = Vec.filled(1080,0i32)
+    assert replace(mut live,p) == 0
+    for n in 0u64..p.len() {
+        assert replace(mut live,p[..n]) != 0
+        assert live == p
+    }
+    let bad = fixture()
+    bad[1079] = 3
+    assert replace(mut live,bad) == 10 && live == p
+    assert replace(mut live[..1079],p) == 12 && live == p
+}
+
+test "only a fresh trial can change collision" {
+    let original = fixture()
+    let live = fixture()
+    let candidate = fixture()
+    candidate[1061] = 20000
+    let a = [0i32,36000,0,0]
+    let b = [0i32,36000,0,0]
+    for tick in 1..601 {
+        if tick == 13 { assert replace(mut live,candidate) == 0 }
+        assert step(original,mut a) && step(live,mut b)
+        assert a == b && a[0] == tick.to_i32()
+    }
+    assert a == [600i32,0,0,90]
+    candidate[7] = 9000
+    assert replace(mut live,candidate) == 14 && live[7] == 0
+    let trial = Vec.filled(1080,0i32)
+    assert replace(mut trial,candidate) == 0
+    let c = [0i32,36000,0,0]
+    for _ in 0..600 { assert step(trial,mut c) }
+    assert c == [600i32,9000,0,90]
+}
+
+test "capacity and hostile signed fields fail closed" {
+    let p = fixture()
+    for i in [1u64,2,3,7,9,10,11,1035,1036,1037,1049,1050,1051,1052,1053,1056,1060,1079] {
+        let saved = p[i]
+        p[i] = std.i32.MIN
+        assert validate(p) != 0
+        p[i] = saved
+    }
+    assert validate(p) == 0
+    p[1061] = 0
+    assert validate(p) == 10
+    p[1037] = 0
+    assert validate(p) == 6
+    let huge = Vec.filled(47038,0i32)
+    assert validate(huge) == 1
+}
+
+test "only entirely zeroed storage permits initial load" {
+    let candidate = fixture()
+    let live = Vec.filled(1094,0i32)
+    for i in [0u64,9,1079,1093] {
+        live[i] = 1
+        let before = live.clone()
+        assert replace(mut live,candidate) == 13 && live == before
+        live[i] = 0
+    }
+    assert replace(mut live,candidate) == 0
+    for length in [0i32,-1,1,1079,1095] {
+        live[1] = length
+        let before = live.clone()
+        assert replace(mut live,candidate) == 13 && live == before
+    }
+    live[1] = 1080
+    for i in [9u64,1079] {
+        live[i] = 0
+        let before = live.clone()
+        assert replace(mut live,candidate) == 13 && live == before
+        live[i] = candidate[i]
+    }
+}
+
+priv fn two_draws() -> Vec<i32> {
+    let single = fixture()
+    let pair = Vec.filled(1094,0i32)
+    for i in 0u64..1049 { pair[i] = single[i] }
+    // Both draws reference the same mesh after the enlarged draw table.
+    for i in 1035u64..1080 { pair[i+14] = single[i] }
+    pair[1] = 1094
+    pair[9] = 2
+    pair[1036] = 1063
+    pair[1049] = 20
+    pair[1050] = 1063
+    move pair
+}
+
+test "replacement preserves every authored draw ID and the complete live buffer on failure" {
+    let single = fixture()
+    let pair = two_draws()
+    assert validate(single) == 0 && validate(pair) == 0
+    let live = Vec.filled(1094,0i32)
+    assert replace(mut live,single) == 0
+    live[1093] = 123
+    let before = live.clone()
+    assert replace(mut live,pair) == 5 && live == before
+
+    let current = two_draws()
+    assert replace(mut current,single) == 5 && current == pair
+    let edit = two_draws()
+    edit[1049] = 21
+    assert validate(edit) == 0
+    assert replace(mut current,edit) == 5 && current == pair
+    edit[7] = 9000
+    assert validate(edit) == 0
+    assert replace(mut current,edit) == 5 && current == pair
+    edit[1049] = 20
+    assert replace(mut current,edit) == 14 && current == pair
+    edit[7] = 0
+    edit[1075] = 20000
+    assert replace(mut current,edit) == 0 && current == edit
+}
+
+test "interpolate light across a smooth face regardless of its first corner" {
+    let p = fixture()
+    p[1051] = 200
+    // One up-facing normal and two horizontal normals on a red triangle.
+    for i in 1u64..3 {
+        p[1053+8*i+3] = 10000
+        p[1053+8*i+4] = 0
+    }
+    let image = Vec.filled(640*448,0u32)
+    let depth = Vec.filled(640*448,0.0f64)
+    for first in 0u64..3 {
+        for i in 0u64..3 { p[1077+i] = ((first+i)%3).to_i32() }
+        assert view_pack(p,mut image,mut depth)
+        // Brightness falls from 1.0 at corner 0 to 0.64 on the far edge.
+        assert image[238*640+321] == 0xff0000bd
+        assert image[249*640+329] == 0xff000098
+    }
+}
