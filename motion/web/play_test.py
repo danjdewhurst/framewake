@@ -296,6 +296,8 @@ def from_lab(page, source, lab):
 
 
 def main():
+    if not __debug__:
+        raise SystemExit("Motion checks need assertions. Run with python3 -E and without -O.")
     source = Path(sys.argv[1]).resolve().as_uri()
     native = Path(sys.argv[2]).resolve()
     with TemporaryDirectory() as tmp, sync_playwright() as pw:

@@ -40,13 +40,12 @@ directory.
 ```sh
 mkdir target/motion-check
 tar -xzf target/downloads/framewake-linux-x86_64.tar.gz -C target/motion-check
-python3 motion/web/play_test.py target/downloads/motion.html \
+python3 -E motion/web/play_test.py target/downloads/motion.html \
   target/motion-check/framewake-linux-x86_64/motion target/downloads/ledges.html
 ```
 
-See the
-[Linux quick start](linux.md) for the games and sample files. The builder
-creates no tag and publishes nothing.
+See the [Linux quick start](linux.md) for the games and sample files.
+The builder creates no tag and publishes nothing.
 
 The Linux archive includes `motion` and its sample `fall.fwmr`. The builder
 runs `./motion --record fall.fwmr` in the package directory. It embeds that
