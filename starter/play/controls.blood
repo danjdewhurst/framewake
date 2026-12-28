@@ -1,0 +1,89 @@
+namespace play
+
+priv const UP: u64 = 1
+priv const DOWN: u64 = 2
+
+struct Player {
+    flight: game.Session
+    mode: Mode
+    actions: framewake.Actions
+    bindings: Vec<framewake.Binding>
+    clock: framewake.Clock = framewake.Clock {}
+    focused: bool = true
+    paused: bool = false
+    quit: bool = false
+    redraw: bool = true
+    rebase: bool = true
+}
+
+fn Player.new(move flight: game.Session, mode: Mode) -> Player {
+    Player {
+        flight: move flight, mode, paused: mode == .Resume
+        actions: framewake.Actions.new()
+        bindings: [
+            framewake.Binding { source: 82, mask: UP }, framewake.Binding { source: 26, mask: UP },
+            framewake.Binding { source: 81, mask: DOWN }, framewake.Binding { source: 22, mask: DOWN }
+        ]
+    }
+}
+
+fn Player.playback(p: Player) -> bool { p.mode == .Demo || p.mode == .Replay }
+
+fn Player.stopped(p: Player) -> bool { p.paused || !p.focused }
+
+fn Player.finished(p: Player) -> bool {
+    p.flight.current().status() != .Playing ||
+        (p.playback() && p.flight.current().ticks() == p.flight.end())
+}
+
+// Apply commands in poll order, including commands and taps in the same frame.
+fn Player.event(mut p: Player, scan: i32) -> bool {
+    if scan == 41 || scan == 514 { p.quit = true; return true }
+    if scan == 515 { p.redraw = true; return true }
+    if scan == 512 || scan == 513 {
+        if p.focused == (scan == 512) { return true }
+        p.focused = scan == 512
+    } else if !p.focused { return true }
+    else if scan == 19 { p.paused = !p.paused } // P
+    else if p.playback() { return true }
+    else if scan == 29 || scan == 27 || scan == 21 {
+        if scan == 29 { // Z
+            let tick = p.flight.current().ticks()
+            if !p.flight.seek(tick - std.num.min(tick, 60)) { return false }
+        } else if scan == 27 { // X
+            if !p.flight.has_spare() { return true }
+            if !p.flight.swap() { return false }
+        } else { // R
+            let .Some(fresh) = game.Session.new() else { return false }
+            p.flight = move fresh
+        }
+        p.paused = scan != 21
+        p.clock = framewake.Clock {}
+    } else {
+        if !p.paused { p.actions.event(p.bindings, std.i32.abs(scan), scan > 0) }
+        return true
+    }
+    p.actions.reset()
+    p.rebase = true
+    p.redraw = true
+    true
+}
+
+// Ignore wall time across pause boundaries. Keep any earlier catch-up debt.
+fn Player.due(mut p: Player, elapsed_ms: u64) -> u64 {
+    let elapsed = if p.rebase { 0u64 } else { elapsed_ms * 1_000_000 }
+    p.rebase = false
+    if p.stopped() || p.finished() { return 0 }
+    if p.mode == .Smoke { return 1 }
+    p.clock.advance(elapsed, 4)
+}
+
+fn Player.tick(mut p: Player) -> bool {
+    if p.stopped() || p.finished() { return false }
+    p.redraw = true
+    if p.playback() { return p.flight.replay_one() }
+    let frame = p.actions.consume()
+    // A complete press and release between ticks still moves once.
+    let keys = frame.held | frame.pressed
+    p.flight.step(game.Input { up: (keys & UP) != 0, down: (keys & DOWN) != 0 })
+}

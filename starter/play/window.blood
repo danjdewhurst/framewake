@@ -1,0 +1,79 @@
+namespace play
+
+fn pump(mut mixer: sound.Mixer, mut block: [i16]) -> bool needs { desktop.Host } {
+    // Two 800-frame stereo blocks cover about 33 ms at 48 kHz.
+    for _ in 0..2 {
+        if desktop.Host.queued() >= 2*3200 { break }
+        if !mixer.mix(mut block) || desktop.Host.queue(block) != 0 { return false }
+    }
+    true
+}
+
+fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
+    let device = desktop.Host.open(c"Firefly", game.WIDTH, game.HEIGHT)
+    if device < 0 { return 1 }
+    defer desktop.Host.close()
+    let audio = device == 1
+    let clips = scene.clips()
+    let mixer = sound.Mixer.new(clips, 4)
+    let block = Vec.filled<i16>(1600, 0)
+    let pixels = Vec.filled<u32>((game.WIDTH*game.HEIGHT).to_u64(), 0)
+    let previous = desktop.Host.now()
+    let end = 0u64
+    // Tap W, restart, fly up and down, rewind, resume, branch, swap and quit.
+    let smoke = p.mode == .Smoke
+    let script = [26i32, 21, 82, 22, 29, 19, 22, 27, 41]
+    let index = 0u64
+    loop {
+        if smoke {
+            if index >= script.len() { return 1 }
+            let key = script[index]
+            if desktop.Host.key(key) != 1 || desktop.Host.key(-key) != 1 { return 1 }
+            index += 1
+        }
+        loop {
+            let scan = desktop.Host.poll_game()
+            if scan == 0 { break }
+            if !p.event(scan) { return 1 }
+            if p.quit {
+                if smoke && (index != script.len() || !p.paused || !p.flight.has_spare() ||
+                    p.flight.encode() != r#"{"firefly":1,"inputs":".UD"}"#) { return 1 }
+                return 0
+            }
+        }
+        let now = desktop.Host.now()
+        if p.rebase && audio {
+            desktop.Host.clear()
+            mixer = sound.Mixer.new(clips, 4)
+            desktop.Host.pause(if p.stopped() { 1 } else { 0 })
+        }
+        let count = p.due(now - previous)
+        previous = now
+        for _ in 0..count {
+            let score = p.flight.current().score()
+            if !p.tick() { return 1 }
+            let g = p.flight.current()
+            if audio && g.score() > score { let _ = mixer.play(0, 256, 0) }
+            if audio && g.status() == .Lost { let _ = mixer.play(1, 256, 0) }
+            if audio && g.status() == .Won { let _ = mixer.play(2, 256, 0) }
+            if p.finished() { break }
+        }
+        if audio && !p.stopped() && !pump(mut mixer, mut block) {
+            desktop.Host.pause(1)
+            desktop.Host.clear()
+            audio = false
+            std.sys.Stdio.eprintln("Audio queue failed. Continuing without sound.")
+        }
+        if p.redraw {
+            if !scene.paint(p.flight.current(), mut pixels, p.stopped(), p.flight.has_spare()) ||
+                desktop.Host.present(pixels) != 0 { return 1 }
+            p.redraw = false
+        }
+        // Let the final sound play. Live flights stay open for rewind or restart.
+        if p.playback() && p.finished() {
+            if end == 0 { end = now + 750 }
+            if now >= end { return 0 }
+        }
+        if !smoke { desktop.Host.delay(if p.stopped() || p.finished() { 10 } else { 2 }) }
+    }
+}
