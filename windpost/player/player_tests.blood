@@ -183,3 +183,47 @@ test "snapshot validates the cursor and renders exactly the same paused frame wi
         assert pixels == image.pixels
     }
 }
+
+test "an automatic pause leaves the final jump or stamp cue available to the mixer" {
+    provide { std.sys.MemFs } {
+        let clips = postscene.clips()
+        let block = Vec.filled<i16>(1600, 0)
+        for id in 0u64..2 {
+            let .Some(map) = windpost.generate(42) else { assert false; return }
+            if id == 1 { assert map.set(framewake.Vec2 { x: 4, y: 9 }, framewake.Tile { frame: 5 }) }
+            std.sys.Fs.write("/route", map.serialize())?
+            let .Some(p) = prepare(Options { map: "/route" }) else { assert false; return }
+            assert p.event(7) && p.due(0) == 0
+            if id == 0 { assert p.event(44) } else { for _ in 0..3 { assert p.tick() } }
+            assert p.tick() && p.event(54) && p.event(19)
+            assert p.due(1000) == 0 && p.due(17) == 1 && p.tick()
+            assert p.paused && !p.rebase && p.due(123) == 0 && p.can_pause() && p.can_take()
+            assert postscene.cues(p.run(), p.cursor) == (1u32 << id.to_u32())
+            let mixer = sound.Mixer.new(clips, 1)
+            assert mixer.play(id, 256, 0).is_some()
+            let cursor = 0u64
+            while mixer.playing() {
+                assert cursor < clips[id].len() && mixer.mix(mut block)
+                for j in 0u64..800 {
+                    if cursor == clips[id].len() { break }
+                    assert block[2*j] == clips[id][cursor]
+                    cursor += 1
+                }
+            }
+            assert cursor == clips[id].len() && p.event(54) && p.rebase
+        }
+    }
+}
+
+test "a running file end permits takeover only and a terminal end permits neither action" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/keys", "2")?
+        let .Some(file) = prepare(Options { mode: .Replay, tape: "/keys", start: .Some(1) }) else { assert false; return }
+        assert file.paused && !file.can_pause() && file.can_take()
+        assert file.event(19) && file.paused && file.event(23) && file.ready
+        let .Some(done) = prepare(Options { mode: .Demo, start: .Some(583) }) else { assert false; return }
+        assert !done.can_pause() && !done.can_take()
+        assert done.event(19) && done.event(23) && done.paused && done.playback && !done.branched
+        assert done.event(54) && done.can_pause() && done.can_take()
+    }
+}

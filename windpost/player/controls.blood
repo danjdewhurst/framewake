@@ -59,6 +59,9 @@ fn Player.finished(p: Player) -> bool {
 
 fn Player.stopped(p: Player) -> bool { p.ready || p.paused || !p.focused || p.finished() }
 
+fn Player.can_pause(p: Player) -> bool { !p.ready && !p.finished() }
+fn Player.can_take(p: Player) -> bool { (p.playback || p.paused) && p.pose().status == .Running }
+
 // The first retry of a live game freezes that entire attempt. Subsequent
 // retries replace the trial only. A file or demo is already the original.
 priv fn Player.branch(mut p: Player) -> bool {
@@ -110,9 +113,9 @@ fn Player.event(mut p: Player, scan: i32) -> bool {
         p.paused = false
         p.cursor = 0
         p.clock = framewake.Clock {}
-    } else if scan == 23 && (p.playback || p.paused) && p.pose().status == .Running { // T
+    } else if scan == 23 && p.can_take() { // T
         if !p.branch() { return false }
-    } else if scan == 19 && !p.ready && !p.finished() { p.paused = !p.paused }
+    } else if scan == 19 && p.can_pause() { p.paused = !p.paused }
     else {
         if p.playback || p.paused || p.finished() || p.cursor < p.run().end() { return true }
         p.actions.event(p.bindings, std.i32.abs(scan), scan > 0)
@@ -142,11 +145,10 @@ fn Player.tick(mut p: Player) -> bool {
     let replaying = p.cursor < p.run().end()
     if !replaying && !p.take.step() { return false }
     p.cursor += 1
-    // Replaying a latest take stops at its last recorded pose. A pause
-    // leaves the developer in control of whether to append any input.
+    // At the end of a live recording pause the simulation only. Setting
+    // rebase here would also erase the last tick's sound on the next frame.
     if replaying && !p.playback && p.cursor == p.run().end() && !p.finished() {
         p.paused = true
-        p.rebase = true
         p.clock = framewake.Clock {}
     }
     p.redraw = true

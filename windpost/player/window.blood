@@ -2,13 +2,13 @@ namespace postplay
 
 priv fn title(p: Player) needs { desktop.Host } {
     if !p.focused { desktop.Host.title(c"Windpost | Paused while away") }
-    else if p.paused && p.branched { desktop.Host.title(c"Windpost | Paused | ,/. step | V swap | G ghost | T take control | P resume") }
-    else if p.paused { desktop.Host.title(c"Windpost | Paused | ,/. step | T take control | P resume | R restart") }
     else if p.ready { desktop.Host.title(c"Windpost | Ready | A/D or arrows to move | Space to jump | Esc exit") }
     else if p.pose().status == .Delivered { desktop.Host.title(c"Windpost | Delivered! | Z rewind | R restart | Esc exit") }
     else if p.pose().status == .Fell { desktop.Host.title(c"Windpost | Fell | Z rewind | R restart | Esc exit") }
     else if p.pose().status == .Late { desktop.Host.title(c"Windpost | Out of time | Z rewind | R restart | Esc exit") }
-    else if p.finished() { desktop.Host.title(c"Windpost | Replay ended | T take control | R restart | Esc exit") }
+    else if !p.can_pause() && p.can_take() { desktop.Host.title(c"Windpost | Replay ended | T take control | R restart | Esc exit") }
+    else if p.paused && p.branched { desktop.Host.title(c"Windpost | Paused | ,/. step | V swap | G ghost | T take control | P resume") }
+    else if p.paused { desktop.Host.title(c"Windpost | Paused | ,/. step | T take control | P resume | R restart") }
     else if p.playback || p.cursor < p.run().end() { desktop.Host.title(c"Windpost | Replay | P pause | Z rewind | H boxes | R restart | Esc exit") }
     else { desktop.Host.title(c"Windpost | A/D move | Space jump | P pause | H boxes | R restart | Esc exit") }
 }
@@ -60,7 +60,7 @@ fn snapshot(p: Player) -> Option<Vec<u8>> {
 priv fn pump(mut mixer: sound.Mixer, mut block: [i16]) -> bool needs { desktop.Host } {
     // Two 800-frame stereo blocks cover about 33 ms at 48 kHz.
     for _ in 0..2 {
-        if desktop.Host.queued() >= 6400 { break }
+        if !mixer.playing() || desktop.Host.queued() >= 6400 { break }
         if !mixer.mix(mut block) || desktop.Host.queue(block) != 0 { return false }
     }
     true
@@ -122,7 +122,9 @@ fn window(mut p: Player) -> bool needs { desktop.Host, std.sys.Stdio } {
             }
             if p.stopped() { title(p); break }
         }
-        if audio && !p.paused && p.focused && !p.ready && !pump(mut mixer, mut block) {
+        // An explicit pause or seek cleared the mixer above. An automatic
+        // stop at the end of a take lets any remaining effect finish.
+        if audio && !pump(mut mixer, mut block) {
             if smoke { return false }
             desktop.Host.pause(1)
             desktop.Host.clear()
