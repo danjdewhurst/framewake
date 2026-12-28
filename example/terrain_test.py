@@ -1,0 +1,122 @@
+import json
+import struct
+import subprocess
+import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+
+def exercise(binary, root):
+    def run(*args, reject=False):
+        result = subprocess.run([binary, *map(str, args)], cwd=root, timeout=5,
+                                capture_output=True, text=True)
+        assert (result.returncode > 0 if reject else result.returncode == 0), result
+        return result.stderr if reject else result.stdout
+
+    def inspect(path, *boundary):
+        return json.loads(run("--inspect", path, *boundary))
+
+    def compare(a, b):
+        return json.loads(run("--compare", a, b))
+
+    assert run() == (
+        "Boundary 12 | original lost support | trial grounded\n"
+        "Tick 12 | same jump press | only the trial jumped\n"
+        "Boundary 20 | original y=55 | trial y=10\n"
+        "Undo and redo matched all 21 boundaries\n"
+    )
+    assert "--compare" in run("--help")
+    original = root / "original.fwmr"
+    trial = root / "trial.fwmr"
+    buffered = root / "buffered.fwmr"
+    run("--record", original)
+    data = original.read_bytes()
+    magic, version, map_size, ticks = struct.unpack_from("<4sIII", data)
+    assert (magic, version, ticks) == (b"FWMR", 1, 20)
+    poses = 52 + map_size + ticks
+    assert len(data) == poses + 25 * (ticks + 1)
+    assert data[52 + map_size:poses] == bytes([2] * 12 + [6] + [2] * 7)
+
+    end = inspect(original)
+    assert end["ticks"] == end["boundary"] == 20 and end["next"] is None
+    assert end["position"]["y"] == 55 and end["grounded"] is False
+    assert end["terrain"] == {
+        "columns": 10, "rows": 3, "cell": {"x": 8, "y": 8},
+        "origin": {"x": 0, "y": 0}, "frames": 1,
+    }
+    step = inspect(original, 11)["next"]
+    assert step["tick"] == 11 and step["support"] == "ground" and step["walked_off"] is True
+    edge = inspect(original, 12)
+    assert edge["boundary"] == 12 and edge["grounded"] is False and edge["grace"] == 0
+    press = edge["next"]
+    assert press["input"] == {"left": False, "right": True, "jump": True}
+    assert press["support"] == "unsupported" and press["jump"] == "none"
+    assert inspect(original, 13)["jumped"] is False
+
+    run("--retry", original, "grace", 1, trial)
+    saved = inspect(trial, 12)
+    assert saved["position"] == edge["position"] and saved["position"]["x"] == 32
+    assert saved["rules"]["grace"] == saved["grace"] == 1
+    assert saved["next"]["input"] == press["input"]
+    assert saved["next"]["support"] == "grace" and saved["next"]["jump"] == "press"
+    assert inspect(trial, 13)["jumped"] is True
+    assert saved["next"]["resolved"] == {"x": 2, "y": -3}
+    assert inspect(trial)["position"]["y"] == 10 and inspect(trial)["grounded"]
+    report = compare(original, trial)
+    assert report["common_through"] == 20 and report["unmatched_a"] == report["unmatched_b"] == 0
+    assert report["differences"] == {"first": 12, "last": 20, "field": "grace", "count": 9}
+
+    restored = root / "restored.fwmr"
+    run("--retry", trial, "grace", 0, restored)
+    assert restored.read_bytes() == data
+    report = compare(original, restored)
+    assert report["common_through"] == 20 and report["differences"] is None
+
+    run("--retry", original, "buffer", 4294967295, buffered)
+    waiting = inspect(buffered, 13)
+    assert waiting["rules"]["buffer"] == waiting["pending"] == 4294967295
+    assert waiting["jumped"] is False
+    shorter = root / "short.fwmr"
+    prefix = bytearray(data[:poses - 1] + data[poses:-25])
+    struct.pack_into("<I", prefix, 12, ticks - 1)
+    shorter.write_bytes(prefix)
+    report = compare(original, shorter)
+    assert report["common_through"] == 19 and report["differences"] is None
+    assert report["unmatched_a"] == 1 and report["unmatched_b"] == 0
+
+    bad = root / "bad.fwmr"
+    output = root / "unused.fwmr"
+    altered = bytearray(data)
+    altered[poses + 12 * 25] ^= 1
+    bad.write_bytes(altered)
+    error = run("--inspect", bad, 0, reject=True)
+    assert "boundary 12" in error and "position.x" in error, error
+    run("--compare", original, bad, reject=True)
+    run("--retry", bad, "grace", 1, output, reject=True)
+    altered[poses + ticks * 25 + 24] = 16
+    bad.write_bytes(altered)
+    assert "Invalid" in run("--inspect", bad, reject=True)
+    bad.write_bytes(data[:-1])
+    run("--inspect", bad, reject=True)
+    for invalid in ("NaN", -1, 21):
+        run("--inspect", original, invalid, reject=True)
+    run("--inspect", root, reject=True)
+    run("--record", output, "extra", reject=True)
+    run("--retry", "missing", "grace", 1, output, reject=True)
+    for rule, value in [("speed", 1), ("buffer", -1), ("grace", 4294967296)]:
+        run("--retry", original, rule, value, output, reject=True)
+    assert not output.exists()
+
+    link = root / "link"
+    link.symlink_to(output)
+    run("--retry", original, "grace", 1, link, reject=True)
+    assert link.is_symlink() and not output.exists()
+    run("--retry", original, "grace", 1, original, reject=True)
+    run("--record", bad, reject=True)
+    assert bad.read_bytes() == data[:-1] and original.read_bytes() == data
+
+
+if __name__ == "__main__":
+    binary, = sys.argv[1:]
+    with TemporaryDirectory() as directory:
+        exercise(Path(binary).resolve(), Path(directory))

@@ -123,6 +123,48 @@ one-way surface counts. This bounds the work of checking wide bodies
 and long sweeps. The table uses `8 × (columns + 1) × (rows + 1)` bytes,
 at most 1,048,592 bytes in addition to the run. It stays out of the file.
 
+## Inspect a saved fall from the command line
+
+Build the terrain example from a checkout with Blood 0.0.25. Choose unused
+output names. All four commands work without a display.
+
+```sh
+blood build flight.terrain.main --release -o target/motion
+target/motion --record fall.fwmr
+target/motion --inspect fall.fwmr 12
+target/motion --retry fall.fwmr grace 1 grace.fwmr
+target/motion --compare fall.fwmr grace.fwmr
+```
+
+The runner steps off the floor during tick 11. At boundary 12 both bodies
+are at (32, 11) and neither is grounded. The original has no time left to
+jump. Inspect the trial at the same boundary with
+`target/motion --inspect grace.fwmr 12`. Its `grace` is 1. The same press
+now sends the runner up three pixels. The first differing field is
+`grace` at boundary 12. The positions first differ at boundary 13.
+
+Run `target/motion --inspect grace.fwmr` for the last boundary. The runner
+lands at y = 10 instead of falling to y = 55. The final `next` is `null`.
+At earlier boundaries, `next` describes the input, support and jump
+decision for the outgoing tick. `requested` and `resolved` show its motion
+before and after collision handling.
+
+- `--record` saves the original 20 ticks of this example. You can also
+  inspect, retry and compare FWMR files made by your own game.
+- `--retry` replaces one of `grace` or `buffer` for the whole run. Use an
+  integer from 0 to 4294967295. It creates a separate file. If a write
+  fails after creation, discard the incomplete output.
+- `--compare` checks every shared pose from spawn through `common_through`.
+  `differences` gives the first boundary, its field, the last differing
+  boundary and the count. It is `null` if all shared poses match.
+  `unmatched_a` and `unmatched_b` count boundaries beyond that range.
+  Different controls, rules or maps can still produce matching poses.
+- Inspection and comparison write JSON to standard output. A valid
+  comparison succeeds even when poses differ. The tool verifies every
+  input file before reporting a result or creating an output. A replay
+  mismatch reports its boundary and field on standard error and exits
+  with a nonzero status. Even inspection at spawn checks the whole file.
+
 ## Jump through a ledge
 
 Run `blood run flight.ledges.main --release` from the repository root.
