@@ -1,0 +1,63 @@
+namespace windpost
+
+@derive(Copy, Eq, Show)
+pub enum Field {
+    PositionX, PositionY, VelocityX, VelocityY, Grounded, Ceiling, Wall,
+    Jumped, Grace, Buffer, Facing, Stamps, Status
+}
+
+@derive(Copy, Eq)
+pub enum Comparison {
+    Matched { through: u64 }
+    Diverged { boundary: u64, field: Field }
+}
+
+// Adding a stamp can change every subsequent bit index. Compare the
+// locations the bird actually collected, in row-major order.
+priv fn same_stamps(a: Run, left: u32, b: Run, right: u32) -> bool {
+    let x = left
+    let y = right
+    let i = 0u64
+    let j = 0u64
+    while x != 0 && y != 0 {
+        while (x & 1) == 0 { x = x >> 1; i += 1 }
+        while (y & 1) == 0 { y = y >> 1; j += 1 }
+        if a.stamps()[i] != b.stamps()[j] { return false }
+        x = x >> 1
+        y = y >> 1
+        i += 1
+        j += 1
+    }
+    x == y
+}
+
+priv fn changed(a: Run, x: Pose, b: Run, y: Pose) -> Option<Field> {
+    if x.at.x != y.at.x { return .Some(.PositionX) }
+    if x.at.y != y.at.y { return .Some(.PositionY) }
+    let left = x.control.motion
+    let right = y.control.motion
+    if left.velocity.x != right.velocity.x { return .Some(.VelocityX) }
+    if left.velocity.y != right.velocity.y { return .Some(.VelocityY) }
+    if left.grounded != right.grounded { return .Some(.Grounded) }
+    if left.ceiling != right.ceiling { return .Some(.Ceiling) }
+    if left.wall != right.wall { return .Some(.Wall) }
+    if x.control.jumped != y.control.jumped { return .Some(.Jumped) }
+    if x.control.grace != y.control.grace { return .Some(.Grace) }
+    if x.control.pending != y.control.pending { return .Some(.Buffer) }
+    if x.left != y.left { return .Some(.Facing) }
+    if !same_stamps(a, x.collected, b, y.collected) { return .Some(.Stamps) }
+    if x.status != y.status { return .Some(.Status) }
+    .None
+}
+
+/// Compare the courier and pickups at every common boundary. The two maps
+/// may differ, and neither side supplies a pose after its run ends.
+pub fn Run.compare(a: Run, b: Run) -> Comparison {
+    let through = std.num.min(a.end(), b.end())
+    for boundary in 0u64..=through {
+        if changed(a, a.poses[boundary], b, b.poses[boundary]) is .Some(field) {
+            return .Diverged { boundary, field }
+        }
+    }
+    .Matched { through }
+}
