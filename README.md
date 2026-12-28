@@ -310,7 +310,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Game components](docs/components.md) | Attach values to entities. Visit live owners in slot order, validate a store and compare it with a branch. |
 | [Sensors](docs/sensors.md) | Find moving actors that overlap during a tick. Filter by layer and read pairs in slot order. |
 | [Contact events](docs/contacts.md) | React when a pair starts or ends contact. Fork the tracker with the world to preserve active contacts. |
-| [Moving boxes](docs/sweep.md) | Test two moving boxes for positive overlap, including when they pass through each other between snapshots. |
+| [Moving boxes](docs/sweep.md) | Check straight paths between ticks or [collect a pickup after platform motion](docs/sweep.md#check-a-platform-path). |
 | [Tile maps](docs/tiles.md) | Sweep a body through solid cells, draw visible tiles and save a terrain edit separately from the original. |
 | [Tile history](docs/tile-history.md) | Apply a whole brush stroke or reject it. Undo and redo strokes without copying the map each time. |
 | [Navigation](docs/grid.md) | Find a shortest step for each actor towards a shared target on a grid. Wall edits invalidate old routes. |

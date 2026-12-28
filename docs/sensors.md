@@ -25,6 +25,10 @@ The box starts at the entity's top-left position. Its width and height
 must both be positive. A stationary entity has zero displacement.
 [The sweep](sweep.md) follows both boxes to their clamped endpoints and
 requires positive area. A shared edge or corner alone does not count.
+For a stationary pickup along a resolved platform path, use
+[`platform_overlap`](sweep.md#check-a-platform-path). Sensor scans
+interpolate both axes at once.
+
 Scanning leaves time and motion unchanged. Game code can remove pickups
 after the scan. Use [Contacts](contacts.md) to track which pairs start,
 stay or end across ticks.
