@@ -98,3 +98,47 @@ test "descending clear by the end of the tick still hits a thorn on the way" {
     let .Some(after) = g.actor(0) else { assert false; return }
     assert after.position.y == 36 && g.status() == .Lost
 }
+
+test "invalid retry speed and edge crossings leave complete game state unchanged" {
+    for up in [true, false] {
+        let .Some(g) = Game.new() else { assert false }
+        let trace = Trace.new(EVENT_LIMIT)
+        let .Some(start) = g.actor(0) else { assert false }
+        let .Some(original) = Game.new() else { assert false }
+        for dy in [-2147483647i32, -4, -1, 1, 4, 2147483647] {
+            assert apply_retry(mut g, start, Input {}, dy, mut trace) is .None
+            assert g.same(original)
+        }
+        let held = Input { up, down: !up }
+        for _ in 0..52 { assert g.step(held) }
+        let .Some(edge) = g.actor(0) else { assert false }
+        let .Some(before) = g.checkpoint().resume() else { assert false }
+        let outward = if up { -2i32 } else { 2 }
+        assert apply_retry(mut g, edge, Input {}, outward, mut trace) is .None
+        assert g.same(before)
+        assert trace.tick() is .None && trace.events().len() == 0
+        assert g.retry_traced(held, mut trace) == .Ready
+        let .Some(still) = trace.tick() else { assert false }
+        assert still.input == held && still.requested.y == 0 && still.after == edge
+        assert apply_retry(mut g, edge, Input {}, -outward, mut trace) is .Some
+        let .Some(back) = trace.tick() else { assert false }
+        assert back.input == Input {} && back.requested.y == -outward
+        assert back.after.position.y == edge.position.y-outward
+    }
+}
+
+test "identity trial preserves live traces and game state through the winning tick" {
+    let .Some(live) = Session.new() else { assert false; return }
+    let .Some(trial) = live.current().checkpoint().resume() else { assert false; return }
+    let a = Trace.new(EVENT_LIMIT)
+    let b = Trace.new(EVENT_LIMIT)
+    for tick in 0u64..FINISH {
+        let input = demo(tick)
+        assert live.step_traced(input, mut a) == .Ready
+        assert trial.retry_traced(input, mut b) == .Ready
+        assert a.tick() == b.tick() && a.events() == b.events()
+        assert trial.same(live.current())
+    }
+    assert trial.retry_traced(Input {}, mut b) == .Missing
+    assert b.tick() is .None && b.events().len() == 0 && trial.same(live.current())
+}

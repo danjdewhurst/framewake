@@ -1,0 +1,5 @@
+namespace game
+
+fn retry_motion(fly: Actor, input: Input, normal: i32) -> i32 {
+    normal
+}

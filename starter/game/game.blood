@@ -101,12 +101,38 @@ priv fn advance(mut g: Game, input: Input) -> Option<framewake.Vec2> {
 priv fn run_tick(mut g: Game, input: Input, tracing: bool, mut trace: Trace) -> Option<framewake.Vec2> {
     if g.status != .Playing { return .None }
     let .Some(fly) = g.actor(0) else { return .None }
+    apply_motion(mut g, fly, input, normal_motion(fly, input), tracing, mut trace)
+}
+
+priv fn normal_motion(fly: Actor, input: Input) -> i32 {
     let dy = 0i32
     if input.up != input.down {
         let y = fly.position.y
         if input.up { dy = -std.num.min(2i32, y) }
         if input.down { dy = std.num.min(2i32, HEIGHT-fly.size.y-y) }
     }
+    dy
+}
+
+priv fn retry_tick(mut g: Game, input: Input, mut trace: Trace) -> Option<framewake.Vec2> {
+    if g.status != .Playing { return .None }
+    let fly = g.actor(0)?
+    let dy = retry_motion(fly, input, normal_motion(fly, input))
+    apply_retry(mut g, fly, input, dy, mut trace)
+}
+
+// Check speed before adding an arbitrary i32. Reject a bad rule before
+// changing even the saved velocity. Keep the original buttons in the trace.
+priv fn apply_retry(mut g: Game, fly: Actor, input: Input, dy: i32, mut trace: Trace) -> Option<framewake.Vec2> {
+    if dy != -2 && dy != 0 && dy != 2 { return .None }
+    let y = fly.position.y + dy
+    if y < 0 || y > HEIGHT-fly.size.y { return .None }
+    apply_motion(mut g, fly, input, dy, true, mut trace)
+}
+
+@inline(always)
+priv fn apply_motion(mut g: Game, fly: Actor, input: Input, dy: i32,
+                     tracing: bool, mut trace: Trace) -> Option<framewake.Vec2> {
     if !g.world.set_velocity(g.actors[0].0, .Some(framewake.Vec2 { y: dy })) { return .None }
     if !g.hits.scan(g.world, g.sensors) { return .None }
 
