@@ -1,0 +1,37 @@
+namespace gantry
+
+const HEADER: u64 = 24
+const FIXED: u64 = HEADER + 4
+const FORMAT: u32 = 1
+const SIMULATION: u32 = 1
+const COURSE: u32 = 1
+
+pub fn Run.encode(r: Run) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(FIXED + r.length())
+    out.append_copy(b"GTRY")
+    for word in [FORMAT, SIMULATION, COURSE, r.length().to_u32(), r.grace()] {
+        out.push_u32_le(word)
+    }
+    for bits in r.history.inputs() { out.push(bits) }
+    let crc = std.hash.crc32(out.view_of())
+    out.push_u32_le(crc)
+    out
+}
+
+pub fn Run.decode(bytes: [u8]) -> Option<Run> {
+    if bytes.len() < FIXED || bytes.len() > FIXED + LIMIT ||
+        std.bytes.cmp(bytes[..4], b"GTRY") != .Equal ||
+        std.bytes.load_u32_le(bytes, 4) != FORMAT ||
+        std.bytes.load_u32_le(bytes, 8) != SIMULATION ||
+        std.bytes.load_u32_le(bytes, 12) != COURSE { return .None }
+    let count = std.bytes.load_u32_le(bytes, 16).to_u64()
+    let grace = std.bytes.load_u32_le(bytes, 20)
+    let end = HEADER + count
+    if count + FIXED != bytes.len() || grace > 8 ||
+        std.hash.crc32(bytes[..end]) != std.bytes.load_u32_le(bytes, end) { return .None }
+    let controls = bytes[HEADER..end]
+    for bits in controls {
+        if bits >= 64 { return .None }
+    }
+    replay_controls(controls, grace)
+}

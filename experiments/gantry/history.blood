@@ -1,0 +1,146 @@
+namespace gantry
+
+pub const LIMIT: u64 = 36000
+
+// Keep the two event markers with the state so a branch can resume tracking
+// them from its own prefix without scanning or borrowing the original tail.
+struct Checkpoint {
+    sim: Sim
+    standing: Option<u64> = .None
+    rejected: Option<u64> = .None
+}
+
+fn Checkpoint.advance(mut c: Checkpoint, bits: u8, grace: u32) -> Option<controller3d.Trace> {
+    let row = step(mut c.sim, bits, grace)?
+    if c.rejected is .None {
+        if row.support.id != 0 { c.standing = .Some(c.sim.tick-1) }
+        if row.input.jump && !row.eligible { c.rejected = .Some(c.sim.tick) }
+    }
+    .Some(move row)
+}
+
+pub struct Run {
+    priv history: framewake.Replay<u8, Checkpoint>
+    priv rule: u32
+    priv tail: Checkpoint
+    priv current: Checkpoint
+    priv incoming: Option<controller3d.Trace> = .None
+}
+
+pub fn Run.new(grace: u32) -> Option<Run> {
+    if grace > 8 { return .None }
+    let initial = Checkpoint { sim: start() }
+    let n = LIMIT / framewake.REPLAY_INTERVAL + 1
+    let slots: Vec<Checkpoint> = Vec.with_capacity(n)
+    for _ in 0u64..n { slots.push(initial.clone()) }
+    let history = framewake.Replay.new<u8, Checkpoint>(LIMIT, move slots)?
+    .Some(Run { history: move history, rule: grace, tail: initial.clone(), current: move initial })
+}
+
+pub fn Run.actor(r: Run) -> Sim { r.current.sim }
+pub fn Run.end(r: Run) -> u64 { r.tail.sim.tick }
+pub fn Run.length(r: Run) -> u64 { r.history.inputs().len() }
+pub fn Run.grace(r: Run) -> u32 { r.rule }
+pub fn Run.trace(r: Run) -> Option<controller3d.Trace> { r.incoming.clone() }
+pub fn Run.rejected(r: Run) -> Option<u64> { r.tail.rejected }
+pub fn Run.last_support(r: Run) -> Option<u64> {
+    if r.rejected() is .None { return .None }
+    r.tail.standing
+}
+
+pub fn Run.control(r: Run, tick: u64) -> Option<u8> {
+    if tick >= r.length() { return .None }
+    .Some(r.history.inputs()[tick])
+}
+
+pub fn Run.record(mut r: Run, bits: u8) -> bool {
+    let next = r.current.clone()
+    let t = next.sim.tick
+    if t != r.length() || t >= LIMIT { return false }
+    let .Some(row) = next.advance(bits, r.rule) else { return false }
+    if !(r.history.record(t, bits) { slot => slot = next.clone() }) { return false }
+    r.current = move next
+    r.tail = r.current.clone()
+    r.incoming = .Some(move row)
+    true
+}
+
+// A recipe can outlive its result. Only a rule edit can make this suffix
+// reachable. Never advance a terminal actor or expose a suffix checkpoint.
+fn Run.add_control(mut r: Run, bits: u8) -> bool {
+    if r.tail.sim.status == 0 { return r.record(bits) }
+    let t = r.length()
+    bits < 64 && r.history.record(t, bits) { _ => }
+}
+
+pub fn Run.example(grace: u32) -> Option<Run> {
+    let r = Run.new(grace)?
+    for t in 0u64..DEMO_TICKS {
+        if !r.add_control(demo(t)) { return .None }
+    }
+    .Some(move r)
+}
+
+pub fn Run.revise(r: Run, grace: u32) -> Option<Run> {
+    replay_controls(r.history.inputs(), grace)
+}
+
+fn replay_controls(controls: [u8], grace: u32) -> Option<Run> {
+    let trial = Run.new(grace)?
+    for bits in controls {
+        if !trial.add_control(bits) { return .None }
+    }
+    .Some(move trial)
+}
+
+pub fn Run.seek(mut r: Run, boundary: u64) -> bool {
+    if boundary > r.end() { return false }
+    r.restore(boundary)
+}
+
+fn Run.restore(mut r: Run, boundary: u64) -> bool {
+    if boundary == r.current.sim.tick { return true }
+    let next = r.current.clone()
+    // Restore before the incoming step even at an exact checkpoint.
+    if boundary != next.sim.tick+1 {
+        let before = if boundary == 0 { 0u64 } else { boundary-1 }
+        let .Some(window) = r.history.seek(before) else { return false }
+        next = window.saved.to_owned()
+    }
+    let row: Option<controller3d.Trace> = .None
+    for t in next.sim.tick..boundary {
+        row = next.advance(r.history.inputs()[t], r.rule)
+        if row is .None { return false }
+    }
+    r.current = move next
+    r.incoming = move row
+    true
+}
+
+pub fn Run.branch(r: Run, at: u64) -> Option<Run> {
+    if at > r.end() { return .None }
+    // Lend the source only to the copy operation. The returned run owns both buffers.
+    build_branch(r.rule, at) { dst =>
+        dst.copy_prefix(r.history, at) { slot, saved => slot = saved.clone() }
+    }
+}
+
+fn build_branch(grace: u32, at: u64, copy: (mut framewake.Replay<u8, Checkpoint>) -> bool) -> Option<Run> {
+    let fork = Run.new(grace)?
+    if !copy(mut fork.history) || !fork.restore(at) { return .None }
+    fork.tail = fork.current.clone()
+    .Some(move fork)
+}
+
+pub fn Run.first(a: Run, b: Run) -> Option<u64> {
+    let x = start()
+    let y = start()
+    let shared = std.num.min(a.end(), b.end())
+    for t in 0u64..shared {
+        assert step(mut x, a.history.inputs()[t], a.rule) is .Some(_)
+        assert step(mut y, b.history.inputs()[t], b.rule) is .Some(_)
+        if x != y { return .Some(t+1) }
+    }
+    if a.end() != b.end() { return .Some(shared+1) }
+    .None
+}

@@ -1,0 +1,159 @@
+namespace gantry
+
+// Compare each boundary twice, once via sequential playback and once from
+// a distant cursor. Check the incoming decision as well as resulting state.
+fn verify_playback(mut r: Run) {
+    assert r.seek(0) && r.actor() == start() && r.trace() is .None
+    let expected = start()
+    let end = r.end()
+    for t in 0u64..end {
+        let bits = demo(t)
+        assert r.control(t) == .Some(bits)
+        let standing = support(expected)
+        let .Some(row) = step(mut expected, bits, r.grace()) else { assert false }
+        assert standing == .Some(row.support)
+        assert r.seek(t+1) && r.actor() == expected && r.trace() == .Some(row.clone())
+        if t == 0 { assert r.seek(end) } else { assert r.seek(0) }
+        assert r.seek(t+1) && r.actor() == expected && r.trace() == .Some(row.clone())
+    }
+}
+
+test "restore every demo boundary and replay unreachable controls under new rules" {
+    let .Some(original) = Run.example(3) else { assert false }
+    assert original.length() == DEMO_TICKS && original.end() == 91 && original.actor().status == 1
+    assert original.last_support() == .Some(32) && original.rejected() == .Some(37)
+    verify_playback(mut original)
+    assert !original.record(0) && !original.seek(92) && original.branch(92) is .None
+    assert original.actor().tick == 91 && original.seek(32)
+    let bytes = original.encode()
+    let .Some(reopened) = Run.decode(bytes.view_of()) else { assert false }
+    assert reopened.encode() == bytes && reopened.actor().tick == 91
+    assert original.first(reopened) is .None && reopened.length() == DEMO_TICKS
+    for t in 0u64..DEMO_TICKS { assert reopened.control(t) == .Some(demo(t)) }
+    let .Some(trial) = reopened.revise(4) else { assert false }
+    assert trial.grace() == 4 && trial.end() == DEMO_TICKS
+    assert trial.actor().status == 3 && trial.actor().cells == 31
+    assert trial.last_support() is .None && trial.rejected() is .None
+    assert original.first(trial) == .Some(33) && trial.first(original) == .Some(33)
+    verify_playback(mut trial)
+    assert !trial.record(1) && original.actor().tick == 32 && original.encode() == bytes
+    let .Some(back) = trial.revise(3) else { assert false }
+    assert back.encode() == bytes && back.first(original) is .None
+}
+
+test "a branch drops the suffix and tracks its own decisions" {
+    let .Some(r) = Run.example(3) else { assert false }
+    let .Some(prefix) = r.branch(35) else { assert false }
+    assert prefix.length() == 35 && prefix.end() == 35 && prefix.control(35) is .None
+    assert prefix.first(r) == .Some(36) && r.first(prefix) == .Some(36)
+    assert prefix.rejected() is .None && prefix.last_support() is .None
+    assert prefix.record(demo(35) | 16) && prefix.record(demo(36) ^ 16)
+    assert prefix.first(r) == .Some(36) && prefix.rejected() is .None
+    for t in 37u64..DEMO_TICKS { assert prefix.record(demo(t)) }
+    assert prefix.actor().status == 3 && r.actor().status == 1 && r.control(35) == .Some(1)
+    let .Some(failed) = r.branch(91) else { assert false }
+    assert failed.length() == 91 && failed.first(r) is .None && !failed.record(0)
+    assert failed.last_support() == .Some(32) && failed.rejected() == .Some(37)
+    let .Some(short) = failed.revise(4) else { assert false }
+    assert short.end() == 91 && short.actor().status == 0 && short.record(0)
+    let .Some(spawn) = r.branch(0) else { assert false }
+    assert spawn.trace() is .None && spawn.record(16)
+    assert spawn.actor().tick == 1 && r.actor().tick == 91
+}
+
+test "invalid edits leave a live cursor, incoming trace and recipe intact" {
+    assert Run.new(9) is .None && Run.example(std.u32.MAX) is .None
+    let .Some(r) = Run.new(0) else { assert false }
+    assert r.length() == 0 && r.end() == 0 && r.control(0) is .None
+    let empty = r.encode()
+    let .Some(other) = Run.decode(empty.view_of()) else { assert false }
+    assert other.first(r) is .None && other.record(0)
+    assert r.record(3) && r.first(other) is .None
+    assert r.record(63)
+    let bytes = r.encode()
+    assert !r.record(64) && !r.record(255)
+    assert r.seek(1)
+    let s = r.actor()
+    let row = r.trace()
+    assert !r.record(0) && !r.seek(std.u64.MAX) && r.control(std.u64.MAX) is .None
+    assert r.revise(9) is .None && r.branch(std.u64.MAX) is .None
+    assert r.actor() == s && r.trace() == row && r.encode() == bytes
+    assert r.seek(2) && r.record(0)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn fill_and_seek(mut r: Run) {
+    for _ in 0u64..LIMIT { assert r.record(0) }
+    assert r.end() == LIMIT && !r.record(0)
+    let tail = r.actor()
+    let row = r.trace()
+    assert r.seek(0) && r.trace() is .None
+    for t in 1u64..LIMIT+1 { assert r.seek(t) }
+    assert r.actor() == tail && r.trace() == row
+    assert r.seek(120) && r.seek(LIMIT) && r.actor() == tail && r.trace() == row
+}
+
+test "reserved recording and playback include the last checkpoint" {
+    let .Some(r) = Run.new(8) else { assert false }
+    fill_and_seek(mut r)
+    let bytes = r.encode()
+    assert bytes.len() == LIMIT + 28
+    let .Some(reopened) = Run.decode(bytes.view_of()) else { assert false }
+    assert reopened.actor() == r.actor() && reopened.length() == LIMIT
+    let .Some(fork) = r.branch(LIMIT-120) else { assert false }
+    assert fork.seek(119) && fork.seek(LIMIT-120) && fork.record(16)
+    assert r.seek(LIMIT-119) && fork.actor() != r.actor()
+    assert r.control(LIMIT-120) == .Some(0)
+    bytes[24+LIMIT] = 0
+    bytes.push(0)
+    bytes.put_u32_le(16, LIMIT.to_u32()+1)
+    seal(mut bytes)
+    assert Run.decode(bytes.view_of()) is .None
+}
+
+fn seal(mut bytes: Vec<u8>) {
+    let end = bytes.len()-4
+    let crc = std.hash.crc32(bytes[..end])
+    bytes.put_u32_le(end, crc)
+}
+
+test "GTRY rejects malformed recipes even with a fresh checksum" {
+    let .Some(r) = Run.example(3) else { assert false }
+    let bytes = r.encode()
+    for n in 0u64..bytes.len() { assert Run.decode(bytes[..n]) is .None }
+    for at in [0u64, 4, 8, 12, 16, 20, 24, 24+91, 24+DEMO_TICKS-1] {
+        let bad = bytes.clone()
+        bad[at] ^= 255
+        seal(mut bad)
+        assert Run.decode(bad.view_of()) is .None
+    }
+    let corrupt = bytes.clone()
+    corrupt[24] ^= 1
+    assert Run.decode(corrupt.view_of()) is .None
+    corrupt.push(0)
+    seal(mut corrupt)
+    assert Run.decode(corrupt.view_of()) is .None
+    assert r.encode() == bytes
+}
+
+test "GTRY v1 matches independently packed little-endian words and IEEE CRC32" {
+    let fixture = [71u8, 84, 82, 89, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+                   3, 0, 0, 0, 8, 0, 0, 0, 1, 16, 63, 39, 159, 210, 245]
+    let .Some(r) = Run.decode(fixture) else { assert false }
+    assert r.grace() == 8 && r.end() == 3 && r.control(2) == .Some(63)
+    let bytes = r.encode()
+    assert std.bytes.cmp(bytes.view_of(), fixture) == .Equal
+}
+
+test "a transient buffered press remains visible after reconvergence and branching" {
+    let .Some(a) = Run.new(3) else { assert false }
+    let .Some(b) = Run.new(3) else { assert false }
+    assert a.record(16) && b.record(16)
+    assert a.record(16) && b.record(0)
+    for _ in 2u64..245 { assert a.record(0) && b.record(0) }
+    assert a.actor() == b.actor() && a.first(b) == .Some(2)
+    let .Some(fork) = a.branch(241) else { assert false }
+    assert fork.rejected() == .Some(2) && fork.last_support() == .Some(0)
+    assert fork.seek(0) && fork.rejected() == .Some(2)
+    assert fork.seek(241) && fork.record(0) && fork.first(b) == .Some(2)
+}
