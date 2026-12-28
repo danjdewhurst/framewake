@@ -1,0 +1,161 @@
+namespace gantry
+
+/// Share one source of fresh identities across imports, trials and seeks.
+/// An unsuccessful attempt may consume a number. It can never revive a handle.
+pub struct SceneIds { priv last: u64 = 0 }
+
+pub fn SceneIds.new() -> SceneIds { SceneIds {} }
+
+fn SceneIds.issue(mut ids: SceneIds) -> Option<u64> {
+    if ids.last == std.u64.MAX { return .None }
+    ids.last += 1
+    .Some(ids.last)
+}
+
+// A saved boundary precedes all edits for its next input. Capture after
+// advance has cleared the per-tick spawn ordinal, also zero at spawn.
+struct Mark {
+    world: scene3d.Checkpoint
+    shapes: [Shape; 32]
+    sim: Sim
+    edit: u64
+}
+
+fn save_stage(s: Stage, edit: u64) -> Mark {
+    let world = scene3d.Checkpoint.new(32)
+    let ok = world.capture(s.world)
+    assert ok && s.ordinal == 0
+    Mark { world: move world, shapes: s.shapes, sim: s.actor(), edit }
+}
+
+fn Mark.restore(m: Mark, mut dst: Stage, run: u64) -> bool {
+    if !m.world.restore(mut dst.world, run) { return false }
+    dst.shapes = m.shapes
+    dst.sim = m.sim.clone()
+    dst.ordinal = 0
+    true
+}
+
+pub struct SceneRun {
+    priv recipe: Recipe
+    priv marks: Vec<Mark>
+    priv births: Vec<Option<scene3d.Birth>>
+    priv live: Stage
+    priv scratch: Stage
+    priv incoming: Option<controller3d.Trace>
+    priv end: u64
+}
+
+// Edit only an unpublished stage. Failure after part of a batch is safe
+// because the candidate is discarded or overwritten on the next restore.
+priv fn apply_edit(mut stage: Stage, edit: Edit, birth: Option<scene3d.Birth>) -> bool {
+    match edit.change {
+        .Remove(id) => {
+            let .Some(h) = stage.find(id) else { return false }
+            stage.remove(h)
+        },
+        .Spawn(tile) => stage.spawn_edit(tile, birth) is .Some(_)
+    }
+}
+
+/// Validate the entire reachable path before returning a run. Controls
+/// can outlive a fall for a later retry. Unobserved edits are rejected.
+pub fn SceneRun.play(move recipe: Recipe, mut ids: SceneIds) -> Option<SceneRun> {
+    if !recipe.valid() { return .None }
+    let live = Stage.new(ids.issue()?)?
+    let scratch = empty_stage(ids.issue()?)
+    let marks: Vec<Mark> = Vec.with_capacity(1 + recipe.controls.len()/framewake.REPLAY_INTERVAL)
+    let births: Vec<Option<scene3d.Birth>> = Vec.with_capacity(recipe.edits.len())
+    marks.push(save_stage(live, 0))
+    let incoming: Option<controller3d.Trace> = .None
+    for bits in recipe.controls {
+        if live.sim.status != 0 { break }
+        while births.len() < recipe.edits.len() {
+            let edit = recipe.edits[births.len()]
+            if edit.at.to_u64() != live.sim.tick { break }
+            if !apply_edit(mut live, edit, .None) { return .None }
+            if edit.change is .Spawn(tile) {
+                let h = live.find(tile.body.id)?
+                births.push(.Some(live.world.birth(h)?))
+            } else { births.push(.None) }
+        }
+        incoming = live.advance(bits, recipe.grace)
+        if incoming is .None { return .None }
+        if live.sim.tick % framewake.REPLAY_INTERVAL == 0 {
+            marks.push(save_stage(live, births.len()))
+        }
+    }
+    if births.len() != recipe.edits.len() { return .None }
+    let end = live.sim.tick
+    .Some(SceneRun {
+        recipe: move recipe, marks: move marks, births: move births,
+        live: move live, scratch: move scratch, incoming: move incoming, end
+    })
+}
+
+pub fn SceneRun.actor(r: SceneRun) -> Sim { r.live.actor() }
+pub fn SceneRun.end(r: SceneRun) -> u64 { r.end }
+pub fn SceneRun.grace(r: SceneRun) -> u32 { r.recipe.grace }
+pub fn SceneRun.length(r: SceneRun) -> u64 { r.recipe.controls.len() }
+pub fn SceneRun.control(r: SceneRun, t: u64) -> Option<u8> {
+    if t >= r.length() { return .None }
+    .Some(r.recipe.controls[t])
+}
+pub fn SceneRun.trace(r: SceneRun) -> Option<controller3d.Trace> { r.incoming.clone() }
+pub fn SceneRun.tile(r: SceneRun, id: u32) -> Option<Tile> { r.live.tile(r.live.find(id)?) }
+pub fn SceneRun.encode(r: SceneRun) -> Option<Vec<u8>> { r.recipe.encode() }
+
+pub fn SceneRun.decode(bytes: [u8], mut ids: SceneIds) -> Option<SceneRun> {
+    let recipe = Recipe.decode(bytes)?
+    SceneRun.play(move recipe, mut ids)
+}
+
+pub fn SceneRun.open(mut r: SceneRun, bytes: [u8], mut ids: SceneIds) -> bool {
+    let .Some(next) = SceneRun.decode(bytes, mut ids) else { return false }
+    r = move next
+    true
+}
+
+pub fn SceneRun.revise(r: SceneRun, grace: u32, mut ids: SceneIds) -> Option<SceneRun> {
+    if grace > 8 { return .None }
+    let trial = r.recipe.clone()
+    trial.grace = grace
+    SceneRun.play(move trial, mut ids)
+}
+
+/// Restore before the incoming input, even at an exact checkpoint. At most
+/// 120 steps rebuild the trace and the private recording keys on this path.
+pub fn SceneRun.seek(mut r: SceneRun, boundary: u64, mut ids: SceneIds) -> bool {
+    if boundary > r.end { return false }
+    if boundary == r.live.sim.tick { return true }
+    let before = if boundary == 0 { 0u64 } else { boundary-1 }
+    let index = before / framewake.REPLAY_INTERVAL
+    let .Some(run) = ids.issue() else { return false }
+    if !r.marks[index].restore(mut r.scratch, run) { return false }
+    let pos = r.marks[index].edit
+    let incoming: Option<controller3d.Trace> = .None
+    for t in r.scratch.sim.tick..boundary {
+        while pos < r.recipe.edits.len() && r.recipe.edits[pos].at.to_u64() == t {
+            if !apply_edit(mut r.scratch, r.recipe.edits[pos], r.births[pos]) { return false }
+            pos += 1
+        }
+        incoming = r.scratch.advance(r.recipe.controls[t], r.recipe.grace)
+        if incoming is .None { return false }
+    }
+    std.mem.swap(mut r.live, mut r.scratch)
+    r.incoming = move incoming
+    true
+}
+
+/// Replace the descending lift just before input at. The route controls
+/// include the suffix after the original fall for a rule retry.
+pub fn Recipe.held_lift(at: u32, grace: u32) -> Option<Recipe> {
+    if at > 31 || grace > 8 { return .None }
+    let lift = course(at.to_u64())[0]
+    lift.kind = 0
+    lift.body.delta = controller3d.V3 {}
+    let controls: Vec<u8> = Vec.with_capacity(DEMO_TICKS)
+    for t in 0u64..DEMO_TICKS { controls.push(demo(t)) }
+    let edits: Vec<Edit> = [Edit { at, change: .Remove(1) }, Edit { at, change: .Spawn(lift) }]
+    .Some(Recipe { grace, controls: move controls, edits: move edits })
+}

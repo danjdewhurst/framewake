@@ -1,11 +1,14 @@
 namespace yardcli
 
 priv fn summary(r: gantry.Run) -> str {
-    let s = r.actor()
+    outcome(r.actor(), r.grace(), r.length())
+}
+
+priv fn outcome(s: gantry.Sim, grace: u32, length: u64) -> str {
     let result = match s.status {
         0 => "playing", 1 => "fell", 2 => "hit a vent", _ => "powered the exit"
     }
-    "grace=${r.grace()} $result at boundary ${s.tick}, cell mask=${s.cells}, controls=${r.length()}\n"
+    "grace=$grace $result at boundary ${s.tick}, cell mask=${s.cells}, controls=$length\n"
 }
 
 priv fn example() -> Option<str> {
@@ -39,11 +42,16 @@ priv fn contacts(c: controller3d.Contacts) -> str { "${c.low}/${c.high}" }
 priv fn inspect(mut r: gantry.Run, boundary: u64) -> Option<str> {
     let end = summary(r)
     if !r.seek(boundary) { return .None }
-    let s = r.actor()
+    let bits: Option<u8> = if boundary == 0 { .None } else { r.control(boundary-1) }
+    report(r.actor(), r.trace(), bits, end)
+}
+
+priv fn report(s: gantry.Sim, trace: Option<controller3d.Trace>, control: Option<u8>, end: str) -> Option<str> {
+    let boundary = s.tick
     let a = s.actor
     let out = "Boundary $boundary: velocity=${xyz(a.velocity)} grace=${a.grace} buffer=${a.pending} cell mask=${s.cells}\n"
-    if r.trace() is .Some(t) {
-        let bits = r.control(boundary-1)?
+    if trace is .Some(t) {
+        let bits = control?
         let jump = match t.jump { .None => "none", .Press => "press", .Buffer => "buffer" }
         out.push("Input ${boundary-1}: controls=$bits x=${t.input.x} z=${t.input.z} run=${bits & 32 != 0} press=${t.input.jump}\n")
         out.push("Start support=${t.support.id} delta=${xyz(t.support.delta)} walked_off=${t.walked_off}\n")
@@ -92,6 +100,30 @@ priv fn number(text: str, limit: u64) -> u64 fails { Problem } {
     fail Problem { message: "expected an integer from 0 to $limit" }
 }
 
+priv fn scene_command(args: [str], bytes: [u8]) -> Vec<u8> fails { Problem } {
+    let ids = gantry.SceneIds.new()
+    let .Some(r) = gantry.SceneRun.decode(bytes, mut ids)
+        else { fail Problem { message: "invalid GSCN recording or scene edit" } }
+    if args[0] == "--retry" {
+        let .Some(trial) = r.revise(number(args[2], 8)?.to_u32(), mut ids)
+            else { fail Problem { message: "rule cannot replay all scene edits" } }
+        let .Some(data) = trial.encode() else { fail Problem { message: "cannot save trial" } }
+        return move data
+    }
+    let end = outcome(r.actor(), r.grace(), r.length())
+    let at = number(args[2], r.end())?
+    if !r.seek(at, mut ids) { fail Problem { message: "cannot restore scene" } }
+    let bits: Option<u8> = if at == 0 { .None } else { r.control(at-1) }
+    let .Some(description) = report(r.actor(), r.trace(), bits, end)
+        else { fail Problem { message: "missing incoming input" } }
+    let out = "GSCN. Feet y=${r.actor().actor.bounds.lo.y}. "
+    if r.tile(1) is .Some(lift) {
+        out.push("Deck 1 top y=${lift.body.bounds.hi.y}, next delta y=${lift.body.delta.y}.\n")
+    } else { out.push("Deck 1 absent.\n") }
+    out.push(description)
+    std.bytes.of_str(out)
+}
+
 priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 0 {
         let .Some(report) = example() else { fail Problem { message: "demo replay failed" } }
@@ -107,9 +139,24 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
             else { fail Problem { message: "cannot record demo" } }
         return r.encode()
     }
+    if args.len() == 3 && args[0] == "--record-scene" {
+        let at = number(args[1], 31)?.to_u32()
+        let grace = number(args[2], 8)?.to_u32()
+        let .Some(scene) = gantry.Recipe.held_lift(at, grace)
+            else { fail Problem { message: "invalid lift edit" } }
+        let ids = gantry.SceneIds.new()
+        let .Some(run) = gantry.SceneRun.play(move scene, mut ids)
+            else { fail Problem { message: "cannot simulate lift edit" } }
+        let .Some(data) = run.encode() else { fail Problem { message: "cannot save scene" } }
+        return move data
+    }
     if args.len() == 3 && (args[0] == "--inspect" || args[0] == "--retry") {
-        let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(args[1], gantry.LIMIT + 28)
-            else { fail Problem { message: "expected a readable regular file of at most ${gantry.LIMIT + 28} bytes" } }
+        let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(args[1], gantry.RECIPE_LIMIT)
+            else { fail Problem { message: "expected a readable regular file of at most ${gantry.RECIPE_LIMIT} bytes" } }
+        let data = bytes.view_of()
+        if data.len() >= 4 && std.bytes.cmp(data[..4], b"GSCN") == .Equal {
+            return scene_command(args, bytes)?
+        }
         let .Some(r) = gantry.Run.decode(bytes) else { fail Problem { message: "invalid GTRY recording" } }
         if args[0] == "--retry" {
             let .Some(trial) = r.revise(number(args[2], 8)?.to_u32())
@@ -120,7 +167,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(report) = inspect(mut r, boundary) else { fail Problem { message: "cannot restore boundary" } }
         return std.bytes.of_str(report)
     }
-    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE]" }
+    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

@@ -1,0 +1,103 @@
+# Gantry scene recipes
+
+A recipe starts with the standard course and actor at boundary 0. Before
+control `t`, apply all edits with `at == t` in file order. For example,
+removing a deck and then spawning a replacement with the same collision ID
+at the same offset gives the replacement to that tick. A spawned deck
+repeats its supplied delta, even if its ID used to name a shuttle.
+
+`Recipe.valid`, `Recipe.encode` and `Recipe.decode` check structure only.
+They check every stored edit and control, including any unreachable suffix.
+Replay must check live conditions such as whether the target exists, an ID
+is free, the stage has space and the actor can take the step. Validate a
+candidate in a separate stage before replacing a live run. The file stores
+no run IDs, handles, birth records or host state.
+
+## Replay and recovery
+
+Try [the headless example](headless/README.md#save-a-changed-scene).
+Use one `SceneIds.new()` source across the live run, imports, seeks and
+trials. Keep it alive while any of those runs exist. Run numbers increase
+even if an attempt fails. Exhaustion rejects a new identity.
+
+- Call `SceneRun.play(move recipe, mut ids)` or
+  `SceneRun.decode(bytes, mut ids)` to simulate from spawn. The returned
+  cursor is at the last reachable boundary. The run keeps all controls
+  after a terminal result so a retry can use them. It rejects any edit
+  that it cannot execute, including one beyond that result.
+- Call `run.seek(t, mut ids)` from 0 through `run.end()`. Boundary t
+  shows the incoming trace for input t−1, before any edits for t. There
+  is no incoming trace at spawn. A matching cursor needs no work. Other
+  seeks restore the checkpoint at or before the incoming input, then
+  replay at most 120 controls in a scratch stage. This also recovers the
+  trace when t itself is a checkpoint. In-memory births survive seeks.
+  Opening a file or rebuilding a rule creates fresh identities.
+- Call `run.revise(grace, mut ids)` to build a separate trial. Drop it
+  to undo the experiment. Call `run.encode()` to save the entire recipe
+  at any cursor. A failed `run.open(bytes, mut ids)` leaves the active
+  cursor, scene, trace and recipe intact. Success replaces the whole run.
+  Keep the old file or use `decode` separately if you need to undo a
+  successful replacement.
+
+The [stage](stage.blood) starts with 23 bodies and holds 32. It rejects
+missing removals, duplicate IDs, invalid solid overlaps and steps with
+more than four distinct trigger hits. A failure anywhere in a batch
+discards its candidate. The published stage sees none of the batch.
+
+This format replays against compatible code and collision content. To
+compare historical results, keep the old build or its observations.
+The [private exchange test](bench/README.md#edited-scene-exchange) checks
+the current Linux and WebAssembly builds. The graphical GTRY players
+cannot load a GSCN recipe.
+
+## GSCN version 1
+
+All words are little-endian u32 unless marked signed. There is no padding,
+even when the controls leave an edit unaligned.
+
+| Byte offset | Field | Required value |
+| --- | --- | --- |
+| 0 | Four ASCII bytes | `GSCN` |
+| 4 | Format version | 1 |
+| 8 | Simulation revision | 1 |
+| 12 | Collision course revision | 1 |
+| 16 | Control count N | 0 through 36,000 |
+| 20 | Jump grace in ticks | 0 through 8 |
+| 24 | Edit count E | 0 through 512 |
+| 28 | N individual control bytes | 0 through 63 |
+| 28 + N | E edits | Nondecreasing input offsets |
+| After the last edit | IEEE CRC-32 | Covers all preceding bytes |
+
+The simulation and course revisions and the six control bits have the
+[same meanings as in GTRY](TAPE.md). Reject unknown versions, missing or
+extra bytes and checksum errors. With S spawns the exact length is
+`32 + N + 12 * E + 52 * S` bytes. The maximum is 68,800 bytes.
+
+## Edit records
+
+Each edit begins with three words in order.
+
+| Byte offset in edit | Field | Required value |
+| --- | --- | --- |
+| 0 | Input offset `at` | Less than N |
+| 4 | Tag | 0 removes, 1 spawns |
+| 8 | Collision ID | Nonzero |
+
+A removal ends here. A spawn continues with the following words.
+
+| Byte offset in edit | Field | Required value |
+| --- | --- | --- |
+| 12 | Tile kind | 0 through 4 |
+| 16 | Tile index | 0 through 4 for kind 2, any u32 otherwise |
+| 20 | Filter layer | Any u32 |
+| 24 | Filter mask | Any u32 |
+| 28 | Lower corner | Three signed i32 words, X, Y, Z |
+| 40 | Upper corner | Three signed i32 words, X, Y, Z |
+| 52 | One-tick delta | Three signed i32 words, X, Y, Z |
+
+Kinds 0 and 1 are solid. Kinds 2 through 4 are triggers. This determines
+the trigger flag exactly. Encoding rejects a contradictory flag. Signed
+coordinates use two's complement in controller units (36,000 per metre).
+Each lower coordinate must be strictly less than its upper coordinate.
+Both corners must stay within ±1,800,000,000 on each axis before and after
+adding the delta, even for bodies with a zero mask.

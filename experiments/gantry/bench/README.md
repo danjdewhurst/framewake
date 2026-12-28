@@ -209,3 +209,33 @@ averages as estimates. Blood reported no heap allocations or buffer
 copies on the calling thread over the measured steps and checks. The
 positive control produced two allocations, 1,840 bytes and one copy.
 Forking reserves new storage outside this interval.
+## Edited scene exchange
+
+Both `--check` and `--bench` run [exchange.py](exchange.py) with private Blood exports. The CLI saves
+the lift at boundary 12. Offline Chrome imports the recipe and saves the
+four-tick trial, which Linux reads back. Both directions compare canonical
+files and 987 u32 words at each boundary, including spawn and the final
+step. The fall ends at 92 and the trial ends at 1,286. For each file the
+test seeks backwards through every boundary and checks a separate
+forward run from spawn against those rows.
+
+Each [observation](observation.blood) includes the actor, counters, full
+incoming controller trace when present and all 32 collider slots. Slots
+include filters, motion, origin and birth serial. Host-local run numbers
+and handles are excluded. The harness reserves 5,081,076 bytes for the
+1,287 rows. The game and the file contain no such table.
+
+The test reports calling-thread Blood heap allocation count, requested
+bytes and buffer copies. Import counts include decoding and building
+checkpoints. A retry also counts cloning the recipe and building the
+second run. Require positive allocations at import and cap cumulative
+requested bytes at 256 KiB per demo run. Require zero additional
+allocations and buffer copies across all seeks and the independent
+forward pass after setup. These counters exclude the host's storage,
+stack traffic, graphics and process memory. The adjacent stage benchmark
+checks all three counters with an allocating copy.
+
+Both hosts also reject truncation, an unknown simulation revision and
+two removals of the same deck under a valid checksum. After rejection
+the original and trial must keep their paused observations and handles,
+encode the same files and reproduce their observations after a seek.

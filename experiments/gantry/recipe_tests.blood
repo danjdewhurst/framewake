@@ -1,0 +1,83 @@
+namespace gantry
+
+// Independently packed little-endian words and IEEE CRC-32.
+priv fn scene_fixture() -> Vec<u8> {
+    [71u8, 83, 67, 78, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0,
+     3, 0, 0, 0, 8, 0, 0, 0, 2, 0, 0, 0, 1, 16, 63, 1,
+     0, 0, 0, 0, 0, 0, 0, 255, 255, 255, 255, 1, 0, 0, 0, 1,
+     0, 0, 0, 255, 255, 255, 255, 2, 0, 0, 0, 4, 0, 0, 0, 1,
+     0, 0, 128, 1, 2, 4, 8, 255, 255, 255, 255, 254, 255, 255, 255, 253,
+     255, 255, 255, 4, 0, 0, 0, 5, 0, 0, 0, 6, 0, 0, 0, 249,
+     255, 255, 255, 8, 0, 0, 0, 247, 255, 255, 255, 107, 169, 28, 84]
+}
+
+test "GSCN preserves same-input order, signed vectors and filter bits without live validation" {
+    let bytes = scene_fixture()
+    let .Some(r) = Recipe.decode(bytes.view_of()) else { assert false }
+    let lo = controller3d.V3 { x: -1, y: -2, z: -3 }
+    let hi = controller3d.V3 { x: 4, y: 5, z: 6 }
+    let delta = controller3d.V3 { x: -7, y: 8, z: -9 }
+    let bounds = controller3d.Bounds { lo, hi }
+    let filter = controller3d.Filter { layer: 0x80000001, mask: 0x08040201 }
+    let body = controller3d.Body { id: std.u32.MAX, bounds, delta, filter, trigger: true }
+    let tile = Tile { body, kind: 2, index: 4 }
+    assert r.grace == 8 && r.controls.len() == 3 && r.controls[1] == 16 && r.edits.len() == 2
+    assert r.edits[0] == Edit { at: 1, change: .Remove(std.u32.MAX) }
+    assert r.edits[1] == Edit { at: 1, change: .Spawn(tile) }
+    let .Some(encoded) = r.encode() else { assert false }
+    assert encoded == bytes
+    tile.body.trigger = false
+    r.edits[1].change = .Spawn(tile)
+    assert !r.valid() && r.encode() is .None
+}
+
+test "GSCN rejects damaged framing and invalid fields even with a fresh CRC" {
+    let bytes = scene_fixture()
+    for n in 0u64..bytes.len() {
+        let short = bytes.clone()
+        short.truncate(n)
+        if n >= 32 { seal(mut short) }
+        assert Recipe.decode(short.view_of()) is .None
+    }
+    bytes[28] ^= 1
+    assert Recipe.decode(bytes.view_of()) is .None
+    bytes[28] = 64
+    seal(mut bytes)
+    assert Recipe.decode(bytes.view_of()) is .None
+    bytes[28] = 1
+    bytes.push(0)
+    seal(mut bytes)
+    assert Recipe.decode(bytes.view_of()) is .None
+    for (at, word) in [
+        (0u64, 0u32), (4, 2), (8, 2), (12, 2), (16, std.u32.MAX), (20, 9), (24, std.u32.MAX),
+        (24, 1), (24, 3), (31, 2), (35, 2), (39, 0), (43, 3), (47, 2), (51, 0),
+        (55, 5), (59, 5), (71, 4), (83, 1800000001), (95, 1800000000)
+    ] {
+        let bad = scene_fixture()
+        bad.put_u32_le(67, 0) // A zero mask must not hide bad geometry.
+        bad.put_u32_le(at, word)
+        seal(mut bad)
+        assert Recipe.decode(bad.view_of()) is .None
+    }
+}
+
+test "GSCN accepts empty and maximum recipes and bounds each count independently" {
+    let r = Recipe { grace: 0, controls: Vec.with_capacity(LIMIT+1), edits: Vec.with_capacity(EDIT_LIMIT+1) }
+    let .Some(empty) = r.encode() else { assert false }
+    assert empty.len() == 32 && Recipe.decode(empty.view_of()) is .Some(_)
+    let tile = course(0)[0]
+    let edit = Edit { at: LIMIT.to_u32()-1, change: .Spawn(tile) }
+    for _ in 0u64..LIMIT { r.controls.push(63) }
+    for _ in 0u64..EDIT_LIMIT { r.edits.push(edit.clone()) }
+    let .Some(bytes) = r.encode() else { assert false }
+    assert bytes.len() == RECIPE_LIMIT
+    let .Some(copy) = Recipe.decode(bytes.view_of()) else { assert false }
+    assert copy.controls == r.controls && copy.edits == r.edits
+    bytes.push(0)
+    seal(mut bytes)
+    assert Recipe.decode(bytes.view_of()) is .None
+    r.edits.push(edit)
+    assert r.encode() is .None
+    copy.controls.push(0)
+    assert copy.encode() is .None
+}

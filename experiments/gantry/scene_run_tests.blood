@@ -1,0 +1,121 @@
+namespace gantry
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_lift(mut r: SceneRun, mut ids: SceneIds) {
+    let .Some(first) = r.live.find(1) else { assert false; return }
+    let .Some(key) = r.live.recording(first) else { assert false; return }
+    for t in [119u64, 120, 121, 120, 13, 0, 12, 13, 1286] {
+        assert r.seek(t, mut ids) && r.actor().tick == t
+        assert r.live.tile(first) is .None
+        let .Some(h) = r.live.find(1) else { assert false; return }
+        let .Some(tile) = r.tile(1) else { assert false; return }
+        if t <= 12 {
+            assert tile == course(t)[0] && r.live.resolve(key) is .None
+        } else {
+            assert r.live.resolve(key) == .Some(h) && r.live.recording(h) == .Some(key)
+            assert tile.body.delta.y == 0 && tile.body.bounds.hi.y == -3600
+        }
+        if t == 0 { assert r.trace() is .None }
+        else {
+            let .Some(row) = r.trace() else { assert false; return }
+            assert row.next == r.actor().actor
+            if t == 12 { assert row.support.delta.y == -300 }
+            if t == 13 { assert row.support.delta.y == 0 && row.next.bounds.lo.y == -3600 }
+        }
+    }
+}
+
+test "the same edited lift survives seeks but a reopened file has fresh births" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(r) = SceneRun.play(move recipe, mut ids) else { assert false }
+    assert r.actor().status == 1 && r.end() == 92 && r.length() == DEMO_TICKS
+    assert r.control(1285) == .Some(demo(1285)) && r.control(1286) is .None
+    assert r.seek(13, mut ids)
+    let .Some(original) = r.live.find(1) else { assert false }
+    let .Some(before) = r.live.recording(original) else { assert false }
+    let .Some(bytes) = r.encode() else { assert false }
+    let .Some(trial) = r.revise(4, mut ids) else { assert false }
+    assert trial.actor().status == 3 && trial.end() == DEMO_TICKS && trial.actor().cells == 31
+    check_lift(mut trial, mut ids)
+    assert trial.live.resolve(before) is .None
+    assert r.actor().tick == 13 && r.live.resolve(before) == .Some(original)
+    assert r.encode() == .Some(bytes.clone()) && r.revise(9, mut ids) is .None
+    assert r.open(bytes, mut ids) && r.end() == 92
+    assert r.live.resolve(before) is .None && r.live.tile(original) is .None
+}
+
+test "rejected imports, edits after the fall and exhausted seeks preserve a paused run" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 4) else { assert false }
+    let .Some(r) = SceneRun.play(move recipe, mut ids) else { assert false }
+    assert r.seek(120, mut ids)
+    let .Some(n) = ids.issue() else { assert false }
+    let .Some(before) = r.live.fork(n) else { assert false }
+    let .Some(h) = r.live.find(1) else { assert false }
+    let row = r.trace()
+    let encoded = r.encode()
+    assert !r.open(b"GSCN", mut ids) && !r.seek(1287, mut ids)
+    let .Some(bad) = Recipe.held_lift(12, 3) else { assert false }
+    bad.edits[1].change = .Remove(1)
+    let .Some(twice) = bad.encode() else { assert false }
+    assert !r.open(twice, mut ids)
+    bad.edits[1].change = .Spawn(deck(101, -5, 5, -5, 5, 0))
+    let .Some(overlap) = bad.encode() else { assert false }
+    assert !r.open(overlap, mut ids)
+    bad.edits[1].at = 500
+    bad.edits[1].change = .Remove(2)
+    let .Some(late) = bad.encode() else { assert false }
+    assert !r.open(late, mut ids)
+    ids.last = std.u64.MAX
+    assert !r.seek(119, mut ids) && r.seek(120, mut ids) && r.revise(3, mut ids) is .None
+    assert same_stage(r.live, before) && r.trace() == row && r.encode() == encoded
+    assert r.live.find(1) == .Some(h)
+}
+
+test "a checkpoint has consumed the previous batch and still owes the next batch" {
+    let ids = SceneIds.new()
+    let .Some(scene) = Recipe.held_lift(12, 4) else { assert false }
+    let extra = deck(87, -102, -100, -102, -100, 0)
+    scene.edits.push(Edit { at: 119, change: .Spawn(extra) })
+    scene.edits.push(Edit { at: 120, change: .Remove(87) })
+    extra.body.delta.x = 1
+    scene.edits.push(Edit { at: 120, change: .Spawn(extra) })
+    scene.edits.push(Edit { at: 121, change: .Remove(87) })
+    let .Some(r) = SceneRun.play(move scene, mut ids) else { assert false }
+    // Grace 3 would leave four edits beyond the fall.
+    assert r.revise(3, mut ids) is .None
+    assert r.seek(120, mut ids)
+    let .Some(h) = r.live.find(87) else { assert false }
+    let .Some(key) = r.live.recording(h) else { assert false }
+    let .Some(n) = ids.issue() else { assert false }
+    let .Some(saved) = r.live.fork(n) else { assert false }
+    let row = r.trace()
+    for _ in 0..2 {
+        assert r.seek(121, mut ids) && r.live.resolve(key) is .None
+        let .Some(shifted) = r.tile(87) else { assert false }
+        assert shifted.body.bounds.lo.x == extra.body.bounds.lo.x + 1
+        assert r.seek(122, mut ids) && r.tile(87) is .None
+        assert r.seek(119, mut ids) && r.tile(87) is .None
+        assert r.seek(120, mut ids) && same_stage(r.live, saved) && r.trace() == row
+    }
+}
+
+test "empty and full scene histories retain zero and the final checkpoint" {
+    let ids = SceneIds.new()
+    let scene = Recipe { grace: 3, controls: Vec.with_capacity(LIMIT), edits: Vec.with_capacity(EDIT_LIMIT) }
+    let .Some(empty) = scene.encode() else { assert false }
+    let .Some(r) = SceneRun.decode(empty, mut ids) else { assert false }
+    assert r.end() == 0 && r.seek(0, mut ids) && r.trace() is .None && !r.seek(1, mut ids)
+    for _ in 0u64..LIMIT { scene.controls.push(0) }
+    for i in 0u32..256 {
+        scene.edits.push(Edit { at: 2*i, change: .Spawn(deck(90, -12, -10, -32, -30, 0)) })
+        scene.edits.push(Edit { at: 2*i+1, change: .Remove(90) })
+    }
+    let .Some(bytes) = scene.encode() else { assert false }
+    assert r.open(bytes, mut ids) && r.end() == LIMIT && r.marks.len() == 301
+    let row = r.trace()
+    assert r.seek(511, mut ids) && r.tile(90) is .Some(_)
+    assert r.seek(512, mut ids) && r.tile(90) is .None
+    assert r.seek(LIMIT, mut ids) && r.trace() == row
+}
