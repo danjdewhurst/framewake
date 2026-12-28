@@ -2,6 +2,10 @@
 // firefly's starting box. A pickup removes its light before world movement.
 function drawSweep(canvas, step, target) {
     const ctx = canvas.getContext("2d")
+    if (!ctx) {
+        el("sweep").hidden = true
+        return
+    }
     const thorn = target.actor.kind === "thorn"
     const color = thorn ? "#ff8898" : "#ffdf76"
     const origin = step.before.position
@@ -13,7 +17,8 @@ function drawSweep(canvas, step, target) {
         ctx.translate(end * 310, 0)
         ctx.fillStyle = "#10122c"
         ctx.beginPath()
-        ctx.roundRect(0, 0, 290, 168, 14)
+        if (ctx.roundRect) ctx.roundRect(0, 0, 290, 168, 14)
+        else ctx.rect(0, 0, 290, 168)
         ctx.fill()
         ctx.clip()
         ctx.fillStyle = "#282847"

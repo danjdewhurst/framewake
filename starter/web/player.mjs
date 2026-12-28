@@ -187,19 +187,20 @@ function player(game) {
         controls()
     }
     function edit(change) {
-        // The Blood operation validates its candidate before replacement.
-        // If loading throws, keep the current browser mode and controls too.
         if (!change()) {
             warn("Cannot make that change.")
             return false
         }
+        refreshFlight()
+        return true
+    }
+    function refreshFlight() {
         stop()
         sound.quiet()
         message.hidden = true
         clockSource = undefined
         state = game.state()
         controls()
-        return true
     }
     function seek(tick) {
         const at = Math.max(0, tick)
@@ -313,8 +314,11 @@ function player(game) {
         pause()
         function apply() {
             if (bytes) {
-                try { edit(() => game.open(bytes)) }
-                catch { warn("Invalid Firefly flight. Your flights are unchanged.") }
+                // Only the engine can reject a replacement. A later display
+                // error cannot undo the successful load.
+                try { game.open(bytes) }
+                catch { return warn("Invalid Firefly flight. Your flights are unchanged.") }
+                refreshFlight()
             } else if (edit(() => game.restart())) run("live")
         }
         if (!state.end && !state.spare) return apply()
@@ -334,9 +338,11 @@ function player(game) {
         pause()
         if (!file.size || file.size > MAX_BYTES) return warn("Choose a flight from 1 to 65,536 bytes.")
         main.inert = true
-        try { replace(new Uint8Array(await file.arrayBuffer())) }
-        catch { warn("Unable to open this file.") }
+        let bytes
+        try { bytes = new Uint8Array(await file.arrayBuffer()) }
+        catch { return warn("Unable to open this file.") }
         finally { main.inert = false }
+        replace(bytes)
     }
     el("save").onclick = () => {
         pause()
@@ -357,19 +363,20 @@ function player(game) {
             showEvents(false, true)
             return
         }
-        if (key === "BracketLeft" || key === "BracketRight") {
+        if (key === "KeyE" || key === "BracketLeft" || key === "BracketRight") {
             event.preventDefault()
-            if (!event.repeat) jumpEvent(key === "BracketLeft")
+            if (event.repeat) return
+            if (key === "KeyE") events.click()
+            else jumpEvent(key === "BracketLeft")
             return
         }
         if (event.target === filter || (event.target === cursor && key.startsWith("Arrow"))) return
         if (directions[key]) {
             event.preventDefault()
             if (!event.repeat) steer(key, directions[key])
-        } else if (["KeyE", "KeyP", "KeyR", "KeyH", "KeyX", "KeyZ", "ArrowLeft", "ArrowRight"].includes(key)) {
+        } else if (["KeyP", "KeyR", "KeyH", "KeyX", "KeyZ", "ArrowLeft", "ArrowRight"].includes(key)) {
             event.preventDefault()
             if (event.repeat && !key.startsWith("Arrow")) return
-            if (key === "KeyE") events.click()
             if (key === "KeyP") primary.click()
             if (key === "KeyR") replace()
             if (key === "KeyH") el("boxes").click()
