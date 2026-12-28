@@ -91,6 +91,11 @@ pub fn Game.step(mut g: Game, input: Input) -> bool {
 
 // Sessions retain this post-step position for the other flight's ghost.
 priv fn advance(mut g: Game, input: Input) -> Option<framewake.Vec2> {
+    let unused = Trace { limit: 0, records: [] }
+    run_tick(mut g, input, false, mut unused)
+}
+
+priv fn run_tick(mut g: Game, input: Input, tracing: bool, mut trace: Trace) -> Option<framewake.Vec2> {
     if g.status != .Playing { return .None }
     let .Some(fly) = g.actor(0) else { return .None }
     let dy = 0i32
@@ -104,16 +109,42 @@ priv fn advance(mut g: Game, input: Input) -> Option<framewake.Vec2> {
 
     for pair in g.hits.pairs() {
         let other = if pair.a == g.actors[0].0 { pair.b } else { pair.a }
-        for (id, kind) in g.actors {
+        for index in 0..g.count() {
+            let (id, kind) = g.actors[index]
             if id != other { continue }
-            if kind == .Thorn { g.status = .Lost }
-            if kind == .Light && g.world.despawn(id) { g.score += 1 }
+            let target: Option<Target> = .None
+            if tracing {
+                let actor = g.actor(index)?
+                let motion = g.world.velocity(id) ?? framewake.Vec2 {}
+                target = .Some(Target { index, actor, motion })
+                trace.emit(.Contact, target)
+            }
+            if kind == .Thorn {
+                g.status = .Lost
+                if tracing { trace.emit(.Loss, target) }
+            }
+            if kind == .Light && g.world.despawn(id) {
+                g.score += 1
+                if tracing { trace.emit(.Pickup, target) }
+            }
             break
         }
     }
     g.world.step()
-    if g.ticks() == FINISH && g.status == .Playing { g.status = .Won }
-    g.world.position(g.actors[0].0)
+    if g.ticks() == FINISH && g.status == .Playing {
+        g.status = .Won
+        if tracing { trace.emit(.Win, .None) }
+    }
+    let position = g.world.position(g.actors[0].0)?
+    if tracing {
+        let after = fly
+        after.position = position
+        trace.detail = .Some(Tick {
+            tick: g.ticks()-1, input, requested: framewake.Vec2 { y: dy }
+            before: fly, after, score: g.score, status: g.status
+        })
+    }
+    .Some(position)
 }
 
 /// A perfect flight. Pass the tick number before calling step.

@@ -1,0 +1,154 @@
+namespace game
+
+// At most one contact and one response per non-player slot, plus the finish.
+pub const EVENT_LIMIT: u64 = 2 * (3 * LIGHTS) + 1
+
+@derive(Copy, Eq)
+pub enum EventKind { Contact, Pickup, Loss, Win }
+
+@derive(Copy, Eq)
+pub enum EventFilter { Any, Contact, Thorn, Light, Pickup, Loss, Win }
+
+@derive(Copy, Eq)
+pub enum TraceResult { Ready, Missing, Overflow }
+
+/// Course index and box at the start of the tick. A pickup removes this
+/// actor before movement, so motion describes the sweep, not its final pose.
+@derive(Copy, Eq)
+pub struct Target {
+    pub index: u64
+    pub actor: Actor
+    pub motion: framewake.Vec2
+}
+
+@derive(Copy, Eq)
+pub struct Event {
+    pub kind: EventKind
+    pub target: Option<Target>
+}
+
+/// The firefly is actor zero. Score and status belong to boundary tick + 1.
+@derive(Eq)
+pub struct Tick {
+    pub tick: u64
+    pub input: Input
+    pub requested: framewake.Vec2
+    pub before: Actor
+    pub after: Actor
+    pub score: u64
+    pub status: Status
+}
+
+pub struct Trace {
+    priv limit: u64
+    priv records: Vec<Event>
+    priv detail: Option<Tick> = .None
+    priv overflow: bool = false
+}
+
+pub fn Trace.new(limit: u64) -> Trace {
+    let capacity = std.num.min(limit, EVENT_LIMIT)
+    Trace { limit: capacity, records: Vec.with_capacity(capacity) }
+}
+
+pub fn Trace.tick(t: Trace) -> Option<Tick> { t.detail.clone() }
+pub fn Trace.events(t: Trace) -> [Event] { t.records.view_of() }
+
+priv fn Trace.clear(mut t: Trace) {
+    t.records.clear()
+    t.detail = .None
+    t.overflow = false
+}
+
+fn Trace.emit(mut t: Trace, kind: EventKind, target: Option<Target>) {
+    if t.records.len() == t.limit { t.overflow = true; return }
+    t.records.push(Event { kind, target })
+}
+
+/// Overflow advances the game normally. Only Ready publishes a trace.
+pub fn Game.step_traced(mut g: Game, input: Input, mut trace: Trace) -> TraceResult {
+    trace.clear()
+    if run_tick(mut g, input, true, mut trace) is .None {
+        trace.clear()
+        return .Missing
+    }
+    if trace.overflow {
+        trace.clear()
+        return .Overflow
+    }
+    .Ready
+}
+
+priv fn Event.matches(e: Event, filter: EventFilter) -> bool {
+    match filter {
+        .Any => true,
+        .Contact => e.kind == .Contact,
+        .Pickup => e.kind == .Pickup,
+        .Loss => e.kind == .Loss,
+        .Win => e.kind == .Win,
+        .Light => e.contacts(.Light),
+        .Thorn => e.contacts(.Thorn)
+    }
+}
+
+priv fn Event.contacts(e: Event, kind: Kind) -> bool {
+    let .Some(target) = e.target else { return false }
+    e.kind == .Contact && target.actor.kind == kind
+}
+
+/// Inspect a recorded input, including one ahead of the cursor.
+pub fn Session.inspect(s: Session, tick: u64, mut trace: Trace) -> TraceResult {
+    if tick >= s.end() { trace.clear(); return .Missing }
+    replay_events(s, tick, tick+1, .None, false, mut trace)
+}
+
+/// Last matching tick strictly before the given boundary.
+pub fn Session.previous_event(s: Session, boundary: u64, filter: EventFilter, mut trace: Trace) -> TraceResult {
+    replay_events(s, 0, boundary, .Some(filter), true, mut trace)
+}
+
+/// First matching tick starting at or after the given boundary.
+pub fn Session.next_event(s: Session, boundary: u64, filter: EventFilter, mut trace: Trace) -> TraceResult {
+    replay_events(s, boundary, s.end(), .Some(filter), false, mut trace)
+}
+
+priv fn Trace.matches(t: Trace, filter: Option<EventFilter>) -> bool {
+    let .Some(kind) = filter else { return true }
+    for event in t.events() {
+        if event.matches(kind) { return true }
+    }
+    false
+}
+
+// Replay once in chronological order. Check every position the session
+// retained, including the prefix before the requested interval.
+priv fn replay_events(s: Session, start: u64, end: u64, filter: Option<EventFilter>,
+                      last: bool, mut trace: Trace) -> TraceResult {
+    trace.clear()
+    if start >= end || end > s.end() { return .Missing }
+    let .Some(g) = Game.new() else { return .Missing }
+    for tick in 0u64..start {
+        let sample = s.inputs[tick]
+        if advance(mut g, sample.input) != .Some(sample.after) { return .Missing }
+    }
+    // An unrelated tick must not exhaust the caller's limit.
+    let scratch = Trace.new(EVENT_LIMIT)
+    let result = TraceResult.Missing
+    for tick in start..end {
+        let sample = s.inputs[tick]
+        let state = g.step_traced(sample.input, mut scratch)
+        let .Some(detail) = scratch.tick() else { trace.clear(); return state }
+        if detail.after.position != sample.after { trace.clear(); return .Missing }
+        if !scratch.matches(filter) { continue }
+        trace.clear()
+        if scratch.records.len() > trace.limit {
+            result = .Overflow
+        } else {
+            trace.detail = .Some(move detail)
+            for record in scratch.events() { trace.records.push(record) }
+            result = .Ready
+        }
+        if !last { break }
+    }
+    result
+}
