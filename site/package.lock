@@ -42,8 +42,8 @@ Lock {
       name: "redweft"
       url: "https://github.com/danjdewhurst/redweft.git"
       version: "0.1.0-alpha.30"
-      commit: "883822964f7a2346d7d4a8e708b397555f8a852f"
-      hash: "blake3:115c188931cdcb2f0d094d022eed9993f679023f2aa8d33aabcc34a1ecf5c28e"
+      commit: "bb9bff9c04acc2b158637b0e4827f927e6f57116"
+      hash: "blake3:997e38f7c74a4a12f5bdcb4efe6d4dd22d5b8b214fbfd691a31cce62f3b7f881"
       path: "redweft"
       deps: ["http"]
       caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
