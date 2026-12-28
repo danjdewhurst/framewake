@@ -1,0 +1,7 @@
+Package {
+    name: "desktop"
+    ffi: Ffi {
+        symbols: ["fw_*"]
+        linux: Link { c_sources: ["host.c"], libs: ["dl"] }
+    }
+}

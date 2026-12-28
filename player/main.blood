@@ -1,34 +1,19 @@
 namespace player
 
-extern service Host {
-    fn open() -> i32 = "fw_open";
-    fn close() = "fw_close";
-    fn now() -> u64 = "fw_now";
-    fn delay(ms: u32) = "fw_delay";
-    fn title(text: std.ffi.CStr) = "fw_title";
-    fn present(pixels: [u32]) -> i32 = "fw_present";
-    fn poll() -> i32 = "fw_poll";
-    fn key(scan: i32) -> i32 = "fw_key";
-    fn pause(paused: i32) = "fw_pause";
-    fn clear() = "fw_clear";
-    fn queued() -> u32 = "fw_queued";
-    fn queue(samples: [i16]) -> i32 = "fw_queue";
-}
-
-priv fn caption(input: Input, outcome: crossing.Outcome, full: bool) needs { Host } {
-    if input.stopped() { Host.title(c"Crossing | Paused") }
-    else if outcome == .Arrived { Host.title(c"Crossing | Arrived! | R to restart") }
-    else if outcome == .Fell { Host.title(c"Crossing | Fell | R to restart") }
-    else if full { Host.title(c"Crossing | Time limit | R to restart") }
-    else { Host.title(c"Crossing | Move: A/D or arrows | Space: jump | P: pause | R: restart | Esc: exit") }
+priv fn caption(input: Input, outcome: crossing.Outcome, full: bool) needs { desktop.Host } {
+    if input.stopped() { desktop.Host.title(c"Crossing | Paused") }
+    else if outcome == .Arrived { desktop.Host.title(c"Crossing | Arrived! | R to restart") }
+    else if outcome == .Fell { desktop.Host.title(c"Crossing | Fell | R to restart") }
+    else if full { desktop.Host.title(c"Crossing | Time limit | R to restart") }
+    else { desktop.Host.title(c"Crossing | Move: A/D or arrows | Space: jump | P: pause | R: restart | Esc: exit") }
 }
 
 // Drive the same SDL event queue as a live player, including a complete tap
 // between polls. A scripted frame takes exactly one tick even on a slow host.
-priv fn script(tick: u64) -> bool needs { Host } {
-    if tick == 0 && Host.key(79) != 1 { return false }
+priv fn script(tick: u64) -> bool needs { desktop.Host } {
+    if tick == 0 && desktop.Host.key(79) != 1 { return false }
     if crossing.demonstration(tick).jump {
-        return Host.key(44) == 1 && Host.key(-44) == 1
+        return desktop.Host.key(44) == 1 && desktop.Host.key(-44) == 1
     }
     true
 }
@@ -45,7 +30,7 @@ fn finish(doc: crossing.Document, run: crossing.Run, record: bool) -> u8 needs {
     0
 }
 
-priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, audio: bool) -> u8 needs { Host, std.sys.Stdio } {
+priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, audio: bool) -> u8 needs { desktop.Host, std.sys.Stdio } {
     let course = doc.course
     let pixels = Vec.filled<u32>(480*270, 0)
     let clips: Vec<Vec<i16>> = [
@@ -59,13 +44,13 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, aud
     let mixer = sound.Mixer.new(clips, 16)
     let clock = framewake.Clock {}
     let input = Input.new()
-    let previous = Host.now()
+    let previous = desktop.Host.now()
     let start = previous
     let tail = 0u64
     loop {
         if demo && !script(run.ticks()) { return 1 }
         loop {
-            let code = Host.poll()
+            let code = desktop.Host.poll()
             if code == 0 { break }
             input.event(code)
             if input.quit { break }
@@ -78,15 +63,15 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, aud
             mixer = sound.Mixer.new(clips, 16)
             clock = framewake.Clock {}
             tail = 0
-            Host.clear()
+            desktop.Host.clear()
             input.restart = false
         }
         if input.quit { return finish(doc, run, record) }
-        let now = Host.now()
+        let now = desktop.Host.now()
         if demo {
             // Round up to the first millisecond on or after the next tick.
             let deadline = start + ((run.ticks()+1)*1000+59)/60
-            if now < deadline { Host.delay((deadline-now).to_u32()) }
+            if now < deadline { desktop.Host.delay((deadline-now).to_u32()) }
             now = deadline
         }
         let elapsed = (now - previous) * 1_000_000
@@ -94,7 +79,7 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, aud
         if input.rebase {
             if !demo { elapsed = 0 }
             input.rebase = false
-            Host.pause(if input.stopped() { 1 } else { 0 })
+            desktop.Host.pause(if input.stopped() { 1 } else { 0 })
         }
         let active = run.current().outcome == .Playing && run.ticks() < limit && (!replay || run.ticks() < doc.inputs.len())
         let count = if input.stopped() || (!active && tail == 0) { 0u64 } else { clock.advance(elapsed, 4) }
@@ -120,13 +105,13 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, aud
             // bound audio latency while the clock catches up after a stall.
             if audio {
                 if !mixer.mix(mut block) { return 1 }
-                if Host.queued() == 0 && Host.queue(silence) != 0 { return 1 }
-                if Host.queued() < 4*3200 && Host.queue(block) != 0 { return 1 }
+                if desktop.Host.queued() == 0 && desktop.Host.queue(silence) != 0 { return 1 }
+                if desktop.Host.queued() < 4*3200 && desktop.Host.queue(block) != 0 { return 1 }
             }
         }
         if update_title { caption(input, run.current().outcome, run.ticks() == limit) }
         if input.redraw {
-            if !course.paint(run.current(), run.ticks(), mut pixels) || Host.present(pixels) != 0 { return 1 }
+            if !course.paint(run.current(), run.ticks(), mut pixels) || desktop.Host.present(pixels) != 0 { return 1 }
             input.redraw = false
         }
         if replay && tail == 0 && (run.ticks() == doc.inputs.len() || run.current().outcome != .Playing) {
@@ -138,7 +123,7 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, aud
             std.sys.Stdio.write_out("Arrived at boundary 341 | audio $audio\n") ?? return 2
             return 0
         }
-        if count == 0 { Host.delay(if input.stopped() || !active { 12 } else { 1 }) }
+        if count == 0 { desktop.Host.delay(if input.stopped() || !active { 12 } else { 1 }) }
     }
 }
 
@@ -149,7 +134,7 @@ priv fn load(path: str) -> Option<crossing.Document> needs { std.sys.Fs } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs, Host } {
+    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs, desktop.Host } {
         let args = std.os.args()
         let demo = args.len() == 1 && args[0] == "--demo"
         let replay = args.len() == 2 && args[0] == "--replay"
@@ -168,9 +153,9 @@ pub fn main() -> u8 {
         } else {
             crossing.Document { course: crossing.Course.harbour(), rules: crossing.movement(3), inputs: [] }
         }
-        let audio = Host.open()
+        let audio = desktop.Host.open(c"Crossing", 480, 270)
         if audio < 0 { return 1 }
-        defer Host.close()
+        defer desktop.Host.close()
         return play(doc, demo, replay, record, audio == 1)
     }
 }
