@@ -58,15 +58,17 @@ Correct the input or create a larger query before retrying.
 Every scan visits the component slots and computes each active box's
 clamped endpoint once. With fewer than 64 active boxes, it checks pairs
 directly. Larger sets use a grid sized from the current swept widths and
-heights. Fast or unusually large boxes can span many cells. The scan
-keeps the widest outliers in a separate list and checks them against
-all other boxes.
+heights. Each dimension covers at least 15/16 of the corresponding
+spans. The cell can grow by up to two more powers of two to fit nearby
+sizes. The scan checks boxes that exceed either dimension against all
+other boxes.
 
 Each query merges its grid candidates and any outliers in slot order.
 Hash collisions can add candidates. The same mask and exact overlap tests
 decide every reported pair. The grid uses reserved memory and needs no
-sorting pass. If many boxes occupy the same region, work and output can
-still grow with the square of the sensor count.
+sorting pass. Work can still grow with the square of the sensor count.
+This can happen in a crowd, when many boxes are on the outlier list, or
+when enough large boxes make a cell cover a cluster of small ones.
 
 ## Measure a scan
 
@@ -78,8 +80,8 @@ Setup, world movement and checking every pair against the expected order
 are outside the timed interval. An incorrect result or any measured
 allocation or buffer copy fails the run.
 
-The layouts exercise moving pairs in a grid, one column, a very large
-outlier, overlapping crowds, layer filters and the transition between
+The layouts exercise moving pairs in a grid, one column, a single large
+outlier, 18 distant large boxes, overlapping crowds, layer filters and the transition between
 linear and indexed scans. The crowd cases use 512 boxes because every
 pair overlaps. The layered case uses 8,192 boxes and reports more than
 one million pairs per tick. The timings exclude any game response to

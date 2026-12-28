@@ -128,17 +128,20 @@ priv fn sensor_span(p: i32, end: i32, size: i32) -> (u64, u64) {
     ((lo - std.i32.MIN.to_i64()).to_u64(), (hi - lo).to_u64())
 }
 
-// Cover all but the widest fraction with a power-of-two cell. A single
-// fast or very large box must not collapse the entire scene into one cell.
+// Choose a power of two covering at least 15/16 of the spans. A few
+// distant, giant boxes can otherwise put every ordinary body in one cell.
 priv fn grid_extent(counts: [u64], n: u64) -> u64 {
-    // Limit the separate linear list to one plus one per 512 per axis.
-    let remaining = n - 1 - n / 512
+    let remaining = n - n / 16
     let power = 0u64
     while remaining > counts[power] {
         remaining -= counts[power]
         power += 1
     }
-    1u64 << power
+    // Include nearby sizes too. Enlarging the cell by up to four times
+    // can keep moderately faster bodies off the linear list.
+    let extent = std.num.min(32u64, power + 2)
+    while extent > power && counts[extent] == 0 { extent -= 1 }
+    1u64 << extent
 }
 
 priv fn index_sensors(bodies: [SensorBody], mut links: [SensorLink]) -> u64 {
