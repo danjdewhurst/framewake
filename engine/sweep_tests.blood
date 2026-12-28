@@ -96,3 +96,73 @@ test "swept overlap compares near-unit times at full relative speed" {
     assert extreme_sweep(block(hi - 2, hi - 1, 1, 1), Vec2 { x: lo, y: lo + 1 }) == .Some(true)
     assert extreme_sweep(block(hi - 3, hi, 1, 1), Vec2 { x: lo + 1, y: lo }) == .Some(false)
 }
+
+// With integer edges, any overlap during an axial unit step also
+// exists at one endpoint. Check grid positions in platform motion order.
+fn walk_overlap(body: Solid, end: Vec2, triggers: [Solid]) -> bool {
+    let p = body.position
+    if occupied(p, body.size, triggers) { return true }
+    while p.x != end.x {
+        p = p.plus(Vec2 { x: if p.x < end.x { 1 } else { -1 } })
+        if occupied(p, body.size, triggers) { return true }
+    }
+    while p.y != end.y {
+        p = p.plus(Vec2 { y: if p.y < end.y { 1 } else { -1 } })
+        if occupied(p, body.size, triggers) { return true }
+    }
+    false
+}
+
+test "platform overlap matches occupied cells in both directions and at rest" {
+    let body = block(1, -1, 2, 1)
+    for x in -3i32..7 {
+        for y in -6i32..4 {
+            let trigger = block(x, y, 1, 2)
+            let triggers: Vec<Solid> = [trigger]
+            for dx in [-3i32, 0, 3] {
+                for dy in [-3i32, 0, 3] {
+                    let end = Vec2 { x: 1 + dx, y: -1 + dy }
+                    let expected = walk_overlap(body, end, triggers.view_of())
+                    assert platform_overlap(body, end, trigger) == .Some(expected)
+                }
+            }
+        }
+    }
+}
+
+test "platform overlap follows the elbow and excludes edge and corner contact" {
+    let body = block(0, 0, 1, 1)
+    let end = Vec2 { x: 6, y: 6 }
+    assert platform_overlap(body, end, body) == .Some(true)
+    assert platform_overlap(body, end, block(6, 6, 1, 1)) == .Some(true)
+    assert platform_overlap(body, end, block(6, 0, 1, 1)) == .Some(true)
+    assert platform_overlap(body, end, block(3, 3, 1, 1)) == .Some(false)
+    assert platform_overlap(body, end, block(0, 6, 1, 1)) == .Some(false)
+    assert platform_overlap(body, end, block(5, 1, 1, 1)) == .Some(false)
+    assert platform_overlap(body, end, block(7, -1, 1, 1)) == .Some(false)
+}
+
+test "platform overlap rejects nonpositive dimensions even at a shared origin" {
+    let valid = block(0, 0, 1, 1)
+    for n in [-1i32, 0] {
+        for bad in [block(0, 0, n, 1), block(0, 0, 1, n)] {
+            assert platform_overlap(bad, Vec2 {}, valid) is .None
+            assert platform_overlap(valid, Vec2 {}, bad) is .None
+        }
+    }
+}
+
+test "platform overlap widens full range motion and far edges" {
+    let lo = std.i32.MIN
+    let hi = std.i32.MAX
+    let a = block(lo, lo, 1, 1)
+    let b = block(hi, hi, hi, hi)
+    assert platform_overlap(a, b.position, block(1, lo, 1, 1)) == .Some(true)
+    assert platform_overlap(a, b.position, block(hi, 1, 1, 1)) == .Some(true)
+    assert platform_overlap(a, b.position, block(0, 0, 1, 1)) == .Some(false)
+    assert platform_overlap(b, a.position, block(lo, -2, 1, 1)) == .Some(true)
+    let wide = block(1, 1, hi, hi)
+    assert platform_overlap(b, b.position, wide) == .Some(true)
+    assert platform_overlap(wide, wide.position, b) == .Some(true)
+    assert platform_overlap(b, b.position, block(0, 0, hi, hi)) == .Some(false)
+}
