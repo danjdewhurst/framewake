@@ -44,7 +44,8 @@ API(DECL)
 
 static void *lib, *window, *renderer, *texture;
 static U device;
-enum { W = 480, H = 270, ABGR8888 = 0x16762004, CENTERED = 0x2fff0000 };
+static int width, height;
+enum { MAX_SIDE = 4096, ABGR8888 = 0x16762004, CENTERED = 0x2fff0000 };
 
 void fw_close(void) {
     if (device) CloseAudioDevice(device);
@@ -56,8 +57,9 @@ void fw_close(void) {
     device = 0;
 }
 
-int fw_open(void) {
-    if (lib) return -1;
+int fw_open(const char *title, int w, int h) {
+    // Bound both the streaming texture and the initial 2x software surface.
+    if (lib || !title || w < 1 || h < 1 || w > MAX_SIDE || h > MAX_SIDE) return -1;
     lib = dlopen("libSDL2-2.0.so.0", RTLD_NOW | RTLD_LOCAL);
     if (!lib) { fprintf(stderr, "%s\n", dlerror()); return -1; }
 #define LOAD(ret, name, args) if (!(name = dlsym(lib, "SDL_" #name))) { \
@@ -67,14 +69,16 @@ int fw_open(void) {
     // We never accept drops. Disable them before SDL can queue owned strings.
     EventState(0x1000, 0); // SDL_DROPFILE
     EventState(0x1001, 0); // SDL_DROPTEXT
-    window = CreateWindow("Crossing", CENTERED, CENTERED, 2*W, 2*H, 0x20); // resizable
+    window = CreateWindow(title, CENTERED, CENTERED, 2*w, 2*h, 0x20); // resizable
     if (!window) goto fail;
-    SetWindowMinimumSize(window, W, H);
+    SetWindowMinimumSize(window, w, h);
     renderer = CreateRenderer(window, -1, 1); // software, including the dummy driver
-    if (!renderer || RenderSetLogicalSize(renderer, W, H) || RenderSetIntegerScale(renderer, 1)) goto fail;
-    texture = CreateTexture(renderer, ABGR8888, 1, W, H); // streaming RGBA bytes
+    if (!renderer || RenderSetLogicalSize(renderer, w, h) || RenderSetIntegerScale(renderer, 1)) goto fail;
+    texture = CreateTexture(renderer, ABGR8888, 1, w, h); // streaming RGBA bytes
     if (!texture) goto fail;
 
+    width = w;
+    height = h;
     Spec spec = {.freq = 48000, .format = 0x8010, .channels = 2, .samples = 512};
     if (!InitSubSystem(0x10)) device = OpenAudioDevice(NULL, 0, &spec, NULL, 0);
     if (!device) fprintf(stderr, "Playing without sound: %s\n", GetError());
@@ -85,13 +89,13 @@ fail:
     return -1;
 }
 
-uint64_t fw_now(void) { return GetTicks64(); }
-void fw_delay(U ms) { Delay(ms); }
-void fw_title(const char *s) { SetWindowTitle(window, s); }
+uint64_t fw_now(void) { return window ? GetTicks64() : 0; }
+void fw_delay(U ms) { if (window) Delay(ms); }
+void fw_title(const char *s) { if (window && s) SetWindowTitle(window, s); }
 
 int fw_present(const U *pixels, size_t count) {
-    if (count != W*H) return -1;
-    if (UpdateTexture(texture, NULL, pixels, 4*W) || RenderClear(renderer) ||
+    if (!window || !pixels || count != (size_t)width * (size_t)height) return -1;
+    if (UpdateTexture(texture, NULL, pixels, 4*width) || RenderClear(renderer) ||
         RenderCopy(renderer, texture, NULL, NULL)) {
         fprintf(stderr, "SDL render: %s\n", GetError());
         return -1;
@@ -102,6 +106,7 @@ int fw_present(const U *pixels, size_t count) {
 
 // Return one edge at a time. SDL scancodes occupy 1..511. Releases are negative.
 int fw_poll(void) {
+    if (!window) return 0;
     Event e;
     while (PollEvent(&e)) {
         if (e.type == 0x100) return 514;
@@ -122,7 +127,7 @@ int fw_poll(void) {
 
 int fw_key(int scan) {
     Event e = {0};
-    if (!scan || scan <= -512 || scan >= 512) return -1;
+    if (!window || !scan || scan <= -512 || scan >= 512) return -1;
     e.type = scan > 0 ? 0x300 : 0x301;
     e.key.state = scan > 0;
     e.key.scancode = scan > 0 ? scan : -scan;
@@ -133,6 +138,6 @@ void fw_pause(int paused) { if (device) PauseAudioDevice(device, paused); }
 void fw_clear(void) { if (device) ClearQueuedAudio(device); }
 U fw_queued(void) { return device ? GetQueuedAudioSize(device) : 0; }
 int fw_queue(const int16_t *samples, size_t n) {
-    if (!device || n != 1600) return -1;
-    return QueueAudio(device, samples, 2*n);
+    if (!device || !samples || n != 1600) return -1;
+    return QueueAudio(device, samples, (U)(n * sizeof(*samples)));
 }
