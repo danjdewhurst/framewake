@@ -22,6 +22,7 @@ PROGRAMS = {
     "firefly-player": "play.main",
     "post": "post.main",
     "windpost-player": "postplay.main",
+    "motion": "flight.terrain.main",
     "wake": "wake.main",
     "logbook": "logbook.main",
     "crossing-player": "player.main",
@@ -64,6 +65,7 @@ def build_linux(package, compiler, commit):
         with (package / name).open("xb") as stream:
             run(*command, cwd=package, stdout=stream, timeout=15)
 
+    run("./motion", "--record", "fall.fwmr", cwd=package, timeout=15)
     sample("harbour.json", "./wake", "demo")
     sample("fall.json", "./wake", "set", "harbour.json", "grace", "0")
     sample("jump.fw.json", "./wake", "pair", "fall.json", "harbour.json", "38")

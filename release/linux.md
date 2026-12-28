@@ -1,7 +1,7 @@
 # Framewake for Linux
 
 Start in this folder on Linux x86-64 with glibc 2.34 or later. The four games
-also need SDL2 (2.0.18 or later in the 2.x series). All nine programs run
+also need SDL2 (2.0.18 or later in the 2.x series). All ten programs run
 offline. You can use the command-line tools without a display or SDL.
 
 ## Create your own game
@@ -83,6 +83,32 @@ node web/build.mjs
 ```
 
 Share `target/mote.html` on its own.
+
+## Retry a missed jump
+
+The supplied `fall.fwmr` records a 20-tick run. Inspect the fall, then
+give the jumper one tick of grace. Choose a new filename for the trial.
+
+```sh
+./motion --inspect fall.fwmr
+./motion --retry fall.fwmr grace 1 trial.fwmr
+./motion --compare fall.fwmr trial.fwmr
+./motion --inspect fall.fwmr 12
+./motion --inspect trial.fwmr 12
+./motion --inspect trial.fwmr
+```
+
+The JSON comparison covers both runs through boundary 20. The first
+difference is `grace` at boundary 12. All nine boundaries from 12 through
+20 differ. Without a boundary, `--inspect` shows the final state. The
+original falls to y = 55. The trial lands at y = 10.
+
+To recreate the original, run `./motion --record fresh.fwmr`. Both
+`--record` and `--retry` refuse to overwrite an existing file.
+Keep `fall.fwmr` to try another change. Crossing uses a separate
+recording called `fall.json`.
+
+## Explore ledges in the browser
 
 For a one-pixel landing experiment, open the separate `ledges.html`
 download. It works offline. Switch between 12 px and 13 px at boundary
