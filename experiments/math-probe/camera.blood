@@ -23,6 +23,8 @@ pub fn camera_probe(km: i32) -> i32 {
 }
 
 test "one millimetre survives rebasing at positive and negative origins" {
+    assert camera_probe(50) == 0
+    assert camera_probe(-50) == 0
     assert camera_probe(1000000) == 0
     assert camera_probe(-1000000) == 0
     assert camera_probe(0) == 6
