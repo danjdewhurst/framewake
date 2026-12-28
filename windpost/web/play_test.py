@@ -180,6 +180,12 @@ def terrain(page):
     page.keyboard.press("Enter")
     marked = bytearray(fixed)
     marked[36 + 3 * (8 * 80 + 10)] = 5
+    page.keyboard.press("Control+z")
+    expect(page.locator("#cellNote")).to_contain_text("Cell (10, 8)")
+    page.keyboard.press("Enter")
+    page.keyboard.press("Control+z")
+    page.keyboard.press("Control+y")
+    expect(page.locator("#cellNote")).to_have_text("Cell (10, 8) · Stamp")
     assert save(page, "Map") == marked
     page.locator("#undo").click()
     assert save(page, "Map") == fixed
@@ -321,8 +327,18 @@ def playback(page, tape):
     page.evaluate("dispatchEvent(new Event('blur')); elapse(60000000000)")
     expect(page.locator("#tick")).to_have_text("52")
     page.keyboard.up("ArrowRight")
+    page.keyboard.press("w")
+    advance(page, 4)
+    expect(page.locator("#tick")).to_have_text("52")
     page.keyboard.press("p")
-    advance(page, 2)
+    advance(page, 1)
+    page.keyboard.press("p")
+    page.keyboard.down("a")
+    advance(page, 4)
+    page.keyboard.up("a")
+    expect(page.locator("#tick")).to_have_text("53")
+    page.keyboard.press("p")
+    advance(page, 1)
     page.locator("#keep").click()
     assert save(page, "Keys") == tape[:49] + b"62200\n"
     page.locator("#keysTab").click()

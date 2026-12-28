@@ -103,7 +103,7 @@ async function start() {
         el.onclick = () => choose(brush)
     }
     let state, maps, keys, demoKeys, markerKey
-    let running = false, live = false, from = 0, last = null, request = 0
+    let running = false, live = false, ready = false, from = 0, last = null, request = 0
     let camera = 0, follow = true, flags = 0, editingKeys = false
     let brush = 1, cursor = null, stroke = null, panPointer = null, timer
     const sources = new Map()
@@ -205,10 +205,11 @@ async function start() {
         $("seedName").textContent = "Seed " + seed
         let heading, task, label, action
         if (live) {
-            heading = state.status ? labels[state.status] : running ? "You have control" : "Ready to fly"
+            heading = state.status ? labels[state.status] : running ? "You have control" : ready ? "Ready to fly" : "Take paused"
             task = state.status ? "Keep this ending or discard it to return to the trial."
+                : !ready && !running ? "Resume with Play or P, then press a direction to move."
                 : "Use the arrows to move and Space to jump. You can also use the buttons below the route."
-            label = state.status ? "Keep take" : running ? "Pause take" : "Start recording"
+            label = state.status ? "Keep take" : running ? "Pause take" : ready ? "Start recording" : "Resume take"
             action = state.status ? () => finish(true) : toggle
         } else if (side === 0) {
             heading = "Original route"
@@ -274,7 +275,8 @@ async function start() {
         $("restart").disabled = live
         $("scrub").disabled = live || !state.end
         $("play").disabled = live ? !!state.status : !state.end
-        const action = running ? "Pause" : live ? "Start recording" : "Play"
+        const action = running ? "Pause" : live ? ready ? "Start recording" : "Resume recording" : "Play"
+        for (const button of pad) button.disabled = !running && !ready
         icon("play", running ? "pause" : "play", action)
         $("play").title = action + (live ? " (P)" : " (Space)")
         pressed($("original"), side === 0)
@@ -320,9 +322,10 @@ async function start() {
         $("contacts").textContent = [
             state.grounded && "Ground", state.ceiling && "Ceiling", state.wall && "Wall"
         ].filter(Boolean).join(" + ") || "Air"
-        $("motion").textContent = state.jumped ? "Jump" : state.grace ? "Grace " + state.grace :
+        $("motion").textContent = live && !running && !state.status ? ready ? "Waiting for input" : "Paused"
+            : state.jumped ? "Jump" : state.grace ? "Grace " + state.grace :
             state.buffer ? "Buffer " + state.buffer : state.status ? labels[state.status] :
-            running ? "60 ticks/s" : live ? "Waiting for input" : "Paused"
+            running ? "60 ticks/s" : "Paused"
         $("outcome").hidden = tick !== state.end || !state.status
         $("outcome").textContent = (state.status === 1 ? "Letter delivered!" : labels[state.status]) +
             " · " + state.score + "/" + state.total + " stamps"
@@ -341,6 +344,7 @@ async function start() {
 
     function stop() {
         running = false
+        ready = false
         cancelAnimationFrame(request)
         if (live) release()
     }
@@ -380,6 +384,7 @@ async function start() {
             notice("")
             follow = true
             running = true
+            ready = false
             last = null
             // Pause excludes wall time. Keep the partial tick and any debt
             // until seeking, replacing a run or switching to live controls.
@@ -462,7 +467,7 @@ async function start() {
     // Collect a whole gesture in screen order, then submit one validated stroke.
     function edit(apply) {
         if (!canEdit()) return
-        cancelStroke()
+        if (stroke) cancelStroke()
         if (!apply()) {
             notice(state.remaining === 0 ? "History full. Save and reopen the workshop."
                 : "No change. Check the courier, mailbox, stamp limit and history space.")
@@ -557,12 +562,17 @@ async function start() {
     screen.onblur = () => { if (!stroke) cancelStroke() }
     function keyboardCell(code) {
         if (!canPaint() || stroke) return
-        if (!cursor) cursor = {x: clamp(Math.floor(camera / CELL) + 9, COLUMNS - 1), y: 10}
+        if (!cursor || cursor.x * CELL < camera || (cursor.x + 1) * CELL > camera + WIDTH) {
+            cursor = {x: clamp(Math.floor(camera / CELL) + 9, COLUMNS - 1), y: 10}
+            // The first Enter after losing the selection only reveals the cursor.
+            if (code === "Enter") {
+                preview()
+                return
+            }
+        }
         if (code === "Enter") {
             const here = cursor
             edit(() => w.stroke(Uint8Array.of(here.x, here.y, brush)))
-            cursor = here
-            preview()
             return
         }
         const dx = Number(code === "ArrowRight") - Number(code === "ArrowLeft")
@@ -609,6 +619,7 @@ async function start() {
         w.resetClock()
         side = 2
         live = true
+        ready = true
         follow = true
         notice("Use the arrows to move. Press Space or tap Jump.")
         draw()
@@ -641,14 +652,14 @@ async function start() {
         w.release()
     }
     function held(source, bit) {
-        if (!live || state.status) return
+        if (!live || state.status || (!running && !ready)) return
         if (bit) sources.set(source, bit)
         else if (!sources.delete(source)) return
         let mask = 0
         for (const value of sources.values()) mask |= value
         w.sample(mask)
         reflect(mask)
-        if (!running && bit) toggle()
+        if (ready && bit) toggle()
     }
     for (const el of pad) {
         const bit = Number(el.dataset.key)
