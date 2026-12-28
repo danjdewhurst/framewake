@@ -1,0 +1,129 @@
+namespace movement.sensors
+
+@derive(Copy, Eq, Show)
+priv enum Scene { Grid, Vertical, Outlier, Mixed, Dense, Staggered, Filtered, Disjoint, Layers }
+
+// Permute the crossing times and locations independently of slot order.
+// Each pair starts 2 * phase units apart and approaches at 2 units/tick.
+// Different cells stay separated for all 62 ticks.
+priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
+    let filtered = scene == .Filtered || scene == .Disjoint
+    let dense = scene == .Dense || scene == .Staggered || filtered || scene == .Layers
+    let w = framewake.World.new(n)
+    let sensors: framewake.Components<framewake.Sensor> = framewake.Components.new(w)
+    let ids: Vec<framewake.Entity> = []
+    for i in 0..n {
+        let cell = i * 4051 % (n / 2)
+        let phase = cell % 64
+        let second = i >= n / 2 && !dense
+        let offset = if second { 2 * phase.to_i32() } else { 0 }
+        let speed = if second { -1 } else { 1 }
+        let p = framewake.Vec2 { x: phase.to_i32() * 256 + offset, y: (cell / 64).to_i32() * 256 }
+        let v = framewake.Vec2 { x: speed, y: 1 }
+        if scene == .Vertical {
+            p = framewake.Vec2 { y: cell.to_i32() * 256 + offset }
+            v = framewake.Vec2 { x: 1, y: speed }
+        }
+        if dense { p = framewake.Vec2 {} }
+        // Positive overlap for every pair, even with different origins.
+        if scene == .Staggered {
+            p = framewake.Vec2 { x: (i % 3).to_i32(), y: (i / 3 % 3).to_i32() }
+        }
+        let size = framewake.Vec2 { x: 3, y: 3 }
+        if scene == .Outlier && i == n - 1 {
+            p = framewake.Vec2 { x: -256, y: -256 }
+            size = framewake.Vec2 { x: std.i32.MAX, y: std.i32.MAX }
+        }
+        if scene == .Mixed {
+            // Eighteen huge but distant boxes used to collapse the tightly
+            // spaced 8,174 actors into the same bucket. No two actors touch.
+            p = framewake.Vec2 { x: (i % 128).to_i32() * 16, y: (i / 128).to_i32() * 16 }
+            v = framewake.Vec2 { x: 1, y: 1 }
+            if i < 18 {
+                p = framewake.Vec2 { x: 100_000 * (i.to_i32() + 1) }
+                size = framewake.Vec2 { x: 65_536, y: 65_536 }
+            }
+        }
+        let .Some(id) = w.spawn(p, .Some(v)) else { return 1 }
+        ids.push(id)
+        let layer = if scene == .Disjoint { 1u32 } else { 1u32 << (i % 32).to_u32() }
+        let mask = match scene {
+            .Disjoint => 0xfffffffeu32,
+            .Filtered => 1u32 << ((i + 1) % 32).to_u32(),
+            .Layers => layer,
+            _ => std.u32.MAX
+        }
+        if !sensors.set(w, id, framewake.Sensor { size, layer, mask }) { return 2 }
+    }
+    let limit = match scene {
+        .Dense | .Staggered => n * (n - 1) / 2,
+        .Layers => n * (n / 32 - 1) / 2,
+        .Filtered | .Disjoint | .Mixed => 0,
+        _ => n * 2
+    }
+    let q = framewake.SensorPairs.new(w, limit)
+    let samples: Vec<u64> = Vec.with_capacity(60)
+    let allocations = 0u64
+    let copies = 0u64
+    let total = 0u64
+    for tick in 0u64..62 {
+        let count = std.perf.heap_allocs()
+        let buffers = std.perf.buffer_copies()
+        let start = std.perf.now_ns()
+        let ok = q.scan(w, sensors)
+        let dt = std.perf.now_ns() - start
+        if tick >= 2 {
+            allocations += std.perf.heap_allocs() - count
+            copies += std.perf.buffer_copies() - buffers
+            samples.push(dt)
+            total += q.pairs().len()
+        }
+        if !ok { return 3 }
+        let pairs = q.pairs()
+        let k = 0u64
+        for i in 0..n {
+            if filtered || scene == .Mixed { break }
+            if dense {
+                let stride = if scene == .Layers { 32u64 } else { 1u64 }
+                let j = i + stride
+                while j < n {
+                    if k >= pairs.len() || pairs[k] != (framewake.SensorPair { a: ids[i], b: ids[j] }) { return 4 }
+                    k += 1
+                    j += stride
+                }
+                continue
+            }
+            let phase = i * 4051 % (n / 2) % 64
+            let j = i + n / 2
+            if j < n && !(scene == .Outlier && j == n - 1) && phase + 1 >= tick && phase <= tick + 2 {
+                if k >= pairs.len() || pairs[k] != (framewake.SensorPair { a: ids[i], b: ids[j] }) { return 5 }
+                k += 1
+            }
+            if scene == .Outlier && i < n - 1 {
+                if k >= pairs.len() || pairs[k] != (framewake.SensorPair { a: ids[i], b: ids[n - 1] }) { return 6 }
+                k += 1
+            }
+        }
+        if k != pairs.len() { return 7 }
+        w.step()
+    }
+    samples.sort()
+    let median = (samples[29] + samples[30]) / 2
+    std.sys.Stdio.write_out("$scene n=$n total=$total median=$median ns max=${samples[59]} ns allocs=$allocations copies=$copies\n") ?? return 8
+    if allocations == 0 && copies == 0 { 0 } else { 9 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        for scene in [Scene.Grid, .Vertical, .Outlier, .Mixed, .Dense, .Staggered, .Filtered, .Disjoint, .Layers] {
+            let n = if scene == .Dense || scene == .Staggered { 512u64 } else { 8192u64 }
+            let status = measure(n, scene)
+            if status != 0 { return status }
+        }
+        for n in [16u64, 62, 64, 128] {
+            let status = measure(n, .Grid)
+            if status != 0 { return status }
+        }
+        0
+    }
+}
