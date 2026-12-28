@@ -26,11 +26,11 @@ export TMPDIR="$scratch/tmp"
 diff -r "$scratch/first" "$scratch/second"
 
 # Disable each startup script separately while keeping valid checksums and Wasm.
-for page in crossing.html firefly.html; do
+for page in crossing.html firefly.html windpost.html; do
     (
         cd "$scratch/second"
         sed 's|<script type="module">|<script type="text/plain">|' "../first/$page" > "$page"
-        sha256sum framewake.html crossing.html tidewatch.html firefly.html framewake-linux-x86_64.tar.gz > SHA256SUMS
+        sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html framewake-linux-x86_64.tar.gz > SHA256SUMS
         sha256sum -c SHA256SUMS
     )
     if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then

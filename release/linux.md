@@ -1,7 +1,7 @@
 # Framewake for Linux
 
-Start in this folder on Linux x86-64 with glibc 2.34 or later. The three games
-also need SDL2 (2.0.18 or later in the 2.x series). All seven programs run
+Start in this folder on Linux x86-64 with glibc 2.34 or later. The four games
+also need SDL2 (2.0.18 or later in the 2.x series). All nine programs run
 offline. You can use the command-line tools without a display or SDL.
 
 ## Create your own game
@@ -55,6 +55,49 @@ In the browser version, choose **Open** to load `retry.json`. Drag the
 timeline and choose **Fly** to try another route. **Save** downloads a
 flight that works with `./firefly --inspect` and `./firefly-player --resume`.
 Keep both players on the same version of the course and rules.
+
+## Windpost
+
+Run `./windpost-player`. Collect six stamps and deliver the letter to the
+mailbox. Move with Left and Right or A and D. Press Space to jump. Press
+P to pause or resume, R to restart or Escape to quit.
+
+The recorded courier falls off the first island. Start paused at the last
+chance to jump. Press T, then Right and Space together. Press V to switch
+between your attempt and the recording. Comma and period step one tick
+back or forward. Z rewinds 60 ticks. R discards your attempt.
+
+```sh
+./windpost-player --map original.fwtm --replay demo.keys --at 49 --boxes
+```
+
+**Extend the ledge.** On the seed 42 map, `repaired.fwtm` adds one grass
+tile at (9, 10). Recreate the repair and compare it with the supplied map.
+Then replay the same inputs on both maps. The courier stays
+on the ledge at boundary 47 and jumps at tick 51. Open `jump.png` to see
+the repaired run at boundary 58.
+
+```sh
+trial=$(mktemp) || exit 1
+./post paint original.fwtm 9 10 1 > "$trial"
+cmp "$trial" repaired.fwtm
+./post compare original.fwtm repaired.fwtm demo.keys
+./windpost-player --map repaired.fwtm --replay demo.keys
+```
+
+**Jump earlier.** Keep the original map. Move the jump from tick 51 to
+tick 49 in a new recording. The first different pose is at boundary 50.
+
+```sh
+early=$(mktemp) || exit 1
+./post input demo.keys 51 2 49 6 > "$early"
+./post compare original.fwtm original.fwtm demo.keys "$early"
+./windpost-player --map original.fwtm --replay "$early"
+```
+
+Both repairs deliver all six stamps at boundary 583. The original falls
+at boundary 60, so the comparisons stop there. The `./post` commands work
+without SDL or a display.
 
 ## Crossing
 

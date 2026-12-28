@@ -19,14 +19,15 @@ test -z "$(ls -A "$tmp/existing")"
 
 (
     cd "$out"
-    printf '%s\n' SHA256SUMS crossing.html firefly.html "$package.tar.gz" framewake.html tidewatch.html |
+    printf '%s\n' SHA256SUMS crossing.html firefly.html "$package.tar.gz" framewake.html tidewatch.html windpost.html |
         diff - <(LC_ALL=C ls -A1)
-    sha256sum framewake.html crossing.html tidewatch.html firefly.html "$package.tar.gz" | diff SHA256SUMS -
+    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html "$package.tar.gz" | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
-        "$package"/{climb.json,crossing-player,default.twap,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
-        "$package"/{gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,logbook,paddle.wav,recordings.md} \
-        "$package"/{resize-after.png,resize-before.png,thorn.png,tidewatch-player,tidewatch.png,wake} |
+        "$package"/{climb.json,crossing-player,default.twap,demo.keys,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
+        "$package"/{gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,logbook,original.fwtm,paddle.wav} \
+        "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,thorn.png} \
+        "$package"/{tidewatch-player,tidewatch.png,wake,windpost-player} |
         diff - <(tar -tzf "$package.tar.gz")
     tar -xzf "$package.tar.gz" -C "$tmp"
 )
@@ -46,7 +47,7 @@ done
 
 # Rebuild with the packaged modules. Check startup scripts, styles and notices too.
 mkdir -p "$tmp/site/target"
-git archive "$commit" LICENSE studio tidewatch-web starter/web | tar -x -C "$tmp/site"
+git archive "$commit" | tar -x -C "$tmp/site"
 node --input-type=module - "$out" "$pkg" "$tmp/site/target" <<'JS'
 import assert from "node:assert/strict"
 import {readFileSync, writeFileSync} from "node:fs"
@@ -56,9 +57,10 @@ import {createGame as createFirefly} from "./starter/web/engine.mjs"
 
 const [out, pkg, target] = process.argv.slice(2)
 const harbour = JSON.parse(readFileSync(pkg + "/harbour.json"))
-for (const name of ["crossing", "framewake", "tidewatch", "firefly"]) {
+for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]) {
     const html = readFileSync(out + "/" + name + ".html", "utf8")
     assert(html.includes("Blood 0.0.25"))
+    if (name === "windpost") continue // Rebuild the whole page from source, including its module.
     const data = id => Buffer.from(html.match(new RegExp('id="' + id + '">([^<]+)</script>'))[1], "base64")
     const wasm = data(name === "framewake" ? "wasm" : "module")
     if (name !== "crossing") {
@@ -103,10 +105,14 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly"]) {
 JS
 (
     cd "$tmp/site"
+    unset BLOOD_CPU
+    BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/cache" BLOOD_WASM_LD="$(command -v wasm-ld)" \
+        blood build postweb --target wasm32-unknown-unknown --emit cdylib --release -o target/windpost.wasm
     node studio/build.mjs
     node tidewatch-web/build.mjs
     node starter/web/build.mjs
-    for page in framewake.html crossing.html tidewatch.html firefly.html; do
+    node windpost/web/build.mjs
+    for page in framewake.html crossing.html tidewatch.html firefly.html windpost.html; do
         if ! cmp "target/$page" "$out/$page"; then
             echo "Bundled page differs from the source build: $page" >&2
             exit 1
@@ -149,7 +155,7 @@ PY
     "$tmp/headless" --demo | cmp "$pkg/climb.json" -
     "$tmp/play" --resume "$pkg/glide.json" 143 --boxes --png | cmp "$pkg/thorn.png" -
 )
-retry_frame="$PWD/docs/firefly.png"
+docs="$PWD/docs"
 cd "$pkg"
 ./firefly --demo | cmp climb.json -
 ./firefly --inspect glide.json | grep -Fx 'tick 144, Status.Lost, score 1/12, firefly at (64, 104)'
@@ -168,8 +174,31 @@ cd "$pkg"
 ./logbook effect "$tmp/trial.twap" 5 | cmp paddle.wav -
 ./logbook set-atlas "$tmp/trial.twap" tidewatch.png | cmp "$tmp/trial.twap" -
 unset DISPLAY
+timeout 15 ./post generate 42 | cmp original.fwtm -
+timeout 15 ./post paint original.fwtm 9 10 1 | cmp repaired.fwtm -
+timeout 15 ./post demo | cmp demo.keys -
+timeout 15 ./post frame repaired.fwtm 58 demo.keys | cmp jump.png -
+cmp "$docs/windpost.png" jump.png
+timeout 15 ./post input demo.keys 51 2 49 6 > "$tmp/early.keys"
+check_route() {
+    local first=$1 count=$2
+    shift 2
+    timeout 15 ./post compare original.fwtm "$@" > "$tmp/comparison"
+    diff - "$tmp/comparison" <<EOF
+Compared boundaries 0 through 60. First difference at boundary $first: Field.PositionY.
+Differing poses: $count. Last difference at boundary 60.
+Original: Status.Fell at boundary 60, stamps 0/6
+Trial: Status.Delivered at boundary 583, stamps 6/6
+EOF
+}
+check_route 47 14 repaired.fwtm demo.keys
+check_route 50 11 original.fwtm demo.keys "$tmp/early.keys"
+export SDL_VIDEODRIVER=missing SDL_AUDIODRIVER=missing
+timeout 15 ./windpost-player --map original.fwtm --replay demo.keys --at 47 --boxes --png | cmp "$docs/windpost-grace.png" -
+timeout 15 ./windpost-player --demo --at 52 --boxes --png | cmp "$docs/windpost-jump.png" -
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+timeout 15 ./windpost-player --smoke --record | cmp demo.keys -
 timeout 15 ./crossing-player --demo
 timeout 15 ./tidewatch-player --smoke
-timeout 15 ./firefly-player --smoke --png | cmp "$retry_frame" -
-timeout 15 "$tmp/play" --smoke --png | cmp "$retry_frame" -
+timeout 15 ./firefly-player --smoke --png | cmp "$docs/firefly.png" -
+timeout 15 "$tmp/play" --smoke --png | cmp "$docs/firefly.png" -

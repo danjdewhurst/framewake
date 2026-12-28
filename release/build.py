@@ -1,4 +1,4 @@
-"""Build the five offline downloads from a clean local commit."""
+"""Build the six offline downloads from a clean local commit."""
 
 import argparse
 import gzip
@@ -15,11 +15,13 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE = "framewake-linux-x86_64"
-PAGES = ("framewake.html", "crossing.html", "tidewatch.html", "firefly.html")
+PAGES = ("framewake.html", "crossing.html", "tidewatch.html", "firefly.html", "windpost.html")
 PROGRAMS = {
     "framewake": None,  # The generator embeds the source tree before compilation.
     "firefly": "headless.main",
     "firefly-player": "play.main",
+    "post": "post.main",
+    "windpost-player": "postplay.main",
     "wake": "wake.main",
     "logbook": "logbook.main",
     "crossing-player": "player.main",
@@ -70,6 +72,10 @@ def build_linux(package, compiler, commit):
     with (package / "glide.json").open("x") as stream:
         print(json.dumps({"firefly": 1, "inputs": "." * 144}, separators=(",", ":")), file=stream)
     sample("thorn.png", "./firefly-player", "--resume", "glide.json", "143", "--boxes", "--png")
+    sample("original.fwtm", "./post", "generate", "42")
+    sample("repaired.fwtm", "./post", "paint", "original.fwtm", "9", "10", "1")
+    sample("demo.keys", "./post", "demo")
+    sample("jump.png", "./post", "frame", "repaired.fwtm", "58")
     sample("gull-haven.json", "./logbook", "demo", "0")
     sample("default.twap", "./logbook", "pack")
     sample("tidewatch.png", "./logbook", "atlas", "default.twap")
@@ -147,6 +153,7 @@ def main():
             ("studio", "studio", "studio"),
             ("tidewatch_web", "tidewatch", "tidewatch-web"),
             ("firefly_web", "firefly", "starter/web"),
+            ("postweb", "windpost", "windpost/web"),
         ]:
             run("blood", "build", entry, "--target", "wasm32-unknown-unknown",
                 "--emit", "cdylib", "--release", "-o", target / f"{wasm}.wasm")
