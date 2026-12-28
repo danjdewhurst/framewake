@@ -1,0 +1,111 @@
+namespace baseline
+
+const TICKS: u64 = 3600
+const SAVE: u64 = 72
+const ROWS: u64 = TICKS*WIDTH
+const TOTAL: u64 = ROWS + 11*SAVE + WIDTH
+
+fn World.save(w: World, mut out: [u32]) {
+    out[0] = w.turn
+    out[1] = w.extra
+    for i in 0u64..5 {
+        let at = 2+i*14
+        if i == 4 && w.extra == 0 {
+            for j in at..at+14 { out[j] = 0 }
+        } else {
+            assert w.actors[i].save(mut out[at..at+14])
+        }
+    }
+}
+
+// Trusted in-process checkpoints. The cursor reconstructs the authored scene.
+fn resume(data: [u32]) -> Option<World> {
+    if data.len() != SAVE || data[0] > 3600 { return .None }
+    let w = initial()
+    w.turn = data[0]
+    w.extra = data[1]
+    let expected = if w.turn >= 150 && w.turn < 450 { 201u32 }
+        else if w.turn >= 451 && w.turn < 900 { 202u32 } else { 0u32 }
+    if w.extra != expected { return .None }
+    let bodies = scene(w.turn)
+    for i in 0u64..5 {
+        if i == 4 && w.extra == 0 { break }
+        let at = 2+i*14
+        w.actors[i] = controller3d.State.restore(data[at..at+14], controller3d.Filter {}, bodies)?
+    }
+    .Some(move w)
+}
+
+// The last save follows every pass, even when trace retention is off.
+@export("base_run")
+pub fn run(record: bool, mut out: [u32]) -> bool {
+    if out.len() != TOTAL { return false }
+    let w = initial()
+    for t in 0u64..TICKS {
+        if record {
+            if !w.step(false, mut out[t*WIDTH..(t+1)*WIDTH]) { return false }
+            if t % 360 == 299 {
+                let at = ROWS + (t/360)*SAVE
+                w.save(mut out[at..at+SAVE])
+            }
+        } else if !w.step(false, mut out[..0]) { return false }
+    }
+    w.save(mut out[ROWS+10*SAVE..ROWS+11*SAVE])
+    true
+}
+
+@export("base_verify")
+pub fn verify(mut data: [u32]) -> bool {
+    if data.len() != TOTAL { return false }
+    let row = [0u32; 363]
+    for t in 0u64..TICKS {
+        if data[t*WIDTH+RIDER+LOWER_Y] != 5 { return false }
+    }
+    let continued = 0u64
+    for i in 0u64..10 {
+        let at = ROWS+i*SAVE
+        let .Some(w) = resume(data[at..at+SAVE]) else { return false }
+        if w.turn.to_u64() != 300+i*360 { return false }
+        if i == 0 {
+            let .Some(branch) = resume(data[at..at+SAVE]) else { return false }
+            let trial = ROWS+11*SAVE
+            if !branch.step(true, mut data[trial..]) { return false }
+            // Rider's lower Y contact at the end of the sweep.
+            if data[trial+RIDER+LOWER_Y] != 0 ||
+                branch.actors[1].bounds.lo.y <= w.actors[1].bounds.lo.y { return false }
+        }
+        for t in w.turn.to_u64()..TICKS {
+            if !w.step(false, mut row) || row[..] != data[t*WIDTH..(t+1)*WIDTH] { return false }
+            continued += 1
+        }
+    }
+    continued == 16800
+}
+
+// Chain validated restores and captures so each result feeds the next call.
+@export("base_roundtrip")
+pub fn roundtrip(mut data: [u32]) -> bool {
+    if data.len() != 10*SAVE { return false }
+    for _ in 0u64..1000 {
+        for i in 0u64..10 {
+            let slot = data[i*SAVE..(i+1)*SAVE]
+            let .Some(w) = resume(slot) else { return false }
+            w.save(mut data[i*SAVE..(i+1)*SAVE])
+        }
+    }
+    true
+}
+
+@export("base_counts")
+pub fn counts(control: bool, mut out: [u64]) -> bool {
+    if out.len() != 3 { return false }
+    if control {
+        let v = Vec.filled(100, 3u64)
+        let copy = v.clone()
+        if copy[0].black_box() != v[99] { return false }
+    }
+    out[0] = std.perf.heap_allocs()
+    out[1] = std.perf.heap_bytes()
+    out[2] = std.perf.buffer_copies()
+    true
+}

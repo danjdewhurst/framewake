@@ -1,0 +1,45 @@
+namespace baseline
+
+test "shot crosses trigger and stops against the thin wall" {
+    let w = initial()
+    let row = [0u32; 363]
+    assert w.step(false, mut row)
+    let shot: u64 = 3+2*SLOT+1
+    assert row[shot+39] == 9 && row[shot+44] == 19
+    assert w.actors[2].bounds.hi.x == 19960*36 && w.actors[2].velocity.x == 0
+    assert w.step(false, mut row) && row[shot+44] == 0
+}
+
+test "drop, stairs, descending lift and independent branch" {
+    let w = initial()
+    let row = [0u32; 363]
+    let save = [0u32; 72]
+    let stairs = 14u32
+    for t in 1u32..901 {
+        assert w.step(false, mut row)
+        assert row[RIDER+17] == 5 && row[RIDER+LOWER_Y] == 5
+        assert w.actors[1].bounds.lo.y == (lift(t)+200)*36
+        if row[3+3*SLOT+1+LOWER_Y] == stairs { stairs += 1 }
+        match t {
+            60 => { assert w.actors[0].bounds.lo.y == 0 },
+            120 => {
+                assert lift(t) == 1000 && w.actors[3].bounds.lo.x > 2000*36
+                assert w.actors[3].bounds.hi.y < 1300*36
+            },
+            150 => { assert w.extra == 201 },
+            240 => { assert lift(t) == 3400 },
+            300 => {
+                w.save(mut save)
+                let .Some(branch) = resume(save) else { assert false }
+                assert branch.step(true, mut row) && row[RIDER+LOWER_Y] == 0
+                assert w.turn == 300 && branch.turn == 301
+            },
+            450 | 900 => { assert w.extra == 0 },
+            451 => { assert w.extra == 202 && w.actors[4].bounds.lo.y > 2400*36 },
+            _ => {}
+        }
+    }
+    assert stairs == 19
+    save[1] = 202
+    assert resume(save) is .None
+}

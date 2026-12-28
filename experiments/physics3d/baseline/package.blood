@@ -1,0 +1,6 @@
+Package {
+    name: "baseline"
+    deps: [Dep { name: "controller3d" }]
+    caps: []
+    ffi: Ffi { symbols: ["base_*"] }
+}
