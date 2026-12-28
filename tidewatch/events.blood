@@ -1,0 +1,85 @@
+namespace tidewatch
+
+// One pickup, eight gates, three patrols and a timeout. An exit check
+// can coincide with timeout, but never with a pickup.
+pub const EVENT_LIMIT: u64 = 13
+
+@derive(Copy, Eq)
+pub enum TraceResult { Ready, Missing, Overflow }
+
+@derive(Copy, Eq)
+pub enum Capture { None, AtStart, AfterMotion }
+
+@derive(Copy, Eq)
+pub struct Motion {
+    pub before: framewake.Vec2
+    pub delta: framewake.Vec2
+    pub after: framewake.Vec2
+}
+
+@derive(Copy, Eq)
+pub enum Event {
+    Pickup { at: framewake.Vec2, lanterns: u8 }
+    GateOpened { at: framewake.Vec2 }
+    Patrol { index: u64, motion: Motion, capture: Capture }
+    Exit { admitted: bool }
+    TimedOut
+}
+
+/// Zero-based input boundary. Lantern count and status are post-step.
+@derive(Copy, Eq)
+pub struct Turn {
+    pub turn: u64
+    pub command: u8
+    pub skiff: Motion
+    pub pursuit: bool
+    pub lanterns: u8
+    pub status: u8
+}
+
+pub struct Trace {
+    priv limit: u64
+    priv records: Vec<Event>
+    priv detail: Option<Turn> = .None
+    priv overflow: bool = false
+}
+
+pub fn Trace.new(limit: u64) -> Trace {
+    let capacity = std.num.min(limit, EVENT_LIMIT)
+    Trace { limit: capacity, records: Vec.with_capacity(capacity) }
+}
+
+pub fn Trace.turn(t: Trace) -> Option<Turn> { t.detail }
+pub fn Trace.events(t: Trace) -> [Event] { t.records.view_of() }
+
+priv fn Trace.clear(mut t: Trace) {
+    t.records.clear()
+    t.detail = .None
+    t.overflow = false
+}
+
+fn Trace.emit(mut t: Trace, event: Event) {
+    if t.records.len() == t.limit { t.overflow = true; return }
+    t.records.push(event)
+}
+
+/// Overflow commits the turn but never publishes a partial result.
+pub fn Board.turn_traced(mut b: Board, command: u8, mut trace: Trace) -> TraceResult {
+    trace.clear()
+    if !b.advance(command, true, mut trace) { return .Missing }
+    if trace.overflow {
+        trace.clear()
+        return .Overflow
+    }
+    .Ready
+}
+
+/// Play validates the suffix too. Only advance the retained copy.
+pub fn Voyage.inspect(v: Voyage, turn: u64, mut trace: Trace) -> TraceResult {
+    trace.clear()
+    let bytes: [u8] = v.orders
+    if turn >= bytes.len() { return .Missing }
+    let .Some(b) = v.play(turn) else { return .Missing }
+    let .Some(order) = command(bytes[turn]) else { return .Missing }
+    b.turn_traced(order, mut trace)
+}

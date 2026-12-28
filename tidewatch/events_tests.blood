@@ -1,0 +1,175 @@
+namespace tidewatch
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn record(mut b: Board, order: u8, mut trace: Trace) -> TraceResult {
+    b.turn_traced(order, mut trace)
+}
+
+priv fn empty(trace: Trace) {
+    assert trace.turn() is .None && trace.events().len() == 0
+}
+
+// Check the recorded motion against both boundaries, including stationary patrols.
+fn compare_turn(mut plain: Board, mut tracked: Board, order: u8, mut trace: Trace) {
+    assert plain.same(tracked)
+    assert record(mut tracked, order, mut trace) == .Ready
+    let .Some(detail) = trace.turn() else { assert false; return }
+    assert detail.turn == plain.turns() && detail.command == order
+    assert detail.pursuit == (plain.turns() % 2 == 1)
+    assert detail.skiff.before == plain.player() && detail.skiff.after == tracked.player()
+    assert plain.player().plus(detail.skiff.delta) == tracked.player()
+    assert detail.lanterns == tracked.collected() && detail.status == tracked.status()
+    let patrols = 0u64
+    for event in trace.events() {
+        match event {
+            .Patrol { index, motion, capture } => {
+                assert index == patrols
+                assert plain.patrol(index) == .Some(motion.before)
+                assert tracked.patrol(index) == .Some(motion.after)
+                assert motion.before.plus(motion.delta) == motion.after
+                if !detail.pursuit { assert motion.before == motion.after }
+                if motion.before == tracked.player() { assert capture == .AtStart }
+                else if motion.after == tracked.player() { assert capture == .AfterMotion }
+                else { assert capture == .None }
+                patrols += 1
+            }
+            _ => {}
+        }
+    }
+    assert patrols == plain.patrol_count()
+    play(mut plain, order)
+    assert plain.same(tracked)
+}
+
+test "inspect every built-in turn without changing the voyage" {
+    let live = Trace.new(EVENT_LIMIT)
+    let replay = Trace.new(std.u64.MAX)
+    for district in 0u64..5 {
+        let .Some(orders) = route(district) else { assert false; return }
+        let v = Voyage { district, orders: orders.clone() }
+        let .Some(plain) = v.play(0) else { assert false; return }
+        let tracked = plain.fork()
+        let bytes: [u8] = orders
+        for c in bytes {
+            let turn = plain.turns()
+            compare_turn(mut plain, mut tracked, command(c) ?? 255, mut live)
+            assert v.inspect(turn, mut replay) == .Ready
+            assert live.turn() == replay.turn() && live.events() == replay.events()
+        }
+        assert v.orders == orders && v.district == district
+        assert tracked.status() == 1
+        assert live.events()[tracked.patrol_count()] == Event.Exit { admitted: true }
+        assert record(mut tracked, 0, mut live) == .Missing && tracked.same(plain)
+        empty(live)
+        assert v.inspect(bytes.len(), mut replay) == .Missing
+        empty(replay)
+    }
+}
+
+test "invalid futures and bounds hide a previously inspected turn" {
+    let trace = Trace.new(EVENT_LIMIT)
+    let valid = Voyage { district: 0, orders: "N" }
+    for orders in ["", "N?", "NSS", ".............................."] {
+        assert valid.inspect(0, mut trace) == .Ready
+        let bad = Voyage { district: 0, orders: orders.clone() }
+        assert bad.inspect(0, mut trace) == .Missing
+        empty(trace)
+    }
+    assert valid.inspect(std.u64.MAX, mut trace) == .Missing
+    let zero = Trace.new(0)
+    assert valid.inspect(0, mut zero) == .Overflow
+    empty(zero)
+}
+
+test "pursuit uses newly opened gates and rejected turns erase earlier results" {
+    let .Some(b) = Board.parse(harbour("S*+P+**E", "###################")) else { assert false; return }
+    let plain = b.fork()
+    let trace = Trace.new(4)
+    compare_turn(mut plain, mut b, 0, mut trace)
+    for invalid in [4u8, 3, 255] {
+        assert record(mut b, invalid, mut trace) == .Missing && plain.same(b)
+        empty(trace)
+    }
+    compare_turn(mut plain, mut b, 2, mut trace)
+    assert trace.events().len() == 4
+    assert trace.events()[0] == Event.Pickup { at: xy(1, 0), lanterns: 1 }
+    assert trace.events()[1] == Event.GateOpened { at: xy(2, 0) }
+    assert trace.events()[2] == Event.GateOpened { at: xy(4, 0) }
+    let motion = Motion { before: xy(3, 0), delta: xy(-1, 0), after: xy(2, 0) }
+    assert trace.events()[3] == Event.Patrol { index: 0, motion, capture: .None }
+    compare_turn(mut plain, mut b, 2, mut trace)
+    assert trace.events().len() == 1 && b.status() == 2
+    assert record(mut b, 0, mut trace) == .Missing && plain.same(b)
+    empty(trace)
+}
+
+test "retain all three captures in chart order even when one patrol already occupied the target" {
+    let .Some(b) = Board.parse(harbour("SPP***E", ".P")) else { assert false; return }
+    let plain = b.fork()
+    let trace = Trace.new(3)
+    compare_turn(mut plain, mut b, 0, mut trace)
+    compare_turn(mut plain, mut b, 2, mut trace)
+    assert b.status() == 2 && trace.events().len() == 3
+    let still = Motion { before: xy(1, 0), delta: xy(0, 0), after: xy(1, 0) }
+    let west = Motion { before: xy(2, 0), delta: xy(-1, 0), after: xy(1, 0) }
+    let north = Motion { before: xy(1, 1), delta: xy(0, -1), after: xy(1, 0) }
+    assert trace.events()[0] == Event.Patrol { index: 0, motion: still, capture: .AtStart }
+    assert trace.events()[1] == Event.Patrol { index: 1, motion: west, capture: .AfterMotion }
+    assert trace.events()[2] == Event.Patrol { index: 2, motion: north, capture: .AfterMotion }
+}
+
+test "an early exit is refused and capture prevents the exit decision" {
+    let .Some(early) = Board.parse(harbour("SE***#P", "")) else { assert false; return }
+    let original = early.fork()
+    let trace = Trace.new(EVENT_LIMIT)
+    compare_turn(mut original, mut early, 2, mut trace)
+    assert trace.events()[1] == Event.Exit { admitted: false }
+    let .Some(b) = Board.parse(harbour("S***E.P", "")) else { assert false; return }
+    let plain = b.fork()
+    for _ in 0..4 { compare_turn(mut plain, mut b, 2, mut trace) }
+    assert b.status() == 2 && b.player() == b.exit() && trace.events().len() == 1
+}
+
+test "the last turn can fill the entire buffer and overflow still commits the same state" {
+    let .Some(b) = Board.parse(harbour("S*++++++++PPP**E", "###################")) else { assert false; return }
+    let plain = b.fork()
+    let full = Trace.new(EVENT_LIMIT)
+    let short = Trace.new(EVENT_LIMIT - 1)
+    let small = b.fork()
+    for _ in 0..511 {
+        compare_turn(mut plain, mut b, 0, mut full)
+        assert record(mut small, 0, mut short) == .Ready && small.same(b)
+    }
+    compare_turn(mut plain, mut b, 2, mut full)
+    assert b.status() == 3 && full.events().len() == EVENT_LIMIT
+    assert full.events()[EVENT_LIMIT - 1] == .TimedOut
+    assert record(mut small, 2, mut short) == .Overflow && small.same(b)
+    empty(short)
+    assert record(mut b, 0, mut full) == .Missing && plain.same(b)
+    empty(full)
+    let .Some(fresh) = Board.parse(harbour("S*++++++++PPP**E", "###################")) else { assert false; return }
+    assert record(mut fresh, 2, mut short) == .Ready && short.events().len() == EVENT_LIMIT - 1
+}
+
+test "inspect the Salt Lock opening and the final legal wait in Gull Haven" {
+    let trace = Trace.new(EVENT_LIMIT)
+    let .Some(orders) = route(1) else { assert false; return }
+    let salt = Voyage { district: 1, orders: move orders }
+    assert salt.inspect(11, mut trace) == .Ready
+    assert trace.events()[0] == Event.Pickup { at: xy(5, 1), lanterns: 1 }
+    assert trace.events()[1] == Event.GateOpened { at: xy(10, 3) }
+    assert trace.events()[2] == Event.GateOpened { at: xy(7, 7) }
+    let gull = Voyage { district: 0, orders: ".................." }
+    assert gull.inspect(17, mut trace) == .Ready
+    let .Some(turn) = trace.turn() else { assert false; return }
+    assert turn.status == 2 && turn.pursuit && turn.command == 0
+    match trace.events()[0] {
+        .Patrol { index, motion, capture } => {
+            assert index == 0 && motion.after == turn.skiff.after && capture == .AfterMotion
+        }
+        _ => { assert false }
+    }
+    gull.orders.push(".")
+    assert gull.inspect(17, mut trace) == .Missing
+    empty(trace)
+}
