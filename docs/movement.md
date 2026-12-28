@@ -379,8 +379,19 @@ if a future build produces a different run.
 
 ### Save a runner for another game
 
-Use a [verified comparison](#retry-a-saved-jump) to make separate
-[FWMR recordings](#keep-a-tile-movement-recording). Use new filenames.
+In Ledge lab, choose **Inspect movement**. Use **Save A** or **Save B**
+to download a [movement recording](#keep-a-tile-movement-recording)
+for one runner. Each file includes all 22 ticks, even if you pause on
+an earlier boundary. Choose **Save JSON** to keep both runners together
+and reopen the comparison in the lab.
+
+For example, choose **Tick 11** on the 13 px ledge. Select **Jump rules**
+and leave **Buffer** at 1. Choose **Save B**. Inspect the downloaded file
+with `target/motion --inspect ledges-13-11-buffer-1-B.fwmr 12`. The runner
+has just landed with one tick left on the buffered press.
+
+You can also extract either runner from a [verified JSON comparison](#retry-a-saved-jump)
+on the command line. Use new filenames.
 
 ```sh
 blood build flight.terrain.main --release -o target/motion
@@ -393,8 +404,7 @@ target/motion --inspect buffered.fwmr 12
 For a terrain comparison, A keeps the bare gap and B keeps the ledge.
 For a rule comparison, both keep the ledge. Only B receives the saved
 rule setting. This distinction survives even when all poses match.
-The tool verifies the whole comparison before writing either runner.
-Keep the JSON to reopen both sides together in the lab.
+Both tools verify the whole comparison before writing either runner.
 
 After building both tools and the WebAssembly module, run
 `node ledges/web/recording_test.mjs` to compare the exported bytes,

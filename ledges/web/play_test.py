@@ -1,6 +1,7 @@
 """Offline Ledge lab checks. Build target/ledges and target/ledges.html first."""
 
 from pathlib import Path
+from struct import unpack_from
 from subprocess import check_output
 import sys
 
@@ -21,6 +22,24 @@ def exported(page, width, press, native):
     assert download.suggested_filename == f"ledges-{width}.fwtm"
     expected = check_output([native, "--map", str(width)], timeout=5)
     assert download.path().read_bytes() == expected
+
+
+def recording(page, side, name, *, grace=0, buffer=0, touch=False):
+    button = page.get_by_role("button", name=f"Save {side} as a movement recording")
+    with page.expect_download() as event:
+        if touch:
+            button.tap()
+        else:
+            button.press("Enter")
+    download = event.value
+    assert download.suggested_filename == f"ledges-{name}-{side}.fwmr"
+    data = download.path().read_bytes()
+    magic, version, terrain, ticks = unpack_from("<4sIII", data)
+    assert (magic, version, ticks) == (b"FWMR", 1, 22)
+    assert unpack_from("<II", data, 44) == (grace, buffer)
+    assert len(data) == 52 + terrain + ticks + 25 * (ticks + 1)
+    expect(page.locator("#recordingError")).to_be_hidden()
+    return data
 
 
 def layout(page):
@@ -46,6 +65,9 @@ def inspect(page, native):
     exported(page, 13, 12, native)
     find("#inspect").focus()
     page.keyboard.press("Enter")
+    gap = recording(page, "A", "13-12")
+    ledge = recording(page, "B", "13-12")
+    assert gap != ledge
     expect(find("#outgoing caption")).to_contain_text("12 → 13")
     expect(find("#arrival caption")).to_contain_text("11 → 12")
     expect(find("#arrival tr.changed").filter(has_text="Resolved").locator("td")).to_have_text(["(2, 2)", "(2, 1)"])
@@ -55,6 +77,8 @@ def inspect(page, native):
     expect(find("#trial .overlap")).to_have_text("0 px")
     expect(find("#result")).to_have_text("Both runs match")
     exported(page, 12, 12, native)
+    assert recording(page, "A", "12-12") == gap
+    assert recording(page, "B", "12-12") != ledge
 
     # At boundary 5 B overlaps the ledge horizontally but stands on the same
     # floor as A. The back boots must be identical before the first jump.
@@ -83,7 +107,7 @@ def inspect(page, native):
     expect(find("#result")).to_have_text("Only B can jump")
     exported(page, 28, 13, native)
 
-    # Both downloads must recover without replacing the current comparison.
+    # A failed download must preserve the current comparison.
     page.evaluate("""() => {
         window.originalDownload = URL.createObjectURL
         URL.createObjectURL = () => { throw new Error("Download unavailable") }
@@ -96,10 +120,14 @@ def inspect(page, native):
         expect(find("#error")).to_contain_text("Could not start the download")
         expect(find("#when")).to_have_text("13")
         expect(find("#result")).to_have_text("Only B can jump")
+    find("#saveA").click()
+    expect(find("#recordingError")).to_contain_text("Could not start the download")
+    expect(find("#when")).to_have_text("13")
     page.evaluate("""() => {
         URL.createObjectURL = window.originalDownload
         delete window.originalDownload
     }""")
+    recording(page, "A", "28-13")
     exported(page, 28, 13, native)
     expect(find("#error")).to_be_hidden()
 
@@ -178,11 +206,15 @@ def retry(page, native):
     find("#inspect").click()
     expect(find("#outgoing tr").filter(has_text="Grace left").locator("td")).to_have_text(["0", "1"])
     expect(find("#outgoing tr").filter(has_text="Support").locator("td")).to_have_text(["unsupported", "grace"])
+    baseline = recording(page, "A", "13-13-grace-1")
+    trial = recording(page, "B", "13-13-grace-1", grace=1)
+    assert trial != baseline
     grace = saved("ledges-13-13-grace-1.json")
     assert grace.read_bytes() == check_output([native, "--retry", original, "grace", "1"], timeout=5)
     find("#restore").click()
     expect(find("#terrain")).to_have_attribute("aria-pressed", "true")
     assert saved("ledges-13-13.json").read_bytes() == late
+    assert recording(page, "B", "13-13") == baseline
     load("retry.json", grace.read_bytes())
     expect(find("#grace")).to_be_visible()
     find("#buffer").click()
@@ -202,6 +234,7 @@ def retry(page, native):
         expect(find("#error")).to_be_hidden()
     find("#restore").click()
     assert saved("ledges-13-13-grace-1.json").read_bytes() == grace.read_bytes()
+    assert recording(page, "B", "13-13-grace-1", grace=1) == trial
     find("#ticks").press("Home")
     expect(find("#first")).to_be_disabled()
     expect(find("#result")).to_have_text("All 23 poses match")
@@ -231,6 +264,7 @@ def retry(page, native):
         document.dispatchEvent(new Event("visibilitychange"))
     }""")
     find("#boxes").click()
+    assert recording(page, "B", "13-13-grace-0") == baseline
     find("#inspect").click()
     saved("ledges-13-13-grace-0.json")
     page.evaluate("window.completeRead()")
@@ -285,6 +319,7 @@ def touch(page, native):
     find("#pressAt").tap()
     expect(find("#when")).to_have_text("11")
     find("#inspect").tap()
+    recording(page, "A", "12-11", touch=True)
     find("footer").scroll_into_view_if_needed()
     expect(find("footer")).to_be_in_viewport()
     layout(page)
@@ -309,6 +344,7 @@ def touch(page, native):
     drag(page, "#ticks", 3)
     find("#first").tap()
     expect(find("#when")).to_have_text("12")
+    recording(page, "B", "13-11-buffer-3", buffer=3, touch=True)
     layout(page)
     find("#terrain").tap()
     expect(find("#press")).to_have_value("11")
