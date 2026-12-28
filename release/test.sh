@@ -20,19 +20,19 @@ export TMPDIR="$scratch/tmp"
     export PATH="$scratch/shadow:$scratch/missing/../bin:$scratch/current/../bin:$relative"
     node studio/bundle.mjs
     python3 release/build.py "$scratch/first"
-    release/verify.sh "$scratch/first"
+    BLOOD_CPU=generic release/verify.sh "$scratch/first"
 )
 (umask 077; TMPDIR="$scratch" python3 release/build.py "$scratch/second")
 diff -r "$scratch/first" "$scratch/second"
 
 update_checksums() {
-    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html \
+    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html ledges.html \
         framewake-linux-x86_64.tar.gz firefly-assist.json far-lantern.mote > SHA256SUMS
     sha256sum -c SHA256SUMS
 }
 
 # Disable each startup script separately while keeping valid checksums and Wasm.
-for page in crossing.html firefly.html windpost.html mote.html; do
+for page in crossing.html firefly.html windpost.html mote.html ledges.html; do
     (
         cd "$scratch/second"
         sed 's|<script type="module"|<script type="text/plain"|' "../first/$page" > "$page"

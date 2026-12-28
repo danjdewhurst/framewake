@@ -20,14 +20,15 @@ test -z "$(ls -A "$tmp/existing")"
 (
     cd "$out"
     printf '%s\n' SHA256SUMS crossing.html far-lantern.mote firefly-assist.json firefly.html "$package.tar.gz" \
-        framewake.html mote.html tidewatch.html windpost.html |
+        framewake.html ledges.html mote.html tidewatch.html windpost.html |
         diff - <(LC_ALL=C ls -A1)
-    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html \
+    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html ledges.html \
         "$package.tar.gz" firefly-assist.json far-lantern.mote | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
         "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,dusk.wpap,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
-        "$package"/{grace.fwpr,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,logbook,movement.md,original.fwpr,original.fwtm,paddle.wav} \
+        "$package"/{grace.fwpr,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,ledges-contact.png,ledges-phone.png} \
+        "$package"/{logbook,movement.md,original.fwpr,original.fwtm,paddle.wav} \
         "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,thorn.png} \
         "$package"/{tidewatch-player,tidewatch.png,wake,windpost-player} |
         diff - <(tar -tzf "$package.tar.gz")
@@ -46,7 +47,7 @@ for file in compare.md edits.md movement.md recordings.md; do
     grep -Fq "]($file)" "$pkg/README.md"
     sed "s|](\\.\\./|]($source_url/|g" "docs/$file" | cmp - "$pkg/$file"
 done
-for file in resize-{before,after}.png; do cmp "docs/$file" "$pkg/$file"; done
+for file in resize-{before,after}.png ledges-{contact,phone}.png; do cmp "docs/$file" "$pkg/$file"; done
 blood=$(dirname "$(realpath "$(command -v blood)")")
 for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
     cmp "$blood/$file" "$pkg/blood/$file"
@@ -54,7 +55,8 @@ done
 
 # Rebuild with the packaged modules. Check startup scripts, styles and notices too.
 mkdir -p "$tmp/site/target"
-git archive "$commit" LICENSE studio tidewatch-web starter/web windpost/web minimal/web | tar -x -C "$tmp/site"
+# The ledge checks also build the native example from this revision.
+git archive "$commit" | tar -x -C "$tmp/site"
 node --input-type=module - "$out" "$pkg" "$tmp/site/target" <<'JS'
 import assert from "node:assert/strict"
 import {spawn, spawnSync} from "node:child_process"
@@ -209,7 +211,7 @@ function checkExplanations(tool, file, explain, walk, jump, end, outcome, repair
     assert.throws(() => explain(end), RangeError)
 }
 
-for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost", "mote"]) {
+for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost", "mote", "ledges"]) {
     const html = readFileSync(out + "/" + name + ".html", "utf8")
     assert(html.includes("Blood 0.0.25"))
     const data = id => Buffer.from(html.match(new RegExp('id="' + id + '">([^<]+)</script>'))[1], "base64")
@@ -257,8 +259,8 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost",
         const module = name === "framewake" ? "studio" : name
         writeFileSync(target + "/" + module + ".wasm", wasm, {flag: "wx"})
     }
-    // Mote runs its full input and rendering tests below against the extracted module.
-    if (name === "mote") continue
+    // These modules are tested below against their native programs.
+    if (name === "mote" || name === "ledges") continue
     if (name === "tidewatch") {
         const game = await createGame(wasm)
         assert.deepEqual(Buffer.from(game.pack()), readFileSync(pkg + "/default.twap"))
@@ -346,12 +348,21 @@ JS
     node windpost/web/build.mjs
     node minimal/web/test.mjs
     node minimal/web/build.mjs
-    for page in framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html; do
+    node ledges/web/build.mjs
+    for page in framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html ledges.html; do
         if ! cmp "target/$page" "$out/$page"; then
             echo "Bundled page differs from the source build: $page" >&2
             exit 1
         fi
     done
+    # Match the builder, even if the caller normally targets a generic native CPU.
+    unset BLOOD_CPU
+    export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/ledges-cache"
+    blood build flight.ledges.main --release -o target/ledges
+    node ledges/web/test.mjs
+    BLOOD_WASM_LD="$(command -v wasm-ld)" blood build ledgeweb \
+        --target wasm32-unknown-unknown --emit cdylib --release -o target/rebuilt-ledges.wasm
+    cmp target/ledges.wasm target/rebuilt-ledges.wasm
 )
 
 tools/smoke.sh "$pkg/wake"
