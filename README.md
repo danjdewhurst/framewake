@@ -344,7 +344,8 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Compare two builds** — Open a saved rule comparison offline. Step through both flights and see the change without replacing the flight in progress.
+- **Start a small game.** Generate a project with a short, editable simulation and a playable scene. Reproduce its first recording at several display rates.
+- **Measure a full frame.** Compare a game with and without recording. Report the cost of drawing it and check that the recorded run still matches.
 
 ## Contributing
 

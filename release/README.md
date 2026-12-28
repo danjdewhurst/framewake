@@ -7,8 +7,10 @@ Install the following tools in advance.
 - Blood 0.0.25 with its standard library and notices beside the compiler
 - Clang, LLVM LLD including `wasm-ld`, and Node.js on PATH
 
-Use a new output directory under an existing parent. The temporary directory
-must allow executables. Set `TMPDIR` if needed.
+Use a new output directory under an existing parent. Set `TMPDIR` to a
+filesystem that allows executables and hard links. Both the builder and
+verifier publish a temporary trial with a hard link to protect existing
+files. The final download directory only needs ordinary file creation.
 
 ```sh
 export BLOOD_THREADS=2
