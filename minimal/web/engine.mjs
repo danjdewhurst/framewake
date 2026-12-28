@@ -3,7 +3,7 @@
 export async function createMote(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
     for (const name of [
-        "mote_new", "mote_width", "mote_height", "mote_event", "mote_aim", "mote_advance",
+        "mote_new", "mote_width", "mote_height", "mote_lamp_count", "mote_event", "mote_aim", "mote_advance",
         "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_rules", "mote_active_rules", "mote_diff", "mote_inspect", "mote_explain",
         "mote_replace_input", "mote_open_lamp_trial", "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_gap", "mote_pair_paint",
         "mote_recording_paint", "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"
@@ -13,6 +13,7 @@ export async function createMote(wasm) {
     const id = api.mote_new()
     const width = api.mote_width(), height = api.mote_height()
     const area = width * height
+    const lampCount = api.mote_lamp_count()
     const maxRecordingBytes = api.mote_max_bytes()
     // Keep the 18-word open result separate from its input slice.
     // Both rule sets fit in 8 KiB even with 64 pairs of signed i32 coordinates each.
@@ -38,7 +39,12 @@ export async function createMote(wasm) {
     }
     function readJSON(address, size) {
         const bytes = new Uint8Array(api.memory.buffer, address, size)
-        return JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes))
+        const text = new TextDecoder("utf-8", {fatal: true}).decode(bytes)
+        // Preserve high lamp bits in larger projects. Keep ordinary masks
+        // numeric so the binary and JSON observations compare equally.
+        if (lampCount <= 53) return JSON.parse(text)
+        return JSON.parse(text, (key, value, context) =>
+            key === "lit" && !Number.isSafeInteger(value) ? BigInt(context.source) : value)
     }
     function compare(left, right, retain) {
         const a = recordingSize(left), b = recordingSize(right)
@@ -69,10 +75,13 @@ export async function createMote(wasm) {
     function validBoundary(i) {
         return Number.isInteger(i) && i >= 0 && i <= 0xffffffff
     }
+    function mask(bits) {
+        return bits <= Number.MAX_SAFE_INTEGER ? Number(bits) : bits
+    }
     function observation(words, at) {
         return {
             tick: Number(words[at]), x: Number(words[at + 1]), y: Number(words[at + 2]),
-            lit: Number(words[at + 3]), won: !!words[at + 4]
+            lit: mask(words[at + 3]), won: !!words[at + 4]
         }
     }
     function input(words, at) {
@@ -83,7 +92,7 @@ export async function createMote(wasm) {
     }
 
     return {
-        width, height, maxRecordingBytes,
+        width, height, lampCount, maxRecordingBytes,
         inTrial() { return !!api.mote_in_trial(id) },
         canTake(i) { return validBoundary(i) && !!api.mote_can_take(id, i) },
         takeControl(i) {
@@ -212,7 +221,7 @@ export async function createMote(wasm) {
             const s = new BigUint64Array(api.memory.buffer, scratch, 6)
             return {
                 tick: Number(s[0]), x: Number(s[1]), y: Number(s[2]),
-                lit: Number(s[3]), won: !!s[4], focused: !!s[5]
+                lit: mask(s[3]), won: !!s[4], focused: !!s[5]
             }
         },
         // The returned RGBA view is valid until the next call.

@@ -24,6 +24,9 @@ pub fn width() -> i32 { mote.WIDTH }
 @export("mote_height")
 pub fn height() -> i32 { mote.HEIGHT }
 
+@export("mote_lamp_count")
+pub fn lamp_count() -> u32 { mote.LAMPS.to_u32() }
+
 @export("mote_new")
 pub fn new() -> u64 { std.hot.box_new(Session { player: motecontrols.Player.new() }) }
 

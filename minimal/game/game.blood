@@ -91,13 +91,15 @@ priv fn State.advance(mut s: State, input: Input, change: Option<LanternMove>, m
     for i in 0u64..LAMPS {
         let .Some(at) = lamp_with(i, change) else { continue }
         let position = s.position
-        let dx = at.x - position.x
-        let dy = at.y - position.y
+        // A valid MOTR coordinate can be 65535. Square in i64, even
+        // when only one axis of a custom pond exceeds 46340 pixels.
+        let dx = at.x.to_i64() - position.x.to_i64()
+        let dy = at.y.to_i64() - position.y.to_i64()
         let distance = dx*dx + dy*dy
         let threshold = THRESHOLD_SQUARED
         let before = s.lit
         let mask = 1u64 << i
-        if distance <= threshold { s.lit |= mask }
+        if distance <= threshold.to_i64() { s.lit |= mask }
         if evidence.len() != 0 {
             evidence[0].checks[i] = .Some(LampCheck {
                 centre: at, position, distance_squared: distance, threshold_squared: threshold
@@ -113,14 +115,14 @@ pub struct Step {
     pub requested: framewake.Vec2
     pub clamped: framewake.Vec2
     pub result: State
-    priv checks: [Option<LampCheck>; 3] = [.None; 3]
+    priv checks: [Option<LampCheck>; 64] = [.None; 64]
 }
 
 @derive(Copy)
 pub struct LampCheck {
     pub centre: framewake.Vec2
     pub position: framewake.Vec2
-    pub distance_squared: i32
+    pub distance_squared: i64
     pub threshold_squared: i32
     pub lit_this_step: bool
 }

@@ -123,6 +123,11 @@ pub fn paint_with(state: mote.State, change: Option<mote.LanternMove>, mut pixel
     if pixels.len() != (mote.WIDTH*mote.HEIGHT).to_u64() { return false }
     // All animation periods divide 2880 ticks. Reduce before narrowing to i32.
     let t = (state.tick % 2880).to_i32()
+    // The original artwork covers only 320 by 180. Larger projects
+    // must repaint the margins too when A and B share a pixel buffer.
+    if mote.WIDTH > 320 || mote.HEIGHT > 180 {
+        box(mut pixels, 0, 0, mote.WIDTH, mote.HEIGHT, 0x151640)
+    }
     twilight(mut pixels, t)
     for i in 0u64..mote.LAMPS {
         let .Some(at) = mote.lamp_with(i, change) else { continue }

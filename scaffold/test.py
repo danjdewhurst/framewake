@@ -347,6 +347,34 @@ class Scaffold(unittest.TestCase):
 
         rule = project / "game/game.blood"
         original = rule.read_bytes()
+        if shutil.which("wasm-ld") and shutil.which("node"):
+            # A custom project can place its fourth lantern outside the
+            # original 320 by 180 artwork. B must never leave a ghost in A.
+            course = original.replace(b"WIDTH: i32 = 320", b"WIDTH: i32 = 400")
+            course = course.replace(b"HEIGHT: i32 = 180", b"HEIGHT: i32 = 208")
+            course = course.replace(b"LAMPS: u64 = 3", b"LAMPS: u64 = 4")
+            course = course.replace(b"_ => .None", b"3 => .Some(framewake.Vec2 { x: 60, y: 147 }), _ => .None", 1)
+            rule.write_bytes(course)
+            subprocess.run(["blood", "build", "moteweb", "--target", "wasm32-unknown-unknown",
+                            "--emit", "cdylib", "--release", "-o", "target/custom.wasm"],
+                           cwd=project, env=env, timeout=180, check=True)
+            subprocess.run(["node", "--input-type=module", "-"], cwd=project, env=env, check=True,
+                           timeout=30, text=True, input="""
+import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
+import {createMote} from "./web/engine.mjs"
+const game = await createMote(readFileSync("target/custom.wasm"))
+assert.equal(game.lampCount, 4)
+game.advance(17)
+game.open(game.save())
+game.openLampTrial(3, 24, 132)
+assert.equal(game.pairAt(1).right.state.lit, 8)
+game.openLampTrial(3, 360, 195)
+const a = game.pairPixels("left", 0).slice()
+assert.notDeepEqual(game.pairPixels("right", 0), a)
+assert.deepEqual(game.pairPixels("left", 0), a)
+""")
+            rule.write_bytes(original)
         # If an edited rule moves again after checking the lanterns, use
         # the position and threshold from the check, not the final state.
         shifted = original.replace(b"s.tick += 1", b"s.position.x += 1\n    s.tick += 1")

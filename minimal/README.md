@@ -542,5 +542,16 @@ rebuild any copies you want to change back.
 - `web/pond.mjs` connects the browser controls to the Blood player.
 - `headless/main.blood` checks the final state without opening a window.
 
+When changing the lamp count, update `LAMPS` and `lamp` together. The
+browser reads the count from the game. The recording stores a 64-bit mask.
+This game uses the next bit to compute a win, so keep 1–63 lanterns.
+The supplied artwork fills 320 × 180 pixels. Larger ponds have a dark
+margin. MOTR records positions up to 65,535 on each axis.
+
+If you read `LampCheck.distance_squared` from Blood, use `i64` instead of
+`i32`. A long distance can exceed a signed 32-bit integer. Convert
+`threshold_squared` with `.to_i64()` before comparing. The recording
+format and existing centre coordinates stay the same.
+
 The generated project includes the engine and desktop dependencies in
 `vendor/`. Their licence is in `vendor/LICENSE`.

@@ -11,6 +11,7 @@ const start = {tick: 0, x: 24, y: 132, lit: 0, won: false, focused: true}
 assert.deepEqual(game.state(), start)
 assert.equal(game.width, 320)
 assert.equal(game.height, 180)
+assert.equal(game.lampCount, 3)
 const initial = game.pixels().slice()
 assert.ok(initial instanceof Uint8ClampedArray)
 assert.equal(initial.length, 320 * 180 * 4)

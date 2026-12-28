@@ -1,3 +1,13 @@
+function lampIsLit(mask, i) { return !!(BigInt(mask) & (1n << BigInt(i))) }
+
+function litLamps(mask, count) {
+    const lit = []
+    for (let i = 0; i < count; i++) {
+        if (lampIsLit(mask, i)) lit.push(i + 1)
+    }
+    return lit
+}
+
 // The two tapes belong to Blood. Scrubbing only paints those observations,
 // so reviewing an older file never advances or replaces the live player.
 function setupRuns(game, pause, refresh) {
@@ -131,7 +141,7 @@ function setupRuns(game, pause, refresh) {
         return pair
     }
     const lights = state => {
-        const lamps = [1, 2, 3].filter(i => state.lit & (1 << (i - 1)))
+        const lamps = litLamps(state.lit, game.lampCount)
         return lamps.length ? "Lit " + lamps.join(" · ") : "None lit"
     }
     const direction = input => ["left", "right", "up", "down"].filter(key => input[key]).join(" + ") || "still"
@@ -179,7 +189,7 @@ function setupRuns(game, pause, refresh) {
                 cursor ? "No replay step at this boundary." : "Movement and lantern checks start on the first step."
             if (step) for (const check of step.lamps) {
                 const row = body.insertRow()
-                const lit = e.replay.lit & (1 << check.id)
+                const lit = lampIsLit(e.replay.lit, check.id)
                 row.classList.toggle("justLit", check.lit_this_step)
                 row.insertCell().textContent = check.id + 1
                 row.insertCell().textContent = point(check.centre)
