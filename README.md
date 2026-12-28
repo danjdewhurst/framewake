@@ -339,12 +339,15 @@ blood run flight.terrain.main --release
 blood run post.main --release
 BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS=4 blood test --engine native --release
 BLOOD_THREADS=4 blood run movement.main --release
+blood run movement.flight.main --release
 blood run movement.sensors.main --release
 blood run movement.tiles.main --release
 blood run movement.controller.main --release
 ```
 
 The [benchmark](bench/main.blood) compares the production step with a serial packed array. Half of 100,000 entities move. It alternates run order and verifies all positions after each pair. It reports the median of ten timed batches of 100 ticks after two warmup batches. Setup, scheduling input and verification are outside the timer.
+
+The [Firefly benchmark](docs/flight-benchmark.md) measures the same 1,200 ticks with simulation alone, recording enabled and one software frame per tick. It reports checkpoint ticks separately and checks both recordings at every boundary. It excludes audio, input polling and display time.
 
 The [sensor benchmark](docs/sensors.md#measure-a-scan) checks ordered results in 13 layouts. It measures the scan separately from movement and game logic. The grid reduces work for separated actors. Overlapping crowds can still produce a pair for every two actors.
 
@@ -357,7 +360,6 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
 - **Share a small game.** Build one offline HTML file from the minimal project. Check that touch and keyboard input reach the same game code as the desktop player.
-- **Measure a full frame.** Compare a game with and without recording. Report the cost of drawing it and check that the recorded run still matches.
 - **Bring your own art and sound.** Replace a sprite sheet or a sound effect without changing a recorded run.
 
 ## Contributing

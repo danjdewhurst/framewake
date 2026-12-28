@@ -1,0 +1,170 @@
+namespace movement.flight
+
+priv const RUNS: u64 = 3
+
+priv struct Samples {
+    times: Vec<u64>
+    allocations: u64 = 0
+    bytes: u64 = 0
+    copies: u64 = 0
+}
+
+priv fn Samples.new() -> Samples {
+    Samples { times: Vec.with_capacity(RUNS * game.FINISH) }
+}
+
+@derive(Copy)
+priv struct Stats {
+    count: u64
+    mean: u64
+    median: u64
+    p95: u64
+    worst: u64
+}
+
+priv fn summarize(mut times: Vec<u64>) -> Option<Stats> {
+    let n = times.len()
+    if n == 0 { return .None }
+    let total = 0u64
+    for elapsed in times { total += elapsed }
+    times.sort()
+    .Some(Stats {
+        count: n, mean: total/n, median: (times[(n-1)/2] + times[n/2]) / 2
+        p95: times[(95*n+99)/100-1], worst: times[n-1]
+    })
+}
+
+priv fn Stats.line(s: Stats) -> str {
+    "samples=${s.count} mean=${s.mean} median=${s.median} p95=${s.p95} max=${s.worst}"
+}
+
+@derive(Copy)
+priv struct Peaks {
+    slowest: u64 = 0
+    over_budget: u64 = 0
+}
+
+// Classify by the resulting boundary before sorting destroys tick order.
+priv fn split_ticks(times: [u64], mut ordinary: Vec<u64>, mut checkpoints: Vec<u64>) -> Peaks {
+    let peaks = Peaks {}
+    for i in 0u64..times.len() {
+        if times[i] > times[peaks.slowest] { peaks.slowest = i }
+        if times[i] > 1_000_000_000 / 60 { peaks.over_budget += 1 }
+        let boundary = i % game.FINISH + 1
+        if boundary % framewake.REPLAY_INTERVAL == 0 { checkpoints.push(times[i]) }
+        else { ordinary.push(times[i]) }
+    }
+    peaks
+}
+
+priv fn Samples.report(mut s: Samples, label: str) -> bool needs { std.sys.Stdio } {
+    if s.times.len() != RUNS * game.FINISH { return false }
+    let ordinary: Vec<u64> = []
+    let checkpoints: Vec<u64> = []
+    let peaks = split_ticks(s.times.view_of(), mut ordinary, mut checkpoints)
+    let .Some(all) = summarize(mut s.times) else { return false }
+    let .Some(normal) = summarize(mut ordinary) else { return false }
+    let .Some(saved) = summarize(mut checkpoints) else { return false }
+    std.sys.Stdio.write_out("$label ${all.line()} heap_allocs=${s.allocations} heap_bytes=${s.bytes} buffer_copies=${s.copies}\n") ?? return false
+    std.sys.Stdio.write_out("  slowest_pass=${peaks.slowest/game.FINISH+1} boundary=${peaks.slowest%game.FINISH+1} over_60hz=${peaks.over_budget}\n") ?? return false
+    std.sys.Stdio.write_out("  ordinary ${normal.line()}\n  checkpoint ${saved.line()}\n") ?? return false
+    s.allocations == 0 && s.bytes == 0 && s.copies == 0
+}
+
+// Consume every pixel and clear it for the next paint. A stale or partial
+// frame must not pass just because it reused an opaque buffer.
+@overflow(wrap)
+priv fn fingerprint(mut pixels: [u32]) -> Option<u64> {
+    let hash = 14695981039346656037u64
+    let first = pixels[0]
+    let varied = false
+    for pixel in mut pixels {
+        if pixel >> 24 != 255 { return .None }
+        if pixel != first { varied = true }
+        hash = (hash ^ pixel.to_u64()) * 1099511628211
+        pixel = 0
+    }
+    if varied { .Some(hash) } else { .None }
+}
+
+priv fn recorded(s: game.Session, plain: game.Game, tick: u64, input: game.Input) -> bool {
+    s.end() == tick+1 && s.input(tick) == .Some(input) && plain.same(s.current())
+}
+
+// Exact seeks load the saved checkpoint and check its ghost. Between
+// checkpoints, seek checks the recorded position after each replayed input.
+priv fn verify_flight(mut s: game.Session) -> bool {
+    let .Some(reference) = game.Game.new() else { return false }
+    if !s.seek(0) || !reference.same(s.current()) { return false }
+    for tick in 0u64..game.FINISH {
+        let input = game.demo(tick)
+        if !reference.step(input) || !s.seek(tick+1) || !reference.same(s.current()) { return false }
+        if s.input(tick) != .Some(input) { return false }
+    }
+    s.end() == game.FINISH
+}
+
+priv fn fly(pass: u64, mut samples: [Samples], mut frames: [u64]) -> bool needs { std.sys.Stdio } {
+    let .Some(plain) = game.Game.new() else { return false }
+    let .Some(tape) = game.Session.new() else { return false }
+    let .Some(screen) = game.Session.new() else { return false }
+    if plain.ticks() != 0 || tape.end() != 0 || screen.end() != 0 { return false }
+    if !plain.same(tape.current()) || !plain.same(screen.current()) { return false }
+    let pixels = Vec.filled((game.WIDTH * game.HEIGHT).to_u64(), 0u32)
+    for tick in 0u64..game.FINISH {
+        let input = game.demo(tick)
+        // Rotate the first workload across the three measured flights.
+        for i in 0u64..3 {
+            let path = (i + pass) % 3
+            let allocs = std.perf.heap_allocs()
+            let bytes = std.perf.heap_bytes()
+            let copies = std.perf.buffer_copies()
+            let start = std.perf.now_ns()
+            let ok = match path {
+                0 => plain.step(input),
+                1 => tape.step(input),
+                _ => screen.step(input) && scene.paint(screen.current(), mut pixels.view_of_mut(), scene.Overlay {})
+            }
+            let elapsed = std.perf.now_ns() - start
+            if pass > 0 {
+                samples[path].allocations += std.perf.heap_allocs() - allocs
+                samples[path].bytes += std.perf.heap_bytes() - bytes
+                samples[path].copies += std.perf.buffer_copies() - copies
+                samples[path].times.push(elapsed)
+            }
+            if !ok {
+                std.sys.Stdio.eprintln("flight failed pass=$pass tick=$tick path=$path")
+                return false
+            }
+        }
+        if plain.ticks() != tick+1 || !recorded(tape, plain, tick, input) || !recorded(screen, plain, tick, input) {
+            std.sys.Stdio.eprintln("flight state or recording mismatch pass=$pass boundary=${tick+1}")
+            return false
+        }
+        let hash = fingerprint(mut pixels.view_of_mut())
+        if hash is .None || (pass > 0 && hash != .Some(frames[tick])) {
+            std.sys.Stdio.eprintln("flight frame mismatch pass=$pass boundary=${tick+1}")
+            return false
+        }
+        if pass == 0 { frames[tick] = hash ?? return false }
+    }
+    plain.status() == .Won && plain.score() == game.LIGHTS && frames[0] != frames[game.FINISH-1] &&
+        verify_flight(mut tape) && verify_flight(mut screen)
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let samples = [Samples.new(), Samples.new(), Samples.new()]
+    let frames = Vec.filled(game.FINISH, 0u64)
+    for pass in 0u64..=RUNS {
+        if !fly(pass, mut samples, mut frames.view_of_mut()) {
+            std.sys.Stdio.eprintln("Firefly verification failed on pass $pass")
+            return 1
+        }
+    }
+    std.sys.Stdio.write_out("Firefly Won ${game.LIGHTS}/${game.LIGHTS} ticks=${game.FINISH} verified_sessions=2/pass boundaries=0..${game.FINISH} ${game.WIDTH}x${game.HEIGHT} final_frame=${frames[game.FINISH-1]}\n") ?? return 2
+    std.sys.Stdio.write_out("warmup=1 flights=$RUNS elapsed ns per tick or frame | calling thread totals (budget zero)\n") ?? return 2
+    let plain = samples[0].report("Game.step")
+    let tape = samples[1].report("Session.step")
+    let screen = samples[2].report("Session.step+scene.paint")
+    if plain && tape && screen { 0 } else { 3 }
+}
