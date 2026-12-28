@@ -22,14 +22,14 @@ python3 release/build.py target/downloads
 The builder prints the commit and unpacks a local Git archive in temporary
 storage. It sets `BLOOD_OFFLINE=1` and uses `BLOOD_CPU=generic` for Linux only.
 WebAssembly uses Blood's default target settings. All five WebAssembly
-modules and all nine native programs use release mode. The native Clang
+modules and all nine packaged programs use release mode. The native Clang
 wrapper disables packed relative relocations because they require a newer
 loader than glibc 2.34. The builder checks the stripped binaries' glibc
 version requirements with `readelf`. This check does not run an older loader.
 
 The output contains Studio (`framewake.html`), `crossing.html`, `tidewatch.html`,
-`firefly.html`, `windpost.html`, `mote.html`, `framewake-linux-x86_64.tar.gz`, the standalone
-`firefly-assist.json` and `SHA256SUMS`.
+`firefly.html`, `windpost.html`, `mote.html`, `framewake-linux-x86_64.tar.gz`,
+`firefly-assist.json`, `far-lantern.mote` and `SHA256SUMS`.
 Open the HTML files directly in a WebAssembly browser. See the
 [Linux quick start](linux.md) for the games and sample files. The builder
 creates no tag and publishes nothing.
@@ -38,6 +38,26 @@ The builder saves the Firefly comparison with
 `python3 starter/retry.py --save target/firefly-assist.json starter/assist.blood.example`.
 It records the same neutral inputs on both sides. The assist starts at tick
 137 and avoids the loss at boundary 144.
+
+## Reproduce the Mote recording
+
+The builder uses the packaged generator to create a disposable minimal
+project. It follows [Move the last lantern](../minimal/README.md#move-the-last-lantern)
+and saves the release demo's `--record` output directly. The download pairs
+with `mote.html`, which keeps the original rule. The recording contains
+inputs and states. It cannot establish which source produced them.
+
+To reproduce it, extract the Linux archive and run
+`./framewake new pond --template minimal` in the extracted package directory.
+In `pond/game/game.blood`, change `x: 280, y: 48` to `x: 284, y: 48` and
+`DEMO_TICKS` from 124 to 126. Run these commands from that new project.
+Use a fresh output path.
+
+```sh
+export BLOOD_OFFLINE=1
+blood build demo.main --release -o demo
+./demo --record > far-lantern.mote
+```
 
 ## Verify the package
 
@@ -106,7 +126,14 @@ and still images. Mote must replay from tick 120 and light the last lantern
 at tick 124. The embedded Mote module must pass the input, timing and
 rendering tests and finish the same route at tick 124. The generated
 project checks every demo state and RGBA frame against native output.
-It compiles all three generated projects to WebAssembly and compares
+
+The unchanged demo replays `far-lantern.mote`. Only boundary 124 differs
+in the shared interval from 0 through 124. The saved `lit` mask is 3 and
+the replay wins with 7. The saved flight wins with 7 at tick 126, leaving
+two unpaired boundaries. A separate copy of the generated project must
+reproduce the download byte for byte after the two edits.
+
+The verifier compiles all three generated projects to WebAssembly and compares
 their modules and pages with the downloads.
 Use the same Blood and LLVM tools as the builder for this byte comparison.
 The four packaged players and the generated Mote player run with dummy
@@ -130,5 +157,7 @@ release/test.sh
 This test builds twice with different temporary paths and permissions.
 It disables the Crossing, Firefly, Windpost and Mote startup scripts one
 at a time in a temporary copy and updates the checksums. Verification must
-reject each changed page. It must also reject a copy of the comparison
-with an extra newline and an updated checksum.
+reject each changed page. It must also reject two changes with updated
+checksums. One adds a newline to the Firefly comparison. The other replaces
+the Mote recording with a flight that takes a detour on the last two ticks
+and produces the same comparison report.
