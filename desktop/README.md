@@ -49,8 +49,11 @@ Playback normally starts after three blocks. A first batch of three or
 four ticks gets two blocks of leading silence for slow hosts.
 Short takes start immediately when stopped. Allow six blocks plus one
 512-frame device read (5,312 frames, about 111 ms) in the queue.
-If a batch would exceed that limit, discard old device
-audio and queue the entire new batch at its current voice positions.
+The device reads 512 frames at a time. If a batch only fits in part and
+one block is left, the mixer keeps it in its existing 800-frame buffer
+and queues it first on the next pump with space. A reset clears that
+block too. If no whole block fits when new ticks arrive, or more than
+one block would remain, discard old audio and queue the newest batch.
 A stall can cause a gap. The simulation clock and inputs are unchanged.
 
 Run `python3 desktop/playback.py` from the repository root to compare all

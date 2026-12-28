@@ -109,6 +109,24 @@ def breakpoints(folder, run):
             suffix = bytes((lead + 143 - 55) * BLOCK) + offline[143*BLOCK:]
             assert pcm == suffix.ljust(len(pcm), b"\0"), (start, pull)
 
+    # At 16 Hz the resumption instead leaves 2,240 frames on the device
+    # before four new blocks arrive. Keep the last block for the next
+    # pump. Flushing would both cut sound and insert another lead.
+    result, pcm, clears = run(16, "--resume", "straight", "51", "--break", "pickup",
+                              "--record", pull=240, events="0:19,3:19,40:41,", reports=pickup)
+    assert result == straight and clears == [(0, 0), (2, 5), (3, 5)]
+    suffix = bytes((5 + 3 + 143 - 55) * BLOCK) + offline[143*BLOCK:]
+    assert pcm == suffix.ljust(len(pcm), b"\0")
+
+    # Fork on the second of the three owed ticks. Reproduce the original
+    # lead after the fork without keeping the previous recording's voices.
+    (folder / "fork").write_bytes(straight.replace(b"." * 57, b"." * 56 + b"U", 1))
+    result, pcm, clears = run(15, "--resume", "fork", "54", "--break", "pickup", "--record",
+                              phase=14, events="0:19,2:19,40:41,", reports=pickup)
+    assert result == straight and clears == [(0, 0), (1, 0), (2, 0), (2, 0)]
+    suffix = bytes((3 + 143 - 55) * BLOCK) + offline[143*BLOCK:]
+    assert pcm == suffix.ljust(len(pcm), b"\0")
+
     # The replay must stay open on loss for longer than its normal timeout.
     # Navigate both ways, missing once at each end, then resume to auto-exit.
     result, _, clears = run(60, "--replay", "straight", "--break", "any", "--record",

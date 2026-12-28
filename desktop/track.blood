@@ -13,6 +13,7 @@ pub struct Track {
     priv tick: u64 = 0
     priv ready: u32 = 0
     priv started: bool = false
+    priv buffered: bool = false
 }
 
 pub fn Track.new(clips: [Vec<i16>], voices: u16) -> Track {
@@ -23,6 +24,7 @@ priv fn Track.flush(mut t: Track) needs { Host } {
     Host.pause(1)
     Host.clear()
     t.started = false
+    t.buffered = false
 }
 
 /// Use on every discontinuity, including an explicit pause or a new branch.
@@ -49,23 +51,32 @@ pub fn Track.advance(mut t: Track, bits: u32) {
 }
 
 pub fn Track.pending(t: Track) -> bool needs { Host } {
-    t.ready != 0 || t.cues.pending() || Host.queued() != 0
+    t.buffered || t.ready != 0 || t.cues.pending() || Host.queued() != 0
 }
 
-priv fn write_block(mut cues: sound.Cues, mut block: Vec<i16>) -> bool needs { Host } {
-    cues.render(mut block).is_some() && Host.queue(block) == 0
+priv fn mix_block(mut cues: sound.Cues, mut block: Vec<i16>) -> bool {
+    cues.render(mut block).is_some()
 }
 
 /// Finish a batch. Only render beyond known ticks on an automatic stop.
 /// After draining, reset before advancing again.
 pub fn Track.pump(mut t: Track, stopped: bool) -> bool needs { Host } {
-    if t.ready == 0 && (!stopped || (t.started && !t.cues.pending())) { return true }
+    if !t.buffered && t.ready == 0 && (!stopped || (t.started && !t.cues.pending())) { return true }
     let bytes = Host.queued()
-    // A slow device may fall behind. Keep the complete newest batch and
-    // the voices at their current positions, dropping stale device PCM.
-    if bytes > QUEUE_BYTES - t.ready * BLOCK_BYTES {
+    let blocks = t.ready + if t.buffered { 1u32 } else { 0 }
+    // The device pulls 512 frames and the mixer produces 800. A batch
+    // can straddle the queue limit even at a steady presentation rate.
+    // Keep one block in the mix buffer until the next pump. If a new
+    // batch cannot fit even then, discard stale PCM as on a stall.
+    if bytes > QUEUE_BYTES - BLOCK_BYTES && t.ready == 0 { return true }
+    if bytes > QUEUE_BYTES - BLOCK_BYTES || bytes > QUEUE_BYTES + BLOCK_BYTES - blocks * BLOCK_BYTES {
         t.flush()
         bytes = 0
+    }
+    if t.buffered {
+        if Host.queue(t.block) != 0 { t.reset(); return false }
+        t.buffered = false
+        bytes += BLOCK_BYTES
     }
     // Usually we start with three real blocks, enough for a 30 Hz
     // presentation interval plus a 512-frame device pull. If the first
@@ -79,11 +90,14 @@ pub fn Track.pump(mut t: Track, stopped: bool) -> bool needs { Host } {
         }
     }
     while t.ready != 0 || (stopped && bytes < 5 * BLOCK_BYTES && t.cues.pending()) {
-        if !write_block(mut t.cues, mut t.block) {
-            t.reset()
-            return false
-        }
+        if !mix_block(mut t.cues, mut t.block) { t.reset(); return false }
         if t.ready != 0 { t.ready -= 1 }
+        if bytes > QUEUE_BYTES - BLOCK_BYTES {
+            assert t.ready == 0
+            t.buffered = true
+            break
+        }
+        if Host.queue(t.block) != 0 { t.reset(); return false }
         bytes += BLOCK_BYTES
     }
     // A stop can arrive after the last pump queued a short, quiet take.
