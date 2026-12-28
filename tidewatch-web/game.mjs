@@ -35,9 +35,14 @@ function audioBank(game) {
         for (const sound of active) sound.stop()
         active.clear()
     }
-    function refresh() {
+    // An asset edit only invalidates the playback cache. A device failure
+    // belongs to the next playback attempt, never to the completed edit.
+    function invalidate() {
         stop()
-        if (!audio) return
+        clips = null
+    }
+    function prepare() {
+        if (clips) return
         clips = Array.from({length: 6}, (_, i) => {
             const pcm = game.effect(i)
             // Allow two simultaneous voices. Scale only the playback copy.
@@ -51,26 +56,36 @@ function audioBank(game) {
     }
     async function ready() {
         if (!audio) audio = new AudioContext()
-        if (!clips) refresh()
+        prepare()
         if (audio.state !== "running") await audio.resume()
         if (audio.state !== "running") throw new Error()
     }
+    const button = byId("sound")
+    function setMuted(value) {
+        muted = value
+        if (muted) stop()
+        button.title = muted ? "Enable sound" : "Mute sound"
+        button.setAttribute("aria-label", button.title)
+        button.setAttribute("aria-pressed", String(!muted))
+        button.querySelector("use").setAttribute("href", muted ? "#off" : "#on")
+    }
     on("sound", async () => {
-        const button = byId("sound")
         button.disabled = true
         try {
             if (muted) await ready()
-            muted = !muted
-            if (muted) stop()
-            button.title = muted ? "Enable sound" : "Mute sound"
-            button.setAttribute("aria-label", button.title)
-            button.setAttribute("aria-pressed", String(!muted))
-            button.querySelector("use").setAttribute("href", muted ? "#off" : "#on")
+            setMuted(!muted)
         } catch { message("Sound is unavailable on this device.") }
         finally { button.disabled = false }
     })
-    function play(index, preview = false) {
-        if ((!preview && muted) || audio.state !== "running") return
+    function play(index) {
+        if (muted || audio.state !== "running") return
+        try { prepare(); emit(index) }
+        catch {
+            setMuted(true)
+            message("Sound is unavailable on this device.")
+        }
+    }
+    function emit(index) {
         if (active.size >= 2) {
             const oldest = active.values().next().value
             active.delete(oldest)
@@ -79,18 +94,18 @@ function audioBank(game) {
         const source = audio.createBufferSource()
         source.buffer = clips[index]
         source.connect(audio.destination)
-        active.add(source)
         source.onended = () => active.delete(source)
         source.start()
+        active.add(source)
     }
     async function preview(index) {
         stop()
         const wait = ready()
         const request = pending
         await wait
-        if (pending === request) play(index, true)
+        if (pending === request) emit(index)
     }
-    return {play, stop, refresh, preview}
+    return {play, stop, invalidate, preview}
 }
 
 async function start() {

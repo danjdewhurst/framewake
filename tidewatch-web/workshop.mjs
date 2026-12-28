@@ -49,7 +49,7 @@ function workshop(game, sound, current, resume) {
         enabled(true)
     }
     function update(message) {
-        sound.refresh()
+        sound.invalidate()
         show()
         notice(message)
     }

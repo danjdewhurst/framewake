@@ -144,6 +144,41 @@ def check_edit(page, root):
     assert export(page, "image", root / "one.png") == native("frame", voyage, 1, edited)
 
 
+def check_audio_failure(page, root):
+    page.locator("#sound").click()
+    expect(page.locator("#sound")).to_have_attribute("aria-pressed", "true")
+    workshop(page)
+    page.evaluate("""() => {
+        const create = AudioContext.prototype.createBuffer
+        AudioContext.prototype.createBuffer = () => { throw Error("No buffers") }
+        window.recover = () => { AudioContext.prototype.createBuffer = create }
+        const start = AudioBufferSourceNode.prototype.start
+        AudioBufferSourceNode.prototype.start = function(...args) {
+            document.body.dataset.played = String(this.buffer.length)
+            return start.apply(this, args)
+        }
+    }""")
+    choose(page, "openWav", root / "bell.wav")
+    expect(page.locator("#duration")).to_contain_text("200.0 ms")
+    expect(page.locator("#undoAsset")).to_be_enabled()
+    page.locator("#undoAsset").click()
+    expect(page.locator("#duration")).to_contain_text("300.0 ms")
+    page.locator("#redoAsset").click()
+    expect(page.locator("#duration")).to_contain_text("200.0 ms")
+    assert download(page, "savePack", root / "silent.twap") == (root / "sound.twap").read_bytes()
+    page.locator("#listen").click()
+    expect(page.locator("#notice")).to_contain_text("Sound is unavailable")
+    leave(page)
+    page.keyboard.press("ArrowUp")
+    expect(page.locator("#count")).to_have_text("01")
+    expect(page.locator("#sound")).to_have_attribute("aria-pressed", "false")
+    assert page.locator("body").get_attribute("data-played") is None
+    page.evaluate("recover()")
+    workshop(page)
+    page.locator("#listen").click()
+    expect(page.locator("body")).to_have_attribute("data-played", "9600")
+
+
 def check_pending_and_history(page, root):
     workshop(page)
     output = root / "pending.twap"
@@ -201,6 +236,9 @@ def main():
             return page
         page = opened(1280, 768, False)
         check_edit(page, root)
+        page.context.close()
+        page = opened(900, 640, False)
+        check_audio_failure(page, root)
         page.context.close()
         page = opened(900, 640, False)
         check_pending_and_history(page, root)
