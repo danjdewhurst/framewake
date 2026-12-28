@@ -26,3 +26,39 @@ Support describes the start of the step. Contact pairs give low/high body
 IDs per axis. Zero means no body. Motion uses 36,000 units per metre and
 velocity uses units per second. The final line describes the run at its
 last reachable boundary, even when inspecting an earlier step.
+
+## Hold the lift
+
+Use the same headless build for a one-tick scene edit. Pick a boundary
+from 0 through 31, while the next input keeps the courier on the lift.
+
+```sh
+./yardcli --hold-lift 12
+```
+
+The command copies the scene and courier at boundary 12. On the copy it
+replaces the lift with a stationary deck in the same place. It then applies
+input 12 to both scenes. At boundary 13 the original deck top and feet
+have moved from −3,600 to −3,900. The copy keeps both at −3,600. The
+coordinates are in 36,000 units per metre. The original lift moves the
+courier exactly once. The command writes a text report and leaves no
+edited scene on disk.
+
+### Using a stage in Blood
+
+- Use `gantry.Stage.new(run)` for the route and `stage.fork(next_run)`
+  for a trial at the current boundary. Supply a fresh, increasing nonzero
+  run number for each creation and fork. Discard the trial to undo it.
+- Use `find` with a collision ID to get a live handle. To follow the
+  same body across a fork, save its `recording` and `resolve` it in the
+  other stage. A removed lift and its replacement can share collision ID
+  1. Their handles and recording keys differ.
+- `remove` and `spawn` act immediately on that stage. A failed operation
+  leaves its input stage intact. Make a series of edits on a fork and
+  discard the fork if any operation fails. A spawned body repeats its
+  delta. Only the three original shuttles reverse on their schedules.
+- `advance(bits, grace)` returns the incoming controller trace. A rejected
+  tick leaves the input cursor, actor and colliders at the same boundary.
+  The stage accepts up to 32 colliders and four distinct trigger hits
+  per tick. The [GTRY player](../TAPE.md) still replays only the scripted
+  course. It cannot save scene edits.

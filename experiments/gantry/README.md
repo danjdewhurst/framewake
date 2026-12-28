@@ -10,7 +10,8 @@ This is an [isolated engine experiment](https://github.com/danjdewhurst/framewak
 It uses the [Blood controller](../controller3d/), the engine's fixed-interval
 history and a [generated scene](../gantryart/). The Linux and web players
 use the same Blood simulation, recording reader and geometry generator.
-The course uses fixed deck IDs. It does not need a scene graph, external
+Both players use the scripted course. The [headless lift comparison](headless/README.md#hold-the-lift)
+uses an editable scene with the same movement rules. Neither needs external
 art, a model, a server or a rigid-body solver.
 
 ## Build and run
@@ -104,7 +105,7 @@ bash experiments/gantry/build.sh --bench
 ```
 
 The checks rebuild from local files. They exercise file interchange,
-failed edits, a real WebGL context loss when supported, touch input,
+the editable scene on Linux and WebAssembly, failed edits, a real WebGL context loss when supported, touch input,
 timing and replay across presentation rates. The [measurements and
 limitations](bench/README.md) distinguish simulation costs from renderer
 and readback time. These experiments do not establish a physical GPU
