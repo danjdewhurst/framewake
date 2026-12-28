@@ -89,7 +89,10 @@ def inspect(page, native):
         URL.createObjectURL = () => { throw new Error("Download unavailable") }
     }""")
     for button in ["#map", "#save"]:
+        find('[data-press="13"]').click()
+        expect(find("#error")).to_be_hidden()
         find(button).click()
+        expect(find("#error")).to_be_visible()
         expect(find("#error")).to_contain_text("Could not start the download")
         expect(find("#when")).to_have_text("13")
         expect(find("#result")).to_have_text("Only B can jump")
