@@ -132,7 +132,7 @@ function setupInspector(editor, engine) {
             const pair = make("small", a + " → ")
             pair.append(make("em", b))
             pair.setAttribute("aria-hidden", "true")
-            button.lastChild.before(pair)
+            button.querySelector("span").append(pair)
             button.title += ". Original " + a + ". Trial " + b + "."
             button.setAttribute("aria-description", button.title)
         }

@@ -75,8 +75,10 @@ def test_comparison(page, tmp):
     grace = page.get_by_role("button", name="Grace differs Boundary 28")
     expect(grace.locator("small")).to_have_text("0 → 3")
     expect(grace).to_have_attribute("aria-description", "First courier difference. Original 0. Trial 3.")
-    expect(events.locator("button span")).to_have_text([
-        "Left platform", "Grace differs", "Jump pressed", "Position Y differs"])
+    expect(events.locator("button")).to_have_count(4)
+    for index, name in enumerate(["Left platform Tick 27", "Grace differs Boundary 28",
+                                  "Jump pressed Tick 29", "Position Y differs Boundary 30"]):
+        expect(events.locator("button").nth(index)).to_have_accessible_name(name)
     expect(events.locator("button").last.locator("small")).to_have_text("190 → 177")
     grace.press("Enter")
     expect(page.locator("#tick")).to_have_value("28")
@@ -212,6 +214,26 @@ def test_lower_landing(page):
     number(page, "#rule-gravity", 10)
     expect(page.locator("#explanation")).to_contain_text("Landed · Y clipped from 10 to 5 px")
     expect(page.locator("#explanation")).to_contain_text("Boundary 2 · X 176 · Y 189")
+
+
+def test_late_arrival(page, tmp):
+    saved = json.loads(fetch(page, "save", tmp / "arrival.fw.json"))
+    # The courier reaches only the trial beacon, after a five-digit boundary.
+    for side in ("original", "trial"):
+        saved[side]["inputs"] = [0] * 9999 + [2]
+    saved["trial"]["beacon"] = {"x": 60, "y": 200}
+    saved["boundary"] = 9999
+    with page.expect_file_chooser() as chooser:
+        page.locator("#open").tap()
+    chooser.value.set_files({"name": "arrival.fw.json", "mimeType": "application/json",
+                             "buffer": json.dumps(saved).encode()})
+    row = page.get_by_role("button", name="Outcome differs Boundary 10000")
+    expect(row.locator("small")).to_have_text("Playing → Arrived")
+    assert row.evaluate("""e => e.offsetHeight <= 56 && e.scrollWidth <= e.clientWidth
+        && e.querySelector("span").scrollWidth <= e.querySelector("span").clientWidth""")
+    row.tap()
+    expect(page.locator("#tick")).to_have_value("10000")
+    expect(page.locator("#pose")).to_have_text("Arrived")
 
 
 def test_touch(page, width, height):
@@ -510,6 +532,9 @@ def main():
         page.context.close()
         for w, h in [(320, 568), (390, 844), (768, 1024), (568, 320), (844, 390), (1280, 720)]:
             page = open_studio(w, h, True)
+            if w == 320:
+                test_late_arrival(page, Path(tmp))
+                page.reload()
             test_touch(page, w, h)
             page.context.close()
         assert not errors, errors

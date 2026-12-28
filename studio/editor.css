@@ -166,13 +166,13 @@ kbd.active { color: var(--mint); background: #1e3737; border-color: #3b6864 }
 .group p { margin-top: 11px }
 #events { display: grid; gap: 4px }
 .event { width: 100%; padding: 4px 9px; justify-content: start; text-align: left; background: #202636; font-size: 12px; height: auto; min-height: 34px; color: var(--soft); gap: 8px; font-weight: 500 }
-.event span { flex: 1; white-space: normal; overflow-wrap: anywhere }
+.event span { flex: 1; display: flex; flex-wrap: wrap; gap: 2px 8px; justify-content: space-between; align-items: center; white-space: normal; min-width: 0 }
 .event b { font-size: 11px; color: var(--ink); white-space: nowrap }
-.event i { width: 6px; height: 6px; transform: rotate(45deg); border-radius: 1px; background: var(--muted) }
+.event i { width: 6px; height: 6px; flex: none; transform: rotate(45deg); border-radius: 1px; background: var(--muted) }
 .event.focus { background: #342730; color: #ffb29f; border-color: #5e393b }
 .event.focus i { background: var(--accent) }
-.event.focus b { color: #ffbdab }
-.event small { font: 12px var(--mono); color: var(--accent); padding-right: 8px; border-right: 1px solid #614148 }
+.event.focus b { color: #ffbdab; padding-left: 8px; border-left: 1px solid #614148 }
+.event small { font: 12px var(--mono); color: var(--accent) }
 .event small em { font-style: normal; color: var(--mint) }
 .comparison h2 svg { color: var(--muted) }
 #coverage { color: var(--muted); font-size: 12px; text-align: right }
