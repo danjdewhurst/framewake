@@ -262,6 +262,17 @@ class Evidence(unittest.TestCase):
         self.assertIn("could not remove temporary file", err.getvalue())
         self.assertIn("lost at boundary 2", self.cli("--show", self.path))
 
+    def test_failed_summary_identifies_saved_result(self):
+        err = io.StringIO()
+        args = argparse.Namespace(fork=1, flight=self.flight, save=self.path, rules=[self.rule])
+        with patch.object(retry, "snapshot", return_value={}), patch.object(retry, "build"), \
+                patch.object(retry, "run", side_effect=[encode(self.original), encode(self.candidate)]), \
+                patch.object(retry, "print_trial", side_effect=BrokenPipeError()), \
+                redirect_stdout(io.StringIO()), redirect_stderr(err):
+            self.assertEqual(retry.retry(self.root, args), 1)
+        self.assertIn(f"Saved {self.path}. Could not print", err.getvalue())
+        self.assertIn("lost at boundary 2", self.cli("--show", self.path))
+
     def test_failures_leave_no_evidence(self):
         initial = set(self.root.iterdir())
         self.launch(expected=1, build_error=ValueError("compile error"))
@@ -372,7 +383,7 @@ class Launcher(unittest.TestCase):
                 if rule == b"bad":
                     raise ValueError("compile error")
                 return b""
-            mode = "--baseline" if rule == b"original" else "--retry"
+            mode = "--baseline" if rule == retry.IDENTITY_RULE else "--retry"
             self.assertEqual(args, (mode, "flight.json", "1"))
             self.assertEqual((folder / "flight.json").read_bytes(), recording)
             if rule == b"broken":
@@ -384,7 +395,7 @@ class Launcher(unittest.TestCase):
                 patch.object(sys, "argv", ["retry.py", "--fork", "1", "--flight", str(path), *map(str, rules)]), \
                 redirect_stdout(out), redirect_stderr(err):
             self.assertEqual(retry.main(), 1)
-        self.assertEqual(seen, [b"original", b"bad", b"broken", b"good"])
+        self.assertEqual(seen, [retry.IDENTITY_RULE, b"bad", b"broken", b"good"])
         self.assertIn("playing at boundary 4", out.getvalue())
         self.assertIn("lost at boundary 2", out.getvalue())
         self.assertEqual(err.getvalue().count("failed:"), 2)

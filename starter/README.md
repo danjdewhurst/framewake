@@ -32,8 +32,8 @@ In a generated project, run
 
 ```sh
 mkdir -p target
-python3 retry.py --save target/trial.json assist.blood.example
-python3 retry.py --show target/trial.json
+python3 retry.py --save target/trial.json assist.blood.example &&
+    python3 retry.py --show target/trial.json
 ```
 
 In the engine checkout, prefix the script and rule with `starter/`.

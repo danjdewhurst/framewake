@@ -254,14 +254,14 @@ class Scaffold(unittest.TestCase):
         # A local edit to the candidate rule must never run in the baseline.
         rule = project / "game/rule.blood"
         original = rule.read_bytes()
-        assist = (project / "assist.blood.example").read_bytes()
+        unfinished = b"namespace game\nfn retry_motion("
         command = [sys.executable, "-B", "retry.py"]
         trial = "target/trial.json"
         try:
-            rule.write_bytes(assist)
+            rule.write_bytes(unfinished)
             output = subprocess.check_output(
                 [*command, "--save", trial, "assist.blood.example"], cwd=project, env=env, timeout=420)
-            self.assertEqual(rule.read_bytes(), assist)
+            self.assertEqual(rule.read_bytes(), unfinished)
         finally:
             rule.write_bytes(original)
         evidence = json.loads((project / trial).read_bytes())

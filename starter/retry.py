@@ -15,6 +15,10 @@ import time
 HERE = Path(__file__).resolve().parent
 VERSION = "0.0.25"
 RULE = Path("game/rule.blood")
+# The game package must type-check even when a local trial is unfinished.
+# The baseline executable always runs ordinary movement via --baseline.
+IDENTITY_RULE = (b"namespace game\n"
+                 b"fn retry_motion(fly: Actor, input: Input, normal: i32) -> i32 { normal }\n")
 FINISH = 1200
 LIGHTS = 12
 TARGETS = 3 * LIGHTS  # One light and at most two thorns per opening.
@@ -349,7 +353,7 @@ def retry(project, args):
     recording = read(args.flight) if args.flight else None
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
-        build(folder, sources)
+        build(folder, {**sources, RULE: IDENTITY_RULE})
         if recording is None:
             recording = run(folder, "./retry", "--straight", limit=FILE_LIMIT)
         inputs = flight(decode(recording))
@@ -359,6 +363,7 @@ def retry(project, args):
     print(f"Baseline (fork {args.fork}): {outcome(original)}", flush=True)
     failed = False
     for path in args.rules:
+        published = False
         try:
             with tempfile.TemporaryDirectory() as tmp:
                 folder = Path(tmp)
@@ -366,9 +371,13 @@ def retry(project, args):
                 candidate = replay(folder, recording, inputs, args.fork, original)
             if args.save is not None:
                 save(args.save, inputs, args.fork, original, candidate)
+                published = True
             print_trial(path, args.fork, original, candidate)
         except (OSError, ValueError, subprocess.TimeoutExpired) as error:
-            print(f"{path}: failed: {error}", file=sys.stderr)
+            if published:
+                print(f"Saved {args.save}. Could not print the summary: {error}", file=sys.stderr)
+            else:
+                print(f"{path}: failed: {error}", file=sys.stderr)
             failed = True
     return int(failed)
 

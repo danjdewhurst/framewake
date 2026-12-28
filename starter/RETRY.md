@@ -40,8 +40,9 @@ python3 retry.py --flight target/first.json --fork 90 game/rule.blood assist.blo
 ```
 
 Each build uses a fresh copy of the same six headless packages. Only
-`game/rule.blood` changes. The baseline uses ordinary gameplay throughout,
-even if that file already contains a trial rule. The candidate uses
+`game/rule.blood` changes. The baseline build supplies a rule that returns
+normal motion so an unfinished local rule cannot break that build.
+The baseline uses ordinary gameplay throughout. The candidate uses
 `retry_motion` from the fork onwards. The launcher keeps the recording bytes and
 validated baseline in memory and prints the baseline before running
 candidates. By default it writes no result files. A failed candidate leaves
@@ -70,8 +71,8 @@ Choose a new file in an existing directory. From the project directory run
 
 ```sh
 mkdir -p target
-python3 retry.py --save target/trial.json assist.blood.example
-python3 retry.py --show target/trial.json
+python3 retry.py --save target/trial.json assist.blood.example &&
+    python3 retry.py --show target/trial.json
 ```
 
 Use exactly one rule with `--save`. You can also set `--flight` and `--fork`.

@@ -65,8 +65,8 @@ From this checkout, run two temporary builds with Blood 0.0.25, Clang and Python
 
 ```sh
 mkdir -p target
-python3 starter/retry.py --save target/trial.json starter/assist.blood.example
-python3 starter/retry.py --show target/trial.json
+python3 starter/retry.py --save target/trial.json starter/assist.blood.example &&
+    python3 starter/retry.py --show target/trial.json
 ```
 
 The original and the trial share all 144 inputs. The [new rule](starter/assist.blood.example) starts at tick 137. The first change appears at boundary 138, when the firefly rises two pixels. At boundary 144 the original has lost and the trial is still flying. The recording stops there. [Try your own rule or recording](starter/RETRY.md).
