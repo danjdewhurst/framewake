@@ -31,7 +31,7 @@ Use one window on the main thread. Make every call on that thread. The host owns
 
 ## Tick-based playback
 
-Firefly and Windpost use `desktop.Track` with [sound.Cues](../docs/cues.md).
+Crossing, Firefly and Windpost use `desktop.Track` with [sound.Cues](../docs/cues.md).
 Keep the clip bank alive and unchanged. With an open audio device, call
 `advance(mask)` once per simulated tick, including quiet ticks. Bit i starts
 clip i at full gain and centre pan. Invalid clips and starts that exceed the
@@ -52,9 +52,10 @@ blocks (100 ms). If a batch would exceed that limit, discard old device
 audio and queue the entire new batch at its current voice positions.
 A stall can cause a gap. The simulation clock and inputs are unchanged.
 
-Run `python3 desktop/playback.py` from the repository root to compare both
-release players with a deterministic device at 15, 30, 60 and 144 Hz.
-The test checks PCM, queue depth, controls, missing audio and write failures.
+Run `python3 desktop/playback.py` from the repository root to compare all
+three players with their WAV exports at 15, 30, 60 and 144 Hz. The test
+uses a simulated device that reads 512 frames at a time. It checks PCM,
+queue depth, controls, stalls, missing audio and write failures.
 
 ## Native smoke test
 

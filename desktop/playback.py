@@ -1,16 +1,19 @@
 """Test Linux player loops with deterministic 512-frame audio pulls."""
 
+import io
 import json
 from pathlib import Path
 import re
 import shutil
 import subprocess
 import tempfile
+import wave
 
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ["engine", "sound", "desktop", "draw", "starter/game", "starter/scene",
-            "starter/play", "windpost/game", "windpost/scene", "windpost/player",
+            "starter/play", "starter/headless", "windpost/game", "windpost/scene",
+            "windpost/player", "windpost/headless",
             "crossing", "player", "tools"]
 BLOCK = 3200
 
@@ -24,9 +27,28 @@ def build(folder):
     shutil.copyfile(ROOT / "desktop/device.c", folder / "desktop/host.c")
     (folder / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.25", members: ' + json.dumps(PACKAGES) + ' }\n')
-    for game in ("play", "postplay", "player", "wake"):
+    for game in ("play", "postplay", "player", "wake", "headless", "post"):
         subprocess.run(["blood", "build", game + ".main", "--release", "-o", game + ".bin"],
                        cwd=folder, check=True, timeout=120)
+
+
+def exported(folder, game):
+    def command(*args):
+        return subprocess.check_output(args, cwd=folder, timeout=10)
+
+    if game == "play":
+        (folder / "demo.json").write_bytes(command("./headless.bin", "--demo"))
+        data = command("./headless.bin", "--audio", "demo.json")
+    elif game == "postplay":
+        # The delivery demo extends the ledge at tile (9, 10).
+        (folder / "original").write_bytes(command("./post.bin", "generate", "42"))
+        (folder / "edited").write_bytes(command("./post.bin", "paint", "original", "9", "10", "1"))
+        data = command("./post.bin", "audio", "edited")
+    else:
+        data = command("./wake.bin", "audio", "route")
+    with wave.open(io.BytesIO(data)) as wav:
+        assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 2, 2)
+        return wav.readframes(wav.getnframes())
 
 
 def check(folder, game):
@@ -56,6 +78,11 @@ def check(folder, game):
         "play": (1200, 54, 1232), "postplay": (583, 51, 614), "player": (341, 29, 356)
     }[game]
     assert len(reference) == total * BLOCK
+    # The device rounds up the final partial tick. Crossing's exporter
+    # keeps a fixed half-second tail, including quiet time after the beacon.
+    offline = exported(folder, game)
+    size = max(len(offline), len(reference))
+    assert offline.ljust(size, b"\0") == reference.ljust(size, b"\0")
     assert not any(reference[:first*BLOCK]) and any(reference[first*BLOCK:(first+1)*BLOCK])
     assert any(reference[(ticks-1)*BLOCK:ticks*BLOCK]) and any(reference[-2*BLOCK:])
     for hz in (30, 144, 15):
@@ -96,6 +123,12 @@ def check(folder, game):
     assert clears == expected and pcm == reference[:55*BLOCK] + bytes(22*BLOCK)
 
     if game == "play":
+        # A pause or focus loss on the final frame must hold it until resume.
+        for stop, resume in ((19, 19), (513, 512)):
+            _, pcm, clears = run(60, "--demo", events=f"1202:{stop},1400:{resume},")
+            assert [at for at, _ in clears] == [0, 1202, 1400]
+            assert pcm == reference[:len(pcm)] and len(pcm) >= ticks * BLOCK
+
         # Follow the recording until steering changes during the first pickup.
         (folder / "flight").write_text(json.dumps({"firefly": 1, "inputs": "." * 65}))
         _, pcm, clears = run(60, "--resume", "flight", "0", events="1:19,60:26,61:-26,65:41,")

@@ -86,11 +86,12 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
             p.redraw = false
         }
         // Let the final sound play. Live flights stay open for rewind or restart.
-        if p.playback() && p.finished() {
-            let start = end ?? now
+        if p.playback() && p.finished() && !p.stopped() {
+            let presented = desktop.Host.now()
+            let start = end ?? presented
             end = .Some(start)
-            if desktop.playback_done(now-start, audio && track.pending()) { return 0 }
-        }
+            if desktop.playback_done(presented-start, audio && track.pending()) { return 0 }
+        } else { end = .None }
         if !smoke { desktop.Host.delay(if p.stopped() || p.finished() { 10 } else { 2 }) }
     }
 }
