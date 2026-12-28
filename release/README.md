@@ -50,7 +50,9 @@ The Firefly check compares the demo with `climb.json` and confirms the loss
 in `glide.json`. It branches at tick 90 and checks that a failed import leaves
 both flights intact.
 
-The Windpost check replays the seed 42 fall and verifies both repairs.
+The Windpost check matches the packaged maps and inputs against the
+browser module, repairs the ledge and undoes the change. The native
+check replays the seed 42 fall and verifies both repairs.
 It checks the first difference, the number of changed poses and the final
 outcomes. It compares the jump image and two paused views with the reference
 images. The player must also reproduce `demo.keys` from SDL events.

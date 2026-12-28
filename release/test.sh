@@ -29,7 +29,11 @@ diff -r "$scratch/first" "$scratch/second"
 for page in crossing.html firefly.html windpost.html; do
     (
         cd "$scratch/second"
-        sed 's|<script type="module">|<script type="text/plain">|' "../first/$page" > "$page"
+        sed 's|<script type="module"|<script type="text/plain"|' "../first/$page" > "$page"
+        if cmp -s "../first/$page" "$page"; then
+            echo "Could not disable startup code in $page" >&2
+            exit 1
+        fi
         sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html framewake-linux-x86_64.tar.gz > SHA256SUMS
         sha256sum -c SHA256SUMS
     )

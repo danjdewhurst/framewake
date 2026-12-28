@@ -54,15 +54,30 @@ import {readFileSync, writeFileSync} from "node:fs"
 import {createEngine} from "./studio/engine.mjs"
 import {createGame} from "./tidewatch-web/engine.mjs"
 import {createGame as createFirefly} from "./starter/web/engine.mjs"
+import {createWorkshop} from "./windpost/web/engine.mjs"
 
 const [out, pkg, target] = process.argv.slice(2)
 const harbour = JSON.parse(readFileSync(pkg + "/harbour.json"))
 for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]) {
     const html = readFileSync(out + "/" + name + ".html", "utf8")
     assert(html.includes("Blood 0.0.25"))
-    if (name === "windpost") continue // Rebuild the whole page from source, including its module.
     const data = id => Buffer.from(html.match(new RegExp('id="' + id + '">([^<]+)</script>'))[1], "base64")
-    const wasm = data(name === "framewake" ? "wasm" : "module")
+    const wasm = data(name === "framewake" || name === "windpost" ? "wasm" : "module")
+    if (name === "windpost") {
+        const game = await createWorkshop(wasm)
+        const original = readFileSync(pkg + "/original.fwtm")
+        const demo = readFileSync(pkg + "/demo.keys")
+        assert.deepEqual(Buffer.from(game.map(0)), original)
+        assert.deepEqual(Buffer.from(game.keys(0)), demo.subarray(0, -1))
+        assert(game.stroke(Uint8Array.of(9, 10, 1)))
+        assert.deepEqual(Buffer.from(game.map(1)), readFileSync(pkg + "/repaired.fwtm"))
+        const end = game.state(1, 583)
+        assert.deepEqual([end.status, end.collected, end.first, end.through, end.different], [1, 63, 47, 60, 14])
+        assert(game.undo())
+        assert.deepEqual(Buffer.from(game.map(1)), original)
+        assert.deepEqual(Buffer.from(game.map(0)), original)
+        continue // Also rebuild this module from the source commit below.
+    }
     if (name !== "crossing") {
         const module = name === "framewake" ? "studio" : name
         writeFileSync(target + "/" + module + ".wasm", wasm, {flag: "wx"})

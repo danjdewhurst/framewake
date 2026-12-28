@@ -99,6 +99,12 @@ Both repairs deliver all six stamps at boundary 583. The original falls
 at boundary 60, so the comparisons stop there. The `./post` commands work
 without SDL or a display.
 
+In the separate `windpost.html` download, use **Open** to load a map
+and a recording into **Trial**. Use **Save → Map** and **Save → Recording**
+to bring the trial back to Linux. Pass both files to `./windpost-player`
+with `--map` and `--replay`. Save the whole workshop to keep both routes
+in a single HTML file.
+
 ## Crossing
 
 Run `./crossing-player`. Move with A/D or the arrow keys. Tap Space to jump
