@@ -126,8 +126,12 @@ for (const [file, field, tool, mode] of [["glide", "inputs", "firefly", "--expla
 // the event. SDL turns SIGTERM into a quit event. A replay must also
 // preserve all the inputs after the stop.
 const straight = JSON.parse(readFileSync(pkg + "/glide.json"))
-// A filter with no match must let playback end on its own.
-assert.deepEqual(query("firefly-player", ["--replay", "glide.json", "--break", "win", "--record"]), straight)
+// The cursor must reach the loss when the filter never matches.
+const end = spawnSync("./firefly-player", ["--replay", "glide.json", "--break", "win"],
+                      {...eventOptions, encoding: "utf8"})
+assert.equal(end.status, 0, end.stderr)
+assert.equal(end.stderr, "")
+assert.equal(end.stdout, "tick 144 | Status.Lost | score 1/12\n")
 for (const args of [[], ["--replay", "glide.json"]]) {
     const player = spawn("./firefly-player", [...args, "--break", "any", "--boxes", "--record"], eventOptions)
     let recording = "", stop = "", quit, sent = false
@@ -242,7 +246,8 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         const voyage = readFileSync(pkg + "/gull-haven.json")
         assert.deepEqual(game.explain(voyage, 1), turn)
         assert.throws(() => game.explain(voyage, 22), /Missing order/)
-        assert.throws(() => game.explain(readFileSync(target + "/gull-haven.json"), 1))
+        const invalid = readFileSync(target + "/gull-haven.json")
+        assert.throws(() => game.explain(invalid, 1), /Invalid Tidewatch voyage/)
     } else if (name === "firefly") {
         const game = await createFirefly(wasm)
         const climb = JSON.parse(readFileSync(pkg + "/climb.json"))
@@ -275,7 +280,8 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         assert.equal(branch.tick, 91)
         assert(branch.spare)
         assert.deepEqual(saved(), trial)
-        assert.throws(() => game.open(readFileSync(target + "/glide.json")), /Invalid Firefly flight/)
+        const invalid = readFileSync(target + "/glide.json")
+        assert.throws(() => game.open(invalid), /Invalid Firefly flight/)
         assert.deepEqual(game.state(), branch)
         assert.deepEqual(saved(), trial)
         assert(game.swap())
