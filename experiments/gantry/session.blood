@@ -45,7 +45,14 @@ fn Desk.try_run(mut d: Desk, move candidate: Run, manual: bool) -> bool {
     d.active = move candidate
     d.manual = manual
     d.trial = true
-    d.change = d.active.first(d.original)
+    if manual {
+        // A live branch copied its prefix and rule from this exact run.
+        // Only the absent suffix can differ until the first new input.
+        d.change = .None
+        if at < d.original.end() { d.change = .Some(at + 1) }
+    } else {
+        d.change = d.active.first(d.original)
+    }
     let cursor = d.active.actor().tick
     if cursor <= d.original.end() { assert d.original.seek(cursor) }
     true

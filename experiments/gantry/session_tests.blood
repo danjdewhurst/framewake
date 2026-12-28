@@ -66,3 +66,19 @@ test "manual trial compares new controls only while both runs have a state" {
     assert view(id, mut out, mut tiles[..206]) == 0
     assert out[0] == 21 && tiles[0] == 37
 }
+
+test "a branch near capacity rejoins when its final step matches" {
+    let id = create()
+    defer release(id)
+    assert command(id, 3, 3) == 1
+    assert command(id, 7, 0) == 1 && state_row(id)[28] == -1
+    assert command(id, 6, 0) == 1
+    for _ in 0u64..LIMIT { assert command(id, 2, 0) == 1 }
+    assert command(id, 1, 35999) == 1 && command(id, 7, 0) == 1
+    assert state_row(id)[28] == 36000
+    assert command(id, 2, 0) == 1 && state_row(id)[28] == -1
+    assert command(id, 6, 0) == 1 && state_row(id)[0] == 35999
+    assert command(id, 7, 0) == 1 && command(id, 2, 17) == 1
+    assert state_row(id)[28] == 36000 && command(id, 6, 0) == 1
+    assert command(id, 1, 36000) == 1 && command(id, 7, 0) == 0
+}
