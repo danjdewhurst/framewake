@@ -1,0 +1,7 @@
+namespace cruise
+
+@export("flight_step_v1")
+pub fn step(mut s: motion.Step) -> i32 {
+    s.speed = std.num.clamp(s.speed + s.direction, -4, 4)
+    1
+}

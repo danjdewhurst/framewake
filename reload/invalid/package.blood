@@ -1,0 +1,1 @@
+Package { name: "invalid", deps: [Dep { name: "motion" }], caps: [], ffi: Ffi { symbols: ["flight_step_v1"] } }

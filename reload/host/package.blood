@@ -1,0 +1,7 @@
+Package {
+    name: "reload"
+    entry: "reload.main"
+    deps: [Dep { name: "framewake" }, Dep { name: "motion" }]
+    caps: [.Env, .Fs, .Stdio, .Process]
+    ffi: Ffi { symbols: ["dlopen", "dlsym", "dlclose", "@indirect"] }
+}

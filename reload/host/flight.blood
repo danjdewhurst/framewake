@@ -1,0 +1,66 @@
+namespace reload
+
+struct Flight {
+    rule: Rule
+    run: framewake.Timeline
+}
+
+fn direction(tick: u64) -> i32 { if tick < 5 { 1 } else { -1 } }
+
+fn valid(speed: i32) -> bool { speed >= -6 && speed <= 6 }
+
+fn Flight.fly(mut f: Flight, id: framewake.Entity, input: i32) needs { Loader } fails { Rejection } {
+    let tick = f.run.world().ticks()
+    let .Some(v) = f.run.world().velocity(id) else { fail Rejection.Timeline }
+    if !valid(v.x) || input < -1 || input > 1 { fail Rejection.Invalid { tick } }
+    let step = motion.Step { speed: v.x, direction: input }
+    if Loader.invoke(f.rule.entry, mut step) != 1 { fail Rejection.Declined { tick } }
+    if !valid(step.speed) || step.direction != input { fail Rejection.Invalid { tick } }
+    let action = framewake.Change {
+        tick, entity: id, velocity: .Some(framewake.Vec2 { x: step.speed, y: v.y })
+    }
+    if !f.run.record(action) || !f.run.step() { fail Rejection.Timeline }
+
+    // This tiny example can afford to replay each completed boundary.
+    let .Some(replay) = f.run.branch(tick + 1) else { fail Rejection.Timeline }
+    if replay.world().difference(f.run.world()) is .Some(_) { fail Rejection.Timeline }
+}
+
+@derive(Copy, Eq)
+struct Result {
+    comparison: framewake.Comparison
+    end: framewake.Vec2
+    resumed: framewake.Vec2
+}
+
+// Reuse the caller's entity and the same pilot commands. Only the branch
+// loses its old future. The original rule stays loaded throughout the trial.
+fn experiment(mut live: Flight, id: framewake.Entity, path: std.ffi.CStr, abi: str)
+    -> Result needs { Loader, std.sys.Fs } fails { Rejection } {
+    let .Some(branch) = live.run.branch(2) else { fail Rejection.Timeline }
+    if !branch.replace_future([]) { fail Rejection.Timeline }
+    let trial = Flight { rule: Rule.load(path, abi)?, run: move branch }
+    for tick in 2u64..9 {
+        let .Err(reason) = try trial.fly(id, direction(tick)) else { continue }
+        trial.rule.retire()
+        fail reason
+    }
+
+    let comparison = live.run.compare(trial.run, 0, 9)
+    if comparison is .Unavailable {
+        trial.rule.retire()
+        fail Rejection.Timeline
+    }
+
+    // Swap at rest. Restore both owners before handling a failed resume.
+    let original = std.mem.replace(mut live, move trial)
+    let end = live.run.world().position(id)
+    let status = try live.fly(id, 1)
+    let next = live.run.world().position(id)
+    let finished = std.mem.replace(mut live, move original)
+    finished.rule.retire()
+    if status is .Err(reason) { fail reason }
+    let .Some(position) = end else { fail Rejection.Timeline }
+    let .Some(resumed) = next else { fail Rejection.Timeline }
+    Result { comparison, end: position, resumed }
+}

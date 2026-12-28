@@ -1,0 +1,7 @@
+namespace sprint
+
+@export("flight_step_v1")
+pub fn step(mut s: motion.Step) -> i32 {
+    s.speed = std.num.clamp(s.speed + 2 * s.direction, -6, 6)
+    1
+}

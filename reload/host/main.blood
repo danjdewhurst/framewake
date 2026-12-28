@@ -1,0 +1,95 @@
+namespace reload
+
+fn restored(live: Flight, saved: framewake.Timeline) needs { Loader } {
+    assert live.run.serialize() == saved.serialize()
+    assert live.run.world().difference(saved.world()) is .None
+    assert live.run.compare(saved, 0, 9) == .Matched { first: 0, through: 9 }
+    let probe = motion.Step { speed: 1, direction: -1 }
+    assert Loader.invoke(live.rule.entry, mut probe) == 1 && probe.speed == 0
+}
+
+priv fn reject(mut live: Flight, saved: framewake.Timeline, id: framewake.Entity,
+               path: std.ffi.CStr, abi: str, expected: Rejection) needs { Loader, std.sys.Fs } {
+    let .Err(reason) = try experiment(mut live, id, path, abi) else { assert false; return }
+    assert reason == expected && unloaded(path)
+    restored(live, saved)
+}
+
+fn describe(result: Result) -> str {
+    let report = match result.comparison {
+        .Diverged { boundary, difference } => "First difference at boundary $boundary (${difference.field})",
+        .Matched { .. } => "Matched boundaries 0 through 9",
+        .Unavailable => "Comparison unavailable"
+    }
+    "$report | cruise (20, 9) | sprint (${result.end.x}, ${result.end.y}) | resumed (${result.resumed.x}, ${result.resumed.y})\n"
+}
+
+priv fn verify(mut live: Flight, saved: framewake.Timeline, id: framewake.Entity, abi: str)
+    needs { Loader, std.sys.Fs, std.sys.Stdio } fails { Rejection, std.sys.IoError } {
+    reject(mut live, saved, id, c"./orphan.so", abi, .Sidecar)
+    reject(mut live, saved, id, c"./wrong.so", abi, .Sidecar)
+    reject(mut live, saved, id, c"./absent.so", abi, .Library)
+    reject(mut live, saved, id, c"./missing.so", abi, .Symbol)
+    reject(mut live, saved, id, c"./decline.so", abi, .Declined { tick: 5 })
+    reject(mut live, saved, id, c"./invalid.so", abi, .Invalid { tick: 5 })
+    std.sys.Stdio.write_out("Rejected missing and wrong ABI, missing library and symbol, decline and invalid speed at tick 5\n")?
+
+    let first: Option<Result> = .None
+    for i in 0u64..16 {
+        let result = experiment(mut live, id, c"./sprint.so", abi)?
+        assert unloaded(c"./sprint.so")
+        restored(live, saved)
+        if first is .Some(previous) {
+            assert result == previous
+        } else {
+            first = .Some(result)
+            std.sys.Stdio.write_out(describe(result))?
+        }
+    }
+    std.sys.Stdio.write_out("16 rollbacks matched boundaries 0 through 9\n")?
+}
+
+priv fn demo(args: [str]) needs { Loader, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Rejection, std.sys.IoError } {
+    let abi = read_abi("runner.state-abi.json")
+    // A successful dlclose does not guarantee the loader unmapped the
+    // library. Check our own build before relying on path reuse.
+    let probe = Rule.load(c"./cruise.so", abi)?
+    probe.retire()
+    if !unloaded(c"./cruise.so") {
+        std.sys.Stdio.eprintln("The loader retained cruise.so. This example requires library unloading.")
+        fail Rejection.Library
+    }
+    let world = framewake.World.new(1)
+    let .Some(id) = world.spawn(framewake.Vec2 {}, .Some(framewake.Vec2 { y: 1 })) else { fail Rejection.Timeline }
+    let live = Flight { rule: Rule.load(c"./cruise.so", abi)?, run: framewake.Timeline.start(move world, 10) }
+    defer live.rule.retire()
+    for tick in 0u64..9 { live.fly(id, direction(tick))? }
+    let saved = live.run.fork()
+    assert saved.world().position(id) == .Some(framewake.Vec2 { x: 20, y: 9 })
+    if args.len() == 2 {
+        session(mut live, saved, id, abi, args[0], args[1])?
+    } else {
+        verify(mut live, saved, id, abi)?
+    }
+    live.fly(id, -1)?
+    assert live.run.world().position(id) == .Some(framewake.Vec2 { x: 19, y: 10 })
+    std.sys.Stdio.write_out("Original cruise resumed at (19, 10)\n")?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    let args = std.os.args()
+    if args.len() != 0 && (args.len() != 2 || (args[0] != "--dev" && args[0] != "--release")) {
+        std.sys.Stdio.eprintln("Use reload/run.sh to launch this host")
+        return 2
+    }
+    provide { std.Unsafe } {
+        provide { Loader } {
+            let result: Option<()> = try demo(args)
+            if result is .None || !unloaded(c"./cruise.so") {
+                std.sys.Stdio.eprintln("Flight failed")
+                return 1
+            }
+        }
+    }
+    0
+}

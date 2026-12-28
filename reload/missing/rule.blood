@@ -1,0 +1,7 @@
+namespace missing
+
+@export("flight_step_v0")
+pub fn step(mut s: motion.Step) -> i32 {
+    s.speed = std.num.clamp(s.speed + s.direction, -6, 6)
+    1
+}

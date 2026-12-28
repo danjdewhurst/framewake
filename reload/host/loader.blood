@@ -1,0 +1,52 @@
+namespace reload
+
+extern service Loader {
+    fn open(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen";
+    fn symbol(handle: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+    fn close(handle: u64) -> i32 = "dlclose";
+    @indirect fn invoke(addr: u64, mut step: motion.Step) -> i32;
+}
+
+// One owner. No entry address escapes the synchronous call path.
+linear struct Rule { handle: u64, entry: u64 }
+
+@derive(Copy, Eq, Show)
+enum Rejection {
+    Sidecar
+    Library
+    Symbol
+    Declined { tick: u64 }
+    Invalid { tick: u64 }
+    Timeline
+}
+
+fn read_abi(path: str) -> str needs { std.sys.Fs } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, 4096) else { return "" }
+    bytes.into_str() ?? ""
+}
+
+fn Rule.load(path: std.ffi.CStr, expected: str) -> Rule needs { Loader, std.sys.Fs } fails { Rejection } {
+    let name = path.to_str() ?? fail Rejection.Sidecar
+    if expected == "" || read_abi("$name.state-abi.json") != expected { fail Rejection.Sidecar }
+    let handle = Loader.open(path, 2) // Linux RTLD_NOW, local visibility
+    if handle == 0 { fail Rejection.Library }
+    let entry = Loader.symbol(handle, c"flight_step_v1")
+    if entry == 0 {
+        assert Loader.close(handle) == 0
+        fail Rejection.Symbol
+    }
+    Rule { handle, entry }
+}
+
+fn Rule.retire(move rule: Rule) needs { Loader } {
+    let Rule { handle, entry: _ } = move rule
+    assert Loader.close(handle) == 0
+}
+
+// Linux RTLD_NOW | RTLD_NOLOAD. Balance even an unexpected successful probe.
+fn unloaded(path: std.ffi.CStr) -> bool needs { Loader } {
+    let handle = Loader.open(path, 6)
+    if handle == 0 { return true }
+    assert Loader.close(handle) == 0
+    false
+}
