@@ -395,7 +395,7 @@ The [sensor benchmark](docs/sensors.md#measure-a-scan) checks ordered results in
 
 The [tile benchmark](docs/tiles.md#measure-a-sweep) compares a grid with one solid per blocking cell. It checks both local motion and movement across an entire row. A short list of solids can be faster for a small level.
 
-The [controller benchmark](docs/movement.md#measure-the-controller) compares a normal tick with a traced tick on both solids and tiles. It verifies each result and checks allocations and buffer copies after warmup.
+The [controller benchmark](docs/movement.md#measure-the-controller) compares a normal tick with a traced tick on three courses. Each uses the same route over five solids, three solids and two ledges, or five solid tiles. It verifies each result and checks allocations and buffer copies after warmup.
 
 ## Roadmap
 
