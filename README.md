@@ -4,7 +4,7 @@
 
 Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/blood). Advance the world at 60 ticks per second in a real-time game or once per turn in a puzzle. The display has its own clock. Run on one thread or split movement across workers.
 
-[framewake.ddewhurst.com](https://framewake.ddewhurst.com/) · [Studio](#try-framewake-studio) · [Mote](#compare-a-flight-in-mote) · [Ledge lab](#test-a-one-pixel-landing) · [Windpost](#repair-a-route-in-windpost) · [Firefly](#retry-a-flight-in-firefly) · [Tidewatch](#play-tidewatch) · [Quick start](#quick-start) · [Crossing](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
+[framewake.ddewhurst.com](https://framewake.ddewhurst.com/) · [Studio](#try-framewake-studio) · [Mote](#compare-a-flight-in-mote) · [Ledge lab](#test-a-one-pixel-landing) · [Motion](#inspect-a-saved-jump) · [Windpost](#repair-a-route-in-windpost) · [Firefly](#retry-a-flight-in-firefly) · [Tidewatch](#play-tidewatch) · [Quick start](#quick-start) · [Crossing](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
 > **Early development.** The engine API is experimental. Studio edits Crossing. Windpost lets you edit terrain, recordings, art and sound. The reusable Blood packages also work without a display.
 
@@ -359,6 +359,14 @@ Run `blood run flight.ledges.main --release` to [jump through a ledge](docs/move
 
 [Retry a saved jump](docs/movement.md#retry-a-saved-jump) to find out whether a press came one tick early or late. In [Ledge lab](docs/movement.md#try-the-same-press-with-a-different-rule), choose **13 px**, **Tick 11**, then **Jump rules**. Both runners land together. Only B keeps the press and jumps on tick 12. **Open JSON** checks a saved comparison. **Restore file** brings it back after an edit.
 
+### Inspect a saved jump
+
+[Build Motion from source](docs/movement.md#build-the-inspector) and open `target/motion.html` offline. At boundary 12 the two runners are in the same place. Only B has one tick of grace left. Step forward to see the jump separate from the fall.
+
+![Motion at boundary 13 with the original falling and the trial rising](docs/motion.png)
+
+[Open a recording from your game](docs/movement.md#inspect-a-jump-offline) or save either runner in Ledge lab. Compare two files or change a rule and replay the same inputs. Save the trial separately. [See the controls on a phone](docs/motion-phone.png).
+
 ### Repair a missed jump
 
 Run `blood run flight.terrain.main --release`. The runner loses support at boundary 12. The jump at tick 12 comes too late. The [example](example/terrain.blood) adds one floor tile at column 4, row 2 on a copy of the map and replays the same 20 inputs. The runner jumps and lands. Undo restores the fall. Redo restores the jump. The example checks the position and controller at all 21 boundaries and keeps the original map unchanged.
@@ -421,7 +429,7 @@ The goal is to make a bug in a running game easy to reproduce. If a character fa
 
 [Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. New recordings also describe the movement and lantern settings. They cannot tell us what custom code ran in the old build.
 
-Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. Move one lantern without rebuilding the game to see the lighting check on each side of the experiment. [Ledge lab](#test-a-one-pixel-landing) shows how changing a platform by one pixel changes the next jump. The engine can paint a ledge, undo the edit and save the grid. Ledge lab can also check a saved experiment and retry the same press with a different jump rule. On your own static tile map, record one controller as you play. Inspect the saved run with `motion` and retry it with new jump rules. The next step is to inspect these runs visually.
+Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. Move one lantern without rebuilding the game to see the lighting check on each side of the experiment. [Ledge lab](#test-a-one-pixel-landing) shows how changing a platform by one pixel changes the next jump. The engine can paint a ledge, undo the edit and save the grid. Ledge lab can also check a saved experiment and retry the same press with a different jump rule. On your own static tile map, record one controller as you play. Inspect the saved run in Motion or on the command line. Try a new jump rule without losing the first run.
 
 ## Contributing
 

@@ -163,6 +163,67 @@ checks. The benchmark checks all poses, inputs, traces and file bytes.
 It counts allocations and buffer copies on the calling thread during
 the live steps, after setup and two warmup pairs.
 
+## Inspect a jump offline
+
+Open `motion.html` in a browser with WebAssembly and local web workers.
+It reads recordings on this device. It needs no server or account.
+The example loads the fall in A and retries it with one tick of grace in B.
+
+1. Start at **First change**. Boundary 12 is the state before input 12.
+   Both runners have left the floor. Their positions still match.
+2. Select **Original**. The inspector shows no support for the jump.
+   Select **Trial**. B still has one tick of grace, so the press works.
+3. Step forward once. A falls to y = 13 while B rises to y = 8.
+   Drag the slider to the end. The final pose has no outgoing tick.
+4. Select **Buffer**, enter `1` and choose **Run trial**. This starts
+   from A again. Buffering can retain a press for a later landing.
+   It cannot grant a jump in midair.
+
+**Open recording** replaces the view with one verified FWMR file.
+Try a run from [your game](#record-a-live-controller) or either runner
+from [Ledge lab](#try-the-same-press-with-a-different-rule). **Compare**
+replaces B with another file. The inspector checks every pose before
+installing either file. A bad file or a cancelled read leaves the previous
+recordings in place. Playback stops when you open the file chooser.
+
+The selected runner supplies the terrain, solid player and jump marks.
+The outline shows the other runner in the same world coordinates.
+Orange edges stop movement. Blue edges mark one-way ledges. Dots show
+up to 24 steps in each direction. Violet marks below the slider show jump
+presses. Orange marks show different poses. **Next change** wraps to the
+first difference. **Jump press** finds the next press in the selected run.
+
+Compare counts only shared boundaries, including spawn. Matching poses
+can come from different inputs, terrain or rules. An em dash means there
+is no pose or decision on that side. On an unpaired tail the view follows
+the longer recording. To return to the shorter one, select its letter.
+
+**Save** downloads the selected run. Save B before another trial,
+comparison or example replaces it. **Discard trial** returns to A at the
+same boundary, or its last pose if A ended earlier. The original file on
+disk never changes.
+
+### Build the inspector
+
+Use Blood 0.0.25, `wasm-ld` and Node.js 24 from the repository root.
+Choose an unused name for the example.
+
+```sh
+mkdir -p target
+blood build flight.terrain.main --release -o target/motion
+target/motion --record target/fall.fwmr
+BLOOD_WASM_LD="$(command -v wasm-ld)" blood build motionweb \
+  --target wasm32-unknown-unknown --emit cdylib --release -o target/motion.wasm
+node motion/web/engine_test.mjs
+node motion/web/build.mjs target/fall.fwmr
+```
+
+Open `target/motion.html` from disk. The page contains the example,
+the replay engine and all display code. With Python Playwright and Chrome
+installed, run `python3 motion/web/play_test.py target/motion.html target/motion`
+to compare the browser downloads with native retries. Append the path to
+`ledges.html` to check that both runners from Ledge lab reopen in Motion.
+
 ## Inspect a saved fall from the command line
 
 Build the terrain example from a checkout with Blood 0.0.25. Choose unused
