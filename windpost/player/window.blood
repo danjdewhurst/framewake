@@ -41,8 +41,15 @@ fn draw_player(p: Player, scene: postscene.Scene, mut pixels: [u32]) -> bool {
     let width = (p.cursor*420/span).to_i32()
     let name = if p.branched { if p.playback { "Original" } else { "Trial" } }
         else if p.mode == .Demo { "Demo" } else if p.playback { "Replay" } else { "Live" }
-    let pos = "${pose.at.x},${pose.at.y}"
-    let info = "$name   Boundary ${p.cursor}/${p.run().end()}   XY $pos   Stamps ${pose.score()}/${p.run().stamps().len}"
+    let boundary = "Boundary ${p.cursor}/${p.run().end()}"
+    let pos = "XY ${pose.at.x},${pose.at.y}"
+    let stamps = "Stamps ${pose.score()}/${p.run().stamps().len}"
+    let info = "$name   $boundary   $pos   $stamps"
+    // Keep a blank character before the condition even at a four-digit
+    // boundary with 32 stamps and a negative Y coordinate.
+    if (draw.label_width(info, 1) ?? 0) > 364 - 14 - 6 {
+        info = "$name  $boundary  $pos  $stamps"
+    }
     view.fill(mut pixels, header, draw.rgba(18, 42, 75, 244)) &&
     view.fill(mut pixels, track, draw.rgba(82, 131, 157, 255)) &&
     (width == 0 || view.fill(mut pixels, draw.Rect { width, ..track }, draw.rgba(255, 207, 69, 255))) &&

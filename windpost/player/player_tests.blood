@@ -237,6 +237,33 @@ test "a delayed demo waits for pending audio with a bounded device timeout" {
     assert !demo_done(2999, true) && demo_done(3000, true)
 }
 
+test "a long paused original keeps the stamp count clear of the movement label" {
+    provide { std.sys.MemFs } {
+        let cell = framewake.Vec2 { x: 16, y: 16 }
+        let .Some(map) = framewake.TileMap.new(80, 15, cell, framewake.Vec2 {}, 5) else { assert false; return }
+        for x in 0i32..80 {
+            assert map.set(framewake.Vec2 { x, y: 10 }, framewake.Tile { frame: 1, solid: true })
+            if x >= 4 && x < 36 { assert map.set(framewake.Vec2 { x, y: 9 }, framewake.Tile { frame: 5 }) }
+        }
+        let tape = Vec.filled(1100, framewake.Buttons {})
+        for t in 468u64..968 { tape[t].right = true }
+        tape[968].jump = true
+        let rules = framewake.Movement { jump_speed: 32, ..windpost.default_rules() }
+        let .Some(run) = windpost.Run.start_with(move map, rules) else { assert false; return }
+        let .Some(bytes) = windpost.route_bytes(run, tape) else { assert false; return }
+        std.sys.Fs.write("/r", bytes)?
+        let opt = Options { mode: .Replay, route: "/r", start: .Some(1000) }
+        let .Some(p) = prepare(opt) else { assert false; return }
+        assert p.event(23) && p.event(25) && p.paused && p.branched && p.playback
+        assert p.pose().at == framewake.Vec2 { x: 1051, y: -382 } && p.pose().score() == 32
+        let frame = Vec.filled<u32>(432*240, 0)
+        assert draw_player(p, postscene.Scene.new(), mut frame)
+        for y in 219u64..226 {
+            for x in 358u64..364 { assert frame[y*432+x] != draw.rgba(255, 255, 228, 255) }
+        }
+    }
+}
+
 test "route input and binary output reject conflicting options in either order" {
     assert options(["--route"]) is .None
     assert options(["--route", ""]) is .None

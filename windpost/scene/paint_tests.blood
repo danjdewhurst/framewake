@@ -96,8 +96,13 @@ test "a high jump keeps the courier visible without moving the editable grid" {
     assert frame[ledge] == ink(0x28524a, 255)
     render(scene, run, 32, mut still, Overlay { camera: .Some(35), ..grid })
     assert still[tip-35] == ink(0xffcf38, 255) && still[tip] != frame[tip]
+    render(scene, run, 32, mut still, Overlay { camera: .Some(56), ..grid })
+    assert still[5*432] == frame[tip]
     render(scene, run, 32, mut still, Overlay { camera: .Some(63), ..grid })
-    assert still[5*432+8] != frame[tip]
+    assert still[5*432] != frame[tip] && still[5*432+8] != frame[tip]
+    let right = windpost.Pose { at: framewake.Vec2 { x: WIDTH-6, y: -382 }, ..apex }
+    high_jump(mut still, scene.bird, right, 0)
+    assert still[5*432+431] == frame[tip]
     render(scene, run, 65, mut still, grid)
     assert still[tip] != frame[tip] && still[ledge] == frame[ledge]
     render(scene, run, 32, mut still, grid)

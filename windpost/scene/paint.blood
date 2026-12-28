@@ -59,8 +59,9 @@ priv fn bird_at(p: windpost.Pose) -> framewake.Vec2 {
 priv fn high_jump(mut p: [u32], atlas: [u32], pose: windpost.Pose, camera: i32) {
     let x = pose.at.x - camera
     if pose.at.y + windpost.size().y/2 >= 0 || x + windpost.size().x <= 0 || x >= WIDTH { return }
-    let centre = std.num.clamp(x + windpost.size().x/2, 8, WIDTH - 9)
-    let left = std.num.clamp(centre - 29, 2, WIDTH - 60)
+    // Clip the wings at either edge. Only the badge needs room to fit.
+    let centre = std.num.clamp(x + windpost.size().x/2, 0, WIDTH - 1)
+    let left = std.num.clamp(centre - 29, 0, WIDTH - 58)
     let view = draw.View { width: WIDTH, height: HEIGHT }
     let navy = 0x16213fu32
     rect(mut p, left+2, 8, 54, 20, navy)
