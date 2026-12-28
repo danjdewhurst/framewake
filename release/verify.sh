@@ -101,7 +101,8 @@ query("firefly", ["--next", "glide.json", "0", "unknown"], 1)
 query("firefly-player", ["--break", "unknown", "--record"], 2)
 query("firefly-player", ["--break", "any", "--png"], 2)
 
-assert.deepEqual(query("logbook", ["explain", "gull-haven.json", "1"]), {
+const turn = query("logbook", ["explain", "gull-haven.json", "1"])
+assert.deepEqual(turn, {
     version: 1, district: 0, turn: 1, order: "N", pursuit: true, lanterns: 1, state: "playing",
     before: {x: 3, y: 8}, requested: {x: 0, y: -1}, applied: {x: 0, y: -1}, after: {x: 3, y: 7},
     events: [
@@ -121,20 +122,31 @@ for (const [file, field, tool, mode] of [["glide", "inputs", "firefly", "--expla
     query(tool, [mode, invalid, "1"], 1)
 }
 
-// SDL turns SIGTERM into a quit event. Close at the pickup and check that
-// stdout still contains the entire flight, including the unplayed future.
-const player = spawn("./firefly-player", ["--replay", "glide.json", "--break", "any", "--boxes", "--record"],
-                     eventOptions)
-let recording = "", stop = ""
-player.stdout.on("data", chunk => recording += chunk)
-player.stderr.on("data", chunk => {
-    stop += chunk
-    if (stop.includes("\n")) player.kill("SIGTERM")
-})
-const [status] = await once(player, "close")
-assert.equal(status, 0, stop)
-assert.deepEqual(JSON.parse(stop), pickup)
-assert.equal(recording, readFileSync(pkg + "/glide.json", "utf8"))
+// Give a live player time to advance past the pickup if it only printed
+// the event. SDL turns SIGTERM into a quit event. A replay must also
+// preserve all the inputs after the stop.
+const straight = JSON.parse(readFileSync(pkg + "/glide.json"))
+// A filter with no match must let playback end on its own.
+assert.deepEqual(query("firefly-player", ["--replay", "glide.json", "--break", "win", "--record"]), straight)
+for (const args of [[], ["--replay", "glide.json"]]) {
+    const player = spawn("./firefly-player", [...args, "--break", "any", "--boxes", "--record"], eventOptions)
+    let recording = "", stop = "", quit, sent = false
+    player.stdout.on("data", chunk => recording += chunk)
+    player.stderr.on("data", chunk => {
+        stop += chunk
+        if (!quit && stop.includes("\n")) {
+            // The last 89 ticks of the replay take under 1.5 seconds of game time.
+            quit = setTimeout(() => { sent = player.kill("SIGTERM") }, args.length ? 2000 : 250)
+        }
+    })
+    const [status] = await once(player, "close")
+    clearTimeout(quit)
+    assert.equal(status, 0, stop)
+    assert(sent, "Player exited before quit at pickup")
+    assert.deepEqual(JSON.parse(stop), pickup)
+    const inputs = args.length ? straight.inputs : straight.inputs.slice(0, pickup.boundary)
+    assert.deepEqual(JSON.parse(recording), {...straight, inputs})
+}
 
 // Each of these terminal effects plays alone. Compare both channels to
 // the entire browser clip, including its tail after the last input.
@@ -227,6 +239,10 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
     if (name === "tidewatch") {
         const game = await createGame(wasm)
         assert.deepEqual(Buffer.from(game.pack()), readFileSync(pkg + "/default.twap"))
+        const voyage = readFileSync(pkg + "/gull-haven.json")
+        assert.deepEqual(game.explain(voyage, 1), turn)
+        assert.throws(() => game.explain(voyage, 22), /Missing order/)
+        assert.throws(() => game.explain(readFileSync(target + "/gull-haven.json"), 1))
     } else if (name === "firefly") {
         const game = await createFirefly(wasm)
         const climb = JSON.parse(readFileSync(pkg + "/climb.json"))
@@ -237,6 +253,18 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         assert.equal(game.state().status, "won")
         assert(game.open(glide))
         assert.deepEqual(game.state(), {tick: 144, end: 144, score: 1, status: "lost", spare: false, x: 64, y: 104})
+        assert.deepEqual(game.nextEvent(0, "pickup"), pickup)
+        assert.deepEqual(game.previousEvent(144, "thorn"), hit)
+        assert(game.seek(0))
+        for (const stop of [pickup, hit]) {
+            for (let tick = game.state().tick; tick < stop.tick; tick++)
+                assert.equal(game.replayWatching("any"), "advanced")
+            assert.equal(game.replayWatching("any"), "hit")
+            assert.equal(game.state().tick, stop.boundary)
+            assert.deepEqual(game.explain(stop.tick), stop)
+            assert.deepEqual(saved(), straight)
+        }
+        assert.equal(game.replayWatching("any"), "end")
         checkAudio("firefly", "glide.json", 143, game.sound(1))
 
         // Take the demo's first upward step. An input after the loss must
@@ -247,8 +275,7 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         assert.equal(branch.tick, 91)
         assert(branch.spare)
         assert.deepEqual(saved(), trial)
-        const invalid = {firefly: 1, inputs: JSON.parse(glide).inputs + "."}
-        assert.throws(() => game.open(Buffer.from(JSON.stringify(invalid))), /Invalid Firefly flight/)
+        assert.throws(() => game.open(readFileSync(target + "/glide.json")), /Invalid Firefly flight/)
         assert.deepEqual(game.state(), branch)
         assert.deepEqual(saved(), trial)
         assert(game.swap())
@@ -431,7 +458,7 @@ check_route 50 PositionY 11 original.fwtm original.fwtm demo.keys "$tmp/early.ke
 export SDL_VIDEODRIVER=missing SDL_AUDIODRIVER=missing
 # The flight loaded before the window failed. Preserve its recorded future.
 status=0
-timeout 15 ./firefly-player --resume glide.json 90 --break any --record \
+timeout -k 2 15 ./firefly-player --resume glide.json 90 --break any --record \
     > "$tmp/retry.json" 2> "$tmp/error" || status=$?
 test "$status" = 1
 cmp glide.json "$tmp/retry.json"
