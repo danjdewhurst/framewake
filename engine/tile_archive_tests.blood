@@ -1,0 +1,111 @@
+namespace framewake
+
+// Two columns and three rows. The first row has an invisible wall and
+// passable art. The final cell uses the highest frame in this map.
+priv fn terrain_bytes() -> Vec<u8> {
+    [
+        70, 87, 84, 77, 1, 0, 0, 0,
+        2, 0, 0, 0, 3, 0, 0, 0,
+        16, 0, 0, 0, 1, 1, 0, 0,
+        254, 255, 255, 255, 0, 0, 0, 128,
+        2, 1, 0, 0,
+        0, 0, 1, 1, 0, 0,
+        0, 0, 0, 0, 1, 0,
+        2, 0, 1, 2, 1, 1
+    ]
+}
+
+test "tile archive version one preserves signed origins, row order and independent flags" {
+    let golden = terrain_bytes()
+    let .Some(m) = TileMap.deserialize(golden) else { assert false; return }
+    assert m.columns() == 2 && m.rows() == 3 && m.frames() == 258
+    assert m.cell() == xy(16, 257) && m.origin() == xy(-2, std.i32.MIN)
+    assert m.get(xy(0, 0)) == .Some(Tile { solid: true })
+    assert m.get(xy(1, 0)) == .Some(Tile { frame: 1 })
+    assert m.get(xy(0, 1)) == .Some(Tile {})
+    assert m.get(xy(1, 1)) == .Some(Tile { frame: 256 })
+    assert m.get(xy(0, 2)) == .Some(Tile { frame: 2, solid: true })
+    assert m.get(xy(1, 2)) == .Some(Tile { frame: 258, solid: true })
+    let encoded = m.serialize()
+    assert encoded == golden && encoded.cap() == encoded.len()
+}
+
+test "tile archive edits can be undone without changing the original" {
+    let .Some(m) = TileMap.new(1, 1, xy(1, 1), xy(-8, -7), 0) else { assert false; return }
+    let before = m.serialize()
+    let .Some(copy) = TileMap.deserialize(before) else { assert false; return }
+    let .Some(previous) = copy.get(Vec2 {}) else { assert false; return }
+    assert copy.set(Vec2 {}, Tile { solid: true })
+    let edited = copy.serialize()
+    assert edited != before && m.serialize() == before
+    let .Some(saved) = TileMap.deserialize(edited) else { assert false; return }
+    assert saved.get(Vec2 {}) == .Some(Tile { solid: true })
+    assert saved.set(Vec2 {}, previous) && saved.serialize() == before
+    edited[36] = 1
+    assert TileMap.deserialize(edited) is .None
+    assert copy.get(Vec2 {}) == .Some(Tile { solid: true })
+}
+
+test "tile archive rejects every truncation, partial and complete trailing cells" {
+    let data = terrain_bytes()
+    for n in 0u64..data.len() {
+        assert TileMap.deserialize(data[..n]) is .None
+    }
+    for _ in 0..3 {
+        data.push(0)
+        assert TileMap.deserialize(data) is .None
+    }
+}
+
+test "tile archive rejects unknown headers, reserved bytes, excess frames and invalid flags" {
+    let data = terrain_bytes()
+    for at in [0u64, 3, 4, 7, 34, 35, 38, 51, 52, 53] {
+        let bad = data.clone()
+        bad[at] = 255
+        assert TileMap.deserialize(bad) is .None
+    }
+    data[53] = 2
+    assert TileMap.deserialize(data) is .None
+}
+
+test "tile archive validates unsigned counts, cell dimensions and last cell positions" {
+    let data = terrain_bytes()
+    for at in [8u64, 12] {
+        for count in [0u32, 1, 0x80000000, std.u32.MAX] {
+            let bad = data.clone()
+            bad.put_u32_le(at, count)
+            assert TileMap.deserialize(bad) is .None
+            assert TileMap.deserialize(bad[..36]) is .None
+        }
+    }
+    for at in [16u64, 20] {
+        for size in [0u32, 0x80000000, std.u32.MAX] {
+            let bad = data.clone()
+            bad.put_u32_le(at, size)
+            assert TileMap.deserialize(bad) is .None
+        }
+    }
+    for at in [24u64, 28] {
+        let bad = data.clone()
+        bad.put_u32_le(at, std.i32.MAX.to_u32())
+        assert TileMap.deserialize(bad) is .None
+    }
+    data.put_u32_le(8, std.u32.MAX)
+    data.put_u32_le(12, std.u32.MAX)
+    assert TileMap.deserialize(data) is .None
+}
+
+test "tile archive round trips 65536 cells and rejects a complete extra column over capacity" {
+    let .Some(m) = TileMap.new(65536, 1, xy(1, 1), Vec2 {}, 65535) else { assert false; return }
+    let last = xy(65535, 0)
+    let tile = Tile { frame: 65535, solid: true }
+    assert m.set(last, tile)
+    let data = m.serialize()
+    assert data.len() == 196644 && data.cap() == data.len()
+    let .Some(copy) = TileMap.deserialize(data) else { assert false; return }
+    assert copy.get(last) == .Some(tile) && copy.serialize() == data
+    data.put_u32_le(8, 65537)
+    data.push_u16_le(0)
+    data.push(0)
+    assert TileMap.deserialize(data) is .None
+}

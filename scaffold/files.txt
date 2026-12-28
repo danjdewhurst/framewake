@@ -7,6 +7,7 @@ draw/package.blood vendor/draw/package.blood
 draw/png.blood vendor/draw/png.blood
 draw/raster.blood vendor/draw/raster.blood
 draw/sheet.blood vendor/draw/sheet.blood
+draw/tiles.blood vendor/draw/tiles.blood
 engine/actions.blood vendor/engine/actions.blood
 engine/archive.blood vendor/engine/archive.blood
 engine/checkpoint.blood vendor/engine/checkpoint.blood
@@ -21,6 +22,8 @@ engine/platform.blood vendor/engine/platform.blood
 engine/schedule.blood vendor/engine/schedule.blood
 engine/sensors.blood vendor/engine/sensors.blood
 engine/sweep.blood vendor/engine/sweep.blood
+engine/tile_archive.blood vendor/engine/tile_archive.blood
+engine/tiles.blood vendor/engine/tiles.blood
 engine/timeline.blood vendor/engine/timeline.blood
 engine/world.blood vendor/engine/world.blood
 sound/lib.blood vendor/sound/lib.blood

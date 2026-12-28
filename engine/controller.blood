@@ -60,10 +60,16 @@ pub fn Controller.start(position: Vec2, size: Vec2, solids: [Solid]) -> Option<C
     .Some(Controller { motion })
 }
 
-/// Resolve one tick without mutating the world. Commit the next controller
-/// only if its resolved velocity is accepted and the world advances.
-pub fn Controller.resolve(c: Controller, position: Vec2, size: Vec2, solids: [Solid],
-                          rules: Movement, buttons: Buttons) -> Option<Controller> {
+/// Sample contacts at rest. Restart after changing collision terrain.
+pub fn Controller.start_tiles(position: Vec2, size: Vec2, map: TileMap) -> Option<Controller> {
+    let .Some(motion) = map.motion(position, size, Vec2 {}) else { return .None }
+    .Some(Controller { motion })
+}
+
+@derive(Copy)
+priv struct MoveRequest { velocity: Vec2, jump: bool }
+
+priv fn Controller.request(c: Controller, rules: Movement, buttons: Buttons) -> Option<MoveRequest> {
     if rules.speed < 0 || rules.jump_speed <= 0 || rules.gravity < 0 { return .None }
     let dx = if buttons.left == buttons.right { 0 } else if buttons.left { -rules.speed } else { rules.speed }
     let jump = (buttons.jump || c.pending > 0) && (c.motion.grounded || c.grace > 0)
@@ -71,8 +77,11 @@ pub fn Controller.resolve(c: Controller, position: Vec2, size: Vec2, solids: [So
     let vy = c.motion.velocity.y
     if (c.motion.grounded && vy > 0) || (c.motion.ceiling && vy < 0) { vy = 0 }
     let dy = if jump { -rules.jump_speed } else { std.i32.saturating_add(vy, rules.gravity) }
-    let requested = Vec2 { x: dx, y: dy }
-    let .Some(motion) = platform_motion(position, size, requested, solids) else { return .None }
+    .Some(MoveRequest { velocity: Vec2 { x: dx, y: dy }, jump })
+}
+
+priv fn Controller.finish(c: Controller, motion: PlatformMotion, rules: Movement,
+                          buttons: Buttons, jump: bool) -> Controller {
     let next = Controller { motion, jumped: jump }
     if !jump {
         if c.motion.grounded && !motion.grounded { next.grace = rules.grace }
@@ -80,5 +89,22 @@ pub fn Controller.resolve(c: Controller, position: Vec2, size: Vec2, solids: [So
         if buttons.jump { next.pending = rules.buffer }
         else if c.pending > 0 { next.pending = c.pending - 1 }
     }
-    .Some(next)
+    next
+}
+
+/// Resolve one tick without mutating the world. Commit the next controller
+/// only if its resolved velocity is accepted and the world advances.
+pub fn Controller.resolve(c: Controller, position: Vec2, size: Vec2, solids: [Solid],
+                          rules: Movement, buttons: Buttons) -> Option<Controller> {
+    let .Some(request) = c.request(rules, buttons) else { return .None }
+    let .Some(motion) = platform_motion(position, size, request.velocity, solids) else { return .None }
+    .Some(c.finish(motion, rules, buttons, request.jump))
+}
+
+/// Resolve one tick against the same terrain used for the previous contacts.
+pub fn Controller.resolve_tiles(c: Controller, position: Vec2, size: Vec2, map: TileMap,
+                                rules: Movement, buttons: Buttons) -> Option<Controller> {
+    let .Some(request) = c.request(rules, buttons) else { return .None }
+    let .Some(motion) = map.motion(position, size, request.velocity) else { return .None }
+    .Some(c.finish(motion, rules, buttons, request.jump))
 }

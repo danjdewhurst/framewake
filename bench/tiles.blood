@@ -1,0 +1,101 @@
+namespace movement.tiles
+
+@derive(Copy)
+priv struct Query { position: framewake.Vec2, velocity: framewake.Vec2 }
+
+priv fn xy(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
+// Each 4x4 block has one solid in its bottom right cell. Approach all four
+// faces locally, or cross a clear row from alternating ends of the map.
+priv fn query(i: i32, side: i32, crossing: bool) -> Query {
+    let blocks = side / 4
+    let x = (i * 17 % blocks) * 64 + 48
+    let y = (i * 13 / blocks % blocks) * 64 + 48
+    let gap = i / 4 % 8
+    if crossing {
+        let right = side * 16
+        let row = y - 48 + gap
+        if i % 2 == 0 { return Query { position: xy(-8, row), velocity: xy(right + 8, 0) } }
+        return Query { position: xy(right, row), velocity: xy(-right - 8, 0) }
+    }
+    let speed = 1 + i / 32 % 8
+    match i % 4 {
+        0 => Query { position: xy(x, y - 8 - gap), velocity: xy(2, speed) },
+        1 => Query { position: xy(x, y + 16 + gap), velocity: xy(2, -speed) },
+        2 => Query { position: xy(x - 8 - gap, y), velocity: xy(speed, 2) },
+        _ => Query { position: xy(x + 16 + gap, y), velocity: xy(-speed, 2) }
+    }
+}
+
+priv fn measure(side: i32, crossing: bool, n: u64) -> u8 needs { std.sys.Stdio } {
+    let cell = xy(16, 16)
+    let size = xy(8, 8)
+    let .Some(map) = framewake.TileMap.new(side, side, cell, xy(0, 0), 0) else { return 1 }
+    let solids: Vec<framewake.Solid> = Vec.with_capacity((side * side / 16).to_u64())
+    for row in 0i32..(side / 4) {
+        for col in 0i32..(side / 4) {
+            let at = xy(col * 4 + 3, row * 4 + 3)
+            if !map.set(at, framewake.Tile { solid: true }) { return 2 }
+            solids.push(framewake.Solid { position: xy(at.x * 16, at.y * 16), size: cell })
+        }
+    }
+    let terrain = solids.view_of()
+    let queries: Vec<Query> = Vec.with_capacity(n)
+    let expected: Vec<Option<framewake.PlatformMotion>> = Vec.with_capacity(n)
+    let results: Vec<Option<framewake.PlatformMotion>> = Vec.filled(n, .None)
+    for i in 0..n {
+        let q = query(i.to_i32(), side, crossing)
+        let hit = framewake.platform_motion(q.position, size, q.velocity, terrain)
+        if hit is .None || map.motion(q.position, size, q.velocity) != hit { return 3 }
+        queries.push(q)
+        expected.push(hit)
+    }
+
+    let tiles: Vec<u64> = Vec.with_capacity(10)
+    let flat: Vec<u64> = Vec.with_capacity(10)
+    let allocs = 0u64
+    let copies = 0u64
+    // Two warmup pairs. Count only the current thread during each timed batch.
+    for pair in 0u64..12 {
+        for pass in 0u64..2 {
+            let grid = pass == pair % 2
+            let heaps = std.perf.heap_allocs()
+            let buffers = std.perf.buffer_copies()
+            let start = std.perf.now_ns()
+            for i in 0..n {
+                let q = queries[i]
+                results[i] = if grid { map.motion(q.position, size, q.velocity) }
+                             else { framewake.platform_motion(q.position, size, q.velocity, terrain) }
+            }
+            let elapsed = std.perf.now_ns() - start
+            if pair >= 2 {
+                allocs += std.perf.heap_allocs() - heaps
+                copies += std.perf.buffer_copies() - buffers
+                if grid { tiles.push(elapsed) } else { flat.push(elapsed) }
+            }
+            for i in 0..n {
+                if results[i] != expected[i] { return 4 }
+                results[i] = .None // A skipped write must fail the next pass.
+            }
+        }
+    }
+    tiles.sort()
+    flat.sort()
+    let tile_ns = (tiles[4] + tiles[5]) / (2 * n)
+    let solid_ns = (flat[4] + flat[5]) / (2 * n)
+    std.sys.Stdio.write_out("side=$side solids=${terrain.len()} crossing=$crossing queries=$n median ns/query tiles=$tile_ns platform=$solid_ns allocs=$allocs copies=$copies\n") ?? return 5
+    if allocs == 0 && copies == 0 { 0 } else { 6 }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        for side in [8i32, 256] {
+            let n = if side == 8 { 8192u64 } else { 1024u64 }
+            for crossing in [false, true] {
+                let status = measure(side, crossing, n)
+                if status != 0 { return status }
+            }
+        }
+        0
+    }
+}

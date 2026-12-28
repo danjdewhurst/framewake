@@ -191,6 +191,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Sensors](docs/sensors.md) | Find moving actors that overlap during a tick. Filter by layer and read pairs in slot order. |
 | [Contact events](docs/contacts.md) | React when a pair starts or ends contact. Fork the tracker with the world to preserve active contacts. |
 | [Moving boxes](docs/sweep.md) | Test two moving boxes for positive overlap, including when they pass through each other between snapshots. |
+| [Tile maps](docs/tiles.md) | Sweep a body through solid cells, draw visible tiles and save a terrain edit separately from the original. |
 | [Navigation](docs/grid.md) | Find a shortest step for each actor towards a shared target on a grid. Wall edits invalidate old routes. |
 | [Sprite sheets](docs/sheets.md) | Select a frame by tick. Loop a sequence or hold its final frame. Clip, flip and blend it through the camera. |
 | [Bitmap labels](docs/labels.md) | Measure and paint a line of 5 × 7 text with clipping, scaling and alpha blending. |
@@ -213,6 +214,12 @@ The [example](example/pass.blood) checks the whole path during tick 3. The origi
 
 Set velocities before scanning and check that the scan succeeded before using the pairs. The sensors report overlaps. Game code decides how to respond. For one actor sliding against static platforms, use [platform motion](engine/platform.blood).
 
+### Repair a missed jump
+
+Run `blood run flight.terrain.main --release`. The runner loses support at boundary 12. The jump at tick 12 comes too late. The [example](example/terrain.blood) adds one floor tile at column 4, row 2 on a copy of the map and replays the same 20 inputs. The runner jumps and lands. The original map stays unchanged.
+
+[Tile maps](docs/tiles.md) use one grid for [sprite drawing](docs/draw-tiles.md) and collision. A tile can be passable decoration or an invisible wall. A [terrain archive](docs/tile-archive.md) saves the grid. Keep the atlas, game rules and recordings with it to reproduce a run.
+
 ### Try a code change without restarting
 
 On 64-bit Linux, run `BLOOD_OFFLINE=1 ./reload/run.sh --dev --live` from a trusted source checkout. Press Enter to try a new acceleration rule on a branch of the paused flight. [Edit the rule](reload/README.md) and press Enter again. The host rebuilds it, reports the first different world boundary and restores the original flight. Enter **q** to resume the original.
@@ -230,20 +237,24 @@ blood test --engine native
 blood run crossing.main --release
 blood run flight.rewind.main --release
 blood run flight.pass.main --release
+blood run flight.terrain.main --release
 BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS=4 blood test --engine native --release
 BLOOD_THREADS=4 blood run movement.main --release
 blood run movement.sensors.main --release
+blood run movement.tiles.main --release
 ```
 
 The [benchmark](bench/main.blood) compares the production step with a serial packed array. Half of 100,000 entities move. It alternates run order and verifies all positions after each pair. It reports the median of ten timed batches of 100 ticks after two warmup batches. Setup, scheduling input and verification are outside the timer.
 
 The [sensor benchmark](docs/sensors.md#measure-a-scan) checks ordered results in 13 layouts. It measures the scan separately from movement and game logic. The grid reduces work for separated actors. Overlapping crowds can still produce a pair for every two actors.
 
+The [tile benchmark](docs/tiles.md#measure-a-sweep) compares a grid with one solid per blocking cell. It checks both local motion and movement across an entire row. A short list of solids can be faster for a small level.
+
 ## Roadmap
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Tile maps** — Use the same grid for rendering and collision. Try a terrain change on a branch and check it against the original.
+- **Terrain editing** — Paint a tile in a paused game, replay a jump on both versions and keep or discard the change.
 
 ## Contributing
 

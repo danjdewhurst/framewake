@@ -1,0 +1,124 @@
+namespace framewake
+
+test "tiles validate dimensions, capacity and last cell origins before allocating" {
+    let unit = xy(1, 1)
+    let hi = std.i32.MAX
+    let lo = std.i32.MIN
+    for invalid in [0i32, -1, lo] {
+        assert TileMap.new(invalid, 1, unit, Vec2 {}, 1) is .None
+        assert TileMap.new(1, invalid, unit, Vec2 {}, 1) is .None
+        assert TileMap.new(1, 1, xy(invalid, 1), Vec2 {}, 1) is .None
+        assert TileMap.new(1, 1, xy(1, invalid), Vec2 {}, 1) is .None
+    }
+    assert TileMap.new(hi, hi, unit, Vec2 {}, 1) is .None
+    assert TileMap.new(257, 256, unit, Vec2 {}, 1) is .None
+    assert TileMap.new(2, 1, unit, xy(hi, 0), 1) is .None
+    assert TileMap.new(1, 2, unit, xy(0, hi), 1) is .None
+    let .Some(m) = TileMap.new(65536, 1, unit, xy(lo, hi), 0) else { assert false; return }
+    let last = xy(65535, 0)
+    assert !m.set(last, Tile { frame: 1 })
+    assert m.set(last, Tile { solid: true })
+    assert m.world_to_cell(xy(lo + 65535, hi)) == .Some(last)
+    assert m.world_to_cell(xy(hi, hi)) is .None
+    assert m.motion(xy(lo, hi), unit, xy(hi, hi)) ==
+        .Some(PlatformMotion { velocity: xy(65534, 0), wall: true })
+}
+
+test "tiles use half-open world bounds and reject edits without changing either branch" {
+    let .Some(m) = TileMap.new(3, 2, xy(4, 7), xy(-5, -9), 2) else { assert false; return }
+    assert m.columns() == 3 && m.rows() == 2 && m.frames() == 2
+    assert m.origin() == xy(-5, -9) && m.cell() == xy(4, 7)
+    assert m.world_to_cell(xy(-5, -9)) == .Some(Vec2 {})
+    assert m.world_to_cell(xy(-2, -3)) == .Some(Vec2 {})
+    assert m.world_to_cell(xy(-1, -2)) == .Some(xy(1, 1))
+    assert m.world_to_cell(xy(6, 4)) == .Some(xy(2, 1))
+    for p in [xy(-6, -9), xy(-5, -10), xy(7, 4), xy(6, 5)] {
+        assert m.world_to_cell(p) is .None
+    }
+    let art = Tile { frame: 2 }
+    let wall = Tile { solid: true }
+    let pos = xy(0, 1)
+    assert m.get(pos) == .Some(Tile {})
+    assert m.set(pos, art)
+    let branch = m.fork()
+    for p in [xy(-1, 1), xy(0, -1), xy(3, 0), xy(0, 2), xy(std.i32.MIN, std.i32.MAX)] {
+        assert m.get(p) is .None && !m.set(p, wall)
+    }
+    assert !m.set(pos, Tile { frame: 3, solid: true })
+    assert m.get(pos) == .Some(art)
+    assert branch.set(pos, wall) && m.get(pos) == .Some(art)
+    assert m.set(pos, Tile {}) && branch.get(pos) == .Some(wall)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn tile_tick(mut m: TileMap) {
+    let p = xy(1, 0)
+    let tile = Tile { frame: 65535, solid: true }
+    assert m.set(p, tile) && m.get(p) == .Some(tile)
+    assert m.world_to_cell(xy(4, 0)) == .Some(p)
+    let size = xy(2, 2)
+    let v = xy(std.i32.MAX, std.i32.MAX)
+    assert m.motion(Vec2 {}, size, v) ==
+        .Some(PlatformMotion { velocity: xy(2, 2), wall: true, grounded: true })
+    assert m.motion(xy(4, 0), size, v) is .None
+    assert m.motion(Vec2 {}, xy(1, 0), v) is .None
+    assert m.motion(Vec2 {}, xy(-1, 1), v) is .None
+    assert m.set(p, Tile {})
+    assert m.motion(xy(4, 2), size, Vec2 {}) == .Some(PlatformMotion { velocity: Vec2 {} })
+}
+
+test "tiles edit and sweep without allocations or buffer copies" {
+    let .Some(m) = TileMap.new(256, 256, xy(4, 4), Vec2 {}, 65535) else { assert false; return }
+    assert m.set(xy(0, 1), Tile { solid: true })
+    tile_tick(mut m)
+    tile_tick(mut m)
+}
+
+test "tiles match expanded solids for every 3 by 2 layout" {
+    let cell = xy(2, 3)
+    let origin = xy(-3, -2)
+    for mask in 0u64..64 {
+        let .Some(m) = TileMap.new(3, 2, cell, origin, 1) else { assert false; return }
+        let solids: Vec<Solid> = []
+        for i in 0u64..6 {
+            let col = (i % 3).to_i32()
+            let row = (i / 3).to_i32()
+            let solid = (mask & (1u64 << i)) != 0
+            assert m.set(xy(col, row), Tile { frame: (i % 2).to_u16(), solid })
+            if solid {
+                solids.push(Solid { position: xy(-3 + col * 2, -2 + row * 3), size: cell })
+            }
+        }
+        for x in -6i32..5 {
+            for y in -5i32..6 {
+                let p = xy(x, y)
+                for size in [xy(1, 1), xy(3, 2), xy(2, 4)] {
+                    for v in [Vec2 {}, xy(9, 0), xy(0, -9), xy(1, 2), xy(-2, -1),
+                              xy(8, 8), xy(-8, 8), xy(8, -8), xy(-8, -8)] {
+                        assert m.motion(p, size, v) == platform_motion(p, size, v, solids.view_of())
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "tiles widen world gaps, face probes and exclusive ends at i32 limits" {
+    let hi = std.i32.MAX
+    let lo = std.i32.MIN
+    let big = xy(hi, hi)
+    let .Some(m) = TileMap.new(2, 2, big, Vec2 {}, 0) else { assert false; return }
+    assert m.set(xy(1, 1), Tile { solid: true })
+    assert m.world_to_cell(big) == .Some(xy(1, 1))
+    let solids: Vec<Solid> = [Solid { position: big, size: big }]
+    for x in [lo, lo + 1, -1, 0, 1, hi - 1, hi] {
+        for y in [lo, lo + 1, -1, 0, 1, hi - 1, hi] {
+            let p = xy(x, y)
+            for size in [xy(1, 1), big, xy(hi, 1)] {
+                for v in [Vec2 {}, big, xy(lo, lo), xy(lo, hi), xy(hi, lo)] {
+                    assert m.motion(p, size, v) == platform_motion(p, size, v, solids.view_of())
+                }
+            }
+        }
+    }
+}
