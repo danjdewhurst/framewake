@@ -1,0 +1,108 @@
+namespace gantry
+
+priv fn same_stage(a: Stage, b: Stage) -> bool {
+    a.actor() == b.actor() && a.ordinal == b.ordinal && a.shapes == b.shapes &&
+        a.world.equivalent(b.world)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn compare_route(mut stage: Stage, grace: u32, end: u64) {
+    let script = start()
+    for t in 0u64..end+1 {
+        assert stage.actor() == script
+        let tiles = course(t)
+        for tile in tiles {
+            let .Some(h) = stage.find(tile.body.id) else { assert false; return }
+            assert stage.tile(h) == .Some(tile)
+        }
+        if t == end { break }
+        let .Some(expected) = step(mut script, demo(t), grace) else { assert false; return }
+        let .Some(actual) = stage.advance(demo(t), grace) else { assert false; return }
+        assert actual == expected
+        if t < 32 { assert actual.support.id == 1 && actual.motion.resolved.y == -300 }
+    }
+}
+
+test "every actor, trace and collider matches through the fall and the delivery" {
+    assert Stage.new(0) is .None
+    let .Some(a) = Stage.new(1) else { assert false }
+    let .Some(b) = a.fork(2) else { assert false }
+    compare_route(mut a, 3, 91)
+    compare_route(mut b, 4, DEMO_TICKS)
+    assert a.actor().status == 1 && b.actor().status == 3 && b.actor().cells == 31
+    let .Some(saved) = a.fork(3) else { assert false }
+    assert a.advance(0, 3) is .None && same_stage(a, saved)
+}
+
+test "slot reuse at a fork cannot revive a lift or transfer its path" {
+    let .Some(a) = Stage.new(11) else { assert false }
+    for _ in 0u64..12 { assert a.advance(0, 3) is .Some(_) }
+    let .Some(lift) = a.find(1) else { assert false }
+    let .Some(birth) = a.recording(lift) else { assert false }
+    assert a.fork(11) is .None && a.fork(10) is .None
+    let .Some(b) = a.fork(12) else { assert false }
+    let .Some(c) = a.fork(13) else { assert false }
+    let .Some(other) = b.resolve(birth) else { assert false }
+    assert same_stage(a, b) && b.find(1) == .Some(other) && b.tile(lift) is .None
+    assert !b.remove(lift) && b.remove(other) && b.resolve(birth) is .None
+    let .Some(old) = a.tile(lift) else { assert false }
+    let fixed = old
+    fixed.kind = 0
+    fixed.body.delta = controller3d.V3 {}
+    let .Some(h) = b.spawn(fixed) else { assert false }
+    assert b.tile(other) is .None && b.recording(other) is .None && !b.remove(other)
+    assert b.find(1) == .Some(h) && a.resolve(birth) == .Some(lift)
+    let .Some(another) = c.resolve(birth) else { assert false }
+    assert c.remove(another)
+    let .Some(k) = c.spawn(fixed) else { assert false }
+    let .Some(fresh) = b.recording(h) else { assert false }
+    assert c.recording(k) != .Some(fresh) && c.resolve(fresh) is .None
+    assert b.tile(k) is .None && c.tile(h) is .None
+    let .Some(move_lift) = a.advance(0, 3) else { assert false }
+    let .Some(hold_lift) = b.advance(0, 3) else { assert false }
+    assert move_lift.motion.resolved.y == -300 && hold_lift.motion.resolved.y == 0
+    assert b.tile(h) == .Some(fixed) && a.tile(lift) == .Some(course(13)[0])
+    assert a.actor().actor.bounds.lo.y == -3900 && b.actor().actor.bounds.lo.y == -3600
+}
+
+test "failed edits and a fifth trigger keep the input cursor and every platform" {
+    let .Some(s) = Stage.new(21) else { assert false }
+    let .Some(before) = s.fork(22) else { assert false }
+    assert s.spawn(course(0)[5]) is .None && s.find(0) is .None
+    assert s.spawn(deck(101, -5, 5, -5, 5, 1)) is .None
+    assert s.advance(64, 3) is .None && same_stage(s, before)
+    for i in 0u32..5 {
+        let reward = cell(i, 0, 0, 0)
+        reward.body.id = i+301
+        assert s.spawn(reward) is .Some(_)
+    }
+    let .Some(full) = s.fork(23) else { assert false }
+    assert s.advance(1, 3) is .None && same_stage(s, full)
+    let .Some(last) = s.find(305) else { assert false }
+    assert s.remove(last)
+    assert s.advance(1, 3) is .Some(_) && s.actor().cells == 15 && s.actor().tick == 1
+    assert full.actor().tick == 0 && full.find(305) is .Some(_)
+}
+
+test "empty and full stages preserve future slot allocation and exact limits" {
+    let s = empty_stage(31)
+    let .Some(row) = s.advance(0, 3) else { assert false }
+    assert row.support.id == 0 && row.motion.resolved.y < 0
+    for i in 1u32..33 {
+        assert s.spawn(deck(i, 7, 14, 7, 14, 0)) is .Some(_)
+    }
+    let .Some(full) = s.fork(32) else { assert false }
+    assert s.spawn(deck(33, 7, 14, 7, 14, 0)) is .None && same_stage(s, full)
+    let .Some(first) = s.find(1) else { assert false }
+    assert s.remove(first)
+    let edge = deck(std.u32.MAX, 7, 14, 7, 14, 0)
+    edge.body.bounds.lo.x = -1800000000
+    edge.body.bounds.hi.x = 1799999999
+    edge.body.delta.x = 1
+    let .Some(h) = s.spawn(edge) else { assert false }
+    assert s.tile(h) == .Some(edge) && s.tile(first) is .None
+    assert s.advance(0, 3) is .Some(_)
+    let .Some(at_limit) = s.fork(33) else { assert false }
+    assert s.advance(0, 3) is .None && same_stage(s, at_limit)
+    assert s.remove(h) && s.advance(0, 3) is .Some(_)
+}

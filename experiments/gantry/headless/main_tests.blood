@@ -13,3 +13,15 @@ test "retry preserves every control beyond the fall and writes only GTRY bytes" 
         assert (try command(["--retry", "/demo", "4294967296"])) is .Err(_)
     }
 }
+
+test "hold the lift on a fork and compare the same input while still riding" {
+    provide { std.sys.MemFs } {
+        let expected = "Boundary 12. Lift 1 top y=-3600. Input 1.\n"
+        expected.push("Original at 13: deck y=-3900, feet y=-3900, carry y=-300.\n")
+        expected.push("Held at 13: deck y=-3600, feet y=-3600, carry y=0.\n")
+        assert command(["--hold-lift", "12"])? == std.bytes.of_str(expected)
+        assert hold_lift(0) is .Some(_) && hold_lift(31) is .Some(_)
+        assert (try command(["--hold-lift", "32"])) is .Err(_)
+        assert (try command(["--hold-lift", "-1"])) is .Err(_)
+    }
+}

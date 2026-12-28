@@ -1,0 +1,149 @@
+namespace gantry
+
+// Store bounds relative to their centre so the scene owns the only live
+// position. Even a box from -50 to +50 km fits on each side of its centre.
+@derive(Copy, Eq)
+struct Shape {
+    tile: Tile
+    shuttle: bool = false
+}
+
+priv fn vacant() -> Shape {
+    let zero = controller3d.V3 {}
+    let bounds = controller3d.Bounds { lo: zero, hi: zero }
+    Shape { tile: Tile { body: controller3d.Body { id: 0, bounds }, kind: 0 } }
+}
+
+priv fn middle(lo: i32, hi: i32) -> i32 {
+    ((lo.to_i64() + hi.to_i64()) / 2).to_i32()
+}
+
+priv fn point(v: controller3d.V3) -> scene3d.Point {
+    scene3d.Point { x: v.x, y: v.y, z: v.z }
+}
+
+/// The owner supplies a fresh increasing run number for each stage and fork.
+/// Collision IDs name contacts. Only a live handle can edit a particular body.
+pub struct Stage {
+    priv world: scene3d.World
+    priv shapes: [Shape; 32]
+    priv sim: Sim
+    priv ordinal: u32 = 0
+}
+
+fn empty_stage(run: u64) -> Stage {
+    Stage { world: scene3d.World.new(run, 32), shapes: [vacant(); 32], sim: start() }
+}
+
+pub fn Stage.new(run: u64) -> Option<Stage> {
+    if run == 0 { return .None }
+    let s = empty_stage(run)
+    for tile in course(0) {
+        let id = scene3d.Authored { id: tile.body.id }
+        if s.insert(tile, .Placed(id), tile.kind == 1) is .None { return .None }
+    }
+    .Some(move s)
+}
+
+pub fn Stage.actor(s: Stage) -> Sim { s.sim.clone() }
+
+pub fn Stage.find(s: Stage, id: u32) -> Option<scene3d.Handle> {
+    if id == 0 { return .None }
+    for i in 0u64..32 {
+        if s.shapes[i].tile.body.id == id { return s.world.at_slot(i) }
+    }
+    .None
+}
+
+pub fn Stage.recording(s: Stage, h: scene3d.Handle) -> Option<scene3d.Recording> {
+    s.world.recording(h)
+}
+
+pub fn Stage.resolve(s: Stage, id: scene3d.Recording) -> Option<scene3d.Handle> {
+    s.world.resolve(id)
+}
+
+pub fn Stage.tile(s: Stage, h: scene3d.Handle) -> Option<Tile> {
+    let slot = s.world.slot(h)?
+    let body = s.world.body(h)?
+    let p = body.position
+    let shape = s.shapes[slot]
+    let tile = shape.tile
+    tile.body.bounds = tile.body.bounds.shift(controller3d.V3 { x: p.x, y: p.y, z: p.z })?
+    if shape.shuttle {
+        let path = ride(tile.body.id, s.sim.tick)?
+        tile.body.delta = path.delta
+    }
+    .Some(tile)
+}
+
+fn Stage.insert(mut s: Stage, tile: Tile, origin: scene3d.Origin, shuttle: bool) -> Option<scene3d.Handle> {
+    if !valid_tile(tile) || s.find(tile.body.id) is .Some(_) ||
+        controller3d.inspect(s.sim.actor.bounds, controller3d.Filter {}, [tile.body]) is .None {
+        return .None
+    }
+    let lo = tile.body.bounds.lo
+    let hi = tile.body.bounds.hi
+    let p = scene3d.Point { x: middle(lo.x, hi.x), y: middle(lo.y, hi.y), z: middle(lo.z, hi.z) }
+    let local = tile
+    local.body.bounds = tile.body.bounds.shift(controller3d.V3 { x: -p.x, y: -p.y, z: -p.z })?
+    let body = scene3d.Body { origin, position: p, platform: !tile.body.trigger }
+    let h = s.world.spawn(body)?
+    let .Some(slot) = s.world.slot(h) else { assert false; return .None }
+    s.shapes[slot] = Shape { tile: local, shuttle }
+    .Some(h)
+}
+
+/// New bodies repeat their supplied delta. Only original shuttles turn around.
+pub fn Stage.spawn(mut s: Stage, tile: Tile) -> Option<scene3d.Handle> {
+    if s.ordinal == std.u32.MAX { return .None }
+    let source = scene3d.Authored { id: tile.body.id }
+    let h = s.insert(tile, .Spawned { source, tick: s.sim.tick, ordinal: s.ordinal }, false)?
+    s.ordinal += 1
+    .Some(h)
+}
+
+pub fn Stage.remove(mut s: Stage, h: scene3d.Handle) -> bool {
+    let .Some(slot) = s.world.slot(h) else { return false }
+    if !s.world.despawn(h) { return false }
+    s.shapes[slot] = vacant()
+    true
+}
+
+pub fn Stage.fork(s: Stage, run: u64) -> Option<Stage> {
+    let saved = scene3d.Checkpoint.new(32)
+    let dst = empty_stage(1)
+    if !saved.capture(s.world) || !saved.restore(mut dst.world, run) { return .None }
+    dst.shapes = s.shapes
+    dst.sim = s.sim.clone()
+    dst.ordinal = s.ordinal
+    .Some(move dst)
+}
+
+pub fn Stage.advance(mut s: Stage, bits: u8, grace: u32) -> Option<controller3d.Trace> {
+    let tiles = [vacant().tile; 32]
+    let slots = [0u64; 32]
+    let n = 0u64
+    for slot in 0u64..32 {
+        if s.world.at_slot(slot) is .Some(h) {
+            tiles[n] = s.tile(h)?
+            slots[n] = slot
+            n += 1
+        }
+    }
+    let next = s.sim.clone()
+    let trace = step_in(mut next, bits, grace, tiles[..n])?
+    // The solver checked both corners of every translated box before
+    // publishing a trace. Their centre is in range too. No world rider
+    // links exist here. The controller already applied support exactly once.
+    for i in 0u64..n {
+        let delta = tiles[i].body.delta
+        if (delta == controller3d.V3 {}) { continue }
+        let .Some(h) = s.world.at_slot(slots[i]) else { assert false; return .None }
+        let moved = s.world.translate(h, point(delta))
+        assert moved
+    }
+    s.sim = move next
+    s.ordinal = 0
+    .Some(move trace)
+}

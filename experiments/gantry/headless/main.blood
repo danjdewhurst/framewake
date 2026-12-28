@@ -57,6 +57,33 @@ priv fn inspect(mut r: gantry.Run, boundary: u64) -> Option<str> {
     .Some(move out)
 }
 
+// Keep the original lift descending. Replace only the fork's lift by a
+// stationary deck at exactly the same height and replay the next input.
+priv fn hold_lift(at: u64) -> Option<str> {
+    let original = gantry.Stage.new(1)?
+    for t in 0u64..at {
+        if original.advance(gantry.demo(t), 3) is .None { return .None }
+    }
+    let lift = original.find(1)?
+    let birth = original.recording(lift)?
+    let trial = original.fork(2)?
+    let other = trial.resolve(birth)?
+    let tile = trial.tile(other)?
+    if !trial.remove(other) { return .None }
+    tile.kind = 0
+    tile.body.delta = controller3d.V3 {}
+    let deck = trial.spawn(tile)?
+    let bits = gantry.demo(at)
+    let a = original.advance(bits, 3)?
+    let b = trial.advance(bits, 3)?
+    let moving = original.tile(lift)?
+    let fixed = trial.tile(deck)?
+    let report = "Boundary $at. Lift 1 top y=${tile.body.bounds.hi.y}. Input $bits.\n"
+    report.push("Original at ${at+1}: deck y=${moving.body.bounds.hi.y}, feet y=${a.next.bounds.lo.y}, carry y=${a.support.delta.y}.\n")
+    report.push("Held at ${at+1}: deck y=${fixed.body.bounds.hi.y}, feet y=${b.next.bounds.lo.y}, carry y=${b.support.delta.y}.\n")
+    .Some(move report)
+}
+
 priv struct Problem { message: str }
 
 priv fn number(text: str, limit: u64) -> u64 fails { Problem } {
@@ -68,6 +95,11 @@ priv fn number(text: str, limit: u64) -> u64 fails { Problem } {
 priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 0 {
         let .Some(report) = example() else { fail Problem { message: "demo replay failed" } }
+        return std.bytes.of_str(report)
+    }
+    if args.len() == 2 && args[0] == "--hold-lift" {
+        let .Some(report) = hold_lift(number(args[1], 31)?)
+            else { fail Problem { message: "cannot replay lift fork" } }
         return std.bytes.of_str(report)
     }
     if args.len() == 2 && args[0] == "--record" {
@@ -88,7 +120,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(report) = inspect(mut r, boundary) else { fail Problem { message: "cannot restore boundary" } }
         return std.bytes.of_str(report)
     }
-    fail Problem { message: "Usage: yardcli [--record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE]" }
+    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
