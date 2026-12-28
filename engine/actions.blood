@@ -1,0 +1,61 @@
+namespace framewake
+
+/// A positive host source ID and the action bits it drives.
+@derive(Copy)
+pub struct Binding {
+    pub source: i32
+    pub mask: u64
+}
+
+/// Held at the tick boundary, plus both kinds of edge since the last consume.
+@derive(Copy, Eq)
+pub struct ActionFrame {
+    pub held: u64 = 0
+    pub pressed: u64 = 0
+    pub released: u64 = 0
+}
+
+/// Each bit in sources identifies a binding row, independent of the host ID.
+@derive(Copy)
+pub struct Actions {
+    priv sources: u64 = 0
+    priv frame: ActionFrame = ActionFrame {}
+}
+
+pub fn Actions.new() -> Actions { Actions {} }
+
+/// Borrow the same table until reset. Ignore oversized tables, unknown or
+/// ambiguous IDs, zero masks and repeated transitions.
+pub fn Actions.event(mut a: Actions, bindings: [Binding], source: i32, down: bool) {
+    if source <= 0 || bindings.len > 64 { return }
+    let row = 0u64
+    let held = 0u64
+    for i in 0u64..bindings.len {
+        let bit = 1u64 << i
+        let binding = bindings[i]
+        if binding.source == source {
+            if row != 0 || binding.mask == 0 { return }
+            row = bit
+            if down { held = held | binding.mask }
+        } else if (a.sources & bit) != 0 {
+            // A different source can keep some or all of these actions held.
+            held = held | binding.mask
+        }
+    }
+    if row == 0 || ((a.sources & row) != 0) == down { return }
+    a.sources = a.sources ^ row
+    let changed = held ^ a.frame.held
+    a.frame.pressed = a.frame.pressed | (changed & held)
+    a.frame.released = a.frame.released | (changed & a.frame.held)
+    a.frame.held = held
+}
+
+/// Consume edges once per simulation tick. Retain held actions for catch-up ticks.
+pub fn Actions.consume(mut a: Actions) -> ActionFrame {
+    let frame = a.frame
+    a.frame = ActionFrame { held: frame.held }
+    frame
+}
+
+/// Discard all sources and queued edges on focus loss or before rebinding.
+pub fn Actions.reset(mut a: Actions) { a = Actions.new() }
