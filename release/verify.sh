@@ -409,13 +409,23 @@ PY
         echo "Expected the retry to differ from both the demo and the detour" >&2
         exit 1
     fi
-    node --input-type=module - "$tmp/demo" "$out/far-lantern.mote" "$tmp/pond.mote" <<'JS'
+    # Follow the guide and search again from each reunion.
+    timeout 15 "$tmp/demo" --retry "$tmp/pond.mote" 0 up right up right > "$tmp/high.mote"
+    timeout 15 "$tmp/demo" --retry "$tmp/pond.mote" 0 right up right up > "$tmp/low.mote"
+    node --input-type=module - "$tmp/demo" "$out/far-lantern.mote" "$tmp/pond.mote" \
+        "$tmp/high.mote" "$tmp/low.mote" <<'JS'
 import assert from "node:assert/strict"
 import {execFileSync} from "node:child_process"
 
-const [, , demo, file, pond] = process.argv
+const [, , demo, file, pond, high, low] = process.argv
 function read(...args) {
     return JSON.parse(execFileSync(demo, args, {timeout: 15000}))
+}
+for (const from of [0, 2, 4]) {
+    const gap = from === 4 ? null : {first: from + 1, last: from + 1, rejoin: from + 2}
+    assert.deepEqual(read("--next-gap", high, low, String(from)), {
+        from, common_through: 4, position: gap, state: gap,
+    })
 }
 const replay = {tick: 124, x: 272, y: 48, lit: 7, won: true}
 // A stored comparison must work in both directions. Replaying either
