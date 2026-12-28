@@ -168,9 +168,10 @@ priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
             if c < '0' || c > '9' { fail Problem { message: "expected a zero-based turn" } }
         }
         let turn = number(args[2])?
-        let v = load(args[1])?
-        let trace = tidewatch.Trace.new(tidewatch.EVENT_LIMIT)
-        match v.explain(turn, mut trace) {
+        let bytes = read_bytes(args[1], 4096)?
+        let .Some(report) = tidewatch.explain_recording(bytes, turn)
+            else { fail Problem { message: "invalid voyage in ${args[1]}" } }
+        match report {
             .Ready { json } => { return move json }
             .Missing => { fail Problem { message: "missing order at turn $turn" } }
             .Overflow => { fail Problem { message: "turn trace overflow" } }

@@ -53,6 +53,12 @@ trace or output overflow. On failure it leaves the output buffer untouched.
 
 ## Inspect the Blood trace
 
+For a saved file, call `tidewatch.explain_recording(bytes, turn)`.
+It validates the full voyage while retaining the selected board.
+`.None` means the file is invalid, even if the requested order is
+also missing. A valid file returns `.Some` with `.Ready { json }`,
+`.Missing` or `.Overflow`.
+
 Create `Trace.new(EVENT_LIMIT)` once. Call `board.turn_traced(command, mut trace)`
 to play one order, or `voyage.inspect(turn, mut trace)` to inspect an existing
 order. Inspection uses a temporary board and validates the entire voyage,

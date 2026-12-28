@@ -130,6 +130,18 @@ test "an early exit is refused and capture prevents the exit decision" {
     assert b.status() == 2 && b.player() == b.exit() && trace.events().len() == 1
 }
 
+test "a refused exit on turn 511 precedes timeout" {
+    let .Some(b) = Board.parse(harbour("SE***#P", "###################")) else { assert false; return }
+    let plain = b.fork()
+    let trace = Trace.new(EVENT_LIMIT)
+    for _ in 0..511 { compare_turn(mut plain, mut b, 0, mut trace) }
+    compare_turn(mut plain, mut b, 2, mut trace)
+    assert b.turns() == 512 && b.status() == 3
+    assert trace.events().len() == 3
+    assert trace.events()[1] == Event.Exit { admitted: false }
+    assert trace.events()[2] == .TimedOut
+}
+
 test "the last turn can fill the entire buffer and overflow still commits the same state" {
     let .Some(b) = Board.parse(harbour("S*++++++++PPP**E", "###################")) else { assert false; return }
     let plain = b.fork()

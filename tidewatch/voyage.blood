@@ -33,13 +33,35 @@ pub fn Voyage.play(v: Voyage, boundary: u64) -> Option<Board> {
     move selected
 }
 
-pub fn Voyage.decode(text: str) -> Option<Voyage> {
+// Parsing verifies the wire format only. Each public entry point must
+// still validate the complete order stream before returning a result.
+priv fn parse_voyage(text: str) -> Option<Voyage> {
     if text.len() > 4096 { return .None }
     let .Ok(w) = try std.json.decode<VoyageWire>(text) else { return .None }
     if w.tidewatch != 1 { return .None }
-    let v = Voyage { district: w.district, orders: w.orders.clone() }
+    .Some(Voyage { district: w.district, orders: w.orders.clone() })
+}
+
+pub fn Voyage.decode(text: str) -> Option<Voyage> {
+    let .Some(v) = parse_voyage(text) else { return .None }
     if v.play(v.orders.len()) is .None { return .None }
     .Some(move v)
+}
+
+/// Validate once, keeping the requested board as we play. Only a valid
+/// voyage can report that the requested turn lies past its last order.
+pub fn explain_recording(bytes: [u8], turn: u64) -> Option<Explanation> {
+    if bytes.len() > 4096 { return .None }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return .None }
+    let .Some(v) = parse_voyage(text) else { return .None }
+    if turn >= v.orders.len() {
+        if v.play(v.orders.len()) is .None { return .None }
+        return .Some(.Missing)
+    }
+    let trace = Trace.new(EVENT_LIMIT)
+    let result = v.explain(turn, mut trace)
+    if result is .Missing { return .None }
+    .Some(move result)
 }
 
 pub fn Voyage.encode(v: Voyage) -> Option<str> {
