@@ -64,3 +64,12 @@ handle and value. A stale entry compares equal to an empty entry. Both
 operations scan capacity without allocating. Check
 `world.difference(other_world)` separately for motion, ticks and allocation
 state.
+
+[Firefly](../starter/game/checkpoint.blood) takes a typed in-memory copy
+with `g.checkpoint()`. Use `saved.resume()` for an independent game or
+`g.restore(saved)` to replace a game. A failed restore leaves the game
+unchanged. The saved boundary remains reusable. The game checks the current
+course, actor handles, live sensors, movement, light count and outcome, then
+starts with fresh collision scratch space. `g.same(other)` compares the
+world, live sensors, actor list, score and status. Verifying the inputs
+that led to that boundary still requires replay.

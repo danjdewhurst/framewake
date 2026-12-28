@@ -1,0 +1,125 @@
+namespace game
+
+test "restore every demo boundary and continue against uninterrupted play" {
+    let .Some(original) = Game.new() else { assert false; return }
+    let .Some(branch) = Game.new() else { assert false; return }
+    let start = original.checkpoint()
+    for tick in 0u64..FINISH {
+        let saved = original.checkpoint()
+        // Force a different destination even when the next input is neutral.
+        assert branch.step(Input {}) && !branch.same(original)
+        assert saved.ticks() == tick && branch.restore(saved) && branch.same(original)
+        assert branch.step(demo(tick)) && !original.same(branch)
+        assert original.step(demo(tick)) && branch.same(original)
+    }
+    let win = original.checkpoint()
+    assert branch.restore(start) && branch.ticks() == 0
+    assert win.ticks() == FINISH && branch.restore(win) && branch.same(original)
+    assert branch.status() == .Won && branch.score() == LIGHTS && !branch.step(Input {})
+    win.status = .Playing
+    assert !branch.restore(win) && branch.same(original)
+}
+
+test "restore a swept loss and reuse a snapshot independently" {
+    let .Some(g) = Game.new() else { assert false; return }
+    for tick in 0u64..54 { assert g.step(Input { up: tick < 35 }) }
+    let saved = g.checkpoint()
+    for _ in 54u64..143 { assert g.step(Input {}) }
+    assert g.step(Input { down: true }) && g.status() == .Lost
+    let loss = g.checkpoint()
+    let wrong = g.checkpoint()
+    wrong.status = .Playing
+    assert wrong.resume() is .None
+    let .Some(copy) = loss.resume() else { assert false; return }
+    assert g.same(copy) && !copy.step(Input {})
+    assert g.restore(saved) && g.ticks() == 54
+    assert g.step(Input { up: true })
+    let .Some(other) = saved.resume() else { assert false; return }
+    assert other.step(Input { down: true }) && !g.same(other)
+    assert g.restore(loss) && g.same(copy)
+}
+
+test "an empty light slot ignores a stale sensor but a live sensor matters" {
+    let .Some(g) = Game.new() else { assert false; return }
+    for _ in 0u64..54 { assert g.step(Input {}) }
+    let saved = g.checkpoint()
+    let light = g.actors[1].0
+    assert g.step(Input {}) && g.score() == 1
+    let .Some(branch) = g.checkpoint().resume() else { assert false; return }
+    assert branch.same(g) && branch.hits.pairs().len == 0
+    // An empty cell and a stale entry mean the same thing after collection.
+    let clean = saved.sensors.fork()
+    assert clean.remove(saved.world, light)
+    branch.sensors = move clean
+    assert branch.same(g) && branch.checkpoint().resume() is .Some
+    assert branch.restore(saved) && branch.actor(1) is .Some && branch.score() == 0
+    assert branch.step(Input {}) && branch.same(g)
+    let fly = g.actors[0].0
+    let .Some(sensor) = g.sensors.get(g.world, fly) else { assert false; return }
+    assert branch.sensors.set(branch.world, fly, framewake.Sensor { mask: 0, ..sensor })
+    assert !branch.same(g)
+    assert branch.sensors.set(branch.world, fly, sensor)
+    assert branch.world.set_velocity(fly, .None) && !g.same(branch)
+}
+
+fn reject(mut live: Game, expected: Game, candidate: Checkpoint) {
+    assert !live.restore(candidate) && live.same(expected)
+}
+
+test "invalid candidate never replaces the running game" {
+    let .Some(live) = Game.new() else { assert false; return }
+    for tick in 0u64..100 { assert live.step(demo(tick)) }
+    let .Some(expected) = live.checkpoint().resume() else { assert false; return }
+    let .Some(start) = Game.new() else { assert false; return }
+    let bad = start.checkpoint()
+    bad.world = framewake.World.new(0)
+    reject(mut live, expected, bad)
+    bad = start.checkpoint()
+    bad.sensors = framewake.Components.new(framewake.World.new(0))
+    reject(mut live, expected, bad)
+    bad = start.checkpoint()
+    bad.actors.clear()
+    reject(mut live, expected, bad)
+    bad = start.checkpoint()
+    bad.actors[1] = bad.actors[2]
+    reject(mut live, expected, bad)
+    bad = start.checkpoint()
+    bad.actors[1] = (bad.actors[1].0, .Thorn)
+    reject(mut live, expected, bad)
+    bad = start.checkpoint()
+    bad.score = std.u64.MAX
+    reject(mut live, expected, bad)
+    bad.score = 1
+    reject(mut live, expected, bad)
+    bad.score = 0
+    bad.status = .Lost
+    reject(mut live, expected, bad)
+    bad.status = .Won
+    reject(mut live, expected, bad)
+    for index in [0u64, 1, 3] {
+        let id = start.actors[index].0
+        bad = start.checkpoint()
+        assert bad.world.despawn(id)
+        bad.score = 1
+        reject(mut live, expected, bad)
+        bad = start.checkpoint()
+        assert bad.sensors.remove(bad.world, id)
+        reject(mut live, expected, bad)
+        bad = start.checkpoint()
+        assert bad.sensors.set(bad.world, id, framewake.Sensor { size: framewake.Vec2 { x: 1, y: 1 } })
+        reject(mut live, expected, bad)
+        bad = start.checkpoint()
+        assert bad.world.set_velocity(id, .None)
+        reject(mut live, expected, bad)
+    }
+    bad = live.checkpoint()
+    assert bad.world.spawn(framewake.Vec2 {}, .None) is .Some
+    reject(mut live, expected, bad)
+    bad = live.checkpoint()
+    bad.score = 0
+    reject(mut live, expected, bad)
+    bad = live.checkpoint()
+    for _ in 0u64..FINISH { bad.world.step() }
+    reject(mut live, expected, bad)
+    assert live.step(demo(100)) && expected.step(demo(100)) && live.same(expected)
+}
