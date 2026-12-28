@@ -25,9 +25,10 @@ from a partial write. The desktop build requires Linux x86-64. On other
 hosts the tests select packages that can run without the desktop host.
 With SDL2 2.0.18 or later in the 2.x series on Linux x86-64, the tests
 also fly an edited Mote route through all four directions with dummy drivers.
-When Node.js and `wasm-ld` are on the path, it builds both browser games
-and verifies their embedded modules and notices. It also compares Windpost
-with the native command-line tool.
+When Node.js and `wasm-ld` are on the path, the script builds all three
+browser games and verifies their embedded modules and notices. It compares
+Mote's state and pixels with the native demo at each tick. It also compares
+Windpost with the native command-line tool.
 Symlink tests require permission to create symbolic links.
 
 ## Create a project
@@ -57,8 +58,8 @@ blood run moteplay.main --release
 ```
 
 The [Mote guide](../minimal/README.md) shows how to move a lantern and
-test the new route. The minimal template includes the headless demo and
-desktop player.
+test the new route. To share that version, [build the offline browser
+game](../minimal/README.md#share-a-browser-game) in the new directory.
 
 For Windpost, a platformer with a recorded jump to fix,
 run these commands in a fresh shell.
@@ -73,7 +74,7 @@ blood run postplay.main --release
 Put the template option after the destination. An unknown name or extra
 argument fails before the CLI creates a directory. Building any project
 needs Blood 0.0.25 and Clang. See the generated README for desktop
-requirements. Firefly and Windpost also include offline browser builds.
+requirements and instructions to build a single offline HTML file.
 The [Windpost guide](windpost.md) explains how to edit the route and
 compare the results.
 

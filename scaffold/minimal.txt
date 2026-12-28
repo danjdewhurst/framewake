@@ -26,6 +26,7 @@ minimal/web/engine.mjs web/engine.mjs
 minimal/web/index.html web/index.html
 minimal/web/package.blood web/package.blood
 minimal/web/parity.mjs web/parity.mjs
+minimal/web/play_test.py web/play_test.py
 minimal/web/pond.css web/pond.css
 minimal/web/pond.mjs web/pond.mjs
 minimal/web/test.mjs web/test.mjs

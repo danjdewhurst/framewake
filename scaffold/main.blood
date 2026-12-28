@@ -68,7 +68,7 @@ See README.md for the offline browser workshop.
   blood run demo.main --release
 Play on Linux x86-64 with SDL2.
   blood run moteplay.main --release
-See README.md to move a lamp and test the new route.
+See README.md to move a lamp, test the route and share a browser game.
 "#
     } else {
         r#"Created a Framewake project. Run these commands from the new directory.

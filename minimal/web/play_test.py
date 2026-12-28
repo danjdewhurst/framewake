@@ -139,17 +139,32 @@ def touch(page):
     page.locator("#restart").tap()
     spirit(page, 24, 132)
 
-    for width, height in [(568, 320), (844, 390)]:
+    for width, height in [(400, 300), (568, 320), (844, 390)]:
         page.set_viewport_size({"width": width, "height": height})
         expect(page.locator("#pad")).to_be_hidden()
         fit(page)
-    for lit, (x, y) in enumerate([(80, 76), (176, 136), (280, 48)], 1):
+    # Holding just inside the first lantern used to leave the spirit
+    # outside the activation radius because steering stopped too soon.
+    for lit, (x, y) in enumerate([(76, 80), (176, 136), (280, 48)], 1):
         finger("touchStart", "canvas", x / 320, y / 180)
         ticks(page, 60)
         finger("touchEnd")
         progress(page, lit)
         expect(page.locator("#lamps svg").nth(lit - 1)).to_have_class("lit")
     fit(page)
+
+
+def background(page):
+    page.add_init_script("Object.defineProperty(document, 'hidden', {value: true, configurable: true})")
+    page.reload()
+    expect(page.locator("#resume")).to_be_visible()
+    page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+    page.evaluate("elapse(60000)")
+    expect(page.locator("#status")).to_have_text("Flight paused")
+    page.locator("#resume").click()
+    page.keyboard.press("ArrowRight")
+    ticks(page, 3)
+    spirit(page, 26, 132)
 
 
 if __name__ == "__main__":
@@ -171,6 +186,8 @@ if __name__ == "__main__":
             expect(page.locator("canvas")).to_be_visible()
             progress(page, 0)
             test(page)
+            if test is keyboard:
+                background(page)
             context.close()
         assert not errors, errors
         print("Offline Mote keyboard, touch, pause, reset and layout passed in Chrome", browser.version)

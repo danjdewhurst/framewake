@@ -36,6 +36,33 @@ through SDL without a display, run
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy blood run moteplay.main --release -- --smoke
 ```
 
+## Share a browser game
+
+Add LLVM's `wasm-ld` and Node.js to your build tools. From the generated
+project root, run
+
+```sh
+mkdir -p target
+BLOOD_WASM_LD="$(command -v wasm-ld)" blood build moteweb --target wasm32-unknown-unknown --emit cdylib --release -o target/mote.wasm
+node web/build.mjs
+```
+
+Open `target/mote.html` in a browser with WebAssembly. Send just that
+file to a friend. It works offline without a server. To keep a copy under
+a new name, run `node web/build.mjs first-pond.html` with an unused path.
+
+Hold a lantern to guide the spirit to it. Drag to steer or use the arrow
+keys, WASD or the touch pad. Press P or Escape to pause and R to restart.
+Choose **Resume** after switching tabs. The browser supplies events and
+elapsed time. The same Blood player as the desktop game advances the pond.
+
+Run `node web/parity.mjs` to compare the native demo with the compiled
+WebAssembly. It checks the game state and every pixel from the start
+through tick 124. To check the original controls and build before editing,
+run `node web/test.mjs` and `node web/build_test.mjs`. With Playwright for
+Python and Google Chrome installed, `python3 web/play_test.py` also plays
+the page with keyboard and touch input.
+
 ## Move the last lantern
 
 Open `game/game.blood`. In `lamp`, change the last centre from
@@ -58,13 +85,17 @@ assertion from `124` to `126` and the expected X position from `272` to
 blood test --engine native -k demo.
 ```
 
-To undo the exercise, restore the original values in both files.
+If you built the browser game, repeat the build and run
+`node web/parity.mjs` again. The comparison now includes tick 126.
+To undo the exercise, restore the original values in both files and
+rebuild any copies you want to change back.
 
 ## Where to edit next
 
 - `game/game.blood` defines movement, lamp positions and demo inputs.
 - `scene/paint.blood` draws the pond from the current game state.
-- `controls/player.blood` turns key events and elapsed time into ticks.
+- `controls/player.blood` turns key events, pointer targets and time into ticks.
+- `web/pond.mjs` connects the browser controls to the Blood player.
 - `headless/main.blood` checks the final state without opening a window.
 
 The generated project includes the engine and desktop dependencies in
