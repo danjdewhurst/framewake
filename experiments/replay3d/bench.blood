@@ -1,13 +1,16 @@
 namespace replay3d
 
 const TEN_MINUTES: u64 = 36000
+const COPIES: u64 = 16384
+const PREFIXES: u64 = 32
 
 struct Bench {
     ids: Runs
     original: Run
     revised: Run
-    spare: Run
-    snapshot: Snapshot
+    snapshots: Vec<Snapshot>
+    games: Vec<Game>
+    prefixes: Vec<Run>
 }
 
 @export("r3_counts")
@@ -39,13 +42,15 @@ pub fn reserve(interval: u32, mut memory: [u64]) -> u64 {
     let .Some(revised) = original.revise(mut ids, 4) else { return 0 }
     assert counts(false, mut memory)
     for i in 0u64..3 { memory[i] -= before[i] }
-    let .Some(spare) = Run.new(mut ids, TEN_MINUTES, 42, 3) else { return 0 }
-    let snapshot = Snapshot { core: original.initial.clone(), scene: scene3d.Checkpoint.new(CAPACITY) }
-    if !original.seek(mut ids, 10) || !revised.seek(mut ids, 10) { return 0 }
-    snapshot.capture(original.live)
+    let snapshots: Vec<Snapshot> = Vec.with_capacity(COPIES)
+    let games: Vec<Game> = Vec.with_capacity(COPIES)
+    for _ in 0u64..COPIES {
+        snapshots.push(Snapshot { core: original.initial.clone(), scene: scene3d.Checkpoint.new(CAPACITY) })
+        games.push(Game.new(mut ids, original.initial))
+    }
     std.hot.box_new(Bench {
         ids: move ids, original: move original, revised: move revised,
-        spare: move spare, snapshot: move snapshot
+        snapshots: move snapshots, games: move games, prefixes: Vec.with_capacity(PREFIXES)
     })
 }
 
@@ -58,20 +63,46 @@ pub fn release(id: u64) { std.hot.box_drop<Bench>(id) }
 pub fn prepare(id: u64, op: u32, target: u32) -> bool {
     std.hot.with_box_mut<Bench, bool>(id) { b =>
         let from = if op == 4 { target.to_u64()-3 } else { 10u64 }
-        b.original.seek(mut b.ids, from) && b.revised.seek(mut b.ids, 10)
+        let copies = op == 1 || op == 2
+        let other = if copies { 42u64 } else { 10u64 }
+        if !b.original.seek(mut b.ids, from) || !b.revised.seek(mut b.ids, other) { return false }
+        if copies {
+            // Poison every destination at tick zero. Both sources have two
+            // markers, with different births, random state and lift height.
+            let .Some(initial) = b.original.history.seek(0) else { return false }
+            for i in 0u64..COPIES {
+                if !initial.saved.restore(mut b.games[i], mut b.ids) { return false }
+                if op == 1 { b.snapshots[i].capture(b.games[i]) }
+                else if i % 2 == 0 { b.snapshots[i].capture(b.revised.live) }
+                else { b.snapshots[i].capture(b.original.live) }
+            }
+        }
+        if op == 3 {
+            b.prefixes.clear()
+            for _ in 0u64..PREFIXES {
+                let .Some(dst) = Run.new(mut b.ids, TEN_MINUTES, 42, 3) else { return false }
+                b.prefixes.push(move dst)
+            }
+        }
+        true
     }
 }
 
-fn Bench.perform(mut b: Bench, op: u32, target: u64) -> bool {
+fn Bench.perform(mut b: Bench, op: u32, target: u64, i: u64) -> bool {
     match op {
         0 => b.original.advance(),
-        1 => { b.snapshot.capture(b.original.live); true },
-        2 => b.snapshot.restore(mut b.spare.live, mut b.ids),
-        3 => b.spare.copy_prefix(b.original, mut b.ids, target),
-        4 | 5 | 6 => b.original.seek(mut b.ids, target),
+        1 => {
+            if i % 2 == 0 { b.snapshots[i].capture(b.revised.live) }
+            else { b.snapshots[i].capture(b.original.live) }
+            true
+        },
+        2 => b.snapshots[i].restore(mut b.games[i], mut b.ids),
+        3 => b.prefixes[i].copy_prefix(b.original, mut b.ids, target),
+        4 | 5 | 6 => b.original.seek(mut b.ids, target) && b.original.turn() == target,
         7 => {
+            // Only the revised actor launched at tick 10.
             std.mem.swap(mut b.original, mut b.revised)
-            b.original.actor().velocity.y.black_box() != 0
+            (b.original.actor().velocity.y.black_box() > 0) == (i % 2 == 0)
         },
         8 => {
             let .Some(next) = b.original.revise(mut b.ids, 4) else { return false }
@@ -85,6 +116,8 @@ fn Bench.perform(mut b: Bench, op: u32, target: u64) -> bool {
 @export("r3_measure")
 pub fn measure(id: u64, op: u32, target: u32, repeats: u32) -> bool {
     std.hot.with_box_mut<Bench, bool>(id) { b =>
+        if (op == 1 || op == 2) && repeats.to_u64() != COPIES { return false }
+        if op == 3 && repeats.to_u64() != PREFIXES { return false }
         for i in 0u32..repeats {
             let t = target.to_u64()
             if i % 2 == 1 {
@@ -92,7 +125,7 @@ pub fn measure(id: u64, op: u32, target: u32, repeats: u32) -> bool {
                 if op == 5 { t = TEN_MINUTES - t }
                 if op == 6 { t -= 12000 }
             }
-            if !b.perform(op, t) { return false }
+            if !b.perform(op, t, i.to_u64()) { return false }
         }
         true
     }
@@ -103,16 +136,38 @@ pub fn result(id: u64, op: u32, mut out: [u32]) -> bool {
     let b = std.hot.box_take<Bench>(id)
     defer std.hot.box_put(id, move b)
     if out.len() != WIDTH { return false }
-    if op == 1 && !b.snapshot.restore(mut b.spare.live, mut b.ids) { return false }
-    if op == 3 {
-        let end = b.spare.end()
-        if !b.spare.seek(mut b.ids, end) { return false }
-    }
     match op {
-        1 | 2 | 3 => b.spare.live.observe(mut out),
+        1 | 2 => {
+            // Retain every result until timing stops, including intermediate copies.
+            for i in 0u64..COPIES {
+                if op == 1 && !b.snapshots[i].restore(mut b.games[i], mut b.ids) { return false }
+                if i % 2 == 0 {
+                    if !matches_source(b.games[i], b.revised.live) { return false }
+                } else if !matches_source(b.games[i], b.original.live) { return false }
+            }
+            b.games[COPIES-1].observe(mut out)
+        },
+        3 => {
+            let end = b.prefixes[PREFIXES-1].end()
+            for dst in mut b.prefixes {
+                if dst.end() != end || dst.history.inputs() != b.original.history.inputs()[..end] { return false }
+                let t = 0u64
+                while t <= end {
+                    if !dst.seek(mut b.ids, t) || !b.original.seek(mut b.ids, t) ||
+                        !matches_source(dst.live, b.original.live) { return false }
+                    t += framewake.REPLAY_INTERVAL
+                }
+                if !dst.seek(mut b.ids, end) { return false }
+            }
+            b.prefixes[PREFIXES-1].live.observe(mut out)
+        },
         8 => b.revised.live.observe(mut out),
         _ => b.original.live.observe(mut out)
     }
     if op == 7 { std.mem.swap(mut b.original, mut b.revised) }
     true
+}
+
+fn matches_source(actual: Game, source: Game) -> bool {
+    same(actual, source) && actual.world.equivalent(source.world)
 }

@@ -12,11 +12,13 @@ SAMPLES = 17
 
 
 def requests():
+    # Amortize Chrome's 0.1 ms clock granularity. Keep single calls separate
+    # for budget checks and odd swap/seek counts for a distinct final row.
     for i in range(WARMUP + SAMPLES):
         for op, (target, repeats) in enumerate((
-                (522, 512), (10, 16384), (10, 16384), (35999, 8),
-                (18000 + i * 17 % 61 - 30, 65), ((i * 7919 + i*i*37 + 1234) % 36001, 65),
-                (35999, 65), (10, 8193), (36000, 1))):
+                (4106, 4096), (10, 16384), (10, 16384), (35999, 32),
+                (18000 + i * 17 % 61 - 30, 257), ((i * 7919 + i*i*37 + 1234) % 36001, 257),
+                (35999, 257), (10, 65537), (36000, 1))):
             yield op, target, repeats
             if op in BUDGET_US:
                 yield op, 11 if op == 0 else target, 1
@@ -74,6 +76,8 @@ def report(platform, interval, jobs, output, references):
         if base64.b64decode(row) != ref[target*128:(target+1)*128]:
             raise ValueError(f"{platform} {interval} {LABELS[op]} mismatch at {target}")
         if op == 8:
+            if not counters[0] or not counters[1] or counters[2]:
+                raise ValueError(f"{platform} {interval} revise counters {counters}")
             rebuild.add(tuple(counters))
         elif any(counters):
             raise ValueError(f"{platform} {interval} {LABELS[op]} counters {counters}")
