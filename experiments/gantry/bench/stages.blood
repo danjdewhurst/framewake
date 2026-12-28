@@ -1,0 +1,96 @@
+namespace gantry
+
+// Private benchmark exports. Keep both incoming traces live until the host
+// has stopped both clocks and checked the resulting boundary.
+struct StagePair {
+    bits: u8 = 0
+    scripted: Sim
+    stage: Stage
+    scripted_row: Option<controller3d.Trace> = .None
+    stage_row: Option<controller3d.Trace> = .None
+}
+
+@export("yard_stages_cases")
+pub fn stage_cases() -> bool {
+    let .Some(parent) = Stage.new(1) else { return false }
+    let .Some(child) = parent.fork(2) else { return false }
+    let .Some(lift) = child.find(1) else { return false }
+    if !child.remove(lift) || child.find(1) is .Some(_) || parent.find(1) is .None { return false }
+    let .Some(fall) = child.advance(demo(0), 4) else { return false }
+    let .Some(ride) = parent.advance(demo(0), 4) else { return false }
+    let s = start()
+    if fall.support.id != 0 || ride.support.id != 1 || child.actor() == parent.actor() ||
+        step(mut s, demo(0), 4) != .Some(ride) || s != parent.actor() { return false }
+
+    // Cut each turn short to touch both vents, which the demo avoids.
+    let run = 3u64
+    for hazard in [21u32, 22] {
+        let .Some(stage) = Stage.new(run) else { return false }
+        run += 1
+        s = start()
+        for t in 0u64..DEMO_TICKS {
+            let bits = demo(t)
+            if (hazard == 21 && t >= 154 && t < 166) ||
+               (hazard == 22 && t >= 970 && t < 990) { bits = 33 }
+            let .Some(row) = step(mut s, bits, 4) else { return false }
+            let .Some(actual) = stage.advance(bits, 4) else { return false }
+            if actual != row || stage.actor() != s { return false }
+            if s.status != 0 {
+                if row.motion.triggers[0] != hazard { return false }
+                break
+            }
+        }
+        if s.status != 2 { return false }
+    }
+    true
+}
+
+@export("yard_stages_counts")
+pub fn stages_counts(control: bool, mut out: [u64]) -> bool {
+    if out.len() != 3 { return false }
+    if control {
+        let v = Vec.filled(100, 3u64)
+        let copy = v.clone()
+        if copy[0].black_box() != v[99] { return false }
+    }
+    out[0] = std.perf.heap_allocs()
+    out[1] = std.perf.heap_bytes()
+    out[2] = std.perf.buffer_copies()
+    true
+}
+
+@export("yard_stages_new")
+pub fn stages_new(run: u32) -> u64 {
+    let .Some(stage) = Stage.new(run.to_u64()) else { return 0 }
+    std.hot.box_new(StagePair { scripted: start(), stage: move stage })
+}
+
+@export("yard_stages_drop")
+pub fn stages_drop(id: u64) { std.hot.box_drop<StagePair>(id) }
+
+@export("yard_stages_tick")
+pub fn stages_tick(id: u64, editable: bool, grace: u32) -> bool {
+    std.hot.with_box_mut<StagePair, bool>(id) { p =>
+        if editable {
+            p.stage_row = p.stage.advance(p.bits, grace)
+            return p.stage_row is .Some(_)
+        }
+        p.scripted_row = step(mut p.scripted, p.bits, grace)
+        p.scripted_row is .Some(_)
+    }
+}
+
+@export("yard_stages_check")
+pub fn stages_check(id: u64, boundary: u32, mut out: [u32]) -> bool {
+    let p = std.hot.box_take<StagePair>(id)
+    defer std.hot.box_put(id, move p)
+    let s = p.stage.actor()
+    let i = boundary.to_u64()*17
+    if s.tick != boundary.to_u64() || s != p.scripted || p.stage_row != p.scripted_row ||
+        i+17 > out.len() || !s.actor.save(mut out[i..i+14]) { return false }
+    out[i+14] = boundary
+    out[i+15] = s.cells
+    out[i+16] = s.status
+    p.bits = demo(s.tick)
+    true
+}

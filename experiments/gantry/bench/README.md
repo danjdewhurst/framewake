@@ -182,3 +182,30 @@ and 79.319 to 0.155 ms maximum. Reversing the order gave the same
 direction. Appending the last idle tick reproduced the saved bytes.
 Discard restored the original bytes and selection. The capacity test
 protects that behavior independently of the timings.
+
+### Editable stages
+
+Both `--check` and `--bench` compile [a private comparison](stages.blood).
+It runs the same step against the scripted course and the
+[editable scene](../headless/README.md#hold-the-lift). The check compares
+the full trace and actor locally after each input. Linux and Chrome then
+compare the 17 state words at every boundary through 91 and 1,286. Separate
+runs check both vents and remove a lift on one branch.
+
+One Blood 0.0.25 release run on a Linux x86-64 VM reporting an AMD Ryzen 7
+3800X gave the following means in microseconds per exported tick. Chrome
+159.0.8154.112 ran the Wasm build headless and offline on the same host.
+
+| Host | Scripted | Editable |
+| --- | ---: | ---: |
+| Linux | 2.051 | 2.654 |
+| Chrome | 1.734 | 2.566 |
+
+The [driver](stages.py) alternates call order. It discards two warmups
+and averages ten 1,286-tick deliveries. Calls include the Python or
+JavaScript boundary and exclude setup, comparison, serialization and
+rendering. The browser clock is coarse relative to a tick. Treat the
+averages as estimates. Blood reported no heap allocations or buffer
+copies on the calling thread over the measured steps and checks. The
+positive control produced two allocations, 1,840 bytes and one copy.
+Forking reserves new storage outside this interval.

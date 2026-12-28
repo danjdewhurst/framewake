@@ -5,8 +5,8 @@ can explain a missed jump, change a rule and test the same controls without
 losing the original. The remaining risks are a changing scene, replay across
 builds and frame time on real hardware. Keep 2D development independent.
 This [architecture review](https://github.com/danjdewhurst/framewake/issues/81)
-proposes a sequence for separate approval. It makes no commitment to a 3D
-API, platform, release or hardware floor.
+sets out the work below. Development has started on editable scenes.
+The 3D API, platforms, release and hardware floor remain open.
 
 ## What the jump proves
 
@@ -91,9 +91,11 @@ Slopes, rotating colliders and interacting actors need new evidence.
 The [scene prototype](scene3d/README.md) distinguishes authored IDs,
 live run/slot/generation handles and birth identities that survive a
 fork. Use a fresh run number on restore. Keep visual parenting outside
-collision. [Gantry](gantry/simulation.blood) uses a fixed deck array
-indexed by ID. It does not exercise this dynamic world. Keep 3D storage
-separate. Defer a shared component registry or 2D handle migration.
+collision. [Gantry's editable stage](gantry/stage.blood) now uses live
+scene handles and resolves contacts by collision ID. Try the
+[headless lift comparison](gantry/headless/README.md#hold-the-lift).
+The players still use the scripted route. Keep 3D storage separate.
+Defer a shared component registry or 2D handle migration.
 
 ## C · Recording and optional dependencies
 
@@ -161,15 +163,15 @@ development, release and guarded release builds. The flight example
 reached (90, 225) at all three presentation rates in serial and parallel.
 Terrain undo and redo matched all 21 boundaries.
 
-## Proposed work after approval
+## Development sequence
 
 1. **Keep the jump as the acceptance test.** Require the same failure,
    trial and discard on both hosts. Keep the current 2D workspace,
    examples, formats and release checks independent of every 3D dependency.
-2. **Connect scene storage to movement.** Replace the fixed deck lookup.
-   Test deletion, reuse, reordered bodies and independent spawns across
-   a fork. Check that a moving platform carries the rider exactly once.
-   Compare every boundary and leave both timelines intact on failure.
+2. **Connect scene storage to movement.** The stage tests cover deletion,
+   reuse, reordered bodies and independent spawns across a fork. They
+   check platform carry and compare each boundary with the route through
+   the fall and delivery. Keep both timelines intact on failure.
 3. **Test the integrated history.** Reopen each host's recording on the
    other. Compare every authoritative field, also after failed imports.
    Repeat seek, branch, allocation and checkpoint measurements on a

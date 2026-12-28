@@ -16,19 +16,48 @@ pub fn start() -> Sim {
     Sim { actor: controller3d.State { bounds } }
 }
 
-priv fn bodies(tiles: [Tile]) -> [controller3d.Body; 23] {
-    let scene = [tiles[0].body; 23]
-    for i in 1u64..TILE_COUNT { scene[i] = tiles[i].body }
-    scene
+fn valid_tile(tile: Tile) -> bool {
+    tile.kind <= 4 && tile.body.trigger == (tile.kind >= 2) &&
+        (tile.kind != 2 || tile.index < 5)
+}
+
+priv fn bodies(tiles: [Tile], bounds: controller3d.Bounds) -> Option<[controller3d.Body; 32]> {
+    if tiles.len() > 32 { return .None }
+    let scene = [controller3d.Body { id: 0, bounds }; 32]
+    for i in 0u64..tiles.len() {
+        if !valid_tile(tiles[i]) { return .None }
+        scene[i] = tiles[i].body
+    }
+    .Some(move scene)
 }
 
 pub fn support(s: Sim) -> Option<controller3d.Support> {
-    controller3d.inspect(s.actor.bounds, controller3d.Filter {}, bodies(course(s.tick)))
+    support_in(s, course(s.tick))
+}
+
+pub fn support_in(s: Sim, tiles: [Tile]) -> Option<controller3d.Support> {
+    let scene = bodies(tiles, s.actor.bounds)?
+    controller3d.inspect(s.actor.bounds, controller3d.Filter {}, scene[..tiles.len()])
 }
 
 /// Input is a pair of opposing buttons per axis, a jump edge and a run level.
 /// Status 0 plays, 1 fell, 2 touched a vent, 3 powered the exit.
 pub fn step(mut s: Sim, bits: u8, grace: u32) -> Option<controller3d.Trace> {
+    let tiles = course(s.tick)
+    // The scripted course has exactly 23 authored tiles. The tests check
+    // their metadata. Avoid building and validating a second 32-slot list.
+    let scene = [tiles[0].body; 23]
+    for i in 1u64..TILE_COUNT { scene[i] = tiles[i].body }
+    advance(mut s, bits, grace, tiles, scene)
+}
+
+/// Tiles describe the start of this tick. A rejected tick leaves the boundary intact.
+pub fn step_in(mut s: Sim, bits: u8, grace: u32, tiles: [Tile]) -> Option<controller3d.Trace> {
+    let scene = bodies(tiles, s.actor.bounds)?
+    advance(mut s, bits, grace, tiles, scene[..tiles.len()])
+}
+
+priv fn advance(mut s: Sim, bits: u8, grace: u32, tiles: [Tile], scene: [controller3d.Body]) -> Option<controller3d.Trace> {
     if bits >= 64 || s.status != 0 || s.tick == std.u64.MAX { return .None }
     let input = controller3d.Input {
         x: (bits & 1).to_i32() - ((bits >> 1) & 1).to_i32()
@@ -36,17 +65,20 @@ pub fn step(mut s: Sim, bits: u8, grace: u32) -> Option<controller3d.Trace> {
         jump: bits & 16 != 0
     }
     let rules = controller3d.Rules { grace, speed: if bits & 32 != 0 { 270000 } else { 162000 } }
-    let tiles = course(s.tick)
-    let trace = controller3d.tick(s.actor, rules, input, bodies(tiles))?
-    s.tick += 1
-    s.actor = trace.next
-    if s.actor.bounds.lo.y < -216000 { s.status = 1 }
+    let trace = controller3d.tick(s.actor, rules, input, scene)?
+    let cells = s.cells
+    let status: u32 = if trace.next.bounds.lo.y < -216000 { 1 } else { 0 }
+    // Apply the controller's ID order even when the scene is packed differently.
     for id in trace.motion.triggers {
         if id == 0 { break }
-        let tile = tiles[id.to_u64()-1]
-        if tile.kind == 2 { s.cells |= 1u32 << tile.index }
-        if tile.kind == 3 { s.status = 2 }
-        if tile.kind == 4 && s.cells == 31 { s.status = 3 }
+        for tile in tiles {
+            if tile.body.id != id { continue }
+            if tile.kind == 2 { cells |= 1u32 << tile.index }
+            if tile.kind == 3 { status = 2 }
+            if tile.kind == 4 && cells == 31 { status = 3 }
+            break
+        }
     }
+    s = Sim { tick: s.tick+1, actor: trace.next, cells, status }
     .Some(move trace)
 }

@@ -31,7 +31,11 @@ for package in ../../engine ../controller3d ../gantry headless; do
     mkdir "$work/ws/${package##*/}"
     cp "$package"/*.blood "$work/ws/${package##*/}/"
 done
-echo 'Workspace { toolchain: "0.0.25", members: ["engine", "controller3d", "gantry", "headless"] }' > "$work/ws/workspace.blood"
+# Use the scene store without the standalone benchmark's entry point or stdio.
+mkdir "$work/ws/scene3d"
+cp ../scene3d/{world,world_tests}.blood "$work/ws/scene3d/"
+echo 'Package { name: "scene3d", deps: [], caps: [] }' > "$work/ws/scene3d/package.blood"
+echo 'Workspace { toolchain: "0.0.25", members: ["engine", "controller3d", "scene3d", "gantry", "headless"] }' > "$work/ws/workspace.blood"
 # The geometry library is a separate Wasm instance with no world access.
 cp ../gantryart/*.blood "$work/art/"
 build() {
@@ -42,7 +46,7 @@ if [[ $mode == --check ]]; then
     cd "$work/ws/headless"
     run blood check
     run blood lint
-    # Blood discovers all four workspace members from the gantry directory.
+    # Blood discovers all five workspace members from the gantry directory.
     for package in "$work/ws/gantry" "$work/art"; do
         cd "$package"
         run blood check
@@ -77,10 +81,11 @@ export SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1
 cmp "$bin/fall.gtry" samples/fall.gtry
 cmp "$bin/win.gtry" samples/win.gtry
 browser() {
-    timeout 600 "${queue[@]}" uv run --offline --no-project --with playwright python -B "$@"
+    timeout 600 "${queue[@]}" uv run --offline --no-project --with playwright python -E -B "$@"
 }
 if [[ $mode == --check ]]; then
     run "$bin/yardcli"
+    run "$bin/yardcli" --hold-lift 12
     run "$bin/gantry" --test --save "$bin/linux.gtry" --open "$bin/fall.gtry"
     cmp "$bin/linux.gtry" "$bin/win.gtry"
     run node test.mjs "$bin"
@@ -89,10 +94,18 @@ if [[ $mode == --check ]]; then
 else
     run "$bin/gantry" --bench
     cp bench/measure.blood "$work/ws/gantry/"
-    cd "$work/ws/gantry"
-    run blood build gantry --release --emit cdylib -o "$bin/bench.so"
-    run blood build gantry --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/bench.wasm"
-    cd "$here"
+fi
+
+# Keep measurement exports outside the two game builds.
+cp bench/stages.blood "$work/ws/gantry/"
+cd "$work/ws/gantry"
+run blood check
+run blood lint
+run blood build gantry --release --emit cdylib -o "$bin/bench.so"
+run blood build gantry --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/bench.wasm"
+cd "$here"
+browser bench/stages.py "$bin/bench.so" "$bin/bench.wasm"
+if [[ $mode == --bench ]]; then
     browser bench/measure.py "$bin/bench.so" "$bin/bench.wasm"
     browser bench/frames.py "$bin"
 fi
