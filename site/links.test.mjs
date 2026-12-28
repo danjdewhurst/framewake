@@ -1,3 +1,4 @@
+import { requiredAssets, uploadedAssets } from './assets.mjs'
 import { existsSync, readFileSync, readdirSync } from 'node:fs'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
@@ -32,4 +33,14 @@ test('guide downloads match the assets on the release page', () => {
     ))
       assert.ok(assets.has(url), page + ' links to ' + url)
   }
+})
+
+test('publication waits for the checksum file', () => {
+  const files = requiredAssets.filter((name) => name !== 'SHA256SUMS')
+    .map((name) => ({ name, state: 'uploaded' }))
+  assert.throws(() => uploadedAssets(files), /SHA256SUMS/)
+  files.push({ name: 'SHA256SUMS', state: 'starter' })
+  assert.throws(() => uploadedAssets(files), /SHA256SUMS/)
+  files.at(-1).state = 'uploaded'
+  assert.ok(uploadedAssets(files).has('SHA256SUMS'))
 })

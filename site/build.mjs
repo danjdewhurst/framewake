@@ -1,3 +1,4 @@
+import { uploadedAssets } from './assets.mjs'
 import { execFileSync } from 'node:child_process'
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -13,10 +14,7 @@ const release = JSON.parse(
 const tag = release.tag_name
 if (!/^v\d+\.\d+\.\d+$/.test(tag) || release.draft || release.prerelease)
   throw Error('Expected a stable Framewake release')
-const downloads = new Set(
-  release.assets.filter((asset) => asset.state === 'uploaded').map((asset) => asset.name),
-)
-if (!downloads.has('framewake.html')) throw Error('Studio is missing from ' + tag)
+const downloads = uploadedAssets(release.assets)
 const download = (name) => repo + '/releases/download/' + tag + '/' + encodeURIComponent(name)
 const source = (name) => repo + '/blob/' + tag + '/' + name
 const git = (...args) => execFileSync('git', ['-C', '..', ...args], { maxBuffer: 25e6 })
