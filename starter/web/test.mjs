@@ -1,12 +1,14 @@
-// node starter/web/test.mjs [native-headless [wasm]]
+// node starter/web/test.mjs [native-headless [wasm]] [--native-sound]
 import assert from "node:assert/strict"
 import {execFileSync} from "node:child_process"
 import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {join} from "node:path"
+import {parseArgs} from "node:util"
 import {createGame, WIDTH, HEIGHT, MAX_BYTES, SAMPLE_RATE} from "./engine.mjs"
 
-const [native, path = "target/firefly.wasm"] = process.argv.slice(2)
+const {positionals, values} = parseArgs({allowPositionals: true, options: {"native-sound": {type: "boolean"}}})
+const [native, path = "target/firefly.wasm"] = positionals
 const wasm = readFileSync(path)
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
 const g = await createGame(wasm)
@@ -38,6 +40,7 @@ const folder = mkdtempSync(join(tmpdir(), "firefly-"))
 const file = join(folder, "flight.json")
 let checked = 0
 try {
+    if (values["native-sound"]) compareNativeSound(folder)
     for (const data of [demo, flight(".".repeat(144)), flight(".UDB")]) {
         const {inputs} = JSON.parse(data)
         if (native) writeFileSync(file, data)
@@ -117,6 +120,28 @@ for (let i = 0; i < 3; ++i) {
     assert.deepEqual(g.sound(i), sound)
 }
 for (const i of [-1, 0.5, 3, 2 ** 32]) assert.throws(() => g.sound(i))
+
+function compareNativeSound(folder) {
+    // Run the native player's clip generator as a standalone Blood script.
+    const effects = readFileSync(new URL("../scene/effects.blood", import.meta.url), "utf8")
+    writeFileSync(join(folder, "pcm.blood"), effects + `
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let bank = clips()
+    std.sys.Stdio.write_out("$bank") ?? return 1
+    0
+}
+`)
+    const bank = JSON.parse(execFileSync("blood", ["run", "pcm.blood", "--release", "--frozen"],
+        {cwd: folder, timeout: 60000, encoding: "utf8"}))
+    assert.deepEqual(bank.map(clip => clip.length), [9600, 14000, 26400])
+    for (const [i, clip] of bank.entries()) {
+        const sound = g.sound(i)
+        assert.equal(sound.length, clip.length)
+        for (let j = 0; j < clip.length; ++j)
+            assert.equal(sound[j] * 32768, clip[j], `clip ${i}, sample ${j}`)
+    }
+    console.log("50,000 PCM samples matched native clips.")
+}
 
 function cycle() {
     assert.ok(g.open(demo) && g.seek(90) && g.step() && g.swap() && g.replayOne())
