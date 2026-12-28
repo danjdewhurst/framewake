@@ -6,6 +6,8 @@ pub fn smoke() -> bool {
     let w = World.new(1, 2)
     let lift = Body { origin: .Placed(Authored { id: 10 }), position: Point {}, platform: true }
     let p = w.spawn(lift) ?? return false
+    let before = Checkpoint.new(w.capacity())
+    if !before.capture(w) { return false }
     let rider = Body {
         origin: .Spawned { source: Authored { id: 10 }, tick: 0, ordinal: 1 }
         position: Point { y: 36000 }
@@ -35,6 +37,10 @@ pub fn smoke() -> bool {
     if f.sync(w,false) != 1 || !f.visible(child) { return false }
     let view = f.visual(child) ?? return false
     if view.mesh != .Some(3) || view.local.t.z != -1.0 { return false }
+    let birth = w.birth(h) ?? return false
+    if !before.restore(mut branch, 4) || branch.body(copy) is .Some(_) { return false }
+    let replayed = branch.replay_spawn(rider, birth) ?? return false
+    if branch.resolve(id) != .Some(replayed) || branch.inspect(w,h) != .SameBirth(replayed) { return false }
     if !w.despawn(h) || w.spawn(rider) is .None || w.body(h) is .Some(_) { return false }
     branch.inspect(w,h) == .Missing && w.len() == 2
 }

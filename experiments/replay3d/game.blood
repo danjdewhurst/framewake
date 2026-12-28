@@ -1,0 +1,136 @@
+namespace replay3d
+
+pub const LIMIT: u64 = 100000
+const CAPACITY: u64 = 3
+const LIFT: scene3d.Authored = scene3d.Authored { id: 1 }
+
+fn start() -> controller3d.State {
+    controller3d.State { bounds: controller3d.Bounds {
+        lo: controller3d.V3 {}
+        hi: controller3d.V3 { x: 18000, y: 64800, z: 18000 }
+    } }
+}
+
+fn solids(y: i32, dy: i32) -> [controller3d.Body; 2] {
+    let lift = controller3d.Body {
+        id: 1, delta: controller3d.V3 { y: dy }
+        bounds: controller3d.Bounds {
+            lo: controller3d.V3 { x: -50000, y: y-3600, z: -50000 }
+            hi: controller3d.V3 { x: 12600, y, z: 50000 }
+        }
+    }
+    let deck = controller3d.Body {
+        id: 2
+        bounds: controller3d.Bounds {
+            lo: controller3d.V3 { x: -500000000, y: -111600, z: -500000000 }
+            hi: controller3d.V3 { x: 500000000, y: -108000, z: 500000000 }
+        }
+    }
+    [lift, deck]
+}
+
+// Absolute gameplay yaw in quarter turns. The low nibble holds two ternary axes.
+fn movement(bits: u8) -> Option<controller3d.Input> {
+    let axes = (bits & 15).to_i32()
+    if axes > 8 || bits >= 128 { return .None }
+    let x = axes % 3 - 1
+    let z = axes / 3 - 1
+    for _ in 0u8..(bits >> 5) {
+        let old = x
+        x = -z
+        z = old
+    }
+    .Some(controller3d.Input { x, z, jump: bits & 16 != 0 })
+}
+
+fn sample(t: u64) -> u8 {
+    if t < 90 { return if t == 9 { 21 } else { 5 } }
+    let yaw = ((t / 43) % 4).to_u8()
+    let jump = if t % 73 == 0 { 16u8 } else { 0u8 }
+    8 | jump | (yaw << 5)
+}
+
+struct Core {
+    actor: controller3d.State
+    random: framewake.Random
+    turn: u64 = 0
+    input: u8 = 0
+    support: u32 = 0
+    walked: bool = false
+    jump: controller3d.Jump = .None
+}
+
+struct Game { core: Core, world: scene3d.World }
+
+// Share one issuer across all live runs, including scratch restores.
+pub struct Runs { last: u64 = 0 }
+
+fn Runs.issue(mut ids: Runs) -> u64 {
+    ids.last += 1
+    ids.last
+}
+
+fn Game.new(mut ids: Runs, initial: Core) -> Game {
+    let world = scene3d.World.new(ids.issue(), CAPACITY)
+    assert world.spawn(scene3d.Body { origin: .Placed(LIFT), position: scene3d.Point {}, platform: true }) is .Some(_)
+    Game { core: initial.clone(), world: move world }
+}
+
+fn Game.height(g: Game) -> i32 {
+    let .Some(h) = g.world.placed(LIFT) else { assert false }
+    let .Some(b) = g.world.body(h) else { assert false }
+    b.position.y
+}
+
+// Each cycle opens with a pair of markers. Only the session needs their
+// birth keys. Reopening a portable file starts a new session.
+fn birth_count(turn: u64) -> u64 { ((turn + 31) / 32) * 2 }
+
+fn Game.markers(mut g: Game, spawn: (mut scene3d.World, scene3d.Body, u64) -> ()) {
+    let t = g.core.turn
+    match t % 32 {
+        1 => {
+            for ordinal in 0u32..2 {
+                let x = (g.core.random.next() % 36000).to_i32()
+                let body = scene3d.Body {
+                    origin: .Spawned { source: LIFT, tick: t, ordinal }
+                    position: scene3d.Point { x }
+                }
+                spawn(mut g.world, body, birth_count(t-1) + ordinal.to_u64())
+            }
+        },
+        16 | 17 => {
+            let .Some(h) = g.world.at_slot(t % 32 - 15) else { assert false }
+            assert g.world.despawn(h)
+        },
+        _ => {}
+    }
+}
+
+fn Game.step(mut g: Game, rules: controller3d.Rules, bits: u8) -> bool {
+    g.simulate(rules, bits) { world, body, _ => assert world.spawn(body) is .Some(_) }
+}
+
+fn Game.play(mut g: Game, rules: controller3d.Rules, bits: u8, births: [scene3d.Birth]) -> bool {
+    g.simulate(rules, bits) { world, body, index =>
+        assert world.replay_spawn(body, births[index]) is .Some(_)
+    }
+}
+
+fn Game.simulate(mut g: Game, rules: controller3d.Rules, bits: u8,
+                 spawn: (mut scene3d.World, scene3d.Body, u64) -> ()) -> bool {
+    let .Some(input) = movement(bits) else { return false }
+    let dy = if g.core.turn < 60 { -300 } else { 0 }
+    let bodies = solids(g.height(), dy)
+    let .Some(trace) = controller3d.tick(g.core.actor, rules, input, bodies) else { return false }
+    let .Some(h) = g.world.placed(LIFT) else { return false }
+    if !g.world.translate(h, scene3d.Point { y: dy }) { return false }
+    g.core.actor = trace.next
+    g.core.turn += 1
+    g.core.support = trace.support.id
+    g.core.walked = trace.walked_off
+    g.core.jump = trace.jump
+    g.core.input = bits
+    g.markers(spawn)
+    true
+}

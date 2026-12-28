@@ -1,0 +1,117 @@
+namespace replay3d
+
+fn same(a: Game, b: Game) -> bool {
+    let x = [0u32; 32]
+    let y = [0u32; 32]
+    a.observe(mut x)
+    b.observe(mut y)
+    difference(x,y) is .None
+}
+
+fn seeks(mut r: Run, mut ids: Runs) -> bool {
+    let reference = Game.new(mut ids, r.initial)
+    for t in 0u64..r.end()+1 {
+        if t > 0 && !reference.step(r.rules, sample(t-1)) { return false }
+        if !r.seek(mut ids, t) || !same(r.live, reference) { return false }
+    }
+    // Walk through reuse after restoring a checkpoint with two free slots.
+    for t in [120u64, 119, 121, 120, 0, 240, 359, 600] {
+        if !r.seek(mut ids, t) || r.turn() != t { return false }
+        for _ in t..r.end() {
+            if !r.advance() { return false }
+        }
+        if !same(r.live, reference) || r.advance() { return false }
+    }
+    !r.seek(mut ids, 601) && !r.record(255) && same(r.live, reference)
+}
+
+fn forks(r: Run, mut ids: Runs, bytes: Vec<u8>) -> bool {
+    let .Some(copy) = Run.new(mut ids, 601, 0, 0) else { return false }
+    if !r.branch_into(mut copy, mut ids, 129) || copy.turn() != 129 { return false }
+    let selected = copy.live.world.at_slot(2) ?? return false
+    let id = copy.live.world.recording(selected) ?? return false
+    if id.serial != 10 || !copy.seek(mut ids, 128) || copy.live.world.resolve(id) is .Some(_) ||
+        !copy.advance() || copy.live.world.body(selected) is .Some(_) ||
+        copy.live.world.resolve(id) is .None { return false }
+    let .Some(prefix) = r.compare(copy, mut ids) else { return false }
+    if prefix.differences is .Some(_) || prefix.compared_through != 129 ||
+        prefix.unmatched_a != 471 || prefix.unmatched_b != 0 { return false }
+    // Rotate only the gameplay camera. Local axes and jump stay unchanged.
+    for t in 129u64..600 {
+        let bits = if t == 129 { sample(t) ^ 32 } else { sample(t) }
+        if !copy.record(bits) { return false }
+    }
+    let .Some(inputs) = r.compare(copy, mut ids) else { return false }
+    let .Some(change) = inputs.differences else { return false }
+    if change.first != 130 || inputs.compared_through != 600 || change.field != 0 { return false }
+    // Copying a shared prefix a second time preserves its selected marker.
+    // A later birth with the same serial in each trial stays independent.
+    let .Some(sibling) = Run.new(mut ids, 161, 0, 0) else { return false }
+    if !r.branch_into(mut sibling, mut ids, 161) || !copy.seek(mut ids, 161) { return false }
+    let fresh = copy.live.world.at_slot(1) ?? return false
+    if sibling.live.world.inspect(copy.live.world, fresh) != .Missing ||
+        !sibling.seek(mut ids, 129) || sibling.live.world.resolve(id) is .None { return false }
+
+    // Replace the branch with a different trial. Omit only the late press.
+    if !r.branch_into(mut copy, mut ids, 9) { return false }
+    for t in 9u64..600 {
+        let bits = if t == 9 { sample(t) ^ 16 } else { sample(t) }
+        if !copy.record(bits) { return false }
+    }
+    let .Some(press) = r.compare(copy, mut ids) else { return false }
+    let .Some(omission) = press.differences else { return false }
+    if omission.first != 10 || omission.field != 13 || omission.last != 12 ||
+        omission.count != 3 || press.compared_through != 600 { return false }
+    if !copy.seek(mut ids, 10) || copy.actor().pending != 0 || r.actor().pending != 3 { return false }
+    let .Some(other) = r.revise(mut ids, 4) else { return false }
+    let .Some(rules) = r.compare(other, mut ids) else { return false }
+    let .Some(d) = rules.differences else { return false }
+    if d.first != 6 || d.field != 12 || rules.compared_through != 600 { return false }
+    if !other.seek(mut ids, 10) || other.live.core.jump != .Press { return false }
+    r.turn() == 10 && r.live.core.jump == .None && r.rules.grace == 3 && r.encode() == bytes
+}
+
+fn damaged(mut r: Run, mut ids: Runs, bytes: Vec<u8>) -> bool {
+    let expected = [0u32; 32]
+    let actual = [0u32; 32]
+    r.live.observe(mut expected)
+    if r.open(mut ids, bytes[..bytes.len()-1]) || r.open(mut ids, bytes[..0]) { return false }
+    let large = Vec.filled(FIXED+LIMIT+1, 0u8)
+    if r.open(mut ids, large.view_of()) { return false }
+    let data = r.encode()
+    data[HEADER] ^= 1
+    if r.open(mut ids, data.view_of()) { return false }
+    for at in [0u64, 4, 8, 12, 16, 20, 24, 28, 32, 36, 40, 44, 48, 52, 56, 60, 64,
+               76, 88, 100, 112, 124, 128, 132, HEADER, HEADER+599] {
+        let bad = r.encode()
+        bad[at] ^= 255
+        let end = bad.len()-4
+        let crc = std.hash.crc32(bad[..end])
+        bad.put_u32_le(end, crc)
+        if r.open(mut ids, bad.view_of()) || r.turn() != 10 || r.encode() != bytes { return false }
+        r.live.observe(mut actual)
+        if difference(expected, actual) is .Some(_) { return false }
+    }
+    true
+}
+
+@export("r3_contracts")
+pub fn contracts() -> bool {
+    let ids = Runs {}
+    let .Some(r) = Run.new(mut ids, 601, 42, 3) else { return false }
+    for t in 0u64..600 {
+        if !r.record(sample(t)) { return false }
+    }
+    let bytes = r.encode()
+    if !seeks(mut r, mut ids) || !r.seek(mut ids, 10) { return false }
+    let paused = r.actor()
+    let a = r.inspect(scene3d.Point {})
+    let b = r.inspect(scene3d.Point { x: 36000 })
+    if a == b || r.actor() != paused || r.turn() != 10 || r.encode() != bytes { return false }
+    if !forks(r, mut ids, bytes) || r.actor() != paused || r.encode() != bytes { return false }
+    if !damaged(mut r, mut ids, bytes) || r.actor() != paused { return false }
+    let .Some(fresh) = Run.decode(mut ids, bytes.view_of(), 601) else { return false }
+    if !r.seek(mut ids, 600) || !same(fresh.live, r.live) { return false }
+    fresh.record(sample(600)) && r.record(sample(600)) && same(fresh.live, r.live) &&
+        !r.record(4) && fresh.encode() == r.encode()
+}

@@ -34,6 +34,19 @@ The first two experiments build offline with local tools. The last one
 requires a populated cache for a pinned dependency. A general physics
 solver may need its own representation and replay contract.
 
+## Replaying a jump
+
+The [controller](controller3d/README.md) loses support on the sixth tick
+of a descending lift test. A press at tick 10 misses with three ticks
+of grace and succeeds with four. The [recording experiment](replay3d/README.md)
+runs that jump in Blood on Linux and in an offline browser. It checks
+each recorded boundary in both directions and times checkpoint seeks.
+
+The [scene experiment](scene3d/README.md) keeps a selection attached to
+the same birth when the world is restored. If two branches spawn a new
+object in the same slot, they get separate identities. The visual hierarchy
+can change without changing a collision body.
+
 ## Drawing and inspecting a scene
 
 For the next Gantry experiment, use SDL2 with OpenGL 3.3 core on Linux
