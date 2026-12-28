@@ -52,6 +52,7 @@ pub fn run_trace(kind: i32, hz: u32, reverse: bool, mut out: [u32]) -> bool {
     let state = spawn(kind)
     let bodies = [floor(); 8]
     let debt = 0u32
+    let frames = 0u64
     let t = 0u64
     while t < n {
         // A frame contributes 60/hz ticks. Headless dispatches one directly.
@@ -60,6 +61,12 @@ pub fn run_trace(kind: i32, hz: u32, reverse: bool, mut out: [u32]) -> bool {
             debt += 60
             count = debt / hz
             debt %= hz
+            // Check the schedule independently of the trace comparison.
+            // A matching prefix alone cannot detect dropped or extra ticks.
+            frames += 1
+            if debt >= hz || (t + count.to_u64()) * hz.to_u64() + debt.to_u64() != frames * 60 {
+                return false
+            }
         }
         for _ in 0u32..count {
             if t == n { break }
@@ -86,7 +93,7 @@ pub fn run_trace(kind: i32, hz: u32, reverse: bool, mut out: [u32]) -> bool {
             t += 1
         }
     }
-    true
+    hz == 0 || frames == (n * hz.to_u64() + 59) / 60
 }
 
 // Both arms rebuild the same scene, advance from their own previous result,
@@ -136,6 +143,7 @@ pub fn limits() -> bool {
     let rules = Rules {}
     let input = Input {}
     if tick(start, rules, input, scene) is .Some(_) ||
+       tick(start, Rules { jump_speed: 30, gravity: 1 }, Input { jump: true }, [floor()]) is .Some(_) ||
        tick(start, rules, input, scene[..32]) is .None ||
        tick(start, rules, input, [bad]) is .Some(_) ||
        tick(start, rules, input, [floor(), floor()]) is .Some(_) ||

@@ -135,6 +135,18 @@ test "descending lift carries the rider and supplies the reversal jump displacem
     assert state == spawn(15)
 }
 
+test "the smallest valid impulse clears a stationary support on the launch tick" {
+    let state = spawn(8)
+    let scene = [floor()]
+    let press = Input { jump: true }
+    assert tick(state, Rules { jump_speed: 30, gravity: 1 }, press, scene) is .None
+    assert tick(state, Rules { jump_speed: 60, gravity: 1 }, press, scene) is .None
+    let rules = Rules { jump_speed: 61, gravity: 2 }
+    let .Some(row) = tick(state,rules,press,scene) else { assert false; return }
+    assert row.jump == .Press && row.motion.resolved.y == 1 && row.motion.y.low == 0
+    assert row.next.carry.y == 0 && row.next.velocity.y == 59
+}
+
 test "invalid input, rules and residuals reject before changing state" {
     let state = spawn(8)
     let scene = [floor()]

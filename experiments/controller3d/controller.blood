@@ -73,7 +73,10 @@ priv fn blocked(c: Contacts, speed: i32) -> bool {
 /// Inspect, decide and sweep against the supplied start-of-tick scene.
 /// Publish next and advance the authored bodies together only on success.
 pub fn tick(s: State, rules: Rules, input: Input, scene: [Body]) -> Option<Trace> {
-    if rules.speed < 0 || rules.acceleration < 0 || rules.jump_speed <= 0 || rules.gravity < 0 ||
+    // Ground contact clears vertical carry. A launch must leave its own
+    // support by at least one grid unit on the first midpoint step.
+    if rules.speed < 0 || rules.acceleration < 0 || rules.gravity < 0 ||
+        2 * rules.jump_speed.to_i64() - rules.gravity.to_i64() < 120 ||
         input.x < -1 || input.x > 1 || input.z < -1 || input.z > 1 ||
         !s.valid_carry() { return .None }
     let support = inspect(s.bounds, rules.filter, scene)?

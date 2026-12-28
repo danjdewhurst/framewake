@@ -120,16 +120,29 @@ def verify(label, call, baseline, motion):
                 args = kind, hz, reverse
                 trace, _ = call(args, len(expected)//4, 0xaa if reverse else 0x55)
                 compare(expected, trace, FIELDS, f"{label} case={kind} hz={hz} reverse={reverse}")
-    for controller in (False, True):
-        times = []
-        for i in range(6):
+    samples = {False: [], True: []}
+    for i in range(7):
+        for controller in ((True, False) if i % 2 else (False, True)):
             result, ns = call((controller,), TICKS * len(MOTION), 0xaa if i % 2 else 0x55)
             compare(motion, result, MOTION, f"{label} controller={controller} run={i}")
             if i:
-                times.append(ns / TICKS)
+                samples[controller].append(ns / TICKS)
+    for controller, times in samples.items():
         name = "controller" if controller else "solver"
         print(f"{label} {name} median {median(times):.2f} ns/tick "
               f"[{min(times):.2f}, {max(times):.2f}]", flush=True)
+
+
+def verify_jump(miss, jump):
+    for name in ("input.x", "input.z", "input.jump"):
+        if columns(miss, name, 1) != columns(jump, name, 1):
+            raise RuntimeError(f"lift inputs differ in {name}")
+    for name, tick in (("rules.grace", 1), ("next.grace", 6), ("jump", 10), ("next.lo.y", 10)):
+        a = memoryview(columns(miss, name, 1)).cast("I")
+        b = memoryview(columns(jump, name, 1)).cast("I")
+        first = next((i for i, (x, y) in enumerate(zip(a, b), 1) if x != y), None)
+        if first != tick:
+            raise RuntimeError(f"lift {name} expected first change on tick {tick}, got {first}")
 
 
 def main(work):
@@ -142,6 +155,7 @@ def main(work):
         ticks = {14: 2, STRESS: TICKS}.get(kind, 120)
         data, _ = first((kind, 0, False), ticks * len(FIELDS), 0)
         baseline.append(data)
+    verify_jump(baseline[9], baseline[10])
     requests = columns(baseline[STRESS], "requested.x", 3)
     motion = columns(baseline[STRESS], "motion.lo.x", len(MOTION))
     path = work / "requests.bin"
