@@ -2,6 +2,8 @@
 
 Use a `framewake.TileMap` for a rectangular grid of static terrain. Each
 cell stores a `Tile` with an image number and an independent collision flag.
+Use the same map to [draw the visible cells](draw-tiles.md) and
+[save or load a terrain archive](tile-archive.md).
 
 ```blood
 namespace terrain
@@ -92,3 +94,24 @@ jump status, grace and buffered presses. A frame-only edit needs no restart.
 For live edits, edit a fork and replace the map and controller together
 only after restart succeeds. If a new solid overlaps the body, restart
 returns `None`. Discard the fork or correct the edit and try again.
+
+The [missed jump example](../example/terrain.blood) edits the starting
+terrain and replays all inputs. This reconstructs velocity and contacts
+without carrying stale state from the original run.
+
+## Measure a sweep
+
+Run `blood run movement.tiles.main --release`. The [benchmark](../bench/tiles.blood)
+compares `TileMap.motion` with `platform_motion` for identical 8 × 8 bodies.
+Each 4 × 4 group of 16-unit cells has one solid in its bottom right corner.
+The small map has four solids. The large one has 4,096. Each batch makes
+8,192 queries on the 8 × 8 map or 1,024 queries on the 256 × 256 map.
+Local sweeps approach all four faces. Crossing sweeps traverse a clear
+row from alternating ends.
+
+The timer covers reading a query, resolving it and writing the result
+on one thread. Setup and output checks are outside the timer. The test
+alternates order and compares every result, including the contact flags.
+After two warmup pairs it reports the median time per query across ten
+batches. Heap allocations and buffer copies are counted on the calling
+thread over those batches. Compare the timings on the same hardware.

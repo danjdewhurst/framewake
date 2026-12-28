@@ -1,0 +1,57 @@
+namespace flight.terrain
+
+@derive(Copy, Eq)
+priv struct Pose { at: framewake.Vec2, control: framewake.Controller }
+
+// Rebuild from the start so an edit cannot leave stale contacts on the body.
+priv fn replay(map: framewake.TileMap, inputs: [framewake.Buttons]) -> Option<Vec<Pose>> {
+    let size = framewake.Vec2 { x: 4, y: 6 }
+    let start = framewake.Vec2 { x: 8, y: 10 }
+    let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 3 }
+    let world = framewake.World.new(1)
+    let runner = world.spawn(start, .Some(framewake.Vec2 {}))?
+    let control = framewake.Controller.start_tiles(start, size, map)?
+    let poses: Vec<Pose> = Vec.with_capacity(inputs.len() + 1)
+    poses.push(Pose { at: start, control })
+    for buttons in inputs {
+        let at = world.position(runner)?
+        let next = control.resolve_tiles(at, size, map, rules, buttons)?
+        if !world.set_velocity(runner, .Some(next.motion.velocity)) { return .None }
+        world.step()
+        control = next
+        poses.push(Pose { at: world.position(runner)?, control })
+    }
+    .Some(move poses)
+}
+
+pub fn main() -> u8 {
+    let cell = framewake.Vec2 { x: 8, y: 8 }
+    let .Some(map) = framewake.TileMap.new(10, 3, cell, framewake.Vec2 {}, 1) else { return 1 }
+    let floor = framewake.Tile { frame: 1, solid: true }
+    for x in 0i32..10 {
+        if x == 4 || x == 5 { continue }
+        if !map.set(framewake.Vec2 { x, y: 2 }, floor) { return 1 }
+    }
+    let inputs = Vec.filled(20, framewake.Buttons { right: true })
+    inputs[12].jump = true
+    let original = map.serialize()
+    let .Some(before) = replay(map, inputs) else { return 1 }
+    let trial = map.fork()
+    if !trial.set(framewake.Vec2 { x: 4, y: 2 }, floor) { return 1 }
+    let .Some(after) = replay(trial, inputs) else { return 1 }
+    let .Some(saved) = framewake.TileMap.deserialize(trial.serialize()) else { return 1 }
+    let .Some(again) = replay(saved, inputs) else { return 1 }
+    if again != after || map.serialize() != original { return 1 }
+
+    let first = 0u64
+    while first < before.len() && before[first] == after[first] { first += 1 }
+    if first != 12 || before[first].control.motion.grounded || !after[first].control.motion.grounded ||
+       before[13].control.jumped || !after[13].control.jumped || !after[20].control.motion.grounded ||
+       before[20].at.y != 55 || after[20].at.y != 10 { return 1 }
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.write_out("Boundary $first | original lost support | trial grounded\n") ?? return 2
+        std.sys.Stdio.write_out("Tick 12 | same jump press | only the trial jumped\n") ?? return 2
+        std.sys.Stdio.write_out("Boundary 20 | original y=${before[20].at.y} | trial y=${after[20].at.y}\n") ?? return 2
+    }
+    0
+}

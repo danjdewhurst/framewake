@@ -2,9 +2,8 @@ namespace framewake
 
 /// FWTM version 1. A 36-byte header followed by three bytes per cell.
 pub fn TileMap.serialize(m: TileMap) -> Vec<u8> {
-    let count = m.columns().to_u64() * m.rows().to_u64()
     // Blood 0.0.25 rounds with_capacity up. filled keeps the exact byte count.
-    let out: Vec<u8> = Vec.filled(36 + 3 * count, 0)
+    let out: Vec<u8> = Vec.filled(36 + 3 * m.tiles.len(), 0)
     out.clear()
     out.append_copy(b"FWTM")
     out.push_u32_le(1)
@@ -14,12 +13,9 @@ pub fn TileMap.serialize(m: TileMap) -> Vec<u8> {
     write_pair(mut out, m.origin())
     out.push_u16_le(m.frames())
     out.push_u16_le(0)
-    for y in 0i32..m.rows() {
-        for x in 0i32..m.columns() {
-            let tile = m.get(Vec2 { x, y }) ?? Tile {}
-            out.push_u16_le(tile.frame)
-            out.push(if tile.solid { 1 } else { 0 })
-        }
+    for tile in m.tiles {
+        out.push_u16_le(tile.frame)
+        out.push(if tile.solid { 1 } else { 0 })
     }
     move out
 }
