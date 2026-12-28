@@ -1,5 +1,7 @@
 """Run from the workspace root with target/windpost.html, Chrome and Playwright."""
 
+from base64 import b64encode
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -65,7 +67,8 @@ def upload(page, data, kind="Keys", valid=True):
     page.locator("#open").click()
     with page.expect_file_chooser() as event:
         page.locator("#open" + kind).click()
-    event.value.set_files({"name": "trial.fwtm" if kind == "Map" else "trial.keys",
+    name = {"Map": "trial.fwtm", "Keys": "trial.keys", "Route": "trial.fwpr", "Both": "new.fwpr"}[kind]
+    event.value.set_files({"name": name,
                            "mimeType": "application/octet-stream", "buffer": data})
     if not valid:
         expect(page.locator("#importError")).not_to_be_empty()
@@ -289,6 +292,133 @@ def recordings(page, original, fixed, tape):
     page.context.close()
 
 
+def movement(page, original, fixed, tape):
+    def field(name, value):
+        control = page.locator("#rule-" + name)
+        control.fill(str(value))
+        control.press("Enter")
+
+    fall = b"FWPR" + bytes([1, 2, 1, 9, 3, 4]) + (len(tape)-1).to_bytes(2, "little") + original + tape[:-1]
+    grace = fall[:8] + b"\x05" + fall[9:]
+    assert save(page, "Route") == fall
+    expect(page.locator("#decision")).to_have_text("Walked off the platform · 3 ticks of grace")
+    page.locator("#nextPress").click()
+    expect(page.locator("#tick")).to_have_text("51")
+    expect(page.locator("#decision")).to_have_text("No ground or grace · No jump")
+    expect(page.locator("#destination")).to_have_text("Boundary 52 · X 155 · Y 167 · Buffered for 4 ticks")
+    expect(page.locator("#nextPress")).to_be_hidden()
+    page.locator("#rulesTab").click()
+    expect(page.locator("#previousRules")).to_be_disabled()
+    expect(page.locator("#hint")).to_have_text("Set grace to 5")
+    page.locator("#hint").click()
+    expect(page.locator("#diff")).to_have_text("First difference · Grace at 47")
+    expect(page.locator("#decision")).to_have_text("1 tick of grace · Jumped on press")
+    expect(page.locator("#destination")).to_have_text("Boundary 52 · X 155 · Y 152")
+    assert save(page, "Route") == grace
+    page.locator("#nextPress").click()
+    expect(page.locator("#tick")).to_have_text("131")
+    page.locator("#bEnd").click()
+    expect(page.locator("#stepTitle")).to_have_text("Final boundary 583")
+    expect(page.locator("#decision")).to_have_text("No next tick.")
+    page.locator("#nextPress").click()
+    expect(page.locator("#tick")).to_have_text("51")
+    page.locator("#original").click()
+    expect(page.locator("#rule-grace")).to_be_disabled()
+    expect(page.locator("#rule-grace")).to_have_value("3")
+    expect(page.locator("#resetRules")).to_be_disabled()
+    assert save(page, "Route") == fall
+    page.locator("#aEnd").click()
+    expect(page.locator("#decision")).to_have_text("Remaining inputs were not played.")
+    page.locator("#trial").click()
+    page.locator("#previousRules").click()
+    assert save(page, "Route") == fall
+    page.locator("#previousRules").click()
+    assert save(page, "Route") == grace
+    page.locator("#resetRules").click()
+    assert save(page, "Route") == fall
+
+    for name, value in [("speed", 0), ("gravity", 17), ("jump_speed", 33), ("grace", 121),
+                        ("grace", -1), ("buffer", "0.25"), ("buffer", "")]:
+        field(name, value)
+        expect(page.locator("#rulesNote")).to_contain_text("whole number")
+    assert save(page, "Route") == fall
+    # Digits in the numeric editor must not select brushes or start a take.
+    speed = page.locator("#rule-speed")
+    speed.select_text()
+    speed.press_sequentially("15")
+    speed.press("Escape")
+    expect(speed).to_have_value("2")
+    expect(page.locator("#rules")).to_be_visible()
+    for name, value in [("speed", 16), ("gravity", 16), ("jump_speed", 32), ("grace", 0), ("buffer", 120)]:
+        field(name, value)
+    expect(page.get_by_role("button", name="Increase jump speed")).to_be_disabled()
+    expect(page.get_by_role("button", name="Decrease jump grace")).to_be_disabled()
+    assert save(page, "Route")[5:10] == bytes([16, 16, 32, 0, 120])
+    page.locator("#resetRules").click()
+    boundary(page, 51)
+    page.locator("#play").click()
+    expect(page.locator("#stepTitle")).to_have_text("Pause to inspect a tick.")
+    expect(speed).to_be_disabled()
+    advance(page, 1)
+    page.locator("#play").click()
+    expect(page.locator("#stepTitle")).to_contain_text("Tick 52")
+    page.locator("#take").click()
+    expect(page.locator("#inspection")).to_be_hidden()
+    expect(speed).to_be_disabled()
+    page.locator("#discard").click()
+    expect(page.locator("#stepTitle")).to_contain_text("Tick 52")
+
+    # Importing all three parts must keep terrain undo independent.
+    altered = grace[:12] + fixed + tape[:-2] + b"1"
+    upload(page, altered, "Route")
+    assert save(page, "Route") == altered
+    page.locator("#undo").click()
+    page.locator("#keysTab").click()
+    page.locator("#previousKeys").click()
+    page.locator("#rulesTab").click()
+    page.locator("#previousRules").click()
+    assert save(page, "Route") == fall
+    for kind in ("Both", "Route"):
+        for data in (fall[:-1] + b"8", fall[:-1], fall + bytes(1800)):
+            upload(page, data, kind, valid=False)
+        expect(page.locator("#redo")).to_be_enabled()
+        assert save(page, "Route") == fall
+    upload(page, grace, "Both")
+    expect(page.locator("#seedName")).to_have_text("Imported")
+    expect(page.locator("#tick")).to_have_text("0")
+    expect(page.locator("#redo")).to_be_disabled()
+    assert save(page, "Route") == grace
+    upload(page, fall, "Route")
+    expect(page.locator("#aEnd")).to_have_text("583")
+    expect(page.locator("#bEnd")).to_have_text("60")
+    page.locator("#original").click()
+    boundary(page, 131)
+    project = save(page, "Page")
+    with TemporaryDirectory() as tmp:
+        saved = Path(tmp) / "two-routes.html"
+        saved.write_bytes(project)
+        page.goto(saved.as_uri())
+        expect(page.locator("#tick")).to_have_text("131")
+        assert save(page, "Page") == project
+        assert save(page, "Route") == grace
+        page.locator("#trial").click()
+        assert save(page, "Route") == fall
+        # Saved payloads from the map-and-keys format imply default rules.
+        old = {"seed": "42", "side": 1, "tick": 51}
+        for side in ("a", "b"):
+            old[side + "Map"] = b64encode(original).decode()
+            old[side + "Keys"] = b64encode(tape[:-1]).decode()
+        source = PAGE.read_text()
+        placeholder = 'id="project">null</script>'
+        assert source.count(placeholder) == 1
+        saved = Path(tmp) / "previous.html"
+        saved.write_text(source.replace(placeholder, 'id="project">' + json.dumps(old) + '</script>'))
+        page.goto(saved.as_uri())
+        expect(page.locator("#tick")).to_have_text("51")
+        assert save(page, "Route") == fall
+    page.context.close()
+
+
 def playback(page, tape):
     page.locator("#audio").click()
     expect(page.locator("#audio")).to_have_attribute("aria-label", "Turn sound off")
@@ -374,7 +504,20 @@ def touch_and_layout(page, tape):
                  (971, 720), (1024, 768), (1280, 720), (1440, 900)]:
         page.set_viewport_size({"width": w, "height": h})
         fit(page)
+        page.locator("#rulesTab").tap()
+        fit(page)
+        page.locator("#tilesTab").tap()
     page.set_viewport_size({"width": 390, "height": 844})
+    page.locator("#nextPress").tap()
+    page.locator("#rulesTab").tap()
+    page.get_by_role("button", name="Increase jump grace").tap()
+    page.get_by_role("button", name="Increase jump grace").tap()
+    expect(page.locator("#bEnd")).to_have_text("583")
+    expect(page.locator("#decision")).to_contain_text("Jumped on press")
+    page.locator("#resetRules").tap()
+    page.locator("#tilesTab").tap()
+    boundary(page, 46)
+    page.evaluate("window.scrollTo(0,0)")
     box = page.locator("#pan").bounding_box()
     page.touchscreen.tap(box["x"] + box["width"] / 4, box["y"] + 10)
     assert abs(int(page.locator("#pan").input_value()) - 104) <= 3
@@ -409,7 +552,7 @@ def touch_and_layout(page, tape):
     page.locator("#expand").tap()
     page.set_viewport_size({"width": 390, "height": 844})
     assert save(page, "Keys") == tape[:49] + b"6220\n"
-    for opener, dialog in [("license", "notices"), ("help", "guide"), ("save", "exporter")]:
+    for opener, dialog in [("license", "notices"), ("help", "guide"), ("save", "exporter"), ("open", "importer")]:
         page.locator("#" + opener).tap()
         box = page.locator("#" + dialog)
         expect(box).to_be_visible()
@@ -434,6 +577,7 @@ def main():
         page = load(browser, errors)
         original, fixed, tape = terrain(page)
         recordings(page, original, fixed, tape)
+        movement(load(browser, errors), original, fixed, tape)
         playback(load(browser, errors), tape)
         touch_and_layout(load(browser, errors, touch=True), tape)
         actual_time(load(browser, errors, manual=False))
