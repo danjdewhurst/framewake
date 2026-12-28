@@ -95,6 +95,15 @@ node windpost/web/build.mjs
 Open `target/windpost.html` directly in a WebAssembly browser. Choose
 **Trial**, then **Place grass** and **First difference**. Undo the tile.
 In **Inputs**, choose **Move jump to 49** to try an earlier jump instead.
+Choose **Swap inputs** to restore the buttons. In **Rules**, choose
+**Set grace to 5**. Read the decision for tick 51, then select
+**Original** to see why the same press failed.
+
+Choose **Save → Route** to download the selected map, rules and full
+recording together. Run `target/post explain FILE 51` on this file
+or open it in the player with `target/windpost-player --route FILE`.
+**Open → Route in Trial** keeps the original. **Route as Original and
+Trial** replaces both sides and clears edit history.
 Choose **Save → Offline workshop** to keep both runs in a separate HTML
 file. Rebuilding replaces the generated page.
 

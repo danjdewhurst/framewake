@@ -33,7 +33,7 @@ Choose **First difference** to see the courier lose support at boundary 47. At b
 
 [Workshop guide](windpost/web/README.md) · [Touch layout](docs/windpost-touch.png) · [Linux player](windpost/player/README.md) · [Command-line tools](windpost/README.md)
 
-In the current source, [save a Windpost route](windpost/route.md) with its map, movement rules and full recording. The command-line tool and Linux player can replay it. Set jump grace to five ticks to reach the mailbox with the original terrain and buttons.
+In the current source, start from the original demo and choose **Rules → Set grace to 5**. [Inspect tick 51](windpost/web/README.md#inspect-a-jump) to see why the same press now works. **Save → Route** keeps the map, movement rules and full recording together. [Replay the file](windpost/route.md) with the command-line tool or the Linux player.
 
 ## Retry a flight in Firefly
 
@@ -300,8 +300,9 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Movement inspection** — Bring the command-line tick explanations to the Windpost workshop.
-- **Portable trials** — Keep terrain, movement rules and input together when moving a Windpost trial between the workshop and the Linux player.
+- **Replay comparison** — Find the first changed controller field, even when two actors still occupy the same position. Count every differing boundary in the shared interval.
+- **Sound timing** — Keep recorded effects aligned with simulation ticks when a slow frame advances the game several times.
+- **Game checkpoints** — Restore game-owned state alongside a world. Use it to seek through a long recording without always starting at spawn.
 
 ## Contributing
 

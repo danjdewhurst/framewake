@@ -1,6 +1,6 @@
 # Windpost route workshop
 
-Paint an island or change a recorded jump. Keep the original delivery beside
+Paint an island, change a recorded jump or tune movement. Keep the original delivery beside
 the trial. The [Blood game](../game/workshop.blood) and [renderer](../scene/paint.blood)
 run in WebAssembly. The page needs no server, account or network.
 
@@ -20,7 +20,7 @@ Open `target/windpost.html` in a current WebAssembly browser. The default
 output replaces an earlier generated page. Pass an unused path to the
 builder to write a separate copy.
 
-## Try two repairs
+## Try three repairs
 
 1. The workshop opens at boundary 46. Tick 46 has yet to run. Select
    **Play** to watch the fall. The original ends at boundary 60.
@@ -32,8 +32,10 @@ builder to write a separate copy.
 4. **Undo** the tile. In **Inputs**, choose **Move jump to 49**. The jump
    now happens two ticks earlier. The map is unchanged. The first pose
    difference moves to boundary 50.
-5. Choose **Swap inputs** to undo that change. Use **Redo** to restore
-   the tile. Both edits are independent.
+5. Choose **Swap inputs** to restore the buttons. Leave the map as it was
+   at the start. Select **Rules** and choose **Set grace to 5**. The
+   trial accepts the press at tick 51. Both the terrain and buttons
+   match the original. **Swap rules** restores the previous settings.
 
 ![Two couriers at boundary 58](../../docs/windpost-web.png)
 
@@ -42,6 +44,35 @@ jumps to that side. If the other side lacks a pose, the ghost disappears.
 Switching to a shorter recording stops at its last available boundary.
 A matching interval says nothing about later poses, unused buttons or
 unvisited terrain.
+
+## Inspect a jump
+
+Pause and choose **Jump press · 51** below the player. Switch between
+Original and Trial. The upper strip shows the current position, velocity
+and contacts. The explanation uses the buttons for this tick. It shows
+where the courier will be at the next boundary.
+
+| At tick 51 | Original | Trial with five ticks of grace |
+| --- | --- | --- |
+| Input | Right and Jump | Right and Jump |
+| Support | None | One tick of grace left |
+| Decision | Buffer the press for four ticks | Jump immediately |
+| Position at boundary 52 | X 155, Y 167 | X 155, Y 152 |
+
+![The same jump press succeeds with five ticks of grace](../../docs/windpost-rules.png)
+
+The jump shortcut visits the next played press, then wraps to the first.
+It skips inputs after a fall or delivery. Finish a live take to inspect it.
+
+In **Rules**, enter a whole number and press Enter or leave the field.
+Escape cancels the entry. You can also use the minus and plus buttons.
+Run speed, gravity and jump speed change motion. Jump grace lets the
+courier jump after leaving a ledge. Jump buffer remembers a press before
+landing. Each window counts extra ticks. See the [limits](../route.md#binary-layout).
+**Use original** in this tab copies just the five movement settings.
+
+Rule changes replay Trial from spawn. **Undo** and **Redo** still apply
+to the map. In **Inputs**, **Swap inputs** still changes only the recording.
 
 ## Play and edit
 
@@ -83,19 +114,27 @@ After a pause, choose Play or press P before using movement controls again.
 
 Changes stay in memory. Save before closing the page or choosing **New**.
 
-- **Save → Offline workshop** downloads both maps, both input files, the
+- **Save → Offline workshop** downloads both maps, both sets of rules, both input files, the
   active side and the boundary in one HTML file. Open it directly to
   continue. If the maps differ, one undo returns to the original terrain.
-  Individual earlier strokes, the spare input recording, overlays and the
+  Individual earlier strokes, the spare inputs and rules, overlays and the
   camera position are omitted.
+- **Save → Route** downloads the selected map, rules and full recording
+  together in a `.fwpr` file. Use it with `post explain FILE 51` or
+  [`windpost-player --route FILE --at 51`](../player/README.md).
+  Choose a played tick if your route is shorter.
 - **Save → Map** or **Recording** exports the selected side in the
   [command-line formats](../README.md#file-formats). A recording includes
-  unused inputs. Keep its map alongside it. **Current frame** downloads
+  unused inputs. Neither file stores movement rules. **Current frame** downloads
   the rendered pixels, including enabled game overlays, without editing
   controls or the brush preview.
-- **Open** replaces only the trial map or the trial inputs. Undo a map
-  import with **Undo**. Restore the previous recording with **Swap inputs**.
-  Use the separate HTML file to reopen a complete workshop.
+- **Open → Route in Trial** replaces all three parts of Trial. **Map**
+  or **Recording** replaces just one. A rejected file leaves both runs
+  intact. To undo an import, restore only the parts that changed.
+  Use **Undo** for terrain, **Swap inputs** for buttons and **Swap rules**
+  for movement. Save a workshop before importing to keep a complete copy.
+- **Open → Route as Original and Trial** starts both sides at boundary
+  zero from one file. It clears previous edits, including undo history.
 - **New** starts both sides with the same generated map and demonstration
   buttons. The seed describes the starting layout. Save the map to retain
   any edits.
@@ -149,4 +188,5 @@ The parity test compares route bytes, movement reports, recorded poses,
 collected stamp masks, sound events, selected rendered frames and every
 sample of the five effects. The browser test opens
 local files offline. It covers keyboard and simulated touch, pause and
-catch-up, undo, rejected files, cancelled imports and saved projects.
+catch-up, movement decisions, undo, rejected files, cancelled imports,
+portable routes and saved projects.
