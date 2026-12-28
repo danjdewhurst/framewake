@@ -412,6 +412,11 @@ PY
     timeout 15 "$tmp/demo" | grep -Fx 'All lamps lit at tick 124. Replay from tick 120 matched the final state.'
     timeout 15 "$tmp/demo" --record > "$tmp/pond.mote"
     timeout 15 "$tmp/demo" --retry "$out/far-lantern.mote" 123 right | cmp "$tmp/pond.mote" -
+    # Move just the third centre. Its preview must match the independent
+    # far-pond build byte for byte, including both inputs beyond this win.
+    timeout 15 "$tmp/demo" --replay "$out/far-lantern.mote" | cmp "$tmp/pond.mote" -
+    timeout 15 "$tmp/demo" --move-lamp "$out/far-lantern.mote" 2 284 48 | cmp "$out/far-lantern.mote" -
+    timeout 15 "$tmp/far-demo" --move-lamp "$out/far-lantern.mote" 2 280 48 | cmp "$tmp/pond.mote" -
     # Turning before today's win keeps both remaining controls from the download.
     timeout 15 "$tmp/demo" --replace "$out/far-lantern.mote" 123 up > "$tmp/turn.mote"
     timeout 15 "$tmp/demo" --retry "$out/far-lantern.mote" 123 up right right | cmp "$tmp/turn.mote" -

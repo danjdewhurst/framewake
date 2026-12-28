@@ -36,9 +36,13 @@ Download [Mote](https://github.com/danjdewhurst/framewake/releases/download/v0.3
 5. Return to **First change** and step back once to boundary 123. Choose **Take control → Resume**. Steer left to miss the lantern, then fly back to light it.
 6. Choose **Trial** to save either flight. **Discard trial** returns to your live flight. **Keep trial** replaces it. Open **Runs** again to see the recording you imported.
 
-Both views draw the current pond. The log compares position and lit lanterns at every shared boundary. [Record a flight in your own build](minimal/README.md#keep-a-run-across-builds) to test a change with the same controls.
+In the flight log, both views draw the current pond. The log compares position and lit lanterns at every shared boundary. [Record a flight in your own build](minimal/README.md#keep-a-run-across-builds) to test a change with the same controls.
 
 ![Mote shows two lanterns lit in the original and three in the replay at boundary 124](docs/mote-flight-log.png)
+
+**Try moving the lantern.** In a [local browser build](minimal/README.md#share-a-browser-game), open the sample. Choose **Rule settings → Use recorded → Preview move**. A uses the current pond. B puts only lantern 3 back at (284, 48). Choose **Step through**. The controls match, but B needs both remaining steps to win. **Save move** downloads B. **Back** leaves your original flight in place.
+
+[Try the same move from the command line](minimal/README.md#try-a-lantern-move) · [See the side-by-side trial](docs/mote-lantern.png)
 
 **Recording compatibility.** New flights include the speed, edge inset, squared lighting distance and lantern centres. They use MOTR v2 and need a player from 0.30.0 or later. Older recordings still open and show **Not recorded** for the settings. **Save original** keeps their exact bytes.
 
@@ -396,7 +400,7 @@ The goal is to make a bug in a running game easy to reproduce. If a character fa
 
 [Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. New recordings also describe the movement and lantern settings. They cannot tell us what custom code ran in the old build.
 
-Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. The next step is to try a different lantern position on the same flight without rebuilding the game.
+Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. You can also move one lantern for a replay without rebuilding the game. The next step is to explain the lighting check on both sides of that experiment.
 
 ## Contributing
 
