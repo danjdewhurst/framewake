@@ -386,9 +386,20 @@ for root, expected in zip(sys.argv[1:], (firefly, windpost, minimal)):
 PY
 (
     cp -R "$tmp/fresh pond" "$tmp/far pond"
-    cd "$tmp/fresh pond"
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/pond-cache"
     unset BLOOD_CPU
+    # Check the supplied file before using its final controls in an edit.
+    # Different inputs can produce identical positions after the replay wins.
+    cd "$tmp/far pond"
+    sed -i 's/x: 280, y: 48/x: 284, y: 48/; s/DEMO_TICKS: u64 = 124/DEMO_TICKS: u64 = 126/' game/game.blood
+    blood build demo.main --release -o "$tmp/far-demo"
+    timeout 15 "$tmp/far-demo" --record > "$tmp/far-lantern.mote"
+    if ! cmp "$tmp/far-lantern.mote" "$out/far-lantern.mote"; then
+        echo "Mote recording differs from the far lantern demo" >&2
+        exit 1
+    fi
+
+    cd "$tmp/fresh pond"
     mkdir target
     BLOOD_WASM_LD="$(command -v wasm-ld)" blood build moteweb \
         --target wasm32-unknown-unknown --emit cdylib --release -o target/mote.wasm
@@ -513,10 +524,6 @@ assert.equal(past.replay, null)
 assert.equal(past.step, null)
 JS
 
-    # The report alone cannot distinguish different inputs after the replay wins.
-    cd "$tmp/far pond"
-    sed -i 's/x: 280, y: 48/x: 284, y: 48/; s/DEMO_TICKS: u64 = 124/DEMO_TICKS: u64 = 126/' game/game.blood
-    blood build demo.main --release -o "$tmp/far-demo"
     timeout 15 "$tmp/far-demo" --explain "$tmp/pond.mote" 124 > "$tmp/miss.json"
     node --input-type=module - "$tmp/miss.json" <<'JS'
 import assert from "node:assert/strict"
@@ -528,11 +535,6 @@ assert.deepEqual(miss.replay, {tick: 124, x: 272, y: 48, lit: 3, won: false})
 assert.deepEqual(miss.step.lamps[2], {id: 2, centre: {x: 284, y: 48},
     distance_squared: 144, threshold_squared: 64, lit_this_step: false})
 JS
-    timeout 15 "$tmp/far-demo" --record > "$tmp/far-lantern.mote"
-    if ! cmp "$tmp/far-lantern.mote" "$out/far-lantern.mote"; then
-        echo "Mote recording differs from the far lantern demo" >&2
-        exit 1
-    fi
 )
 (
     cd "$tmp/fresh project"
