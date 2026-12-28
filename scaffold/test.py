@@ -329,6 +329,10 @@ class Scaffold(unittest.TestCase):
         later = project / "target/later.mote"
         later.write_bytes(evidence("--retry", saved, "123", "still", "right"))
         self.assertEqual(json.loads(evidence("--compare", later))["replay_end"], 125)
+        gap = {"first": 124, "last": 124, "rejoin": None}
+        self.assertEqual(json.loads(evidence("--next-gap", saved, later, "123")), {
+            "from": 123, "common_through": 124, "position": gap, "state": gap,
+        })
         broken = project / "target/truncated.mote"
         broken.write_bytes(recording[:-1])
         result = subprocess.run([*demo, "--", "--compare", broken], cwd=project, env=env,

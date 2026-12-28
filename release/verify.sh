@@ -443,6 +443,9 @@ for (const [a, b, left, right, extraA, extraB] of [
         boundary: 124, input_equal: true, state_equal: false,
         left: {state: left, input: buttons}, right: {state: right, input: buttons},
     })
+    assert.deepEqual(read("--next-gap", a, b, "0"), {
+        from: 0, common_through: 124, position: null, state: {first: 124, last: 124, rejoin: null},
+    })
     assert.deepEqual(read("--diff-at", a, b, "125"), {
         boundary: 125, input_equal: null, state_equal: null,
         left: extraA ? beyond : null, right: extraB ? beyond : null,
