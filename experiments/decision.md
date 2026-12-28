@@ -110,8 +110,8 @@ The [changing lift](gantry/bench/README.md#checkpoint-spacing-in-a-changing-scen
 has 512 edits across 36,000 inputs. With 120 ticks between checkpoints,
 import requested about 2.25 MB on each host. The p95 seek took 169 µs
 on Linux and 200 µs in offline Chrome. Doubling the interval roughly
-halved import requests in bytes and doubled mean seek time. No interval
-brought a full retry below one frame. Median retries at 120 ticks took
+halved the requested bytes and doubled mean seek time. Median retry
+time exceeded 16.67 ms at every interval. At 120 ticks it was
 52.74 ms and 65.80 ms respectively. Bound preparation work before adding
 edited recordings to a running player.
 

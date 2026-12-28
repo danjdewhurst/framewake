@@ -348,6 +348,6 @@ all builds. A separate allocating clone must raise all three counters.
 
 At 120 ticks each host used about half the import bytes of 60, and mean
 seek cost was about half that of 240. Keep that compromise with the 2D
-engine's existing interval. All four full rebuilds exceed the 16.67 ms
-frame budget on both hosts. A shorter checkpoint interval cannot by
-itself make a ten-minute recording safe to rebuild during a frame.
+engine's existing interval. Median retry time exceeded the 16.67 ms
+frame budget at every spacing on both hosts. Plan for multiple frames
+when preparing a ten-minute recording.
