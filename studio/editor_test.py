@@ -126,6 +126,20 @@ def test_explanation(page):
     expect(report).to_contain_text("On ground · Jumped from buffer")
 
 
+def test_lower_landing(page):
+    # Both endpoints are grounded. The second pier stops a five-pixel drop.
+    number(page, "#tick", 1)
+    page.locator("#sceneTab").click()
+    page.locator("#objects button").nth(3).click()
+    page.locator('#coords [name="y"]').fill("205")
+    page.locator("#applyShape").click()
+    page.locator("#inspectTab").click()
+    number(page, "#rule-speed", 64)
+    number(page, "#rule-gravity", 10)
+    expect(page.locator("#explanation")).to_contain_text("Landed · Y clipped from 10 to 5 px")
+    expect(page.locator("#explanation")).to_contain_text("Boundary 2 · X 176 · Y 189")
+
+
 def test_touch(page, width, height):
     if width <= 500:
         page.locator("#projectMenu").tap()
@@ -400,6 +414,8 @@ def main():
 
         page = open_studio(1440, 900)
         test_explanation(page)
+        page.reload()
+        test_lower_landing(page)
         page.reload()
         test_files_and_keys(page, Path(tmp))
         page.reload()

@@ -11,15 +11,16 @@ function describeMovement(step) {
     else if (input & 4) details.push(footing, "No jump")
     else if (step.walked_off) details.push("Walked off the platform", ticks(after.grace) + " of grace")
     else if (before.buffer && !after.buffer) details.push("Buffered press expired")
-    else if (before.grounded) details.push("On ground")
+    else if (before.grounded && !resolved.y) details.push("On ground")
     else if (!after.grounded) {
         details.push(support === "grace" ? footing : "Airborne")
         if (resolved.y) details.push(resolved.y < 0 ? "Rising" : "Falling")
     }
-    if (!before.grounded && after.grounded) details.push("Landed")
+    // A fast step can reach a lower platform with both endpoints grounded.
+    if (after.grounded && (!before.grounded || resolved.y > 0)) details.push("Landed")
     for (const axis of ["x", "y"]) {
         // The floor cancels gravity on every ordinary walking tick.
-        if (axis === "y" && before.grounded && after.grounded && requested.y > 0) continue
+        if (axis === "y" && before.grounded && after.grounded && requested.y > 0 && !resolved.y) continue
         if (requested[axis] !== resolved[axis])
             details.push(axis.toUpperCase() + " clipped from " + requested[axis] + " to " + resolved[axis] + " px")
     }
