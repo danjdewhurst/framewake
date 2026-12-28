@@ -147,6 +147,12 @@ assert.notDeepEqual(reader.recordingPixels("original", 0), initial)
 const replay = reader.save("replay")
 const corrupt = historical.slice()
 corrupt[38] ^= 1
+// Prime the whole buffer, then offer a shorter file with a shadowed length.
+reader.open(historical)
+const short = historical.slice(0, -1)
+Object.defineProperty(short, "length", {value: historical.length})
+assert.throws(() => reader.open(short), /Invalid .mote/)
+assert.deepEqual(reader.save("original"), historical)
 for (const bad of [null, [], historical.buffer, new Uint16Array(4)])
     assert.throws(() => reader.open(bad), TypeError)
 for (const bad of [new Uint8Array(), corrupt, historical.subarray(1), new Uint8Array(reader.maxRecordingBytes + 1)])

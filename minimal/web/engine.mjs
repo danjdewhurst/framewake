@@ -50,11 +50,13 @@ export async function createMote(wasm) {
             return new Uint8Array(api.memory.buffer, file, size).slice()
         },
         open(bytes) {
-            if (!(bytes instanceof Uint8Array)) throw new TypeError("Expected Uint8Array recording bytes.")
-            const size = bytes.length
+            if (Reflect.get(Uint8Array.prototype, Symbol.toStringTag, bytes) !== "Uint8Array")
+                throw new TypeError("Expected Uint8Array recording bytes.")
+            // A subclass may shadow length. Never read an old suffix from Wasm scratch.
+            const size = Reflect.get(Uint8Array.prototype, "length", bytes)
             if (!Number.isInteger(size) || size <= 0 || size > maxRecordingBytes) throw new RangeError("Invalid .mote size.")
             new Uint8Array(api.memory.buffer, file, size).set(bytes)
-            if (!api.mote_open(id, file, size, scratch, 18)) throw new Error("Invalid .mote recording.")
+            if (!api.mote_open(id, file, size, scratch, 18)) throw new Error("Invalid .mote recording or incompatible rules.")
             const r = new BigUint64Array(api.memory.buffer, scratch, 18)
             const original = observation(r, 0), replay = observation(r, 5)
             return {

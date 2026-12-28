@@ -62,13 +62,12 @@ priv fn inspect(original: motetape.Tape, replay: motetape.Tape, text: str) -> st
 
 priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 1 && args[0] == "--record" { return record()? }
-    if args.len() == 2 && args[0] == "--compare" {
+    if (args.len() == 2 && args[0] == "--compare") || (args.len() == 3 && args[0] == "--inspect") {
         let original = load(args[1])?
-        return std.bytes.of_str("${compare(original, original.replay())}\n")
-    }
-    if args.len() == 3 && args[0] == "--inspect" {
-        let original = load(args[1])?
-        return std.bytes.of_str("${inspect(original, original.replay(), args[2])?}\n")
+        let .Some(replay) = original.replay()
+            else { fail Problem { message: "the current game cannot replay this recording in MOTR v1" } }
+        if args[0] == "--compare" { return std.bytes.of_str("${compare(original, replay)}\n") }
+        return std.bytes.of_str("${inspect(original, replay, args[2])?}\n")
     }
     fail Problem { message: "usage: demo [--record | --compare RUN.mote | --inspect RUN.mote BOUNDARY]" }
 }

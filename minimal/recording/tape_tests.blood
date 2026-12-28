@@ -5,7 +5,8 @@ test "an empty tape still compares boundary zero" {
     let .Some(saved) = Tape.decode(t.encode()) else { assert false; return }
     assert saved.end() == 0 && saved.at(0) == .Some(mote.start())
     assert saved.input(0) is .None && saved.at(1) is .None
-    let report = saved.compare(saved.replay())
+    let .Some(run) = saved.replay() else { assert false; return }
+    let report = saved.compare(run)
     assert report.compared_through == 0 && report.differences is .None
 }
 
@@ -54,7 +55,7 @@ test "record a held direction through boundary 120 and preserve every direction 
     let .Some(saved) = Tape.decode(t.encode()) else { assert false; return }
     assert saved.at(120) == .Some(boundary) && saved.input(119) == .Some(held)
     for i in 0u64..t.end() { assert saved.input(i) == t.input(i) }
-    let run = saved.replay()
+    let .Some(run) = saved.replay() else { assert false; return }
     assert run.end() == 136 && run.input(136) is .None
     let report = saved.compare(run)
     assert report.compared_through == 136 && report.differences is .None
@@ -68,7 +69,7 @@ test "a different rule can win early without discarding the historical tail" {
         assert t.record(mote.demo(i), historical)
     }
     let .Some(saved) = Tape.decode(t.encode()) else { assert false; return }
-    let run = saved.replay()
+    let .Some(run) = saved.replay() else { assert false; return }
     let report = saved.compare(run)
     assert run.end() == mote.DEMO_TICKS && run.current().won()
     assert report.unmatched_a == 2 && report.unmatched_b == 0

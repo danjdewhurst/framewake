@@ -68,7 +68,7 @@ test "historical spawn and lamp evidence survive edits without seeding replay" {
     bytes[28] = 0
     bytes[30] = 1
     let .Some(saved) = Tape.decode(seal(bytes[..end])) else { assert false; return }
-    let run = saved.replay()
+    let .Some(run) = saved.replay() else { assert false; return }
     assert run.at(0) == .Some(mote.start())
     let .Some(d) = saved.compare(run).differences else { assert false; return }
     assert d.first == 0 && d.last == 0 && d.field == .Y && d.count == 1

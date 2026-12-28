@@ -61,15 +61,17 @@ pub fn Tape.record(mut t: Tape, input: mote.Input, after: mote.State) -> bool {
 
 /// Only the inputs cross into the new simulation. The original may have
 /// started elsewhere or lit different lamps under an earlier rule.
-pub fn Tape.replay(t: Tape) -> Tape {
+/// Reject a rule that produces an observation outside MOTR v1. Never
+/// present a partially recorded run as a complete comparison.
+pub fn Tape.replay(t: Tape) -> Option<Tape> {
     let run = Tape.new()
     let state = run.current()
+    if state.tick != 0 || !valid(state) { return .None }
     for tick in t.ticks {
-        if !state.step(tick.input) { break }
-        assert run.record(tick.input, state)
         if state.won() { break }
+        if !state.step(tick.input) || !run.record(tick.input, state) { return .None }
     }
-    run
+    .Some(move run)
 }
 
 @derive(Copy, Eq, Show)

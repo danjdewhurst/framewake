@@ -103,7 +103,7 @@ pub fn open(id: u64, bytes: [u8], mut out: [u64]) -> bool {
     let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
     defer std.hot.box_put(id, move s)
     let .Some(original) = motetape.Tape.decode(bytes) else { return false }
-    let replay = original.replay()
+    let .Some(replay) = original.replay() else { return false }
     let report = original.compare(replay)
     observation(original.current(), mut out[..5])
     observation(replay.current(), mut out[5..10])

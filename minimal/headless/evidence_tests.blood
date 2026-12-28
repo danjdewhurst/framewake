@@ -3,7 +3,9 @@ namespace demo
 test "default demo stays textual and record emits only the fixed route" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
         assert main() == 0
-        assert std.sys.Stdio.Capture.stdout_text()? == "All lamps lit at tick 124. Replay from tick 120 matched the final state.\n"
+        let ticks = mote.DEMO_TICKS
+        let start = ticks / framewake.REPLAY_INTERVAL * framewake.REPLAY_INTERVAL
+        assert std.sys.Stdio.Capture.stdout_text()? == "All lamps lit at tick $ticks. Replay from tick $start matched the final state.\n"
         std.sys.Stdio.Capture.clear_stdout()
         std.sys.Env.Test.push_arg("--record")
         assert main() == 0 && std.sys.Stdio.Capture.stderr_text()? == ""
@@ -17,15 +19,18 @@ test "unchanged recordings compare and inspect both ends" {
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/demo", evidence(["--record"])?)?
         let report = evidence(["--compare", "/demo"])?.into_str()?
-        assert report.contains(r#""equal":true,"original_end":124,"replay_end":124"#)
-        assert report.contains(r#""compared_from":0,"compared_through":124"#)
+        let ticks = mote.DEMO_TICKS
+        assert report.contains("\"equal\":true,\"original_end\":$ticks,\"replay_end\":$ticks")
+        assert report.contains("\"compared_from\":0,\"compared_through\":$ticks")
         assert report.contains(r#""first":null,"field":null,"last":null,"count":0"#)
         let start = evidence(["--inspect", "/demo", "0"])?.into_str()?
         assert start.contains(r#""input":{"left":false,"right":true,"up":true,"down":false}"#)
-        let end = evidence(["--inspect", "/demo", "124"])?.into_str()?
-        assert end.contains(r#""tick":124,"x":272,"y":48,"lit":7,"won":true"#)
+        let end = evidence(["--inspect", "/demo", "$ticks"])?.into_str()?
+        let x = mote.start().position.x + mote.SPEED * ticks.to_i32()
+        assert end.contains("\"tick\":$ticks,\"x\":$x,\"y\":48,\"lit\":7,\"won\":true")
         assert end.contains(r#""input":null,"replay_input":null"#)
-        for boundary in ["-1", "1x", "125", "18446744073709551616"] {
+        let past = ticks + 1
+        for boundary in ["-1", "1x", "$past", "18446744073709551616"] {
             assert (try evidence(["--inspect", "/demo", boundary.clone()])) is .Err(_)
         }
     }
@@ -48,11 +53,15 @@ test "an earlier win leaves historical states inspectable beyond the replay" {
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/old", original.encode())?
         let report = evidence(["--compare", "/old"])?.into_str()?
-        assert report.contains(r#""equal":false,"original_end":126,"replay_end":124"#)
-        assert report.contains(r#""compared_through":124,"unmatched_original":2,"unmatched_replay":0"#)
-        assert report.contains(r#""first":124,"field":"lit","last":124,"count":1"#)
-        let tail = evidence(["--inspect", "/old", "125"])?.into_str()?
-        assert tail.contains(r#""tick":125,"x":272,"y":48,"lit":3,"won":false"#)
+        let ticks = mote.DEMO_TICKS
+        let last = ticks + 2
+        let past = ticks + 1
+        let x = state.position.x
+        assert report.contains("\"equal\":false,\"original_end\":$last,\"replay_end\":$ticks")
+        assert report.contains("\"compared_through\":$ticks,\"unmatched_original\":2,\"unmatched_replay\":0")
+        assert report.contains("\"first\":$ticks,\"field\":\"lit\",\"last\":$ticks,\"count\":1")
+        let tail = evidence(["--inspect", "/old", "$past"])?.into_str()?
+        assert tail.contains("\"tick\":$past,\"x\":$x,\"y\":48,\"lit\":3,\"won\":false")
         assert tail.contains(r#""replay":null,"input":{"#) && tail.contains(r#""replay_input":null"#)
     }
 }
