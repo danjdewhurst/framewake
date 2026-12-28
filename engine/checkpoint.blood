@@ -27,16 +27,6 @@ pub struct Difference { pub field: Field, pub slot: Option<u64> = .None }
 /// effect on simulation. Retired slots matter even when no entities are live.
 pub fn World.difference(a: World, b: World) -> Option<Difference> {
     if a.elapsed != b.elapsed { return .Some(Difference { field: .Tick }) }
-    a.compare_slots(b, true)
-}
-
-/// Check which handles are live and which will be issued next. A game can
-/// reconstruct this order without replaying motion or advancing the clock.
-pub fn World.same_allocation(a: World, b: World) -> bool {
-    a.compare_slots(b, false) is .None
-}
-
-priv fn World.compare_slots(a: World, b: World, include_motion: bool) -> Option<Difference> {
     if a.limit != b.limit { return .Some(Difference { field: .Capacity }) }
 
     let common = std.num.min(a.slots.len(), b.slots.len())
@@ -48,7 +38,7 @@ priv fn World.compare_slots(a: World, b: World, include_motion: bool) -> Option<
         if (left.row == a.limit) != (right.row == b.limit) {
             return .Some(Difference { field: .Occupancy, slot })
         }
-        if !include_motion || left.row == a.limit { continue }
+        if left.row == a.limit { continue }
         let p = a.position_at(left)
         let q = b.position_at(right)
         if p.x != q.x { return .Some(Difference { field: .PositionX, slot }) }
@@ -67,4 +57,17 @@ priv fn World.compare_slots(a: World, b: World, include_motion: bool) -> Option<
     }
     if a.free != b.free { return .Some(Difference { field: .FreeOrder }) }
     .None
+}
+
+/// Check live handles and future spawn order independently of motion.
+pub fn World.same_allocation(a: World, b: World) -> bool {
+    if a.limit != b.limit || a.slots.len() != b.slots.len() || a.free != b.free { return false }
+    for i in 0u64..a.slots.len() {
+        let left = a.slots[i]
+        let right = b.slots[i]
+        if left.generation != right.generation || (left.row == a.limit) != (right.row == b.limit) {
+            return false
+        }
+    }
+    true
 }

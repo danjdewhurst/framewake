@@ -91,6 +91,18 @@ test "reject a checkpoint with an impossible first pickup" {
     }
 }
 
+test "restore a first pickup that ends clear of the light" {
+    let .Some(g) = Game.new() else { assert false; return }
+    for tick in 0u64..54 { assert g.step(Input { up: tick < 4 }) }
+    let .Some(light) = g.actor(1) else { assert false; return }
+    assert g.step(Input { up: true })
+    let .Some(fly) = g.actor(0) else { assert false; return }
+    assert fly.position.y + fly.size.y == light.position.y
+    assert g.score() == 1 && g.actor(1) is .None
+    let .Some(restored) = g.checkpoint().resume() else { assert false; return }
+    assert restored.same(g)
+}
+
 test "reject a checkpoint one tick past the first collision" {
     let .Some(g) = Game.new() else { assert false; return }
     for _ in 0u64..144 { assert g.step(Input {}) }
