@@ -117,9 +117,10 @@ Both hosts clamp a late frame to 2,147,483,647 active milliseconds (about
 The native host then exits successfully. Reload the page or restart the
 executable to begin again.
 
-Projection, viewport and picking use WebGL's actual drawing buffer. The
-probe checks a 960 × 640 request with a 480 × 640 buffer. A restored
-context uploads the retained geometry and texture once.
+The viewport uses WebGL's actual drawing buffer. Projection and picking
+use the displayed aspect ratio. With a 960 × 640 canvas and a 480 × 640
+buffer, the same screen positions still hit the cargo and its occluder.
+A restored context uploads the retained geometry and texture once.
 The C host releases GL objects before deleting its context. The hosts use
 the same GLSL source.
 
@@ -138,7 +139,7 @@ assets, allocation counts or other graphics APIs.
 
 On a 12-vCPU Ryzen 7 3800X KVM guest running Ubuntu 26.04, Blood 0.0.25
 release and C11 -O2 produced a 32,360-byte host plus a 105,464-byte shared
-library. The offline HTML was 40,923 bytes including the 21,557-byte Wasm
+library. The offline HTML was 41,105 bytes including the 21,557-byte Wasm
 module encoded as base64. System libraries and the browser are excluded.
 
 - SDL offscreen used Mesa 26.2.4 llvmpipe with two workers, GL 4.6 core,

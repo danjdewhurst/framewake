@@ -76,25 +76,37 @@ async function inspect(page,mobile,capture=true) {
 }
 
 async function verifyLimitedBuffer(page) {
-    await page.evaluate(() => {
-        // Let the canvas report a 960px request while the context can
-        // draw only 480px. CSS coordinates still cover the entire view.
+    const samples = await page.evaluate(() => {
+        canvas.style.width = "960px"
+        canvas.style.height = "640px"
+        camera(0)
+        const sample = () => {
+            resize()
+            const blue = (x,y) => {
+                const rgba = new Uint8Array(4)
+                gl.readPixels(Math.floor(x*gl.drawingBufferWidth/960),639-y,
+                    1,1,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
+                return rgba[2]
+            }
+            return {camera:Array.from(new Float32Array(api.memory.buffer,frame,16)),
+                cargo:blue(660,225)<65, occluder:blue(695,255)>180,
+                viewport:Array.from(gl.getParameter(gl.VIEWPORT))}
+        }
+        const full = sample()
+        // Hold the display at 960x640 and halve only the buffer width.
         const width = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype,"width")
         Object.defineProperty(canvas,"width",{
             configurable:true, get:() => 960, set:() => width.set.call(canvas,480)
         })
-        canvas.style.width = "960px"
-        canvas.style.height = "640px"
-        camera(1)
-        resize()
+        return [full,sample()]
     })
-    const dims = await page.evaluate(() => [canvas.width,gl.drawingBufferWidth,
-        ...gl.getParameter(gl.VIEWPORT)])
-    assert.deepEqual(dims,[960,480,0,0,480,640])
-    // The cargo is here at 480x640, but misses at 960x640.
-    await page.locator("canvas").click({position:{x:728,y:292}})
+    assert.deepEqual(samples[0].viewport,[0,0,960,640])
+    assert.deepEqual(samples[1].viewport,[0,0,480,640])
+    assert.deepEqual(samples[1].camera,samples[0].camera)
+    assert(samples.every(s => s.cargo && s.occluder))
+    await page.locator("canvas").click({position:{x:660,y:225}})
     assert.equal(await page.evaluate(() => selected),true)
-    await page.locator("canvas").click({position:{x:5,y:5}})
+    await page.locator("canvas").click({position:{x:695,y:255}})
     assert.equal(await page.evaluate(() => selected),false)
     await page.evaluate(() => {
         delete canvas.width

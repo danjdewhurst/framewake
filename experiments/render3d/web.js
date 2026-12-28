@@ -76,10 +76,11 @@ function upload() {
 
 function render() {
     if (!gpu) return
-    // Large, high-DPI canvases can receive a smaller drawing buffer.
+    // The browser stretches any reduced buffer over the requested canvas.
+    // Project and pick in display space. Rasterize into the actual buffer.
     const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight
-    if (!width || !height) return
-    const count = requireOK(api.deck_frame(state,stateWords,width,height,
+    if (!width || !height || !canvas.width || !canvas.height) return
+    const count = requireOK(api.deck_frame(state,stateWords,canvas.width,canvas.height,
                                           projection | (selected ? 2 : 0),frame,frameWords))
     const f = new Float32Array(api.memory.buffer,frame,frameWords)
     gl.viewport(0,0,width,height)
@@ -219,7 +220,8 @@ async function start() {
     canvas.onclick = event => {
         if (!gpu) return
         const rect = canvas.getBoundingClientRect()
-        const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight
+        const width = canvas.width, height = canvas.height
+        if (!gl.drawingBufferWidth || !gl.drawingBufferHeight) return
         if (!width || !height || !rect.width || !rect.height) return
         selected = !!api.deck_pick(state,stateWords,width,height,projection,
             Math.floor((event.clientX-rect.left)*width/rect.width),
