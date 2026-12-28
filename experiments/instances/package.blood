@@ -1,0 +1,5 @@
+Package {
+    name: "instances"
+    caps: []
+    ffi: Ffi { symbols: ["tiles_*"] }
+}

@@ -1,0 +1,86 @@
+namespace hangar
+
+test "render extraction and picks preserve every headless tick at 30, 60 and 144 Hz" {
+    let output = Vec.filled(20+26*24,0.0f32)
+    for hz in [30i32,60,144] {
+        let headless = [0i32,0,0]
+        let live = [0i32,0,0]
+        for j in 1..(hz*7+1) {
+            let target = ticks(j*1000/hz)
+            while live[0] < target {
+                assert step(mut headless)
+                assert step(mut live)
+                assert headless == live
+                assert live == [live[0],live[0]%360,live[0]%120]
+            }
+            assert frame(live,960,640,j%4,mut output) == 26
+            let _ = pick(live,960,640,j%2 == 0,660,225)
+            assert headless == live
+        }
+        assert live == [420i32,60,60]
+    }
+}
+
+test "rejected clock and scratch buffers do not change state or output" {
+    assert ticks(-1) == -1 && ticks(16) == 0 && ticks(17) == 1
+    assert ticks(std.i32.MAX) == 128849018
+    let state = [0i32,360,0]
+    assert !step(mut state) && state == [0i32,360,0]
+    let out = Vec.filled(20+26*24,91.0f32)
+    assert frame(state,0,640,0,mut out) == 0
+    assert frame(state,960,640,0,mut out[..643]) == 0
+    assert out[0] == 91.0
+    assert !pick(state,0,640,false,0,0)
+}
+
+test "all triangles face outward and reflections reverse the front winding" {
+    let vertices = Vec.filled(384,0.0f32)
+    let indices = Vec.filled(114,0u16)
+    assert mesh(mut vertices,mut indices)
+    for i in 0u64..22 {
+        let a = point(vertices,indices[i*3])
+        let b = point(vertices,indices[i*3+1])
+        let c = point(vertices,indices[i*3+2])
+        let n = b.sub(a).cross(c.sub(a))
+        let centre = if i >= 12 && i < 20 { v(-0.2,0.0,0.2) } else { v(0.0,0.0,0.0) }
+        assert n.dot(a.sub(centre)) > 0.0
+        let k = indices[i*3].to_u64()*8
+        assert n.dot(v(vertices[k+3].to_f64(),vertices[k+4].to_f64(),vertices[k+5].to_f64())) > 0.0
+    }
+    for i in 66u64..114 { assert indices[i] < 24 }
+    let output = Vec.filled(20+26*24,0.0f32)
+    assert frame([0i32,0,0],960,640,0,mut output) == 26
+    assert output[20+10*24+22] == 1.0 && output[20+11*24+22] == -1.0
+}
+
+priv fn point(vertices: [f32], index: u16) -> V {
+    let k = index.to_u64()*8
+    v(vertices[k].to_f64(),vertices[k+1].to_f64(),vertices[k+2].to_f64())
+}
+
+test "UV origin at -X -Z and asymmetric deck markers" {
+    let vertices = Vec.filled(384,0.0f32)
+    let indices = Vec.filled(114,0u16)
+    assert mesh(mut vertices,mut indices)
+    for j in 60u64..66 {
+        let k = indices[j].to_u64()*8
+        assert vertices[k]+0.5 == vertices[k+6] && vertices[k+2]+0.5 == vertices[k+7]
+    }
+    let pixels = Vec.filled(65536,0u32)
+    assert texture(mut pixels)
+    assert pixels[230*256+25] == 0xffdbe364
+    assert pixels[12*256+97] == 0xff47bcff
+}
+
+test "pick visible cargo, reject foreground occluder and out-of-bounds pixels" {
+    let s = [0i32,0,0]
+    assert pick(s,960,640,false,660,225)
+    assert !pick(s,960,640,false,695,255)
+    assert pick(s,960,640,true,665,275)
+    assert !pick(s,960,640,true,675,310)
+    assert !pick(s,960,640,false,-1,0)
+    assert !pick(s,960,640,true,960,640)
+    assert !pick(s,960,640,true,480,320)
+    assert pick(s,1920,1280,false,1320,450)
+    assert pick(s,480,640,true,344,292)
+}

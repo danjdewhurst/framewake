@@ -1,0 +1,78 @@
+namespace instances
+
+// Ten columns of five 1 x 2 pixel quads. Each diagonal separates two
+// pixel centres, so dropping even a single triangle leaves a hole.
+@export("tiles_mesh")
+pub fn mesh(mut xy: [f32], mut indices: [u16]) -> bool {
+    if xy.len() != 132 || indices.len() != 300 { return false }
+    for i in 0u64..66 {
+        xy[i*2] = (i%11).to_f32()
+        xy[i*2+1] = (i/11*2).to_f32()
+    }
+    for i in 0u64..50 {
+        let base = (i+i/10).to_u16()
+        let offsets = [0u16,1,12,0,12,11]
+        for j in 0u64..6 { indices[i*6+j] = base+offsets[j] }
+    }
+    true
+}
+
+priv fn valid(count: i32, tick: i32) -> bool {
+    (count == 10 || count == 1000 || count == 10000) && tick >= 0
+}
+
+// Each 16 px cell has a unique translation and a two-byte identity.
+// Keep the motion inside the cell and off its border.
+@export("tiles_frame")
+pub fn frame(count: i32, tick: i32, mut records: [f32]) -> bool {
+    if !valid(count,tick) || records.len() != count.to_u64()*4 { return false }
+    for i in 0..count {
+        let k = i.to_u64()*4
+        records[k] = (i%100*16+1+(i+tick%5)%5).to_f32()
+        records[k+1] = (i/100*16+1+(i/5+tick%5*2)%5).to_f32()
+        records[k+2] = (i%256).to_f32()
+        records[k+3] = (i/256).to_f32()
+    }
+    true
+}
+
+// Compare the entire active rectangle against the tick, without trusting
+// the submitted records. A blue channel of 255 distinguishes ID zero.
+@export("tiles_verify")
+pub fn verify(count: i32, tick: i32, rgba: [u8]) -> bool {
+    if !valid(count,tick) || rgba.len() != count.to_u64()*1024 { return false }
+    let columns = if count == 10 { 10 } else { 100 }
+    for i in 0..count {
+        let x0 = 1+(tick%5+i%5)%5
+        let y0 = 1+(2*(tick%5)+i/5%5)%5
+        for y in 0i32..16 {
+            let row = ((i/columns*16+y)*columns+i%columns)*64
+            for x in 0i32..16 {
+                let p = (row+x*4).to_u64()
+                if x >= x0 && x < x0+10 && y >= y0 && y < y0+10 {
+                    if rgba[p] != (i%256).to_u8() || rgba[p+1] != (i/256).to_u8() ||
+                        rgba[p+2] != 255 { return false }
+                } else if rgba[p] != 0 || rgba[p+1] != 0 || rgba[p+2] != 0 { return false }
+                if rgba[p+3] != 255 { return false }
+            }
+        }
+    }
+    true
+}
+
+@export("tiles_stats")
+pub fn stats(mut counters: [u64]) -> bool {
+    if counters.len() != 3 { return false }
+    counters[0] = std.perf.heap_allocs()
+    counters[1] = std.perf.heap_bytes()
+    counters[2] = std.perf.buffer_copies()
+    true
+}
+
+// Force a heap allocation and a buffer copy before measuring warmed frames.
+@export("tiles_control")
+pub fn control(seed: u8) -> u8 {
+    let source = Vec.filled(4096,seed)
+    let copy = source.clone()
+    copy[4095].black_box()
+}

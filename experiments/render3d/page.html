@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kestrel 07 · Framewake</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: #e0ebf6; color: #203451; font: 16px system-ui,sans-serif }
+canvas { width: 100%; height: 100%; display: block; touch-action: manipulation }
+main { height: 100dvh; display: grid; grid-template-rows: auto minmax(0,1fr) auto; padding: clamp(16px,4vw,40px) }
+header,footer,nav { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; justify-content: space-between }
+h1 { font-size: clamp(26px,5vw,44px); margin: 0; letter-spacing: -.05em }
+small { font: bold 12px ui-monospace,monospace; letter-spacing: .13em }
+small::before { content: ''; display:inline-block; width: 22px; height: 9px; background: repeating-linear-gradient(-60deg,#e95a29 0 4px,transparent 4px 7px); margin-right: 8px }
+button { padding: 12px 18px; border: 1px solid #9db2c9; background: transparent; color: inherit; border-radius: 24px; font: 600 14px system-ui; cursor: pointer }
+button[aria-pressed=true],button:hover { background: #203451; color: white }
+output { font: bold 14px ui-monospace,monospace }
+@media (max-width:600px) { nav { gap: 5px } button { padding: 12px; font-size: 13px } }
+@media (max-width:350px) { button { padding-inline: 8px } }
+@media (max-height:450px) and (orientation:landscape) {
+    main { padding: 10px 14px }
+    small { display: none }
+    h1 { font-size: 24px }
+    nav { gap: 5px }
+    button { padding: 12px 8px; font-size: 13px }
+    footer { font-size: 14px }
+}
+</style>
+<main>
+<header><div><small>FRAMEWAKE / FLIGHT DECK</small><h1>Kestrel 07</h1></div>
+<nav aria-label="Projection">
+<button id="perspective" aria-pressed="true">Perspective</button>
+<button id="ortho" aria-pressed="false">Orthographic</button>
+<button id="pause">Pause</button>
+</nav></header>
+<canvas aria-label="Aircraft above a landing pad. Press Enter or Space to toggle the gold cargo outline." aria-keyshortcuts="Enter Space Escape" tabindex="0"></canvas>
+<footer><span id="status" role="status">Select the gold cube to inspect its edges.</span><output aria-live="off"></output></footer>
+</main>
+<script>
+@SCRIPT@
+</script>
+</html>

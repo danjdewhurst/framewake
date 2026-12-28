@@ -1,0 +1,118 @@
+namespace hangar
+
+@derive(Copy)
+pub struct V { x: f64, y: f64, z: f64 }
+priv fn v(x: f64, y: f64, z: f64) -> V { V { x, y, z } }
+pub fn V.add(a: V, b: V) -> V { v(a.x+b.x, a.y+b.y, a.z+b.z) }
+pub fn V.sub(a: V, b: V) -> V { v(a.x-b.x, a.y-b.y, a.z-b.z) }
+pub fn V.scale(a: V, k: f64) -> V { v(a.x*k, a.y*k, a.z*k) }
+pub fn V.dot(a: V, b: V) -> f64 { a.x*b.x + a.y*b.y + a.z*b.z }
+pub fn V.cross(a: V, b: V) -> V {
+    v(a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x)
+}
+
+priv const BOX: i32 = 0
+priv const WING: i32 = 1
+priv const PAD: i32 = 2
+
+// A face owns its vertices so that normals and UV seams stay sharp.
+// The wing removes the front outboard corner of the box.
+priv struct Face { a: V, b: V, c: V, d: V, tri: bool = false }
+priv fn quad(a: V, b: V, c: V, d: V) -> Face { Face { a,b,c,d } }
+priv fn face(i: i32) -> Face {
+    let a = v(-0.5,-0.5,-0.5)
+    let b = v(0.5,-0.5,-0.5)
+    let c = v(0.5,-0.5,0.5)
+    let d = v(-0.5,-0.5,0.5)
+    let up = v(0.0,1.0,0.0)
+    let e = a.add(up)
+    let f = b.add(up)
+    let g = c.add(up)
+    let h = d.add(up)
+    match i {
+        0 => quad(a,b,c,d),
+        1 => quad(e,h,g,f),
+        2 => quad(a,e,f,b),
+        3 => quad(b,f,g,c),
+        4 => quad(d,c,g,h),
+        5 => quad(a,d,h,e),
+        6 => quad(a,e,g,c),
+        7 => quad(d,c,g,h),
+        8 => quad(a,d,h,e),
+        9 => Face { a, b: c, c: d, d, tri: true },
+        10 => Face { a: e, b: h, c: g, d: g, tri: true },
+        _ => quad(e,h,g,f)
+    }
+}
+
+@export("deck_mesh")
+pub fn mesh(mut vertices: [f32], mut indices: [u16]) -> bool {
+    if vertices.len() != 48*8 || indices.len() != 114 { return false }
+    let at = 0u64
+    for i in 0u64..12 {
+        let q = face(i.to_i32())
+        let n = q.b.sub(q.a).cross(q.c.sub(q.a))
+        let points = [q.a,q.b,q.c,q.d]
+        for j in 0u64..4 {
+            let p = points[j]
+            let k = (4*i+j)*8
+            vertices[k] = p.x.to_f32()
+            vertices[k+1] = p.y.to_f32()
+            vertices[k+2] = p.z.to_f32()
+            vertices[k+3] = n.x.to_f32()
+            vertices[k+4] = n.y.to_f32()
+            vertices[k+5] = n.z.to_f32()
+            vertices[k+6] = (p.x+0.5).to_f32()
+            vertices[k+7] = (p.z+0.5).to_f32()
+        }
+        for j in [0u16,1,2,0,2,3] {
+            indices[at] = (4*i).to_u16()+j
+            at += 1
+            if q.tri && j == 2 { break }
+        }
+    }
+    for i in 0u16..6 {
+        for j in [0u16,1,1,2,2,3,3,0] {
+            indices[at] = 4*i+j
+            at += 1
+        }
+    }
+    at == indices.len()
+}
+
+// Soft contact marks on the deck are painted into the static map.
+// They approximate fixed footprints, with no lighting pass or shadow map.
+priv fn shade(x: i32, y: i32, w: i32, h: i32) -> i32 {
+    let d = x*x*256/(w*w)+y*y*256/(h*h)
+    if d > 256 { return 0 }
+    (256-d)*(256-d)/640
+}
+
+priv fn channel(c: u32, light: u32) -> u32 { (c&255)*light/256 }
+
+// The first uploaded row lies at -Z. Gold threshold and white centreline
+// distinguish both axes from their reflections.
+@export("deck_texture")
+pub fn texture(mut pixels: [u32]) -> bool {
+    if pixels.len() != 256*256 { return false }
+    for i in 0u64..pixels.len() {
+        let x = (i%256).to_i32()
+        let y = (i/256).to_i32()
+        let dx = x-128
+        let dy = y-128
+        let r = dx*dx+dy*dy
+        let colour = if (x/32+y/32)%2 == 0 { 0x536983u32 } else { 0x506580u32 }
+        if x%32 == 0 || y%32 == 0 { colour = 0x435773 }
+        if (r >= 91*91 && r < 93*93) || (r >= 86*86 && r < 87*87) ||
+           (std.i32.abs(dx) < 2 && y%20 < 12) { colour = 0xa4ccda }
+        if x < 5 || x > 250 || y < 5 || y > 250 { colour = 0x283e5d }
+        if y > 8 && y < 18 && x > 80 && x < 176 && (x+y)%12 < 7 { colour = 0xffbc47 }
+        if x >= 18 && x <= 35 && y >= 222 && y <= 239 { colour = 0x64e3db }
+        let shadow = shade(dx-13,dy-10,31,96) + shade(dx-13,dy-25,108,30)
+            + shade(x-59,y-69,38,34) + shade(x-79,y-34,25,22) + shade(x-219,y-220,39,30)
+        let light = (256-std.num.min(shadow,145)).to_u32()
+        pixels[i] = 0xff000000 | (channel(colour,light)<<16) |
+            (channel(colour>>8,light)<<8) | channel(colour>>16,light)
+    }
+    true
+}

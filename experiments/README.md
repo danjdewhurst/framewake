@@ -33,3 +33,24 @@ model in the controller and scene experiments.
 The first two experiments build offline with local tools. The last one
 requires a populated cache for a pinned dependency. A general physics
 solver may need its own representation and replay contract.
+
+## Drawing and inspecting a scene
+
+For the next Gantry experiment, use SDL2 with OpenGL 3.3 core on Linux
+and WebGL 2 in the offline page. Blood supplies the scene, camera and
+selection tests. Each host owns its context, GPU objects and presentation.
+Keep the scene runnable without either host.
+
+- [Kestrel 07](render3d/README.md) checks the same indexed geometry,
+  lighting, picking and simulation on both hosts.
+- [Instance measurements](instances/README.md) compare one draw per tile
+  with one instanced draw. At one million triangles even the faster
+  through-read medians exceeded 90 ms on these software renderers.
+  Use a small level for the jump test. Measure again on physical GPUs
+  before setting a hardware budget.
+- [Backend alternatives](render3d/alternatives.md) records the shader
+  targets, licensing and offline costs. Reconsider the backend when a
+  second native API or a measured rendering bottleneck justifies it.
+
+Both packages have their own manifests. Neither adds a graphics dependency
+to a 2D build or puts rendering resources in a recording.

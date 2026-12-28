@@ -1,0 +1,190 @@
+namespace hangar
+
+// Simulation only. The host supplies monotonically increasing elapsed ms.
+// A six-second cargo rotation and a two-second heave cycle share a 60 Hz clock.
+@export("deck_step")
+pub fn step(mut state: [i32]) -> bool {
+    if state.len() != 3 || state[0] < 0 || state[0] == std.i32.MAX ||
+        state[1] < 0 || state[1] >= 360 || state[2] < 0 || state[2] >= 120 { return false }
+    state[0] += 1
+    state[1] = (state[1]+1)%360
+    state[2] = (state[2]+1)%120
+    true
+}
+
+@export("deck_ticks")
+pub fn ticks(ms: i32) -> i32 {
+    if ms < 0 { return -1 }
+    ms/1000*60 + ms%1000*60/1000
+}
+
+@derive(Copy)
+priv struct Part { mesh: i32, centre: V, size: V, yaw: f64, colour: u32 }
+
+priv fn block(centre: V, size: V, colour: u32) -> Part {
+    Part { mesh: BOX, centre, size, colour, yaw: 0.0 }
+}
+
+priv const COUNT: i32 = 26
+priv const CARGO: i32 = 24
+priv const ORANGE: u32 = 0xff6935
+priv const WHITE: u32 = 0xfff4d9
+priv const DARK: u32 = 0x203451
+priv const GLASS: u32 = 0x28b9ce
+priv const GOLD: u32 = 0xffbd35
+
+priv fn part(i: i32, spin: f64, lift: f64) -> Part {
+    let side = if i%2 == 0 { 1.0 } else { -1.0 }
+    match i {
+        0 => block(v(0.0,-0.24,0.0),v(7.6,0.46,7.6),DARK),
+        1 => Part { mesh: PAD, centre: v(0.0,-0.5,0.0),size: v(7.6,1.0,7.6),colour: 0xffffff,yaw: 0.0 },
+        2 | 3 => block(v(side*2.5,-0.17,-3.81),v(1.45,0.12,0.04),GOLD),
+        4 | 5 => block(v(3.81,-0.17,side*2.5),v(0.04,0.12,1.45),GLASS),
+        6 => block(v(0.0,lift,0.0),v(0.92,0.63,3.48),WHITE),
+        7 => block(v(0.0,lift,-1.95),v(0.75,0.48,0.42),ORANGE),
+        8 => block(v(0.0,lift+0.43,-0.65),v(0.73,0.32,1.24),DARK),
+        9 => block(v(0.0,lift+0.58,-0.65),v(0.68,0.18,1.06),GLASS),
+        10 | 11 => Part { mesh: WING, centre: v(side*1.45,lift,0.18),
+            size: v(side*2.0,0.18,1.96),colour: ORANGE,yaw: 0.0 },
+        12 | 13 => block(v(side*2.28,lift,1.0),v(0.18,0.30,0.83),WHITE),
+        14 | 15 => block(v(side*2.28,lift,0.54),v(0.18,0.30,0.13),GOLD),
+        16 | 17 => block(v(side*0.64,lift,0.81),v(0.40,0.51,1.7),DARK),
+        18 | 19 => block(v(side*0.64,lift,0.0),v(0.42,0.54,0.24),GOLD),
+        20 | 21 => block(v(side*0.64,lift,1.7),v(0.31,0.35,0.11),GLASS),
+        22 => block(v(0.0,lift+0.60,1.32),v(0.16,0.68,0.72),ORANGE),
+        // Submit the occluder first to make a missing depth test visible.
+        23 => block(v(-1.57,0.43,-2.85),v(0.72,0.86,0.72),GLASS),
+        24 => Part { mesh: BOX, centre: v(-2.15,0.81,-1.82),
+            size: v(1.09,1.09,1.09), colour: GOLD, yaw: spin },
+        _ => block(v(2.64,0.34,2.65),v(1.21,0.68,0.91),ORANGE)
+    }
+}
+
+// Camera basis in world metres. Matrices are column major. The clip
+// volume uses OpenGL depth (-1..1), near 1 m, far 30 m.
+priv fn right() -> V { v(-0.8,0.0,-0.6) }
+priv fn up() -> V { v(-0.36,0.8,0.48) }
+priv fn back() -> V { v(0.48,0.6,-0.64) }
+priv fn focus() -> V { v(0.0,0.34,0.0) }
+priv fn extent(aspect: f64) -> f64 {
+    if aspect < 1.31 { 6.45/aspect } else { 4.93 }
+}
+// Offset the optical centre to keep the near lip inside a wide viewport.
+priv fn shift(ortho: bool) -> f64 { if ortho { 0.37 } else { 1.19 } }
+priv fn column(mut out: [f32], i: u64, a: V, w: f64) {
+    out[i] = a.x.to_f32()
+    out[i+1] = a.y.to_f32()
+    out[i+2] = a.z.to_f32()
+    out[i+3] = w.to_f32()
+}
+
+priv fn camera(mut out: [f32], aspect: f64, ortho: bool) {
+    let h = extent(aspect)
+    let scale = if ortho { 1.0/h } else { 12.0/h }
+    let x = right().scale(scale/aspect)
+    let vertical = up().scale(scale)
+    let z = back().scale(if ortho { -2.0/29.0 } else { -31.0/29.0 })
+    let w = if ortho { v(0.0,0.0,0.0) } else { back().scale(-1.0) }
+    let y = vertical.add(w.scale(shift(ortho)/h))
+    let eye = focus().add(back().scale(12.0))
+    let bias = if ortho { -31.0/29.0 } else { -60.0/29.0 }
+    column(mut out,0,v(x.x,y.x,z.x),w.x)
+    column(mut out,4,v(x.y,y.y,z.y),w.y)
+    column(mut out,8,v(x.z,y.z,z.z),w.z)
+    column(mut out,12,v(-x.dot(eye),-y.dot(eye)+(if ortho { shift(ortho)/h } else { 0.0 }),bias-z.dot(eye)),if ortho { 1.0 } else { -w.dot(eye) })
+}
+
+priv fn rotate(a: V, yaw: f64) -> V {
+    let c = yaw.cos()
+    let s = yaw.sin()
+    v(c*a.x+s*a.z,a.y,c*a.z-s*a.x)
+}
+
+// View-projection, then model, tint and draw range per instance.
+// Sign of X scale selects front winding for reflected geometry.
+priv fn draw(mut out: [f32], p: Part, selected: bool) {
+    column(mut out,0,rotate(v(p.size.x,0.0,0.0),p.yaw),0.0)
+    column(mut out,4,v(0.0,p.size.y,0.0),0.0)
+    column(mut out,8,rotate(v(0.0,0.0,p.size.z),p.yaw),0.0)
+    column(mut out,12,p.centre,1.0)
+    let rgb = v((p.colour>>16).to_f64(),((p.colour>>8)&255).to_f64(),(p.colour&255).to_f64())
+    column(mut out,16,rgb.scale(1.0/255.0),if p.mesh == PAD { 1.0 } else { 0.0 })
+    out[20] = match p.mesh { 0 => 0.0, 1 => 36.0, _ => 60.0 }
+    out[21] = match p.mesh { 0 => 36.0, 1 => 24.0, _ => 6.0 }
+    out[22] = if p.size.x < 0.0 { -1.0 } else { 1.0 }
+    out[23] = if selected { 1.0 } else { 0.0 }
+}
+
+priv fn spin(state: [i32]) -> f64 { state[1].to_f64() * 0.017453292519943295 }
+priv fn lift(state: [i32]) -> f64 { 1.07 + 0.13*(state[2].to_f64()*0.05235987755982989).sin() }
+
+@export("deck_frame")
+pub fn frame(state: [i32], width: i32, height: i32, flags: i32, mut out: [f32]) -> i32 {
+    if width < 1 || height < 1 || state.len() != 3 || out.len() < 20+COUNT.to_u64()*24 { return 0 }
+    camera(mut out,width.to_f64()/height.to_f64(),(flags&1) != 0)
+    column(mut out,16,v(-0.48,0.80,-0.36),0.0)
+    let angle = spin(state)
+    let altitude = lift(state)
+    for i in 0..COUNT {
+        let k = 20+i.to_u64()*24
+        draw(mut out[k..k+24],part(i,angle,altitude),i == CARGO && (flags&2) != 0)
+    }
+    COUNT
+}
+
+// Test the same triangles submitted to the GPU. Direction is deliberately
+// unnormalised after inverse scaling so distances remain comparable.
+priv fn hit(origin: V, dir: V, a: V, b: V, c: V) -> f64 {
+    let ab = b.sub(a)
+    let ac = c.sub(a)
+    let p = dir.cross(ac)
+    let det = ab.dot(p)
+    if det < 0.00000001 { return 31.0 }
+    let t = origin.sub(a)
+    let u = t.dot(p)/det
+    let q = t.cross(ab)
+    let w = dir.dot(q)/det
+    if u < 0.0 || w < 0.0 || u+w > 1.0 { return 31.0 }
+    ac.dot(q)/det
+}
+
+priv fn inverse(a: V, p: Part) -> V {
+    let b = rotate(a,-p.yaw)
+    v(b.x/p.size.x,b.y/p.size.y,b.z/p.size.z)
+}
+
+// Top-left input in drawable pixels. The pad and all opaque objects can
+// obscure the cargo. A miss clears the wireframe.
+@export("deck_pick")
+pub fn pick(state: [i32], width: i32, height: i32, ortho: bool, x: i32, y: i32) -> bool {
+    if state.len() != 3 || width <= x || height <= y || x < 0 || y < 0 { return false }
+    let aspect = width.to_f64()/height.to_f64()
+    let h = extent(aspect)
+    let dx = ((x.to_f64()+0.5)*2.0/width.to_f64()-1.0)*h*aspect
+    let dy = (1.0-(y.to_f64()+0.5)*2.0/height.to_f64())*h-shift(ortho)
+    let offset = right().scale(dx).add(up().scale(dy))
+    let eye = focus().add(back().scale(12.0))
+    let start = if ortho { eye.add(offset) } else { eye }
+    let ray = focus().add(offset).sub(start).scale(1.0/12.0)
+    let closest = 30.0
+    let object = -1
+    let angle = spin(state)
+    let altitude = lift(state)
+    for i in 0..COUNT {
+        let p = part(i,angle,altitude)
+        let origin = inverse(start.sub(p.centre),p)
+        let dir = inverse(ray,p)
+        let first: i32 = match p.mesh { 0 => 0, 1 => 6, _ => 11 }
+        let end: i32 = match p.mesh { 0 => 6, 1 => 11, _ => 12 }
+        for j in first..end {
+            let q = face(j)
+            let t = hit(origin,dir,q.a,q.b,q.c)
+            if t >= 1.0 && t < closest { closest = t; object = i }
+            if !q.tri {
+                let s = hit(origin,dir,q.a,q.c,q.d)
+                if s >= 1.0 && s < closest { closest = s; object = i }
+            }
+        }
+    }
+    object == CARGO
+}

@@ -1,0 +1,5 @@
+Package {
+    name: "hangar"
+    caps: []
+    ffi: Ffi { symbols: ["deck_*"] }
+}
