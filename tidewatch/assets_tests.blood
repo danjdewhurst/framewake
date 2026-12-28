@@ -1,0 +1,181 @@
+namespace tidewatch
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_views(a: Assets) {
+    assert a.atlas().len() == ATLAS_PIXELS && a.clips().len() == EFFECT_COUNT
+    for i in 0u32..6 {
+        let .Some(samples) = a.samples(i) else { assert false; return }
+        assert samples.len() == a.clips()[i.to_u64()].len()
+    }
+}
+
+test "default pack preserves the generated atlas and every sample through both formats" {
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let bytes = a.encode()
+    let .Some(b) = Assets.decode(bytes) else { assert false; return }
+    assert b.encode() == bytes
+    let sheet = Vec.filled(ATLAS_PIXELS, 0u32)
+    assert icons(mut sheet) && b.atlas() == sheet.view_of()
+    let .Some(png) = b.png() else { assert false; return }
+    assert a.replace_png(png)
+    check_views(b)
+    for i in 0u32..6 {
+        let .Some(expected) = effect(i) else { assert false; return }
+        let .Some(samples) = b.samples(i) else { assert false; return }
+        assert samples == expected.view_of()
+        assert b.clips()[i.to_u64()] == expected
+        let .Some(wav) = b.wav(i) else { assert false; return }
+        assert a.replace_wav(i, wav)
+    }
+    assert a.encode() == bytes
+    assert b.samples(6) is .None && b.wav(std.u32.MAX) is .None
+}
+
+test "individual edits survive packing with transparent RGB and signed little endian audio" {
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let sheet = Vec.filled(ATLAS_PIXELS, 0x80402010u32)
+    sheet[0] = 0x00030201
+    let .Some(png) = draw.encode_png(96, 96, sheet) else { assert false; return }
+    let samples: Vec<i16> = [-32768, 32767, -1]
+    let .Some(wav) = sound.mono_wav(samples) else { assert false; return }
+    assert a.replace_png(png) && a.replace_wav(0, wav)
+    let bytes = a.encode()
+    let rgba: Vec<u8> = [1, 2, 3, 0, 16, 32, 64, 128]
+    let pcm: Vec<u8> = [0, 128, 255, 127, 255, 255]
+    assert bytes[40..48] == rgba.view_of()
+    assert bytes[36904..36910] == pcm.view_of()
+    let .Some(b) = Assets.decode(bytes) else { assert false; return }
+    let .Some(out_png) = b.png() else { assert false; return }
+    let .Some(out_wav) = b.wav(0) else { assert false; return }
+    assert out_png == png && out_wav == wav
+    let mixer = sound.Mixer.new(b.clips(), 1)
+    assert mixer.play(0, 256, 0) is .Some
+    let output = Vec.filled(6, 0i16)
+    assert mixer.mix(mut output)
+    assert output == [-32768, -32768, 32767, 32767, -1, -1]
+    for i in 1u32..6 {
+        let .Some(expected) = effect(i) else { assert false; return }
+        assert b.clips()[i.to_u64()] == expected
+    }
+}
+
+test "failed imports leave all prior edits intact" {
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let samples: Vec<i16> = [11, -32]
+    let .Some(wav) = sound.mono_wav(samples) else { assert false; return }
+    let .Some(stereo) = sound.stereo_wav(samples) else { assert false; return }
+    let sheet = Vec.filled(ATLAS_PIXELS, 0u32)
+    let .Some(blank) = draw.encode_png(96, 96, sheet) else { assert false; return }
+    let .Some(wrong) = draw.encode_png(48, 192, sheet) else { assert false; return }
+    assert a.replace_png(blank) && a.replace_wav(5, wav)
+    let before = a.encode()
+    assert !a.replace_png(wrong) && !a.replace_png(blank[..blank.len() - 1])
+    assert !a.replace_wav(6, wav) && !a.replace_wav(std.u32.MAX, wav)
+    assert !a.replace_wav(5, stereo) && !a.replace_wav(5, wav[..45])
+    let long = Vec.filled(MAX_EFFECT_SAMPLES + 1, 1i16)
+    let .Some(over) = sound.mono_wav(long) else { assert false; return }
+    assert !a.replace_wav(5, over)
+    assert a.encode() == before
+}
+
+test "pack accepts one to 24000 samples per slot and enforces its total limit" {
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let samples = Vec.filled(24000, -1i16)
+    for count in [1u64, 24000] {
+        let .Some(wav) = sound.mono_wav(samples[..count]) else { assert false; return }
+        for i in 0u32..6 { assert a.replace_wav(i, wav) }
+        let bytes = a.encode()
+        assert bytes.len() == 36908 + 12 * count
+        let .Some(b) = Assets.decode(bytes) else { assert false; return }
+        assert b.encode() == bytes
+        bytes.push(0)
+        assert Assets.decode(bytes) is .None
+    }
+    assert MAX_PACK_BYTES == 324908
+}
+
+priv fn with_crc(data: [u8]) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(data.len() + 4)
+    out.push_bytes(data)
+    out.push_u32_le(std.hash.crc32(data))
+    out.into_vec()
+}
+
+test "pack rejects invalid headers and lengths even with a valid checksum" {
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let bytes = a.encode()
+    let end = bytes.len() - 4
+    assert with_crc(bytes[..end]) == bytes
+    for at in [0u64, 4, 8, 12, 16, 39] {
+        let broken = bytes.clone()
+        broken[at] = 255
+        assert Assets.decode(with_crc(broken[..end])) is .None
+    }
+    // Keep the same payload length by redistributing samples between slots.
+    let header = std.bytes.Bytes.new()
+    header.push_bytes(bytes[..16])
+    header.push_u32_le(0)
+    header.push_u32_le(24000)
+    header.push_bytes(bytes[24..end])
+    assert Assets.decode(with_crc(header.view_of())) is .None
+    let over = bytes.clone()
+    over[24] -= 1
+    over[28] += 1
+    assert Assets.decode(with_crc(over[..end])) is .None
+    assert Assets.decode(with_crc(bytes[..end - 1])) is .None
+    assert Assets.decode(with_crc(bytes[..end + 1])) is .None
+}
+
+test "pack rejects truncation and corruption across all sections" {
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let bytes = a.encode()
+    for at in [0u64, 3, 39, 40, 36903, 36904, bytes.len() - 5, bytes.len() - 1] {
+        assert Assets.decode(bytes[..at]) is .None
+        let broken = bytes.clone()
+        broken[at] = broken[at] ^ 1
+        assert Assets.decode(broken) is .None
+    }
+    // A change to two valid counts that leaves the total unchanged.
+    bytes[16] += 1
+    bytes[20] -= 1
+    assert Assets.decode(bytes) is .None
+}
+
+// Add valid ignored metadata to reach a precise file size.
+priv fn padded_png(png: [u8], size: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(size)
+    out.push_bytes(png[..33])
+    let count = size - png.len() - 12
+    out.push_u32_be(count.to_u32())
+    out.push_str("twAT")
+    out.push_bytes(Vec.filled(count, 0u8))
+    let crc = std.hash.crc32(out.view_of()[37..])
+    out.push_u32_be(crc)
+    out.push_bytes(png[33..])
+    out.into_vec()
+}
+
+priv fn padded_wav(wav: [u8], size: u64) -> Vec<u8> {
+    let out = std.bytes.Bytes.with_capacity(size)
+    out.push_str("RIFF")
+    out.push_u32_le((size - 8).to_u32())
+    out.push_bytes(wav[8..])
+    out.push_str("JUNK")
+    let count = size - wav.len() - 8
+    out.push_u32_le(count.to_u32())
+    out.push_bytes(Vec.filled(count, 0u8))
+    out.into_vec()
+}
+
+test "import limits include metadata even when the decoded assets fit" {
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let .Some(png) = a.png() else { assert false; return }
+    let .Some(wav) = a.wav(0) else { assert false; return }
+    assert a.replace_png(padded_png(png, MAX_ASSET_BYTES))
+    assert a.replace_wav(0, padded_wav(wav, MAX_ASSET_BYTES))
+    let large_png = padded_png(png, MAX_ASSET_BYTES + 1)
+    let large_wav = padded_wav(wav, MAX_ASSET_BYTES + 2)
+    assert draw.decode_png(large_png, ATLAS_PIXELS) is .Some
+    assert sound.decode_wav(large_wav, MAX_EFFECT_SAMPLES) is .Some
+    assert !a.replace_png(large_png) && !a.replace_wav(1, large_wav)
+}

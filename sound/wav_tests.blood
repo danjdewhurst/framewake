@@ -85,7 +85,17 @@ test "stereo export preserves sample order, signed endpoints and byte lengths" {
     let .Some(bytes) = stereo_wav(samples) else { assert false; return }
     assert bytes.len() == 52 && bytes[4] == 44 && bytes[40] == 8
     assert bytes[22] == 2 && bytes[32] == 4
+    assert std.bytes.load_u32_le(bytes, 28) == 192000
     let pcm: Vec<u8> = [0, 128, 255, 127, 0, 0, 255, 255]
     assert bytes[44..] == pcm.view_of()
     assert stereo_wav(samples[..0]) is .None && stereo_wav(samples[..3]) is .None
+}
+
+test "mono export accepts odd sample counts and preserves signed PCM" {
+    let samples: Vec<i16> = [-32768, -1, 0, 1, 32767]
+    assert mono_wav(samples[..0]) is .None
+    let .Some(bytes) = mono_wav(samples) else { assert false; return }
+    assert bytes.len() == 54 && bytes[4] == 46 && bytes[40] == 10
+    let .Some(decoded) = decode_wav(bytes, 5) else { assert false; return }
+    assert decoded == samples
 }
