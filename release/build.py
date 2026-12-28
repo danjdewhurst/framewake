@@ -1,4 +1,4 @@
-"""Build the six offline downloads from a clean local commit."""
+"""Build the seven offline downloads from a clean local commit."""
 
 import argparse
 import gzip
@@ -165,7 +165,9 @@ def main():
         build_linux(package, compiler, commit)
         bundle = PACKAGE + ".tar.gz"
         archive(package, target / bundle, int(timestamp))
-        downloads = (*PAGES, bundle)
+        evidence = "firefly-assist.json"
+        run("python3", "starter/retry.py", "--save", target / evidence, "starter/assist.blood.example")
+        downloads = (*PAGES, bundle, evidence)
         with (target / "SHA256SUMS").open("x") as sums:
             for name in downloads:
                 digest = hashlib.sha256((target / name).read_bytes()).hexdigest()

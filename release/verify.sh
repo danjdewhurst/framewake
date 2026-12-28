@@ -19,9 +19,9 @@ test -z "$(ls -A "$tmp/existing")"
 
 (
     cd "$out"
-    printf '%s\n' SHA256SUMS crossing.html firefly.html "$package.tar.gz" framewake.html tidewatch.html windpost.html |
+    printf '%s\n' SHA256SUMS crossing.html firefly-assist.json firefly.html "$package.tar.gz" framewake.html tidewatch.html windpost.html |
         diff - <(LC_ALL=C ls -A1)
-    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html "$package.tar.gz" | diff SHA256SUMS -
+    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html "$package.tar.gz" firefly-assist.json | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
         "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
@@ -61,6 +61,7 @@ import {readFileSync, writeFileSync} from "node:fs"
 import {createEngine} from "./studio/engine.mjs"
 import {createGame} from "./tidewatch-web/engine.mjs"
 import {createGame as createFirefly} from "./starter/web/engine.mjs"
+import {openEvidence} from "./starter/web/evidence.mjs"
 import {createWorkshop} from "./windpost/web/engine.mjs"
 
 const [out, pkg, target] = process.argv.slice(2)
@@ -253,6 +254,13 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         const invalid = readFileSync(target + "/gull-haven.json")
         assert.throws(() => game.explain(invalid, 1), /Invalid Tidewatch voyage/)
     } else if (name === "firefly") {
+        const {summary} = await openEvidence(wasm, readFileSync(out + "/firefly-assist.json"))
+        assert.equal(summary.inputs, straight.inputs)
+        assert.equal(summary.fork, 137)
+        assert.deepEqual(summary.baseline, {end: 144, score: 1, status: "lost"})
+        assert.deepEqual(summary.candidate, {end: 144, score: 1, status: "playing"})
+        assert.deepEqual(summary.boundaries, [138, 139, 140, 141, 142, 143, 144])
+
         const game = await createFirefly(wasm)
         const climb = JSON.parse(readFileSync(pkg + "/climb.json"))
         const glide = readFileSync(pkg + "/glide.json")
@@ -362,6 +370,12 @@ PY
     cd "$tmp/fresh project"
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/cache"
     mkdir target
+    # A possible replay alone cannot establish which rule produced it.
+    python3 retry.py --save "$tmp/firefly-assist.json" assist.blood.example
+    if ! cmp "$tmp/firefly-assist.json" "$out/firefly-assist.json"; then
+        echo "Firefly evidence differs from the native assist example" >&2
+        exit 1
+    fi
     # Rebuild from the generator's own Blood sources as well. Reusing the
     # download's module here would let a stale but playable game pass.
     unset BLOOD_CPU
