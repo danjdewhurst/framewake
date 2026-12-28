@@ -47,6 +47,7 @@ windpost/scene/scenery.blood windpost/scene/scenery.blood
 windpost/scene/sky.blood windpost/scene/sky.blood
 windpost/scene/terrain.blood windpost/scene/terrain.blood
 windpost/web/app.mjs windpost/web/app.mjs
+windpost/web/art.mjs windpost/web/art.mjs
 windpost/web/bridge.blood windpost/web/bridge.blood
 windpost/web/bridge_tests.blood windpost/web/bridge_tests.blood
 windpost/web/build.mjs windpost/web/build.mjs

@@ -3,7 +3,7 @@
 from base64 import b64encode
 import json
 from pathlib import Path
-from struct import pack
+from struct import iter_unpack, pack
 from tempfile import TemporaryDirectory
 from zlib import crc32
 
@@ -604,22 +604,153 @@ def touch_and_layout(page, tape):
     page.context.close()
 
 
+def art_editor(page):
+    def button(name):
+        return page.locator("#" + name)
+
+    def editor():
+        button("open").click()
+        button("openAssets").click()
+        expect(button("day")).to_be_enabled()
+
+    def read(name):
+        with page.expect_download() as event:
+            button(name).click()
+        return Path(event.value.path()).read_bytes()
+
+    def put(name, data, kind):
+        with page.expect_file_chooser() as event:
+            button(name).click()
+        event.value.set_files({"name": "trial." + kind, "mimeType": "application/octet-stream",
+                               "buffer": data})
+
+    # Cache the original sounds before editing. Record the actual buffers
+    # handed to Web Audio for preview and for the last tick of the fall.
+    page.evaluate("""() => {
+        const ids = [...document.querySelectorAll("[id]")].map(node => node.id)
+        if (new Set(ids).size !== ids.length) throw Error("Duplicate ID")
+        const start = AudioBufferSourceNode.prototype.start
+        AudioBufferSourceNode.prototype.start = function(...args) {
+            window.played = Array.from(this.buffer.getChannelData(0), n => n * 32768)
+            return start.apply(this, args)
+        }
+    }""")
+    button("audio").click()
+    expect(button("audio")).to_have_attribute("aria-label", "Turn sound off")
+    day = save(page, "Assets")
+    button("hint").click()
+    fixed = save(page, "Route")
+    button("original").click()
+    boundary(page, 55)
+    original = save(page, "Route")
+    first = save(page, "Image")
+    editor()
+    expect(button("day")).to_have_attribute("aria-pressed", "true")
+    expect(button("applyArt")).to_be_disabled()
+    sheet = read("getSheet")
+    jump = read("getClip")
+    button("dusk").click()
+    tinted = read("getSheet")
+    assert tinted != sheet
+    page.keyboard.press("Escape")
+    assert save(page, "Image") == first and save(page, "Assets") == day
+
+    editor()
+    put("loadSheet", tinted, "png")
+    expect(button("artStatus")).to_contain_text("Loaded the courier")
+    button("clip").select_option(label="Fall")
+    put("loadClip", jump, "wav")
+    expect(button("artStatus")).to_contain_text("Loaded the fall")
+    assert read("getClip") == jump and read("getSheet") == tinted
+    for name, data, kind, hint in [
+            ("loadSheet", jump, "png", "240 × 24"),
+            ("loadClip", jump[:-1], "wav", "48 kHz"),
+            ("loadPack", day[:-1], "wpap", "intact")]:
+        put(name, data, kind)
+        expect(button("artStatus")).to_contain_text(hint)
+    assert read("getClip") == jump and read("getSheet") == tinted
+
+    samples = [n for n, in iter_unpack("<h", jump[44:])]
+    page.evaluate("window.played = null")
+    button("hearClip").click()
+    page.wait_for_function("window.played !== null", polling=20)
+    assert page.evaluate("played") == samples
+    button("applyArt").click()
+    expect(button("tick")).to_have_text("55")
+    expect(button("original")).to_have_attribute("aria-pressed", "true")
+    assert save(page, "Image") != first and save(page, "Route") == original
+    mixed = save(page, "Assets")
+    assert mixed != day
+    page.evaluate("window.played = null")
+    button("play").click()
+    advance(page, 5)
+    assert page.evaluate("played") == samples
+    button("trial").click()
+    assert save(page, "Route") == fixed
+    button("undo").click()
+    assert save(page, "Route") == original and save(page, "Assets") == mixed
+    button("redo").click()
+    assert save(page, "Route") == fixed
+    editor()
+    button("day").click()
+    button("applyArt").click()
+    assert save(page, "Assets") == day
+
+    # A read that finishes after Cancel cannot reach a reopened preview.
+    page.evaluate("""() => {
+        const read = File.prototype.arrayBuffer
+        File.prototype.arrayBuffer = function() {
+            File.prototype.arrayBuffer = read
+            return new Promise(resolve => window.finishRead = () => resolve(read.call(this)))
+        }
+    }""")
+    editor()
+    put("loadPack", mixed, "wpap")
+    page.wait_for_function("!!window.finishRead", polling=20)
+    button("cancelArt").click()
+    editor()
+    page.evaluate("finishRead()")
+    expect(button("applyArt")).to_be_disabled()
+    assert read("getSheet") == sheet
+    put("loadPack", mixed, "wpap")
+    expect(button("applyArt")).to_be_enabled()
+    button("applyArt").click()
+    assert save(page, "Assets") == mixed
+    page.context.close()
+
+
+def art_touch(page):
+    for width, height in [(320, 568), (390, 844), (844, 390)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.locator("#open").tap()
+        page.locator("#openAssets").tap()
+        art = page.locator("#art")
+        expect(art).to_be_visible()
+        page.locator("#dusk").tap()
+        assert art.evaluate("el => el.scrollWidth <= el.clientWidth")
+        page.locator("#hearClip").tap()
+        page.locator("#cancelArt").tap()
+        expect(art).to_be_hidden()
+    page.context.close()
+
+
 def custom_workshop(page):
-    # A flat violet sheet and five one-sample effects. Exercise the real
+    # A flat violet sheet and five maximum-sized effects. Exercise the real
     # browser download and reopen path without requiring a native build.
-    header = pack("<4sIII5I", b"WPAP", 1, 240, 24, 1, 1, 1, 1, 1)
-    payload = header + bytes([152, 33, 211, 255]) * (240 * 24) + pack("<5h", 1, 2, 3, 4, 5)
+    header = pack("<4sIII5I", b"WPAP", 1, 240, 24, *(24960,) * 5)
+    payload = header + bytes([152, 33, 211, 255]) * (240 * 24) + pack("<5h", 1, 2, 3, 4, 5) * 24960
     encoded = b64encode(payload + pack("<I", crc32(payload))).decode()
     sheet = json.dumps(encoded)
-    marker = 'id="assets">null</script>'
-    source = PAGE.read_text()
-    assert source.count(marker) == 1
     day = save(page, "Image")
     route = save(page, "Route")
+    page.locator("#open").click()
+    page.locator("#openAssets").click()
+    with page.expect_file_chooser() as event:
+        page.locator("#loadPack").click()
+    event.value.set_files({"name": "max.wpap", "mimeType": "application/octet-stream",
+                           "buffer": payload + pack("<I", crc32(payload))})
+    page.locator("#applyArt").click()
     with TemporaryDirectory() as tmp:
-        custom = Path(tmp) / "custom.html"
-        custom.write_text(source.replace(marker, f'id="assets">{sheet}</script>'))
-        page.goto(custom.as_uri())
         expect(page.locator("#tick")).to_have_text("46")
         frame = save(page, "Image")
         assert frame != day
@@ -649,6 +780,8 @@ def main():
         movement(load(browser, errors), original, fixed, tape)
         playback(load(browser, errors), tape)
         touch_and_layout(load(browser, errors, touch=True), tape)
+        art_editor(load(browser, errors))
+        art_touch(load(browser, errors, touch=True))
         custom_workshop(load(browser, errors))
         actual_time(load(browser, errors, manual=False))
         browser.close()

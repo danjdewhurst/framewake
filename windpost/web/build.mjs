@@ -46,6 +46,7 @@ const escaped = notices.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
 const page = read("index.html")
     .replace("@@CSS@@", () => read("workshop.css"))
     .replace("@@NOTICES@@", () => escaped)
-const code = ["engine.mjs", "../../studio/effects.mjs", "../../studio/movement.mjs", "pack.mjs", "rules.mjs", "app.mjs"].map(read).join("\n")
+const code = ["engine.mjs", "../../studio/effects.mjs", "../../studio/movement.mjs",
+    "pack.mjs", "rules.mjs", "art.mjs", "app.mjs"].map(read).join("\n")
 if (/<\/script\b/i.test(code)) throw new Error("Invalid inline script.")
 savePage("target/windpost.html", pack(page, wasm.toString("base64"), code, null, assets), destination)

@@ -294,6 +294,43 @@ kbd { font: 700 14px var(--mono); background: #eaede5; border-radius: 5px; paddi
 .choice svg { color: var(--teal); width: 25px; height: 25px }
 #saveSide { margin: 19px 0 8px; font-weight: 700 }
 
+#art { width: min(506px, 94vw) }
+#artControls { padding: 0; border: none; margin: 0; min-width: 0 }
+#artControls button { border-color: var(--line) }
+#artControls button[aria-pressed=true] { background: var(--ink); color: white; border-color: var(--ink) }
+.packTools, .fileButtons, .listen, .artActions, .detailHead { display: flex; align-items: center; gap: 8px }
+.packTools button { flex: 1 }
+#loadPack { flex: 2 }
+.detailHead { justify-content: space-between; margin: 22px 0 9px }
+.detailHead h3 { margin: 0 }
+.detailHead span { font: bold 13px var(--mono); color: var(--muted) }
+.strip { background: repeating-conic-gradient(#e0ebe7 0 25%, #f3f8f5 0 50%) 0 / 16px 16px;
+    border: 1px solid var(--line); border-radius: 9px; padding: 12px 6px }
+#sheet { display: block; width: 100%; height: auto; image-rendering: pixelated }
+.fileButtons { margin-top: 8px }
+.fileButtons button { flex: 1; color: var(--deep) }
+.listen select { font: 600 16px system-ui, sans-serif; padding: 7px; border: 1px solid var(--line);
+    border-radius: 8px; background: var(--paper); color: var(--ink); height: 42px }
+#wave { width: 0; min-width: 0; flex: 1; height: 44px; background: var(--mint); border-radius: 9px; image-rendering: auto }
+#artControls #hearClip { width: 42px; height: 42px; padding: 0; color: var(--deep); background: var(--mint); border-color: #8ec9bc }
+#artControls #hearClip:enabled:hover { background: #bee9d6 }
+#artStatus { margin: 15px 0; min-height: 1.4em; font-size: 14px }
+#artStatus.error { color: #ae2e1e }
+.artActions { justify-content: flex-end }
+.artActions button { min-height: 42px }
+@media (max-height: 660px) {
+    #art { padding-block: 10px; max-height: 96dvh }
+    #art .heading { margin-bottom: 0 }
+    #art > p { margin-block: 7px }
+    #art .detailHead { margin-block: 12px 6px }
+    #art .strip { padding-block: 7px }
+}
+@media (max-width: 420px) {
+    #artControls button { padding-inline: 7px; min-height: 42px }
+    .packTools, .fileButtons { gap: 5px }
+    #loadPack svg { display: none }
+}
+
 @media (max-width: 1150px) {
     main { gap: 13px }
     aside { gap: 12px }
