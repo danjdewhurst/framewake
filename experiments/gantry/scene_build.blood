@@ -1,0 +1,114 @@
+namespace gantry
+
+@derive(Copy, Eq)
+pub enum SceneProgress { Pending, Ready, Rejected }
+
+/// A private candidate. Discard it at any point to cancel. No handles or
+/// half-applied edits can escape before the entire reachable path is valid.
+pub struct SceneBuild {
+    priv recipe: Recipe
+    priv marks: Vec<Mark>
+    priv births: Vec<Option<scene3d.Birth>>
+    priv live: Stage
+    priv scratch: Stage
+    priv incoming: Option<controller3d.Trace> = .None
+    priv state: SceneProgress
+}
+
+pub fn SceneBuild.begin(move recipe: Recipe, mut ids: SceneIds) -> Option<SceneBuild> {
+    if !recipe.valid() { return .None }
+    start_scene(move recipe, mut ids)
+}
+
+/// Decode and check the complete file now. The caller budgets simulation
+/// separately, including tests that depend on the stage at a later tick.
+pub fn SceneBuild.decode(bytes: [u8], mut ids: SceneIds) -> Option<SceneBuild> {
+    let recipe = Recipe.decode(bytes)?
+    start_scene(move recipe, mut ids)
+}
+
+pub fn SceneRun.prepare_retry(r: SceneRun, grace: u32, mut ids: SceneIds) -> Option<SceneBuild> {
+    if grace > 8 { return .None }
+    let trial = r.recipe.clone()
+    trial.grace = grace
+    start_scene(move trial, mut ids)
+}
+
+priv fn start_scene(move recipe: Recipe, mut ids: SceneIds) -> Option<SceneBuild> {
+    let live = Stage.new(ids.issue()?)?
+    let marks: Vec<Mark> = Vec.with_capacity(1 + recipe.controls.len()/framewake.REPLAY_INTERVAL)
+    let births: Vec<Option<scene3d.Birth>> = Vec.with_capacity(recipe.edits.len())
+    marks.push(save_stage(live, 0))
+    resume_scene(move recipe, move live, move marks, move births, mut ids)
+}
+
+// A paused edit can supply the prefix before its input. Reserve both
+// identities up front so a suspended build never borrows the issuer.
+fn resume_scene(move recipe: Recipe, move live: Stage, move marks: Vec<Mark>,
+                move births: Vec<Option<scene3d.Birth>>, mut ids: SceneIds) -> Option<SceneBuild> {
+    let scratch = empty_stage(ids.issue()?)
+    let state = if recipe.controls.len() == 0 { SceneProgress.Ready } else { SceneProgress.Pending }
+    .Some(SceneBuild {
+        recipe: move recipe, marks: move marks, births: move births,
+        live: move live, scratch: move scratch, state
+    })
+}
+
+pub fn SceneBuild.position(b: SceneBuild) -> u64 { b.live.sim.tick }
+pub fn SceneBuild.length(b: SceneBuild) -> u64 { b.recipe.controls.len() }
+
+priv fn apply_pending(mut b: SceneBuild) -> bool {
+    while b.births.len() < b.recipe.edits.len() {
+        let edit = b.recipe.edits[b.births.len()]
+        if edit.at.to_u64() != b.live.sim.tick { break }
+        if !apply_edit(mut b.live, edit, .None) { return false }
+        if edit.change is .Spawn(tile) {
+            let .Some(h) = b.live.find(tile.body.id) else { return false }
+            let .Some(key) = b.live.world.birth(h) else { return false }
+            b.births.push(.Some(key))
+        } else { b.births.push(.None) }
+    }
+    true
+}
+
+/// Complete at most max_ticks controls. A control includes all of its
+/// edits and any checkpoint due afterward. Zero only reports status.
+pub fn SceneBuild.pump(mut b: SceneBuild, max_ticks: u64) -> SceneProgress {
+    if b.state != .Pending || max_ticks == 0 { return b.state }
+    let start = b.position()
+    let stop = start + std.num.min(max_ticks, b.length()-start)
+    for t in start..stop {
+        if !apply_pending(mut b) { b.state = .Rejected; return b.state }
+        b.incoming = b.live.advance(b.recipe.controls[t], b.recipe.grace)
+        if b.incoming is .None { b.state = .Rejected; return b.state }
+        if b.position() % framewake.REPLAY_INTERVAL == 0 {
+            b.marks.push(save_stage(b.live, b.births.len()))
+        }
+        if b.live.sim.status != 0 { break }
+    }
+    if b.live.sim.status != 0 || b.position() == b.length() {
+        // A retry may reach controls after this fall. It cannot explain
+        // an edit the current run never reached, so refuse that recipe.
+        b.state = if b.births.len() == b.recipe.edits.len() {
+            SceneProgress.Ready
+        } else { SceneProgress.Rejected }
+    }
+    b.state
+}
+
+/// Consume the candidate. Only a ready build can yield a usable run.
+pub fn SceneBuild.finish(move b: SceneBuild) -> Option<SceneRun> {
+    if b.state != .Ready { return .None }
+    let end = b.position()
+    let next_edit = b.births.len()
+    .Some(SceneRun {
+        recipe: move b.recipe, marks: move b.marks, births: move b.births,
+        live: move b.live, scratch: move b.scratch, incoming: move b.incoming,
+        end, next_edit
+    })
+}
+
+fn complete_scene(move b: SceneBuild) -> Option<SceneRun> {
+    b.pump(LIMIT)
+    SceneBuild.finish(move b)
+}

@@ -38,7 +38,8 @@ pub fn SceneRun.edit(r: SceneRun, changes: [Change], mut ids: SceneIds) -> Optio
     for i in 0u64..position { births.push(r.births[i]) }
     let marks: Vec<Mark> = Vec.with_capacity(1+r.length()/framewake.REPLAY_INTERVAL)
     for i in 0u64..1+at/framewake.REPLAY_INTERVAL { marks.push(r.marks[i].clone()) }
-    finish_scene(move recipe, move live, move marks, move births, mut ids)
+    let build = resume_scene(move recipe, move live, move marks, move births, mut ids)?
+    complete_scene(move build)
 }
 
 /// Hold the deck as it would be just before this input, including any

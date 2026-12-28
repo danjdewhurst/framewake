@@ -57,6 +57,38 @@ The [private exchange test](bench/README.md#edited-scene-exchange) checks
 the current Linux and WebAssembly builds. The graphical GTRY players
 cannot load a GSCN recipe.
 
+## Prepare a replacement over several updates
+
+For an interactive host, keep the current run and its selection while
+you prepare a candidate. A [ten-minute lift replay](bench/README.md#checkpoint-spacing-in-a-changing-scene)
+can take several frames to rebuild. Use the same `SceneIds` issuer as
+the source run.
+
+1. Start with `SceneBuild.decode(bytes, mut ids)` for GSCN,
+   `SceneBuild.begin(move recipe, mut ids)` for an owned recipe, or
+   `source.prepare_retry(4, mut ids)` to change grace. These calls check
+   the file or rule, reserve identities and set up storage. They return
+   `None` if setup fails. No input has run yet.
+2. Call `build.pump(120)` once per update. It processes at most 120
+   controls. A control includes its entire edit batch and any checkpoint
+   due afterward. The budget counts inputs. One input can have all 512
+   edits, and a checkpoint allocates storage. Measure the time on your
+   host. Zero checks status without advancing.
+3. On `Pending`, keep the build for the next update. `build.position()`
+   counts completed controls. `build.length()` includes controls beyond a
+   fall. A build can be ready before it reaches that length.
+4. On `Ready`, call `SceneBuild.finish(move build)` to take the validated
+   run at its last reachable boundary. Seek it to the desired boundary
+   before replacing the current run. Retain the original to support undo.
+5. On `Rejected`, or to cancel at any time, drop the candidate. A failed
+   edit cannot be resumed. Finishing a pending or rejected build consumes
+   it and returns `None`. Reserved identities are never returned to the
+   issuer. The paused source, its handles and its recording remain valid.
+
+The immediate `play`, `decode`, `open` and `revise` paths complete the
+same work in a single call. File reads, decoding, recipe copies and
+disposal are outside the simulation budget.
+
 ## Edit from a pause
 
 Use `SceneRun.from_recording(bytes, mut ids)` to start from either GTRY

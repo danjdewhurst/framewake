@@ -1,0 +1,91 @@
+namespace gantry
+
+@derive(Eq)
+priv struct PausedLift {
+    actor: Sim
+    bytes: Vec<u8>
+    row: controller3d.Trace
+    handle: scene3d.Handle
+    key: scene3d.Recording
+}
+
+priv fn paused_lift(r: SceneRun) -> Option<PausedLift> {
+    let handle = r.live.find(1)?
+    let key = r.live.recording(handle)?
+    assert r.live.resolve(key) == .Some(handle)
+    .Some(PausedLift { actor: r.actor(), bytes: r.encode()?, row: r.trace()?, handle, key })
+}
+
+priv fn cancel_trial(r: SceneRun, mut ids: SceneIds) {
+    let previous = ids.last
+    let .Some(b) = r.prepare_retry(4, mut ids) else { assert false; return }
+    assert ids.last == previous + 2
+    assert b.pump(120) == .Pending && b.position() == 120
+    // Leaving scope drops the trial, including its first replay checkpoint.
+}
+
+test "dropping a trial or finishing it early preserves the paused lift" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(r) = SceneRun.play(move recipe, mut ids) else { assert false }
+    assert r.seek(13, mut ids)
+    let .Some(before) = paused_lift(r) else { assert false }
+    cancel_trial(r, mut ids)
+    assert paused_lift(r) == .Some(before.clone())
+    let .Some(b) = r.prepare_retry(4, mut ids) else { assert false }
+    assert b.pump(DEMO_TICKS - 1) == .Pending
+    assert SceneBuild.finish(move b) is .None
+    assert paused_lift(r) == .Some(before)
+}
+
+test "a valid GSCN with a second removal rejects the batch after a checkpoint" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 4) else { assert false }
+    recipe.edits.push(Edit { at: 119, change: .Spawn(deck(87, -102, -100, -102, -100, 0)) })
+    recipe.edits.push(Edit { at: 120, change: .Remove(87) })
+    let .Some(r) = SceneRun.play(move recipe, mut ids) else { assert false }
+    assert r.seek(120, mut ids)
+    let .Some(before) = paused_lift(r) else { assert false }
+    let bad = r.recipe.clone()
+    bad.edits.push(Edit { at: 120, change: .Remove(87) })
+    let .Some(bytes) = bad.encode() else { assert false }
+    let .Some(b) = SceneBuild.decode(bytes, mut ids) else { assert false }
+    assert b.pump(120) == .Pending && b.position() == 120
+    assert b.pump(1) == .Rejected && b.position() == 120
+    assert b.pump(DEMO_TICKS) == .Rejected && b.position() == 120
+    assert SceneBuild.finish(move b) is .None
+    assert paused_lift(r) == .Some(before)
+}
+
+test "a shorter retry cannot publish with an edit beyond the fall" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 4) else { assert false }
+    recipe.edits.push(Edit { at: 119, change: .Spawn(deck(87, -102, -100, -102, -100, 0)) })
+    let .Some(r) = SceneRun.play(move recipe, mut ids) else { assert false }
+    assert r.seek(120, mut ids)
+    let .Some(before) = paused_lift(r) else { assert false }
+    let .Some(b) = r.prepare_retry(3, mut ids) else { assert false }
+    assert b.pump(91) == .Pending && b.position() == 91
+    assert b.pump(1) == .Rejected && b.position() == 92
+    assert b.pump(1) == .Rejected && b.position() == 92
+    assert SceneBuild.finish(move b) is .None
+    assert paused_lift(r) == .Some(before)
+}
+
+test "invalid input or too few identities cannot start a build" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(r) = SceneRun.play(move recipe, mut ids) else { assert false }
+    assert r.seek(13, mut ids)
+    let .Some(before) = paused_lift(r) else { assert false }
+    assert r.prepare_retry(9, mut ids) is .None
+    assert SceneBuild.decode(b"GSCN", mut ids) is .None
+    let invalid = r.recipe.clone()
+    invalid.grace = 9
+    assert SceneBuild.begin(move invalid, mut ids) is .None
+    ids.last = std.u64.MAX - 1
+    assert r.prepare_retry(4, mut ids) is .None
+    ids.last = std.u64.MAX
+    assert SceneBuild.decode(before.bytes, mut ids) is .None
+    assert paused_lift(r) == .Some(before)
+}
