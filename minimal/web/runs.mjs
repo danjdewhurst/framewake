@@ -6,6 +6,8 @@ function setupRuns(game, pause, refresh) {
     const live = byId("live"), error = byId("runError")
     const tick = n => `${n} tick${n === 1 ? "" : "s"}`
     const take = byId("take"), trial = byId("trial")
+    const explain = byId("explain"), details = byId("details")
+    const lanes = panel.querySelector(".lanes"), scope = panel.querySelector(".scope")
     let report, source, cursor = 0, imported = false, request = 0, liveTick = 0
     let seekFailed = false
 
@@ -18,6 +20,8 @@ function setupRuns(game, pause, refresh) {
         else if (at.valueAsNumber !== cursor) reason = "Press Enter to preview this boundary."
         else if (!game.canTake(cursor)) reason = "Step back to a playable boundary."
         take.disabled = !!reason || !byId("runBusy").hidden
+        explain.disabled = byId("comparison").hidden || !byId("runBusy").hidden ||
+            details.hidden && (seekFailed || !at.validity.valid || at.valueAsNumber !== cursor)
         byId("takeHint").textContent = reason || "Try the replay and keep your live flight."
     }
 
@@ -44,6 +48,11 @@ function setupRuns(game, pause, refresh) {
         }
         return pair
     }
+    const lights = state => {
+        const lamps = [1, 2, 3].filter(i => state.lit & (1 << (i - 1)))
+        return lamps.length ? "Lit " + lamps.join(" · ") : "None lit"
+    }
+    const direction = input => ["left", "right", "up", "down"].filter(key => input[key]).join(" + ") || "still"
     function showSide(side, state, input) {
         const lane = byId(side)
         const canvas = lane.querySelector("canvas")
@@ -58,11 +67,48 @@ function setupRuns(game, pause, refresh) {
         spare[side].hidden = false
         canvas.replaceWith(spare[side])
         spare[side] = canvas
-        const lamps = [1, 2, 3].filter(i => state.lit & (1 << (i - 1)))
-        text("lamplight", lamps.length ? "Lit " + lamps.join(" · ") : "None lit")
+        text("lamplight", lights(state))
         text("position", `X ${state.x}   Y ${state.y}`)
-        const directions = input && ["left", "right", "up", "down"].filter(key => input[key])
-        text("direction", input ? "Next · " + (directions.join(" + ") || "still") : "End of run")
+        text("direction", input ? "Next · " + direction(input) : "End of run")
+    }
+    function showDetails(visible) {
+        if (visible) {
+            const e = game.explain(cursor)
+            const point = p => `(${p.x},\u00a0${p.y})`
+            const path = (a, b) => a ? point(a) + " → " + point(b) : point(b)
+            byId("stepTitle").textContent = cursor ? `Step ${cursor - 1} → ${cursor}` : "Starting positions"
+            byId("incoming").textContent = e.input ? "Input · " + direction(e.input) : "No input yet"
+            byId("pastLabel").textContent = imported ? "Original" : "Live run"
+            byId("pastPath").textContent = path(e.original_before, e.original)
+            byId("pastLights").textContent = lights(e.original)
+            byId("nowPath").textContent = e.replay ? path(e.replay_before, e.replay) : "Ended at " + report.replay_end
+            byId("nowLights").textContent = e.replay ? lights(e.replay) : "Unpaired"
+            const step = e.step, checks = byId("checks"), body = checks.tBodies[0]
+            body.replaceChildren()
+            checks.hidden = !step
+            byId("motion").textContent = step ?
+                `Requested ${point(step.requested)} · After bounds ${point(step.clamped)}` :
+                cursor ? "No replay step at this boundary." : "Movement and lantern checks start on the first step."
+            if (step) for (const check of step.lamps) {
+                const row = body.insertRow()
+                const lit = e.replay.lit & (1 << check.id)
+                row.classList.toggle("justLit", check.lit_this_step)
+                row.insertCell().textContent = check.id + 1
+                row.insertCell().textContent = point(check.centre)
+                row.insertCell().textContent = check.distance_squared
+                row.insertCell().textContent = check.threshold_squared
+                row.insertCell().textContent = check.lit_this_step ? "Lit now" : lit ? "Lit" : "Dark"
+                if (check.position) {
+                    const cell = body.insertRow().insertCell()
+                    cell.colSpan = 5
+                    cell.textContent = "Checked from " + point(check.position)
+                }
+            }
+        }
+        details.hidden = byId("explainScope").hidden = !visible
+        lanes.hidden = scope.hidden = visible
+        explain.setAttribute("aria-expanded", visible)
+        explain.textContent = visible ? "Show views" : "Step details"
     }
     function show(pair) {
         const i = cursor = pair.boundary
@@ -78,11 +124,20 @@ function setupRuns(game, pause, refresh) {
                 pair.original.x !== pair.replay.x || pair.original.y !== pair.replay.y)
             for (const el of panel.querySelectorAll("." + name)) el.classList.toggle("changed", !!differs)
         }
+        if (!details.hidden) updateDetails()
+    }
+    function updateDetails() {
+        try { showDetails(true) }
+        catch (e) {
+            showDetails(false)
+            problem(e)
+        }
     }
     function seek(i) {
         try {
-            show(prepare(i))
+            const pair = prepare(i)
             error.hidden = true
+            show(pair)
         } catch (e) {
             range.value = at.value = cursor
             seekFailed = true
@@ -128,6 +183,7 @@ function setupRuns(game, pause, refresh) {
         range.max = at.max = byId("end").textContent = report.original_end
         range.disabled = report.original_end === 0
         byId("comparison").hidden = false
+        showDetails(false)
         error.hidden = true
         show(pair)
     }
@@ -162,7 +218,10 @@ function setupRuns(game, pause, refresh) {
         const active = game.inTrial()
         const current = game.state()
         error.hidden = true
+        // Returning from a trial must expose the two downloads again.
+        showDetails(false)
         trial.hidden = !active
+        explain.hidden = active
         panel.classList.toggle("trying", active)
         panel.querySelector(".fileBar").hidden = active
         byId("runTitle").querySelector("span").textContent = active ? "Trial flight" : "Flight log"
@@ -177,11 +236,17 @@ function setupRuns(game, pause, refresh) {
             live.textContent = "Live · " + tick(liveTick)
             if (imported) byId("comparison").hidden = false
             else reviewLive()
+            offerTrial()
         }
         panel.showModal()
         panel.scrollTop = 0
     }
     byId("closeRuns").onclick = () => panel.close()
+    explain.onclick = () => {
+        if (details.hidden) updateDetails()
+        else showDetails(false)
+        offerTrial()
+    }
     function switchFlight(action) {
         try { action() }
         catch (e) { problem(e); return }

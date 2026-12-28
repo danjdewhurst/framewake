@@ -229,6 +229,32 @@ body:has(#recorder[open]) { overflow: hidden }
 }
 #runTitle { margin: 0; font-size: clamp(1.2rem, 4vw, 1.5rem); letter-spacing: -.02em }
 #runTitle svg { width: 25px; height: 22px }
+#explain { margin-left: auto; color: #a5f6df; border-color: #648a91 }
+#details {
+    background: #1e183b;
+    border: 1px solid #544376;
+    border-radius: 11px;
+    padding: 14px 18px;
+}
+.stepHead, .outcomes { display: flex; align-items: center; gap: 12px }
+.stepHead { justify-content: space-between; flex-wrap: wrap; gap: 4px }
+.stepHead h3 { margin: 0; font-size: 1.05rem }
+#incoming { color: #a5f6df; font-size: .91rem }
+.outcomes { margin-block: 12px; align-items: stretch }
+.outcomes div { flex: 1; background: #352857; border-radius: 7px; padding: 9px 12px }
+.outcomes div + div { background: #203749 }
+.outcomes h4 { color: #d2bdff; margin: 0 0 3px }
+.outcomes div + div h4 { color: #8ff3d6 }
+#pastLights, #nowLights, #motion, #checks { font-size: .9rem }
+#motion { color: #ded4f4 }
+#checks { border-collapse: collapse; width: 100%; text-align: right }
+#checks caption { color: #9bf3d8; margin: 14px 0 5px; text-align: left; font-weight: 650 }
+#checks th { color: #c6b9e0; font-size: .83rem; font-weight: 500 }
+#checks th, #checks td { padding: 4px; border-bottom: 1px solid #41335c }
+#checks tr > :first-child { text-align: left }
+#checks .justLit { color: #ffdb87; background: #543150; font-weight: 700 }
+#checks td:last-child { padding-left: 7px }
+#checks td[colspan] { color: #d0c3ea; font-size: .95em }
 #recorder button { padding: 0 13px; font-size: .93rem }
 #recorder button:has(svg) { padding: 0 }
 #recorder button[aria-pressed=true] { color: #92ffdf; border-color: #73c4bb }
@@ -299,6 +325,15 @@ body:has(#recorder[open]) { overflow: hidden }
 .scope { text-align: center; margin-top: 14px; font-size: .84rem }
 @media (max-width: 500px) {
     #recorder { width: calc(100% - 16px); max-height: calc(100dvh - 16px); padding: 13px }
+    .runHead { gap: 6px }
+    #recorder #explain { padding-inline: 6px }
+    #details { padding: 10px }
+    .stepHead h3 { font-size: .96rem }
+    .outcomes { gap: 6px; margin-block: 9px }
+    .outcomes div { padding: 7px; font-size: .83rem }
+    #pastLights, #nowLights, #motion, #incoming { font-size: .81rem }
+    #checks, #checks th { font-size: .76rem }
+    #checks th, #checks td { padding: 5px 2px }
     #recorder button { padding: 0 9px; font-size: .85rem }
     .lanes { gap: 10px }
     .position, .direction, #interval { font-size: .81rem }
@@ -310,6 +345,13 @@ body:has(#recorder[open]) { overflow: hidden }
     #takeHint { font-size: .81rem }
     .flightRow h3 { font-size: .92rem }
     #recorder .decide button { padding: 0 5px }
+}
+@media (max-width: 355px) {
+    #details { padding: 8px 6px }
+    #checks th:first-child { font-size: 0 }
+    #checks th:first-child::before { content: "#"; font-size: .8rem }
+    #checks td:last-child { padding-left: 8px }
+    #runTitle svg { display: none }
 }
 @media (min-width: 660px) and (max-height: 520px) {
     #recorder[open]:not(.trying) {
@@ -323,7 +365,15 @@ body:has(#recorder[open]) { overflow: hidden }
     }
     #comparison { display: contents }
     .runHead, #runBusy, #runError, .fileBar, .finding, .seek, .boundary, .launch { grid-column: 1; margin: 0 }
-    .lanes { grid-column: 2; grid-row: 1 / span 5; gap: 12px }
+    .lanes, #details { grid-column: 2; grid-row: 1 / span 5; gap: 12px }
+    #details { padding: 10px; font-size: .86rem }
+    #checks, #checks th, #motion, #incoming { font-size: .8rem }
+    .outcomes { margin-block: 8px }
+    .outcomes div { padding: 5px 8px }
+    #checks caption { margin-top: 8px }
+    #recorder #explain { padding-inline: 6px }
+    .runHead { gap: 5px }
+    #runTitle svg { display: none }
     .scope { grid-column: 2; grid-row: 6; margin: 0 }
     #recorder button { padding-inline: 8px; font-size: .85rem }
     #recorder #jump { max-width: 80px; line-height: 1.15 }
