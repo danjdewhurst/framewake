@@ -395,7 +395,7 @@ PY
     cmp target/mote.wasm "$tmp/site/target/mote.wasm"
     node web/build.mjs
     cmp target/mote.html "$out/mote.html"
-    TMPDIR="$tmp" node web/parity.mjs
+    TMPDIR="$tmp" node web/parity.mjs "$out/far-lantern.mote"
     blood build demo.main --release -o "$tmp/demo"
     blood build moteplay.main --release -o "$tmp/moteplay"
     timeout 15 "$tmp/demo" | grep -Fx 'All lamps lit at tick 124. Replay from tick 120 matched the final state.'

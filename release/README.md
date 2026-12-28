@@ -130,7 +130,9 @@ project checks every demo state and RGBA frame against native output.
 The unchanged demo replays `far-lantern.mote`. Only boundary 124 differs
 in the shared interval from 0 through 124. The saved `lit` mask is 3 and
 the replay wins with 7. The saved flight wins with 7 at tick 126, leaving
-two unpaired boundaries. A separate copy of the generated project must
+two unpaired boundaries. The native and WebAssembly reports must agree,
+including the inspected states at boundaries 124, 125 and 126. A
+separate copy of the generated project must
 reproduce the download byte for byte after the two edits.
 
 The verifier compiles all three generated projects to WebAssembly and compares
