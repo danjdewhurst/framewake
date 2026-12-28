@@ -1,0 +1,71 @@
+namespace framewake
+
+/// A box at the entity's position. Each mask must accept the other layer.
+@derive(Copy, Eq)
+pub struct Sensor {
+    pub size: Vec2
+    pub layer: u32 = 1
+    pub mask: u32 = std.u32.MAX
+}
+
+@derive(Copy, Eq)
+pub struct SensorPair { pub a: Entity, pub b: Entity }
+
+@derive(Copy)
+priv struct SensorBody { id: Entity, box: Solid, velocity: Vec2, layer: u32, mask: u32 }
+
+pub struct SensorPairs {
+    priv capacity: u64
+    priv limit: u64
+    priv bodies: Vec<SensorBody>
+    priv result: Vec<SensorPair>
+    priv scratch: Vec<SensorPair>
+}
+
+pub fn SensorPairs.new(w: World, max_pairs: u64) -> SensorPairs {
+    SensorPairs {
+        capacity: w.capacity(), limit: max_pairs
+        bodies: Vec.with_capacity(w.capacity())
+        result: Vec.with_capacity(max_pairs)
+        scratch: Vec.with_capacity(max_pairs)
+    }
+}
+
+/// Last complete scan in increasing (a.slot, b.slot) order, with a.slot < b.slot.
+pub fn SensorPairs.pairs(q: SensorPairs) -> [SensorPair] { q.result.view_of() }
+
+/// Predict the next step without changing the world. A capacity mismatch,
+/// invalid live size or excess pair leaves the previous result intact.
+pub fn SensorPairs.scan(mut q: SensorPairs, w: World, sensors: Components<Sensor>) -> bool {
+    if w.capacity() != q.capacity || sensors.entries.len() != q.capacity { return false }
+
+    // Resolve each live handle once, in slot order, before testing pairs.
+    q.bodies.clear()
+    for cell in sensors.entries {
+        let .Some(entry) = cell else { continue }
+        let id = entry.0
+        let .Some(loc) = w.locate(id) else { continue }
+        let sensor = entry.1
+        if sensor.size.x <= 0 || sensor.size.y <= 0 { return false }
+        let velocity = if loc.moving { w.moving[loc.row].velocity } else { Vec2 {} }
+        q.bodies.push(SensorBody {
+            id, box: Solid { position: w.position_at(loc), size: sensor.size }
+            velocity, layer: sensor.layer, mask: sensor.mask
+        })
+    }
+
+    q.scratch.clear()
+    for i in 0..q.bodies.len() {
+        let a = q.bodies[i]
+        for j in (i + 1)..q.bodies.len() {
+            let b = q.bodies[j]
+            if (a.mask & b.layer) == 0 || (b.mask & a.layer) == 0 { continue }
+            if swept_overlap(a.box, a.velocity, b.box, b.velocity) == .Some(true) {
+                if q.scratch.len() == q.limit { return false }
+                q.scratch.push(SensorPair { a: a.id, b: b.id })
+            }
+        }
+    }
+    std.mem.swap(mut q.result, mut q.scratch)
+    true
+}
