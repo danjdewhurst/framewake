@@ -32,11 +32,13 @@ wake explain "$tmp/fall.json" 38 >"$tmp/report"
 grep -Fq '"outcome":"Outcome.Fell"' "$tmp/report"
 
 wake compare "$tmp/fall.json" "$scene" >"$tmp/report"
-grep -Fq '"first_difference":{"boundary":30,"field":"Field.PositionY","slot":0}' "$tmp/report"
+cmp "$tmp/report" - <<'JSON'
+{"first":0,"common_through":39,"compared_through":30,"first_difference":{"boundary":30,"field":"Field.PositionY","slot":0},"unmatched_a":0,"unmatched_b":302}
+JSON
 wake compare-all "$tmp/fall.json" "$scene" >"$tmp/report"
-grep -Fq '"common_through":39,"compared_through":39' "$tmp/report"
-grep -Fq '"first_difference":{"boundary":28,"field":"SampleField.Grace","slot":null}' "$tmp/report"
-grep -Fq '"last_difference":39,"different_boundaries":12,"unmatched_a":0,"unmatched_b":302' "$tmp/report"
+cmp "$tmp/report" - <<'JSON'
+{"first":0,"common_through":39,"compared_through":39,"first_difference":{"boundary":28,"field":"SampleField.Grace","slot":null},"last_difference":39,"different_boundaries":12,"unmatched_a":0,"unmatched_b":302}
+JSON
 
 reject_report() {
     status=0
