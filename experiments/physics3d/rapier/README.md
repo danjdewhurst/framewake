@@ -1,6 +1,11 @@
-# Rapier 3D probe
+# Rapier 3D in offline Chrome and Node
 
 **Reject this JS binding for authoritative simulation.** The published Wasm build replayed this fixture across both JS hosts and both Blood build modes. On both hosts, after removing ID 201 at tick 450 and spawning ID 202 at 451, `getRigidBody(oldHandle)` returned 202 despite different handles (`alias: true`). The [JS lookup](https://github.com/dimforge/rapier/blob/v0.36.0/bindings/typescript/src.ts/coarena.ts#L60-L70) indexes only the slot. Keep stable IDs outside Rapier and compare full handles before use. No engine integration.
+
+The [native C probe](native/README.md) builds Rapier 0.36.0+c.0 from the
+same revision. It produced 584 events against 612 here. These are separate
+replay domains. Use only checkpoints created by the same binding and
+build.
 
 ## What ran
 
@@ -30,7 +35,7 @@ The 25,607,388-byte original trace, 14,356-byte fork and 492,766–495,218-byte 
 
 [Rapier v0.36.0](https://github.com/dimforge/rapier/tree/b716d375efc0201003f0cd9ef7168eee0b62c177) matches [npm 0.21.0 gitHead](https://registry.npmjs.org/@dimforge%2frapier3d-deterministic/0.21.0). Its [generator](https://github.com/dimforge/rapier/blob/v0.36.0/bindings/typescript/builds/prepare_builds/src/main.rs#L51-L65) selects enhanced-determinism for this package. We checked registry integrity and source configuration without rebuilding Wasm. Preserve [input and insertion order](https://rapier.rs/docs/user_guides/javascript/determinism/).
 
-[C 0.36.0+c.0](https://github.com/dimforge/rapier/blob/v0.36.0/bindings/c/VERSION) is a source version. [0.36.1+c.0](https://github.com/dimforge/rapier/blob/v0.36.1/bindings/c/VERSION) also exists. The [FFI manifest](https://github.com/dimforge/rapier/blob/v0.36.0/bindings/c/rapier3d-ffi/Cargo.toml) disables publication, defaults to dim3/f32 and requires opt-in `-DRAPIER_FEATURES=enhanced-determinism`. No [GitHub release](https://github.com/dimforge/rapier/releases) or crates.io rapier3d-ffi package found on 2026-12-28. The [C build](https://github.com/dimforge/rapier/blob/v0.36.0/bindings/c/README.md) uses the source workspace and its build script, outside this published-package-only probe.
+[C 0.36.0+c.0](https://github.com/dimforge/rapier/blob/v0.36.0/bindings/c/VERSION) is a source version. [0.36.1+c.0](https://github.com/dimforge/rapier/blob/v0.36.1/bindings/c/VERSION) also exists. The [FFI manifest](https://github.com/dimforge/rapier/blob/v0.36.0/bindings/c/rapier3d-ffi/Cargo.toml) disables publication, defaults to dim3/f32 and requires opt-in `-DRAPIER_FEATURES=enhanced-determinism`. No [GitHub release](https://github.com/dimforge/rapier/releases) or crates.io rapier3d-ffi package found on 2026-12-28. The [native preparation script](prepare-native.sh) sets the feature directly in Cargo.
 
 [Apache-2.0](https://github.com/dimforge/rapier/blob/v0.36.0/LICENSE) covers both bindings. No third-party files shipped here. Before distributing a bundle, include the licence, preserve applicable notices, mark changes to the Wasm loader and check bundled dependency licences and NOTICE obligations.
 
