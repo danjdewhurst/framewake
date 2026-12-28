@@ -46,9 +46,10 @@ before resuming a drained track. It pauses and clears SDL and discards
 pending and active cues. Samples already sent to hardware cannot be recalled.
 
 Playback normally starts after three blocks. A first batch of three or
-four ticks gets enough leading silence to reach five blocks for slow hosts.
-Short takes start immediately when stopped. The device holds at most six
-blocks (100 ms). If a batch would exceed that limit, discard old device
+four ticks gets two blocks of leading silence for slow hosts.
+Short takes start immediately when stopped. Allow six blocks plus one
+512-frame device read (5,312 frames, about 111 ms) in the queue.
+If a batch would exceed that limit, discard old device
 audio and queue the entire new batch at its current voice positions.
 A stall can cause a gap. The simulation clock and inputs are unchanged.
 

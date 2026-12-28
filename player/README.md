@@ -14,7 +14,7 @@ The window starts at 960×540 and scales the 480×270 RGBA frame by whole number
 
 The live clock uses SDL monotonic milliseconds. It spends up to four 60 Hz ticks per poll and retains remaining debt. Controls apply to the next unprocessed tick. Multiple Space taps before a tick count once. A pause excludes the paused interval and preserves existing clock debt.
 
-SDL queues 48 kHz signed 16-bit stereo. Startup continues silently if the audio driver or device is unavailable. If an audio queue write fails, the player reports it once on standard error and continues play and recording without sound. Each completed tick supplies 800 stereo frames. If a catch-up batch would put more than six blocks in the device queue, the player clears stale audio and queues the whole new batch. A pause, focus change or restart clears queued audio and active effects.
+SDL queues 48 kHz signed 16-bit stereo. Startup continues silently if the audio driver or device is unavailable. If an audio queue write fails, the player reports it once on standard error and continues play and recording without sound. Each completed tick supplies 800 stereo frames. If a catch-up batch would exceed the [device queue limit](../desktop/README.md#tick-based-playback), the player clears stale audio and queues the whole new batch. A pause, focus change or restart clears queued audio and active effects.
 
 The demo and replay hold the final frame for at least 750 ms while the last effect plays. They wait up to three seconds for a stalled device. Pausing a replay at the end keeps the window open until you resume, restart or quit.
 

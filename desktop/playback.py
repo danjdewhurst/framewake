@@ -32,6 +32,12 @@ def build(folder):
                        cwd=folder, check=True, timeout=120)
 
 
+def samples(data):
+    with wave.open(io.BytesIO(data)) as wav:
+        assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 2, 2)
+        return wav.readframes(wav.getnframes())
+
+
 def exported(folder, game):
     def command(*args):
         return subprocess.check_output(args, cwd=folder, timeout=10)
@@ -46,14 +52,26 @@ def exported(folder, game):
         data = command("./post.bin", "audio", "edited")
     else:
         data = command("./wake.bin", "audio", "route")
-    with wave.open(io.BytesIO(data)) as wav:
-        assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 2, 2)
-        return wav.readframes(wav.getnframes())
+    return samples(data)
+
+
+def busy_route(folder):
+    def post(*args):
+        return subprocess.check_output(["./post.bin", *args], cwd=folder, timeout=10)
+
+    # Jump every other tick and collect a stamp every tick. At tick 6,
+    # four jump effects and five stamp effects overlap.
+    tiles = [str(n) for x in range(4, 14) for n in (x, 9, 5, x, 10, 1)]
+    (folder / "flat").write_bytes(post("paint", "original", *tiles))
+    (folder / "keys").write_bytes(b"62" * 5)
+    (folder / "base").write_bytes(post("route", "flat", "keys"))
+    (folder / "busy").write_bytes(post("tune", "base", "gravity", "16", "speed", "16", "jump_speed", "1"))
+    return samples(post("audio", "busy"))
 
 
 def check(folder, game):
-    def run(hz, *args, events="", **flags):
-        env = {"HZ": str(hz), "EVENTS": events, **flags}
+    def run(hz, *args, events="", phase=0, pull=0, **flags):
+        env = {"HZ": str(hz), "EVENTS": events, "PHASE": str(phase), "PULL": str(pull), **flags}
         proc = subprocess.run(["./" + game + ".bin", *args], cwd=folder, env=env,
                               capture_output=True, timeout=10, check=True)
         pcm = (folder / "device.pcm").read_bytes()
@@ -61,7 +79,7 @@ def check(folder, game):
         peak, gaps, remaining = map(int, stats.groups())
         clears = [(int(at), int(blocks)) for at, blocks in
                   re.findall(rb"clear (\d+) (\d+)", proc.stderr)]
-        assert peak <= 4800 and gaps == 0, stats.group()
+        assert peak <= 4800 + 512 and gaps == 0, (game, hz, phase, pull, stats.group())
         if not events and not flags:
             assert remaining == 0 and clears == [(0, 0)]
         if "FAIL_WRITE" in flags:
@@ -85,9 +103,15 @@ def check(folder, game):
     assert offline.ljust(size, b"\0") == reference.ljust(size, b"\0")
     assert not any(reference[:first*BLOCK]) and any(reference[first*BLOCK:(first+1)*BLOCK])
     assert any(reference[(ticks-1)*BLOCK:ticks*BLOCK]) and any(reference[-2*BLOCK:])
-    for hz in (30, 144, 15):
-        result, pcm, _ = run(hz, *args)
-        # At 15 Hz the first batch is three ticks. Two quiet blocks prime SDL.
+    if game == "postplay":
+        busy = busy_route(folder)
+        result, pcm, _ = run(60, "--route", "busy", events="60:41,")
+        assert b"boundary 10, stamps 10/" in result, result
+        assert pcm == busy.ljust(len(pcm), b"\0"), "overlapping jumps and stamps"
+    # At 15 Hz the first batch can be three or four ticks. Change the
+    # callback phase independently of the host's millisecond rounding.
+    for hz, phase, pull in [(30, 0, 0), (144, 0, 0), (15, 0, 0), (15, 7, 0), (15, 14, 383)]:
+        result, pcm, _ = run(hz, *args, phase=phase, pull=pull)
         lead = 2 * BLOCK if hz == 15 else 0
         assert result == summary and pcm == bytes(lead) + reference
     for flags in ({"SILENT": "1"}, {"FAIL_WRITE": "1"}):

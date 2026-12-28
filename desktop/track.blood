@@ -1,6 +1,9 @@
 namespace desktop
 
 priv const BLOCK_BYTES: u32 = 3200
+// SDL reads 512 stereo frames at a time. A callback can be just about to
+// start when a game batch arrives, leaving one extra pull in the queue.
+priv const QUEUE_BYTES: u32 = 6 * BLOCK_BYTES + 512 * 4
 priv const BATCH: u32 = 4
 
 /// A single 60 Hz timeline. The clip bank must outlive playback.
@@ -60,16 +63,17 @@ pub fn Track.pump(mut t: Track, stopped: bool) -> bool needs { Host } {
     let bytes = Host.queued()
     // A slow device may fall behind. Keep the complete newest batch and
     // the voices at their current positions, dropping stale device PCM.
-    if bytes > (6 - t.ready) * BLOCK_BYTES {
+    if bytes > QUEUE_BYTES - t.ready * BLOCK_BYTES {
         t.flush()
         bytes = 0
     }
     // Usually we start with three real blocks, enough for a 30 Hz
     // presentation interval plus a 512-frame device pull. If the first
-    // batch already took three or four ticks, allow for a 15 Hz host.
+    // batch took three or four ticks, cover a 15 Hz host. A 67 ms first
+    // frame gives four ticks but the next 66 ms can give only three.
     if !t.started && bytes == 0 && t.ready >= 3 && !stopped {
         std.slice.fill(mut t.block, 0)
-        for _ in t.ready..5 {
+        for _ in 0..2 {
             if Host.queue(t.block) != 0 { t.reset(); return false }
             bytes += BLOCK_BYTES
         }

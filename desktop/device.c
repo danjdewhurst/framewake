@@ -4,16 +4,18 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-static unsigned hz, frame, queued, peak, blocks, gaps;
+static unsigned hz, frame, queued, peak, blocks, gaps, phase, pull;
 static int paused = 1, starved;
 static const char *events;
 static FILE *pcm;
 
 int fw_open(const char *title, int w, int h) {
     hz = (unsigned)atoi(getenv("HZ"));
+    phase = (unsigned)atoi(getenv("PHASE"));
+    pull = (unsigned)atoi(getenv("PULL"));
     events = getenv("EVENTS");
     pcm = fopen("device.pcm", "wb");
-    assert(pcm && hz && title && w && h);
+    assert(pcm && hz && phase < hz && pull < 512 && title && w && h);
     return !getenv("SILENT");
 }
 
@@ -22,15 +24,17 @@ void fw_close(void) {
     fprintf(stderr, "peak %u gaps %u remaining %u\n", peak, gaps, queued);
 }
 
-uint64_t fw_now(void) { return frame * 1000 / hz; }
+uint64_t fw_now(void) { return (frame * 1000 + phase) / hz; }
+
+static unsigned callbacks(void) { return ((unsigned)fw_now() * 48 + pull) / 512; }
 
 void fw_delay(unsigned ms) {
     // Drain in whole SDL callbacks. Count a gap only if more writes follow.
-    unsigned before = (unsigned)fw_now() * 48 / 512;
+    unsigned before = callbacks();
     ++frame;
     assert(ms && frame < 10000);
     if (paused || getenv("STALL")) return;
-    unsigned frames = ((unsigned)fw_now() * 48 / 512 - before) * 512;
+    unsigned frames = (callbacks() - before) * 512;
     if (frames > queued) starved = 1;
     queued = frames >= queued ? 0 : queued - frames;
 }

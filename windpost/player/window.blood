@@ -82,7 +82,7 @@ fn window(mut p: Player) -> bool needs { desktop.Host, std.sys.Stdio } {
     let audio = device == 1
     if smoke && !audio { return false }
     let clips = postscene.clips()
-    let track = desktop.Track.new(clips, 8)
+    let track = desktop.Track.new(clips, postscene.VOICES)
     let scene = postscene.Scene.new()
     let pixels = Vec.filled<u32>((postscene.WIDTH*postscene.HEIGHT).to_u64(), 0)
     let previous = desktop.Host.now()
