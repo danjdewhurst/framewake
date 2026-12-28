@@ -354,7 +354,7 @@ Run `blood run flight.ledges.main --release` to [jump through a ledge](docs/move
 
 [Try a shorter ledge](docs/movement.md#find-the-smallest-ledge-that-catches-the-runner) with `blood run flight.ledges.main --release -- --json 13 12`. The JSON report shows how a single pixel of overlap at boundary 12 lets the runner jump again. Change 13 to 12 to see what happens when the edges only touch.
 
-[Retry a saved jump](docs/movement.md#retry-a-saved-jump) to find out whether a press came one tick early or late. Give the runner one tick of grace after walking off the ledge or buffer a press until landing. Compare the same inputs on the same terrain and keep the original file.
+[Retry a saved jump](docs/movement.md#retry-a-saved-jump) to find out whether a press came one tick early or late. In the [current source build](docs/movement.md#try-the-same-press-with-a-different-rule), choose **13 px**, **Tick 11**, then **Jump rules**. Both runners land together. Only B keeps the press and jumps on tick 12. **Open JSON** checks a saved comparison. **Restore file** brings it back after an edit.
 
 ### Repair a missed jump
 
@@ -414,7 +414,7 @@ The goal is to make a bug in a running game easy to reproduce. If a character fa
 
 [Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. New recordings also describe the movement and lantern settings. They cannot tell us what custom code ran in the old build.
 
-Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. Move one lantern without rebuilding the game to see the lighting check on each side of the experiment. [Ledge lab](#test-a-one-pixel-landing) shows how changing a platform by one pixel changes the next jump. The engine can paint a ledge, undo the edit and save the grid. The next step is to reopen a saved experiment, try a different movement rule and compare the result with the original.
+Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. Move one lantern without rebuilding the game to see the lighting check on each side of the experiment. [Ledge lab](#test-a-one-pixel-landing) shows how changing a platform by one pixel changes the next jump. The engine can paint a ledge, undo the edit and save the grid. Ledge lab can also check a saved experiment and retry the same press with a different jump rule. The next step is to take this check beyond the lab’s fixed course.
 
 ## Contributing
 

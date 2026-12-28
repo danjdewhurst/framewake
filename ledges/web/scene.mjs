@@ -150,7 +150,8 @@ export function shoreView() {
         for (const block of data.floor) pier(c, block)
         const ledge = data.ledge
         const end = (ledge.x + ledge.width) * unit
-        if (b) {
+        const hasLedge = b || data.jump_rule
+        if (hasLedge) {
             const left = ledge.x * unit, line = top + ledge.y * unit
             rect(c, "#163843", left, line, end - left, 8)
             rect(c, "#39ae96", left, line + 3, end - left, 3)
@@ -161,7 +162,7 @@ export function shoreView() {
             rect(c, ink, prev.x * unit + 10, top + prev.y * unit + 16, 5, 5)
             rect(c, color, prev.x * unit + 11, top + prev.y * unit + 17, 3, 3)
         }
-        const onLedge = b && pose.grounded && pose.feet_y === ledge.y
+        const onLedge = hasLedge && pose.grounded && pose.feet_y === ledge.y
         runner(c, x, y, pose, boundary, onLedge)
         if (inspect) {
             for (let i = x - 16 * unit; i < x + 20 * unit; i += unit)

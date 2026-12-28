@@ -149,6 +149,84 @@ def inspect(page, native):
     expect(find("#width")).to_have_value("13")
 
 
+def retry(page, native):
+    find = page.locator
+
+    def load(name, data):
+        with page.expect_file_chooser() as picker:
+            find("#open").click()
+        picker.value.set_files({"name": name, "mimeType": "application/json", "buffer": data})
+
+    def saved(name):
+        with page.expect_download() as event:
+            find("#save").click()
+        assert event.value.suggested_filename == name
+        return event.value.path()
+
+    late = check_output([native, "--json", "13", "13"], timeout=5)
+    load("late.json", late)
+    expect(find("#opened")).to_be_visible()
+    expect(find("#restore")).to_be_disabled()
+    original = saved("ledges-13-13.json")
+    assert original.read_bytes() == late
+    find("#rules").press("Enter")
+    expect(find("#grace")).to_have_attribute("aria-pressed", "true")
+    expect(find("#when")).to_have_text("13")
+    expect(find("#result")).to_have_text("B jumps after leaving the ledge")
+    expect(find("#original .decision")).to_have_text("Miss")
+    expect(find("#trial .decision")).to_have_text("Jump")
+    find("#inspect").click()
+    expect(find("#outgoing tr").filter(has_text="Grace left").locator("td")).to_have_text(["0", "1"])
+    expect(find("#outgoing tr").filter(has_text="Support").locator("td")).to_have_text(["unsupported", "grace"])
+    grace = saved("ledges-13-13-grace-1.json")
+    assert grace.read_bytes() == check_output([native, "--retry", original, "grace", "1"], timeout=5)
+    find("#restore").click()
+    expect(find("#terrain")).to_have_attribute("aria-pressed", "true")
+    assert saved("ledges-13-13.json").read_bytes() == late
+    load("retry.json", grace.read_bytes())
+    expect(find("#grace")).to_be_visible()
+    find("#buffer").click()
+    find("#ticks").press("End")
+    expect(find("#ticksValue")).to_have_text("6")
+    changed = saved("ledges-13-13-buffer-6.json").read_bytes()
+    assert changed == check_output([native, "--retry", original, "buffer", "6"], timeout=5)
+    # A failed file read must preserve the edit and the last good file.
+    find("#boundary").press("Home")
+    damaged = late.replace(b'"feet_y":', b'"feet_y":1', 1)
+    assert damaged != late
+    for bad in [damaged, b" " * 16385]:
+        load("bad.json", bad)
+        expect(find("#error")).to_contain_text("Could not verify")
+        expect(find("#when")).to_have_text("0")
+        assert saved("ledges-13-13-buffer-6.json").read_bytes() == changed
+        expect(find("#error")).to_be_hidden()
+    find("#restore").click()
+    assert saved("ledges-13-13-grace-1.json").read_bytes() == grace.read_bytes()
+    find("#ticks").press("Home")
+    expect(find("#first")).to_be_disabled()
+    expect(find("#result")).to_have_text("All 23 poses match")
+
+    # Finish a pending read after reset. Neither run nor file may come back.
+    page.evaluate("""() => {
+        const read = File.prototype.arrayBuffer
+        File.prototype.arrayBuffer = async function () {
+            File.prototype.arrayBuffer = read
+            const bytes = await read.call(this)
+            return new Promise(resolve => {
+                window.completeRead = () => resolve(bytes)
+                document.body.dataset.pendingRead = "yes"
+            })
+        }
+    }""")
+    load("slow.json", late)
+    expect(find("body")).to_have_attribute("data-pending-read", "yes")
+    find("#reset").click()
+    page.evaluate("window.completeRead()")
+    expect(find("#opened")).to_be_hidden()
+    expect(find("#press")).to_have_value("12")
+    expect(find("#result")).to_have_text("Only B can jump")
+
+
 def drag(page, selector, target):
     # Use real touch input on the native range control, including thumb travel.
     el = page.locator(selector)
@@ -190,6 +268,28 @@ def touch(page, native):
     find("footer").scroll_into_view_if_needed()
     expect(find("footer")).to_be_in_viewport()
     layout(page)
+    find("#rules").tap()
+    expect(find("#buffer")).to_have_attribute("aria-pressed", "true")
+    # With only 12 pixels, a stored press changes one counter but cannot launch.
+    expect(find("#result")).to_have_text("B keeps the press")
+    expect(find("#trial .decision")).to_have_text("Right")
+    find("#next").tap()
+    expect(find("#result")).to_have_text("The runs match again")
+    find("#terrain").tap()
+    find('[data-width="13"]').tap()
+    find("#rules").tap()
+    expect(find("#result")).to_have_text("B uses the buffered press")
+    expect(find("#original .overlap")).to_have_text("1 px")
+    expect(find("#trial .decision")).to_have_text("Jump")
+    expect(find("#outgoing tr").filter(has_text="Buffered").locator("td")).to_have_text(["0", "1"])
+    find("#prev").tap()
+    expect(find("#trial .decision")).to_have_text("Queued")
+    drag(page, "#ticks", 3)
+    find("#first").tap()
+    expect(find("#when")).to_have_text("12")
+    layout(page)
+    find("#terrain").tap()
+    expect(find("#press")).to_have_value("11")
     find("#reset").tap()
     drag(page, "#width", 21)
     drag(page, "#press", 15)
@@ -222,6 +322,7 @@ def main():
                 touch(page, native)
             else:
                 inspect(page, native)
+                retry(page, native)
             page.context.close()
         assert not errors, errors
         page = browser.new_page(offline=True)
@@ -229,7 +330,7 @@ def main():
         page.goto(source)
         expect(page.locator("#boot")).to_contain_text("Could not open")
         expect(page.locator("main")).to_be_hidden()
-        print("Offline ledge controls, contact, JSON, terrain, recovery, keyboard and touch passed in Chrome", browser.version)
+        print("Offline ledge controls, contact, JSON, terrain, jump rules, recovery, keyboard and touch passed in Chrome", browser.version)
         browser.close()
 
 

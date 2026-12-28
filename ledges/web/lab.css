@@ -108,7 +108,18 @@ input[type=range] { display: block; width: 100%; margin: 0; height: 44px; accent
 #marks i { width: 1px; height: 4px; background: #536078 }
 #marks .jump { width: 3px; height: 7px; margin-bottom: -3px; background: var(--amber) }
 .controls, .explanation { padding: 20px 22px }
-.controls { gap: 30px; align-items: start }
+.controls { column-gap: 30px; row-gap: 14px; align-items: start; padding-top: 14px }
+.modes, #opened { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.modes > div { display: flex }
+.modes button, #restore { padding-inline: 12px; font-size: .85rem }
+.modes > div button:first-child { border-radius: 9px 0 0 9px }
+.modes > div button:last-child { border-radius: 0 9px 9px 0; margin-left: -1px }
+.modes button:focus-visible, .modes button[aria-pressed="true"] { position: relative }
+#open, #restore { white-space: nowrap; background: none; color: var(--mint) }
+#opened { border-top: 1px solid #354055; padding-top: 8px }
+#source, .ruleSetting p { color: #bbc7da; font-size: .81rem; line-height: 1.42 }
+.ruleSetting p { margin-top: 6px }
+.ruleSetting input { margin-top: 4px }
 .setting { font-size: .94rem; font-weight: 680; flex-wrap: wrap; gap: 5px }
 output { font-weight: 680; color: var(--mint) }
 .presets { gap: 5px; margin-top: 4px }
@@ -140,7 +151,7 @@ footer { text-align: center; margin-top: 18px; font-size: .82rem; color: var(--s
     #boxes span { display: none }
     .experiment { grid-template-columns: minmax(436px, 1.15fr) minmax(0, 1fr) }
     .transport, .scrub { gap: 12px }
-    .controls { gap: 16px }
+    .controls { column-gap: 16px }
     .controls, .explanation { padding: 15px }
     .jumps { gap: 6px }
     .jumps button { padding-inline: 9px }
@@ -154,7 +165,7 @@ footer { text-align: center; margin-top: 18px; font-size: .82rem; color: var(--s
     .transport { margin-block: 12px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 7px 16px; padding: 12px }
     .jumps { grid-column: 1 / -1 }
     .jumps button:not(#boxes) { flex: 1 }
-    .controls { gap: 24px }
+    .controls { column-gap: 24px }
     .scrub { gap: 9px }
     dl div { padding-inline: 11px }
     dd { font-size: .92rem }
@@ -195,7 +206,9 @@ footer { text-align: center; margin-top: 18px; font-size: .82rem; color: var(--s
     .scrub { display: block }
     .scrub label { display: block; text-align: center; margin-bottom: -6px }
     .controls { grid-template-columns: 1fr; gap: 12px }
-    .controls > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(168px, 1.3fr); align-items: center; gap: 0 8px }
+    .modes { gap: 4px }
+    .modes button, #restore { font-size: .8rem; padding-inline: 9px }
+    .terrainSetting { display: grid; grid-template-columns: minmax(0, 1fr) minmax(168px, 1.3fr); align-items: center; gap: 0 8px }
     .setting { grid-column: 1 / -1; font-size: .88rem }
     .presets { margin: 0 }
     .presets button { padding: 0 3px }
@@ -205,6 +218,8 @@ footer { text-align: center; margin-top: 18px; font-size: .82rem; color: var(--s
 @media (max-width: 359px) {
     .brand span, h1::before { display: none }
     .controls { padding-inline: 10px }
+    .modes button { padding-inline: 7px; font-size: .77rem }
+    #open svg { display: none }
     .player { gap: 1px }
     .jumps button { font-size: .81rem }
     .scrub label { font-size: .76rem }

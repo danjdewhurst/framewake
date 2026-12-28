@@ -93,7 +93,7 @@ def build_linux(package, compiler, commit):
                  "sheets.md", "tile-archive.md", "tile-history.md", "tiles.md"):
         text = (Path("docs") / name).read_text().replace("](../", f"]({source}")
         (package / name).write_text(text)
-    for name in ("resize-before.png", "resize-after.png", "ledges-contact.png", "ledges-phone.png"):
+    for name in ("resize-before.png", "resize-after.png", "ledges-contact.png", "ledges-phone.png", "ledges-retry.png"):
         shutil.copyfile(Path("docs") / name, package / name)
     (package / "blood").mkdir()
     for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):

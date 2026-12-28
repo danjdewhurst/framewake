@@ -88,7 +88,10 @@ For a one-pixel landing experiment, open the separate `ledges.html`
 download. It works offline. Switch between 12 px and 13 px at boundary
 12. Choose **Inspect movement** to compare the landing and the next
 jump. **Save map** keeps B’s collision grid. **Save JSON** keeps both
-runs. The [movement guide](../docs/movement.md) explains both steps.
+runs. Use **Open JSON** to check a report. Choose **Jump rules** to
+give B a longer jump window on the same ledge. Choose **Restore file**
+to return to the report you opened. The [movement guide](../docs/movement.md)
+includes an early press and a late one.
 
 To reuse the map, read the [terrain file format](../docs/tile-archive.md).
 The [tile map guide](../docs/tiles.md) explains collision. Use
