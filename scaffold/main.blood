@@ -1,8 +1,8 @@
 namespace scaffold
 
 priv fn usage() -> str {
-    r#"Usage: framewake new DEST
-Create an offline Blood project in a new directory.
+    r#"Usage: framewake new DEST [--template firefly|windpost]
+Create an offline Blood project in a new directory. The default is firefly.
 Choose an unused name under an existing, trusted directory.
 "#
 }
@@ -23,13 +23,16 @@ priv fn help(arg: str) -> bool {
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args_bytes()
     let command = if args.len() > 0 { args[0].to_str() ?? "" } else { "" }
-    let dest = if args.len() == 2 { args[1].to_str() ?? "" } else { "" }
-    let new_help = command == "new" && (dest == "--help" || dest == "-h")
+    let dest = if args.len() >= 2 { args[1].to_str() ?? "" } else { "" }
+    let new_help = args.len() == 2 && command == "new" && (dest == "--help" || dest == "-h")
     if new_help || (args.len() == 1 && help(command)) {
         if (try std.sys.Stdio.write_out(usage())) is .Err(_) { return 2 }
         return 0
     }
-    if args.len() != 2 || command != "new" {
+    let template = if args.len() == 2 { "firefly" }
+        else if args.len() == 4 && (args[2].to_str() ?? "") == "--template" { args[3].to_str() ?? "" }
+        else { "" }
+    if command != "new" || (template != "firefly" && template != "windpost") {
         std.sys.Stdio.eprintln(usage())
         return 1
     }
@@ -46,14 +49,25 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         std.sys.Stdio.eprintln("framewake: cannot create $dest. Choose an unused name under a writable directory.")
         return 1
     }
-    if (try populate(dest)) is .Err(err) {
+    let result = if template == "windpost" { try populate_windpost(dest) } else { try populate_firefly(dest) }
+    if result is .Err(err) {
         std.sys.Stdio.eprintln("framewake: failed to write ${err.path}. Inspect the incomplete project in $dest before retrying.")
         return 1
     }
-    if (try std.sys.Stdio.write_out(r#"Created a Framewake project. Run these commands from the new directory.
+    let message = if template == "windpost" {
+        r#"Created a Windpost project. Check the route in the new directory.
+  blood run post.main --release
+Play on Linux x86-64 with SDL2.
+  blood run postplay.main --release
+See README.md for the offline browser workshop.
+"#
+    } else {
+        r#"Created a Framewake project. Run these commands from the new directory.
   blood run headless.main --release
   blood run play.main --release
-"#)) is .Err(_) {
+"#
+    }
+    if (try std.sys.Stdio.write_out(message)) is .Err(_) {
         std.sys.Stdio.eprintln("framewake: created $dest but could not print the next steps. Read README.md inside the new directory.")
         return 2
     }

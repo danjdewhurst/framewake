@@ -6,20 +6,28 @@ offline. You can use the command-line tools without a display or SDL.
 
 ## Create your own game
 
-Choose a fresh directory name under an existing, trusted parent. Run
-`./framewake new ../my-game`. This copies the Firefly project with its
-game rules, art, effects, tests, guide and engine packages. The generator
-refuses existing paths. If a write fails, inspect the partial directory
-and use a fresh name.
+Choose a fresh directory name under an existing, trusted parent.
+Run one of the following commands.
+
+```sh
+./framewake new ../my-game
+./framewake new ../my-platformer --template windpost
+```
+
+The first command creates Firefly. The second creates Windpost with the
+terrain and recording workshop. Each includes rules, art, effects, tests,
+a guide and engine packages. The generator refuses existing paths. If a
+write fails, inspect the partial directory and use a fresh name.
 
 To build and change your copy, install Blood 0.0.25 and Clang. From inside
-`../my-game`, run `blood run headless.main --release`. Open the new
-`README.md` for an exercise that changes the course. The programs in the
-download already work without a compiler.
+`../my-game`, run `blood run headless.main --release`. For Windpost, run
+`blood run post.main --release` inside `../my-platformer`. Open the new
+`README.md` to try changing the game. The programs in the download already
+work without a compiler.
 
 To share your game as one offline web page, install LLVM's `wasm-ld`
-and Node.js. In your new project, follow **Share a browser game** in
-`README.md`. The output is `target/firefly.html`.
+and Node.js. Follow the browser build instructions in the new project's
+`README.md`. Share `target/firefly.html` or `target/windpost.html`.
 
 ## Firefly
 

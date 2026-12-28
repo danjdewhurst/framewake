@@ -32,12 +32,21 @@ def literal(text):
                   .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")) + '"'
 
 
-def generate():
+def inventory(name):
+    entries = []
+    for line in read_source(Path("scaffold") / name).splitlines():
+        source, dest = map(safe_path, line.split())
+        entries.append((source, dest))
+    if not entries:
+        raise ValueError("empty source manifest")
+    return entries
+
+
+def populate(template, entries):
     files = {}
     directories = set()
     spellings = {}
-    for line in read_source(Path("scaffold/files.txt")).splitlines():
-        source, dest = map(safe_path, line.split())
+    for source, dest in entries:
         # Detect aliases and file/directory conflicts before compiling on any host.
         for path in [dest, *dest.parents]:
             name = path.as_posix()
@@ -47,16 +56,23 @@ def generate():
             raise ValueError(f"destination collision: {dest}")
         files[dest] = read_source(source)
         directories.update(dest.parents)
-    if not files:
-        raise ValueError("empty source manifest")
 
-    lines = [read_source(Path("scaffold/main.blood")),
-             "priv fn populate(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {"]
+    lines = [f"priv fn populate_{template}(root: str) "
+             "needs { std.sys.Fs } fails { std.sys.IoError } {"]
     for folder in sorted(directories - {Path(".")}):
         lines.append(f'    std.sys.Fs.create_dir_mode("$root/{folder.as_posix()}", 448u32)?')
     for dest, text in files.items():
         lines.append(f'    write_new("$root/{dest.as_posix()}", {literal(text)})?')
     return "\n".join([*lines, "}", ""])
+
+
+def generate():
+    firefly = inventory("files.txt")
+    firefly_code = populate("firefly", firefly)
+    vendor = [(src, dest) for src, dest in firefly
+              if dest.as_posix().startswith(("vendor/engine/", "vendor/draw/", "vendor/sound/", "vendor/desktop/"))]
+    windpost_code = populate("windpost", vendor + inventory("windpost.txt"))
+    return "\n".join([read_source(Path("scaffold/main.blood")), firefly_code, windpost_code])
 
 
 def build(output, verify):
