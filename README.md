@@ -155,6 +155,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
 | [Game components](docs/components.md) | Attach game-defined values to entities. Visit live values in slot order and fork them alongside the world. |
 | [Sensors](docs/sensors.md) | Find moving actors that overlap during a tick. Filter by layer and read pairs in slot order. |
+| [Contact events](docs/contacts.md) | React when a pair starts or ends contact. Fork the tracker with the world to preserve active contacts. |
 | [Moving boxes](docs/sweep.md) | Test two moving boxes for positive overlap, including when they pass through each other between snapshots. |
 | [Navigation](docs/grid.md) | Find a shortest step for each actor towards a shared target on a grid. Wall edits invalidate old routes. |
 | [Sprite sheets](docs/sheets.md) | Select a frame by tick. Loop a sequence or hold its final frame. Clip, flip and blend it through the camera. |
@@ -174,7 +175,7 @@ The world has two built-in layouts for stationary and moving entities. Serial an
 
 Run `blood run flight.pass.main --release`. Two aircraft are seven units apart at boundary 3. At boundary 4 they have passed each other. Neither snapshot shows a collision.
 
-The [example](example/pass.blood) checks the whole path during tick 3. The original aircraft overlap. A branch changes the first aircraft's vertical velocity so their corners just touch. The original flight remains available.
+The [example](example/pass.blood) checks the whole path during tick 3. The original aircraft overlap. Their contact starts on tick 3 and ends on tick 4. A branch changes the first aircraft's vertical velocity so their corners just touch. That branch reports no contact. The original flight remains available.
 
 Set velocities before scanning and check that the scan succeeded before using the pairs. The sensors report overlaps. Game code decides how to respond. For one actor sliding against static platforms, use [platform motion](engine/platform.blood).
 
@@ -208,8 +209,8 @@ The [sensor benchmark](docs/sensors.md#measure-a-scan) checks ordered results in
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Game systems** — Track when contacts begin and end so gameplay code can react once to a crossing.
 - **New projects** — Start an independent Blood game with local engine packages and a playable example. Run it headless or with a display.
+- **Sharing** — Build a standalone browser version of the same game and open its recordings in the native player.
 
 ## Contributing
 

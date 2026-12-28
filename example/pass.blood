@@ -10,9 +10,9 @@ pub fn main() -> u8 {
     if !sensors.set(w, a, framewake.Sensor { size, layer: 1, mask: 2 }) ||
        !sensors.set(w, b, framewake.Sensor { size, layer: 2, mask: 1 }) { return 1 }
 
-    let hits = framewake.SensorPairs.new(w, 1)
+    let hits = framewake.Contacts.new(w, 1)
     for _ in 0u64..3 {
-        if !hits.scan(w, sensors) || hits.pairs().len() != 0 { return 1 }
+        if !hits.scan(w, sensors) || hits.events().len() != 0 { return 1 }
         w.step()
     }
 
@@ -20,18 +20,24 @@ pub fn main() -> u8 {
     // turn up just enough to pass the other aircraft at the corner.
     let trial = w.fork()
     let other = sensors.fork()
+    let trial_hits = hits.fork()
     if !trial.set_velocity(a, .Some(framewake.Vec2 { x: 12, y: -6 })) { return 1 }
-    if !hits.scan(w, sensors) || hits.pairs().len() != 1 ||
-       hits.pairs()[0] != (framewake.SensorPair { a, b }) { return 1 }
-    if !hits.scan(trial, other) || hits.pairs().len() != 0 { return 1 }
+    let pair = framewake.SensorPair { a, b }
+    if !hits.scan(w, sensors) || hits.events().len() != 1 ||
+       hits.events()[0] != (framewake.ContactEvent { pair, phase: .Start }) { return 1 }
+    if !trial_hits.scan(trial, other) || trial_hits.events().len() != 0 { return 1 }
     w.step()
     trial.step()
     if w.position(a) != .Some(framewake.Vec2 { x: 48 }) ||
        w.position(b) != .Some(framewake.Vec2 { x: 40 }) ||
        trial.position(a) != .Some(framewake.Vec2 { x: 48, y: -6 }) { return 1 }
+    if !hits.scan(w, sensors) || hits.events().len() != 1 ||
+       hits.events()[0] != (framewake.ContactEvent { pair, phase: .End }) { return 1 }
+    if !trial_hits.scan(trial, other) || trial_hits.events().len() != 0 { return 1 }
     provide { std.sys.SystemStdio } {
         std.sys.Stdio.write_out("Tick 3 | original crossed | trial clear\n") ?? return 2
         std.sys.Stdio.write_out("Boundary 4 | original x=48 and x=40 | trial y=-6\n") ?? return 2
+        std.sys.Stdio.write_out("Tick 4 | original contact ended | trial clear\n") ?? return 2
     }
     0
 }

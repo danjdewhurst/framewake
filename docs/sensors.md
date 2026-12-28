@@ -25,8 +25,9 @@ The box starts at the entity's top-left position. Its width and height
 must both be positive. A stationary entity has zero displacement.
 [The sweep](sweep.md) follows both boxes to their clamped endpoints and
 requires positive area. A shared edge or corner alone does not count.
-Scanning does not advance time, stop motion, remove pickups or track
-which pairs were present on earlier ticks.
+Scanning leaves time and motion unchanged. Game code can remove pickups
+after the scan. Use [Contacts](contacts.md) to track which pairs start,
+stay or end across ticks.
 
 `layer` and `mask` are `u32` bit sets. The defaults are layer 1 and all
 mask bits set. Each actor's mask must share a bit with the other's layer.

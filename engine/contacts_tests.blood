@@ -1,0 +1,241 @@
+namespace framewake
+
+fn one_contact(c: Contacts, tick: u64, pair: SensorPair, phase: ContactPhase) {
+    assert c.scanned_tick() == .Some(tick)
+    assert c.events().len() == 1
+    assert c.events()[0] == ContactEvent { pair, phase }
+}
+
+test "contacts report the swept interval even when both boundaries are clear" {
+    let w = World.new(2)
+    let sensors: Components<Sensor> = Components.new(w)
+    let c = Contacts.new(w, 1)
+    let .Some(a) = w.spawn(Vec2 {}, .Some(Vec2 { x: 10 })) else { assert false; return }
+    let .Some(b) = w.spawn(Vec2 { x: 5 }, .None) else { assert false; return }
+    let unit = Sensor { size: Vec2 { x: 1, y: 1 } }
+    assert sensors.set(w, a, unit) && sensors.set(w, b, unit)
+    assert c.scan(w, sensors) && w.ticks() == 0
+    one_contact(c, 0, SensorPair { a, b }, .Start)
+    w.step()
+    assert w.position(a) == .Some(Vec2 { x: 10 })
+    assert c.scan(w, sensors)
+    one_contact(c, 1, SensorPair { a, b }, .End)
+    w.step()
+    assert c.scan(w, sensors) && c.events().len() == 0
+}
+
+test "contacts follow both masks and end stale generations before replacements" {
+    let w = World.new(2)
+    let sensors: Components<Sensor> = Components.new(w)
+    let c = Contacts.new(w, 1)
+    let .Some(a) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(b) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let size = Vec2 { x: 2, y: 1 }
+    let plate = Sensor { size, layer: 1, mask: 2 }
+    let actor = Sensor { size, layer: 2, mask: 1 }
+    assert sensors.set(w, a, plate) && sensors.set(w, b, actor)
+    assert c.scan(w, sensors)
+    one_contact(c, 0, SensorPair { a, b }, .Start)
+    w.step()
+    assert sensors.set(w, b, Sensor { size, layer: 2, mask: 4 })
+    assert c.scan(w, sensors)
+    one_contact(c, 1, SensorPair { a, b }, .End)
+    w.step()
+    assert sensors.set(w, b, Sensor { size, layer: 4, mask: 1 })
+    assert c.scan(w, sensors) && c.events().len() == 0
+    w.step()
+    assert sensors.set(w, b, actor) && c.scan(w, sensors)
+    one_contact(c, 3, SensorPair { a, b }, .Start)
+    w.step()
+    assert w.despawn(b)
+    let .Some(next) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    assert next.slot == b.slot && next != b
+    assert sensors.set(w, next, actor) && c.scan(w, sensors)
+    assert c.events().len() == 2
+    assert c.events()[0] == ContactEvent { pair: SensorPair { a, b }, phase: .End }
+    assert c.events()[1] == ContactEvent { pair: SensorPair { a, b: next }, phase: .Start }
+    w.step()
+    assert w.despawn(a)
+    let .Some(fresh) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    assert sensors.get(w, fresh) is .None && c.scan(w, sensors)
+    one_contact(c, 5, SensorPair { a, b: next }, .End)
+}
+
+test "contacts require consecutive ticks until reset even for empty scans" {
+    let w = World.new(0)
+    let sensors: Components<Sensor> = Components.new(w)
+    let c = Contacts.new(w, 0)
+    assert c.scanned_tick() is .None && c.events().len() == 0
+    assert c.scan(w, sensors) && c.events().len() == 0
+    assert !c.scan(w, sensors)
+    w.step()
+    w.step()
+    assert !c.scan(w, sensors) && c.scanned_tick() == .Some(0)
+    c.reset()
+    assert c.scan(w, sensors) && c.scanned_tick() == .Some(2)
+}
+
+test "forking after a failed scan keeps the published contacts on independent branches" {
+    let w = World.new(3)
+    let sensors: Components<Sensor> = Components.new(w)
+    let original = Contacts.new(w, 1)
+    let .Some(a) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(b) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(d) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let unit = Sensor { size: Vec2 { x: 1, y: 1 } }
+    let pair = SensorPair { a, b: d }
+    assert sensors.set(w, a, unit) && sensors.set(w, d, unit)
+    assert original.scan(w, sensors)
+    w.step()
+    // Overflow after writing (a, b) into scratch. Only (a, d) is published.
+    assert sensors.set(w, b, unit) && !original.scan(w, sensors)
+    assert sensors.remove(w, b)
+    let trial = w.fork()
+    let tags = sensors.fork()
+    let branch = original.fork()
+    one_contact(branch, 0, pair, .Start)
+    assert tags.remove(trial, a) && tags.remove(trial, d)
+    assert branch.scan(trial, tags)
+    one_contact(branch, 1, pair, .End)
+    one_contact(original, 0, pair, .Start)
+    assert original.scan(w, sensors)
+    one_contact(original, 1, pair, .Stay)
+    trial.step()
+    assert branch.scan(trial, tags) && branch.events().len() == 0
+    branch.reset()
+    one_contact(original, 1, pair, .Stay)
+}
+
+test "touching the last representable tick cannot create another contact interval" {
+    let w = World.new(0)
+    let sensors: Components<Sensor> = Components.new(w)
+    let c = Contacts.new(w, 0)
+    w.elapsed = std.u64.MAX - 1
+    assert c.scan(w, sensors)
+    w.step()
+    assert !c.scan(w, sensors) && c.scanned_tick() == .Some(std.u64.MAX - 1)
+    c.reset()
+    assert !c.scan(w, sensors) && c.scanned_tick() is .None
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn exercise_contacts(mut c: Contacts, mut w: World, mut sensors: Components<Sensor>, a: Entity, b: Entity, d: Entity) {
+    let unit = Sensor { size: Vec2 { x: 1, y: 1 } }
+    let pair = SensorPair { a, b }
+    for _ in 0u64..64 {
+        let t = w.ticks()
+        assert c.scan(w, sensors)
+        one_contact(c, t, pair, .Start)
+        w.step()
+        assert sensors.set(w, d, unit) && !c.scan(w, sensors)
+        one_contact(c, t, pair, .Start)
+        assert sensors.set(w, d, Sensor { size: Vec2 {}, mask: 0 }) && !c.scan(w, sensors)
+        one_contact(c, t, pair, .Start)
+        assert sensors.remove(w, d) && c.scan(w, sensors)
+        one_contact(c, t + 1, pair, .Stay)
+        w.step()
+        assert sensors.remove(w, a) && sensors.set(w, d, unit) && c.scan(w, sensors)
+        assert c.events().len() == 2
+        assert c.events()[0] == ContactEvent { pair, phase: .End }
+        assert c.events()[1] == ContactEvent { pair: SensorPair { a: b, b: d }, phase: .Start }
+        c.reset()
+        assert c.scanned_tick() is .None && c.events().len() == 0
+        assert sensors.remove(w, d) && sensors.set(w, a, unit)
+    }
+}
+
+test "contacts preserve history on failure and reserve the full event budget" {
+    let w = World.new(3)
+    let sensors: Components<Sensor> = Components.new(w)
+    let .Some(a) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(b) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(d) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let unit = Sensor { size: Vec2 { x: 1, y: 1 } }
+    assert sensors.set(w, a, unit) && sensors.set(w, b, unit)
+    let zero = Contacts.new(w, 0)
+    assert !zero.scan(w, sensors) && zero.scanned_tick() is .None
+    let c = Contacts.new(w, 1)
+    exercise_contacts(mut c, mut w, mut sensors, a, b, d)
+    assert c.scan(w, sensors)
+    let branch = w.fork()
+    let other = sensors.fork()
+    branch.step()
+    let empty = World.new(0)
+    let none: Components<Sensor> = Components.new(empty)
+    assert !c.scan(branch, none)
+    one_contact(c, w.ticks(), SensorPair { a, b }, .Start)
+    c.reset()
+    assert !c.scan(empty, none)
+    assert c.scan(branch, other)
+    one_contact(c, branch.ticks(), SensorPair { a, b }, .Start)
+}
+
+// Independent of the pair query and merge. For speeds in -1..=1 the two
+// quarter samples from sweep_tests cover every possible overlap interval.
+fn sampled_contact(w: World, sensors: Components<Sensor>, a: Entity, b: Entity) -> Option<SensorPair> {
+    let sa = sensors.get(w, a) ?? return .None
+    let sb = sensors.get(w, b) ?? return .None
+    if (sa.layer & sb.mask) == 0 || (sb.layer & sa.mask) == 0 { return .None }
+    let pa = w.position(a) ?? return .None
+    let pb = w.position(b) ?? return .None
+    if quarter_overlap(Solid { position: pa, size: sa.size }, w.velocity(a) ?? Vec2 {},
+                       Solid { position: pb, size: sb.size }, w.velocity(b) ?? Vec2 {}) {
+        return .Some(SensorPair { a, b })
+    }
+    .None
+}
+
+test "contacts match per-slot history through movement filtering and recycling" {
+    let n = 9u64
+    let w = World.new(n)
+    let sensors: Components<Sensor> = Components.new(w)
+    let c = Contacts.new(w, n * (n - 1) / 2)
+    let ids: Vec<Entity> = []
+    let history: Vec<Option<SensorPair>> = Vec.filled(n * n, .None)
+    for i in 0..n {
+        let .Some(id) = w.spawn(Vec2 { x: (i % 4).to_i32() }, .None) else { assert false; return }
+        ids.push(id)
+    }
+    for t in 0u64..48 {
+        let slot = t % n
+        assert w.despawn(ids[slot])
+        let .Some(fresh) = w.spawn(Vec2 { x: (t % 5).to_i32() }, .None) else { assert false; return }
+        assert fresh.slot == slot
+        ids[slot] = fresh
+        for i in 0..n {
+            let k = t + i
+            let v = Vec2 { x: (k % 3).to_i32() - 1, y: (k / 3 % 3).to_i32() - 1 }
+            assert w.set_velocity(ids[i], if k % 4 == 0 { .None } else { .Some(v) })
+            if k % 7 == 0 {
+                let _ = sensors.remove(w, ids[i])
+            } else {
+                let size = Vec2 { x: 2, y: 3 }
+                assert sensors.set(w, ids[i], Sensor { size, layer: 1 + (i % 2).to_u32(), mask: (k % 4).to_u32() })
+            }
+        }
+        assert c.scan(w, sensors) && c.scanned_tick() == .Some(t)
+        let count = 0u64
+        for i in 0..n {
+            for j in (i + 1)..n {
+                let old = history[i * n + j]
+                let current = sampled_contact(w, sensors, ids[i], ids[j])
+                if old is .Some(pair) {
+                    if old != current {
+                        assert count < c.events().len()
+                        assert c.events()[count] == ContactEvent { pair, phase: .End }
+                        count += 1
+                    }
+                }
+                if current is .Some(pair) {
+                    let phase = if old == current { ContactPhase.Stay } else { ContactPhase.Start }
+                    assert count < c.events().len()
+                    assert c.events()[count] == ContactEvent { pair, phase }
+                    count += 1
+                }
+                history[i * n + j] = current
+            }
+        }
+        assert count == c.events().len()
+        w.step()
+    }
+}
