@@ -32,7 +32,7 @@ priv fn replay(ledges: [framewake.Ledge], inputs: [framewake.Buttons]) -> Option
 }
 
 pub fn main() -> u8 {
-    let inputs = Vec.filled(20, framewake.Buttons { right: true })
+    let inputs = Vec.filled(22, framewake.Buttons { right: true })
     inputs[6].jump = true
     inputs[12].jump = true
     let ledges = [framewake.Ledge { position: xy(20, 12), width: 28 }]
@@ -52,14 +52,18 @@ pub fn main() -> u8 {
     // The second jump lands back on the ledge one tick before running off its end.
     if trial[19].at != xy(46, 6) || !trial[19].control.motion.grounded || trial[20].control.motion.grounded ||
        original[20].at != xy(48, 59) || trial[20].at != xy(48, 7) { return 1 }
-    let fall = original[20].at
-    let crossing = trial[20].at
+    // Crossing X=48 is not a landing. Check the next two gravity steps.
+    if trial[21].control.motion.grounded || trial[21].at != xy(50, 9) ||
+       !trial[22].control.motion.grounded || trial[22].at != xy(52, 10) ||
+       original[22].at != xy(52, 82) || original[22].control.motion.grounded { return 1 }
+    let fall = original[22].at
+    let crossing = trial[22].at
     provide { std.sys.SystemStdio } {
         std.sys.Stdio.write_out("Tick 6 | both jump | trial rises through the ledge between boundaries 7 and 8\n") ?? return 2
         std.sys.Stdio.write_out("First difference at boundary $first | original falls | trial lands on the ledge\n") ?? return 2
         std.sys.Stdio.write_out("Tick 12 | same press | only the trial jumps\n") ?? return 2
-        std.sys.Stdio.write_out("Boundary 20 | original falling at (${fall.x}, ${fall.y}) | trial above far floor at (${crossing.x}, ${crossing.y})\n") ?? return 2
-        std.sys.Stdio.write_out("Trial replay matched all 21 boundaries | traces matched every controller update\n") ?? return 2
+        std.sys.Stdio.write_out("Boundary 22 | original falling at (${fall.x}, ${fall.y}) | trial on far floor at (${crossing.x}, ${crossing.y})\n") ?? return 2
+        std.sys.Stdio.write_out("Trial replay matched all 23 boundaries | traces matched every controller update\n") ?? return 2
     }
     0
 }
