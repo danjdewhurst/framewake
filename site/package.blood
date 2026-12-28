@@ -1,0 +1,10 @@
+Package {
+    name: "sitegen"
+    entry: "sitegen.main"
+    deps: [
+        Dep { name: "html", source: .Blood, caps: [] }
+        Dep { name: "md", source: .Blood, caps: [] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "redweft", source: .Git { url: "https://github.com/danjdewhurst/redweft.git", rev: "bb9bff9c04acc2b158637b0e4827f927e6f57116", path: "redweft" }, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+    ]
+}

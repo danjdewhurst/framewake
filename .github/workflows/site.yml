@@ -26,26 +26,43 @@ jobs:
           ref: ${{ github.event_name == 'pull_request' && github.sha || 'main' }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@v6
-        with:
-          node-version: 24
-      - run: npm ci
+      - name: Install Blood 0.0.25
+        run: |
+          mkdir "$RUNNER_TEMP/blood"
+          cd "$RUNNER_TEMP/blood"
+          curl --fail --location --silent --show-error --retry 3 \
+            https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o blood.tar.gz
+          echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz" | sha256sum -c -
+          tar -xzf blood.tar.gz
+          echo "$PWD" >> "$GITHUB_PATH"
+      - name: Fetch locked dependencies
+        run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+      - name: Test and compile the site tools
+        env:
+          BLOOD_OFFLINE: "1"
+        run: |
+          blood check --frozen
+          blood lint --frozen
+          blood test --frozen sitegen
+          blood build sitegen.main --dev --frozen -o ./build/sitegen
+          blood build sitegen.publish.main --dev --frozen -o ./build/publish
       - name: Build from the latest release
         # A publication event can arrive before GitHub finishes uploading assets.
         run: |
           if [[ "$GITHUB_EVENT_NAME" == release ]]; then
             for delay in 15 30 60 120; do
-              npm run build && exit 0
+              ./build/sitegen && exit 0
               sleep "$delay"
             done
           fi
-          npm run build
+          ./build/sitegen
         env:
           GH_TOKEN: ${{ github.token }}
-      - run: npm test
       - name: Publish to Cloudflare Pages
-        if: github.event_name != 'pull_request' && vars.CLOUDFLARE_ACCOUNT_ID != ''
+        if: github.event_name != 'pull_request' && (github.event_name == 'release' || github.ref == 'refs/heads/main') && vars.CLOUDFLARE_ACCOUNT_ID != ''
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-        run: npx --no-install wrangler pages deploy dist --project-name framewake --branch main
+        run: ./build/publish

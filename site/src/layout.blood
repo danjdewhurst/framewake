@@ -1,0 +1,101 @@
+namespace sitegen
+
+priv fn page(mut site: redweft.StaticSite, tag: str, path: str, title: str, content: html.Html)
+    fails { redweft.Diagnostic } {
+    let origin = "https://framewake.ddewhurst.com"
+    let image_alt = "Framewake, a 2D game engine in Blood. A coral cube leaves a wireframe trail."
+    let label = if path == "/" { "Framewake · $title" } else { "$title · Framewake" }
+    let description = match path {
+        "/" => "A 2D game engine in Blood. Replay a jump, change the rules and compare both runs.",
+        "/releases/" => "Download Framewake $tag and read the release notes.",
+        _ => "$title — Framewake $tag documentation and examples.",
+    }
+    let url = "$origin$path"
+    let metadata = if path == "/404.html" {
+        html"<meta name=\"robots\" content=\"noindex\">"
+    } else { html"""
+    <link rel="canonical" href="$url">
+    <meta name="description" content="$description">
+    <meta property="og:type" content="website">
+    <meta property="og:site_name" content="Framewake">
+    <meta property="og:title" content="$label">
+    <meta property="og:description" content="$description">
+    <meta property="og:url" content="$url">
+    <meta property="og:image" content="$origin/social.png">
+    <meta property="og:image:type" content="image/png">
+    <meta property="og:image:width" content="1200">
+    <meta property="og:image:height" content="630">
+    <meta property="og:image:alt" content="$image_alt">
+    <meta name="twitter:card" content="summary_large_image">
+    <meta name="twitter:title" content="$label">
+    <meta name="twitter:description" content="$description">
+    <meta name="twitter:image" content="$origin/social.png">
+    <meta name="twitter:image:alt" content="$image_alt">
+    """ }
+    let document = html"""
+    <!doctype html>
+    <html lang="en"><head>
+    <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>$label</title>
+    $metadata
+    <meta name="theme-color" content="#0e1220">
+    <link rel="manifest" href="/site.webmanifest">
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+    <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+    <link rel="icon" href="/cube.svg" sizes="any" type="image/svg+xml">
+    <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
+    <link rel="stylesheet" href="/style.css">
+    </head><body>
+    <header><a class="brand" href="/"><img src="/cube.svg" alt="">Framewake</a>
+    <nav><a href="/docs/">Documentation</a><a href="/#examples">Examples</a>
+    <a href="/releases/">Releases</a><a href="$REPO">GitHub ↗</a></nav></header>
+    <main>$content</main>
+    <footer><a href="$REPO/blob/$tag/LICENSE">MIT licence</a><a href="$REPO">GitHub ↗</a></footer>
+    </body></html>
+    """
+    site.page(path, http.Response.html(200, move document))?
+}
+
+priv fn home(tag: str) -> html.Html {
+    let studio = download(tag, "framewake.html")
+    html"""
+    <section class="hero"><h1>Framewake</h1>
+    <p>A 2D game engine in Blood. Replay a jump, change the rules and compare both runs.</p>
+    <div class="buttons"><a href="/docs/#quick-start">Get started →</a>
+    <a href="$studio">↓ Studio $tag</a></div></section>
+    <section id="examples"><h2>Examples</h2><div class="games">
+    <a href="/docs/#repair-a-route-in-windpost"><span><img src="/docs/windpost-web.png" alt=""></span>Windpost ↗</a>
+    <a href="/docs/#retry-a-flight-in-firefly"><span><img src="/docs/firefly-web.png" alt=""></span>Firefly ↗</a>
+    <a href="/docs/#play-tidewatch"><span><img src="/docs/tidewatch.png" alt=""></span>Tidewatch ↗</a>
+    </div></section>
+    """
+}
+
+priv fn guide(tag: str, file: str, body: html.Html) -> html.Html {
+    html"""
+    <div class="guide">
+      <aside><strong>Framewake $tag</strong>
+      <a href="/docs/">Overview</a><a href="/docs/#quick-start">Quick start</a>
+      <a href="/docs/studio/EDITOR/">Studio guide</a><a href="/docs/#engine-guide">Engine guide</a>
+      <a href="/docs/#tests-and-benchmarks">Tests and benchmarks</a>
+      <a href="$REPO/blob/$tag/$file">View source ↗</a></aside>
+      <article>$body</article></div>
+    """
+}
+
+priv fn notes(release: Release, downloads: Vec<str>, body: html.Html) -> html.Html {
+    let name = release.name ?? ""
+    let title = if name.is_empty() { release.tag_name.clone() } else { name.clone() }
+    let links: Vec<html.Html> = []
+    for asset in downloads {
+        let url = download(release.tag_name, asset)
+        links.push(html"<li><a href=\"$url\">$asset</a></li>")
+    }
+    html"""
+    <article class="release"><h1>Releases</h1>
+    <h2>$title</h2>
+    <p><a href="$REPO/releases">All releases on GitHub ↗</a></p>
+    <ul>$links</ul>
+    $body</article>
+    """
+}

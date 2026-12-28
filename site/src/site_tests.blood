@@ -1,0 +1,42 @@
+namespace sitegen
+
+test "only stable releases with complete uploads are publishable" {
+    for tag in ["v1", "v1.2", "v1..3", "1.2.3", "v1.2.3-rc.1", "v1.2.3/other", "v1.2.3.4"] {
+        assert !stable(tag)
+    }
+    let release = Release { tag_name: "v1.2.3" }
+    for name in ["framewake.html", "crossing.html", "tidewatch.html", "firefly.html", "windpost.html",
+                 "framewake-linux-x86_64.tar.gz"] {
+        release.assets.push(Asset { name: name.clone(), state: "uploaded" })
+    }
+    assert (try uploaded(release)) is .Err
+    release.assets.push(Asset { name: "SHA256SUMS", state: "starter" })
+    assert (try uploaded(release)) is .Err
+    release.assets.push(Asset { name: "SHA256SUMS", state: "uploaded" })
+    assert uploaded(release)?.len() == 7
+    release.draft = true
+    assert (try uploaded(release)) is .Err
+    release.draft = false
+    release.prerelease = true
+    assert (try uploaded(release)) is .Err
+}
+
+test "tagged guides keep their anchors, source links and referenced captures" {
+    let links = Links {
+        tag: "v1.2.3", docs: ["README.md", "docs/motion.md"], downloads: ["new build.html"], images: Set.new<str>(),
+    }
+    let file = "experiments/test/README.md"
+    assert route(file) == "/docs/experiments/test/"
+    assert resolve(mut links, file, "../../README.md#jump")? == "/docs/#jump"
+    assert resolve(mut links, file, "$REPO/blob/v1.2.3/docs/motion.md")? == "/docs/motion/"
+    assert resolve(mut links, file, "../other/")? == "$REPO/blob/v1.2.3/experiments/other/"
+    assert resolve(mut links, file, "frame.png")? == "/experiments/test/frame.png"
+    assert links.images.contains("experiments/test/frame.png")
+    let old = "$REPO/releases/download/v1.0.0"
+    assert resolve(mut links, file, "$old/new%20build.html?q=1#top")? ==
+        "$REPO/releases/download/v1.2.3/new%20build.html?q=1#top"
+    let missing: Option<str> = try resolve(mut links, file, "$old/missing")
+    assert missing.is_none()
+    let ids = anchors("# Jump!\n## Jump\n## Jump-1\n## Jump\n# Try `--help`")
+    assert std.text.join(ids, ",") == "jump,jump-1,jump-1-1,jump-2,try---help"
+}

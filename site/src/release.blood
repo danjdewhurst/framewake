@@ -1,0 +1,74 @@
+namespace sitegen
+
+priv const REPO: str = "https://github.com/danjdewhurst/framewake"
+
+@derive(std.Json)
+priv struct Asset { name: str, state: str }
+
+@derive(std.Json)
+priv struct Release {
+    tag_name: str,
+    draft: bool = false,
+    prerelease: bool = false,
+    name: Option<str> = .None,
+    body: Option<str> = .None,
+    assets: Vec<Asset> = [],
+}
+
+priv fn invalid(message: str) -> redweft.Diagnostic {
+    redweft.Diagnostic { code: "invalid_site", message: message.clone() }
+}
+
+priv fn stable(tag: str) -> bool {
+    if !tag.starts_with("v") { return false }
+    let parts = tag[1..tag.len()].clone().split(".")
+    if parts.len() != 3 { return false }
+    for part in parts {
+        if part.is_empty() { return false }
+        for i in 0..part.len() {
+            if !std.text.is_ascii_digit(part.byte(i)) { return false }
+        }
+    }
+    true
+}
+
+priv fn download(tag: str, name: str) -> str {
+    let url = "$REPO/releases/download/$tag/"
+    std.url.encode_component(mut url, name)
+    url
+}
+
+// GitHub can publish a release before the upload of SHA256SUMS finishes.
+priv fn uploaded(release: Release) -> Vec<str> fails { redweft.Diagnostic } {
+    if release.draft || release.prerelease || !stable(release.tag_name) {
+        fail invalid("Expected a stable Framewake release")
+    }
+    let names: Vec<str> = []
+    for asset in release.assets {
+        if asset.state == "uploaded" && !names.contains(asset.name) { names.push(asset.name.clone()) }
+    }
+    for name in ["framewake.html", "crossing.html", "tidewatch.html", "firefly.html", "windpost.html",
+                 "framewake-linux-x86_64.tar.gz", "SHA256SUMS"] {
+        if !names.contains(name) { fail invalid("Release upload incomplete: $name") }
+    }
+    names
+}
+
+priv fn run(program: str, move args: Vec<str>) -> str
+    needs { std.sys.Process } fails { std.sys.IoError, redweft.Diagnostic } {
+    let cmd = std.sys.command(program)
+    cmd.args = args
+    try { std.sys.Process.run(cmd)?.stdout } catch {
+        std.sys.Nonzero { .. } => fail invalid("Failed to run $program ${std.text.join(cmd.args, " ")}"),
+        _ => ?,
+    }
+}
+
+priv fn latest(args: Vec<str>) -> Release needs { std.sys.Fs, std.sys.Process }
+    fails { std.sys.IoError, std.json.Bad, redweft.Diagnostic } {
+    if args.len() > 1 { fail invalid("Usage: ./build/sitegen [release.json]") }
+    let data = if args.is_empty() {
+        std.bytes.of_str(run("gh", ["api", "repos/danjdewhurst/framewake/releases/latest"])?)
+    } else { std.sys.Fs.read(args[0])? }
+    std.json.decode_bytes<Release>(data)?
+}
