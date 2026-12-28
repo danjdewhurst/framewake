@@ -49,7 +49,8 @@ for page in crossing.html firefly.html windpost.html mote.html; do
     grep -Fx "Bundled page differs from the source build: $page" "$scratch/log"
     cp "$scratch/first/$page" "$scratch/second/"
 done
-# Fly up then down during the two unpaired ticks. The comparison still matches.
+# Opposite vertical inputs on the final step cancel. Every observation
+# still matches, including the two boundaries after the replay ends.
 (
     cd "$scratch"
     export TMPDIR="$PWD/tmp" BLOOD_OFFLINE=1 XDG_CACHE_HOME="$PWD/cache"
@@ -58,11 +59,15 @@ done
     cd detour
     sed -i 's/x: 280, y: 48/x: 284, y: 48/
             s/DEMO_TICKS: u64 = 124/DEMO_TICKS: u64 = 126/
-            s/up: tick < 28/up: tick == 124 || tick < 28/
+            s/up: tick < 28/up: tick == 125 || tick < 28/
             s/down: tick >= 28/down: tick == 125 || tick >= 28/' game/game.blood
     blood build demo.main --release -o ../detour-demo
     cd ../second
     timeout 15 ../detour-demo --record > far-lantern.mote
+    if cmp -s ../first/far-lantern.mote far-lantern.mote; then
+        echo "The changed flight must contain different input" >&2
+        exit 1
+    fi
     update_checksums
 )
 if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then

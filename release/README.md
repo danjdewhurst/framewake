@@ -181,5 +181,6 @@ It disables the Crossing, Firefly, Windpost and Mote startup scripts one
 at a time in a temporary copy and updates the checksums. Verification must
 reject each changed page. It must also reject two changes with updated
 checksums. One adds a newline to the Firefly comparison. The other replaces
-the Mote recording with a flight that takes a detour on the last two ticks
-and produces the same comparison report.
+the Mote recording with a flight that holds both vertical directions on
+the final tick. They cancel, so every recorded position and lantern bit
+stays the same. Verification must still detect the different input.

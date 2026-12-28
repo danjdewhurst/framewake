@@ -384,7 +384,9 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-[Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild, show the first changed position or lantern and let you try a different route. The next step is to show which input and which movement or lantern rule produced the first different result. A recording alone cannot tell us which rules ran in the old build.
+[Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. A recording alone cannot tell us which rules ran in the old build.
+
+The next step is to compare two saved flights directly. A player should be able to find the first different input and the first different result, even when those happen on different ticks.
 
 ## Contributing
 
