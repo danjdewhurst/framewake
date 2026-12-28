@@ -52,13 +52,31 @@ live sizes and more than `max_pairs` overlaps. On failure, history, events
 and `scanned_tick()` still describe the last success. Skip event handling.
 Fix the input and retry the expected tick before stepping.
 
-Call `reset()` after a gap or before changing worlds, restoring a checkpoint
-or switching branches. Equal capacities and consecutive tick numbers cannot
-identify a world. Keep each world with its own sensor store. Reset clears
-history and events without emitting ends and returns `scanned_tick()` to
-`.None`. The next scan can start at any tick with a successor.
+## Branch without firing twice
 
-Choose a pair budget that fits in memory. In addition to `SensorPairs`,
-the tracker reserves `max_pairs` previous pairs and twice that many events.
+At a completed boundary, fork the world, sensor store and contact tracker
+together. A pair that stays active in both branches produces `Stay` in
+both. Turning away in just one branch produces `End` there. See the
+[flight example](../example/pass.blood) for a crossing that only happens
+on the original route.
+
+```blood
+let trial = w.fork()
+let trial_sensors = sensors.fork()
+let trial_alarm = alarm.fork()
+```
+
+Forking allocates fresh storage and copies the published pairs and
+events. Keep it outside the tick. A tracker can only follow the world
+it belongs to. Equal capacities and consecutive tick numbers cannot
+identify a world.
+
+Call `reset()` after a gap or when restoring a world without its matching
+tracker. Reset clears history and events without emitting ends and returns
+`scanned_tick()` to `.None`. The next scan treats every hit as a new start.
+
+Choose a pair budget that fits in memory. The tracker reuses both
+`SensorPairs` buffers and reserves space for twice `max_pairs` events.
+This fits an end for every previous pair and a start for every new one.
 The merge takes linear time in the two pair counts. A larger budget needs
 a new tracker and starts a new history.
