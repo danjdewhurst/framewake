@@ -14,7 +14,7 @@ The script creates a temporary workspace with the controller and this package. I
 
 The verifier uses the Linux release run as the reference. In each build, Blood restores the ten checkpoints at ticks 300, 660, …, 3,540. It compares each remaining row through tick 3,600 with the uninterrupted trace from that build. The driver then compares each full trace, all ten checkpoints, the final save and the jump trial row at tick 301 with the reference, byte for byte. This checks 16,800 continuation ticks per build against the same reference without transferring duplicate rows. A match shows agreement for this scene and input sequence. A bug common to all builds could still pass.
 
-Look for `All four runs matched` and a zero exit status. Only release builds run the timed batches. Both modes check that the clone control increases all three counters.
+Look for `All four runs matched` and a zero exit status. Every target records two untimed runs from the initial state. The comparison includes every row, the ten checkpoints, the final save and the trial. Only release builds run the timed batches. Both modes check that the clone control increases all three counters.
 
 ## What runs
 

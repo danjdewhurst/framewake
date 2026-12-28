@@ -109,12 +109,14 @@ for mode in ("release", "dev"):
     for target, run in (("Linux", native), ("Chrome", chrome)):
         label = f"{target} {mode}"
         print("Running", label, flush=True)
-        trace, results = run(mode, ops)
+        trace, _ = run(mode, ())
         if reference is None:
             reference = trace
         compare(label, reference, trace)
+        repeat, results = run(mode, ops)
+        compare(label + ' repeat', reference, repeat)
         if ops:
             report(label, results)
-print("All four runs matched 3600 ticks, 10 checkpoints, final state,",
+print("All four runs matched their repeats and each other over 3600 ticks, 10 checkpoints, final state,",
       "16800 continuation ticks per run and trial 301,",
       ROWS * 4, "trace bytes,", SAVE * 4, "bytes/checkpoint")

@@ -391,6 +391,9 @@ static void run(JobSystem &jobs) {
             auto &row = reference[t];
             original.step(t, &row);
             verify(original, t, row);
+            // A later re-contact cannot repair an out-of-order first start.
+            for (int next = stair + 1; next <= 18; ++next)
+                check(!row.has(13, next, true), "stair order");
             if (stair <= 18 && row.has(13, stair, true)) {
                 printf("stair %d tick %d\n", stair, t);
                 ++stair;

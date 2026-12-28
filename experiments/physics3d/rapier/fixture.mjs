@@ -29,6 +29,7 @@ function open(saved) {
         return bind(id, rigid)
     }
     function save() {
+        check(ids.size === bodies.size, "stale collider mapping")
         return {bytes: world.takeSnapshot(), handles: Array.from(bodies, ([id, b]) => [id, b.handle])}
     }
     function close() {
@@ -89,13 +90,13 @@ function step(sim, tick, trial, api, events) {
     }
     bodies.get(5).setNextKinematicTranslation(v(8, Math.fround((1000 + api.probe_lift(tick)) / 1000), 0))
     world.step(queue)
-    if (!events) return
     let count = 0
-    queue.drainCollisionEvents((a, b, start) => {
+    if (events) queue.drainCollisionEvents((a, b, start) => {
         check(count < events.length, "event overflow")
         events[count++] = api.probe_pair(ids.get(a), ids.get(b), start)
     })
     if (retired !== undefined) ids.delete(retired) // Stops may reference the removed collider.
+    if (!events) return
     check(api.probe_order(events.byteOffset, count), "unknown pair at " + tick)
     let support = 0, normal = 0, points = 0
     const rider = bodies.get(6).collider(0)
@@ -237,7 +238,11 @@ export function run(api) {
             check(b(10).translation().x < 20, "CCD missed wall at " + t)
             if (events.subarray(0, count).includes(wall)) ccd.hit ??= t
         }
-        if (stairs.length < stairHits.length && events.subarray(0, count).includes(stairHits[stairs.length])) {
+        const hits = events.subarray(0, count)
+        for (let i = stairs.length + 1; i < stairHits.length; i++) {
+            check(!hits.includes(stairHits[i]), "stair order at " + t)
+        }
+        if (stairs.length < stairHits.length && hits.includes(stairHits[stairs.length])) {
             stairs.push(t)
         }
         if (t === 60) {
