@@ -135,6 +135,14 @@ including the inspected states at boundaries 124, 125 and 126. A
 separate copy of the generated project must
 reproduce the download byte for byte after the two edits.
 
+At boundary 124 the release check verifies the input into that boundary,
+the positions on each side of the step and the replay's lantern check.
+The last lantern is eight pixels from the spirit. The squared distance
+of 64 meets the inclusive limit of 64. The original has no stored win
+rule. Its explanation must report just the recorded observations. The
+replay has no step at boundary 125. When the edited build reads the stock
+recording, the squared distance is 144 and the lantern stays dark.
+
 The headless demo and SDL player must reproduce the original 124-tick
 route by taking control of the longer recording at boundary 123 and
 moving right. A second SDL check uses a detour with a different prefix
