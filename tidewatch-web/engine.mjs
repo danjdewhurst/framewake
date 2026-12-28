@@ -1,6 +1,8 @@
 // Fixed storage belongs to the module. A completed voyage owns its copy
 // of the samples, so a rejected attempt cannot disturb a visible board.
 export const WIDTH = 456, HEIGHT = 264, ROW = 216, LIMIT = 512, MAX_BYTES = 4096
+export const MAX_ASSET_BYTES = 1048576, MAX_PACK_BYTES = 324908
+const EFFECTS = 6, SLOT = 1 + 24000, BANK = EFFECTS * SLOT
 const AREA = WIDTH * HEIGHT, ATLAS = 96 * 96, OUTPUT = 512 * 1024
 const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", {fatal: true})
 
@@ -12,8 +14,9 @@ export async function createGame(wasm) {
         if (!p) throw new Error("No room for the harbour.")
         return p
     }
-    const input = alloc(MAX_BYTES), output = alloc(OUTPUT), trace = alloc((LIMIT + 1) * ROW)
+    const input = alloc(MAX_ASSET_BYTES), output = alloc(OUTPUT), trace = alloc((LIMIT + 1) * ROW)
     const sheet = alloc(ATLAS * 4), bg = alloc(AREA * 4), frame = alloc(AREA * 4)
+    const pack = alloc(MAX_PACK_BYTES), bank = alloc(BANK * 2)
     const before = alloc(ROW), after = alloc(ROW)
     const bytes = (addr, size) => new Uint8Array(api.memory.buffer, addr, size)
     function ok(n) {
@@ -52,8 +55,35 @@ export async function createGame(wasm) {
         const {district, orders} = voyage
         return checked(encoder.encode(JSON.stringify({tidewatch: 1, district, orders})))
     }
+    function effectIndex(i) {
+        if (!Number.isInteger(i) || i < 0 || i >= EFFECTS) throw new RangeError("Unknown effect.")
+        return i
+    }
+    function stage(data, limit) {
+        if (!(data instanceof Uint8Array)) throw new TypeError("Expected asset bytes.")
+        // An own length property must never include stale bytes from a prior import.
+        const size = Reflect.get(Uint8Array.prototype, "length", data)
+        if (!size || size > limit) throw new RangeError("Invalid asset size.")
+        bytes(input, size).set(data)
+        return size
+    }
+    function assetSize(n) {
+        if (n <= 0) throw new Error("Invalid Tidewatch asset.")
+        return n
+    }
+    let packSize
+    function install(source, size) {
+        if (api.tw_load_pack(source, assetSize(size), sheet, ATLAS, bank, BANK) !== 0) {
+            throw new Error("Invalid Tidewatch pack.")
+        }
+        bytes(pack, size).set(bytes(source, size))
+        packSize = size
+    }
+    function resetAssets() {
+        install(output, api.tw_defaults(output, MAX_PACK_BYTES))
+    }
+    resetAssets()
     let backdrop = -1
-    ok(api.tw_icons(sheet, ATLAS))
     function render(voyage, turn, clock = turn * 8, travel = 24) {
         if (backdrop !== voyage.district) {
             ok(api.tw_harbour(district(voyage.district), bg, AREA))
@@ -66,7 +96,28 @@ export async function createGame(wasm) {
         ok(api.tw_paint(frame, AREA, bg, AREA, sheet, ATLAS, before, ROW, after, ROW, travel, clock))
     }
     return {
-        run, save,
+        run, save, resetAssets,
+        pack: () => bytes(pack, packSize).slice(),
+        usePack(data) {
+            install(input, stage(data, MAX_PACK_BYTES))
+        },
+        replaceAtlas(data) {
+            const size = stage(data, MAX_ASSET_BYTES)
+            install(output, api.tw_replace_atlas(pack, packSize, input, size, output, MAX_PACK_BYTES))
+        },
+        replaceEffect(i, data) {
+            effectIndex(i)
+            const size = stage(data, MAX_ASSET_BYTES)
+            install(output, api.tw_replace_effect(pack, packSize, i, input, size, output, MAX_PACK_BYTES))
+        },
+        atlasPNG() {
+            const size = assetSize(api.tw_atlas_png(pack, packSize, output, OUTPUT))
+            return bytes(output, size).slice()
+        },
+        effectWAV(i) {
+            const size = assetSize(api.tw_effect_wav(pack, packSize, effectIndex(i), output, OUTPUT))
+            return bytes(output, size).slice()
+        },
         get memoryBytes() { return api.memory.buffer.byteLength },
         title: i => string(api.tw_title(district(i), output, OUTPUT)),
         demo: i => run(i, string(api.tw_route(district(i), output, OUTPUT))),
@@ -76,7 +127,7 @@ export async function createGame(wasm) {
         },
         paint(voyage, turn, pixels, clock, travel) {
             render(voyage, turn, clock, travel)
-            pixels.set(bytes(frame, AREA * 4))
+            Uint8Array.prototype.set.call(pixels, bytes(frame, AREA * 4))
         },
         png(voyage, turn) {
             render(voyage, turn)
@@ -84,9 +135,8 @@ export async function createGame(wasm) {
             return bytes(output, size).slice()
         },
         effect(i) {
-            const count = ok(api.tw_sound(i, output, 24000))
-            const pcm = new Int16Array(api.memory.buffer, output, count)
-            return Float32Array.from(pcm, x => x / 32768)
+            const slot = new Int16Array(api.memory.buffer, bank + effectIndex(i) * SLOT * 2, SLOT)
+            return Float32Array.from(slot.subarray(1, 1 + slot[0]), x => x / 32768)
         }
     }
 }
