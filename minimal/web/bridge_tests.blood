@@ -54,6 +54,11 @@ test "inspection preserves historical evidence after replay wins and leaves live
     assert inspect(id, end + 2, mut out) && out[0] == 1 && out[10] == 0
     assert !inspect(id, end + 3, mut out)
     assert explain(id, end + 3, mut dest) == -1 && dest[0] == 99
+    assert replace_input(id, end, 2, mut dest) == -1 && dest[0] == 99
+    // A delayed win must still replay both historical inputs past the old win.
+    assert replace_input(id, 0, 4, mut dest) == bytes.len().to_i32()
+    let .Some(later) = motetape.Tape.decode(dest) else { assert false; return }
+    assert later.end() == tape.end() && later.input(tape.end() - 1) == .Some(mote.Input {})
     for at in [0u32, 1, end, end + 1, end + 2] {
         let .Some(report) = tape.explain(at.to_u64()) else { assert false; return }
         let expected = std.bytes.of_str(report.json())
@@ -194,4 +199,46 @@ test "pair_gap preserves the pair and output on failure and reports stored lamps
     assert std.bytes.cmp(out, expected) == .Equal
     assert close_pair(id) && pair_gap(id, 0, mut out) == -1
     assert std.bytes.cmp(out, expected) == .Equal
+}
+
+test "replacement accepts every MOTR mask and leaves the trial, original and stored pair intact" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let tape = motetape.Tape.new()
+    let .Some(empty) = tape.encode() else { assert false; return }
+    let s = mote.start()
+    for input in [mote.Input {}, mote.Input { right: true }] {
+        assert s.step(input) && tape.record(input, s)
+    }
+    let .Some(bytes) = tape.encode() else { assert false; return }
+    let out = Vec.filled(bytes.len(), 99u8)
+    let report = Vec.filled(18, 0u64)
+    assert replace_input(0, 0, 1, mut out) == -1
+    assert replace_input(id, 0, 1, mut out) == -1
+    assert open(id, empty, mut report) && replace_input(id, 0, 1, mut out) == -1
+    assert open(id, bytes, mut report)
+    let pair = Vec.filled(1024, 0u8)
+    assert open_pair(id, empty, bytes, mut pair) > 0
+    assert event(id, 513) && take_control(id, 1)
+    let busy = std.hot.box_take<Session>(id)
+    assert replace_input(id, 0, 1, mut out) == -1
+    std.hot.box_put(id, move busy)
+    assert replace_input(id, 0, 0, mut out) == -1
+    assert replace_input(id, 2, 1, mut out) == -1
+    assert replace_input(id, 0, 17, mut out) == -1
+    assert replace_input(id, 0, std.u32.MAX, mut out) == -1
+    assert replace_input(id, 0, 1, mut out[..out.len() - 1]) == -1
+    for byte in out { assert byte == 99 }
+    for mask in 0u32..16 {
+        let index = if mask == 0 { 1u32 } else { 0u32 }
+        assert replace_input(id, index, mask, mut out) == bytes.len().to_i32()
+        let .Some(run) = motetape.Tape.decode(out) else { assert false; return }
+        let .Some(input) = run.input(index.to_u64()) else { assert false; return }
+        assert input.left == (mask & 1 != 0) && input.right == (mask & 2 != 0)
+        assert input.up == (mask & 4 != 0) && input.down == (mask & 8 != 0)
+    }
+    assert in_trial(id) && state(id, mut report[..6]) && report[0] == 1
+    assert save(id, 1, mut out) == bytes.len().to_i32() && std.bytes.cmp(out, bytes) == .Equal
+    assert pair_at(id, 1, mut pair) > 0
+    assert finish_trial(id, false) && state(id, mut report[..6]) && report[0] == 0
 }

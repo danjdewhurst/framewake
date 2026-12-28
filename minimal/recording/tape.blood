@@ -73,6 +73,19 @@ pub fn Tape.replay(t: Tape) -> Option<Tape> {
     t.replay_to(t.end(), t.end())
 }
 
+/// Replay from today's spawn with one saved input replaced. A win before
+/// the edit makes it unreachable. A win on or after it ends the new tape.
+/// Reject a no-op. Use replay() to run the original controls.
+pub fn Tape.replace_input(t: Tape, index: u64, input: mote.Input) -> Option<Tape> {
+    let saved = t.input(index)?
+    if saved == input { return .None }
+    let run = t.replay_to(index, t.end())?
+    let state = run.current()
+    if state.won() || !state.step(input) || !run.record(input, state) { return .None }
+    if !run.replay_ticks(t.ticks[index + 1..]) { return .None }
+    .Some(move run)
+}
+
 /// Build a new, playable prefix under the current rules. Only the replay
 /// must still be playable. A changed course might need more inputs after
 /// the old run won, or it might end before the requested boundary.
@@ -91,13 +104,18 @@ pub fn Tape.can_continue(t: Tape, boundary: u64) -> bool {
 
 priv fn Tape.replay_to(t: Tape, boundary: u64, capacity: u64) -> Option<Tape> {
     let run = Tape { initial: mote.start(), ticks: Vec.with_capacity(capacity) }
-    let state = run.current()
-    if state.tick != 0 || !valid(state) { return .None }
-    for tick in t.ticks[..boundary] {
-        if state.won() { break }
-        if !state.step(tick.input) || !run.record(tick.input, state) { return .None }
-    }
+    if run.initial.tick != 0 || !valid(run.initial) { return .None }
+    if !run.replay_ticks(t.ticks[..boundary]) { return .None }
     .Some(move run)
+}
+
+priv fn Tape.replay_ticks(mut run: Tape, ticks: [Tick]) -> bool {
+    let state = run.current()
+    for tick in ticks {
+        if state.won() { break }
+        if !state.step(tick.input) || !run.record(tick.input, state) { return false }
+    }
+    true
 }
 
 @derive(Copy, Eq, Show)

@@ -61,6 +61,8 @@ test "an earlier win leaves historical states inspectable beyond the replay" {
         assert report.contains("\"equal\":false,\"original_end\":$last,\"replay_end\":$ticks")
         assert report.contains("\"compared_through\":$ticks,\"unmatched_original\":2,\"unmatched_replay\":0")
         assert report.contains("\"first\":$ticks,\"field\":\"lit\",\"last\":$ticks,\"count\":1")
+        let .Err(problem) = try evidence(["--replace", "/old", "$past", "right"]) else { assert false; return }
+        assert problem.message.contains("input $past is unreachable")
         let tail = evidence(["--inspect", "/old", "$past"])?.into_str()?
         assert tail.contains("\"tick\":$past,\"x\":$x,\"y\":48,\"lit\":3,\"won\":false")
         assert tail.contains(r#""replay":null,"input":{"#) && tail.contains(r#""replay_input":null"#)
@@ -337,5 +339,44 @@ test "next-gap stops at the last shared boundary and rejects invalid queries wit
         assert errors.contains("boundary must be shared")
         assert errors.contains("invalid .mote recording in /left")
         assert errors.contains("invalid .mote recording in /right")
+    }
+}
+
+test "replace emits a complete replay with one changed input and preserves the file" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let original = record()?
+        std.sys.Fs.write("/demo", original)?
+        for arg in ["--replace", "/demo", "1", "down-left"] { std.sys.Env.Test.push_arg(arg) }
+        assert main() == 0 && std.sys.Stdio.Capture.stderr_text()? == ""
+        let .Some(run) = motetape.Tape.decode(std.sys.Stdio.Capture.stdout_bytes()) else { assert false; return }
+        assert run.end() == mote.DEMO_TICKS
+        let state = mote.start()
+        for i in 0u64..run.end() {
+            let input = if i == 1 { mote.Input { down: true, left: true } } else { mote.demo(i) }
+            assert run.input(i) == .Some(input)
+            assert state.step(input) && run.at(i + 1) == .Some(state)
+        }
+        assert std.sys.Fs.read_regular_bounded("/demo", motetape.MAX_BYTES)? == original
+    }
+}
+
+test "replace rejects missing, unchanged and malformed inputs without writing bytes" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("/demo", record()?)?
+        std.sys.Fs.write("/bad", b"MOTR")?
+        let .Some(empty) = motetape.Tape.new().encode() else { assert false; return }
+        std.sys.Fs.write("/empty", empty)?
+        for i in ["-1", "1x", "${mote.DEMO_TICKS}", "18446744073709551616"] {
+            assert (try evidence(["--replace", "/demo", i.clone(), "still"])) is .Err(_)
+        }
+        assert (try evidence(["--replace", "/empty", "0", "left"])) is .Err(_)
+        assert (try evidence(["--replace", "/bad", "0", "left"])) is .Err(_)
+        assert (try evidence(["--replace", "/demo", "0", "sideways"])) is .Err(_)
+        assert (try evidence(["--replace", "/demo", "0", "up", "left"])) is .Err(_)
+        let .Err(usage) = try evidence(["--replace", "/demo", "0"]) else { assert false; return }
+        assert usage.message.contains("--replace FILE.mote INDEX INPUT")
+        for arg in ["--replace", "/demo", "0", "up-right"] { std.sys.Env.Test.push_arg(arg) }
+        assert main() == 1 && std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("input at index 0 is unchanged")
     }
 }

@@ -249,6 +249,7 @@ def recordings(page, touch):
         page.keyboard.press("Enter")
     expect(page.locator("#stepTitle")).to_have_text("Starting positions")
     expect(page.locator("#incoming")).to_have_text("No input yet")
+    expect(page.locator("#editStep")).to_be_hidden()
     expect(page.locator("#checks")).to_be_hidden()
     if touch:
         press("explain")
@@ -298,6 +299,29 @@ def recordings(page, touch):
     expect(page.locator("#incoming")).to_have_text("Input · right")
     expect(page.locator("#pastPath")).to_have_text("(24, 132) → (27, 132)")
     expect(page.locator("#nowPath")).to_have_text("(24, 132) → (26, 132)")
+    # Compare against today's replay (26), not the imported position (27).
+    # Replace the first right with still. Both later rights must survive.
+    select = page.locator("#replacement")
+    expect(select.locator("option[value='2']")).to_be_disabled()
+    expect(page.locator("#previewInput")).to_be_disabled()
+    select.select_option("0")
+    press("previewInput")
+    expect(pair.locator("#leftName")).to_have_text("Current replay")
+    expect(pair.locator("#rightName")).to_have_text("Input 0 · Still")
+    expect(pair.locator("#observations span")).to_have_text(["(26, 132) · None lit", "(24, 132) · None lit"])
+    expected = bytearray(original)
+    expected[38] = 0
+    for i in range(3):
+        pack_into("<H", expected, 38 + i * 15 + 3, 24 + 2 * i)
+    pack_into("<I", expected, len(expected) - 4, crc32(expected[:-4]))
+    assert save("saveEdit") == expected
+    pair.locator("#pairBack").focus()
+    back("previewInput")
+    position(1)
+    expect(select).to_have_value("0")
+    press("explain")
+    assert save("saveOriginal") == changed and save("saveReplay") == original
+    press("explain")
     # Only the stored first X changed. Opposite keys later in the second
     # file cancel. Comparing just the last poses would miss both changes.
     other = bytearray(original)
@@ -308,6 +332,7 @@ def recordings(page, touch):
     load(bytes(other), "compareFile", filename)
     expect(pair.locator("#leftName")).to_have_text("flight.mote")
     expect(pair.locator("#rightName")).to_have_text(filename)
+    expect(pair.locator("#saveEdit")).to_be_hidden()
     expect(pair.locator("#pairRange")).to_have_text("Shared boundaries 0–3")
     expect(pair.locator("#inputs p")).to_have_text("First change at 2 · 2 changed · last at 3")
     expect(pair.locator("#inputs span")).to_have_text(["right", "right + up + down"])
@@ -682,8 +707,23 @@ def recordings(page, touch):
             page.locator("#checks .justLit").scroll_into_view_if_needed()
             expect(page.locator("#checks .justLit")).to_be_in_viewport(ratio=1)
     expect(page.locator("#take")).to_be_disabled()
+    # A winning input can be edited even though Take control is disabled.
+    # The edit delays the win and exposes one more saved input.
+    select.select_option("0")
+    press("previewInput")
+    expect(pair.locator("#pairTail")).to_have_text("B only · boundary 125")
+    press("pairStep")
+    expect(pair.locator("#pairAt")).to_have_value("124")
+    press("toTail")
+    expect(pair.locator("#pairStatus")).to_have_text("B only · no comparison")
+    edited = save("saveEdit")
+    assert edited[38 + 123 * 15:-4] == pack("<BHHHQ", 0, 124, 270, 48, 3) + pack("<BHHHQ", 2, 125, 272, 48, 7)
+    pair.locator("#pairBack").focus()
+    back("previewInput")
+    position(124)
     press("next")
     position(125)
+    expect(page.locator("#editStep")).to_be_hidden()
     expect(page.locator("#nowLights")).to_have_text("Unpaired")
     expect(page.locator("#nowPath")).to_have_text("Ended at 124")
     expect(page.locator("#checks tbody tr")).to_have_count(0)

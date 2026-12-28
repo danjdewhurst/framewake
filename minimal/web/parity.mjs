@@ -1,7 +1,7 @@
 // After building target/mote.wasm, run node minimal/web/parity.mjs
 // from the repository root or node web/parity.mjs from a generated project.
 import assert from "node:assert/strict"
-import {execFileSync} from "node:child_process"
+import {execFileSync, spawnSync} from "node:child_process"
 import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {basename, join, resolve} from "node:path"
@@ -156,6 +156,39 @@ function nativeDemo(game) {
         writeFileSync(historical, native.subarray(start, end))
         const past = check(historical)
         assert.equal(past.unmatched_original, 2)
+        function rejectReplacement(index, name, mask, message) {
+            const result = spawnSync(demo, ["--replace", historical, String(index), name], options)
+            assert.equal(result.status, 1)
+            assert.equal(result.stdout.length, 0)
+            assert.match(result.stderr.toString(), message)
+            assert.throws(() => game.replaceInput(index, mask), RangeError)
+        }
+        rejectReplacement(-1, "left", 1, /nonnegative/)
+        rejectReplacement(2 ** 32, "left", 1, /no input/)
+        rejectReplacement(0, "sideways", 16, /expected still/)
+        // A custom demo may hold left after its win. Avoid testing a no-op here.
+        if (savedMask(past.replay_end) === 1) rejectReplacement(past.replay_end, "right", 2, /unreachable/)
+        else rejectReplacement(past.replay_end, "left", 1, /unreachable/)
+        rejectReplacement(past.original_end, "left", 1, /no input/)
+        const directions = {
+            still: 0, left: 1, right: 2, up: 4, down: 8,
+            "up-left": 5, "up-right": 6, "down-left": 9, "down-right": 10
+        }
+        function savedMask(index) {
+            const {left, right, up, down} = game.inspect(index).input
+            return left | right << 1 | up << 2 | down << 3
+        }
+        for (const [name, mask] of Object.entries(directions)) {
+            let index = 0
+            if (mask === savedMask(0)) {
+                rejectReplacement(0, name, mask, /unchanged/)
+                index = past.replay_end - 1
+                if (mask === savedMask(index)) continue
+            }
+            const expected = execFileSync(demo, ["--replace", historical, String(index), name], options)
+            assert.ok(expected.equals(game.replaceInput(index, mask)), `Replacement at ${index}: ${name}`)
+        }
+        assert.ok(native.subarray(start, end).equals(game.save("original")))
         check(path)
         return {native: native.subarray(end), recording}
     } finally {

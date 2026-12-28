@@ -5,7 +5,7 @@ export async function createMote(wasm) {
     for (const name of [
         "mote_new", "mote_width", "mote_height", "mote_event", "mote_aim", "mote_advance",
         "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_diff", "mote_inspect", "mote_explain",
-        "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_gap", "mote_pair_paint",
+        "mote_replace_input", "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_gap", "mote_pair_paint",
         "mote_recording_paint", "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"
     ])
         if (typeof api[name] !== "function") throw new Error("Rebuild mote.wasm before making the page.")
@@ -99,6 +99,14 @@ export async function createMote(wasm) {
             if (size === -2) throw new RangeError("Play exceeded the recording limit. This flight cannot be saved.")
             if (size === -3) throw new Error("Cannot save this run in MOTR v1.")
             if (size <= 0 || size > maxRecordingBytes) throw new Error("Cannot save this Mote recording.")
+            return new Uint8Array(api.memory.buffer, file, size).slice()
+        },
+        replaceInput(index, mask) {
+            if (!validBoundary(index) || !Number.isInteger(mask) || mask < 0 || mask > 15)
+                throw new RangeError("Invalid Mote input index or direction mask.")
+            const size = api.mote_replace_input(id, index, mask, file, maxRecordingBytes)
+            if (size <= 0 || size > maxRecordingBytes)
+                throw new RangeError("Expected a reachable input and a different direction mask.")
             return new Uint8Array(api.memory.buffer, file, size).slice()
         },
         diff(left, right) { return compare(left, right, false) },

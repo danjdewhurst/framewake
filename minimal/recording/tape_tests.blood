@@ -319,3 +319,75 @@ test "next_gap scans capacity without allocations and ignores inputs and unmatch
     left.reset()
     assert left.next_gap(right, 0, false) is .None && right.next_gap(left, 0, false) is .None
 }
+
+test "replace one saved input and replay both sides from the current spawn" {
+    let t = Tape.new()
+    t.initial.position.x += 10
+    let old = t.initial
+    let held = mote.Input { up: true, down: true }
+    let right = mote.Input { right: true }
+    let left = mote.Input { left: true }
+    for input in [held, right, held, left] {
+        old.tick += 1
+        assert t.record(input, old)
+    }
+    let before = t.encode()
+    assert before is .Some
+    assert t.replace_input(t.end(), left) is .None
+    assert t.replace_input(1, right) is .None
+    let .Some(run) = t.replace_input(1, left) else { assert false; return }
+    let state = mote.start()
+    assert run.at(0) == .Some(state) && run.end() == 4
+    for input in [held, left, held, left] {
+        assert run.input(state.tick) == .Some(input)
+        assert state.step(input) && run.at(state.tick) == .Some(state)
+    }
+    assert t.encode() == before
+}
+
+test "replace only reachable controls and stop at the edited win" {
+    let t = Tape.new()
+    let old = mote.start()
+    let right = mote.Input { right: true }
+    for i in 0u64..mote.DEMO_TICKS + 2 {
+        old.tick += 1
+        let input = if i < mote.DEMO_TICKS { mote.demo(i) } else { right }
+        assert t.record(input, old)
+    }
+    let before = t.encode()
+    assert before is .Some
+    let idle = mote.Input {}
+    assert t.replace_input(mote.DEMO_TICKS, idle) is .None
+    assert t.replace_input(t.end() - 1, idle) is .None
+    assert t.encode() == before
+    let .Some(later) = t.replace_input(0, mote.Input { up: true }) else { assert false; return }
+    assert later.current().won() && later.end() == mote.DEMO_TICKS + 1
+    assert later.input(mote.DEMO_TICKS) == .Some(right)
+    let .Some(early) = later.replace_input(0, mote.demo(0)) else { assert false; return }
+    assert early.current().won() && early.end() == mote.DEMO_TICKS
+    let .Some(open) = early.replace_input(early.end() - 1, idle) else { assert false; return }
+    assert !open.current().won() && open.end() == early.end()
+    let last = open.end() - 1
+    let tail = open.current()
+    assert tail.step(right) && open.record(right, tail)
+    let .Some(win) = open.replace_input(last, right) else { assert false; return }
+    assert win.diff(early).equal()
+    assert t.encode() == before
+}
+
+test "replacement cannot append even at capacity" {
+    let t = Tape.new()
+    let idle = mote.Input {}
+    assert t.replace_input(0, idle) is .None
+    fill(mut t)
+    let before = t.encode()
+    assert before is .Some
+    assert t.replace_input(LIMIT, idle) is .None
+    assert t.replace_input(std.u64.MAX, idle) is .None
+    let .Some(run) = t.replace_input(LIMIT - 1, idle) else { assert false; return }
+    assert run.end() == LIMIT && run.input(LIMIT - 1) == .Some(idle)
+    let report = t.diff(run)
+    let .Some(d) = report.input else { assert false; return }
+    assert report.state is .None && d.count == 1 && d.first == LIMIT
+    assert t.encode() == before
+}

@@ -193,6 +193,50 @@ win, the original can still have a step. The replay and its checks are
 `null`. The preceding replay state appears only if that boundary existed.
 The command evaluates just the prefix to the requested boundary.
 
+## Change one input
+
+Start with `original.mote` from [Keep a run across builds](#keep-a-run-across-builds).
+Choose a fresh output name. The shell truncates the destination even if
+the edit fails.
+
+```sh
+blood run demo.main --release -- --replace original.mote 120 up > turn.mote
+blood run demo.main --release -- --diff original.mote turn.mote
+```
+
+Input 120 moves the spirit from boundary 120 to 121. This edit changes
+right to up. In the stock demo, the controls differ only at 121. The
+positions differ at 121 through 124 because the last three right inputs
+still run. The edited flight ends with two lanterns lit.
+
+With an older recording, `--diff` also reports differences caused by
+changes to the game. To isolate your edit, open the original in this
+build and choose **Save replay**. Give that replay to `--diff` as the
+first file. Keep the original as the input to `--replace` so delayed
+wins can use any remaining controls. In Blood, compare the tapes from
+`original.replay()` and `original.replace_input(index, input)` after
+checking that both returned `.Some`.
+
+The index starts at zero. Use the same [directions as a retry](#retry-from-a-saved-boundary).
+The game runs from today's spawn, changes one input and keeps the later
+controls until the first win or the end of the file. Delaying a win can
+bring previously unplayed controls back into use. An unchanged input,
+a missing index or a win before the selected step produces an error and
+no recording. To replace the whole ending, use `--retry`.
+
+In the browser, open the recording in **Runs**, go to boundary 121 and
+choose **Step details**. Under **Try instead**, choose **Up → Preview**.
+A is the replay under today's rules. B changes input 120 under the same
+rules. **Step through** opens the first difference. **Save edit** downloads
+B as a new `.mote` file. **Back** or Escape returns to the log. Your live
+flight and original recording stay intact.
+
+The editor is available on replay steps, including a step that wins.
+The starting position and unpaired tail have no replay step to change.
+The JS method `game.replaceInput(index, mask)` returns independent recording
+bytes. Combine left (1), right (2), up (4) and down (8). Zero means still.
+An invalid mask or rejected edit throws `RangeError`.
+
 ## Retry from a saved boundary
 
 Start with the demo recording from [Keep a run across builds](#keep-a-run-across-builds).
@@ -264,7 +308,8 @@ elapsed time. The same Blood player as the desktop game advances the pond.
 Both views draw the current pond. For example, if you move a lantern,
 the old and new images show its new location. The recorded position and
 lantern bits on the left still belong to the original game. Files from
-the browser work with `--compare`, `--diff`, `--diff-at`, `--next-gap`, `--inspect`, `--explain`, `--retry` and the SDL
+the browser work with `--compare`, `--diff`, `--diff-at`, `--next-gap`, `--inspect`, `--explain`,
+`--replace`, `--retry` and the SDL
 player's `--resume` on the command line.
 
 Choose **Step details** to see the input into this boundary, the two

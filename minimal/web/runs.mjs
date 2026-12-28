@@ -8,6 +8,8 @@ function setupRuns(game, pause, refresh) {
     const take = byId("take"), trial = byId("trial")
     const explain = byId("explain"), details = byId("details")
     const compare = byId("compareFile"), other = byId("otherFile"), pairLog = byId("pairLog")
+    const edit = byId("editStep"), replacement = byId("replacement")
+    const preview = byId("previewInput"), saveEdit = byId("saveEdit")
     const lanes = panel.querySelector(".lanes"), scope = panel.querySelector(".scope")
     let report, source, cursor = 0, request = 0, liveTick = 0
     let seekFailed = false, imported = ""
@@ -24,6 +26,10 @@ function setupRuns(game, pause, refresh) {
         compare.disabled = byId("comparison").hidden || !byId("runBusy").hidden
         explain.disabled = byId("comparison").hidden || !byId("runBusy").hidden ||
             details.hidden && (seekFailed || !at.validity.valid || at.valueAsNumber !== cursor)
+        // The last step into a win can change even when play cannot continue.
+        replacement.disabled = details.hidden || edit.hidden || !byId("runBusy").hidden ||
+            seekFailed || !at.validity.valid || at.valueAsNumber !== cursor
+        preview.disabled = replacement.disabled || !replacement.value
         byId("takeHint").textContent = reason || "Try the replay and keep your live flight."
     }
 
@@ -96,6 +102,14 @@ function setupRuns(game, pause, refresh) {
             byId("nowPath").textContent = e.replay ? path(e.replay_before, e.replay) : "Ended at " + report.replay_end
             byId("nowLights").textContent = e.replay ? lights(e.replay) : "Unpaired"
             const step = e.step, checks = byId("checks"), body = checks.tBodies[0]
+            edit.hidden = !step
+            replacement.value = ""
+            if (step) {
+                const {left, right, up, down} = e.input
+                const original = left | (right << 1) | (up << 2) | (down << 3)
+                for (const option of replacement.options) option.disabled = option.value === String(original)
+                byId("editHint").textContent = `Change input ${cursor - 1} and replay the remaining controls.`
+            }
             body.replaceChildren()
             checks.hidden = !step
             byId("motion").textContent = step ?
@@ -128,7 +142,6 @@ function setupRuns(game, pause, refresh) {
         range.value = at.value = i
         byId("previous").disabled = i === 0
         byId("next").disabled = i === report.original_end
-        offerTrial()
         showSide("original", pair.original, pair.input)
         showSide("replay", pair.replay, pair.replay_input)
         for (const name of ["lamplight", "position"]) {
@@ -137,6 +150,7 @@ function setupRuns(game, pause, refresh) {
             for (const el of panel.querySelectorAll("." + name)) el.classList.toggle("changed", !!differs)
         }
         if (!details.hidden) updateDetails()
+        offerTrial()
     }
     function updateDetails() {
         try { showDetails(true) }
@@ -364,11 +378,14 @@ function setupRuns(game, pause, refresh) {
         // The close event may run after another comparison has opened.
         if (pairLog.open) return
         game.closePair()
+        saveEdit.onclick = null
         storedReport = null
     }
     // Read two saved histories. The paused replay, scrubber and trial remain intact.
-    function compareWith(bytes, label) {
-        const d = game.openPair(source, bytes)
+    function compareWith(bytes, label, editIndex) {
+        // Both sides of a one-input experiment must use today's rules.
+        const edited = editIndex !== undefined
+        const d = game.openPair(edited ? game.save("replay") : source, bytes)
         storedReport = d
         const end = Math.max(d.left_end, d.right_end)
         pairAt.max = pairScrub.max = byId("pairEnd").textContent = end
@@ -385,7 +402,11 @@ function setupRuns(game, pause, refresh) {
         hideGaps()
         storedCursor = Math.min(d.input.first ?? end, d.state.first ?? end, unpaired ?? end)
         toggleStored(false)
-        byId("leftName").textContent = imported || "Live flight"
+        byId("leftName").textContent = edited ? "Current replay" : imported || "Live flight"
+        saveEdit.hidden = !edited
+        saveEdit.onclick = edited ? () => download(bytes, "input-" + editIndex) : null
+        byId("pairScope").textContent = edited ? "Both flights use this pond. The original is unchanged." :
+            "This compares the two recordings without replaying them."
         byId("rightName").textContent = label
         byId("leftEnd").textContent = tick(d.left_end)
         byId("rightEnd").textContent = tick(d.right_end)
@@ -406,6 +427,18 @@ function setupRuns(game, pause, refresh) {
         pairLog.showModal()
         pairLog.scrollTop = 0
     }
+    replacement.onchange = offerTrial
+    preview.onclick = () => {
+        offerTrial()
+        if (preview.disabled) return
+        const index = cursor - 1
+        try {
+            const bytes = game.replaceInput(index, Number(replacement.value))
+            const name = replacement.selectedOptions[0].textContent
+            preview.focus()
+            compareWith(bytes, `Input ${index} · ${name}`, index)
+        } catch (e) { problem(e) }
+    }
     byId("pairBack").onclick = () => pairLog.close()
     byId("compareTrial").onclick = () => {
         try { compareWith(game.save(), "Trial from " + cursor) }
@@ -413,12 +446,17 @@ function setupRuns(game, pause, refresh) {
     }
     function download(side, name = side) {
         try {
+            const bytes = typeof side === "string" ? game.save(side) : side
             const link = document.createElement("a")
             link.download = `pond-${name}.mote`
-            link.href = URL.createObjectURL(new Blob([game.save(side)], {type: "application/octet-stream"}))
+            link.href = URL.createObjectURL(new Blob([bytes], {type: "application/octet-stream"}))
             link.click()
             setTimeout(() => URL.revokeObjectURL(link.href), 30000)
-        } catch (e) { problem(e) }
+        } catch (e) {
+            if (!pairLog.open) return problem(e)
+            pairProblem.textContent = e.message
+            pairProblem.hidden = false
+        }
     }
 
     byId("runs").onclick = () => {
