@@ -1,0 +1,76 @@
+namespace framewake
+
+@derive(Copy, Eq)
+pub enum ContactPhase { Start, Stay, End }
+
+@derive(Copy, Eq)
+pub struct ContactEvent { pub pair: SensorPair, pub phase: ContactPhase }
+
+/// One tracker per uninterrupted sequence of predicted ticks in one world.
+pub struct Contacts {
+    priv query: SensorPairs
+    priv previous: Vec<SensorPair>
+    priv result: Vec<ContactEvent>
+    priv tick: Option<u64> = .None
+}
+
+pub fn Contacts.new(w: World, max_pairs: u64) -> Contacts {
+    Contacts {
+        query: SensorPairs.new(w, max_pairs)
+        previous: Vec.with_capacity(max_pairs)
+        // At most one End per previous pair and one Start or Stay per new pair.
+        result: Vec.with_capacity(2 * max_pairs)
+    }
+}
+
+/// Boundary t of the last successful sweep from t to t + 1.
+pub fn Contacts.scanned_tick(c: Contacts) -> Option<u64> { c.tick }
+
+pub fn Contacts.events(c: Contacts) -> [ContactEvent] { c.result.view_of() }
+
+/// Forget history without emitting ends. Reset before switching worlds or branches.
+pub fn Contacts.reset(mut c: Contacts) {
+    c.tick = .None
+    c.previous.clear()
+    c.result.clear()
+}
+
+fn earlier_pair(a: SensorPair, b: SensorPair) -> bool {
+    a.a.slot < b.a.slot || (a.a.slot == b.a.slot && a.b.slot < b.b.slot)
+}
+
+/// Scan once before each step. Reject repeats and gaps without publishing events.
+pub fn Contacts.scan(mut c: Contacts, w: World, sensors: Components<Sensor>) -> bool {
+    let tick = w.ticks()
+    if tick == std.u64.MAX { return false }
+    if c.tick is .Some(last) {
+        if tick != last + 1 { return false }
+    }
+    if !c.query.scan(w, sensors) { return false }
+
+    c.result.clear()
+    let i = 0u64
+    for pair in c.query.pairs() {
+        let phase = ContactPhase.Start
+        while i < c.previous.len() {
+            let old = c.previous[i]
+            if earlier_pair(pair, old) { break }
+            i += 1
+            if old == pair {
+                phase = .Stay
+                break
+            }
+            // Equal slots with different generations end before the new start.
+            c.result.push(ContactEvent { pair: old, phase: .End })
+        }
+        c.result.push(ContactEvent { pair, phase })
+    }
+    while i < c.previous.len() {
+        c.result.push(ContactEvent { pair: c.previous[i], phase: .End })
+        i += 1
+    }
+    c.previous.clear()
+    for pair in c.query.pairs() { c.previous.push(pair) }
+    c.tick = .Some(tick)
+    true
+}
