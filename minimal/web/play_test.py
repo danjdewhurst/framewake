@@ -100,7 +100,7 @@ def fit(page):
         expect(element).to_be_in_viewport(ratio=1)
 
 
-def touch(page):
+def touch_input(page):
     session = page.context.new_cdp_session(page)
 
     def finger(event, selector=None, x=.5, y=.5):
@@ -110,6 +110,11 @@ def touch(page):
             points.append({"x": box["x"] + x * box["width"], "y": box["y"] + y * box["height"]})
         session.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": points})
 
+    return finger
+
+
+def touch(page):
+    finger = touch_input(page)
     expect(page.locator("#pad")).to_be_visible()
     fit(page)
     finger("touchStart", '#pad [aria-label="Up"]')
@@ -178,6 +183,26 @@ def recordings(page, touch):
 
     def paintings():
         return page.locator(".lanes canvas").evaluate_all("items => items.map(c => c.toDataURL())")
+
+    def fail_paint():
+        page.evaluate("""() => {
+            const proto = CanvasRenderingContext2D.prototype
+            const draw = proto.putImageData
+            proto.putImageData = function () {
+                proto.putImageData = draw
+                throw Error("drawing interrupted")
+            }
+        }""")
+
+    def recover(name):
+        fail_paint()
+        press(name)
+        expect(page.locator("#status")).to_have_text("Could not draw the pond")
+        expect(page.locator(".pond canvas")).to_be_hidden()
+        expect(page.locator("#runs")).to_have_text("Trial" if name == "take" else "Runs")
+        expect(page.locator("#resume")).to_have_text("Retry drawing")
+        press("resume")
+        expect(page.locator(".pond canvas")).to_be_visible()
 
     press("restart")
     press("runs")
@@ -279,6 +304,27 @@ def recordings(page, touch):
     ticks(page, 5)
     # Resume the replay at X 26. The historical file says 27 and the
     # paused live player is at 30. All three must remain distinct.
+    take = page.locator("#take")
+    for bad in ("", "-1", "0.5", "4"):
+        at.fill(bad)
+        expect(take).to_be_disabled()
+        take.scroll_into_view_if_needed()
+        box = take.bounding_box()
+        click = page.touchscreen.tap if touch else page.mouse.click
+        click(box["x"] + box["width"] / 2, box["y"] + box["height"] / 2)
+        expect(page.locator("#recorder")).to_be_visible()
+        expect(take).to_be_disabled()
+    at.fill("2")
+    expect(take).to_be_disabled()
+    at.press("Enter")
+    position(2)
+    fail_paint()
+    press("previous")
+    position(2)
+    expect(take).to_be_disabled()
+    press("previous")
+    position(1)
+    expect(take).to_be_enabled()
     press("take")
     expect(page.locator("#status")).to_have_text("Trial paused")
     expect(page.locator("#restart")).to_be_disabled()
@@ -286,8 +332,14 @@ def recordings(page, touch):
     ticks(page, 5)
     spirit(page, 26, 132)
     press("resume")
-    page.keyboard.press("ArrowUp")
+    if touch:
+        finger = touch_input(page)
+        finger("touchStart", ".pond canvas", 26.5 / 320, 100.5 / 180)
+    else:
+        page.keyboard.press("ArrowUp")
     ticks(page, 1)
+    if touch:
+        finger("touchCancel")
     spirit(page, 26, 130)
     press("runs")
     expect(page.locator("#trialFrom")).to_have_text("Trial from 1")
@@ -303,7 +355,7 @@ def recordings(page, touch):
     page.keyboard.press("Escape")
     expect(page.locator("#status")).to_have_text("Trial paused")
     press("runs")
-    press("discardTrial")
+    recover("discardTrial")
     spirit(page, 30, 132)
     expect(page.locator("#restart")).to_be_enabled()
     press("runs")
@@ -362,7 +414,7 @@ def recordings(page, touch):
     expect(page.locator(".lamplight.changed")).to_have_count(2)
     press("previous")
     position(123)
-    press("take")
+    recover("take")
     spirit(page, 270, 48)
     press("resume")
     page.keyboard.press("ArrowLeft")
@@ -377,7 +429,7 @@ def recordings(page, touch):
     assert save("savePrevious") == demo
     kept = save("saveTrial")
     assert len(kept) == len(demo) and kept != demo
-    press("keepTrial")
+    recover("keepTrial")
     spirit(page, 268, 48)
     expect(page.locator("#status")).to_have_text("Flight paused")
     press("runs")

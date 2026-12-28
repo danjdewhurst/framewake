@@ -7,13 +7,18 @@ function setupRuns(game, pause, refresh) {
     const tick = n => `${n} tick${n === 1 ? "" : "s"}`
     const take = byId("take"), trial = byId("trial")
     let report, source, cursor = 0, imported = false, request = 0, liveTick = 0
+    let seekFailed = false
 
     function offerTrial() {
-        const playable = game.canTake(cursor)
-        take.disabled = !playable || !byId("runBusy").hidden
-        byId("takeHint").textContent = playable ?
-            "Try the replay and keep your live flight." :
-            "Step back to a playable boundary."
+        // A click can follow a blur or a failed paint. Never accept a
+        // different boundary from the one the player can actually see.
+        let reason = ""
+        if (!at.validity.valid) reason = "Enter a whole number from 0 to " + at.max + "."
+        else if (seekFailed) reason = "Select a boundary to redraw the replay."
+        else if (at.valueAsNumber !== cursor) reason = "Press Enter to preview this boundary."
+        else if (!game.canTake(cursor)) reason = "Step back to a playable boundary."
+        take.disabled = !!reason || !byId("runBusy").hidden
+        byId("takeHint").textContent = reason || "Try the replay and keep your live flight."
     }
 
     function pending(busy) {
@@ -61,6 +66,7 @@ function setupRuns(game, pause, refresh) {
     }
     function show(pair) {
         const i = cursor = pair.boundary
+        seekFailed = false
         range.value = at.value = i
         byId("previous").disabled = i === 0
         byId("next").disabled = i === report.original_end
@@ -79,6 +85,8 @@ function setupRuns(game, pause, refresh) {
             error.hidden = true
         } catch (e) {
             range.value = at.value = cursor
+            seekFailed = true
+            offerTrial()
             problem(e)
         }
     }
@@ -181,7 +189,10 @@ function setupRuns(game, pause, refresh) {
         panel.close()
         refresh()
     }
-    take.onclick = () => switchFlight(() => game.takeControl(cursor))
+    take.onclick = () => {
+        offerTrial()
+        if (!take.disabled) switchFlight(() => game.takeControl(cursor))
+    }
     byId("keepTrial").onclick = () => switchFlight(() => game.finishTrial(true))
     byId("discardTrial").onclick = () => switchFlight(() => game.finishTrial(false))
     byId("savePrevious").onclick = () => download("previous", "live")
@@ -211,6 +222,7 @@ function setupRuns(game, pause, refresh) {
     byId("next").onclick = () => seek(range.valueAsNumber + 1)
     range.oninput = () => seek(range.valueAsNumber)
     jump.onclick = () => seek(report.first ?? report.compared_through + 1)
-    at.onchange = () => seek(at.validity.valid ? at.valueAsNumber : range.valueAsNumber)
+    at.oninput = offerTrial
+    at.onchange = () => at.validity.valid ? seek(at.valueAsNumber) : offerTrial()
     at.onkeydown = e => { if (e.key === "Enter") at.blur() }
 }

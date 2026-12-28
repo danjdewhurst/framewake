@@ -173,6 +173,10 @@ has reached 36,000 ticks. A trial that runs past the recording limit
 cannot be saved or kept. You can still discard it. Finish the trial
 before restarting or opening another file.
 
+If the pond cannot draw a frame, the flight stops. Choose **Retry
+drawing** to show the current flight again, then **Resume** to move.
+You can still open **Trial** to save or discard the attempt.
+
 The page keeps these flights in memory. Opening another file or choosing
 **Live** replaces the comparison. Restarting replaces the live flight.
 Save any recordings you want to keep before replacing them, closing the
