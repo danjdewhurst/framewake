@@ -47,13 +47,13 @@ The timed release batches follow the reference, repeat, trial and all continuati
 
 | Release target | Baseline µs/tick | Recording µs/tick | Save max ms | Rebuild + restore max ms |
 | --- | ---: | ---: | ---: | ---: |
-| Native serial | 33.671 | 35.480 | 0.054 | 0.149 |
-| Native + two workers | 33.084 | 35.190 | 0.055 | 0.171 |
-| Chrome serial | 32.556 | 36.917 | 0.600 | 0.400 |
+| Native serial | 37.152 | 41.461 | 0.062 | 0.199 |
+| Native + two workers | 52.110 | 60.663 | 0.071 | 0.220 |
+| Chrome serial | 33.889 | 40.000 | 0.600 | 0.300 |
 
-The worker batch times overlap on this shared host. A separate Chrome trial saw a 6.5 ms first save. Chrome has coarse timers. Most boxes sleep quickly, so this measures neither 100 continuously active bodies nor a worst-case tick.
+The two-worker batches took longer in this run. Other jobs shared the host, so this result cannot establish a scaling limit. A separate Chrome trial saw a 6.5 ms first save. Chrome has coarse timers. Most boxes sleep quickly, so this measures neither 100 continuously active bodies nor a worst-case tick.
 
 - Each 3,600-tick batch had 7,206 calls to Jolt's allocate, aligned allocate and reallocate hooks across all solver threads. They requested 7,082,724 bytes native or 7,082,660 bytes Wasm, with or without recording. This excludes scratch suballocations, STL, Blood, JS and browser allocations. It does not measure live heap size.
 - Recording the original wrote 25,608,044 bytes of field data, including 776 changes. Browser event sorting copied 6,208 bytes between Wasm memories (776 four-byte keys in both directions). Native sorts in place. These counts exclude internal solver copies. The combined export is 33,239,256 bytes for 3,600 original and two fork rows including lengths and padding. Ten solver streams range from 15,605 to 15,979 bytes each, excluding scene construction and tick metadata.
-- Native suite peak RSS was 72,204 KiB serial and 72,296 KiB with workers, including two trace buffers. Browser linear memory capacity was 134,217,728 bytes for the solver and fixture plus 1,114,112 for Blood. Browser RSS is unknown.
-- Native executable 1,687,232 bytes plus Blood library 82,424. Offline HTML 1,729,486 bytes including the 3,056-byte Blood module encoded as base64. This run reused cached Jolt cores and rechecked all three archive hashes offline. Compiling and linking the release adapter took 1.96 s native and 5.86 s Wasm at two jobs.
+- Native suite peak RSS was 72,368 KiB serial and 72,032 KiB with workers, including two trace buffers. Browser linear memory capacity was 134,217,728 bytes for the solver and fixture plus 1,114,112 for Blood. Browser RSS is unknown.
+- Native executable 1,687,232 bytes plus Blood library 82,424. Offline HTML 1,729,714 bytes including the 3,056-byte Blood module encoded as base64. This run reused cached Jolt cores and rechecked all three archive hashes offline. Compiling and linking the release adapter took 3.39 s native and 11.29 s Wasm at two jobs.

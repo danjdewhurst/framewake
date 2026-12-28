@@ -22,14 +22,14 @@ Linux x86-64, Ryzen 7 3800X VM, Node 26.15.1 and offline sandboxed Chrome 159.0.
 
 ## Cost
 
-After reference, repeat and continuations, median of three 3,600-tick batch means in ms/tick with release Blood. Baseline includes commands, steps and automatic event discard. Recording adds event drain, support, readback, row allocation and finite checks. Exclude setup, snapshots, host transfer and comparisons. Other jobs shared the VM during this run, so these times are indicative. Both paths matched final snapshot bytes and recorded runs also matched every row.
+After reference, repeat and continuations, median of three 3,600-tick batch means in ms/tick with release Blood. Baseline includes commands, steps and automatic event discard. Recording adds event drain, support, readback, row allocation and finite checks. Exclude setup, snapshots, host transfer and comparisons. Other jobs shared the VM during this run, so these times are indicative. Both paths checked collider map counts and matched final snapshot bytes and recorded runs also matched every row.
 
 | Host | Baseline | Recording |
 | --- | ---: | ---: |
-| Node | 0.071 | 0.148 |
-| Chrome | 0.070 | 0.135 |
+| Node | 0.072 | 0.144 |
+| Chrome | 0.070 | 0.138 |
 
-The 25,607,388-byte original trace, 14,356-byte fork and 492,766–495,218-byte snapshots exclude JS metadata. Final linear memory capacities were 4,259,840 bytes for Rapier and 1,114,112 for Blood. The suite took 27.17 s with GNU time max RSS 433,616 KiB (largest process, not combined). No allocation counts. Release Blood build including queue wrapper took 0.21 s and produced 3,056 bytes. The npm archive is 1,470,336 bytes including a 3,105,893-byte Wasm after extraction. In-memory esbuild bundling with inline Wasm and fixture took 151 ms for 4,374,062 bytes. This suite measures the published Wasm only.
+The 25,607,388-byte original trace, 14,356-byte fork and 492,766–495,218-byte snapshots exclude JS metadata. Final linear memory capacities were 4,259,840 bytes for Rapier and 1,114,112 for Blood. The suite took 26.36 s with GNU time max RSS 444,888 KiB (largest process, not combined). No allocation counts. Release Blood build including queue wrapper took 0.30 s and produced 3,056 bytes. The npm archive is 1,470,336 bytes including a 3,105,893-byte Wasm after extraction. In-memory esbuild bundling with inline Wasm and fixture took 169 ms for 4,374,201 bytes. This suite measures the published Wasm only.
 
 ## Provenance and limits
 
