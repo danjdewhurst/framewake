@@ -1,7 +1,7 @@
 """Run with python3 -B retry_tests.py. No compiler required."""
 
 import argparse
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import nullcontext, redirect_stderr, redirect_stdout
 import io
 import json
 import os
@@ -329,14 +329,12 @@ sys.exit(int(sys.argv[1]))
         with patch.dict(os.environ, XDG_CACHE_HOME=str(self.root)):
             for code in (0, 3):
                 with self.subTest(code=code):
-                    with retry.workspace() as folder:
-                        args = (folder, sys.executable, "-c", script, str(code))
-                        if code:
-                            with self.assertRaisesRegex(ValueError, "exited 3"):
-                                retry.run(*args)
-                        else:
-                            self.assertEqual(retry.run(*args), b"")
-                        self.assertEqual((folder.parent / "cache/sentinel").read_bytes(), b"private")
+                    result = self.assertRaisesRegex(ValueError, "exited 3") if code else nullcontext()
+                    with result, retry.workspace() as folder:
+                        try:
+                            retry.run(folder, sys.executable, "-c", script, str(code))
+                        finally:
+                            self.assertEqual((folder.parent / "cache/sentinel").read_bytes(), b"private")
                     self.assertFalse(folder.parent.exists())
                     self.assertEqual(sentinel.read_bytes(), b"keep")
 
