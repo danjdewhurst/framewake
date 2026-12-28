@@ -3,7 +3,7 @@ namespace motetape
 // .mote v1, little endian. MOTR, then u32 version, width, height, lamps,
 // input count. Boundary zero, then one input byte and boundary per tick.
 // A boundary is u16 tick, x, y and u64 lit. Final u32 CRC32 covers all
-// preceding bytes. Even the longest recording fits in 540038 bytes.
+// preceding bytes. Even the longest recording fits in 540042 bytes.
 priv const HEADER: u64 = 24
 priv const STATE_BYTES: u64 = 14
 priv const FIXED: u64 = HEADER + STATE_BYTES + 4

@@ -396,6 +396,7 @@ PY
     blood build demo.main --release -o "$tmp/demo"
     blood build moteplay.main --release -o "$tmp/moteplay"
     timeout 15 "$tmp/demo" | grep -Fx 'All lamps lit at tick 124. Replay from tick 120 matched the final state.'
+    timeout 15 "$tmp/demo" --record > "$tmp/pond.mote"
 )
 (
     cd "$tmp/fresh project"
@@ -548,6 +549,7 @@ timeout 15 "$tmp/fresh route/target/windpost-player" --assets dusk.wpap --demo -
 if cmp -s "$docs/windpost-jump.png" "$tmp/dusk-player.png"; then echo "Player ignored Dusk" >&2; exit 1; fi
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
 timeout 15 "$tmp/moteplay" --smoke --png | cmp "$docs/mote-finish.png" -
+timeout 15 "$tmp/moteplay" --smoke --record | cmp "$tmp/pond.mote" -
 timeout 15 ./windpost-player --smoke --record | cmp demo.keys -
 timeout 15 ./windpost-player --assets dusk.wpap --smoke --record | cmp demo.keys -
 timeout 15 ./crossing-player --demo

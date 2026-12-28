@@ -377,6 +377,19 @@ class Scaffold(unittest.TestCase):
         subprocess.run(["blood", "test", "--engine", "native", "-k", "demo."],
                        cwd=project, env=env, timeout=180, check=True)
 
+        # A new rule can step past the first all-lit boundary. MOTR v1
+        # cannot represent that replay. Reject it without aborting.
+        extended = project / "target/extended.mote"
+        longer = evidence("--record")
+        extended.write_bytes(longer)
+        rule.write_bytes(original.replace(b"s.lit == (1u64 << LAMPS) - 1", b"s.tick >= 126"))
+        result = subprocess.run([*demo, "--", "--compare", extended], cwd=project, env=env,
+                                timeout=180, capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(b"cannot replay this recording in MOTR v1", result.stderr)
+        self.assertFalse(result.stdout)
+        self.assertEqual(extended.read_bytes(), longer)
+
     def verify_retry(self, project, env):
         # A local edit to the candidate rule must never run in the baseline.
         rule = project / "game/rule.blood"
