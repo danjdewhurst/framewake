@@ -343,9 +343,10 @@ logbook/smoke.sh "$pkg/logbook"
 cmp docs/firefly-boxes.png "$pkg/thorn.png"
 env -i PATH= "$pkg/framewake" new "$tmp/fresh project"
 env -i PATH= "$pkg/framewake" new "$tmp/fresh route" --template windpost
+env -i PATH= "$pkg/framewake" new "$tmp/fresh pond" --template minimal
 if "$pkg/framewake" new "$tmp/fresh project" --template windpost 2>"$tmp/error"; then exit 1; fi
 grep -q 'already exists' "$tmp/error"
-python3 - "$tmp/fresh project" "$tmp/fresh route" <<'PY'
+python3 - "$tmp/fresh project" "$tmp/fresh route" "$tmp/fresh pond" <<'PY'
 from pathlib import Path
 import sys
 
@@ -356,16 +357,25 @@ def inventory(manifest):
 
 
 firefly = inventory("scaffold/files.txt")
-windpost = {path: data for path, data in firefly.items()
-            if path.startswith(("vendor/engine/", "vendor/desktop/", "vendor/draw/", "vendor/sound/"))}
-windpost.update(inventory("scaffold/windpost.txt"))
-for root, expected in zip(sys.argv[1:], (firefly, windpost)):
+vendor = {path: data for path, data in firefly.items()
+          if path.startswith(("vendor/engine/", "vendor/desktop/", "vendor/draw/", "vendor/sound/"))}
+windpost = vendor | inventory("scaffold/windpost.txt")
+minimal = vendor | inventory("scaffold/minimal.txt")
+for root, expected in zip(sys.argv[1:], (firefly, windpost, minimal)):
     project = Path(root)
     actual = {path.relative_to(project).as_posix(): path.read_bytes()
               for path in project.rglob("*") if path.is_file()}
     if actual != expected:
         raise SystemExit(f"Generated project differs from the source inventory at {project}")
 PY
+(
+    cd "$tmp/fresh pond"
+    export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/pond-cache"
+    unset BLOOD_CPU
+    blood build demo.main --release -o "$tmp/demo"
+    blood build moteplay.main --release -o "$tmp/moteplay"
+    timeout 15 "$tmp/demo" | grep -Fx 'All lamps lit at tick 124. Replay from tick 120 matched the final state.'
+)
 (
     cd "$tmp/fresh project"
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/cache"
@@ -499,6 +509,7 @@ fi
 timeout 15 ./windpost-player --map original.fwtm --replay demo.keys --at 47 --boxes --png | cmp "$docs/windpost-grace.png" -
 timeout 15 ./windpost-player --demo --at 52 --boxes --png | cmp "$docs/windpost-jump.png" -
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+timeout 15 "$tmp/moteplay" --smoke --png | cmp "$docs/mote-finish.png" -
 timeout 15 ./windpost-player --smoke --record | cmp demo.keys -
 timeout 15 ./crossing-player --demo
 timeout 15 ./tidewatch-player --smoke

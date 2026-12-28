@@ -23,6 +23,8 @@ They also check invalid manifests and missing engine sources.
 On Linux the test limits file size in one child process to exercise recovery
 from a partial write. The desktop build requires Linux x86-64. On other
 hosts the tests select packages that can run without the desktop host.
+With SDL2 2.0.18 or later in the 2.x series on Linux x86-64, the tests
+also fly an edited Mote route through all four directions with dummy drivers.
 When Node.js and `wasm-ld` are on the path, it builds both browser games
 and verifies their embedded modules and notices. It also compares Windpost
 with the native command-line tool.

@@ -1,5 +1,6 @@
 """Exercise the release binary away from its build tree."""
 
+from ctypes.util import find_library
 import json
 import os
 import platform
@@ -287,15 +288,21 @@ class Scaffold(unittest.TestCase):
         demo = ["blood", "run", "demo.main", "--release"]
         report = b"All lamps lit at tick 124. Replay from tick 120 matched the final state.\n"
         self.assertEqual(subprocess.check_output(demo, cwd=project, env=env, timeout=180), report)
-        if desktop:
+        rule = project / "game/game.blood"
+        original = rule.read_bytes()
+        if desktop and find_library("SDL2-2.0"):
+            # Start one tick to the left, then reverse. This needs two more
+            # ticks to reach the same lamp and exercises all four SDL keys.
+            turn = original.replace(b"right: tick < DEMO_TICKS", b"left: tick == 0, right: tick > 0")
+            self.assertNotEqual(turn, original)
+            rule.write_bytes(turn.replace(b"DEMO_TICKS: u64 = 124", b"DEMO_TICKS: u64 = 126"))
             smoke = ["blood", "run", "moteplay.main", "--release", "--", "--smoke"]
             dummy = {**env, "SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy"}
             output = subprocess.check_output(smoke, cwd=project, env=dummy, timeout=180)
-            self.assertEqual(output, b"All lamps lit at tick 124.\n")
+            self.assertEqual(output, b"All lamps lit at tick 126.\n")
 
         # Follow the README exercise in the generated copy.
-        rule = project / "game/game.blood"
-        moved = rule.read_bytes().replace(b"x: 280", b"x: 284")
+        moved = original.replace(b"x: 280", b"x: 284")
         rule.write_bytes(moved)
         result = subprocess.run(demo, cwd=project, env=env, timeout=180, capture_output=True)
         self.assertEqual(result.returncode, 1, result.stderr)

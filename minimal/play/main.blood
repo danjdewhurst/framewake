@@ -16,8 +16,9 @@ priv fn window(smoke: bool, png: bool) -> u8 needs { desktop.Host, std.sys.Stdio
     loop {
         if smoke {
             let next = mote.demo(expected.tick)
-            if !edge(79, held.right, next.right) || !edge(26, held.up, next.up) ||
-                !edge(81, held.down, next.down) || !expected.step(next) { return 1 }
+            if !edge(80, held.left, next.left) || !edge(79, held.right, next.right) ||
+                !edge(26, held.up, next.up) || !edge(81, held.down, next.down) ||
+                !expected.step(next) { return 1 }
             held = next
         }
         loop {

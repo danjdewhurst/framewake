@@ -12,20 +12,24 @@ Run one of the following commands.
 ```sh
 ./framewake new ../my-game
 ./framewake new ../my-platformer --template windpost
+./framewake new ../my-pond --template minimal
 ```
 
 The first command creates Firefly. The second creates Windpost with the
-terrain and recording workshop. Each includes rules, art, effects, tests,
-a guide and engine packages. The generator refuses existing paths. If a
+terrain and recording workshop. The third creates Mote, a small game about
+lighting lanterns. Each includes rules, art, tests, a guide and engine
+packages. The generator refuses existing paths. If a
 write fails, inspect the partial directory and use a fresh name.
 
 To build and change your copy, install Blood 0.0.25 and Clang. From inside
 `../my-game`, run `blood run headless.main --release`. For Windpost, run
-`blood run post.main --release` inside `../my-platformer`. Open the new
+`blood run post.main --release` inside `../my-platformer`. For Mote, run
+`blood run demo.main --release` inside `../my-pond`. To steer the spirit
+with the arrow keys, run `blood run moteplay.main --release`. Open the new
 `README.md` to try changing the game. The programs in the download already
 work without a compiler.
 
-To share your game as one offline web page, install LLVM's `wasm-ld`
+To share Firefly or Windpost as one offline web page, install LLVM's `wasm-ld`
 and Node.js. Follow the browser build instructions in the new project's
 `README.md`. Share `target/firefly.html` or `target/windpost.html`.
 
