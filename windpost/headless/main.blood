@@ -28,7 +28,11 @@ priv fn decode_map(bytes: [u8], path: str) -> framewake.TileMap fails { Problem 
 }
 
 priv fn inputs(path: str) -> Vec<framewake.Buttons> needs { std.sys.Fs } fails { Problem } {
-    let .Some(tape) = windpost.decode(read(path, windpost.LIMIT + 2)?)
+    decode_inputs(read(path, windpost.LIMIT + 2)?, path)?
+}
+
+priv fn decode_inputs(bytes: [u8], path: str) -> Vec<framewake.Buttons> fails { Problem } {
+    let .Some(tape) = windpost.decode(bytes)
         else { fail Problem { message: "expected up to ${windpost.LIMIT} digits from 0 to 7 in $path" } }
     move tape
 }
@@ -55,6 +59,10 @@ priv fn decode_route(bytes: [u8], path: str) -> windpost.Route fails { Problem }
     move route
 }
 
+priv fn bundled(bytes: [u8]) -> bool {
+    bytes.len >= 4 && bytes[..4] == b"FWPR"
+}
+
 priv struct Source {
     run: windpost.Run
     bundled: bool
@@ -67,7 +75,7 @@ priv fn source(path: str, explicit: Option<Vec<framewake.Buttons>>) -> Source ne
         return Source { run: replay(load(path)?, tape, path)?, bundled: false }
     }
     let bytes = read(path, windpost.ROUTE_LIMIT)?
-    if bytes.len() >= 4 && bytes.view_of()[..4] == b"FWPR" {
+    if bundled(bytes) {
         let route = decode_route(bytes, path)?
         return Source { run: move route.run, bundled: true }
     }
@@ -99,9 +107,14 @@ priv fn tune(route: windpost.Route, args: [str]) -> Vec<u8> fails { Problem } {
         else if name == "buffer" { rules.buffer = value.to_u32() }
         else { fail Problem { message: "unknown rule $name" } }
     }
-    let .Some(trial) = windpost.Run.replay_with(route.run.map().fork(), route.tape, rules)
+    replay_trial(route.run, route.tape, rules)?
+}
+
+priv fn replay_trial(source: windpost.Run, tape: [framewake.Buttons],
+                     rules: framewake.Movement) -> Vec<u8> fails { Problem } {
+    let .Some(trial) = windpost.Run.replay_with(source.map().fork(), tape, rules)
         else { fail Problem { message: "invalid movement rules or replay failed" } }
-    pack(trial, route.tape)?
+    pack(trial, tape)?
 }
 
 priv fn edit(x: u64, y: u64, frame: u64) -> framewake.TileEdit fails { Problem } {
@@ -113,17 +126,23 @@ priv fn edit(x: u64, y: u64, frame: u64) -> framewake.TileEdit fails { Problem }
     framewake.TileEdit { at: framewake.Vec2 { x: x.to_i32(), y: y.to_i32() }, tile }
 }
 
-priv fn paint(move map: framewake.TileMap, args: [str]) -> Vec<u8> fails { Problem } {
+priv fn paint(path: str, args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len == 0 || args.len%3 != 0 || args.len/3 > windpost.BRUSH_LIMIT {
         fail Problem { message: "expected 1 to ${windpost.BRUSH_LIMIT} groups of X Y FRAME" }
     }
-    let .Some(w) = windpost.Workshop.new(move map, [])
-        else { fail Problem { message: "invalid Windpost map" } }
+    let bytes = read(path, windpost.ROUTE_LIMIT)?
+    let full = bundled(bytes)
+    let workshop = if full {
+        let route = decode_route(bytes, path)?
+        windpost.Workshop.new_with(route.run.map().fork(), route.tape, route.run.rules())
+    } else { windpost.Workshop.new(decode_map(bytes, path)?, []) }
+    let .Some(w) = workshop else { fail Problem { message: "invalid Windpost map" } }
     let edits: Vec<framewake.TileEdit> = Vec.with_capacity(args.len/3)
     for i in 0..args.len/3 {
         edits.push(edit(number(args[3*i], "X")?, number(args[3*i+1], "Y")?, number(args[3*i+2], "frame")?)?)
     }
     if !w.paint(edits) { fail Problem { message: "edit would invalidate the spawn, mailbox or stamp count" } }
+    if full { return pack(w.trial(), w.inputs())? }
     w.trial().map().serialize()
 }
 
@@ -133,7 +152,7 @@ priv fn recording(tape: [framewake.Buttons]) -> Vec<u8> {
     move bytes
 }
 
-priv fn revise(move tape: Vec<framewake.Buttons>, args: [str]) -> Vec<u8> fails { Problem } {
+priv fn revise(move tape: Vec<framewake.Buttons>, args: [str]) -> Vec<framewake.Buttons> fails { Problem } {
     if args.len == 0 || args.len%2 != 0 || args.len/2 > windpost.LIMIT {
         fail Problem { message: "expected 1 to ${windpost.LIMIT} groups of TICK MASK" }
     }
@@ -146,20 +165,36 @@ priv fn revise(move tape: Vec<framewake.Buttons>, args: [str]) -> Vec<u8> fails 
         let change = framewake.ButtonEdit.Set { tick, buttons }
         if !change.apply(mut tape, windpost.LIMIT) { fail Problem { message: "cannot change tick $tick" } }
     }
-    recording(tape)
+    move tape
+}
+
+priv fn change_inputs(path: str, args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let bytes = read(path, windpost.ROUTE_LIMIT)?
+    if bundled(bytes) {
+        let route = decode_route(bytes, path)?
+        let revised = revise(move route.tape, args)?
+        return replay_trial(route.run, revised, route.run.rules())?
+    }
+    recording(revise(decode_inputs(bytes, path)?, args)?)
 }
 
 priv fn take(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     let boundary = number(args[2], "boundary")?
-    let tape = inputs(args[3])?
-    let source = replay(load(args[1])?, tape, args[1])?
-    let .Some(live) = windpost.Take.new(source, tape, boundary)
+    let full = args.len == 4
+    let route = if full { decode_route(read(args[1], windpost.ROUTE_LIMIT)?, args[1])? }
+                else {
+                    let tape = inputs(args[3])?
+                    let run = replay(load(args[1])?, tape, args[1])?
+                    windpost.Route { run: move run, tape: move tape }
+                }
+    let .Some(live) = windpost.Take.new(route.run, route.tape, boundary)
         else { fail Problem { message: "expected a running pose at boundary $boundary" } }
-    let held = inputs(args[4])?
+    let held = inputs(args[args.len-1])?
     for keys in held {
         live.sample(keys)
         if !live.step() { fail Problem { message: "extra samples after boundary ${live.run().end()}" } }
     }
+    if full { return pack(live.run(), live.inputs())? }
     recording(live.inputs())
 }
 
@@ -242,6 +277,9 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
   post paint MAP X Y FRAME ...
   post input INPUTS TICK MASK ...
   post take MAP BOUNDARY INPUTS HELD
+  post paint ROUTE X Y FRAME ...
+  post input ROUTE TICK MASK ...
+  post take ROUTE BOUNDARY HELD
   post inspect MAP BOUNDARY [INPUTS]
   post frame MAP BOUNDARY [INPUTS]
   post inspect ROUTE BOUNDARY
@@ -252,6 +290,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
 
 Tune each rule at most once: speed 1-16, gravity 1-16, jump_speed 1-32,
 grace 0-120, buffer 0-120. Routes contain their own inputs and rules.
+Paint, input and take write a complete route when given one.
 Run without arguments to check a repair. Redirect maps, routes, recordings,
 PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
 2 for right and 4 for jump. In HELD the jump bit means the button is down.
@@ -283,9 +322,9 @@ PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
         let r = route.run.rules()
         return std.bytes.of_str("speed ${r.speed}\ngravity ${r.gravity}\njump_speed ${r.jump_speed}\ngrace ${r.grace}\nbuffer ${r.buffer}\n")
     }
-    if args.len() >= 2 && args[0] == "paint" { return paint(load(args[1])?, args[2..])? }
-    if args.len() >= 2 && args[0] == "input" { return revise(inputs(args[1])?, args[2..])? }
-    if args.len() == 5 && args[0] == "take" { return take(args)? }
+    if args.len() >= 2 && args[0] == "paint" { return paint(args[1], args[2..])? }
+    if args.len() >= 2 && args[0] == "input" { return change_inputs(args[1], args[2..])? }
+    if (args.len() == 4 || args.len() == 5) && args[0] == "take" { return take(args)? }
     if args.len() >= 3 && args.len() <= 5 && args[0] == "compare" {
         let tape = optional_inputs(args[3..])?
         let a = source(args[1], tape)?

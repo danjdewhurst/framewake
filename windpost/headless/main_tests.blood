@@ -122,7 +122,7 @@ test "input rewrites only existing ticks and preserves consecutive presses and t
 test "input accepts exactly the edit limit even on a single tick" {
     let args = Vec.filled(2 * windpost.LIMIT, "0")
     args[args.len()-1] = "7"
-    assert revise([framewake.Buttons {}], args)? == std.bytes.of_str("7\n")
+    assert recording(revise([framewake.Buttons {}], args)?) == std.bytes.of_str("7\n")
     args.push("0")
     args.push("1")
     assert (try revise([framewake.Buttons {}], args)) is .Err(_)
@@ -170,5 +170,51 @@ test "routes replay their own short tapes even when the map and rules match" {
         assert report.contains("Compared boundaries 0 through 0. Courier and stamps match.")
         assert report.contains("Original: Status.Running at boundary 8")
         assert report.contains("Trial: Status.Running at boundary 0")
+    }
+}
+
+test "maps and keys edited in a route keep its rules and unused samples" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/map", command(["generate", "42"])?)?
+        std.sys.Fs.write("/demo", command(["demo"])?)?
+        std.sys.Fs.write("/fall", command(["route", "/map", "/demo"])?)?
+        let custom = command(["tune", "/fall", "buffer", "8"])?
+        std.sys.Fs.write("/a", custom)?
+        std.sys.Fs.write("/b", command(["paint", "/a", "9", "10", "1"])?)?
+        assert command(["paint", "/b", "9", "10", "0"])? == custom
+        assert command(["rules", "/b"])? == command(["rules", "/a"])?
+        assert command(["keys", "/b"])? == command(["demo"])?
+        assert command(["map", "/b"])? == command(["paint", "/map", "9", "10", "1"])?
+        assert command(["inspect", "/b", "583"])?.len() > 0
+        std.sys.Fs.write("/early", command(["input", "/a", "51", "2", "49", "6"])?)?
+        assert command(["keys", "/early"])? == command(["input", "/demo", "51", "2", "49", "6"])?
+        assert command(["input", "/early", "51", "6", "49", "2"])? == custom
+        assert command(["inspect", "/early", "583"])?.len() > 0
+        assert (try command(["paint", "/b", "9", "10", "0", "76", "10", "0"])) is .Err(_)
+        assert (try command(["input", "/a", "51", "2", "583", "4"])) is .Err(_)
+        assert command(["tune", "/a", "buffer", "8"])? == custom
+    }
+}
+
+test "a route take replaces only the future and uses the saved movement rules" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/m", command(["generate", "42"])?)?
+        std.sys.Fs.write("/k", command(["demo"])?)?
+        std.sys.Fs.write("/fall", command(["route", "/m", "/k"])?)?
+        std.sys.Fs.write("/trial", command(["tune", "/fall", "grace", "5"])?)?
+        std.sys.write_text("/held", "666262\n")?
+        std.sys.Fs.write("/live", command(["take", "/trial", "51", "/held"])?)?
+        assert command(["inspect", "/live", "52"])? == command(["inspect", "/trial", "52"])?
+        assert command(["keys", "/live"])? == command(["take", "/m", "51", "/k", "/held"])?
+        assert command(["rules", "/live"])? == command(["rules", "/trial"])?
+        assert command(["map", "/live"])? == command(["map", "/trial"])?
+        assert (try command(["inspect", "/live", "58"])) is .Err(_)
+        assert (try command(["take", "/fall", "60", "/held"])) is .Err(_)
+        assert (try command(["take", "/m", "51", "/held"])) is .Err(_)
+        assert (try command(["take", "/trial", "51", "/k", "/held"])) is .Err(_)
+        std.sys.write_text("/held", "")?
+        std.sys.Fs.write("/empty", command(["take", "/trial", "0", "/held"])?)?
+        assert command(["keys", "/empty"])? == std.bytes.of_str("\n")
+        assert command(["rules", "/empty"])? == command(["rules", "/trial"])?
     }
 }
