@@ -39,7 +39,9 @@ Spacing follows from the scale or binary exponent. The harness checks both signs
 
 The rendering probe uses metres, radians, right-handed +Y up and −Z forward. Apply yaw and translate by (1, 0.5, 0) m. Reject yaw outside [−π, π]. Clip in f32 before normalizing or projecting. The 0.1 m near plane excludes zero-length rays. Project with a square viewport, a π/2 vertical field of view, a 1000 m far plane and depth in [0, 1]. Then invert the rigid transform. The largest absolute component error against Python complex rotation, hypot and perspective was 4.77 × 10⁻⁷ across the ten accepted probes. The regression limit is 2 × 10⁻⁶ in each field's own units.
 
-Starting at (3, 0, −4) m, apply 10,000 yaws of 0.01 rad and then 10,000 inverse yaws. Compare every X/Z pair with a single rotation by the cumulative angle. The i32 experiment rotates in f64 and rounds back to the grid after **each** step. A second reference rotates the previously rounded grid point with Python complex numbers and checks every X/Z pair in integer units. Every f32 result must survive an exact binary32 round trip.
+Starting at (3, 0, −4) m, apply 10,000 yaws of 0.01 rad and then 10,000 inverse yaws. Compare every X/Z pair with a single rotation by the cumulative angle. The i32 experiment rotates in f64 and rounds back to the grid after **each** step. A second reference rotates the previously rounded grid point with Python complex numbers and checks every X/Z pair in integer units.
+
+For the f32 path, round the angle, sine, cosine, products and sums to binary32. Feed each rounded pair into the next turn and check every output. This fixture assumes separate products and sums. Fused operations or different trigonometric rounding may produce a different path.
 
 | Storage | Peak error (m) | Final error (m) | Regression limit (m) |
 | --- | ---: | ---: | ---: |

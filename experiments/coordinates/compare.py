@@ -101,6 +101,9 @@ def check_turn(args, row):
     peaks = [0.0] * 3
     grid = complex(3, -4)
     rotation = complex(math.cos(args[0]), -math.sin(args[0]))
+    sx, sz = 3.0, -4.0
+    sine = f32(math.sin(f32(args[0])))
+    cosine = f32(math.cos(f32(args[0])))
     for step, (xi, zi, xf, zf, x, z) in enumerate(struct.iter_unpack("<6d", row), 1):
         angle = args[0] * min(step, 20000-step)
         expected = complex(3, -4) * complex(math.cos(angle), -math.sin(angle))
@@ -113,6 +116,13 @@ def check_turn(args, row):
         if (xi, zi) != wanted:
             raise RuntimeError(f"grid turn step={step} expected={wanted} actual={(xi, zi)}")
         grid = complex(*wanted) / 36000
+        # This fixture uses separate binary32 products and sums. Rounding
+        # just the final output of a higher-precision turn changes the path.
+        s = sine if step <= 10000 else -sine
+        sx, sz = (f32(f32(cosine*sx) + f32(s*sz)),
+                  f32(f32(cosine*sz) - f32(s*sx)))
+        if (xf, zf) != (sx, sz):
+            raise RuntimeError(f"f32 turn step={step} expected={(sx, sz)} actual={(xf, zf)}")
         actual = [complex(xi, zi)/36000, complex(xf, zf), complex(x, z)]
         errors = [abs(p-expected) for p in actual]
         for i, limit in enumerate((0.01, 0.005, 1e-10)):
