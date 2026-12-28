@@ -259,3 +259,65 @@ dialog .top button { margin-right: -8px }
     #progress { font-size: 12px }
     #flash { font-size: 10px }
 }
+
+/* Asset tools stay outside the board. Keep the title and close button in
+   view when the material controls need to scroll. */
+#art { width: 100%; margin-top: 10px; color: var(--gold); font-size: 14px }
+#art svg { width: 18px }
+#workshop {
+    width: min(800px, 100vw - 24px);
+    padding-top: 0;
+    overscroll-behavior: contain;
+}
+#workshop .top {
+    position: sticky; top: 0; z-index: 1;
+    padding: 16px 0 13px;
+    background: #143341;
+    box-shadow: 24px 0 #143341, -24px 0 #143341;
+    border-bottom: 1px solid #3c5860;
+}
+#workshop .bench { display: grid; grid-template-columns: minmax(0, 1.8fr) minmax(218px, 1fr); gap: 24px; margin: 20px 0 16px }
+#workshop h3 { margin: 0 0 9px; font-weight: 600; font-size: 16px }
+#workshop p { margin: 0; font-size: 13px; line-height: 1.45; color: var(--muted) }
+#workshop .tools, #workshop .actions, #workshop .pair { display: flex; gap: 9px; align-items: center }
+#workshop button, #effect { min-height: 39px; padding: 0 12px; font-size: 14px; scroll-margin-top: 95px }
+#workshop button svg { width: 17px }
+#workshop .close { padding: 0 }
+#workshop .close svg { width: 21px }
+#workshop .tools { margin: 13px 0 3px }
+#workshop .pair { margin-top: 8px }
+#workshop .pair button { flex: 1; padding: 0 4px; font-size: 13px }
+#sample, #sheet { display: block; width: 100%; height: auto; image-rendering: pixelated; border-radius: 5px; background: #081e2a; box-shadow: 0 0 0 1px #49747b }
+#sample { margin-top: 12px }
+#sceneLabel { color: var(--gold); font-variant-numeric: tabular-nums }
+#resetAsset { margin-left: auto }
+#sheet { width: min(100%, 96px); aspect-ratio: 1 }
+.materials { display: grid; gap: 20px }
+.atlas { display: grid; gap: 5px 14px; grid-template-columns: minmax(70px, 96px) 1fr; align-items: center }
+.atlas .pair { grid-column: 1 / -1 }
+#effect {
+    background: #092530; color: var(--paper); font-family: inherit;
+    border: 1px solid #4a6973; border-radius: 7px; flex: 1; min-width: 0;
+    cursor: pointer;
+}
+#effect:focus-visible { outline: 2px solid var(--gold); outline-offset: 2px }
+#workshop #listen { color: var(--gold); padding: 0 14px }
+#waveform { display: block; width: 100%; height: 36px; margin: 8px 0 5px; background: #081e2a; border-radius: 5px }
+#workshop #duration { font-variant-numeric: tabular-nums }
+#workshop #notice { border-top: 1px solid #38505a; margin: 18px 0 14px; padding-top: 12px; line-height: 1.4 }
+#workshop #notice.error { color: var(--alert) }
+#workshop #exportGame { width: auto; min-width: 160px; margin: 0 0 0 auto }
+@media (max-width: 640px) {
+    #workshop { padding-inline: 16px; width: min(100vw - 20px, 470px) }
+    #workshop .bench { grid-template-columns: 1fr; gap: 22px; margin-top: 13px }
+    #workshop .top { padding: 8px 0; box-shadow: 16px 0 #143341, -16px 0 #143341 }
+    #workshop h2 { font-size: 25px }
+    #workshop button, #effect { min-height: 43px; padding: 0 8px; font-size: 13px }
+    #workshop .actions { display: grid; grid-template-columns: 1fr 1fr; row-gap: 14px }
+    #workshop #exportGame { grid-column: 1 / -1; width: 100% }
+    #workshop .atlas { grid-template-columns: 96px 1fr }
+}
+@media (max-height: 420px) {
+    #workshop .top { padding-block: 4px }
+    #workshop h2 { font-size: 23px }
+}

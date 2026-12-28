@@ -1,0 +1,121 @@
+namespace tidewatch
+
+pub const EFFECT_COUNT: u64 = 6
+pub const MAX_EFFECT_SAMPLES: u64 = 24000
+/// Limit each imported PNG or WAV, including metadata, to 1 MiB.
+pub const MAX_ASSET_BYTES: u64 = 1048576
+
+// TWAP v1, little endian. Magic, u32 version, width, height and six u32
+// sample counts in effect index order. Straight RGBA8 rows, then mono i16
+// clips at 48 kHz. A final u32 CRC32 covers the entire header and payload.
+priv const HEADER_BYTES: u64 = 16 + 4 * EFFECT_COUNT
+priv const FIXED_BYTES: u64 = HEADER_BYTES + 4 * ATLAS_PIXELS + 4
+pub const MAX_PACK_BYTES: u64 = FIXED_BYTES + 2 * EFFECT_COUNT * MAX_EFFECT_SAMPLES
+
+pub struct Assets {
+    priv pixels: Vec<u32>
+    priv bank: Vec<Vec<i16>>
+}
+
+pub fn Assets.defaults() -> Option<Assets> {
+    let pixels = Vec.filled(ATLAS_PIXELS, 0u32)
+    if !icons(mut pixels) { return .None }
+    let bank = Vec.with_capacity<Vec<i16>>(EFFECT_COUNT)
+    for i in 0..EFFECT_COUNT {
+        let clip = effect(i.to_u32())?
+        if clip.is_empty() || clip.len() > MAX_EFFECT_SAMPLES { return .None }
+        bank.push(move clip)
+    }
+    .Some(Assets { pixels, bank })
+}
+
+pub fn Assets.atlas(a: Assets) -> [u32] { a.pixels.view_of() }
+
+pub fn Assets.clips(a: Assets) -> [Vec<i16>] { a.bank.view_of() }
+
+pub fn Assets.samples(a: Assets, index: u32) -> Option<[i16]> {
+    if index.to_u64() >= EFFECT_COUNT { return .None }
+    .Some(a.bank[index.to_u64()].view_of())
+}
+
+pub fn Assets.png(a: Assets) -> Option<Vec<u8>> {
+    draw.encode_png(96, 96, a.atlas())
+}
+
+pub fn Assets.wav(a: Assets, index: u32) -> Option<Vec<u8>> {
+    sound.mono_wav(a.samples(index)?)
+}
+
+pub fn Assets.replace_png(mut a: Assets, bytes: [u8]) -> bool {
+    if bytes.len() > MAX_ASSET_BYTES { return false }
+    let .Some(image) = draw.decode_png(bytes, ATLAS_PIXELS) else { return false }
+    if image.width != 96 || image.height != 96 { return false }
+    a.pixels = move image.pixels
+    true
+}
+
+pub fn Assets.replace_wav(mut a: Assets, index: u32, bytes: [u8]) -> bool {
+    if index.to_u64() >= EFFECT_COUNT || bytes.len() > MAX_ASSET_BYTES { return false }
+    let .Some(clip) = sound.decode_wav(bytes, MAX_EFFECT_SAMPLES) else { return false }
+    a.bank[index.to_u64()] = move clip
+    true
+}
+
+pub fn Assets.encode(a: Assets) -> Vec<u8> {
+    let size = FIXED_BYTES
+    for clip in a.bank { size += 2 * clip.len() }
+    let out = std.bytes.Bytes.with_capacity(size)
+    out.push_str("TWAP")
+    out.push_u32_le(1)
+    out.push_u32_le(96)
+    out.push_u32_le(96)
+    for clip in a.bank { out.push_u32_le(clip.len().to_u32()) }
+    for pixel in a.pixels { out.push_u32_le(pixel) }
+    for clip in a.bank {
+        for sample in clip { out.push_u16_le(sample.to_u16()) }
+    }
+    let checksum = std.hash.crc32(out.view_of())
+    out.push_u32_le(checksum)
+    out.into_vec()
+}
+
+priv fn sample_count(bytes: [u8], index: u64) -> u64 {
+    std.bytes.load_u32_le(bytes, 16 + 4 * index).to_u64()
+}
+
+/// Validate every length and the CRC before allocating the atlas or clips.
+pub fn Assets.decode(bytes: [u8]) -> Option<Assets> {
+    if bytes.len() < FIXED_BYTES || bytes.len() > MAX_PACK_BYTES ||
+        std.bytes.cmp(bytes[..4], b"TWAP") != .Equal ||
+        std.bytes.load_u32_le(bytes, 4) != 1 ||
+        std.bytes.load_u32_le(bytes, 8) != 96 ||
+        std.bytes.load_u32_le(bytes, 12) != 96 { return .None }
+    let size = FIXED_BYTES
+    for i in 0..EFFECT_COUNT {
+        let count = sample_count(bytes, i)
+        if count == 0 || count > MAX_EFFECT_SAMPLES { return .None }
+        size += 2 * count
+    }
+    if size != bytes.len() ||
+        std.hash.crc32(bytes[..size - 4]) != std.bytes.load_u32_le(bytes, size - 4) {
+        return .None
+    }
+
+    let pixels = Vec.with_capacity<u32>(ATLAS_PIXELS)
+    let at = HEADER_BYTES
+    for i in 0..ATLAS_PIXELS {
+        pixels.push(std.bytes.load_u32_le(bytes, at))
+        at += 4
+    }
+    let bank = Vec.with_capacity<Vec<i16>>(EFFECT_COUNT)
+    for i in 0..EFFECT_COUNT {
+        let count = sample_count(bytes, i)
+        let clip = Vec.with_capacity<i16>(count)
+        for j in 0..count {
+            clip.push(std.bytes.load_u16_le(bytes, at).to_i16())
+            at += 2
+        }
+        bank.push(move clip)
+    }
+    .Some(Assets { pixels, bank })
+}

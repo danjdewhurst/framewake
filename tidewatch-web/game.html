@@ -32,8 +32,11 @@
     <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
     <symbol id="play" viewBox="0 0 24 24"><path d="m6 4 13 8-13 8z" fill="currentColor"/></symbol>
     <symbol id="stop" viewBox="0 0 24 24"><path d="M5 5h14v14H5z" fill="currentColor"/></symbol>
+    <symbol id="brush" viewBox="0 0 24 24"><path d="M9 14 19 3a2 2 0 0 1 3 3L11 16M5 15c-1 2 0 4-3 5 6 2 10 0 9-4a3.5 3.5 0 0 0-6-1Z"/></symbol>
+    <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v13m-5-5 5 5 5-5M4 16v5h16v-5"/></symbol>
 </svg>
-<main aria-label="Tidewatch">
+<p id="boot" role="status">Loading the harbour…</p>
+<main aria-label="Tidewatch" hidden>
     <header>
         <h1><svg><use href="#sail"/></svg>Tidewatch</h1>
         <button id="district" class="plain" aria-haspopup="dialog"><span id="number">01</span><span id="name">Gull Haven</span><svg><use href="#chevron"/></svg></button>
@@ -99,9 +102,51 @@
         <button id="save">Save voyage</button><button id="open">Open voyage</button>
         <button id="image">Save frame</button><button id="restart">Restart district</button>
     </div>
+    <button id="art" aria-haspopup="dialog"><svg><use href="#brush"/></svg>Art &amp; sound</button>
     <p id="savedHint"></p>
     <button id="swap" hidden>Swap voyages</button>
     <input type="file" id="file" accept=".json,application/json" hidden>
+</dialog>
+<dialog id="workshop" aria-labelledby="workshopTitle">
+    <div class="top">
+        <h2 id="workshopTitle">Art &amp; sound</h2>
+        <button id="closeArt" class="close icon" aria-label="Return to game"><svg><use href="#close"/></svg></button>
+    </div>
+    <div class="bench">
+        <section id="artPreview">
+            <h3 id="sceneLabel"></h3>
+            <canvas id="sample" width="456" height="264" aria-label="Current turn with the selected sprites"></canvas>
+            <div class="tools">
+                <button id="undoAsset"><svg><use href="#step"/></svg>Undo</button>
+                <button id="redoAsset" aria-label="Redo asset edit" title="Redo"><svg class="mirror"><use href="#step"/></svg></button>
+                <button id="resetAsset">Reset</button>
+            </div>
+        </section>
+        <div class="materials">
+            <section class="atlas">
+                <img id="sheet" alt="Four frames each of the sailboat, patrol, lantern and lighthouse" width="96" height="96">
+                <div><h3>Sprite sheet</h3><p>96 × 96 PNG<br>24 px per frame</p></div>
+                <div class="pair"><button id="openPng">Open PNG</button><button id="savePng">Save PNG</button></div>
+            </section>
+            <section>
+                <h3><label for="effect">Sound effect</label></h3>
+                <div class="tools">
+                    <select id="effect"><option>Paddle</option><option>Lantern</option><option>Capture</option><option>Arrival</option><option>Blocked</option><option>Wait</option></select>
+                    <button id="listen" aria-label="Play selected effect" title="Play selected effect"><svg><use href="#play"/></svg></button>
+                </div>
+                <canvas id="waveform" width="480" height="72" aria-label="Audio waveform"></canvas>
+                <p id="duration"></p>
+                <div class="pair"><button id="openWav">Open WAV</button><button id="saveWav">Save WAV</button></div>
+            </section>
+        </div>
+    </div>
+    <p id="notice" role="status"></p>
+    <div class="actions">
+        <button id="openPack">Open pack</button>
+        <button id="savePack">Save pack</button>
+        <button id="exportGame" class="primary"><svg><use href="#down"/></svg>Export game</button>
+    </div>
+    <input type="file" id="assetFile" hidden>
 </dialog>
 <dialog id="result" aria-labelledby="outcome">
     <div class="top"><h2 id="outcome"></h2><button class="close icon" aria-label="Close"><svg><use href="#close"/></svg></button></div>
@@ -109,7 +154,9 @@
     <button id="next" class="primary">Next district</button>
     <div class="options"><button id="review">Watch voyage</button><button id="retry">Undo last turn</button></div>
 </dialog>
+<script type="application/octet-stream" id="source">@@TEMPLATE@@</script>
 <script type="application/octet-stream" id="module">@@WASM@@</script>
+<script type="application/octet-stream" id="assets">@@ART@@</script>
 <script type="module">@@SCRIPT@@</script>
 <script type="text/plain" id="notices">@@NOTICES@@</script>
 </body>

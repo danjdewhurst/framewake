@@ -29,6 +29,52 @@ cp "$tmp/0" "$tmp/original"
 logbook frame "$tmp/0" 0 >"$tmp/start.png"
 test -s "$tmp/start.png"
 reject frame "$tmp/0" 23
+
+logbook pack >"$tmp/default"
+logbook atlas "$tmp/default" >"$tmp/atlas.png"
+logbook set-atlas "$tmp/default" "$tmp/atlas.png" >"$tmp/repacked"
+cmp "$tmp/default" "$tmp/repacked"
+logbook frame "$tmp/0" 0 "$tmp/default" >"$tmp/packed.png"
+cmp "$tmp/start.png" "$tmp/packed.png"
+for i in 0 1 2 3 4 5; do
+    logbook effect "$tmp/default" "$i" >"$tmp/$i.wav"
+    logbook set-effect "$tmp/default" "$i" "$tmp/$i.wav" >"$tmp/repacked"
+    cmp "$tmp/default" "$tmp/repacked"
+done
+logbook set-effect "$tmp/default" 5 "$tmp/0.wav" >"$tmp/edited"
+logbook effect "$tmp/edited" 5 >"$tmp/replaced.wav"
+cmp "$tmp/0.wav" "$tmp/replaced.wav"
+cmp -s "$tmp/5.wav" "$tmp/replaced.wav" && exit 1
+logbook pack >"$tmp/fresh"
+cmp "$tmp/default" "$tmp/fresh"
+
+reject pack extra
+reject atlas /dev/null
+reject effect "$tmp/default"
+reject set-effect "$tmp/default" 0
+for i in -1 6 4294967296 x; do
+    reject effect "$tmp/default" "$i"
+    reject set-effect "$tmp/default" "$i" "$tmp/0.wav"
+done
+reject set-atlas "$tmp/default" "$tmp/start.png"
+reject set-effect "$tmp/default" 0 "$tmp/atlas.png"
+reject frame "$tmp/0" 23 "$tmp/default"
+reject frame "$tmp/0" "$tmp/default"
+cp "$tmp/default" "$tmp/corrupt"
+printf x >>"$tmp/corrupt"
+reject atlas "$tmp/corrupt"
+reject effect "$tmp/corrupt" 0
+reject set-atlas "$tmp/corrupt" "$tmp/atlas.png"
+reject set-effect "$tmp/corrupt" 0 "$tmp/0.wav"
+reject frame "$tmp/0" 0 "$tmp/corrupt"
+printf '%1048577s' '' >"$tmp/oversize"
+reject atlas "$tmp/oversize"
+grep -q 'regular file' "$tmp/err"
+reject set-atlas "$tmp/default" "$tmp/oversize"
+grep -q '1048576 bytes' "$tmp/err"
+reject set-effect "$tmp/default" 0 "$tmp/oversize"
+grep -q '1048576 bytes' "$tmp/err"
+
 logbook branch "$tmp/0" 2 . >"$tmp/branch"
 grep -Fq '"orders":"NN."' "$tmp/branch"
 logbook inspect "$tmp/branch" 1 >"$tmp/report"
@@ -47,6 +93,10 @@ printf '%4097s' '' >"$tmp/large"
 reject inspect "$tmp/large"
 grep -q '4096 bytes' "$tmp/err"
 if [ -c /dev/full ] && [ -w /dev/full ]; then
+    status=0
+    logbook pack >/dev/full 2>"$tmp/err" || status=$?
+    [ "$status" -eq 2 ]
+    grep -q 'stdout write failed' "$tmp/err"
     status=0
     logbook demo 0 >/dev/full 2>"$tmp/err" || status=$?
     [ "$status" -eq 2 ]
