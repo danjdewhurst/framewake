@@ -1,9 +1,20 @@
 namespace motetape
 
+priv fn assert_lengths(t: Tape, bytes: [u8]) {
+    assert bytes.len() == 81 + 15 * t.end()
+    assert t.encode() == .Some(bytes.to_vec())
+    let legacy = bytes[..bytes.len() - 43].to_vec()
+    legacy[4] = 1
+    let v1 = seal(legacy)
+    let .Some(saved) = Tape.decode(v1) else { assert false; return }
+    assert saved.diff(t).equal() && saved.encode() == .Some(move v1)
+}
+
 test "an empty tape still compares boundary zero" {
     let t = Tape.new()
     let .Some(bytes) = t.encode() else { assert false; return }
     let .Some(saved) = Tape.decode(bytes) else { assert false; return }
+    assert_lengths(saved, bytes)
     assert saved.end() == 0 && saved.at(0) == .Some(mote.start())
     assert saved.input(0) is .None && saved.at(1) is .None
     let .Some(run) = saved.replay() else { assert false; return }
@@ -32,6 +43,7 @@ test "reserve once for ten minutes, refuse overflow and reuse after reset" {
     let .Some(bytes) = t.encode() else { assert false; return }
     assert bytes.len() == MAX_BYTES && MAX_BYTES < 1048576
     let .Some(saved) = Tape.decode(bytes) else { assert false; return }
+    assert_lengths(saved, bytes)
     assert saved.end() == LIMIT && saved.compare(t).differences is .None
     assert saved.input(LIMIT - 1) == .Some(mote.Input {
         left: true, right: true, up: true, down: true

@@ -97,6 +97,110 @@ test "historical spawn and lamp evidence survive edits without seeding replay" {
     assert change.first == 0 && change.field == .Lit
 }
 
+priv fn stock() -> str {
+    r#"{"speed":2,"threshold_squared":64,"inset":8,"lamps":[{"x":80,"y":76},{"x":176,"y":136},{"x":280,"y":48}]}"#
+}
+
+priv fn assert_current(t: Tape) {
+    let .Some(bytes) = t.encode() else { assert false; return }
+    assert bytes[4] == 2 && bytes.len() == 81 + 15 * t.end()
+    let .Some(saved) = Tape.decode(bytes) else { assert false; return }
+    assert saved.rules_json() == "{\"recorded\":${stock()},\"current\":${stock()},\"equal\":true}"
+}
+
+priv fn assert_derived(mut original: Tape, bytes: [u8]) {
+    let .Some(replay) = original.replay() else { assert false; return }
+    assert_current(replay)
+    let .Some(branch) = original.branch(1) else { assert false; return }
+    assert_current(branch)
+    let state = branch.current()
+    assert state.step(mote.Input {}) && branch.record(mote.Input {}, state)
+    assert_current(branch)
+    let .Some(replacement) = original.replace_input(0, mote.Input {}) else { assert false; return }
+    assert_current(replacement)
+    let .Some(encoded) = original.encode() else { assert false; return }
+    assert std.bytes.cmp(encoded, bytes) == .Equal
+    original.reset()
+    assert original.end() == 0
+    assert_current(original)
+}
+
+test "MOTR v2 agrees with independent little endian packing and CRC32" {
+    // Python struct.pack("<4sIIIIIHHHQBHHHQiiiBiiBiiBii", ...) and zlib.crc32.
+    let bytes: Vec<u8> = [
+        77, 79, 84, 82, 2, 0, 0, 0, 64, 1, 0, 0, 180, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0,
+        0, 0, 24, 0, 132, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        6, 1, 0, 26, 0, 130, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        2, 0, 0, 0, 64, 0, 0, 0, 8, 0, 0, 0,
+        1, 80, 0, 0, 0, 76, 0, 0, 0,
+        1, 176, 0, 0, 0, 136, 0, 0, 0,
+        1, 24, 1, 0, 0, 48, 0, 0, 0,
+        240, 197, 5, 9
+    ]
+    let t = Tape.new()
+    let s = mote.start()
+    let input = mote.Input { right: true, up: true }
+    assert s.step(input) && t.record(input, s)
+    assert t.encode() == .Some(bytes.clone())
+    let .Some(saved) = Tape.decode(bytes) else { assert false; return }
+    assert saved.encode() == .Some(move bytes)
+    assert_current(saved)
+}
+
+test "a single parameter or centre change alone makes the declarations unequal" {
+    let bytes = two_ticks()
+    for i in [68u64, 72, 76, 81, 85, 90, 94, 99, 103] {
+        bytes[i] += 1
+        let .Some(t) = Tape.decode(seal(bytes[..107])) else { assert false; return }
+        assert t.rules_json().contains("\"equal\":false")
+        bytes[i] -= 1
+    }
+}
+
+test "signed rules and absent centres survive unchanged without influencing replay or diff" {
+    let bytes = two_ticks()
+    // Two observations after spawn put the block at byte 68.
+    bytes.put_u32_le(68, 2147483648)
+    bytes.put_u32_le(72, 2147483647)
+    bytes.put_u32_le(76, 4294967295)
+    bytes.put_u32_le(81, 2147483647)
+    bytes.put_u32_le(85, 2147483648)
+    bytes[89] = 0
+    bytes.put_u64_le(90, 0)
+    bytes.put_u64_le(99, 0)
+    let sealed = seal(bytes[..107])
+    let .Some(t) = Tape.decode(sealed) else { assert false; return }
+    let recorded = r#"{"speed":-2147483648,"threshold_squared":2147483647,"inset":-1,"lamps":[{"x":2147483647,"y":-2147483648},null,{"x":0,"y":0}]}"#
+    assert t.rules_json() == "{\"recorded\":$recorded,\"current\":${stock()},\"equal\":false}"
+    let .Some(replay) = t.replay() else { assert false; return }
+    assert t.diff(replay).equal() && replay.encode() == .Some(two_ticks())
+    assert_derived(mut t, sealed)
+}
+
+test "reject mismatched versions, noncanonical lamp slots and unchecked rule edits" {
+    let bytes = two_ticks()
+    bytes[68] += 1
+    assert Tape.decode(bytes) is .None
+    assert Tape.decode(seal(bytes[..107])) is .Some
+    assert Tape.decode(seal(bytes[..68])) is .None
+    bytes[4] = 1
+    assert Tape.decode(seal(bytes[..107])) is .None
+    assert Tape.decode(seal(bytes[..68])) is .Some
+    bytes[4] = 2
+    for at in [80u64, 89, 98] {
+        bytes.put_u64_le(at + 1, 0)
+        bytes[at] = 2
+        assert Tape.decode(seal(bytes[..107])) is .None
+        bytes[at] = 0
+        for offset in 1u64..9 {
+            bytes[at + offset] = 1
+            assert Tape.decode(seal(bytes[..107])) is .None
+            bytes[at + offset] = 0
+        }
+    }
+    assert Tape.decode(seal(bytes[..107])) is .Some
+}
+
 test "MOTR v1 agrees with independent little endian packing and CRC32" {
     // Python struct.pack("<4sIIIIIHHHQBHHHQ", ...) and zlib.crc32.
     let bytes: Vec<u8> = [
@@ -110,6 +214,8 @@ test "MOTR v1 agrees with independent little endian packing and CRC32" {
     assert t.current().position == framewake.Vec2 { x: 1, y: 0 } && t.current().lit == 5
     let .Some(encoded) = t.encode() else { assert false; return }
     assert std.bytes.cmp(encoded, bytes) == .Equal
+    assert t.rules_json() == "{\"recorded\":null,\"current\":${stock()},\"equal\":null}"
+    assert_derived(mut t, bytes)
 }
 
 test "gap JSON separates a position rejoin from a lamp difference and ignores incoming inputs" {

@@ -4,6 +4,7 @@ pub const WIDTH: i32 = 320
 pub const HEIGHT: i32 = 180
 pub const LAMPS: u64 = 3
 pub const SPEED: i32 = 2
+pub const INSET: i32 = 8
 
 @derive(Copy, Eq)
 pub struct Input {
@@ -55,8 +56,8 @@ priv fn State.advance(mut s: State, input: Input, mut evidence: [Step]) -> bool 
         x: axis(input.left, input.right), y: axis(input.up, input.down)
     }
     let next = origin.plus(requested)
-    s.position.x = std.num.clamp(next.x, 8, WIDTH - 8)
-    s.position.y = std.num.clamp(next.y, 8, HEIGHT - 8)
+    s.position.x = std.num.clamp(next.x, INSET, WIDTH - INSET)
+    s.position.y = std.num.clamp(next.y, INSET, HEIGHT - INSET)
     if evidence.len() != 0 {
         evidence[0].requested = requested
         evidence[0].clamped = framewake.Vec2 {
