@@ -86,3 +86,43 @@ pub fn Tape.decode(bytes: [u8]) -> Option<Tape> {
     }
     .Some(move tape)
 }
+
+// JSON contains only numbers, booleans, null and fixed names.
+pub fn state_json(value: Option<mote.State>) -> str {
+    let .Some(s) = value else { return "null" }
+    "{\"tick\":${s.tick},\"x\":${s.position.x},\"y\":${s.position.y},\"lit\":${s.lit},\"won\":${s.won()}}"
+}
+
+pub fn input_json(value: Option<mote.Input>) -> str {
+    let .Some(i) = value else { return "null" }
+    "{\"left\":${i.left},\"right\":${i.right},\"up\":${i.up},\"down\":${i.down}}"
+}
+
+// MOTR stores observations only. Applying today's win predicate to the
+// original would describe a rule the recording cannot tell us about.
+priv fn observation_json(value: Option<mote.State>) -> str {
+    let .Some(s) = value else { return "null" }
+    "{\"tick\":${s.tick},\"x\":${s.position.x},\"y\":${s.position.y},\"lit\":${s.lit}}"
+}
+
+priv fn step_json(value: Option<mote.Step>) -> str {
+    let .Some(step) = value else { return "null" }
+    let json = "{\"requested\":{\"x\":${step.requested.x},\"y\":${step.requested.y}}"
+    json.push(",\"clamped\":{\"x\":${step.clamped.x},\"y\":${step.clamped.y}},\"lamps\":[")
+    let comma = ""
+    for i in 0u64..mote.LAMPS {
+        let .Some(check) = step.check_lamp(i) else { continue }
+        json.push("$comma{\"id\":$i,\"centre\":{\"x\":${check.centre.x},\"y\":${check.centre.y}}")
+        json.push(",\"distance_squared\":${check.distance_squared},\"threshold_squared\":${mote.THRESHOLD_SQUARED},\"lit_this_step\":${check.lit_this_step}}")
+        comma = ","
+    }
+    json.push("]}")
+    move json
+}
+
+pub fn Explanation.json(e: Explanation) -> str {
+    let json = "{\"boundary\":${e.original.tick},\"original_before\":${observation_json(e.original_before)}"
+    json.push(",\"original\":${observation_json(.Some(e.original))},\"input\":${input_json(e.input)}")
+    json.push(",\"replay_before\":${state_json(e.replay_before)},\"step\":${step_json(e.step)},\"replay\":${state_json(e.replay)}}")
+    move json
+}

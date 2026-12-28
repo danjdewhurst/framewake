@@ -39,22 +39,72 @@ priv fn axis(negative: bool, positive: bool) -> i32 {
     if positive { SPEED } else { -SPEED }
 }
 
+priv fn Input.motion(input: Input) -> framewake.Vec2 {
+    framewake.Vec2 {
+        x: axis(input.left, input.right), y: axis(input.up, input.down)
+    }
+}
+
+pub const THRESHOLD_SQUARED: i32 = 8*8
+
+priv fn distance_squared(at: framewake.Vec2, position: framewake.Vec2) -> i32 {
+    let dx = at.x - position.x
+    let dy = at.y - position.y
+    dx*dx + dy*dy
+}
+
 /// Move once and light every lamp within eight pixels. A win freezes the game.
 pub fn State.step(mut s: State, input: Input) -> bool {
     if s.won() || s.tick == std.u64.MAX { return false }
-    let next = s.position.plus(framewake.Vec2 {
-        x: axis(input.left, input.right), y: axis(input.up, input.down)
-    })
+    let next = s.position.plus(input.motion())
     s.position.x = std.num.clamp(next.x, 8, WIDTH - 8)
     s.position.y = std.num.clamp(next.y, 8, HEIGHT - 8)
     for i in 0u64..LAMPS {
         let .Some(at) = lamp(i) else { continue }
-        let dx = at.x - s.position.x
-        let dy = at.y - s.position.y
-        if dx*dx + dy*dy <= 8*8 { s.lit |= 1u64 << i }
+        if distance_squared(at, s.position) <= THRESHOLD_SQUARED { s.lit |= 1u64 << i }
     }
     s.tick += 1
     true
+}
+
+@derive(Copy)
+pub struct Step {
+    pub requested: framewake.Vec2
+    pub clamped: framewake.Vec2
+    pub result: State
+    priv newly_lit: u64
+}
+
+@derive(Copy)
+pub struct LampCheck {
+    pub centre: framewake.Vec2
+    pub distance_squared: i32
+    pub lit_this_step: bool
+}
+
+/// Run the production step on a copy. Only a requested diagnostic pays for
+/// the deltas and lamp observations. No trace lives in State or on the tape.
+pub fn State.trace(s: State, input: Input) -> Option<Step> {
+    let after = s
+    if !after.step(input) { return .None }
+    .Some(Step {
+        requested: input.motion()
+        clamped: framewake.Vec2 {
+            x: after.position.x - s.position.x
+            y: after.position.y - s.position.y
+        }
+        result: after
+        newly_lit: after.lit & ~s.lit
+    })
+}
+
+pub fn Step.check_lamp(step: Step, i: u64) -> Option<LampCheck> {
+    let at = lamp(i)?
+    .Some(LampCheck {
+        centre: at
+        distance_squared: distance_squared(at, step.result.position)
+        lit_this_step: step.newly_lit & (1u64 << i) != 0
+    })
 }
 
 pub const DEMO_TICKS: u64 = 124
