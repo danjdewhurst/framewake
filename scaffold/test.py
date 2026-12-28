@@ -350,8 +350,10 @@ class Scaffold(unittest.TestCase):
         if shutil.which("wasm-ld") and shutil.which("node"):
             # A custom project can place its fourth lantern outside the
             # original 320 by 180 artwork. B must never leave a ghost in A.
-            course = original.replace(b"WIDTH: i32 = 320", b"WIDTH: i32 = 400")
-            course = course.replace(b"HEIGHT: i32 = 180", b"HEIGHT: i32 = 208")
+            # At 512 by 262 the original 125 frames fit in 64 MiB. The
+            # extra moved frame requires its own allowance.
+            course = original.replace(b"WIDTH: i32 = 320", b"WIDTH: i32 = 512")
+            course = course.replace(b"HEIGHT: i32 = 180", b"HEIGHT: i32 = 262")
             # Co-locate lanterns 4 through 54 with the first one. Bit 53
             # plus bit 0 would round if the JSON reader used a JS Number.
             course = course.replace(b"LAMPS: u64 = 3", b"LAMPS: u64 = 54")

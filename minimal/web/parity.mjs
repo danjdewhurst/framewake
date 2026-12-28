@@ -172,7 +172,11 @@ function nativeDemo(game) {
             return report
         }
         if (process.argv[2]) check(resolve(process.argv[2]))
-        const native = execFileSync("blood", ["run", "oracle.main", "--release"], options)
+        // Preserve the original 64 MiB demo budget. The moved view adds one
+        // RGBA frame and a short header, even when the demo fills the budget.
+        const extraFrame = Math.min(options.maxBuffer, game.width * game.height * 4 + 128)
+        const native = execFileSync("blood", ["run", "oracle.main", "--release"],
+            {...options, maxBuffer: options.maxBuffer + extraFrame})
         const start = native.indexOf(10) + 1
         const end = start + Number(native.toString("ascii", 0, start - 1))
         assert.ok(start > 0 && end > start && end < native.length)
