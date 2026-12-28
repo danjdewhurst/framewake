@@ -151,6 +151,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | Part | What it does |
 | --- | --- |
 | [Clock](engine/clock.blood) | Converts elapsed nanoseconds to whole ticks. Caps catch-up work and keeps the remaining time for the next call. |
+| [Digital actions](docs/actions.md) | Bind several keys to one action. Keep short taps until the next tick and track held keys across frames. |
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
 | [Game components](docs/components.md) | Attach game-defined values to entities. Visit live values in slot order and fork them alongside the world. |
 | [Sensors](docs/sensors.md) | Find moving actors that overlap during a tick. Filter by layer and read pairs in slot order. |

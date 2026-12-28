@@ -20,17 +20,19 @@ priv fn script(tick: u64) -> bool needs { desktop.Host } {
 
 // Record only completed ticks. The user chooses the destination by redirecting
 // stdout, so playing and exporting require no write access from the host.
-fn finish(doc: crossing.Document, run: crossing.Run, record: bool) -> u8 needs { std.sys.Stdio } {
-    if !record { return 0 }
+fn finish(doc: crossing.Document, run: crossing.Run, record: bool, status: u8) -> u8 needs { std.sys.Stdio } {
+    if !record { return status }
     let inputs: Vec<framewake.Buttons> = Vec.with_capacity(run.ticks())
     for i in 1..run.history().len { inputs.push(run.history()[i].buttons) }
     let result = crossing.Document { course: doc.course.clone(), rules: doc.rules, inputs: move inputs }
     let .Some(text) = result.encode() else { return 1 }
     std.sys.Stdio.write_out("$text\n") ?? return 2
-    0
+    if status != 0 { std.sys.Stdio.eprintln("Presentation failed. Saved the last valid route.") }
+    status
 }
 
-priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, audio: bool) -> u8 needs { desktop.Host, std.sys.Stdio } {
+priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, opened_audio: bool) -> u8 needs { desktop.Host, std.sys.Stdio } {
+    let audio = opened_audio
     let course = doc.course
     let pixels = Vec.filled<u32>(480*270, 0)
     let clips: Vec<Vec<i16>> = [
@@ -50,7 +52,7 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, aud
     loop {
         if demo && !script(run.ticks()) { return 1 }
         loop {
-            let code = desktop.Host.poll()
+            let code = desktop.Host.poll_game()
             if code == 0 { break }
             input.event(code)
             if input.quit { break }
@@ -63,10 +65,10 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, aud
             mixer = sound.Mixer.new(clips, 16)
             clock = framewake.Clock {}
             tail = 0
-            desktop.Host.clear()
+            if audio { desktop.Host.clear() }
             input.restart = false
         }
-        if input.quit { return finish(doc, run, record) }
+        if input.quit { return finish(doc, run, record, 0) }
         let now = desktop.Host.now()
         if demo {
             // Round up to the first millisecond on or after the next tick.
@@ -79,7 +81,7 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, aud
         if input.rebase {
             if !demo { elapsed = 0 }
             input.rebase = false
-            desktop.Host.pause(if input.stopped() { 1 } else { 0 })
+            if audio { desktop.Host.pause(if input.stopped() { 1 } else { 0 }) }
         }
         let active = run.current().outcome == .Playing && run.ticks() < limit && (!replay || run.ticks() < doc.inputs.len())
         let count = if input.stopped() || (!active && tail == 0) { 0u64 } else { clock.advance(elapsed, 4) }
@@ -87,7 +89,7 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, aud
         let update_title = input.redraw
         for _ in 0..count {
             if run.current().outcome == .Playing && run.ticks() < limit && (!replay || run.ticks() < doc.inputs.len()) {
-                let buttons = if replay { doc.inputs[run.ticks()] } else { input.controls.consume() }
+                let buttons = if replay { doc.inputs[run.ticks()] } else { input.consume() }
                 if demo && buttons != crossing.demonstration(run.ticks()) { return 1 }
                 let before = run.current()
                 if !run.step(buttons) { return 1 }
@@ -105,13 +107,20 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, aud
             // bound audio latency while the clock catches up after a stall.
             if audio {
                 if !mixer.mix(mut block) { return 1 }
-                if desktop.Host.queued() == 0 && desktop.Host.queue(silence) != 0 { return 1 }
-                if desktop.Host.queued() < 4*3200 && desktop.Host.queue(block) != 0 { return 1 }
+                if (desktop.Host.queued() == 0 && desktop.Host.queue(silence) != 0) ||
+                   (desktop.Host.queued() < 4*3200 && desktop.Host.queue(block) != 0) {
+                    desktop.Host.pause(1)
+                    desktop.Host.clear()
+                    audio = false
+                    std.sys.Stdio.eprintln("Audio queue failed. Continuing without sound.")
+                }
             }
         }
         if update_title { caption(input, run.current().outcome, run.ticks() == limit) }
         if input.redraw {
-            if !course.paint(run.current(), run.ticks(), mut pixels) || desktop.Host.present(pixels) != 0 { return 1 }
+            if !course.paint(run.current(), run.ticks(), mut pixels) || desktop.Host.present(pixels) != 0 {
+                return finish(doc, run, record, 1)
+            }
             input.redraw = false
         }
         if replay && tail == 0 && (run.ticks() == doc.inputs.len() || run.current().outcome != .Playing) {

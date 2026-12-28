@@ -4,21 +4,21 @@ test "a tap survives idle polls and a held key does not jump twice" {
     let input = Input.new()
     input.event(44)
     input.event(-44)
-    assert input.controls.consume().jump
-    assert !input.controls.consume().jump
+    assert input.consume().jump
+    assert !input.consume().jump
     input.event(44)
-    assert input.controls.consume().jump
+    assert input.consume().jump
     input.event(44)
-    assert !input.controls.consume().jump
+    assert !input.consume().jump
 }
 
 test "releasing an arrow preserves an independent held letter" {
     let input = Input.new()
     for key in [80i32, 4, -80, 79, 7, -7] { input.event(key) }
-    assert input.controls.consume() == framewake.Buttons { left: true, right: true }
+    assert input.consume() == framewake.Buttons { left: true, right: true }
     input.event(-4)
     input.event(-79)
-    assert input.controls.consume() == framewake.Buttons {}
+    assert input.consume() == framewake.Buttons {}
 }
 
 test "focus and pause discard pending input and preserve manual pause" {
@@ -27,7 +27,7 @@ test "focus and pause discard pending input and preserve manual pause" {
     for key in [79i32, 44, 513, 4, 44, 21] { input.event(key) }
     assert input.stopped() && input.rebase && !input.restart
     input.event(512)
-    assert !input.stopped() && input.controls.consume() == framewake.Buttons {}
+    assert !input.stopped() && input.consume() == framewake.Buttons {}
     for key in [19i32, 513, 512] { input.event(key) }
     assert input.stopped()
     input.event(19)
@@ -51,7 +51,7 @@ test "restart, escape and window close respond on press" {
 test "restart clears stale input but preserves a subsequent tap in the same poll" {
     let input = Input.new()
     for key in [4i32, 21, 44, -44] { input.event(key) }
-    assert input.restart && input.controls.consume() == framewake.Buttons { jump: true }
+    assert input.restart && input.consume() == framewake.Buttons { jump: true }
 }
 
 test "recording exports only the completed attempt and preserves its controls" {
@@ -60,9 +60,9 @@ test "recording exports only the completed attempt and preserves its controls" {
         let .Some(run) = crossing.Run.start(doc.course.clone(), doc.rules, 10) else { assert false; return }
         let tap = framewake.Buttons { right: true, jump: true }
         assert run.step(tap)
-        assert finish(doc, run, false) == 0
+        assert finish(doc, run, false, 0) == 0
         assert std.sys.Stdio.Capture.stdout_text()? == ""
-        assert finish(doc, run, true) == 0
+        assert finish(doc, run, true, 0) == 0
         let .Some(recorded) = crossing.Document.decode(std.sys.Stdio.Capture.stdout_text()?) else { assert false; return }
         assert recorded.inputs.len() == 1 && recorded.inputs[0] == tap
         let .Some(replay) = recorded.play() else { assert false; return }
@@ -74,12 +74,12 @@ test "duplicate focus gain preserves held movement until a real focus change" {
     let input = Input.new()
     input.rebase = false
     for key in [79i32, 512] { input.event(key) }
-    assert !input.rebase && input.controls.consume() == framewake.Buttons { right: true }
+    assert !input.rebase && input.consume() == framewake.Buttons { right: true }
     input.event(513)
     assert input.stopped() && input.rebase
     input.rebase = false
     input.event(512)
-    assert !input.stopped() && input.rebase && input.controls.consume() == framewake.Buttons {}
+    assert !input.stopped() && input.rebase && input.consume() == framewake.Buttons {}
 }
 
 test "only a restart before quit discards the current attempt" {
@@ -88,5 +88,52 @@ test "only a restart before quit discards the current attempt" {
     assert restart_first.quit && restart_first.restart
     let quit_first = Input.new()
     for key in [41i32, 21, 79] { quit_first.event(key) }
-    assert quit_first.quit && !quit_first.restart && quit_first.controls.consume() == framewake.Buttons {}
+    assert quit_first.quit && !quit_first.restart && quit_first.consume() == framewake.Buttons {}
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn drive_route(mut input: Input, mut run: crossing.Run) -> bool {
+    input.event(79)
+    for tick in 0u64..341 {
+        if tick == 90 { input.event(7); input.event(-79) }
+        let expected = crossing.demonstration(tick)
+        if expected.jump {
+            input.event(44)
+            input.event(-44)
+            input.event(44)
+            input.event(-44)
+        }
+        let buttons = input.consume()
+        if buttons != expected || !run.step(buttons) { return false }
+    }
+    input.event(513)
+    input.event(512)
+    input.consume() == framewake.Buttons {}
+}
+
+test "the full route borrows bindings without heap allocations or buffer copies" {
+    let input = Input.new()
+    let .Some(doc) = crossing.Document.demo() else { assert false; return }
+    let .Some(reference) = doc.play() else { assert false; return }
+    for _ in 0u64..2 {
+        let .Some(run) = crossing.Run.start(doc.course.clone(), doc.rules, 341) else { assert false; return }
+        assert drive_route(mut input, mut run)
+        assert run.ticks() == reference.ticks()
+        for i in 0u64..run.history().len { assert run.history()[i] == reference.history()[i] }
+    }
+}
+
+test "presentation failure preserves the latest route and the failure status" {
+    provide { std.sys.Stdio.Capture } {
+        let .Some(doc) = crossing.Document.demo() else { assert false; return }
+        let .Some(run) = doc.play() else { assert false; return }
+        assert finish(doc, run, false, 1) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == ""
+        assert finish(doc, run, true, 1) == 1
+        assert std.sys.Stdio.Capture.stderr_text()? != ""
+        let .Some(saved) = crossing.Document.decode(std.sys.Stdio.Capture.stdout_text()?) else { assert false; return }
+        assert saved.inputs == doc.inputs
+        let .Some(replay) = saved.play() else { assert false; return }
+        assert replay.current() == run.current()
+    }
 }

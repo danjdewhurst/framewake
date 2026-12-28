@@ -1,0 +1,163 @@
+namespace framewake
+
+test "action aliases share one press and release only on the last key up" {
+    let bindings: Vec<Binding> = [
+        Binding { source: 80, mask: 1 },
+        Binding { source: 4, mask: 1 }
+    ]
+    let actions = Actions.new()
+    actions.event(bindings, 80, true)
+    assert actions.consume() == ActionFrame { held: 1, pressed: 1 }
+    actions.event(bindings, 4, true)
+    actions.event(bindings, 80, false)
+    assert actions.consume() == ActionFrame { held: 1 }
+    actions.event(bindings, 4, false)
+    assert actions.consume() == ActionFrame { released: 1 }
+    assert actions.consume() == ActionFrame {}
+}
+
+test "action taps, repeats and overlapping masks preserve both edges" {
+    let bindings: Vec<Binding> = [Binding { source: 1, mask: 3 }, Binding { source: 2, mask: 6 }]
+    let actions = Actions.new()
+    actions.event(bindings, 1, false)
+    actions.event(bindings, 1, true)
+    actions.event(bindings, 1, false)
+    assert actions.consume() == ActionFrame { pressed: 3, released: 3 }
+    actions.event(bindings, 1, true)
+    actions.event(bindings, 2, true)
+    assert actions.consume() == ActionFrame { held: 7, pressed: 7 }
+    actions.event(bindings, 1, true)
+    actions.event(bindings, 2, true)
+    assert actions.consume() == ActionFrame { held: 7 }
+    actions.event(bindings, 1, false)
+    assert actions.consume() == ActionFrame { held: 6, released: 1 }
+    actions.event(bindings, 1, false)
+    actions.event(bindings, 2, false)
+    actions.event(bindings, 2, true)
+    assert actions.consume() == ActionFrame { held: 6, pressed: 6, released: 6 }
+}
+
+test "action reset discards pending edges and held sources independently in a copy" {
+    let bindings: Vec<Binding> = [Binding { source: 44, mask: 4 }]
+    let actions = Actions.new()
+    actions.event(bindings, 44, true)
+    actions.event(bindings, 44, false)
+    actions.event(bindings, 44, true)
+    let saved = actions
+    actions.reset()
+    assert actions.consume() == ActionFrame {}
+    actions.event(bindings, 44, true)
+    assert actions.consume() == ActionFrame { held: 4, pressed: 4 }
+    assert saved.consume() == ActionFrame { held: 4, pressed: 4, released: 4 }
+}
+
+test "action events ignore unbound, nonpositive, duplicate and zero-mask sources" {
+    let empty: Vec<Binding> = []
+    let actions = Actions.new()
+    actions.event(empty, 1, true)
+    let bindings: Vec<Binding> = [
+        Binding { source: 0, mask: 2 }, Binding { source: -1, mask: 4 },
+        Binding { source: 1, mask: 0 }, Binding { source: 2, mask: 8 },
+        Binding { source: 3, mask: 1 }, Binding { source: 2, mask: 16 }
+    ]
+    actions.event(bindings, 3, true)
+    for source in [0i32, -1, 1, 2, 4, std.i32.MIN] {
+        actions.event(bindings, source, true)
+        actions.event(bindings, source, false)
+    }
+    assert actions.consume() == ActionFrame { held: 1, pressed: 1 }
+}
+
+test "action rows and masks reach bit 63 and reject oversized tables" {
+    let bindings: Vec<Binding> = []
+    let actions = Actions.new()
+    for i in 0u64..64 {
+        bindings.push(Binding { source: 448 + i.to_i32(), mask: 1u64 << i })
+    }
+    for code in 448i32..512 { actions.event(bindings, code, true) }
+    assert actions.consume() == ActionFrame { held: std.u64.MAX, pressed: std.u64.MAX }
+    for code in 448i32..512 { actions.event(bindings, code, false) }
+    assert actions.consume() == ActionFrame { released: std.u64.MAX }
+    actions.reset()
+    bindings.push(Binding { source: 512, mask: 1 })
+    actions.event(bindings, 448, true)
+    actions.event(bindings, 512, true)
+    assert actions.consume() == ActionFrame {}
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn action_cycles(bindings: [Binding]) -> bool {
+    let actions = Actions.new()
+    for _ in 0u64..256 {
+        actions.event(bindings, 4, true)
+        actions.event(bindings, 80, true)
+        actions.event(bindings, 4, false)
+        if actions.consume() != (ActionFrame { held: 1, pressed: 1 }) { return false }
+        actions.event(bindings, 80, false)
+        if actions.consume() != (ActionFrame { released: 1 }) { return false }
+        actions.reset()
+    }
+    true
+}
+
+test "action events and ticks borrow the same bindings without allocations or buffer copies" {
+    let bindings: Vec<Binding> = [Binding { source: 4, mask: 1 }, Binding { source: 80, mask: 1 }]
+    assert action_cycles(bindings)
+    assert action_cycles(bindings)
+}
+
+test "actions match Crossing Controls at every tick across display partitions" {
+    let bindings: Vec<Binding> = [
+        Binding { source: 80, mask: 1 }, Binding { source: 4, mask: 1 },
+        Binding { source: 79, mask: 2 }, Binding { source: 7, mask: 2 },
+        Binding { source: 44, mask: 4 }
+    ]
+    // Zero ends an event batch. Each batch spans 50 ms (three simulation ticks).
+    let script: Vec<i32> = [
+        80, 44, -44, 0, 4, -80, 79, 0, -4, 7, -79, 44, 0, 44, 0, -7, -44, 0
+    ]
+    for parts in [1u64, 2, 9] {
+        let clock = Clock {}
+        let actions = Actions.new()
+        let controls = Controls.new()
+        let left = false
+        let right = false
+        let a = false
+        let d = false
+        let jump = false
+        let ticks = 0u64
+        for code in script {
+            if code != 0 {
+                let down = code > 0
+                let source = std.i32.abs(code)
+                actions.event(bindings, source, down)
+                match source {
+                    80 => left = down
+                    4 => a = down
+                    79 => right = down
+                    7 => d = down
+                    44 => jump = down
+                    _ => assert false
+                }
+                controls.sample(Buttons { left: left || a, right: right || d, jump })
+                continue
+            }
+            let last = 0u64
+            for part in 1..(parts + 1) {
+                let now = part * 50_000_000 / parts
+                let count = clock.advance(now - last, 3)
+                last = now
+                for _ in 0..count {
+                    let frame = actions.consume()
+                    let buttons = Buttons {
+                        left: (frame.held & 1) != 0, right: (frame.held & 2) != 0,
+                        jump: (frame.pressed & 4) != 0
+                    }
+                    assert buttons == controls.consume()
+                    ticks += 1
+                }
+            }
+        }
+        assert ticks == 15
+    }
+}
