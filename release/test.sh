@@ -20,7 +20,7 @@ export TMPDIR="$scratch/tmp"
     export PATH="$scratch/shadow:$scratch/missing/../bin:$scratch/current/../bin:$relative"
     node studio/bundle.mjs
     python3 release/build.py "$scratch/first"
-    release/verify.sh "$scratch/first"
+    BLOOD_CPU=generic release/verify.sh "$scratch/first"
 )
 (umask 077; TMPDIR="$scratch" python3 release/build.py "$scratch/second")
 diff -r "$scratch/first" "$scratch/second"

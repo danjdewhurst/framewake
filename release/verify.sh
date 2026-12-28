@@ -355,6 +355,8 @@ JS
             exit 1
         fi
     done
+    # Match the builder, even if the caller normally targets a generic native CPU.
+    unset BLOOD_CPU
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/ledges-cache"
     blood build flight.ledges.main --release -o target/ledges
     node ledges/web/test.mjs
