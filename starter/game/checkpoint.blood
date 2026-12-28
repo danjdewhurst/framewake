@@ -35,8 +35,8 @@ priv fn valid_motion(start: Actor, p: framewake.Vec2, v: framewake.Vec2, tick: u
     distance >= -reach && distance <= reach && distance % 2 == 0 && v.y % 2 == 0
 }
 
-// A boundary retains the last velocity. Sweep backwards to distinguish
-// a loss on the way through a thorn from a clear end position.
+// The last velocity gives us the start of the final step. Check its
+// sweep even if the two actors were apart at both ends.
 priv fn Checkpoint.valid(saved: Checkpoint, mut course: Game) -> bool {
     let tick = saved.ticks()
     if tick > FINISH || saved.score > LIGHTS || saved.actors != course.actors { return false }
@@ -47,7 +47,7 @@ priv fn Checkpoint.valid(saved: Checkpoint, mut course: Game) -> bool {
     let .Some(v) = saved.world.velocity(player) else { return false }
     if saved.sensors.get(saved.world, player) != course.sensors.get(course.world, player) { return false }
     if !valid_motion(start, p, v, tick) { return false }
-    let fly = framewake.Solid { position: p, size: start.size }
+    let fly = framewake.Solid { position: framewake.Vec2 { x: p.x, y: p.y-v.y }, size: start.size }
     let right = p.x + fly.size.x
     let removed = 0u64
     let lost = false
@@ -56,15 +56,17 @@ priv fn Checkpoint.valid(saved: Checkpoint, mut course: Game) -> bool {
         let .Some(initial) = course.actor(i) else { return false }
         let position = framewake.Vec2 { x: initial.position.x - SCROLL*tick.to_i32(), y: initial.position.y }
         let current = saved.world.position(id)
-        let other = framewake.Solid { position, size: initial.size }
-        let hit = tick > 0 && position.x < right && position.x + initial.size.x + SCROLL > p.x &&
-            framewake.swept_overlap(fly, framewake.Vec2 { y: -v.y }, other, framewake.Vec2 { x: SCROLL }) == .Some(true)
+        let other = framewake.Solid {
+            position: framewake.Vec2 { x: position.x + SCROLL, y: position.y }, size: initial.size
+        }
+        let hit = tick > 0 && position.x < right && other.position.x + other.size.x > p.x &&
+            framewake.swept_overlap(fly, v, other, framewake.Vec2 { x: -SCROLL }) == .Some(true)
         if current is .None {
             if kind != .Light || tick == 0 || position.x >= right { return false }
             // At the first possible horizontal overlap the light could only
             // have been collected by this step. After that it may be gone
             // because of an earlier sweep.
-            if position.x + SCROLL >= right && !hit { return false }
+            if other.position.x >= right && !hit { return false }
             // Lights pass the firefly in course order. Rebuild the free
             // stack on the disposable course to check future generations.
             if !course.world.despawn(id) { return false }
@@ -76,6 +78,8 @@ priv fn Checkpoint.valid(saved: Checkpoint, mut course: Game) -> bool {
             saved.sensors.get(saved.world, id) != course.sensors.get(course.world, id) { return false }
         if hit {
             if kind == .Light { return false }
+            // An earlier tick ending inside a thorn already ended the flight.
+            if tick > 1 && framewake.overlaps(fly, other) == .Some(true) { return false }
             lost = true
         }
     }

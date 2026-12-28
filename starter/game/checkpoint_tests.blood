@@ -91,6 +91,17 @@ test "reject a checkpoint with an impossible first pickup" {
     }
 }
 
+test "reject a checkpoint one tick past the first collision" {
+    let .Some(g) = Game.new() else { assert false; return }
+    for _ in 0u64..144 { assert g.step(Input {}) }
+    let loss = g.checkpoint()
+    let .Some(live) = loss.resume() else { assert false; return }
+    assert live.status() == .Lost && live.same(g)
+    loss.world.step()
+    reject(mut live, g, loss)
+    assert live.ticks() == 144
+}
+
 test "invalid candidate never replaces the running game" {
     let .Some(live) = Game.new() else { assert false; return }
     for tick in 0u64..100 { assert live.step(demo(tick)) }
