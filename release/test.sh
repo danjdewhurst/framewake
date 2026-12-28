@@ -5,13 +5,18 @@ cd "$(dirname "$0")/.."
 mkdir -p target
 scratch=$(mktemp -d target/release-test.XXXXXXXX)
 trap 'rm -rf "$scratch"' EXIT
-mkdir "$scratch/bin" "$scratch/tmp"
+mkdir "$scratch/bin" "$scratch/tmp" "$scratch/shadow"
+touch "$scratch/shadow/blood"
 ln -s "$(realpath "$(command -v blood)")" "$scratch/bin/blood"
-export PATH="$scratch/bin:$PATH"
 export TMPDIR="$scratch/tmp"
 
-python3 release/build.py "$scratch/first"
-release/verify.sh "$scratch/first"
+# No absolute fallback paths. The first file named blood is not executable.
+(
+    relative=$(python3 -c 'import os; print(os.pathsep.join(os.path.relpath(p or ".") for p in os.get_exec_path()))')
+    export PATH="$scratch/shadow:$scratch/bin:$relative"
+    python3 release/build.py "$scratch/first"
+    release/verify.sh "$scratch/first"
+)
 (umask 077; TMPDIR="$scratch" python3 release/build.py "$scratch/second")
 diff -r "$scratch/first" "$scratch/second"
 
