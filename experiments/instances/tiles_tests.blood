@@ -1,0 +1,79 @@
+namespace instances
+
+test "every cell has a distinct moving ID and stays inside its border" {
+    let prev = Vec.filled(40000,0.0f32)
+    let next = Vec.filled(40000,0.0f32)
+    for count in [10i32,1000,10000] {
+        let words = count.to_u64()*4
+        for t in 0i32..5 {
+            assert frame(count,t,mut prev[..words])
+            assert frame(count,t+1,mut next[..words])
+            for i in 0u64..count.to_u64() {
+                let j = i*4
+                let x = next[j]-(i%100*16).to_f32()
+                let y = next[j+1]-(i/100*16).to_f32()
+                assert x >= 1.0 && x <= 5.0 && y >= 1.0 && y <= 5.0
+                assert next[j] != prev[j] && next[j+1] != prev[j+1]
+                assert next[j+2]+256.0*next[j+3] == i.to_f32()
+            }
+        }
+    }
+}
+
+test "reject invalid workload and short buffers before writing" {
+    let rows = Vec.filled(40,99.0f32)
+    assert !frame(10,-1,mut rows)
+    assert !frame(9,0,mut rows)
+    assert !frame(10,0,mut rows[..39])
+    assert rows[0] == 99.0
+    let xy = Vec.filled(132,99.0f32)
+    let indices = Vec.filled(300,99u16)
+    assert !mesh(mut xy,mut indices[..299])
+    assert xy[0] == 99.0 && indices[0] == 99
+    assert mesh(mut xy,mut indices)
+    for i in 0u64..100 {
+        let a = indices[3*i].to_u64()*2
+        let b = indices[3*i+1].to_u64()*2
+        let c = indices[3*i+2].to_u64()*2
+        assert (xy[b]-xy[a])*(xy[c+1]-xy[a+1])-(xy[c]-xy[a])*(xy[b+1]-xy[a+1]) == 2.0
+    }
+}
+
+test "one missing sample, wrong tick or wrong ID fails verification" {
+    let image = Vec.filled(10240,0u8)
+    for p in 0u64..2560 { image[p*4+3] = 255 }
+    for i in 0u64..10 {
+        for y in 1u64..11 {
+            for x in 1u64..11 {
+                let p = ((y+i/5)*160+i*16+x+i%5)*4
+                image[p] = i.to_u8()
+                image[p+2] = 255
+            }
+        }
+    }
+    assert verify(10,0,image)
+    assert !verify(10,1,image)
+    assert !verify(10,0,image[..10239])
+    image[644] = 1
+    assert !verify(10,0,image)
+    image[644] = 0
+    image[646] = 0
+    assert !verify(10,0,image)
+}
+
+test "native counters detect a heap allocation then stay flat on warmed frames" {
+    let before = [0u64,0,0]
+    let after = [0u64,0,0]
+    assert stats(mut before)
+    let rows = Vec.filled(40000,0.0f32)
+    assert frame(10000,0,mut rows)
+    assert stats(mut after)
+    assert after[0] > before[0] && after[1] >= before[1]+160000
+    assert stats(mut before)
+    for t in 1i32..7 {
+        assert frame(10000,t,mut rows)
+        assert rows[0] == (1+t%5).to_f32()
+    }
+    assert stats(mut after)
+    assert before == after
+}
