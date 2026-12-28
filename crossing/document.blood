@@ -125,15 +125,24 @@ priv fn document_wire(doc: Document) -> Wire {
     }
 }
 
+fn Document.begin(doc: Document) -> Option<Run> {
+    if !doc.valid() { return .None }
+    Run.start(doc.course.clone(), doc.rules, doc.inputs.len())
+}
+
+fn Document.finish(doc: Document, mut run: Run) -> bool {
+    for buttons in doc.inputs[run.ticks()..] {
+        if run.current().outcome != .Playing { break }
+        if !run.step(buttons) { return false }
+    }
+    true
+}
+
 /// A document holds the original button stream, even if a rule change ends
 /// the run early. Only the prefix through the first terminal tick has played.
 pub fn Document.play(doc: Document) -> Option<Run> {
-    if !doc.valid() { return .None }
-    let .Some(run) = Run.start(doc.course.clone(), doc.rules, doc.inputs.len()) else { return .None }
-    for buttons in doc.inputs {
-        if run.current().outcome != .Playing { break }
-        if !run.step(buttons) { return .None }
-    }
+    let .Some(run) = doc.begin() else { return .None }
+    if !doc.finish(mut run) { return .None }
     .Some(move run)
 }
 

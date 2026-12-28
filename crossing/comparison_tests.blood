@@ -41,3 +41,32 @@ test "a zero tick run still compares its spawn" {
     assert report.first == 0 && report.common_through == 0 && report.compared_through == 0
     assert report.unmatched_a == 0 && report.unmatched_b == 0
 }
+
+priv fn check_pair(a: Document, b: Document) {
+    let .Some(left) = a.play() else { assert false; return }
+    let .Some(right) = b.play() else { assert false; return }
+    let .Some(expected) = left.comparison(right) else { assert false; return }
+    let .Some(pair) = a.play_pair(b) else { assert false; return }
+    assert std.json.encode(pair.world) == std.json.encode(expected)
+    assert pair.first.timeline().serialize() == left.timeline().serialize()
+    assert pair.second.timeline().serialize() == right.timeline().serialize()
+    assert pair.first.history().len == left.history().len
+    assert pair.second.history().len == right.history().len
+    for i in 0..=left.ticks() { assert pair.first.history()[i] == left.history()[i] }
+    for i in 0..=right.ticks() { assert pair.second.history()[i] == right.history()[i] }
+}
+
+test "paired playback preserves every pose and agrees with replay from the two origins" {
+    let .Some(doc) = Document.demo() else { assert false; return }
+    let other = doc.clone()
+    check_pair(doc, other)
+    other.rules.grace = 0
+    check_pair(doc, other)
+    check_pair(other, doc)
+    other.inputs.clear()
+    check_pair(other, doc)
+    other.course.spawn.x += 1
+    check_pair(doc, other)
+    other.rules.gravity = 0
+    assert doc.play_pair(other) is .None && other.play_pair(doc) is .None
+}

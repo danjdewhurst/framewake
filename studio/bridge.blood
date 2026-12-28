@@ -141,15 +141,14 @@ priv struct Reports { world: crossing.Comparison, samples: crossing.SampleCompar
 pub fn prepare(left: [u8], right: [u8], mut original: [i32], mut trial: [i32], mut out: [u8]) -> i32 {
     let .Some(a) = read(left) else { return -1 }
     let .Some(b) = read(right) else { return -1 }
-    let .Some(first) = a.play() else { return -1 }
-    let .Some(second) = b.play() else { return -1 }
-    if original.len < 1+(first.ticks()+1)*STRIDE || trial.len < 1+(second.ticks()+1)*STRIDE { return -1 }
-    let .Some(world) = first.comparison(second) else { return -1 }
-    let .Some(samples) = first.compare_all(second) else { return -1 }
-    let size = copy(std.json.encode(Reports { world, samples }), mut out)
+    let .Some(pair) = a.play_pair(b) else { return -1 }
+    if original.len < 1+(pair.first.ticks()+1)*STRIDE ||
+        trial.len < 1+(pair.second.ticks()+1)*STRIDE { return -1 }
+    let .Some(samples) = pair.first.compare_all(pair.second) else { return -1 }
+    let size = copy(std.json.encode(Reports { world: pair.world, samples }), mut out)
     if size < 0 { return -1 }
-    store_run(a.course, first, mut original)
-    store_run(b.course, second, mut trial)
+    store_run(a.course, pair.first, mut original)
+    store_run(b.course, pair.second, mut trial)
     size
 }
 
