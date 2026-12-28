@@ -54,7 +54,7 @@ pub fn Trace.new(limit: u64) -> Trace {
 pub fn Trace.tick(t: Trace) -> Option<Tick> { t.detail.clone() }
 pub fn Trace.events(t: Trace) -> [Event] { t.records.view_of() }
 
-priv fn Trace.clear(mut t: Trace) {
+fn Trace.clear(mut t: Trace) {
     t.records.clear()
     t.detail = .None
     t.overflow = false

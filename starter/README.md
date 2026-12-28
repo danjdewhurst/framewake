@@ -86,6 +86,17 @@ if (loss.result === "ready") {
 }
 ```
 
+To stop during play, replace one call to `game.step(up, down)` with
+`game.stepWatching("thorn", up, down)`. Use `game.replayWatching("thorn")`
+to follow the recording without adding inputs. The filter names are the
+same as for search. An invalid filter throws before taking a step.
+
+Both methods return `"advanced"` for an ordinary step or `"hit"` for a
+match. Stop the current batch on a hit. Read the whole step with
+`game.explain(game.state().tick - 1)`. A result of `"end"` means no
+step was taken. On `"overflow"` the game advanced but the events did
+not fit. Do not repeat the input.
+
 ## Share a browser game
 
 With Blood 0.0.25, LLVM's `wasm-ld` and Node.js, build one HTML file.

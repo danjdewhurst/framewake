@@ -23,7 +23,7 @@ export async function createGame(wasm) {
     // Keep the filter beyond the JSON output in the shared sound buffer.
     const offset = scratch + MAX_BYTES
     function encodeFilter(filter) {
-        if (typeof filter !== "string") throw new RangeError("Unknown event filter.")
+        if (typeof filter !== "string" || filter.length > 7) throw new RangeError("Unknown event filter.")
         const input = new Uint8Array(api.memory.buffer, offset, SAMPLE_RATE * 2 - MAX_BYTES)
         const {read, written} = encoder.encodeInto(filter, input)
         if (read !== filter.length) throw new RangeError("Unknown event filter.")

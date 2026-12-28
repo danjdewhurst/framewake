@@ -33,6 +33,13 @@ Reserve a [Trace](../starter/game/events.blood) once. Pass it to
 [production tick](../starter/game/game.blood). Read the borrowed events
 before reusing the trace.
 
+For a recorded game, `s.step_traced(input, mut trace)` follows or branches
+like `s.step(input)`. Both check that a changed input can safely replace
+the future before advancing. If the result is `Ready`, call
+`trace.matches(.Thorn)` to stop after a thorn contact. The
+[Linux player](../starter/README.md#stop-on-a-gameplay-event) keeps the
+unused ticks in a catch-up batch when a breakpoint pauses play.
+
 - `Ready` publishes a tick, even when the event list is empty.
 - `Missing` means no step was taken or no matching evidence was found.
 - `Overflow` means the complete tick exceeded the requested event limit.
