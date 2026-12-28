@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Gantry · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+    <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z"/></symbol>
+    <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></symbol>
+    <symbol id="i-trace" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5m4-3h3l2-4 2 8 2-4h2"/></symbol>
+    <symbol id="i-camera" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 2 8M3 4v6h6"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path fill="currentColor" d="m7 4 12 8-12 8Z"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8-14v14"/></symbol>
+    <symbol id="i-step" viewBox="0 0 24 24"><path fill="currentColor" d="m5 5 10 7-10 7Z"/><path d="M19 5v14"/></symbol>
+    <symbol id="i-jump" viewBox="0 0 24 24"><path d="M3 18c2-15 10-16 17-6m-6-1 7 2-1-7"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol id="i-cell" viewBox="0 0 20 26"><path d="M3 5h14v18H3zM6 2h8"/><path class="charge" fill="currentColor" stroke="none" d="M5 7h10v14H5z"/></symbol>
+</defs></svg>
+<main id="app">
+    <header>
+        <h1><svg viewBox="0 0 40 32" aria-hidden="true"><path d="M1 1h38v8H10v22H1zm13 12h9v12h-9zm13 0h9v7h-9z" fill="currentColor" stroke="none"/></svg>GANTRY</h1>
+        <span id="mode">Original</span>
+        <div class="tools">
+            <button id="load" title="Open a .gtry file" aria-label="Open recording"><svg><use href="#i-open"/></svg><span>Open</span></button>
+            <input type="file" id="file" hidden accept=".gtry">
+            <button id="save" title="Save active recording" aria-label="Save recording"><svg><use href="#i-save"/></svg><span>Save</span></button>
+            <button id="help" aria-label="How to play" title="How to play">?</button>
+            <button id="fresh" class="primary" title="Start a new live run (R)">New run</button>
+        </div>
+    </header>
+    <div id="desk">
+        <div id="stage">
+            <canvas id="sky" tabindex="0" aria-label="Gantry course. Drag to orbit, scroll to zoom. Open How to play for controls."></canvas>
+            <div id="cells"><span aria-hidden="true" id="power"><svg><use href="#i-cell"/></svg><svg><use href="#i-cell"/></svg><svg><use href="#i-cell"/></svg><svg><use href="#i-cell"/></svg><svg><use href="#i-cell"/></svg></span><span id="total">0 / 5</span><span class="sr">power cells</span></div>
+            <button id="reset" aria-label="Reset orbit camera" title="Reset camera"><svg><use href="#i-camera"/></svg></button>
+            <div id="callout" hidden>
+                <small id="eyebrow"></small>
+                <h2 id="headline"></h2>
+                <p id="subhead"></p>
+                <button id="action"></button>
+            </div>
+            <div id="touch" hidden>
+                <div id="pad"><span></span></div>
+                <button id="sprint" aria-pressed="false">Run</button>
+                <button id="leap"><svg><use href="#i-jump"/></svg>Jump</button>
+            </div>
+            <div id="notice" hidden role="status"></div>
+        </div>
+        <aside id="inspect" hidden aria-label="Step inspector">
+            <div class="row"><h2>Step inspector</h2><button id="dismiss" aria-label="Close inspector"><svg><use href="#i-close"/></svg></button></div>
+            <div id="diagnosis">
+                <small id="incoming"></small>
+                <strong id="verdict"></strong>
+                <p id="reason"></p>
+            </div>
+            <div class="row rule"><span>Grace <em>ticks</em></span><div class="adjust">
+                <button id="less" aria-label="Reduce grace by one tick">−</button><output id="rule">3</output>
+                <button id="more" aria-label="Increase grace by one tick">+</button>
+            </div></div>
+            <div class="compare">
+                <p><span id="baseLine">Original</span><strong id="baseResult"></strong></p>
+                <p id="trialLine" hidden><span id="trialLabel">Trial</span><strong id="trialResult"></strong></p>
+                <p id="ghost" hidden></p>
+            </div>
+            <dl>
+                <dt>Support</dt><dd id="support"></dd>
+                <dt>Grace left</dt><dd id="grace"></dd>
+                <dt>Buffer</dt><dd id="buffer"></dd>
+                <dt>Jump press</dt><dd id="jumpKey"></dd>
+                <dt>Controls</dt><dd id="keys"></dd>
+            </dl>
+            <table aria-label="Movement at this boundary">
+                <thead><tr><th>Motion</th><th>X</th><th>Y</th><th>Z</th></tr></thead>
+                <tbody>
+                    <tr id="requested"><th>Requested</th><td></td><td></td><td></td></tr>
+                    <tr id="resolved"><th>Resolved</th><td></td><td></td><td></td></tr>
+                    <tr id="speed"><th>Speed m/s</th><td></td><td></td><td></td></tr>
+                    <tr id="normal"><th>Normal</th><td></td><td></td><td></td></tr>
+                </tbody>
+            </table>
+            <p id="measure">36,000 units per metre</p>
+            <p id="hits"></p>
+            <label><input type="checkbox" id="boxes" checked> Collision shapes and vectors</label>
+            <button id="below">Orbit under the lift</button>
+        </aside>
+    </div>
+    <footer>
+        <div id="transport">
+            <button id="play" class="primary" aria-label="Play recording" title="Play or pause (P)"><svg><use href="#i-play"/></svg></button>
+            <button id="prev" aria-label="Previous boundary" title="Previous boundary (←)"><svg><use href="#i-step"/></svg></button>
+            <button id="next" aria-label="Next boundary" title="Next boundary (→)"><svg><use href="#i-step"/></svg></button>
+            <div class="readout"><span>Boundary</span><output id="tick">0</output><span id="end"></span></div>
+            <div id="rail">
+                <div id="track"><span id="elapsed"></span><i id="foot"></i><i id="press"></i><i id="split"></i></div>
+                <input id="seek" type="range" aria-label="Seek to boundary" min="0" max="91" value="0">
+            </div>
+            <button id="scan" aria-expanded="false" aria-controls="inspect" title="Step inspector (I)"><svg><use href="#i-trace"/></svg>Inspect</button>
+        </div>
+        <div id="controls">
+            <button id="last"><i></i>Last support <span></span></button>
+            <button id="jump"><i></i>Jump <span></span></button>
+            <button id="first"><i></i>First change <span></span></button>
+            <div class="space"></div>
+            <button id="demo">Load demo</button>
+            <button id="branch">Take control</button>
+            <button id="discard" hidden>Discard</button>
+            <button id="keep" hidden>Keep trial</button>
+        </div>
+    </footer>
+</main>
+<dialog id="manual" aria-labelledby="guide">
+    <div class="row"><h2 id="guide">Cross the freight yard</h2><button id="done" aria-label="Close guide"><svg><use href="#i-close"/></svg></button></div>
+    <p>Bring all five gold cells to the gate. Run across the long gaps. Watch the two red vents and the moving decks.</p>
+    <h3>Play</h3>
+    <p>Use <b>New run</b> or <b>R</b> to start. Use <b>W A S D</b> to move, <b>Shift</b> to run and <b>Space</b> to jump. W always heads along the first platforms. On touch screens use the stick, tap Run to toggle it and press Jump.</p>
+    <h3>Inspect a jump</h3>
+    <p>Choose <b>Load demo</b>. Go to <b>Jump 37</b> and raise grace from three to four ticks. The trial reuses the same 1,286 inputs. Jump to <b>First change</b>, then play to follow the original ghost. <b>Discard</b> restores the selection you left. <b>Keep trial</b> replaces the original.</p>
+    <p>Choose <b>Take control</b> on the original to try a different route. Save a run before loading another one. Files contain the controls and grace rule. They open at the start.</p>
+    <h3>Shortcuts</h3>
+    <p>Drag to orbit. Scroll over the sky to zoom. <b>P</b> pauses or resumes. <b>← →</b> step. <b>Home / End</b> seek. <b>L / J / F</b> go to last support, jump and first change.</p>
+    <p><b>I</b> opens the inspector. <b>[ ]</b> change grace. <b>C</b> takes control. <b>K</b> keeps the trial. <b>Backspace</b> discards it. <b>G</b> loads the demo.</p>
+</dialog>
+<script type="module">@@APP@@</script>
+</body>
+</html>

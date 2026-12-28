@@ -1,10 +1,12 @@
 # Gantry in a terminal
 
-In the scratch workspace, build from `headless/` with Blood 0.0.25.
-Run these commands in a directory where both recording names are unused.
+From the repository root, choose a new output path. The [Gantry build](../README.md)
+prepares the isolated workspace with Blood 0.0.25. The resulting CLI runs
+offline without SDL or a display.
 
 ```sh
-blood build yardcli.main --release -o yardcli
+bash experiments/gantry/build.sh ./gantry-out
+cd gantry-out
 ./yardcli
 ./yardcli --record 3 > failed.gtry
 ./yardcli --inspect failed.gtry 33
