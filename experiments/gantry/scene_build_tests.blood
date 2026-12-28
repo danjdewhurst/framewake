@@ -1,0 +1,59 @@
+namespace gantry
+
+test "a zero-length preparation is ready at spawn" {
+    let ids = SceneIds.new()
+    let recipe = Recipe { grace: 3, controls: Vec.with_capacity(0), edits: Vec.with_capacity(0) }
+    let .Some(b) = SceneBuild.begin(move recipe, mut ids) else { assert false }
+    assert b.position() == 0 && b.length() == 0
+    assert b.pump(0) == .Ready && b.pump(std.u64.MAX) == .Ready
+    let .Some(r) = SceneBuild.finish(move b) else { assert false }
+    assert r.actor() == start() && r.trace() is .None && !r.advance(mut ids)
+}
+
+test "a sliced load stops at the fall while its retry keeps the remaining controls" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(data) = recipe.encode() else { assert false }
+    let .Some(b) = SceneBuild.decode(data, mut ids) else { assert false }
+    assert b.pump(0) == .Pending && b.length() == DEMO_TICKS && b.position() == 0
+    assert b.pump(12) == .Pending && b.position() == 12
+    assert b.pump(0) == .Pending && b.position() == 12
+    assert b.pump(79) == .Pending && b.position() == 91
+    assert b.pump(120) == .Ready && b.position() == 92
+    assert b.pump(1) == .Ready && b.length() == DEMO_TICKS
+    let .Some(r) = SceneBuild.finish(move b) else { assert false }
+    assert r.end() == 92 && r.actor().status == 1 && r.encode() == .Some(data)
+    let .Some(trial) = r.prepare_retry(4, mut ids) else { assert false }
+    let .Some(reference) = r.revise(4, mut ids) else { assert false }
+    assert trial.pump(13) == .Pending && trial.position() == 13
+    // Interleave source seeks with the suspended replay. The issuer stays available.
+    assert r.seek(37, mut ids)
+    assert trial.pump(106) == .Pending && trial.position() == 119
+    assert trial.pump(1) == .Pending && trial.position() == 120
+    assert trial.pump(std.u64.MAX) == .Ready && trial.position() == DEMO_TICKS
+    let .Some(done) = SceneBuild.finish(move trial) else { assert false }
+    assert r.actor().tick == 37 && done.encode() == reference.encode()
+    assert done.end() == DEMO_TICKS && done.actor().status == 3
+    for t in [0u64, 12, 13, 37, 119, 120, 121, 1286] {
+        assert done.seek(t, mut ids) && reference.seek(t, mut ids)
+        assert done.actor() == reference.actor() && done.trace() == reference.trace()
+        assert done.tile(1) == reference.tile(1)
+    }
+}
+
+test "a single budgeted tick completes a full edit batch" {
+    let ids = SceneIds.new()
+    let recipe = Recipe { grace: 3, controls: [0u8, 0, 0], edits: Vec.with_capacity(EDIT_LIMIT) }
+    let tile = deck(87, -102, -100, -102, -100, 0)
+    for _ in 0u64..EDIT_LIMIT/2 {
+        recipe.edits.push(Edit { at: 1, change: .Spawn(tile) })
+        recipe.edits.push(Edit { at: 1, change: .Remove(87) })
+    }
+    let .Some(b) = SceneBuild.begin(move recipe, mut ids) else { assert false }
+    assert b.pump(1) == .Pending && b.position() == 1 && b.births.len() == 0
+    assert b.pump(1) == .Pending && b.position() == 2 && b.births.len() == EDIT_LIMIT
+    assert b.pump(1) == .Ready && b.position() == 3
+    let .Some(r) = SceneBuild.finish(move b) else { assert false }
+    assert r.tile(87) is .None && r.seek(1, mut ids)
+    assert r.advance(mut ids) && r.actor().tick == 2 && r.tile(87) is .None
+}

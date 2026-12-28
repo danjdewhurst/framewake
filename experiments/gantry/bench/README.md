@@ -239,6 +239,10 @@ Both hosts also reject truncation, an unknown simulation revision and
 two removals of the same deck under a valid checksum. After rejection
 the original and trial must keep their paused observations and handles,
 encode the same files and reproduce their observations after a seek.
+The exchange prepares the import and any rule retry in repeating
+batches of 12, 1, 106, 1, 1 and 83 inputs. It checks progress on each
+resume. This separates the lift replacement and both sides of boundary
+120. A separate forward traversal supplies the reference.
 Each host checks the full local lift recording key across seeks. It
 checks the original again after the trial goes out of scope.
 The same driver imports a scripted GTRY, holds the lift at 12 and

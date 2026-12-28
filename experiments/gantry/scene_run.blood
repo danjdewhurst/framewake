@@ -62,45 +62,8 @@ priv fn apply_edit(mut stage: Stage, edit: Edit, birth: Option<scene3d.Birth>) -
 /// Validate the entire reachable path before returning a run. Controls
 /// can outlive a fall for a later retry. Unobserved edits are rejected.
 pub fn SceneRun.play(move recipe: Recipe, mut ids: SceneIds) -> Option<SceneRun> {
-    if !recipe.valid() { return .None }
-    let live = Stage.new(ids.issue()?)?
-    let marks: Vec<Mark> = Vec.with_capacity(1 + recipe.controls.len()/framewake.REPLAY_INTERVAL)
-    let births: Vec<Option<scene3d.Birth>> = Vec.with_capacity(recipe.edits.len())
-    marks.push(save_stage(live, 0))
-    finish_scene(move recipe, move live, move marks, move births, mut ids)
-}
-
-// Prefix marks and births already describe the scene immediately before
-// this input. Materialise the rest in independent storage before publishing.
-priv fn finish_scene(move recipe: Recipe, move live: Stage, move marks: Vec<Mark>,
-                     move births: Vec<Option<scene3d.Birth>>, mut ids: SceneIds) -> Option<SceneRun> {
-    let scratch = empty_stage(ids.issue()?)
-    let incoming: Option<controller3d.Trace> = .None
-    let start = live.sim.tick
-    for bits in recipe.controls.view_of()[start..] {
-        if live.sim.status != 0 { break }
-        while births.len() < recipe.edits.len() {
-            let edit = recipe.edits[births.len()]
-            if edit.at.to_u64() != live.sim.tick { break }
-            if !apply_edit(mut live, edit, .None) { return .None }
-            if edit.change is .Spawn(tile) {
-                let h = live.find(tile.body.id)?
-                births.push(.Some(live.world.birth(h)?))
-            } else { births.push(.None) }
-        }
-        incoming = live.advance(bits, recipe.grace)
-        if incoming is .None { return .None }
-        if live.sim.tick % framewake.REPLAY_INTERVAL == 0 {
-            marks.push(save_stage(live, births.len()))
-        }
-    }
-    if births.len() != recipe.edits.len() { return .None }
-    let end = live.sim.tick
-    let next_edit = births.len()
-    .Some(SceneRun {
-        recipe: move recipe, marks: move marks, births: move births,
-        live: move live, scratch: move scratch, incoming: move incoming, end, next_edit
-    })
+    let build = SceneBuild.begin(move recipe, mut ids)?
+    complete_scene(move build)
 }
 
 pub fn SceneRun.actor(r: SceneRun) -> Sim { r.live.actor() }
@@ -116,8 +79,8 @@ pub fn SceneRun.tile(r: SceneRun, id: u32) -> Option<Tile> { r.live.tile(r.live.
 pub fn SceneRun.encode(r: SceneRun) -> Option<Vec<u8>> { r.recipe.encode() }
 
 pub fn SceneRun.decode(bytes: [u8], mut ids: SceneIds) -> Option<SceneRun> {
-    let recipe = Recipe.decode(bytes)?
-    SceneRun.play(move recipe, mut ids)
+    let build = SceneBuild.decode(bytes, mut ids)?
+    complete_scene(move build)
 }
 
 pub fn SceneRun.open(mut r: SceneRun, bytes: [u8], mut ids: SceneIds) -> bool {
@@ -127,10 +90,8 @@ pub fn SceneRun.open(mut r: SceneRun, bytes: [u8], mut ids: SceneIds) -> bool {
 }
 
 pub fn SceneRun.revise(r: SceneRun, grace: u32, mut ids: SceneIds) -> Option<SceneRun> {
-    if grace > 8 { return .None }
-    let trial = r.recipe.clone()
-    trial.grace = grace
-    SceneRun.play(move trial, mut ids)
+    let build = r.prepare_retry(grace, mut ids)?
+    complete_scene(move build)
 }
 
 // Advance a private candidate only. The caller publishes the whole batch
