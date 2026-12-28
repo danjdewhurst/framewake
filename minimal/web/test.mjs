@@ -106,7 +106,11 @@ assert.deepEqual(game.state(), {...start, tick: 61, lit: 1, x: 80, y: 76})
 // A pointer's resolved directions survive export. Opening does not reset play.
 const live = game.save()
 const before = game.state()
+// Reserve only the input count for each imported side. A short flight
+// should not allocate another pair of full-length recording buffers.
+const liveMemory = game.pixels().buffer.byteLength
 assert.equal(game.open(live).equal, true)
+assert.ok(game.pixels().buffer.byteLength - liveMemory < game.maxRecordingBytes)
 assert.deepEqual(game.inspect(1).input, {left: false, right: true, up: true, down: false})
 assert.equal(game.inspect(61).input, null)
 assert.deepEqual(game.save("replay"), live)
@@ -191,3 +195,11 @@ assert.deepEqual(long.save("original"), complete)
 long.event(21)
 assert.deepEqual(long.save(), empty)
 assert.deepEqual(long.save("replay"), complete)
+// Warm both replacement sizes. Alternating open operations must reuse
+// the Wasm heap even when the incoming and outgoing tapes differ greatly.
+for (let i = 0; i < 8; ++i) {
+    const heap = long.pixels().buffer
+    assert.equal(long.open(empty).original_end, 0)
+    assert.equal(long.open(complete).replay_end, 36000)
+    if (i >= 2) assert.equal(long.pixels().buffer, heap)
+}

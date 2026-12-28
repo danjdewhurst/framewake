@@ -1,0 +1,177 @@
+// The two tapes belong to Blood. Scrubbing only paints those observations,
+// so reviewing an older file never advances or replaces the live player.
+function setupRuns(game, pause) {
+    const panel = byId("recorder"), picker = byId("runFile")
+    const range = byId("scrub"), at = byId("at"), jump = byId("jump")
+    const live = byId("live"), error = byId("runError")
+    const tick = n => `${n} tick${n === 1 ? "" : "s"}`
+    let report, source, cursor = 0, imported = false, request = 0
+
+    function pending(busy) {
+        byId("runBusy").hidden = !busy
+        byId("saveOriginal").disabled = byId("saveReplay").disabled = busy
+    }
+
+    // Paint both sides offscreen before changing either visible canvas.
+    // Reuse the previous canvases on the next scrub.
+    const spare = {}
+    function prepare(i) {
+        const pair = game.inspect(i)
+        for (const side of ["original", "replay"]) {
+            if (!pair[side]) continue
+            const canvas = spare[side] ??= byId(side).querySelector("canvas").cloneNode(false)
+            if (canvas.width !== game.width) canvas.width = game.width
+            if (canvas.height !== game.height) canvas.height = game.height
+            const ctx = canvas.getContext("2d", {alpha: false})
+            if (!ctx) throw Error("Cannot draw the recording.")
+            const pixels = game.recordingPixels(side, i)
+            ctx.putImageData(new ImageData(pixels, game.width, game.height), 0, 0)
+        }
+        return pair
+    }
+    function showSide(side, state, input) {
+        const lane = byId(side)
+        const canvas = lane.querySelector("canvas")
+        const text = (key, value) => { lane.querySelector("." + key).textContent = value }
+        if (!state) {
+            canvas.hidden = true
+            text("lamplight", "No replay here")
+            text("position", "Ended at " + report.replay_end)
+            text("direction", "Unpaired")
+            return
+        }
+        spare[side].hidden = false
+        canvas.replaceWith(spare[side])
+        spare[side] = canvas
+        const lamps = [1, 2, 3].filter(i => state.lit & (1 << (i - 1)))
+        text("lamplight", lamps.length ? "Lit " + lamps.join(" · ") : "None lit")
+        text("position", `X ${state.x}   Y ${state.y}`)
+        const directions = input && ["left", "right", "up", "down"].filter(key => input[key])
+        text("direction", input ? "Next · " + (directions.join(" + ") || "still") : "End of run")
+    }
+    function show(pair) {
+        const i = cursor = pair.boundary
+        range.value = at.value = i
+        byId("previous").disabled = i === 0
+        byId("next").disabled = i === report.original_end
+        showSide("original", pair.original, pair.input)
+        showSide("replay", pair.replay, pair.replay_input)
+        for (const name of ["lamplight", "position"]) {
+            const differs = pair.replay && (name === "lamplight" ? pair.original.lit !== pair.replay.lit :
+                pair.original.x !== pair.replay.x || pair.original.y !== pair.replay.y)
+            for (const el of panel.querySelectorAll("." + name)) el.classList.toggle("changed", !!differs)
+        }
+    }
+    function seek(i) {
+        try {
+            show(prepare(i))
+            error.hidden = true
+        } catch (e) {
+            range.value = at.value = cursor
+            problem(e)
+        }
+    }
+    function review(bytes, fromFile) {
+        const candidate = game.open(bytes)
+        let pair
+        try {
+            pair = prepare(candidate.first ?? (candidate.unmatched_original ?
+                candidate.compared_through + 1 : candidate.original_end))
+        } catch (e) {
+            // Blood accepted the file, but this browser could not display it.
+            // Restore the pair used by inspect and export along with the view.
+            if (source) {
+                try { game.open(source) }
+                catch {
+                    byId("comparison").hidden = true
+                    imported = false
+                    source = null
+                }
+            }
+            throw e
+        }
+        source = bytes
+        report = candidate
+        imported = fromFile
+        live.setAttribute("aria-pressed", !imported)
+        byId("original").querySelector("h3").textContent = imported ? "Original" : "Live run"
+        byId("saveOriginal").textContent = imported ? "Save original" : "Save live"
+        const field = {x: "X position", y: "Y position", lit: "Lanterns"}[report.field]
+        const extra = report.unmatched_original
+        byId("verdict").textContent = report.count ? `${field} first differ${field === "Lanterns" ? "" : "s"} at ${report.first}` :
+            report.equal ? "All observations match" : "Shared observations match"
+        byId("interval").textContent = `Boundaries 0–${report.compared_through}` +
+            (report.count ? ` · ${report.count} changed` : "") +
+            (report.count > 1 ? ` · last at ${report.last}` : "") +
+            (extra ? ` · ${extra} unpaired` : "")
+        jump.hidden = report.equal
+        jump.textContent = report.count ? "First change" : "First unpaired"
+        range.max = at.max = byId("end").textContent = report.original_end
+        range.disabled = report.original_end === 0
+        byId("comparison").hidden = false
+        error.hidden = true
+        show(pair)
+    }
+
+    function problem(e) {
+        error.textContent = e.message
+        error.hidden = false
+    }
+    function reviewLive() {
+        ++request
+        pending(false)
+        try { review(game.save(), false) }
+        catch (e) {
+            // Never label the previous live run as the current one.
+            if (!imported) byId("comparison").hidden = true
+            problem(e)
+        }
+    }
+    function download(side) {
+        try {
+            const link = document.createElement("a")
+            link.download = `pond-${side === "original" && !imported ? "live" : side}.mote`
+            link.href = URL.createObjectURL(new Blob([game.save(side)], {type: "application/octet-stream"}))
+            link.click()
+            setTimeout(() => URL.revokeObjectURL(link.href), 30000)
+        } catch (e) { problem(e) }
+    }
+
+    byId("runs").onclick = () => {
+        ++request
+        pending(false)
+        pause()
+        live.textContent = "Live · " + tick(game.state().tick)
+        if (!imported) reviewLive()
+        panel.showModal()
+        panel.scrollTop = 0
+    }
+    byId("closeRuns").onclick = () => panel.close()
+    live.onclick = reviewLive
+    byId("openRun").onclick = () => picker.click()
+    picker.onchange = async () => {
+        const file = picker.files[0]
+        picker.value = ""
+        if (!file) return
+        const id = ++request
+        error.hidden = true
+        pending(true)
+        try {
+            if (!file.size || file.size > game.maxRecordingBytes) throw Error("Invalid .mote size.")
+            const bytes = new Uint8Array(await file.arrayBuffer())
+            if (panel.open && id === request) review(bytes, true)
+        } catch (e) {
+            if (panel.open && id === request) problem(e)
+        } finally {
+            if (id === request) pending(false)
+        }
+    }
+    byId("saveOriginal").onclick = () => download("original")
+    byId("saveReplay").onclick = () => download("replay")
+    byId("previous").onclick = () => seek(range.valueAsNumber - 1)
+    byId("next").onclick = () => seek(range.valueAsNumber + 1)
+    range.oninput = () => seek(range.valueAsNumber)
+    jump.onclick = () => seek(report.first ?? report.compared_through + 1)
+    at.onchange = () => seek(at.validity.valid ? at.valueAsNumber : range.valueAsNumber)
+    at.onkeydown = e => { if (e.key === "Enter") at.blur() }
+}

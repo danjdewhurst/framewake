@@ -64,7 +64,9 @@ pub fn Tape.record(mut t: Tape, input: mote.Input, after: mote.State) -> bool {
 /// Reject a rule that produces an observation outside MOTR v1. Never
 /// present a partially recorded run as a complete comparison.
 pub fn Tape.replay(t: Tape) -> Option<Tape> {
-    let run = Tape.new()
+    // A comparison can consume at most the inputs in this file.
+    // Reserve the full live budget only for a player that can keep flying.
+    let run = Tape { initial: mote.start(), ticks: Vec.with_capacity(t.end()) }
     let state = run.current()
     if state.tick != 0 || !valid(state) { return .None }
     for tick in t.ticks {

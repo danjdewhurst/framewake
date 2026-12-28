@@ -4,7 +4,7 @@ import assert from "node:assert/strict"
 import {execFileSync} from "node:child_process"
 import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
-import {basename, join} from "node:path"
+import {basename, join, resolve} from "node:path"
 import {createMote} from "./engine.mjs"
 
 // Each boundary has one JSON line followed by a complete raw RGBA frame.
@@ -58,12 +58,22 @@ function nativeDemo(game) {
         const recording = execFileSync(demo, ["--record"], options)
         const path = join(dir, "demo.mote")
         writeFileSync(path, recording)
-        const report = game.open(recording)
-        assert.deepEqual(report, JSON.parse(execFileSync(demo, ["--compare", path], options)))
-        for (const boundary of [0, Math.floor(report.original_end / 2), report.original_end]) {
-            const args = ["--inspect", path, String(boundary)]
-            assert.deepEqual(game.inspect(boundary), JSON.parse(execFileSync(demo, args, options)))
+        function check(file) {
+            const expected = JSON.parse(execFileSync(demo, ["--compare", file], options))
+            const bytes = readFileSync(file)
+            const report = game.open(bytes)
+            assert.deepEqual(report, expected)
+            assert.ok(bytes.equals(game.save("original")))
+            const boundaries = new Set([0, Math.floor(report.original_end / 2), report.original_end,
+                                        report.first, report.last, report.compared_through])
+            for (const boundary of boundaries) {
+                if (boundary === null) continue
+                const args = ["--inspect", file, String(boundary)]
+                assert.deepEqual(game.inspect(boundary), JSON.parse(execFileSync(demo, args, options)))
+            }
         }
+        if (process.argv[2]) check(resolve(process.argv[2]))
+        check(path)
         const native = execFileSync("blood", ["run", "oracle.main", "--release"], options)
         return {native, recording}
     } finally {

@@ -5,7 +5,7 @@ const keys = new Map([
 ])
 
 function playPond(game) {
-    const canvas = document.querySelector("canvas")
+    const canvas = document.querySelector(".pond canvas")
     canvas.width = game.width
     canvas.height = game.height
     const ctx = canvas.getContext("2d", {alpha: false})
@@ -87,7 +87,9 @@ function playPond(game) {
     hold.onclick = () => state.focused ? pause() : resume()
     byId("resume").onclick = () => resume()
     byId("restart").onclick = () => resume(true)
+    setupRuns(game, pause)
     document.addEventListener("keydown", e => {
+        if (byId("recorder").open) return
         if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
         if (e.repeat) {
             if (keys.has(e.code)) e.preventDefault()
