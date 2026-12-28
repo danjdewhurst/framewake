@@ -1,0 +1,5 @@
+Package {
+    name: "motetape"
+    deps: [Dep { name: "framewake" }, Dep { name: "mote" }]
+    caps: []
+}

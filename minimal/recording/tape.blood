@@ -1,0 +1,98 @@
+namespace motetape
+
+pub const LIMIT: u64 = 36000
+
+@derive(Copy)
+priv struct Tick {
+    input: mote.Input
+    after: mote.State
+}
+
+pub struct Tape {
+    priv initial: mote.State
+    priv ticks: Vec<Tick>
+}
+
+pub fn Tape.new() -> Tape {
+    Tape { initial: mote.start(), ticks: Vec.with_capacity(LIMIT) }
+}
+
+pub fn Tape.reset(mut t: Tape) {
+    t.initial = mote.start()
+    t.ticks.clear()
+}
+
+pub fn Tape.end(t: Tape) -> u64 { t.ticks.len() }
+
+/// Input i takes the game from boundary i to boundary i + 1.
+pub fn Tape.input(t: Tape, i: u64) -> Option<mote.Input> {
+    if i >= t.end() { return .None }
+    .Some(t.ticks[i].input)
+}
+
+pub fn Tape.at(t: Tape, boundary: u64) -> Option<mote.State> {
+    if boundary > t.end() { return .None }
+    if boundary == 0 { return .Some(t.initial) }
+    .Some(t.ticks[boundary - 1].after)
+}
+
+pub fn Tape.current(t: Tape) -> mote.State {
+    if t.end() == 0 { return t.initial }
+    t.ticks[t.end() - 1].after
+}
+
+// MOTR v1 ends at the first all-lit boundary, even if the game rules change.
+priv const ALL_LIT: u64 = (1u64 << mote.LAMPS) - 1
+
+priv fn valid(s: mote.State) -> bool {
+    s.position.x >= 0 && s.position.x < mote.WIDTH && s.position.x <= 65535 &&
+    s.position.y >= 0 && s.position.y < mote.HEIGHT && s.position.y <= 65535 &&
+    s.lit <= ALL_LIT
+}
+
+/// Record the resolved input and observation only after a successful step.
+/// A full tape keeps its complete prefix, even if play continues.
+pub fn Tape.record(mut t: Tape, input: mote.Input, after: mote.State) -> bool {
+    if t.end() == LIMIT || after.tick != t.end() + 1 ||
+        t.current().lit == ALL_LIT || !valid(after) { return false }
+    t.ticks.push(Tick { input, after })
+    true
+}
+
+/// Only the inputs cross into the new simulation. The original may have
+/// started elsewhere or lit different lamps under an earlier rule.
+/// Reject a rule that produces an observation outside MOTR v1. Never
+/// present a partially recorded run as a complete comparison.
+pub fn Tape.replay(t: Tape) -> Option<Tape> {
+    let run = Tape.new()
+    let state = run.current()
+    if state.tick != 0 || !valid(state) { return .None }
+    for tick in t.ticks {
+        if state.won() { break }
+        if !state.step(tick.input) || !run.record(tick.input, state) { return .None }
+    }
+    .Some(move run)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Field { X, Y, Lit }
+
+priv fn changed(a: mote.State, b: mote.State) -> Option<Field> {
+    if a.position.x != b.position.x { return .Some(.X) }
+    if a.position.y != b.position.y { return .Some(.Y) }
+    if a.lit != b.lit { return .Some(.Lit) }
+    .None
+}
+
+/// Compare boundary zero and every completed tick shared by both tapes.
+/// Read either side with at(i), including unmatched boundaries.
+pub fn Tape.compare(a: Tape, b: Tape) -> framewake.ReplayReport<Field> {
+    let .Some(scan) = framewake.ReplayComparison.new<Field>(a.end(), b.end())
+        else { assert false }
+    assert scan.observe(0, changed(a.initial, b.initial))
+    for i in 0u64..scan.common_through() {
+        assert scan.observe(i + 1, changed(a.ticks[i].after, b.ticks[i].after))
+    }
+    let .Some(report) = scan.report() else { assert false }
+    report
+}

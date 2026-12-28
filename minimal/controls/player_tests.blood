@@ -27,6 +27,8 @@ test "a short tap moves once and releasing one binding keeps the other held" {
     p.advance(5)
     p.advance(45)
     assert p.state.position.x == 22 && p.state.tick == 3
+    assert p.recording().input(0) == .Some(mote.Input { left: true })
+    assert p.recording().input(1) == .Some(mote.Input {})
     p.event(22)
     p.event(81)
     p.advance(17)
@@ -58,6 +60,8 @@ test "focus loss clears held keys, pending taps and debt even within one frame" 
     assert p.state == saved
     p.advance(17)
     assert p.state.tick == saved.tick + 1 && p.state.position == saved.position
+    assert p.recording().at(saved.tick) == .Some(saved)
+    assert p.recording().input(saved.tick) == .Some(mote.Input {})
     p.event(513)
     p.event(514)
     assert p.quit
@@ -69,6 +73,8 @@ test "a short pointer tap moves once and rejected points preserve its target" {
     assert !p.aim(std.i32.MIN, 0) && !p.aim(0, mote.HEIGHT)
     assert p.aim(-1, -1)
     p.advance(50)
+    assert p.recording().input(0) == .Some(mote.Input { right: true, up: true })
+    assert p.recording().input(1) == .Some(mote.Input {})
     assert p.state.tick == 3 && p.state.position == framewake.Vec2 { x: 26, y: 130 }
 }
 
@@ -100,6 +106,7 @@ test "releasing after a held tick leaves only the keyboard in control" {
     p.event(80)
     assert p.aim(80, 76)
     p.advance(17)
+    assert p.recording().input(0) == .Some(mote.Input { left: true, right: true, up: true })
     assert p.state.position == framewake.Vec2 { x: 24, y: 130 }
     assert p.aim(-1, -1)
     p.advance(17)
@@ -108,10 +115,18 @@ test "releasing after a held tick leaves only the keyboard in control" {
 
 test "winning ends the batch, exposure redraws and R starts fresh" {
     let p = Player.new()
-    for t in 0u64..(mote.DEMO_TICKS-1) { assert p.state.step(mote.demo(t)) }
+    for t in 0u64..(mote.DEMO_TICKS-1) {
+        let input = mote.demo(t)
+        if input.right { p.event(79); p.event(-79) }
+        if input.up { p.event(82); p.event(-82) }
+        if input.down { p.event(81); p.event(-81) }
+        p.advance(if t % 3 == 2 { 16 } else { 17 })
+        assert p.recording().input(t) == .Some(input)
+    }
     p.event(79)
     p.advance(1000)
     assert p.state.won() && p.state.tick == mote.DEMO_TICKS && p.redraw
+    assert p.recording().current() == p.state
     let won = p.state
     p.redraw = false
     p.advance(1000)
@@ -120,9 +135,51 @@ test "winning ends the batch, exposure redraws and R starts fresh" {
     assert p.redraw && p.state == won
     p.event(21)
     p.advance(1000)
-    assert p.state == mote.start()
+    assert p.state == mote.start() && p.recording().end() == 0
     p.advance(17)
     assert p.state.tick == 1 && p.state.position == mote.start().position
     p.event(41)
     assert p.quit
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn overflow(mut p: Player) {
+    p.event(80)
+    for _ in 0u64..(motetape.LIMIT / 3) { p.advance(50) }
+    p.event(-80)
+    p.event(79)
+    p.advance(50)
+}
+
+test "play continues past capacity and restart reuses the tape" {
+    let p = Player.new()
+    overflow(mut p)
+    assert p.state.tick == motetape.LIMIT + 3 && p.state.position.x == 14
+    assert p.recording().end() == motetape.LIMIT
+    assert p.recording().input(0) == .Some(mote.Input { left: true })
+    assert p.recording().current().position.x == 8
+    p.event(21)
+    p.advance(0)
+    overflow(mut p)
+    assert p.recording().end() == motetape.LIMIT && p.state.tick == motetape.LIMIT + 3
+}
+
+test "an unsuccessful step leaves the tape empty" {
+    let p = Player.new()
+    p.state.tick = std.u64.MAX
+    p.advance(17)
+    assert p.recording().end() == 0 && !p.state.won()
+}
+
+test "returning to the saved state cannot hide a missing step" {
+    let p = Player.new()
+    p.state.tick = 1
+    p.advance(17)
+    assert p.state.tick == 2 && p.recording().end() == 0
+    p.state = mote.start()
+    assert !p.over_limit() && p.save() is .None
+    p.advance(17)
+    assert p.recording().end() == 0 && p.save() is .None
+    p.event(21)
+    assert p.save() is .Some
 }

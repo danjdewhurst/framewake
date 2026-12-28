@@ -1,0 +1,94 @@
+namespace demo
+
+test "default demo stays textual and record emits only the fixed route" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        assert main() == 0
+        let ticks = mote.DEMO_TICKS
+        let start = ticks / framewake.REPLAY_INTERVAL * framewake.REPLAY_INTERVAL
+        assert std.sys.Stdio.Capture.stdout_text()? == "All lamps lit at tick $ticks. Replay from tick $start matched the final state.\n"
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Env.Test.push_arg("--record")
+        assert main() == 0 && std.sys.Stdio.Capture.stderr_text()? == ""
+        let .Some(saved) = motetape.Tape.decode(std.sys.Stdio.Capture.stdout_bytes()) else { assert false; return }
+        assert saved.end() == mote.DEMO_TICKS && saved.current().won()
+        for i in 0u64..saved.end() { assert saved.input(i) == .Some(mote.demo(i)) }
+    }
+}
+
+test "unchanged recordings compare and inspect both ends" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/demo", evidence(["--record"])?)?
+        let report = evidence(["--compare", "/demo"])?.into_str()?
+        let ticks = mote.DEMO_TICKS
+        assert report.contains("\"equal\":true,\"original_end\":$ticks,\"replay_end\":$ticks")
+        assert report.contains("\"compared_from\":0,\"compared_through\":$ticks")
+        assert report.contains(r#""first":null,"field":null,"last":null,"count":0"#)
+        let start = evidence(["--inspect", "/demo", "0"])?.into_str()?
+        assert start.contains(r#""input":{"left":false,"right":true,"up":true,"down":false}"#)
+        let end = evidence(["--inspect", "/demo", "$ticks"])?.into_str()?
+        let x = mote.start().position.x + mote.SPEED * ticks.to_i32()
+        assert end.contains("\"tick\":$ticks,\"x\":$x,\"y\":48,\"lit\":7,\"won\":true")
+        assert end.contains(r#""input":null,"replay_input":null"#)
+        let past = ticks + 1
+        for boundary in ["-1", "1x", "$past", "18446744073709551616"] {
+            assert (try evidence(["--inspect", "/demo", boundary.clone()])) is .Err(_)
+        }
+    }
+}
+
+test "an earlier win leaves historical states inspectable beyond the replay" {
+    let original = motetape.Tape.new()
+    let state = mote.start()
+    for i in 0u64..mote.DEMO_TICKS {
+        let input = mote.demo(i)
+        assert state.step(input)
+        // Under the old course the last lamp was still out of reach.
+        if state.won() { state.lit = 3 }
+        assert original.record(input, state)
+    }
+    for _ in 0..2 {
+        state.tick += 1
+        assert original.record(mote.Input {}, state)
+    }
+    provide { std.sys.MemFs } {
+        let .Some(bytes) = original.encode() else { assert false; return }
+        std.sys.Fs.write("/old", bytes)?
+        let report = evidence(["--compare", "/old"])?.into_str()?
+        let ticks = mote.DEMO_TICKS
+        let last = ticks + 2
+        let past = ticks + 1
+        let x = state.position.x
+        assert report.contains("\"equal\":false,\"original_end\":$last,\"replay_end\":$ticks")
+        assert report.contains("\"compared_through\":$ticks,\"unmatched_original\":2,\"unmatched_replay\":0")
+        assert report.contains("\"first\":$ticks,\"field\":\"lit\",\"last\":$ticks,\"count\":1")
+        let tail = evidence(["--inspect", "/old", "$past"])?.into_str()?
+        assert tail.contains("\"tick\":$past,\"x\":$x,\"y\":48,\"lit\":3,\"won\":false")
+        assert tail.contains(r#""replay":null,"input":{"#) && tail.contains(r#""replay_input":null"#)
+    }
+}
+
+test "matching shared boundaries alone do not imply equality" {
+    let short = motetape.Tape.new()
+    let long = motetape.Tape.new()
+    let state = mote.start()
+    assert state.step(mote.Input {}) && long.record(mote.Input {}, state)
+    let report = compare(short, long)
+    assert report.contains(r#""equal":false"#) && report.contains(r#""unmatched_replay":1"#)
+    assert report.contains(r#""count":0"#)
+}
+
+test "reject missing, corrupt or oversized recordings before writing any output" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg("--compare")
+        std.sys.Env.Test.push_arg("/bad")
+        assert main() == 1
+        std.sys.Fs.write("/bad", b"MOTR")?
+        assert main() == 1
+        assert (try evidence(["--inspect", "/bad", "0"])) is .Err(_)
+        std.sys.Fs.write("/bad", Vec.filled(motetape.MAX_BYTES + 1, 0u8))?
+        assert main() == 1
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("invalid .mote")
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("regular file")
+    }
+}

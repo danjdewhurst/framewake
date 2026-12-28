@@ -1,0 +1,28 @@
+namespace moteplay
+
+test "save writes only a complete recording, even when quitting before tick one" {
+    let p = motecontrols.Player.new()
+    provide { std.sys.Stdio.Capture } {
+        assert save(p) == 0
+        let .Some(saved) = motetape.Tape.decode(std.sys.Stdio.Capture.stdout_bytes()) else { assert false; return }
+        assert saved.end() == 0 && saved.current() == mote.start()
+        assert std.sys.Stdio.Capture.stderr_text()? == ""
+    }
+}
+
+test "save accepts the last slot and refuses an incomplete run before writing any bytes" {
+    let p = motecontrols.Player.new()
+    for _ in 0u64..(motetape.LIMIT / 3) { p.advance(50) }
+    provide { std.sys.Stdio.Capture } {
+        assert save(p) == 0 && std.sys.Stdio.Capture.stdout_bytes().len() == motetape.MAX_BYTES
+        std.sys.Stdio.Capture.clear_stdout()
+        p.advance(17)
+        assert save(p) == 1 && std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("incomplete recording")
+        p.event(21)
+        let .Some(fresh) = motetape.Tape.new().encode() else { assert false; return }
+        assert save(p) == 0 && std.sys.Stdio.Capture.stdout_bytes() == fresh
+        p.state.tick = 1
+        assert !p.over_limit() && p.save() is .None
+    }
+}

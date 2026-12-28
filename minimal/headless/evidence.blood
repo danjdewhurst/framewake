@@ -1,0 +1,74 @@
+namespace demo
+
+priv struct Problem { message: str }
+
+// An edited course can finish early or leave a lamp dark at the end of the route.
+priv fn record() -> Vec<u8> fails { Problem } {
+    let tape = motetape.Tape.new()
+    let state = mote.start()
+    for tick in 0u64..mote.DEMO_TICKS {
+        if state.won() { break }
+        let input = mote.demo(tick)
+        if !state.step(input) || !tape.record(input, state) {
+            fail Problem { message: "cannot record demo tick $tick in MOTR v1" }
+        }
+    }
+    let .Some(file) = tape.encode() else { fail Problem { message: "invalid start for MOTR v1" } }
+    move file
+}
+
+priv fn load(path: str) -> motetape.Tape needs { std.sys.Fs } fails { Problem } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, motetape.MAX_BYTES)
+        else { fail Problem { message: "cannot read $path (regular file, maximum ${motetape.MAX_BYTES} bytes)" } }
+    let .Some(tape) = motetape.Tape.decode(bytes) else { fail Problem { message: "invalid .mote recording in $path" } }
+    move tape
+}
+
+// JSON contains only numbers, booleans, null and fixed names.
+priv fn state_json(value: Option<mote.State>) -> str {
+    let .Some(s) = value else { return "null" }
+    "{\"tick\":${s.tick},\"x\":${s.position.x},\"y\":${s.position.y},\"lit\":${s.lit},\"won\":${s.won()}}"
+}
+
+priv fn input_json(value: Option<mote.Input>) -> str {
+    let .Some(i) = value else { return "null" }
+    "{\"left\":${i.left},\"right\":${i.right},\"up\":${i.up},\"down\":${i.down}}"
+}
+
+priv fn compare(original: motetape.Tape, replay: motetape.Tape) -> str {
+    let report = original.compare(replay)
+    let equal = report.differences is .None && report.unmatched_a == 0 && report.unmatched_b == 0
+    let json = "{\"equal\":$equal,\"original_end\":${original.end()},\"replay_end\":${replay.end()}"
+    json.push(",\"original\":${state_json(.Some(original.current()))},\"replay\":${state_json(.Some(replay.current()))}")
+    json.push(",\"compared_from\":0,\"compared_through\":${report.compared_through}")
+    json.push(",\"unmatched_original\":${report.unmatched_a},\"unmatched_replay\":${report.unmatched_b}")
+    if report.differences is .Some(d) {
+        let field = match d.field { .X => "x", .Y => "y", .Lit => "lit" }
+        json.push(",\"first\":${d.first},\"field\":\"$field\",\"last\":${d.last},\"count\":${d.count}}")
+    } else {
+        json.push(r#","first":null,"field":null,"last":null,"count":0}"#)
+    }
+    move json
+}
+
+priv fn inspect(original: motetape.Tape, replay: motetape.Tape, text: str) -> str fails { Problem } {
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    let .Some(i) = parsed else { fail Problem { message: "expected a nonnegative boundary" } }
+    if i > original.end() { fail Problem { message: "boundary must be in 0..${original.end()} inclusive" } }
+    // Input i advances boundary i to i + 1. A replay that won earlier has no state here.
+    let json = "{\"boundary\":$i,\"original\":${state_json(original.at(i))},\"replay\":${state_json(replay.at(i))}"
+    json.push(",\"input\":${input_json(original.input(i))},\"replay_input\":${input_json(replay.input(i))}}")
+    move json
+}
+
+priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if args.len() == 1 && args[0] == "--record" { return record()? }
+    if (args.len() == 2 && args[0] == "--compare") || (args.len() == 3 && args[0] == "--inspect") {
+        let original = load(args[1])?
+        let .Some(replay) = original.replay()
+            else { fail Problem { message: "the current game cannot replay this recording in MOTR v1" } }
+        if args[0] == "--compare" { return std.bytes.of_str("${compare(original, replay)}\n") }
+        return std.bytes.of_str("${inspect(original, replay, args[2])?}\n")
+    }
+    fail Problem { message: "usage: demo [--record | --compare RUN.mote | --inspect RUN.mote BOUNDARY]" }
+}

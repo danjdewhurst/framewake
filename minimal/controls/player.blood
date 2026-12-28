@@ -7,6 +7,8 @@ priv const DOWN: u64 = 8
 
 pub struct Player {
     pub state: mote.State = mote.start()
+    priv tape: motetape.Tape = motetape.Tape.new()
+    priv missed_step: bool = false
     priv clock: framewake.Clock = framewake.Clock {}
     priv actions: framewake.Actions = framewake.Actions.new()
     priv bindings: Vec<framewake.Binding>
@@ -30,6 +32,20 @@ pub fn Player.new() -> Player {
     }
 }
 
+/// This is the complete prefix. Use save() to export only a complete run.
+pub fn Player.recording(p: Player) -> view motetape.Tape { p.tape }
+
+/// Every saved observation must fit the format. Distinguish a recording
+/// that ran out of space from one that stopped at an invalid step.
+pub fn Player.over_limit(p: Player) -> bool {
+    p.tape.end() == motetape.LIMIT && p.state.tick > motetape.LIMIT
+}
+
+pub fn Player.save(p: Player) -> Option<Vec<u8>> {
+    if p.missed_step || p.tape.current() != p.state { return .None }
+    p.tape.encode()
+}
+
 pub fn Player.event(mut p: Player, scan: i32) {
     if scan == 41 || scan == 514 { p.quit = true; return } // Escape or close
     if scan == 515 { p.redraw = true; return }
@@ -37,8 +53,11 @@ pub fn Player.event(mut p: Player, scan: i32) {
         if p.focused == (scan == 512) { return }
         p.focused = scan == 512
     } else if !p.focused { return }
-    else if scan == 21 { p.state = mote.start() } // R
-    else {
+    else if scan == 21 { // R
+        p.state = mote.start()
+        p.tape.reset()
+        p.missed_step = false
+    } else {
         p.actions.event(p.bindings, std.i32.abs(scan), scan > 0)
         return
     }
@@ -88,10 +107,14 @@ pub fn Player.advance(mut p: Player, elapsed_ms: u64) {
             if point.y < at.y-margin { keys = keys | UP }
             if point.y > at.y+margin { keys = keys | DOWN }
         }
-        let _ = p.state.step(mote.Input {
+        let input = mote.Input {
             left: keys & LEFT != 0, right: keys & RIGHT != 0
             up: keys & UP != 0, down: keys & DOWN != 0
-        })
+        }
+        if !p.state.step(input) { break }
+        // A changed rule can report success without moving its tick. Even
+        // if state matches again later, the missing input cannot be recovered.
+        if !p.missed_step && !p.tape.record(input, p.state) { p.missed_step = true }
         p.redraw = true
         if p.state.won() { break }
     }

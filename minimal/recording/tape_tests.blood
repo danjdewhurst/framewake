@@ -1,0 +1,101 @@
+namespace motetape
+
+test "an empty tape still compares boundary zero" {
+    let t = Tape.new()
+    let .Some(bytes) = t.encode() else { assert false; return }
+    let .Some(saved) = Tape.decode(bytes) else { assert false; return }
+    assert saved.end() == 0 && saved.at(0) == .Some(mote.start())
+    assert saved.input(0) is .None && saved.at(1) is .None
+    let .Some(run) = saved.replay() else { assert false; return }
+    let report = saved.compare(run)
+    assert report.compared_through == 0 && report.differences is .None
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn fill(mut t: Tape) {
+    t.reset()
+    let s = mote.start()
+    let held = mote.Input { left: true, right: true, up: true, down: true }
+    for _ in 0u64..LIMIT {
+        assert s.step(held) && t.record(held, s)
+    }
+    assert s.step(held) && !t.record(held, s)
+}
+
+test "reserve once for ten minutes, refuse overflow and reuse after reset" {
+    let t = Tape.new()
+    fill(mut t)
+    assert t.end() == LIMIT && t.current().tick == LIMIT
+    assert t.input(std.u64.MAX) is .None && t.at(std.u64.MAX) is .None
+    let .Some(bytes) = t.encode() else { assert false; return }
+    assert bytes.len() == MAX_BYTES && MAX_BYTES < 1048576
+    let .Some(saved) = Tape.decode(bytes) else { assert false; return }
+    assert saved.end() == LIMIT && saved.compare(t).differences is .None
+    assert saved.input(LIMIT - 1) == .Some(mote.Input {
+        left: true, right: true, up: true, down: true
+    })
+    fill(mut t)
+    t.reset()
+    assert t.end() == 0 && t.current() == mote.start() && t.input(0) is .None
+}
+
+test "record a held direction through boundary 120 and preserve every direction combination" {
+    let t = Tape.new()
+    let s = mote.start()
+    let held = mote.Input { right: true }
+    assert !t.record(held, s)
+    for _ in 0u64..120 { assert s.step(held) && t.record(held, s) }
+    let boundary = s
+    for bits in 0u8..16 {
+        let input = mote.Input {
+            left: bits & 1 != 0, right: bits & 2 != 0
+            up: bits & 4 != 0, down: bits & 8 != 0
+        }
+        assert s.step(input) && t.record(input, s)
+    }
+    let .Some(bytes) = t.encode() else { assert false; return }
+    let .Some(saved) = Tape.decode(bytes) else { assert false; return }
+    assert saved.at(120) == .Some(boundary) && saved.input(119) == .Some(held)
+    for i in 0u64..t.end() { assert saved.input(i) == t.input(i) }
+    let .Some(run) = saved.replay() else { assert false; return }
+    assert run.end() == 136 && run.input(136) is .None
+    let report = saved.compare(run)
+    assert report.compared_through == 136 && report.differences is .None
+}
+
+test "a different rule can win early without discarding the historical tail" {
+    let t = Tape.new()
+    let historical = mote.start()
+    for i in 0u64..mote.DEMO_TICKS + 2 {
+        historical.tick += 1
+        assert t.record(mote.demo(i), historical)
+    }
+    let .Some(bytes) = t.encode() else { assert false; return }
+    let .Some(saved) = Tape.decode(bytes) else { assert false; return }
+    let .Some(run) = saved.replay() else { assert false; return }
+    let report = saved.compare(run)
+    assert run.end() == mote.DEMO_TICKS && run.current().won()
+    assert report.unmatched_a == 2 && report.unmatched_b == 0
+    assert report.compared_through == mote.DEMO_TICKS
+    assert saved.current() == historical && saved.input(run.end()) is .Some
+    assert run.at(run.end() + 1) is .None
+    historical.tick = run.end() + 1
+    assert !run.record(mote.Input {}, historical)
+}
+
+test "compare every boundary even when the runs reconverge" {
+    let a = Tape.new()
+    let b = Tape.new()
+    let s = mote.start()
+    let other = mote.start()
+    for i in 0u64..5 {
+        let input = mote.Input { right: i == 0 || i == 2, left: i == 1 || i == 3 }
+        assert s.step(input) && a.record(input, s)
+        assert other.step(mote.Input {}) && b.record(mote.Input {}, other)
+    }
+    assert a.current() == b.current()
+    let report = a.compare(b)
+    let .Some(d) = report.differences else { assert false; return }
+    assert d.first == 1 && d.field == .X && d.last == 3 && d.count == 2
+    assert report.compared_through == 5
+}
