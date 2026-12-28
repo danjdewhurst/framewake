@@ -1,0 +1,30 @@
+namespace crossing
+
+pub struct Explanation {
+    pub before: Sample
+    pub after: Sample
+    pub trace: framewake.MovementTrace
+}
+
+/// Only a document guarantees one rule set for the whole history. A Run
+/// can inherit samples from a branch with different rules.
+pub fn Document.explain(doc: Document, tick: u64) -> Option<Explanation> {
+    if tick >= doc.inputs.len() { return .None }
+    let run = doc.play()?
+    if tick >= run.ticks() { return .None }
+    let after = run.history()[tick + 1]
+    let step = doc.course.explain_step(run.history()[tick], doc.rules, after.buttons)?
+    if step.after != after { return .None }
+    .Some(step)
+}
+
+/// Trace one resumed step and check it against normal play, including the
+/// course's outcome. Callers inspecting a recording must match the resulting
+/// sample to the recorded next boundary.
+pub fn Course.explain_step(c: Course, before: Sample, rules: framewake.Movement,
+                           buttons: framewake.Buttons) -> Option<Explanation> {
+    let after = c.advance(before, rules, buttons)?
+    let trace = before.controller.trace(before.position, c.size, c.solids, rules, buttons)?
+    if trace.next != after.controller { return .None }
+    .Some(Explanation { before, after, trace })
+}

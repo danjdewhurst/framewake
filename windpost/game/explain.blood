@@ -1,0 +1,15 @@
+namespace windpost
+
+/// Use the actual input consumed on this tick. Different button masks
+/// can produce the same motion, including a fresh press and a buffered jump.
+pub fn Run.explain(r: Run, tick: u64) -> Option<str> {
+    if tick >= r.end() { return .None }
+    let before = r.at(tick)?
+    if before.status != .Running { return .None }
+    let after = r.at(tick + 1)?
+    let buttons = r.played()[tick]
+    let trace = before.control.trace_tiles(before.at, size(), r.map(), r.rules(), buttons)?
+    let at = before.at.plus(trace.next.motion.velocity)
+    if r.pose_after(before, at, trace.next, buttons, tick + 1) != after { return .None }
+    trace.report(tick, before.at, before.control, buttons, "${after.status}")
+}

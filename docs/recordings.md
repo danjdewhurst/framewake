@@ -44,6 +44,30 @@ Use integer pixels. All ranges below include both endpoints.
 
 Run `tools/smoke.sh target/wake` on a Unix host with `timeout` or `gtimeout` to test redirected files and exit codes. The script checks failed writes when `/dev/full` is available.
 
+### Explain a movement tick
+
+Use `wake explain SCENE TICK` to read one played tick as JSON. Compare the same press with and without grace.
+
+```sh
+target/wake demo > target/harbour.json
+target/wake set target/harbour.json grace 0 > target/fall.json
+target/wake explain target/harbour.json 27
+target/wake explain target/harbour.json 29
+target/wake explain target/fall.json 29
+```
+
+On tick 27 the character walks off the pier. On tick 29 both recordings have input 6 (right and jump). In the harbour recording, two grace ticks remain. The controller accepts the press and moves up 10 pixels. With grace set to zero, the character moves down 3 pixels and the press stays buffered for 3 ticks.
+
+- `tick` selects the raw `input` mask. `before` and `after` give the boundary number, position (`x`, `y`), contact flags (`grounded`, `wall`, `ceiling`) and remaining `grace` and `buffer` ticks.
+- `support` is `ground`, `grace` or `unsupported` at the start of the tick. `jump` identifies the accepted source (`press` or `buffer`) or `none` if no jump fired. A fresh press takes priority.
+- `requested` and `resolved` give the X and Y displacement in pixels before and after collision handling. `walked_off` means ground contact ended without a jump. `outcome` is the result at the new boundary, using the same names as `inspect`.
+
+Contacts describe the pose at each boundary. A wall can be on either side. For example, tick 27 ends beside the pier with `wall` true even though the character moved the full requested distance.
+
+The command replays the document with its own rules and leaves it unchanged. The tick that ends play is valid. The last boundary has no outgoing tick, even when unused inputs remain. For example, `wake explain target/fall.json 38` reports `Outcome.Fell`. Tick 39 fails with status 1 and empty standard output.
+
+The [movement trace guide](movement.md) shows how to inspect a controller in Blood and verify the same report for solids or tiles.
+
 ## Framewake timeline version 1
 
 Call `Timeline.serialize()` outside the tick loop. Restore with `Timeline.deserialize(bytes, limits)`. A successful decode returns a new timeline. A rejected decode returns `None` and leaves the live timeline intact. Switch only after checking the result. Keep the old timeline to undo a switch.

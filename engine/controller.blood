@@ -80,16 +80,22 @@ priv fn Controller.request(c: Controller, rules: Movement, buttons: Buttons) -> 
     .Some(MoveRequest { velocity: Vec2 { x: dx, y: dy }, jump })
 }
 
+// Losing ground starts grace even when the configured window is zero.
+// Keep the transition itself so a trace need not infer it from the counter.
+@derive(Copy)
+priv struct MoveResult { next: Controller, walked_off: bool }
+
 priv fn Controller.finish(c: Controller, motion: PlatformMotion, rules: Movement,
-                          buttons: Buttons, jump: bool) -> Controller {
+                          buttons: Buttons, jump: bool) -> MoveResult {
     let next = Controller { motion, jumped: jump }
+    let walked_off = !jump && c.motion.grounded && !motion.grounded
     if !jump {
-        if c.motion.grounded && !motion.grounded { next.grace = rules.grace }
+        if walked_off { next.grace = rules.grace }
         else if !motion.grounded && c.grace > 0 { next.grace = c.grace - 1 }
         if buttons.jump { next.pending = rules.buffer }
         else if c.pending > 0 { next.pending = c.pending - 1 }
     }
-    next
+    MoveResult { next, walked_off }
 }
 
 /// Resolve one tick without mutating the world. Commit the next controller
@@ -98,7 +104,7 @@ pub fn Controller.resolve(c: Controller, position: Vec2, size: Vec2, solids: [So
                           rules: Movement, buttons: Buttons) -> Option<Controller> {
     let .Some(request) = c.request(rules, buttons) else { return .None }
     let .Some(motion) = platform_motion(position, size, request.velocity, solids) else { return .None }
-    .Some(c.finish(motion, rules, buttons, request.jump))
+    .Some(c.finish(motion, rules, buttons, request.jump).next)
 }
 
 /// Resolve one tick against the same terrain used for the previous contacts.
@@ -106,5 +112,47 @@ pub fn Controller.resolve_tiles(c: Controller, position: Vec2, size: Vec2, map: 
                                 rules: Movement, buttons: Buttons) -> Option<Controller> {
     let .Some(request) = c.request(rules, buttons) else { return .None }
     let .Some(motion) = map.motion(position, size, request.velocity) else { return .None }
-    .Some(c.finish(motion, rules, buttons, request.jump))
+    .Some(c.finish(motion, rules, buttons, request.jump).next)
+}
+
+/// Source of an accepted jump. A fresh press takes priority over a pending one.
+@derive(Copy, Eq)
+pub enum JumpSource { None, Press, Buffer }
+
+@derive(Copy, Eq)
+pub enum JumpSupport { Ground, Grace, Unsupported }
+
+/// One resolved tick. Compare requested with next.motion.velocity for clipping.
+/// Support describes the start of the tick, before movement or landing.
+@derive(Copy, Eq)
+pub struct MovementTrace {
+    pub next: Controller
+    pub requested: Vec2
+    pub jump: JumpSource
+    pub support: JumpSupport
+    pub walked_off: bool
+}
+
+priv fn Controller.describe(c: Controller, request: MoveRequest, motion: PlatformMotion,
+                            rules: Movement, buttons: Buttons) -> MovementTrace {
+    let result = c.finish(motion, rules, buttons, request.jump)
+    let jump: JumpSource = if !request.jump { .None } else if buttons.jump { .Press } else { .Buffer }
+    let support: JumpSupport = if c.motion.grounded { .Ground } else if c.grace > 0 { .Grace } else { .Unsupported }
+    MovementTrace { next: result.next, requested: request.velocity, jump, support, walked_off: result.walked_off }
+}
+
+/// Resolve once with diagnostics. Invalid requests and geometry fail as in resolve.
+pub fn Controller.trace(c: Controller, position: Vec2, size: Vec2, solids: [Solid],
+                        rules: Movement, buttons: Buttons) -> Option<MovementTrace> {
+    let request = c.request(rules, buttons)?
+    let motion = platform_motion(position, size, request.velocity, solids)?
+    .Some(c.describe(request, motion, rules, buttons))
+}
+
+/// Resolve once with diagnostics against the terrain used for the previous contacts.
+pub fn Controller.trace_tiles(c: Controller, position: Vec2, size: Vec2, map: TileMap,
+                              rules: Movement, buttons: Buttons) -> Option<MovementTrace> {
+    let request = c.request(rules, buttons)?
+    let motion = map.motion(position, size, request.velocity)?
+    .Some(c.describe(request, motion, rules, buttons))
 }

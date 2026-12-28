@@ -21,6 +21,8 @@ target/post route "$dir/map" "$dir/keys" > "${dir:?}/original"
 target/post rules "$dir/original"
 target/post tune "$dir/original" grace 5 > "${dir:?}/trial"
 target/post compare "$dir/original" "$dir/trial"
+target/post explain "$dir/original" 51
+target/post explain "$dir/trial" 51
 target/post inspect "$dir/trial" 52
 target/post frame "$dir/trial" 583 > "${dir:?}/delivery.png"
 target/post map "$dir/trial" > "${dir:?}/trial-map"
@@ -35,6 +37,12 @@ The jump at tick 51 succeeds in the trial, as shown at boundary 52.
 The original falls at boundary 60, where the comparison stops. The trial
 delivers all six stamps at boundary 583.
 
+`explain ROUTE TICK` reports the input and movement between two adjacent
+boundaries. Read `support` and `jump` in the JSON. At tick 51 the original
+reports `unsupported` and `none`. The trial reports `grace` and `press`.
+You can explain the last tick of play, including a fall or delivery.
+The command rejects unused inputs and writes no report on failure.
+
 `route MAP INPUTS` writes a binary route with default movement rules.
 `rules ROUTE` prints one name and value per line. Give `tune ROUTE` one to
 five distinct name and integer pairs. Use `speed`, `gravity`, `jump_speed`,
@@ -44,7 +52,7 @@ Use the original file to undo the trial.
 
 Use regular files. The command reads the file header regardless of extension.
 Give `compare` either two routes or two maps. Only standalone maps accept
-extra input files for `compare`, `inspect` or `frame`. Standalone recordings
+extra input files for `compare`, `inspect`, `explain` or `frame`. Standalone recordings
 allow one final LF or CRLF. `keys` always writes a final LF. Neither the
 extracted map nor the recording stores movement rules.
 

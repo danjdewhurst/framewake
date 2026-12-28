@@ -192,3 +192,31 @@ test "pair and extract preserve the documents and validate the selected boundary
         assert (try command(["extract", "/trial", "trial"])) is .Err(_)
     }
 }
+
+test "explain reports the raw input and resolved movement at both boundaries" {
+    provide { std.sys.MemFs } {
+        let text = demo()?
+        std.sys.write_text("/scene", text)?
+        let .Text(first) = command(["explain", "/scene", "0"])? else { assert false; return }
+        assert first.contains(r#""tick":0,"input":2,"before":{"boundary":0,"x":48,"y":184,"grounded":true"#)
+        assert first.contains(r#""requested":{"x":3,"y":1},"resolved":{"x":3,"y":0},"walked_off":false"#)
+        assert first.contains(r#""after":{"boundary":1,"x":51,"y":184,"grounded":true"#)
+        let .Text(json) = command(["explain", "/scene", "29"])? else { assert false; return }
+        assert json.contains(r#""tick":29,"input":6"#)
+        assert json.contains(r#""grace":2,"buffer":0},"support":"grace","jump":"press""#)
+        assert json.contains(r#""after":{"boundary":30,"x":138,"y":177"#)
+        assert json.contains(r#""grace":0,"buffer":0},"outcome":"Outcome.Playing""#)
+        assert std.sys.Fs.read_text("/scene")? == text
+    }
+}
+
+test "explain requires exactly one played tick and handles integer overflow" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/scene", demo()?)?
+        assert (try command(["explain", "/scene"])) is .Err(_)
+        assert (try command(["explain", "/scene", "0", "1"])) is .Err(_)
+        for tick in ["", "-1", "1.5", "341", "18446744073709551615", "18446744073709551616"] {
+            assert (try command(["explain", "/scene", tick.clone()])) is .Err(_)
+        }
+    }
+}

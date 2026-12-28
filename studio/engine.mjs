@@ -30,12 +30,15 @@ export async function createEngine(wasm) {
     }
     const pack = doc => encode.encode(JSON.stringify(doc))
     const result = size => JSON.parse(decode.decode(bytes(output, ok(size))))
+    // A jump consumes both counters. The following pose cannot tell us
+    // which button and counters actually caused it.
+    const played = new WeakMap()
     function scene(doc) {
         return pack({...doc, inputs: []})
     }
-    function sample(row) {
+    function sample(row, address = current) {
         if (row.length !== STRIDE) throw new RangeError("Invalid sample.")
-        words(current, STRIDE).set(row)
+        words(address, STRIDE).set(row)
     }
     function run(doc, live = false) {
         const packed = pack(doc)
@@ -43,7 +46,14 @@ export async function createEngine(wasm) {
         const data = words(poses, 1 + count * STRIDE)
         const rows = live ? new Int32Array((LIMIT + 1) * STRIDE) : data.slice(1)
         if (live) rows.set(data.subarray(1))
-        return {
+        const inputs = new Uint8Array(3 * (live ? LIMIT : count - 1))
+        function remember(i, mask) {
+            inputs[3*i] = mask
+            inputs[3*i + 1] = rows[i*STRIDE + 10]
+            inputs[3*i + 2] = rows[i*STRIDE + 11]
+        }
+        for (let i = 0; i < count - 1; ++i) remember(i, doc.inputs[i])
+        const take = {
             doc, scene: scene(doc), end: count - 1, slip: data[0],
             at(i) {
                 if (!Number.isInteger(i) || i < 0 || i > this.end) throw new RangeError("Unknown boundary.")
@@ -58,10 +68,13 @@ export async function createEngine(wasm) {
                 const next = words(poses, STRIDE)
                 if (this.slip === -1 && previous[4] && !next[4] && !next[5]) this.slip = this.end
                 doc.inputs.push(mask)
+                remember(this.end, mask)
                 rows.set(next, ++this.end * STRIDE)
                 return true
             }
         }
+        played.set(take, inputs)
+        return take
     }
     function resetClock() { bytes(carry, 16).fill(0) }
     resetClock()
@@ -95,6 +108,19 @@ export async function createEngine(wasm) {
         compare(a, b) {
             const left = put(pack(a)), right = put(pack(b), second)
             return result(fw.fw_compare(source, left, second, right, output, OUTPUT))
+        },
+        explain(run, tick) {
+            if (!Number.isInteger(tick) || tick < 0 || tick >= LIMIT || tick >= run.end)
+                throw new RangeError("Unknown played tick.")
+            const mask = run.doc.inputs[tick]
+            const inputs = played.get(run), start = run.at(tick)
+            if (!inputs || mask !== inputs[3*tick] ||
+                start[10] !== inputs[3*tick + 1] || start[11] !== inputs[3*tick + 2])
+                throw new RangeError("The input or jump counters changed. Replay the recording.")
+            sample(start)
+            sample(run.at(tick + 1), poses)
+            return result(fw.fw_explain(source, put(run.scene), current, STRIDE, poses, STRIDE,
+                                        tick, mask, output, OUTPUT))
         },
         paint(run, i, target, camera = run.at(i)[7]) {
             sample(run.at(i))

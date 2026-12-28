@@ -88,6 +88,24 @@ success inspect "$original" 52 >"$report"
 grep -Fq 'jumped false' "$report"
 success inspect "$trial" 52 >"$report"
 grep -Fq 'jumped true' "$report"
+success explain "$original" 46 >"$report"
+grep -Fq '"walked_off":true' "$report"
+success explain "$original" 51 >"$report"
+grep -Fq '"support":"unsupported"' "$report"
+grep -Fq '"jump":"none"' "$report"
+matches "$report" explain "$a" 51 "$keys"
+matches "$report" explain "$a" 51
+success explain "$trial" 51 >"$report"
+grep -Fq '"support":"grace"' "$report"
+grep -Fq '"jump":"press"' "$report"
+success explain "$trial" 582 >"$report"
+grep -Fq '"outcome":"Status.Delivered"' "$report"
+reject explain "$original" 60
+reject explain "$original" 51 "$keys"
+reject explain "$trial" 583
+reject explain "$a" 18446744073709551615
+reject explain "$a" -1
+reject explain "$a"
 success frame "$trial" 583 >"$tmp/delivery"
 dd if="$tmp/delivery" bs=1 count=26 2>/dev/null | cmp - "$tmp/png-header"
 success map "$trial" >"$tmp/extracted-map"

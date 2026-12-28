@@ -1,0 +1,92 @@
+namespace windpost
+
+test "explain follows the recorded walk-off, missed jump and grace repair" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let tape = demo()
+    let .Some(run) = Run.replay(map.fork(), tape) else { assert false; return }
+    assert run.played() == tape.view_of()[..60] && tape.len() == 583
+    let .Some(off) = run.explain(46) else { assert false; return }
+    assert off.contains(r#""walked_off":true"#) && off.contains(r#""grace":3"#)
+    let .Some(miss) = run.explain(51) else { assert false; return }
+    assert miss.contains(r#""tick":51,"input":6"#)
+    assert miss.contains(r#""support":"unsupported","jump":"none""#)
+    assert miss.contains(r#""buffer":4"#)
+    let .Some(last) = run.explain(59) else { assert false; return }
+    assert last.contains(r#""outcome":"Status.Fell""#)
+    assert run.explain(60) is .None && run.explain(582) is .None
+
+    let rules = framewake.Movement { grace: 5, ..default_rules() }
+    let .Some(trial) = Run.replay_with(move map, tape, rules) else { assert false; return }
+    assert trial.played() == tape.view_of()
+    let .Some(jump) = trial.explain(51) else { assert false; return }
+    assert jump.contains(r#""support":"grace","jump":"press""#)
+    assert jump.contains(r#""resolved":{"x":2,"y":-9}"#)
+    let .Some(end) = trial.explain(582) else { assert false; return }
+    assert end.contains(r#""outcome":"Status.Delivered""#)
+    assert trial.explain(583) is .None
+}
+
+test "a buffered launch and a new press have identical poses but distinct explanations" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let rules = framewake.Movement { jump_speed: 1, ..default_rules() }
+    let press = framewake.Buttons { jump: true }
+    let idle = framewake.Buttons {}
+    let tape = [press, idle, press, idle]
+    let .Some(buffered) = Run.replay_with(map.fork(), tape, rules) else { assert false; return }
+    tape[3] = press
+    let .Some(fresh) = Run.replay_with(move map, tape, rules) else { assert false; return }
+    assert buffered.compare(fresh) == Comparison.Matched { through: 4 }
+    let .Some(a) = buffered.explain(3) else { assert false; return }
+    let .Some(b) = fresh.explain(3) else { assert false; return }
+    assert a.contains(r#""input":0"#) && a.contains(r#""jump":"buffer""#)
+    assert b.contains(r#""input":4"#) && b.contains(r#""jump":"press""#)
+}
+
+test "the played buttons distinguish a turn into a wall from standing still" {
+    let .Some(map) = generate(42) else { assert false; return }
+    assert map.set(framewake.Vec2 { x: 2, y: 9 }, framewake.Tile { frame: 1, solid: true })
+    let rules = framewake.Movement { speed: 3, gravity: 16, jump_speed: 16 }
+    let left = framewake.Buttons { left: true }
+    let right = framewake.Buttons { right: true }
+    let idle = framewake.Buttons {}
+    // Rise above the block, then land against its right face looking right.
+    let tape = [framewake.Buttons { jump: true, ..left }, left, right, idle]
+    let .Some(run) = Run.replay_with(move map, tape, rules) else { assert false; return }
+    assert !run.current().left && run.current().control.motion.wall
+    let .Some(rest) = run.explain(3) else { assert false; return }
+    assert rest.contains(r#""input":0"#)
+    tape[3] = left
+    assert run.explain(3) == .Some(rest)
+    assert Take.new(run, tape, 4) is .None
+    assert run.step(left) && run.current().left && run.current().control.motion.velocity.x == 0
+    let .Some(turn) = run.explain(4) else { assert false; return }
+    assert turn.contains(r#""input":1"#)
+    run.poses[5].left = false
+    assert run.explain(4) is .None
+}
+
+test "explain checks the entire pose on a clipped tick and keeps the exact mask" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let idle = framewake.Buttons {}
+    let .Some(run) = Run.start(move map) else { assert false; return }
+    assert run.explain(0) is .None
+    assert run.step(idle)
+    let .Some(json) = run.explain(0) else { assert false; return }
+    assert json.contains(r#""requested":{"x":0,"y":1},"resolved":{"x":0,"y":0}"#)
+    assert run.explain(std.u64.MAX) is .None
+    let both = framewake.Buttons { left: true, right: true }
+    assert Take.new(run, [both], 1) is .None
+    let still = run.current()
+    assert run.step(both) && run.current() == still
+    let .Some(same) = run.explain(1) else { assert false; return }
+    assert same.contains(r#""input":3"#)
+    run.poses[1].control.pending = 1
+    assert run.explain(0) is .None
+    run.poses[1] = Pose { collected: 1, ..still }
+    assert run.explain(0) is .None
+    run.poses[1] = Pose { status: .Fell, ..still }
+    assert run.explain(0) is .None
+    run.poses[1] = still
+    run.poses[1].at.x += 1
+    assert run.explain(0) is .None
+}

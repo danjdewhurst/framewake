@@ -1,5 +1,7 @@
 import assert from "node:assert/strict"
-import {readFileSync} from "node:fs"
+import {execFileSync} from "node:child_process"
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
+import {join} from "node:path"
 import {createEngine, WIDTH, HEIGHT, LIMIT, BYTES} from "./engine.mjs"
 
 const wasm = readFileSync(process.argv[2] ?? "target/studio.wasm")
@@ -23,6 +25,85 @@ assert.equal(engine.compare({...trial, inputs: []}, trial).unmatched_b, 341)
 assert.throws(() => fall.at(40))
 assert.throws(() => engine.live(original, 40))
 assert.equal(fall.append(2), false)
+
+const clipped = engine.explain(success, 0)
+assert.deepEqual([clipped.requested.y, clipped.resolved.y], [1, 0])
+const roof = {x: 48, y: 178, width: 12, height: 3}
+const low = engine.run({...trial, solids: [...trial.solids, roof], inputs: [4]})
+const hit = engine.explain(low, 0)
+assert.deepEqual([hit.jump, hit.requested.y, hit.resolved.y, hit.after.ceiling], ["press", -10, -3, true])
+const slip = engine.explain(success, 27)
+assert.ok(slip.walked_off && slip.before.grounded && !slip.after.grounded)
+assert.equal(slip.after.grace, 3)
+const jump = engine.explain(success, 29)
+assert.deepEqual([jump.input, jump.support, jump.jump, jump.resolved.y], [6, "grace", "press", -10])
+const missed = engine.explain(fall, 29)
+assert.deepEqual([missed.support, missed.jump, missed.after.buffer], ["unsupported", "none", 3])
+assert.equal(engine.explain(fall, 38).outcome, "Outcome.Fell")
+assert.equal(engine.explain(success, 340).outcome, "Outcome.Arrived")
+const buffered = engine.live({...original, rules: {...original.rules, jump_speed: 1}})
+for (const mask of [4, 0, 7, 0]) assert.ok(buffered.append(mask))
+const landing = engine.explain(buffered, 2)
+assert.deepEqual([landing.input, landing.jump, landing.after.buffer], [7, "none", 3])
+const launch = engine.explain(buffered, 3)
+assert.deepEqual(launch.before, landing.after)
+assert.deepEqual([launch.input, launch.support, launch.jump], [0, "ground", "buffer"])
+// A new press and the buffered press move the courier identically.
+// A changed document must not relabel the jump that was actually played.
+for (const take of [buffered, engine.run(structuredClone(buffered.doc))]) {
+    take.doc.inputs[3] = 4
+    assert.throws(() => engine.explain(take, 3))
+    take.doc.inputs[3] = 0
+    assert.deepEqual(engine.explain(take, 3), launch)
+}
+success.at(29)[11] = 1
+assert.throws(() => engine.explain(success, 29))
+success.at(29)[11] = 0
+success.at(29)[10] = 1
+assert.throws(() => engine.explain(success, 29))
+success.at(29)[10] = 2
+assert.deepEqual(engine.explain(success, 29), jump)
+const onGround = engine.run({...trial, inputs: [0, 4]})
+onGround.at(1)[11] = 1
+assert.throws(() => engine.explain(onGround, 1))
+const branch = engine.live(trial, 29)
+assert.throws(() => engine.explain(branch, 29), RangeError)
+assert.ok(branch.append(6))
+assert.deepEqual(engine.explain(branch, 29), jump)
+for (const tick of [undefined, null, false, "0", NaN, Infinity, -1, 0.5, 39, 340, 2**32])
+    assert.throws(() => engine.explain(fall, tick), RangeError)
+assert.throws(() => engine.explain(engine.live(trial), 0), RangeError)
+for (const mask of [undefined, null, 2.5, 2**32 + 6, 2]) {
+    branch.doc.inputs[29] = mask
+    assert.throws(() => engine.explain(branch, 29))
+}
+branch.doc.inputs[29] = 6
+for (const [boundary, field] of [[29, 4], [29, 5], [29, 9], [29, 12], [30, 1], [30, 6], [30, 11]]) {
+    const row = branch.at(boundary)
+    row[field] ^= 1
+    assert.throws(() => engine.explain(branch, 29))
+    row[field] ^= 1
+}
+assert.deepEqual(engine.explain(branch, 29), jump)
+
+// Pass a native wake executable after the Wasm path for cross-target checks.
+if (process.argv[3]) {
+    const dir = mkdtempSync("target/studio-explain-")
+    try {
+        const path = join(dir, "scene.json")
+        for (const [run, ticks] of [
+            [success, [0, 27, 29, 340]], [fall, [29, 38]], [buffered, [2, 3]], [branch, [29]], [low, [0]]
+        ]) {
+            writeFileSync(path, engine.save(run.doc))
+            for (const tick of ticks) {
+                const report = execFileSync(process.argv[3], ["explain", path, String(tick)])
+                assert.deepEqual(engine.explain(run, tick), JSON.parse(report))
+            }
+        }
+    } finally {
+        rmSync(dir, {recursive: true, force: true})
+    }
+}
 const frame = new Uint8ClampedArray(WIDTH * HEIGHT * 4)
 engine.paint(success, 38, frame)
 const png = readFileSync(new URL("../docs/crossing.png", import.meta.url))
@@ -68,6 +149,7 @@ function replay(doc, start = 0) {
     for (let i = start; i < recorded.end; ++i) {
         assert.ok(live.append(doc.inputs[i]))
         assert.deepEqual(live.at(i + 1), recorded.at(i + 1))
+        assert.deepEqual(engine.explain(live, i), engine.explain(recorded, i))
     }
     assert.equal(live.slip, recorded.slip)
     assert.deepEqual(live.doc.inputs, doc.inputs.slice(0, recorded.end))
@@ -86,8 +168,15 @@ for (let n = 0; n < 20; ++n) {
     replay({...trial, inputs})
 }
 const long = {...trial, inputs: Array(LIMIT).fill(0)}
-assert.equal(engine.run(long).end, LIMIT)
 assert.equal(engine.live(long, LIMIT).append(0), false)
+const full = engine.run(long)
+assert.equal(full.end, LIMIT)
+// No iteration, slicing or serialization of the recording during inspection.
+long.inputs = new Proxy(long.inputs, {get(inputs, key) {
+    assert.equal(key, String(LIMIT - 1))
+    return inputs[key]
+}})
+assert.equal(engine.explain(full, LIMIT - 1).after.boundary, LIMIT)
 assert.equal(engine.live(trial).append(8), false)
 for (const inputs of [[-1], [8], [false], Array(LIMIT+1).fill(0)]) {
     assert.throws(() => engine.run({...trial, inputs}))
@@ -99,4 +188,4 @@ assert.throws(() => engine.open(new TextEncoder().encode("{}")))
 assert.equal(success.end, 341)
 engine.paint(success, 38, frame)
 assert.deepEqual(frame, still)
-console.log("Offline WebAssembly passed replay, live input, clock, sound, PNG, comparison and rejection tests.")
+console.log("Offline WebAssembly passed replay, live input, clock, sound, PNG, comparison, explanation and rejection tests.")

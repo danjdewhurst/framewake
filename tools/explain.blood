@@ -1,0 +1,12 @@
+namespace wake
+
+priv fn explain(doc: crossing.Document, text: str) -> str fails { Problem } {
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    let .Some(tick) = parsed else { fail Problem { message: "expected a nonnegative integer tick" } }
+    let .Some(step) = doc.explain(tick) else { fail Problem { message: "no played tick $tick" } }
+    let .Some(json) = step.trace.report(tick, step.before.position, step.before.controller,
+                                        step.after.buttons, "${step.after.outcome}") else {
+        fail Problem { message: "no played tick $tick" }
+    }
+    json
+}

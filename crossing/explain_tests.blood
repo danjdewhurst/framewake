@@ -1,0 +1,52 @@
+namespace crossing
+
+test "explain follows the played harbour boundaries under the document's own rules" {
+    let .Some(doc) = Document.demo() else { assert false; return }
+    let original = doc.encode()
+    let .Some(run) = doc.play() else { assert false; return }
+    let .Some(slip) = doc.explain(27) else { assert false; return }
+    assert slip.trace.walked_off && slip.before.controller.motion.grounded
+    assert !slip.after.controller.motion.grounded && slip.after.controller.grace == 3
+    let .Some(jump) = doc.explain(29) else { assert false; return }
+    assert jump.before == run.history()[29] && jump.after == run.history()[30]
+    assert jump.trace.support == .Grace && jump.trace.jump == .Press
+    assert jump.trace.next == jump.after.controller && jump.trace.requested.y == -10
+    assert doc.encode() == original
+
+    doc.rules.grace = 0
+    let .Some(missed) = doc.explain(29) else { assert false; return }
+    assert missed.after.buttons == jump.after.buttons && missed.before.position == jump.before.position
+    assert missed.trace.support == .Unsupported && missed.trace.jump == .None
+    assert missed.trace.requested.y == 3 && missed.after.controller.pending == 3
+    let .Some(last) = doc.explain(38) else { assert false; return }
+    assert last.after.outcome == .Fell && doc.explain(39) is .None
+}
+
+test "explain distinguishes a landing press from the following buffered jump" {
+    let press = framewake.Buttons { jump: true }
+    let idle = framewake.Buttons {}
+    let doc = Document {
+        course: Course.harbour(), rules: framewake.Movement { jump_speed: 1, ..movement(0) }
+        inputs: [press, idle, press, idle]
+    }
+    let .Some(landing) = doc.explain(2) else { assert false; return }
+    assert landing.trace.support == .Unsupported && landing.trace.jump == .None
+    assert landing.after.controller.motion.grounded && landing.after.controller.pending == 3
+    let .Some(jump) = doc.explain(3) else { assert false; return }
+    assert jump.before == landing.after && jump.after.buttons == idle
+    assert jump.trace.support == .Ground && jump.trace.jump == .Buffer
+    assert !jump.trace.walked_off && jump.after.controller.pending == 0
+}
+
+test "explain excludes unused inputs, missing ticks and invalid documents" {
+    let .Some(doc) = Document.demo() else { assert false; return }
+    doc.inputs.push(framewake.Buttons {})
+    let .Some(last) = doc.explain(340) else { assert false; return }
+    assert last.after.outcome == .Arrived
+    assert doc.explain(341) is .None && doc.explain(std.u64.MAX) is .None
+    doc.rules.gravity = 0
+    assert doc.explain(0) is .None
+    doc.rules = movement(3)
+    doc.inputs.clear()
+    assert doc.explain(0) is .None
+}

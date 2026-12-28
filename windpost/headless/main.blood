@@ -281,8 +281,10 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
   post input ROUTE TICK MASK ...
   post take ROUTE BOUNDARY HELD
   post inspect MAP BOUNDARY [INPUTS]
+  post explain MAP TICK [INPUTS]
   post frame MAP BOUNDARY [INPUTS]
   post inspect ROUTE BOUNDARY
+  post explain ROUTE TICK
   post frame ROUTE BOUNDARY
   post sound INDEX
   post compare ORIGINAL TRIAL [INPUTS [TRIAL_INPUTS]]
@@ -291,6 +293,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
 Tune each rule at most once: speed 1-16, gravity 1-16, jump_speed 1-32,
 grace 0-120, buffer 0-120. Routes contain their own inputs and rules.
 Paint, input and take write a complete route when given one.
+Explain reports one played tick as JSON, from boundary TICK to TICK+1.
 Run without arguments to check a repair. Redirect maps, routes, recordings,
 PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
 2 for right and 4 for jump. In HELD the jump bit means the button is down.
@@ -333,9 +336,16 @@ PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
         if a.bundled != b.bundled { fail Problem { message: "compare requires two maps or two routes" } }
         return std.bytes.of_str("${compare(a.run, b.run)}\n")
     }
-    if (args.len() == 3 || args.len() == 4) && (args[0] == "inspect" || args[0] == "frame") {
+    if (args.len() == 3 || args.len() == 4) &&
+       (args[0] == "inspect" || args[0] == "frame" || args[0] == "explain") {
         let tape = optional_inputs(args[3..])?
         let a = source(args[1], tape)?
+        if args[0] == "explain" {
+            let tick = number(args[2], "tick")?
+            let .Some(report) = a.run.explain(tick)
+                else { fail Problem { message: "no played tick $tick" } }
+            return std.bytes.of_str("$report\n")
+        }
         let boundary = number(args[2], "boundary")?
         if args[0] == "frame" { return frame(a.run, boundary)? }
         return std.bytes.of_str("${inspect(a.run, boundary)?}\n")

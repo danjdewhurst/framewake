@@ -4,6 +4,8 @@ scaffold/windpost.md README.md
 scaffold/windpost.in workspace.blood
 studio/bundle.mjs studio/bundle.mjs
 windpost/game/compare.blood windpost/game/compare.blood
+windpost/game/explain.blood windpost/game/explain.blood
+windpost/game/explain_tests.blood windpost/game/explain_tests.blood
 windpost/game/islands.blood windpost/game/islands.blood
 windpost/game/islands_tests.blood windpost/game/islands_tests.blood
 windpost/game/package.blood windpost/game/package.blood
