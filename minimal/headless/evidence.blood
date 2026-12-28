@@ -136,7 +136,8 @@ priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } 
         }
         return std.bytes.of_str("${left.diff(right).json()}\n")
     }
-    if args.len() == 5 && args[0] == "--move-lamp" {
+    if (args.len() == 5 && args[0] == "--move-lamp") ||
+        (args.len() == 6 && args[0] == "--explain-lamp") {
         let original = load(args[1])?
         let parsed: Option<u64> = try std.num.parse_u64(args[2])
         let .Some(id) = parsed else { fail Problem { message: "expected a zero-based lantern ID" } }
@@ -144,6 +145,14 @@ priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } 
             else { fail Problem { message: "invalid or unchanged position for lantern $id, or no such lantern" } }
         let .Some(run) = original.move_lamp(change)
             else { fail Problem { message: "the current game cannot replay this lantern move in MOTR" } }
+        if args[0] == "--explain-lamp" {
+            let .Some(stock) = original.replay()
+                else { fail Problem { message: "the current game cannot replay this recording in MOTR" } }
+            let i = boundary(std.num.max(stock.end(), run.end()), args[5])?
+            let .Some(json) = motetape.lamp_evidence(stock, run, change, i)
+                else { fail Problem { message: "cannot verify lantern checks at boundary $i" } }
+            return std.bytes.of_str("$json\n")
+        }
         let .Some(bytes) = run.encode() else { fail Problem { message: "cannot record this lantern move in MOTR" } }
         return move bytes
     }
@@ -173,5 +182,5 @@ priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } 
         if args[0] == "--compare" { return std.bytes.of_str("${compare(original, replay)}\n") }
         return std.bytes.of_str("${inspect(original, replay, args[2])?}\n")
     }
-    fail Problem { message: "usage: demo [--record | --rules RUN.mote | --replay RUN.mote | --move-lamp RUN.mote ID X Y | --compare RUN.mote | --diff LEFT.mote RIGHT.mote | --diff-at LEFT.mote RIGHT.mote BOUNDARY | --next-gap LEFT.mote RIGHT.mote BOUNDARY | --inspect RUN.mote BOUNDARY | --explain RUN.mote BOUNDARY | --replace FILE.mote INDEX INPUT | --retry RUN.mote BOUNDARY INPUT...]" }
+    fail Problem { message: "usage: demo [--record | --rules RUN.mote | --replay RUN.mote | --move-lamp RUN.mote ID X Y | --explain-lamp FILE.mote ID X Y BOUNDARY | --compare RUN.mote | --diff LEFT.mote RIGHT.mote | --diff-at LEFT.mote RIGHT.mote BOUNDARY | --next-gap LEFT.mote RIGHT.mote BOUNDARY | --inspect RUN.mote BOUNDARY | --explain RUN.mote BOUNDARY | --replace FILE.mote INDEX INPUT | --retry RUN.mote BOUNDARY INPUT...]" }
 }

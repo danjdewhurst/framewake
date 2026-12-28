@@ -380,6 +380,14 @@ assert.deepEqual(game.pairPixels("left", 0), a)
 """)
             subprocess.run(["node", "web/parity.mjs"], cwd=project, env=env, timeout=200, check=True)
             rule.write_bytes(original)
+        # Custom games can change the predicate without changing the radius.
+        strict = original.replace(b"distance <= threshold", b"distance < threshold")
+        self.assertNotEqual(strict, original)
+        rule.write_bytes(strict)
+        exact = json.loads(evidence("--explain-lamp", saved, "2", "279", "48", "124"))
+        self.assertEqual(exact["left"]["distance_squared"], exact["left"]["threshold_squared"])
+        self.assertFalse(exact["left"]["lit_this_step"])
+        self.assertTrue(exact["right"]["lit_this_step"])
         # If an edited rule moves again after checking the lanterns, use
         # the position and threshold from the check, not the final state.
         shifted = original.replace(b"s.tick += 1", b"s.position.x += 1\n    s.tick += 1")
@@ -394,6 +402,13 @@ assert.deepEqual(game.pairPixels("left", 0), a)
             "id": 0, "centre": {"x": 80, "y": 76}, "position": {"x": 26, "y": 130},
             "distance_squared": 5832, "threshold_squared": 6400, "lit_this_step": True,
         })
+        trial = json.loads(evidence("--explain-lamp", saved, "0", "26", "130", "1"))
+        self.assertEqual(trial["left"]["distance_squared"], 5832)
+        self.assertEqual(trial["right"]["distance_squared"], 0)
+        for side in ("left", "right"):
+            self.assertEqual(trial[side]["position"], {"x": 26, "y": 130})
+            self.assertEqual(trial[side]["threshold_squared"], 6400)
+            self.assertTrue(trial[side]["lit_this_step"])
         if desktop and supports_sdl():
             # Start one tick to the left, then reverse. This needs two more
             # ticks to reach the same lamp and exercises all four SDL keys.

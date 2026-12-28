@@ -451,6 +451,20 @@ const current = {
 }
 const far = {...current, lamps: [...current.lamps.slice(0, 2), {x: 284, y: 48}]}
 assert.deepEqual(read("--rules", file), {recorded: far, current, equal: false})
+function previewCheck(boundary) {
+    return read("--explain-lamp", file, "2", "284", "48", String(boundary))
+}
+function thirdLamp(centre, x, distance, lit) {
+    return {centre: {x: centre, y: 48}, position: {x, y: 48}, distance_squared: distance,
+        threshold_squared: 64, lit_before: false, lit_this_step: lit}
+}
+assert.deepEqual(previewCheck(0), {boundary: 0, id: 2, left: null, right: null})
+assert.deepEqual(previewCheck(124), {
+    boundary: 124, id: 2, left: thirdLamp(280, 272, 64, true), right: thirdLamp(284, 272, 144, false),
+})
+assert.deepEqual(previewCheck(126), {
+    boundary: 126, id: 2, left: null, right: thirdLamp(284, 276, 64, true),
+})
 for (const name of [pond, turn]) {
     assert.deepEqual(read("--rules", name), {recorded: current, current, equal: true})
 }

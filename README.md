@@ -40,7 +40,7 @@ In the flight log, both views draw the current pond. The log compares position a
 
 ![Mote shows two lanterns lit in the original and three in the replay at boundary 124](docs/mote-flight-log.png)
 
-**Try moving the lantern.** In a [local browser build](minimal/README.md#share-a-browser-game), open the sample. Choose **Rule settings → Use recorded → Preview move**. A uses the current pond. B puts only lantern 3 back at (284, 48). Choose **Step through**. The controls match, but B needs both remaining steps to win. **Save move** downloads B. **Back** leaves your original flight in place.
+**Try moving the lantern.** In a [local browser build](minimal/README.md#share-a-browser-game), open the sample. Choose **Rule settings → Use recorded → Preview move**. A uses the current pond. B puts only lantern 3 back at (284, 48). Choose **Step through**. At boundary 124, A is eight pixels from the light and B is twelve pixels away. A lights the lantern at the limit. B needs both remaining steps to win. **Save move** downloads B. **Back** leaves your original flight in place.
 
 [Try the same move from the command line](minimal/README.md#try-a-lantern-move) · [See the side-by-side trial](docs/mote-lantern.png)
 
@@ -403,7 +403,7 @@ The goal is to make a bug in a running game easy to reproduce. If a character fa
 
 [Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. New recordings also describe the movement and lantern settings. They cannot tell us what custom code ran in the old build.
 
-Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. You can also move one lantern for a replay without rebuilding the game. The next step is to explain the lighting check on both sides of that experiment.
+Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. Move one lantern without rebuilding the game to see the lighting check on each side of the experiment. The next step is to make the [jump-through ledge example](docs/movement.md#jump-through-a-ledge) interactive so you can test where the runner loses support.
 
 ## Contributing
 

@@ -228,6 +228,11 @@ test "MOTR v1 agrees with independent little endian packing and CRC32" {
     let .Some(encoded) = t.encode() else { assert false; return }
     assert std.bytes.cmp(encoded, bytes) == .Equal
     assert t.rules_json() == "{\"recorded\":null,\"current\":${stock()},\"equal\":null}"
+    let .Some(change) = mote.LanternMove.new(0, 22, 134) else { assert false; return }
+    let .Some(a) = t.replay() else { assert false; return }
+    let .Some(b) = t.move_lamp(change) else { assert false; return }
+    let .Some(json) = lamp_evidence(a, b, change, 1) else { assert false; return }
+    assert json.contains(r#""position":{"x":22,"y":134},"distance_squared":0,"threshold_squared":64,"lit_before":false,"lit_this_step":true"#)
     assert_derived(mut t, bytes)
 }
 

@@ -212,19 +212,34 @@
                 <canvas aria-label="Flight A at the selected boundary"></canvas>
                 <p class="position"></p>
                 <p class="direction"></p>
+                <div class="lampCheck" hidden>
+                    <strong></strong>
+                    <span class="centre"></span>
+                    <span class="distance"></span>
+                    <span class="checkedAt"></span>
+                </div>
             </section>
             <section id="right">
                 <h3>B · <span class="lamplight"></span></h3>
                 <canvas aria-label="Flight B at the selected boundary"></canvas>
                 <p class="position"></p>
                 <p class="direction"></p>
+                <div class="lampCheck" hidden>
+                    <strong></strong>
+                    <span class="centre"></span>
+                    <span class="distance"></span>
+                    <span class="checkedAt"></span>
+                </div>
             </section>
         </div>
         <div id="pairControls">
-            <p id="pairStatus" role="status"></p>
+            <div role="status" aria-atomic="true">
+                <p id="pairStatus"></p>
+                <span id="lampReading"></span>
+            </div>
             <div class="seek">
                 <button id="pairPrevious" aria-label="Previous saved boundary"><svg aria-hidden="true"><use href="#north"/></svg></button>
-                <input id="pairScrub" type="range" min="0" aria-label="Seek through saved flights">
+                <input id="pairScrub" type="range" aria-describedby="pairStatus lampReading" min="0" aria-label="Seek through saved flights">
                 <button id="pairNext" aria-label="Next saved boundary"><svg aria-hidden="true"><use href="#north"/></svg></button>
             </div>
             <label class="boundary">Boundary <input id="pairAt" type="number" min="0" inputmode="numeric" required> of <span id="pairEnd"></span></label>

@@ -18,7 +18,7 @@ export async function createMote(wasm) {
     for (const name of [
         "mote_new", "mote_width", "mote_height", "mote_lamp_count", "mote_event", "mote_aim", "mote_advance",
         "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_rules", "mote_active_rules", "mote_diff", "mote_inspect", "mote_explain",
-        "mote_replace_input", "mote_open_lamp_trial", "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_gap", "mote_pair_paint",
+        "mote_replace_input", "mote_open_lamp_trial", "mote_lamp_evidence", "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_gap", "mote_pair_paint",
         "mote_recording_paint", "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"
     ])
         if (typeof api[name] !== "function") throw new Error("Rebuild mote.wasm before making the page.")
@@ -157,6 +157,12 @@ export async function createMote(wasm) {
             if (!validBoundary(boundary)) throw new RangeError("Missing Mote boundary.")
             const size = api.mote_pair_at(id, boundary, scratch, capacity)
             if (size <= 0 || size > capacity) throw new RangeError("Missing Mote boundary.")
+            return readJSON(scratch, size)
+        },
+        lampEvidence(boundary) {
+            if (!validBoundary(boundary)) throw new RangeError("Missing Mote boundary.")
+            const size = api.mote_lamp_evidence(id, boundary, scratch, capacity)
+            if (size <= 0 || size > capacity) throw new RangeError("No lantern preview at this boundary.")
             return readJSON(scratch, size)
         },
         pairGap(boundary) {
