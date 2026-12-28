@@ -60,8 +60,9 @@ builds and offline tests.
 ## Drawing and inspecting a scene
 
 Gantry uses SDL2 with OpenGL 3.3 core on Linux and WebGL 2 in the
-offline page. Blood supplies the scene, camera and
-selection tests. Each host owns its context, GPU objects and presentation.
+offline page. Blood supplies the scene and camera. The player selects
+boundaries on a timeline. Kestrel tests picking objects in the scene.
+Each host owns its context, GPU objects and presentation.
 Keep the scene runnable without either host.
 
 - [Kestrel 07](render3d/README.md) checks the same indexed geometry,

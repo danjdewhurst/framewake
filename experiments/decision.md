@@ -10,11 +10,17 @@ API, platform, release or hardware floor.
 
 ## What the jump proves
 
-Open the [fall](gantry/samples/fall.gtry) and
-[retry](gantry/samples/win.gtry) with the
-[offline player or Linux build](gantry/README.md#build-and-run).
-The two recipes contain the same 1,286 controls. Input 36 advances boundary
-36 to 37. The incoming trace describes support at the start of that step.
+Save any work first. Opening a recording replaces the active flight.
+Start the [offline player or Linux build](gantry/README.md#build-and-run)
+with the [fall](gantry/samples/fall.gtry). Follow the
+[jump investigation](gantry/README.md#investigate-the-missed-jump).
+Press **]** once to increase grace from three ticks to four. Keep both
+flights in the inspector until you save or discard the trial.
+
+The [retry file](gantry/samples/win.gtry) is an independent reference
+for the expected result. Both recipes contain the same 1,286 controls.
+Input 36 advances boundary 36 to 37. The incoming trace describes
+support at the start of that step.
 
 | Boundary | Original · grace 3 | Trial · grace 4 |
 | --- | --- | --- |
@@ -36,7 +42,9 @@ files, exercised the Linux SDL host and offline Chrome and exchanged
 recordings. It covered orbit, scrolling, resizing, keyboard, mouse, touch
 emulation, scrubbing, pause and elapsed-time debt. The 30, 60 and 144 Hz
 tests drive presentation schedules independently of the simulation clock.
-The [cross-host check](gantry/bench/README.md) compared all 14 actor
+
+Run `bash experiments/gantry/build.sh --bench` for the separate
+[cross-host check](gantry/bench/README.md). It compared all 14 actor
 words, tick, cells and status at every boundary from 0 through 1,286 of
 the winning flight. It checked additional trace fields locally. These
 results cover a single simulation thread.
@@ -60,8 +68,9 @@ Its results cannot establish precision near the world limits. The
 
 [Kestrel](render3d/README.md) and the [instance test](instances/README.md)
 justify a first Linux SDL2 and OpenGL 3.3 core path plus offline Wasm and
-WebGL 2. The host owns device resources and rebuilds uploads on context
-restoration. SDL2 uses the zlib licence. These paths require no additional
+WebGL 2. Each host owns its device resources. The browser rebuilds uploads
+when WebGL restores the context. Native device recovery is untested.
+SDL2 uses the zlib licence. These paths require no additional
 shader toolchain. Even instanced draws of a million visible triangles took
 over 90 ms through readback on both software renderers. Keep the small
 scene and defer [other backends](render3d/alternatives.md) until a second
