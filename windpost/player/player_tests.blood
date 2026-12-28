@@ -42,7 +42,7 @@ test "take control at a paused replay boundary and restore the complete source o
         let before = p.pose()
         assert p.event(23) && !p.playback && p.ready && !p.tick() && p.pose() == before
         assert p.event(44) && p.tick() && p.tick()
-        assert finish(p, true) == 0 && std.sys.Stdio.Capture.stdout_text()? == "640\n"
+        assert finish(p, .Record) == 0 && std.sys.Stdio.Capture.stdout_text()? == "640\n"
         assert p.event(21) && p.playback && p.cursor == 0 && !p.stopped()
         for _ in 0..4 { assert p.tick() }
         assert p.finished() && !p.tick() && p.pose().status == .Running
@@ -83,7 +83,7 @@ test "validate map and tape independently before opening SDL" {
     assert options(["--png"]) is .None
     provide { std.sys.MemFs } {
         let .Some(o) = options(["--record", "--replay", "/k", "--boxes", "--map", "/m"]) else { assert false; return }
-        assert o.record && o.boxes && prepare(o) is .None
+        assert o.output == .Record && o.boxes && prepare(o) is .None
         let .Some(map) = windpost.generate(9) else { assert false; return }
         std.sys.Fs.write("/m", map.serialize())?
         std.sys.write_text("/k", "")?
@@ -102,7 +102,7 @@ test "validate map and tape independently before opening SDL" {
 }
 
 test "rewind a live fall, keep the original, compare and switch at the last shared pose" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         let .Some(p) = prepare(Options {}) else { assert false; return }
         assert p.event(79)
         for _ in 0..60 { assert p.tick() }
@@ -124,6 +124,9 @@ test "rewind a live fall, keep the original, compare and switch at the last shar
         assert p.event(19) && p.event(79)
         for _ in 0..15 { assert p.tick() }
         assert p.cursor == 65 && p.other() is .None && p.inputs().len == 65
+        assert finish(p, .Route) == 0
+        let .Some(saved) = windpost.Route.decode(std.sys.Stdio.Capture.stdout_bytes()) else { assert false; return }
+        assert saved.tape.view_of() == p.inputs() && saved.run.current() == p.pose()
         assert p.event(25) && p.cursor == 60 && p.pose().status == .Fell
         assert p.event(29) && p.cursor == 0 && p.event(54) && p.cursor == 0
         assert p.event(55) && p.cursor == 1
@@ -232,4 +235,74 @@ test "a delayed demo waits for pending audio with a bounded device timeout" {
     assert !demo_done(749, false) && demo_done(750, false)
     assert !demo_done(920, true) && demo_done(921, false)
     assert !demo_done(2999, true) && demo_done(3000, true)
+}
+
+test "route input and binary output reject conflicting options in either order" {
+    assert options(["--route"]) is .None
+    assert options(["--route", ""]) is .None
+    assert options(["--route", "--boxes"]) is .None
+    assert options(["--route", "a", "--route", "b"]) is .None
+    for flag in ["--demo", "--smoke"] {
+        assert options([flag.clone(), "--route", "a"]) is .None
+        assert options(["--route", "a", flag.clone()]) is .None
+    }
+    for flag in ["--map", "--replay"] {
+        assert options([flag.clone(), "b", "--route", "a"]) is .None
+        assert options(["--route", "a", flag.clone(), "b"]) is .None
+    }
+    for flag in ["--record", "--png", "--save-route"] {
+        assert options(["--demo", "--at", "0", flag.clone(), "--save-route"]) is .None
+        assert options(["--demo", "--at", "0", "--save-route", flag.clone()]) is .None
+    }
+}
+
+test "route save retains unused samples after a fall but rejects seeks beyond the last pose" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let .Some(opt) = options(["--route", "/r", "--at", "60", "--save-route"]) else { assert false; return }
+        assert prepare(opt) is .None
+        std.sys.Fs.write("/r", Vec.filled(windpost.ROUTE_LIMIT + 1, 0u8))?
+        assert prepare(opt) is .None
+        let .Some(map) = windpost.generate(42) else { assert false; return }
+        let .Some(run) = windpost.Run.start(move map) else { assert false; return }
+        let .Some(bytes) = windpost.route_bytes(run, windpost.demo()) else { assert false; return }
+        std.sys.Fs.write("/r", bytes)?
+        let .Some(p) = prepare(opt) else { assert false; return }
+        assert p.finished() && p.pose().status == .Fell && p.inputs().len == 583
+        assert finish(p, opt.output) == 0 && std.sys.Stdio.Capture.stdout_bytes() == bytes
+        opt.start = .Some(61)
+        assert prepare(opt) is .None
+        opt.start = .None
+        bytes[bytes.len() - 1] = 56
+        std.sys.Fs.write("/r", bytes)?
+        assert prepare(opt) is .None
+    }
+}
+
+test "a tuned route keeps jump grace across seek, takeover, swap, save and restart" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let rules = framewake.Movement { grace: 5, ..windpost.default_rules() }
+        let .Some(map) = windpost.generate(42) else { assert false; return }
+        let .Some(run) = windpost.Run.start_with(move map, rules) else { assert false; return }
+        let .Some(bytes) = windpost.route_bytes(run, windpost.demo()) else { assert false; return }
+        std.sys.Fs.write("/r", bytes)?
+        let .Some(opt) = options(["--route", "/r", "--at", "52", "--boxes", "--save-route"]) else { assert false; return }
+        let .Some(p) = prepare(opt) else { assert false; return }
+        assert p.paused && p.playback && p.boxes && p.pose().control.jumped
+        assert p.event(54) && p.cursor == 51 && p.pose().control.grace == 1
+        assert p.event(23) && p.ready && p.event(44) && p.tick() && p.pose().control.jumped
+        assert p.run().rules() == rules && p.inputs().len == 52
+        assert p.event(25) && p.playback && p.run().rules() == rules
+        assert finish(p, opt.output) == 0 && std.sys.Stdio.Capture.stdout_bytes() == bytes
+        std.sys.Stdio.Capture.clear_stdout()
+        assert p.event(25) && !p.playback && p.event(54) && p.cursor == 51
+        assert finish(p, opt.output) == 0
+        let .Some(saved) = windpost.Route.decode(std.sys.Stdio.Capture.stdout_bytes()) else { assert false; return }
+        assert saved.run.rules() == rules && saved.run.map().serialize() == run.map().serialize()
+        assert saved.tape.view_of() == p.inputs() && saved.run.current() == p.run().current()
+        assert p.event(23) && p.run().rules() == rules
+        assert p.event(21) && p.playback && !p.branched && !p.paused && p.cursor == 0
+        assert p.run().rules() == rules && p.take.run().rules() == rules
+        for _ in 0..583 { assert p.tick() }
+        assert p.pose().status == .Delivered && p.finished()
+    }
 }

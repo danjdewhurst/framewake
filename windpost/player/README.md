@@ -40,7 +40,7 @@ device. Play continues silently if audio fails.
 ## Replay and record
 
 ```text
-windpost-player [--demo | --smoke | [--map FILE] [--replay INPUTS]] [--at BOUNDARY] [--boxes] [--record | --png]
+windpost-player [--demo | --smoke | --route FILE | [--map FILE] [--replay INPUTS]] [--at BOUNDARY] [--boxes] [--record | --save-route | --png]
 ```
 
 `--demo` repairs the missing tile at (9, 10) on seed 42 and plays the
@@ -50,7 +50,14 @@ to start with the collision outlines visible.
 
 Use the same [FWTM maps and input tapes](../README.md#file-formats) as
 `post`. Omit `--map` for the unmodified seed 42 route. Omit `--replay`
-to play live. A file replay stays open at its last boundary. Press T
+to play live with that map.
+
+Use `--route FILE` to replay a complete [FWPR v1 route](../route.md).
+It includes the map, movement rules and inputs. Use it on its own without
+`--map`, `--replay`, `--demo` or `--smoke`. The player checks the regular
+file (up to 5,448 bytes) and the start boundary before opening SDL.
+
+A file replay stays open at its last boundary. Press T
 during playback, while paused, or at the end of a tape if the courier
 is still running. The game waits for movement or a jump. The new take
 keeps the prefix through that boundary. R restores the original replay.
@@ -67,9 +74,12 @@ pose if that recording is shorter. The cyan ghost is visible only when
 the other recording has a pose at the displayed boundary.
 
 On exit, `--record` writes only the active tape and a newline to stdout.
-A replay retains its entire tape, including unused ticks after a fall.
-After T, the tape contains the prefix and your new inputs. Without
-`--record`, stdout reports the current boundary, status and stamp count.
+Use `--save-route` to write the active map, movement rules and entire
+tape to stdout as binary FWPR. A replay retains unused ticks after a fall.
+After T, the trial contains the prefix and your new inputs. Press V to
+select which recording to save before you exit. The file stores one
+recording and omits the cursor. Without either option, the player reports
+the current boundary, status and stamp count on exit.
 Redirect to a new path. The shell truncates an existing file before launch.
 Discard output if the command fails.
 
@@ -83,9 +93,18 @@ target/windpost-player --map "$route/trial.fwtm" --replay "$route/demo.keys" --r
 target/post compare "$route/original.fwtm" "$route/trial.fwtm" "$route/take.keys"
 ```
 
+To try a different ending, start paused, press T and play. Exit with
+Escape to save the active recording. Replay the saved route from the start.
+
+```sh
+target/windpost-player --demo --save-route > "$route/demo.fwpr"
+target/windpost-player --route "$route/demo.fwpr" --at 51 --save-route > "$route/take.fwpr"
+target/windpost-player --route "$route/take.fwpr"
+```
+
 ## Inspect the jump
 
-Use `--at` with `--replay` or `--demo` to start paused. The display shows
+Use `--at` with `--route`, `--replay` or `--demo` to start paused. The display shows
 the boundary, position, stamp count and movement state. Add `--png` to
 save that paused view without opening SDL. Use a new output path.
 
@@ -113,5 +132,7 @@ Smoke mode sends movement and jump events through SDL on the repaired
 route. It advances one tick per loop without waiting for wall time and
 renders selected frames. It checks every pose against the demo and the
 complete tape on delivery. Smoke mode requires both SDL drivers and
-returns nonzero on failure. The script also checks recording, startup
-errors and invalid arguments with a five-second limit per launch.
+returns nonzero on failure. The script saves a route and
+compares its paused PNG with the same map and inputs loaded separately.
+It also checks recording, startup errors and invalid arguments with a
+five-second limit per launch.

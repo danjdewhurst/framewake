@@ -67,7 +67,7 @@ fn Player.can_take(p: Player) -> bool { (p.playback || p.paused) && p.pose().sta
 priv fn Player.branch(mut p: Player) -> bool {
     let .Some(next) = windpost.Take.new(p.run(), p.inputs(), p.cursor) else { return false }
     if p.mode == .Live && !p.branched {
-        let .Some(saved) = windpost.Run.replay(p.take.run().map().fork(), p.inputs()) else { return false }
+        let .Some(saved) = windpost.Run.replay_with(p.run().map().fork(), p.inputs(), p.run().rules()) else { return false }
         p.tape = p.take.inputs().to_vec()
         p.source = move saved
     }
