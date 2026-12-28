@@ -30,6 +30,12 @@ Keep `deck.so` beside the executable. Use O to switch projections, Space to
 pause or resume and Escape to quit. For WebGL2, open `target/hangar.html`
 as a local file. The page embeds Blood Wasm, GLSL and UI code. It loads no
 external files. Camera and pause buttons work with touch or a mouse.
+Tab to the canvas and use Enter or Space to toggle the cargo outline.
+Escape clears the selection in the browser.
+
+![Kestrel 07 with a selected cargo cube in offline Chrome](desktop.png)
+
+[Orthographic view on a phone](mobile.png) · [Native offscreen render](native.png)
 
 ## Verify
 
@@ -122,3 +128,29 @@ This probe has a fixed scene and trusted, fixed-size adapter buffers. It
 uses no production engine dependency or recording format. It does not test
 native device recovery, physical mobile GPUs, large-scene batching, imported
 assets, allocation counts or other graphics APIs.
+
+## Results on 28 December 2026
+
+On a 12-vCPU Ryzen 7 3800X KVM guest running Ubuntu 26.04, Blood 0.0.25
+release and C11 -O2 produced a 32,312-byte host plus a 105,464-byte shared
+library. The offline HTML was 40,691 bytes including the 21,557-byte Wasm
+module encoded as base64. System libraries and the browser are excluded.
+
+- SDL offscreen used Mesa 26.2.4 llvmpipe with two workers, GL 4.6 core,
+  RGB8 and depth 24. The 600-frame workload above took 1.272 s in one
+  run. All 15,600 draws completed. Tick, rotation and hover ended at
+  600, 240 and 0. See the [paired submission measurements](../instances/README.md)
+  for individual and instanced draws with identical geometry.
+- Offline Chrome 159 used ANGLE SwiftShader. Perspective, orthographic,
+  keyboard, touch, picking, resize, pause and context recovery passed.
+  At widths from 320 through 1180 CSS pixels the page fit without scrolling
+  in the tested layouts. The phone image uses an emulated 390 × 844 viewport.
+- Both hosts passed the tick comparisons and interior pixel checks above.
+  The device results cover software rendering on Linux only. The requested
+  GL minimum was not tested on a device limited to version 3.3. Physical
+  phones, Windows, macOS, other browsers and hardware GPUs remain untested.
+
+Use these hosts for the Gantry trial. Test on physical GPUs before
+selecting a production backend. The [other candidates](alternatives.md)
+would add a shader toolchain or require an adapter that was unavailable
+on this browser.

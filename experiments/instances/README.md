@@ -95,26 +95,26 @@ showed 0.1 ms clock steps. Its zero medians appear as <0.1 below.
 
 | Host | Instances | Triangles | CPU submit | GL timer | Through readback |
 |---|---:|---:|---:|---:|---:|
-| SDL | 10 | 1,000 | 0.065 / 0.060 | 0.00002 / 0.00003 | 0.232 / 0.182 |
-| SDL | 1,000 | 100,000 | 13.29 / 13.06 | 0.197 / 0.210 | 18.59 / 17.63 |
-| SDL | 10,000 | 1,000,000 | 87.42 / 74.25 | 68.26 / 59.98 | 94.28 / 85.42 |
-| Web | 10 | 1,000 | <0.1 / <0.1 | unavailable | 0.7 / 0.5 |
-| Web | 1,000 | 100,000 | 0.3 / <0.1 | unavailable | 16.7 / 15.5 |
-| Web | 10,000 | 1,000,000 | 1.4 / <0.1 | unavailable | 206.6 / 221.9 |
+| SDL | 10 | 1,000 | 0.063 / 0.058 | 0.009 / 0.009 | 0.141 / 0.137 |
+| SDL | 1,000 | 100,000 | 11.16 / 10.49 | 0.122 / 0.099 | 14.38 / 13.59 |
+| SDL | 10,000 | 1,000,000 | 92.33 / 89.51 | 79.38 / 76.88 | 96.86 / 94.19 |
+| Web | 10 | 1,000 | <0.1 / <0.1 | unavailable | 0.5 / 0.4 |
+| Web | 1,000 | 100,000 | 0.3 / <0.1 | unavailable | 15.3 / 13.4 |
+| Web | 10,000 | 1,000,000 | 1.0 / <0.1 | unavailable | 151.1 / 135.3 |
 
-At one million triangles the native instanced median was lower through readback.
-Chrome spent less time submitting but took longer through readback. Five samples
-on shared CPUs cannot establish a speedup. The tiny llvmpipe timer readings
-show why its query alone cannot account for CPU rendering. No hardware GPU,
-mobile device or sustained frame rate was measured.
+At one million triangles a single instanced draw had a lower through-read
+median on both hosts in this run. Neither met 16.67 ms including readback.
+Five samples on shared CPUs cannot establish a speedup. The llvmpipe
+query alone cannot account for CPU rendering. No hardware GPU, mobile
+device or sustained frame rate was measured.
 
-- Native peak process RSS was 241,448 KiB. Wasm linear memory stayed at
+- Native peak process RSS was 207,736 KiB. Wasm linear memory stayed at
   11,468,800 bytes after setup. Each host reserves 160,000 record bytes and
   10,240,000 readback bytes. GL buffer storage is 1,128 static mesh bytes plus
   160,000 stream bytes. Framebuffer, driver and total browser memory are unmeasured.
 - Each host recorded zero Blood heap allocations, allocated bytes and buffer
   copies across its 30 warmed samples. The positive control passed on both.
-- Uncompressed local packages total 153,120 bytes native (26,936 executable
-  plus 126,184 library) and 17,612 bytes offline HTML (includes 8,248 bytes
+- Uncompressed local packages total 153,280 bytes native (27,096 executable
+  plus 126,184 library) and 17,856 bytes offline HTML (includes 8,248 bytes
   of Wasm before base64). These include the counter control. System libraries,
   browser and test runner excluded.
