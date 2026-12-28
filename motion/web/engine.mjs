@@ -2,6 +2,9 @@ const capacity = 1_132_721 // MOVEMENT_RECORDING_LIMIT
 const traceWords = 2 + 5 * 36_000
 const fields = ["position.x", "position.y", "velocity.x", "velocity.y",
     "grounded", "ceiling", "wall", "jumped", "grace", "pending"]
+// An own length property can hide a short view. TypedArray.set copies the
+// internal element count, so the verifier must use that same count.
+const lengthOf = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(Uint8Array.prototype), "length").get
 const supports = ["unsupported", "ground", "grace"]
 const jumps = ["none", "press", "buffer"]
 
@@ -63,10 +66,11 @@ export async function createMotion(wasm) {
     const right = left + capacity
 
     function upload(address, bytes) {
-        if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length > capacity)
+        const length = bytes instanceof Uint8Array ? lengthOf.call(bytes) : 0
+        if (!length || length > capacity)
             throw new RangeError(`Choose a movement recording up to ${capacity} bytes.`)
-        new Uint8Array(api.memory.buffer, address, bytes.length).set(bytes)
-        return bytes.length
+        new Uint8Array(api.memory.buffer, address, length).set(bytes)
+        return length
     }
 
     function check(address, length) {

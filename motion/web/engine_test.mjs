@@ -59,6 +59,14 @@ try {
         assert.deepEqual(compare(load(a), load(b)), JSON.parse(run("--compare", a, b)))
     }
 
+    // A truncated view cannot inherit a valid suffix left by an earlier upload.
+    const short = bytes.subarray(0, -1)
+    Object.defineProperty(short, "length", {value: bytes.length})
+    compare(bytes, bytes)
+    assert.throws(() => open(short), /Invalid movement recording/)
+    assert.throws(() => retry(short, "grace", 1), /Invalid movement recording/)
+    assert.throws(() => compare(bytes, short), /Invalid movement recording/)
+
     for (const bad of [null, [], "FWMR", bytes.buffer, new Int8Array(bytes), new Uint8Array(),
         new Uint8Array(1_132_722), bytes.subarray(1), bytes.subarray(0, -1), Buffer.concat([bytes, Buffer.of(0)])]) {
         assert.throws(() => open(bad))
@@ -87,6 +95,23 @@ try {
         corrupt[corrupt.length - 1] |= 16
         assert.throws(() => open(corrupt), /Invalid movement recording/)
     }
+    // At both limits, keep the character still on the original support tile.
+    const mapSize = 36 + 3 * 256 * 256
+    const full = Buffer.alloc(52 + mapSize + 36_000 + 25 * 36_001)
+    full.set(bytes.subarray(0, 52 + 36))
+    full.writeUInt32LE(mapSize, 8)
+    full.writeUInt32LE(36_000, 12)
+    full.writeUInt32LE(256, 52 + 8)
+    full.writeUInt32LE(256, 52 + 12)
+    full.set([1, 0, 1], 52 + 36 + 3 * (2 * 256 + 1))
+    full.fill(spawn.subarray(-25), 52 + mapSize + 36_000)
+    assert.equal(full.length, 1_132_721)
+    writeFileSync(join(root, "full"), full)
+    assert.equal(open(full).poses.length, 36_001)
+    assert.deepEqual(retry(full, "buffer", 0).bytes, new Uint8Array(full))
+    assert.deepEqual(compare(full, full), JSON.parse(run("--compare", "full", "full")))
+    full[full.length - 25] ^= 1
+    assert.throws(() => open(full), /boundary 36000 in position.x/)
     assert.deepEqual(original, saved)
     assert.deepEqual(trial, savedTrial)
     assert.deepEqual(open(load("original")), saved)
