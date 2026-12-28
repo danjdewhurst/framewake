@@ -8,7 +8,7 @@
 #include <sys/resource.h>
 #include <time.h>
 
-enum { TICKS = 3600, BODIES = 119, EVENTS = 512, SAVES = 10 };
+enum { TICKS = 3600, BODIES = 119, EVENTS = 512, SAVES = 10, FORK = 300, TRIAL_TICKS = 60 };
 #define CHECK(test) do { if (!(test)) { \
     fprintf(stderr, "line %d: %s (Rapier status %d, Blood trap %d)\n", \
             __LINE__, #test, r3LastStatus(), blood_last_trap_code()); \
@@ -151,7 +151,7 @@ static void close_sim(Sim *s) {
 enum { ACTION, SUPPORT, COUNT, NORMAL, POINTS, HEADER, STRIDE = 15 };
 typedef struct {
     size_t len;
-    float words[HEADER + BODIES * STRIDE + EVENTS];
+    float words[HEADER + BODIES * STRIDE + EVENTS + 1]; // Trial rows append the gap.
 } Row;
 
 static void support(Sim *s, float *row) {
@@ -256,26 +256,66 @@ static void compare(const Row *expected, const Row *actual, int tick) {
     }
 }
 
-static void trial(const Sim *original, const Row *reference) {
-    R3Bytes *saved = r3SerializeWorld(original->world);
-    CHECK(saved);
-    Sim fork = open_sim(saved);
-    CHECK(r3FreeBytes(saved) == R3_OK);
-    for (int t = 301; t <= 360; ++t) {
+// Inspect the event suffix of an unmodified step row.
+static bool has_event(const Row *row, uint32_t event) {
+    for (size_t i = row->len - (size_t)row->words[COUNT]; i < row->len; ++i)
+        if (row->words[i] == event) return true;
+    return false;
+}
+
+static void without_ccd(uint32_t shot_wall) {
+    Sim control = open_sim(NULL);
+    CHECK(r3SetMaxCcdSubsteps(control.world, 0) == R3_OK);
+    CHECK(r3MaxCcdSubsteps(control.world) == 0 && r3LastStatus() == R3_OK);
+    CHECK(r3RigidBody_IsCcdEnabled(control.bodies[9]));
+    for (int t = 1; t <= 2; ++t) {
         Row row;
-        step(&fork, t, true, &row);
-        CHECK(reference[t].words[SUPPORT] == 5);
-        if (t == 301) {
-            size_t rider_y = HEADER + 5 * STRIDE + 2;
-            CHECK(row.words[ACTION] == 6 && row.words[rider_y] > reference[t].words[rider_y]);
+        step(&control, t, false, &row);
+        CHECK(!has_event(&row, shot_wall));
+        if (t == 1) {
+            float x = r3RigidBody_Translation(control.bodies[9]).x;
+            CHECK(x > 20 + .04f + .1f);
+            fprintf(stderr, "world CCD off tick 1 shot x=%g\n", x);
         }
-        if (!row.words[SUPPORT]) {
-            fprintf(stderr, "trial first unsupported=%d original support=5\n", t);
+    }
+    close_sim(&control);
+}
+
+static int trial(const R3Bytes *saved, const Row *reference, Row *rows) {
+    Sim fork = open_sim(saved);
+    for (int i = 0; i < TRIAL_TICKS; ++i) {
+        int t = FORK + i + 1;
+        const float *source = reference[t].words;
+        Row *row = &rows[i];
+        step(&fork, t, true, row);
+        const float *branch = row->words;
+        CHECK(source[SUPPORT] == 5);
+        if (!i) {
+            size_t rider_y = HEADER + 5 * STRIDE + 2;
+            CHECK(branch[ACTION] == 6 && branch[rider_y] > source[rider_y]);
+        }
+        // Current world bounds give a lower bound on separation even for a tilted rider.
+        R3Aabb rider = r3Collider_ComputeAabb(fork.colliders[5]);
+        CHECK(r3LastStatus() == R3_OK);
+        R3Aabb lift = r3Collider_ComputeAabb(fork.colliders[4]);
+        CHECK(r3LastStatus() == R3_OK);
+        float gap = rider.mins.y - lift.maxs.y;
+        CHECK(isfinite(gap) && gap > .05f);
+        row->words[row->len++] = gap;
+        fprintf(stderr, "tick %d vertical gap=%g m original(id,y,points)=(%g,%g,%g) "
+                "trial=(%g,%g,%g)\n", t, gap, source[SUPPORT], source[NORMAL], source[POINTS],
+                branch[SUPPORT], branch[NORMAL], branch[POINTS]);
+        if (!branch[SUPPORT]) {
             close_sim(&fork);
-            return;
+            return i + 1;
         }
     }
     CHECK(false);
+}
+
+static void write_row(const Row *r) {
+    CHECK(fwrite(&r->len, sizeof r->len, 1, stdout) == 1);
+    CHECK(fwrite(r->words, sizeof(float), r->len, stdout) == r->len);
 }
 
 static R3Vector position(const Sim *s, int id) {
@@ -320,9 +360,16 @@ int main(void) {
     Sim s = open_sim(NULL);
     R3RigidBodyHandle stale = {0};
     R3ColliderHandle retired = {0};
-    bool impact = false;
+    int impact = 0, stairs = 0;
+    uint32_t stair_start[5];
+    for (int i = 0; i < 5; ++i) {
+        stair_start[i] = probe_pair(13, 14 + i, true);
+        CHECK(stair_start[i] && !blood_last_trap_code());
+    }
     uint32_t shot_wall = probe_pair(9, 10, true);
     CHECK(shot_wall && !blood_last_trap_code());
+    without_ccd(shot_wall);
+    CHECK(r3MaxCcdSubsteps(s.world) > 0 && r3RigidBody_IsCcdEnabled(s.bodies[9]));
     size_t state_bytes = 0;
     for (int t = 1; t <= TICKS; ++t) {
         Row *r = &reference[t];
@@ -330,20 +377,34 @@ int main(void) {
         total += r->words[COUNT];
         state_bytes += s.count * sizeof(R3RigidBodyState);
         trace_bytes += r->len * sizeof(float);
-        if (t == 1) CHECK(position(&s, 10).x > 19.5f && position(&s, 10).x < 20);
+        if (t == 1) {
+            CHECK(position(&s, 10).x > 19.5f && position(&s, 10).x < 20);
+            fprintf(stderr, "world CCD on tick 1 shot x=%g\n", position(&s, 10).x);
+        }
         if (t <= 60) {
             CHECK(position(&s, 10).x < 20);
-            for (size_t i = HEADER + STRIDE * s.count; i < r->len; ++i)
-                if (r->words[i] == shot_wall) impact = true;
+            if (!impact && has_event(r, shot_wall)) impact = t;
+        }
+        // A later re-contact must not hide an out-of-order first start.
+        for (int i = stairs + 1; i < 5; ++i) CHECK(!has_event(r, stair_start[i]));
+        if (stairs < 5 && has_event(r, stair_start[stairs])) {
+            fprintf(stderr, "stair %d start tick %d\n", 14 + stairs, t);
+            ++stairs;
         }
         if (t == 60) {
             CHECK(position(&s, 2).y < .6 && position(&s, 4).z < -.5);
             CHECK(position(&s, 8).x > -19 && r3RigidBody_Angvel(s.bodies[7]).z < 0);
             CHECK(impact && position(&s, 12).z < -.5);
+            fprintf(stderr, "wall start tick %d\n", impact);
         }
         if (t == 120) {
             CHECK(position(&s, 13).x > 2 && position(&s, 13).y < 1);
-            CHECK(position(&s, 6).y < 1.8 && r3RigidBody_IsSleeping(s.bodies[117]));
+            CHECK(position(&s, 6).y < 1.8);
+            for (int i = 0; i < 100; ++i) {
+                R3RigidBodyHandle body = s.bodies[18 + i];
+                CHECK(s.ids[18 + i] == 100u + i && r3RigidBody_IsSleeping(body));
+                CHECK(fabsf(r3RigidBody_Translation(body).y - (i / 10 + .5f)) < .1f);
+            }
         }
         if (t == 449) {
             CHECK(s.count == 119 && s.ids[118] == 201);
@@ -358,9 +419,9 @@ int main(void) {
             fprintf(stderr, "reused body and collider slots reject stale generations\n");
         }
         if (t == 900) CHECK(s.count == 118);
-        if (t % 360 == 300) {
+        if (t % 360 == FORK) {
             CHECK(n < SAVES && r->words[SUPPORT] == 5);
-            if (t == 300)
+            if (t == FORK)
                 fprintf(stderr, "tick 300 support=5 normal_y=%g points=%g\n",
                         r->words[NORMAL], r->words[POINTS]);
             ticks[n] = t;
@@ -372,19 +433,32 @@ int main(void) {
             ++n;
         }
     }
-    CHECK(total && n == SAVES);
+    CHECK(total && n == SAVES && stairs == 5 && ticks[0] == FORK);
     R3Bytes *final = r3SerializeWorld(s.world);
     CHECK(final);
     close_sim(&s);
 
+    Row *departure = calloc(TRIAL_TICKS, sizeof *departure);
+    Row *replay = calloc(TRIAL_TICKS, sizeof *replay);
+    CHECK(departure && replay);
+    int length = trial(saves[0], reference, departure);
     Sim repeat = open_sim(NULL);
     Row row;
     for (int t = 1; t <= TICKS; ++t) {
         step(&repeat, t, false, &row);
         compare(&reference[t], &row, t);
-        if (t == 300) trial(&repeat, reference);
+        if (t == FORK) {
+            R3Bytes *saved = r3SerializeWorld(repeat.world);
+            CHECK(saved);
+            CHECK(trial(saved, reference, replay) == length);
+            CHECK(r3FreeBytes(saved) == R3_OK);
+            for (int i = 0; i < length; ++i)
+                compare(&departure[i], &replay[i], FORK + i + 1);
+        }
     }
     close_sim(&repeat);
+    free(replay);
+    fprintf(stderr, "trial rows matched=%d first unsupported=%d\n", length, FORK + length);
     int continued = 0;
     for (int i = 0; i < n; ++i) {
         double start = ms();
@@ -405,11 +479,10 @@ int main(void) {
     measure(reference, final);
     CHECK(r3FreeBytes(final) == R3_OK);
     // Prefix each row with its length for exact cross-process comparisons.
-    for (int t = 1; t <= TICKS; ++t) {
-        Row *r = &reference[t];
-        CHECK(fwrite(&r->len, sizeof r->len, 1, stdout) == 1);
-        CHECK(fwrite(r->words, sizeof(float), r->len, stdout) == r->len);
-    }
+    for (int t = 1; t <= TICKS; ++t) write_row(&reference[t]);
+    CHECK(fwrite(&length, sizeof length, 1, stdout) == 1);
+    for (int i = 0; i < length; ++i) write_row(&departure[i]);
+    free(departure);
     CHECK(!fflush(stdout));
     struct rusage usage;
     CHECK(getrusage(RUSAGE_SELF, &usage) == 0);

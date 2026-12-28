@@ -36,4 +36,4 @@ for mode in dev release; do
     sha256sum "$mode.trace"
 done
 cmp dev.trace release.trace
-echo 'All 3600 native trace rows match across policy modes.'
+echo 'All 3600 native rows and trial rows through first support loss match across policy modes.'
