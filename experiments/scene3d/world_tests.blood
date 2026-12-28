@@ -148,3 +148,27 @@ test "parallel storage uses a live slot even when the packed row moves" {
     assert b.spawn(placed_body(1)) is .Some(_)
     assert b.slot(first) is .None
 }
+test "a reserved fork rejects stale numbers and keeps the free stack and rider link" {
+    let src = World.new(10, 3)
+    let dst = World.new(11, 3)
+    let wrong = World.new(12, 2)
+    let .Some(old) = dst.spawn(placed_body(99)) else { assert false }
+    let deck = placed_body(1)
+    deck.platform = true
+    let .Some(lift) = src.spawn(deck) else { assert false }
+    let .Some(loose) = src.spawn(placed_body(2)) else { assert false }
+    let rider = spawned_body(3)
+    rider.platform = false
+    let .Some(h) = src.spawn(rider) else { assert false }
+    assert src.set_support(h, .Some(lift)) && src.despawn(loose)
+    assert !src.fork_into(mut dst, 11) && !dst.fork_into(mut src, 11)
+    assert !src.fork_into(mut wrong, 13) && wrong.len() == 0
+    assert dst.body(old) == .Some(placed_body(99)) && src.support(h) == .Some(lift)
+    assert src.fork_into(mut dst, 14) && src.equivalent(dst)
+    assert dst.body(old) is .None && dst.body(lift) is .None && dst.body(h) is .None
+    let .Some(key) = src.recording(h) else { assert false }
+    let .Some(copy) = dst.resolve(key) else { assert false }
+    assert dst.support(copy) == dst.placed(Authored { id: 1 })
+    let .Some(next) = dst.spawn(placed_body(5)) else { assert false }
+    assert next.key.slot == loose.key.slot && src.len() == 2 && dst.len() == 3
+}

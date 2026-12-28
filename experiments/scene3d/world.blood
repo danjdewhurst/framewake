@@ -237,11 +237,15 @@ pub fn Checkpoint.capture(mut c: Checkpoint, w: World) -> bool {
 }
 
 pub fn Checkpoint.restore(c: Checkpoint, mut dst: World, run: u64) -> bool {
-    if !c.ready || dst.limit != c.state.limit { return false }
-    // Never revive an old handle by rolling a destination back to its former run.
-    if run <= dst.run || run <= c.state.run { return false }
+    c.ready && c.state.fork_into(mut dst, run)
+}
+
+/// Copy into reserved storage with a fresh identity. On refusal the
+/// destination and all its live handles stay intact.
+pub fn World.fork_into(src: World, mut dst: World, run: u64) -> bool {
+    if dst.limit != src.limit || run <= dst.run || run <= src.run { return false }
     dst.run = run
-    dst.copy_from(c.state)
+    dst.copy_from(src)
     true
 }
 

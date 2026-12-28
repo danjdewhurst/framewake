@@ -71,6 +71,42 @@ The graphical players open GTRY only. The [scene history](../SCENE.md)
 runs in the terminal and in the private WebAssembly test build. A file
 recomputes results on compatible code. It does not store historical traces.
 
+## Trace a jump
+
+Use `held.gscn` and `delivered.gscn` from the previous example. To inspect
+the scripted run, substitute `failed.gtry`. These commands print tab-separated
+rows. You can also redirect them to new text files.
+
+```sh
+./yardcli --trace held.gscn 32 37
+./yardcli --trace delivered.gscn 32 37
+```
+
+Read one row per boundary, including both endpoints. The courier walks
+off the deck on input 32. In the row for boundary 33, `support` is still 1
+because it describes the start of that step. The `walked_off` field is
+true. At boundary 36, the failed run has zero grace left and the delivery
+has one tick. On input 36 both runs receive the press. Look at boundary
+37 for the outcome.
+
+| Recording | Eligible | Launch | Feet Y | Vertical velocity | Buffer left |
+| --- | --- | --- | --- | --- | --- |
+| Held lift, grace 3 | false | none | −5,100 | −36,000 | 3 |
+| Delivery, grace 4 | true | press | −1,020 | 208,800 | 0 |
+
+`input` is the zero-based control offset. `bits` is its stored control byte.
+Support, carry, walk-off, press, eligibility and launch describe that step.
+Launch can be `none`, `press` or `buffer`. The remaining columns show the
+resulting feet height, vertical velocity, grace, buffer, cell bit mask and
+status. Status 0 means playing, 1 fell, 2 hit a vent and 3 powered the exit.
+At spawn, a dash marks each field with no incoming step.
+
+The first and last boundaries must be in order and reachable. A single
+boundary is valid. A failed load, range check or step writes no rows.
+The CLI buffers the entire report before writing it. A failed write
+may leave partial output. Use the report only after a successful exit.
+At the file limit a report can include 36,001 rows, including spawn.
+
 ## Edit a recording and compare runs
 
 These commands use `failed.gtry` from the first example. You can also

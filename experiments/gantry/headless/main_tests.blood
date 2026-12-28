@@ -90,3 +90,28 @@ test "edit either recording and distinguish controller differences from unmatche
         assert read_tape("/run")? == source && read_tape("/trial")? == trial
     }
 }
+test "trace separates the incoming press from the resulting grace and buffer" {
+    provide { std.sys.MemFs } {
+        let original = command(["--record", "3"])?
+        let held = command(["--record-scene", "12", "3"])?
+        std.sys.Fs.write("/game", original)?
+        std.sys.Fs.write("/held", held)?
+        std.sys.Fs.write("/trial", command(["--retry", "/held", "4"])?)?
+        let head = "boundary\tinput\tbits\tsupport\tcarry_y\twalked_off\tpress\teligible\tlaunch\tfeet_y\tvy\tgrace\tbuffer\tcells\tstatus\n"
+        let start = head.clone()
+        start.push("0\t-\t-\t-\t-\t-\t-\t-\t-\t0\t0\t0\t0\t0\t0\n")
+        assert command(["--trace", "/game", "0", "0"])? == std.bytes.of_str(start)
+        let last = head.clone()
+        last.push("90\t89\t1\t0\t0\tfalse\tfalse\tfalse\tnone\t-211740\t-417600\t0\t0\t0\t0\n")
+        last.push("91\t90\t1\t0\t0\tfalse\tfalse\tfalse\tnone\t-218760\t-424800\t0\t0\t0\t1\n")
+        assert command(["--trace", "/game", "90", "91"])? == std.bytes.of_str(last)
+        let missed = head.clone()
+        missed.push("36\t35\t1\t0\t0\tfalse\tfalse\ttrue\tnone\t-4560\t-28800\t0\t0\t0\t0\n")
+        missed.push("37\t36\t17\t0\t0\tfalse\ttrue\tfalse\tnone\t-5100\t-36000\t0\t3\t0\t0\n")
+        assert command(["--trace", "/held", "36", "37"])? == std.bytes.of_str(missed)
+        head.push("37\t36\t17\t0\t0\tfalse\ttrue\ttrue\tpress\t-1020\t208800\t0\t0\t0\t0\n")
+        assert command(["--trace", "/trial", "37", "37"])? == std.bytes.of_str(head)
+        assert (try command(["--trace", "/held", "0", "93"])) is .Err(_)
+        assert (try command(["--trace", "/held", "13", "12"])) is .Err(_)
+    }
+}

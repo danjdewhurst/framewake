@@ -124,13 +124,17 @@ pub fn Stage.remove(mut s: Stage, h: scene3d.Handle) -> bool {
 }
 
 pub fn Stage.fork(s: Stage, run: u64) -> Option<Stage> {
-    let saved = scene3d.Checkpoint.new(32)
     let dst = empty_stage(1)
-    if !saved.capture(s.world) || !saved.restore(mut dst.world, run) { return .None }
+    if !s.fork_into(mut dst, run) { return .None }
+    .Some(move dst)
+}
+
+fn Stage.fork_into(s: Stage, mut dst: Stage, run: u64) -> bool {
+    if !s.world.fork_into(mut dst.world, run) { return false }
     dst.shapes = s.shapes
     dst.sim = s.sim.clone()
     dst.ordinal = s.ordinal
-    .Some(move dst)
+    true
 }
 
 pub fn Stage.advance(mut s: Stage, bits: u8, grace: u32) -> Option<controller3d.Trace> {

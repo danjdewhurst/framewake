@@ -119,3 +119,58 @@ test "empty and full scene histories retain zero and the final checkpoint" {
     assert r.seek(512, mut ids) && r.tile(90) is .None
     assert r.seek(LIMIT, mut ids) && r.trace() == row
 }
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_stride(mut r: SceneRun, mut ids: SceneIds, at: u64, through: u64) {
+    assert r.seek(at, mut ids)
+    for t in at+1..through+1 {
+        assert r.advance(mut ids) && r.actor().tick == t
+        let .Some(row) = r.trace() else { assert false; return }
+        assert row.next == r.actor().actor
+    }
+}
+
+test "one input at a time restores edits around a checkpoint, including their exact births" {
+    let ids = SceneIds.new()
+    let .Some(input) = Recipe.held_lift(12, 4) else { assert false }
+    let far = deck(99, 300, 310, 300, 310, 0)
+    input.edits.push(Edit { at: 119, change: .Spawn(far) })
+    input.edits.push(Edit { at: 120, change: .Remove(99) })
+    far.body.delta.y = 1
+    input.edits.push(Edit { at: 120, change: .Spawn(far) })
+    input.edits.push(Edit { at: 121, change: .Remove(99) })
+    let .Some(r) = SceneRun.play(move input, mut ids) else { assert false }
+    let end = r.trace()
+    let saved = r.encode()
+    assert !r.advance(mut ids)
+    for t in [1u64, 12, 13, 119, 120, 121, 122, 240, 241, DEMO_TICKS] {
+        assert r.seek(t, mut ids)
+        let .Some(next) = ids.issue() else { assert false }
+        let .Some(expected) = r.live.fork(next) else { assert false }
+        let row = r.trace()
+        check_stride(mut r, mut ids, 0, t)
+        assert same_stage(r.live, expected) && r.trace() == row
+        check_stride(mut r, mut ids, t-1, t)
+        assert same_stage(r.live, expected) && r.trace() == row
+    }
+    assert !r.advance(mut ids) && r.trace() == end && r.encode() == saved
+}
+
+test "exhaustion or a rejected spawn after removal cannot partially step a paused scene" {
+    let ids = SceneIds.new()
+    let .Some(input) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(r) = SceneRun.play(move input, mut ids) else { assert false }
+    assert r.seek(11, mut ids)
+    let handle = r.live.find(1)
+    let previous = ids.last
+    assert r.advance(mut ids) && ids.last == previous && r.live.find(1) == handle
+    let row = r.trace()
+    let source = r.encode()
+    // Break the second half of this in-memory batch, after the removal.
+    let saved = r.recipe.edits[1].change
+    r.recipe.edits[1].change = .Spawn(course(12)[1])
+    assert !r.advance(mut ids) && r.next_edit == 0 && r.live.find(1) == handle
+    r.recipe.edits[1].change = saved
+    ids.last = std.u64.MAX
+    assert !r.advance(mut ids) && r.live.find(1) == handle && r.trace() == row
+    assert r.actor().tick == 12 && r.encode() == source
+}

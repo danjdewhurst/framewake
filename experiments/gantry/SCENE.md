@@ -32,6 +32,13 @@ even if an attempt fails. Exhaustion rejects a new identity.
   replay at most 120 controls in a scratch stage. This also recovers the
   trace when t itself is a checkpoint. In-memory births survive seeks.
   Opening a file or rebuilding a rule creates fresh identities.
+- Call `run.advance(mut ids)` to play exactly one input from the cursor.
+  The normal path advances the existing stage. When the next input has
+  edits, it first copies that stage to reserved storage under a fresh
+  run number. It replays the recorded births there. Only a successful
+  batch and controller step replace the stage. An exhausted issuer can
+  block an edit. A refused advance, including one at the end, keeps
+  the cursor, trace and live scene. See the [jump trace](headless/README.md#trace-a-jump).
 - Call `run.revise(grace, mut ids)` to build a separate trial. Drop it
   to undo the experiment. Call `run.encode()` to save the entire recipe
   at any cursor. A failed `run.open(bytes, mut ids)` leaves the active
