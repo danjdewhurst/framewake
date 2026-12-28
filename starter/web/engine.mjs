@@ -1,11 +1,14 @@
 export const WIDTH = 384, HEIGHT = 216, MAX_BYTES = 65536, SAMPLE_RATE = 48000
 const AREA = WIDTH * HEIGHT, STATUS = ["playing", "won", "lost"]
 
+const WATCH = ["end", "advanced", "hit", "overflow"]
+
 // One instance owns one Session. Never return views of its memory. A Blood
 // allocation can grow memory and detach all previous views.
 export async function createGame(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
-    if (typeof api.fly_report !== "function") throw new Error("Rebuild firefly.wasm for tick inspection.")
+    if (["fly_report", "fly_filter", "fly_watch"].some(name => typeof api[name] !== "function"))
+        throw new Error("Rebuild firefly.wasm for gameplay events.")
     api.__wasm_call_ctors()
     const id = api.fly_new()
     const frame = api.blood_alloc(AREA * 4, 16) >>> 0
@@ -17,14 +20,30 @@ export async function createGame(wasm) {
     const bytes = size => new Uint8Array(api.memory.buffer, scratch, size)
 
     const encoder = new TextEncoder(), decoder = new TextDecoder()
-    function report(mode, at, filter) {
-        if (!Number.isInteger(at) || at < 0 || at > 0xffffffff) throw new RangeError("Invalid boundary.")
+    // Keep the filter beyond the JSON output in the shared sound buffer.
+    const offset = scratch + MAX_BYTES
+    function encodeFilter(filter) {
         if (typeof filter !== "string") throw new RangeError("Unknown event filter.")
-        // Keep the filter beyond the JSON output in the shared sound buffer.
-        const offset = scratch + MAX_BYTES
         const input = new Uint8Array(api.memory.buffer, offset, SAMPLE_RATE * 2 - MAX_BYTES)
         const {read, written} = encoder.encodeInto(filter, input)
         if (read !== filter.length) throw new RangeError("Unknown event filter.")
+        return written
+    }
+
+    // Only parse a name when the selection changes. Reports and flight
+    // replacement both leave the selected filter alone.
+    let selected = "any"
+    function watch(filter, buttons, recorded) {
+        if (filter !== selected) {
+            if (!api.fly_filter(id, offset, encodeFilter(filter))) throw new RangeError("Unknown event filter.")
+            selected = filter
+        }
+        return WATCH[api.fly_watch(id, buttons, recorded)]
+    }
+
+    function report(mode, at, filter) {
+        if (!Number.isInteger(at) || at < 0 || at > 0xffffffff) throw new RangeError("Invalid boundary.")
+        const written = encodeFilter(filter)
         const size = api.fly_report(id, mode, at, offset, written, scratch, MAX_BYTES)
         if (size === -2) throw new RangeError("Boundary past the end of the flight.")
         if (size === -3) throw new RangeError("Unknown event filter.")
@@ -47,6 +66,10 @@ export async function createGame(wasm) {
         step(up = false, down = false) {
             return !!api.fly_step(id, (up ? 1 : 0) | (down ? 2 : 0))
         },
+        stepWatching(filter, up = false, down = false) {
+            return watch(filter, (up ? 1 : 0) | (down ? 2 : 0), false)
+        },
+        replayWatching(filter) { return watch(filter, 0, true) },
         seek(tick) {
             return Number.isInteger(tick) && tick >= 0 && tick <= 0xffffffff && !!api.fly_seek(id, tick)
         },

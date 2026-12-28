@@ -38,15 +38,17 @@ try {
         build(false, ...paths)
     assert.equal(readFileSync(join(cwd, "Flying 夜.html"), "utf8"), copy)
     assert.deepEqual(readFileSync(module), wasm)
-    // A build from before tick inspection can still draw the title screen.
-    const stale = Buffer.from(wasm)
-    const offset = stale.indexOf("fly_report")
-    assert.ok(offset > 0)
-    stale.write("old_report", offset)
-    await assert.rejects(createGame(stale), /Rebuild firefly\.wasm/)
-    writeFileSync(module, stale)
-    build(false)
-    assert.equal(readFileSync(page, "utf8"), html)
+    // Older modules can still draw the title screen. Reject them before rebuilding.
+    for (const name of ["fly_report", "fly_filter", "fly_watch"]) {
+        const stale = Buffer.from(wasm)
+        const offset = stale.indexOf(name)
+        assert.ok(offset > 0)
+        stale.write("old", offset)
+        await assert.rejects(createGame(stale), /Rebuild firefly\.wasm/)
+        writeFileSync(module, stale)
+        build(false)
+        assert.equal(readFileSync(page, "utf8"), html)
+    }
     writeFileSync(module, "not a module")
     build(false)
     assert.equal(readFileSync(page, "utf8"), html)
