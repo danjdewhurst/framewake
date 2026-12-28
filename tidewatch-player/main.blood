@@ -148,7 +148,7 @@ priv fn play(mut game: Game, assets: tidewatch.Assets, mode: Mode, output: Outpu
             let turn = game.active.board.turns()
             if turn == game.active.orders.len() { done = true }
             else {
-                let order = game.active.orders[turn]
+                let order = game.active.orders.at(turn)
                 let .Sail(effect) = game.order(order) else { return 1 }
                 if audio { soundboard.trigger(effect) }
                 if !view.update(game, .Sail(effect), now) { return 1 }
