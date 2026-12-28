@@ -238,6 +238,10 @@ class Scaffold(unittest.TestCase):
             commands = [["build.mjs"], ["build_test.mjs"]]
             if template == "windpost":
                 commands.extend([["test.mjs"], ["parity.mjs", "target/post"]])
+            else:
+                # The clip comparison compiles effects.blood in isolation.
+                # Project builds alone cannot catch accidental dependencies.
+                commands.append(["test.mjs", "--native-sound"])
             for script, *args in commands:
                 subprocess.run(["node", f"{web}/{script}", *args], cwd=project, env=env, timeout=60, check=True)
 

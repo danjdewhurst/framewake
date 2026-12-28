@@ -51,6 +51,7 @@ starter/play/package.blood play/package.blood
 starter/play/play_tests.blood play/play_tests.blood
 starter/play/window.blood play/window.blood
 starter/scene/actors.blood scene/actors.blood
+starter/scene/audio.blood scene/audio.blood
 starter/scene/effects.blood scene/effects.blood
 starter/scene/forest.blood scene/forest.blood
 starter/scene/hud.blood scene/hud.blood
