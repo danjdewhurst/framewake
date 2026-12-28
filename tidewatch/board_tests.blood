@@ -154,3 +154,25 @@ test "comparison distinguishes terrain, pickup history and last velocity" {
     play(mut still, 0)
     assert a.same(still)
 }
+
+test "checkpoint restore updates gate collisions in both directions and rejects incompatible actors" {
+    let .Some(b) = Board.parse(harbour("*S+**E#P", "###################")) else { assert false; return }
+    let closed = b.checkpoint().fork()
+    play(mut b, 4)
+    play(mut b, 2)
+    let opened = b.fork()
+    let slot = closed.fork()
+    assert slot.copy_from(b.checkpoint())
+    assert b.restore(closed)
+    rejected(mut b, 2)
+    assert b.restore(slot) && b.same(opened)
+    play(mut b, 2)
+    play(mut opened, 2)
+    assert b.same(opened)
+    let .Some(other) = Board.parse(harbour("*S+**E#PP", "")) else { assert false; return }
+    assert !b.restore(other.checkpoint()) && b.same(opened)
+    assert !slot.copy_from(other.checkpoint())
+    assert b.restore(slot) && b.turns() == 2
+    play(mut b, 2)
+    assert b.same(opened)
+}
