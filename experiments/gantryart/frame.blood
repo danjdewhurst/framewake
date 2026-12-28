@@ -50,7 +50,7 @@ pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i
     let p = Pen { base: zero, axis: v(1.0,0.0,0.0), eye, forward }
     courier(mut p,mut out,feet,state[3],state[15] == 0,time,false)
     if state[10] != 0 {
-        courier(mut p,mut out,point(state,11).add(v(0.3,0.0,0.3)),state[22],false,time,true)
+        courier(mut p,mut out,point(state,11).add(v(0.3,0.0,0.3)),state[22],state[23] == 0,time,true)
     }
     for i in 0u64..23 {
         let j = i*9

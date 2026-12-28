@@ -57,3 +57,21 @@ test "orbit, collection, ghost and diagnostics use bounded scratch space" {
     for i in 0u64..32+under.to_u64()*10 { assert out[i].is_finite() }
     assert out[WORDS] == 17.0
 }
+
+test "the same airborne courier and ghost have matching vertices" {
+    let state = [37i32,0,0,1,-10800,0,-10800,10800,64800,10800,1,-10800,0,-10800,0,0,0,0,0,0,0,0,1,0]
+    let camera = [0.28f32,0.4,7.5,1.6]
+    let out = Vec.filled(WORDS,0.0f32)
+    let n = art_frame(state,sample(),camera,mut out)
+    assert n > 0
+    let ghost = 32u64
+    while ghost < 32+n.to_u64()*10 && out[ghost+9] == 7.0 { ghost += 10 }
+    assert ghost > 32 && 2*ghost-32 <= 32+n.to_u64()*10
+    let i = 32u64
+    while i < ghost {
+        let j = ghost+i-32
+        assert out[j+9] == 8.0
+        for axis in 0u64..3 { assert out[i+axis] == out[j+axis] }
+        i += 10
+    }
+}

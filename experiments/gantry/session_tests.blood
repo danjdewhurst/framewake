@@ -82,3 +82,15 @@ test "a branch near capacity rejoins when its final step matches" {
     assert state_row(id)[28] == 36000 && command(id, 6, 0) == 1
     assert command(id, 1, 36000) == 1 && command(id, 7, 0) == 0
 }
+
+test "identical branches export the same support for both couriers" {
+    let id = create()
+    defer release(id)
+    assert command(id, 1, 32) == 1 && command(id, 7, 0) == 1
+    let standing = state_row(id)
+    assert standing[10] == 1 && standing[15] == 1 && standing[23] == standing[15]
+    assert command(id, 2, demo(32).to_u32()) == 1
+    let airborne = state_row(id)
+    assert airborne[10] == 1 && airborne[15] == 0 && airborne[23] == airborne[15]
+    assert airborne[3] == airborne[22] && airborne[28] == 34
+}

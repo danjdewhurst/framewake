@@ -86,6 +86,8 @@ fn read_view(id: u64, mut out: [i32], mut tiles: [i32]) -> i32 {
             out[10] = 1
             xyz(ghost.actor.bounds.lo, mut out[11..14])
             out[22] = direction(d.original)
+            let .Some(ground) = support(ghost) else { assert false }
+            out[23] = ground.id.to_i32()
         }
     } else { source(d.active, mut out) }
     out[15] = floor.id.to_i32()

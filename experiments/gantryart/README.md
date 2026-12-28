@@ -42,7 +42,7 @@ The 24 signed 32-bit state words are as follows.
 | 14–15 | Collision display, support ID or zero |
 | 16–18 | Contact normal XYZ |
 | 19–21 | Velocity XYZ in units per tick |
-| 22–23 | Ghost facing bits, reserved |
+| 22–23 | Ghost facing bits and its support ID (zero in the air) |
 
 Facing bits 1, 2, 4 and 8 point along +X, −X, −Z and +Z. Bit 32 selects
 the running cadence. With no direction the courier stands facing +X.
