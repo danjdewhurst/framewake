@@ -85,10 +85,10 @@ def build_linux(package, compiler, commit):
     sample("paddle.wav", "./logbook", "effect", "default.twap", "0")
 
     source = f"https://github.com/danjdewhurst/framewake/blob/{commit}/"
-    guide = Path("release/linux.md").read_text()
+    guide = Path("release/linux.md").read_text().replace("](../docs/", "](")
     (package / "README.md").write_text(guide + f"\n[Source revision {commit}]({source}README.md)\n")
     shutil.copyfile("LICENSE", package / "LICENSE")
-    for name in ("edits.md", "recordings.md"):
+    for name in ("compare.md", "edits.md", "movement.md", "recordings.md"):
         text = (Path("docs") / name).read_text().replace("](../", f"]({source}")
         (package / name).write_text(text)
     for name in ("resize-before.png", "resize-after.png"):

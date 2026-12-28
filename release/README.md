@@ -50,8 +50,13 @@ For Crossing, Firefly and Windpost, it checks a native WAV export against
 the matching browser effect. Both channels must include the entire final
 effect, starting on the tick that triggered it.
 The Firefly check compares the demo with `climb.json` and confirms the loss
-in `glide.json`. It branches at tick 90 and checks that a failed import leaves
-both flights intact.
+in `glide.json`. It verifies the first and last differences, count of
+changed boundaries and unmatched tail. It branches at tick 90 and checks
+that a failed import leaves both flights intact.
+
+Studio must open the packaged `jump.fw.json` at boundary 38. Both recordings,
+including the inputs after the fall, must match the supplied JSON files.
+The world and controller reports must agree with the packaged `wake` commands.
 
 The Windpost check matches the packaged maps and inputs against the
 browser module, repairs the ledge and undoes the change. The native
@@ -64,6 +69,8 @@ The builder runs `post route original.fwtm demo.keys` to make `original.fwpr`
 and `post tune original.fwpr grace 5` to make `grace.fwpr`. Verification
 regenerates both files, extracts the map and full recording and checks
 that the embedded Windpost module returns identical route bytes.
+The route comparison must first differ in grace at boundary 47, count
+14 changed poses through boundary 60 and report both final outcomes.
 The packaged and generated Linux players must produce identical PNGs for
 each route at boundary 52. The two routes must show different frames.
 

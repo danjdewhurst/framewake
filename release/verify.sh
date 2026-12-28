@@ -24,8 +24,8 @@ test -z "$(ls -A "$tmp/existing")"
     sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html "$package.tar.gz" | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
-        "$package"/{climb.json,crossing-player,default.twap,demo.keys,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
-        "$package"/{grace.fwpr,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,logbook,original.fwpr,original.fwtm,paddle.wav} \
+        "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
+        "$package"/{grace.fwpr,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,logbook,movement.md,original.fwpr,original.fwtm,paddle.wav} \
         "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,thorn.png} \
         "$package"/{tidewatch-player,tidewatch.png,wake,windpost-player} |
         diff - <(tar -tzf "$package.tar.gz")
@@ -35,8 +35,13 @@ pkg=$tmp/$package
 cmp LICENSE "$pkg/LICENSE"
 commit=$(git rev-parse HEAD)
 source_url=https://github.com/danjdewhurst/framewake/blob/$commit
-{ cat release/linux.md; printf '\n[Source revision %s](%s/README.md)\n' "$commit" "$source_url"; } | cmp - "$pkg/README.md"
-for file in edits.md recordings.md; do
+{
+    sed 's|](\.\./docs/|](|g' release/linux.md
+    printf '\n[Source revision %s](%s/README.md)\n' "$commit" "$source_url"
+} | cmp - "$pkg/README.md"
+for file in compare.md edits.md movement.md recordings.md; do
+    grep -Fq "](../docs/$file)" release/linux.md
+    grep -Fq "]($file)" "$pkg/README.md"
     sed "s|](\\.\\./|]($source_url/|g" "docs/$file" | cmp - "$pkg/$file"
 done
 for file in resize-{before,after}.png; do cmp "docs/$file" "$pkg/$file"; done
@@ -185,6 +190,18 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         const engine = await createEngine(wasm)
         assert.deepEqual(engine.demo(), harbour)
         if (name === "crossing") assert.deepEqual(JSON.parse(data("recording")), harbour)
+        if (name === "framewake") {
+            const {project, left, right, report} = engine.prepareProject(readFileSync(pkg + "/jump.fw.json"))
+            assert.deepEqual(project.original, fall)
+            assert.deepEqual(project.trial, harbour)
+            assert.deepEqual([project.view, project.boundary, left.end, right.end], ["trial", 38, 39, 341])
+            for (const [command, expected] of [["compare", report.world], ["compare-all", report.samples]]) {
+                const result = spawnSync("./wake", [command, "fall.json", "harbour.json"],
+                                         {cwd: pkg, encoding: "utf8", timeout: 15000})
+                assert.equal(result.status, 0, result.stderr)
+                assert.deepEqual(JSON.parse(result.stdout), expected, command)
+            }
+        }
         const missed = engine.run(fall), rescued = engine.run(harbour)
         checkAudio("wake", "fall.json", 38, engine.sound(2), 30)
         checkExplanations("wake", "fall.json", tick => engine.explain(missed, tick),
@@ -277,6 +294,14 @@ cd "$pkg"
 ./firefly --inspect glide.json | grep -Fx 'tick 144, Status.Lost, score 1/12, firefly at (64, 104)'
 ./firefly --inspect climb.json | grep -Fx 'tick 1200, Status.Won, score 12/12, firefly at (64, 124)'
 ./firefly --compare glide.json climb.json | grep -Fx 'First difference at tick 91. Slot 0 (firefly), position.y: left 104, right 102.'
+./firefly --compare-all glide.json climb.json > "$tmp/flight-comparison"
+diff - "$tmp/flight-comparison" <<'EOF'
+First difference at tick 91. Slot 0 (firefly), position.y: left 104, right 102.
+Controls at tick 90: left neutral, right up.
+Last difference at tick 144. Differing boundaries: 54.
+Compared status, score and actor slots (kind, position, size) at ticks 0 through 144. Flights end at ticks 144 and 1200.
+Unmatched boundaries: left 0, right 1056.
+EOF
 ./firefly-player --resume glide.json 143 --boxes --png | cmp thorn.png -
 ./wake demo | cmp harbour.json -
 ./wake set harbour.json grace 0 | cmp fall.json -
@@ -322,18 +347,19 @@ timeout 15 ./post frame repaired.fwtm 58 demo.keys | cmp jump.png -
 cmp "$docs/windpost.png" jump.png
 timeout 15 ./post input demo.keys 51 2 49 6 > "$tmp/early.keys"
 check_route() {
-    local first=$1 count=$2
-    shift 2
-    timeout 15 ./post compare original.fwtm "$@" > "$tmp/comparison"
+    local first=$1 field=$2 count=$3
+    shift 3
+    timeout 15 ./post compare "$@" > "$tmp/comparison"
     diff - "$tmp/comparison" <<EOF
-Compared boundaries 0 through 60. First difference at boundary $first: Field.PositionY.
+Compared boundaries 0 through 60. First difference at boundary $first: Field.$field.
 Differing poses: $count. Last difference at boundary 60.
 Original: Status.Fell at boundary 60, stamps 0/6
 Trial: Status.Delivered at boundary 583, stamps 6/6
 EOF
 }
-check_route 47 14 repaired.fwtm demo.keys
-check_route 50 11 original.fwtm demo.keys "$tmp/early.keys"
+check_route 47 Grace 14 original.fwpr grace.fwpr
+check_route 47 PositionY 14 original.fwtm repaired.fwtm demo.keys
+check_route 50 PositionY 11 original.fwtm original.fwtm demo.keys "$tmp/early.keys"
 export SDL_VIDEODRIVER=missing SDL_AUDIODRIVER=missing
 for route in original.fwpr grace.fwpr; do
     timeout 15 ./windpost-player --route "$route" --at 52 --png > "$tmp/$route.png"
