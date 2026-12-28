@@ -24,8 +24,9 @@ echo 'Workspace { toolchain: "0.0.25", members: ["controller3d", "baseline"] }' 
 cd "$work/baseline"
 run blood check
 run blood lint
-run blood test --engine native --dev
-run blood test --engine native --release
-run blood build baseline --release --emit cdylib -o "$work/base.so"
-run blood build baseline --release --emit cdylib --target wasm32-unknown-unknown -o "$work/base.wasm"
+for mode in dev release; do
+    run blood test --engine native "--$mode"
+    run blood build baseline "--$mode" --emit cdylib -o "$work/$mode.so"
+    run blood build baseline "--$mode" --emit cdylib --target wasm32-unknown-unknown -o "$work/$mode.wasm"
+done
 run uv run --offline --no-project --with playwright python -B "$here/verify.py" "$work"

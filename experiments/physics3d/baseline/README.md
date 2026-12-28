@@ -10,7 +10,11 @@ Use little-endian Linux, Blood 0.0.25, wasm-ld, Chrome and uv with Playwright al
 experiments/physics3d/baseline/run.sh
 ```
 
-The script creates a temporary workspace with the controller and this package. It exposes the existing private trace writer in the temporary copy. It runs Blood check, lint, native dev and release tests, then builds release Linux and Wasm libraries. Playwright opens a local file in sandboxed, offline, headless Chrome. No server or third-party physics code is required.
+The script creates a temporary workspace with the controller and this package. It exposes the existing private trace writer in the temporary copy. It runs Blood check and lint. In both dev and release modes it runs the native tests and builds Linux and Wasm libraries. Playwright opens a local file in sandboxed, offline, headless Chrome. No server or third-party physics code is required.
+
+The verifier uses the Linux release run as the reference. In each build, Blood restores the ten checkpoints at ticks 300, 660, …, 3,540. It compares each remaining row through tick 3,600 with the uninterrupted trace from that build. The driver then compares each full trace, all ten checkpoints, the final save and the jump trial row at tick 301 with the reference, byte for byte. This checks 16,800 continuation ticks per build against the same reference without transferring duplicate rows. A match shows agreement for this scene and input sequence. A bug common to all builds could still pass.
+
+Look for `All four runs matched` and a zero exit status. Only release builds run the timed batches. Both modes check that the clone control increases all three counters.
 
 ## What runs
 
@@ -22,7 +26,7 @@ No actor interactions, spheres, rolling, rotated ramp, spinning platform, hinge,
 
 ## Results
 
-Linux and Chrome matched every word at ticks 1–3,600, including before/after state, inputs, rules, support, contacts, triggers, tick, action, lift target and actor IDs. They also matched the trial and checkpoints. Each target replayed all suffixes from 300, 660, …, 3,540 against its reference (16,800 ticks). Each trusted checkpoint takes 288 bytes for cursor, optional ID and five 14-word state slots. The fixed scene and input program live in the binary. The trace takes 5,227,200 bytes (363 words/tick).
+Linux and Chrome in dev and release matched every word at ticks 1–3,600, including before/after state, inputs, rules, support, contacts, triggers, tick, action, lift target and actor IDs. They also matched the trial, checkpoints, final save and all replayed rows. Each trusted checkpoint takes 288 bytes for cursor, optional ID and five 14-word state slots. The fixed scene and input program live in the binary. The trace takes 5,227,200 bytes (363 words/tick).
 
 Release, one simulation thread, Ryzen 7 3800X KVM guest, Linux x86-64 and Chrome 159.0.8154.112 Wasm. Median microseconds per operation across nine batches after two warmups, with batch min–max in brackets.
 

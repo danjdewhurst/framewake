@@ -1,4 +1,4 @@
-"""Offline release runs. Compare raw words, including checkpoints and trial."""
+"""Offline dev and release runs. Compare raw words, including checkpoints and trial."""
 import base64
 import ctypes as ct
 from pathlib import Path
@@ -16,8 +16,8 @@ OPS = ("step", "record", "roundtrip")
 REPEATS = 9
 
 
-def native():
-    lib = ct.CDLL(str(ROOT / "base.so"))
+def native(mode, ops):
+    lib = ct.CDLL(str(ROOT / f"{mode}.so"))
     for fn in (lib.base_run, lib.base_counts, lib.base_verify, lib.base_roundtrip):
         fn.restype = ct.c_bool
         fn.argtypes = ([ct.c_bool] if fn in (lib.base_run, lib.base_counts) else []) + [
@@ -36,7 +36,7 @@ def native():
         raise RuntimeError("native replay")
     reference = buf.raw
     results = []
-    for op in OPS * (REPEATS + 2):
+    for op in ops:
         if op != "roundtrip":
             ct.memset(buf, 0xaa, len(buf))
         before = counts()
@@ -57,7 +57,7 @@ def native():
     return reference, results
 
 
-def chrome():
+def chrome(mode, ops):
     html = ROOT / "index.html"
     html.write_text("<!doctype html><title>Offline baseline</title>")
     with sync_playwright() as pw:
@@ -66,8 +66,8 @@ def chrome():
         page = browser.new_page(offline=True)
         page.goto(html.as_uri())
         trace, results = page.evaluate(Path(__file__).with_name("chrome.js").read_text(), {
-            "wasm": base64.b64encode((ROOT / "base.wasm").read_bytes()).decode(),
-            "rows": ROWS, "save": SAVE, "total": TOTAL, "ops": OPS * (REPEATS + 2)})
+            "wasm": base64.b64encode((ROOT / f"{mode}.wasm").read_bytes()).decode(),
+            "rows": ROWS, "save": SAVE, "total": TOTAL, "ops": ops})
         browser.close()
         return base64.b64decode(trace), results
 
@@ -83,15 +83,38 @@ def report(label, results):
               "batch (allocs, bytes, copies)", counters)
 
 
-linux, native_results = native()
-report("Linux", native_results)
-wasm, chrome_results = chrome()
-report("Chrome", chrome_results)
-if len(wasm) != len(linux):
-    raise RuntimeError("incomplete comparison")
-if wasm != linux:
-    for i, (x, y) in enumerate(zip(memoryview(linux).cast("I"), memoryview(wasm).cast("I"))):
+def compare(label, reference, actual):
+    if len(actual) != TOTAL * 4:
+        raise RuntimeError(f"{label}: incomplete comparison")
+    if actual == reference:
+        return
+    for i, (x, y) in enumerate(zip(memoryview(reference).cast("I"), memoryview(actual).cast("I"))):
         if x != y:
-            raise RuntimeError(f"word {i}, row/offset {divmod(i, WIDTH)}: {x} vs {y}")
-print("Matched 3600 ticks, 16800 continuation ticks per target, trial 301,",
+            if i < ROWS:
+                where = f"tick {i // WIDTH + 1}, offset {i % WIDTH}"
+            elif i < ROWS + 11 * SAVE:
+                slot, offset = divmod(i - ROWS, SAVE)
+                tick = 300 + slot * 360 if slot < 10 else 3600
+                where = f"save {tick}, offset {offset}"
+            else:
+                where = f"trial 301, offset {i - ROWS - 11 * SAVE}"
+            raise RuntimeError(f"{label} vs Linux release at {where}: {y} vs {x}")
+
+
+# base_verify compares each continuation row to its own uninterrupted trace.
+# Equality of those complete traces gives every suffix the same reference.
+reference = None
+for mode in ("release", "dev"):
+    ops = OPS * (REPEATS + 2) if mode == "release" else ()
+    for target, run in (("Linux", native), ("Chrome", chrome)):
+        label = f"{target} {mode}"
+        print("Running", label, flush=True)
+        trace, results = run(mode, ops)
+        if reference is None:
+            reference = trace
+        compare(label, reference, trace)
+        if ops:
+            report(label, results)
+print("All four runs matched 3600 ticks, 10 checkpoints, final state,",
+      "16800 continuation ticks per run and trial 301,",
       ROWS * 4, "trace bytes,", SAVE * 4, "bytes/checkpoint")
