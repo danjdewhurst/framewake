@@ -52,10 +52,26 @@ both flights intact.
 
 The Windpost check matches the packaged maps and inputs against the
 browser module, repairs the ledge and undoes the change. The native
-check replays the seed 42 fall and verifies both repairs.
+check replays the seed 42 fall and verifies the ledge and input repairs.
 It checks the first difference, the number of changed poses and the final
 outcomes. It compares the jump image and two paused views with the reference
 images. The player must also reproduce `demo.keys` from SDL events.
+
+The builder runs `post route original.fwtm demo.keys` to make `original.fwpr`
+and `post tune original.fwpr grace 5` to make `grace.fwpr`. Verification
+regenerates both files, extracts the map and full recording and checks
+that the embedded Windpost module returns identical route bytes.
+The packaged and generated Linux players must produce identical PNGs for
+each route at boundary 52. The two routes must show different frames.
+
+For Windpost (ticks 46 and 51) and Crossing (ticks 27 and 29), the check
+compares the full JSON reports from the native tools and embedded WebAssembly
+for the walk off the ledge and the failed and successful jumps. It compares
+the final played ticks too. The native tools and the browser interfaces
+must reject the first unused tick.
+The generated Windpost tool must reproduce both route files, the same reports
+and the same rejections. The Crossing recordings must differ only in jump
+grace. Both must keep the full input sequence, even after a fall.
 
 The packaged generator creates a Firefly project and a Windpost project
 with an empty executable search path. The check compares each project with

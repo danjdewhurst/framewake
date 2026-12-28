@@ -71,13 +71,34 @@ mailbox. Move with Left and Right or A and D. Press Space to jump. Press
 P to pause or resume, R to restart or Escape to quit.
 Use `./windpost-player --help` for controls and `./post --help` for file commands.
 
+**Give the courier two more ticks to jump.** Each `.fwpr` route contains
+the map, movement rules and all recorded inputs. Both samples use the same
+map and inputs. The courier walks off the ledge at tick 46. At tick 51 the
+original three ticks of grace have expired. With five ticks of grace the
+jump succeeds. Compare the two poses at boundary 52. Press P to resume.
+
+```sh
+./windpost-player --route original.fwpr --at 52
+./windpost-player --route grace.fwpr --at 52
+./post compare original.fwpr grace.fwpr
+./post explain original.fwpr 46
+./post explain original.fwpr 51
+./post explain grace.fwpr 51
+```
+
+Add `--png` to either player command and redirect the output to a new file
+for a still without a display. In each JSON report, read `support` and
+`jump`. At tick 51 they change from `unsupported` and `none` to `grace`
+and `press`. The original falls at boundary 60. Its remaining inputs are
+still in the file, but only ticks 0 through 59 have reports.
+
 The recorded courier falls off the first island. Start paused at the last
 chance to jump. Press T, then Right and Space together. Press V to switch
 between your attempt and the recording. Comma and period step one tick
 back or forward. Z rewinds 60 ticks. R discards your attempt.
 
 ```sh
-./windpost-player --map original.fwtm --replay demo.keys --at 49 --boxes
+./windpost-player --route original.fwpr --at 49 --boxes
 ```
 
 **Extend the ledge.** On the seed 42 map, `repaired.fwtm` adds one grass
@@ -104,15 +125,19 @@ early=$(mktemp) || exit 1
 ./windpost-player --map original.fwtm --replay "$early"
 ```
 
-Both repairs deliver all six stamps at boundary 583. The original falls
+All three repairs deliver all six stamps at boundary 583. The original falls
 at boundary 60, so the comparisons stop there. The `./post` commands work
 without SDL or a display.
 
-In the separate `windpost.html` download, use **Open** to load a map
-and a recording into **Trial**. Use **Save → Map** and **Save → Recording**
-to bring the trial back to Linux. Pass both files to `./windpost-player`
-with `--map` and `--replay`. Save the whole workshop to keep both routes
-in a single HTML file.
+Open the separate `windpost.html` download. Choose **Open → Route in Trial**
+and select `grace.fwpr`. To try another rule, select **Rules** and edit a
+value. With **Trial** selected, choose **Save → Route**. Put the downloaded
+file beside the player and run `./windpost-player --route windpost-trial.fwpr`.
+Use the name your browser gave the file.
+
+**Save → Offline workshop** keeps both routes in one HTML file.
+**Map** and **Recording** omit movement rules. The player uses the default
+rules when you pass those separate files with `--map` and `--replay`.
 
 ## Crossing
 
@@ -128,9 +153,15 @@ The second can still jump for three ticks after leaving a ledge.
 ```sh
 ./crossing-player --replay fall.json
 ./crossing-player --replay harbour.json
+./wake explain fall.json 27
+./wake explain fall.json 29
+./wake explain harbour.json 29
 ./wake inspect fall.json 38
 ./wake compare fall.json harbour.json
 ```
+
+The courier walks off at tick 27. Compare `support` and `jump` at tick 29
+to see why only the second jump succeeds.
 
 Open `jump.fw.json` in the separate Framewake Studio download to see the two
 runs at boundary 38. For the file formats see [Recordings](recordings.md)

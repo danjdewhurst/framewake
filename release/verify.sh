@@ -25,7 +25,7 @@ test -z "$(ls -A "$tmp/existing")"
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
         "$package"/{climb.json,crossing-player,default.twap,demo.keys,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
-        "$package"/{gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,logbook,original.fwtm,paddle.wav} \
+        "$package"/{grace.fwpr,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,logbook,original.fwpr,original.fwtm,paddle.wav} \
         "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,thorn.png} \
         "$package"/{tidewatch-player,tidewatch.png,wake,windpost-player} |
         diff - <(tar -tzf "$package.tar.gz")
@@ -50,6 +50,7 @@ mkdir -p "$tmp/site/target"
 git archive "$commit" LICENSE studio tidewatch-web starter/web windpost/web | tar -x -C "$tmp/site"
 node --input-type=module - "$out" "$pkg" "$tmp/site/target" <<'JS'
 import assert from "node:assert/strict"
+import {spawnSync} from "node:child_process"
 import {readFileSync, writeFileSync} from "node:fs"
 import {createEngine} from "./studio/engine.mjs"
 import {createGame} from "./tidewatch-web/engine.mjs"
@@ -58,6 +59,33 @@ import {createWorkshop} from "./windpost/web/engine.mjs"
 
 const [out, pkg, target] = process.argv.slice(2)
 const harbour = JSON.parse(readFileSync(pkg + "/harbour.json"))
+const fall = JSON.parse(readFileSync(pkg + "/fall.json"))
+// The unused buttons after the fall must survive the rule edit too.
+assert.deepEqual(fall, {...harbour, rules: {...harbour.rules, grace: 0}})
+
+function checkExplanations(tool, file, explain, walk, jump, end, outcome, repaired) {
+    function native(tick) {
+        return spawnSync("./" + tool, ["explain", file, String(tick)],
+                         {cwd: pkg, encoding: "utf8", timeout: 15000})
+    }
+    function report(tick) {
+        const result = native(tick)
+        assert.equal(result.status, 0, result.stderr)
+        const step = explain(tick)
+        assert.deepEqual(step, JSON.parse(result.stdout), file + " tick " + tick)
+        return step
+    }
+    assert.equal(report(walk).walked_off, true)
+    const step = report(jump)
+    assert.deepEqual([step.support, step.jump], repaired ? ["grace", "press"] : ["unsupported", "none"])
+    assert.equal(report(end - 1).outcome, outcome)
+    const unused = native(end)
+    assert.equal(unused.status, 1)
+    assert.equal(unused.stdout, "")
+    assert.ok(unused.stderr.startsWith(tool + ":"))
+    assert.throws(() => explain(end), RangeError)
+}
+
 for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]) {
     const html = readFileSync(out + "/" + name + ".html", "utf8")
     assert(html.includes("Blood 0.0.25"))
@@ -76,6 +104,18 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         assert(game.undo())
         assert.deepEqual(Buffer.from(game.map(1)), original)
         assert.deepEqual(Buffer.from(game.map(0)), original)
+        const route = readFileSync(pkg + "/original.fwpr")
+        const grace = readFileSync(pkg + "/grace.fwpr")
+        assert(game.openRoute(route) && game.loadRoute(grace))
+        assert.deepEqual(Buffer.from(game.route(0)), route)
+        assert.deepEqual(Buffer.from(game.route(1)), grace)
+        assert.equal(game.rules(0).grace, 3)
+        assert.deepEqual(game.rules(1), {...game.rules(0), grace: 5})
+        assert.equal(game.state(1, 583).collected, 63)
+        checkExplanations("post", "original.fwpr", tick => game.explain(0, tick),
+                          46, 51, 60, "Status.Fell", false)
+        checkExplanations("post", "grace.fwpr", tick => game.explain(1, tick),
+                          46, 51, 583, "Status.Delivered", true)
         writeFileSync(target + "/windpost.wasm", wasm, {flag: "wx"})
         continue
     }
@@ -116,6 +156,11 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         const engine = await createEngine(wasm)
         assert.deepEqual(engine.demo(), harbour)
         if (name === "crossing") assert.deepEqual(JSON.parse(data("recording")), harbour)
+        const missed = engine.run(fall), rescued = engine.run(harbour)
+        checkExplanations("wake", "fall.json", tick => engine.explain(missed, tick),
+                          27, 29, 39, "Outcome.Fell", false)
+        checkExplanations("wake", "harbour.json", tick => engine.explain(rescued, tick),
+                          27, 29, 341, "Outcome.Arrived", true)
     }
 }
 JS
@@ -220,6 +265,29 @@ timeout 15 ./windpost-player --help | grep -F 'usage: windpost-player '
 timeout 15 ./post generate 42 | cmp original.fwtm -
 timeout 15 ./post paint original.fwtm 9 10 1 | cmp repaired.fwtm -
 timeout 15 ./post demo | cmp demo.keys -
+generated="$tmp/fresh route/target/post"
+for tool in ./post "$generated"; do
+    timeout 15 "$tool" route original.fwtm demo.keys | cmp original.fwpr -
+    timeout 15 "$tool" tune original.fwpr grace 5 | cmp grace.fwpr -
+done
+for route in original.fwpr grace.fwpr; do
+    timeout 15 ./post map "$route" | cmp original.fwtm -
+    timeout 15 ./post keys "$route" | cmp demo.keys -
+    end=60
+    if [[ $route == grace.fwpr ]]; then end=583; fi
+    for tick in 46 51 "$((end - 1))"; do
+        timeout 15 ./post explain "$route" "$tick" > "$tmp/report"
+        timeout 15 "$generated" explain "$route" "$tick" | cmp "$tmp/report" -
+    done
+    if timeout 15 "$generated" explain "$route" "$end" > "$tmp/unused" 2> "$tmp/error"; then
+        echo "Generated post accepted unused tick $end in $route" >&2
+        exit 1
+    else
+        test "$?" = 1
+    fi
+    test ! -s "$tmp/unused"
+    grep -q '^post:' "$tmp/error"
+done
 timeout 15 ./post frame repaired.fwtm 58 demo.keys | cmp jump.png -
 cmp "$docs/windpost.png" jump.png
 timeout 15 ./post input demo.keys 51 2 49 6 > "$tmp/early.keys"
@@ -237,6 +305,15 @@ EOF
 check_route 47 14 repaired.fwtm demo.keys
 check_route 50 11 original.fwtm demo.keys "$tmp/early.keys"
 export SDL_VIDEODRIVER=missing SDL_AUDIODRIVER=missing
+for route in original.fwpr grace.fwpr; do
+    timeout 15 ./windpost-player --route "$route" --at 52 --png > "$tmp/$route.png"
+    timeout 15 "$tmp/fresh route/target/windpost-player" --route "$route" --at 52 --png | cmp "$tmp/$route.png" -
+done
+timeout 15 ./windpost-player --map original.fwtm --replay demo.keys --at 52 --png | cmp "$tmp/original.fwpr.png" -
+if cmp -s "$tmp/original.fwpr.png" "$tmp/grace.fwpr.png"; then
+    echo "Expected different poses after the jump" >&2
+    exit 1
+fi
 timeout 15 ./windpost-player --map original.fwtm --replay demo.keys --at 47 --boxes --png | cmp "$docs/windpost-grace.png" -
 timeout 15 ./windpost-player --demo --at 52 --boxes --png | cmp "$docs/windpost-jump.png" -
 export SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
