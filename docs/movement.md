@@ -114,6 +114,9 @@ for **both** runs. Changing the width leaves the original run intact.
   `jumped` flag describe the preceding step. `overlap` is the horizontal
   distance shared with the ledge, even in midair. Check `grounded` and
   `feet_y` to distinguish a landing from a pass through the ledge.
+  `wall` and `ceiling` describe contact at the boundary, even when the
+  full step was possible. Try width 19 and press 7 at boundary 18.
+  The grace and pending jump counters stay at zero in this example.
 - `ticks[n]` describes the input (2 for Right, 6 for Right and Jump),
   starting support, jump decision and requested and resolved movement
   to boundary *n + 1*. The last pose is boundary 22. There is no tick 22.

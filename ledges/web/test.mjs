@@ -8,6 +8,12 @@ const wasm = readFileSync("target/ledges.wasm")
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
 const compare = await createLedgeTrial(wasm)
 const demo = process.argv[2] ?? "target/ledges"
+// Check both the raw bytes that cross the ABI and the browser's serialized report.
+const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
+api.__wasm_call_ctors()
+const capacity = 16384
+const address = api.blood_alloc(capacity, 16) >>> 0
+assert(address > 0)
 const first = compare(28, 12)
 const initial = JSON.stringify(first)
 assert.equal(first.first_difference, 12)
@@ -15,6 +21,11 @@ assert.equal(first.original.ticks[12].jump, "none")
 assert.equal(first.trial.ticks[12].jump, "press")
 assert.equal(first.trial.boundaries[22].grounded, true)
 assert.equal(first.trial.ticks[22], undefined)
+assert.equal(compare(19, 7).trial.boundaries[18].wall, true)
+const summary = execFileSync(demo, [], {timeout: 5000, encoding: "utf8"}).trim().split("\n")
+assert.equal(summary.length, 5)
+assert.match(summary[1], /^First difference at boundary 12 /)
+assert.match(summary[4], /matched all 23 boundaries/)
 
 for (const bad of [-1, 1.5, 7.2, 2 ** 32 + 12, 0, 29, "12", true, 12n, null, Infinity, NaN]) {
     assert.throws(() => compare(bad, 12), RangeError)
@@ -36,6 +47,9 @@ for (let press = 7; press <= 18; press++) {
     for (let width = 1; width <= 28; width++) {
         const data = compare(width, press)
         const expected = execFileSync(demo, ["--json", String(width), String(press)], {timeout: 5000})
+        const length = api.ledge_compare(width, press, address, capacity)
+        assert.equal(length, expected.length - 1)
+        assert.ok(Buffer.from(api.memory.buffer, address, length).equals(expected.subarray(0, -1)))
         assert.ok(expected.equals(Buffer.from(JSON.stringify(data) + "\n")), `Width ${width}, press ${press}`)
         assert.deepEqual(data.original, reference)
         assert.equal(data.first_difference, width <= 12 ? null : 12)

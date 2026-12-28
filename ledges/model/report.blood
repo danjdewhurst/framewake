@@ -19,7 +19,11 @@ priv struct Boundary {
     velocity: Vector
     feet_y: i32
     grounded: bool
+    wall: bool
+    ceiling: bool
     jumped: bool
+    grace: u32
+    pending: u32
     overlap: i32
 }
 
@@ -65,7 +69,9 @@ priv fn lane(run: Run, inputs: [framewake.Buttons], size: framewake.Vec2,
         let motion = pose.control.motion
         boundaries.push(Boundary {
             boundary: i, x: pose.at.x, y: pose.at.y, velocity: vector(motion.velocity)
-            feet_y: pose.at.y + size.y, grounded: motion.grounded, jumped: pose.control.jumped
+            feet_y: pose.at.y + size.y, grounded: motion.grounded
+            wall: motion.wall, ceiling: motion.ceiling, jumped: pose.control.jumped
+            grace: pose.control.grace, pending: pose.control.pending
             overlap: overlap(pose.at.x, size.x, ledge)
         })
     }
