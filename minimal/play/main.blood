@@ -24,12 +24,29 @@ priv fn save(p: motecontrols.Player) -> u8 needs { std.sys.Stdio } {
     0
 }
 
-priv fn resume(path: str, text: str) -> Option<motecontrols.Player> needs { std.sys.Fs } {
+priv fn resume(path: str, text: str) -> Option<motecontrols.Player> needs { std.sys.Fs, std.sys.Stdio } {
     let boundary: Option<u64> = try std.num.parse_u64(text)
-    let .Some(i) = boundary else { return .None }
-    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, motetape.MAX_BYTES) else { return .None }
-    let original = motetape.Tape.decode(bytes)?
-    motecontrols.Player.branch(original, i)
+    let .Some(i) = boundary else {
+        std.sys.Stdio.eprintln("expected a nonnegative boundary")
+        return .None
+    }
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, motetape.MAX_BYTES) else {
+        std.sys.Stdio.eprintln("cannot read recording (regular file, maximum ${motetape.MAX_BYTES} bytes)")
+        return .None
+    }
+    let .Some(original) = motetape.Tape.decode(bytes) else {
+        std.sys.Stdio.eprintln("invalid .mote recording")
+        return .None
+    }
+    if i > original.end() {
+        std.sys.Stdio.eprintln("recording ends at boundary ${original.end()}")
+        return .None
+    }
+    let .Some(player) = motecontrols.Player.branch(original, i) else {
+        std.sys.Stdio.eprintln("the current game cannot continue at boundary $i")
+        return .None
+    }
+    .Some(move player)
 }
 
 priv fn window(move p: motecontrols.Player, smoke: bool, output: Output) -> u8 needs { desktop.Host, std.sys.Stdio } {
@@ -113,10 +130,7 @@ pub fn main() -> u8 {
             return 2
         }
         if !branch { return window(motecontrols.Player.new(), smoke, output) }
-        let .Some(p) = resume(args[1], args[2]) else {
-            std.sys.Stdio.eprintln("cannot continue recording at this boundary")
-            return 1
-        }
+        let .Some(p) = resume(args[1], args[2]) else { return 1 }
         window(move p, smoke, output)
     }
 }

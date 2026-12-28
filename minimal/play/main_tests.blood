@@ -18,13 +18,19 @@ test "a paused retry can start anywhere before a win and preserves the source" {
         assert state.step(input) && tape.record(input, state)
     }
     let .Some(bytes) = tape.encode() else { assert false; return }
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
         std.sys.Fs.write("/flight", bytes)?
         std.sys.Fs.write("/bad", b"MOTR")?
         assert resume("/missing", "0") is .None
         assert resume("/bad", "0") is .None
         assert resume("/flight", "-1") is .None
+        assert resume("/flight", "${mote.DEMO_TICKS + 1}") is .None
         assert resume("/flight", "${mote.DEMO_TICKS}") is .None
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        let errors = std.sys.Stdio.Capture.stderr_text()?
+        for reason in ["cannot read", "invalid .mote", "nonnegative", "recording ends", "cannot continue"] {
+            assert errors.contains(reason)
+        }
         for i in [0u64, 1, mote.DEMO_TICKS - 1] {
             let .Some(p) = resume("/flight", "$i") else { assert false; return }
             assert !p.focused && p.state.tick == i

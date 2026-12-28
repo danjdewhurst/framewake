@@ -104,6 +104,24 @@ test "invalid retries never emit a partial recording" {
     }
 }
 
+test "retry accepts exactly the remaining capacity and rejects a longer suffix" {
+    let tape = motetape.Tape.new()
+    let state = mote.start()
+    for _ in 0u64..motetape.LIMIT - 1 {
+        assert state.step(mote.Input {}) && tape.record(mote.Input {}, state)
+    }
+    let .Some(bytes) = tape.encode() else { assert false; return }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("/flight", bytes)?
+        let full = evidence(["--retry", "/flight", "${tape.end()}", "still"])?
+        assert full.len() == motetape.MAX_BYTES
+        for arg in ["--retry", "/flight", "${tape.end()}", "still", "up"] { std.sys.Env.Test.push_arg(arg) }
+        assert main() == 1 && std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("retry exceeds")
+        assert std.sys.Fs.read_regular_bounded("/flight", motetape.MAX_BYTES)? == bytes
+    }
+}
+
 test "matching shared boundaries alone do not imply equality" {
     let short = motetape.Tape.new()
     let long = motetape.Tape.new()
