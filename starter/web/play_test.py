@@ -1,6 +1,8 @@
-"""Run from the workspace root after building target/firefly.html. Requires Playwright and Chrome."""
+"""Run after building firefly.html and its Wasm. Requires Node, Playwright and Chrome."""
 
 import json
+import subprocess
+import sys
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -454,6 +456,130 @@ def event_rates(page):
     page.context.close()
 
 
+def compare_rules(page, native=None):
+    # Reuse checked example reports, including the real launcher output
+    # when provided. No mock viewer or test interface in the game.
+    examples = json.loads(subprocess.check_output(
+        ["node", Path(__file__).with_name("evidence_test.mjs"), "--examples"], timeout=60))
+    data = Path(native).read_bytes() if native else json.dumps(examples["assist"]).encode()
+    assert json.loads(data) == examples["assist"]
+    box, press = page.locator, page.keyboard.press
+    dialog = box("#comparison")
+
+    # Keep a future, a branch, event settings and the exact paused frame.
+    upload(page, b'{"firefly":1,"inputs":".UDB"}')
+    expect(box("#time")).to_have_text("Tick 4 / 4")
+    press("ArrowLeft")
+    press("p")
+    ticks(page, 2)
+    press("p")
+    press("x")
+    press("e")
+    box("#filter").select_option("loss")
+    box("#stopOnHit").click()
+    before = box("#sky").evaluate("c => c.toDataURL()")
+    expect(box("#time")).to_have_text("Tick 3 / 4")
+    # A slow file read must not let game shortcuts or a second selection
+    # race the comparison. Release the actual file bytes when ready.
+    page.evaluate("""() => {
+        const read = File.prototype.arrayBuffer
+        File.prototype.arrayBuffer = function () {
+            File.prototype.arrayBuffer = read
+            return new Promise(resolve => window.finishRead = () => resolve(read.call(this)))
+        }
+    }""")
+    upload(page, data)
+    expect(box("main")).to_have_js_property("inert", True)
+    press("x")
+    press("r")
+    upload(page, b'{"firefly":1,"inputs":"UU"}')
+    expect(box("#confirm")).to_be_hidden()
+    page.evaluate("finishRead()")
+    expect(dialog).to_be_visible()
+    expect(box("#confirm")).to_be_hidden()
+    expect(box("#pairCursor")).to_have_value("138")
+    expect(box("#firstChange")).to_contain_text("after.position.y")
+    expect(box("#pairStep")).to_have_text("Tick 137 → 138")
+    expect(box("#pairInput")).to_have_text("Input · None")
+    expect(box("#baseline b")).to_have_text("Y 104 → 104")
+    expect(box("#candidate b")).to_have_text("Y 104 → 102")
+    expect(box("#prevChange")).to_be_disabled()
+    frames = box(".pair canvas").evaluate_all("cs => cs.map(c => c.toDataURL())")
+    assert frames[0] != frames[1]
+    for key in ("p", "r", "x", "e", "h", "z", "ArrowUp"):
+        press(key)
+    ticks(page, 12)
+    expect(dialog).to_be_visible()
+    expect(box("#pairCursor")).to_have_value("138")
+    press("ArrowLeft")
+    expect(box("#pairMatch")).to_have_text("Match")
+    assert len(set(box(".pair canvas").evaluate_all("cs => cs.map(c => c.toDataURL())"))) == 1
+    press("]")
+    press("]")
+    expect(box("#pairMatch")).to_have_text("Change 2 of 7")
+    press("[")
+    assert box(".pair canvas").evaluate_all("cs => cs.map(c => c.toDataURL())") == frames
+    box("#boundaries button").last.tap()
+    expect(box("#baseline p")).to_have_text("Contact · thorn 4 → Loss")
+    expect(box("#candidate p")).to_have_text("Free flight")
+    expect(box("#pairNext")).to_be_disabled()
+    expect(box("#nextChange")).to_be_disabled()
+    for w, h in [(320, 568), (390, 844), (568, 320), (740, 360), (820, 1180), (1280, 720)]:
+        page.set_viewport_size({"width": w, "height": h})
+        assert dialog.evaluate("""d => d.scrollWidth === d.clientWidth && d.scrollHeight <= d.clientHeight + 1 &&
+            [...d.querySelectorAll("button,canvas,input")].every(b => {
+                const r = b.getBoundingClientRect()
+                return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+                    b.scrollWidth <= b.clientWidth + 1
+            })"""), (w, h)
+    box("#zoomPair").tap()
+    assert box("#candidate canvas").evaluate("c => [c.width, c.height]") == [384, 216]
+    box("#pairCursor").focus()
+    press("Home")
+    expect(box("#pairStep")).to_have_text("Boundary 0")
+    press("ArrowRight")
+    expect(box("#pairStep")).to_have_text("Tick 0 → 1")
+    press("End")
+    expect(box("#pairCursor")).to_have_value("144")
+    press("Escape")
+    expect(dialog).to_be_hidden()
+    expect(box("#inspector")).to_be_visible()
+    expect(box("#filter")).to_have_value("loss")
+    expect(box("#stopOnHit")).to_have_attribute("aria-pressed", "true")
+    assert box("#sky").evaluate("c => c.toDataURL()") == before
+
+    # Neither a damaged file nor a second comparison may touch either slot.
+    examples["assist"]["baseline"][-1]["events"][0]["target"]["index"] += 1
+    upload(page, json.dumps(examples["assist"]).encode())
+    expect(box("#message")).to_contain_text("Invalid Firefly comparison")
+    expect(dialog).to_be_hidden()
+    upload(page, b" " * (8 * 1024 * 1024 + 1))
+    expect(box("#message")).to_contain_text("8 MiB")
+    upload(page, json.dumps(examples["unchanged"]).encode())
+    expect(box("#firstChange")).to_contain_text("No change")
+    expect(box("#pairCursor")).to_have_value("3")
+    expect(box("#nextChange")).to_be_disabled()
+    box("#closePair").tap()
+    upload(page, json.dumps(examples["shorter"]).encode())
+    expect(box("#pairCursor")).to_have_value("91")
+    box("#boundaries button").last.tap()
+    expect(box("#noTrial")).to_have_text("Trial ended at 144")
+    expect(box("#candidate canvas")).to_be_hidden()
+    expect(box("#pairMatch")).to_have_text("Unmatched")
+    expect(box("#pairExtent")).to_contain_text("1056 unmatched")
+    expect(box("#baseline p")).to_have_text("Win")
+    press("[")
+    expect(box("#pairCursor")).to_have_value("144")
+    expect(box("#candidate canvas")).to_be_visible()
+    expect(box("#noTrial")).to_be_hidden()
+    box("#closePair").tap()
+    expect(box("#time")).to_have_text("Tick 3 / 4")
+    assert save(page) == ".UDB"
+    press("x")
+    assert save(page) == ".UD.."
+    page.context.close()
+
+
 def realtime(page):
     page.locator("#primary").click()
     expect(page.locator("#primary")).to_have_text("Rewind", timeout=9000)
@@ -465,6 +591,7 @@ if __name__ == "__main__":
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        compare_rules(load(browser, errors, 390, 844, touch=True), sys.argv[1] if len(sys.argv) > 1 else None)
         inspect_flight(load(browser, errors))
         event_layout(load(browser, errors, 390, 844, touch=True))
         event_rates(load(browser, errors))
@@ -474,5 +601,5 @@ if __name__ == "__main__":
         touch(load(browser, errors, 390, 844, touch=True))
         realtime(load(browser, errors, controlled=False))
         assert not errors, errors
-        print("Offline flights, events, branching, file recovery, controls, touch and layout passed in Chrome", browser.version)
+        print("Offline flights, rule comparisons, events, branching, file recovery, controls, touch and layout passed in Chrome", browser.version)
         browser.close()

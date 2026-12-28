@@ -28,13 +28,14 @@ function audioOutput(game) {
     return sound
 }
 
-function player(game) {
+function player(game, wasm) {
     const context = el("sky").getContext("2d", {alpha: false})
     const image = context.createImageData(WIDTH, HEIGHT)
     const sound = audioOutput(game)
     const held = new Map()
     const primary = el("primary"), watch = el("watch"), cursor = el("cursor")
     const guide = el("guide"), confirm = el("confirm")
+    const comparison = el("comparison")
     let state = game.state(), mode = "ready", boxes = false
     let last, request, clockSource, pressed = 0
     const running = () => mode === "live" || mode === "watch"
@@ -331,18 +332,40 @@ function player(game) {
         pause()
         el("file").click()
     }
+    function comparisonFile(bytes) {
+        // Larger files can only be comparisons. Look for the marker in
+        // smaller files, leaving ordinary flight validation to Blood.
+        if (bytes.length > MAX_BYTES) return true
+        try { return Object.hasOwn(JSON.parse(new TextDecoder().decode(bytes)), "evidence") }
+        catch { return false }
+    }
     el("file").onchange = async event => {
         const file = event.target.files[0]
         event.target.value = ""
-        if (!file) return
+        if (!file || main.inert || comparison.open || guide.open || confirm.open) return
         pause()
-        if (!file.size || file.size > MAX_BYTES) return warn("Choose a flight from 1 to 65,536 bytes.")
+        const sizes = "Choose a flight up to 65,536 bytes or a comparison up to 8 MiB."
+        if (!file.size || file.size > EVIDENCE_LIMIT) return warn(sizes)
         main.inert = true
-        let bytes
-        try { bytes = new Uint8Array(await file.arrayBuffer()) }
-        catch { return warn("Unable to open this file.") }
-        finally { main.inert = false }
-        replace(bytes)
+        let bytes, view
+        try {
+            bytes = new Uint8Array(await file.arrayBuffer())
+            if (comparisonFile(bytes)) {
+                try { view = await openEvidence(wasm, bytes) }
+                catch {
+                    return warn("Invalid Firefly comparison. Your flights are unchanged." +
+                        (bytes.length > MAX_BYTES ? " Flight files cannot exceed 65,536 bytes." : ""))
+                }
+            }
+        } catch { return warn("Unable to open this file.") }
+        finally {
+            main.inert = false
+            el("open").focus({preventScroll: true})
+        }
+        if (!view) return replace(bytes)
+        message.hidden = true
+        try { showComparison(view) }
+        catch { warn("Cannot display this comparison. Your flights are unchanged.") }
     }
     el("save").onclick = () => {
         pause()
@@ -356,7 +379,7 @@ function player(game) {
     const directions = {ArrowUp: 1, KeyW: 1, ArrowDown: 2, KeyS: 2}
     window.addEventListener("keydown", event => {
         if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
-            guide.open || confirm.open || main.inert || document.hidden) return
+            guide.open || confirm.open || comparison.open || main.inert || document.hidden) return
         const key = event.code
         if (key === "Escape" && !inspector.hidden) {
             event.preventDefault()
@@ -410,7 +433,8 @@ function player(game) {
 }
 
 try {
-    player(await createGame(Uint8Array.from(atob(el("module").textContent), ch => ch.charCodeAt(0))))
+    const wasm = Uint8Array.from(atob(el("module").textContent), ch => ch.charCodeAt(0))
+    player(await createGame(wasm), wasm)
 } catch {
     message.textContent = "Cannot start Firefly. Open a complete copy in a WebAssembly browser."
 }

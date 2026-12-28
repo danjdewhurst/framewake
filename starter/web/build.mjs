@@ -14,9 +14,12 @@ const vendor = new URL("../vendor/studio/bundle.mjs", import.meta.url)
 const bundle = existsSync(vendor) ? vendor : new URL("../../studio/bundle.mjs", import.meta.url)
 const {notices, savePage} = await import(bundle)
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8")
+// The page shares the same engine module as the standalone evidence reader.
+const evidence = read("evidence.mjs").replace(/^import \{createGame\} from "\.\/engine\.mjs"\r?\n/, "")
 const parts = {
     CSS: read("player.css"),
-    SCRIPT: [read("engine.mjs"), read(new URL("effects.mjs", bundle)), read("inspector.mjs"), read("player.mjs")].join("\n"),
+    SCRIPT: [read("engine.mjs"), evidence, read(new URL("effects.mjs", bundle)),
+        read("inspector.mjs"), read("comparison.mjs"), read("player.mjs")].join("\n"),
     WASM: wasm.toString("base64"),
     NOTICES: notices
 }

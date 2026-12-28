@@ -71,6 +71,10 @@ python3 starter/retry.py --save target/trial.json starter/assist.blood.example &
 
 The original and the trial share all 144 inputs. The [new rule](starter/assist.blood.example) starts at tick 137. The first change appears at boundary 138, when the firefly rises two pixels. At boundary 144 the original has lost and the trial is still flying. The recording stops there. [Try your own rule or recording](starter/RETRY.md).
 
+In a [local browser build](starter/README.md#share-a-browser-game), choose **Open** and select `target/trial.json`. [Compare both runs](starter/README.md#compare-a-rule-in-the-browser) without replacing your flights. Press **]** to visit the next change or choose **End 144** to see the thorn contact.
+
+![The same input at tick 137 keeps the original level and lifts the trial by two pixels](docs/firefly-comparison.png)
+
 ## Play Tidewatch
 
 [Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.19.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.

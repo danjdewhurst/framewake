@@ -148,9 +148,26 @@ keeps the old flight in the other slot. Choose **Swap** to go back. With
 both slots full, a changed input replaces the active flight's remaining
 controls, even if you have swapped back to the original.
 **Save** downloads the entire active flight including its recorded future.
-Swap and save again to keep both. **Open** accepts the same JSON as
+Swap and save again to keep both. **Open** accepts the same flight JSON as
 `target/play --resume`. A failed import keeps your flights. Restarting,
-opening a valid file or reloading the page clears both old slots.
+opening a valid flight or reloading the page clears both old slots.
+
+### Compare a rule in the browser
+
+[Save a comparison](RETRY.md#save-and-inspect-one-comparison) with
+`retry.py`. In the browser game, choose **Open** and select the comparison
+JSON. The game pauses and replays both runs separately. Neither flight slot
+changes. A report that the game cannot reproduce is rejected.
+
+The viewer selects the first changed boundary, or the fork if both runs
+agree. In the example, tick 137 ends at boundary 138. The original stays
+at Y 104 while the trial rises to Y 102. Select **End 144** to see the
+thorn contact. Turn off **Close-up** to see the full frames.
+
+Drag the slider or press ← and → to step. Use **[** and **]** to visit
+the changed steps marked in gold. Grey marks show where only the original
+has a step. **Escape** closes the viewer. The page never runs the rule
+source and cannot tell which rule produced a file.
 
 ### Inspect a flight in the browser
 
@@ -383,6 +400,7 @@ Build the browser game and both native programs above first. Use Node.js
 ```sh
 node web/build_test.mjs
 node web/test.mjs target/headless target/firefly.wasm --native-sound
+node web/evidence_test.mjs
 node web/parity.mjs target/play target/firefly.wasm
 python3 web/play_test.py
 ```
@@ -391,6 +409,8 @@ The tests compare status, score and position at every boundary of four
 flights, including an empty recording. They compare tick and event reports
 with the native tool, including both sides of a branch. They also compare
 nine frames and the three effects before mixing. Chrome runs offline and
-checks touch, keyboard, replay, branching and file recovery. To check just
+checks touch, keyboard, replay, branching, rule comparisons and file recovery.
+Pass the saved assist example as `python3 web/play_test.py target/trial.json`
+to check the native output in Chrome. To check just
 the WebAssembly session, run
 `node web/test.mjs` after building the module.

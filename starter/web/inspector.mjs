@@ -40,6 +40,16 @@ function drawSweep(canvas, step, target) {
     }
 }
 
+function eventLabel(event) {
+    const labels = {contact: "Contact", pickup: "Pickup", loss: "Loss", win: "Win"}
+    return labels[event.kind] + (event.kind === "contact" ?
+        ` · ${event.target.actor.kind} ${event.target.index}` : "")
+}
+
+function inputLabel({up, down}) {
+    return up ? (down ? "Up + Down" : "Up") : down ? "Down" : "None"
+}
+
 function describeTick(report) {
     const events = report.events
     const target = events.find(e => e.kind === "contact")?.target
@@ -52,11 +62,9 @@ function describeTick(report) {
 
     const sequence = el("sequence")
     sequence.replaceChildren()
-    const labels = {contact: "Contact", pickup: "Pickup", loss: "Loss", win: "Win"}
     for (const event of events) {
         const item = document.createElement("li")
-        item.textContent = labels[event.kind] + (event.kind === "contact" ?
-            ` · ${event.target.actor.kind} ${event.target.index}` : "")
+        item.textContent = eventLabel(event)
         sequence.append(item)
     }
     sequence.hidden = !events.length
@@ -74,8 +82,7 @@ function describeTick(report) {
     }
     const pos = ({x, y}) => `(${x}, ${y})`
     const from = report.before.position, to = report.after.position
-    const {up, down} = report.input
-    fact("Input", up ? (down ? "Up + Down" : "Up") : down ? "Down" : "None")
+    fact("Input", inputLabel(report.input))
     fact("Firefly", `${pos(from)} → ${pos(to)}`, "fly")
     if (target) {
         const name = target.actor.kind === "thorn" ? "Thorn" : "Light"

@@ -1,10 +1,11 @@
-// node starter/web/evidence_test.mjs [wasm]
+// node starter/web/evidence_test.mjs [wasm [native assist.json]]
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {createGame, WIDTH, HEIGHT} from "./engine.mjs"
 import {EVIDENCE_LIMIT, openEvidence} from "./evidence.mjs"
 
-const wasm = readFileSync(process.argv[2] ?? "target/firefly.wasm")
+const examples = process.argv[2] === "--examples"
+const wasm = readFileSync(examples ? "target/firefly.wasm" : process.argv[2] ?? "target/firefly.wasm")
 const encode = value => Buffer.from(JSON.stringify(value))
 const open = data => openEvidence(wasm, encode(data))
 const game = await createGame(wasm)
@@ -50,6 +51,12 @@ assert.deepEqual(view.summary, {
 })
 assert.deepEqual(view.tick("candidate", 137), assist.candidate[137])
 assert.deepEqual(view.tick("baseline", 143), assist.baseline[143])
+if (process.argv[3]) {
+    const native = await openEvidence(wasm, readFileSync(process.argv[3]))
+    assert.deepEqual(native.summary, view.summary)
+    for (const side of ["baseline", "candidate"])
+        for (let i = 0; i < straight.length; ++i) assert.deepEqual(native.tick(side, i), view.tick(side, i))
+}
 assert.throws(() => view.summary.boundaries.pop(), TypeError)
 assert.throws(() => { view.summary.comparison.first = 0 }, TypeError)
 
@@ -146,4 +153,4 @@ for (const bytes of [
     Buffer.from(json.replace('"course":1', '"course":2,"co\\u0075rse":1'))
 ]) await assert.rejects(openEvidence(wasm, bytes))
 await openEvidence(wasm, Buffer.from(json.padEnd(EVIDENCE_LIMIT)))
-console.log("Firefly evidence replay and frame parity passed.")
+console.log(examples ? JSON.stringify({assist, shorter, unchanged}) : "Firefly evidence replay and frame parity passed.")
