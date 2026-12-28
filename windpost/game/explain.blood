@@ -1,0 +1,17 @@
+namespace windpost
+
+/// Supply the tape that produced this run, including any unused suffix.
+/// Only this tick is checked. Different inputs can produce the same movement,
+/// so agreement with the next pose cannot prove which buttons were pressed.
+pub fn Run.explain(r: Run, tape: [framewake.Buttons], tick: u64) -> Option<str> {
+    if tape.len > LIMIT || tick >= tape.len || tick >= r.end() { return .None }
+    let before = r.at(tick)?
+    if before.status != .Running { return .None }
+    let after = r.at(tick + 1)?
+    let buttons = tape[tick]
+    let trace = before.control.trace_tiles(before.at, size(), r.map(), r.rules(), buttons)?
+    if trace.next != after.control || before.at.plus(trace.next.motion.velocity) != after.at {
+        return .None
+    }
+    trace.report(tick, before.at, before.control, buttons, "${after.status}")
+}

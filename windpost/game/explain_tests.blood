@@ -1,0 +1,46 @@
+namespace windpost
+
+test "explain follows the recorded walk-off, missed jump and grace repair" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let tape = demo()
+    let .Some(run) = Run.replay(map.fork(), tape) else { assert false; return }
+    let .Some(off) = run.explain(tape, 46) else { assert false; return }
+    assert off.contains(r#""walked_off":true"#) && off.contains(r#""grace":3"#)
+    let .Some(miss) = run.explain(tape, 51) else { assert false; return }
+    assert miss.contains(r#""tick":51,"input":6"#)
+    assert miss.contains(r#""support":"unsupported","jump":"none""#)
+    assert miss.contains(r#""buffer":4"#)
+    let .Some(last) = run.explain(tape, 59) else { assert false; return }
+    assert last.contains(r#""outcome":"Status.Fell""#)
+    assert run.explain(tape, 60) is .None && run.explain(tape, 582) is .None
+
+    let rules = framewake.Movement { grace: 5, ..default_rules() }
+    let .Some(trial) = Run.replay_with(move map, tape, rules) else { assert false; return }
+    let .Some(jump) = trial.explain(tape, 51) else { assert false; return }
+    assert jump.contains(r#""support":"grace","jump":"press""#)
+    assert jump.contains(r#""resolved":{"x":2,"y":-9}"#)
+    let .Some(end) = trial.explain(tape, 582) else { assert false; return }
+    assert end.contains(r#""outcome":"Status.Delivered""#)
+    assert trial.explain(tape, 583) is .None
+}
+
+test "explain checks both recorded motion and position on a clipped tick" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let idle = framewake.Buttons {}
+    let .Some(run) = Run.start(move map) else { assert false; return }
+    assert run.explain([idle], 0) is .None
+    assert run.step(idle)
+    let .Some(json) = run.explain([idle], 0) else { assert false; return }
+    assert json.contains(r#""requested":{"x":0,"y":1},"resolved":{"x":0,"y":0}"#)
+    assert run.explain([], 0) is .None && run.explain([idle], std.u64.MAX) is .None
+    assert run.explain(Vec.filled(LIMIT + 1, idle), 0) is .None
+    assert run.explain([framewake.Buttons { right: true }], 0) is .None
+    let both = framewake.Buttons { left: true, right: true }
+    let .Some(same) = run.explain([both], 0) else { assert false; return }
+    assert same.contains(r#""input":3"#)
+    run.poses[1].control.pending = 1
+    assert run.explain([idle], 0) is .None
+    run.poses[1].control.pending = 0
+    run.poses[1].at.x += 1
+    assert run.explain([idle], 0) is .None
+}
