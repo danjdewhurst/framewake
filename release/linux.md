@@ -178,9 +178,9 @@ run ends at 39. The remaining 302 boundaries belong to the second run.
 Open `jump.fw.json` in the separate Framewake Studio download to see the two
 runs at boundary 38. Choose **Grace differs** to visit boundary 28.
 
-See [Compare game recordings](compare.md) for the fields each game checks.
-[Movement](movement.md) explains the jump. [Recordings](recordings.md)
-and [Edits](edits.md) describe the file formats. Their build instructions
+See [Compare game recordings](../docs/compare.md) for the fields each game checks.
+[Movement](../docs/movement.md) explains the jump. [Recordings](../docs/recordings.md)
+and [Edits](../docs/edits.md) describe the file formats. Their build instructions
 refer to the source tree. Here, use `./wake` and the supplied `harbour.json`.
 
 ## Export the sound of a replay

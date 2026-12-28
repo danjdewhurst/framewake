@@ -35,8 +35,13 @@ pkg=$tmp/$package
 cmp LICENSE "$pkg/LICENSE"
 commit=$(git rev-parse HEAD)
 source_url=https://github.com/danjdewhurst/framewake/blob/$commit
-{ cat release/linux.md; printf '\n[Source revision %s](%s/README.md)\n' "$commit" "$source_url"; } | cmp - "$pkg/README.md"
+{
+    sed 's|](\.\./docs/|](|g' release/linux.md
+    printf '\n[Source revision %s](%s/README.md)\n' "$commit" "$source_url"
+} | cmp - "$pkg/README.md"
 for file in compare.md edits.md movement.md recordings.md; do
+    grep -Fq "](../docs/$file)" release/linux.md
+    grep -Fq "]($file)" "$pkg/README.md"
     sed "s|](\\.\\./|]($source_url/|g" "docs/$file" | cmp - "$pkg/$file"
 done
 for file in resize-{before,after}.png; do cmp "docs/$file" "$pkg/$file"; done
@@ -342,18 +347,19 @@ timeout 15 ./post frame repaired.fwtm 58 demo.keys | cmp jump.png -
 cmp "$docs/windpost.png" jump.png
 timeout 15 ./post input demo.keys 51 2 49 6 > "$tmp/early.keys"
 check_route() {
-    local first=$1 count=$2
-    shift 2
-    timeout 15 ./post compare original.fwtm "$@" > "$tmp/comparison"
+    local first=$1 field=$2 count=$3
+    shift 3
+    timeout 15 ./post compare "$@" > "$tmp/comparison"
     diff - "$tmp/comparison" <<EOF
-Compared boundaries 0 through 60. First difference at boundary $first: Field.PositionY.
+Compared boundaries 0 through 60. First difference at boundary $first: Field.$field.
 Differing poses: $count. Last difference at boundary 60.
 Original: Status.Fell at boundary 60, stamps 0/6
 Trial: Status.Delivered at boundary 583, stamps 6/6
 EOF
 }
-check_route 47 14 repaired.fwtm demo.keys
-check_route 50 11 original.fwtm demo.keys "$tmp/early.keys"
+check_route 47 Grace 14 original.fwpr grace.fwpr
+check_route 47 PositionY 14 original.fwtm repaired.fwtm demo.keys
+check_route 50 PositionY 11 original.fwtm original.fwtm demo.keys "$tmp/early.keys"
 export SDL_VIDEODRIVER=missing SDL_AUDIODRIVER=missing
 for route in original.fwpr grace.fwpr; do
     timeout 15 ./windpost-player --route "$route" --at 52 --png > "$tmp/$route.png"

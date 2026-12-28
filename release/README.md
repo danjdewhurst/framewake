@@ -69,6 +69,8 @@ The builder runs `post route original.fwtm demo.keys` to make `original.fwpr`
 and `post tune original.fwpr grace 5` to make `grace.fwpr`. Verification
 regenerates both files, extracts the map and full recording and checks
 that the embedded Windpost module returns identical route bytes.
+The route comparison must first differ in grace at boundary 47, count
+14 changed poses through boundary 60 and report both final outcomes.
 The packaged and generated Linux players must produce identical PNGs for
 each route at boundary 52. The two routes must show different frames.
 
