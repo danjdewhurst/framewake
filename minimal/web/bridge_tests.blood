@@ -101,6 +101,10 @@ test "live export refuses an incomplete prefix and recovers on restart" {
     let bytes = Vec.filled(motetape.MAX_BYTES, 0u8)
     for _ in 0u64..motetape.LIMIT / 4 { assert advance(id, 100) }
     assert save(id, 0, mut bytes) == max_bytes().to_i32()
+    let expected = std.bytes.of_str(motetape.Tape.new().rules_json())
+    let report = Vec.filled(expected.len(), 0u8)
+    assert rules(bytes, mut report) == expected.len().to_i32()
+    assert std.bytes.cmp(report, expected) == .Equal
     assert advance(id, 0)
     bytes[0] = 99
     assert save(id, 0, mut bytes) == -2 && bytes[0] == 99
@@ -109,6 +113,26 @@ test "live export refuses an incomplete prefix and recovers on restart" {
     assert size > 0
     let .Some(tape) = motetape.Tape.decode(bytes[..size.to_u64()]) else { assert false; return }
     assert tape.end() == 0
+}
+
+test "rules preserves unknown v1 provenance and writes only complete reports" {
+    // Independently packed v1 fixture from the codec tests.
+    let bytes: Vec<u8> = [
+        77, 79, 84, 82, 1, 0, 0, 0, 64, 1, 0, 0, 180, 0, 0, 0, 3, 0, 0, 0, 1, 0, 0, 0,
+        0, 0, 63, 1, 179, 0, 1, 0, 0, 0, 0, 0, 0, 0,
+        9, 1, 0, 1, 0, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0,
+        155, 152, 35, 206
+    ]
+    let .Some(tape) = motetape.Tape.decode(bytes) else { assert false; return }
+    let json = tape.rules_json()
+    assert json.contains(r#""recorded":null"#) && json.contains(r#""equal":null"#)
+    let expected = std.bytes.of_str(json)
+    let out = Vec.filled(expected.len(), 99u8)
+    assert rules(bytes, mut out[..out.len() - 1]) == -1 && out[0] == 99
+    assert rules(bytes, mut out) == expected.len().to_i32()
+    assert std.bytes.cmp(out, expected) == .Equal
+    bytes[0] = 0
+    assert rules(bytes, mut out) == -1 && std.bytes.cmp(out, expected) == .Equal
 }
 
 test "diff validates both tapes and requires space for the entire report" {

@@ -127,6 +127,12 @@ priv fn StoredPair.report(pair: StoredPair, mut out: [u8]) -> i32 {
     write_json(pair.left.diff(pair.right).json(), mut out)
 }
 
+@export("mote_rules")
+pub fn rules(bytes: [u8], mut out: [u8]) -> i32 {
+    let .Some(tape) = motetape.Tape.decode(bytes) else { return -1 }
+    write_json(tape.rules_json(), mut out)
+}
+
 // Compare stored evidence without opening either recording in a session.
 @export("mote_diff")
 pub fn diff(left: [u8], right: [u8], mut out: [u8]) -> i32 {

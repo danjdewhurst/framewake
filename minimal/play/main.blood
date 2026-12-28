@@ -13,7 +13,7 @@ priv fn save(p: motecontrols.Player) -> u8 needs { std.sys.Stdio } {
         if p.over_limit() {
             std.sys.Stdio.eprintln("incomplete recording (maximum ${motetape.LIMIT} ticks), restart with R")
         } else {
-            std.sys.Stdio.eprintln("cannot save this run in MOTR v1")
+            std.sys.Stdio.eprintln("cannot save this run in MOTR")
         }
         return 1
     }
@@ -69,7 +69,7 @@ priv fn window(move p: motecontrols.Player, smoke: bool, output: Output) -> u8 n
             if !edge(80, held.left, next.left) || !edge(79, held.right, next.right) ||
                 !edge(26, held.up, next.up) || !edge(81, held.down, next.down) { return 1 }
             if !expected.step(next) || expected.tick != tick + 1 {
-                std.sys.Stdio.eprintln("MOTR v1 needs one tick per demo input")
+                std.sys.Stdio.eprintln("MOTR needs one tick per demo input")
                 return 1
             }
             held = next
