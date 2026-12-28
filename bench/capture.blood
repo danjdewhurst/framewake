@@ -1,0 +1,82 @@
+namespace movement.capture
+
+priv fn point(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
+/// Compare the same 36,000 ticks with a fresh batch and with live capture.
+/// Test both sides of the 256-cell threshold. Measure setup through finish
+/// and the loop alone. Compare every pose, trace, button and serialized byte
+/// outside both measurement windows.
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    let result = measure(32)
+    if result != 0 { return result }
+    measure(33)
+}
+
+priv fn measure(columns: i32) -> u8 needs { std.sys.Stdio } {
+    let n = 36000u64
+    let .Some(grid) = framewake.TileMap.new(columns, 8, point(4, 4), point(-64, -16), 0)
+        else { return 1 }
+    for x in 0i32..columns {
+        if !grid.set(point(x, 7), framewake.Tile { solid: true }) { return 1 }
+        if x % 4 < 2 && !grid.set(point(x, 5), framewake.Tile { ledge: true }) { return 1 }
+    }
+    let keys: Vec<framewake.Buttons> = Vec.with_capacity(n)
+    for i in 0u64..n {
+        let left = i % 96 >= 48
+        keys.push(framewake.Buttons { left, right: !left, jump: i % 19 == 2 })
+    }
+    let spawn = point(-48, 6)
+    let size = point(4, 6)
+    let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 5, grace: 2, buffer: 3 }
+    let .Some(reference) = framewake.MovementRecording.record(grid, spawn, size, rules, keys)
+        else { return 2 }
+    let bytes = reference.serialize()
+    let batch: Vec<u64> = Vec.with_capacity(10)
+    let live_total: Vec<u64> = Vec.with_capacity(10)
+    let steps: Vec<u64> = Vec.with_capacity(10)
+    let heaps = 0u64
+    let copies = 0u64
+    for pair in 0u64..12 {
+        for pass in 0u64..2 {
+            if pass == pair % 2 {
+                let start = std.perf.now_ns()
+                let .Some(again) = framewake.MovementRecording.record(grid, spawn, size, rules, keys)
+                    else { return 3 }
+                let elapsed = std.perf.now_ns() - start
+                if again.run() != reference.run() || again.serialize() != bytes { return 4 }
+                if pair >= 2 { batch.push(elapsed) }
+            } else {
+                let begin = std.perf.now_ns()
+                let .Some(live) = framewake.MovementRecorder.start(grid, spawn, size, rules, n)
+                    else { return 5 }
+                // Heap and copy counters apply to this thread only.
+                let allocations = std.perf.heap_allocs()
+                let buffers = std.perf.buffer_copies()
+                let start = std.perf.now_ns()
+                for key in keys {
+                    if live.step(key) is .None { return 6 }
+                }
+                let elapsed = std.perf.now_ns() - start
+                let used = std.perf.heap_allocs() - allocations
+                let copied = std.perf.buffer_copies() - buffers
+                let finished = framewake.MovementRecorder.finish(move live)
+                let total = std.perf.now_ns() - begin
+                if finished.run() != reference.run() || finished.serialize() != bytes { return 7 }
+                if pair >= 2 {
+                    heaps += used
+                    copies += copied
+                    steps.push(elapsed)
+                    live_total.push(total)
+                }
+            }
+        }
+    }
+    batch.sort()
+    steps.sort()
+    live_total.sort()
+    let batch_ns = (batch[4] + batch[5]) / (2 * n)
+    let total_ns = (live_total[4] + live_total[5]) / (2 * n)
+    let live_ns = (steps[4] + steps[5]) / (2 * n)
+    std.sys.Stdio.write_out("columns=$columns ticks=$n median ns/tick batch=$batch_ns live=$total_ns live_steps=$live_ns live_allocs=$heaps live_copies=$copies\n") ?? return 9
+    if heaps == 0 && copies == 0 { 0 } else { 10 }
+}

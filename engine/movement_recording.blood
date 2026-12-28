@@ -5,6 +5,40 @@ priv const MAX_MAP_BYTES: u64 = 36 + 3 * 65536
 /// Header, largest FWTM, spawn pose, then one input and pose per tick.
 pub const MOVEMENT_RECORDING_LIMIT: u64 = 52 + MAX_MAP_BYTES + 25 + 26 * MAX_MOVEMENT_TICKS
 
+/// A live run on a private copy of static terrain. Reserve the tick budget
+/// before play. The map, body and rules stay fixed until the run ends.
+pub struct MovementRecorder {
+    priv terrain: TileMap
+    priv writer: MovementWriter
+    priv limit: u64
+}
+
+pub fn MovementRecorder.start(map: TileMap, start: Vec2, size: Vec2, rules: Movement,
+                              limit: u64) -> Option<MovementRecorder> {
+    let writer = start_movement_run(map, start, size, rules, limit)?
+    .Some(MovementRecorder { terrain: map.fork(), writer: move writer, limit })
+}
+
+pub fn MovementRecorder.map(r: MovementRecorder) -> view TileMap { r.terrain }
+pub fn MovementRecorder.run(r: MovementRecorder) -> view MovementRun { r.writer.run }
+pub fn MovementRecorder.remaining(r: MovementRecorder) -> u64 {
+    r.limit - r.writer.run.inputs().len
+}
+
+/// Advance one simulation tick. A full recorder refuses the input without
+/// changing the world, the last pose or the saved controls.
+pub fn MovementRecorder.step(mut r: MovementRecorder, buttons: Buttons) -> Option<MovementPose> {
+    if r.remaining() == 0 { return .None }
+    advance_movement_run(mut r.writer, r.terrain, buttons)
+}
+
+/// Transfer only the accepted prefix into the recording. No replay or map copy.
+pub fn MovementRecorder.finish(move r: MovementRecorder) -> MovementRecording {
+    MovementRecording {
+        terrain: move r.terrain, body: r.writer.size, settings: r.writer.rules, history: move r.writer.run
+    }
+}
+
 pub struct MovementRecording {
     priv terrain: TileMap
     priv body: Vec2

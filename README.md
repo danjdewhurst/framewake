@@ -309,7 +309,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Digital actions](docs/actions.md) | Bind several keys to one action. Keep short taps until the next tick and track held keys across frames. |
 | [Recorded buttons](docs/buttons.md) | Move a jump, append a tick or trim a recording. Replay the edited copy and keep the original intact. |
 | [Replay comparison](docs/compare.md) | Check each shared boundary, find the first changed field and count differences even if the runs later agree. |
-| [Movement runs](docs/movement.md#compare-two-runs-on-a-tile-map) | Replay a tape on two tile maps or with different rules. Find the first field that changed and count all differing poses. |
+| [Movement runs](docs/movement.md#compare-two-runs-on-a-tile-map) | [Record a controller as you play](docs/movement.md#record-a-live-controller). Replay the same inputs on two tile maps or with different rules. Find the first field that changed and count all differing poses. |
 | [Movement recordings](docs/movement.md#keep-a-tile-movement-recording) | Verify every saved pose on a tile map. Retry the same controls with different rules and keep the original recording. |
 | [Movement traces](docs/movement.md) | Inspect one controller decision. Check the jump source, ground contact and motion before and after collisions. |
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
@@ -421,7 +421,7 @@ The goal is to make a bug in a running game easy to reproduce. If a character fa
 
 [Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. New recordings also describe the movement and lantern settings. They cannot tell us what custom code ran in the old build.
 
-Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. Move one lantern without rebuilding the game to see the lighting check on each side of the experiment. [Ledge lab](#test-a-one-pixel-landing) shows how changing a platform by one pixel changes the next jump. The engine can paint a ledge, undo the edit and save the grid. Ledge lab can also check a saved experiment and retry the same press with a different jump rule. The next step is to take this check beyond the lab’s fixed course.
+Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. Move one lantern without rebuilding the game to see the lighting check on each side of the experiment. [Ledge lab](#test-a-one-pixel-landing) shows how changing a platform by one pixel changes the next jump. The engine can paint a ledge, undo the edit and save the grid. Ledge lab can also check a saved experiment and retry the same press with a different jump rule. On your own static tile map, record one controller as you play. Inspect the saved run with `motion` and retry it with new jump rules. The next step is to inspect these runs visually.
 
 ## Contributing
 
