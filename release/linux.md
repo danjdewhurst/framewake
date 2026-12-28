@@ -90,6 +90,11 @@ download. It works offline. Switch between 12 px and 13 px at boundary
 jump. **Save map** keeps B’s collision grid. **Save JSON** keeps both
 runs. The [movement guide](../docs/movement.md) explains both steps.
 
+To reuse the map, read the [terrain file format](../docs/tile-archive.md).
+The [tile map guide](../docs/tiles.md) explains collision. Use
+[tile history](../docs/tile-history.md) to undo a brush stroke. To add art,
+choose a [sprite sheet](../docs/sheets.md) and [draw the grid](../docs/draw-tiles.md).
+
 ## Firefly
 
 Run `./firefly-player`. Steer with Up and Down or W and S. Fly through

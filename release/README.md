@@ -74,11 +74,15 @@ release/verify.sh target/downloads
 
 The check covers destination refusal, the file lists and checksums, notices,
 documentation, embedded WebAssembly, CLI smoke tests and regenerated samples.
+It follows relative links and image paths in the extracted Markdown guides.
+The target files must be present inside the package.
 It rebuilds all seven HTML files from their embedded modules and the source
 commit. It compares each complete page, including its
 startup code, styles and licence text. For Ledge lab it compares the
 embedded module with a fresh release build. All 336 width and timing
 combinations must give the same JSON in the page and the native example.
+For each of the 28 widths it also checks that the two terrain exports are
+identical.
 For Crossing, Firefly and Windpost, it checks a native WAV export against
 the matching browser effect. Both channels must include the entire final
 effect, starting on the tick that triggered it.
