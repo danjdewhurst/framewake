@@ -40,7 +40,9 @@ python3 retry.py --flight target/first.json --fork 90 game/rule.blood assist.blo
 ```
 
 Each build uses a fresh copy of the same six headless packages. Only
-`game/rule.blood` changes. The launcher keeps the recording bytes and
+`game/rule.blood` changes. The baseline uses ordinary gameplay throughout,
+even if that file already contains a trial rule. The candidate uses
+`retry_motion` from the fork onwards. The launcher keeps the recording bytes and
 validated baseline in memory and prints the baseline before running
 candidates. By default it writes no result files. A failed candidate leaves
 the other trials available. Any failure gives a nonzero exit status.
@@ -54,6 +56,11 @@ boundaries. Equal traces say nothing about hidden state or future inputs.
 Recordings and rules are limited to 65,536 bytes each. The source snapshot
 allows 256 files, 1 MiB each and 4 MiB total. Each build has 180 seconds.
 Each replay has 10 seconds. Both have a 4 MiB output limit.
+
+To inspect a native report directly, build the headless tool and run
+`target/headless --baseline target/straight.json 137`. The corresponding
+`--retry` command runs the rule compiled into that binary. Both return
+the original flight, fork, actual end and a complete array of tick reports.
 
 To check the launcher without a compiler, run `python3 -B retry_tests.py`.
 

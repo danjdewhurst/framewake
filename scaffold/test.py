@@ -231,26 +231,7 @@ class Scaffold(unittest.TestCase):
             self.assertIn(b"First difference at tick 91.", report)
             self.assertIn(b"Status.Won, score 12/12", report)
             if os.name == "posix":
-                # Run from the generated copy. It must build both rule
-                # versions from its own packages and preserve the baseline.
-                rule = project / "game/rule.blood"
-                original = rule.read_bytes()
-                command = [sys.executable, "-B", "retry.py"]
-                trial = "target/trial.json"
-                output = subprocess.check_output(
-                    [*command, "--save", trial, "assist.blood.example"],
-                    cwd=project, env=env, timeout=420)
-                evidence = json.loads((project / trial).read_bytes())
-                self.assertEqual(evidence["flight"], {"firefly": 1, "inputs": "." * 144})
-                self.assertEqual(evidence["comparison"], {
-                    "first": 138, "last": 144, "field": "after.position.y", "left": 104, "right": 102,
-                    "differing": 7, "unmatched": 0})
-                self.assertEqual(evidence["baseline"][-1]["status"], "lost")
-                self.assertEqual(evidence["candidate"][-1]["status"], "playing")
-                self.assertEqual(rule.read_bytes(), original)
-                shown = subprocess.check_output([*command, "--show", trial], cwd=project,
-                                                env={**env, "PATH": ""}, timeout=10)
-                self.assertEqual(shown, output.replace(b"assist.blood.example", b"Candidate"))
+                self.verify_retry(project, env)
 
         if shutil.which("wasm-ld") and shutil.which("node"):
             env["BLOOD_WASM_LD"] = shutil.which("wasm-ld")
@@ -268,6 +249,51 @@ class Scaffold(unittest.TestCase):
                 commands.append(["test.mjs", "--native-sound"])
             for script, *args in commands:
                 subprocess.run(["node", f"{web}/{script}", *args], cwd=project, env=env, timeout=60, check=True)
+
+    def verify_retry(self, project, env):
+        # A local edit to the candidate rule must never run in the baseline.
+        rule = project / "game/rule.blood"
+        original = rule.read_bytes()
+        assist = (project / "assist.blood.example").read_bytes()
+        command = [sys.executable, "-B", "retry.py"]
+        trial = "target/trial.json"
+        try:
+            rule.write_bytes(assist)
+            output = subprocess.check_output(
+                [*command, "--save", trial, "assist.blood.example"], cwd=project, env=env, timeout=420)
+            self.assertEqual(rule.read_bytes(), assist)
+        finally:
+            rule.write_bytes(original)
+        evidence = json.loads((project / trial).read_bytes())
+        self.assertEqual(evidence["flight"], {"firefly": 1, "inputs": "." * 144})
+        self.assertEqual(evidence["comparison"], {
+            "first": 138, "last": 144, "field": "after.position.y", "left": 104, "right": 102,
+            "differing": 7, "unmatched": 0})
+        self.assertEqual(evidence["baseline"][-1]["status"], "lost")
+        self.assertEqual(evidence["candidate"][-1]["status"], "playing")
+        shown = subprocess.check_output([*command, "--show", trial], cwd=project,
+                                        env={**env, "PATH": ""}, timeout=10)
+        self.assertEqual(shown, output.replace(b"assist.blood.example", b"Candidate"))
+
+        # An early loss must leave the rest of the original visible in the report.
+        demo = subprocess.check_output(["blood", "run", "headless.main", "--release", "--", "--demo"],
+                                       cwd=project, env=env, timeout=180)
+        (project / "target/demo.json").write_bytes(demo)
+        for speed in (0, 1):
+            (project / f"target/rule{speed}.blood").write_text(
+                "namespace game\nfn retry_motion(fly: Actor, input: Input, normal: i32) -> i32 "
+                f"{{ {speed} }}\n", encoding="utf-8")
+        result = subprocess.run([*command, "--fork", "0", "--flight", "target/demo.json",
+                                 "target/rule1.blood", "target/rule0.blood"],
+                                cwd=project, env=env, capture_output=True, timeout=630)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn(b"invalid motion or failed tick 0", result.stderr)
+        self.assertIn(b"won at boundary 1200, score 12", result.stdout)
+        self.assertNotIn(b"rule1.blood", result.stdout)
+        self.assertIn(b"lost at boundary 144, score 1", result.stdout)
+        self.assertIn(b"1056 unmatched baseline", result.stdout)
+        self.assertEqual((project / "target/demo.json").read_bytes(), demo)
+        self.assertEqual(rule.read_bytes(), original)
 
 
 if __name__ == "__main__":

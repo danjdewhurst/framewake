@@ -137,12 +137,24 @@ class Reports(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "outcome"):
             self.candidate(obj)
 
+    def test_light_can_only_be_collected_once(self):
+        target = dict(index=1, actor=actor(104, "light"), motion=vector())
+        pair = [dict(kind=k, target=target) for k in ("contact", "pickup")]
+        for second in (1, 3):
+            obj = report()
+            for tick in (1, second):
+                obj["ticks"][tick]["events"].extend(pair)
+                for later in obj["ticks"][tick:]:
+                    later["score"] += 1
+            with self.subTest(second=second), self.assertRaisesRegex(ValueError, "repeated contact"):
+                self.candidate(obj)
+
 
 class Evidence(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         self.path = self.root / "evidence.json"
         self.flight = self.root / "private-flight.json"
         self.flight.write_bytes(b' { "inputs": ".UDB", "firefly": 1 }\n')
@@ -243,6 +255,13 @@ class Evidence(unittest.TestCase):
                 self.path.unlink()
             self.assertEqual(set(self.root.iterdir()), {self.flight, self.rule})
 
+    def test_cleanup_failure_preserves_published_evidence(self):
+        err = io.StringIO()
+        with patch.object(retry.os, "unlink", side_effect=OSError("in use")), redirect_stderr(err):
+            retry.save(self.path, ".UDB", 1, self.original["ticks"], self.candidate["ticks"])
+        self.assertIn("could not remove temporary file", err.getvalue())
+        self.assertIn("lost at boundary 2", self.cli("--show", self.path))
+
     def test_failures_leave_no_evidence(self):
         initial = set(self.root.iterdir())
         self.launch(expected=1, build_error=ValueError("compile error"))
@@ -265,7 +284,7 @@ class Launcher(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
+        self.root = Path(temp.name).resolve()
         packages = ["vendor/engine", "vendor/draw", "vendor/sound", "game", "scene", "headless"]
         (self.root / "workspace.blood").write_text(
             'Workspace { toolchain: "0.0.25", members: ' + json.dumps(packages) + ' }')
@@ -295,6 +314,22 @@ class Launcher(unittest.TestCase):
             with self.subTest(script=script), self.assertRaises(error):
                 retry.run(self.root, sys.executable, "-c", script, timeout=0.5, limit=1024)
 
+    def test_linked_workspace_member(self):
+        folder = self.root / "scene"
+        folder.rename(self.root / "saved")
+        folder.symlink_to("scene", target_is_directory=True)
+        with self.assertRaises((OSError, ValueError)):
+            retry.snapshot(self.root)
+
+    def test_setup_failure_stops_child_before_wait(self):
+        with retry.selectors.DefaultSelector() as pipes, \
+                patch.object(retry.selectors, "DefaultSelector", return_value=pipes), \
+                patch.object(pipes, "register", side_effect=OSError("registration failed")), \
+                patch.object(os, "killpg", wraps=os.killpg) as kill:
+            with self.assertRaisesRegex(OSError, "registration failed"):
+                retry.run(self.root, sys.executable, "-c", "import time; time.sleep(3)")
+            kill.assert_called_once()
+
     def test_straight_default(self):
         inputs = "." * 144
         original = report(inputs, 137, loss=144)
@@ -310,6 +345,8 @@ class Launcher(unittest.TestCase):
                 retry, "run", side_effect=[encode(original["flight"]), encode(original), encode(assisted)]) as run:
             self.assertEqual(retry.retry(self.root, args), 0)
         self.assertEqual(run.call_args_list[0].args[1:], ("./retry", "--straight"))
+        self.assertEqual(run.call_args_list[1].args[1:], ("./retry", "--baseline", "flight.json", "137"))
+        self.assertEqual(run.call_args_list[2].args[1:], ("./retry", "--retry", "flight.json", "137"))
         self.assertIn("137 pre-fork traces matched", out.getvalue())
         self.assertIn("7 differing, 0 unmatched", out.getvalue())
         self.assertIn("boundary 138 (after.position.y 104 -> 102), last at 144", out.getvalue())
@@ -335,7 +372,8 @@ class Launcher(unittest.TestCase):
                 if rule == b"bad":
                     raise ValueError("compile error")
                 return b""
-            self.assertEqual(args, ("--retry", "flight.json", "1"))
+            mode = "--baseline" if rule == b"original" else "--retry"
+            self.assertEqual(args, (mode, "flight.json", "1"))
             self.assertEqual((folder / "flight.json").read_bytes(), recording)
             if rule == b"broken":
                 return b"{}"

@@ -52,7 +52,11 @@ def snapshot(project):
     packages = [vendor / p for p in ("engine", "draw", "sound")]
     packages.extend(project / p for p in ("game", "scene", "headless"))
     for folder in packages:
-        require(folder.resolve() == folder and f'"{folder.relative_to(root)}"' in manifest,
+        try:
+            resolved = folder.resolve()
+        except RuntimeError as error:  # Python <3.13 reports a symlink loop here.
+            raise ValueError(f"cannot resolve workspace member {folder}") from error
+        require(resolved == folder and f'"{folder.relative_to(root)}"' in manifest,
                 f"missing or linked workspace member {folder}")
         with os.scandir(folder) as entries:
             for entry in entries:
@@ -81,9 +85,9 @@ def run(directory, *args, timeout=10, limit=4 * 1024 * 1024):
             args, cwd=directory, env=env, start_new_session=True, stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
         out, err = bytearray(), bytearray()
-        pipes.register(process.stdout, selectors.EVENT_READ, out)
-        pipes.register(process.stderr, selectors.EVENT_READ, err)
         try:
+            pipes.register(process.stdout, selectors.EVENT_READ, out)
+            pipes.register(process.stderr, selectors.EVENT_READ, err)
             while pipes.get_map():
                 left = deadline - time.monotonic()
                 if left <= 0:
@@ -160,7 +164,7 @@ def actor(obj, kinds):
     require(all(n > 0 for n in obj["size"].values()), "invalid actor size")
 
 
-def events(records):
+def events(records, seen):
     require(isinstance(records, list) and len(records) <= 2 * TARGETS + 1, "invalid events")
     contact = None
     for index, event in enumerate(records):
@@ -176,6 +180,10 @@ def events(records):
         vector(target["motion"])
         if contact is None:
             require(kind == "contact", "missing contact")
+            # A pickup removes the light and a thorn ends the flight.
+            # Neither can appear in a second contact in this recording.
+            require(target["index"] not in seen, "repeated contact with a removed target")
+            seen.add(target["index"])
             contact = target
         else:
             response = "pickup" if contact["actor"]["kind"] == "light" else "loss"
@@ -202,6 +210,7 @@ def validate_ticks(ticks, inputs, fork, baseline=None):
     end = len(ticks)
     require(baseline is not None or end == len(inputs), "short baseline")
     score = 0
+    seen = set()
     for i, tick in enumerate(ticks):
         fields(tick, "result tick boundary input before after requested resolved score status events")
         require(tick["result"] == "ready" and number(tick["tick"]) == i
@@ -227,7 +236,7 @@ def validate_ticks(ticks, inputs, fork, baseline=None):
         require(before["size"] == after["size"] and all(
             after["position"][k] - before["position"][k] == move[k] for k in "xy"),
             f"inconsistent movement at tick {i}")
-        kinds = events(tick["events"])
+        kinds = events(tick["events"], seen)
         score += kinds.count("pickup")
         require(number(tick["score"]) == score <= LIGHTS, f"invalid score at tick {i}")
         status = "lost" if "loss" in kinds else "won" if i + 1 == FINISH else "playing"
@@ -295,7 +304,14 @@ def save(path, inputs, fork, original, candidate):
             os.fsync(stream.fileno())
         os.link(stream.name, path)
     finally:
-        os.unlink(stream.name)
+        # Cleanup must not turn a published result into an apparent failure
+        # or hide an earlier write error.
+        try:
+            os.unlink(stream.name)
+        except FileNotFoundError:
+            pass
+        except OSError as error:
+            print(f"Warning: could not remove temporary file {stream.name}: {error}", file=sys.stderr)
 
 
 def show(path):
@@ -323,7 +339,8 @@ def print_trial(label, fork, original, candidate):
 
 def replay(folder, recording, inputs, fork, baseline=None):
     (folder / "flight.json").write_bytes(recording)
-    data = run(folder, "./retry", "--retry", "flight.json", str(fork))
+    mode = "--baseline" if baseline is None else "--retry"
+    data = run(folder, "./retry", mode, "flight.json", str(fork))
     return validate(data, inputs, fork, baseline)
 
 

@@ -250,6 +250,7 @@ test "straight ends on first loss and identity retry reports every input once" {
         }
         for at in ["0", "137", "143"] {
             let actual = command(["--retry", "/flight", at.clone()])?
+            assert actual == command(["--baseline", "/flight", at.clone()])?
             assert actual == "{\"retry\":1,\"course\":1,\"flight\":$flight,\"fork\":$at,\"end\":144,\"ticks\":[$ticks]}"
         }
     }
