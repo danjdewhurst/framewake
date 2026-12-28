@@ -1,4 +1,4 @@
-"""Test both Linux player loops with deterministic 512-frame audio pulls."""
+"""Test Linux player loops with deterministic 512-frame audio pulls."""
 
 import json
 from pathlib import Path
@@ -10,7 +10,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGES = ["engine", "sound", "desktop", "draw", "starter/game", "starter/scene",
-            "starter/play", "windpost/game", "windpost/scene", "windpost/player"]
+            "starter/play", "windpost/game", "windpost/scene", "windpost/player",
+            "crossing", "player", "tools"]
 BLOCK = 3200
 
 
@@ -23,15 +24,15 @@ def build(folder):
     shutil.copyfile(ROOT / "desktop/device.c", folder / "desktop/host.c")
     (folder / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.25", members: ' + json.dumps(PACKAGES) + ' }\n')
-    for game in ("play", "postplay"):
-        subprocess.run(["blood", "build", game + ".main", "--release", "-o", game],
+    for game in ("play", "postplay", "player", "wake"):
+        subprocess.run(["blood", "build", game + ".main", "--release", "-o", game + ".bin"],
                        cwd=folder, check=True, timeout=120)
 
 
 def check(folder, game):
     def run(hz, *args, events="", **flags):
         env = {"HZ": str(hz), "EVENTS": events, **flags}
-        proc = subprocess.run(["./" + game, *args], cwd=folder, env=env,
+        proc = subprocess.run(["./" + game + ".bin", *args], cwd=folder, env=env,
                               capture_output=True, timeout=10, check=True)
         pcm = (folder / "device.pcm").read_bytes()
         stats = re.search(rb"peak (\d+) gaps (\d+) remaining (\d+)", proc.stderr)
@@ -45,20 +46,42 @@ def check(folder, game):
             assert proc.stderr.count(b"Audio queue failed") == 1
         return proc.stdout, pcm, clears
 
-    summary, reference, _ = run(60, "--demo")
-    ticks, first, total = (1200, 54, 1232) if game == "play" else (583, 51, 614)
+    args = ("--demo",)
+    if game == "player":
+        route = subprocess.check_output(["./wake.bin", "demo"], cwd=folder, timeout=10)
+        (folder / "route").write_bytes(route)
+        args = ("--replay", "route")
+    summary, reference, _ = run(60, *args)
+    ticks, first, total = {
+        "play": (1200, 54, 1232), "postplay": (583, 51, 614), "player": (341, 29, 356)
+    }[game]
     assert len(reference) == total * BLOCK
     assert not any(reference[:first*BLOCK]) and any(reference[first*BLOCK:(first+1)*BLOCK])
     assert any(reference[(ticks-1)*BLOCK:ticks*BLOCK]) and any(reference[-2*BLOCK:])
     for hz in (30, 144, 15):
-        result, pcm, _ = run(hz, "--demo")
+        result, pcm, _ = run(hz, *args)
         # At 15 Hz the first batch is three ticks. Two quiet blocks prime SDL.
         lead = 2 * BLOCK if hz == 15 else 0
         assert result == summary and pcm == bytes(lead) + reference
     for flags in ({"SILENT": "1"}, {"FAIL_WRITE": "1"}):
-        assert run(60, "--demo", **flags)[:2] == (summary, b"")
-    result, _, clears = run(60, "--demo", STALL="1")
+        assert run(60, *args, **flags)[:2] == (summary, b"")
+    result, stalled, clears = run(60, *args, STALL="1")
     assert result == summary and clears[1] == (8, 6)
+
+    if game == "player":
+        assert summary == b"Boundary 341 | Outcome.Arrived\n"
+        assert stalled == reference[:ticks*BLOCK]
+        # Pause during a jump, then lose focus after resuming. Neither
+        # transition may leak old voices into the following quiet ticks.
+        _, pcm, clears = run(60, *args, events="32:19,36:19,39:513,45:512,49:41,")
+        assert clears == [(0, 0), (32, 30), (36, 30), (39, 32), (45, 32)]
+        assert pcm == reference[:30*BLOCK] + bytes(5*BLOCK)
+        # Pause during the beacon for longer than the device timeout. A
+        # restart after resume must still play the entire route again.
+        result, pcm, clears = run(60, *args, events="343:19,540:19,541:21,")
+        assert result == summary and clears == [(0, 0), (343, 345), (540, 345), (541, 345)]
+        assert pcm == reference[:345*BLOCK] + reference
+        return
 
     # Pause mid-effect, resume, lose and regain focus, step back, then
     # resume or take over. Check every flush and that no old tail returns.
@@ -84,5 +107,5 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         build(folder)
-        for game in ("play", "postplay"):
+        for game in ("play", "postplay", "player"):
             check(folder, game)
