@@ -1,14 +1,14 @@
 namespace movement.sensors
 
 @derive(Copy, Eq, Show)
-priv enum Scene { Grid, Vertical, Outlier, Dense, Filtered, Disjoint, Layers }
+priv enum Scene { Grid, Vertical, Outlier, Dense, Staggered, Filtered, Disjoint, Layers }
 
 // Permute the crossing times and locations independently of slot order.
 // Each pair starts 2 * phase units apart and approaches at 2 units/tick.
 // Different cells stay separated for all 62 ticks.
 priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
     let filtered = scene == .Filtered || scene == .Disjoint
-    let dense = scene == .Dense || filtered || scene == .Layers
+    let dense = scene == .Dense || scene == .Staggered || filtered || scene == .Layers
     let w = framewake.World.new(n)
     let sensors: framewake.Components<framewake.Sensor> = framewake.Components.new(w)
     let ids: Vec<framewake.Entity> = []
@@ -25,6 +25,10 @@ priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
             v = framewake.Vec2 { x: 1, y: speed }
         }
         if dense { p = framewake.Vec2 {} }
+        // Positive overlap for every pair, even with different origins.
+        if scene == .Staggered {
+            p = framewake.Vec2 { x: (i % 3).to_i32(), y: (i / 3 % 3).to_i32() }
+        }
         let size = framewake.Vec2 { x: 3, y: 3 }
         if scene == .Outlier && i == n - 1 {
             p = framewake.Vec2 { x: -256, y: -256 }
@@ -42,7 +46,7 @@ priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
         if !sensors.set(w, id, framewake.Sensor { size, layer, mask }) { return 2 }
     }
     let limit = match scene {
-        .Dense => n * (n - 1) / 2,
+        .Dense | .Staggered => n * (n - 1) / 2,
         .Layers => n * (n / 32 - 1) / 2,
         .Filtered | .Disjoint => 0,
         _ => n * 2
@@ -101,11 +105,15 @@ priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
 
 pub fn main() -> u8 {
     provide { std.sys.SystemStdio } {
-        for scene in [Scene.Grid, .Vertical, .Outlier, .Dense, .Filtered, .Disjoint, .Layers] {
-            let n = if scene == .Dense { 512u64 } else { 8192u64 }
+        for scene in [Scene.Grid, .Vertical, .Outlier, .Dense, .Staggered, .Filtered, .Disjoint, .Layers] {
+            let n = if scene == .Dense || scene == .Staggered { 512u64 } else { 8192u64 }
             let status = measure(n, scene)
             if status != 0 { return status }
         }
-        measure(16, .Grid)
+        for n in [16u64, 62, 64, 128] {
+            let status = measure(n, .Grid)
+            if status != 0 { return status }
+        }
+        0
     }
 }
