@@ -37,6 +37,7 @@ test "movement run carries rising ledge contacts and consumes a buffered jump on
     for i in 0u64..inputs.len() {
         let before = poses[i]
         assert before.control.trace_tiles(before.at, size, map, rules, inputs[i]) == .Some(traces[i])
+        assert before.control.resolve_tiles(before.at, size, map, rules, inputs[i]) == .Some(traces[i].next)
         assert poses[i + 1].control == traces[i].next
         assert poses[i + 1].at == before.at.plus(traces[i].next.motion.velocity)
     }

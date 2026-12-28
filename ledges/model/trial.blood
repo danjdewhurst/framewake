@@ -95,6 +95,6 @@ pub fn Experiment.terrain(e: Experiment) -> Vec<u8> {
 pub fn Experiment.verify(e: Experiment) -> bool {
     let bytes = e.terrain()
     let .Some(grid) = framewake.TileMap.deserialize(bytes) else { return false }
-    let .Some(again) = replay(e.size, grid, e.trial.inputs()) else { return false }
+    let .Some(again) = replay(e.size, grid, e.original.inputs()) else { return false }
     again == e.trial
 }

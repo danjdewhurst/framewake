@@ -137,3 +137,11 @@ test "one stroke and its archive replay both sides of every ledge comparison" {
         }
     }
 }
+
+test "a trial from the same course must keep the original inputs" {
+    let .Some(e) = experiment(13, 12) else { assert false; return }
+    let .Some(early) = experiment(13, 11) else { assert false; return }
+    let .Some(other) = replay(e.size, e.history.map(), early.original.inputs()) else { assert false; return }
+    e.trial = move other
+    assert !e.verify()
+}

@@ -29,10 +29,10 @@ pub fn MovementRun.record(map: TileMap, start: Vec2, size: Vec2, rules: Movement
     poses.push(MovementPose { at: start, control })
     for buttons in tape {
         let at = world.position(runner)?
-        let next = control.resolve_tiles(at, size, map, rules, buttons)?
         let trace = control.trace_tiles(at, size, map, rules, buttons)?
+        let next = trace.next
         let jump: JumpSource = if !next.jumped { .None } else if buttons.jump { .Press } else { .Buffer }
-        if trace.next != next || trace.jump != jump { return .None }
+        if trace.jump != jump { return .None }
         if !world.set_velocity(runner, .Some(next.motion.velocity)) { return .None }
         world.step()
         let after = world.position(runner)?
