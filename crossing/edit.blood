@@ -81,16 +81,14 @@ priv fn apply_edit(mut doc: Document, row: [i32]) -> bool {
         else { return false }
         return valid_rules(doc.rules)
     } else if op == 8 {
-        if row.len() != 3 || index > doc.inputs.len() || index >= 36_000 || row[2] > 7 { return false }
-        let mask = row[2]
-        let buttons = framewake.Buttons {
-            left: (mask & 1) != 0, right: (mask & 2) != 0, jump: (mask & 4) != 0
-        }
-        if index == doc.inputs.len() { doc.inputs.push(buttons) }
-        else { doc.inputs[index] = buttons }
+        if row.len() != 3 || row[2] > std.u8.MAX.to_i32() { return false }
+        let .Some(buttons) = framewake.Buttons.from_mask(row[2].to_u8()) else { return false }
+        let edit = framewake.ButtonEdit.Set { tick: index, buttons }
+        return edit.apply(mut doc.inputs, 36_000)
     } else if op == 9 {
-        if row.len() != 2 || index > doc.inputs.len() { return false }
-        doc.inputs.truncate(index)
+        if row.len() != 2 { return false }
+        let edit = framewake.ButtonEdit.Truncate { boundary: index }
+        return edit.apply(mut doc.inputs, 36_000)
     } else { return false }
     true
 }
