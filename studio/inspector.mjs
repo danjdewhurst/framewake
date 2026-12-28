@@ -1,4 +1,35 @@
-function setupInspector(editor) {
+function describeMovement(step) {
+    const {before, after, input, jump, support, requested, resolved} = step
+    const ticks = n => n + (n === 1 ? " tick" : " ticks")
+    const buttons = ["Left", "Right", "Jump"].filter((_, i) => input & (1 << i))
+    const title = "Tick " + step.tick + " · " + (buttons.join(" + ") || "No input")
+    const footing = support === "ground" ? "On ground" :
+        support === "grace" ? ticks(before.grace) + " of grace" : "No ground or grace"
+    const details = []
+    if (jump === "press") details.push(footing, "Jumped on press")
+    else if (jump === "buffer") details.push(footing, "Jumped from buffer")
+    else if (input & 4) details.push(footing, "No jump")
+    else if (step.walked_off) details.push("Walked off the platform", ticks(after.grace) + " of grace")
+    else if (before.buffer && !after.buffer) details.push("Buffered press expired")
+    else if (before.grounded && !resolved.y) details.push("On ground")
+    else if (!after.grounded) {
+        details.push(support === "grace" ? footing : "Airborne")
+        if (resolved.y) details.push(resolved.y < 0 ? "Rising" : "Falling")
+    }
+    // A fast step can reach a lower platform with both endpoints grounded.
+    if (after.grounded && (!before.grounded || resolved.y > 0)) details.push("Landed")
+    for (const axis of ["x", "y"]) {
+        // The floor cancels gravity on every ordinary walking tick.
+        if (axis === "y" && before.grounded && after.grounded && requested.y > 0 && !resolved.y) continue
+        if (requested[axis] !== resolved[axis])
+            details.push(axis.toUpperCase() + " clipped from " + requested[axis] + " to " + resolved[axis] + " px")
+    }
+    let result = "Boundary " + after.boundary + " · X " + after.x + " · Y " + after.y
+    if (after.buffer) result += " · Buffered for " + ticks(after.buffer)
+    return {title, detail: details.join(" · "), result}
+}
+
+function setupInspector(editor, engine) {
     const {project, player} = editor
     const rules = [
         ["speed", "Run speed", "px/tick", "Horizontal distance per tick."],
@@ -58,6 +89,25 @@ function setupInspector(editor) {
             readonly ? "Original is locked. Select Trial to change a rule." :
             "Changes replay the same buttons from spawn. Jump grace extends the time to jump after leaving a pier."
     }
+    function explain() {
+        const {run, tick, live, playing} = player
+        const box = el("explanation")
+        if (editor.tab !== "inspect") return
+        if (live || playing) {
+            const message = live ? "Keep or discard the take to inspect a tick." : "Pause to inspect a tick."
+            if (box.textContent !== message) box.textContent = message
+        } else if (tick === run.end) {
+            box.replaceChildren(make("b", "Final boundary " + tick),
+                run.doc.inputs.length > tick ? "Remaining inputs were not played." : "No next tick.")
+        } else {
+            try {
+                const {title, detail, result} = describeMovement(engine.explain(run, tick))
+                box.replaceChildren(make("b", title), detail, make("br"), make("span", result))
+            } catch {
+                box.textContent = "Cannot explain tick " + tick + "."
+            }
+        }
+    }
     function pose() {
         const {run, tick} = player, row = run.at(tick)
         for (const [i, id] of ["px", "py", "vx", "vy"].entries()) el(id).textContent = row[i]
@@ -65,6 +115,7 @@ function setupInspector(editor) {
         status.textContent = row[6] === 2 ? "Arrived" : row[6] ? "Fell" : row[4] ? "Grounded" : "Airborne"
         status.dataset.kind = row[6] === 1 ? "fall" : row[4] ? "land" : "air"
         status.title = "Grace left " + row[10] + " · Buffered press " + row[11] + " · Wall " + !!row[9] + " · Ceiling " + !!row[8]
+        explain()
         const input = player.live ? tick - 1 : tick
         const mask = run.doc.inputs[input] ?? 0
         el("inputLabel").textContent = input < 0 ? "Ready" : input < run.end ? "Input " + input : "End of run"

@@ -1,6 +1,6 @@
 # Framewake Studio
 
-Open [the offline editor](https://github.com/danjdewhurst/framewake/releases/download/v0.8.0/framewake.html) in a browser or [build it locally](README.md#build). Studio edits Crossing levels and recordings. The file includes the Blood simulation, the renderer and a complete example. Nothing is uploaded. Save your work before closing or reloading the page.
+Open [the offline editor](../README.md#try-framewake-studio) in a browser or [build it locally](README.md#build). Studio edits Crossing levels and recordings. The file includes the Blood simulation, the renderer and a complete example. Nothing is uploaded. Save your work before closing or reloading the page.
 
 ## Find the missed jump
 
@@ -9,8 +9,16 @@ Open the project menu next to the Framewake logo and choose **Load harbour demo*
 | Choose in Compare runs | What to check |
 | --- | --- |
 | Left platform | Tick 27 ends at boundary 28. The courier is airborne. |
-| Jump pressed | Input 29 holds Right and presses Jump. The next tick will consume it. |
+| Jump pressed | Pause at boundary 29. Tick 29 uses Right and Jump in both runs. |
 | Position Y differs | At boundary 30 the original is at Y 190. The trial is at Y 177. |
+
+Choose **Jump pressed**. In **Inspector**, look below the input buttons. Select **Original**. The courier has no ground or grace, so the jump fails. The press stays buffered for three ticks. Select **Trial**. Two ticks of grace remain, so the courier jumps immediately. The position above the input is the starting position. The explanation shows where the tick ends.
+
+![Jump pressed at tick 29 with two ticks of grace left](../docs/studio-decision.png)
+
+To inspect the step off the pier, choose **Left platform** and press **←** once. To inspect the landing, enter boundary 49 in the trial. The platform shortens the fall from ten pixels to seven. Ordinary walking omits the downward pull that the floor cancels each tick.
+
+The inspector explains one played tick while paused. The final boundary has no next tick, even if the recording has unused inputs. Finish a live take before inspecting its ticks. On a [touch screen](../docs/studio-decision-touch.png), scroll down to read the explanation below the game.
 
 A tick advances the game once. Boundary 0 is the spawn. Boundary 30 shows the result of tick 29. The comparison follows world state until the first differing field. It excludes controller counters and scenery. A match covers only the interval shown. The original falls at boundary 39. The trial reaches the beacon at 341. The trial has 302 more boundaries.
 
