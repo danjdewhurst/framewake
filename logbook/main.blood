@@ -1,0 +1,177 @@
+namespace logbook
+
+priv fn help() -> str {
+    r#"Usage
+  logbook demo DISTRICT              Write a winning voyage for district 0 to 4
+  logbook inspect FILE [BOUNDARY]    Show the selected state (default last)
+  logbook frame FILE [BOUNDARY]      Write a 456x264 PNG (default last)
+  logbook branch FILE BOUNDARY ORDERS
+                                     Keep the prefix and replace all later orders
+  logbook compare A B                Find the first different board, starting at zero
+
+Files are UTF-8 voyage JSON up to 4096 bytes. Boundary zero is the start.
+Use at most 512 orders. A dot waits. N, E, S and W move one cell."#
+}
+
+priv struct Problem { message: str }
+
+priv fn load(path: str) -> tidewatch.Voyage needs { std.sys.Fs } fails { Problem } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, 4096)
+        else { fail Problem { message: "cannot read $path (regular file, maximum 4096 bytes)" } }
+    let .Ok(text) = try bytes.into_str() else { fail Problem { message: "invalid UTF-8 in $path" } }
+    let .Some(v) = tidewatch.Voyage.decode(text)
+        else { fail Problem { message: "invalid voyage in $path" } }
+    move v
+}
+
+priv fn number(text: str) -> u64 fails { Problem } {
+    let parsed: Option<u64> = try std.num.parse_u64(text)
+    let .Some(n) = parsed else { fail Problem { message: "expected a nonnegative integer" } }
+    n
+}
+
+priv fn encode(v: tidewatch.Voyage) -> str fails { Problem } {
+    let .Some(text) = v.encode() else { fail Problem { message: "invalid voyage orders" } }
+    move text
+}
+
+@derive(Copy, std.Json)
+priv struct Cell { x: i32, y: i32 }
+
+priv fn cell(p: framewake.Vec2) -> Cell { Cell { x: p.x, y: p.y } }
+
+@derive(std.Json)
+priv struct Inspection {
+    district: u64
+    orders: str
+    boundary: u64
+    state: str
+    collected: u8
+    player: Cell
+    patrols: Vec<Cell>
+}
+
+priv fn inspect(v: tidewatch.Voyage, boundary: u64) -> str fails { Problem } {
+    let .Some(b) = v.play(boundary) else { fail Problem { message: "invalid boundary $boundary" } }
+    let patrols: Vec<Cell> = Vec.with_capacity(b.patrol_count())
+    for i in 0..b.patrol_count() {
+        let .Some(p) = b.patrol(i) else { fail Problem { message: "missing patrol" } }
+        patrols.push(cell(p))
+    }
+    let state = match b.status() {
+        0 => "playing",
+        1 => "arrived",
+        2 => "captured",
+        _ => "timed_out"
+    }
+    std.json.encode(Inspection {
+        district: v.district, orders: v.orders.clone(), boundary, state
+        collected: b.collected(), player: cell(b.player()), patrols: move patrols
+    })
+}
+
+priv fn branch(v: tidewatch.Voyage, boundary: u64, suffix: str) -> str fails { Problem } {
+    let bytes: [u8] = v.orders
+    if boundary > bytes.len() { fail Problem { message: "invalid boundary $boundary" } }
+    if suffix.len() > 512 - boundary { fail Problem { message: "too many orders" } }
+    let .Ok(orders) = try std.text.from_utf8_slice(bytes[..boundary])
+        else { fail Problem { message: "invalid prefix" } }
+    orders.push(suffix)
+    encode(tidewatch.Voyage { district: v.district, orders: move orders })?
+}
+
+@derive(Copy, std.Json)
+priv struct Comparison {
+    common_through: u64
+    compared_through: u64
+    first_difference: Option<u64>
+    unmatched_a: u64
+    unmatched_b: u64
+}
+
+priv fn advance(mut b: tidewatch.Board, c: u8) -> bool {
+    let .Some(order) = tidewatch.command(c) else { return false }
+    b.turn(order)
+}
+
+priv fn compare(a: tidewatch.Voyage, b: tidewatch.Voyage) -> str fails { Problem } {
+    let .Some(left) = a.play(0) else { fail Problem { message: "invalid first voyage" } }
+    let .Some(right) = b.play(0) else { fail Problem { message: "invalid second voyage" } }
+    let x: [u8] = a.orders
+    let y: [u8] = b.orders
+    let end = if x.len() < y.len() { x.len() } else { y.len() }
+    let report = Comparison {
+        common_through: end, compared_through: end, first_difference: .None
+        unmatched_a: x.len() - end, unmatched_b: y.len() - end
+    }
+    for i in 0..(end + 1) {
+        if !left.same(right) {
+            report.compared_through = i
+            report.first_difference = .Some(i)
+            break
+        }
+        if i < end && (!advance(mut left, x[i]) || !advance(mut right, y[i])) {
+            fail Problem { message: "cannot replay voyage" }
+        }
+    }
+    std.json.encode(report)
+}
+
+priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h" || args[0] == "help") {
+        return help()
+    }
+    if args.len() == 2 && args[0] == "demo" {
+        let district = number(args[1])?
+        let .Some(orders) = tidewatch.route(district)
+            else { fail Problem { message: "expected district 0 to 4" } }
+        return encode(tidewatch.Voyage { district, orders: move orders })?
+    }
+    if (args.len() == 2 || args.len() == 3) && args[0] == "inspect" {
+        let v = load(args[1])?
+        let boundary = if args.len() == 3 { number(args[2])? } else { v.orders.len() }
+        return inspect(v, boundary)?
+    }
+    if args.len() == 4 && args[0] == "branch" {
+        return branch(load(args[1])?, number(args[2])?, args[3])?
+    }
+    if args.len() == 3 && args[0] == "compare" {
+        return compare(load(args[1])?, load(args[2])?)?
+    }
+    fail Problem { message: "invalid arguments\n${help()}" }
+}
+
+priv fn frame(v: tidewatch.Voyage, boundary: u64) -> Vec<u8> fails { Problem } {
+    let .Some(board) = v.play(boundary) else { fail Problem { message: "invalid boundary $boundary" } }
+    let bg = Vec.filled(tidewatch.PIXELS, 0u32)
+    let pixels = Vec.filled(tidewatch.PIXELS, 0u32)
+    let sheet = Vec.filled(tidewatch.ATLAS_PIXELS, 0u32)
+    let pose = Vec.filled(tidewatch.SAMPLE, 0u8)
+    if !board.harbour(mut bg) || !board.sample(mut pose) || !tidewatch.icons(mut sheet) ||
+       !tidewatch.paint(mut pixels, bg, sheet, pose, pose, 24, boundary*8) {
+        fail Problem { message: "cannot render the selected board" }
+    }
+    let .Some(png) = draw.encode_png(tidewatch.WIDTH, tidewatch.HEIGHT, pixels)
+        else { fail Problem { message: "cannot encode PNG" } }
+    move png
+}
+
+priv fn run(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if (args.len() == 2 || args.len() == 3) && args[0] == "frame" {
+        let v = load(args[1])?
+        let boundary = if args.len() == 3 { number(args[2])? } else { v.orders.len() }
+        return frame(v, boundary)?
+    }
+    let text = command(args)?
+    text.push("\n")
+    std.bytes.of_str(text)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let output = try { run(std.os.args())? } catch {
+        Problem { message } => { std.sys.Stdio.eprintln("logbook: $message"); return 1 }
+    }
+    let written = try std.sys.Stdio.write_out(output)
+    if written is .Err(_) { std.sys.Stdio.eprintln("logbook: stdout write failed"); return 2 }
+    0
+}

@@ -2,15 +2,15 @@
 
 **Run the same game at 30, 60 or 144 Hz. Get the same simulation.**
 
-Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/blood). The simulation advances 60 times per second, independently of how often the screen updates. Run it on one thread or split movement across workers.
+Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/blood). Advance the world at 60 ticks per second in a real-time game or once per turn in a puzzle. The display has its own clock. Run on one thread or split movement across workers.
 
-[Studio](#try-framewake-studio) · [Quick start](#quick-start) · [Browser](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
+[Studio](#try-framewake-studio) · [Tidewatch](#play-tidewatch) · [Quick start](#quick-start) · [Crossing](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
 > **Early development.** The engine API is experimental. The visual editor supports the Crossing platform game. The reusable Blood packages also work without a display.
 
 ## Try Framewake Studio
 
-[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.8.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
+[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.9.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
 
 1. Turn on **Ghost** to see the two actors together. Choose **Left platform** to see the first unsupported pose.
 2. Choose **Position Y differs**. Switch between **Original** and **Trial** at boundary 30. The trial has started moving up.
@@ -20,6 +20,16 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 ![The trial clears the first gap while the original falls](docs/studio.png)
 
 [Studio guide](studio/EDITOR.md) · [Build from source](studio/README.md#build) · [Edit a recording from the command line](docs/edits.md)
+
+## Play Tidewatch
+
+[Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.9.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.
+
+![The first district of Tidewatch](docs/tidewatch.png)
+
+Press ↑ twice to collect the first lantern. Press Z to undo the second move, then Space to wait instead. Open **Logbook** and choose **Swap voyages** to get back to the original route. Press Y to redo the pickup.
+
+[Play and build guide](tidewatch/README.md) · [Compare two voyages from the command line](logbook/README.md)
 
 ## Quick start
 
@@ -43,7 +53,7 @@ Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The e
 
 ## Play Crossing offline
 
-Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.8.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
+Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.9.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
 
 ![Crossing in the browser](docs/web-player.png)
 
@@ -51,7 +61,7 @@ Download [the standalone game](https://github.com/danjdewhurst/framewake/release
 
 ## Play Crossing on Linux
 
-The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.8.0/framewake-linux-x86_64.tar.gz) includes the player, the `wake` tools and example recordings. It needs Linux x86-64 and glibc 2.34 or later. The [optional player](player/README.md) also needs SDL2 2.0.18 or later in the 2.x series. Build from source with these commands.
+The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.9.0/framewake-linux-x86_64.tar.gz) includes the player, the `wake` and `logbook` tools and example recordings. It needs Linux x86-64 and glibc 2.34 or later. The [optional player](player/README.md) also needs SDL2 2.0.18 or later in the 2.x series. Build from source with these commands.
 
 ```sh
 mkdir -p target
@@ -171,8 +181,9 @@ The [benchmark](bench/main.blood) compares the production step with a serial pac
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Game systems** — Use the component, navigation and animation APIs in a second game. Compare complete game state during replay.
-- **Development tools** — Import art and sound, then try gameplay code changes without losing a recorded run. Keep edits available from the command line.
+- **Gameplay code** — Test a new movement rule against a recording. Keep a way back to the last working rule and the game state it used.
+- **Art and sound** — Replace a sprite sheet or a sound effect locally. Check the result against a saved voyage and export a standalone game.
+- **Game systems** — Extend the same repeatable simulation to moving obstacles and interactions between actors.
 
 ## Contributing
 

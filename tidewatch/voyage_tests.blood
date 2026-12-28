@@ -1,0 +1,76 @@
+namespace tidewatch
+
+test "only the five portable order bytes map to commands" {
+    assert command('.') == .Some(0)
+    assert command('N') == .Some(1)
+    assert command('E') == .Some(2)
+    assert command('S') == .Some(3)
+    assert command('W') == .Some(4)
+    for c in [0u8, ' ', 'n', '0', 255] { assert command(c) is .None }
+}
+
+test "every demo round trips and reaches the exit on its final order" {
+    for district in 0u64..5 {
+        let .Some(orders) = route(district) else { assert false; return }
+        let original = Voyage { district, orders: move orders }
+        let .Some(text) = original.encode() else { assert false; return }
+        let .Some(v) = Voyage.decode(text) else { assert false; return }
+        assert v.district == district && v.orders == original.orders
+        let last = v.orders.len()
+        let .Some(before) = v.play(last - 1) else { assert false; return }
+        let .Some(win) = v.play(last) else { assert false; return }
+        assert before.turns() == last - 1 && before.status() == 0
+        assert win.turns() == last && win.status() == 1 && win.collected() == 3
+        assert win.player() == win.exit()
+        assert v.play(last + 1) is .None && v.play(std.u64.MAX) is .None
+        v.orders.push(".")
+        assert v.play(0) is .None && v.encode() is .None
+        assert original.encode() == .Some(text)
+    }
+}
+
+test "decode rejects duplicate fields, wrong types and unsupported recordings" {
+    for text in [
+        "", "{}", "[]",
+        r#"{"tidewatch":1,"district":0}"#,
+        r#"{"tidewatch":1,"orders":""}"#,
+        r#"{"district":0,"orders":""}"#,
+        r#"{"tidewatch":1,"tidewatch":1,"district":0,"orders":""}"#,
+        r#"{"tidewatch":1,"district":0,"district":0,"orders":""}"#,
+        r#"{"tidewatch":1,"district":0,"orders":"","orders":"N"}"#,
+        r#"{"tidewatch":1,"district":0,"orders":"","ord\u0065rs":"N"}"#,
+        r#"{"tidewatch":2,"district":0,"orders":""}"#,
+        r#"{"tidewatch":1,"district":5,"orders":""}"#,
+        r#"{"tidewatch":1,"district":-1,"orders":""}"#,
+        r#"{"tidewatch":1,"district":0,"orders":[]}"#,
+        r#"{"tidewatch":1,"district":0,"orders":"NS S"}"#,
+        r#"{"tidewatch":1,"district":0,"orders":"NSS"}"#,
+        r#"{"tidewatch":1,"district":0,"orders":"N"}x"#
+    ] { assert Voyage.decode(text) is .None }
+    let unknown = Voyage { district: std.u64.MAX, orders: "" }
+    assert unknown.encode() is .None && unknown.play(0) is .None
+}
+
+test "seeking rejects an illegal suffix, including turns after capture" {
+    for orders in ["NSS", "NÉ", "Nn", "N ", "N\n", ".............................."] {
+        let v = Voyage { district: 0, orders: orders.clone() }
+        assert v.play(1) is .None && v.encode() is .None
+    }
+}
+
+test "accept 512 legal turns and 4096 bytes exactly" {
+    // Circle the central blocks ahead of the patrol until time runs out.
+    let orders = ".N"
+    for _ in 0..17 { orders.push("NNNNEEEEEEEEEEESSSSWWWWWWWWWWW") }
+    assert orders.len() == 512
+    let v = Voyage { district: 0, orders: move orders }
+    let .Some(b) = v.play(512) else { assert false; return }
+    assert b.status() == 3
+    let .Some(text) = v.encode() else { assert false; return }
+    while text.len() < 4096 { text.push(" ") }
+    assert Voyage.decode(text) is .Some
+    text.push(" ")
+    assert Voyage.decode(text) is .None
+    v.orders.push(".")
+    assert v.play(0) is .None && v.encode() is .None
+}
