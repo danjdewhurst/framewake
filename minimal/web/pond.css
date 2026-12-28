@@ -230,6 +230,55 @@ body:has(#recorder[open]) { overflow: hidden }
 #runTitle { margin: 0; font-size: clamp(1.2rem, 4vw, 1.5rem); letter-spacing: -.02em }
 #runTitle svg { width: 25px; height: 22px }
 #explain { margin-left: auto; color: #a5f6df; border-color: #648a91 }
+#ruleInfo {
+    margin: 0 0 14px;
+    border: 1px solid #625080;
+    background: #211a40;
+    border-radius: 10px;
+    font-size: .9rem;
+    min-width: 0;
+}
+#ruleInfo summary {
+    user-select: none;
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-height: 42px;
+    padding: 7px 13px;
+    font-weight: 650;
+    color: #eddefd;
+    cursor: pointer;
+    border-radius: 9px;
+}
+#ruleInfo summary::-webkit-details-marker { display: none }
+#ruleInfo summary::before {
+    content: "";
+    width: 7px;
+    height: 7px;
+    flex: none;
+    border: solid #96eed7;
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+}
+#ruleInfo[open] summary::before { transform: translateY(-2px) rotate(45deg) }
+#ruleInfo summary:hover { background: #322656 }
+#ruleInfo summary:focus-visible { outline: 2px solid #96eed7; outline-offset: 2px }
+#ruleDelta { margin-left: auto; color: #c6b9e0; text-align: right; font-weight: 500 }
+#ruleInfo table { width: 100%; table-layout: fixed; border-collapse: collapse; text-align: right }
+#ruleInfo th, #ruleInfo td { padding: 5px 13px; overflow-wrap: anywhere; border-top: 1px solid #41335c }
+#ruleInfo th:first-child { text-align: left }
+#ruleInfo th { font-weight: 500; color: #d4c7eb }
+#ruleInfo thead th:last-child { color: #9df6da }
+#ruleInfo .different { color: #ffdb87; font-weight: 700 }
+#ruleInfo tr.different { background: #543150 }
+#ruleInfo tr.different th { color: inherit; font-weight: inherit }
+#ruleInfo p { padding: 9px 13px 12px; margin: 0; color: #d2c7e7; font-size: .85rem }
+@media (max-width: 440px), (min-width: 660px) and (max-height: 520px) {
+    #ruleInfo { font-size: .81rem }
+    #ruleInfo th, #ruleInfo td { padding: 5px 6px }
+    #ruleInfo summary { gap: 7px; padding-inline: 9px }
+    #ruleInfo p { padding: 8px; font-size: .79rem }
+}
 #details {
     background: #1e183b;
     border: 1px solid #544376;
@@ -438,8 +487,10 @@ body:has(#recorder[open]) { overflow: hidden }
         padding: 12px 16px;
     }
     #comparison { display: contents }
+    #ruleInfo { grid-column: 1; margin: 0 }
     .runHead, #runBusy, #runError, .fileBar, .finding, .seek, .boundary, .launch { grid-column: 1; margin: 0 }
-    .lanes, #details { grid-column: 2; grid-row: 1 / span 5; gap: 12px }
+    .lanes, #details { grid-column: 2; grid-row: 1 / span 6; gap: 12px }
+    #ruleInfo[open] ~ :is(.lanes, #details) { align-self: start }
     #details { padding: 10px; font-size: .86rem }
     #checks, #checks th, #motion, #incoming { font-size: .8rem }
     .outcomes { margin-block: 8px }
@@ -448,7 +499,7 @@ body:has(#recorder[open]) { overflow: hidden }
     #recorder #explain { padding-inline: 6px }
     .runHead { gap: 5px }
     #runTitle svg { display: none }
-    .scope { grid-column: 2; grid-row: 6; margin: 0 }
+    .scope { grid-column: 2; grid-row: 7; margin: 0 }
     #recorder button { padding-inline: 8px; font-size: .85rem }
     #recorder #jump { max-width: 80px; line-height: 1.15 }
     .finding { font-size: .9rem }

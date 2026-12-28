@@ -128,11 +128,21 @@ test "rules preserves unknown v1 provenance and writes only complete reports" {
     assert json.contains(r#""recorded":null"#) && json.contains(r#""equal":null"#)
     let expected = std.bytes.of_str(json)
     let out = Vec.filled(expected.len(), 99u8)
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let summary = Vec.filled(18, 0u64)
+    assert active_rules(id, mut out) == -1 && out[0] == 99
+    assert open(id, bytes, mut summary)
+    assert active_rules(id, mut out[..out.len() - 1]) == -1 && out[0] == 99
     assert rules(bytes, mut out[..out.len() - 1]) == -1 && out[0] == 99
     assert rules(bytes, mut out) == expected.len().to_i32()
     assert std.bytes.cmp(out, expected) == .Equal
     bytes[0] = 0
     assert rules(bytes, mut out) == -1 && std.bytes.cmp(out, expected) == .Equal
+    assert !open(id, bytes, mut summary)
+    out[0] = 99
+    assert active_rules(id, mut out) == expected.len().to_i32()
+    assert std.bytes.cmp(out, expected) == .Equal
 }
 
 test "diff validates both tapes and requires space for the entire report" {

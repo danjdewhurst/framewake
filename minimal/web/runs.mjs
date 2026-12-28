@@ -171,10 +171,40 @@ function setupRuns(game, pause, refresh) {
             problem(e)
         }
     }
+    // Prepare the report without replacing the pair. A failed import must
+    // leave even an expanded settings table tied to the previous flight.
+    function settings() {
+        const {recorded, current, equal} = game.activeRules()
+        const rows = document.createElement("tbody")
+        const changes = []
+        function row(label, saved, now) {
+            const tr = rows.insertRow()
+            const th = document.createElement("th")
+            th.scope = "row"
+            th.textContent = label
+            tr.append(th)
+            tr.insertCell().textContent = recorded ? saved : "—"
+            tr.insertCell().textContent = now
+            if (recorded && saved !== now) {
+                tr.className = "different"
+                changes.push(label)
+            }
+        }
+        row("Speed", recorded?.speed, current.speed)
+        row("Edge inset", recorded?.inset, current.inset)
+        row("Light limit²", recorded?.threshold_squared, current.threshold_squared)
+        const centre = p => p ? `(${p.x}, ${p.y})` : "Absent"
+        current.lamps.forEach((p, i) => row("Lantern " + (i + 1), centre(recorded?.lamps[i]), centre(p)))
+        const summary = equal === null ? "Not recorded" : equal ? "All match" :
+            changes.length === 1 ? changes[0] + " differs" : changes.length + " differences"
+        return {rows, summary, changed: equal === false}
+    }
+
     function review(bytes, filename) {
         const candidate = game.open(bytes)
-        let pair
+        let pair, rules
         try {
+            rules = settings()
             pair = prepare(candidate.first ?? (candidate.unmatched_original ?
                 candidate.compared_through + 1 : candidate.original_end))
         } catch (e) {
@@ -192,6 +222,11 @@ function setupRuns(game, pause, refresh) {
         }
         source = bytes
         report = candidate
+        const info = byId("ruleInfo")
+        info.open = false
+        info.querySelector("tbody").replaceWith(rules.rows)
+        byId("ruleDelta").textContent = rules.summary
+        byId("ruleDelta").classList.toggle("different", rules.changed)
         imported = filename || ""
         live.setAttribute("aria-pressed", !imported)
         byId("original").querySelector("h3").textContent = imported ? "Original" : "Live run"

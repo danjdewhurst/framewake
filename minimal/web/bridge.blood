@@ -133,6 +133,16 @@ pub fn rules(bytes: [u8], mut out: [u8]) -> i32 {
     write_json(tape.rules_json(), mut out)
 }
 
+// The flight log already validated and retained this recording in open.
+// Use it directly instead of allocating and decoding up to 36,000 ticks twice.
+@export("mote_active_rules")
+pub fn active_rules(id: u64, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    let .Some(c) = s.comparison else { return -1 }
+    write_json(c.original.rules_json(), mut out)
+}
+
 // Compare stored evidence without opening either recording in a session.
 @export("mote_diff")
 pub fn diff(left: [u8], right: [u8], mut out: [u8]) -> i32 {
