@@ -1,56 +1,12 @@
 namespace wake
 
-@derive(Copy, std.Json)
-priv struct MotionBoundary {
-    boundary: u64
-    x: i32
-    y: i32
-    grounded: bool
-    grace: u32
-    buffer: u32
-}
-
-priv fn motion_boundary(boundary: u64, sample: crossing.Sample) -> MotionBoundary {
-    MotionBoundary {
-        boundary, x: sample.position.x, y: sample.position.y
-        grounded: sample.controller.motion.grounded
-        grace: sample.controller.grace, buffer: sample.controller.pending
-    }
-}
-
-@derive(Copy, std.Json)
-priv struct Displacement { x: i32, y: i32 }
-
-@derive(std.Json)
-priv struct TickReport {
-    tick: u64
-    input: u8
-    before: MotionBoundary
-    support: str
-    jump: str
-    requested: Displacement
-    resolved: Displacement
-    walked_off: bool
-    after: MotionBoundary
-    outcome: str
-}
-
 priv fn explain(doc: crossing.Document, text: str) -> str fails { Problem } {
     let parsed: Option<u64> = try std.num.parse_u64(text)
     let .Some(tick) = parsed else { fail Problem { message: "expected a nonnegative integer tick" } }
     let .Some(step) = doc.explain(tick) else { fail Problem { message: "no played tick $tick" } }
-    let support = match step.trace.support {
-        .Ground => "ground", .Grace => "grace", .Unsupported => "unsupported"
+    let .Some(json) = step.trace.report(tick, step.before.position, step.before.controller,
+                                        step.after.buttons, "${step.after.outcome}") else {
+        fail Problem { message: "no played tick $tick" }
     }
-    let jump = match step.trace.jump {
-        .None => "none", .Press => "press", .Buffer => "buffer"
-    }
-    let requested = step.trace.requested
-    let resolved = step.after.controller.motion.velocity
-    std.json.encode(TickReport {
-        tick, input: step.after.buttons.mask(), before: motion_boundary(tick, step.before)
-        support, jump, requested: Displacement { x: requested.x, y: requested.y }
-        resolved: Displacement { x: resolved.x, y: resolved.y }, walked_off: step.trace.walked_off
-        after: motion_boundary(tick + 1, step.after), outcome: "${step.after.outcome}"
-    })
+    json
 }

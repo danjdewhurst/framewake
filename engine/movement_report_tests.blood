@@ -1,0 +1,66 @@
+namespace framewake
+
+test "movement report preserves raw input and a buffered landing through a clipped tile jump" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(3, 5, size, Vec2 {}, 0) else { assert false; return }
+    for cell in [xy(1, 4), xy(1, 0), xy(2, 1)] {
+        assert map.set(cell, Tile { solid: true })
+    }
+    let rules = Movement { speed: 1, gravity: 2, jump_speed: 5, buffer: 3 }
+    let pos = xy(1, 2)
+    let .Some(c) = Controller.start_tiles(pos, size, map) else { assert false; return }
+    let press = Buttons { left: true, right: true, jump: true }
+    let .Some(land) = c.trace_tiles(pos, size, map, rules, press) else { assert false; return }
+    let .Some(first) = land.report(0, pos, c, press, "playing") else { assert false; return }
+    let a = std.json.decode<TickReport>(first)?
+    assert a.tick == 0 && a.input == 7 && a.support == "unsupported" && a.jump == "none"
+    assert a.before.boundary == 0 && !a.before.grounded && a.before.buffer == 0
+    assert a.after.boundary == 1 && a.after.grounded && a.after.buffer == 3
+    assert a.before.y == 2 && a.requested.y == 2 && a.resolved.y == 1 && a.after.y == 3
+    let floor = xy(1, 3)
+    let idle = Buttons {}
+    let .Some(up) = land.next.trace_tiles(floor, size, map, rules, idle) else { assert false; return }
+    let .Some(second) = up.report(1, floor, land.next, idle, "playing") else { assert false; return }
+    let b = std.json.decode<TickReport>(second)?
+    assert b.input == 0 && b.support == "ground" && b.jump == "buffer" && !b.walked_off
+    assert b.before.buffer == 3 && b.after.buffer == 0 && !b.after.grounded
+    assert !b.before.ceiling && !b.before.wall && b.after.ceiling && b.after.wall
+    assert b.requested.y == -5 && b.resolved.y == -2 && b.after.y == 1
+}
+
+test "movement report shows solid walk-off, grace consumption and escaped outcome" {
+    let size = xy(1, 1)
+    let pos = Vec2 {}
+    let floor: Vec<Solid> = [block(0, 1, 1, 1)]
+    let rules = Movement { speed: 1, gravity: 1, jump_speed: 3, grace: 2 }
+    let right = Buttons { right: true }
+    let .Some(c) = Controller.start(pos, size, floor) else { assert false; return }
+    let .Some(off) = c.trace(pos, size, floor, rules, right) else { assert false; return }
+    let .Some(first) = off.report(7, pos, c, right, "") else { assert false; return }
+    let a = std.json.decode<TickReport>(first)?
+    assert a.walked_off && a.before.grace == 0 && a.after.grace == 2 && a.after.wall
+    assert a.before.x == 0 && a.requested.x == 1 && a.resolved.x == 1 && a.after.x == 1
+    let at = xy(1, 1)
+    let press = Buttons { jump: true }
+    let .Some(up) = off.next.trace(at, size, floor, rules, press) else { assert false; return }
+    let outcome = "quoted \"result\"\\line\nnext\tfield"
+    let .Some(second) = up.report(8, at, off.next, press, outcome) else { assert false; return }
+    let b = std.json.decode<TickReport>(second)?
+    assert b.support == "grace" && b.jump == "press" && b.outcome == outcome
+    assert b.before.wall && !b.after.wall && b.before.grace == 2 && b.after.grace == 0
+}
+
+test "movement report accepts the last tick and rejects a boundary without a successor" {
+    let pos = xy(std.i32.MIN + 1, std.i32.MAX - 1)
+    let size = xy(1, 1)
+    let rules = Movement { speed: 3, gravity: 3, jump_speed: 1, buffer: std.u32.MAX }
+    let input = Buttons { left: true, jump: true }
+    let .Some(c) = Controller.start(pos, size, []) else { assert false; return }
+    let .Some(step) = c.trace(pos, size, [], rules, input) else { assert false; return }
+    assert step.report(std.u64.MAX, pos, c, input, "") is .None
+    let .Some(json) = step.report(std.u64.MAX - 1, pos, c, input, "") else { assert false; return }
+    let report = std.json.decode<TickReport>(json)?
+    assert report.tick == std.u64.MAX - 1 && report.after.boundary == std.u64.MAX
+    assert report.after.x == std.i32.MIN && report.after.y == std.i32.MAX
+    assert report.resolved.x == -1 && report.resolved.y == 1 && report.after.buffer == std.u32.MAX
+}

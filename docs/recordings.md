@@ -58,9 +58,15 @@ target/wake explain target/fall.json 29
 
 On tick 27 the character walks off the pier. On tick 29 both recordings have input 6 (right and jump). In the harbour recording, two grace ticks remain. The controller accepts the press and moves up 10 pixels. With grace set to zero, the character moves down 3 pixels and the press stays buffered for 3 ticks.
 
-- `tick` selects the raw `input` mask. `before` and `after` give the boundary number, position (`x`, `y`), `grounded` flag and remaining `grace` and `buffer` ticks.
+- `tick` selects the raw `input` mask. `before` and `after` give the boundary number, position (`x`, `y`), contact flags (`grounded`, `wall`, `ceiling`) and remaining `grace` and `buffer` ticks.
 - `support` is `ground`, `grace` or `unsupported` at the start of the tick. `jump` identifies the accepted source (`press` or `buffer`) or `none` if no jump fired. A fresh press takes priority.
 - `requested` and `resolved` give the X and Y displacement in pixels before and after collision handling. `walked_off` means ground contact ended without a jump. `outcome` is the result at the new boundary, using the same names as `inspect`.
+
+Contacts describe the pose at each boundary. A wall can be on either side. For example, tick 27 ends beside the pier with `wall` true even though the character moved the full requested distance.
+
+To produce the same JSON for solids or tiles, call `trace.report(tick, at, before, buttons, outcome)` on the result of `Controller.trace` or `Controller.trace_tiles`. Pass the starting position and controller, the exact buttons used for that tick and the game's outcome string at the next boundary. The formatter adds the resolved velocity to the starting position with `Vec2.plus`. It returns `None` at `u64.MAX` because the next boundary would overflow.
+
+For a recording, use the rules and terrain that applied to that tick. Check that the next controller and position match the recorded boundary before reporting it. The formatter cannot verify that history. Only call it for inspected ticks. Ordinary movement does not build JSON.
 
 The command replays the document with its own rules and leaves it unchanged. The tick that ends play is valid. The last boundary has no outgoing tick, even when unused inputs remain. For example, `wake explain target/fall.json 38` reports `Outcome.Fell`. Tick 39 fails with status 1 and empty standard output.
 

@@ -19,6 +19,8 @@ wake inspect "$tmp/fall.json" >"$tmp/report"
 grep -Fq 'Outcome.Fell' "$tmp/report"
 
 wake explain "$scene" 27 >"$tmp/report"
+grep -Fq '"before":{"boundary":27,"x":129,"y":184,"grounded":true,"wall":false,"ceiling":false' "$tmp/report"
+grep -Fq '"after":{"boundary":28,"x":132,"y":185,"grounded":false,"wall":true,"ceiling":false' "$tmp/report"
 grep -Fq '"walked_off":true' "$tmp/report"
 wake explain "$scene" 29 >"$tmp/report"
 grep -Fq '"support":"grace","jump":"press"' "$tmp/report"
@@ -39,6 +41,9 @@ reject_explanation() {
 reject_explanation "$tmp/fall.json" 39
 reject_explanation "$scene" 341
 reject_explanation "$scene" -1
+reject_explanation "$scene" 18446744073709551615
+printf '%s\n' '{' >"$tmp/broken.json"
+reject_explanation "$tmp/broken.json" 0
 reject_explanation "$scene" 18446744073709551616
 reject_explanation "$scene"
 
