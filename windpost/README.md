@@ -58,11 +58,55 @@ in memory.
   A seed fixes the map for this version of the generator. Save the map to
   keep it across changes to generation.
 - `demo` writes 583 control samples. Both `inspect MAP BOUNDARY [INPUTS]` and
-  `compare ORIGINAL TRIAL [INPUTS]` use these samples when you omit the last
-  argument. `inspect` rejects boundaries after the run ends.
-- `paint MAP X Y FRAME` uses zero-based cell coordinates. Frame 0 clears a
+  `compare ORIGINAL TRIAL [INPUTS [TRIAL_INPUTS]]` default to these samples.
+  Give `compare` one input file to use it on both maps, or one per map.
+  `inspect` rejects boundaries after the run ends.
+- `paint MAP X Y FRAME ...` uses zero-based cell coordinates. Frame 0 clears a
   cell. Frames 1 to 4 are solid grass, flowering grass, soil and rock.
-  Frame 5 is a passable stamp. A valid map need not have a solution.
+  Frame 5 is a passable stamp. Pass up to 1,200 triples in one stroke.
+  Each coordinate and frame must be valid. The final map must pass the
+  game rules. A valid map need not have a solution.
+
+## Change the controls
+
+Keep the map unchanged. Move the first jump from tick 51 to tick 49 on a
+copy of the recording. Tick 49 is the last tick of grace on this ledge.
+
+```sh
+target/post input "$route/route.keys" 51 2 49 6 > "$route/early.keys"
+target/post compare "$route/original.fwtm" "$route/original.fwtm" "$route/route.keys" "$route/early.keys"
+target/post inspect "$route/original.fwtm" 50 "$route/early.keys"
+```
+
+The recordings first differ at boundary 50. Eleven poses differ through
+boundary 60. The new recording delivers all six stamps at boundary 583.
+`input INPUTS TICK MASK ...` changes up to 1,800 samples in order. The
+last write to a tick wins. A tick must already exist in the file.
+
+To [record a new ending](game/take.blood), supply held buttons from a
+running boundary. The first 49 ticks stay intact. Hold Right and Jump for
+three ticks. Release Jump and keep moving right for three more ticks.
+
+```sh
+printf '666222\n' > "$route/held"
+target/post take "$route/original.fwtm" 49 "$route/route.keys" "$route/held" > "$route/take.keys"
+target/post inspect "$route/original.fwtm" 55 "$route/take.keys"
+```
+
+`take MAP BOUNDARY INPUTS HELD` uses the same digit format for both files.
+In `HELD`, add 4 while the jump button is down. The recorder starts with
+all buttons up and writes one press per rising edge. The six samples
+above become `622222`. The output ends at boundary 55. An empty held
+file trims the recording to the chosen boundary. Extra held samples
+after a terminal pose cause the command to fail.
+
+The [workshop](game/workshop.blood) keeps the original map, inputs and
+poses. A paint stroke or a map import updates the trial and replays its
+inputs. Undo and redo move through the map edits using the latest trial
+recording. Replacing that recording leaves the map history intact. The
+history holds 8,192 cell writes. An import counts only changed cells.
+A stroke with no net change preserves redo. If an edit is invalid or too
+large, both runs and their history stay intact.
 
 ## Save a frame or sound
 
