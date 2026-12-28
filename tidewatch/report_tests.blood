@@ -1,0 +1,31 @@
+namespace tidewatch
+
+test "explanation distinguishes missing and overflowing traces and allows reuse" {
+    let v = Voyage { district: 0, orders: "NN" }
+    let trace = Trace.new(1)
+    assert v.explain(0, mut trace) is .Ready
+    assert v.explain(1, mut trace) is .Overflow
+    assert trace.turn() is .None && trace.events().len() == 0
+    assert v.explain(0, mut trace) is .Ready
+    assert v.explain(2, mut trace) is .Missing
+    let invalid = Voyage { district: 0, orders: "NSS" }
+    assert invalid.explain(0, mut trace) is .Missing
+    assert trace.turn() is .None && trace.events().len() == 0
+    assert v.orders == "NN"
+}
+
+test "version one reports a capture before pursuit with a stationary patrol" {
+    let v = Voyage { district: 0, orders: "................N" }
+    let trace = Trace.new(EVENT_LIMIT)
+    let .Ready { json } = v.explain(16, mut trace) else { assert false; return }
+    let report = std.json.decode<Report>(json)?
+    assert report.version == 1 && report.turn == 16 && report.order == "N"
+    assert report.state == "captured" && !report.pursuit
+    assert report.events.len() == 1
+    let .Patrol { index, before, applied, after, capture } = report.events[0]
+        else { assert false; return }
+    assert index == 0 && capture == "at_start"
+    assert before.x == report.after.x && before.y == report.after.y
+    assert applied.x == 0 && applied.y == 0
+    assert before.x == after.x && before.y == after.y
+}

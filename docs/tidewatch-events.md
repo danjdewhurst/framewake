@@ -1,5 +1,58 @@
 # Inspect a Tidewatch turn
 
+## Explain a recorded order
+
+Build [Logbook](../logbook/README.md) and the [WebAssembly game](../tidewatch/README.md#build-from-source)
+from the same checkout. From the repository root, run the following commands
+with a new output path.
+
+```sh
+target/logbook demo 1 > target/salt-lock.json
+target/logbook explain target/salt-lock.json 11
+```
+
+On the object returned by `createGame(wasm)`, pass the same UTF-8 file
+bytes as a `Uint8Array`. To query a voyage already in memory, use its saved
+bytes.
+
+```js
+const bytes = game.save(game.demo(1))
+const report = game.explain(bytes, 11)
+```
+
+Turn 11 is the twelfth order. It takes the skiff from boundary 11 to 12.
+The CLI requires decimal digits. JavaScript requires an integer number.
+Both validate the entire voyage, including later orders, before returning
+a report. Neither query selects a board or edits the recording.
+
+### Report version 1
+
+Blood serializes one JSON object. Logbook adds a newline. JavaScript returns
+the parsed object. Check `version` before interpreting the fields.
+
+* `version` is 1. `district` and `turn` are zero-based. `order` is one of
+  `.`, `N`, `E`, `S` or `W`.
+* `before` and `after` are skiff positions. `requested` and `applied` are
+  displacements. All four use integer `{x, y}` cells. East increases x.
+  South increases y. Legal orders apply the full request, including a
+  zero displacement for a wait.
+* `pursuit` says whether patrols can move. `lanterns` and `state` describe
+  the result. States are `playing`, `arrived`, `captured` and `timed_out`.
+* `events` preserves trace order. Each object has a single key. `Pickup`
+  contains `at` and the new `lanterns` count. `GateOpened` contains `at`.
+  `Patrol` contains `index`, `before`, `applied`, `after` and `capture`
+  (`none`, `at_start` or `after_motion`). `Exit` contains the boolean
+  `admitted`. Timeout is the JSON string `"TimedOut"`.
+
+Invalid files, unsupported voyage versions, missing orders and overflow
+produce no report. Logbook writes a diagnostic to stderr and exits with
+status 1. JavaScript throws, including for an unknown report version.
+The `tw_explain` export returns the JSON byte count or a negative code.
+It returns −1 for an invalid voyage, −2 for a missing order and −3 for
+trace or output overflow. On failure it leaves the output buffer untouched.
+
+## Inspect the Blood trace
+
 Create `Trace.new(EVENT_LIMIT)` once. Call `board.turn_traced(command, mut trace)`
 to play one order, or `voyage.inspect(turn, mut trace)` to inspect an existing
 order. Inspection uses a temporary board and validates the entire voyage,

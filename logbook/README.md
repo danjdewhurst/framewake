@@ -10,6 +10,7 @@ blood build logbook.main --release -o target/logbook
 voyages=$(mktemp -d target/voyages.XXXXXXXX) || exit 1
 target/logbook demo 0 > "$voyages/original.json"
 target/logbook inspect "$voyages/original.json" 2
+target/logbook explain "$voyages/original.json" 1
 target/logbook frame "$voyages/original.json" 2 > "$voyages/lantern.png"
 target/logbook branch "$voyages/original.json" 2 . > "$voyages/trial.json"
 target/logbook compare "$voyages/original.json" "$voyages/trial.json"
@@ -26,6 +27,10 @@ The decoder ignores extra fields and rejects duplicate required keys.
 Boundary zero is the starting board. Inspect shows the board after the
 selected number of orders (default last) and includes the full order string.
 Branch keeps that many orders and replaces the rest. Pass `''` to truncate.
+
+Explain shows what happened during one [recorded order](../docs/tidewatch-events.md).
+Turn 1 takes the skiff from boundary 1 to boundary 2. A voyage with two
+orders has turns 0 and 1. There is no turn 2.
 
 Compare checks cells, game state and World at every boundary from zero
 through the first difference or the end of the shorter voyage.
