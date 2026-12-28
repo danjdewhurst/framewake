@@ -27,9 +27,9 @@ Discard the output of any failed command.
 mkdir -p target
 blood build post.main --release -o target/post
 route=$(mktemp -d)
-target/post generate 42 > "$route/original.fwtm"
-target/post demo > "$route/demo.keys"
-target/post paint "$route/original.fwtm" 9 10 1 > "$route/trial.fwtm"
+target/post generate 42 > "${route:?}/original.fwtm"
+target/post demo > "${route:?}/demo.keys"
+target/post paint "$route/original.fwtm" 9 10 1 > "${route:?}/trial.fwtm"
 target/post compare "$route/original.fwtm" "$route/trial.fwtm" "$route/demo.keys"
 target/post inspect "$route/trial.fwtm" 52 "$route/demo.keys"
 ```
