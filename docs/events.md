@@ -62,15 +62,33 @@ Filters select `Any` event, any `Contact`, a contact with a `Thorn` or
 `Light`, or a `Pickup`, `Loss` or `Win`. The result contains the entire
 matching step. A small limit applies only to the selected tick.
 
-Each query allocates a fresh game and scratch trace and replays at most
-1,200 inputs. It checks the recorded firefly position after every replayed
-step through the search interval. A mismatch returns `Missing`. This
-check covers position only. The game reconstructs events from the current
-rules. Neither cursor, flight nor save data changes. Reuse the result
-between redraws and query again after edits or a swap.
+Queries use a temporary game and scratch trace. They leave the live game,
+both cursors and both recordings unchanged. The active future remains
+searchable after a rewind. Query again after edits or a swap.
+
+Inspection and forward search validate the checkpoint at or before the
+start against the course, its expected boundary and the recorded position.
+They replay up to 119 inputs to reach the start. At boundary 120, for
+example, the firefly must be where input 119 left it. The first input
+replayed is 120. Inspection includes the
+selected step. Forward search stops after the first match or at the end.
+Previous search replays from boundary zero through the input just before
+the supplied boundary, retaining the last match.
+
+Every replayed step must produce the recorded firefly position, including
+steps after a previous match. A failed restore, failed step or position
+mismatch clears the result and returns `Missing`. The query does not
+replay inputs before its starting checkpoint or compare later checkpoints
+as it crosses them. A valid checkpoint does not prove its input history.
+Different controls can produce the same position. Scores, contacts and
+other evidence are reconstructed under the current rules without a saved
+trace to compare against.
 
 `EVENT_LIMIT` reserves two records per possible non-player slot and one
 for the finish. A smaller limit can help test overflow. The live tick
 uses reserved storage. Run `blood test starter/game --engine native --release`
-from the repository root to check both flights at every boundary, including
-the zero-allocation and zero-buffer-copy budget on the simulation thread.
+from the repository root. The tests compare every `Tick` field and the
+ordered events (including targets) from inspection with uninterrupted
+tracing from zero for all 1,200 demo inputs and all 144 straight inputs.
+Both paths use the same game rules. The zero-allocation and zero-buffer-copy
+budget covers live stepping on the simulation thread only.

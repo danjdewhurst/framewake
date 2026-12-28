@@ -120,31 +120,29 @@ priv fn Trace.matches(t: Trace, filter: Option<EventFilter>) -> bool {
     false
 }
 
-// Replay once in chronological order. Check every position the session
-// retained, including the prefix before the requested interval.
+// Restore checks positions from the checkpoint to start. Previous searches
+// start at zero so a stale step after a match still invalidates the result.
 priv fn replay_events(s: Session, start: u64, end: u64, filter: Option<EventFilter>,
                       last: bool, mut trace: Trace) -> TraceResult {
     trace.clear()
     if start >= end || end > s.end() { return .Missing }
     let .Some(g) = Game.new() else { return .Missing }
-    for tick in 0u64..start {
-        let sample = s.inputs[tick]
-        if advance(mut g, sample.input) != .Some(sample.after) { return .Missing }
-    }
+    if !restore_into(s.active, start, mut g) { return .Missing }
+    let inputs = s.active.inputs()
     // An unrelated tick must not exhaust the caller's limit.
     let scratch = Trace.new(EVENT_LIMIT)
     let result = TraceResult.Missing
     for tick in start..end {
-        let sample = s.inputs[tick]
+        let sample = inputs[tick]
         let state = g.step_traced(sample.input, mut scratch)
-        let .Some(detail) = scratch.tick() else { trace.clear(); return state }
+        let .Some(detail) = scratch.detail else { trace.clear(); return state }
         if detail.after.position != sample.after { trace.clear(); return .Missing }
         if !scratch.matches(filter) { continue }
         trace.clear()
         if scratch.records.len() > trace.limit {
             result = .Overflow
         } else {
-            trace.detail = .Some(move detail)
+            trace.detail = .Some(detail.clone())
             for record in scratch.events() { trace.records.push(record) }
             result = .Ready
         }

@@ -130,20 +130,93 @@ test "the sweep reports the upper thorn even though the final boxes only touch" 
     assert thorn.size.y == 36 && detail.status == .Lost
 }
 
-test "an empty recording or a stale position cannot publish earlier evidence" {
+test "inspection matches uninterrupted trace through the win and the edited loss" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let expected = Trace.new(EVENT_LIMIT)
+    let actual = Trace.new(EVENT_LIMIT)
+    for straight in [false, true] {
+        if straight {
+            assert s.seek(90)
+            for _ in 90u64..144 { assert s.step(Input {}) }
+        }
+        let .Some(g) = Game.new() else { assert false; return }
+        let end = if straight { 144u64 } else { FINISH }
+        for tick in 0u64..end {
+            let input = if straight { Input {} } else { demo(tick) }
+            assert g.step_traced(input, mut expected) == .Ready
+            assert s.inspect(tick, mut actual) == .Ready
+            assert actual.tick() == expected.tick() && actual.events() == expected.events()
+        }
+        assert s.current().same(g)
+    }
+}
+
+test "a stale first input in a checkpoint window invalidates the selected tick and suffix" {
     let .Some(s) = Session.new() else { assert false; return }
     let trace = Trace.new(EVENT_LIMIT)
     assert s.inspect(0, mut trace) == .Missing
     assert s.next_event(0, .Any, mut trace) == .Missing
-    for _ in 0u64..60 { assert s.step(Input {}) }
-    assert s.inspect(54, mut trace) == .Ready
-    s.inputs[55].after.y += 1
-    assert s.previous_event(60, .Any, mut trace) == .Missing
+    for _ in 0u64..121 { assert s.step(Input {}) }
+    let stale = Sample { input: Input {}, after: framewake.Vec2 {} }
+    assert s.active.record(120, stale) { _ => assert false }
+    for _ in 121u64..144 { assert s.step(Input {}) }
+    assert s.previous_event(120, .Any, mut trace) == .Ready
+    assert s.previous_event(121, .Any, mut trace) == .Missing
     check_empty(trace)
-    assert s.inspect(54, mut trace) == .Ready
-    assert s.inspect(56, mut trace) == .Missing
+    assert s.inspect(119, mut trace) == .Ready
+    assert s.inspect(120, mut trace) == .Missing
     check_empty(trace)
-    assert s.inspect(55, mut trace) == .Missing
+    assert s.inspect(143, mut trace) == .Missing
+    assert s.next_event(120, .Loss, mut trace) == .Missing
+    assert s.next_event(121, .Loss, mut trace) == .Missing
+    check_empty(trace)
+}
+
+test "inspection and forward search skip stale positions before the checkpoint" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0u64..119 { assert s.step(Input {}) }
+    let stale = Sample { input: Input {}, after: framewake.Vec2 {} }
+    assert s.active.record(118, stale) { _ => assert false }
+    for _ in 119u64..144 { assert s.step(Input {}) }
+    let trace = Trace.new(EVENT_LIMIT)
+    assert s.inspect(119, mut trace) == .Missing
+    assert s.inspect(120, mut trace) == .Ready
+    assert s.next_event(120, .Loss, mut trace) == .Ready
+    assert s.previous_event(144, .Loss, mut trace) == .Missing
+    check_empty(trace)
+    assert s.active.record(143, stale) { _ => assert false }
+    assert s.next_event(120, .Loss, mut trace) == .Missing
+    check_empty(trace)
+}
+
+test "inspection checks the ghost at the starting checkpoint even with no prefix" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0u64..120 { assert s.step(Input {}) }
+    let wrong = Sample { input: Input {}, after: framewake.Vec2 {} }
+    assert s.active.record(119, wrong) { _ => }
+    for _ in 120u64..144 { assert s.step(Input {}) }
+    let trace = Trace.new(EVENT_LIMIT)
+    assert s.inspect(54, mut trace) == .Ready
+    assert s.inspect(120, mut trace) == .Missing
+    check_empty(trace)
+    assert s.next_event(120, .Thorn, mut trace) == .Missing
+    assert s.inspect(143, mut trace) == .Missing
+    check_empty(trace)
+    assert s.current().ticks() == 144 && s.current().status() == .Lost
+}
+
+test "an invalid checkpoint blocks only queries that restore it" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0u64..120 { assert s.step(Input {}) }
+    let sample = s.active.inputs()[119]
+    assert s.active.record(119, sample) { slot => slot.score = LIGHTS + 1 }
+    for _ in 120u64..144 { assert s.step(Input {}) }
+    let trace = Trace.new(EVENT_LIMIT)
+    assert s.previous_event(144, .Loss, mut trace) == .Ready
+    assert s.inspect(120, mut trace) == .Missing
+    check_empty(trace)
+    assert s.next_event(119, .Loss, mut trace) == .Ready
+    assert s.next_event(120, .Loss, mut trace) == .Missing
     check_empty(trace)
 }
 
