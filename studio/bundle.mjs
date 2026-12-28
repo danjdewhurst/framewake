@@ -1,12 +1,20 @@
 import {
-    closeSync, constants, copyFileSync, existsSync, lstatSync, mkdtempSync, openSync, readFileSync,
-    readSync, realpathSync, renameSync, rmSync, writeFileSync
+    accessSync, closeSync, constants, copyFileSync, lstatSync, mkdtempSync, openSync, readFileSync,
+    readSync, realpathSync, renameSync, rmSync, statSync, writeFileSync
 } from "node:fs"
 import {dirname, join, delimiter, sep} from "node:path"
 
-const compiler = process.env.PATH.split(delimiter).map(dir => join(dir, "blood")).find(existsSync)
+// Match executable lookup. Stale files and directories must not supply notices.
+const compiler = process.env.PATH.split(delimiter).map(dir => (dir || ".") + sep + "blood").find(path => {
+    try {
+        accessSync(path, constants.X_OK)
+        return statSync(path).isFile()
+    } catch {
+        return false
+    }
+})
 if (!compiler) throw new Error("Add the Blood 0.0.25 compiler to PATH to bundle its notices.")
-const lib = dirname(realpathSync(compiler))
+const lib = dirname(realpathSync.native(compiler))
 const licenses = ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"]
 const license = readFileSync(new URL("../LICENSE", import.meta.url), "utf8")
 export const notices = "Framewake\n" + license + "\nBlood 0.0.25\n" +
