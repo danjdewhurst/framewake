@@ -18,3 +18,44 @@ test "equal motion cannot hide an incorrect recorded input" {
     assert recorded(tape, plain, 0, both)
     assert !recorded(tape, plain, 0, game.Input {})
 }
+
+test "statistics use the middle pair and nearest rank" {
+    let times: Vec<u64> = []
+    assert summarize(mut times) is .None
+    for i in 0u64..20 { times.push(40-2*i) }
+    let .Some(stats) = summarize(mut times) else { assert false; return }
+    assert stats.count == 20 && stats.mean == 21 && stats.median == 21
+    assert stats.p95 == 38 && stats.worst == 40
+    times.push(0)
+    let .Some(odd) = summarize(mut times) else { assert false; return }
+    assert odd.median == 20 && odd.p95 == 38
+}
+
+test "checkpoint samples include the last tick of each flight" {
+    let times: Vec<u64> = []
+    for i in 0u64..(RUNS * game.FINISH) { times.push(i+1) }
+    let ordinary: Vec<u64> = []
+    let checkpoints: Vec<u64> = []
+    split_ticks(times.view_of(), mut ordinary, mut checkpoints)
+    assert checkpoints.len() == 30 && ordinary.len() == 3570
+    for i in 0u64..30 { assert checkpoints[i] == (i+1)*120 }
+    assert ordinary[119] == 121 && ordinary[3569] == 3599
+}
+
+test "a missing final recording fails even after the last ordinary tick" {
+    let .Some(s) = game.Session.new() else { assert false; return }
+    assert !verify_flight(mut s)
+    for tick in 0u64..(game.FINISH-1) { assert s.step(game.demo(tick)) }
+    assert !verify_flight(mut s)
+    assert s.step(game.demo(game.FINISH-1))
+    assert verify_flight(mut s)
+}
+
+test "a different first boundary fails even when the flight rejoins and wins" {
+    let .Some(s) = game.Session.new() else { assert false; return }
+    assert s.step(game.Input { up: true }) && s.step(game.Input { down: true })
+    for tick in 2u64..game.FINISH { assert s.step(game.demo(tick)) }
+    let .Some(demo) = game.Session.demo() else { assert false; return }
+    assert s.current().same(demo.current())
+    assert !verify_flight(mut s)
+}

@@ -13,18 +13,50 @@ priv fn Samples.new() -> Samples {
     Samples { times: Vec.with_capacity(RUNS * game.FINISH) }
 }
 
-priv fn Samples.report(mut s: Samples, label: str) -> bool needs { std.sys.Stdio } {
-    let n = s.times.len()
-    if n != RUNS * game.FINISH { return false }
-    // Checkpoints occur less often than one tick in twenty. Include
-    // them in the mean even when they fall above the 95th percentile.
+@derive(Copy)
+priv struct Stats {
+    count: u64
+    mean: u64
+    median: u64
+    p95: u64
+    worst: u64
+}
+
+priv fn summarize(mut times: Vec<u64>) -> Option<Stats> {
+    let n = times.len()
+    if n == 0 { return .None }
     let total = 0u64
-    for elapsed in s.times { total += elapsed }
-    s.times.sort()
-    let median = (s.times[n/2-1] + s.times[n/2]) / 2
-    let p95 = s.times[(95*n+99)/100-1]
-    let worst = s.times[n-1]
-    std.sys.Stdio.write_out("$label samples=$n mean=${total/n} median=$median p95=$p95 max=$worst heap_allocs=${s.allocations} heap_bytes=${s.bytes} buffer_copies=${s.copies}\n") ?? return false
+    for elapsed in times { total += elapsed }
+    times.sort()
+    .Some(Stats {
+        count: n, mean: total/n, median: (times[(n-1)/2] + times[n/2]) / 2
+        p95: times[(95*n+99)/100-1], worst: times[n-1]
+    })
+}
+
+priv fn Stats.line(s: Stats) -> str {
+    "samples=${s.count} mean=${s.mean} median=${s.median} p95=${s.p95} max=${s.worst}"
+}
+
+// Classify by the resulting boundary before sorting destroys tick order.
+priv fn split_ticks(times: [u64], mut ordinary: Vec<u64>, mut checkpoints: Vec<u64>) {
+    for i in 0u64..times.len() {
+        let boundary = i % game.FINISH + 1
+        if boundary % framewake.REPLAY_INTERVAL == 0 { checkpoints.push(times[i]) }
+        else { ordinary.push(times[i]) }
+    }
+}
+
+priv fn Samples.report(mut s: Samples, label: str) -> bool needs { std.sys.Stdio } {
+    if s.times.len() != RUNS * game.FINISH { return false }
+    let ordinary: Vec<u64> = []
+    let checkpoints: Vec<u64> = []
+    split_ticks(s.times.view_of(), mut ordinary, mut checkpoints)
+    let .Some(all) = summarize(mut s.times) else { return false }
+    let .Some(normal) = summarize(mut ordinary) else { return false }
+    let .Some(saved) = summarize(mut checkpoints) else { return false }
+    std.sys.Stdio.write_out("$label ${all.line()} heap_allocs=${s.allocations} heap_bytes=${s.bytes} buffer_copies=${s.copies}\n") ?? return false
+    std.sys.Stdio.write_out("  ordinary ${normal.line()}\n  checkpoint ${saved.line()}\n") ?? return false
     s.allocations == 0 && s.bytes == 0 && s.copies == 0
 }
 
@@ -46,6 +78,19 @@ priv fn fingerprint(mut pixels: [u32]) -> Option<u64> {
 
 priv fn recorded(s: game.Session, plain: game.Game, tick: u64, input: game.Input) -> bool {
     s.end() == tick+1 && s.input(tick) == .Some(input) && plain.same(s.current())
+}
+
+// Exact seeks load the saved checkpoint and check its ghost. Between
+// checkpoints, seek checks the recorded position after each replayed input.
+priv fn verify_flight(mut s: game.Session) -> bool {
+    let .Some(reference) = game.Game.new() else { return false }
+    if !s.seek(0) || !reference.same(s.current()) { return false }
+    for tick in 0u64..game.FINISH {
+        let input = game.demo(tick)
+        if !reference.step(input) || !s.seek(tick+1) || !reference.same(s.current()) { return false }
+        if s.input(tick) != .Some(input) { return false }
+    }
+    s.end() == game.FINISH
 }
 
 priv fn fly(pass: u64, mut samples: [Samples], mut frames: [u64]) -> bool needs { std.sys.Stdio } {
@@ -92,7 +137,8 @@ priv fn fly(pass: u64, mut samples: [Samples], mut frames: [u64]) -> bool needs 
         }
         if pass == 0 { frames[tick] = hash ?? return false }
     }
-    plain.status() == .Won && plain.score() == game.LIGHTS && frames[0] != frames[game.FINISH-1]
+    plain.status() == .Won && plain.score() == game.LIGHTS && frames[0] != frames[game.FINISH-1] &&
+        verify_flight(mut tape) && verify_flight(mut screen)
 }
 
 fn flight() -> u8 needs { std.sys.Stdio } {
@@ -104,7 +150,7 @@ fn flight() -> u8 needs { std.sys.Stdio } {
             return 1
         }
     }
-    std.sys.Stdio.write_out("Firefly Won ${game.LIGHTS}/${game.LIGHTS} ticks=${game.FINISH} boundaries=0..${game.FINISH} ${game.WIDTH}x${game.HEIGHT} final_frame=${frames[game.FINISH-1]}\n") ?? return 2
+    std.sys.Stdio.write_out("Firefly Won ${game.LIGHTS}/${game.LIGHTS} ticks=${game.FINISH} verified_sessions=2/pass boundaries=0..${game.FINISH} ${game.WIDTH}x${game.HEIGHT} final_frame=${frames[game.FINISH-1]}\n") ?? return 2
     std.sys.Stdio.write_out("warmup=1 flights=$RUNS elapsed ns per tick or frame | calling thread totals (budget zero)\n") ?? return 2
     let plain = samples[0].report("Game.step")
     let tape = samples[1].report("Session.step")
