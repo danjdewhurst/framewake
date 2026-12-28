@@ -32,6 +32,7 @@ const route = (file) =>
 const read = (file) => git('show', ref + ':' + file)
 const md = new MarkdownIt()
 const escape = md.utils.escapeHtml
+const images = new Set(files.filter((name) => /^docs\/.*\.(png|svg)$/.test(name)))
 
 // Keep guides and images local. Source links must open the same version on GitHub.
 function render(markdown, file = 'README.md') {
@@ -55,6 +56,9 @@ function render(markdown, file = 'README.md') {
       if (/^(?:[a-z]+:|#|\/\/)/i.test(local)) continue
       const { pathname, hash } = new URL(local, 'https://local/' + file)
       const path = pathname.slice(1)
+      // Experiment guides keep their captures beside the source. Include
+      // only referenced PNGs from this tag, for both links and inline images.
+      if (path.startsWith('experiments/') && path.endsWith('.png') && files.includes(path)) images.add(path)
       const url = docs.includes(path) ? route(path) : /\.(png|svg)$/.test(path) ? pathname : source(path)
       child.attrSet(attr, url + hash)
     }
@@ -69,7 +73,6 @@ function write(path, data) {
   mkdirSync(dirname(target), { recursive: true })
   writeFileSync(target, data)
 }
-for (const file of files.filter((name) => /^docs\/.*\.(png|svg)$/.test(name))) write(file, read(file))
 for (const file of ['style.css', 'wake.svg', 'cube.svg']) copyFileSync(file, 'dist/' + file)
 const font = 'node_modules/@fontsource-variable/inter/'
 copyFileSync(font + 'files/inter-latin-wght-normal.woff2', 'dist/inter.woff2')
@@ -180,4 +183,5 @@ page(
 <ul>${[...downloads].map((name) => `<li><a href="${download(name)}">${escape(name)}</a></li>`).join('')}</ul>
 ${render(release.body || '')}</article>`,
 )
+for (const file of images) write(file, read(file))
 console.log(`Built ${docs.length} guides for ${tag}`)
