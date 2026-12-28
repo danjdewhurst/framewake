@@ -19,6 +19,8 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 
 Choose **Jump pressed** and switch between runs. The inspector shows why the same press at tick 29 fails in **Original** and works in **Trial**. It also shows the position after that tick.
 
+In the [current source build](studio/README.md#build), choose **Grace differs** to go back to boundary 28. The trial has three ticks of grace left. Both actors are still in the same place. **Compare runs** checks the courier at all 40 shared boundaries and shows the last difference at 39.
+
 ![The trial clears the first gap while the original falls](docs/studio.png)
 
 [Studio guide](studio/EDITOR.md) · [Build from source](studio/README.md#build) · [Edit a recording from the command line](docs/edits.md)
@@ -304,9 +306,9 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Studio comparison** — Show the first change in controller state alongside the first change in the world. Let the developer inspect both boundaries.
 - **Sound timing** — Keep recorded effects aligned with simulation ticks when a slow frame advances the game several times.
 - **Game checkpoints** — Restore game-owned state alongside a world. Use it to seek through a long recording without always starting at spawn.
+- **Game events** — Stop at a contact in Firefly and inspect how it changed the flight.
 
 ## Contributing
 

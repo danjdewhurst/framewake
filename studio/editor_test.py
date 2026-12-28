@@ -69,6 +69,68 @@ def test_files_and_keys(page, tmp):
     expect(page.locator("#rule-grace")).to_have_value("4")
 
 
+def test_comparison(page, tmp):
+    saved = json.loads(fetch(page, "save", tmp / "branches.fw.json"))
+    events, summary = page.locator("#events"), page.locator("#interval")
+    grace = page.get_by_role("button", name="Grace differs Boundary 28")
+    expect(grace.locator("small")).to_have_text("0 → 3")
+    expect(grace).to_have_attribute("aria-description", "First courier difference. Original 0. Trial 3.")
+    expect(events.locator("button span")).to_have_text([
+        "Left platform", "Grace differs", "Jump pressed", "Position Y differs"])
+    expect(events.locator("button").last.locator("small")).to_have_text("190 → 177")
+    grace.press("Enter")
+    expect(page.locator("#tick")).to_have_value("28")
+    expect(page.locator("#explanation")).to_contain_text("3 ticks of grace")
+    page.locator("#original").click()
+    expect(page.locator("#explanation")).to_contain_text("Airborne · Falling")
+    assert page.locator("#pose").get_attribute("title").startswith("Grace left 0 ·")
+    summary.get_by_role("button", name="Last at 39").press("Space")
+    expect(page.locator("#tick")).to_have_value("39")
+    expect(page.locator("#pose")).to_have_text("Fell")
+
+    def compare(a, b, **edits):
+        data = dict(saved, boundary=0, original=dict(saved["original"], inputs=a),
+                    trial=dict(saved["trial"], inputs=b, **edits))
+        with page.expect_file_chooser() as chooser:
+            page.locator("#open").click()
+        chooser.value.set_files({"name": "pair.fw.json", "mimeType": "application/json",
+                                 "buffer": json.dumps(data).encode()})
+
+    # A controller difference can be the last shared state while both worlds match.
+    inputs = saved["trial"]["inputs"]
+    compare(inputs[:29], inputs[:28])
+    expect(summary).to_have_text("1 boundary differs · 1 extra in Original")
+    expect(page.locator("#coverage")).to_have_text("Boundaries 0–28")
+    expect(events).to_contain_text("Worlds match")
+    expect(grace).to_be_visible()
+    expect(summary.locator("button")).to_have_count(0)
+
+    # Two temporary excursions. The first difference belongs to both reports.
+    compare([0] * 6, [2, 1, 0, 2, 1, 0])
+    expect(summary).to_have_text("4 boundaries differ · Last at 5")
+    expect(page.locator("#coverage")).to_have_text("Boundaries 0–6")
+    expect(events.locator("button")).to_have_count(1)
+    events.get_by_role("button", name="Position X differs Boundary 1").click()
+    expect(page.locator("#tick")).to_have_value("1")
+    summary.locator("button").click()
+    expect(page.locator("#tick")).to_have_value("5")
+
+    compare([], [], spawn=dict(saved["trial"]["spawn"], x=52))
+    expect(page.locator("#coverage")).to_have_text("Boundaries 0–0")
+    expect(summary).to_have_text("1 boundary differs")
+    expect(events.get_by_role("button", name="Position X differs Boundary 0")).to_be_visible()
+    compare([0], [0], beacon={"x": 51, "y": 200})
+    outcome = events.get_by_role("button", name="Outcome differs Boundary 1")
+    expect(outcome.locator("small")).to_have_text("Playing → Arrived")
+    expect(events).to_contain_text("Worlds match")
+    outcome.click()
+    expect(page.locator("#pose")).to_have_text("Arrived")
+    compare([0] * 4, [3] * 4)
+    expect(summary).to_have_text("Courier states match")
+    expect(events.locator("button span")).to_have_text(["Worlds match"])
+    expect(page.locator("#coverage")).to_have_text("Boundaries 0–4")
+
+
 def test_explanation(page):
     report = page.locator("#explanation")
     page.get_by_role("button", name="Jump pressed Tick 29").click()
@@ -79,7 +141,8 @@ def test_explanation(page):
     expect(report).to_contain_text("Tick 29 · Right + Jump")
     expect(report).to_contain_text("No ground or grace · No jump")
     expect(report).to_contain_text("Boundary 30 · X 138 · Y 190 · Buffered for 3 ticks")
-    expect(page.locator("#interval")).to_have_text("Compared 0–30 · 302 extra in Trial")
+    expect(page.locator("#coverage")).to_have_text("Boundaries 0–39")
+    expect(page.locator("#interval")).to_have_text("12 boundaries differ · Last at 39 · 302 extra in Trial")
     page.keyboard.press("End")
     expect(report).to_contain_text("Final boundary 39")
     expect(report).to_contain_text("Remaining inputs were not played")
@@ -102,7 +165,10 @@ def test_explanation(page):
     number(page, "#tick", 29)
     number(page, "#rule-grace", 0)
     expect(report).to_contain_text("No ground or grace · No jump")
+    expect(page.locator("#interval")).to_have_text("Courier states match")
+    expect(page.locator("#events .focus")).to_have_count(0)
     page.locator("#undo").click()
+    expect(page.locator("#events .focus")).to_have_count(2)
     expect(report).to_contain_text("Jumped on press")
     page.locator("#take").click()
     expect(report).to_have_text("Keep or discard the take to inspect a tick.")
@@ -147,6 +213,13 @@ def test_touch(page, width, height):
         expect(page.locator("#instructions")).to_be_visible()
         page.locator("#instructions button").tap()
     if width <= 820 and width < height:
+        page.get_by_role("button", name="Grace differs Boundary 28").tap()
+        expect(page.locator("#tick")).to_have_value("28")
+        page.locator("#interval button").tap()
+        expect(page.locator("#tick")).to_have_value("39")
+        assert page.locator("#comparison").evaluate("""e =>
+            [e, ...e.querySelectorAll('button, span, small')].every(x => x.scrollWidth <= x.clientWidth)
+        """), (width, height)
         page.get_by_role("button", name="Jump pressed Tick 29").tap()
         report = page.locator("#explanation")
         report.scroll_into_view_if_needed()
@@ -413,6 +486,8 @@ def main():
             return page
 
         page = open_studio(1440, 900)
+        test_comparison(page, Path(tmp))
+        page.reload()
         test_explanation(page)
         page.reload()
         test_lower_landing(page)

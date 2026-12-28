@@ -165,14 +165,24 @@ kbd.active { color: var(--mint); background: #1e3737; border-color: #3b6864 }
 .rule.changed > div { border-color: #3b6864 }
 .group p { margin-top: 11px }
 #events { display: grid; gap: 4px }
-.event { width: 100%; padding: 0 10px; justify-content: start; text-align: left; background: #202636; font-size: 12px; height: 34px; color: var(--soft); gap: 10px; font-weight: 500 }
-.event span { flex: 1; overflow: hidden; text-overflow: ellipsis }
+.event { width: 100%; padding: 4px 9px; justify-content: start; text-align: left; background: #202636; font-size: 12px; height: auto; min-height: 34px; color: var(--soft); gap: 8px; font-weight: 500 }
+.event span { flex: 1; white-space: normal; overflow-wrap: anywhere }
 .event b { font-size: 11px; color: var(--ink); white-space: nowrap }
 .event i { width: 6px; height: 6px; transform: rotate(45deg); border-radius: 1px; background: var(--muted) }
 .event.focus { background: #342730; color: #ffb29f; border-color: #5e393b }
 .event.focus i { background: var(--accent) }
 .event.focus b { color: #ffbdab }
+.event small { font: 12px var(--mono); color: var(--accent); padding-right: 8px; border-right: 1px solid #614148 }
+.event small em { font-style: normal; color: var(--mint) }
 .comparison h2 svg { color: var(--muted) }
+#coverage { color: var(--muted); font-size: 12px; text-align: right }
+#interval button { font-size: inherit; background: none; border: 0; color: var(--soft); height: 26px; padding: 0 2px; text-decoration: underline; text-underline-offset: 3px }
+@media (min-width: 821px) {
+    :where(#inspectPanel) .group, .comparison { padding-block: 11px }
+    :where(#inspectPanel, .comparison) .sectionTitle { margin-bottom: 8px }
+    .group.comparison p { margin-top: 6px }
+    .rule { min-height: 36px }
+}
 #objects { max-height: 223px; overflow-y: auto; scrollbar-color: var(--edge) transparent }
 #objects button { width: 100%; height: 31px; justify-content: start; padding-inline: 8px; color: var(--soft); font-size: 12px; font-weight: 500 }
 #objects button[aria-pressed=true] { background: #223a39; color: var(--mint); border-color: #315049 }
@@ -203,7 +213,6 @@ dialog h2 { font-size: 17px }
 }
 @media (max-width: 1160px) {
     .group { padding: 14px 15px }
-    .rule { min-height: 37px }
     .tools { gap: 2px }
     .tabs { padding-inline: 6px }
     .tabs button { padding-inline: 7px; font-size: 12px }
@@ -305,9 +314,8 @@ dialog h2 { font-size: 17px }
     .group { padding-block: 12px }
     .sectionTitle { margin-bottom: 8px }
     .tabs button { height: 40px }
-    .rule { min-height: 36px }
     .values { height: 33px }
-    .event { height: 32px }
+    .event { min-height: 32px }
     .group p { margin-top: 8px }
     .tools { margin-bottom: 9px }
     .timeline { margin-top: 10px }

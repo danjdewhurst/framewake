@@ -93,33 +93,67 @@ function setupInspector(editor, engine) {
         }
     }
     function comparison() {
-        const report = project.report, diff = report.first_difference, run = player.run
-        const events = el("events")
-        events.replaceChildren()
-        function eventRow(label, value, index, hint, focus = false) {
+        const {report, samples} = project, run = player.run
+        const rows = []
+        function eventRow(label, value, index, hint) {
             const button = make("button")
-            button.className = focus ? "event focus" : "event"
+            button.className = "event"
             button.append(make("i"), make("span", label), make("b", value))
             button.onclick = () => editor.seek(index)
             button.title = hint
-            events.append(button)
+            rows.push({index, button})
+            return button
         }
         if (run.slip >= 0)
             eventRow("Left platform", "Tick " + run.slip, run.slip + 1, "Show the first pose after walking off the edge.")
         const press = run.doc.inputs.findIndex((mask, i) => i >= run.slip && i < run.end && (mask & 4))
         if (press >= 0) eventRow("Jump pressed", "Tick " + press, press, "Show the state just before the jump input.")
-        if (diff) {
-            const field = diff.field.replace("Field.", "").replace(/([a-z])([A-Z])/g, "$1 $2")
-            eventRow(field + " differs", "Boundary " + diff.boundary, diff.boundary,
-                "First world difference at entity slot " + diff.slot, true)
-        } else {
-            eventRow("Worlds match", "0–" + report.compared_through, report.compared_through,
-                "Comparison includes both endpoints. Controller state and scenery are excluded.")
+
+        // The two reports use different field enums. A shared first change
+        // needs a single stop, even when it belongs to both comparisons.
+        const world = report.first_difference, first = samples.first_difference
+        const field = diff => diff.field.split(".").at(-1)
+        const shared = first && world && first.boundary === world.boundary && field(first) === field(world)
+        function difference(diff, hint) {
+            const name = field(diff), at = diff.boundary
+            const label = name === "Pending" ? "Jump buffer" : name.replace(/([a-z])([A-Z])/g, "$1 $2")
+            const button = eventRow(label + " differs", "Boundary " + at, at, hint)
+            button.classList.add("focus")
+            const column = {PositionX: 0, PositionY: 1, VelocityX: 2, VelocityY: 3,
+                Grounded: 4, Jumped: 5, Outcome: 6, Ceiling: 8, Wall: 9, Grace: 10, Pending: 11}[name]
+            if (column === undefined) return
+            function value(take) {
+                const n = take.at(at)[column]
+                if (name === "Outcome") return ["Playing", "Fell", "Arrived"][n]
+                if ([4, 5, 8, 9].includes(column)) return n ? "Yes" : "No"
+                return String(n)
+            }
+            const a = value(project.original), b = value(project.trial)
+            const pair = make("small", a + " → ")
+            pair.append(make("em", b))
+            pair.setAttribute("aria-hidden", "true")
+            button.lastChild.before(pair)
+            button.title += ". Original " + a + ". Trial " + b + "."
+            button.setAttribute("aria-description", button.title)
         }
-        const tail = report.unmatched_a || report.unmatched_b
-        const suffix = tail ? " · " + tail + " extra in " + (report.unmatched_a ? "Original" : "Trial") : ""
-        el("interval").textContent = "Compared 0–" + report.compared_through + suffix
-        el("interval").title = "Shared interval 0–" + report.common_through + ". Only world state is compared."
+        if (first && !shared) difference(first, "First courier difference")
+        if (world) difference(world, shared ? "First courier and world difference" : "First world difference")
+        else eventRow("Worlds match", "0–" + report.compared_through, report.compared_through,
+            "Position and velocity match. The world excludes the controller and scenery.")
+        rows.sort((a, b) => a.index - b.index)
+        el("events").replaceChildren(...rows.map(row => row.button))
+
+        el("coverage").textContent = "Boundaries 0–" + samples.compared_through
+        const interval = el("interval"), count = samples.different_boundaries
+        interval.textContent = count ? count + (count === 1 ? " boundary differs" : " boundaries differ") : "Courier states match"
+        if (count > 1) {
+            const last = make("button", "Last at " + samples.last_difference)
+            last.title = "Show the last shared boundary where the courier states differ."
+            last.onclick = () => editor.seek(samples.last_difference)
+            interval.append(" · ", last)
+        }
+        const tail = samples.unmatched_a || samples.unmatched_b
+        if (tail) interval.append(" · " + tail + " extra in " + (samples.unmatched_a ? "Original" : "Trial"))
     }
     return {configure, pose, comparison}
 }

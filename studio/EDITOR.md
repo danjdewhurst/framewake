@@ -6,9 +6,12 @@ Open [the offline editor](../README.md#try-framewake-studio) in a browser or [bu
 
 Open the project menu next to the Framewake logo and choose **Load harbour demo**. The original falls. The trial uses the same buttons with three extra ticks of jump grace. Turn on **Ghost** to draw the other actor at the same boundary. The ghost disappears when the other run has no sample.
 
+The [source build](README.md#build) adds the grace comparison and the count of differing boundaries to the world comparison in v0.17.0.
+
 | Choose in Compare runs | What to check |
 | --- | --- |
 | Left platform | Tick 27 ends at boundary 28. The courier is airborne. |
+| Grace differs | At boundary 28 the original has no grace left. The trial has three ticks left. The positions still match. |
 | Jump pressed | Pause at boundary 29. Tick 29 uses Right and Jump in both runs. |
 | Position Y differs | At boundary 30 the original is at Y 190. The trial is at Y 177. |
 
@@ -20,7 +23,11 @@ To inspect the step off the pier, choose **Left platform** and press **←** onc
 
 The inspector explains one played tick while paused. The final boundary has no next tick, even if the recording has unused inputs. Finish a live take before inspecting its ticks. On a [touch screen](../docs/studio-decision-touch.png), scroll down to read the explanation below the game.
 
-A tick advances the game once. Boundary 0 is the spawn. Boundary 30 shows the result of tick 29. The comparison follows world state until the first differing field. It excludes controller counters and scenery. A match covers only the interval shown. The original falls at boundary 39. The trial reaches the beacon at 341. The trial has 302 more boundaries.
+A tick advances the game once. Boundary 0 is the spawn. Boundary 30 shows the result of tick 29. Each highlighted row shows the value in **Original** followed by the value in **Trial**. Select the row to inspect that boundary.
+
+Studio checks the [courier](../docs/compare.md) at every shared boundary. It compares position, velocity, contacts, jump state, grace, buffered presses and outcome. The separate world comparison stops at the first difference in position or velocity. If both comparisons find the same first change, Studio shows it once. Neither comparison checks the buttons, movement rules or scenery directly.
+
+Here the courier differs at 12 of the 40 shared boundaries. Choose **Last at 39** to inspect the fall. The trial continues for 302 more boundaries and reaches the beacon at 341. Those extra boundaries have no counterpart. A difference still counts when the two runs later agree.
 
 Select **Trial**. Change **Jump grace** to 0 in **Inspector**. Both recordings now fall. Undo restores the successful trial. Rule, input and scene edits replay the whole recording from spawn. They keep any inputs after an early fall.
 
@@ -90,6 +97,7 @@ target/wake pair target/fall.json target/harbour.json 38 > target/jump.fw.json
 target/wake extract target/jump.fw.json original > target/original.json
 target/wake extract target/jump.fw.json trial > target/trial.json
 target/wake compare target/original.json target/trial.json
+target/wake compare-all target/original.json target/trial.json
 ```
 
 Open `target/jump.fw.json` in Studio. The second recording is selected. Omit the boundary to start at 0. Use [a patch](../docs/edits.md) to change geometry, rules and inputs in one validated operation.
