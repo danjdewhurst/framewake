@@ -21,6 +21,12 @@ reject() {
     grep -q '^post: ' "$tmp/err"
 }
 
+for flag in --help -h; do
+    success "$flag" >"$tmp/help"
+    grep -Fxq 'usage: post' "$tmp/help"
+    grep -Fq 'post compare ORIGINAL TRIAL' "$tmp/help"
+done
+reject --help demo
 a=$tmp/original
 b=$tmp/trial
 keys=$tmp/keys

@@ -7,9 +7,11 @@ From the repository root, run the following commands.
 
 ```sh
 mkdir -p target
-blood build postplay.main --release -o target/postplay
-target/postplay
+blood build postplay.main --release -o target/windpost-player
+target/windpost-player
 ```
+
+Run `target/windpost-player --help` to print the controls and options without opening SDL.
 
 The courier waits on the original seed 42 route. Move or jump to start.
 The clock runs at 60 ticks per second. Each frame advances at most four
@@ -38,7 +40,7 @@ device. Play continues silently if audio fails.
 ## Replay and record
 
 ```text
-postplay [--demo | --smoke | [--map FILE] [--replay INPUTS]] [--at BOUNDARY] [--boxes] [--record | --png]
+windpost-player [--demo | --smoke | [--map FILE] [--replay INPUTS]] [--at BOUNDARY] [--boxes] [--record | --png]
 ```
 
 `--demo` repairs the missing tile at (9, 10) on seed 42 and plays the
@@ -77,7 +79,7 @@ route=$(mktemp -d)
 target/post generate 42 > "$route/original.fwtm"
 target/post paint "$route/original.fwtm" 9 10 1 > "$route/trial.fwtm"
 target/post demo > "$route/demo.keys"
-target/postplay --map "$route/trial.fwtm" --replay "$route/demo.keys" --record > "$route/take.keys"
+target/windpost-player --map "$route/trial.fwtm" --replay "$route/demo.keys" --record > "$route/take.keys"
 target/post compare "$route/original.fwtm" "$route/trial.fwtm" "$route/take.keys"
 ```
 
@@ -88,23 +90,23 @@ the boundary, position, stamp count and movement state. Add `--png` to
 save that paused view without opening SDL. Use a new output path.
 
 ```sh
-target/postplay --replay "$route/demo.keys" --at 47 --boxes --png > "$route/grace.png"
-target/postplay --demo --at 52 --boxes --png > "$route/jumped.png"
+target/windpost-player --replay "$route/demo.keys" --at 47 --boxes --png > "$route/grace.png"
+target/windpost-player --demo --at 52 --boxes --png > "$route/jumped.png"
 ```
 
 | Original at 47 | Repaired at 52 |
 | --- | --- |
 | ![Three ticks of jump grace](../../docs/windpost-grace.png) | ![The first airborne pose](../../docs/windpost-jump.png) |
 
-Try `target/postplay --replay "$route/demo.keys" --at 49`. Press T,
+Try `target/windpost-player --replay "$route/demo.keys" --at 49`. Press T,
 then press Right and Space together. This is the last tick when the
 courier can still jump on the shorter ledge.
 
 ## Headless check
 
 ```sh
-env -u DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy target/postplay --smoke
-windpost/player/smoke.sh target/postplay
+env -u DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy target/windpost-player --smoke
+windpost/player/smoke.sh target/windpost-player
 ```
 
 Smoke mode sends movement and jump events through SDL on the repaired

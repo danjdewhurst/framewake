@@ -16,9 +16,14 @@ reject() {
     play "$@" || status=$?
     [ "$status" -eq 1 ]
     [ ! -s "$tmp/out" ]
-    grep -q '^postplay:' "$tmp/err"
+    grep -q '^windpost-player:' "$tmp/err"
 }
 
+for flag in --help -h; do
+    SDL_VIDEODRIVER=missing play "$flag"
+    grep -q '^usage: windpost-player ' "$tmp/out"
+    test ! -s "$tmp/err"
+done
 play --smoke
 grep -Fxq 'Status.Delivered at boundary 583, stamps 6/6' "$tmp/out"
 [ ! -s "$tmp/err" ]
@@ -35,14 +40,14 @@ grep -q '^SDL video:' "$tmp/err"
 # Invalid files and combinations must fail before SDL tries the missing driver.
 printf '8\n' >"$tmp/bad"
 reject --replay "$tmp/bad"
-grep -q '^postplay: invalid' "$tmp/err"
+grep -q '^windpost-player: invalid' "$tmp/err"
 reject --map "$tmp/bad"
-grep -q '^postplay: invalid' "$tmp/err"
+grep -q '^windpost-player: invalid' "$tmp/err"
 reject --demo --at 584 --png
-grep -q '^postplay: invalid' "$tmp/err"
+grep -q '^windpost-player: invalid' "$tmp/err"
 printf '262\n' >"$tmp/keys"
 reject --replay "$tmp/keys" --at 4 --png
-grep -q '^postplay: invalid' "$tmp/err"
+grep -q '^windpost-player: invalid' "$tmp/err"
 # A paused still is independent of the video and audio drivers.
 play --replay "$tmp/keys" --at 3 --png --boxes
 [ ! -s "$tmp/err" ]
@@ -52,4 +57,4 @@ status=0
 play --demo --replay "$tmp/bad" || status=$?
 [ "$status" -eq 2 ]
 [ ! -s "$tmp/out" ]
-grep -q '^usage:' "$tmp/err"
+grep -q '^usage: windpost-player ' "$tmp/err"

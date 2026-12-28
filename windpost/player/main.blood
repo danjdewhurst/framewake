@@ -1,6 +1,6 @@
 namespace postplay
 
-priv const USAGE: str = "usage: postplay [--demo | --smoke | [--map FILE] [--replay INPUTS]] [--at BOUNDARY] [--boxes] [--record | --png]"
+priv const USAGE: str = "usage: windpost-player [--demo | --smoke | [--map FILE] [--replay INPUTS]] [--at BOUNDARY] [--boxes] [--record | --png]"
 
 @derive(Copy, Eq)
 enum Mode { Live, Replay, Demo, Smoke }
@@ -90,17 +90,30 @@ fn finish(p: Player, record: bool) -> u8 needs { std.sys.Stdio } {
 
 pub fn main() -> u8 {
     provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Host } {
-        let .Some(opt) = options(std.os.args()) else { std.sys.Stdio.eprintln(USAGE); return 2 }
+        let args = std.os.args()
+        if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+            std.sys.Stdio.write_out("$USAGE\n\n") ?? return 2
+            std.sys.Stdio.write_out(r#"Move with Left and Right. Press Space to jump. Press P to pause.
+Step with comma and period. Press T to try a different ending and V to swap.
+Press R to restart or Escape to quit.
+
+Use --at with --demo or --replay to start paused. Add --png for a still.
+Use --record to write the active recording to stdout when you exit.
+Redirect binary output and recordings to separate new files.
+"#) ?? return 2
+            return 0
+        }
+        let .Some(opt) = options(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }
         let .Some(p) = prepare(opt) else {
-            std.sys.Stdio.eprintln("postplay: invalid map, recording or start boundary")
+            std.sys.Stdio.eprintln("windpost-player: invalid map, recording or start boundary")
             return 1
         }
         if opt.png {
-            let .Some(png) = snapshot(p) else { std.sys.Stdio.eprintln("postplay: cannot encode frame"); return 1 }
+            let .Some(png) = snapshot(p) else { std.sys.Stdio.eprintln("windpost-player: cannot encode frame"); return 1 }
             std.sys.Stdio.write_out(png) ?? return 2
             return 0
         }
-        if !window(mut p) { std.sys.Stdio.eprintln("postplay: player failed"); return 1 }
+        if !window(mut p) { std.sys.Stdio.eprintln("windpost-player: player failed"); return 1 }
         return finish(p, opt.record)
     }
 }
