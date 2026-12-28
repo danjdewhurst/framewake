@@ -190,6 +190,29 @@ test "the last stamp fits in bit 31 and an outcome on the final tick beats timeo
     assert b.end() == LIMIT && b.current().status == .Fell
 }
 
+test "stamp pickup follows both legs of a jump around a solid corner" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let block = framewake.Tile { frame: 1, solid: true }
+    let stamp = framewake.Tile { frame: 5 }
+    assert map.set(framewake.Vec2 { x: 3, y: 8 }, block)
+    assert map.set(framewake.Vec2 { x: 3, y: 7 }, stamp)
+    let rules = framewake.Movement { speed: 13, jump_speed: 32, ..default_rules() }
+    let leap = framewake.Buttons { right: true, jump: true }
+    let .Some(clear) = Run.start_with(map.fork(), rules) else { assert false; return }
+    assert clear.step(leap)
+    assert clear.current().at == framewake.Vec2 { x: 64, y: 114 }
+    // The stamp above the block is on the diagonal, outside both legs.
+    assert clear.current().score() == 0
+
+    // One stamp on the horizontal leg and one on the vertical leg. Neither
+    // overlaps the courier's starting or final box.
+    assert map.set(framewake.Vec2 { x: 4, y: 9 }, stamp)
+    assert map.set(framewake.Vec2 { x: 4, y: 8 }, stamp)
+    let .Some(both) = Run.start_with(move map, rules) else { assert false; return }
+    assert both.step(leap)
+    assert both.current().at == clear.current().at && both.current().score() == 2
+}
+
 test "movement limits apply before starting or replaying even an empty tape" {
     let .Some(map) = generate(42) else { assert false; return }
     let empty: Vec<framewake.Buttons> = Vec.new()

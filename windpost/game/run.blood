@@ -108,15 +108,25 @@ pub fn Run.start_with(move map: framewake.TileMap, rules: framewake.Movement) ->
 }
 
 // One bit per stamp in row-major order. The map remains immutable during play.
-priv fn collect(r: Run, start: Pose, velocity: framewake.Vec2) -> u32 {
+priv fn collect(r: Run, start: Pose, end: framewake.Vec2) -> u32 {
     let found = start.collected
-    let bird = framewake.Solid { position: start.at, size: size() }
+    // Tile motion moves horizontally, then vertically. Sweep the bird's
+    // box along each leg. A diagonal would cut through solid corners.
+    let a = start.at
+    let across = framewake.Solid {
+        position: framewake.Vec2 { x: std.num.min(a.x, end.x), y: a.y }
+        size: framewake.Vec2 { x: size().x + std.i32.abs(end.x - a.x), y: size().y }
+    }
+    let vertical = framewake.Solid {
+        position: framewake.Vec2 { x: end.x, y: std.num.min(a.y, end.y) }
+        size: framewake.Vec2 { x: size().x, y: size().y + std.i32.abs(end.y - a.y) }
+    }
     for i in 0u64..r.stamps.len() {
         let bit = 1u32 << i.to_u32()
         if (found & bit) != 0 { continue }
         let pos = r.stamps[i].plus(framewake.Vec2 { x: 3, y: 3 })
         let stamp = framewake.Solid { position: pos, size: framewake.Vec2 { x: 10, y: 10 } }
-        if framewake.swept_overlap(bird, velocity, stamp, framewake.Vec2 {}) == .Some(true) {
+        if framewake.overlaps(across, stamp) == .Some(true) || framewake.overlaps(vertical, stamp) == .Some(true) {
             found = found | bit
         }
     }
@@ -132,7 +142,7 @@ pub fn Run.step(mut r: Run, buttons: framewake.Buttons) -> bool {
     r.world.step()
     let .Some(at) = r.world.position(r.bird) else { assert false; return false }
     let left = if buttons.left == buttons.right { start.left } else { buttons.left }
-    let next = Pose { at, control, left, collected: collect(r, start, velocity) }
+    let next = Pose { at, control, left, collected: collect(r, start, at) }
     if at.x >= MAILBOX * CELL && at.x < (MAILBOX + 1) * CELL &&
        at.y + size().y == FLOOR * CELL && control.motion.grounded {
         next.status = .Delivered
