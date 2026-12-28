@@ -1,0 +1,6 @@
+Package {
+    name: "controller3d"
+    deps: []
+    caps: []
+    ffi: Ffi { symbols: ["gantry_*"] }
+}

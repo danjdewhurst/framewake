@@ -1,0 +1,95 @@
+namespace controller3d
+
+test "geometry, IDs, capacity, overflow and crush reject atomically" {
+    assert limits()
+    let s = spawn(8)
+    let wall = block(3, point(18000, 0, 0), point(18001, 1, 1))
+    let push = Body { delta: V3 { x: -1 }, ..wall }
+    let left = block(2, point(-1, 0, 0), point(0, 1, 1))
+    let scene = [left, push]
+    assert solve(s.bounds, Filter {}, scene, V3 {}) is .None
+    assert scene[0] == left && scene[1] == push
+    let .Some(fit) = solve(s.bounds, Filter {}, [left, wall], V3 {}) else { assert false; return }
+    assert fit.x == Contacts { low: 2, high: 3 }
+    let invalid = Bounds { lo: point(1, 0, 0), hi: point(0, 1, 1) }
+    assert solve(invalid, Filter {}, [floor()], V3 {}) is .None
+    assert solve(s.bounds, Filter {}, [Body { id: 1, bounds: invalid, trigger: true }], V3 {}) is .None
+}
+
+test "one unit of overlap supports, edge contact and a one-unit gap do not" {
+    let a = spawn(8).bounds
+    let ledge = block(1, point(-1, -1, 0), point(1, 0, 1))
+    let .Some(on) = inspect(a, Filter {}, [ledge]) else { assert false; return }
+    assert on.id == 1
+    let .Some(edge) = a.shift(point(1, 0, 0)) else { assert false; return }
+    let .Some(above) = a.shift(point(0, 1, 0)) else { assert false; return }
+    assert inspect(edge, Filter {}, [ledge]) == .Some(Support {})
+    assert inspect(above, Filter {}, [ledge]) == .Some(Support {})
+    let .Some(land) = solve(above, Filter {}, [ledge], point(0, -1, 0)) else { assert false; return }
+    assert land.y.low == 1 && land.bounds == a
+}
+
+test "fast solid pushes through two thin triggers in stable order" {
+    let .Some(row) = sample_tick(14, 0, spawn(14)) else { assert false; return }
+    assert row.requested.x == 0 && row.motion.resolved.x == 50000
+    assert row.motion.x.low == 12 && row.motion.x.high == 0
+    assert row.motion.triggers == [19u32, std.u32.MAX, 0, 0]
+}
+
+test "moving triggers sweep relative to the actor and deduplicate across axes" {
+    let moving = Body { delta: V3 { z: -100000 }, trigger: true,
+                        ..block(9, point(0, 0, 50000), point(1, 1, 50001)) }
+    let overlap = Body { id: 3, bounds: spawn(8).bounds, trigger: true }
+    let .Some(m) = solve(spawn(8).bounds, Filter {}, [moving, overlap], V3 {}) else { assert false; return }
+    assert m.triggers == [3u32, 9, 0, 0]
+}
+
+test "two-sided masks and the clipped path exclude unreachable triggers" {
+    let actor = Filter { layer: 1, mask: 2 }
+    let wall = Body { filter: Filter { layer: 2, mask: 1 },
+                      ..block(5, point(18001, 0, 0), point(18002, 1, 1)) }
+    let sensor = Body { trigger: true, id: 12, ..wall }
+    let start = spawn(8).bounds
+    let request = point(100000, 0, 0)
+    let .Some(m) = solve(start, actor, [wall, sensor], request) else { assert false; return }
+    assert m.resolved.x == 1 && m.x.high == 5 && m.triggers[0] == 0
+    let .Some(pass) = solve(start, Filter { mask: 1 }, [wall, sensor], request) else { assert false; return }
+    assert pass.resolved == request && pass.triggers[0] == 0
+    let .Some(other) = solve(start, Filter { layer: 2 }, [wall, sensor], request) else { assert false; return }
+    assert other.resolved == request && other.triggers[0] == 0
+}
+
+test "lowest ID supplies horizontal carry independently of storage order" {
+    let a = Body { id: 5, delta: point(-300, 0, 20), ..floor() }
+    let b = Body { id: 2, delta: point(300, 0, -20), ..floor() }
+    let start = spawn(8)
+    let .Some(first) = tick(start, Rules {}, Input {}, [a, b]) else { assert false; return }
+    let .Some(second) = tick(start, Rules {}, Input {}, [b, a]) else { assert false; return }
+    assert first == second
+    assert first.support.id == 2 && first.motion.resolved == b.delta && first.motion.y.low == 2
+}
+
+test "sweep compares the full world span in i64 and preserves exact limits" {
+    let a = spawn(16)
+    let .Some(row) = sample_tick(16, 0, a) else { assert false; return }
+    assert row.motion.resolved == point(600, -60, -600)
+    let unused = [floor()]
+    let empty = unused[..0]
+    let .Some(rest) = solve(a.bounds, Filter {}, empty, V3 {}) else { assert false; return }
+    assert rest.bounds == a.bounds
+    for d in [point(-1, 0, 0), point(0, 1, 0), point(0, 0, 1)] {
+        assert solve(a.bounds, Filter {}, empty, d) is .None
+    }
+    let .Some(fall) = sample_tick(17, 0, spawn(17)) else { assert false; return }
+    assert fall.motion.resolved.y == -60 && !fall.eligible
+}
+
+test "malformed scratch requests leave all output alone" {
+    let out = [42u32; 71]
+    assert !run_trace(0, 0, false, mut out[..70])
+    assert !run_trace(0, 0, false, mut out[..0])
+    assert !run_trace(-1, 60, false, mut out)
+    assert !run_trace(0, 59, false, mut out)
+    assert !bench(false, [0i32], mut out)
+    assert out == [42u32; 71]
+}

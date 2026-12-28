@@ -1,0 +1,165 @@
+namespace controller3d
+
+/// Velocity in units/s. Carry is a signed fraction of a unit, in 60ths
+/// on X and Z and 120ths on Y (midpoint integration).
+@derive(Copy, Eq)
+pub struct State {
+    pub bounds: Bounds
+    pub velocity: V3 = V3 {}
+    pub carry: V3 = V3 {}
+    pub grace: u32 = 0
+    pub pending: u32 = 0
+}
+
+priv fn State.valid_carry(s: State) -> bool {
+    s.carry.x > -60 && s.carry.x < 60 && s.carry.z > -60 && s.carry.z < 60 &&
+        s.carry.y > -120 && s.carry.y < 120
+}
+
+/// Acceleration and gravity are velocity changes per tick.
+@derive(Copy, Eq)
+pub struct Rules {
+    pub speed: i32 = 216000
+    pub acceleration: i32 = 36000
+    pub jump_speed: i32 = 216000
+    pub gravity: i32 = 7200
+    pub grace: u32 = 3
+    pub buffer: u32 = 3
+    pub filter: Filter = Filter {}
+}
+
+/// Horizontal axes in {-1, 0, 1}. Jump is a press edge.
+@derive(Copy, Eq)
+pub struct Input { pub x: i32 = 0, pub z: i32 = 0, pub jump: bool = false }
+
+@derive(Copy, Eq)
+pub enum Jump { None, Press, Buffer }
+
+@derive(Eq)
+pub struct Trace {
+    pub before: State
+    pub rules: Rules
+    pub input: Input
+    pub support: Support
+    pub eligible: bool
+    pub jump: Jump
+    pub acceleration: V3
+    pub requested: V3
+    pub motion: Motion
+    pub walked_off: bool
+    pub next: State
+}
+
+priv fn narrow(n: i64) -> Option<i32> {
+    if n < -2147483648 || n > 2147483647 { return .None }
+    .Some(n.to_i32())
+}
+
+priv fn accelerate(old: i32, target: i32, limit: i32) -> i32 {
+    let diff = target.to_i64() - old.to_i64()
+    std.num.min(limit.to_i64(), std.num.max(-limit.to_i64(), diff)).to_i32()
+}
+
+priv fn integrate(sum: i64, divisor: i64, platform: i32, mut carry: i32) -> Option<i32> {
+    let n = sum + carry.to_i64()
+    carry = (n % divisor).to_i32()
+    narrow(n / divisor + platform.to_i64())
+}
+
+priv fn blocked(c: Contacts, value: i32) -> bool {
+    (value < 0 && c.low != 0) || (value > 0 && c.high != 0)
+}
+
+/// Inspect, decide and sweep against the supplied start-of-tick scene.
+/// Publish next and advance the authored bodies together only on success.
+pub fn tick(s: State, rules: Rules, input: Input, scene: [Body]) -> Option<Trace> {
+    // Ground contact clears vertical carry. A launch must leave its own
+    // support by at least one grid unit on the first midpoint step.
+    if rules.speed < 0 || rules.acceleration < 0 || rules.gravity < 0 ||
+        2 * rules.jump_speed.to_i64() - rules.gravity.to_i64() < 120 ||
+        input.x < -1 || input.x > 1 || input.z < -1 || input.z > 1 ||
+        !s.valid_carry() { return .None }
+    let support = inspect(s.bounds, rules.filter, scene)?
+    let grounded = support.id != 0
+    let eligible = grounded || s.grace > 0
+    let launch = eligible && (input.jump || s.pending > 0)
+    let jump: Jump = if !launch { .None } else if input.jump { .Press } else { .Buffer }
+
+    let speed = if input.x != 0 && input.z != 0 {
+        ((rules.speed.to_i64() * 707107 + 500000) / 1000000).to_i32()
+    } else { rules.speed }
+    let acceleration = V3 {
+        x: accelerate(s.velocity.x, input.x * speed, rules.acceleration),
+        y: -rules.gravity,
+        z: accelerate(s.velocity.z, input.z * speed, rules.acceleration)
+    }
+    let vy = if launch { rules.jump_speed } else if grounded { 0 } else { s.velocity.y }
+    let velocity = V3 {
+        x: narrow(s.velocity.x.to_i64() + acceleration.x.to_i64())?,
+        y: narrow(vy.to_i64() + acceleration.y.to_i64())?,
+        z: narrow(s.velocity.z.to_i64() + acceleration.z.to_i64())?
+    }
+    let carry = s.carry
+    if grounded || launch { carry.y = 0 }
+    let requested = V3 {
+        x: integrate(velocity.x.to_i64(), 60, support.delta.x, mut carry.x)?,
+        y: integrate(vy.to_i64() + velocity.y.to_i64(), 120, support.delta.y, mut carry.y)?,
+        z: integrate(velocity.z.to_i64(), 60, support.delta.z, mut carry.z)?
+    }
+    let motion = resolve(s.bounds, rules.filter, scene, requested)?
+    // The midpoint step may still move upward after gravity has reversed
+    // the velocity. Remove only the components pointing into a contact.
+    if blocked(motion.x, velocity.x) { velocity.x = 0 }
+    if blocked(motion.x, carry.x) { carry.x = 0 }
+    if blocked(motion.z, velocity.z) { velocity.z = 0 }
+    if blocked(motion.z, carry.z) { carry.z = 0 }
+    let landed = motion.y.low != 0
+    if landed || blocked(motion.y, velocity.y) { velocity.y = 0 }
+    if landed || blocked(motion.y, carry.y) { carry.y = 0 }
+    let walked_off = grounded && !launch && !landed
+    let next = State { bounds: motion.bounds, velocity, carry }
+    if !launch {
+        if walked_off { next.grace = rules.grace }
+        else if !landed && s.grace > 0 { next.grace = s.grace - 1 }
+        if input.jump { next.pending = rules.buffer }
+        else if s.pending > 0 { next.pending = s.pending - 1 }
+    }
+    .Some(Trace { before: s, rules, input, support, eligible, jump, acceleration,
+                  requested, motion: move motion, walked_off, next })
+}
+
+priv fn vector(v: V3, mut out: [u32]) {
+    out[0] = v.x.to_u32()
+    out[1] = v.y.to_u32()
+    out[2] = v.z.to_u32()
+}
+
+/// Exactly 14 words, in the same order as before and next in a trace.
+pub fn State.save(s: State, mut out: [u32]) -> bool {
+    if out.len() != 14 { return false }
+    vector(s.bounds.lo, mut out)
+    vector(s.bounds.hi, mut out[3..])
+    vector(s.velocity, mut out[6..])
+    vector(s.carry, mut out[9..])
+    out[12] = s.grace
+    out[13] = s.pending
+    true
+}
+
+priv fn read_vector(words: [u32]) -> V3 {
+    V3 { x: words[0].to_i32(), y: words[1].to_i32(), z: words[2].to_i32() }
+}
+
+/// Validate against the start scene before publishing the restored state.
+pub fn State.restore(words: [u32], filter: Filter, scene: [Body]) -> Option<State> {
+    if words.len() != 14 { return .None }
+    let s = State {
+        bounds: Bounds { lo: read_vector(words), hi: read_vector(words[3..]) }
+        velocity: read_vector(words[6..])
+        carry: read_vector(words[9..])
+        grace: words[12]
+        pending: words[13]
+    }
+    if !s.valid_carry() || inspect(s.bounds, filter, scene) is .None { return .None }
+    .Some(s)
+}

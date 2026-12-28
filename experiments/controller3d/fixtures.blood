@@ -1,0 +1,103 @@
+namespace controller3d
+
+// Synthetic, tick-addressable fixtures for the offline harness and tests.
+priv fn point(x: i32, y: i32, z: i32) -> V3 { V3 { x, y, z } }
+
+priv fn block(id: u32, lo: V3, hi: V3) -> Body {
+    Body { id, bounds: Bounds { lo, hi } }
+}
+
+priv fn spawn(kind: i32) -> State {
+    let bounds = match kind {
+        11 => Bounds { lo: V3 { y: 540 }, hi: point(18000, 65340, 18000) },
+        16 => Bounds { lo: point(-1800000000, 1799935200, 1799982000),
+                       hi: point(-1799982000, 1800000000, 1800000000) },
+        _ => Bounds { lo: V3 {}, hi: point(18000, 64800, 18000) }
+    }
+    State { bounds }
+}
+
+priv fn floor() -> Body {
+    block(40, point(-500000, -3600, -500000), point(500000, 0, 500000))
+}
+
+priv const STRESS: i32 = 18
+
+@derive(Copy)
+priv struct Sample {
+    input: Input = Input {}
+    rules: Rules = Rules {}
+    count: u64 = 1
+}
+
+priv fn direction(kind: i32) -> Input {
+    let x = match kind { 1 | 2 | 3 => 1, 5 | 6 | 7 => -1, _ => 0 }
+    let z = match kind { 7 | 0 | 1 => -1, 3 | 4 | 5 => 1, _ => 0 }
+    Input { x, z }
+}
+
+priv fn lift(t: u64) -> Body {
+    let phase = (t % 120).to_i32()
+    let y = std.num.min(phase, 120 - phase) * 300
+    let delta = if phase < 60 { 300 } else { -300 }
+    Body { delta: V3 { y: delta }, ..block(5, point(-500000, y-3600, -500000), point(500000, y, 500000)) }
+}
+
+priv fn fixture(kind: i32, t: u64, mut bodies: [Body]) -> Sample {
+    bodies[0] = floor()
+    match kind {
+        8 => Sample {},
+        9 | 10 => {
+            // The lift rises under the actor until the sixth step clears its edge.
+            bodies[0] = lift(t)
+            bodies[0].bounds.hi.x = 12600
+            let grace = if kind == 9 { 3u32 } else { 4u32 }
+            Sample { input: Input { x: 1, jump: t == 9 }, rules: Rules { grace } }
+        },
+        11 => Sample { input: Input { jump: t == 0 } },
+        12 => {
+            bodies[1] = block(7, point(-100, 65800, -100), point(20000, 65801, 20000))
+            Sample { input: Input { jump: t == 0 }, count: 2 }
+        },
+        13 => {
+            bodies[1] = block(8, point(20000, 0, -500000), point(20001, 90000, 500000))
+            bodies[2] = block(7, point(-500000, 0, 22000), point(500000, 90000, 22001))
+            Sample { input: direction(3), count: 3 }
+        },
+        14 => {
+            let x = -50000 + t.to_i32() * 100000
+            bodies[1] = Body { delta: V3 { x: 100000 },
+                               ..block(12, point(x-1, 0, 0), point(x, 1, 1)) }
+            let sensor = block(19, point(20000, 0, 0), point(20001, 1, 1))
+            bodies[2] = Body { trigger: true, ..sensor }
+            bodies[3] = Body { id: std.u32.MAX, ..bodies[2] }
+            bodies[4] = Body { id: 2, filter: Filter { mask: 0 }, ..sensor }
+            Sample { count: 5 }
+        },
+        15 => {
+            bodies[0] = lift(t)
+            bodies[1] = Body { id: 3, ..bodies[0] }
+            Sample { input: Input { jump: t == 60 }, count: 2 }
+        },
+        16 => {
+            bodies[0] = block(1, point(1799999999, -1800000000, -1800000000),
+                                 point(1800000000, 1800000000, 1800000000))
+            Sample { input: direction(1) }
+        },
+        17 => Sample { count: 0 },
+        STRESS => {
+            bodies[0] = lift(t)
+            bodies[1] = Body { id: 9, ..bodies[0] }
+            bodies[2] = block(15, point(-72001, 0, -500000), point(-72000, 200000, 500000))
+            bodies[3] = block(16, point(72000, 0, -500000), point(72001, 200000, 500000))
+            bodies[4] = block(17, point(-500000, 0, -72001), point(500000, 200000, -72000))
+            bodies[5] = block(18, point(-500000, 0, 72000), point(500000, 200000, 72001))
+            bodies[6] = Body { trigger: true, ..block(20, point(0, 0, -72000), point(1, 200000, 72000)) }
+            bodies[7] = Body { trigger: true, ..block(10, point(-72000, 0, 0), point(72000, 200000, 1)) }
+            let input = direction(((t / 43) % 8).to_i32())
+            Sample { input: Input { jump: t % 73 == 0, ..input }, count: 8 }
+        },
+        19 => Sample { input: Input { jump: t == 0 || t == 59 || t == 60 } },
+        _ => Sample { input: direction(kind) }
+    }
+}

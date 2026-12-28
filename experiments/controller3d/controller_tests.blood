@@ -1,0 +1,237 @@
+namespace controller3d
+
+priv fn sample_tick(kind: i32, t: u64, state: State) -> Option<Trace> {
+    let bodies = [floor(); 8]
+    let sample = fixture(kind, t, mut bodies)
+    tick(state, sample.rules, sample.input, bodies[..sample.count])
+}
+
+test "rest keeps exact support without accumulating gravity" {
+    let start = spawn(8)
+    let .Some(row) = sample_tick(8, 0, start) else { assert false; return }
+    assert row.next == start && row.support.id == 40 && row.motion.y.low == 40
+    assert row.requested.y == -60 && row.motion.resolved == V3 {}
+    assert row.eligible && row.jump == .None && !row.walked_off
+}
+
+test "all eight headings accelerate and keep signed carry" {
+    let xs = [0i32, 1, 1, 1, 0, -1, -1, -1]
+    let zs = [-1i32, -1, 0, 1, 1, 1, 0, -1]
+    for i in 0u64..8 {
+        let s = spawn(0)
+        let sum = 0i32
+        for t in 0u64..60 {
+            let .Some(row) = sample_tick(i.to_i32(), t, s) else { assert false; return }
+            let max = if i % 2 == 0 { 216000 } else { 152735 }
+            let v = std.num.min((t.to_i32()+1)*36000, max)
+            sum += v
+            s = row.next
+            assert s.velocity == point(xs[i]*v, 0, zs[i]*v)
+            assert s.bounds.lo == point(xs[i]*(sum/60), 0, zs[i]*(sum/60))
+            assert s.carry == point(xs[i]*(sum%60), 0, zs[i]*(sum%60))
+        }
+    }
+}
+
+test "lift edge, expired grace and the final eligible tick replay from one boundary" {
+    let state = spawn(9)
+    for t in 0u64..5 {
+        let .Some(row) = sample_tick(9, t, state) else { assert false; return }
+        assert row.support.id == 5 && row.motion.resolved.y == 300
+        state = row.next
+    }
+    let boundary = state
+    for kind in [9i32, 10] {
+        state = boundary
+        for t in 5u64..10 {
+            let .Some(row) = sample_tick(kind, t, state) else { assert false; return }
+            assert row.before == state && row.walked_off == (t == 5)
+            if t == 5 {
+                assert row.next.bounds.lo.x == 12600 && row.motion.y.low == 0
+                assert row.next.grace == row.rules.grace
+            }
+            if t == 9 {
+                assert row.support.id == 0 && row.input.jump
+                assert row.eligible == (kind == 10)
+                if kind == 10 {
+                    assert state.grace == 1 && row.jump == .Press && row.next.bounds.lo.y == 4380
+                } else {
+                    assert state.grace == 0 && row.jump == .None && row.next.bounds.lo.y == 300
+                }
+            }
+            state = row.next
+        }
+        assert state.grace == 0
+    }
+    assert boundary.bounds.lo == point(9000, 1500, 0)
+}
+
+test "landing consumes a buffered press on the final opportunity" {
+    let state = spawn(11)
+    for t in 0u64..4 {
+        let .Some(row) = sample_tick(11, t, state) else { assert false; return }
+        if t < 3 {
+            assert row.jump == .None && row.next.pending == 3-t.to_u32()
+            assert (row.motion.y.low != 0) == (t == 2)
+        } else {
+            assert row.jump == .Buffer && row.next.pending == 0 && row.next.velocity.y == 208800
+        }
+        state = row.next
+    }
+}
+
+test "jump reaches the analytic apex and lands exactly on tick 60" {
+    let state = spawn(19)
+    for t in 0u64..61 {
+        let .Some(row) = sample_tick(19, t, state) else { assert false; return }
+        let k = (t%60).to_i32()+1
+        assert row.next.bounds.lo.y == 60*k*(60-k)
+        assert (row.jump == .Press) == (k == 1)
+        assert (row.motion.y.low != 0) == (k == 60)
+        if t == 59 { assert !row.eligible && row.next.pending == 3 }
+        if t == 60 { assert row.before.pending > 0 && row.next.pending == 0 }
+        state = row.next
+    }
+}
+
+test "ceiling clips a jump and gravity resumes immediately" {
+    let .Some(hit) = sample_tick(12, 0, spawn(12)) else { assert false; return }
+    assert hit.motion.y.high == 7 && hit.motion.resolved.y == 1000 && hit.next.velocity.y == 0
+    let .Some(fall) = sample_tick(12, 1, hit.next) else { assert false; return }
+    assert fall.motion.resolved.y == -60 && fall.motion.y.high == 0
+}
+
+test "ceiling removes upward carry even when velocity reaches zero or reverses" {
+    let scene = [floor(), block(7, point(0, 64807, 0), point(18000, 66000, 18000))]
+    for n in 250..252 {
+        let gravity = n.to_i32()
+        let rules = Rules { jump_speed: 500, gravity }
+        let .Some(rise) = tick(spawn(8), rules, Input { jump: true }, scene) else { assert false; return }
+        assert rise.motion.resolved.y == 6 && rise.next.carry.y == 280 - gravity
+        let .Some(hit) = tick(rise.next, rules, Input {}, scene) else { assert false; return }
+        assert hit.requested.y == 2 && hit.motion.resolved.y == 1 && hit.motion.y.high == 7
+        assert hit.next.velocity.y == 500 - 2 * gravity && hit.next.carry.y == 0
+        let .Some(fall) = tick(hit.next, rules, Input {}, scene) else { assert false; return }
+        assert fall.motion.resolved.y == -2 && fall.next.bounds.lo.y == 5
+    }
+}
+
+test "a stationary actor against two walls loses only carry into the walls" {
+    let scene = [floor(), block(6, point(18000, 0, 0), point(19000, 65000, 18000)),
+                 block(7, point(0, 0, -1000), point(18000, 65000, 0))]
+    let s = spawn(8)
+    s.carry = point(41, 0, -18)
+    let .Some(into) = tick(s, Rules {}, Input {}, scene) else { assert false; return }
+    assert into.motion.x.high == 6 && into.motion.z.low == 7 && into.next.carry == V3 {}
+    s.carry = point(-41, 0, 18)
+    let .Some(away) = tick(s, Rules {}, Input {}, scene) else { assert false; return }
+    assert away.next.carry == s.carry
+}
+
+test "slide along one wall then stop at the corner" {
+    let state = spawn(13)
+    for t in 0u64..4 {
+        let .Some(row) = sample_tick(13, t, state) else { assert false; return }
+        if t == 2 {
+            assert row.motion.resolved == point(200, 0, 1800)
+            assert row.motion.x.high == 8 && row.motion.z.high == 0
+        }
+        if t == 3 {
+            assert row.motion.x.high == 8 && row.motion.z.high == 7
+            assert row.next.bounds.lo == point(2000, 0, 4000)
+            assert row.next.velocity == V3 {} && row.next.carry == V3 {}
+        }
+        state = row.next
+    }
+    assert state.bounds.lo == point(2000, 0, 4000)
+}
+
+test "descending lift carries the rider and supplies the reversal jump displacement" {
+    let state = spawn(15)
+    for t in 0u64..120 {
+        let .Some(row) = tick(state, Rules {}, Input {}, [lift(t)]) else { assert false; return }
+        assert row.motion.y.low == 5 && row.next.velocity.y == 0
+        assert row.next.bounds.lo.y == lift(t+1).bounds.hi.y
+        if t == 60 {
+            let .Some(jump) = sample_tick(15, t, state) else { assert false; return }
+            assert jump.support.id == 3 && jump.support.delta.y == -300
+            assert jump.jump == .Press && jump.requested.y == 3240 && jump.motion.y.low == 0
+        }
+        state = row.next
+    }
+    assert state == spawn(15)
+}
+
+test "the smallest valid impulse clears a stationary support on the launch tick" {
+    let state = spawn(8)
+    let scene = [floor()]
+    let press = Input { jump: true }
+    assert tick(state, Rules { jump_speed: 30, gravity: 1 }, press, scene) is .None
+    assert tick(state, Rules { jump_speed: 60, gravity: 1 }, press, scene) is .None
+    let rules = Rules { jump_speed: 61, gravity: 2 }
+    let .Some(row) = tick(state,rules,press,scene) else { assert false; return }
+    assert row.jump == .Press && row.motion.resolved.y == 1 && row.motion.y.low == 0
+    assert row.next.carry.y == 0 && row.next.velocity.y == 59
+}
+
+test "invalid input, rules and residuals reject before changing state" {
+    let state = spawn(8)
+    let scene = [floor()]
+    assert tick(state, Rules {}, Input { x: 2 }, scene) is .None
+    assert tick(state, Rules { acceleration: -1 }, Input {}, scene) is .None
+    assert tick(state, Rules { jump_speed: 0 }, Input {}, scene) is .None
+    assert tick(state, Rules { gravity: -1 }, Input {}, scene) is .None
+    assert tick(State { carry: point(60, 0, 0), ..state }, Rules {}, Input {}, scene) is .None
+    assert tick(State { carry: point(0, -120, 0), ..state }, Rules {}, Input {}, scene) is .None
+    assert state == spawn(8) && scene[0] == floor()
+}
+
+test "checkpoint resumes with signed fractions and timers or rejects as a unit" {
+    let scene = [floor()]
+    let rules = Rules {}
+    let state = State { velocity: point(-152735, -1, 2), carry: point(-59, -119, 59),
+                        grace: 1, pending: 2, ..spawn(11) }
+    let words = [0u32; 14]
+    assert !state.save(mut words[..13]) && words == [0u32; 14]
+    assert state.save(mut words)
+    let .Some(restored) = State.restore(words, rules.filter, scene) else { assert false; return }
+    assert restored == state
+    let .Some(row) = tick(restored, rules, Input {}, scene) else { assert false; return }
+    assert row.jump == .Buffer
+    assert tick(state, rules, Input {}, scene) == .Some(move row)
+    assert State.restore(words[..13], rules.filter, scene) is .None
+    assert State.restore(words, rules.filter, [Body { id: 2, bounds: state.bounds }]) is .None
+    words[10] = 120
+    assert State.restore(words, rules.filter, scene) is .None
+    assert state.save(mut words)
+    words[3] = words[0]
+    assert State.restore(words, rules.filter, scene) is .None
+}
+
+test "vertical integration retains signed midpoint fractions in an empty scene" {
+    let scene = [floor()]
+    let s = spawn(17)
+    for t in 1i32..=60 {
+        let .Some(row) = tick(s, Rules { gravity: 1 }, Input {}, scene[..0]) else { assert false; return }
+        s = row.next
+        assert s.velocity.y == -t
+        assert 120*s.bounds.lo.y + s.carry.y == -t*t
+    }
+    assert s.carry.y == 0 && s.bounds.lo.y == -30
+}
+
+test "zero grace records departure and an expired press cannot fire on landing" {
+    let ledge = block(1, point(0, -1, 0), point(600, 0, 1))
+    let rules = Rules { grace: 0, buffer: 2 }
+    let .Some(off) = tick(spawn(8), rules, Input { x: 1 }, [ledge]) else { assert false; return }
+    assert off.walked_off && off.next.grace == 0
+    let .Some(late) = tick(off.next, rules, Input { jump: true }, [ledge]) else { assert false; return }
+    assert !late.eligible && late.jump == .None
+    let state = spawn(11)
+    for t in 0..4 {
+        let .Some(row) = tick(state, rules, Input { jump: t == 0 }, [floor()]) else { assert false; return }
+        assert row.jump == .None
+        state = row.next
+    }
+    assert state == spawn(8)
+}
