@@ -101,11 +101,11 @@ function pier(c, box) {
     }
 }
 
-function runner(c, x, y, pose, boundary) {
+function runner(c, x, y, pose, boundary, onLedge) {
     // A windblown scarf and the shoe pose indicate motion even while paused.
     const rise = pose.velocity.y < 0
     // On a narrow landing keep the rear boot on the contact pixel.
-    const stride = pose.grounded && (pose.overlap === 0 || pose.overlap > 2) && boundary % 4 < 2
+    const stride = pose.grounded && (!onLedge || pose.overlap > 2) && boundary % 4 < 2
     rect(c, "#9b304a", x - 10, y + 18, 16, 5)
     rect(c, "#ff6e52", x - 12, y + 16 + boundary % 3, 14, 4)
     rect(c, ink, x + 2, y + 3, 20, 26)
@@ -161,14 +161,15 @@ export function shoreView() {
             rect(c, ink, prev.x * unit + 10, top + prev.y * unit + 16, 5, 5)
             rect(c, color, prev.x * unit + 11, top + prev.y * unit + 17, 3, 3)
         }
-        runner(c, x, y, pose, boundary)
+        const onLedge = b && pose.grounded && pose.feet_y === ledge.y
+        runner(c, x, y, pose, boundary, onLedge)
         if (inspect) {
             for (let i = x - 16 * unit; i < x + 20 * unit; i += unit)
                 rect(c, "#1d18373f", i, feet - 9 * unit, .5, 15 * unit)
             c.strokeStyle = color
             c.lineWidth = 1
             c.strokeRect(x, y, w, feet - y)
-            if (b && pose.grounded && pose.feet_y === ledge.y)
+            if (onLedge)
                 rect(c, "#ffffad", Math.max(x, ledge.x * unit), feet, pose.overlap * unit, 2)
         }
         c.restore()

@@ -48,6 +48,19 @@ def inspect(page, native):
     expect(find("#trial .overlap")).to_have_text("0 px")
     expect(find("#result")).to_have_text("Both runs match")
     exported(page, 12, 12, native)
+
+    # At boundary 5 B overlaps the ledge horizontally but stands on the same
+    # floor as A. The back boots must be identical before the first jump.
+    find("#boundary").press("Home")
+    for _ in range(5):
+        find("#boundary").press("ArrowRight")
+    expect(find("#when")).to_have_text("5")
+    boots = find("canvas").evaluate_all("""cs => cs.map(c =>
+        Array.from(c.getContext("2d").getImageData(109, 152, 10, 4).data))""")
+    assert boots[0] == boots[1]
+    find("#reset").click()
+    find("#inspect").click()
+    find("#width").press("ArrowLeft")
     find("#width").press("ArrowRight")
     find("#press").press("ArrowLeft")
     expect(find("#boundary")).to_have_value("12")
@@ -109,7 +122,27 @@ def inspect(page, native):
     expect(find("#width")).to_have_value("13")
 
 
-def touch(page):
+def drag(page, selector, target):
+    # Use real touch input on the native range control, including thumb travel.
+    el = page.locator(selector)
+    el.scroll_into_view_if_needed()
+    box = el.bounding_box()
+    lo, value, hi = el.evaluate("el => [+el.min, el.valueAsNumber, +el.max]")
+    y = box["y"] + box["height"] / 2
+    session = page.context.new_cdp_session(page)
+    for step in range(9):
+        fraction = (value + (target - value) * step / 8 - lo) / (hi - lo)
+        x = box["x"] + 8 + (box["width"] - 16) * fraction
+        session.send("Input.dispatchTouchEvent", {
+            "type": "touchStart" if step == 0 else "touchMove",
+            "touchPoints": [{"x": x, "y": y}],
+        })
+    session.send("Input.dispatchTouchEvent", {"type": "touchEnd", "touchPoints": []})
+    session.detach()
+    expect(el).to_have_value(str(target))
+
+
+def touch(page, native):
     find = page.locator
     find('[data-width="12"]').tap()
     expect(find("#trial .decision")).to_have_text("Miss")
@@ -130,6 +163,12 @@ def touch(page):
     find("footer").scroll_into_view_if_needed()
     expect(find("footer")).to_be_in_viewport()
     layout(page)
+    find("#reset").tap()
+    drag(page, "#width", 21)
+    drag(page, "#press", 15)
+    drag(page, "#boundary", 17)
+    expect(find("#when")).to_have_text("17")
+    exported(page, 21, 15, native)
     find("#reset").tap()
     expect(find("#boxes")).to_have_attribute("aria-pressed", "false")
     expect(find("#result")).to_have_text("Only B can jump")
@@ -153,7 +192,7 @@ def main():
             expect(page.locator("main")).to_be_visible()
             layout(page)
             if mobile:
-                touch(page)
+                touch(page, native)
             else:
                 inspect(page, native)
             page.context.close()
