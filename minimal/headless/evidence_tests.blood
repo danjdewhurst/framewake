@@ -300,3 +300,42 @@ test "diff-at rejects invalid boundaries, arguments and either corrupt file with
         assert (try evidence(["--diff-at", "/left", "/left", "0", "1"])) is .Err(_)
     }
 }
+
+test "next-gap stops at the last shared boundary and rejects invalid queries without stdout" {
+    let left = motetape.Tape.new()
+    let right = motetape.Tape.new()
+    let s = mote.start()
+    s.tick = 1
+    assert left.record(mote.Input {}, s)
+    s.lit = 1
+    assert right.record(mote.Input {}, s)
+    s.tick = 2
+    assert right.record(mote.Input {}, s)
+    let .Some(a) = left.encode() else { assert false; return }
+    let .Some(b) = right.encode() else { assert false; return }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("/left", a)?
+        std.sys.Fs.write("/right", b)?
+        let report = evidence(["--next-gap", "/left", "/right", "1"])?.into_str()?
+        let expected = r#"{"from":1,"common_through":1,"position":null,"state":{"first":1,"last":1,"rejoin":null}}"#
+        assert report == "$expected\n"
+        for i in ["", "-1", "1x", "2", "18446744073709551616"] {
+            assert (try evidence(["--next-gap", "/right", "/left", i.clone()])) is .Err(_)
+        }
+        for arg in ["--next-gap", "/left", "/right"] { std.sys.Env.Test.push_arg(arg) }
+        assert main() == 1
+        std.sys.Env.Test.push_arg("2")
+        assert main() == 1
+        std.sys.Fs.write("/left", b"MOTR")?
+        assert main() == 1
+        std.sys.Fs.write("/left", a)?
+        std.sys.Fs.write("/right", b"MOTR")?
+        assert main() == 1
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        let errors = std.sys.Stdio.Capture.stderr_text()?
+        assert errors.contains("--next-gap LEFT.mote RIGHT.mote BOUNDARY")
+        assert errors.contains("boundary must be shared")
+        assert errors.contains("invalid .mote recording in /left")
+        assert errors.contains("invalid .mote recording in /right")
+    }
+}

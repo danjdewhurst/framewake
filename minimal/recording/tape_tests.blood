@@ -241,3 +241,81 @@ test "diff_at compares stored observations independently of inputs and earlier d
         assert left.at(i) == .Some(a.state) && right.at(i) == .Some(b.state)
     }
 }
+
+test "next_gap compares historical spawn even without ticks and stops at the shorter tape" {
+    let left = Tape.new()
+    let right = Tape.new()
+    assert left.next_gap(right, 0, false) is .None
+    right.initial.position.y += 1
+    let spawn = Gap { first: 0, last: 0, rejoin: .None }
+    assert left.next_gap(right, 0, true) == .Some(spawn)
+    let s = mote.start()
+    s.tick = 1
+    assert left.record(mote.Input {}, s)
+    assert left.next_gap(right, 0, false) == .Some(spawn)
+    assert right.next_gap(left, 0, false) == .Some(spawn)
+    assert left.next_gap(right, 1, true) is .None
+    assert right.next_gap(left, std.u64.MAX, false) is .None
+    assert right.record(mote.Input {}, s)
+    assert left.next_gap(right, 0, false) == .Some(Gap { first: 0, last: 0, rejoin: .Some(1) })
+    assert left.next_gap(right, 1, false) is .None
+
+    for i in 2u64..5 {
+        s.tick = i
+        assert left.record(mote.Input {}, s)
+        if i < 4 {
+            let other = s
+            other.position.x += 1
+            assert right.record(mote.Input {}, other)
+        }
+    }
+    let open = Gap { first: 2, last: 3, rejoin: .None }
+    assert left.next_gap(right, 3, true) == .Some(open)
+    assert right.next_gap(left, 1, false) == .Some(open)
+    assert left.next_gap(right, 4, false) is .None
+}
+
+test "next_gap returns the entire interval across field changes and skips earlier gaps" {
+    let left = Tape.new()
+    let right = Tape.new()
+    let s = mote.start()
+    for i in 1u64..8 {
+        s.tick = i
+        let other = s
+        if i == 2 || i == 6 { other.position.x += 1 }
+        if i == 3 { other.lit = 1 }
+        if i == 4 { other.position.y += 1 }
+        assert left.record(mote.Input {}, s) && right.record(mote.Input {}, other)
+    }
+    let gap = Gap { first: 2, last: 4, rejoin: .Some(5) }
+    for i in 0u64..5 {
+        assert left.next_gap(right, i, false) == .Some(gap)
+        assert right.next_gap(left, i, false) == .Some(gap)
+    }
+    assert left.next_gap(right, 5, false) == .Some(Gap { first: 6, last: 6, rejoin: .Some(7) })
+    assert left.next_gap(right, 7, false) is .None
+    assert left.next_gap(right, 0, true) == .Some(Gap { first: 2, last: 2, rejoin: .Some(3) })
+    assert left.next_gap(right, 3, true) == .Some(Gap { first: 4, last: 4, rejoin: .Some(5) })
+}
+
+test "next_gap scans capacity without allocations and ignores inputs and unmatched tails" {
+    let left = Tape.new()
+    let right = Tape.new()
+    let s = mote.start()
+    for i in 1u64..LIMIT + 1 {
+        s.tick = i
+        assert left.record(mote.Input { right: true }, s)
+        assert right.record(mote.Input {}, s)
+    }
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    assert left.next_gap(right, 0, false) is .None
+    right.ticks[LIMIT - 1].after.lit = 1
+    assert left.next_gap(right, 0, true) is .None
+    let end = Gap { first: LIMIT, last: LIMIT, rejoin: .None }
+    assert left.next_gap(right, 0, false) == .Some(end)
+    assert right.next_gap(left, LIMIT, false) == .Some(end)
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+    left.reset()
+    assert left.next_gap(right, 0, false) is .None && right.next_gap(left, 0, false) is .None
+}

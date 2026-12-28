@@ -163,3 +163,35 @@ test "stored pair survives busy sessions, short reports and rejected replacement
     assert close_pair(id) && close_pair(id)
     assert pair_at(id, 0, mut out) == -1 && !pair_paint(id, 2, 1, mut pixels)
 }
+
+test "pair_gap preserves the pair and output on failure and reports stored lamps" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let left = motetape.Tape.new()
+    let right = motetape.Tape.new()
+    let s = mote.start()
+    s.tick = 1
+    assert left.record(mote.Input {}, s)
+    s.lit = 1
+    assert right.record(mote.Input {}, s)
+    s.tick = 2
+    assert right.record(mote.Input {}, s)
+    let .Some(a) = left.encode() else { assert false; return }
+    let .Some(b) = right.encode() else { assert false; return }
+    let report = Vec.filled(1024, 0u8)
+    let expected = std.bytes.of_str(r#"{"from":0,"common_through":1,"position":null,"state":{"first":1,"last":1,"rejoin":null}}"#)
+    let out = Vec.filled(expected.len(), 99u8)
+    assert pair_gap(id, 0, mut out) == -1
+    assert open_pair(id, a, b, mut report) > 0
+    let busy = std.hot.box_take<Session>(id)
+    assert pair_gap(id, 0, mut out) == -1
+    std.hot.box_put(id, move busy)
+    assert pair_gap(0, 0, mut out) == -1
+    assert pair_gap(id, 2, mut out) == -1
+    assert pair_gap(id, 0, mut out[..out.len() - 1]) == -1
+    for byte in out { assert byte == 99 }
+    assert pair_gap(id, 0, mut out) == expected.len().to_i32()
+    assert std.bytes.cmp(out, expected) == .Equal
+    assert close_pair(id) && pair_gap(id, 0, mut out) == -1
+    assert std.bytes.cmp(out, expected) == .Equal
+}

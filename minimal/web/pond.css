@@ -468,6 +468,37 @@ body:has(#recorder[open]) { overflow: hidden }
     color: #9ef2d8;
     border-color: #648a91;
 }
+#findGap { color: #ffe49f; border-color: #ae845e }
+#findGap[aria-expanded=true] { background: #513548; border-color: #ffce82 }
+#gapResults {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: #181332;
+    font-size: .88rem;
+    scroll-margin: 8px;
+}
+#gapRange { color: #e0daf6; text-align: center }
+#gapResults div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 1.15fr 1.15fr;
+    gap: 8px;
+    align-items: center;
+}
+#gapResults > :not([hidden]) + div { margin-top: 7px }
+#gapNotice:has(#gapResults:not([hidden])) + .scope { display: none }
+#gapResults button { padding: 3px 6px; color: #ffe49f; font-size: inherit; line-height: 1.2 }
+#gapResults button + button { color: #9ef2d8 }
+#gapResults span:last-child { grid-column-end: -1; text-align: center; color: #dbd3f4 }
+#gapResults button[hidden] + button + span { grid-column: 2 / -1 }
+@media (max-width: 460px), (max-height: 520px) {
+    #gapResults { padding: 8px; font-size: .8rem }
+    #gapResults div { gap: 5px }
+    #gapResults button { padding-inline: 3px; overflow-wrap: anywhere; text-wrap: balance }
+    .pairJumps button { min-width: 0; overflow-wrap: anywhere }
+    .pairJumps:has(:nth-child(4 of :not([hidden]))) { display: grid; grid-template-columns: 1fr 1fr; margin-top: 8px }
+    .pairJumps:has(:nth-child(4 of :not([hidden]))) button { margin: 0 }
+}
 @media (max-width: 355px), (max-height: 520px) {
     #pairStep, .pairJumps button, #pairStatus { margin-top: 8px }
     .pairJumps button { font-size: .78rem; padding: 3px 5px }

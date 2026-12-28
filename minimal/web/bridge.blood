@@ -163,6 +163,15 @@ pub fn pair_at(id: u64, boundary: u32, mut out: [u8]) -> i32 {
     write_json(report.json(), mut out)
 }
 
+@export("mote_pair_gap")
+pub fn pair_gap(id: u64, boundary: u32, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    let .Some(pair) = s.pair else { return -1 }
+    let .Some(json) = pair.left.next_gap_json(pair.right, boundary.to_u64()) else { return -1 }
+    write_json(json, mut out)
+}
+
 @export("mote_pair_paint")
 pub fn pair_paint(id: u64, side: u32, boundary: u32, mut pixels: [u32]) -> bool {
     let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }

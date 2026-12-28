@@ -40,9 +40,14 @@ priv fn compare(original: motetape.Tape, replay: motetape.Tape) -> str {
     move json
 }
 
-priv fn boundary(end: u64, text: str) -> u64 fails { Problem } {
+priv fn parse_boundary(text: str) -> u64 fails { Problem } {
     let parsed: Option<u64> = try std.num.parse_u64(text)
     let .Some(i) = parsed else { fail Problem { message: "expected a nonnegative boundary" } }
+    i
+}
+
+priv fn boundary(end: u64, text: str) -> u64 fails { Problem } {
+    let i = parse_boundary(text)?
     if i > end { fail Problem { message: "boundary must be in 0..$end inclusive" } }
     i
 }
@@ -87,9 +92,15 @@ priv fn retry(original: motetape.Tape, i: u64, inputs: [str]) -> Vec<u8> fails {
 
 priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 1 && args[0] == "--record" { return record()? }
-    if (args.len() == 3 && args[0] == "--diff") || (args.len() == 4 && args[0] == "--diff-at") {
+    if (args.len() == 3 && args[0] == "--diff") ||
+        (args.len() == 4 && (args[0] == "--diff-at" || args[0] == "--next-gap")) {
         let left = load(args[1])?
         let right = load(args[2])?
+        if args[0] == "--next-gap" {
+            let .Some(json) = left.next_gap_json(right, parse_boundary(args[3])?)
+                else { fail Problem { message: "boundary must be shared by both recordings" } }
+            return std.bytes.of_str("$json\n")
+        }
         if args[0] == "--diff-at" {
             let i = boundary(std.num.max(left.end(), right.end()), args[3])?
             let .Some(pair) = left.diff_at(right, i) else { assert false }
@@ -114,5 +125,5 @@ priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } 
         if args[0] == "--compare" { return std.bytes.of_str("${compare(original, replay)}\n") }
         return std.bytes.of_str("${inspect(original, replay, args[2])?}\n")
     }
-    fail Problem { message: "usage: demo [--record | --compare RUN.mote | --diff LEFT.mote RIGHT.mote | --diff-at LEFT.mote RIGHT.mote BOUNDARY | --inspect RUN.mote BOUNDARY | --explain RUN.mote BOUNDARY | --retry RUN.mote BOUNDARY INPUT...]" }
+    fail Problem { message: "usage: demo [--record | --compare RUN.mote | --diff LEFT.mote RIGHT.mote | --diff-at LEFT.mote RIGHT.mote BOUNDARY | --next-gap LEFT.mote RIGHT.mote BOUNDARY | --inspect RUN.mote BOUNDARY | --explain RUN.mote BOUNDARY | --retry RUN.mote BOUNDARY INPUT...]" }
 }

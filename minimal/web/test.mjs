@@ -132,6 +132,7 @@ assert.throws(() => reader.save("replay"))
 // A stored flight equals itself even when current rules would change it.
 assert.equal(reader.diff(historical, historical).equal, true)
 assert.throws(() => reader.pairAt(0), RangeError)
+assert.throws(() => reader.pairGap(0), RangeError)
 assert.throws(() => reader.pairPixels("left", 0), RangeError)
 assert.throws(() => reader.inspect(0))
 reader.event(79)
@@ -202,6 +203,8 @@ const pairEnd = {
     input_equal: true, state_equal: false
 }
 assert.deepEqual(reader.pairAt(1), pairEnd)
+const both = {first: 0, last: 1, rejoin: null}
+assert.deepEqual(reader.pairGap(1), {from: 1, common_through: 1, position: both, state: both})
 assert.deepEqual(reader.pairPixels("left", 1).slice(), reader.recordingPixels("original", 1))
 assert.deepEqual(reader.pairPixels("right", 1).slice(), reader.recordingPixels("replay", 1))
 assert.equal(reader.diff(replay, replay).equal, true)
@@ -226,6 +229,7 @@ for (const bad of [new Uint8Array(), detached, corrupt, short, historical.subarr
 }
 for (const bad of [-1, 2, 0.5, NaN, null, "0", 1n, 2 ** 32]) {
     assert.throws(() => reader.pairAt(bad), RangeError)
+    assert.throws(() => reader.pairGap(bad), RangeError)
     assert.throws(() => reader.pairPixels("right", bad), RangeError)
     assert.throws(() => reader.inspect(bad), RangeError)
     assert.throws(() => reader.explain(bad), RangeError)
@@ -250,6 +254,7 @@ assert.deepEqual(reader.pairAt(1), pairEnd)
 reader.closePair()
 reader.closePair()
 assert.throws(() => reader.pairAt(0), RangeError)
+assert.throws(() => reader.pairGap(0), RangeError)
 assert.throws(() => reader.pairPixels("right", 1), RangeError)
 assert.deepEqual(reader.save("original"), replay)
 
@@ -322,6 +327,7 @@ for (const missing of ["left", "right"]) {
     assert.deepEqual(long.pairAt(1), {
         boundary: 1, [missing]: null, [present]: pairEnd.left, input_equal: null, state_equal: null
     })
+    assert.throws(() => long.pairGap(1), RangeError)
     assert.throws(() => long.pairPixels(missing, 1), RangeError)
     assert.ok(long.pairPixels(present, 1) instanceof Uint8ClampedArray)
 }
@@ -370,6 +376,7 @@ for (let i = 0; i < 8; ++i) {
     assert.throws(() => reviewing.openPair(complete, corrupt), /Invalid .mote/)
     assert.throws(() => reviewing.diff(corrupt, complete), /Invalid .mote/)
     assert.equal(reviewing.pairAt(36000).state_equal, true)
+    assert.deepEqual(reviewing.pairGap(0), {from: 0, common_through: 36000, position: null, state: null})
     assert.deepEqual(reviewing.pairPixels("right", 36000).slice(), reviewing.recordingPixels("original", 36000))
     assert.equal(reviewing.openPair(empty, complete).unmatched_right, 36000)
     assert.equal(reviewing.pairAt(36000).left, null)

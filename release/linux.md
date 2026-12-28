@@ -42,6 +42,10 @@ To inspect one boundary, run
 The report shows each recorded position, the lit lanterns and the
 controls leading into that boundary. It marks missing values as null.
 A boundary beyond both recordings fails.
+To find the next stretch where the paths differ, run
+`blood run demo.main --release -- --next-gap original.mote trial.mote 0`.
+This checks positions and positions with lanterns separately. A null
+`rejoin` means the difference lasts through the last shared boundary.
 After editing the game, run
 `blood run demo.main --release -- --compare original.mote` to test the new rules.
 The generated guide explains how to save a flight with the SDL player

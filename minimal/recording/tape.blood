@@ -269,3 +269,33 @@ pub fn Tape.diff_at(left: Tape, right: Tape, boundary: u64) -> Option<BoundaryDi
     }
     .Some(pair)
 }
+
+/// Inclusive boundaries of one uninterrupted difference in saved observations.
+@derive(Copy, Eq)
+pub struct Gap {
+    pub first: u64
+    pub last: u64
+    pub rejoin: Option<u64>
+}
+
+priv fn Tape.differs(left: Tape, right: Tape, i: u64, position_only: bool) -> bool {
+    let .Some(a) = left.at(i) else { assert false }
+    let .Some(b) = right.at(i) else { assert false }
+    if position_only { return a.position != b.position }
+    a != b
+}
+
+/// Find the gap containing or following from. Only a shared matching
+/// boundary can establish a rejoin. Inputs do not affect this comparison.
+pub fn Tape.next_gap(left: Tape, right: Tape, from: u64, position_only: bool) -> Option<Gap> {
+    let through = std.num.min(left.end(), right.end())
+    let last = from
+    while last <= through && !left.differs(right, last, position_only) { last += 1 }
+    if last > through { return .None }
+
+    let first = last
+    while first > 0 && left.differs(right, first - 1, position_only) { first -= 1 }
+    while last < through && left.differs(right, last + 1, position_only) { last += 1 }
+    let rejoin: Option<u64> = if last < through { .Some(last + 1) } else { .None }
+    .Some(Gap { first, last, rejoin })
+}

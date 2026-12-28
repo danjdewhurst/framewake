@@ -130,6 +130,39 @@ tapes. Call `game.pairAt(boundary)` for the same result as `--diff-at`.
 Copy the pixels returned by `game.pairPixels("left", boundary)` before
 asking for the right side. Call `game.closePair()` when finished.
 
+### Find where two paths meet again
+
+Starting with `original.mote`, make two short flights. Use unused output
+names. The spirit moves up then right in A, and right then up in B.
+
+```sh
+blood run demo.main --release -- --retry original.mote 0 up right up right > high.mote
+blood run demo.main --release -- --retry original.mote 0 right up right up > low.mote
+blood run demo.main --release -- --next-gap high.mote low.mote 0
+blood run demo.main --release -- --next-gap high.mote low.mote 2
+```
+
+The first search finds a difference at 1 and a match at 2. The second
+finds a difference at 3 and a match at 4. Each search starts at the
+given shared boundary, inclusively. If it falls inside a gap, the
+result includes the whole gap, even the part before the search.
+
+- `position` compares X and Y. `state` also compares which lanterns are
+  lit. Two paths can meet while their lanterns still differ. Use
+  `--diff` or `--diff-at` to compare the controls.
+- `first` and `last` are the inclusive bounds of the contiguous
+  difference. `rejoin` is the next matching boundary. A null `rejoin`
+  means the gap continues through `common_through`, the shorter flight's
+  end. Anything beyond it is unknown.
+- A null `position` or `state` means that comparison matches from
+  `from` through `common_through`. The CLI and `game.pairGap(from)`
+  reject a search outside the shared interval. Open the pair first.
+
+In Blood, use `left.next_gap(right, from, true)` for positions and
+`false` for positions with lanterns. Check that both tapes include
+`from` first. This lower-level function returns `.None` both outside
+the interval and when it finds no difference.
+
 ## Explain one step
 
 Use the recording above. To see how the spirit reached boundary 124,
@@ -231,7 +264,7 @@ elapsed time. The same Blood player as the desktop game advances the pond.
 Both views draw the current pond. For example, if you move a lantern,
 the old and new images show its new location. The recorded position and
 lantern bits on the left still belong to the original game. Files from
-the browser work with `--compare`, `--diff`, `--diff-at`, `--inspect`, `--explain`, `--retry` and the SDL
+the browser work with `--compare`, `--diff`, `--diff-at`, `--next-gap`, `--inspect`, `--explain`, `--retry` and the SDL
 player's `--resume` on the command line.
 
 Choose **Step details** to see the input into this boundary, the two
@@ -252,6 +285,13 @@ pond. A missing view means that flight ended earlier.
 
 The shortcuts jump to the first change in controls, the first change
 in position or lanterns, or the first boundary with only one flight.
+When the observations differ, choose **Split & rejoin** at any shared
+boundary. Choose a split to jump to its start. **Meet at** goes to the
+next matching position. If the lanterns make a difference, a separate
+**Position + lights** row shows when the positions and lit lanterns match. Search
+again there to find the next split. The search stops at the last
+shared boundary.
+
 **Show summary** returns to the report. **Back** or Escape returns to
 the same boundary and view in the flight log. The second file never
 replaces the first.

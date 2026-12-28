@@ -268,6 +268,7 @@ def recordings(page, touch):
     expect(pair.locator("#pairNext")).to_be_disabled()
     expect(pair.locator("#pairPrevious")).to_be_disabled()
     expect(pair.locator(".pairJumps button:visible")).to_have_count(0)
+    expect(pair.locator("#findGap")).to_be_hidden()
     pair.locator("#pairBack").focus()
     back()
     press("closeRuns")
@@ -328,6 +329,16 @@ def recordings(page, touch):
     expect(pair.locator(".position.changed")).to_have_text(["X 27 Y 132", "X 26 Y 132"])
     assert pair.locator("#left canvas").evaluate("c => c.toDataURL()") != pair.locator("#right canvas").evaluate("c => c.toDataURL()")
     expect(pair.locator("#pairScrub")).to_be_focused()
+    press("findGap")
+    expect(pair.locator("#gapPosition button")).to_have_text(["Split 1", "Meet at 2"])
+    expect(pair.locator("#gapState")).to_be_hidden()
+    pair.locator("#gapPosition button").last.press("Enter")
+    expect(pair.locator("#pairAt")).to_have_value("2")
+    expect(pair.locator("#findGap")).to_be_focused()
+    press("findGap")
+    expect(pair.locator("#gapRange")).to_have_text("Position and lights match from 2 through 3.")
+    press("toState")
+    expect(pair.locator("#gapResults")).to_be_hidden()
     # The second context can disappear without putImageData throwing.
     # Do not publish the first new painting or a misleading cursor.
     page.evaluate("""() => {
@@ -393,6 +404,40 @@ def recordings(page, touch):
     press("pairStep")
     expect(pair.locator("#pairReport")).to_be_visible()
     expect(pair.locator("#pairBack")).to_be_in_viewport(ratio=1)
+    back()
+    # At 2 the positions meet, but B lit a lantern. The full state stays
+    # unequal from 1 through the end. Searching again at 2 must include 1.
+    lit = bytearray(original)
+    for i in (2, 3):
+        pack_into("<Q", lit, 24 + 15 * i + 6, 1)
+    pack_into("<I", lit, len(lit) - 4, crc32(lit[:-4]))
+    load(bytes(lit), "compareFile")
+    press("pairStep")
+    press("findGap")
+    expect(pair.locator("#gapPosition button")).to_have_text(["Split 1", "Meet at 2"])
+    expect(pair.locator("#gapState button:visible")).to_have_text("Split 1–3")
+    expect(pair.locator("#gapState span").last).to_have_text("No rejoin by 3")
+    if touch:
+        size = page.viewport_size
+        for width, height in [(320, 568), (568, 320)]:
+            page.set_viewport_size({"width": width, "height": height})
+            assert pair.evaluate("el => el.scrollWidth <= el.clientWidth")
+            for selector in ("#gapPosition button:last-of-type", "#gapState button:first-of-type", "#pairStep"):
+                item = pair.locator(selector)
+                item.scroll_into_view_if_needed()
+                expect(item).to_be_in_viewport(ratio=1)
+        page.set_viewport_size(size)
+    meet = pair.locator("#gapPosition button").last
+    meet.tap() if touch else meet.press("Enter")
+    expect(pair.locator("#findGap")).to_be_focused()
+    expect(pair.locator("#pairAt")).to_have_value("2")
+    expect(pair.locator(".lamplight.changed")).to_have_count(2)
+    expect(pair.locator(".position.changed")).to_have_count(0)
+    press("findGap")
+    expect(pair.locator("#gapPosition span").last).to_have_text("Match from 2 to 3")
+    pair.locator("#gapState button").first.click()
+    expect(pair.locator("#pairAt")).to_have_value("1")
+    pair.locator("#pairBack").focus()
     back()
     load(bytes(other[:-1]), "compareFile")
     expect(page.locator("#runError")).to_be_visible()
@@ -559,7 +604,11 @@ def recordings(page, touch):
     expect(pair.locator("#left canvas")).to_be_visible()
     expect(pair.locator("#right canvas")).to_be_hidden()
     expect(pair.locator("#pairStatus")).to_have_text("A only · no comparison")
+    expect(pair.locator("#findGap")).to_be_disabled()
     press("pairPrevious")
+    press("findGap")
+    expect(pair.locator("#gapPosition span").last).to_have_text("No rejoin by 2")
+    expect(pair.locator("#gapResults")).to_be_visible()
     expect(pair.locator("#right canvas")).to_be_visible()
     pair.locator("#pairBack").focus()
     back("compareTrial")
@@ -722,6 +771,9 @@ if __name__ == "__main__":
                                           viewport={"width": width, "height": height})
             page = context.new_page()
             page.set_default_timeout(5000)
+            # Keep interception active between dialogs. A fast Enter on the
+            # restored button can beat a fresh CDP subscription in headless Chrome.
+            page.on("filechooser", lambda _: None)
             page.add_init_script(FRAMES)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
