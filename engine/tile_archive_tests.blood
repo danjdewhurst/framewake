@@ -109,3 +109,36 @@ test "tile archive round trips 65536 cells and rejects a complete extra column o
     data.push(0)
     assert TileMap.deserialize(data) is .None
 }
+
+test "tile archive version two preserves ledges until the last one is removed" {
+    let golden = terrain_bytes()
+    golden[4] = 2
+    golden[38] = 2
+    golden[53] = 2
+    let .Some(m) = TileMap.deserialize(golden) else { assert false; return }
+    assert m.get(Vec2 {}) == .Some(Tile { ledge: true })
+    assert m.get(xy(1, 2)) == .Some(Tile { frame: 258, ledge: true })
+    let copy = m.fork()
+    assert copy.serialize() == golden
+    assert copy.set(Vec2 {}, Tile { solid: true })
+    golden[38] = 1
+    assert copy.serialize() == golden
+    assert copy.set(xy(1, 2), Tile { frame: 258, solid: true })
+    assert copy.serialize() == terrain_bytes()
+    golden[38] = 2
+    assert m.serialize() == golden
+}
+
+test "tile archive rejects version two without ledges and unknown collision codes" {
+    let data = terrain_bytes()
+    data[4] = 2
+    assert TileMap.deserialize(data) is .None
+    data[38] = 2
+    for code in [3u8, 255u8] {
+        data[53] = code
+        assert TileMap.deserialize(data) is .None
+    }
+    data[53] = 2
+    data[51] = 3
+    assert TileMap.deserialize(data) is .None
+}

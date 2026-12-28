@@ -215,6 +215,17 @@ assert.deepEqual(w.state(1, 583).canRedo, true)
 
 const snapshot = () => [w.route(0), w.route(1), w.state(0, 60), w.state(1, 583)]
 const saved = snapshot()
+// A valid FWTM v2 ledge cannot be represented by Windpost's frame palette.
+const ledgeMap = fixed.slice()
+ledgeMap[4] = 2
+ledgeMap[38] = 2
+const ledgeRoute = tuned.slice()
+ledgeRoute.set(ledgeMap, 12)
+assert.equal(w.loadMap(ledgeMap), false)
+assert.equal(w.open(ledgeMap, demo), false)
+assert.equal(w.openRoute(ledgeRoute), false)
+assert.equal(w.loadRoute(ledgeRoute), false)
+assert.deepEqual(snapshot(), saved)
 for (const data of [null, undefined, {}, [], new Uint8Array(5), 1, "rules"])
     assert.equal(w.retune(data), false)
 for (const [key, value] of Object.entries(custom)) {
