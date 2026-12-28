@@ -1,23 +1,23 @@
-# Gantry simulation benchmark
+# Gantry performance
 
-Use Blood 0.0.25, the local Playwright cache and installed Chrome on Linux.
-Start in the runner's **private** workspace with `$work/gantry` prepared from
-the same sources as the game. Set `$bench` to this directory's absolute path.
-Only the benchmark build needs the additional exports.
+From the repository root with the [build prerequisites](../README.md)
+and the local Playwright cache in place, run
 
 ```sh
-cp "$bench/measure.blood" "$work/gantry/"
-cd "$work/gantry"
-export BLOOD_OFFLINE=1 BLOOD_THREADS=2 BLOOD_JOBS=2 BLOOD_WASM_LD="$(command -v wasm-ld)"
-~/.local/bin/aiq status
-timeout 180 ~/.local/bin/aiq run -- blood build gantry --release --emit cdylib -o "$work/bench.so"
-timeout 180 ~/.local/bin/aiq run -- blood build gantry --release --emit cdylib --target wasm32-unknown-unknown -o "$work/bench.wasm"
-timeout 180 ~/.local/bin/aiq run -- uv run --offline --with playwright python -B "$bench/measure.py" "$work/bench.so" "$work/bench.wasm"
+bash experiments/gantry/build.sh --bench
 ```
 
-Append `--quick` for one warmup and one smoke pass. The default discards two
-passes and pools ten. Chrome runs headless, sandboxed and offline on an empty
-local file. Use the printed CPU, OS and browser version with each result.
+This makes private release builds with Blood 0.0.25. It checks both
+recordings before timing the run that delivers all five cells. The simulation
+harness alone adds measurement exports. Its driver accepts `--quick` as the
+last argument to `measure.py` for one warmup and one smoke pass. The build
+script runs the full workload.
+
+## Method
+
+The simulation test discards two passes and pools ten. Chrome runs
+headless, sandboxed and offline on an empty local file for this test.
+The frame test opens the actual packaged game.
 
 - Each pass follows the same four-grace demo. Every lane must match the direct
   simulation and incoming trace at boundaries 0–1286. Linux and Chrome also
@@ -46,3 +46,139 @@ local file. Use the printed CPU, OS and browser version with each result.
   Paired differences can be negative from quantization and scheduling noise.
   Shared-host outliers remain in the results. These are simulation timings,
   with no measurement of frame presentation.
+
+## Reference run on 28 December 2026
+
+The reference was a shared Ubuntu 26.04 x86-64 VM on an AMD Ryzen 7
+3800X with 12 logical CPUs and 23 GiB RAM. Linux used SDL2 offscreen
+with llvmpipe (LLVM 22.1.2, GL 4.6 core, 24-bit depth, single buffer).
+Chrome 159.0.8154.112 used ANGLE and SwiftShader. Both rendered in
+software. The target was a 1280 × 720 window at 60 Hz with 60 simulation
+ticks per second. These runs supplied one tick per frame independent of
+renderer speed. They measure costs, not a paced 60 Hz display.
+
+**Decision.** Gameplay, incremental history and scene preparation met their
+p95 targets. Both software renderers missed 16.67 ms per completed frame.
+There is no physical GPU result for the 12 ms graphics target. Keep the
+split between simulation, inspection and rendering. Before setting a
+hardware floor, repeat with a physical GPU, presentation enabled and
+verified GPU timers. Include input latency, frame pacing and the compositor.
+
+### Simulation
+
+Both lanes agreed through the win. The positive control reported two
+heap allocations, 1,840 bytes and one copy per host. After reservation,
+the simulation thread reported zero for all three counters in ticks,
+rewind and forward playback. Creating 22 branches per pass cost 44
+allocations, 1,481,040 bytes and zero counted copies on each host.
+These branches allocate independent histories. Median rewind was about
+0.06 ms on Linux and 0.1 ms in Chrome. The largest Linux gameplay sample
+exceeded 4 ms. The 2 ms criterion applies at p95. Chrome had 100 µs
+timer resolution, so a zero in its table means less than one observed
+clock step. Its 128-lane means give a better estimate for short calls.
+
+| Linux simulation, µs | n | p50 | p95 | p99 | max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ordinary step | 12760 | 1.890 | 3.050 | 4.220 | 4233.156 |
+| ordinary record | 12760 | 1.931 | 3.120 | 4.670 | 381.805 |
+| checkpoint step | 100 | 1.880 | 3.060 | 3.210 | 4.470 |
+| checkpoint record | 100 | 2.000 | 3.320 | 3.520 | 3.840 |
+| rewind | 12860 | 59.781 | 119.651 | 156.272 | 5256.950 |
+| playback | 12860 | 1.909 | 3.120 | 4.290 | 26.840 |
+| branch+record | 220 | 88.271 | 176.403 | 201.612 | 262.004 |
+| ordinary batch step | 12760 | 0.923 | 1.494 | 1.683 | 60.804 |
+| ordinary paired extra | 12760 | 0.060 | 0.239 | 0.398 | 54.036 |
+| checkpoint batch step | 100 | 0.916 | 1.505 | 1.605 | 1.633 |
+| checkpoint paired extra | 100 | 0.215 | 0.390 | 0.441 | 0.695 |
+
+| Chrome simulation, µs | n | p50 | p95 | p99 | max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| ordinary step | 12760 | 0.000 | 0.000 | 100.000 | 100.000 |
+| ordinary record | 12760 | 0.000 | 0.000 | 100.000 | 100.000 |
+| checkpoint step | 100 | 0.000 | 0.000 | 0.000 | 100.000 |
+| checkpoint record | 100 | 0.000 | 0.000 | 0.000 | 0.000 |
+| rewind | 12860 | 100.000 | 200.000 | 200.000 | 300.000 |
+| playback | 12860 | 0.000 | 0.000 | 100.000 | 200.000 |
+| branch+record | 220 | 100.000 | 200.000 | 300.000 | 300.000 |
+| ordinary batch step | 12760 | 1.562 | 1.563 | 2.344 | 8.594 |
+| ordinary paired extra | 12760 | 0.000 | 1.562 | 1.563 | 10.938 |
+| checkpoint batch step | 100 | 0.781 | 1.563 | 2.344 | 2.344 |
+| checkpoint paired extra | 100 | 0.781 | 1.563 | 2.344 | 2.344 |
+
+### Frames
+
+Each host warmed up for 60 ticks. The next 1,226 frames include ten
+checkpoints at 120, 240, …, 1200. With only ten samples the checkpoint
+p95 and p99 both select the maximum. The tests check the winning state
+on Linux and the entire saved recording in Chrome.
+
+Linux CPU times cover only the calling thread. Frame wall time starts
+before the tick and ends after scene and HUD drawing, swap and
+`glFinish`. Input preparation and query retrieval are outside the clock.
+The GL query measures elapsed scene and HUD work on llvmpipe. It omits
+the swap. Another 600 seeks to checkpoint boundaries including view
+extraction averaged 0.126 ms each.
+
+| Linux frame, ms | n | p50 | p95 | p99 | max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All · tick+view CPU | 1226 | 0.0137 | 0.0216 | 0.0271 | 0.0591 |
+| All · scene prep CPU | 1226 | 0.1949 | 0.2823 | 0.4298 | 0.9697 |
+| All · frame CPU | 1226 | 5.5924 | 7.5872 | 8.3131 | 11.8867 |
+| All · frame wall | 1226 | 19.9631 | 41.5569 | 56.8698 | 141.9839 |
+| All · GL scene+HUD | 1226 | 9.0583 | 29.0722 | 44.9534 | 126.4708 |
+| Ordinary · tick+view CPU | 1216 | 0.0137 | 0.0218 | 0.0271 | 0.0591 |
+| Ordinary · scene prep CPU | 1216 | 0.1943 | 0.2830 | 0.4298 | 0.9697 |
+| Ordinary · frame CPU | 1216 | 5.5923 | 7.5913 | 8.3131 | 11.8867 |
+| Ordinary · frame wall | 1216 | 19.9631 | 41.5733 | 56.8698 | 141.9839 |
+| Ordinary · GL scene+HUD | 1216 | 9.0583 | 29.0722 | 44.9534 | 126.4708 |
+| Checkpoint · tick+view CPU | 10 | 0.0152 | 0.0169 | 0.0169 | 0.0169 |
+| Checkpoint · scene prep CPU | 10 | 0.2013 | 0.2566 | 0.2566 | 0.2566 |
+| Checkpoint · frame CPU | 10 | 5.7196 | 6.5884 | 6.5884 | 6.5884 |
+| Checkpoint · frame wall | 10 | 18.5627 | 41.2979 | 41.2979 | 41.2979 |
+| Checkpoint · GL scene+HUD | 10 | 8.1359 | 29.4549 | 29.4549 | 29.4549 |
+
+Chrome used a 1280 × 720 viewport. The HTML controls leave a 1280 × 548
+WebGL2 surface. The harness invokes the keyboard handler with the winning
+inputs, advances the application clock and times the frame with the real
+wall clock. Tick and view count the Wasm calls. Scene preparation is
+`art_frame`. Submission includes DOM changes and issuing the draw.
+Readback adds a synchronous one-pixel `readPixels` to wait for rendering.
+It can stall the pipeline. Neither number includes waiting for user input,
+the next frame callback, compositing or scanout. The disjoint timer query
+extension was unavailable. These timings use different completion points
+from Linux, so they cannot rank the two platforms.
+
+| Chrome frame, ms | n | p50 | p95 | p99 | max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| All · tick+view | 1226 | 0.000 | 0.100 | 0.100 | 1.300 |
+| All · art_frame | 1226 | 0.300 | 0.500 | 2.300 | 6.100 |
+| All · through submit | 1226 | 1.100 | 4.000 | 5.200 | 8.000 |
+| All · through readback | 1226 | 155.400 | 234.000 | 285.600 | 336.400 |
+| Ordinary · tick+view | 1216 | 0.000 | 0.100 | 0.100 | 1.300 |
+| Ordinary · art_frame | 1216 | 0.300 | 0.500 | 2.300 | 6.100 |
+| Ordinary · through submit | 1216 | 1.100 | 4.000 | 5.200 | 8.000 |
+| Ordinary · through readback | 1216 | 155.300 | 234.600 | 285.600 | 336.400 |
+| Checkpoint · tick+view | 10 | 0.000 | 0.100 | 0.100 | 0.100 |
+| Checkpoint · art_frame | 10 | 0.300 | 0.600 | 0.600 | 0.600 |
+| Checkpoint · through submit | 10 | 1.200 | 6.900 | 6.900 | 6.900 |
+| Checkpoint · through readback | 10 | 157.400 | 204.800 | 204.800 | 204.800 |
+
+In a shorter SwiftShader check we kept the same 60 warmup and 180 measured
+inputs. At 1280 × 548 the p95 through readback was 227.9 ms with
+antialiasing and 182.1 ms without. At 640 × 274 it was 104.2 and 61.8 ms,
+respectively. Even the smaller surface missed the budget, so the demo
+keeps its normal image quality. The shared host varied between runs.
+Do not extrapolate the software results to a physical GPU.
+
+### Branching near capacity
+
+A manual branch used to replay the shared prefix of both runs just to
+locate the first missing boundary. The prefix is copied from the original,
+so the next boundary is the first unpaired one until a new input is
+recorded. A Linux release probe filled 36,000 idle ticks at grace three,
+selected 35,999 and timed the branch command alone. After two warmups,
+20 calls went from 67.178 to 0.111 ms median, 75.319 to 0.124 ms p95
+and 79.319 to 0.155 ms maximum. Reversing the order gave the same
+direction. Appending the last idle tick reproduced the saved bytes.
+Discard restored the original bytes and selection. The capacity test
+protects that behavior independently of the timings.

@@ -79,7 +79,9 @@ red vents. Find all five gold cells to power the exit.
 Pause with **P**, step with **← →**, drag the timeline or use **Home**
 and **End**. **I** opens the step inspector. At any playable boundary of
 the original, **C** or **Take control** copies the route up to that
-boundary. Resume from the end of the branch to add more controls.
+boundary. A shorter run can agree everywhere the two histories overlap.
+On the web, **F** then explains which boundary is missing beyond the end.
+Resume from the end of the branch to add more controls.
 Keep or discard the branch before changing grace. **G** brings back
 the sample. Save first because a new run, a successful open or reloading
 the sample replaces the current original.
