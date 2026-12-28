@@ -440,6 +440,15 @@ const [, , demo, file, pond, high, low, turn] = process.argv
 function read(...args) {
     return JSON.parse(execFileSync(demo, args, {timeout: 15000}))
 }
+const current = {
+    speed: 2, threshold_squared: 64, inset: 8,
+    lamps: [{x: 80, y: 76}, {x: 176, y: 136}, {x: 280, y: 48}],
+}
+const far = {...current, lamps: [...current.lamps.slice(0, 2), {x: 284, y: 48}]}
+assert.deepEqual(read("--rules", file), {recorded: far, current, equal: false})
+for (const name of [pond, turn]) {
+    assert.deepEqual(read("--rules", name), {recorded: current, current, equal: true})
+}
 for (const from of [0, 2, 4]) {
     const gap = from === 4 ? null : {first: from + 1, last: from + 1, rejoin: from + 2}
     assert.deepEqual(read("--next-gap", high, low, String(from)), {

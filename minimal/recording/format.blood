@@ -1,13 +1,44 @@
 namespace motetape
 
-// .mote v1, little endian. MOTR, then u32 version, width, height, lamps,
+// .mote v1 and v2, little endian. MOTR, then u32 version, width, height, lamps,
 // input count. Boundary zero, then one input byte and boundary per tick.
-// A boundary is u16 tick, x, y and u64 lit. Final u32 CRC32 covers all
-// preceding bytes. Even the longest recording fits in 540042 bytes.
+// A boundary is u16 tick, x, y and u64 lit. v2 adds a rule description
+// after the last boundary. Final u32 CRC32 covers all preceding bytes.
 priv const HEADER: u64 = 24
 priv const STATE_BYTES: u64 = 14
 priv const FIXED: u64 = HEADER + STATE_BYTES + 4
-pub const MAX_BYTES: u64 = FIXED + LIMIT * (1 + STATE_BYTES)
+priv const PARAMETERS: u64 = 3 * 4
+priv const CENTRE_BYTES: u64 = 1 + 2 * 4
+priv const RULE_BYTES: u64 = PARAMETERS + mote.LAMPS * CENTRE_BYTES
+pub const MAX_BYTES: u64 = FIXED + LIMIT * (1 + STATE_BYTES) + RULE_BYTES
+
+// Integer conversions preserve the two's complement bits of signed i32s.
+priv fn capture(mut rules: std.bytes.Bytes) {
+    rules.clear()
+    rules.push_u32_le(mote.SPEED.to_u32())
+    rules.push_u32_le(mote.THRESHOLD_SQUARED.to_u32())
+    rules.push_u32_le(mote.INSET.to_u32())
+    for i in 0u64..mote.LAMPS {
+        if mote.lamp(i) is .Some(at) {
+            rules.push_byte(1)
+            rules.push_u32_le(at.x.to_u32())
+            rules.push_u32_le(at.y.to_u32())
+        } else {
+            rules.push_byte(0)
+            rules.push_u64_le(0)
+        }
+    }
+}
+
+priv fn valid_rules(bytes: [u8]) -> bool {
+    for i in 0u64..mote.LAMPS {
+        let at = PARAMETERS + i * CENTRE_BYTES
+        if bytes[at] > 1 || (bytes[at] == 0 && std.bytes.load_u64_le(bytes, at + 1) != 0) {
+            return false
+        }
+    }
+    true
+}
 
 priv fn flags(input: mote.Input) -> u8 {
     let bits = 0u8
@@ -29,9 +60,9 @@ pub fn Tape.encode(t: Tape) -> Option<Vec<u8>> {
     // record() checks the steps, but a new tape starts with the game's
     // unverified spawn. A later movement can hide an invalid boundary zero.
     if t.initial.tick != 0 || !valid(t.initial) { return .None }
-    let out = std.bytes.Bytes.with_capacity(FIXED + t.end() * (1 + STATE_BYTES))
+    let out = std.bytes.Bytes.with_capacity(FIXED + t.end() * (1 + STATE_BYTES) + t.rules.len())
     out.push_str("MOTR")
-    out.push_u32_le(1)
+    out.push_u32_le(if t.rules.len() == 0 { 1 } else { 2 })
     out.push_u32_le(mote.WIDTH.to_u32())
     out.push_u32_le(mote.HEIGHT.to_u32())
     out.push_u32_le(mote.LAMPS.to_u32())
@@ -41,6 +72,7 @@ pub fn Tape.encode(t: Tape) -> Option<Vec<u8>> {
         out.push_byte(flags(tick.input))
         write_state(mut out, tick.after)
     }
+    out.push_bytes(t.rules.view_of())
     let crc = std.hash.crc32(out.view_of())
     out.push_u32_le(crc)
     .Some(out.into_vec())
@@ -61,18 +93,26 @@ priv fn read_state(bytes: [u8], at: u64) -> mote.State {
 pub fn Tape.decode(bytes: [u8]) -> Option<Tape> {
     if bytes.len() < FIXED || bytes.len() > MAX_BYTES ||
         std.bytes.cmp(bytes[..4], b"MOTR") != .Equal ||
-        std.bytes.load_u32_le(bytes, 4) != 1 ||
         std.bytes.load_u32_le(bytes, 8) != mote.WIDTH.to_u32() ||
         std.bytes.load_u32_le(bytes, 12) != mote.HEIGHT.to_u32() ||
         std.bytes.load_u32_le(bytes, 16) != mote.LAMPS.to_u32() { return .None }
+    let size = match std.bytes.load_u32_le(bytes, 4) {
+        1 => 0u64,
+        2 => RULE_BYTES,
+        _ => return .None
+    }
     let count = std.bytes.load_u32_le(bytes, 20).to_u64()
-    if count > LIMIT || bytes.len() != FIXED + count * (1 + STATE_BYTES) { return .None }
+    if count > LIMIT || bytes.len() != FIXED + count * (1 + STATE_BYTES) + size { return .None }
     let end = bytes.len() - 4
     if std.hash.crc32(bytes[..end]) != std.bytes.load_u32_le(bytes, end) { return .None }
 
     let initial = read_state(bytes, HEADER)
     if initial.tick != 0 || !valid(initial) { return .None }
-    let tape = Tape { initial, ticks: Vec.with_capacity(count) }
+    let block = bytes[end - size..end]
+    if size != 0 && !valid_rules(block) { return .None }
+    let rules = std.bytes.Bytes.with_capacity(RULE_BYTES)
+    rules.push_bytes(block)
+    let tape = Tape { initial, ticks: Vec.with_capacity(count), rules: move rules }
     let at = HEADER + STATE_BYTES
     for _ in 0u64..count {
         let bits = bytes[at]
@@ -84,6 +124,7 @@ pub fn Tape.decode(bytes: [u8]) -> Option<Tape> {
         if !tape.record(input, read_state(bytes, at + 1)) { return .None }
         at += 1 + STATE_BYTES
     }
+    tape.sealed = true
     .Some(move tape)
 }
 
@@ -98,8 +139,7 @@ pub fn input_json(value: Option<mote.Input>) -> str {
     "{\"left\":${i.left},\"right\":${i.right},\"up\":${i.up},\"down\":${i.down}}"
 }
 
-// MOTR stores observations only. Applying today's win predicate to the
-// original would describe a rule the recording cannot tell us about.
+// Neither MOTR version records a win predicate.
 priv fn observation_json(value: Option<mote.State>) -> str {
     let .Some(s) = value else { return "null" }
     "{\"tick\":${s.tick},\"x\":${s.position.x},\"y\":${s.position.y},\"lit\":${s.lit}}"
@@ -182,4 +222,37 @@ pub fn Tape.next_gap_json(left: Tape, right: Tape, from: u64) -> Option<str> {
     let position = gap_json(left.next_gap(right, from, true))
     let state = gap_json(left.next_gap(right, from, false))
     .Some("{\"from\":$from,\"common_through\":$through,\"position\":$position,\"state\":$state}")
+}
+
+priv fn description(bytes: [u8]) -> str {
+    let speed = std.bytes.load_u32_le(bytes, 0).to_i32()
+    let threshold = std.bytes.load_u32_le(bytes, 4).to_i32()
+    let inset = std.bytes.load_u32_le(bytes, 8).to_i32()
+    let json = "{\"speed\":$speed,\"threshold_squared\":$threshold,\"inset\":$inset,\"lamps\":["
+    for i in 0u64..mote.LAMPS {
+        if i != 0 { json.push(",") }
+        let at = PARAMETERS + i * CENTRE_BYTES
+        if bytes[at] == 0 {
+            json.push("null")
+        } else {
+            let x = std.bytes.load_u32_le(bytes, at + 1).to_i32()
+            let y = std.bytes.load_u32_le(bytes, at + 5).to_i32()
+            json.push("{\"x\":$x,\"y\":$y}")
+        }
+    }
+    json.push("]}")
+    move json
+}
+
+/// Compare declared parameters independently of the observed run.
+pub fn Tape.rules_json(t: Tape) -> str {
+    let rules = std.bytes.Bytes.with_capacity(RULE_BYTES)
+    capture(mut rules)
+    let current = description(rules.view_of())
+    if t.rules.len() == 0 {
+        return "{\"recorded\":null,\"current\":$current,\"equal\":null}"
+    }
+    let recorded = description(t.rules.view_of())
+    let equal = std.bytes.cmp(t.rules.view_of(), rules.view_of()) == .Equal
+    "{\"recorded\":$recorded,\"current\":$current,\"equal\":$equal}"
 }

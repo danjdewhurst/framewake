@@ -11,15 +11,26 @@ priv struct Tick {
 pub struct Tape {
     priv initial: mote.State
     priv ticks: Vec<Tick>
+    // Canonical description only. An empty block preserves a v1 original.
+    priv rules: std.bytes.Bytes
+    priv sealed: bool = false
 }
 
 pub fn Tape.new() -> Tape {
-    Tape { initial: mote.start(), ticks: Vec.with_capacity(LIMIT) }
+    fresh(LIMIT)
+}
+
+priv fn fresh(capacity: u64) -> Tape {
+    let rules = std.bytes.Bytes.with_capacity(RULE_BYTES)
+    capture(mut rules)
+    Tape { initial: mote.start(), ticks: Vec.with_capacity(capacity), rules: move rules }
 }
 
 pub fn Tape.reset(mut t: Tape) {
     t.initial = mote.start()
     t.ticks.clear()
+    t.sealed = false
+    capture(mut t.rules)
 }
 
 pub fn Tape.end(t: Tape) -> u64 { t.ticks.len() }
@@ -41,7 +52,7 @@ pub fn Tape.current(t: Tape) -> mote.State {
     t.ticks[t.end() - 1].after
 }
 
-// MOTR v1 ends at the first all-lit boundary, even if the game rules change.
+// MOTR ends at the first all-lit boundary, even if the game rules change.
 priv const ALL_LIT: u64 = (1u64 << mote.LAMPS) - 1
 
 priv fn valid(s: mote.State) -> bool {
@@ -56,16 +67,18 @@ priv fn valid_transition(index: u64, prior_lit: u64, after: mote.State) -> bool 
 }
 
 /// Record the resolved input and observation only after a successful step.
+/// An imported flight is evidence. Branch or replay it before extending
+/// the path so new ticks cannot inherit another build's settings.
 /// A full tape keeps its complete prefix, even if play continues.
 pub fn Tape.record(mut t: Tape, input: mote.Input, after: mote.State) -> bool {
-    if !valid_transition(t.end(), t.current().lit, after) { return false }
+    if t.sealed || !valid_transition(t.end(), t.current().lit, after) { return false }
     t.ticks.push(Tick { input, after })
     true
 }
 
 /// Only the inputs cross into the new simulation. The original may have
 /// started elsewhere or lit different lamps under an earlier rule.
-/// Reject a rule that produces an observation outside MOTR v1. Never
+/// Reject a rule that produces an observation outside MOTR. Never
 /// present a partially recorded run as a complete comparison.
 pub fn Tape.replay(t: Tape) -> Option<Tape> {
     // A comparison can consume at most the inputs in this file.
@@ -103,7 +116,7 @@ pub fn Tape.can_continue(t: Tape, boundary: u64) -> bool {
 }
 
 priv fn Tape.replay_to(t: Tape, boundary: u64, capacity: u64) -> Option<Tape> {
-    let run = Tape { initial: mote.start(), ticks: Vec.with_capacity(capacity) }
+    let run = fresh(capacity)
     if run.initial.tick != 0 || !valid(run.initial) { return .None }
     if !run.replay_ticks(t.ticks[..boundary]) { return .None }
     .Some(move run)

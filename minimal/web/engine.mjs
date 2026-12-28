@@ -4,7 +4,7 @@ export async function createMote(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
     for (const name of [
         "mote_new", "mote_width", "mote_height", "mote_event", "mote_aim", "mote_advance",
-        "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_diff", "mote_inspect", "mote_explain",
+        "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_rules", "mote_active_rules", "mote_diff", "mote_inspect", "mote_explain",
         "mote_replace_input", "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_gap", "mote_pair_paint",
         "mote_recording_paint", "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"
     ])
@@ -15,7 +15,9 @@ export async function createMote(wasm) {
     const area = width * height
     const maxRecordingBytes = api.mote_max_bytes()
     // Keep the 18-word open result separate from its input slice.
-    const capacity = Math.max(area * 4, 18 * 8 + maxRecordingBytes, 20 * 8)
+    // Both rule sets fit in 8 KiB even with 64 pairs of signed i32 coordinates each.
+    const rulesLimit = 8192
+    const capacity = Math.max(area * 4, rulesLimit + maxRecordingBytes, 20 * 8)
     const scratch = api.blood_alloc(capacity, 16) >>> 0
     let extra = 0
     const file = scratch + 18 * 8
@@ -97,7 +99,7 @@ export async function createMote(wasm) {
             const code = side === "live" ? 0 : side === "previous" ? 3 : sideCode(side)
             const size = api.mote_save(id, code, file, maxRecordingBytes)
             if (size === -2) throw new RangeError("Play exceeded the recording limit. This flight cannot be saved.")
-            if (size === -3) throw new Error("Cannot save this run in MOTR v1.")
+            if (size === -3) throw new Error("Cannot save this run in MOTR.")
             if (size <= 0 || size > maxRecordingBytes) throw new Error("Cannot save this Mote recording.")
             return new Uint8Array(api.memory.buffer, file, size).slice()
         },
@@ -108,6 +110,19 @@ export async function createMote(wasm) {
             if (size <= 0 || size > maxRecordingBytes)
                 throw new RangeError("Expected a reachable input and a different direction mask.")
             return new Uint8Array(api.memory.buffer, file, size).slice()
+        },
+        activeRules() {
+            const written = api.mote_active_rules(id, scratch, rulesLimit)
+            if (written <= 0 || written > rulesLimit) throw new Error("Open a Mote recording first.")
+            return readJSON(scratch, written)
+        },
+        rules(bytes) {
+            const size = recordingSize(bytes)
+            // TypedArray.set handles overlapping views before Wasm can grow memory.
+            new Uint8Array(api.memory.buffer, scratch, size).set(bytes)
+            const written = api.mote_rules(scratch, size, scratch + size, rulesLimit)
+            if (written <= 0 || written > rulesLimit) throw new Error("Invalid .mote recording.")
+            return readJSON(scratch + size, written)
         },
         diff(left, right) { return compare(left, right, false) },
         openPair(left, right) { return compare(left, right, true) },

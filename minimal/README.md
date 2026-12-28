@@ -70,14 +70,61 @@ extra original boundaries. These are unpaired. Inspecting one shows
 `null` for the replay. A valid comparison exits successfully even when
 `equal` is false.
 
-MOTR v1 stores directions and observations, without source code or
-artwork. In `--compare` and `--inspect`, the current build computes
-`won` for both observations. The file
-must have the same pond dimensions and lantern count. The loader checks
-length, checksum, order, ranges and the first all-lit ending. Those checks
+New recordings use MOTR v2. They store the controls, observations and a
+small set of rule settings. This build reads both versions. Keep the
+original v1 file for use with Framewake 0.29.0 or earlier. Those players
+cannot open v2 files.
+
+In `--compare` and `--inspect`, the current build computes
+`won` for both observations. The file must have the same pond dimensions
+and lantern count. The loader checks length, checksum, order, ranges
+and the first all-lit ending. Those checks
 cannot establish which rules produced the original. Recordings cannot
 start outside the pond or continue past the first all-lit boundary.
 An incompatible edit stops export before writing any recording bytes.
+
+In Blood, `Tape.record` refuses to append to a decoded flight. Use
+`branch` or `replay` to obtain a new tape under the current settings.
+`reset` discards the old flight and starts again at boundary zero.
+
+## Check the settings
+
+Before you replay a file, check which settings the other build saved.
+
+```sh
+blood run demo.main --release -- --rules original.mote
+```
+
+This command reads the recording without running its controls. Compare
+`recorded` with `current`. Each lists speed in pixels per tick, the squared
+lighting distance (`threshold_squared`) in pixels², the pond edge inset
+in pixels and the lantern centres in order. An absent centre is `null`.
+For a v1 recording, `recorded` and `equal` are both `null`.
+
+The report describes the settings, including ones this flight never
+tested. Moving a lantern can leave a short flight unchanged. Conversely,
+custom movement code can alter a flight without changing these values.
+Use `--compare` to test the observations. The recording contains no
+source code or artwork. Loading it never changes this build's settings.
+
+### Read the bytes
+
+Both versions start with `MOTR`, then five little-endian u32 values for
+version, width, height, lantern count and input count. Read the initial
+observation, then one direction byte and one observation per input. Bits
+0 through 3 mean left, right, up and down. The other bits must be zero.
+An observation has three little-endian u16 values (tick, X, Y) followed
+by a little-endian u64 mask. Bit zero is the first lantern.
+
+After the last observation, v2 stores speed, squared lighting distance
+and inset as little-endian signed i32 values. Each lantern then takes
+nine bytes in index order. A presence byte of 1 precedes X and Y as
+signed little-endian i32 values. An absent centre uses nine zero bytes.
+Version 1 omits this entire section.
+
+Both versions end with the little-endian CRC32 of all preceding bytes.
+For the three-lantern pond, a flight of `N` inputs occupies `42 + 15N`
+bytes in v1 and `81 + 15N` in v2. The 36,000-input limit applies to both.
 
 ## Compare two recordings
 
@@ -107,7 +154,7 @@ this build would do with one recording, use `--compare` instead.
   game and still show up as different controls.
 - `state` compares position and lit lanterns, including at boundary zero.
   `field` is the first changed field in order of X, Y and lantern bits.
-  Recordings do not contain the old rules or a separate win flag.
+  The comparison ignores settings. Neither format stores a win flag.
 - Each section counts changed boundaries once. `first`, `last` and
   the two values at the first change are null when `count` is zero.
   A valid comparison exits successfully. `equal` requires matching
@@ -312,6 +359,11 @@ the browser work with `--compare`, `--diff`, `--diff-at`, `--next-gap`, `--inspe
 `--replace`, `--retry` and the SDL
 player's `--resume` on the command line.
 
+Expand **Rule settings** to see what the original saved alongside this
+build's values. Changed rows appear in gold. **Not recorded** means the
+old file has no settings. **Save original** preserves the file version
+and bytes. **Save replay**, trials and edits use this build's settings.
+
 Choose **Step details** to see the input into this boundary, the two
 paths and the replay's lantern checks. Step or drag to follow the checks
 as you move. **Lit now** marks a lantern that turned on in this step.
@@ -392,12 +444,14 @@ twelve pixels away. It moves two pixels right per tick.
 If you saved the demo above, compare it with this build.
 
 ```sh
+blood run demo.main --release -- --rules original.mote
 blood run demo.main --release -- --compare original.mote
 blood run demo.main --release -- --inspect original.mote 124
 blood run demo.main --release -- --explain original.mote 124
 ```
 
-Only boundary 124 differs. Both positions are (272, 48). The original
+The third centre changed from (280, 48) to (284, 48). Only boundary 124
+differs in the observed flight. Both positions are (272, 48). The original
 lit mask is 7 (all three lanterns). The replay has 3 (only the first two).
 Check the replay's third lantern in the explanation. Its squared distance
 is now 144 and the limit is still 64. That check left the lantern dark.

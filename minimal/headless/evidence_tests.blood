@@ -15,6 +15,29 @@ test "default demo stays textual and record emits only the fixed route" {
     }
 }
 
+test "rules prints exactly one report and rejects invalid files and argument counts" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg("--rules")
+        assert main() == 1
+        std.sys.Env.Test.push_arg("/demo")
+        assert main() == 1
+        std.sys.Fs.write("/demo", b"MOTR")?
+        assert main() == 1
+        std.sys.Fs.write("/demo", Vec.filled(motetape.MAX_BYTES + 1, 0u8))?
+        assert main() == 1
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        let bytes = record()?
+        std.sys.Fs.write("/demo", bytes)?
+        let .Some(tape) = motetape.Tape.decode(bytes) else { assert false; return }
+        assert main() == 0 && std.sys.Stdio.Capture.stdout_text()? == "${tape.rules_json()}\n"
+        std.sys.Stdio.Capture.clear_stdout()
+        std.sys.Env.Test.push_arg("extra")
+        assert main() == 1 && std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--rules RUN.mote")
+        assert std.sys.Fs.read_regular_bounded("/demo", motetape.MAX_BYTES)? == bytes
+    }
+}
+
 test "unchanged recordings compare and inspect both ends" {
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/demo", evidence(["--record"])?)?

@@ -97,6 +97,12 @@ function nativeDemo(game) {
             checkDiff(path, file)
             const expected = JSON.parse(execFileSync(demo, ["--compare", file], options))
             const bytes = readFileSync(file)
+            const rules = JSON.parse(execFileSync(demo, ["--rules", file], options))
+            assert.deepEqual(game.rules(bytes), rules)
+            if (file === path) {
+                assert.equal(rules.equal, true)
+                assert.deepEqual(rules.recorded, rules.current)
+            }
             const report = game.open(bytes)
             assert.deepEqual(report, expected)
             assert.ok(bytes.equals(game.save("original")))

@@ -93,6 +93,14 @@
             <div role="status"><strong id="verdict"></strong><p id="interval"></p></div>
             <button id="jump" hidden></button>
         </div>
+        <details id="ruleInfo">
+            <summary>Rule settings <span id="ruleDelta"></span></summary>
+            <table aria-label="Rule settings for this flight">
+                <thead><tr><th>Setting</th><th>Recorded</th><th>Current</th></tr></thead>
+                <tbody></tbody>
+            </table>
+            <p>Centres and edge inset use pixels. Speed is pixels per tick. The light limit is a squared distance. Saved settings do not include custom code.</p>
+        </details>
         <section id="details" aria-labelledby="stepTitle" hidden>
             <div class="stepHead">
                 <h3 id="stepTitle"></h3>
@@ -156,8 +164,8 @@
                 <button id="take" aria-describedby="takeHint">Take control</button>
             </div>
         </div>
-        <p class="scope">Both views use this pond. Only position and lit lanterns are compared.</p>
-        <p class="scope" id="explainScope" hidden>Only the replay shows its rules. The recording stores inputs, positions and lit lanterns.</p>
+        <p class="scope">Both views use this pond. The flight log compares positions and lit lanterns.</p>
+        <p class="scope" id="explainScope" hidden>The replay explains each step with the current rules. The original shows recorded observations.</p>
     </div>
 </dialog>
 <dialog id="pairLog" aria-labelledby="pairTitle" aria-describedby="pairSummary">

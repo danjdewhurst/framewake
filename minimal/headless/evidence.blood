@@ -10,10 +10,10 @@ priv fn record() -> Vec<u8> fails { Problem } {
         if state.won() { break }
         let input = mote.demo(tick)
         if !state.step(input) || !tape.record(input, state) {
-            fail Problem { message: "cannot record demo tick $tick in MOTR v1" }
+            fail Problem { message: "cannot record demo tick $tick in MOTR" }
         }
     }
-    let .Some(file) = tape.encode() else { fail Problem { message: "invalid start for MOTR v1" } }
+    let .Some(file) = tape.encode() else { fail Problem { message: "invalid start for MOTR" } }
     move file
 }
 
@@ -86,7 +86,7 @@ priv fn retry(original: motetape.Tape, i: u64, inputs: [str]) -> Vec<u8> fails {
             fail Problem { message: "cannot apply input at boundary ${run.end()}" }
         }
     }
-    let .Some(bytes) = run.encode() else { fail Problem { message: "cannot record this retry in MOTR v1" } }
+    let .Some(bytes) = run.encode() else { fail Problem { message: "cannot record this retry in MOTR" } }
     move bytes
 }
 
@@ -101,14 +101,18 @@ priv fn replace_input(original: motetape.Tape, text: str, name: str) -> Vec<u8> 
         if original.replay() is .Some(replay) && replay.end() <= i {
             fail Problem { message: "input $i is unreachable because replay ended at boundary ${replay.end()}" }
         }
-        fail Problem { message: "the current game cannot replace input $i in MOTR v1" }
+        fail Problem { message: "the current game cannot replace input $i in MOTR" }
     }
-    let .Some(bytes) = run.encode() else { fail Problem { message: "cannot record this replacement in MOTR v1" } }
+    let .Some(bytes) = run.encode() else { fail Problem { message: "cannot record this replacement in MOTR" } }
     move bytes
 }
 
 priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 1 && args[0] == "--record" { return record()? }
+    if args.len() == 2 && args[0] == "--rules" {
+        let tape = load(args[1])?
+        return std.bytes.of_str("${tape.rules_json()}\n")
+    }
     if (args.len() == 3 && args[0] == "--diff") ||
         (args.len() == 4 && (args[0] == "--diff-at" || args[0] == "--next-gap")) {
         let left = load(args[1])?
@@ -136,15 +140,15 @@ priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } 
     if args.len() == 3 && args[0] == "--explain" {
         let original = load(args[1])?
         let .Some(report) = original.explain(boundary(original.end(), args[2])?)
-            else { fail Problem { message: "the current game cannot explain this boundary in MOTR v1" } }
+            else { fail Problem { message: "the current game cannot explain this boundary in MOTR" } }
         return std.bytes.of_str("${report.json()}\n")
     }
     if (args.len() == 2 && args[0] == "--compare") || (args.len() == 3 && args[0] == "--inspect") {
         let original = load(args[1])?
         let .Some(replay) = original.replay()
-            else { fail Problem { message: "the current game cannot replay this recording in MOTR v1" } }
+            else { fail Problem { message: "the current game cannot replay this recording in MOTR" } }
         if args[0] == "--compare" { return std.bytes.of_str("${compare(original, replay)}\n") }
         return std.bytes.of_str("${inspect(original, replay, args[2])?}\n")
     }
-    fail Problem { message: "usage: demo [--record | --compare RUN.mote | --diff LEFT.mote RIGHT.mote | --diff-at LEFT.mote RIGHT.mote BOUNDARY | --next-gap LEFT.mote RIGHT.mote BOUNDARY | --inspect RUN.mote BOUNDARY | --explain RUN.mote BOUNDARY | --replace FILE.mote INDEX INPUT | --retry RUN.mote BOUNDARY INPUT...]" }
+    fail Problem { message: "usage: demo [--record | --rules RUN.mote | --compare RUN.mote | --diff LEFT.mote RIGHT.mote | --diff-at LEFT.mote RIGHT.mote BOUNDARY | --next-gap LEFT.mote RIGHT.mote BOUNDARY | --inspect RUN.mote BOUNDARY | --explain RUN.mote BOUNDARY | --replace FILE.mote INDEX INPUT | --retry RUN.mote BOUNDARY INPUT...]" }
 }

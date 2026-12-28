@@ -40,7 +40,9 @@ Both views draw the current pond. The log compares position and lit lanterns at 
 
 ![Mote shows two lanterns lit in the original and three in the replay at boundary 124](docs/mote-flight-log.png)
 
-[Flight log guide](minimal/README.md#compare-flights-in-the-browser) · [Phone layout](docs/mote-compare.png) · [Start your own game](#start-your-own-game)
+In a build from this checkout, expand **Rule settings** to compare the saved speed, edge inset, lighting distance and lantern centres with the current game. A recording from 0.29.0 or earlier shows **Not recorded**. New flights use MOTR v2. Open them with this build.
+
+[Check the settings](minimal/README.md#check-the-settings) · [See a moved lantern](docs/mote-rules.png) · [Flight log guide](minimal/README.md#compare-flights-in-the-browser) · [Phone layout](docs/mote-compare.png) · [Start your own game](#start-your-own-game)
 
 [Trial controls](docs/mote-trial.png) · [Retry on Linux](minimal/README.md#retry-from-a-saved-boundary) · [Take control of a replay](minimal/README.md#take-control-of-a-replay)
 
@@ -392,9 +394,9 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-[Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. A recording alone cannot tell us which rules ran in the old build.
+[Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. New recordings also describe the movement and lantern settings. They cannot tell us what custom code ran in the old build.
 
-Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. The next step is to show which game rules were active when a new run was recorded.
+Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. The next step is to try a different lantern position on the same flight without rebuilding the game.
 
 ## Contributing
 

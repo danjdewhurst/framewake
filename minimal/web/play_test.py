@@ -258,7 +258,7 @@ def recordings(page, touch):
         expect(page.locator("#explain")).to_be_focused()
         expect(page.locator("#details")).to_be_hidden()
     empty = save("saveOriginal")
-    assert len(empty) == 42
+    assert len(empty) == 81
     load(empty, "compareFile")
     expect(pair.locator("#leftName")).to_have_text("Live flight")
     expect(pair.locator("#pairSummary")).to_have_text("Flights match")
@@ -280,10 +280,49 @@ def recordings(page, touch):
     press("runs")
     position(3)
     original = save("saveOriginal")
-    assert len(original) == 42 + 3 * 15 and original[:4] == b"MOTR"
+    assert len(original) == 81 + 3 * 15 and original[:4] == b"MOTR"
     assert save("saveReplay") == original
+    # Earlier players stored observations only. Keep those bytes on
+    # download. Replaying creates a v2 file with this build's settings.
+    delta = page.locator("#ruleDelta")
+    settings = page.locator("#ruleInfo")
+    expect(delta).to_have_text("All match")
+    legacy = bytearray(original[:-43])
+    pack_into("<I", legacy, 4, 1)
+    legacy += pack("<I", crc32(legacy))
+    load(bytes(legacy))
+    expect(delta).to_have_text("Not recorded")
+    assert save("saveOriginal") == legacy
+    assert save("saveReplay") == original
+
+    # Changing just the third declared centre does not change the
+    # observed three-step path. Report each comparison independently.
+    moved = bytearray(original)
+    pack_into("<i", moved, len(moved) - 12, 284)
+    pack_into("<I", moved, len(moved) - 4, crc32(moved[:-4]))
+    load(bytes(moved))
+    expect(delta).to_have_text("Lantern 3 differs")
+    expect(page.locator("#verdict")).to_have_text("All observations match")
+    summary = settings.locator("summary")
+    summary.tap() if touch else summary.press("Enter")
+    row = settings.locator("tbody tr.different")
+    expect(row).to_have_count(1)
+    expect(row.locator("td")).to_have_text(["(284, 48)", "(280, 48)"])
+    assert page.locator("#recorder").evaluate("el => el.scrollWidth <= el.clientWidth")
     press("previous")
     position(2)
+    # A correct checksum cannot rescue an invalid presence flag.
+    broken = bytearray(moved)
+    broken[-13] = 2
+    pack_into("<I", broken, len(broken) - 4, crc32(broken[:-4]))
+    load(bytes(broken))
+    expect(page.locator("#runError")).to_be_visible()
+    position(2)
+    expect(row).to_be_visible()
+    assert save("saveOriginal") == moved
+    assert save("saveReplay") == original
+    summary.tap() if touch else summary.press("Space")
+    expect(row).to_be_hidden()
     expect(page.locator("#replay .direction")).to_contain_text("right")
     # A historical X observation differs for only one tick. Checking
     # just the end would incorrectly show a match.
@@ -608,6 +647,7 @@ def recordings(page, touch):
     fork = bytearray(original[:38 + 15])
     pack_into("<I", fork, 20, 2)
     fork += pack("<BHHHQ", 4, 2, 26, 130, 0)
+    fork += original[-43:-4]
     fork += pack("<I", crc32(fork))
     assert save("saveTrial") == fork
     press("compareTrial")
@@ -684,11 +724,12 @@ def recordings(page, touch):
     progress(page, 3)
     press("runs")
     demo = save("saveOriginal")
-    assert len(demo) == 42 + 124 * 15
-    late = bytearray(demo[:-4])
+    assert len(demo) == 81 + 124 * 15
+    late = bytearray(demo[:-43])
     pack_into("<I", late, 20, 125)
     pack_into("<Q", late, len(late) - 8, 3)
     late += pack("<BHHHQ", 2, 125, 274, 48, 7)
+    late += demo[-43:-4]
     late += pack("<I", crc32(late))
     load(bytes(late))
     expect(page.locator("#interval")).to_contain_text("1 unpaired")
@@ -717,7 +758,8 @@ def recordings(page, touch):
     press("toTail")
     expect(pair.locator("#pairStatus")).to_have_text("B only · no comparison")
     edited = save("saveEdit")
-    assert edited[38 + 123 * 15:-4] == pack("<BHHHQ", 0, 124, 270, 48, 3) + pack("<BHHHQ", 2, 125, 272, 48, 7)
+    assert edited[-43:-4] == demo[-43:-4]
+    assert edited[38 + 123 * 15:-43] == pack("<BHHHQ", 0, 124, 270, 48, 3) + pack("<BHHHQ", 2, 125, 272, 48, 7)
     pair.locator("#pairBack").focus()
     back("previewInput")
     position(124)

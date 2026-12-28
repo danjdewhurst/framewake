@@ -127,6 +127,10 @@ at tick 124. The embedded Mote module must pass the input, timing and
 rendering tests and finish the same route at tick 124. The generated
 project checks every demo state and RGBA frame against native output.
 
+The generated demo reads the saved settings from `far-lantern.mote`.
+The third centre must be (284, 48) there and (280, 48) in the current
+game. A saved input edit must use the current settings.
+
 The unchanged demo replays `far-lantern.mote`. Only boundary 124 differs
 in the shared interval from 0 through 124. The saved `lit` mask is 3 and
 the replay wins with 7. The saved flight wins with 7 at tick 126, leaving
