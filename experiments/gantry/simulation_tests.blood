@@ -125,3 +125,76 @@ test "opposing inputs cancel and running changes speed in both directions" {
         assert s.actor.velocity.x == (if bits & 1 != 0 { speed } else { -speed })
     }
 }
+
+priv fn reject_scene(tiles: [Tile]) {
+    let s = start()
+    assert support_in(s, tiles) is .None
+    assert step_in(mut s, 17, 3, tiles) is .None && s == start()
+}
+
+test "scene metadata and masked colliders are validated before publication" {
+    let floor = deck(41, -5, 5, -5, 5, 0)
+    let reward = cell(0, 0, 0, 0)
+    reject_scene([Tile { kind: 2, ..floor }])
+    reject_scene([Tile { kind: 3, ..floor }])
+    reject_scene([Tile { kind: 4, ..floor }])
+    reject_scene([Tile { kind: 0, ..reward }])
+    reject_scene([Tile { kind: 1, ..reward }])
+    reject_scene([Tile { kind: 5, ..reward }])
+    reject_scene([Tile { index: 5, ..reward }])
+    reject_scene([floor, floor])
+    let bad = floor
+    bad.body.id = 0
+    reject_scene([bad])
+    bad = floor
+    bad.body.filter.mask = 0
+    bad.body.bounds.hi.x = bad.body.bounds.lo.x
+    reject_scene([bad])
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_scene_limits() {
+    let floor = deck(std.u32.MAX, -5, 5, -5, 5, 0)
+    let tiles = [floor; 33]
+    for i in 0u64..33 {
+        tiles[i].body.id = i.to_u32()+1
+        tiles[i].body.filter.mask = 0
+    }
+    tiles[31] = floor
+    reject_scene(tiles)
+    let s = start()
+    assert support_in(s, tiles[..32]) == .Some(controller3d.Support { id: std.u32.MAX })
+    let .Some(row) = step_in(mut s, 0, 3, tiles[..32]) else { assert false; return }
+    assert row.support.id == std.u32.MAX && row.motion.resolved.y == 0
+    assert support_in(s, tiles[..0]) == .Some(controller3d.Support {})
+    let .Some(fall) = step_in(mut s, 0, 3, tiles[..0]) else { assert false; return }
+    assert fall.support.id == 0 && fall.motion.resolved.y < 0 && s.tick == 2
+}
+
+test "a scene can change from 32 tiles to empty between ticks" {
+    check_scene_limits()
+}
+
+test "sparse trigger IDs award the last cell and power the exit in either scene order" {
+    let reward = cell(4, 0, 0, 0)
+    reward.body.id = 70001
+    let door = zone(std.u32.MAX, 4, corner(-2, 0, -2), corner(2, 10, 2))
+    let a = Sim { cells: 15, ..start() }
+    let b = a.clone()
+    let row = step_in(mut a, 0, 4, [door, reward])
+    assert row is .Some(_) && row == step_in(mut b, 0, 4, [reward, door])
+    assert a == b && a.cells == 31 && a.status == 3
+    assert step_in(mut a, 0, 4, [door]) is .None && a == b
+    let vent = Tile { kind: 3, ..door }
+    let s = start()
+    assert step_in(mut s, 0, 4, [vent]) is .Some(_) && s.status == 2
+}
+
+test "a fifth overlapping trigger rejects the entire tick" {
+    let tiles = [cell(0, 0, 0, 0); 5]
+    for i in 0u64..5 { tiles[i] = cell(i.to_u32(), 0, 0, 0) }
+    let s = start()
+    assert support_in(s, tiles) is .Some(_)
+    assert step_in(mut s, 1, 3, tiles) is .None && s == start()
+    assert step_in(mut s, 1, 3, tiles[..4]) is .Some(_) && s.cells == 15
+}
