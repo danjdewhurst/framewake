@@ -371,6 +371,12 @@ class Scaffold(unittest.TestCase):
                          report.replace(b"124", b"126"))
         # Extending the demo must not add two inputs to the saved run.
         self.assertEqual(json.loads(evidence("--compare", saved)), comparison)
+        if shutil.which("wasm-ld") and shutil.which("node"):
+            subprocess.run(["blood", "build", "moteweb", "--target", "wasm32-unknown-unknown",
+                            "--emit", "cdylib", "--release", "-o", "target/mote.wasm"],
+                           cwd=project, env=env, timeout=180, check=True)
+            subprocess.run(["node", "web/parity.mjs", saved], cwd=project, env=env,
+                           timeout=200, check=True)
         self.assertEqual(saved.read_bytes(), recording)
         test = project / "headless/main_tests.blood"
         test.write_bytes(test.read_bytes().replace(b"124", b"126").replace(b"x: 272", b"x: 276"))

@@ -106,7 +106,11 @@ assert.deepEqual(game.state(), {...start, tick: 61, lit: 1, x: 80, y: 76})
 // A pointer's resolved directions survive export. Opening does not reset play.
 const live = game.save()
 const before = game.state()
+// Reserve only the input count for each imported side. A short flight
+// should not allocate another pair of full-length recording buffers.
+const liveMemory = game.pixels().buffer.byteLength
 assert.equal(game.open(live).equal, true)
+assert.ok(game.pixels().buffer.byteLength - liveMemory < game.maxRecordingBytes)
 assert.deepEqual(game.inspect(1).input, {left: false, right: true, up: true, down: false})
 assert.equal(game.inspect(61).input, null)
 assert.deepEqual(game.save("replay"), live)

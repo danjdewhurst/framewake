@@ -16,7 +16,7 @@ const {notices, savePage} = await import(bundle)
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8")
 const parts = {
     CSS: read("pond.css"),
-    SCRIPT: [read("engine.mjs"), read(new URL("frames.mjs", bundle)), read("pond.mjs")].join("\n"),
+    SCRIPT: [read("engine.mjs"), read(new URL("frames.mjs", bundle)), read("runs.mjs"), read("pond.mjs")].join("\n"),
     WASM: wasm.toString("base64"),
     NOTICES: notices
 }

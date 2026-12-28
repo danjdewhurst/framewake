@@ -98,6 +98,31 @@ keys, WASD or the touch pad. Press P or Escape to pause and R to restart.
 Choose **Resume** after switching tabs. The browser supplies events and
 elapsed time. The same Blood player as the desktop game advances the pond.
 
+## Compare flights in the browser
+
+1. Choose **Runs** to pause. **Save live** downloads the current attempt as
+   a `.mote` file. You can save before reaching the last lantern.
+2. Open another build of the pond. Choose **Runs → Open .mote** and
+   select the recording. The original and replay appear side by side.
+   A bad file leaves the last comparison and live run intact.
+3. Use **First change** to return to the earliest difference. Step one
+   boundary at a time with the arrows, drag the slider or type a boundary
+   number. **Next** shows the directions for the following tick. When a
+   replay wins early, the remaining original boundaries have no partner.
+4. **Save original** keeps the recording as opened. **Save replay**
+   downloads the result under this build. **Live** returns to the
+   paused attempt. Close the log with the cross or Escape and choose
+   **Resume** to keep playing.
+
+Both views draw the current pond. For example, if you move a lantern,
+the old and new images show its new location. The recorded position and
+lantern bits on the left still belong to the original game. Files from
+the browser work with `--compare` and `--inspect` on the command line.
+The page keeps runs in memory until you reload or close it. Save any run
+you want to keep first.
+
+## Check the browser build
+
 Run `node web/parity.mjs` to compare the native demo with the compiled
 WebAssembly. It checks the game state and every pixel from the start
 through tick 124. To check the original controls and build before editing,
@@ -141,6 +166,9 @@ blood test --engine native -k demo.
 
 If you built the browser game, repeat the build and run
 `node web/parity.mjs` again. The comparison now includes tick 126.
+Open `original.mote` in the new browser game to see the change at 124.
+Run `node web/parity.mjs original.mote` to check the saved flight's
+comparison report and selected boundaries against the native build too.
 To undo the exercise, restore the original values in both files and
 rebuild any copies you want to change back.
 

@@ -37,4 +37,5 @@ minimal/web/parity.mjs web/parity.mjs
 minimal/web/play_test.py web/play_test.py
 minimal/web/pond.css web/pond.css
 minimal/web/pond.mjs web/pond.mjs
+minimal/web/runs.mjs web/runs.mjs
 minimal/web/test.mjs web/test.mjs

@@ -1,6 +1,8 @@
 """Run from the project root after building target/mote.html. Requires Playwright and Chrome."""
 
 from pathlib import Path
+from struct import pack_into
+from zlib import crc32
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -29,7 +31,7 @@ def ticks(page, count):
 
 def spirit(page, x, y):
     # The two teal mouth pixels start one row below the spirit's centre.
-    mouth = page.locator("canvas").evaluate("""(c, [x, y]) =>
+    mouth = page.locator(".pond canvas").evaluate("""(c, [x, y]) =>
         [...c.getContext("2d").getImageData(x, y + 1, 2, 1).data]""", [x, y])
     assert mouth == [33, 100, 120, 255] * 2, (x, y, mouth)
 
@@ -43,7 +45,7 @@ def progress(page, lit):
 
 def keyboard(page):
     key = page.keyboard
-    initial = page.locator("canvas").evaluate("c => c.toDataURL()")
+    initial = page.locator(".pond canvas").evaluate("c => c.toDataURL()")
     for right, up, down in [("ArrowRight", "ArrowUp", "ArrowDown"), ("d", "w", "s")]:
         key.down(right)
         key.down(up)
@@ -69,7 +71,7 @@ def keyboard(page):
         key.up(right)
         key.press("r")
         progress(page, 0)
-        assert page.locator("canvas").evaluate("c => c.toDataURL()") == initial
+        assert page.locator(".pond canvas").evaluate("c => c.toDataURL()") == initial
 
     key.press("a")
     ticks(page, 3)
@@ -94,7 +96,7 @@ def keyboard(page):
 def fit(page):
     assert page.evaluate("""() => document.documentElement.scrollWidth <= innerWidth &&
         document.documentElement.scrollHeight <= innerHeight + 1"""), page.viewport_size
-    for element in page.locator("canvas, button:visible, #status, #lamps").all():
+    for element in page.locator(".pond canvas, button:visible, #status, #lamps").all():
         expect(element).to_be_in_viewport(ratio=1)
 
 
@@ -146,12 +148,116 @@ def touch(page):
     # Holding just inside the first lantern used to leave the spirit
     # outside the activation radius because steering stopped too soon.
     for lit, (x, y) in enumerate([(76, 80), (176, 136), (280, 48)], 1):
-        finger("touchStart", "canvas", x / 320, y / 180)
+        finger("touchStart", ".pond canvas", x / 320, y / 180)
         ticks(page, 60)
         finger("touchEnd")
         progress(page, lit)
         expect(page.locator("#lamps svg").nth(lit - 1)).to_have_class("lit")
     fit(page)
+
+
+def recordings(page, touch):
+    def press(name):
+        item = page.locator("#" + name)
+        item.tap() if touch else item.click()
+
+    def save(name):
+        with page.expect_download() as event:
+            press(name)
+        assert event.value.suggested_filename.endswith(".mote")
+        return Path(event.value.path()).read_bytes()
+
+    def load(data):
+        with page.expect_file_chooser() as event:
+            press("openRun")
+        event.value.set_files({"name": "flight.mote", "mimeType": "application/octet-stream", "buffer": data})
+
+    def position(value):
+        expect(page.locator("#at")).to_have_value(str(value))
+        expect(page.locator("#scrub")).to_have_value(str(value))
+
+    press("restart")
+    press("runs")
+    position(0)
+    expect(page.locator("#scrub")).to_be_disabled()
+    assert len(save("saveOriginal")) == 42
+    press("closeRuns")
+    press("resume")
+    page.keyboard.down("d")
+    ticks(page, 3)
+    page.keyboard.up("d")
+    press("runs")
+    position(3)
+    original = save("saveOriginal")
+    assert len(original) == 42 + 3 * 15 and original[:4] == b"MOTR"
+    assert save("saveReplay") == original
+    press("previous")
+    position(2)
+    expect(page.locator("#replay .direction")).to_contain_text("right")
+    # A historical X observation differs for only one tick. Checking
+    # just the end would incorrectly show a match.
+    changed = bytearray(original)
+    pack_into("<H", changed, 24 + 14 + 1 + 2, 27)
+    pack_into("<I", changed, len(changed) - 4, crc32(changed[:-4]))
+    load(bytes(changed))
+    position(1)
+    expect(page.locator("#verdict")).to_contain_text("X position first differs at 1")
+    expect(page.locator("#original .position")).to_contain_text("27")
+    expect(page.locator("#replay .position")).to_contain_text("26")
+    assert save("saveOriginal") == changed
+    assert save("saveReplay") == original
+    press("next")
+    position(2)
+    expect(page.locator(".lanes .changed")).to_have_count(0)
+    at = page.locator("#at")
+    at.fill("0")
+    at.press("Enter")
+    position(0)
+    page.locator("#scrub").press("End")
+    position(3)
+    press("jump")
+    position(1)
+    load(original[:-1])
+    expect(page.locator("#runError")).to_be_visible()
+    position(1)
+    assert save("saveOriginal") == changed
+    # A slow read resolving after the log was closed cannot replace the
+    # pair on a later opening.
+    page.evaluate("""() => {
+        const read = File.prototype.arrayBuffer
+        File.prototype.arrayBuffer = function() {
+            File.prototype.arrayBuffer = read
+            return window.delayed = new Promise(resolve => {
+                window.finishRead = () => resolve(read.call(this))
+            })
+        }
+    }""")
+    load(original)
+    page.wait_for_function("!!window.finishRead", polling=10)
+    page.keyboard.press("Escape")
+    expect(page.locator("#recorder")).to_be_hidden()
+    expect(page.locator("#resume")).to_be_visible()
+    press("runs")
+    page.evaluate("async () => { finishRead(); await delayed }")
+    position(1)
+    assert save("saveOriginal") == changed
+    page.keyboard.press("r")
+    page.keyboard.press("p")
+    ticks(page, 5)
+    press("live")
+    position(3)
+    assert save("saveOriginal") == original
+    if touch:
+        for width, height in [(320, 568), (568, 320), (844, 390)]:
+            page.set_viewport_size({"width": width, "height": height})
+            panel = page.locator("#recorder")
+            assert panel.evaluate("r => r.scrollWidth <= r.clientWidth")
+            page.locator("#at").scroll_into_view_if_needed()
+            expect(page.locator("#at")).to_be_in_viewport(ratio=1)
+    press("closeRuns")
+    press("resume")
+    ticks(page, 1)
+    spirit(page, 30, 132)
 
 
 def background(page, hidden):
@@ -189,11 +295,12 @@ if __name__ == "__main__":
             page.on("request", lambda req: errors.append(req.url) if req.url != url else None)
             page.on("websocket", lambda socket: errors.append(socket.url))
             page.goto(url)
-            expect(page.locator("canvas")).to_be_visible()
+            expect(page.locator(".pond canvas")).to_be_visible()
             progress(page, 0)
             test(page)
+            recordings(page, test is touch)
             background(page, hidden=test is keyboard)
             context.close()
         assert not errors, errors
-        print("Offline Mote keyboard, touch, pause, reset and layout passed in Chrome", browser.version)
+        print("Offline Mote controls, run comparison, recovery and layout passed in Chrome", browser.version)
         browser.close()

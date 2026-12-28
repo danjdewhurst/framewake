@@ -187,3 +187,122 @@ kbd:nth-child(4) { margin-right: 10px }
     #help { display: none }
     #pad { display: none }
 }
+
+#runs { display: flex; justify-content: center; gap: 8px; padding: 0 12px }
+#runs svg, #runTitle svg { color: #8ff3d6 }
+@media (max-width: 700px) {
+    #lamps { position: static; transform: none; gap: 5px }
+    #runs { padding: 0 8px; font-size: .9rem }
+    #runs svg { display: none }
+}
+@media (max-width: 370px) {
+    h1 { width: 64px }
+    header { gap: 4px }
+    #runs { padding: 0 5px; font-size: .82rem }
+}
+@media (max-height: 500px) and (orientation: landscape),
+       (pointer: coarse) and (orientation: landscape) {
+    .actions { display: grid; grid-template-columns: repeat(2, 1fr); width: 100%; gap: 8px }
+    #runs { grid-area: 2 / 1 / 3 / 3; padding: 0 4px }
+    #runs svg { display: block }
+}
+#recorder {
+    width: min(760px, 100% - 24px);
+    max-width: none;
+    max-height: calc(100dvh - 28px);
+    padding: clamp(14px, 3vw, 25px);
+    border: 2px solid #9180be;
+    border-radius: 18px;
+    color: #fff4d5;
+    background: linear-gradient(#332553, #1d183b 90%);
+    box-shadow: 0 14px 60px #100925ac;
+    overscroll-behavior: contain;
+    font-variant-numeric: tabular-nums;
+}
+#recorder::backdrop { background: #090621bf }
+body:has(#recorder[open]) { overflow: hidden }
+.runHead, #runTitle, .fileBar, .finding, .seek, .boundary {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    justify-content: space-between;
+}
+#runTitle { margin: 0; font-size: clamp(1.2rem, 4vw, 1.5rem); letter-spacing: -.02em }
+#runTitle svg { width: 25px; height: 22px }
+#recorder button { padding: 0 13px; font-size: .93rem }
+#recorder button:has(svg) { padding: 0 }
+#recorder button[aria-pressed=true] { color: #92ffdf; border-color: #73c4bb }
+#recorder #openRun { background: #9df6da; border-color: #caffed; color: #153436 }
+#recorder #openRun:hover { background: #c5ffec }
+.fileBar { margin-top: 16px }
+#runError { margin-top: 14px; color: #ffd9bd; overflow-wrap: anywhere }
+.finding { margin: 22px 0 14px; color: #fff0cb }
+#interval, .direction, .scope { color: #d9d1ee; font-size: .9rem }
+#interval { margin-top: 3px }
+#recorder #jump { flex: none; color: #ffd889; border-color: #a47763 }
+.lanes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px }
+.lanes section { display: flex; flex-direction: column; text-align: center; align-items: center }
+.lanes h3 { margin: 0 0 8px; font-size: .94rem; color: #c7b3ff }
+#replay h3 { color: #89f4d0 }
+.lanes canvas {
+    cursor: default;
+    touch-action: auto;
+    border: 2px solid #8371aa;
+    border-radius: 6px;
+    margin: 0 0 10px;
+}
+#replay canvas { border-color: #6ab6ad }
+.position { white-space: pre; font-weight: 550; font-size: .95rem }
+.lamplight { font-weight: 700 }
+.changed { color: #ffcb71; background: #593656; border-radius: 5px; padding-inline: 6px }
+.lanes .direction { margin-bottom: 12px }
+.lanes button { margin-top: auto }
+.seek { margin: 20px 0 10px }
+#previous svg { transform: rotate(-90deg) }
+#next svg { transform: rotate(90deg) }
+#scrub { flex: 1; min-width: 0; height: 42px; cursor: pointer; accent-color: #8effdd }
+.boundary { justify-content: center; font-size: .95rem }
+#at {
+    border: 2px solid #706097;
+    border-radius: 7px;
+    color: #fff4d5;
+    background: #14122e;
+    width: 6em;
+    height: 42px;
+    padding: 0 6px;
+    font: 600 1rem/1 system-ui, sans-serif;
+    text-align: center;
+}
+#recorder input:focus-visible { outline: 2px solid #92ffdf; outline-offset: 2px }
+.scope { text-align: center; margin-top: 14px; font-size: .84rem }
+@media (max-width: 500px) {
+    #recorder { width: calc(100% - 16px); max-height: calc(100dvh - 16px); padding: 13px }
+    #recorder button { padding: 0 9px; font-size: .85rem }
+    .lanes { gap: 10px }
+    .position, .direction, #interval { font-size: .81rem }
+    .lanes h3, .lamplight, .finding { font-size: .9rem }
+    #recorder #jump { max-width: 90px; line-height: 1.15 }
+    .finding, .seek { margin-top: 16px }
+    .fileBar { gap: 6px }
+    .scope { font-size: .79rem }
+}
+@media (min-width: 660px) and (max-height: 520px) {
+    #recorder[open] {
+        width: min(900px, 100% - 20px);
+        max-height: calc(100dvh - 16px);
+        display: grid;
+        grid-template-columns: minmax(252px, 34%) minmax(0, 1fr);
+        gap: 10px 18px;
+        align-items: center;
+        padding: 12px 16px;
+    }
+    #comparison { display: contents }
+    .runHead, #runError, .fileBar, .finding, .seek, .boundary, .scope { grid-column: 1; margin: 0 }
+    .lanes { grid-column: 2; grid-row: 1 / span 7; gap: 12px }
+    #recorder button { padding-inline: 8px; font-size: .85rem }
+    #recorder #jump { max-width: 80px; line-height: 1.15 }
+    .finding { font-size: .9rem }
+    #interval, .scope, .direction { font-size: .8rem }
+    #runTitle { font-size: 1.2rem }
+    .boundary { gap: 6px }
+}
