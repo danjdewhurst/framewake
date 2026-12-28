@@ -33,9 +33,9 @@ external files. Camera and pause buttons work with touch or a mouse.
 Tab to the canvas and use Enter or Space to toggle the cargo outline.
 Escape clears the selection in the browser.
 
-![Kestrel 07 with a selected cargo cube in offline Chrome](desktop.png)
+![Kestrel 07 with a selected cargo cube in offline Chrome](../../docs/kestrel-desktop.png)
 
-[Orthographic view on a phone](mobile.png) · [Native offscreen render](native.png)
+[Orthographic view on a phone](../../docs/kestrel-mobile.png) · [Native offscreen render](../../docs/kestrel-native.png)
 
 ## Verify
 

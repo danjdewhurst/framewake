@@ -440,6 +440,8 @@ assert.deepEqual(hit.replay, replay)
 assert.deepEqual(hit.step.lamps[2], {id: 2, centre: {x: 280, y: 48},
     distance_squared: 64, threshold_squared: 64, lit_this_step: true})
 const past = read("--explain", file, "125")
+assert.deepEqual(past.original_before, hit.original)
+assert.deepEqual(past.input, hit.input)
 assert.deepEqual(past.replay_before, replay)
 assert.deepEqual(past.original, {tick: 125, x: 274, y: 48, lit: 3})
 assert.equal(past.replay, null)
