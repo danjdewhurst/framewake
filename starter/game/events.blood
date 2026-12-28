@@ -71,9 +71,24 @@ pub fn Game.step_traced(mut g: Game, input: Input, mut trace: Trace) -> TraceRes
     result
 }
 
+/// Only for a separately resumed trial. The trusted rule receives the
+/// pre-tick firefly, raw buttons and edge-limited normal dy. It must return
+/// -2, 0 or 2 within the course. Invalid motion returns Missing without
+/// advancing. As for step_traced, Overflow advances but clears the trace.
+pub fn Game.retry_traced(mut g: Game, input: Input, mut trace: Trace) -> TraceResult {
+    trace.clear()
+    let after = retry_tick(mut g, input, mut trace)
+    let (result, _) = trace.finish(after)
+    result
+}
+
 fn Game.advance_traced(mut g: Game, input: Input, mut trace: Trace) -> (TraceResult, Option<framewake.Vec2>) {
     trace.clear()
     let after = run_tick(mut g, input, true, mut trace)
+    trace.finish(after)
+}
+
+priv fn Trace.finish(mut trace: Trace, after: Option<framewake.Vec2>) -> (TraceResult, Option<framewake.Vec2>) {
     if after is .None {
         trace.clear()
         return (.Missing, .None)

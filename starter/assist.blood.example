@@ -1,0 +1,6 @@
+namespace game
+
+priv fn retry_motion(fly: Actor, input: Input, normal: i32) -> i32 {
+    if !input.up && !input.down && fly.position.y > 92 { return -2 }
+    normal
+}

@@ -107,11 +107,16 @@ priv fn compare(a: game.Session, b: game.Session, all: bool) -> str fails { Prob
     move report
 }
 
-priv fn example() -> str fails { Problem } {
+priv fn straight() -> game.Session fails { Problem } {
     let .Some(flight) = game.Session.new() else { fail Problem { message: "cannot start flight" } }
     while flight.current().status() == .Playing {
         if !flight.step(game.Input {}) { fail Problem { message: "cannot advance flight" } }
     }
+    move flight
+}
+
+priv fn example() -> str fails { Problem } {
+    let flight = straight()?
     let loss = inspect(flight.current())?
 
     // Keep the first 90 ticks. Start climbing before the first thorn.
@@ -144,8 +149,45 @@ priv fn report(s: game.Session, args: [str]) -> str fails { Problem } {
     trace.report_json(result)
 }
 
+// The flight is always the complete validated source. The ticks array
+// covers [0,end), which may be shorter if the trial hits a thorn early.
+// Buffer all reports so a rejected rule cannot publish a partial flight.
+priv fn retry(mut source: game.Session, boundary: str, edited: bool) -> str fails { Problem } {
+    let parsed: Option<u64> = try std.num.parse_u64(boundary)
+    let .Some(at) = parsed else { fail Problem { message: "expected a nonnegative fork boundary" } }
+    if at >= source.end() { fail Problem { message: "fork must precede flight end" } }
+    if !source.seek(at) { fail Problem { message: "cannot seek to fork" } }
+    let saved = source.current().checkpoint()
+    let .Some(trial) = saved.resume() else { fail Problem { message: "cannot resume fork" } }
+    let .Some(prefix) = game.Game.new() else { fail Problem { message: "cannot restart flight" } }
+    let trace = game.Trace.new(game.EVENT_LIMIT)
+    let ticks = ""
+    for tick in 0u64..source.end() {
+        if tick == at && (!prefix.same(source.current()) || !trial.same(source.current())) {
+            fail Problem { message: "state mismatch at fork" }
+        }
+        let .Some(input) = source.input(tick) else { fail Problem { message: "missing input" } }
+        // Even if the project's rule file was edited, the baseline
+        // follows the same ordinary steps as the recorded game.
+        let result = if tick < at { prefix.step_traced(input, mut trace) }
+                     else if edited { trial.retry_traced(input, mut trace) }
+                     else { trial.step_traced(input, mut trace) }
+        if result == .Overflow { fail Problem { message: "trace overflow at tick $tick" } }
+        if result != .Ready { fail Problem { message: "invalid motion or failed tick $tick" } }
+        if tick > 0 { ticks.push(",") }
+        ticks.push(trace.report_json(result))
+        if trial.status() != .Playing { break }
+    }
+    "{\"retry\":1,\"course\":1,\"flight\":${source.encode()},\"fork\":$at,\"end\":${trial.ticks()},\"ticks\":[$ticks]}"
+}
+
 priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
     if args.len() == 0 { return example()? }
+    if args.len() == 1 && args[0] == "--straight" { return straight()?.encode() }
+    if args.len() == 3 && (args[0] == "--retry" || args[0] == "--baseline") {
+        let source = load(args[1])?
+        return retry(mut source, args[2], args[0] == "--retry")?
+    }
     if args.len() == 1 && args[0] == "--demo" {
         let .Some(s) = game.Session.demo() else { fail Problem { message: "cannot fly demo" } }
         return s.encode()
@@ -168,7 +210,7 @@ priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
         let b = load(args[2])?
         return compare(a, b, args[0] == "--compare-all")?
     }
-    fail Problem { message: "usage: headless [--demo | --audio FILE | --inspect FILE [TURN] | --compare A B | --compare-all A B | --explain FILE TICK | --previous FILE BOUNDARY FILTER | --next FILE BOUNDARY FILTER]" }
+    fail Problem { message: "usage: headless [--demo | --straight | --baseline FILE BOUNDARY | --retry FILE BOUNDARY | --audio FILE | --inspect FILE [TURN] | --compare A B | --compare-all A B | --explain FILE TICK | --previous FILE BOUNDARY FILTER | --next FILE BOUNDARY FILTER]" }
 }
 
 priv fn output_bytes(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {

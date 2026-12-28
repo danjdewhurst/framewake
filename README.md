@@ -59,6 +59,18 @@ In the [Linux package](release/linux.md#firefly), run `./firefly-player --break 
 
 [Play, record and edit Firefly](starter/README.md) · [Touch controls](docs/firefly-touch.png) · [Events on a phone](docs/firefly-events-mobile.png) · [Game rules](starter/game/game.blood) · [Replay and compare](starter/headless/main.blood)
 
+### Try a Blood rule on the same flight
+
+From this checkout, run two temporary builds with Blood 0.0.25, Clang and Python 3.9 or later on Linux or macOS. Only use projects and rules you trust. The builds run with your permissions. Choose an unused name for the result.
+
+```sh
+mkdir -p target
+python3 starter/retry.py --save target/trial.json starter/assist.blood.example &&
+    python3 starter/retry.py --show target/trial.json
+```
+
+The original and the trial share all 144 inputs. The [new rule](starter/assist.blood.example) starts at tick 137. The first change appears at boundary 138, when the firefly rises two pixels. At boundary 144 the original has lost and the trial is still flying. The recording stops there. [Try your own rule or recording](starter/RETRY.md).
+
 ## Play Tidewatch
 
 [Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.19.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.
@@ -326,7 +338,7 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Rule changes** — Try an edited Blood movement rule on the same inputs from a selected boundary. Keep the original flight available if the new build fails.
+- **Compare two builds** — Open a saved rule comparison offline. Step through both flights and see the change without replacing the flight in progress.
 
 ## Contributing
 

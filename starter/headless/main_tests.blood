@@ -232,3 +232,43 @@ test "event queries distinguish empty intervals from bad arguments and invalid f
         }
     }
 }
+
+test "straight ends on first loss and identity retry reports every input once" {
+    provide { std.sys.MemFs } {
+        let flight = command(["--straight"])?
+        let .Some(s) = game.Session.decode(flight) else { assert false }
+        assert s.end() == 144 && s.current().status() == .Lost
+        std.sys.write_text("/flight", flight)?
+        let .Some(g) = game.Game.new() else { assert false }
+        let trace = game.Trace.new(game.EVENT_LIMIT)
+        let ticks = ""
+        for tick in 0u64..s.end() {
+            assert s.input(tick) == .Some(game.Input {})
+            assert g.step_traced(game.Input {}, mut trace) == .Ready
+            if tick > 0 { ticks.push(",") }
+            ticks.push(trace.report_json(.Ready))
+        }
+        for at in ["0", "137", "143"] {
+            let actual = command(["--retry", "/flight", at.clone()])?
+            assert actual == command(["--baseline", "/flight", at.clone()])?
+            assert actual == "{\"retry\":1,\"course\":1,\"flight\":$flight,\"fork\":$at,\"end\":144,\"ticks\":[$ticks]}"
+        }
+    }
+}
+
+test "retry requires a recorded input at the fork and validates the entire future" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/one", r#"{"firefly":1,"inputs":"B"}"#)?
+        std.sys.write_text("/empty", r#"{"firefly":1,"inputs":""}"#)?
+        std.sys.write_text("/bad", r#"{"firefly":1,"inputs":".?"}"#)?
+        let one = command(["--retry", "/one", "0"])?
+        assert one.contains(r#""end":1,"ticks":["#)
+        assert one.contains(r#""input":{"up":true,"down":true}"#)
+        for bad in ["-1", "1", "2", "0x", "18446744073709551616"] {
+            assert (try output_bytes(["--retry", "/one", bad.clone()])) is .Err(_)
+        }
+        for path in ["/empty", "/bad", "/absent"] {
+            assert (try output_bytes(["--retry", path.clone(), "0"])) is .Err(_)
+        }
+    }
+}
