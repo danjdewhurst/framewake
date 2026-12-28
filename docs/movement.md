@@ -249,9 +249,10 @@ Blood project. Use `Controller.start_tiles` and `resolve_tiles` to
 move an actor on the grid.
 
 The file contains collision only. Save the JSON too if you need the
-runner, controls and results. Changing the jump tick leaves the map
-unchanged. Ledge lab builds each trial from a fork of A, paints the
-ledge in [one undoable edit](tile-history.md) and replays the inputs
+runner, controls and results. Changing the jump tick or the jump rule
+leaves the saved map unchanged. In **Jump rules**, both runners use
+that map. In **Terrain**, Ledge lab forks A’s grid, paints the ledge
+in [one undoable edit](tile-history.md) and replays the inputs
 on each grid. The downloads omit edit history.
 
 To check keyboard, touch and file output with Chrome and Playwright
