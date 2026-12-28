@@ -1,0 +1,84 @@
+namespace moteplay
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn fly(mut p: Player, frames: u64, ms: u64) {
+    p.event(7)
+    p.event(82)
+    for _ in 0u64..frames { p.advance(ms) }
+}
+
+test "one second of flight matches across frame rates and drained catch-up" {
+    let a = Player.new()
+    let b = Player.new()
+    let c = Player.new()
+    fly(mut a, 200, 5)
+    fly(mut b, 20, 50)
+    fly(mut c, 1, 1000)
+    assert c.state.tick == 4
+    for _ in 0..14 { c.advance(0) }
+    assert a.state.tick == 60 && a.state == b.state && b.state == c.state
+    assert a.state.position == framewake.Vec2 { x: 144, y: 12 }
+}
+
+test "a short tap moves once and releasing one binding keeps the other held" {
+    let p = Player.new()
+    p.event(4)
+    p.event(-4)
+    p.advance(5)
+    p.advance(45)
+    assert p.state.position.x == 22 && p.state.tick == 3
+    p.event(22)
+    p.event(81)
+    p.advance(17)
+    p.event(-22)
+    p.advance(17)
+    p.event(-81)
+    p.advance(17)
+    assert p.state.position.y == 136
+}
+
+test "focus loss clears held keys, pending taps and debt even within one frame" {
+    let p = Player.new()
+    p.event(79)
+    p.advance(1000)
+    let saved = p.state
+    p.event(26)
+    p.event(-26)
+    p.event(513)
+    p.event(21)
+    p.event(80)
+    p.advance(3000)
+    p.event(512)
+    p.advance(3000)
+    assert p.state == saved
+    p.event(513)
+    p.event(512)
+    p.advance(3000)
+    assert p.state == saved
+    p.advance(17)
+    assert p.state.tick == saved.tick + 1 && p.state.position == saved.position
+    p.event(513)
+    p.event(514)
+    assert p.quit
+}
+
+test "winning ends the batch, exposure redraws and R starts fresh" {
+    let p = Player.new()
+    for t in 0u64..(mote.DEMO_TICKS-1) { assert p.state.step(mote.demo(t)) }
+    p.event(79)
+    p.advance(1000)
+    assert p.state.won() && p.state.tick == mote.DEMO_TICKS && p.redraw
+    let won = p.state
+    p.redraw = false
+    p.advance(1000)
+    assert !p.redraw && p.state == won
+    p.event(515)
+    assert p.redraw && p.state == won
+    p.event(21)
+    p.advance(1000)
+    assert p.state == mote.start()
+    p.advance(17)
+    assert p.state.tick == 1 && p.state.position == mote.start().position
+    p.event(41)
+    assert p.quit
+}
