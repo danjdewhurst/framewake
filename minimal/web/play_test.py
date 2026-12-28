@@ -333,13 +333,15 @@ def recordings(page, touch):
     page.evaluate("""() => {
         const proto = CanvasRenderingContext2D.prototype
         const lost = proto.isContextLost
-        let checks = 0
+        let checks = 0, broken
         proto.isContextLost = function() {
-            if (!this.canvas.isConnected && ++checks === 2) {
-                proto.isContextLost = lost
-                return true
-            }
-            return false
+            if (!this.canvas.isConnected && ++checks === 2) broken = this
+            return this === broken
+        }
+        window.checkReplacement = () => {
+            proto.isContextLost = lost
+            return broken && !broken.canvas.isConnected &&
+                document.querySelector("#right canvas") !== broken.canvas
         }
     }""")
     before = pair.locator("canvas").evaluate_all("a => a.map(c => c.toDataURL())")
@@ -351,6 +353,7 @@ def recordings(page, touch):
     press("toInput")
     expect(pair.locator("#pairProblem")).to_be_hidden()
     expect(pair.locator("#pairAt")).to_have_value("2")
+    assert page.evaluate("checkReplacement()")
     expect(pair.locator("#pairStatus")).to_have_text("Controls differ · same observations")
     expect(pair.locator(".direction.changed")).to_have_text(["In · right", "In · right + up + down"])
     expect(pair.locator(".position.changed")).to_have_count(0)
@@ -360,6 +363,12 @@ def recordings(page, touch):
         for width, height in [(320, 568), (568, 320)]:
             page.set_viewport_size({"width": width, "height": height})
             assert pair.evaluate("el => el.scrollWidth <= el.clientWidth")
+            press("pairStep")
+            expect(pair.locator("#pairBack")).to_be_focused()
+            expect(pair.locator("#pairBack")).to_be_in_viewport(ratio=1)
+            press("pairStep")
+            expect(pair.locator("#pairScrub")).to_be_focused()
+            expect(pair.locator("#pairScrub")).to_be_in_viewport(ratio=1)
             for item in ["#left canvas", "#right .direction", "#pairScrub", "#toState", "#pairStep"]:
                 row = pair.locator(item)
                 row.evaluate("el => el.scrollIntoView({block: 'center'})")
