@@ -358,6 +358,32 @@ static int capture(const char *prefix, const char *name) {
     return !fclose(out) && ok;
 }
 
+// Compare each presented view with an independent selection of the
+// boundary due at this timestamp, including frames with no new tick.
+static int replay_rates(void) {
+    const int rates[]={30,60,144};
+    uint64_t reference=yard_new();
+    CHECK(reference && yard_command(reference,EDIT,4));
+    int32_t info[64], scene_tiles[207];
+    for (int r=0;r<3;r++) {
+        CHECK(change(SEEK,0) && !v[0] && toggle());
+        last=0;
+        for (int frame_no=1;playing && frame_no<=22*rates[r];frame_no++) {
+            int budget=8;
+            uint64_t ms=frame_no*1000/rates[r];
+            CHECK(advance(ms,&budget));
+            int expected=ms*60/1000;
+            if (expected>1286) expected=1286;
+            CHECK(v[0]==expected && yard_command(reference,SEEK,expected));
+            CHECK(yard_view(reference,info,64,scene_tiles,207));
+            CHECK(!memcmp(info,v,sizeof info) && !memcmp(scene_tiles,tiles,sizeof tiles));
+        }
+        CHECK(!playing && v[0]==1286 && v[1]==31 && v[2]==3);
+    }
+    yard_drop(reference);
+    return 1;
+}
+
 static int probe(const char *prefix) {
     CHECK(width==1280 && height==720 && v[24]==91 && v[25]==1286 && !playing);
     CHECK(capture(prefix,"start"));
@@ -404,14 +430,7 @@ static int probe(const char *prefix) {
     CHECK(press(SPACE) && press(SPACE) && step() && v[31]==16);
     CHECK(step() && v[31]==16 && step() && !v[31]);
     CHECK(press(G) && !playing);
-    CHECK(press(RBRACKET) && press(P));
-    // Replay the entire trial under uneven presentation, without skipping
-    // inputs or advancing beyond its reachable end.
-    for (int i=1;i<=645;i++) {
-        budget=8;
-        CHECK(advance(2207+i*1000/30,&budget));
-    }
-    CHECK(!playing && v[0]==1286 && v[1]==31 && v[2]==3 && press(K));
+    CHECK(press(RBRACKET) && replay_rates() && press(K));
     CHECK(press(LBRACKET) && v[24]==91 && press(BACKSPACE) && v[2]==3);
     puts("SDL keys, orbit, scrub, resize, replay, trial, clock and GL readback passed");
     return 1;
@@ -451,11 +470,49 @@ static double cpu_ms(void) {
     return ts.tv_sec*1000.+ts.tv_nsec/1e6;
 }
 
+enum { WARM=60, TICKS=1286, INTERVAL=120, SAMPLES=TICKS-WARM };
+
+typedef struct { double tick, prep, cpu, wall, render; } Timing;
+
+static int compare_time(const void *a, const void *b) {
+    double x=*(const double *)a, y=*(const double *)b;
+    return (x>y)-(x<y);
+}
+
+static void report(const char *name, double *values, int n) {
+    double sum=0;
+    for (int i=0;i<n;i++) sum+=values[i];
+    qsort(values,n,sizeof *values,compare_time);
+    printf("  %-18s n %4d mean %8.4f p50 %8.4f p95 %8.4f p99 %8.4f max %8.4f ms\n",
+           name,n,sum/n,values[(n-1)/2],values[(95*n-1)/100],values[(99*n-1)/100],values[n-1]);
+}
+
+static void timings(const Timing *rows, int timed) {
+    const char *names[]={"tick+view CPU","scene prep CPU","frame CPU","frame wall","GL scene+HUD"};
+    const char *groups[]={"all","ordinary","checkpoint"};
+    for (int group=0;group<3;group++) {
+        printf("%s frames\n",groups[group]);
+        for (int col=0;col<4+timed;col++) {
+            double values[SAMPLES];
+            int n=0;
+            for (int i=0;i<SAMPLES;i++) {
+                int checkpoint=(i+WARM+1)%INTERVAL==0;
+                if (group && checkpoint!=group-1) continue;
+                Timing r=rows[i];
+                double sample[]={r.tick,r.prep,r.cpu,r.wall,r.render};
+                values[n++]=sample[col];
+            }
+            report(names[col],values,n);
+        }
+    }
+}
+
 static int benchmark(void) {
-    enum { WARM=30, N=120, SEEKS=600 };
+    enum { SEEKS=600 };
     uint8_t demo[MAX_FILE];
     CHECK(width==1280 && height==720 && yard_save(yard,0,demo,sizeof demo)==1314);
-    CHECK(change(DEMO,4) && change(SEEK,WARM+N));
+    CHECK(change(DEMO,4) && v[24]==TICKS && change(SEEK,TICKS));
+    CHECK(v[1]==31 && v[2]==3);
     int32_t expected[24];
     memcpy(expected,v,sizeof expected);
     uint64_t start=SDL_GetPerformanceCounter();
@@ -471,8 +528,8 @@ static int benchmark(void) {
     U query=0;
     glGetQueryiv(TIME_ELAPSED,QUERY_COUNTER_BITS,&bits);
     if (bits>=32) glGenQueries(1,&query);
-    double tick=0, prep=0, cpu=0, wall=0, gpu=0;
-    for (int i=0;i<WARM+N;i++) {
+    Timing rows[SAMPLES];
+    for (int i=0;i<TICKS;i++) {
         int b=demo[24+i];
         held[W]=b&1;
         held[S]=(b>>1)&1;
@@ -495,19 +552,14 @@ static int benchmark(void) {
         double c=cpu_ms();
         if (query) glGetQueryObjectui64v(query,QUERY_RESULT,&ns);
         if (i>=WARM) {
-            tick+=t-a;
-            prep+=p-t;
-            cpu+=c-a;
-            wall+=(stop-start)*ms;
-            gpu+=ns/1e6;
+            rows[i-WARM]=(Timing){t-a,p-t,c-a,(stop-start)*ms,ns/1e6};
         }
     }
     if (query) glDeleteQueries(1,&query);
-    CHECK(!memcmp(expected,v,sizeof expected) && v[0]==WARM+N && !glGetError());
-    printf("%dx%d, grace 4, %d warm + %d live ticks, cell mask %d\n",width,height,WARM,N,v[1]);
-    printf("mean ms/frame: host thread CPU tick+view %.3f, scene prep %.3f, total %.3f; "
-           "wall tick through swap+glFinish %.3f\n",tick/N,prep/N,cpu/N,wall/N);
-    if (query) printf("GL_TIME_ELAPSED scene+HUD %.3f ms/frame (renderer clock)\n",gpu/N);
+    CHECK(!memcmp(expected,v,sizeof expected) && v[0]==TICKS && !glGetError());
+    printf("%dx%d, grace 4, %d warm + %d live ticks, cell mask %d\n",width,height,WARM,SAMPLES,v[1]);
+    if (!query) puts("GL_TIME_ELAPSED unavailable");
+    timings(rows,query!=0);
     return 1;
 }
 

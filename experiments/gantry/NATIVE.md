@@ -75,10 +75,10 @@ rollback, SDL events, resize, pause debt, jump edges, branching, replay
 and the GL framebuffer. Pointer scaling at 2× is checked arithmetically.
 
 The benchmark seeks to 120-tick boundaries and reads the view 600 times.
-It then records the four-tick demo inputs live at 1280×720, with 30 warmup
-frames and 120 measured frames. It checks the final actor view against
-a replay. Host thread CPU excludes driver workers. Wall time includes
+It then records the four-tick demo inputs live at 1280×720, with 60 warmup
+frames and 1,226 measured frames through delivery. It checks the final
+actor view against a replay. Separate rows show ordinary and checkpoint
+frames (every 120th resulting boundary). Percentiles use nearest rank. Host thread CPU excludes driver workers. Wall time includes
 the tick, scene preparation, drawing, swap and `glFinish`. It excludes
 input setup and query readback. The optional GL timer covers scene and
-HUD drawing. A software renderer reports renderer time, not hardware GPU
-time. An offscreen swap does not measure physical display latency.
+HUD drawing. A software renderer measures work on the CPU. An offscreen swap does not measure physical display latency.
