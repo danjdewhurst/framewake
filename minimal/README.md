@@ -118,8 +118,10 @@ Both views draw the current pond. For example, if you move a lantern,
 the old and new images show its new location. The recorded position and
 lantern bits on the left still belong to the original game. Files from
 the browser work with `--compare` and `--inspect` on the command line.
-The page keeps runs in memory until you reload or close it. Save any run
-you want to keep first.
+The page holds one live attempt and one comparison in memory. Opening
+another file or choosing **Live** replaces that comparison. Restarting
+replaces the live attempt. Save the runs you want to keep before replacing
+them or closing or reloading the page.
 
 ## Check the browser build
 

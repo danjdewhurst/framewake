@@ -183,7 +183,8 @@ def recordings(page, touch):
     press("runs")
     position(0)
     expect(page.locator("#scrub")).to_be_disabled()
-    assert len(save("saveOriginal")) == 42
+    empty = save("saveOriginal")
+    assert len(empty) == 42
     press("closeRuns")
     press("resume")
     page.keyboard.down("d")
@@ -238,7 +239,7 @@ def recordings(page, touch):
             return get.apply(this, args)
         }
     }""")
-    load(original)
+    load(empty)
     expect(page.locator("#runError")).to_contain_text("draw")
     position(1)
     assert paintings() == before
