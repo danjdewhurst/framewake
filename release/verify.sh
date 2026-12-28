@@ -3,7 +3,7 @@
 set -euo pipefail
 [[ $# == 1 ]] || { echo "usage: $0 DIRECTORY" >&2; exit 1; }
 out=$(realpath -e -- "$1")
-PATH=$(python3 -c 'import os; print(os.pathsep.join(map(os.path.realpath, os.get_exec_path())))')
+PATH=$(python3 -c 'import os; print(os.pathsep.join(os.path.join(os.getcwd(), p) for p in os.get_exec_path()))')
 TMPDIR=$(realpath -e -- "${TMPDIR:-/tmp}")
 export TMPDIR
 cd "$(dirname "$0")/.."

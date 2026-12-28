@@ -17,7 +17,8 @@ export TMPDIR="$scratch/tmp"
 # No absolute fallback paths. The first file named blood is not executable.
 (
     relative=$(python3 -c 'import os; print(os.pathsep.join(os.path.relpath(p or ".") for p in os.get_exec_path()))')
-    export PATH="$scratch/shadow:$scratch/current/../bin:$relative"
+    export PATH="$scratch/shadow:$scratch/missing/../bin:$scratch/current/../bin:$relative"
+    node studio/bundle.mjs
     python3 release/build.py "$scratch/first"
     release/verify.sh "$scratch/first"
 )
