@@ -152,20 +152,55 @@
         <div><b>A</b><bdi id="leftName"></bdi><span id="leftEnd"></span></div>
         <div><b>B</b><bdi id="rightName"></bdi><span id="rightEnd"></span></div>
     </div>
-    <p id="pairSummary"></p>
-    <p id="pairRange"></p>
-    <section class="pairRow" id="inputs">
-        <h3>Incoming controls</h3>
-        <p></p>
-        <div class="examples"><div><b>A</b><span></span></div><div><b>B</b><span></span></div></div>
-    </section>
-    <section class="pairRow" id="observations">
-        <h3>Position and lanterns</h3>
-        <p></p>
-        <div class="examples"><div><b>A</b><span></span></div><div><b>B</b><span></span></div></div>
-    </section>
-    <p id="pairTail"></p>
-    <p class="scope">This compares the two recordings without replaying them.</p>
+    <div id="pairReport">
+        <p id="pairSummary"></p>
+        <p id="pairRange"></p>
+        <section class="pairRow" id="inputs">
+            <h3>Incoming controls</h3>
+            <p></p>
+            <div class="examples"><div><b>A</b><span></span></div><div><b>B</b><span></span></div></div>
+        </section>
+        <section class="pairRow" id="observations">
+            <h3>Position and lanterns</h3>
+            <p></p>
+            <div class="examples"><div><b>A</b><span></span></div><div><b>B</b><span></span></div></div>
+        </section>
+        <p id="pairTail"></p>
+        <p class="scope">This compares the two recordings without replaying them.</p>
+    </div>
+    <div id="pairViews" hidden>
+        <div class="lanes">
+            <section id="left">
+                <h3>A · <span class="lamplight"></span></h3>
+                <canvas aria-label="Flight A at the selected boundary"></canvas>
+                <p class="position"></p>
+                <p class="direction"></p>
+            </section>
+            <section id="right">
+                <h3>B · <span class="lamplight"></span></h3>
+                <canvas aria-label="Flight B at the selected boundary"></canvas>
+                <p class="position"></p>
+                <p class="direction"></p>
+            </section>
+        </div>
+        <div id="pairControls">
+            <p id="pairStatus" role="status"></p>
+            <div class="seek">
+                <button id="pairPrevious" aria-label="Previous saved boundary"><svg aria-hidden="true"><use href="#north"/></svg></button>
+                <input id="pairScrub" type="range" min="0" aria-label="Seek through saved flights">
+                <button id="pairNext" aria-label="Next saved boundary"><svg aria-hidden="true"><use href="#north"/></svg></button>
+            </div>
+            <label class="boundary">Boundary <input id="pairAt" type="number" min="0" inputmode="numeric" required> of <span id="pairEnd"></span></label>
+            <div class="pairJumps">
+                <button id="toInput">First control change</button>
+                <button id="toState">First state change</button>
+                <button id="toTail">First unpaired</button>
+            </div>
+            <p class="scope">Saved controls lead into this boundary. Both views use this pond.</p>
+        </div>
+    </div>
+    <p id="pairProblem" role="alert" hidden></p>
+    <button id="pairStep" aria-controls="pairViews" aria-expanded="false">Step through</button>
 </dialog>
 <script type="application/octet-stream" id="module">@@WASM@@</script>
 <script type="module">@@SCRIPT@@</script>

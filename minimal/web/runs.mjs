@@ -38,17 +38,27 @@ function setupRuns(game, pause, refresh) {
     // Paint both sides offscreen before changing either visible canvas.
     // Reuse the previous canvases on the next scrub.
     const spare = {}
+    function paint(side, pixels) {
+        const canvas = spare[side] ??= byId(side).querySelector("canvas").cloneNode(false)
+        if (canvas.width !== game.width) canvas.width = game.width
+        if (canvas.height !== game.height) canvas.height = game.height
+        const ctx = canvas.getContext("2d", {alpha: false})
+        if (!ctx) throw Error("Cannot draw the recording.")
+        ctx.putImageData(new ImageData(pixels, game.width, game.height), 0, 0)
+        if (ctx.isContextLost?.()) {
+            delete spare[side]
+            throw Error("Cannot draw the recording.")
+        }
+    }
+    function present(side, canvas) {
+        spare[side].hidden = false
+        canvas.replaceWith(spare[side])
+        spare[side] = canvas
+    }
     function prepare(i) {
         const pair = game.inspect(i)
         for (const side of ["original", "replay"]) {
-            if (!pair[side]) continue
-            const canvas = spare[side] ??= byId(side).querySelector("canvas").cloneNode(false)
-            if (canvas.width !== game.width) canvas.width = game.width
-            if (canvas.height !== game.height) canvas.height = game.height
-            const ctx = canvas.getContext("2d", {alpha: false})
-            if (!ctx) throw Error("Cannot draw the recording.")
-            const pixels = game.recordingPixels(side, i)
-            ctx.putImageData(new ImageData(pixels, game.width, game.height), 0, 0)
+            if (pair[side]) paint(side, game.recordingPixels(side, i))
         }
         return pair
     }
@@ -68,9 +78,7 @@ function setupRuns(game, pause, refresh) {
             text("direction", "Unpaired")
             return
         }
-        spare[side].hidden = false
-        canvas.replaceWith(spare[side])
-        spare[side] = canvas
+        present(side, canvas)
         text("lamplight", lights(state))
         text("position", `X ${state.x}   Y ${state.y}`)
         text("direction", input ? "Next · " + direction(input) : "End of run")
@@ -218,9 +226,101 @@ function setupRuns(game, pause, refresh) {
             b.textContent = format(d.right)
         }
     }
+    const pairReport = byId("pairReport"), pairViews = byId("pairViews")
+    const pairAt = byId("pairAt"), pairScrub = byId("pairScrub")
+    const pairStep = byId("pairStep"), pairProblem = byId("pairProblem")
+    let storedCursor, storedReport
+    function storedSide(side, entry, end) {
+        const lane = byId(side)
+        const canvas = lane.querySelector("canvas")
+        if (entry) present(side, canvas)
+        else canvas.hidden = true
+        const text = (key, value) => { lane.querySelector("." + key).textContent = value }
+        text("lamplight", entry ? lights(entry.state) : "Unpaired")
+        text("position", entry ? `X ${entry.state.x}   Y ${entry.state.y}` : "Ended at " + end)
+        text("direction", !entry ? "" : entry.input ? "In · " + direction(entry.input) : "Start")
+    }
+    function storedSeek(i) {
+        if (!storedReport || !pairLog.open) return false
+        const end = Number(pairAt.max)
+        try {
+            const pair = game.pairAt(i)
+            // Pixels are transient. Finish each copy before requesting the other.
+            for (const side of ["left", "right"]) {
+                if (pair[side]) paint(side, game.pairPixels(side, i))
+            }
+            storedSide("left", pair.left, storedReport.left_end)
+            storedSide("right", pair.right, storedReport.right_end)
+            const a = pair.left?.state, b = pair.right?.state
+            const paired = a && b
+            const highlight = (name, yes) => {
+                for (const node of pairViews.querySelectorAll("." + name)) node.classList.toggle("changed", !!yes)
+            }
+            highlight("lamplight", paired && a.lit !== b.lit)
+            highlight("position", paired && (a.x !== b.x || a.y !== b.y))
+            highlight("direction", pair.input_equal === false)
+            byId("pairStatus").textContent = !paired ? (a ? "A" : "B") + " only · no comparison" :
+                (i === 0 ? "Start" : pair.input_equal ? "Same controls" : "Controls differ") +
+                (pair.state_equal ? " · same observations" : " · observations differ")
+            storedCursor = i
+            pairAt.value = pairScrub.value = i
+            byId("pairPrevious").disabled = i === 0
+            byId("pairNext").disabled = i === end
+            pairProblem.hidden = true
+            return true
+        } catch {
+            pairAt.value = pairScrub.value = storedCursor
+            pairProblem.textContent = "Cannot draw the saved flights at this boundary."
+            pairProblem.hidden = false
+            pairProblem.scrollIntoView({block: "nearest"})
+            return false
+        }
+    }
+    function toggleStored(show) {
+        pairReport.hidden = show
+        pairViews.hidden = !show
+        pairStep.textContent = show ? "Show summary" : "Step through"
+        pairStep.setAttribute("aria-expanded", show)
+        pairLog.setAttribute("aria-describedby", show ? "pairStatus" : "pairSummary")
+        pairProblem.hidden = true
+        pairLog.scrollTop = 0
+        if (pairLog.open) (show ? pairScrub : byId("pairBack")).focus()
+    }
+    pairStep.onclick = () => {
+        if (!pairViews.hidden) toggleStored(false)
+        else if (storedSeek(storedCursor)) toggleStored(true)
+    }
+    pairScrub.oninput = () => storedSeek(pairScrub.valueAsNumber)
+    pairAt.onchange = () => {
+        if (pairAt.validity.valid) storedSeek(pairAt.valueAsNumber)
+        else pairAt.value = storedCursor
+    }
+    pairAt.onkeydown = e => { if (e.key === "Enter") pairAt.blur() }
+    byId("pairPrevious").onclick = () => storedSeek(storedCursor - 1)
+    byId("pairNext").onclick = () => storedSeek(storedCursor + 1)
+    pairLog.onclose = () => {
+        // The close event may run after another comparison has opened.
+        if (pairLog.open) return
+        game.closePair()
+        storedReport = null
+    }
     // Read two saved histories. The paused replay, scrubber and trial remain intact.
     function compareWith(bytes, label) {
-        const d = game.diff(source, bytes)
+        const d = game.openPair(source, bytes)
+        storedReport = d
+        const end = Math.max(d.left_end, d.right_end)
+        pairAt.max = pairScrub.max = byId("pairEnd").textContent = end
+        const unpaired = end > d.common_through ? d.common_through + 1 : null
+        const change = (id, first) => {
+            const button = byId(id)
+            button.hidden = first === null
+            button.onclick = () => storedSeek(first)
+        }
+        change("toInput", d.input.first)
+        change("toState", d.state.first)
+        change("toTail", unpaired)
+        storedCursor = Math.min(d.input.first ?? end, d.state.first ?? end, unpaired ?? end)
+        toggleStored(false)
         byId("leftName").textContent = imported || "Live flight"
         byId("rightName").textContent = label
         byId("leftEnd").textContent = tick(d.left_end)

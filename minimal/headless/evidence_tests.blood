@@ -219,6 +219,10 @@ test "diff reports only recorded observations and incoming directions" {
         expected.push(r#","state":{"first":1,"field":"x","last":1,"count":1,"left":{"tick":1,"x":100,"y":132,"lit":7},"right":{"tick":1,"x":80,"y":132,"lit":0}}"#)
         expected.push(r#","input":{"first":1,"last":1,"count":1,"left":{"left":false,"right":true,"up":false,"down":false},"right":{"left":false,"right":false,"up":true,"down":false}}}"#)
         assert report == "$expected\n"
+        let pair = evidence(["--diff-at", "/left", "/right", "1"])?.into_str()?
+        let first = r#"{"boundary":1,"left":{"state":{"tick":1,"x":100,"y":132,"lit":7},"input":{"left":false,"right":true,"up":false,"down":false}}"#
+        first.push(r#","right":{"state":{"tick":1,"x":80,"y":132,"lit":0},"input":{"left":false,"right":false,"up":true,"down":false}},"input_equal":false,"state_equal":false}"#)
+        assert pair == "$first\n"
         let same = evidence(["--diff", "/left", "/left"])?.into_str()?
         assert same.contains(r#""equal":true"#)
         assert same.contains(r#""state":{"first":null,"field":null,"last":null,"count":0,"left":null,"right":null}"#)
@@ -244,5 +248,55 @@ test "diff rejects invalid files on either side and extra arguments without stdo
         assert errors.contains("invalid .mote recording in /right")
         assert errors.contains("--diff LEFT.mote RIGHT.mote")
         assert (try evidence(["--diff", "/left"])) is .Err(_)
+    }
+}
+
+test "diff-at shows the stored spawn and either unmatched tail with null comparisons" {
+    let short = motetape.Tape.new()
+    let long = motetape.Tape.new()
+    let s = mote.start()
+    s.tick = 1
+    s.position.x = 99
+    assert long.record(mote.Input { down: true }, s)
+    let .Some(a) = short.encode() else { assert false; return }
+    let .Some(b) = long.encode() else { assert false; return }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/short", a)?
+        std.sys.Fs.write("/long", b)?
+        let spawn = r#"{"state":{"tick":0,"x":24,"y":132,"lit":0},"input":null}"#
+        let initial = evidence(["--diff-at", "/short", "/long", "0"])?.into_str()?
+        assert initial == "{\"boundary\":0,\"left\":$spawn,\"right\":$spawn,\"input_equal\":null,\"state_equal\":true}\n"
+        let tail = r#"{"state":{"tick":1,"x":99,"y":132,"lit":0},"input":{"left":false,"right":false,"up":false,"down":true}}"#
+        let forward = evidence(["--diff-at", "/short", "/long", "1"])?.into_str()?
+        assert forward == "{\"boundary\":1,\"left\":null,\"right\":$tail,\"input_equal\":null,\"state_equal\":null}\n"
+        let reverse = evidence(["--diff-at", "/long", "/short", "1"])?.into_str()?
+        assert reverse == "{\"boundary\":1,\"left\":$tail,\"right\":null,\"input_equal\":null,\"state_equal\":null}\n"
+    }
+}
+
+test "diff-at rejects invalid boundaries, arguments and either corrupt file without stdout" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Fs.write("/left", record()?)?
+        std.sys.Fs.write("/right", record()?)?
+        let past = mote.DEMO_TICKS + 1
+        for i in ["", "-1", "1x", "1.5", "$past", "18446744073709551616"] {
+            assert (try evidence(["--diff-at", "/left", "/right", i.clone()])) is .Err(_)
+        }
+        for arg in ["--diff-at", "/left", "/right"] { std.sys.Env.Test.push_arg(arg) }
+        assert main() == 1
+        std.sys.Env.Test.push_arg("$past")
+        assert main() == 1
+        std.sys.Fs.write("/left", b"MOTR")?
+        assert main() == 1
+        std.sys.Fs.write("/left", record()?)?
+        std.sys.Fs.write("/right", b"MOTR")?
+        assert main() == 1
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        let errors = std.sys.Stdio.Capture.stderr_text()?
+        assert errors.contains("--diff-at LEFT.mote RIGHT.mote BOUNDARY")
+        assert errors.contains("boundary must be in 0..${mote.DEMO_TICKS} inclusive")
+        assert errors.contains("invalid .mote recording in /left")
+        assert errors.contains("invalid .mote recording in /right")
+        assert (try evidence(["--diff-at", "/left", "/left", "0", "1"])) is .Err(_)
     }
 }

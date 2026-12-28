@@ -131,6 +131,8 @@ assert.throws(() => reader.recordingPixels("original", 0))
 assert.throws(() => reader.save("replay"))
 // A stored flight equals itself even when current rules would change it.
 assert.equal(reader.diff(historical, historical).equal, true)
+assert.throws(() => reader.pairAt(0), RangeError)
+assert.throws(() => reader.pairPixels("left", 0), RangeError)
 assert.throws(() => reader.inspect(0))
 reader.event(79)
 reader.advance(16)
@@ -187,11 +189,30 @@ const left = new Uint8Array(pixels.buffer, pixels.byteOffset + replay.length, hi
 right.set(replay)
 left.set(historical)
 assert.deepEqual(reader.diff(left, right), stored)
+right.set(replay)
+left.set(historical)
+assert.deepEqual(reader.openPair(left, right), stored)
+assert.deepEqual(reader.pairAt(0), {
+    boundary: 0, left: {state: spawn.original, input: null}, right: {state: stored.state.right, input: null},
+    input_equal: null, state_equal: false
+})
+const pairEnd = {
+    boundary: 1, left: {state: incoming.original, input: directions},
+    right: {state: {tick: 1, x: 22, y: 134, lit: 0}, input: directions},
+    input_equal: true, state_equal: false
+}
+assert.deepEqual(reader.pairAt(1), pairEnd)
+assert.deepEqual(reader.pairPixels("left", 1).slice(), reader.recordingPixels("original", 1))
+assert.deepEqual(reader.pairPixels("right", 1).slice(), reader.recordingPixels("replay", 1))
+assert.equal(reader.diff(replay, replay).equal, true)
+assert.deepEqual(reader.pairAt(1), pairEnd)
 for (const bad of [null, [], historical.buffer, new Uint16Array(4), new Uint8ClampedArray(historical),
                    new DataView(historical.buffer), {[Symbol.toStringTag]: "Uint8Array"}]) {
     assert.throws(() => reader.open(bad), TypeError)
     assert.throws(() => reader.diff(bad, replay), TypeError)
     assert.throws(() => reader.diff(replay, bad), TypeError)
+    assert.throws(() => reader.openPair(replay, bad), TypeError)
+    assert.throws(() => reader.openPair(bad, replay), TypeError)
 }
 const detached = historical.slice()
 structuredClone(detached.buffer, {transfer: [detached.buffer]})
@@ -200,13 +221,18 @@ for (const bad of [new Uint8Array(), detached, corrupt, short, historical.subarr
     assert.throws(() => reader.open(bad), /Invalid .mote/)
     assert.throws(() => reader.diff(bad, replay), /Invalid .mote/)
     assert.throws(() => reader.diff(replay, bad), /Invalid .mote/)
+    assert.throws(() => reader.openPair(replay, bad), /Invalid .mote/)
+    assert.throws(() => reader.openPair(bad, replay), /Invalid .mote/)
 }
 for (const bad of [-1, 2, 0.5, NaN, null, "0", 1n, 2 ** 32]) {
+    assert.throws(() => reader.pairAt(bad), RangeError)
+    assert.throws(() => reader.pairPixels("right", bad), RangeError)
     assert.throws(() => reader.inspect(bad), RangeError)
     assert.throws(() => reader.explain(bad), RangeError)
     assert.throws(() => reader.recordingPixels("original", bad), RangeError)
 }
 for (const side of [null, 1, "other", {}]) {
+    assert.throws(() => reader.pairPixels(side, 0), RangeError)
     assert.throws(() => reader.save(side), RangeError)
     assert.throws(() => reader.recordingPixels(side, 0), RangeError)
 }
@@ -220,6 +246,12 @@ assert.deepEqual(reader.state(), {...start, tick: 1, x: 26})
 assert.equal(reader.open(replay).equal, true)
 assert.deepEqual(reader.save("original"), replay)
 assert.notDeepEqual(reader.explain(1), incoming)
+assert.deepEqual(reader.pairAt(1), pairEnd)
+reader.closePair()
+reader.closePair()
+assert.throws(() => reader.pairAt(0), RangeError)
+assert.throws(() => reader.pairPixels("right", 1), RangeError)
+assert.deepEqual(reader.save("original"), replay)
 
 // The historical pose cannot leak into a new trial. Preserve the paused
 // player, both comparison exports and the last good trial on failed actions.
@@ -253,6 +285,9 @@ assert.throws(() => trial.finishTrial(false))
 assert.deepEqual(trial.explain(1), incoming)
 trial.advance(100)
 trial.event(82)
+assert.equal(trial.openPair(paused, live).input.first, 1)
+assert.throws(() => trial.openPair(live, corrupt), /Invalid .mote/)
+assert.equal(trial.pairAt(1).input_equal, false)
 assert.equal(trial.diff(paused, live).input.first, 1)
 assert.throws(() => trial.diff(live, corrupt), /Invalid .mote/)
 assert.equal(trial.inTrial(), true)
@@ -277,6 +312,20 @@ assert.deepEqual(trial.save("original"), historical)
 const long = await createMote(wasm)
 const empty = long.save()
 assert.equal(long.open(empty).compared_through, 0)
+assert.equal(long.openPair(empty, empty).shared_boundaries, 1)
+assert.equal(long.pairAt(0).state_equal, true)
+assert.throws(() => long.pairAt(1), RangeError)
+for (const missing of ["left", "right"]) {
+    const present = missing === "left" ? "right" : "left"
+    if (missing === "left") long.openPair(empty, historical)
+    else long.openPair(historical, empty)
+    assert.deepEqual(long.pairAt(1), {
+        boundary: 1, [missing]: null, [present]: pairEnd.left, input_equal: null, state_equal: null
+    })
+    assert.throws(() => long.pairPixels(missing, 1), RangeError)
+    assert.ok(long.pairPixels(present, 1) instanceof Uint8ClampedArray)
+}
+long.closePair()
 const memory = long.pixels().buffer
 for (let i = 0; i < 9000; ++i) long.advance(100)
 assert.equal(long.pixels().buffer, memory)
@@ -308,8 +357,26 @@ reviewing.open(complete)
 reviewing.takeControl(35999)
 assert.equal(reviewing.state().tick, 35999)
 const trialBytes = reviewing.save()
-assert.equal(reviewing.diff(complete, complete).equal, true)
-assert.throws(() => reviewing.diff(corrupt, complete), /Invalid .mote/)
+const scratch = reviewing.pixels()
+const source = new Uint8Array(scratch.buffer, scratch.byteOffset, empty.length)
+source.set(empty)
+assert.equal(reviewing.openPair(complete, source).unmatched_left, 36000)
+assert.equal(reviewing.pairAt(36000).right, null)
+for (let i = 0; i < 8; ++i) {
+    const heap = reviewing.pixels().buffer
+    assert.equal(reviewing.openPair(complete, complete).equal, true)
+    assert.equal(reviewing.pairAt(36000).input_equal, true)
+    assert.equal(reviewing.diff(complete, complete).equal, true)
+    assert.throws(() => reviewing.openPair(complete, corrupt), /Invalid .mote/)
+    assert.throws(() => reviewing.diff(corrupt, complete), /Invalid .mote/)
+    assert.equal(reviewing.pairAt(36000).state_equal, true)
+    assert.deepEqual(reviewing.pairPixels("right", 36000).slice(), reviewing.recordingPixels("original", 36000))
+    assert.equal(reviewing.openPair(empty, complete).unmatched_right, 36000)
+    assert.equal(reviewing.pairAt(36000).left, null)
+    reviewing.closePair()
+    assert.throws(() => reviewing.pairAt(0), RangeError)
+    if (i >= 2) assert.equal(reviewing.pixels().buffer, heap)
+}
 assert.deepEqual(reviewing.save("previous"), complete)
 assert.deepEqual(reviewing.save("original"), complete)
 assert.deepEqual(reviewing.save("replay"), complete)

@@ -70,8 +70,20 @@ function nativeDemo(game) {
         const path = join(dir, "demo.mote")
         writeFileSync(path, recording)
         function checkDiff(left, right) {
-            const expected = execFileSync(demo, ["--diff", left, right], options)
-            assert.deepEqual(game.diff(readFileSync(left), readFileSync(right)), JSON.parse(expected))
+            const expected = JSON.parse(execFileSync(demo, ["--diff", left, right], options))
+            const a = readFileSync(left), b = readFileSync(right)
+            assert.deepEqual(game.diff(a, b), expected)
+            assert.deepEqual(game.openPair(a, b), expected)
+            const boundaries = new Set([0, expected.common_through, expected.left_end, expected.right_end,
+                                        expected.state.first, expected.input.first])
+            if (expected.left_end !== expected.right_end) boundaries.add(expected.common_through + 1)
+            for (const boundary of boundaries) {
+                if (boundary === null) continue
+                const args = ["--diff-at", left, right, String(boundary)]
+                assert.equal(JSON.stringify(game.pairAt(boundary)) + "\n", execFileSync(demo, args, options).toString(),
+                    `Stored pair at boundary ${boundary}`)
+            }
+            game.closePair()
         }
         function check(file) {
             checkDiff(file, path)
@@ -157,6 +169,7 @@ function line() {
 
 const [width, height, ticks] = line()
 assert.deepEqual([game.width, game.height], [width, height])
+game.openPair(recording, recording)
 const scans = [80, 79, 82, 81]
 let held = scans.map(() => false)
 let elapsed = 0
@@ -167,6 +180,8 @@ for (let tick = 0; tick <= ticks; tick++) {
     const end = offset + width * height * 4
     const frame = native.subarray(offset, end)
     assert.ok(frame.equals(Buffer.from(game.pixels())), `RGBA mismatch at tick ${tick}`)
+    for (const side of ["left", "right"])
+        assert.ok(frame.equals(Buffer.from(game.pairPixels(side, tick))), `${side} RGBA mismatch at tick ${tick}`)
     const sample = game.inspect(tick)
     for (const side of ["original", "replay"]) {
         assert.deepEqual(sample[side], {tick, x, y, lit, won})
@@ -185,6 +200,7 @@ for (let tick = 0; tick <= ticks; tick++) {
     game.advance(next - elapsed)
     elapsed = next
 }
+game.closePair()
 assert.equal(offset, native.length)
 for (const side of ["live", "original", "replay"]) assert.ok(recording.equals(game.save(side)), side)
 console.log(ticks + 1, "Mote states and RGBA frames matched native output. Recording and CLI reports matched.")

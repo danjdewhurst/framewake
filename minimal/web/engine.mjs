@@ -5,6 +5,7 @@ export async function createMote(wasm) {
     for (const name of [
         "mote_new", "mote_width", "mote_height", "mote_event", "mote_aim", "mote_advance",
         "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_diff", "mote_inspect", "mote_explain",
+        "mote_open_pair", "mote_close_pair", "mote_pair_at", "mote_pair_paint",
         "mote_recording_paint", "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"
     ])
         if (typeof api[name] !== "function") throw new Error("Rebuild mote.wasm before making the page.")
@@ -36,6 +37,27 @@ export async function createMote(wasm) {
     function readJSON(address, size) {
         const bytes = new Uint8Array(api.memory.buffer, address, size)
         return JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes))
+    }
+    function compare(left, right, retain) {
+        const a = recordingSize(left), b = recordingSize(right)
+        left = stableBytes(left)
+        right = stableBytes(right)
+        // The fixed report contains only the first differing states and inputs.
+        // Most pairs fit alongside it in scratch. Reserve overflow space once.
+        const limit = 1024
+        let second = scratch + a
+        if (a + b + limit > capacity) {
+            if (!extra) extra = api.blood_alloc(maxRecordingBytes + limit, 16) >>> 0
+            if (!extra) throw new Error("Cannot allocate Mote comparison space.")
+            second = extra
+        }
+        new Uint8Array(api.memory.buffer, scratch, a).set(left)
+        new Uint8Array(api.memory.buffer, second, b).set(right)
+        const size = retain
+            ? api.mote_open_pair(id, scratch, a, second, b, second + b, limit)
+            : api.mote_diff(scratch, a, second, b, second + b, limit)
+        if (size <= 0 || size > limit) throw new Error("Invalid .mote recording or incompatible rules.")
+        return readJSON(second + b, size)
     }
     function sideCode(side) {
         if (side === "original") return 1
@@ -79,24 +101,23 @@ export async function createMote(wasm) {
             if (size <= 0 || size > maxRecordingBytes) throw new Error("Cannot save this Mote recording.")
             return new Uint8Array(api.memory.buffer, file, size).slice()
         },
-        diff(left, right) {
-            const a = recordingSize(left), b = recordingSize(right)
-            left = stableBytes(left)
-            right = stableBytes(right)
-            // The fixed report contains only the first differing states and inputs.
-            // Most pairs fit alongside it in scratch. Reserve overflow space once.
-            const limit = 1024
-            let second = scratch + a
-            if (a + b + limit > capacity) {
-                if (!extra) extra = api.blood_alloc(maxRecordingBytes + limit, 16) >>> 0
-                if (!extra) throw new Error("Cannot allocate Mote comparison space.")
-                second = extra
-            }
-            new Uint8Array(api.memory.buffer, scratch, a).set(left)
-            new Uint8Array(api.memory.buffer, second, b).set(right)
-            const size = api.mote_diff(scratch, a, second, b, second + b, limit)
-            if (size <= 0 || size > limit) throw new Error("Invalid .mote recording or incompatible rules.")
-            return readJSON(second + b, size)
+        diff(left, right) { return compare(left, right, false) },
+        openPair(left, right) { return compare(left, right, true) },
+        closePair() {
+            if (!api.mote_close_pair(id)) throw new Error("Cannot close the Mote pair.")
+        },
+        pairAt(boundary) {
+            if (!validBoundary(boundary)) throw new RangeError("Missing Mote boundary.")
+            const size = api.mote_pair_at(id, boundary, scratch, capacity)
+            if (size <= 0 || size > capacity) throw new RangeError("Missing Mote boundary.")
+            return readJSON(scratch, size)
+        },
+        // Copy this view before painting the other side.
+        pairPixels(side, boundary) {
+            const code = side === "left" ? 1 : side === "right" ? 2 : 0
+            if (!code || !validBoundary(boundary) || !api.mote_pair_paint(id, code, boundary, scratch, area))
+                throw new RangeError("Missing Mote boundary or invalid side.")
+            return new Uint8ClampedArray(api.memory.buffer, scratch, area * 4)
         },
         open(bytes) {
             if (api.mote_in_trial(id)) throw Error("Keep or discard the trial first.")
