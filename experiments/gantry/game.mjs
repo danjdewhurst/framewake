@@ -141,7 +141,7 @@ export async function startGantry(data) {
         $("trialLine").hidden = $("ghost").hidden = !v[27]
         set("trialLabel","Trial · grace "+v[26])
         set("trialResult",label(v[60],v[24]))
-        set("ghost",v[61] ? "Keep or discard this branch before editing grace." :
+        set("ghost",v[28] > v[24] ? unpaired() : v[61] ? "Keep or discard this branch before editing grace." :
             v[10] ? "Cyan ghost · original" : "Original ends at " + v[49] + ". No ghost here.")
         const path = (a,b) => step ? a + " → " + b : b
         set("support",path(deck(v[34]),deck(v[15])))
@@ -156,6 +156,9 @@ export async function startGantry(data) {
         const hits = []
         for (let i=0;i<6;i++) if (v[53+i]) hits.push((i%2?"−":"+")+"XYZ"[i>>1]+" · "+v[53+i])
         set("hits",!step ? "No step yet" : hits.length ? "Contacts  " + hits.join("   ") : "No contacts")
+    }
+    function unpaired() {
+        return "First change at " + v[28] + ". This trial ends at " + v[24] + "."
     }
     function mark(id, dot, tick) {
         const button = $(id)
@@ -269,7 +272,7 @@ export async function startGantry(data) {
         clock.start(stamp(event),canDrive())
         update()
     }
-    function edit(op, value=0) {
+    function edit(op, value=0, event) {
         if (inputLock || lost) return
         pause()
         const trial = v[27]
@@ -294,7 +297,7 @@ export async function startGantry(data) {
         if (op===Op.branch || op===Op.restart || op===Op.demo) {
             inspector = false
             resetCamera()
-            if (live) clock.start(performance.now(),true)
+            if (live) clock.start(stamp(event),true)
         }
         update()
     }
@@ -316,10 +319,17 @@ export async function startGantry(data) {
     $("seek").onpointerdown = pause
     $("last").onclick = () => moveTo(originalEvent(30))
     $("jump").onclick = () => moveTo(originalEvent(29))
-    $("first").onclick = () => moveTo(v[28])
-    $("fresh").onclick = () => edit(Op.restart, v[26])
+    $("first").onclick = e => {
+        if (v[28] <= v[24]) return moveTo(v[28])
+        // A prefix can agree at every selectable boundary.
+        inspector = true
+        pause(e)
+        $("inspect").scrollTop = 0
+        inform(unpaired())
+    }
+    $("fresh").onclick = e => edit(Op.restart, v[26], e)
     $("demo").onclick = () => edit(Op.demo,3)
-    $("branch").onclick = () => edit(Op.branch)
+    $("branch").onclick = e => edit(Op.branch, 0, e)
     $("discard").onclick = () => edit(Op.discard)
     $("keep").onclick = () => edit(Op.keep)
     $("more").onclick = () => changeRule(1)

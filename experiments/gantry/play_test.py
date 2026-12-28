@@ -198,8 +198,33 @@ def delayed_input(browser):
     }""")
     expect(page.locator("#tick")).to_have_text("30")
     assert list(save(page)[24:-4]) == [0]*15+[17]+[1]*5+[0]*9
+    # The restart or branch can arrive in the same delayed event batch
+    # as a whole key press. The dispatch clock is already at 7500 ms.
+    for begin in ("KeyR", "KeyC"):
+        page.evaluate("""begin => {
+            keyAt("KeyG",6900)
+            keyAt(begin,7000)
+            keyAt("KeyW",7250)
+            keyAt("Space",7251)
+            keyAt("KeyW",7350,false)
+            for (let i=0;i<3;i++) stepTo(7500)
+            keyAt("KeyP",7500)
+        }""", begin)
+        expect(page.locator("#tick")).to_have_text("30", timeout=1000)
+        assert list(save(page)[24:-4]) == [0]*15+[17]+[1]*5+[0]*9
+    page.evaluate("""() => {
+        keyAt("Backspace",7500)
+        keyAt("KeyL",7500)
+        keyAt("KeyC",7500)
+        keyAt("KeyF",7500)
+    }""")
+    expect(page.locator("#tick")).to_have_text("32")
+    expect(page.locator("#ghost")).to_contain_text("First change at 33")
+    expect(page.locator("#notice")).to_contain_text("ends at 32")
+    expect(page.locator("#first")).to_be_hidden()
+    assert save(page)[24:-4] == fall[24:56]
     page.context.close()
-    print("Delayed controls, pause during catch-up and retained elapsed ticks passed")
+    print("Delayed starts, controls, pause during catch-up and unpaired branch ends passed")
 
 
 def context_recovery(page):
