@@ -72,3 +72,23 @@ The query checks the starting box, the strips crossed by its leading
 edges up to the first obstacle on each axis, and the four final faces.
 It skips off-map space. A large body or long sweep can cover the whole
 map. Lookup, edits and motion reuse existing storage.
+
+## Platform controls
+
+Call `Controller.start_tiles(position, size, map)` to sample contacts at
+rest. For each tick call
+`controller.resolve_tiles(position, size, map, rules, buttons)` with the
+current world position, body size, `Movement` and one tick of `Buttons`.
+Both calls return `Option<Controller>`. Apply `next.motion.velocity` for
+one world step and keep `next` only when that step succeeds. On `None`,
+keep the previous position and controller. The same movement rules,
+jump grace and input buffer apply as for `Controller.resolve` with solids.
+Negative speed or gravity and nonpositive jump speed fail resolution.
+
+A jump uses contacts from the previous tick. The controller cannot detect
+terrain edits. After changing collision flags, call `start_tiles` again
+at the current position before consuming more input. This resets velocity,
+jump status, grace and buffered presses. A frame-only edit needs no restart.
+For live edits, edit a fork and replace the map and controller together
+only after restart succeeds. If a new solid overlaps the body, restart
+returns `None`. Discard the fork or correct the edit and try again.
