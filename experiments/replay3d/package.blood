@@ -1,0 +1,6 @@
+Package {
+    name: "replay3d"
+    deps: [Dep { name: "framewake" }, Dep { name: "controller3d" }, Dep { name: "scene3d", caps: [.Stdio] }]
+    caps: [.Stdio]
+    ffi: Ffi { symbols: ["r3_*"] }
+}

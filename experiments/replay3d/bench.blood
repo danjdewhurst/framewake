@@ -1,0 +1,118 @@
+namespace replay3d
+
+const TEN_MINUTES: u64 = 36000
+
+struct Bench {
+    ids: Runs
+    original: Run
+    revised: Run
+    spare: Run
+    snapshot: Snapshot
+}
+
+@export("r3_counts")
+pub fn counts(control: bool, mut out: [u64]) -> bool {
+    if out.len() != 3 { return false }
+    if control {
+        let v = Vec.filled(100, 3u64)
+        let duplicate = v.clone()
+        if duplicate[0].black_box() != v[99] { return false }
+    }
+    out[0] = std.perf.heap_allocs()
+    out[1] = std.perf.heap_bytes()
+    out[2] = std.perf.buffer_copies()
+    true
+}
+
+// Measure just the two playable runs, including each run's seek scratch.
+// Extra benchmark buffers are allocated after the second reading.
+@export("r3_new")
+pub fn reserve(interval: u32, mut memory: [u64]) -> u64 {
+    if interval.to_u64() != framewake.REPLAY_INTERVAL || memory.len() != 3 { return 0 }
+    let ids = Runs {}
+    let before = [0u64; 3]
+    assert counts(false, mut before)
+    let .Some(original) = Run.new(mut ids, TEN_MINUTES, 42, 3) else { return 0 }
+    for i in 0u64..TEN_MINUTES {
+        if !original.record(sample(i)) { return 0 }
+    }
+    let .Some(revised) = original.revise(mut ids, 4) else { return 0 }
+    assert counts(false, mut memory)
+    for i in 0u64..3 { memory[i] -= before[i] }
+    let .Some(spare) = Run.new(mut ids, TEN_MINUTES, 42, 3) else { return 0 }
+    let snapshot = Snapshot { core: original.initial.clone(), scene: scene3d.Checkpoint.new(CAPACITY) }
+    if !original.seek(mut ids, 10) || !revised.seek(mut ids, 10) { return 0 }
+    snapshot.capture(original.live)
+    std.hot.box_new(Bench {
+        ids: move ids, original: move original, revised: move revised,
+        spare: move spare, snapshot: move snapshot
+    })
+}
+
+@export("r3_drop")
+pub fn release(id: u64) { std.hot.box_drop<Bench>(id) }
+
+// Prepare and validate outside the timed call. Alternate seek destinations
+// in batches to avoid repeatedly restoring the same state.
+@export("r3_prepare")
+pub fn prepare(id: u64, op: u32, target: u32) -> bool {
+    std.hot.with_box_mut<Bench, bool>(id) { b =>
+        let from = if op == 4 { target.to_u64()-3 } else { 10u64 }
+        b.original.seek(mut b.ids, from) && b.revised.seek(mut b.ids, 10)
+    }
+}
+
+fn Bench.perform(mut b: Bench, op: u32, target: u64) -> bool {
+    match op {
+        0 => b.original.advance(),
+        1 => { b.snapshot.capture(b.original.live); true },
+        2 => b.snapshot.restore(mut b.spare.live, mut b.ids),
+        3 => b.spare.copy_prefix(b.original, mut b.ids, target),
+        4 | 5 | 6 => b.original.seek(mut b.ids, target),
+        7 => {
+            std.mem.swap(mut b.original, mut b.revised)
+            b.original.actor().velocity.y.black_box() != 0
+        },
+        8 => {
+            let .Some(next) = b.original.revise(mut b.ids, 4) else { return false }
+            b.revised = move next
+            true
+        },
+        _ => false
+    }
+}
+
+@export("r3_measure")
+pub fn measure(id: u64, op: u32, target: u32, repeats: u32) -> bool {
+    std.hot.with_box_mut<Bench, bool>(id) { b =>
+        for i in 0u32..repeats {
+            let t = target.to_u64()
+            if i % 2 == 1 {
+                if op == 4 { t -= 3 }
+                if op == 5 { t = TEN_MINUTES - t }
+                if op == 6 { t -= 12000 }
+            }
+            if !b.perform(op, t) { return false }
+        }
+        true
+    }
+}
+
+@export("r3_result")
+pub fn result(id: u64, op: u32, mut out: [u32]) -> bool {
+    let b = std.hot.box_take<Bench>(id)
+    defer std.hot.box_put(id, move b)
+    if out.len() != WIDTH { return false }
+    if op == 1 && !b.snapshot.restore(mut b.spare.live, mut b.ids) { return false }
+    if op == 3 {
+        let end = b.spare.end()
+        if !b.spare.seek(mut b.ids, end) { return false }
+    }
+    match op {
+        1 | 2 | 3 => b.spare.live.observe(mut out),
+        8 => b.revised.live.observe(mut out),
+        _ => b.original.live.observe(mut out)
+    }
+    if op == 7 { std.mem.swap(mut b.original, mut b.revised) }
+    true
+}

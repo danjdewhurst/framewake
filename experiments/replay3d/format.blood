@@ -1,0 +1,66 @@
+namespace replay3d
+
+// FW3R v1 is a recipe. Collision asset 1 fixes both the initial scene
+// and its spawn schedule. The only configurable rule in v1 is grace.
+const HEADER: u64 = 136
+const FIXED: u64 = HEADER + 4
+
+fn compatibility() -> [u32; 8] {
+    // Format, simulation, coordinates (RH Y-up), scale, rate, asset, lift Y, capacity.
+    [1u32, 1, 1, scene3d.UNITS_PER_METRE.to_u32(), scene3d.TICKS_PER_SECOND, 1, 0, CAPACITY.to_u32()]
+}
+
+fn parameters(r: controller3d.Rules) -> [u32; 8] {
+    [r.speed.to_u32(), r.acceleration.to_u32(), r.jump_speed.to_u32(), r.gravity.to_u32(),
+     r.grace, r.buffer, r.filter.layer, r.filter.mask]
+}
+
+pub fn Run.encode(r: Run) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(FIXED + r.end())
+    out.append_copy(b"FW3R")
+    for word in compatibility() { out.push_u32_le(word) }
+    for word in parameters(r.rules) { out.push_u32_le(word) }
+    out.push_u64_le(r.initial.random.state)
+    let actor = [0u32; 14]
+    assert r.initial.actor.save(mut actor)
+    for word in actor { out.push_u32_le(word) }
+    out.push_u32_le(r.end().to_u32())
+    assert out.len() == HEADER
+    for bits in r.history.inputs() { out.push(bits) }
+    let crc = std.hash.crc32(out.view_of())
+    out.push_u32_le(crc)
+    out
+}
+
+pub fn Run.decode(mut ids: Runs, data: [u8], capacity: u64) -> Option<Run> {
+    if data.len() < FIXED || data.len() > FIXED + LIMIT || capacity > LIMIT ||
+        std.bytes.cmp(data[..4], b"FW3R") != .Equal { return .None }
+    let n = std.bytes.load_u32_le(data, HEADER-4).to_u64()
+    if n > capacity || n + FIXED != data.len() ||
+        std.hash.crc32(data[..HEADER+n]) != std.bytes.load_u32_le(data, HEADER+n) { return .None }
+    let grace = std.bytes.load_u32_le(data, 52)
+    let rules = controller3d.Rules { grace }
+    let version = compatibility()
+    let params = parameters(rules)
+    for i in 0u64..8 {
+        if std.bytes.load_u32_le(data, 4+4*i) != version[i] ||
+            std.bytes.load_u32_le(data, 36+4*i) != params[i] { return .None }
+    }
+    let seed = std.bytes.load_u64_le(data, 68)
+    let words = [0u32; 14]
+    for i in 0u64..14 { words[i] = std.bytes.load_u32_le(data, 76+4*i) }
+    let initial = controller3d.State.restore(words, rules.filter, solids(0, -300))?
+    if initial != start() { return .None }
+    let run = Run.new(mut ids, capacity, seed, grace)?
+    for bits in data[HEADER..HEADER+n] {
+        if !run.record(bits) { return .None }
+    }
+    .Some(move run)
+}
+
+pub fn Run.open(mut r: Run, mut ids: Runs, data: [u8]) -> bool {
+    let capacity = r.capacity
+    let .Some(candidate) = Run.decode(mut ids, data, capacity) else { return false }
+    r = move candidate
+    true
+}

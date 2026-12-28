@@ -1,0 +1,82 @@
+namespace replay3d
+
+test "descending lift leaves on tick six and the late jump needs four grace ticks" {
+    let ids = Runs {}
+    let .Some(r) = Run.new(mut ids, 600, 42, 3) else { assert false }
+    for t in 0u64..600 { assert r.record(sample(t)) }
+    assert r.seek(mut ids, 6) && r.live.core.walked && r.live.height() == -1800
+    assert r.seek(mut ids, 9) && r.actor().grace == 0
+    assert r.advance() && r.live.core.jump == .None && r.actor().velocity.y < 0
+    let .Some(other) = r.revise(mut ids, 4) else { assert false }
+    assert other.seek(mut ids, 9) && other.actor().grace == 1
+    assert other.advance() && other.live.core.jump == .Press && other.actor().velocity.y > 0
+    assert r.turn() == 10 && r.live.core.jump == .None
+    let bytes = r.encode()
+    let .Some(reopened) = Run.decode(mut ids, bytes.view_of(), 601) else { assert false }
+    assert reopened.end() == 600 && reopened.record(sample(600))
+}
+
+test "seeks, independent forks, inspection and rejected files" {
+    assert contracts()
+}
+
+test "scan covers only observed boundaries and catches a transient in every word" {
+    let .Some(scan) = framewake.ReplayComparison.new<u64>(4, 3) else { assert false }
+    assert scan.report() is .None
+    let a = [0u32; 32]
+    let b = [0u32; 32]
+    for i in 0u64..WIDTH {
+        b[i] = 1
+        assert difference(a, b) == .Some(i)
+        b[i] = 0
+    }
+    assert scan.observe(0, difference(a,b))
+    b[31] = 1
+    assert scan.observe(1, difference(a,b))
+    b[31] = 0
+    assert scan.observe(2, difference(a,b))
+    let .Some(report) = scan.report() else { assert false }
+    assert report.compared_through == 2 && report.common_through == 3
+    assert report.unmatched_a == 1 && report.unmatched_b == 0
+    let .Some(d) = report.differences else { assert false }
+    assert d.first == 1 && d.last == 1 && d.count == 1 && d.field == 31
+}
+
+test "restored free list reuses slot two first and never revives handles" {
+    let ids = Runs {}
+    let .Some(r) = Run.new(mut ids, 240, 42, 3) else { assert false }
+    for i in 0u64..240 { assert r.record(sample(i)) }
+    assert r.seek(mut ids, 120)
+    assert r.live.world.len() == 1
+    let .Some(lift) = r.live.world.at_slot(0) else { assert false }
+    let cp = scene3d.Checkpoint.new(CAPACITY)
+    assert cp.capture(r.live.world)
+    let restored = scene3d.World.new(ids.issue(), CAPACITY)
+    assert cp.restore(mut restored, ids.issue()) && restored.equivalent(r.live.world)
+    assert r.seek(mut ids, 120) && restored.equivalent(r.live.world)
+    assert r.live.world.body(lift) is .None
+    for _ in 120u64..129 { assert r.advance() }
+    let .Some(h) = r.live.world.at_slot(2) else { assert false }
+    let .Some(body) = r.live.world.body(h) else { assert false }
+    assert body.origin == .Spawned { source: LIFT, tick: 129, ordinal: 0 }
+    let .Some(id) = r.live.world.recording(h) else { assert false }
+    assert id.serial == 10
+    assert r.seek(mut ids, 129) && r.live.world.body(h) is .None
+}
+
+test "empty tape, seeded divergence, input domain and capacity guards" {
+    let ids = Runs {}
+    assert Run.new(mut ids, LIMIT+1, 0, 3) is .None
+    assert Run.new(mut ids, 0, 0, 9) is .None
+    let .Some(a) = Run.new(mut ids, 0, std.u64.MAX, 8) else { assert false }
+    let bytes = a.encode()
+    let .Some(b) = Run.decode(mut ids, bytes.view_of(), 1) else { assert false }
+    assert b.encode() == bytes && b.seek(mut ids, 0) && !b.advance() && !a.record(4)
+    assert !b.record(9) && !b.record(128) && b.record(120)
+    assert !a.open(mut ids, b.encode().view_of()) && a.encode() == bytes
+    let .Some(c) = Run.new(mut ids, 0, 0, 8) else { assert false }
+    let .Some(report) = a.compare(c, mut ids) else { assert false }
+    let .Some(diff) = report.differences else { assert false }
+    assert diff.first == 0 && diff.field == 14 && report.compared_through == 0
+    assert !b.branch_into(mut a, mut ids, 1) && a.encode() == bytes
+}
