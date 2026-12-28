@@ -157,6 +157,8 @@ target/post sound 0 > "${route:?}/jump.wav"
 the courier and uses the same input and boundary rules as `inspect`.
 The [renderer](scene/paint.blood) takes its camera, motion, pickups and
 animation time from the chosen boundary. The display rate has no effect.
+When a high jump carries the courier above the view, an arrow marks its
+column and shows its Y coordinate. The terrain stays in place.
 
 `sound INDEX` writes a mono 48 kHz, 16-bit PCM WAV. Choose 0 for a jump,
 1 for a stamp, 2 for a fall, 3 for delivery or 4 for a tile edit. Blood
@@ -170,7 +172,10 @@ Frame numbers must agree with the collision flags above. Keep (3, 9)
 and (76, 9) empty for the courier and mailbox. Keep the two cells directly
 below them solid. There can be at most 32 stamps. The `inspect` mask numbers
 them in row-major order starting at bit zero. Compare pickups by position
-when edits move those bits.
+when edits move those bits. A pickup follows the same path as tile
+collisions. The courier moves horizontally, then vertically. Its box
+must overlap the stamp on at least one of those two segments. Touching
+an edge leaves the stamp in place.
 
 Each input file holds 0 to 1,800 ASCII digits, one per tick. An optional
 final LF or CRLF is allowed. Add 1 for left, 2 for right and 4 for a jump
