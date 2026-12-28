@@ -36,7 +36,7 @@ def play(root, mode):
             assert expected in log and log.endswith("Original intact through boundary 9.\n"), log
             if expected == "Build failed":
                 assert " | sprint (" not in log and "Trial rejected" not in log, log
-            elif expected == "Trial rejected":
+            elif "at tick" in expected:
                 assert " | sprint (" not in log, log
             print(expected)
 
@@ -46,11 +46,11 @@ def play(root, mode):
             attempt("namespace sprint\nfn broken(", "Build failed")
             attempt(" " * 65537, "Build failed")
             attempt(None, "Build failed")
-            attempt(cruise.replace("    1\n", "    s.direction = 0\n    1\n"), "Trial rejected")
+            attempt(cruise.replace("    1\n", "    s.direction = 0\n    1\n"), "Invalid proposal at tick 2")
             # The cruise trial ends at speed zero. Reject the first call after
             # swapping it into the live flight. The original must still resume.
             attempt(cruise.replace("    s.speed =", "    if s.speed == 0 { return 0 }\n    s.speed ="),
-                    "Declined")
+                    "Trial declined at tick 9")
             attempt(cruise, "Matched boundaries 0 through 9")
             attempt(supplied, "First difference at boundary 3 (Field.PositionX)")
             host.stdin.write("q\n")

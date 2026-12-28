@@ -34,17 +34,31 @@ priv fn verify(mut live: Flight, saved: framewake.Timeline, id: framewake.Entity
     reject(mut live, saved, id, c"./invalid.so", abi, .Invalid { tick: 5 })
     std.sys.Stdio.write_out("Rejected missing and wrong ABI, missing library and symbol, decline and invalid speed at tick 5\n")?
 
+    let first: Option<Result> = .None
     for i in 0u64..16 {
         let result = experiment(mut live, id, c"./sprint.so", abi)?
         assert unloaded(c"./sprint.so")
         restored(live, saved)
-        if i == 0 { std.sys.Stdio.write_out(describe(result))? }
+        if first is .Some(previous) {
+            assert result == previous
+        } else {
+            first = .Some(result)
+            std.sys.Stdio.write_out(describe(result))?
+        }
     }
     std.sys.Stdio.write_out("16 rollbacks matched boundaries 0 through 9\n")?
 }
 
 priv fn demo(args: [str]) needs { Loader, std.sys.Fs, std.sys.Stdio, std.sys.Process } fails { Rejection, std.sys.IoError } {
     let abi = read_abi("runner.state-abi.json")
+    // A successful dlclose does not guarantee the loader unmapped the
+    // library. Check our own build before relying on path reuse.
+    let probe = Rule.load(c"./cruise.so", abi)?
+    probe.retire()
+    if !unloaded(c"./cruise.so") {
+        std.sys.Stdio.eprintln("The loader retained cruise.so. This example requires library unloading.")
+        fail Rejection.Library
+    }
     let world = framewake.World.new(1)
     let .Some(id) = world.spawn(framewake.Vec2 {}, .Some(framewake.Vec2 { y: 1 })) else { fail Rejection.Timeline }
     let live = Flight { rule: Rule.load(c"./cruise.so", abi)?, run: framewake.Timeline.start(move world, 10) }
@@ -71,8 +85,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Proc
     provide { std.Unsafe } {
         provide { Loader } {
             let result: Option<()> = try demo(args)
-            assert unloaded(c"./cruise.so")
-            if result is .None {
+            if result is .None || !unloaded(c"./cruise.so") {
                 std.sys.Stdio.eprintln("Flight failed")
                 return 1
             }

@@ -5,9 +5,10 @@ boundary 2 in the same process. The host keeps the original rule and
 recording. Every trial rolls back automatically.
 
 Use Blood 0.0.25 with its native build tools, Bash and GNU coreutils on
-64-bit Linux. Only run trusted local rules. A native library runs with the
-same permissions as the game. The host cannot recover from a crash or hang
-inside a rule.
+64-bit Linux with a loader that supports `RTLD_NOLOAD` and actual library
+unloading. Tested on x86-64 with glibc 2.43. Only run trusted local rules.
+A native library runs with the same permissions as the game. The host cannot
+recover from a crash or hang inside a rule.
 
 ## Try an edit
 
@@ -65,7 +66,8 @@ and recovery to a matching flight.
 
 ## What verification checks
 
-1. Fly right for five ticks and left for four. Cruise ends at (20, 9).
+1. Load, close and check that the loader released cruise before starting.
+   Fly right for five ticks and left for four. Cruise ends at (20, 9).
    Keep the caller's entity ID, the original timeline and a reference copy.
 2. Check the generated state ABI sidecar against the host's bytes before
    opening a candidate. Both reads require regular UTF-8 files of at most
@@ -82,10 +84,11 @@ and recovery to a matching flight.
    Sprint first changes horizontal position at boundary 3. Swap both the
    rule and timeline, then resume from (23, 9) for one rightward command
    to (23, 10). Restore both originals before unloading sprint.
-5. After each rejection and each of 16 rollbacks, check the serialized
-   recording including velocity changes, the live world and every replay boundary
-   from 0 through 9. Call cruise again. Finally resume cruise with a leftward
-   command to (19, 10) using the same entity ID.
+5. Check all 16 sprint trials for consistent results. After each rejection
+   and rollback, check the serialized recording including velocity changes,
+   the live world and every replay boundary from 0 through 9. Call cruise
+   again. Finally resume cruise with a leftward command to (19, 10) using
+   the same entity ID.
 
 ## Trust and lifetime
 
@@ -101,4 +104,6 @@ a temporary allocation. Only plain data crosses the call boundary. Calls are
 synchronous on one thread. A linear owner consumes the handle and discards
 the entry address after the last call returns. The host checks unload with
 Linux `RTLD_NOLOAD`. Rules must retain no pointers, callbacks, jobs or native
-resources. There is no file watcher, state migration or real-time deadline.
+resources. If the loader retains the trial, the session ends before another
+build can overwrite it. There is no file watcher, state migration or
+real-time deadline.

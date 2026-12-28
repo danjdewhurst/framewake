@@ -39,10 +39,16 @@ fn session(mut live: Flight, saved: framewake.Timeline, id: framewake.Entity, ab
         }
         if built {
             let result = try experiment(mut live, id, c"./trial.so", abi)
-            assert unloaded(c"./trial.so")
+            if !unloaded(c"./trial.so") {
+                restored(live, saved)
+                std.sys.Stdio.eprintln("The loader retained trial.so. Ending the session before another build.")
+                return
+            }
             match result {
                 .Ok(r) => std.sys.Stdio.write_out(describe(r))?,
-                .Err(reason) => std.sys.Stdio.write_out("Trial rejected: $reason\n")?
+                .Err(.Declined { tick }) => std.sys.Stdio.write_out("Trial declined at tick $tick\n")?,
+                .Err(.Invalid { tick }) => std.sys.Stdio.write_out("Invalid proposal at tick $tick\n")?,
+                .Err(reason) => std.sys.Stdio.write_out("Trial rejected ($reason)\n")?
             }
         } else {
             std.sys.Stdio.write_out("Build failed. No trial loaded.\n")?
