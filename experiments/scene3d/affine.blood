@@ -47,7 +47,24 @@ pub fn Affine.compose(a: Affine, b: Affine) -> Affine {
     }
 }
 
-pub fn Affine.mirrored(a: Affine) -> bool { a.x.dot(a.y.cross(a.z)) < 0.0 }
+// Dividing each column by its own positive maximum preserves the sign.
+// A reciprocal multiply can overflow even when the result is bounded.
+fn Vector.scaled_column(a: Vector) -> Vector {
+    let m = a.x.abs()
+    if a.y.abs() > m { m = a.y.abs() }
+    if a.z.abs() > m { m = a.z.abs() }
+    if m == 0.0 || !m.is_finite() { return Vector {} }
+    Vector { x: a.x/m, y: a.y/m, z: a.z/m }
+}
+
+fn Affine.orientation(a: Affine) -> i32 {
+    let d = a.x.scaled_column().dot(a.y.scaled_column().cross(a.z.scaled_column()))
+    if d < -1e-12 { return -1 }
+    if d > 1e-12 { return 1 }
+    0
+}
+
+pub fn Affine.mirrored(a: Affine) -> bool { a.orientation() < 0 }
 
 fn Affine.inverse(a: Affine) -> Option<Affine> {
     let det = a.x.dot(a.y.cross(a.z))

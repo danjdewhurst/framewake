@@ -76,6 +76,10 @@ priv fn compare(a: Forest, b: Forest, sparse: bool) {
     }
 }
 
+priv fn verify_bodies(w: World, ids: [Handle]) {
+    for i in 0u64..ids.len() { assert w.body(ids[i]) == .Some(body_at(i)) }
+}
+
 priv fn measure(n: u64, pair: u64) needs { std.sys.Stdio } {
     let run = n*100+pair*4
     let ids: Vec<Handle> = Vec.with_capacity(n)
@@ -87,6 +91,7 @@ priv fn measure(n: u64, pair: u64) needs { std.sys.Stdio } {
         ids.push(h)
     }
     report(n,pair,"world",start,before)
+    verify_bodies(w,ids.view_of())
     before = counts()
     start = std.perf.now_ns()
     let f = build_forest(w,ids.view_of())
@@ -139,7 +144,7 @@ priv fn measure(n: u64, pair: u64) needs { std.sys.Stdio } {
         ids[i] = h
     }
     report(n,pair,"spawn",start,before)
-    for i in 0u64..n { assert w.body(ids[i]) == .Some(body_at(i)) }
+    verify_bodies(w,ids.view_of())
     assert cp.restore(mut w,run+3) && w.equivalent(branch)
 }
 

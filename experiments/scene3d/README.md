@@ -80,8 +80,19 @@ recompute dirty nodes, moved anchors and affected descendants.
 parent world) × old world. [affine.blood](affine.blood) retains the full
 f64 basis and translation in metres so rotations under nonuniform or
 negative scale preserve shear and reflection. Keep-world rejects invalid
-attachments, nonfinite products, absolute determinants below 1e−12 or
-round-trip error above 1e−9 per matrix entry. These are prototype cutoffs.
+attachments, nonfinite products and parent inverses with an absolute
+determinant below 1e−12. It recomputes both poses for every affected
+descendant before committing. Any change of orientation or round-trip
+error above 1e−9 per entry rejects the edit. A small error in a root
+axis can otherwise shift a distant child.
+
+Orientation uses the determinant after dividing each column by its
+largest absolute component. This preserves tiny and large reflections.
+A zero column or a normalised determinant within 1e−12 of zero counts
+as indeterminate. Only a negative sign outside that tolerance gives
+`mirrored() == true`. These are prototype cutoffs.
+Keep-world uses temporary space proportional to the number of nodes.
+This is an edit operation outside the timed update and simulation paths.
 A later renderer must account for mirrored winding and camera-relative
 conversion. Nonfinite derived poses are hidden.
 
@@ -113,8 +124,8 @@ driver. The final command builds `blood build scene3d.main --release`
 and runs it through [summarize.py](summarize.py). Each build, test or
 benchmark has a 120 s limit. Each Wasm invocation has a 30 s limit.
 
-On 2026-12-28, check and lint were clean. All ten native tests passed in
-both modes, including a reverse-ID 10,000-deep chain, reordered packed
+On 2026-12-28, check and lint were clean. All 13 native tests passed in
+dev, release and guarded release, including a reverse-ID 10,000-deep chain, reordered packed
 rows, invalid edits and divergent forks. Both Wasm smoke checks passed.
 Wasm did not run the full native test suite or timing harness.
 
@@ -129,17 +140,17 @@ entire listed operation**. Short samples include clock and call overhead.
 
 | Operation | 100 | 1,000 | 10,000 |
 | --- | ---: | ---: | ---: |
-| World reserve and spawn N | 700 | 6,160 | 62,080 |
-| Forest reserve, add N and first sync | 3,450 | 34,451 | 378,714 |
-| Edit 1% of nodes (leaves) and sync | 450 | 5,050 | 55,161 |
-| Same sparse edits, force every matrix | 1,470 | 14,600 | 148,162 |
-| Edit all nodes and sync | 1,730 | 17,720 | 195,882 |
-| Same full edits, force every matrix | 1,730 | 18,220 | 193,253 |
-| Reserve one empty checkpoint | 100 | 190 | 270 |
-| Capture full world into reserved checkpoint | 420 | 3,940 | 42,750 |
-| Restore into reserved world with new run | 410 | 3,971 | 40,931 |
-| Remove N in original spawn order | 940 | 7,870 | 78,072 |
-| Spawn N into recycled slots | 530 | 4,920 | 50,861 |
+| World reserve and spawn N | 689 | 6,151 | 60,451 |
+| Forest reserve, add N and first sync | 3,520 | 35,481 | 377,594 |
+| Edit 1% of nodes (leaves) and sync | 440 | 4,700 | 55,721 |
+| Same sparse edits, force every matrix | 1,430 | 14,040 | 146,351 |
+| Edit all nodes and sync | 1,720 | 17,691 | 188,302 |
+| Same full edits, force every matrix | 1,709 | 17,130 | 190,463 |
+| Reserve one empty checkpoint | 100 | 210 | 349 |
+| Capture full world into reserved checkpoint | 390 | 3,340 | 39,721 |
+| Restore into reserved world with new run | 370 | 3,460 | 35,060 |
+| Remove N in original spawn order | 940 | 7,520 | 76,641 |
+| Spawn N into recycled slots | 500 | 4,760 | 49,731 |
 
 N bodies and N nodes form groups of one attached root and nine children.
 All nodes share one mesh. Sparse edits change the Y translation of every
@@ -148,8 +159,8 @@ Each interval starts before the first edit and ends after sync. The forced
 baseline alternates first and second on an equivalent forest. Both paths
 check recomputation counts, every traversal ID, visibility and every matrix
 entry outside timing. An independent expected height catches skipped
-edits. The 10,000-node sparse pass took 37% of the baseline time. The full
-pass took 1.4% longer. These shared-host samples establish no general
+edits. The 10,000-node sparse pass took 38% of the baseline time. The full
+pass took 1.1% less time. These shared-host samples establish no general
 full-update advantage.
 
 World construction and respawn include filling a preallocated caller handle

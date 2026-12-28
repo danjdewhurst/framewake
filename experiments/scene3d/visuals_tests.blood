@@ -140,3 +140,37 @@ test "reject nonfinite locals and lossy keep-world cancellation before changing 
     assert f.visual(node(1)) is .Some(v) && v.parent == node(0)
     assert f.sync(w,false) == 0
 }
+
+test "reflected columns retain orientation across extreme uniform scales" {
+    for scale in [1e-120f64, 1e120f64] {
+        let basis = Affine { x: Vector { x: -scale }, y: Vector { y: scale }, z: Vector { z: scale } }
+        assert basis.mirrored()
+    }
+    assert !Affine { x: Vector {} }.mirrored()
+}
+
+test "keep-world rejects a lost reflection and preserves the child and published order" {
+    let w = World.new(1,0)
+    let f = Forest.new(3)
+    assert f.add(w, Visual { id: node(1), local: Affine { x: Vector { x: -1e-150 } } })
+    assert f.add(w, part(2,1,1e150))
+    assert f.add(w, Visual { id: node(3), local: Affine { x: Vector { x: 1e200 } } })
+    assert f.sync(w,false) == 3
+    assert !f.reparent(w,node(1),node(3),.World)
+    assert f.matrix(node(1)) is .Some(a) && a.mirrored()
+    assert f.matrix(node(2)) is .Some(b) && (b.t.x+1.0).abs() < 1e-9
+    assert f.visual(node(1)) is .Some(v) && v.parent == node(0)
+    assert f.at(0) == .Some(node(1)) && f.sync(w,false) == 0
+}
+
+test "reject amplified roundoff even when a reparented root keeps its orientation" {
+    let w = World.new(1,0)
+    let f = Forest.new(3)
+    assert f.add(w, Visual { id: node(3), local: Affine { x: Vector { x: 0.9 } } })
+    assert f.add(w, part(1,3,1e12))
+    assert f.add(w, Visual { id: node(2), local: Affine { x: Vector { x: 3.0 } } })
+    assert !f.reparent(w,node(3),node(2),.World)
+    assert f.sync(w,false) == 3
+    assert f.matrix(node(1)) is .Some(m) && m.t.x == 9e11
+    assert f.visual(node(3)) is .Some(v) && v.parent == node(0)
+}

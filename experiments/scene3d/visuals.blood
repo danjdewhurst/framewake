@@ -131,6 +131,27 @@ fn Forest.product(mut f: Forest, w: World, id: NodeId) -> Option<Affine> {
     .Some(move a)
 }
 
+struct PosePair { before: Affine, after: Affine }
+
+// A sub-nanometre basis error can move a distant child. Recompose in
+// sync order before committing the edit. This scratch is edit-only.
+fn Forest.preserves_subtree(mut f: Forest, row: u64, move old: Affine, move next: Affine) -> bool {
+    if f.topology_dirty { f.rebuild() }
+    let poses: Vec<Option<PosePair>> = Vec.filled(f.rows.len(), .None)
+    poses[row] = .Some(PosePair { before: move old, after: move next })
+    for i in f.order {
+        if i != row {
+            let j = f.lookup(f.rows[i].spec.parent) ?? continue
+            let .Some(p) = poses[j] else { continue }
+            let local = f.rows[i].spec.local
+            poses[i] = .Some(PosePair { before: p.before.compose(local), after: p.after.compose(local) })
+        }
+        let .Some(pair) = poses[i] else { return false }
+        if !pair.after.close(pair.before) || pair.after.orientation() != pair.before.orientation() { return false }
+    }
+    true
+}
+
 pub fn Forest.reparent(mut f: Forest, w: World, id: NodeId, parent: NodeId, keep: Keep) -> bool {
     let .Some(i) = f.lookup(id) else { return false }
     if f.rows[i].spec.attachment is .Some(_) { return false }
@@ -145,7 +166,7 @@ pub fn Forest.reparent(mut f: Forest, w: World, id: NodeId, parent: NodeId, keep
         let target = f.product(w, parent) ?? return false
         let inv = target.inverse() ?? return false
         let local = inv.compose(old)
-        if !local.finite() || !target.compose(local).close(old) { return false }
+        if !local.finite() || !f.preserves_subtree(i,move old,target.compose(local)) { return false }
         f.rows[i].spec.local = move local
     }
     f.rows[i].spec.parent = parent
