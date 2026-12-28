@@ -1,0 +1,74 @@
+# Orthogonal tile maps
+
+Use a `framewake.TileMap` for a rectangular grid of static terrain. Each
+cell stores a `Tile` with an image number and an independent collision flag.
+
+```blood
+namespace terrain
+
+pub fn main() -> u8 {
+    let cell = framewake.Vec2 { x: 16, y: 16 }
+    let origin = framewake.Vec2 { x: -16 }
+    let .Some(map) = framewake.TileMap.new(8, 4, cell, origin, 3) else { return 1 }
+    let .Some(at) = map.world_to_cell(framewake.Vec2 { y: 32 }) else { return 1 }
+    if !map.set(at, framewake.Tile { frame: 2, solid: true }) { return 1 }
+
+    let fall = framewake.Vec2 { y: 48 }
+    let .Some(hit) = map.motion(framewake.Vec2 {}, cell, fall) else { return 1 }
+    if !hit.grounded || hit.velocity.y != 16 { return 1 }
+
+    let branch = map.fork()
+    if !branch.set(at, framewake.Tile {}) { return 1 }
+    let .Some(clear) = branch.motion(framewake.Vec2 {}, cell, fall) else { return 1 }
+    if clear.velocity != fall { return 1 }
+    0
+}
+```
+
+## Coordinates and limits
+
+`TileMap.new(columns: i32, rows: i32, cell: Vec2, origin: Vec2, frames: u16)`
+returns `Option<TileMap>`. Read these values with `columns()`, `rows()`,
+`cell()`, `origin()` and `frames()`.
+
+- Both counts and both cell dimensions must be positive. The map holds
+  at most 65,536 cells. Construction reserves and fills all cells.
+- The origin is the world position of the top left of cell (0, 0).
+  Columns increase rightwards and rows downwards. On each axis,
+  `origin + (count - 1) * cell` must fit in `i32` so every cell can be
+  represented as a `Solid`. The exclusive far edge may exceed `i32.MAX`.
+  Use `i64` for products and sums when computing world coordinates.
+- `world_to_cell(position: Vec2)` returns `Option<Vec2>`. A point on a
+  shared edge belongs to the cell on the right or below. Outside the map
+  the result is `None`.
+
+## Images and edits
+
+`get(pos: Vec2)` takes zero-based cell coordinates. It returns `Some(Tile {})`
+for an untouched cell and `None` outside the map. `Tile {}` has `frame: 0`
+and `solid: false`. Zero skips drawing. For frames 1 through `frames()`,
+subtract one to get the [sprite sheet](sheets.md) index. A map with zero
+frames can still have invisible walls. A visible tile can be passable.
+
+`set(pos: Vec2, tile: Tile)` replaces both fields. An outside cell or a
+frame above the limit returns `false` and leaves the map unchanged. To undo
+a successful edit, restore the previous tile. For a batch, call `fork()`
+and edit the independent copy. Discard it if any edit fails. Keep the
+original map with its world when branching a run. Forking copies the full
+grid and takes time and storage proportional to its area.
+
+## Motion
+
+`motion(position: Vec2, size: Vec2, requested: Vec2)` uses world units.
+It returns the same `Option<PlatformMotion>` as `platform_motion` with
+one full-cell solid per blocking tile. A nonpositive body size or initial
+penetration returns `None`. Otherwise apply the returned velocity for one
+tick. The sweep clamps the body's top left to the coordinate limits,
+resolves X first, then resolves Y at the new X. Outside space is open.
+Ground, ceiling and wall flags describe the final pose, even at rest.
+Touching only a corner sets no flag.
+
+The query checks the starting box, the strips crossed by its leading
+edges up to the first obstacle on each axis, and the four final faces.
+It skips off-map space. A large body or long sweep can cover the whole
+map. Lookup, edits and motion reuse existing storage.

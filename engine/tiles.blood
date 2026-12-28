@@ -1,0 +1,143 @@
+namespace framewake
+
+/// Frame zero draws nothing. Collision is independent of the image.
+@derive(Copy, Eq)
+pub struct Tile { pub frame: u16 = 0, pub solid: bool = false }
+
+pub struct TileMap {
+    priv width: i32
+    priv height: i32
+    priv spacing: Vec2
+    priv offset: Vec2
+    priv frame_count: u16
+    priv tiles: Vec<Tile>
+}
+
+// Each cell must be representable as a Solid. Its exclusive end may exceed i32.
+priv fn valid_axis(count: i32, step: i32, origin: i32) -> bool {
+    count > 0 && step > 0 &&
+        origin.to_i64() + (count.to_i64() - 1) * step.to_i64() <= std.i32.MAX.to_i64()
+}
+
+/// Allocate up to 65,536 empty cells. Zero frames permits collision-only maps.
+pub fn TileMap.new(columns: i32, rows: i32, cell: Vec2, origin: Vec2, frames: u16) -> Option<TileMap> {
+    if !valid_axis(columns, cell.x, origin.x) || !valid_axis(rows, cell.y, origin.y) { return .None }
+    let count = columns.to_u64() * rows.to_u64()
+    if count > 65536 { return .None }
+    .Some(TileMap {
+        width: columns, height: rows, spacing: cell, offset: origin, frame_count: frames
+        tiles: Vec.filled(count, Tile {})
+    })
+}
+
+pub fn TileMap.columns(m: TileMap) -> i32 { m.width }
+pub fn TileMap.rows(m: TileMap) -> i32 { m.height }
+pub fn TileMap.cell(m: TileMap) -> Vec2 { m.spacing }
+pub fn TileMap.origin(m: TileMap) -> Vec2 { m.offset }
+pub fn TileMap.frames(m: TileMap) -> u16 { m.frame_count }
+
+pub fn TileMap.fork(m: TileMap) -> TileMap {
+    TileMap {
+        width: m.width, height: m.height, spacing: m.spacing, offset: m.offset
+        frame_count: m.frame_count, tiles: m.tiles.clone()
+    }
+}
+
+priv fn TileMap.index(m: TileMap, pos: Vec2) -> Option<u64> {
+    if pos.x < 0 || pos.y < 0 || pos.x >= m.width || pos.y >= m.height { return .None }
+    .Some(pos.y.to_u64() * m.width.to_u64() + pos.x.to_u64())
+}
+
+pub fn TileMap.get(m: TileMap, pos: Vec2) -> Option<Tile> {
+    let .Some(i) = m.index(pos) else { return .None }
+    .Some(m.tiles[i])
+}
+
+pub fn TileMap.set(mut m: TileMap, pos: Vec2, tile: Tile) -> bool {
+    let .Some(i) = m.index(pos) else { return false }
+    if tile.frame > m.frame_count { return false }
+    m.tiles[i] = tile
+    true
+}
+
+pub fn TileMap.world_to_cell(m: TileMap, position: Vec2) -> Option<Vec2> {
+    if position.x < m.offset.x || position.y < m.offset.y { return .None }
+    let x = (position.x.to_i64() - m.offset.x.to_i64()) / m.spacing.x.to_i64()
+    let y = (position.y.to_i64() - m.offset.y.to_i64()) / m.spacing.y.to_i64()
+    if x >= m.width.to_i64() || y >= m.height.to_i64() { return .None }
+    .Some(Vec2 { x: x.to_i32(), y: y.to_i32() })
+}
+
+@derive(Copy)
+priv struct TileAxis { origin: i64, step: i64, count: i64 }
+
+@derive(Copy)
+priv struct CellRange { lo: i64, hi: i64 }
+
+// Intersect [lo, hi) with the map before dividing. All numerators are
+// nonnegative, including for boxes to the left of a negative map origin.
+priv fn TileAxis.cells(a: TileAxis, lo: i64, hi: i64) -> CellRange {
+    CellRange {
+        lo: std.num.min(a.count, std.num.max(0i64, lo - a.origin) / a.step)
+        hi: std.num.min(a.count, std.num.max(0i64, hi - a.origin + a.step - 1) / a.step)
+    }
+}
+
+priv fn TileMap.blocked(m: TileMap, xs: CellRange, ys: CellRange) -> bool {
+    if xs.lo == xs.hi { return false }
+    for y in ys.lo..ys.hi {
+        let row = y * m.width.to_i64()
+        for x in xs.lo..xs.hi {
+            if m.tiles[(row + x).to_u64()].solid { return true }
+        }
+    }
+    false
+}
+
+// The starting box is clear. Scan only the strip crossed by its leading
+// edge, nearest first. A single solid anywhere across a slice stops motion.
+priv fn TileMap.clip(m: TileMap, axis: TileAxis, horizontal: bool, cross: CellRange,
+                     lo: i64, hi: i64, delta: i64) -> i64 {
+    if delta == 0 || cross.lo == cross.hi { return delta }
+    let forward = delta > 0
+    let path = if forward { axis.cells(hi, hi + delta) } else { axis.cells(lo + delta, lo) }
+    for i in 0i64..(path.hi - path.lo) {
+        let at = if forward { path.lo + i } else { path.hi - 1 - i }
+        let slice = CellRange { lo: at, hi: at + 1 }
+        let hit = if horizontal { m.blocked(slice, cross) } else { m.blocked(cross, slice) }
+        if hit {
+            let edge = axis.origin + at * axis.step
+            return if forward { edge - hi } else { edge + axis.step - lo }
+        }
+    }
+    delta
+}
+
+/// Same X-then-Y sweep and final contacts as platform_motion with one Solid
+/// per blocking cell. The space outside the map is open.
+pub fn TileMap.motion(m: TileMap, position: Vec2, size: Vec2, requested: Vec2) -> Option<PlatformMotion> {
+    if size.x <= 0 || size.y <= 0 { return .None }
+    let x = TileAxis { origin: m.offset.x.to_i64(), step: m.spacing.x.to_i64(), count: m.width.to_i64() }
+    let y = TileAxis { origin: m.offset.y.to_i64(), step: m.spacing.y.to_i64(), count: m.height.to_i64() }
+    let left = position.x.to_i64()
+    let top = position.y.to_i64()
+    let right = left + size.x.to_i64()
+    let bottom = top + size.y.to_i64()
+    let start_rows = y.cells(top, bottom)
+    if m.blocked(x.cells(left, right), start_rows) { return .None }
+
+    let target = position.plus(requested)
+    let dx = m.clip(x, true, start_rows, left, right, target.x.to_i64() - left)
+    let cols = x.cells(left + dx, right + dx)
+    let dy = m.clip(y, false, cols, top, bottom, target.y.to_i64() - top)
+    let rows = y.cells(top + dy, bottom + dy)
+
+    // Probe one world unit beyond each face. Exclude the corners.
+    .Some(PlatformMotion {
+        velocity: Vec2 { x: dx.to_i32(), y: dy.to_i32() }
+        grounded: m.blocked(cols, y.cells(bottom + dy, bottom + dy + 1))
+        ceiling: m.blocked(cols, y.cells(top + dy - 1, top + dy))
+        wall: m.blocked(x.cells(left + dx - 1, left + dx), rows) ||
+              m.blocked(x.cells(right + dx, right + dx + 1), rows)
+    })
+}
