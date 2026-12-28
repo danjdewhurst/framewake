@@ -71,12 +71,43 @@ extra original boundaries. These are unpaired. Inspecting one shows
 `equal` is false.
 
 MOTR v1 stores directions and observations, without source code or
-artwork. The current build computes `won` for both observations. The file
+artwork. In `--compare` and `--inspect`, the current build computes
+`won` for both observations. The file
 must have the same pond dimensions and lantern count. The loader checks
 length, checksum, order, ranges and the first all-lit ending. Those checks
 cannot establish which rules produced the original. Recordings cannot
 start outside the pond or continue past the first all-lit boundary.
 An incompatible edit stops export before writing any recording bytes.
+
+## Explain one step
+
+Use the recording above. To see how the spirit reached boundary 124,
+run
+
+```sh
+blood run demo.main --release -- --explain original.mote 124
+```
+
+The input here is the one **into** 124. It moved the spirit right from
+(270, 48) to (272, 48). In contrast, `--inspect` shows the **next**
+input, which is absent at the end of this recording.
+
+- `original_before` and `original` give the recorded positions, ticks and
+  lit bits. The recording has no win rule. Only `replay_before` and
+  `replay` include this build's `won` result.
+- `step.requested` and `step.clamped` are movement in pixels before and
+  after the pond bounds. The lantern checks use zero-based IDs. A check
+  with no `position` used the final replay position. An edited rule that
+  checks a different point reports it explicitly.
+- In the stock game the last lantern is at (280, 48). Its squared
+  distance and squared limit are both 64. The test includes equality,
+  so `lit_this_step` is true. The file cannot tell you which test an
+  older build made.
+
+Boundary zero has no previous states, input or step. Past an early replay
+win, the original can still have a step. The replay and its checks are
+`null`. The preceding replay state appears only if that boundary existed.
+The command evaluates just the prefix to the requested boundary.
 
 ## Retry from a saved boundary
 
@@ -149,8 +180,15 @@ elapsed time. The same Blood player as the desktop game advances the pond.
 Both views draw the current pond. For example, if you move a lantern,
 the old and new images show its new location. The recorded position and
 lantern bits on the left still belong to the original game. Files from
-the browser work with `--compare`, `--inspect`, `--retry` and the SDL
+the browser work with `--compare`, `--inspect`, `--explain`, `--retry` and the SDL
 player's `--resume` on the command line.
+
+Choose **Step details** to see the input into this boundary, the two
+paths and the replay's lantern checks. Step or drag to follow the checks
+as you move. **Lit now** marks a lantern that turned on in this step.
+The table numbers lanterns from 1. The [JSON report](#explain-one-step)
+numbers them from 0. Choose **Show views** to return to the pictures and
+save either flight.
 
 ## Take control of a replay
 
@@ -203,10 +241,13 @@ If you saved the demo above, compare it with this build.
 ```sh
 blood run demo.main --release -- --compare original.mote
 blood run demo.main --release -- --inspect original.mote 124
+blood run demo.main --release -- --explain original.mote 124
 ```
 
 Only boundary 124 differs. Both positions are (272, 48). The original
 lit mask is 7 (all three lanterns). The replay has 3 (only the first two).
+Check the replay's third lantern in the explanation. Its squared distance
+is now 144 and the limit is still 64. That check left the lantern dark.
 
 The changed pond can continue from the old win. Add two more inputs.
 
