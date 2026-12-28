@@ -75,6 +75,8 @@ def build_linux(package, compiler, commit):
     sample("original.fwtm", "./post", "generate", "42")
     sample("repaired.fwtm", "./post", "paint", "original.fwtm", "9", "10", "1")
     sample("demo.keys", "./post", "demo")
+    sample("original.fwpr", "./post", "route", "original.fwtm", "demo.keys")
+    sample("grace.fwpr", "./post", "tune", "original.fwpr", "grace", "5")
     sample("jump.png", "./post", "frame", "repaired.fwtm", "58")
     sample("gull-haven.json", "./logbook", "demo", "0")
     sample("default.twap", "./logbook", "pack")
