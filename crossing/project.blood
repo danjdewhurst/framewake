@@ -30,31 +30,38 @@ priv fn valid_name(name: str) -> bool {
     count <= 60
 }
 
-priv fn reached(doc: Document, boundary: u64) -> bool {
-    if boundary > doc.inputs.len() { return false }
-    let .Some(run) = doc.play() else { return false }
-    boundary <= run.ticks()
+priv fn Project.selected(p: Project) -> view Document {
+    if p.selected_trial { p.trial } else { p.original }
 }
 
-priv fn Project.valid(p: Project) -> bool {
-    if !valid_name(p.name) { return false }
-    if p.selected_trial { return p.original.valid() && reached(p.trial, p.boundary) }
-    p.trial.valid() && reached(p.original, p.boundary)
+priv fn Project.valid_selection(p: Project) -> bool {
+    valid_name(p.name) && p.boundary <= p.selected().inputs.len()
+}
+
+priv fn Project.reached(p: Project) -> bool {
+    let .Some(run) = p.selected().play() else { return false }
+    p.boundary <= run.ticks()
 }
 
 pub fn Project.encode(p: Project) -> Option<str> {
-    if !p.valid() { return .None }
-    .Some(std.json.encode(ProjectWire {
+    if !p.valid_selection() { return .None }
+    let other_valid = if p.selected_trial { p.original.valid() } else { p.trial.valid() }
+    if !other_valid || !p.reached() { return .None }
+    .Some(p.canonical())
+}
+
+priv fn Project.canonical(p: Project) -> str {
+    std.json.encode(ProjectWire {
         framewake_studio: 1, name: p.name.clone()
         original: document_wire(p.original), trial: document_wire(p.trial)
         view: if p.selected_trial { "trial" } else { "original" }
         boundary: p.boundary
-    }))
+    })
 }
 
 /// Parse both nested documents directly from the original bytes. Passing
 /// through a host JSON object first can silently collapse duplicate fields.
-pub fn Project.decode(text: str) -> Option<Project> {
+priv fn parse_project(text: str) -> Option<Project> {
     if text.len() > 526_336 { return .None }
     let .Ok(w) = try std.json.decode<ProjectWire>(text) else { return .None }
     if w.framewake_studio != 1 || (w.view != "original" && w.view != "trial") { return .None }
@@ -64,6 +71,39 @@ pub fn Project.decode(text: str) -> Option<Project> {
         name: w.name.clone(), original: move original, trial: move trial
         selected_trial: w.view == "trial", boundary: w.boundary
     }
-    if !project.valid() { return .None }
+    if !project.valid_selection() { return .None }
     .Some(move project)
+}
+
+pub fn Project.decode(text: str) -> Option<Project> {
+    let .Some(project) = parse_project(text) else { return .None }
+    if !project.reached() { return .None }
+    .Some(move project)
+}
+
+/// A validated import can be serialized without replaying the selection again.
+pub fn Project.normalize(text: str) -> Option<str> {
+    let .Some(project) = Project.decode(text) else { return .None }
+    .Some(project.canonical())
+}
+
+pub struct PreparedProject {
+    pub original: Course
+    pub trial: Course
+    pub runs: ComparedRuns
+    pub canonical: str
+}
+
+/// Validate the saved selection against the runs Studio will actually display.
+/// Keep the partially checked parse private until that boundary is known.
+pub fn Project.prepare(text: str) -> Option<PreparedProject> {
+    let .Some(project) = parse_project(text) else { return .None }
+    let .Some(runs) = project.original.play_pair_at(
+        project.trial, project.selected_trial, project.boundary
+    ) else { return .None }
+    let canonical = project.canonical()
+    .Some(PreparedProject {
+        original: move project.original.course, trial: move project.trial.course
+        runs: move runs, canonical: move canonical
+    })
 }

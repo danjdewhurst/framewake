@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
-import {createEngine} from "./engine.mjs"
+import {createEngine, LIMIT} from "./engine.mjs"
 import {createProject, PROJECT_BYTES} from "./project.mjs"
 const engine = await createEngine(readFileSync("target/studio.wasm"))
 const project = createProject(engine)
@@ -116,3 +116,59 @@ const unicodeProject = project.save("trial", 0)
 project.open(unicodeProject)
 assert.equal(project.name, "a".repeat(59) + "🌸")
 console.log("Original project bytes and Unicode name limits passed.")
+
+// Import must install the checked pair directly. Ordinary undo still prepares
+// the previous documents, so enable that path again before travelling.
+const short = {...invalid, name: "Short", view: "original", boundary: 39}
+reject = true
+assert.deepEqual(guarded.open(usb(short)), {view: "original", boundary: 39})
+const left = guarded.original, right = guarded.trial
+assert.equal(left.end, 39)
+assert.equal(right.end, 341)
+assert.ok(Object.isFrozen(left.doc.inputs) && Object.isFrozen(right.doc.inputs))
+assert.ok(guarded.rename("Renamed") && guarded.undo())
+assert.equal(guarded.original, left)
+assert.equal(guarded.trial, right)
+assert.ok(guarded.canRedo && !guarded.dirty)
+for (const bad of [
+    usb({...short, boundary: 40}),
+    usb({...short, view: "trial", trial: short.original, original: short.trial, boundary: 40}),
+    usb({...short, name: ""}),
+    usb({...short, trial: {...short.trial, inputs: [8]}}),
+    new TextEncoder().encode(badInputs),
+    new TextEncoder().encode(text.replace('"boundary":38', '"boundary":0,"boundary":38'))
+]) {
+    assert.throws(() => engine.openProject(bad))
+    assert.throws(() => guarded.open(bad))
+    assert.equal(guarded.original, left)
+    assert.equal(guarded.trial, right)
+    assert.ok(guarded.canUndo && guarded.canRedo && !guarded.dirty)
+}
+assert.ok(guarded.redo() && guarded.dirty && guarded.undo())
+reject = false
+assert.ok(guarded.undo())
+assert.deepEqual(guarded.save("trial", 38), initial)
+
+const empty = {...short.original, inputs: []}
+const long = {...short.trial, inputs: Array(LIMIT).fill(0)}
+for (const file of [
+    {...short, original: empty, trial: empty, boundary: 0},
+    {...short, original: short.trial, trial: short.original, view: "trial"},
+    {...short, original: long, trial: long, boundary: LIMIT}
+]) {
+    const bytes = usb(file)
+    assert.deepEqual(guarded.open(bytes), {view: file.view, boundary: file.boundary})
+    assert.deepEqual(guarded.save(file.view, file.boundary), bytes)
+    assert.deepEqual(engine.openProject(bytes), file)
+    assert.deepEqual(guarded.report, engine.compare(file.original, file.trial))
+    assert.deepEqual(guarded.samples, engine.compareAll(file.original, file.trial))
+}
+// These runs must retain their original poses even when larger imports
+// reuse the workspaces or force WebAssembly to grow its memory.
+for (const take of [left, right]) {
+    const single = engine.run(take.doc)
+    assert.equal(take.slip, single.slip)
+    for (let i = 0; i <= take.end; ++i) assert.deepEqual(take.at(i), single.at(i))
+    assert.deepEqual(engine.explain(take, 29), engine.explain(single, 29))
+}
+console.log("Prepared imports passed terminal, history, retained pose and maximum length checks.")
