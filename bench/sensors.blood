@@ -1,7 +1,7 @@
 namespace movement.sensors
 
 @derive(Copy, Eq, Show)
-priv enum Scene { Grid, Vertical, Outlier, Dense, Staggered, Filtered, Disjoint, Layers }
+priv enum Scene { Grid, Vertical, Outlier, Mixed, Dense, Staggered, Filtered, Disjoint, Layers }
 
 // Permute the crossing times and locations independently of slot order.
 // Each pair starts 2 * phase units apart and approaches at 2 units/tick.
@@ -34,6 +34,16 @@ priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
             p = framewake.Vec2 { x: -256, y: -256 }
             size = framewake.Vec2 { x: std.i32.MAX, y: std.i32.MAX }
         }
+        if scene == .Mixed {
+            // Eighteen huge but distant boxes used to collapse the tightly
+            // spaced 8,174 actors into the same bucket. No two actors touch.
+            p = framewake.Vec2 { x: (i % 128).to_i32() * 16, y: (i / 128).to_i32() * 16 }
+            v = framewake.Vec2 { x: 1, y: 1 }
+            if i < 18 {
+                p = framewake.Vec2 { x: 100_000 * (i.to_i32() + 1) }
+                size = framewake.Vec2 { x: 65_536, y: 65_536 }
+            }
+        }
         let .Some(id) = w.spawn(p, .Some(v)) else { return 1 }
         ids.push(id)
         let layer = if scene == .Disjoint { 1u32 } else { 1u32 << (i % 32).to_u32() }
@@ -48,7 +58,7 @@ priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
     let limit = match scene {
         .Dense | .Staggered => n * (n - 1) / 2,
         .Layers => n * (n / 32 - 1) / 2,
-        .Filtered | .Disjoint => 0,
+        .Filtered | .Disjoint | .Mixed => 0,
         _ => n * 2
     }
     let q = framewake.SensorPairs.new(w, limit)
@@ -72,7 +82,7 @@ priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
         let pairs = q.pairs()
         let k = 0u64
         for i in 0..n {
-            if filtered { break }
+            if filtered || scene == .Mixed { break }
             if dense {
                 let stride = if scene == .Layers { 32u64 } else { 1u64 }
                 let j = i + stride
@@ -105,7 +115,7 @@ priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
 
 pub fn main() -> u8 {
     provide { std.sys.SystemStdio } {
-        for scene in [Scene.Grid, .Vertical, .Outlier, .Dense, .Staggered, .Filtered, .Disjoint, .Layers] {
+        for scene in [Scene.Grid, .Vertical, .Outlier, .Mixed, .Dense, .Staggered, .Filtered, .Disjoint, .Layers] {
             let n = if scene == .Dense || scene == .Staggered { 512u64 } else { 8192u64 }
             let status = measure(n, scene)
             if status != 0 { return status }
