@@ -11,7 +11,10 @@ trap 'rm -rf -- "$work"' EXIT
 cp ../{package,probe}.blood "$work/"
 cd "$work"
 export BLOOD_THREADS=2 BLOOD_JOBS=2 BLOOD_OFFLINE=1
-queue=("$HOME/.local/bin/aiq" run --)
+queue=()
+if [[ -x "$HOME/.local/bin/aiq" ]]; then
+    queue=("$HOME/.local/bin/aiq" run --)
+fi
 sandbox=(bwrap --unshare-all --die-with-parent --clearenv --ro-bind /usr /usr
     --symlink usr/lib /lib --symlink usr/lib64 /lib64 --symlink usr/bin /bin
     --setenv BLOOD_THREADS 2 --setenv BLOOD_JOBS 2 --setenv BLOOD_OFFLINE 1)
