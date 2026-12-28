@@ -12,6 +12,9 @@ const compare = await createLedgeTrial(wasm)
 if (compare(12, 12).first_difference !== null || compare(13, 12).trial.ticks[12].jump !== "press")
     throw new Error("Unexpected landing. Rebuild ledges.wasm.")
 
+if (!Buffer.from(compare.terrain(13)).subarray(0, 4).equals(Buffer.from("FWTM")))
+    throw new Error("Unexpected terrain. Rebuild ledges.wasm.")
+
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8")
 const parts = {
     CSS: read("lab.css"),

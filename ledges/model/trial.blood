@@ -16,24 +16,62 @@ pub struct Experiment {
     floor: Vec<framewake.Solid>
     size: framewake.Vec2
     ledge: framewake.Ledge
+    history: framewake.TileHistory
 }
 
 priv fn xy(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
 
-priv fn replay(size: framewake.Vec2, floor: [framewake.Solid], ledges: [framewake.Ledge],
-               inputs: [framewake.Buttons]) -> Option<Run> {
+priv fn piers() -> Vec<framewake.Solid> {
+    [
+        framewake.Solid { position: xy(0, 16), size: xy(32, 8) },
+        framewake.Solid { position: xy(48, 16), size: xy(32, 8) }
+    ]
+}
+
+priv fn platform(width: i32) -> Option<framewake.Ledge> {
+    if width < 1 || width > 28 { return .None }
+    .Some(framewake.Ledge { position: xy(20, 12), width })
+}
+
+// One column per pixel keeps a one-pixel change visible. The three
+// four-pixel rows start at the ledge top and fill the two piers below.
+priv fn course(floor: [framewake.Solid]) -> Option<framewake.TileMap> {
+    let grid = framewake.TileMap.new(80, 3, xy(1, 4), xy(0, 12), 0)?
+    for pier in floor {
+        let first = grid.world_to_cell(pier.position)?
+        for row in first.y..(first.y + pier.size.y / grid.cell().y) {
+            for x in first.x..(first.x + pier.size.x) {
+                if !grid.set(xy(x, row), framewake.Tile { solid: true }) { return .None }
+            }
+        }
+    }
+    .Some(move grid)
+}
+
+priv fn paint(grid: framewake.TileMap, ledge: framewake.Ledge) -> Option<framewake.TileHistory> {
+    let history = framewake.TileHistory.new(grid.fork(), 28)?
+    let first = grid.world_to_cell(ledge.position)?
+    let brush: Vec<framewake.TileEdit> = Vec.with_capacity(ledge.width.to_u64())
+    for x in first.x..(first.x + ledge.width) {
+        brush.push(framewake.TileEdit { at: xy(x, first.y), tile: framewake.Tile { ledge: true } })
+    }
+    if !history.paint(brush) { return .None }
+    .Some(move history)
+}
+
+priv fn replay(size: framewake.Vec2, grid: framewake.TileMap, inputs: [framewake.Buttons]) -> Option<Run> {
     let start = xy(8, 10)
     let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 3 }
     let world = framewake.World.new(1)
     let runner = world.spawn(start, .Some(framewake.Vec2 {}))?
-    let control = framewake.Controller.start_with_ledges(start, size, floor, ledges)?
+    let control = framewake.Controller.start_tiles(start, size, grid)?
     let poses: Vec<Pose> = Vec.with_capacity(inputs.len() + 1)
     let traces: Vec<framewake.MovementTrace> = Vec.with_capacity(inputs.len())
     poses.push(Pose { at: start, control })
     for buttons in inputs {
         let at = world.position(runner)?
-        let next = control.resolve_with_ledges(at, size, floor, ledges, rules, buttons)?
-        let trace = control.trace_with_ledges(at, size, floor, ledges, rules, buttons)?
+        let next = control.resolve_tiles(at, size, grid, rules, buttons)?
+        let trace = control.trace_tiles(at, size, grid, rules, buttons)?
         if trace.next != next || (trace.jump == .Press) != next.jumped { return .None }
         if !world.set_velocity(runner, .Some(next.motion.velocity)) { return .None }
         world.step()
@@ -46,20 +84,28 @@ priv fn replay(size: framewake.Vec2, floor: [framewake.Solid], ledges: [framewak
     .Some(Run { poses: move poses, traces: move traces })
 }
 
+/// Export the trial as collision-only terrain without running the controller.
+pub fn save_map(width: i32) -> Option<Vec<u8>> {
+    let ledge = platform(width)?
+    let floor = piers()
+    let grid = course(floor)?
+    let history = paint(grid, ledge)?
+    .Some(history.map().serialize())
+}
+
 /// Compare complete controller states and positions, excluding terrain annotations.
 pub fn experiment(width: i32, press: u64) -> Option<Experiment> {
-    if width < 1 || width > 28 || press < 7 || press > 18 { return .None }
+    if press < 7 || press > 18 { return .None }
+    let ledge = platform(width)?
     let inputs = Vec.filled(22, framewake.Buttons { right: true })
     inputs[6].jump = true
     inputs[press].jump = true
-    let floor: Vec<framewake.Solid> = [
-        framewake.Solid { position: xy(0, 16), size: xy(32, 8) },
-        framewake.Solid { position: xy(48, 16), size: xy(32, 8) }
-    ]
+    let floor = piers()
     let size = xy(4, 6)
-    let ledge = framewake.Ledge { position: xy(20, 12), width }
-    let original = replay(size, floor, [], inputs)?
-    let trial = replay(size, floor, [ledge], inputs)?
+    let grid = course(floor)?
+    let history = paint(grid, ledge)?
+    let original = replay(size, grid, inputs)?
+    let trial = replay(size, history.map(), inputs)?
     let first_difference: Option<u64> = .None
     for i in 0u64..trial.poses.len() {
         if original.poses[i] != trial.poses[i] {
@@ -69,12 +115,19 @@ pub fn experiment(width: i32, press: u64) -> Option<Experiment> {
     }
     .Some(Experiment {
         original: move original, trial: move trial, first_difference
-        inputs: move inputs, floor: move floor, size, ledge
+        inputs: move inputs, floor: move floor, size, ledge, history: move history
     })
 }
 
-/// Replay the trial independently from its initial state and the same tape.
+/// Save only the trial terrain, separate from the inputs and edit history.
+pub fn Experiment.terrain(e: Experiment) -> Vec<u8> {
+    e.history.map().serialize()
+}
+
+/// Rebuild the trial from the saved terrain and the same tape.
 pub fn Experiment.verify(e: Experiment) -> bool {
-    let .Some(again) = replay(e.size, e.floor, [e.ledge], e.inputs) else { return false }
+    let bytes = e.terrain()
+    let .Some(grid) = framewake.TileMap.deserialize(bytes) else { return false }
+    let .Some(again) = replay(e.size, grid, e.inputs) else { return false }
     again.poses == e.trial.poses && again.traces == e.trial.traces
 }

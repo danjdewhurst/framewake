@@ -187,15 +187,25 @@ function openLab(compare) {
         get("inspect").setAttribute("aria-expanded", String(!movement.hidden))
         seek(n)
     }
-    get("save").onclick = () => {
+    function save(name, type, contents) {
         stop()
-        const url = URL.createObjectURL(new Blob([JSON.stringify(data) + "\n"], {type: "application/json"}))
-        const link = document.createElement("a")
-        link.download = "ledges-" + data.ledge.width + "-" + data.press + ".json"
-        link.href = url
-        link.click()
-        setTimeout(() => URL.revokeObjectURL(url), 10000)
+        try {
+            const url = URL.createObjectURL(new Blob([contents()], {type}))
+            setTimeout(() => URL.revokeObjectURL(url), 10000)
+            const link = document.createElement("a")
+            link.download = name
+            link.href = url
+            link.click()
+            get("error").hidden = true
+        } catch {
+            get("error").textContent = "Could not start the download. The comparison is still open."
+            get("error").hidden = false
+        }
     }
+    get("save").onclick = () => save("ledges-" + data.ledge.width + "-" + data.press + ".json",
+        "application/json", () => JSON.stringify(data) + "\n")
+    get("map").onclick = () => save("ledges-" + data.ledge.width + ".fwtm",
+        "application/octet-stream", () => compare.terrain(data.ledge.width))
     get("reset").onclick = () => {
         inspect = false
         get("boxes").setAttribute("aria-pressed", "false")

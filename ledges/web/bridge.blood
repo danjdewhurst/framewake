@@ -6,6 +6,16 @@ namespace ledgeweb
 pub fn compare(width: i32, press: u32, mut out: [u8]) -> i32 {
     let .Some(report) = ledgetrial.compare(width, press.to_u64()) else { return -1 }
     let bytes: [u8] = report
+    copy_out(bytes, mut out)
+}
+
+@export("ledge_terrain")
+pub fn terrain(width: i32, mut out: [u8]) -> i32 {
+    let .Some(bytes) = ledgetrial.save_map(width) else { return -1 }
+    copy_out(bytes, mut out)
+}
+
+priv fn copy_out(bytes: [u8], mut out: [u8]) -> i32 {
     if bytes.len() > out.len() { return -1 }
     for i in 0u64..bytes.len() { out[i] = bytes[i] }
     bytes.len().to_i32()

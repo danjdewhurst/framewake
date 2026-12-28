@@ -135,7 +135,8 @@ node ledges/web/test.mjs
 node ledges/web/build.mjs
 ```
 
-The test compares all 336 WebAssembly reports with native output.
+The test checks all 336 WebAssembly reports and all 28 terrain maps
+against native output.
 Open `target/ledges.html` in a browser. You can copy this file to
 another computer and open it offline. The page starts at boundary 12
 with a 13 px ledge. The text demo without arguments uses 28 px.
@@ -160,6 +161,30 @@ Drag the boundary slider or use its arrow keys to step through the run.
 It matches the command-line report, including the final newline.
 The file contains no playback position and the page does not import
 reports. **Reset** returns to the opening comparison.
+
+### Save the terrain
+
+Choose **Save map** (the folded map on a phone) to keep the exact
+collision grid for B. The file name includes the width. To get the
+same bytes from the command line, choose a fresh output path and run
+this command in the repository root.
+
+```sh
+blood run flight.ledges.main --release -- --map 13 > ledges-13.fwtm
+```
+
+The [terrain archive](tile-archive.md) stores 80 columns and three rows
+of 1 × 4 pixel cells. Cell (0, 0) starts at world position (0, 12).
+The first row holds the jump-through ledge. The two rows below it hold
+the piers. Load the bytes with `framewake.TileMap.deserialize` in a
+Blood project. Use `Controller.start_tiles` and `resolve_tiles` to
+move an actor on the grid.
+
+The file contains collision only. Save the JSON too if you need the
+runner, controls and results. Changing the jump tick leaves the map
+unchanged. Ledge lab builds each trial from a fork of A, paints the
+ledge in [one undoable edit](tile-history.md) and replays the inputs
+on each grid. The downloads omit edit history.
 
 To check keyboard, touch and file output with Chrome and Playwright
 for Python installed, run `python3 ledges/web/play_test.py` after the
