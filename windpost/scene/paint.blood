@@ -1,0 +1,123 @@
+namespace postscene
+
+pub const WIDTH: i32 = 432
+pub const HEIGHT: i32 = 240
+pub const SCROLL: i32 = windpost.COLUMNS*windpost.CELL - WIDTH
+
+pub struct Scene {
+    priv sky: Vec<u32>
+    priv bird: Vec<u32>
+    priv shade: Vec<u32>
+    priv terrain: Vec<u32>
+    priv mark: Vec<u32>
+}
+
+@derive(Copy)
+pub struct Overlay {
+    pub camera: Option<i32> = .None
+    pub ghost: Option<windpost.Pose> = .None
+    pub grid: bool = false
+    pub boxes: bool = false
+}
+
+/// Prepare the immutable atlas data outside the frame loop.
+pub fn Scene.new() -> Scene {
+    let bird = courier_atlas()
+    let shade = Vec.filled<u32>(bird.len(), 0)
+    for i in 0..bird.len() {
+        if bird[i] == 0 { continue }
+        shade[i] = if bird[i] == ink(0x16213f, 255) { ink(0x07487a, 191) } else { ink(0x51efff, 167) }
+    }
+    Scene { sky: sky_atlas(), bird: move bird, shade: move shade, terrain: land_atlas(), mark: postage() }
+}
+
+/// Leave room in front of the courier on the way to the mailbox.
+pub fn follow(at: framewake.Vec2) -> i32 {
+    std.num.clamp(at.plus(framewake.Vec2 { x: -163 }).x, 0, SCROLL)
+}
+
+priv fn pose_frame(p: windpost.Pose, tick: u64) -> i32 {
+    if p.status == .Delivered { return 8 }
+    let m = p.control.motion
+    if !m.grounded { return if m.velocity.y < 0 { 6 } else { 7 } }
+    if m.velocity.x != 0 { return 2 + (tick/4%4).to_i32() }
+    if tick%156 >= 149 { 1 } else { 0 }
+}
+
+priv fn actor(view: draw.View, mut p: [u32], atlas: [u32], at: framewake.Vec2, frame: i32, left: bool) {
+    let src = draw.Rect { x: frame*24, y: 0, width: 24, height: 24 }
+    let _ = view.sprite(mut p, atlas, 240, 24, src, at, left)
+}
+
+priv fn bird_at(p: windpost.Pose) -> framewake.Vec2 {
+    p.at.plus(framewake.Vec2 { x: -7, y: -10 })
+}
+
+priv fn outline(mut p: [u32], x: i32, y: i32, w: i32, h: i32, color: u32) {
+    rect(mut p, x, y, w, 1, color)
+    rect(mut p, x, y+h-1, w, 1, color)
+    rect(mut p, x, y, 1, h, color)
+    rect(mut p, x+w-1, y, 1, h, color)
+}
+
+priv fn draw_grid(view: draw.View, mut p: [u32]) {
+    let color = ink(0x133854, 72)
+    let x = view.camera.x/windpost.CELL*windpost.CELL
+    while x < view.camera.x+WIDTH {
+        let _ = view.fill(mut p, draw.Rect { x, y: 0, width: 1, height: HEIGHT }, color)
+        x += windpost.CELL
+    }
+    for row in 0i32..windpost.ROWS {
+        let line = draw.Rect { x: view.camera.x, y: row*windpost.CELL, width: WIDTH, height: 1 }
+        let _ = view.fill(mut p, line, color)
+    }
+}
+
+priv fn pickups(view: draw.View, mut p: [u32], mark: [u32], places: [framewake.Vec2],
+                pose: windpost.Pose, tick: u64, boxes: bool) {
+    let src = draw.Rect { x: 0, y: 0, width: 16, height: 16 }
+    for i in 0..places.len {
+        if pose.collected & (1u32 << i.to_u32()) != 0 { continue }
+        let pos = places[i]
+        let x = pos.x - view.camera.x
+        if x < -19 || x > WIDTH { continue }
+        let phase = (tick + i*13) % 72
+        let at = framewake.Vec2 { x: pos.x, y: pos.y - if phase < 36 { 1 } else { 0 } }
+        let _ = view.sprite(mut p, mark, 16, 16, src, at, false)
+        if phase < 11 { sparkle(mut p, x+14, at.y+2) }
+        if boxes { outline(mut p, x+3, pos.y+3, 10, 10, 0xbc175c) }
+    }
+}
+
+/// Paint one recorded boundary. Use the same map for the artwork and collisions.
+/// A missing pose, out-of-range camera or wrong buffer length leaves pixels intact.
+pub fn Scene.paint(s: Scene, run: windpost.Run, boundary: u64, mut pixels: [u32], overlay: Overlay) -> bool {
+    if pixels.len() != (WIDTH * HEIGHT).to_u64() { return false }
+    let .Some(pose) = run.at(boundary) else { return false }
+    let camera = overlay.camera ?? follow(pose.at)
+    if camera < 0 || camera > SCROLL { return false }
+    let view = draw.View { width: WIDTH, height: HEIGHT, camera: framewake.Vec2 { x: camera } }
+    let sky = draw.Rect { x: camera/6, y: 0, width: WIDTH, height: HEIGHT }
+    if !view.sprite(mut pixels, s.sky, 576, HEIGHT, sky, view.camera, false) { return false }
+    scenery(mut pixels, camera, boundary)
+    let sheet = draw.Sheet { width: 80, height: 16, frame_width: 16, frame_height: 16 }
+    if !view.tiles(mut pixels, s.terrain, sheet, run.map()) { return false }
+    edges(mut pixels, run.map(), camera, overlay.boxes)
+    if overlay.grid { draw_grid(view, mut pixels) }
+    let box = framewake.Vec2 { x: windpost.MAILBOX*windpost.CELL+5, y: windpost.FLOOR*windpost.CELL-24 }
+    actor(view, mut pixels, s.bird, box, 9, false)
+    pickups(view, mut pixels, s.mark, run.stamps(), pose, boundary, overlay.boxes)
+    if overlay.ghost is .Some(other) {
+        actor(view, mut pixels, s.shade, bird_at(other), pose_frame(other, boundary), other.left)
+    }
+    actor(view, mut pixels, s.bird, bird_at(pose), pose_frame(pose, boundary), pose.left)
+    if pose.status == .Delivered {
+        sparkle(mut pixels, pose.at.x-camera-9, pose.at.y-11)
+        sparkle(mut pixels, pose.at.x-camera+9, pose.at.y-17)
+        sparkle(mut pixels, pose.at.x-camera+26, pose.at.y-9)
+    }
+    if overlay.boxes {
+        outline(mut pixels, pose.at.x-camera, pose.at.y, windpost.size().x, windpost.size().y, 0x1720df)
+    }
+    true
+}

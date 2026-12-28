@@ -63,3 +63,16 @@ pub fn clips() -> Vec<Vec<i16>> {
     }
     move bank
 }
+
+/// One bit per effect in clips(). Trigger only for forward playback or live
+/// steps. A seek is silent. A stamp and a jump can occur in the same tick.
+pub fn cues(run: windpost.Run, boundary: u64) -> u32 {
+    if boundary == 0 { return 0 }
+    let .Some(pose) = run.at(boundary) else { return 0 }
+    let .Some(before) = run.at(boundary-1) else { return 0 }
+    let bits = if pose.control.jumped { 1u32 } else { 0u32 }
+    if pose.collected != before.collected { bits = bits | 2 }
+    if pose.status == .Fell { bits = bits | 4 }
+    if pose.status == .Delivered { bits = bits | 8 }
+    bits
+}

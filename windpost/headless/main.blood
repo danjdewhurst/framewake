@@ -103,6 +103,18 @@ priv fn example() -> str fails { Problem } {
     move text
 }
 
+priv fn frame(run: windpost.Run, boundary: u64) -> Vec<u8> fails { Problem } {
+    if boundary > run.end() { fail Problem { message: "boundary must be 0 through ${run.end()}" } }
+    let scene = postscene.Scene.new()
+    let pixels = Vec.filled<u32>((postscene.WIDTH*postscene.HEIGHT).to_u64(), 0)
+    if !scene.paint(run, boundary, mut pixels, postscene.Overlay {}) {
+        fail Problem { message: "cannot render boundary $boundary" }
+    }
+    let .Some(png) = draw.encode_png(postscene.WIDTH, postscene.HEIGHT, pixels)
+        else { fail Problem { message: "cannot encode PNG" } }
+    move png
+}
+
 priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 0 { return std.bytes.of_str("${example()?}\n") }
     if args.len() == 1 && args[0] == "demo" {
@@ -115,6 +127,13 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
             else { fail Problem { message: "invalid generated map" } }
         return run.map().serialize()
     }
+    if args.len() == 2 && args[0] == "sound" {
+        let index = number(args[1], "effect")?
+        let bank = postscene.clips()
+        if index >= bank.len() { fail Problem { message: "effect must be 0 through ${bank.len()-1}" } }
+        let .Some(wav) = sound.mono_wav(bank[index]) else { fail Problem { message: "cannot encode WAV" } }
+        return move wav
+    }
     if args.len() == 5 && args[0] == "paint" {
         let .Some(source) = windpost.Run.start(load(args[1])?)
             else { fail Problem { message: "invalid Windpost map in ${args[1]}" } }
@@ -123,9 +142,10 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
             else { fail Problem { message: "edit would invalidate the spawn, mailbox or stamp count" } }
         return edited.map().serialize()
     }
-    if (args.len() == 3 || args.len() == 4) && (args[0] == "inspect" || args[0] == "compare") {
+    if (args.len() == 3 || args.len() == 4) && (args[0] == "inspect" || args[0] == "compare" || args[0] == "frame") {
         let tape = if args.len() == 4 { inputs(args[3])? } else { windpost.demo() }
         let a = replay(load(args[1])?, tape, args[1])?
+        if args[0] == "frame" { return frame(a, number(args[2], "boundary")?)? }
         if args[0] == "inspect" {
             let text = inspect(a, number(args[2], "boundary")?)?
             return std.bytes.of_str("$text\n")
@@ -133,7 +153,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let b = replay(load(args[2])?, tape, args[2])?
         return std.bytes.of_str("${compare(a, b)}\n")
     }
-    fail Problem { message: "usage: post [generate SEED | demo | paint FILE X Y FRAME | inspect FILE BOUNDARY [INPUTS] | compare ORIGINAL TRIAL [INPUTS]]" }
+    fail Problem { message: "usage: post [generate SEED | demo | paint FILE X Y FRAME | inspect FILE BOUNDARY [INPUTS] | frame FILE BOUNDARY [INPUTS] | sound INDEX | compare ORIGINAL TRIAL [INPUTS]]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

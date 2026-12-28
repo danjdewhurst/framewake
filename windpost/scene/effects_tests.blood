@@ -37,3 +37,27 @@ test "each post effect plays to completion and frees its mixer slot" {
         assert output[2*clip.len()] == 0 && output[2*clip.len()+1] == 0
     }
 }
+
+test "playback cues belong to transitions and never repeat for held state" {
+    let .Some(original) = windpost.generate(42) else { assert false; return }
+    let .Some(fall) = windpost.Run.replay(move original, windpost.demo()) else { assert false; return }
+    assert cues(fall, 0) == 0 && cues(fall, 52) == 0
+    assert cues(fall, 60) == 4 && cues(fall, 61) == 0
+    let .Some(run) = route() else { assert false; return }
+    let jumps = 0u32
+    let stamps = 0u32
+    for i in 0..=run.end() {
+        let events = cues(run, i)
+        if events & 1 != 0 { jumps += 1 }
+        if events & 2 != 0 { stamps += 1 }
+        if i < run.end() { assert events < 4 }
+    }
+    assert jumps == 7 && stamps == 6 && cues(run, 52) == 1 && cues(run, 583) == 8
+    let map = run.map().fork()
+    assert map.set(framewake.Vec2 { x: 4, y: 9 }, framewake.Tile { frame: 5 })
+    let .Some(together) = windpost.Run.replay(move map, [
+        framewake.Buttons { right: true }, framewake.Buttons { right: true },
+        framewake.Buttons { right: true }, framewake.Buttons { right: true, jump: true }
+    ]) else { assert false; return }
+    assert cues(together, 4) == 3
+}

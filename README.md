@@ -222,7 +222,9 @@ Run `blood run flight.terrain.main --release`. The runner loses support at bound
 
 [Tile maps](docs/tiles.md) use one grid for [sprite drawing](docs/draw-tiles.md) and collision. A tile can be passable decoration or an invisible wall. A [terrain archive](docs/tile-archive.md) saves the grid. Keep the atlas, game rules and recordings with it to reproduce a run.
 
-For a larger example, run `blood run post.main --release`. In [Windpost](windpost/README.md), repair the first of eight floating islands. The courier falls at boundary 60 on the original map. With one more grass tile, the same controls deliver the letter and collect six stamps. The command-line tool can generate a map from a seed, paint a cell, inspect a boundary and compare two routes.
+For a larger example, run `blood run post.main --release`. In [Windpost](windpost/README.md), repair the first of eight floating islands. The courier falls at boundary 60 on the original map. With one more grass tile, the same controls deliver the letter and collect six stamps. The command-line tool can generate a map from a seed, paint a cell, compare two routes and [render any recorded boundary](windpost/README.md#save-a-frame-or-sound).
+
+![Windpost courier jumping from the repaired ledge at boundary 58](docs/windpost.png)
 
 ### Try a code change without restarting
 

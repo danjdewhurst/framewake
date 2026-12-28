@@ -64,6 +64,30 @@ in memory.
   cell. Frames 1 to 4 are solid grass, flowering grass, soil and rock.
   Frame 5 is a passable stamp. A valid map need not have a solution.
 
+## Save a frame or sound
+
+Continue in the same shell with the files from the repair. At boundary 58
+the courier is still rising on the trial and falling on the original.
+
+```sh
+target/post frame "$route/original.fwtm" 58 > "$route/fall.png"
+target/post frame "$route/trial.fwtm" 58 "$route/route.keys" > "$route/jump.png"
+target/post sound 0 > "$route/jump.wav"
+```
+
+| Before the repair | After the repair |
+| --- | --- |
+| ![The original at boundary 58](../docs/windpost-fall.png) | ![The trial at boundary 58](../docs/windpost.png) |
+
+`frame MAP BOUNDARY [INPUTS]` writes a 432 × 240 RGBA PNG. It follows
+the courier and uses the same input and boundary rules as `inspect`.
+The [renderer](scene/paint.blood) takes its camera, motion, pickups and
+animation time from the chosen boundary. The display rate has no effect.
+
+`sound INDEX` writes a mono 48 kHz, 16-bit PCM WAV. Choose 0 for a jump,
+1 for a stamp, 2 for a fall, 3 for delivery or 4 for a tile edit. Blood
+[generates the effects](scene/effects.blood) locally.
+
 ## File formats
 
 Maps are [FWTM version 1](../docs/tile-archive.md) with 80 columns, 15 rows,
@@ -90,13 +114,13 @@ run. An unfinished run times out at 1,800 ticks.
 ## Verify
 
 ```sh
-blood check windpost post
-blood lint windpost post
-blood test windpost post --engine native
-blood test windpost post --engine native --release --guard
+blood check windpost postscene post
+blood lint windpost postscene post
+blood test windpost postscene post --engine native
+blood test windpost postscene post --engine native --release --guard
 windpost/headless/smoke.sh target/post
 ```
 
 The smoke test uses a POSIX shell, common Unix tools and GNU `timeout`
-or `gtimeout`. It checks import, inspection, editing, comparison, invalid
-files and output errors where `/dev/full` is available.
+or `gtimeout`. It checks import, inspection, editing, comparison, PNG and
+WAV output, invalid files and output errors where `/dev/full` is available.
