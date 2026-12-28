@@ -1,0 +1,95 @@
+namespace windpost
+
+test "take rejects an invalid boundary and a divergent prefix even after poses converge" {
+    let .Some(map) = generate(0) else { assert false; return }
+    let right = framewake.Buttons { right: true }
+    let left = framewake.Buttons { left: true }
+    let rest = framewake.Buttons {}
+    let .Some(source) = Run.replay(map.fork(), [right, left, right]) else { assert false; return }
+    let .Some(other) = Run.replay(move map, [rest, rest, right]) else { assert false; return }
+    assert source.current() == other.current()
+    assert Take.new(source, [rest, rest, right], 3) is .None
+    assert Take.new(source, [right, left], 3) is .None
+    assert Take.new(source, [right, left, right, rest], 4) is .None
+    let .Some(t) = Take.new(source, [right, left, right], 3) else { assert false; return }
+    assert t.step() && t.inputs().len == 4 && t.inputs()[3] == rest
+    let long = Vec.filled(LIMIT + 1, rest)
+    assert Take.new(source, long, 0) is .None
+}
+
+test "take discards the future and starts with fresh controls even after a jump" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let jump = framewake.Buttons { jump: true, right: true }
+    let right = framewake.Buttons { right: true }
+    let rest = framewake.Buttons {}
+    let tape = [jump, right, right]
+    let .Some(source) = Run.replay(map.fork(), tape) else { assert false; return }
+    let .Some(t) = Take.new(source, tape, 1) else { assert false; return }
+    assert t.run().end() == 1 && source.at(1) == .Some(t.run().current())
+    assert t.inputs().len == 1 && t.inputs()[0] == jump
+    t.sample(jump)
+    assert t.step() && t.inputs()[1] == jump
+    t.sample(jump)
+    assert t.step() && t.inputs()[2] == right
+    t.sample(rest)
+    t.sample(jump)
+    t.sample(rest)
+    assert t.step() && t.inputs()[3] == (framewake.Buttons { jump: true })
+    t.sample(jump)
+    t.reset_controls()
+    assert t.step() && t.inputs()[4] == rest
+    t.sample(jump)
+    assert t.step() && t.inputs()[5] == jump
+    assert t.inputs().len == 6 && t.run().end() == 6
+    let .Some(replay) = Run.replay(map.fork(), t.inputs()) else { assert false; return }
+    assert replay.compare(t.run()) == Comparison.Matched { through: 6 }
+    let .Some(original) = Run.replay(move map, tape) else { assert false; return }
+    assert source.end() == 3 && source.compare(original) == Comparison.Matched { through: 3 }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn record_tail(mut t: Take, tail: [framewake.Buttons]) {
+    for keys in tail {
+        t.sample(keys)
+        assert t.step()
+    }
+    t.sample(framewake.Buttons { left: true })
+    assert !t.step()
+}
+
+test "take resumes the repaired demo mid-route and records the exact delivery" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let .Some(level) = repair(map) else { assert false; return }
+    let tape = demo()
+    let .Some(source) = Run.replay(move level, tape) else { assert false; return }
+    let .Some(t) = Take.new(source, tape, 291) else { assert false; return }
+    assert t.run().compare(source) == Comparison.Matched { through: 291 }
+    assert t.inputs() == tape.view_of()[..291]
+    record_tail(mut t, tape.view_of()[291..])
+    assert t.inputs() == tape.view_of()
+    assert t.run().current().status == .Delivered
+    assert t.run().compare(source) == Comparison.Matched { through: 583 }
+    assert Take.new(source, tape, source.end()) is .None
+}
+
+test "take appends from a running end through the last available tick" {
+    let .Some(map) = generate(0) else { assert false; return }
+    let tape = Vec.filled(LIMIT, framewake.Buttons {})
+    let .Some(source) = Run.start(move map) else { assert false; return }
+    let .Some(t) = Take.new(source, tape, 0) else { assert false; return }
+    record_tail(mut t, tape)
+    assert source.end() == 0 && t.run().end() == LIMIT
+    assert t.inputs() == tape.view_of() && t.run().current().status == .Late
+    assert Take.new(t.run(), t.inputs(), LIMIT) is .None
+}
+
+test "take can fork before a fall but cannot append after it" {
+    let .Some(map) = generate(0) else { assert false; return }
+    let tape = demo()
+    let .Some(source) = Run.replay(move map, tape) else { assert false; return }
+    let end = source.end()
+    assert Take.new(source, tape, end) is .None
+    let .Some(t) = Take.new(source, tape, end - 1) else { assert false; return }
+    record_tail(mut t, tape.view_of()[end - 1..end])
+    assert t.run().current().status == .Fell && t.inputs() == tape.view_of()[..end]
+}

@@ -59,6 +59,24 @@ printf 'WAVEfmt ' >"$tmp/wave-header"
 dd if="$tmp/tile.wav" bs=1 skip=8 count=8 2>/dev/null | cmp - "$tmp/wave-header"
 success paint "$b" 9 10 0 >"$tmp/restored"
 cmp "$a" "$tmp/restored"
+success paint "$a" 3 10 0 9 10 1 3 10 1 >"$tmp/batch"
+success paint "$b" 3 10 1 >"$tmp/single"
+cmp "$tmp/batch" "$tmp/single"
+
+success input "$keys" 51 2 49 6 >"$tmp/early"
+success compare "$a" "$a" "$keys" "$tmp/early" >"$report"
+grep -Fq 'First difference at boundary 50: Field.PositionY.' "$report"
+grep -Fq 'Differing poses: 11. Last difference at boundary 60.' "$report"
+grep -Fq 'Trial: Status.Delivered at boundary 583, stamps 6/6' "$report"
+success input "$tmp/early" 49 2 51 6 >"$tmp/restored"
+cmp "$tmp/restored" "$keys"
+
+printf '666262\n' >"$tmp/held"
+success take "$a" 49 "$keys" "$tmp/held" >"$tmp/live"
+printf '%049d622262\n' 0 | tr 0 2 >"$tmp/expected"
+cmp "$tmp/live" "$tmp/expected"
+success inspect "$a" 50 "$tmp/live" >"$report"
+grep -Fq 'jumped true' "$report"
 
 reject demo extra
 reject generate -1
@@ -78,6 +96,18 @@ reject paint "$a" 0 0 65537
 reject paint "$a" 0 0 6
 reject paint "$a" 3 9 1
 reject paint "$a" 76 10 0
+reject paint "$a"
+reject paint "$a" 9 10 1 3 10
+reject paint "$a" 9 10 1 76 10 0
+reject paint "$a" 9 10 1 256 1 0
+reject input "$keys"
+reject input "$keys" 0 1 2
+reject input "$keys" 0 2 583 0
+reject input "$keys" 1 8
+reject input "$keys" 1 18446744073709551615
+reject take "$a" 60 "$keys" "$tmp/held"
+reject take "$a" 59 "$keys" "$tmp/held"
+reject take "$a" 18446744073709551615 "$keys" "$tmp/held"
 
 bad=$tmp/bad
 printf FWTM >"$bad"
@@ -98,6 +128,9 @@ reject inspect "$a" 0 "$keys"
 reject frame "$b" 0 "$keys"
 printf '8' >"$keys"
 reject compare "$a" "$b" "$keys"
+reject compare "$a" "$b" "$tmp/early" "$keys"
+reject take "$b" 0 "$tmp/early" "$keys"
+reject input "$keys" 0 5
 printf '%01800d\r\n' 0 >"$keys"
 success inspect "$a" 1800 "$keys" >"$report"
 grep -Fq 'Status.Late' "$report"

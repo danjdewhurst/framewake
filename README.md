@@ -226,6 +226,8 @@ For a larger example, run `blood run post.main --release`. In [Windpost](windpos
 
 ![Windpost courier jumping from the repaired ledge at boundary 58](docs/windpost.png)
 
+Keep the original map to [try the jump two ticks earlier](windpost/README.md#change-the-controls). Compare both input files or take control from any running boundary. In the [Blood workshop](windpost/game/workshop.blood), edits and new recordings change the trial. The original map, recording and poses remain available.
+
 ### Try a code change without restarting
 
 On 64-bit Linux, run `BLOOD_OFFLINE=1 ./reload/run.sh --dev --live` from a trusted source checkout. Press Enter to try a new acceleration rule on a branch of the paused flight. [Edit the rule](reload/README.md) and press Enter again. The host rebuilds it, reports the first different world boundary and restores the original flight. Enter **q** to resume the original.

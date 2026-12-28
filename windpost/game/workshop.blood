@@ -1,0 +1,98 @@
+namespace windpost
+
+pub const BRUSH_LIMIT: u64 = 1200
+
+pub struct Workshop {
+    priv baseline: Run
+    priv source: Vec<framewake.Buttons>
+    priv branch: Run
+    priv tape: Vec<framewake.Buttons>
+    priv history: framewake.TileHistory
+    priv result: Comparison
+}
+
+pub fn Workshop.new(move map: framewake.TileMap, tape: [framewake.Buttons]) -> Option<Workshop> {
+    let baseline = Run.replay(move map, tape)?
+    let branch = Run.replay(baseline.map().fork(), tape)?
+    let history = framewake.TileHistory.new(baseline.map().fork(), 8192)?
+    let result = baseline.compare(branch)
+    .Some(Workshop {
+        baseline: move baseline, source: tape.to_vec(), branch: move branch,
+        tape: tape.to_vec(), history: move history, result
+    })
+}
+
+pub fn Workshop.original(w: Workshop) -> view Run { w.baseline }
+pub fn Workshop.original_inputs(w: Workshop) -> [framewake.Buttons] { w.source.view_of() }
+pub fn Workshop.trial(w: Workshop) -> view Run { w.branch }
+pub fn Workshop.inputs(w: Workshop) -> [framewake.Buttons] { w.tape.view_of() }
+pub fn Workshop.comparison(w: Workshop) -> Comparison { w.result }
+pub fn Workshop.can_undo(w: Workshop) -> bool { w.history.can_undo() }
+pub fn Workshop.can_redo(w: Workshop) -> bool { w.history.can_redo() }
+pub fn Workshop.remaining(w: Workshop) -> u32 { w.history.remaining() }
+
+priv fn Workshop.replace_trial(mut w: Workshop, move next: Run) {
+    w.result = w.baseline.compare(next)
+    w.branch = move next
+}
+
+/// Replace only the trial recording. Undo and redo still refer to map edits.
+pub fn Workshop.record(mut w: Workshop, tape: [framewake.Buttons]) -> bool {
+    let .Some(branch) = Run.replay(w.branch.map().fork(), tape) else { return false }
+    w.tape = tape.to_vec()
+    w.replace_trial(move branch)
+    true
+}
+
+pub fn Workshop.paint(mut w: Workshop, edits: [framewake.TileEdit]) -> bool {
+    if edits.len > BRUSH_LIMIT { return false }
+    if edits.len == 0 { return true }
+    let map = w.branch.map().fork()
+    for edit in edits {
+        if tile(edit.tile.frame) != .Some(edit.tile) || !map.set(edit.at, edit.tile) { return false }
+    }
+    // A stroke that restores all touched cells must leave redo available.
+    for edit in edits {
+        if map.get(edit.at) != w.branch.map().get(edit.at) { break }
+    } else { return true }
+    if edits.len > w.remaining().to_u64() { return false }
+    let .Some(next) = Run.replay(move map, w.inputs()) else { return false }
+    if !w.history.paint(edits) { return false }
+    w.replace_trial(move next)
+    true
+}
+
+pub fn Workshop.load_map(mut w: Workshop, bytes: [u8]) -> bool {
+    if bytes.len != MAP_BYTES { return false }
+    let .Some(map) = framewake.TileMap.deserialize(bytes) else { return false }
+    let .Some(next) = Run.replay(move map, w.inputs()) else { return false }
+    let edits: Vec<framewake.TileEdit> = Vec.with_capacity(BRUSH_LIMIT)
+    for y in 0i32..ROWS {
+        for x in 0i32..COLUMNS {
+            let at = framewake.Vec2 { x, y }
+            let .Some(item) = next.map().get(at) else { return false }
+            if w.branch.map().get(at) != .Some(item) {
+                edits.push(framewake.TileEdit { at, tile: item })
+            }
+        }
+    }
+    if edits.len() == 0 { return true }
+    if !w.history.paint(edits) { return false }
+    w.replace_trial(move next)
+    true
+}
+
+priv fn Workshop.navigate(mut w: Workshop, forward: bool) -> bool {
+    let moved = if forward { w.history.redo() } else { w.history.undo() }
+    if !moved { return false }
+    // Moving the cursor is reversible. Keep both runs until replay succeeds.
+    let .Some(next) = Run.replay(w.history.map().fork(), w.inputs()) else {
+        if forward { assert w.history.undo() } else { assert w.history.redo() }
+        return false
+    }
+    w.replace_trial(move next)
+    true
+}
+
+pub fn Workshop.undo(mut w: Workshop) -> bool { w.navigate(false) }
+pub fn Workshop.redo(mut w: Workshop) -> bool { w.navigate(true) }

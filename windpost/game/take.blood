@@ -1,0 +1,40 @@
+namespace windpost
+
+pub struct Take {
+    priv run: Run
+    priv inputs: Vec<framewake.Buttons>
+    priv controls: framewake.Controls
+}
+
+/// Rebuild the simulation through the selected boundary. A tape records
+/// jump edges, so it cannot tell us which keys are still held at the fork.
+pub fn Take.new(source: Run, tape: [framewake.Buttons], boundary: u64) -> Option<Take> {
+    if tape.len > LIMIT || boundary > tape.len || boundary > source.end() { return .None }
+    if source.at(boundary)?.status != .Running { return .None }
+    let run = Run.start(source.map().fork())?
+    if run.current() != source.at(0)? { return .None }
+    let inputs: Vec<framewake.Buttons> = Vec.with_capacity(LIMIT)
+    for keys in tape[..boundary] {
+        if !run.step(keys) || run.current() != source.at(run.end())? { return .None }
+        inputs.push(keys)
+    }
+    .Some(Take { run: move run, inputs: move inputs, controls: framewake.Controls.new() })
+}
+
+pub fn Take.run(t: Take) -> view Run { t.run }
+pub fn Take.inputs(t: Take) -> [framewake.Buttons] { t.inputs.view_of() }
+
+pub fn Take.sample(mut t: Take, held: framewake.Buttons) {
+    t.controls.sample(held)
+}
+
+pub fn Take.step(mut t: Take) -> bool {
+    let keys = t.controls.consume()
+    if !t.run.step(keys) { return false }
+    t.inputs.push(keys)
+    true
+}
+
+pub fn Take.reset_controls(mut t: Take) {
+    t.controls.reset()
+}

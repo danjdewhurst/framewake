@@ -37,17 +37,63 @@ priv fn replay(move map: framewake.TileMap, tape: [framewake.Buttons], name: str
     move run
 }
 
-priv fn paint(map: framewake.TileMap, x: u64, y: u64, frame: u64) -> framewake.TileHistory fails { Problem } {
-    if x >= map.columns().to_u64() || y >= map.rows().to_u64() {
-        fail Problem { message: "cell ($x, $y) outside ${map.columns()} by ${map.rows()} map" }
+priv fn edit(x: u64, y: u64, frame: u64) -> framewake.TileEdit fails { Problem } {
+    if x >= windpost.COLUMNS.to_u64() || y >= windpost.ROWS.to_u64() {
+        fail Problem { message: "cell ($x, $y) outside ${windpost.COLUMNS} by ${windpost.ROWS} map" }
     }
     if frame > windpost.FRAMES.to_u64() { fail Problem { message: "frame must be 0 through ${windpost.FRAMES}" } }
     let .Some(tile) = windpost.tile(frame.to_u16()) else { fail Problem { message: "invalid frame $frame" } }
-    let .Some(history) = framewake.TileHistory.new(map.fork(), 1)
-        else { fail Problem { message: "cannot fork map" } }
-    let at = framewake.Vec2 { x: x.to_i32(), y: y.to_i32() }
-    if !history.paint([framewake.TileEdit { at, tile }]) { fail Problem { message: "cannot paint ($x, $y)" } }
-    move history
+    framewake.TileEdit { at: framewake.Vec2 { x: x.to_i32(), y: y.to_i32() }, tile }
+}
+
+priv fn paint(move map: framewake.TileMap, args: [str]) -> Vec<u8> fails { Problem } {
+    if args.len == 0 || args.len%3 != 0 || args.len/3 > windpost.BRUSH_LIMIT {
+        fail Problem { message: "expected 1 to ${windpost.BRUSH_LIMIT} groups of X Y FRAME" }
+    }
+    let .Some(w) = windpost.Workshop.new(move map, [])
+        else { fail Problem { message: "invalid Windpost map" } }
+    let edits: Vec<framewake.TileEdit> = Vec.with_capacity(args.len/3)
+    for i in 0..args.len/3 {
+        edits.push(edit(number(args[3*i], "X")?, number(args[3*i+1], "Y")?, number(args[3*i+2], "frame")?)?)
+    }
+    if !w.paint(edits) { fail Problem { message: "edit would invalidate the spawn, mailbox or stamp count" } }
+    w.trial().map().serialize()
+}
+
+priv fn recording(tape: [framewake.Buttons]) -> Vec<u8> {
+    let bytes = windpost.encode(tape)
+    bytes.push(10)
+    move bytes
+}
+
+priv fn revise(tape: [framewake.Buttons], args: [str]) -> Vec<u8> fails { Problem } {
+    if args.len == 0 || args.len%2 != 0 || args.len/2 > windpost.LIMIT {
+        fail Problem { message: "expected 1 to ${windpost.LIMIT} groups of TICK MASK" }
+    }
+    let bytes = windpost.encode(tape)
+    for i in 0..args.len/2 {
+        let tick = number(args[2*i], "tick")?
+        let mask = number(args[2*i+1], "mask")?
+        if tick >= tape.len { fail Problem { message: "tick $tick outside the ${tape.len} input samples" } }
+        if mask > 7 { fail Problem { message: "mask must be 0 through 7" } }
+        bytes[tick] = 48 + mask.to_u8()
+    }
+    bytes.push(10)
+    move bytes
+}
+
+priv fn take(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let boundary = number(args[2], "boundary")?
+    let tape = inputs(args[3])?
+    let source = replay(load(args[1])?, tape, args[1])?
+    let .Some(live) = windpost.Take.new(source, tape, boundary)
+        else { fail Problem { message: "expected a running pose at boundary $boundary" } }
+    let held = inputs(args[4])?
+    for keys in held {
+        live.sample(keys)
+        if !live.step() { fail Problem { message: "extra samples after boundary ${live.run().end()}" } }
+    }
+    recording(live.inputs())
 }
 
 priv fn inspect(run: windpost.Run, boundary: u64) -> str fails { Problem } {
@@ -81,21 +127,21 @@ priv fn compare(a: windpost.Run, b: windpost.Run) -> str {
 
 priv fn example() -> str fails { Problem } {
     let tape = windpost.demo()
-    let original = replay(generate(42)?, tape, "seed 42")?
-    let before = original.map().serialize()
-    let history = paint(original.map(), 9, 10, 1)?
-    let trial = replay(history.map().fork(), tape, "trial")?
-    if !history.undo() || history.map().serialize() != before ||
-       !history.redo() || history.map().serialize() != trial.map().serialize() ||
-       original.map().serialize() != before {
+    let .Some(w) = windpost.Workshop.new(generate(42)?, tape)
+        else { fail Problem { message: "cannot replay seed 42" } }
+    let before = w.original().map().serialize()
+    if !w.paint([edit(9, 10, 1)?]) { fail Problem { message: "cannot repair ledge" } }
+    let repaired = w.trial().map().serialize()
+    if !w.undo() || w.trial().map().serialize() != before ||
+       !w.redo() || w.trial().map().serialize() != repaired || w.original().map().serialize() != before {
         fail Problem { message: "ledge edit did not round-trip" }
     }
     let text = "Seed 42: repair the missing ledge with one grass tile at (9, 10) on a fork."
-    text.push("\n${compare(original, trial)}")
+    text.push("\n${compare(w.original(), w.trial())}")
     for tick in 0u64..tape.len() {
         if !tape[tick].jump { continue }
-        let .Some(a) = original.at(tick + 1) else { break }
-        let .Some(b) = trial.at(tick + 1) else { break }
+        let .Some(a) = w.original().at(tick + 1) else { break }
+        let .Some(b) = w.trial().at(tick + 1) else { break }
         text.push("\nJump at tick $tick: original ${a.control.jumped}, trial ${b.control.jumped}.")
         break
     }
@@ -117,11 +163,7 @@ priv fn frame(run: windpost.Run, boundary: u64) -> Vec<u8> fails { Problem } {
 
 priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 0 { return std.bytes.of_str("${example()?}\n") }
-    if args.len() == 1 && args[0] == "demo" {
-        let bytes = windpost.encode(windpost.demo())
-        bytes.push(10)
-        return move bytes
-    }
+    if args.len() == 1 && args[0] == "demo" { return recording(windpost.demo()) }
     if args.len() == 2 && args[0] == "generate" {
         let .Some(run) = windpost.Run.start(generate(number(args[1], "seed")?)?)
             else { fail Problem { message: "invalid generated map" } }
@@ -134,26 +176,24 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(wav) = sound.mono_wav(bank[index]) else { fail Problem { message: "cannot encode WAV" } }
         return move wav
     }
-    if args.len() == 5 && args[0] == "paint" {
-        let .Some(source) = windpost.Run.start(load(args[1])?)
-            else { fail Problem { message: "invalid Windpost map in ${args[1]}" } }
-        let history = paint(source.map(), number(args[2], "X")?, number(args[3], "Y")?, number(args[4], "frame")?)?
-        let .Some(edited) = windpost.Run.start(history.map().fork())
-            else { fail Problem { message: "edit would invalidate the spawn, mailbox or stamp count" } }
-        return edited.map().serialize()
-    }
-    if (args.len() == 3 || args.len() == 4) && (args[0] == "inspect" || args[0] == "compare" || args[0] == "frame") {
-        let tape = if args.len() == 4 { inputs(args[3])? } else { windpost.demo() }
+    if args.len() >= 2 && args[0] == "paint" { return paint(load(args[1])?, args[2..])? }
+    if args.len() >= 2 && args[0] == "input" { return revise(inputs(args[1])?, args[2..])? }
+    if args.len() == 5 && args[0] == "take" { return take(args)? }
+    if args.len() >= 3 && args.len() <= 5 && args[0] == "compare" {
+        let tape = if args.len() >= 4 { inputs(args[3])? } else { windpost.demo() }
         let a = replay(load(args[1])?, tape, args[1])?
-        if args[0] == "frame" { return frame(a, number(args[2], "boundary")?)? }
-        if args[0] == "inspect" {
-            let text = inspect(a, number(args[2], "boundary")?)?
-            return std.bytes.of_str("$text\n")
-        }
-        let b = replay(load(args[2])?, tape, args[2])?
+        let b = if args.len() == 5 { replay(load(args[2])?, inputs(args[4])?, args[2])? }
+                else { replay(load(args[2])?, tape, args[2])? }
         return std.bytes.of_str("${compare(a, b)}\n")
     }
-    fail Problem { message: "usage: post [generate SEED | demo | paint FILE X Y FRAME | inspect FILE BOUNDARY [INPUTS] | frame FILE BOUNDARY [INPUTS] | sound INDEX | compare ORIGINAL TRIAL [INPUTS]]" }
+    if (args.len() == 3 || args.len() == 4) && (args[0] == "inspect" || args[0] == "frame") {
+        let tape = if args.len() == 4 { inputs(args[3])? } else { windpost.demo() }
+        let a = replay(load(args[1])?, tape, args[1])?
+        let boundary = number(args[2], "boundary")?
+        if args[0] == "frame" { return frame(a, boundary)? }
+        return std.bytes.of_str("${inspect(a, boundary)?}\n")
+    }
+    fail Problem { message: "usage: post [generate SEED | demo | paint MAP X Y FRAME ... | input INPUTS TICK MASK ... | take MAP BOUNDARY INPUTS HELD | inspect MAP BOUNDARY [INPUTS] | frame MAP BOUNDARY [INPUTS] | sound INDEX | compare ORIGINAL TRIAL [INPUTS [TRIAL_INPUTS]]]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
