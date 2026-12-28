@@ -49,9 +49,15 @@ starter/scene/package.blood scene/package.blood
 starter/scene/paint.blood scene/paint.blood
 starter/scene/scene_tests.blood scene/scene_tests.blood
 starter/web/bridge.blood web/bridge.blood
+starter/web/build.mjs web/build.mjs
+starter/web/build_test.mjs web/build_test.mjs
 starter/web/engine.mjs web/engine.mjs
 starter/web/package.blood web/package.blood
 starter/web/parity.mjs web/parity.mjs
+starter/web/play_test.py web/play_test.py
+starter/web/player.css web/player.css
+starter/web/player.html web/player.html
+starter/web/player.mjs web/player.mjs
 starter/web/test.mjs web/test.mjs
 studio/bundle.mjs vendor/studio/bundle.mjs
 scaffold/workspace.in workspace.blood

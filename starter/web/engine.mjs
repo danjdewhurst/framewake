@@ -11,7 +11,7 @@ export async function createGame(wasm) {
     const scratch = api.blood_alloc(SAMPLE_RATE * 2, 16) >>> 0
     const clock = api.blood_alloc(16, 16) >>> 0
     if (!id || !frame || !scratch || !clock) throw new Error("Cannot start Firefly.")
-    const resetClock = () => new BigUint64Array(api.memory.buffer, clock, 2).fill(0n)
+    const resetClock = () => { new BigUint64Array(api.memory.buffer, clock, 2).fill(0n) }
     resetClock()
     const bytes = size => new Uint8Array(api.memory.buffer, scratch, size)
 

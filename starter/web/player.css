@@ -1,0 +1,241 @@
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+:root {
+    color-scheme: dark;
+    --cream: #fff3d4;
+    --gold: #ffdf76;
+    --mint: #88fbe2;
+    --dim: #b8b8d8;
+    --line: #424365;
+    --surface: #202241;
+    font: 500 16px/1.45 system-ui, sans-serif;
+    color: var(--cream);
+    background: #090c1e;
+}
+body {
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    padding: max(14px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right))
+             max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+    display: grid;
+    place-items: center;
+    grid-template-columns: minmax(0, 1fr);
+    background:
+        radial-gradient(ellipse at 50% 15%, #55346855, transparent 75%),
+        linear-gradient(#161534, #0b1026 75%, #0a0d20);
+}
+body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    opacity: .6;
+    background:
+        radial-gradient(1px 1px at 13px 47px, #b4b1eb, transparent) 0 0 / 149px 173px,
+        radial-gradient(1.3px 1.3px at 84px 54px, #fff4cf, transparent) 0 0 / 327px 191px,
+        radial-gradient(1px 1px at 88px 12px, #b997c6, transparent) 0 0 / 81px 93px;
+}
+main {
+    position: relative;
+    width: min(100%, 1152px, max(620px, (100dvh - 250px) * 16 / 9));
+    min-width: 0;
+}
+header, .actions, #timeline, #steer, #tools, .choices { display: flex; align-items: center; gap: 10px }
+header { gap: 4px; margin-bottom: 14px }
+h1 { margin: 0 auto 0 0; line-height: 0 }
+.wordmark { width: 192px; height: 48px; color: var(--gold); filter: drop-shadow(0 3px #824463) }
+.icons, .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(100%) }
+.divider { width: 1px; height: 20px; background: var(--line); margin: 0 9px }
+button {
+    display: inline-flex;
+    justify-content: center;
+    align-items: center;
+    gap: 9px;
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 15px;
+    font: inherit;
+    font-size: 15px;
+    font-weight: 650;
+    white-space: nowrap;
+    color: #ecebff;
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: 9px;
+    box-shadow: inset 0 1px #ffffff08, 0 2px 0 #080a19;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-tap-highlight-color: transparent;
+    touch-action: manipulation;
+}
+button svg {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    stroke: currentColor;
+    stroke-width: 2;
+    fill: none;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    pointer-events: none;
+}
+.flip { transform: rotate(180deg) }
+header button, #timeline button, #closeGuide {
+    background: transparent;
+    color: #d4d3ed;
+    border-color: transparent;
+    box-shadow: none;
+    padding: 0 10px;
+}
+button:disabled { opacity: .42; cursor: default }
+button[aria-pressed="true"], button.held { background: #1b3e50; border-color: #508e99; color: var(--mint) }
+button.gold {
+    color: #381f39;
+    background: var(--gold);
+    border-color: #ffec98;
+    box-shadow: inset 0 1px #fff3bd, 0 3px 0 #be7642;
+}
+@media (hover: hover) {
+    button:enabled:hover { background: #373862; color: white; border-color: #69688b }
+    button.gold:hover { background: #ffe994; color: #381f39; border-color: #fff6ba }
+}
+button:enabled:active, button.held { transform: translateY(1px); box-shadow: none }
+:focus-visible { outline: 3px solid var(--mint); outline-offset: 3px }
+.screen {
+    overflow: hidden;
+    border-radius: 10px;
+    background: #10152d;
+    box-shadow: 0 0 0 1px #7c6698, 0 0 0 5px #171630, 0 2px 0 6px #363553, 0 16px 35px #06061680;
+}
+canvas { display: block; width: 100%; height: auto; image-rendering: pixelated }
+section { margin-top: 26px; min-height: 129px }
+#primary { min-width: 130px; padding: 0 20px }
+#goal, #steer, #watching, #tools { margin: 0 0 0 auto }
+#goal, #watching { font-size: 15px; color: #d0cfe4 }
+#watching { color: var(--mint) }
+#steer button { touch-action: none; min-width: 105px; -webkit-touch-callout: none }
+#again { padding: 0 }
+#timeline { margin-top: 10px; font: 600 14px/1.2 ui-monospace, monospace; gap: 8px }
+#cursor {
+    flex: 1;
+    min-width: 0;
+    height: 36px;
+    margin: 0;
+    accent-color: var(--mint);
+    cursor: ew-resize;
+    touch-action: pan-y;
+}
+#time { color: var(--mint); white-space: nowrap }
+#hint { color: var(--dim); margin: 15px 0 0; font-size: 14px }
+#timeline:not([hidden]) + #hint { margin-top: 5px }
+#message {
+    position: fixed;
+    margin: 0;
+    bottom: max(16px, env(safe-area-inset-bottom));
+    max-width: calc(100vw - 32px);
+    background: #392345;
+    color: #ffdfdb;
+    padding: 12px 18px;
+    border: 1px solid #af7195;
+    border-radius: 10px;
+    box-shadow: 0 2px 20px #090a19;
+    pointer-events: none;
+}
+dialog {
+    width: min(420px, calc(100vw - 30px));
+    max-height: 88dvh;
+    border: 1px solid #575176;
+    border-radius: 16px;
+    padding: 24px;
+    color: #deddf2;
+    background: #191a36;
+    line-height: 1.55;
+    font-size: 15px;
+    overscroll-behavior: contain;
+}
+dialog::backdrop { background: #07091fbb }
+#closeGuide { position: absolute; top: 12px; right: 12px }
+h2 { font-size: 20px; margin: 0; color: var(--gold) }
+.choices { justify-content: end; margin-top: 24px }
+dl { display: grid; grid-template-columns: auto 1fr; gap: 8px 14px; margin: 20px 0 }
+dt { color: var(--mint); font-weight: 700 }
+dd { margin: 0 }
+small { color: var(--dim) }
+
+@media (max-width: 760px) {
+    .wordmark { width: 144px; height: 36px }
+    header { margin-bottom: 12px; gap: 0 }
+    .divider { margin: 0 5px }
+    .actions, #steer, #tools { gap: 8px }
+    .actions { flex-wrap: wrap }
+    #goal, #hint { font-size: 14px }
+    #goal { width: 100%; margin-top: 10px }
+    #primary { min-width: 112px; padding: 0 12px }
+    #steer button { min-width: 78px }
+    button { font-size: 14px; gap: 6px; padding: 0 10px }
+    #boxes span { display: none }
+    #time { font-size: 13px }
+    #timeline { gap: 4px }
+}
+@media (max-width: 530px) {
+    section { min-height: 232px }
+    header button span { display: none }
+    .divider { display: none }
+    .wordmark { width: 128px; height: 32px }
+    header button { padding: 0 }
+    header { margin-inline: -4px }
+    #primary { flex: 1 }
+    #steer { width: 100%; margin-top: 8px }
+    #steer button { flex: 1; min-height: 60px; font-size: 16px }
+    #tools { flex: 1; justify-content: end }
+    #boxes span { display: inline }
+    #watch { flex-grow: 1 }
+    #hint { margin-top: 12px }
+    #timeline { flex-wrap: wrap }
+    #time { width: 100%; text-align: center; margin-bottom: 5px }
+}
+@media (max-width: 365px) {
+    body { padding-inline: 12px }
+    header button { min-width: 39px }
+    .wordmark { width: 112px; height: 28px }
+    #primary { min-width: 96px }
+    #boxes span { display: none }
+}
+@media (max-height: 605px) and (orientation: landscape) {
+    body { padding-block: 8px }
+    main {
+        width: min(100%, max(480px, (100dvh - 64px) * 16 / 9 + 156px));
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 142px;
+        column-gap: 18px;
+        align-items: center;
+    }
+    header { grid-column: 1/-1; margin-bottom: 6px }
+    .wordmark { width: 128px; height: 32px }
+    section { margin: 0; min-width: 0; min-height: 0 }
+    .actions { gap: 6px; flex-wrap: wrap }
+    .actions > button, #steer, #tools { width: 100%; margin: 0; gap: 5px }
+    #tools > button, #steer > button { flex: 1; min-width: 0; padding: 0 }
+    .actions > button { min-width: 0; flex: auto }
+    #watching, #goal { font-size: 13px; margin-top: 6px }
+    #steer { flex-direction: column; margin-top: 2px }
+    #steer button { min-height: 48px; width: 100% }
+    #hint, #boxes span { display: none }
+    #time { order: 3; width: 100%; text-align: center; font-size: 12px; margin: 0 }
+    #timeline { margin-top: 3px; justify-content: center; flex-wrap: wrap; gap: 0 }
+    #cursor { order: -1; flex: 0 0 100%; height: 26px }
+    #timeline button { height: 36px; min-height: 36px }
+    .actions #rew, .actions #swap { width: auto; flex: 1; padding: 0 7px; font-size: 13px }
+    .actions #swap svg, .actions #rew svg { display: none }
+    .actions #swap { order: 1 }
+    .actions #watch { order: 2; padding: 0 6px }
+    #goal { order: 3 }
+    .actions #tools { order: 3 }
+    #tools { flex: 0 0 100% }
+}
+@media (max-height: 355px) and (orientation: landscape) {
+    .actions button { min-height: 35px }
+    .actions { gap: 4px }
+}

@@ -24,8 +24,9 @@ class Scaffold(unittest.TestCase):
             for source in (root / package).glob("*.blood"):
                 if not source.name.endswith("_tests.blood"):
                     self.assertIn(source.relative_to(root).as_posix(), sources)
-        for source in (root / "starter").glob("*/*.blood"):
-            self.assertIn(source.relative_to(root).as_posix(), sources)
+        for source in (root / "starter").glob("*/*"):
+            if source.suffix in {".blood", ".html", ".css", ".mjs", ".py"}:
+                self.assertIn(source.relative_to(root).as_posix(), sources)
 
     def test_invalid_manifest_preserves_binary(self):
         folder = self.cwd / "scaffold"
