@@ -1,0 +1,76 @@
+namespace framewake
+
+@derive(Copy, Eq)
+priv enum ReplayField { Position, Score }
+
+test "comparison rejects gaps repeats and excess without changing the prefix" {
+    let .Some(scan) = ReplayComparison.new<ReplayField>(4, 2) else { assert false; return }
+    assert scan.common_through() == 2
+    assert !scan.observe(1, .Some(.Score)) && scan.report() is .None
+    assert scan.observe(0, .None)
+    assert !scan.observe(0, .Some(.Score)) && !scan.observe(2, .Some(.Score))
+    let .Some(prefix) = scan.report() else { assert false; return }
+    assert prefix.compared_through == 0 && prefix.common_through == 2
+    assert prefix.unmatched_a == 2 && prefix.unmatched_b == 0 && prefix.differences is .None
+    assert scan.observe(1, .Some(.Position))
+    assert !scan.observe(1, .Some(.Score))
+    assert scan.observe(2, .None)
+    assert !scan.observe(3, .Some(.Score))
+    let .Some(report) = scan.report() else { assert false; return }
+    let .Some(d) = report.differences else { assert false; return }
+    assert report.compared_through == 2 && d.first == 1 && d.field == .Position
+    assert d.last == 1 && d.count == 1 && prefix.differences is .None
+}
+
+test "comparison includes the initial state and can stop before either recording ends" {
+    let .Some(empty) = ReplayComparison.new<u8>(0, 0) else { assert false; return }
+    assert empty.report() is .None && empty.observe(0, .None)
+    let .Some(equal) = empty.report() else { assert false; return }
+    assert equal.common_through == 0 && equal.compared_through == 0 && equal.differences is .None
+    let .Some(scan) = ReplayComparison.new<u8>(3, 8) else { assert false; return }
+    assert scan.observe(0, .Some(7))
+    let .Some(report) = scan.report() else { assert false; return }
+    let .Some(d) = report.differences else { assert false; return }
+    assert report.compared_through == 0 && report.common_through == 3
+    assert report.unmatched_a == 0 && report.unmatched_b == 5
+    assert d.first == 0 && d.field == 7 && d.last == 0 && d.count == 1
+}
+
+test "only the shared inclusive range needs a representable boundary count" {
+    let limit = std.u64.MAX
+    assert ReplayComparison.new<u8>(limit, limit) is .None
+    let .Some(short) = ReplayComparison.new<u8>(0, limit) else { assert false; return }
+    assert short.observe(0, .None) && !short.observe(limit, .Some(1))
+    let .Some(report) = short.report() else { assert false; return }
+    assert report.unmatched_b == limit && report.unmatched_a == 0
+    let .Some(scan) = ReplayComparison.new<u8>(limit, limit - 1) else { assert false; return }
+    // Seed the last step of an all-different prefix without iterating 2^64 times.
+    scan.next = limit - 1
+    scan.summary.compared_through = limit - 2
+    scan.summary.differences = .Some(ReplayDifferences {
+        first: 0, field: 3, last: limit - 2, count: limit - 1
+    })
+    assert scan.observe(limit - 1, .Some(4))
+    assert !scan.observe(limit, .Some(5)) && !scan.observe(0, .None)
+    let .Some(full) = scan.report() else { assert false; return }
+    let .Some(d) = full.differences else { assert false; return }
+    assert full.compared_through == limit - 1 && full.unmatched_a == 1
+    assert d.count == limit && d.last == limit - 1 && d.field == 3
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn compare_stream() -> bool {
+    let .Some(scan) = ReplayComparison.new<ReplayField>(512, 512) else { return false }
+    for i in 0u64..=512 {
+        let field: Option<ReplayField> = if i == 1 { .Some(.Score) }
+            else if i == 2 || i == 511 { .Some(.Position) } else { .None }
+        if !scan.observe(i, field) { return false }
+    }
+    let .Some(report) = scan.report() else { return false }
+    let .Some(d) = report.differences else { return false }
+    report.compared_through == 512 && d.first == 1 && d.field == .Score && d.last == 511 && d.count == 3
+}
+
+test "comparison retains separate differences after reconvergence without allocation" {
+    assert compare_stream()
+}

@@ -1,0 +1,68 @@
+namespace framewake
+
+/// The first field is selected by the game. Count boundaries, even when
+/// several fields differ or the recordings later agree again.
+@derive(Copy)
+pub struct ReplayDifferences<T: Copy> {
+    pub first: u64
+    pub field: T
+    pub last: u64
+    pub count: u64
+}
+
+@derive(Copy)
+pub struct ReplayReport<T: Copy> {
+    pub common_through: u64
+    pub compared_through: u64
+    pub unmatched_a: u64
+    pub unmatched_b: u64
+    pub differences: Option<ReplayDifferences<T>>
+}
+
+/// Accumulate observations from boundary zero without storing either run.
+@derive(Copy)
+pub struct ReplayComparison<T: Copy> {
+    priv next: u64 = 0
+    priv summary: ReplayReport<T>
+}
+
+pub fn ReplayComparison.new<T: Copy>(end_a: u64, end_b: u64) -> Option<ReplayComparison<T>> {
+    let common = std.num.min(end_a, end_b)
+    // The inclusive prefix must fit both the cursor and the difference count.
+    if common == std.u64.MAX { return .None }
+    .Some(ReplayComparison { summary: ReplayReport {
+        common_through: common, compared_through: 0
+        unmatched_a: end_a - common, unmatched_b: end_b - common, differences: .None
+    } })
+}
+
+pub fn ReplayComparison.common_through<T: Copy>(c: ReplayComparison<T>) -> u64 {
+    c.summary.common_through
+}
+
+/// Supply None for an equal state. A rejected observation changes nothing.
+pub fn ReplayComparison.observe<T: Copy>(mut c: ReplayComparison<T>, boundary: u64, move field: Option<T>) -> bool {
+    if boundary != c.next || boundary > c.summary.common_through { return false }
+    if field is .Some(value) {
+        if c.summary.differences is .Some(previous) {
+            let d = previous
+            d.last = boundary
+            d.count += 1
+            c.summary.differences = .Some(d)
+        } else {
+            c.summary.differences = .Some(ReplayDifferences {
+                first: boundary, field: value, last: boundary, count: 1
+            })
+        }
+    }
+    c.summary.compared_through = boundary
+    c.next += 1
+    true
+}
+
+/// Differences cover only zero through compared_through. Tails are measured
+/// from common_through, independent of where the caller stopped.
+pub fn ReplayComparison.report<T: Copy>(c: ReplayComparison<T>) -> Option<ReplayReport<T>> {
+    if c.next == 0 { return .None }
+    .Some(c.summary)
+}
