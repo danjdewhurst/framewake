@@ -21,9 +21,13 @@ const report = game.explain(bytes, 11)
 ```
 
 Turn 11 is the twelfth order. It takes the skiff from boundary 11 to 12.
-The CLI requires decimal digits. JavaScript requires an integer number.
-Both validate the entire voyage, including later orders, before returning
-a report. Neither query selects a board or edits the recording.
+Logbook accepts an unsigned decimal turn that fits in a `u64`.
+JavaScript checks the argument first and requires an integer number from
+0 to 511. For example, `game.explain(bytes, 512)` throws a range error
+without reading the file. For an accepted argument, both interfaces
+validate the entire voyage, including later orders, before reporting a
+missing order or returning a result. Neither query selects a board or
+edits the recording.
 
 ### Report version 1
 
