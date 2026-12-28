@@ -1,0 +1,155 @@
+namespace framewake
+
+test "movement run validates the initial body and rules even with no ticks" {
+    let size = xy(1, 1)
+    let start = Vec2 {}
+    let .Some(map) = TileMap.new(1, 2, size, start, 0) else { assert false; return }
+    assert map.set(xy(0, 1), Tile { solid: true })
+    let rules = Movement { speed: 0, gravity: 0, jump_speed: 1 }
+    let .Some(run) = MovementRun.record(map, start, size, rules, []) else { assert false; return }
+    let .Some(control) = Controller.start_tiles(start, size, map) else { assert false; return }
+    assert run.inputs().len == 0 && run.traces().len == 0 && run.poses().len == 1
+    assert run.poses()[0] == MovementPose { at: start, control } && control.motion.grounded
+    assert MovementRun.record(map, xy(0, 1), size, rules, []) is .None
+    assert MovementRun.record(map, start, xy(0, 1), rules, []) is .None
+    for bad in [Movement { speed: -1, ..rules }, Movement { gravity: -1, ..rules },
+                Movement { jump_speed: 0, ..rules }] {
+        assert MovementRun.record(map, start, size, bad, []) is .None
+        assert MovementRun.record(map, start, size, bad, [Buttons {}]) is .None
+    }
+}
+
+test "movement run carries rising ledge contacts and consumes a buffered jump on landing" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(1, 7, size, Vec2 {}, 0) else { assert false; return }
+    for y in [3i32, 6] { assert map.set(xy(0, y), Tile { ledge: true }) }
+    let rules = Movement { speed: 1, gravity: 2, jump_speed: 3, buffer: 1 }
+    let press = Buttons { jump: true }
+    let inputs = [press, Buttons {}, press, Buttons {}]
+    let .Some(run) = MovementRun.record(map, xy(0, 5), size, rules, inputs) else { assert false; return }
+    let poses = run.poses()
+    let traces = run.traces()
+    assert poses.len == 5 && traces.len == 4
+    assert poses[1].at == xy(0, 2) && !poses[1].control.motion.grounded
+    assert poses[3].at == poses[1].at && poses[3].control.motion.grounded
+    assert poses[3].control.pending == 1 && traces[2].jump == .None
+    assert traces[3].jump == .Buffer && poses[4].at == xy(0, -1)
+    for i in 0u64..inputs.len() {
+        let before = poses[i]
+        assert before.control.trace_tiles(before.at, size, map, rules, inputs[i]) == .Some(traces[i])
+        assert before.control.resolve_tiles(before.at, size, map, rules, inputs[i]) == .Some(traces[i].next)
+        assert poses[i + 1].control == traces[i].next
+        assert poses[i + 1].at == before.at.plus(traces[i].next.motion.velocity)
+    }
+}
+
+test "movement run preserves a grace jump and resamples support after source edits" {
+    let size = xy(1, 1)
+    let start = Vec2 {}
+    let .Some(map) = TileMap.new(1, 2, size, start, 0) else { assert false; return }
+    let floor = xy(0, 1)
+    assert map.set(floor, Tile { solid: true })
+    let rules = Movement { speed: 1, gravity: 1, jump_speed: 3, grace: 1 }
+    let inputs = [Buttons { right: true }, Buttons { jump: true }]
+    let .Some(run) = MovementRun.record(map, start, size, rules, inputs) else { assert false; return }
+    let .Some(again) = MovementRun.record(map, start, size, rules, inputs) else { assert false; return }
+    assert run == again
+    inputs[1] = Buttons { left: true, right: true, jump: true }
+    let .Some(same_motion) = MovementRun.record(map, start, size, rules, inputs) else { assert false; return }
+    assert same_motion.poses()[2] == run.poses()[2] && same_motion != run
+    assert !run.inputs()[1].left && same_motion.inputs()[1].left
+    assert map.set(floor, Tile {})
+    inputs[1].jump = false
+    let .Some(edited) = MovementRun.record(map, start, size, rules, inputs) else { assert false; return }
+    assert run != edited && run.inputs()[1].jump && !edited.inputs()[1].jump
+    assert run.poses()[0].control.motion.grounded && !edited.poses()[0].control.motion.grounded
+    assert run.traces()[0].walked_off && run.poses()[1].control.grace == 1
+    assert run.traces()[1].support == .Grace && run.traces()[1].jump == .Press
+    assert run.poses()[2].at == xy(1, -2) && edited.poses()[2].at == xy(1, 3)
+}
+
+test "movement run accepts exactly 36000 ticks and rejects one more" {
+    let size = xy(1, 1)
+    let start = Vec2 {}
+    let .Some(map) = TileMap.new(1, 1, size, start, 0) else { assert false; return }
+    let rules = Movement { speed: 1, gravity: 0, jump_speed: 1 }
+    let inputs = Vec.filled(36000, Buttons { right: true })
+    let .Some(run) = MovementRun.record(map, start, size, rules, inputs) else { assert false; return }
+    assert run.inputs().len == 36000 && run.traces().len == 36000 && run.poses().len == 36001
+    assert run.poses()[36000].at == xy(36000, 0)
+    inputs.push(Buttons {})
+    assert MovementRun.record(map, start, size, rules, inputs) is .None
+}
+
+test "movement comparison catches a detour before the paths meet and leaves the tail unmatched" {
+    let size = xy(1, 1)
+    let .Some(grid) = TileMap.new(1, 1, size, Vec2 {}, 0) else { assert false; return }
+    let rules = Movement { speed: 1, gravity: 0, jump_speed: 1 }
+    let right = Buttons { right: true }
+    let left = Buttons { left: true }
+    let idle = Buttons {}
+    let .Some(a) = MovementRun.record(grid, Vec2 {}, size, rules, [right, left, idle, idle]) else { assert false; return }
+    let .Some(b) = MovementRun.record(grid, Vec2 {}, size, rules, [idle, idle, idle]) else { assert false; return }
+    let report = a.compare(b)
+    assert report.compared_through == 3 && report.common_through == 3
+    assert report.unmatched_a == 1 && report.unmatched_b == 0
+    let .Some(d) = report.differences else { assert false; return }
+    assert d.first == 1 && d.field == .PositionX && d.last == 2 && d.count == 2
+    assert a.poses()[2].difference(b.poses()[2]) == .Some(.VelocityX)
+    assert a.poses()[3] == b.poses()[3]
+    let both = Buttons { left: true, right: true }
+    let .Some(c) = MovementRun.record(grid, Vec2 {}, size, rules, [both, both, both]) else { assert false; return }
+    assert c != b && b.compare(c).differences is .None
+    let .Some(empty) = MovementRun.record(grid, Vec2 {}, size, rules, []) else { assert false; return }
+    let prefix = empty.compare(a)
+    assert prefix.compared_through == 0 && prefix.unmatched_b == 4 && prefix.differences is .None
+}
+
+test "movement comparison reports contact at spawn and counters before the next jump" {
+    let size = xy(1, 1)
+    let start = Vec2 {}
+    let .Some(map) = TileMap.new(1, 1, size, xy(0, 1), 0) else { assert false; return }
+    let rules = Movement { speed: 1, gravity: 1, jump_speed: 2 }
+    let .Some(air) = MovementRun.record(map, start, size, rules, []) else { assert false; return }
+    let press = [Buttons { jump: true }]
+    let .Some(a) = MovementRun.record(map, start, size, rules, press) else { assert false; return }
+    let .Some(b) = MovementRun.record(map, start, size, Movement { buffer: 1, ..rules }, press)
+        else { assert false; return }
+    let .Some(buffer) = a.compare(b).differences else { assert false; return }
+    assert buffer.first == 1 && buffer.field == .Pending && buffer.count == 1
+    assert map.set(start, Tile { ledge: true })
+    let right = [Buttons { right: true }]
+    let .Some(c) = MovementRun.record(map, start, size, rules, right) else { assert false; return }
+    let .Some(d) = MovementRun.record(map, start, size, Movement { grace: 1, ..rules }, right)
+        else { assert false; return }
+    let .Some(contact) = air.compare(c).differences else { assert false; return }
+    assert contact.first == 0 && contact.last == 0 && contact.field == .Grounded
+    let .Some(grace) = c.compare(d).differences else { assert false; return }
+    assert grace.first == 1 && grace.field == .Grace
+}
+
+test "movement differences prefer position then velocity then contact and jump state" {
+    let a = MovementPose { at: Vec2 {}, control: Controller { motion: PlatformMotion { velocity: Vec2 {} } } }
+    let b = a
+    assert a.difference(b) is .None
+    b.control.pending = 1
+    assert a.difference(b) == .Some(.Pending)
+    b.control.grace = 2
+    assert a.difference(b) == .Some(.Grace)
+    b.control.jumped = true
+    assert a.difference(b) == .Some(.Jumped)
+    b.control.motion.wall = true
+    assert a.difference(b) == .Some(.Wall)
+    b.control.motion.ceiling = true
+    assert a.difference(b) == .Some(.Ceiling)
+    b.control.motion.grounded = true
+    assert a.difference(b) == .Some(.Grounded)
+    b.control.motion.velocity.y = 3
+    assert a.difference(b) == .Some(.VelocityY)
+    b.control.motion.velocity.x = 4
+    assert a.difference(b) == .Some(.VelocityX)
+    b.at.y = 5
+    assert a.difference(b) == .Some(.PositionY)
+    b.at.x = 6
+    assert a.difference(b) == .Some(.PositionX)
+}

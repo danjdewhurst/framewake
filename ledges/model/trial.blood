@@ -1,18 +1,9 @@
 namespace ledgetrial
 
-@derive(Copy, Eq)
-pub struct Pose { pub at: framewake.Vec2, pub control: framewake.Controller }
-
-pub struct Run {
-    pub poses: Vec<Pose>
-    traces: Vec<framewake.MovementTrace>
-}
-
 pub struct Experiment {
-    pub original: Run
-    pub trial: Run
+    pub original: framewake.MovementRun
+    pub trial: framewake.MovementRun
     pub first_difference: Option<u64>
-    inputs: Vec<framewake.Buttons>
     floor: Vec<framewake.Solid>
     size: framewake.Vec2
     ledge: framewake.Ledge
@@ -59,29 +50,10 @@ priv fn paint(grid: framewake.TileMap, ledge: framewake.Ledge) -> Option<framewa
     .Some(move history)
 }
 
-priv fn replay(size: framewake.Vec2, grid: framewake.TileMap, inputs: [framewake.Buttons]) -> Option<Run> {
-    let start = xy(8, 10)
+priv fn replay(size: framewake.Vec2, grid: framewake.TileMap,
+               inputs: [framewake.Buttons]) -> Option<framewake.MovementRun> {
     let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 3 }
-    let world = framewake.World.new(1)
-    let runner = world.spawn(start, .Some(framewake.Vec2 {}))?
-    let control = framewake.Controller.start_tiles(start, size, grid)?
-    let poses: Vec<Pose> = Vec.with_capacity(inputs.len() + 1)
-    let traces: Vec<framewake.MovementTrace> = Vec.with_capacity(inputs.len())
-    poses.push(Pose { at: start, control })
-    for buttons in inputs {
-        let at = world.position(runner)?
-        let next = control.resolve_tiles(at, size, grid, rules, buttons)?
-        let trace = control.trace_tiles(at, size, grid, rules, buttons)?
-        if trace.next != next || (trace.jump == .Press) != next.jumped { return .None }
-        if !world.set_velocity(runner, .Some(next.motion.velocity)) { return .None }
-        world.step()
-        let after = world.position(runner)?
-        if after != at.plus(trace.next.motion.velocity) { return .None }
-        control = next
-        poses.push(Pose { at: after, control })
-        traces.push(trace)
-    }
-    .Some(Run { poses: move poses, traces: move traces })
+    framewake.MovementRun.record(grid, xy(8, 10), size, rules, inputs)
 }
 
 /// Export the trial as collision-only terrain without running the controller.
@@ -107,15 +79,10 @@ pub fn experiment(width: i32, press: u64) -> Option<Experiment> {
     let original = replay(size, grid, inputs)?
     let trial = replay(size, history.map(), inputs)?
     let first_difference: Option<u64> = .None
-    for i in 0u64..trial.poses.len() {
-        if original.poses[i] != trial.poses[i] {
-            first_difference = .Some(i)
-            break
-        }
-    }
+    if original.compare(trial).differences is .Some(diff) { first_difference = .Some(diff.first) }
     .Some(Experiment {
         original: move original, trial: move trial, first_difference
-        inputs: move inputs, floor: move floor, size, ledge, history: move history
+        floor: move floor, size, ledge, history: move history
     })
 }
 
@@ -128,6 +95,6 @@ pub fn Experiment.terrain(e: Experiment) -> Vec<u8> {
 pub fn Experiment.verify(e: Experiment) -> bool {
     let bytes = e.terrain()
     let .Some(grid) = framewake.TileMap.deserialize(bytes) else { return false }
-    let .Some(again) = replay(e.size, grid, e.inputs) else { return false }
-    again.poses == e.trial.poses && again.traces == e.trial.traces
+    let .Some(again) = replay(e.size, grid, e.original.inputs()) else { return false }
+    again == e.trial
 }

@@ -25,8 +25,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     }
     let .Some(run) = ledgetrial.experiment(28, 12) else { return 1 }
     if !run.verify() { return 1 }
-    let original = run.original.poses[..]
-    let trial = run.trial.poses[..]
+    let original = run.original.poses()
+    let trial = run.trial.poses()
     let .Some(first) = run.first_difference else { return 1 }
 
     // The runner's feet rise from y=13 to y=11 through the ledge at y=12.

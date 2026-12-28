@@ -1,27 +1,11 @@
 namespace flight.terrain
 
-@derive(Copy, Eq)
-priv struct Pose { at: framewake.Vec2, control: framewake.Controller }
-
 // Rebuild from the start so an edit cannot leave stale contacts on the body.
-priv fn replay(map: framewake.TileMap, inputs: [framewake.Buttons]) -> Option<Vec<Pose>> {
+priv fn replay(map: framewake.TileMap, inputs: [framewake.Buttons]) -> Option<framewake.MovementRun> {
     let size = framewake.Vec2 { x: 4, y: 6 }
     let start = framewake.Vec2 { x: 8, y: 10 }
     let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 3 }
-    let world = framewake.World.new(1)
-    let runner = world.spawn(start, .Some(framewake.Vec2 {}))?
-    let control = framewake.Controller.start_tiles(start, size, map)?
-    let poses: Vec<Pose> = Vec.with_capacity(inputs.len() + 1)
-    poses.push(Pose { at: start, control })
-    for buttons in inputs {
-        let at = world.position(runner)?
-        let next = control.resolve_tiles(at, size, map, rules, buttons)?
-        if !world.set_velocity(runner, .Some(next.motion.velocity)) { return .None }
-        world.step()
-        control = next
-        poses.push(Pose { at: world.position(runner)?, control })
-    }
-    .Some(move poses)
+    framewake.MovementRun.record(map, start, size, rules, inputs)
 }
 
 pub fn main() -> u8 {
@@ -47,15 +31,17 @@ pub fn main() -> u8 {
     let .Some(again) = replay(saved, inputs) else { return 1 }
     if again != after || map.serialize() != original { return 1 }
 
-    let first = 0u64
-    while first < before.len() && before[first] == after[first] { first += 1 }
-    if first != 12 || before[first].control.motion.grounded || !after[first].control.motion.grounded ||
-       before[13].control.jumped || !after[13].control.jumped || !after[20].control.motion.grounded ||
-       before[20].at.y != 55 || after[20].at.y != 10 { return 1 }
+    let .Some(diff) = before.compare(after).differences else { return 1 }
+    let first = diff.first
+    let original_poses = before.poses()
+    let trial_poses = after.poses()
+    if first != 12 || original_poses[first].control.motion.grounded || !trial_poses[first].control.motion.grounded ||
+       original_poses[13].control.jumped || !trial_poses[13].control.jumped || !trial_poses[20].control.motion.grounded ||
+       original_poses[20].at.y != 55 || trial_poses[20].at.y != 10 { return 1 }
     provide { std.sys.SystemStdio } {
         std.sys.Stdio.write_out("Boundary $first | original lost support | trial grounded\n") ?? return 2
         std.sys.Stdio.write_out("Tick 12 | same jump press | only the trial jumped\n") ?? return 2
-        std.sys.Stdio.write_out("Boundary 20 | original y=${before[20].at.y} | trial y=${after[20].at.y}\n") ?? return 2
+        std.sys.Stdio.write_out("Boundary 20 | original y=${original_poses[20].at.y} | trial y=${trial_poses[20].at.y}\n") ?? return 2
         std.sys.Stdio.write_out("Undo and redo matched all 21 boundaries\n") ?? return 2
     }
     0

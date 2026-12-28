@@ -76,8 +76,12 @@ pub fn Controller.start_tiles(position: Vec2, size: Vec2, map: TileMap) -> Optio
 @derive(Copy)
 priv struct MoveRequest { velocity: Vec2, jump: bool }
 
+priv fn valid_movement(rules: Movement) -> bool {
+    rules.speed >= 0 && rules.jump_speed > 0 && rules.gravity >= 0
+}
+
 priv fn Controller.request(c: Controller, rules: Movement, buttons: Buttons) -> Option<MoveRequest> {
-    if rules.speed < 0 || rules.jump_speed <= 0 || rules.gravity < 0 { return .None }
+    if !valid_movement(rules) { return .None }
     let dx = if buttons.left == buttons.right { 0 } else if buttons.left { -rules.speed } else { rules.speed }
     let jump = (buttons.jump || c.pending > 0) && (c.motion.grounded || c.grace > 0)
     // Displacement into a surface is not momentum for the next tick.

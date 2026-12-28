@@ -48,6 +48,45 @@ test "a press on the last grace tick" {
 }
 ```
 
+## Compare two runs on a tile map
+
+Use [`MovementRun`](../engine/movement_run.blood) for an offline
+experiment with one body. Pass the starting position, size, rules and
+buttons for each tick. Change a rule or fork the map for B. Both runs
+start at rest and sample ground contact on their own terrain.
+
+```blood
+let .Some(a) = framewake.MovementRun.record(map, start, size, rules, inputs)
+    else { return 1 }
+let trial = framewake.Movement { grace: 1, ..rules }
+let .Some(b) = framewake.MovementRun.record(map, start, size, trial, a.inputs())
+    else { return 1 }
+let report = a.compare(b)
+if report.differences is .Some(diff) {
+    let left = a.poses()[diff.first]
+    let right = b.poses()[diff.first]
+    assert left.difference(right) == .Some(diff.field)
+}
+```
+
+Each run owns the input samples, poses and movement traces. Changing
+the caller’s map or controls leaves the recorded steps intact. To
+repeat the experiment later, also keep the map, body size and rules.
+
+- `record` accepts 0 to 36,000 ticks. It rejects a larger tape, an
+  invalid body, a spawn inside a solid or invalid movement settings.
+  Even an empty run has a spawn pose.
+- `inputs()[i]` and `traces()[i]` take the body from `poses()[i]` to
+  `poses()[i+1]`. The last pose has no outgoing tick.
+- `compare` checks every shared boundary, including the spawn. The first
+  difference uses position X and Y first, then velocity X and Y,
+  ground, ceiling, wall, jump, grace and pending jump. The
+  [report](compare.md) counts differing boundaries and unmatched tails
+  separately. Run equality also checks the inputs and traces.
+- A matching final position can hide an earlier difference. In the
+  [terrain example](../example/terrain.blood), the game undoes the stroke
+  and compares the entire restored run before applying the edit again.
+
 ## Jump through a ledge
 
 Run `blood run flight.ledges.main --release` from the repository root.
@@ -71,7 +110,9 @@ same ledge slice immediately after the solids in each call.
 - Use `Controller.start_with_ledges` to start at rest.
 - Use `resolve_with_ledges` to advance the controller, or
   `trace_with_ledges` to inspect the same decision. Apply the result
-  once. The example calls both to check them against each other.
+  once. Ledge lab uses a tile map and takes its next
+  controller from `trace_tiles`. Tests check it against `resolve_tiles` and compare the
+  course with a separate list of ledges and solids.
 - For direct motion, use `platform_motion_with_ledges`. The original
   solid-list calls still work without ledges.
 
