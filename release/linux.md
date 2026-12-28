@@ -54,6 +54,23 @@ a third of a second. The cyan ghost tracks the original until it ends.
 Press X to swap flights. Use Left and Right to inspect single ticks.
 R restarts and clears both runs.
 
+**Try a movement rule.** The separate downloads `firefly.html` and
+`firefly-assist.json` work without a compiler. Open the HTML file, choose
+**Open** and select the JSON file. Both runs use the same buttons. The
+trial first rises at boundary 138. At boundary 144 the original hits
+a thorn. The trial is still flying when the recording ends.
+
+To reproduce the comparison, use the Firefly project created above.
+You also need Python 3.9 or later. Run these commands from that project
+with a fresh output name. Use only trusted projects and rules. Both
+temporary builds run with your permissions.
+
+```sh
+mkdir -p target
+python3 retry.py --save target/trial.json assist.blood.example &&
+    python3 retry.py --show target/trial.json
+```
+
 **Find the collision offline.** Tick 143 takes the flight from boundary
 143 to 144. The first two commands give the same JSON report.
 

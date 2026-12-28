@@ -25,6 +25,12 @@ export TMPDIR="$scratch/tmp"
 (umask 077; TMPDIR="$scratch" python3 release/build.py "$scratch/second")
 diff -r "$scratch/first" "$scratch/second"
 
+update_checksums() {
+    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html \
+        framewake-linux-x86_64.tar.gz firefly-assist.json > SHA256SUMS
+    sha256sum -c SHA256SUMS
+}
+
 # Disable each startup script separately while keeping valid checksums and Wasm.
 for page in crossing.html firefly.html windpost.html; do
     (
@@ -34,8 +40,7 @@ for page in crossing.html firefly.html windpost.html; do
             echo "Could not disable startup code in $page" >&2
             exit 1
         fi
-        sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html framewake-linux-x86_64.tar.gz > SHA256SUMS
-        sha256sum -c SHA256SUMS
+        update_checksums
     )
     if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
         echo "verification accepted a disabled startup script in $page" >&2
@@ -44,4 +49,15 @@ for page in crossing.html firefly.html windpost.html; do
     grep -Fx "Bundled page differs from the source build: $page" "$scratch/log"
     cp "$scratch/first/$page" "$scratch/second/"
 done
-echo "Repeated builds match. Verification rejected disabled startup code."
+# Extra whitespace preserves the replay but changes the native bytes.
+(
+    cd "$scratch/second"
+    echo >> firefly-assist.json
+    update_checksums
+)
+if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
+    echo "verification accepted modified Firefly evidence" >&2
+    exit 1
+fi
+grep -Fx "Firefly evidence differs from the native assist example" "$scratch/log"
+echo "Repeated builds match. Verification rejected disabled startup code and modified evidence."

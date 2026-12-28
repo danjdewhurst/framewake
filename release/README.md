@@ -7,8 +7,10 @@ Install the following tools in advance.
 - Blood 0.0.25 with its standard library and notices beside the compiler
 - Clang, LLVM LLD including `wasm-ld`, and Node.js on PATH
 
-Use a new output directory under an existing parent. The temporary directory
-must allow executables. Set `TMPDIR` if needed.
+Use a new output directory under an existing parent. Set `TMPDIR` to a
+filesystem that allows executables and hard links. Both the builder and
+verifier publish a temporary trial with a hard link to protect existing
+files. The final download directory only needs ordinary file creation.
 
 ```sh
 export BLOOD_THREADS=2
@@ -26,10 +28,16 @@ loader than glibc 2.34. The builder checks the stripped binaries' glibc
 version requirements with `readelf`. This check does not run an older loader.
 
 The output contains Studio (`framewake.html`), `crossing.html`, `tidewatch.html`,
-`firefly.html`, `windpost.html`, `framewake-linux-x86_64.tar.gz` and `SHA256SUMS`.
+`firefly.html`, `windpost.html`, `framewake-linux-x86_64.tar.gz`, the standalone
+`firefly-assist.json` and `SHA256SUMS`.
 Open the HTML files directly in a WebAssembly browser. See the
 [Linux quick start](linux.md) for the games and sample files. The builder
 creates no tag and publishes nothing.
+
+The builder saves the Firefly comparison with
+`python3 starter/retry.py --save target/firefly-assist.json starter/assist.blood.example`.
+It records the same neutral inputs on both sides. The assist starts at tick
+137 and avoids the loss at boundary 144.
 
 ## Verify the package
 
@@ -52,7 +60,9 @@ effect, starting on the tick that triggered it.
 The Firefly check compares the demo with `climb.json` and confirms the loss
 in `glide.json`. It verifies the first and last differences, count of
 changed boundaries and unmatched tail. It branches at tick 90 and checks
-that a failed import leaves both flights intact.
+that a failed import leaves both flights intact. It replays both traces in
+`firefly-assist.json` with the WebAssembly from `firefly.html`. The generated
+Firefly project must reproduce the comparison byte for byte.
 
 Studio must open the packaged `jump.fw.json` at boundary 38. Both recordings,
 including the inputs after the fall, must match the supplied JSON files.
@@ -99,6 +109,9 @@ libraries. Tar entries have fixed ownership, modes and order. Tar and gzip
 use the commit time. A different linker, compiler or compression library
 can change the output.
 
+The test sets its own `TMPDIR` under `target`. The filesystem there must
+support hard links and allow programs to run.
+
 ```sh
 release/test.sh
 ```
@@ -106,4 +119,5 @@ release/test.sh
 This test builds twice with different temporary paths and permissions.
 It disables the Crossing, Firefly and Windpost startup scripts one at a
 time in a temporary copy and updates the checksums. Verification must
-reject each changed page.
+reject each changed page. It must also reject a copy of the comparison
+with an extra newline and an updated checksum.
