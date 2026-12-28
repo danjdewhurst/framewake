@@ -1,0 +1,112 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#10151f">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Ledge lab · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="resetIcon" viewBox="0 0 24 24"><path d="M4 4v6h6 M4 10a8.5 8.5 0 1 1 2 8"/></symbol>
+    <symbol id="saveIcon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="nextIcon" viewBox="0 0 24 24"><path d="M6 5l9 7-9 7zM18 5v14"/></symbol>
+    <symbol id="playIcon" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4l13 8-13 8z"/></symbol>
+    <symbol id="pauseIcon" viewBox="0 0 24 24"><path stroke-width="5" d="M7 5v14M17 5v14"/></symbol>
+    <symbol id="boxesIcon" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M4 15v5h5M15 20h5v-5M9 9h6v6H9z"/></symbol>
+</svg>
+<p id="boot" role="status">Opening Ledge lab…</p>
+<main hidden>
+    <header>
+        <div class="brand">
+            <svg viewBox="0 0 44 32" aria-hidden="true">
+                <path d="m2 11 11-6 11 6v12l-11 6-11-6zM13 17v12M2 11l11 6 11-6" fill="none" stroke="#86566b" stroke-width="2"/>
+                <path d="m10 9 11-6 11 6v12l-11 6-11-6zM21 15v12M10 9l11 6 11-6" fill="#141b28" stroke="#ef7969" stroke-width="2"/>
+                <path fill="#ff9473" d="M17 7 29 0l12 7-12 7z"/><path fill="#f75f53" d="M17 7l12 7v14l-12-7z"/><path fill="#cd4555" d="M29 14l12-7v14l-12 7z"/>
+            </svg>
+            <span>Framewake</span><h1>Ledge lab</h1>
+        </div>
+        <div class="actions">
+            <button id="reset" aria-label="Reset experiment" title="Reset experiment"><svg aria-hidden="true"><use href="#resetIcon"/></svg><span>Reset</span></button>
+            <button id="save" aria-label="Save JSON report" title="Save JSON report"><svg aria-hidden="true"><use href="#saveIcon"/></svg><span>Save JSON</span></button>
+        </div>
+    </header>
+    <div class="lanes">
+        <section id="original" aria-label="Original, no ledge"></section>
+        <section id="trial" aria-label="Trial with a jump-through ledge"></section>
+    </div>
+    <template id="lane">
+        <div class="laneHead">
+            <h2><b></b><span></span></h2>
+            <span class="state"></span>
+        </div>
+        <canvas width="480" height="210" role="img"></canvas>
+        <dl>
+            <div><dt>Feet Y</dt><dd class="feet"></dd></div>
+            <div><dt>Overlap</dt><dd class="overlap"></dd></div>
+            <div><dt class="tick"></dt><dd class="decision"></dd></div>
+        </dl>
+    </template>
+    <p id="error" role="alert" hidden></p>
+    <section class="transport" aria-label="Playback">
+        <div class="player">
+            <button id="prev" aria-label="Previous boundary" title="Previous boundary"><svg aria-hidden="true"><use href="#nextIcon"/></svg></button>
+            <button id="play" aria-label="Play" title="Play"><svg aria-hidden="true"><use href="#playIcon"/></svg></button>
+            <button id="next" aria-label="Next boundary" title="Next boundary"><svg aria-hidden="true"><use href="#nextIcon"/></svg></button>
+        </div>
+        <div class="scrub">
+            <label for="boundary">Boundary <strong id="when"></strong> / 22</label>
+            <div class="track">
+                <input id="boundary" type="range" min="0" max="22" value="12" aria-describedby="finding">
+                <div id="marks" aria-hidden="true"></div>
+            </div>
+        </div>
+        <div class="jumps">
+            <button id="first">First change</button>
+            <button id="pressAt">Jump press</button>
+            <button id="boxes" aria-pressed="false" aria-label="Show hitboxes" title="Show hitboxes"><svg aria-hidden="true"><use href="#boxesIcon"/></svg><span>Hitboxes</span></button>
+        </div>
+    </section>
+    <div class="experiment">
+        <section class="controls" aria-label="Experiment settings">
+            <div>
+                <div class="setting"><label for="width">Ledge width</label><output for="width" id="widthValue"></output></div>
+                <input id="width" type="range" min="1" max="28" value="13">
+                <div class="presets">
+                    <button data-width="12">12 px</button><button data-width="13">13 px</button><button data-width="28">28 px</button>
+                </div>
+            </div>
+            <div>
+                <div class="setting"><label for="press">Second jump</label><output for="press" id="pressValue"></output></div>
+                <input id="press" type="range" min="7" max="18" value="12">
+                <div class="presets">
+                    <button data-press="11">Tick 11</button><button data-press="12">Tick 12</button><button data-press="13">Tick 13</button>
+                </div>
+            </div>
+        </section>
+        <section class="explanation" aria-label="Comparison">
+            <div id="finding" role="status" aria-atomic="true"><h2 id="result"></h2><p id="reason"></p></div>
+            <button id="inspect" aria-expanded="false" aria-controls="movement">Inspect movement</button>
+        </section>
+    </div>
+    <section id="movement" hidden aria-label="Movement before and after the selected boundary">
+        <template id="trace">
+            <table>
+                <caption></caption>
+                <thead><tr><th scope="col">Measure</th><th scope="col">A</th><th scope="col">B</th></tr></thead>
+                <tbody></tbody>
+            </table>
+        </template>
+        <div id="arrival"></div>
+        <div id="outgoing"></div>
+        <p>Coordinates increase right and down. The velocity at a boundary comes from the preceding tick. Overlap measures horizontal distance only. Look at feet Y and ground contact to check a landing.</p>
+    </section>
+    <footer>Both runners hold Right for 22 ticks and first jump at tick 6. Only B has the ledge.</footer>
+</main>
+<script type="application/octet-stream" id="module">@@WASM@@</script>
+<script type="module">@@SCRIPT@@</script>
+<script type="text/plain" id="notices">@@NOTICES@@</script>
+</body>
+</html>

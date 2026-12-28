@@ -121,16 +121,49 @@ for **both** runs. Changing the width leaves the original run intact.
   starting support, jump decision and requested and resolved movement
   to boundary *n + 1*. The last pose is boundary 22. There is no tick 22.
 
-For a native and WebAssembly comparison, build both targets and run
-the following test with Node.js 24. It checks all 336 combinations
-against the native JSON output, including the final newline.
+### Inspect the landing in Ledge lab
+
+Build the offline page from the repository root. Use Blood 0.0.25,
+LLVM’s `wasm-ld` and Node.js 24. If Blood cannot locate the linker,
+set `BLOOD_WASM_LD` to its full path.
 
 ```sh
 mkdir -p target
 blood build flight.ledges.main --release -o target/ledges
 blood build ledgeweb --target wasm32-unknown-unknown --emit cdylib --release -o target/ledges.wasm
 node ledges/web/test.mjs
+node ledges/web/build.mjs
 ```
+
+The test compares all 336 WebAssembly reports with native output.
+Open `target/ledges.html` in a browser. You can copy this file to
+another computer and open it offline. The page starts at boundary 12
+with a 13 px ledge. The text demo without arguments uses 28 px.
+
+1. Choose **Hitboxes** (the four corners on a phone). The yellow
+   strip under B’s rear boot marks one pixel of contact.
+2. Choose **Inspect movement**. Tick 11 requests two pixels down for
+   both runners. B moves only one. Tick 12 reads the jump press with
+   A in the air and B on the ledge.
+3. Choose **12 px**. The strip disappears. **First change** is
+   unavailable because the runs match. Choose **13 px** to restore it.
+4. Set **Second jump** to **Tick 13**. Choose **Jump press**. B has
+   already left the ledge. Widen it to **28 px** and inspect the
+   same tick. The wider ledge still supports B.
+
+![Ledge lab magnifies the landing and shows movement on both sides of boundary 12](ledges-contact.png)
+
+On a [narrow screen](ledges-phone.png) both runners stay side by side.
+Drag the boundary slider or use its arrow keys to step through the run.
+**Play** advances through recorded poses and stops at boundary 22.
+**Save JSON** downloads both runs for the current width and press.
+It matches the command-line report, including the final newline.
+The file contains no playback position and the page does not import
+reports. **Reset** returns to the opening comparison.
+
+To check keyboard, touch and file output with Chrome and Playwright
+for Python installed, run `python3 ledges/web/play_test.py` after the
+build above.
 
 ## Inspect a recording
 

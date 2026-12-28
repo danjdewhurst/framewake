@@ -1,0 +1,171 @@
+"""Offline Ledge lab checks. Build target/ledges and target/ledges.html first."""
+
+from pathlib import Path
+from subprocess import check_output
+import sys
+
+from playwright.sync_api import expect, sync_playwright
+
+
+def exported(page, width, press, native):
+    with page.expect_download() as event:
+        page.locator("#save").click()
+    download = event.value
+    assert download.suggested_filename == f"ledges-{width}-{press}.json"
+    expected = check_output([native, "--json", str(width), str(press)], timeout=5)
+    assert download.path().read_bytes() == expected
+
+
+def layout(page):
+    assert page.evaluate("""() => {
+        const root = document.documentElement
+        const [a, b] = Array.from(document.querySelectorAll("canvas"), c => c.getBoundingClientRect())
+        if (root.scrollWidth > root.clientWidth || Math.abs(a.top - b.top) > 1) return false
+        return Array.from(document.querySelectorAll("button, dt, dd, input, #inspect")).every(el => {
+            const r = el.getBoundingClientRect()
+            return r.left >= 0 && r.right <= root.clientWidth + 1 &&
+                (el.matches("input") || el.scrollWidth <= el.clientWidth + 1)
+        })
+    }"""), page.viewport_size
+
+
+def inspect(page, native):
+    find = page.locator
+    expect(find("#original .state")).to_have_text("Airborne")
+    expect(find("#trial .state")).to_have_text("Grounded")
+    expect(find("#trial .overlap")).to_have_text("1 px")
+    expect(find("#marks .jump")).to_have_count(2)
+    expect(find("#result")).to_have_text("Only B can jump")
+    exported(page, 13, 12, native)
+    find("#inspect").focus()
+    page.keyboard.press("Enter")
+    expect(find("#outgoing caption")).to_contain_text("12 → 13")
+    expect(find("#arrival caption")).to_contain_text("11 → 12")
+    expect(find("#arrival tr.changed").filter(has_text="Resolved").locator("td")).to_have_text(["(2, 2)", "(2, 1)"])
+    expect(find("#outgoing tr").filter(has_text="Next position").locator("td")).to_have_text(["(34, 10)", "(34, 3)"])
+    find("#width").press("ArrowLeft")
+    expect(find("#first")).to_be_disabled()
+    expect(find("#trial .overlap")).to_have_text("0 px")
+    expect(find("#result")).to_have_text("Both runs match")
+    exported(page, 12, 12, native)
+    find("#width").press("ArrowRight")
+    find("#press").press("ArrowLeft")
+    expect(find("#boundary")).to_have_value("12")
+    find("#pressAt").click()
+    expect(find("#result")).to_contain_text("too early")
+    expect(find("#when")).to_have_text("11")
+    expect(find("#outgoing tr").filter(has_text="Resolved").locator("td")).to_have_text(["(2, 2)", "(2, 1)"])
+    find('[data-press="13"]').click()
+    find("#pressAt").click()
+    expect(find("#result")).to_contain_text("too late")
+    find('[data-width="28"]').click()
+    expect(find("#when")).to_have_text("13")
+    expect(find("#result")).to_have_text("Only B can jump")
+    exported(page, 28, 13, native)
+
+    # Simulate a malformed edit at the UI boundary. Restore the control and both lanes.
+    find("#width").evaluate("""el => {
+        Object.defineProperty(el, "valueAsNumber", {value: 99, configurable: true})
+        el.dispatchEvent(new Event("input"))
+        delete el.valueAsNumber
+    }""")
+    expect(find("#error")).to_be_visible()
+    expect(find("#width")).to_have_value("28")
+    exported(page, 28, 13, native)
+    find("#width").press("Home")
+    expect(find("#error")).to_be_hidden()
+    find("#reset").click()
+    find("#inspect").click()
+    find("#boundary").press("End")
+    expect(find("#next")).to_be_disabled()
+    expect(find("#trial .decision")).to_have_text("End")
+    expect(find("#outgoing caption")).to_contain_text("no next tick")
+    expect(find("#outgoing tr").filter(has_text="Next position")).to_have_count(0)
+    expect(find("#trial .state")).to_have_text("Grounded")
+    find("#boundary").press("Home")
+    expect(find("#prev")).to_be_disabled()
+    expect(find("#arrival")).to_be_hidden()
+    find("#first").click()
+    expect(find("#when")).to_have_text("12")
+    find("#next").click()
+    expect(find("#result")).to_contain_text("jumped on tick 12")
+    find("#prev").click()
+    expect(find("#when")).to_have_text("12")
+
+    find("#play").click()
+    expect(find("#play")).to_have_attribute("aria-label", "Pause")
+    expect(find("#when")).to_have_text("22")
+    expect(find("#play")).to_have_attribute("aria-label", "Play")
+    find("#play").click()
+    page.wait_for_function("Number(document.querySelector('#when').textContent) < 10")
+    find("#play").click()
+    expect(find("#play")).to_have_attribute("aria-label", "Play")
+    current = find("#when").inner_text()
+    page.wait_for_timeout(320)
+    expect(find("#when")).to_have_text(current)
+    find("#reset").click()
+    expect(find("#movement")).to_be_hidden()
+    expect(find("#when")).to_have_text("12")
+    expect(find("#width")).to_have_value("13")
+
+
+def touch(page):
+    find = page.locator
+    find('[data-width="12"]').tap()
+    expect(find("#trial .decision")).to_have_text("Miss")
+    find('[data-width="13"]').tap()
+    find("#boxes").tap()
+    expect(find("#boxes")).to_have_attribute("aria-pressed", "true")
+    # The first pixel under B's rear boot is lit at 2.5x magnification.
+    def pixel():
+        return find("#trial canvas").evaluate("c => Array.from(c.getContext('2d').getImageData(215, 135, 1, 1).data)")
+
+    assert pixel() == [255, 255, 173, 255]
+    find('[data-width="12"]').tap()
+    assert pixel() != [255, 255, 173, 255]
+    find('[data-press="11"]').tap()
+    find("#pressAt").tap()
+    expect(find("#when")).to_have_text("11")
+    find("#inspect").tap()
+    find("footer").scroll_into_view_if_needed()
+    expect(find("footer")).to_be_in_viewport()
+    layout(page)
+    find("#reset").tap()
+    expect(find("#boxes")).to_have_attribute("aria-pressed", "false")
+    expect(find("#result")).to_have_text("Only B can jump")
+
+
+def main():
+    source = Path(sys.argv[1] if len(sys.argv) > 1 else "target/ledges.html").resolve().as_uri()
+    native = Path(sys.argv[2] if len(sys.argv) > 2 else "target/ledges").resolve()
+    with sync_playwright() as session:
+        browser = session.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        errors = []
+        for w, h in [(1280, 850), (390, 844), (320, 568), (568, 320), (844, 390)]:
+            mobile = w < 1000
+            page = browser.new_page(offline=True, viewport={"width": w, "height": h},
+                                    is_mobile=mobile, has_touch=mobile)
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+            page.on("request", lambda req: errors.append(req.url) if req.url != source else None)
+            page.on("websocket", lambda socket: errors.append(socket.url))
+            page.goto(source)
+            expect(page.locator("main")).to_be_visible()
+            layout(page)
+            if mobile:
+                touch(page)
+            else:
+                inspect(page, native)
+            page.context.close()
+        assert not errors, errors
+        page = browser.new_page(offline=True)
+        page.add_init_script("window.WebAssembly = undefined")
+        page.goto(source)
+        expect(page.locator("#boot")).to_contain_text("Could not open")
+        expect(page.locator("main")).to_be_hidden()
+        print("Offline ledge controls, contact, JSON, recovery, keyboard and touch passed in Chrome", browser.version)
+        browser.close()
+
+
+if __name__ == "__main__":
+    main()
