@@ -47,19 +47,64 @@ At tick 90 the second flight climbs. The first position change appears
 at boundary 91. The flights differ at 54 boundaries through 144, when
 the first flight ends. The second has 1,056 more boundaries to inspect.
 
-The screen matches `thorn.png`. The firefly just touches the thorn. Press
-Right to see the collision. Press Z to rewind one second, then Right six
-times to reach tick 90. Press P, then hold Up for about a third of a second.
-The cyan ghost tracks the original until it ends. Press X to swap flights.
-Use Left and Right to inspect single ticks. R restarts and clears both runs.
+The screen matches `thorn.png`. The edges just touch at boundary 143.
+Press Right to see the collision. Press Z to rewind one second, then
+Right six times to reach boundary 90. Press P, then hold Up for about
+a third of a second. The cyan ghost tracks the original until it ends.
+Press X to swap flights. Use Left and Right to inspect single ticks.
+R restarts and clears both runs.
 
-To save, use a fresh path. The shell overwrites an existing output file
-before the game starts. Close the window to write the full active flight,
-including any remaining recorded inputs. The other flight stays in memory
-only until you restart or quit.
+**Find the collision offline.** Tick 143 takes the flight from boundary
+143 to 144. The first two commands give the same JSON report.
 
 ```sh
-./firefly-player --resume glide.json 90 --record > retry.json
+./firefly --explain glide.json 143
+./firefly --previous glide.json 144 thorn
+./firefly --next glide.json 0 pickup
+./firefly --next climb.json 0 win
+```
+
+At tick 143 the `events` list shows `contact` with the thorn followed by
+`loss`. The thorn starts at x = 74. Its `target.motion` projects it to
+x = 72. Read the contact event to see what the game detected during the
+sweep. A projected box can miss a crossing or show a light already collected.
+The firefly's `after` box and `resolved` motion show its actual movement.
+
+`--previous` searches ticks strictly before the given boundary. `--next`
+starts at that boundary. Use the returned `boundary` to continue forward.
+The pickup is at tick 54 and the win is at tick 1199. Each query checks
+the whole flight, including inputs after the requested tick. A valid
+search with no match or `--explain glide.json 144` returns
+`{"result":"missing"}`. Invalid flights, filters or boundaries beyond the
+end give an error on stderr and no JSON.
+
+**Pause on events in Linux.** Use the same filters for searches and
+`--break`. Choose `any`, `contact`, `light`, `thorn`, `pickup`, `loss` or
+`win`. The `light` and `thorn` filters select contacts with those actors.
+
+```sh
+./firefly-player --replay glide.json --break any --boxes
+```
+
+The replay pauses after the pickup at boundary 55. Press **]** to jump
+to the loss at 144 and **[** to return to 55. Both keys skip the current
+stop and stay paused. With no matching event the cursor stays put.
+Press P to play through to the loss, then P again to let the replay close.
+Each stop prints the tick's full `--explain` report to stderr. Put
+`--break FILTER` after the flight selection and before `--boxes` or `--record`.
+`--break` needs a window and cannot be used with `--png` or `--smoke`.
+
+**Record a retry.** Use a fresh path. The shell overwrites an existing
+output file before the game starts. Never redirect to the input file.
+The first command starts paused at boundary 90. Press P and steer to
+change the flight. Press Escape to write the full active flight to stdout,
+including any recorded inputs after the cursor. The file omits the cursor
+and the other flight. Keep stderr separate so reports stay out of the file.
+If the window fails after loading, the player still tries to save the
+flight and exits with an error.
+
+```sh
+./firefly-player --resume glide.json 90 --break any --record > retry.json
 ./firefly --inspect retry.json
 ./firefly-player --replay retry.json
 ```
@@ -213,9 +258,18 @@ Watch Gull Haven, then try a different move after the first pickup.
 
 ```sh
 ./tidewatch-player --replay gull-haven.json --pack default.twap
+./logbook explain gull-haven.json 1
 ./logbook inspect gull-haven.json 2
 ./tidewatch-player --resume gull-haven.json 2
 ```
+
+Turns start at zero. Turn 1 is the second order, from boundary 1 to 2.
+In the JSON report, `N` moves the skiff from (3, 8) to (3, 7).
+`Pickup` records the first lantern, then `Patrol` shows the patrol moving
+from (2, 1) to (2, 2) without a capture. Use `inspect` for the resulting
+board at boundary 2. Logbook validates the whole voyage, including later
+orders. A bad voyage or a missing order (try turn 22) gives a diagnostic
+on stderr, no JSON and exit status 1.
 
 Add `--record > trial.json` to the last command to save your route on exit.
 Press X to swap voyages after a different move. The file contains the
