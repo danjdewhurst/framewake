@@ -432,6 +432,7 @@ def event_rates(page):
     page.locator("#events").click()
     page.locator("#filter").select_option("win")
     page.locator("#stopOnHit").click()
+    reference = None
     for hz in (15, 30, 60, 144):
         page.locator("#watch").click()
         page.evaluate("""hz => {
@@ -445,7 +446,11 @@ def event_rates(page):
         expect(page.locator("#sequence li")).to_have_text(["Win"])
         expect(page.locator("#sweep")).to_be_hidden()
         expect(page.locator("#facts")).to_contain_text("12 / 12")
-        assert len(save(page)) == 1200
+        inputs = save(page)
+        if reference is None:
+            assert len(inputs) == 1200
+            reference = inputs
+        assert inputs == reference
     page.context.close()
 
 

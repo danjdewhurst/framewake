@@ -188,6 +188,27 @@ def firefly(browser):
     assert page.evaluate("device.buffers === 3")
     page.close()
 
+    # Live and replay stops cancel earlier feedback. The matching tick
+    # itself stays silent. Resume must allow later effects once each.
+    page = load(browser, "firefly")
+    page.locator("#events").click()
+    page.locator("#filter").select_option("thorn")
+    page.locator("#stopOnHit").click()
+    for button in ("#primary", "#watch"):
+        page.locator(button).click()
+        page.evaluate("sources.length = 0; advance(0); for (let i=0; i<36; ++i) advance(1/15)")
+        assert page.locator("#outcome").inner_text() == "Thorn hit"
+        assert page.evaluate("sources.length === 1 && sources[0].buffer.id === 0 && sources[0].stopped")
+    page.locator("#filter").select_option("pickup")
+    page.locator("#watch").click()
+    page.evaluate("sources.length = 0; advance(0); for (let i=0; i<14; ++i) advance(1/15)")
+    assert page.locator("#outcome").inner_text() == "Light caught"
+    assert page.evaluate("sources.length === 0")
+    page.locator("#watch").click()
+    page.evaluate("advance(0); for (let i=0; i<22; ++i) advance(1/15)")
+    assert page.evaluate("sources.length === 1 && sources[0].buffer.id === 1 && !sources[0].stopped")
+    page.close()
+
 
 def studio(browser):
     page = load(browser, "framewake")
