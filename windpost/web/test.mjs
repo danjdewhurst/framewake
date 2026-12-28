@@ -1,0 +1,145 @@
+// node windpost/web/test.mjs
+import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
+import {createWorkshop, WIDTH, HEIGHT, SCROLL, MAP_BYTES, LIMIT} from "./engine.mjs"
+
+const wasm = readFileSync("target/windpost.wasm")
+assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
+const w = await createWorkshop(wasm)
+const original = w.map(0), demo = w.keys(0)
+const repair = Uint8Array.of(9, 10, 1)
+assert.equal(original.length, MAP_BYTES)
+assert.equal(demo.length, 583)
+assert.deepEqual(w.state(0, 0), {
+    end: 60, x: 51, y: 146, vx: 0, vy: 0, grounded: true, ceiling: false, wall: false,
+    jumped: false, grace: 0, buffer: 0, left: false, score: 0, total: 6, status: 0,
+    input: 2, camera: 0, cues: 0, originalEnd: 60, originalStatus: 2, trialEnd: 60,
+    trialStatus: 2, canUndo: false, canRedo: false, remaining: 8192, through: 60,
+    first: -1, field: -1, last: -1, different: 0, liveEnd: -1, liveStatus: -1, collected: 0
+})
+assert.equal(w.state(0, 60).input, 2)
+assert.ok(!w.take(60) && !w.take(61) && !w.step() && !w.release() && !w.finish(false))
+assert.equal(w.ticks(16666666), 0)
+assert.equal(w.ticks(1), 1)
+assert.equal(w.ticks(983333333), 8)
+assert.equal(w.ticks(0), 8)
+w.resetClock()
+assert.equal(w.ticks(0), 0)
+for (const n of [-1, 0.1, NaN, Infinity, "1", 1n, 2 ** 53]) assert.throws(() => w.ticks(n))
+
+const invalid = [-1, 0.5, NaN, Infinity, "0", false, null, 0n, 2 ** 32]
+for (const n of invalid) {
+    assert.equal(w.take(n), false)
+    for (const read of [w.map, w.keys, w.sound]) assert.throws(() => read(n))
+    for (const read of [w.state, w.paint]) {
+        assert.throws(() => read(n, 0))
+        assert.throws(() => read(0, n))
+    }
+    assert.throws(() => w.paint(0, 0, -1, n))
+    if (n !== -1) assert.throws(() => w.paint(0, 0, n))
+}
+for (const n of [42, "42", -1n, 1n << 64n]) assert.equal(w.seed(n), false)
+for (const read of [w.map, w.keys, w.state, w.paint]) assert.throws(() => read(2, 0))
+assert.throws(() => w.sound(5))
+assert.throws(() => w.state(0, 61))
+assert.throws(() => w.paint(0, 0, SCROLL + 1))
+assert.throws(() => w.paint(0, 0, -1, 8))
+
+assert.ok(w.stroke(repair))
+const fixed = w.map(1)
+assert.notDeepEqual(fixed, original)
+const end = w.state(1, 583)
+assert.equal(end.input, -1)
+assert.equal(end.camera, SCROLL)
+assert.deepEqual([end.through, end.first, end.field, end.last, end.different], [60, 47, 1, 60, 14])
+const frame = new Uint8ClampedArray(WIDTH * HEIGHT * 4)
+assert.equal(w.paint(1, 52, 0, 4, frame), frame)
+assert.notDeepEqual(frame, w.paint(1, 52, 0))
+assert.deepEqual(w.paint(1, 61, SCROLL, 7), w.paint(1, 61, SCROLL, 3))
+assert.throws(() => w.paint(1, 52, 0, 0, frame.subarray(1)))
+assert.throws(() => w.paint(0, 61, 0, 0, frame))
+assert.deepEqual(w.paint(1, 52, 0, 4), frame)
+const sheet = w.brushes()
+assert.ok(sheet instanceof Uint8ClampedArray && sheet.length === 80 * 16 * 4 && sheet.some(Boolean))
+const sound = w.sound(3)
+assert.ok(sound instanceof Float32Array && sound.some(Boolean))
+assert.deepEqual(w.brushes(), sheet)
+assert.deepEqual(w.sound(3), sound)
+
+// Rejected imports must preserve the redo branch, including empty vs detached inputs.
+assert.ok(w.undo())
+const before = w.state(1, 60)
+const detached = new Uint8Array(3)
+structuredClone(detached, {transfer: [detached.buffer]})
+const oversized = new Uint8Array(MAP_BYTES + 1)
+Object.defineProperty(oversized, "length", {value: 0})
+for (const data of [null, [], "2", new Uint16Array(1), detached, oversized]) {
+    assert.equal(w.open(fixed, data), false)
+    assert.equal(w.record(data), false)
+    assert.equal(w.stroke(data), false)
+    assert.equal(w.loadMap(data), false)
+}
+const corrupt = fixed.slice()
+corrupt[0] = 0
+for (const data of [corrupt, fixed.slice(1)]) {
+    assert.equal(w.open(data, demo), false)
+    assert.equal(w.loadMap(data), false)
+}
+for (const data of ["8", "2\n2", "0".repeat(LIMIT + 1)]) {
+    assert.equal(w.open(fixed, Buffer.from(data)), false)
+    assert.equal(w.record(Buffer.from(data)), false)
+}
+for (const data of [[9, 10], [9, 10, 1, 3, 10, 0], [80, 0, 1], [1, 1, 6], new Uint8Array(3603)])
+    assert.equal(w.stroke(Uint8Array.from(data)), false)
+assert.deepEqual(w.state(1, 60), before)
+assert.deepEqual(w.map(1), original)
+assert.deepEqual(w.keys(1), demo)
+assert.ok(w.redo())
+assert.deepEqual(w.map(1), fixed)
+
+assert.ok(w.take(61))
+assert.deepEqual(w.map(2), fixed)
+assert.ok(!w.take(0) && !w.seed(42n) && !w.undo() && !w.record(demo) && !w.loadMap(original))
+assert.ok(!w.open(original, demo) && !w.stroke(repair))
+for (const n of [...invalid, 8]) assert.equal(w.sample(n), false)
+assert.ok(!w.finish(1) && w.sample(6) && w.step() && w.finish(false))
+assert.deepEqual(w.state(1, 583), end)
+assert.ok(w.take(1) && w.sample(6) && w.step() && w.step() && w.release() && w.step())
+assert.equal(w.state(2, 4).liveEnd, 4)
+assert.equal(Buffer.from(w.keys(2)).toString(), "2620")
+const live = w.paint(2, 4)
+assert.ok(w.finish(true))
+assert.deepEqual(w.paint(1, 4), live)
+assert.deepEqual(w.keys(0), demo)
+assert.deepEqual(w.map(0), original)
+assert.ok(w.undo() && w.loadMap(fixed))
+assert.deepEqual(w.map(1), fixed)
+
+assert.ok(w.open(original, new Uint8Array()))
+assert.equal(w.keys(0).length, 0)
+assert.ok(w.record(Buffer.from("0".repeat(LIMIT) + "\r\n")))
+assert.equal(w.keys(1).length, LIMIT)
+assert.equal(w.state(1, LIMIT).status, 3)
+assert.ok(!w.take(LIMIT) && w.take(LIMIT - 1) && w.step() && !w.step())
+assert.equal(w.state(2, LIMIT).liveStatus, 3)
+assert.ok(w.finish(true))
+
+for (let i = 0; i < 50; ++i) {
+    assert.ok(w.open(original, demo) && w.stroke(repair) && w.take(51))
+    assert.ok(w.sample(6) && w.step() && w.finish(true))
+    assert.equal(w.state(1, 52).cues, 1)
+    w.paint(1, 52, 0, 4, frame)
+    assert.deepEqual(w.map(1), fixed)
+}
+// Failed imports can allocate temporary decoding storage, but must release it.
+function reject() {
+    assert.ok(!w.open(corrupt, demo) && !w.open(fixed, Buffer.from("8")))
+    assert.ok(!w.record(Buffer.from("8")) && !w.loadMap(corrupt))
+}
+reject()
+const memory = w.memoryBytes
+for (let i = 0; i < 500; ++i) reject()
+assert.equal(w.memoryBytes, memory)
+assert.deepEqual(w.map(1), fixed)
+assert.deepEqual(w.keys(1), demo.slice(0, 52))
+console.log("Windpost workshop checks passed. WebAssembly bytes across failed imports", memory)
