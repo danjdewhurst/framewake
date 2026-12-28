@@ -1,10 +1,10 @@
 # Jolt offline probe · #78
 
-**Limit Jolt to decorative dynamics.** The fixture can replay across Linux and Chrome. Its contact stream alone cannot explain when a character loses support. At tick 91 body 2 goes to sleep at y = 0.480000 on the floor. Jolt sends a stop for pair 1/2. This is a documented consequence of sleep in [ContactListener.h](https://github.com/jrouwe/JoltPhysics/blob/23dadd0e603f1b321142d4c74df07fce85064989/Jolt/Physics/Collision/ContactListener.h). A gameplay controller would need to distinguish sleep from separation and verify support independently. Keep solver motion out of the authoritative movement rules.
+**Limit Jolt to decorative dynamics.** The fixture can replay across Linux and Chrome. Its contact stream alone cannot explain when a character loses support. The jumping rider is already 11.7 cm clear when Jolt still reports four support points. At tick 91 body 2 goes to sleep at y = 0.480000 on the floor. Jolt sends a stop for pair 1/2. This is a documented consequence of sleep in [ContactListener.h](https://github.com/jrouwe/JoltPhysics/blob/23dadd0e603f1b321142d4c74df07fce85064989/Jolt/Physics/Collision/ContactListener.h). A gameplay controller would need to distinguish sleep from separation and verify support independently. Keep solver motion out of the authoritative movement rules.
 
 ## Reproduce
 
-Use Linux x86-64 with SSE4.2, user namespaces for Bubblewrap, Bash, GNU Make, binutils, Clang++, standard C++ headers, GNU time and coreutils, curl, tar, xz, Node, Google Chrome and Blood 0.0.25. Run from this directory. Use the sibling Rapier probe's Blood package. On a standalone experiment branch, the fallback reads those two files from local commit `1440986fdf80223dd4ee102352d4ab5dec788b3c`.
+Use Linux x86-64 with SSE4.2, user namespaces for Bubblewrap, Bash, GNU Make, binutils, Clang++, standard C++ headers, GNU time and coreutils, curl, tar, xz, Node, Google Chrome and Blood 0.0.25. Run from this directory. Use the sibling Rapier probe's Blood package.
 
 ```sh
 work=$(mktemp -d "$HOME/.cache/framewake-jolt.XXXXXXXX")
@@ -20,17 +20,22 @@ Only preparation uses the network. It verifies three archive hashes before extra
 
 ## What passed
 
-All six configurations (two build modes × native serial, native with two workers and offline Chrome) matched every reference row, repeat and continuation with no missing fields. Each trial changed only the fork. The padded export SHA-256 was `1d1e71c49e44b37f1c0ffdc21f47d63d909c3132d3d259671e91c291606675c3`. Blood check, lint and all three native policy tests passed in the cache, with tests run in both modes.
+All six configurations (two build modes × native serial, native with two workers and offline Chrome) matched every reference row, repeat and continuation with no missing fields. Each trial changed only the fork. The padded export SHA-256 was `c64e9c6730f8e0c497c8b3a376d97e44e7f10ae099a91bce865fdb1b228f609f`. Blood check, lint and all three native policy tests passed in the cache, with tests run in both modes.
 
 ## What is compared
 
-The scene mirrors the Rapier fixture, with one 1/60 s update per tick. It includes a falling box, ten columns of ten boxes, a rotating platform with a passenger, a descending and returning lift, rolling spheres on a slope and down five stairs, a 600 m/s linear-cast projectile against an 8 cm wall, a hinged door, sleep, spawn and removal. Checks sample motion at ticks 60 and 120. Shapes use a 1 cm convex radius on boxes. Solver defaults such as damping and friction differ between candidates. The tasks are comparable. Trajectories can differ. The fixture does not test player stair climbing.
+The scene mirrors the Rapier fixture, with one 1/60 s update per tick. It includes a falling box, ten columns of ten boxes, a rotating platform with a passenger, a descending and returning lift, rolling spheres on a slope and down five stairs, a 600 m/s linear-cast projectile against an 8 cm wall, a hinged door, sleep, spawn and removal. Shapes use a 1 cm convex radius on boxes. Solver defaults such as damping and friction differ between candidates. The tasks are comparable. Trajectories can differ. The fixture does not test player stair climbing.
+
+- All 240 lift phases match the binary32 result of `(1000 + probe_lift(tick)) / 1000.0f`. Adding 1 after rounding the division changed 40 phases.
+- From x = 15 m the projectile hit wall 9 at tick 1 at x = 19.879999 m. It stayed on the near side for 60 ticks. With only motion quality changed to discrete it reached x = 24.991667 m at tick 1 and produced no wall start in two ticks.
+- Sphere 13 contacted stairs 14–18 at ticks 13, 33, 76, 119 and 163 in order. At tick 120 all 100 stack bodies slept within 10 cm of their initial heights.
+- The tick 300 fork sets rider 6's upward speed to 6 m/s at 301. The vertical gap between world bounds was 0.117192 m at 301 and 0.231582 m at 302. Both runs reported lift 5, normal Y = 1 and four points at 301. The fork first reported no support and a 5/6 stop at 302. The original still reported the same four-point support.
 
 Blood drives the lift, entity actions, support threshold, tie break, pair encoding and sort. The adapter translates actions into solver calls. Workers capture full body IDs and contact data under a lock. After Update joins, the caller maps them to synthetic stable entity IDs, including one just-retired body for removal events. Blood orders up to 512 changes, retaining duplicates. Support uses the upward component into rider 6 and nonempty manifold points from added or persisted contacts. These are pre-solve points. There is no impulse check. The probe handles one shape per entity and one support manifold per pair. It has no general compound or sleeping support policy.
 
 Every row contains action, support ID, change count, selected normal Y and point count. Then for every live entity in ID order it contains ID, position XYZ, quaternion XYZW, linear and angular velocity XYZ and dynamic sleep bit. Sorted start/stop keys follow. Fields are finite binary32 values. Comparisons use exact bits, including signed zero. The external comparison includes row lengths and zero padding. Internal caches, rejected candidates and solver impulses are outside the comparison.
 
-The reference runs from ticks 1 to 3,600. The repeat forks at tick 300. The trial changes rider velocity and must change its height at 301. The untouched repeat must still match through 3,600. Ten checkpoints at 300 + 360k for k = 0..9 all have support 5, normal Y = 1 and four points. Each restore compares every tick from the next tick through 3,600, totalling 16,800 comparisons. A fresh world rebuilds constraints and body slots by replaying only topology actions before RestoreState. SaveState is private to the same build and fixture. No bytes are transferred across builds. A failed restore aborts the probe without modifying the source world. Arbitrary edits, untrusted snapshots and cross-version restore are unsupported.
+The reference runs from ticks 1 to 3,600. The untouched repeat must still match through 3,600. Ten checkpoints at 300 + 360k for k = 0..9 all have support 5 and four points. Normal Y was 0.984221 at 2,100 and 1.000000 at the other nine. Each restore compares every tick from the next tick through 3,600, totalling 16,800 comparisons. A fresh world rebuilds constraints and body slots by replaying only topology actions before RestoreState. SaveState is private to the same build and fixture. No bytes are transferred across builds. A failed restore aborts the probe without modifying the source world. Arbitrary edits, untrusted snapshots and cross-version restore are unsupported.
 
 The world owns bodies, shapes and the hinge. Filters and callbacks outlive the physics system. A world owns its 8 MiB scratch allocator and borrows the job system. The caller owns the recorder streams and trace storage. Native calls a Blood shared library through its generated header. Chrome calls a second Wasm instance through JS and frees its 2 KiB event scratch. Each page owns both memories. The slot for 201 is reused by 202 at tick 451. The old BodyID fails lookup on that reuse. A separate churn test demonstrates aliasing on reuse 256 because the [sequence number](https://github.com/jrouwe/JoltPhysics/blob/23dadd0e603f1b321142d4c74df07fce85064989/Jolt/Physics/Body/BodyID.h) wraps. Entity 201 remains absent. Do not publish raw BodyIDs as durable handles.
 
@@ -42,13 +47,13 @@ The timed release batches follow the reference, repeat, trial and all continuati
 
 | Release target | Baseline µs/tick | Recording µs/tick | Save max ms | Rebuild + restore max ms |
 | --- | ---: | ---: | ---: | ---: |
-| Native serial | 35.072 | 37.050 | 0.104 | 0.185 |
-| Native + two workers | 52.381 | 57.997 | 0.068 | 0.206 |
-| Chrome serial | 35.056 | 38.667 | 0.500 | 0.400 |
+| Native serial | 43.543 | 43.340 | 0.066 | 0.253 |
+| Native + two workers | 59.877 | 59.997 | 0.117 | 0.234 |
+| Chrome serial | 38.083 | 41.444 | 0.800 | 0.300 |
 
-These are single-suite observations. A separate Chrome trial saw a 6.5 ms first save. Chrome has coarse timers. Most boxes sleep quickly, so this measures neither 100 continuously active bodies nor a worst-case tick.
+Batch times overlap on this shared host. The small native differences do not establish recording cost. A separate Chrome trial saw a 6.5 ms first save. Chrome has coarse timers. Most boxes sleep quickly, so this measures neither 100 continuously active bodies nor a worst-case tick.
 
 - Each 3,600-tick batch had 7,206 calls to Jolt's allocate, aligned allocate and reallocate hooks across all solver threads. They requested 7,082,724 bytes native or 7,082,660 bytes Wasm, with or without recording. This excludes scratch suballocations, STL, Blood, JS and browser allocations. It does not measure live heap size.
 - Recording wrote 25,608,044 bytes of field data, including 776 changes. Browser event sorting copied 6,208 bytes between Wasm memories (776 four-byte keys in both directions). Native sorts in place. These counts exclude internal solver copies. Each fixed trace export is 33,163,200 bytes including lengths and padding. Ten solver streams range from 15,605 to 15,979 bytes each, excluding scene construction and tick metadata.
-- Native suite peak RSS was 71,240 KiB serial and 71,432 KiB with workers, including two trace buffers. Browser linear memory capacity was 134,217,728 bytes for the solver and fixture plus 1,114,112 for Blood. Browser RSS is unknown.
-- Native executable 1,683,056 bytes plus Blood library 82,424. Offline HTML 1,723,502 bytes including the 3,056-byte Blood module encoded as base64. Cold release core builds took about 112 s native and 102 s Wasm at two jobs, including queue wrapper and excluding SDK preparation. Compiling and linking the adapter against cached cores took 2.7 s and 7.4 s respectively. All dependencies and outputs stay outside the repository.
+- Native suite peak RSS was 70,916 KiB serial and 71,208 KiB with workers, including two trace buffers. Browser linear memory capacity was 134,217,728 bytes for the solver and fixture plus 1,114,112 for Blood. Browser RSS is unknown.
+- Native executable 1,687,152 bytes plus Blood library 82,424. Offline HTML 1,729,194 bytes including the 3,056-byte Blood module encoded as base64. This run reused cached Jolt cores and rechecked all three archive hashes offline. Compiling and linking the release adapter took 4.08 s native and 12.81 s Wasm at two jobs.

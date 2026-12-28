@@ -12,6 +12,7 @@ else
 CXX := clang++
 link := -pthread -L/work/$(target) -lpolicy -Wl,-rpath,/work/$(target)
 output := $(target)/probe
+header := policy.h
 endif
 flags += $(opt)
 
@@ -24,5 +25,5 @@ $(target)/%.o: %.cpp
 $(target)/libJolt.a: $(objects)
 	$(AR) rcs $@ $^
 
-$(output): /src/probe.cpp $(target)/libJolt.a /src/Makefile
+$(output): /src/probe.cpp $(target)/libJolt.a /src/Makefile $(header)
 	$(CXX) $(flags) -Wall -Wextra $(filter %.cpp %.a,$^) $(link) -o $@

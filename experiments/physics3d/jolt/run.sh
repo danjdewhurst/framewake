@@ -9,13 +9,7 @@ queued() {
 }
 node --check chrome.mjs
 mkdir -p "$work/policy"
-for f in probe.blood package.blood; do
-    if [[ -f ../rapier/$f ]]; then
-        cp "../rapier/$f" "$work/policy/$f"
-    else
-        git show "1440986fdf80223dd4ee102352d4ab5dec788b3c:experiments/physics3d/rapier/$f" > "$work/policy/$f"
-    fi
-done
+cp ../rapier/{probe,package}.blood "$work/policy/"
 (
     cd "$work/policy"
     queued blood check

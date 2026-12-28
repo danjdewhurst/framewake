@@ -104,6 +104,10 @@ struct Row {
         data[size++] = x;
     }
     void vec(Vec3 v) { put(v.GetX()); put(v.GetY()); put(v.GetZ()); }
+    bool has(uint a, uint b, bool start) const {
+        auto end = data + size;
+        return std::find(end - int(data[2]), end, probe_pair(a, b, start)) != end;
+    }
     void compare(const Row &other, int t) const {
         if (size == other.size && !memcmp(data, other.data, size * sizeof(float))) return;
         for (uint i = 0; i < std::min(size, other.size); ++i) {
@@ -218,7 +222,7 @@ struct World {
     void step(int t, Row *row, bool trial = false) {
         const int action = probe_action(t, trial);
         edit(action);
-        api.MoveKinematic(ids[5], Vec3(8,1 + probe_lift(t)/1000.f,0), Quat::sIdentity(), dt);
+        api.MoveKinematic(ids[5], Vec3(8,(1000 + probe_lift(t))/1000.f,0), Quat::sIdentity(), dt);
         contacts.count = contacts.candidates = 0;
         check(physics.Update(dt, 1, &temp, &jobs) == EPhysicsUpdateError::None, "update");
         if (row) record(*row, action);
@@ -277,20 +281,78 @@ static double ms(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now()-start).count();
 }
 
-static void verify(World &w, int t) {
+static void withoutCCD(JobSystem &jobs) {
+    World control(jobs);
+    control.api.SetMotionQuality(control.ids[10], EMotionQuality::Discrete);
+    Row row;
+    for (int t = 1; t <= 2; ++t) {
+        control.step(t, &row);
+        check(!row.has(9, 10, true), "unexpected discrete wall hit");
+        if (t == 1) {
+            float x = control.body(10).GetPosition().GetX();
+            check(x > 20 + .04f + .1f, "discrete shot did not clear wall");
+            printf("discrete tick 1 x %.6f\n", x);
+        }
+    }
+}
+
+static void verify(World &w, int t, const Row &row) {
     auto pos = [&](int id) { return w.body(id).GetPosition(); };
+    // Match JS Math.fround after one division, including the turnarounds.
+    if (t <= 240) {
+        float expected = float((1000 + probe_lift(t)) / 1000.0);
+        float actual = pos(5).GetY();
+        check(!memcmp(&actual, &expected, sizeof(float)), "lift phase bits");
+    }
+    if (t == 1) {
+        float x = pos(10).GetX();
+        check(x > 19.5f && row.has(9, 10, true), "linear cast travel or wall hit");
+        printf("linear cast tick 1 hit 9/10 x %.6f\n", x);
+    }
+    if (t <= 60) check(pos(10).GetX() < 20, "CCD missed wall");
     if (t == 60) {
         check(pos(2).GetY() < .6f && pos(4).GetZ() < -.5f, "fall or rotation");
         check(pos(8).GetX() > -19 && w.body(8).GetAngularVelocity().GetZ() < 0, "rolling");
-        check(pos(10).GetX() < 20 && pos(12).GetZ() < -.5f, "CCD or hinge");
+        check(pos(12).GetZ() < -.5f, "hinge");
     }
     if (t == 120) {
         check(pos(13).GetX() > 2 && pos(13).GetY() < 1, "stairs");
-        check(pos(6).GetY() < 1.8f && !w.body(199).IsActive(), "lift or stack");
+        check(pos(6).GetY() < 1.8f, "lift");
+        for (int i = 0; i < 100; ++i)
+            check(!w.body(100+i).IsActive() && std::abs(pos(100+i).GetY() - (i/10 + .5f)) < .1f,
+                  "stack sleep or height");
+        puts("tick 120 stack asleep 100/100");
     }
 }
 
 static Row reference[ticks+1];
+static void verifyFork(World &repeat) {
+    StateRecorderImpl branch;
+    repeat.physics.SaveState(branch);
+    check(!branch.IsFailed(), "fork save");
+    World trial(repeat.jobs, 300, &branch);
+    Row row;
+    for (int t = 301; t <= 360; ++t) {
+        trial.step(t, &row, true);
+        const auto &source = reference[t];
+        check(source.data[1] == 5, "source lost support");
+        // A positive vertical gap between world bounds proves separation even with rotation.
+        float gap = trial.body(6).GetWorldSpaceBounds().mMin.GetY()
+                  - trial.body(5).GetWorldSpaceBounds().mMax.GetY();
+        check(gap > .05f, "fork failed to separate");
+        constexpr int riderY = 5 + 5 * 15 + 2;
+        if (t == 301) check(row.data[0] == 6 && row.data[riderY] > source.data[riderY], "trial unchanged");
+        printf("fork %d gap %.6f support/normal/points original %.0f/%.6f/%.0f trial %.0f/%.6f/%.0f stop %d\n",
+               t, gap, source.data[1], source.data[3], source.data[4],
+               row.data[1], row.data[3], row.data[4], row.has(5, 6, false));
+        if (!row.data[1]) {
+            check(row.has(5, 6, false), "missing lift stop");
+            return;
+        }
+    }
+    check(false, "fork never lost support");
+}
+
 static void run(JobSystem &jobs) {
     puts(GetConfigurationString());
     // A Jolt sequence number is only eight bits. Keep it inside the adapter.
@@ -307,20 +369,24 @@ static void run(JobSystem &jobs) {
         }
         puts("BodyID alias after 256 reuses, entity 201 absent");
     }
+    withoutCCD(jobs);
     StateRecorderImpl saves[10];
     size_t bytes = 0, events = 0;
     {
         World original(jobs);
+        int stair = 14;
         for (int t = 1; t <= ticks; t++) {
             auto &row = reference[t];
             original.step(t, &row);
-            verify(original, t);
+            verify(original, t, row);
+            if (stair <= 18 && row.has(13, stair, true)) {
+                printf("stair %d tick %d\n", stair, t);
+                ++stair;
+            }
             if (t == 91) {
                 // A stop callback can mean sleep while the box still rests on the floor.
-                auto end = row.data + row.size;
-                auto stop = probe_pair(1, 2, false);
                 auto &box = original.body(2);
-                check(std::find(end - int(row.data[2]), end, stop) != end &&
+                check(row.has(1, 2, false) &&
                       !box.IsActive() && box.GetPosition().GetY() < .5f, "sleep event");
                 printf("tick 91 stop 1/2 asleep y %.6f\n", box.GetPosition().GetY());
             }
@@ -337,6 +403,7 @@ static void run(JobSystem &jobs) {
                        t, row.data[1], row.data[3], row.data[4], save.GetDataSize(), elapsed);
             }
         }
+        check(stair == 19, "missing stair contact");
     }
     printf("trace bytes %zu changes %zu\n", bytes, events);
     Row row;
@@ -345,14 +412,7 @@ static void run(JobSystem &jobs) {
         for (int t = 1; t <= ticks; t++) {
             repeat.step(t, &row);
             reference[t].compare(row,t);
-            if (t == 300) {
-                StateRecorderImpl branch;
-                repeat.physics.SaveState(branch);
-                World trial(jobs, t, &branch);
-                trial.step(301, &row, true);
-                constexpr int riderY = 5 + 5 * 15 + 2;
-                check(row.data[riderY] != reference[301].data[riderY], "trial unchanged");
-            }
+            if (t == 300) verifyFork(repeat);
         }
     }
     int continued = 0;
