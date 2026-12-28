@@ -97,6 +97,13 @@ match. Stop the current batch on a hit. Read the whole step with
 step was taken. On `"overflow"` the game advanced but the events did
 not fit. Do not repeat the input.
 
+`game.ticks(elapsedNanos)` takes the whole batch from the clock. If a
+breakpoint stops the loop after step `i` (starting at zero), call
+`game.deferTicks(count - i - 1)` once, where `count` was the batch size.
+Resume the same flight with `game.ticks(0)` to collect pending work
+without counting time spent paused. Call `game.resetClock()` after a
+seek, swap, replacement or change between live play and replay.
+
 ## Share a browser game
 
 With Blood 0.0.25, LLVM's `wasm-ld` and Node.js, build one HTML file.

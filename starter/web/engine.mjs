@@ -15,7 +15,11 @@ export async function createGame(wasm) {
     const scratch = api.blood_alloc(SAMPLE_RATE * 2, 16) >>> 0
     const clock = api.blood_alloc(16, 16) >>> 0
     if (!id || !frame || !scratch || !clock) throw new Error("Cannot start Firefly.")
-    const resetClock = () => { new BigUint64Array(api.memory.buffer, clock, 2).fill(0n) }
+    let issued = 0
+    function resetClock() {
+        new BigUint64Array(api.memory.buffer, clock, 2).fill(0n)
+        issued = 0
+    }
     resetClock()
     const bytes = size => new Uint8Array(api.memory.buffer, scratch, size)
 
@@ -56,7 +60,18 @@ export async function createGame(wasm) {
         resetClock,
         ticks(nanos) {
             if (!Number.isSafeInteger(nanos) || nanos < 0) throw new RangeError("Invalid elapsed time.")
-            return api.fly_clock(clock, 2, BigInt(nanos))
+            issued = api.fly_clock(clock, 2, BigInt(nanos))
+            return issued
+        },
+        // A breakpoint can interrupt a batch. Restore just its unused suffix
+        // to Clock.debt once, preserving the fractional tick and old backlog.
+        deferTicks(unused) {
+            if (!Number.isInteger(unused) || unused < 0 || unused > issued)
+                throw new RangeError("Invalid unused tick count.")
+            const carry = new BigUint64Array(api.memory.buffer, clock, 2)
+            const debt = carry[0] + BigInt(unused), max = 0xffffffffffffffffn
+            carry[0] = debt > max ? max : debt
+            issued = 0
         },
         state() {
             if (!api.fly_state(id, scratch, 7)) throw new Error("Cannot read flight.")
