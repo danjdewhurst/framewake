@@ -308,6 +308,23 @@ def pending_rule(page, touch=False):
     hint.press("Enter")
     expect(grace).to_have_value("5")
 
+    boundary(page, 100)
+    grace.fill("3")
+    page.evaluate("window.dispatchEvent(new Event('blur'))")
+    expect(grace).to_have_value("3")
+    expect(page.locator("#bEnd")).to_have_text("583")
+    jump = page.locator("#nextPress")
+    expect(jump).to_have_text("Jump press · 131")
+    if touch:
+        jump.tap()
+    else:
+        jump.click()
+    # The shorter trial now ends at 60. Do not jump to the new destination.
+    expect(page.locator("#tick")).to_have_text("60")
+    expect(jump).to_have_text("Jump press · 51")
+    hint.press("Enter")
+    expect(page.locator("#tick")).to_have_text("51")
+
 
 def movement(page, original, fixed, tape):
     def field(name, value):

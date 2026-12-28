@@ -215,11 +215,16 @@ async function start() {
         }
     }
 
-    // Leaving a numeric field can replay the route and change this button
-    // between pointer-down and click. Do not run the new action by accident.
-    const hint = $("hint")
-    let pressedHint
-    hint.onpointerdown = () => { pressedHint = hint.textContent }
+    // Committing a field on blur can replay the route between pointer-down
+    // and click. Cancel that click if the action or destination changed.
+    for (const id of ["hint", "nextPress", "bEnd", "diff"]) {
+        const button = $(id)
+        let label
+        button.onpointerdown = () => { label = button.textContent }
+        button.addEventListener("click", event => {
+            if (event.detail && label !== button.textContent) event.stopImmediatePropagation()
+        }, true)
+    }
 
     function mission() {
         const delivered = state.trialStatus === 1
@@ -268,11 +273,9 @@ async function start() {
         }
         $("objective").textContent = heading
         $("task").textContent = task
-        hint.textContent = label
-        hint.onclick = event => {
-            if (event.detail === 0 || pressedHint === label) action()
-        }
-        hint.disabled = !live && running
+        $("hint").textContent = label
+        $("hint").onclick = action
+        $("hint").disabled = !live && running
     }
 
     function inspection() {

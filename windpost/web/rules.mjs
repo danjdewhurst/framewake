@@ -53,8 +53,12 @@ function ruleControls(change) {
             const value = rules[key], different = value !== original[key]
             changed ||= different
             row.classList.toggle("changed", different)
-            input.defaultValue = value
-            input.value = value
+            // A window blur pauses the game but need not commit the focused
+            // input. Keep that draft until the field itself loses focus.
+            if (document.activeElement !== input || !editable || input.defaultValue !== String(value)) {
+                input.defaultValue = value
+                input.value = value
+            }
             input.disabled = !editable
             minus.disabled = !editable || value <= min
             plus.disabled = !editable || value >= max
