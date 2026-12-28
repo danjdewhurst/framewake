@@ -1,0 +1,9 @@
+Package {
+    name: "tidewatch_player"
+    entry: "tidewatch_player.main"
+    deps: [
+        Dep { name: "tidewatch" }, Dep { name: "draw" },
+        Dep { name: "sound" }, Dep { name: "desktop", allow_ffi: true }
+    ]
+    caps: [.Env, .Stdio, .Fs]
+}

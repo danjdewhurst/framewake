@@ -1,0 +1,42 @@
+namespace tidewatch_player
+
+// Keep two overlapping effects within range even for a full-scale pack.
+fn gain(clip: [i16]) -> u16 {
+    let peak = 16384i32
+    for sample in clip {
+        let n = sample.to_i32()
+        peak = std.num.max(peak, std.num.max(n, -n))
+    }
+    (16384*256/peak).to_u16()
+}
+
+struct Audio {
+    mixer: sound.Mixer
+    gains: Vec<u16>
+    older: Option<sound.Handle> = .None
+    newer: Option<sound.Handle> = .None
+}
+
+fn Audio.new(assets: tidewatch.Assets) -> Audio {
+    let gains = Vec.with_capacity<u16>(tidewatch.EFFECT_COUNT)
+    for clip in assets.clips() { gains.push(gain(clip)) }
+    Audio {
+        mixer: sound.Mixer.new(assets.clips(), 2), gains: move gains,
+    }
+}
+
+fn Audio.trigger(mut a: Audio, effect: u64) {
+    if a.older is .Some(old) { let _ = a.mixer.stop(old) }
+    a.older = a.newer
+    a.newer = a.mixer.play(effect, a.gains[effect], 0)
+}
+
+// Each block is 800 stereo frames at 48 kHz. Bound work even if SDL drains
+// faster than we can mix on a slow machine.
+fn Audio.pump(mut a: Audio, mut block: [i16]) -> bool needs { desktop.Host } {
+    for _ in 0..3 {
+        if desktop.Host.queued() >= 3*3200 { break }
+        if !a.mixer.mix(mut block) || desktop.Host.queue(block) != 0 { return false }
+    }
+    true
+}
