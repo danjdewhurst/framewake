@@ -62,7 +62,9 @@ blood build demo.main --release -o demo
 ## Verify the package
 
 Use Bash, GNU coreutils, sed, diffutils and SDL2 2.0.18 or newer in the
-2.x series. Run from the source commit that produced the downloads.
+2.x series. Use Node.js 24 for verification. The Mote tests import
+`crc32` from `node:zlib` to check changes to recordings.
+Run from the source commit that produced the downloads.
 Verify only trusted local builds. This runs the packaged code.
 
 ```sh
