@@ -107,5 +107,11 @@ test "explain rejects malformed or inconsistent transitions without publishing o
     rows[start+11] = 1
     assert explain(scene, rows[start..start+STRIDE], rows[start+STRIDE..start+2*STRIDE],
                    29, 6, mut out) == -1
+    // Continuous ground contact cannot preserve a buffered press.
+    let ground = rows[1+STRIDE..1+2*STRIDE].to_vec()
+    assert ground[4] == 1 && ground[12] == -1
+    assert step(scene, ground, 4, mut after) == 0
+    ground[11] = 1
+    assert explain(scene, ground, after, 1, 4, mut out) == -1
     assert out == Vec.filled<u8>(1024, 17)
 }

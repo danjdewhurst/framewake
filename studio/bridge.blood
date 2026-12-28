@@ -142,8 +142,12 @@ priv fn valid_start(doc: crossing.Document, before: crossing.Sample, row: [i32],
        row[9] != flag(rest.motion.wall) { return false }
     if tick == 0 { return doc.course.initial() == .Some(before) && row[12] == -1 }
     if c.jumped { return row[12] == crossing.Effect.Jump.index().to_i32() && c.grace == 0 && c.pending == 0 }
-    if c.motion.grounded && c.grace != 0 { return false }
-    row[12] == -1 || (c.motion.grounded && row[12] == crossing.Effect.Land.index().to_i32())
+    if !c.motion.grounded { return row[12] == -1 }
+    if c.grace != 0 { return false }
+    // A grounded tick consumes a pending press. Only a landing can
+    // bring an unused press onto the ground for the following tick.
+    if row[12] == crossing.Effect.Land.index().to_i32() { return true }
+    row[12] == -1 && c.pending == 0
 }
 
 // Recompute just this transition. Pose rows omit buttons, so the host

@@ -30,8 +30,8 @@ export async function createEngine(wasm) {
     }
     const pack = doc => encode.encode(JSON.stringify(doc))
     const result = size => JSON.parse(decode.decode(bytes(output, ok(size))))
-    // A fresh press can produce the same pose as a buffered jump. Keep
-    // the played masks private so a later edit cannot change that answer.
+    // A jump consumes both counters. The following pose cannot tell us
+    // which button and counters actually caused it.
     const played = new WeakMap()
     function scene(doc) {
         return pack({...doc, inputs: []})
@@ -46,8 +46,13 @@ export async function createEngine(wasm) {
         const data = words(poses, 1 + count * STRIDE)
         const rows = live ? new Int32Array((LIMIT + 1) * STRIDE) : data.slice(1)
         if (live) rows.set(data.subarray(1))
-        const masks = new Uint8Array(live ? LIMIT : count - 1)
-        for (let i = 0; i < count - 1; ++i) masks[i] = doc.inputs[i]
+        const inputs = new Uint8Array(3 * (live ? LIMIT : count - 1))
+        function remember(i, mask) {
+            inputs[3*i] = mask
+            inputs[3*i + 1] = rows[i*STRIDE + 10]
+            inputs[3*i + 2] = rows[i*STRIDE + 11]
+        }
+        for (let i = 0; i < count - 1; ++i) remember(i, doc.inputs[i])
         const take = {
             doc, scene: scene(doc), end: count - 1, slip: data[0],
             at(i) {
@@ -63,12 +68,12 @@ export async function createEngine(wasm) {
                 const next = words(poses, STRIDE)
                 if (this.slip === -1 && previous[4] && !next[4] && !next[5]) this.slip = this.end
                 doc.inputs.push(mask)
-                masks[this.end] = mask
+                remember(this.end, mask)
                 rows.set(next, ++this.end * STRIDE)
                 return true
             }
         }
-        played.set(take, masks)
+        played.set(take, inputs)
         return take
     }
     function resetClock() { bytes(carry, 16).fill(0) }
@@ -108,9 +113,11 @@ export async function createEngine(wasm) {
             if (!Number.isInteger(tick) || tick < 0 || tick >= LIMIT || tick >= run.end)
                 throw new RangeError("Unknown played tick.")
             const mask = run.doc.inputs[tick]
-            if (!Number.isInteger(mask) || mask !== played.get(run)?.[tick])
-                throw new RangeError("Invalid tick input.")
-            sample(run.at(tick))
+            const inputs = played.get(run), start = run.at(tick)
+            if (!inputs || mask !== inputs[3*tick] ||
+                start[10] !== inputs[3*tick + 1] || start[11] !== inputs[3*tick + 2])
+                throw new RangeError("The input or jump counters changed. Replay the recording.")
+            sample(start)
             sample(run.at(tick + 1), poses)
             return result(fw.fw_explain(source, put(run.scene), current, STRIDE, poses, STRIDE,
                                         tick, mask, output, OUTPUT))

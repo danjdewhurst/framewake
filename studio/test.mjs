@@ -59,7 +59,13 @@ for (const take of [buffered, engine.run(structuredClone(buffered.doc))]) {
 success.at(29)[11] = 1
 assert.throws(() => engine.explain(success, 29))
 success.at(29)[11] = 0
+success.at(29)[10] = 1
+assert.throws(() => engine.explain(success, 29))
+success.at(29)[10] = 2
 assert.deepEqual(engine.explain(success, 29), jump)
+const onGround = engine.run({...trial, inputs: [0, 4]})
+onGround.at(1)[11] = 1
+assert.throws(() => engine.explain(onGround, 1))
 const branch = engine.live(trial, 29)
 assert.throws(() => engine.explain(branch, 29), RangeError)
 assert.ok(branch.append(6))
