@@ -292,8 +292,10 @@ node web/parity.mjs target/play target/firefly.wasm
 python3 web/play_test.py
 ```
 
-The tests compare status, score and position at every boundary of three
-sample flights. They also compare nine frames and the three effects before
-mixing. Chrome runs offline and checks touch, keyboard, replay, branching
-and file recovery. To check just the WebAssembly session, run
+The tests compare status, score and position at every boundary of four
+flights, including an empty recording. They compare tick and event reports
+with the native tool, including both sides of a branch. They also compare
+nine frames and the three effects before mixing. Chrome runs offline and
+checks touch, keyboard, replay, branching and file recovery. To check just
+the WebAssembly session, run
 `node web/test.mjs` after building the module.

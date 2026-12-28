@@ -71,6 +71,14 @@ pub fn report(id: u64, mode: u32, at: u32, name: [u8], mut out: [u8]) -> i32 {
     query(s, mode, at.to_u64(), name, game.EVENT_LIMIT, mut out)
 }
 
+priv fn read_filter(name: [u8]) -> Option<game.EventFilter> {
+    // "contact" is the longest name. Bound work for direct Wasm callers
+    // before decoding any part of the supplied slice.
+    if name.len() > 7 { return .None }
+    let .Ok(text) = try std.text.from_utf8_slice(name) else { return .None }
+    game.event_filter(text)
+}
+
 priv fn query(s: game.Session, mode: u32, at: u64, name: [u8], limit: u64, mut out: [u8]) -> i32 {
     if at > s.end() { return -2 }
     let trace = game.Trace.new(limit)
@@ -78,8 +86,7 @@ priv fn query(s: game.Session, mode: u32, at: u64, name: [u8], limit: u64, mut o
         s.inspect(at, mut trace)
     } else {
         if mode > 2 { return -4 }
-        let .Ok(text) = try std.text.from_utf8_slice(name) else { return -3 }
-        let .Some(filter) = game.event_filter(text) else { return -3 }
+        let .Some(filter) = read_filter(name) else { return -3 }
         if mode == 1 { s.previous_event(at, filter, mut trace) }
         else { s.next_event(at, filter, mut trace) }
     }
@@ -152,6 +159,8 @@ test "report errors preserve the output and overflow publishes no partial eviden
     assert report(id, 0, 0, "", mut out) == -1
     assert report(id, 1, 1201, "any", mut out) == -2
     assert report(id, 2, 0, "unknown", mut out) == -3
+    assert read_filter("contact") == .Some(game.EventFilter.Contact)
+    assert report(id, 2, 0, Vec.filled(65536, 97u8), mut out) == -3
     assert report(id, 2, 0, [255u8], mut out) == -3
     assert report(id, 3, 0, "any", mut out) == -4
     for byte in out { assert byte == 0 }

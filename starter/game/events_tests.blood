@@ -114,7 +114,12 @@ test "overflow discards partial evidence and still takes the tick" {
         check_empty(trace)
         assert s.inspect(54, mut trace) == .Overflow
         check_empty(trace)
-        if capacity == 1 { assert s.next_event(0, .Win, mut trace) == .Ready }
+        if capacity == 1 {
+            assert s.next_event(0, .Win, mut trace) == .Ready
+            // Each earlier pickup overflowed one slot, but the last match fits.
+            assert s.previous_event(FINISH, .Any, mut trace) == .Ready
+            assert trace.events().len() == 1 && trace.events()[0].kind == .Win
+        }
     }
 }
 
