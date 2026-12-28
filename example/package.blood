@@ -2,5 +2,5 @@ Package {
     name: "flight"
     entry: "flight.main"
     deps: [Dep { name: "framewake" }, Dep { name: "ledgetrial" }]
-    caps: [.Env, .Stdio, .Scheduler]
+    caps: [.Env, .Stdio, .Scheduler, .Fs]
 }

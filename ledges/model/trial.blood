@@ -50,10 +50,13 @@ priv fn paint(grid: framewake.TileMap, ledge: framewake.Ledge) -> Option<framewa
     .Some(move history)
 }
 
+priv fn base_rules() -> framewake.Movement {
+    framewake.Movement { speed: 2, gravity: 1, jump_speed: 3 }
+}
+
 priv fn replay(size: framewake.Vec2, grid: framewake.TileMap,
                inputs: [framewake.Buttons]) -> Option<framewake.MovementRun> {
-    let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 3 }
-    framewake.MovementRun.record(grid, xy(8, 10), size, rules, inputs)
+    framewake.MovementRun.record(grid, xy(8, 10), size, base_rules(), inputs)
 }
 
 /// Export the trial as collision-only terrain without running the controller.

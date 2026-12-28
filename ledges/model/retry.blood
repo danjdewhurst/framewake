@@ -1,0 +1,120 @@
+namespace ledgetrial
+
+pub const REPORT_LIMIT: u64 = 16_384
+
+@derive(Copy, Eq)
+pub enum JumpWindow { Grace, Buffer }
+
+@derive(std.Json)
+priv struct Change { rule: str, ticks: u32 }
+
+@derive(Copy, std.Json)
+priv struct Tuning { speed: i32, gravity: i32, jump_speed: i32, grace: u32, buffer: u32 }
+
+priv fn tuning(rules: framewake.Movement) -> Tuning {
+    Tuning {
+        speed: rules.speed, gravity: rules.gravity, jump_speed: rules.jump_speed
+        grace: rules.grace, buffer: rules.buffer
+    }
+}
+
+@derive(std.Json)
+priv struct RuleReport {
+    jump_rule: u32
+    change: Change
+    size: Vector
+    floor: Vec<Rectangle>
+    ledge: Platform
+    press: u64
+    original_rules: Tuning
+    trial_rules: Tuning
+    first_difference: Option<u64>
+    first_field: Option<str>
+    last_difference: Option<u64>
+    different: u64
+    compared_through: u64
+    original: Lane
+    trial: Lane
+}
+
+priv fn field_name(field: framewake.MovementField) -> str {
+    match field {
+        .PositionX => "x", .PositionY => "y", .VelocityX => "velocity.x", .VelocityY => "velocity.y",
+        .Grounded => "grounded", .Ceiling => "ceiling", .Wall => "wall", .Jumped => "jumped",
+        .Grace => "grace", .Pending => "pending"
+    }
+}
+
+// Keep A on the saved trial terrain. Each retry starts from the same
+// controls and default rules, even when the source was itself a retry.
+priv fn rule_report(e: Experiment, press: u64, window: JumpWindow, ticks: u32) -> Option<str> {
+    if ticks > 6 { return .None }
+    let rules = base_rules()
+    let edited = match window {
+        .Grace => framewake.Movement { grace: ticks, ..rules }
+        .Buffer => framewake.Movement { buffer: ticks, ..rules }
+    }
+    let b = framewake.MovementRun.record(e.history.map(), e.trial.poses()[0].at, e.size, edited, e.trial.inputs())?
+    let report = e.trial.compare(b)
+    let first: Option<u64> = .None
+    let field: Option<str> = .None
+    let last: Option<u64> = .None
+    let count = 0u64
+    if report.differences is .Some(d) {
+        first = .Some(d.first)
+        field = .Some(field_name(d.field))
+        last = .Some(d.last)
+        count = d.count
+    }
+    let rule = if window == .Grace { "grace" } else { "buffer" }
+    .Some(std.json.encode(RuleReport {
+        jump_rule: 1, change: Change { rule, ticks }
+        size: vector(e.size), floor: rectangles(e), ledge: surface(e), press
+        original_rules: tuning(rules), trial_rules: tuning(edited)
+        first_difference: first, first_field: move field, last_difference: last
+        different: count, compared_through: report.compared_through
+        original: lane(e.trial, e.size, .Some(e.ledge))
+        trial: lane(b, e.size, .Some(e.ledge))
+    }))
+}
+
+@derive(Copy, std.Json)
+priv struct CourseKey { ledge: Platform, press: u64 }
+
+@derive(std.Json)
+priv struct RuleKey { jump_rule: u32, change: Change }
+
+pub struct SavedJump {
+    priv course: Experiment
+    priv press: u64
+    pub report: str
+}
+
+/// Accept the compact files written by the lab, with optional surrounding
+/// whitespace. Read settings only to reproduce the evidence. Require an
+/// exact match for both lanes, including every intermediate tick.
+pub fn SavedJump.open(data: [u8]) -> Option<SavedJump> {
+    if data.len == 0 || data.len > REPORT_LIMIT { return .None }
+    let .Ok(source) = try std.text.from_utf8_slice(data) else { return .None }
+    let text = source.trim()
+    let .Ok(key) = try std.json.decode<CourseKey>(text) else { return .None }
+    let press = key.press
+    let course = experiment(key.ledge.width, press)?
+    let expected = if text.starts_with("{\"jump_rule\":") {
+        let .Ok(retry) = try std.json.decode<RuleKey>(text) else { return .None }
+        if retry.jump_rule != 1 { return .None }
+        let window = match retry.change.rule {
+            "grace" => JumpWindow.Grace, "buffer" => JumpWindow.Buffer, _ => { return .None }
+        }
+        rule_report(course, press, window, retry.change.ticks)?
+    } else {
+        terrain_report(course, press)
+    }
+    if text != expected { return .None }
+    .Some(SavedJump { course: move course, press, report: move expected })
+}
+
+/// Change exactly one jump window. The accepted source stays intact.
+pub fn SavedJump.retry(saved: SavedJump, window: JumpWindow, ticks: u32) -> Option<str> {
+    rule_report(saved.course, saved.press, window, ticks)
+}

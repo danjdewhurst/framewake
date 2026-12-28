@@ -1,0 +1,74 @@
+namespace ledgetrial
+
+test "one grace tick preserves the loaded lane and catches a late press" {
+    let .Some(json) = compare(13, 13) else { assert false; return }
+    let .Some(saved) = SavedJump.open("$json\n") else { assert false; return }
+    let .Some(retry) = saved.retry(.Grace, 1) else { assert false; return }
+    let report = std.json.decode<RuleReport>(retry)?
+    let source = std.json.decode<Report>(json)?
+    assert std.json.encode(source.trial) == std.json.encode(report.original)
+    assert report.jump_rule == 1 && report.press == 13
+    assert report.change.rule == "grace" && report.change.ticks == 1
+    assert report.original_rules.grace == 0 && report.trial_rules.grace == 1
+    assert report.original.ticks[12].walked_off && report.trial.ticks[12].walked_off
+    assert report.original.boundaries[13].grace == 0 && report.trial.boundaries[13].grace == 1
+    assert report.first_difference == .Some(13) && report.first_field == .Some("grace")
+    assert report.last_difference == .Some(22) && report.different == 10 && report.compared_through == 22
+    assert report.original.ticks[13].jump == "none" && report.trial.ticks[13].jump == "press"
+    assert report.trial.ticks[13].support == "grace" && report.trial.boundaries[14].jumped
+    assert saved.report == json
+    let .Some(again) = SavedJump.open(retry) else { assert false; return }
+    assert again.report == retry
+    // Reopening a retry must not stack the grace change on top of a buffer edit.
+    let .Some(fresh) = saved.retry(.Buffer, 1) else { assert false; return }
+    assert again.retry(.Buffer, 1) == .Some(fresh)
+    assert again.report == retry
+}
+
+test "buffer keeps a press until landing and distinguishes matching poses from changed rules" {
+    let .Some(json) = compare(13, 11) else { assert false; return }
+    let .Some(saved) = SavedJump.open(json) else { assert false; return }
+    let .Some(early) = saved.retry(.Buffer, 1) else { assert false; return }
+    let report = std.json.decode<RuleReport>(early)?
+    assert report.original_rules.buffer == 0 && report.trial_rules.buffer == 1
+    assert report.first_difference == .Some(12) && report.first_field == .Some("pending")
+    assert report.last_difference == .Some(22) && report.different == 11
+    assert report.original.boundaries[12].pending == 0 && report.trial.boundaries[12].pending == 1
+    assert report.trial.ticks[11].input == 6 && report.trial.ticks[11].jump == "none"
+    assert report.trial.ticks[12].input == 2 && report.trial.ticks[12].jump == "buffer"
+    assert report.trial.boundaries[13].jumped && !report.original.boundaries[13].jumped
+    let .Some(plain) = saved.retry(.Buffer, 0) else { assert false; return }
+    let same = std.json.decode<RuleReport>(plain)?
+    assert same.first_difference is .None && same.first_field is .None
+    assert same.last_difference is .None && same.different == 0 && same.compared_through == 22
+    assert std.json.encode(same.original) == std.json.encode(same.trial)
+    let .Some(other) = saved.retry(.Grace, 6) else { assert false; return }
+    assert SavedJump.open(other) is .Some
+    assert saved.retry(.Grace, 7) is .None && saved.retry(.Buffer, std.u32.MAX) is .None
+    assert saved.report == json
+}
+
+test "a changed intermediate pose or decision cannot be reopened even when the last pose matches" {
+    let .Some(json) = compare(13, 12) else { assert false; return }
+    let report = std.json.decode<Report>(json)?
+    report.original.boundaries[11].wall = true
+    assert SavedJump.open(std.json.encode(report)) is .None
+    let .Some(saved) = SavedJump.open(json) else { assert false; return }
+    let .Some(retry) = saved.retry(.Grace, 1) else { assert false; return }
+    let edited = std.json.decode<RuleReport>(retry)?
+    edited.trial.ticks[5].walked_off = true
+    assert SavedJump.open(std.json.encode(edited)) is .None
+    assert SavedJump.open(b"{}") is .None
+    assert SavedJump.open([255u8]) is .None
+    assert saved.report == json
+}
+
+test "the report limit includes otherwise valid surrounding whitespace" {
+    let .Some(json) = compare(13, 12) else { assert false; return }
+    let bytes: [u8] = json
+    let padded = Vec.filled(REPORT_LIMIT - bytes.len, 32u8)
+    for byte in bytes { padded.push(byte) }
+    assert SavedJump.open(padded) is .Some
+    padded.push(32)
+    assert SavedJump.open(padded) is .None
+}

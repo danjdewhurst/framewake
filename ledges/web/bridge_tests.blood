@@ -23,3 +23,21 @@ test "map export leaves its destination intact on invalid width or capacity" {
     assert terrain(13, mut out) == bytes.len().to_i32()
     assert std.bytes.cmp(out, bytes) == .Equal
 }
+
+test "opening and retrying a jump validate the source before writing a complete report" {
+    let .Some(source) = ledgetrial.compare(13, 11) else { assert false; return }
+    let .Some(saved) = ledgetrial.SavedJump.open(source) else { assert false; return }
+    let .Some(changed) = saved.retry(.Buffer, 1) else { assert false; return }
+    let out = Vec.filled(ledgetrial.REPORT_LIMIT, 99u8)
+    assert reopen(source, mut out[..source.len() - 1]) == -1
+    assert retry(source, 1, 1, mut out[..changed.len() - 1]) == -1
+    assert retry(source, 2, 1, mut out) == -1
+    assert retry(source, 0, 7, mut out) == -1
+    assert reopen(b"{}", mut out) == -1
+    assert retry(b"{}", 0, 1, mut out) == -1
+    for byte in out { assert byte == 99 }
+    assert reopen(source, mut out) == source.len().to_i32()
+    assert std.bytes.cmp(out[..source.len()], source) == .Equal
+    assert retry(source, 1, 1, mut out) == changed.len().to_i32()
+    assert std.bytes.cmp(out[..changed.len()], changed) == .Equal
+}

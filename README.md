@@ -354,6 +354,8 @@ Run `blood run flight.ledges.main --release` to [jump through a ledge](docs/move
 
 [Try a shorter ledge](docs/movement.md#find-the-smallest-ledge-that-catches-the-runner) with `blood run flight.ledges.main --release -- --json 13 12`. The JSON report shows how a single pixel of overlap at boundary 12 lets the runner jump again. Change 13 to 12 to see what happens when the edges only touch.
 
+[Retry a saved jump](docs/movement.md#retry-a-saved-jump) to find out whether a press came one tick early or late. Give the runner one tick of grace after walking off the ledge or buffer a press until landing. Compare the same inputs on the same terrain and keep the original file.
+
 ### Repair a missed jump
 
 Run `blood run flight.terrain.main --release`. The runner loses support at boundary 12. The jump at tick 12 comes too late. The [example](example/terrain.blood) adds one floor tile at column 4, row 2 on a copy of the map and replays the same 20 inputs. The runner jumps and lands. Undo restores the fall. Redo restores the jump. The example checks the position and controller at all 21 boundaries and keeps the original map unchanged.
