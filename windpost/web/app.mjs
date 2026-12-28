@@ -682,6 +682,12 @@ async function start() {
     let tabbing = false
     window.addEventListener("pointerdown", () => { tabbing = false }, true)
     window.addEventListener("keydown", e => {
+        // A held Enter must not confirm a newly revealed cell or activate
+        // the button that regained focus when a dialog closed.
+        if (e.key === "Enter" && e.repeat && !e.isComposing) {
+            e.preventDefault()
+            return
+        }
         if (e.code === "Tab") tabbing = true
         if (document.querySelector("dialog[open]") || e.altKey) return
         const code = e.code
@@ -762,7 +768,7 @@ async function start() {
         refresh()
     }
     $("seed").onkeydown = e => {
-        if (e.key !== "Enter" || e.isComposing) return
+        if (e.key !== "Enter" || e.repeat || e.isComposing) return
         // Closing restores focus to New. Consume Enter before that button can fire.
         e.preventDefault()
         $("generate").click()

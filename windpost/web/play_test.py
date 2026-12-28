@@ -190,6 +190,13 @@ def terrain(page):
     page.locator("#undo").click()
     assert save(page, "Map") == fixed
     page.locator("#undo").click()
+    page.locator("#screen").focus()
+    page.keyboard.press(".")
+    page.keyboard.down("Enter")
+    page.keyboard.down("Enter")
+    page.keyboard.up("Enter")
+    expect(page.locator("#redo")).to_be_enabled()
+    assert save(page, "Map") == original
     return original, bytes(fixed), tape
 
 
