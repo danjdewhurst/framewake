@@ -1,0 +1,95 @@
+namespace framewake
+
+test "tile history undoes repeated cells in reverse and redoes whole groups in order" {
+    let .Some(original) = TileMap.new(2, 1, xy(4, 4), xy(-4, 0), 2) else { assert false; return }
+    let left = Vec2 {}
+    let right = xy(1, 0)
+    let art = Tile { frame: 2 }
+    assert original.set(left, art)
+    let .Some(h) = TileHistory.new(original.fork(), 4) else { assert false; return }
+    assert !h.can_undo() && !h.can_redo() && !h.undo() && !h.redo()
+    let wall = Tile { frame: 1, solid: true }
+    let brush: Vec<TileEdit> = [
+        TileEdit { at: left, tile: Tile {} },
+        TileEdit { at: right, tile: art },
+        TileEdit { at: left, tile: wall }
+    ]
+    assert h.paint(brush.view_of()) && h.remaining() == 1
+    assert original.get(left) == .Some(art) && original.get(right) == .Some(Tile {})
+    assert h.map().get(left) == .Some(wall) && h.map().get(right) == .Some(art)
+    assert h.paint(brush.view_of()[..1]) && h.remaining() == 0
+    assert !h.redo() && h.undo() && h.can_undo() && h.can_redo()
+    assert h.map().get(left) == .Some(wall)
+    assert h.undo() && !h.undo() && h.remaining() == 4
+    assert h.map().get(left) == .Some(art) && h.map().get(right) == .Some(Tile {})
+    assert h.redo() && h.map().get(left) == .Some(wall) && h.map().get(right) == .Some(art)
+    assert h.redo() && !h.can_redo() && h.map().get(left) == .Some(Tile {})
+}
+
+test "tile history preserves map and redo after late invalid edits, no-ops and overflow" {
+    let .Some(m) = TileMap.new(2, 1, xy(1, 1), Vec2 {}, 1) else { assert false; return }
+    let .Some(h) = TileHistory.new(move m, 3) else { assert false; return }
+    let a = TileEdit { at: Vec2 {}, tile: Tile { frame: 1 } }
+    let b = TileEdit { at: xy(1, 0), tile: Tile { solid: true } }
+    let edits: Vec<TileEdit> = [a, a, b, b]
+    let brush = edits.view_of()
+    assert h.paint(brush[..2]) && h.remaining() == 1
+    assert h.paint(brush[2..3]) && h.remaining() == 0
+    assert h.paint(brush[..1])
+    assert h.undo() && h.remaining() == 1
+    assert h.paint(brush[..0]) && h.paint(brush[..2])
+    assert !h.paint(brush[2..]) && !h.paint(brush)
+    assert h.can_undo() && h.can_redo() && h.remaining() == 1
+    assert h.map().get(a.at) == .Some(a.tile) && h.map().get(b.at) == .Some(Tile {})
+    assert h.undo() && h.remaining() == 3
+    for bad in [TileEdit { at: xy(-1, 0), tile: a.tile },
+                TileEdit { at: xy(2, 0), tile: a.tile },
+                TileEdit { at: xy(0, 1), tile: b.tile },
+                TileEdit { at: a.at, tile: Tile { frame: 2 } }] {
+        let invalid: Vec<TileEdit> = [a, b, bad]
+        assert !h.paint(invalid.view_of())
+        assert !h.can_undo() && h.can_redo() && h.remaining() == 3
+        assert h.map().get(a.at) == .Some(Tile {}) && h.map().get(b.at) == .Some(Tile {})
+    }
+    assert h.redo() && h.map().get(a.at) == .Some(a.tile)
+    assert h.redo() && h.map().get(b.at) == .Some(b.tile)
+    assert h.undo() && h.undo() && h.paint(brush[2..3])
+    assert !h.can_redo() && !h.redo() && h.remaining() == 2
+    assert h.map().get(a.at) == .Some(Tile {}) && h.map().get(b.at) == .Some(b.tile)
+    assert h.undo() && !h.undo() && h.redo() && !h.redo()
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn tile_history_cycle(mut h: TileHistory, brush: [TileEdit]) {
+    assert h.paint(brush[..1]) && h.undo() && h.can_redo()
+    assert h.paint(brush) && !h.can_redo() && h.remaining() == 0
+    assert h.map().get(Vec2 {}) == .Some(Tile {})
+    assert !h.paint(brush) && h.undo() && h.redo() && h.undo()
+    assert h.map().get(Vec2 {}) == .Some(Tile {})
+}
+
+test "tile history records a change followed by restoration without allocating or copying" {
+    let .Some(m) = TileMap.new(1, 1, xy(1, 1), Vec2 {}, 0) else { assert false; return }
+    let .Some(h) = TileHistory.new(move m, 2) else { assert false; return }
+    let brush: Vec<TileEdit> = [
+        TileEdit { at: Vec2 {}, tile: Tile { solid: true } },
+        TileEdit { at: Vec2 {}, tile: Tile {} }
+    ]
+    tile_history_cycle(mut h, brush.view_of())
+    tile_history_cycle(mut h, brush.view_of())
+}
+
+test "tile history bounds storage and accepts exactly the maximum group" {
+    let .Some(m) = TileMap.new(1, 1, xy(1, 1), Vec2 {}, 1) else { assert false; return }
+    assert TileHistory.new(m.fork(), 65537) is .None
+    let .Some(empty) = TileHistory.new(m.fork(), 0) else { assert false; return }
+    let .Some(h) = TileHistory.new(move m, 65536) else { assert false; return }
+    let edit = TileEdit { at: Vec2 {}, tile: Tile { frame: 1 } }
+    let edits = Vec.filled(65537, edit)
+    let brush = edits.view_of()
+    assert empty.remaining() == 0 && empty.paint(brush[..0]) && !empty.paint(brush[..1])
+    assert !h.paint(brush) && h.remaining() == 65536
+    assert h.paint(brush[..65536]) && h.remaining() == 0
+    assert h.undo() && h.map().get(edit.at) == .Some(Tile {})
+    assert h.redo() && h.map().get(edit.at) == .Some(edit.tile)
+}
