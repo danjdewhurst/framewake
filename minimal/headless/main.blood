@@ -6,7 +6,7 @@ priv fn example() -> u8 needs { std.sys.Stdio } {
     let .Some(run) = framewake.Replay.new<mote.Input, mote.State>(mote.DEMO_TICKS, move slots) else { return 1 }
     for tick in 0u64..mote.DEMO_TICKS {
         let input = mote.demo(tick)
-        if !state.step(input) { return 1 }
+        if !state.step(input) || state.tick != tick + 1 { return 1 }
         if !run.record(tick, input, { saved => saved = state }) { return 1 }
     }
     let .Some(window) = run.seek(state.tick) else { return 1 }

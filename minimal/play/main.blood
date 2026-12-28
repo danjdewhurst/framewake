@@ -36,10 +36,14 @@ priv fn window(smoke: bool, output: Output) -> u8 needs { desktop.Host, std.sys.
         // An empty demo or an already won game presents boundary zero.
         let finished = smoke && (expected.tick >= mote.DEMO_TICKS || expected.won())
         if smoke && !finished {
-            let next = mote.demo(expected.tick)
+            let tick = expected.tick
+            let next = mote.demo(tick)
             if !edge(80, held.left, next.left) || !edge(79, held.right, next.right) ||
-                !edge(26, held.up, next.up) || !edge(81, held.down, next.down) ||
-                !expected.step(next) { return 1 }
+                !edge(26, held.up, next.up) || !edge(81, held.down, next.down) { return 1 }
+            if !expected.step(next) || expected.tick != tick + 1 {
+                std.sys.Stdio.eprintln("MOTR v1 needs one tick per demo input")
+                return 1
+            }
             held = next
         }
         loop {

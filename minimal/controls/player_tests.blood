@@ -170,3 +170,16 @@ test "an unsuccessful step leaves the tape empty" {
     p.advance(17)
     assert p.recording().end() == 0 && !p.state.won()
 }
+
+test "returning to the saved state cannot hide a missing step" {
+    let p = Player.new()
+    p.state.tick = 1
+    p.advance(17)
+    assert p.state.tick == 2 && p.recording().end() == 0
+    p.state = mote.start()
+    assert !p.over_limit() && p.save() is .None
+    p.advance(17)
+    assert p.recording().end() == 0 && p.save() is .None
+    p.event(21)
+    assert p.save() is .Some
+}

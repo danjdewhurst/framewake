@@ -401,6 +401,18 @@ class Scaffold(unittest.TestCase):
                 played = subprocess.check_output([*smoke, "--record"], cwd=project, env=dummy, timeout=180)
                 self.assertEqual(played, empty)
 
+            # A rule that reports a successful step without advancing must
+            # not make smoke select input zero forever or drop that input.
+            rule.write_bytes(original.replace(b"let next = s.position",
+                                              b"if input.right { return true }\n    let next = s.position"))
+            subprocess.run(["blood", "build", "moteplay.main", "--release", "-o", "target/check-step"],
+                           cwd=project, env=dummy, check=True, timeout=180)
+            result = subprocess.run(["target/check-step", "--smoke", "--record"], cwd=project, env=dummy,
+                                    timeout=10, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(b"one tick per demo input", result.stderr)
+            self.assertFalse(result.stdout)
+
     def verify_retry(self, project, env):
         # A local edit to the candidate rule must never run in the baseline.
         rule = project / "game/rule.blood"
