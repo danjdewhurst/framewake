@@ -33,7 +33,7 @@ fn Player.playback(p: Player) -> bool { p.mode == .Demo || p.mode == .Replay }
 fn Player.stopped(p: Player) -> bool { p.paused || !p.focused }
 fn Player.overlay(p: Player) -> scene.Overlay {
     scene.Overlay {
-        paused: p.stopped(), boxes: p.boxes
+        paused: p.stopped(), boxes: p.boxes, playback: p.playback()
         spare: p.flight.has_spare(), ghost: p.flight.ghost()
     }
 }

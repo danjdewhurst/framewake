@@ -53,7 +53,8 @@ test "automatic playback ignores steering and stops at the recorded boundary" {
         std.sys.write_text("/short", r#"{"firefly":1,"inputs":"U."}"#)?
         let .Some(replay) = options(["--replay", "/short"]) else { assert false; return }
         let .Some(q) = prepare(replay) else { assert false; return }
-        assert q.tick() && q.tick() && q.finished() && !q.tick()
+        assert q.overlay().playback && q.tick() && q.tick() && q.finished() && !q.tick()
+        assert q.event(29) && q.finished()
     }
 }
 
@@ -97,7 +98,7 @@ test "step either side of a collision without replacing the recorded controls" {
     let p = Player.new(move flight, .Live)
     for _ in 0..144 { assert p.tick() }
     let loss = p.flight.encode()
-    assert p.finished() && !p.overlay().boxes
+    assert p.finished() && !p.overlay().boxes && !p.overlay().playback
     assert p.event(11) && p.overlay().boxes
     assert p.event(80) && p.stopped() && !p.finished()
     assert p.flight.current().ticks() == 143 && !p.tick()

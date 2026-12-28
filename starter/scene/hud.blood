@@ -54,7 +54,8 @@ priv fn hud(mut p: [u32], state: game.Game, overlay: Overlay) {
     let won = state.status() == .Won
     let accent = if won { mint } else { 0xff8985 }
     let title = if won { "DAYBREAK" } else { "SNAGGED!" }
-    let subtitle = if !won { "REWIND TO TRY AGAIN" }
+    let subtitle = if !won && overlay.playback { "REPLAY ENDED" }
+        else if !won { "REWIND TO TRY AGAIN" }
         else if state.score() == game.LIGHTS { "ALL LIGHTS FOUND" }
         else { "CLEAR OF THE BRIARS" }
     shade(mut p, 116, 81, 152, 54, 0x0e1230, 242)

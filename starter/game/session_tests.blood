@@ -115,3 +115,12 @@ test "the ghost follows the other boundary and disappears beyond its last input"
     let .Some(loaded) = Session.decode(s.encode()) else { assert false; return }
     assert !loaded.has_spare() && loaded.seek(120) && loaded.ghost() is .None
 }
+
+test "the flight file limit includes trailing JSON whitespace" {
+    let text = r#"{"firefly":1,"inputs":"D"}"#
+    while text.len() < 65536 { text.push(" ") }
+    let .Some(s) = Session.decode(text) else { assert false; return }
+    assert s.end() == 1
+    text.push(" ")
+    assert Session.decode(text) is .None
+}

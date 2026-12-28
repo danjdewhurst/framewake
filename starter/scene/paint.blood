@@ -35,6 +35,7 @@ priv fn triangle(t: i32, span: i32) -> i32 { std.i32.abs(t % (2*span) - span) }
 pub struct Overlay {
     pub paused: bool = false
     pub boxes: bool = false
+    pub playback: bool = false
     pub spare: bool = false
     pub ghost: Option<framewake.Vec2> = .None
 }

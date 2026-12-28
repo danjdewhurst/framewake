@@ -43,6 +43,9 @@ test "an invalid frame does not write and decoration stays out of the simulation
     assert s.step(game.Input {}) && s.current().status() == .Lost
     render(s.current(), mut q, Overlay { boxes: true })
     assert q[104*384+72] == ink(0xff9db4, 255)
+    render(s.current(), mut p, Overlay {})
+    render(s.current(), mut q, Overlay { playback: true })
+    assert p != q
     assert s.seek(90)
     for i in 90u64..120 { assert s.step(game.demo(i)) }
     render(s.current(), mut p, Overlay { spare: true })
