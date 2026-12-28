@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#071a27">
+<title>Tidewatch · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="sail" viewBox="0 0 44 42">
+        <path fill="currentColor" stroke="none" d="M21 1 4 26q8-4 17-2zM24 8v17q7-2 14 0zM1 28h42l-7 7H9z"/>
+        <path d="M3 39q4-3 9 0t10 0 10 0 9 0" stroke-width="2.4"/>
+    </symbol>
+    <symbol id="lantern" viewBox="0 0 24 24">
+        <path d="M9 5V4a3 3 0 0 1 6 0v1M7 6h10m-9 13h8m-4 0v3"/>
+        <path d="M8 6c-5 2-5 10 0 12h8c5-2 5-10 0-12z" fill="currentColor" fill-opacity=".25"/>
+        <path d="M12 9v6m-2-3h4"/>
+    </symbol>
+    <symbol id="flag" viewBox="0 0 24 24"><path d="M5 21V3m0 2c5-5 9 4 15 0v11c-6 4-10-5-15 0" fill="currentColor" fill-opacity=".18"/></symbol>
+    <symbol id="chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M12 21V3m-8 8 8-8 8 8" stroke-width="2.4"/></symbol>
+    <symbol id="again" viewBox="0 0 24 24"><path d="M4 5v6h6M4.5 10a8 8 0 1 1 1 7"/></symbol>
+    <symbol id="step" viewBox="0 0 24 24"><path d="m9 5-6 6 6 6M3 11h11q7 0 7 8"/></symbol>
+    <symbol id="book" viewBox="0 0 24 24"><path d="M5 21V3h15v18ZM3 7h4m-4 5h4m-4 5h4M10 8h6m-6 4h4"/></symbol>
+    <symbol id="on" viewBox="0 0 24 24"><path d="M3 9h4l6-5v16l-6-5H3zm14-1q4 4 0 8m3-11q6 7 0 14"/></symbol>
+    <symbol id="off" viewBox="0 0 24 24"><path d="M3 9h4l6-5v16l-6-5H3zm14 1 5 5m0-5-5 5"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 5 2.2L12 13v1m0 3v.15"/></symbol>
+    <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="m6 4 13 8-13 8z" fill="currentColor"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><path d="M5 5h14v14H5z" fill="currentColor"/></symbol>
+</svg>
+<main aria-label="Tidewatch">
+    <header>
+        <h1><svg><use href="#sail"/></svg>Tidewatch</h1>
+        <button id="district" class="plain" aria-haspopup="dialog"><span id="number">01</span><span id="name">Gull Haven</span><svg><use href="#chevron"/></svg></button>
+        <nav aria-label="Game options">
+            <button class="icon" id="sound" title="Enable sound" aria-label="Enable sound" aria-pressed="false"><svg><use href="#off"/></svg></button>
+            <button class="icon" id="log" title="Logbook" aria-label="Logbook" aria-haspopup="dialog"><svg><use href="#book"/></svg></button>
+            <button class="icon" id="help" title="How to play" aria-label="How to play" aria-haspopup="dialog"><svg><use href="#info"/></svg></button>
+        </nav>
+    </header>
+    <div id="chart">
+        <canvas id="view" width="456" height="264" tabindex="0" aria-label="Harbour map. Steer with arrow keys, WASD or a swipe. Press Space to wait."></canvas>
+        <div id="hint" hidden></div>
+        <div id="badge" hidden>Replay</div>
+        <div id="flash" hidden role="status"></div>
+    </div>
+    <div class="strip">
+        <span id="lights"><svg><use href="#lantern"/></svg><svg><use href="#lantern"/></svg><svg><use href="#lantern"/></svg><b id="score">0 / 3</b></span>
+        <span id="watch"><svg><use href="#flag"/></svg><span id="guard">Patrol rests next</span></span>
+        <span id="turn"><span>Turn</span> <b id="count">00</b></span>
+    </div>
+    <div id="controls">
+        <div class="history">
+            <button id="undo" title="Undo (Z)"><svg><use href="#step"/></svg><span>Undo</span></button>
+            <button id="redo" title="Redo (Y)" aria-label="Redo" class="icon"><svg class="mirror"><use href="#step"/></svg></button>
+        </div>
+        <div id="compass" aria-label="Steer">
+            <button data-order="W" aria-label="West"><svg><use href="#arrow"/></svg></button>
+            <button data-order="N" aria-label="North"><svg><use href="#arrow"/></svg></button>
+            <button data-order="S" aria-label="South"><svg><use href="#arrow"/></svg></button>
+            <button data-order="E" aria-label="East"><svg><use href="#arrow"/></svg></button>
+        </div>
+        <button data-order="." id="wait" title="Wait one turn (Space)"><svg><use href="#pause"/></svg>Wait</button>
+    </div>
+    <div id="replay" hidden>
+        <button id="pauseReplay" aria-label="Pause replay"><svg><use href="#pause"/></svg></button>
+        <input id="seek" type="range" min="0" value="0" aria-label="Replay turn">
+        <output id="progress"></output>
+        <button id="leave"><svg><use href="#stop"/></svg>Return</button>
+    </div>
+    <p id="objective" role="status">Collect three lanterns. Reach the green lighthouse.</p>
+</main>
+<dialog id="districts" aria-labelledby="districtTitle">
+    <div class="top"><h2 id="districtTitle">Choose a district</h2><button class="close icon" aria-label="Close"><svg><use href="#close"/></svg></button></div>
+    <p>Each chart starts a fresh voyage.</p>
+    <div id="list"></div>
+</dialog>
+<dialog id="directions" aria-labelledby="helpTitle">
+    <div class="top"><h2 id="helpTitle">How to play</h2><button class="close icon" aria-label="Close"><svg><use href="#close"/></svg></button></div>
+    <p>Steer the white sailboat. Collect all three gold lanterns and reach the green lighthouse. Your first lantern opens every striped gate.</p>
+    <p>The red patrols chase you every second turn. Avoid their current cells and the cells they enter. Patrols can share a cell. A blocked move costs nothing.</p>
+    <p>Use the arrows, WASD, a swipe or a tap in the direction you want to move. Wait with Space. Undo with Z and redo with Y.</p>
+    <p>Each voyage lasts up to 512 turns. Open the Logbook to save a route, try a different turn or watch a solution. Only downloaded voyages survive a reload.</p>
+    <button class="primary close">Set sail</button>
+</dialog>
+<dialog id="logbook" aria-labelledby="bookTitle">
+    <div class="top"><h2 id="bookTitle">Logbook</h2><button class="close icon" aria-label="Close"><svg><use href="#close"/></svg></button></div>
+    <p id="summary"></p>
+    <div class="options">
+        <button id="watchRun">Watch voyage</button><button id="solution">Watch solution</button>
+        <button id="save">Save voyage</button><button id="open">Open voyage</button>
+        <button id="image">Save frame</button><button id="restart">Restart district</button>
+    </div>
+    <p id="savedHint"></p>
+    <button id="swap" hidden>Swap voyages</button>
+    <input type="file" id="file" accept=".json,application/json" hidden>
+</dialog>
+<dialog id="result" aria-labelledby="outcome">
+    <div class="top"><h2 id="outcome"></h2><button class="close icon" aria-label="Close"><svg><use href="#close"/></svg></button></div>
+    <p id="details"></p>
+    <button id="next" class="primary">Next district</button>
+    <div class="options"><button id="review">Watch voyage</button><button id="retry">Undo last turn</button></div>
+</dialog>
+<script type="application/octet-stream" id="module">@@WASM@@</script>
+<script type="module">@@SCRIPT@@</script>
+<script type="text/plain" id="notices">@@NOTICES@@</script>
+</body>
+</html>

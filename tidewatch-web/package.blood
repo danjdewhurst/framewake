@@ -1,0 +1,6 @@
+Package {
+    name: "tidewatch_web"
+    deps: [Dep { name: "tidewatch" }, Dep { name: "draw" }]
+    caps: []
+    ffi: Ffi { symbols: ["tw_*"] }
+}

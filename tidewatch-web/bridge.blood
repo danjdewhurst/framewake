@@ -1,0 +1,85 @@
+namespace tidewatch_web
+
+// Temporary browser buffers. A negative result invalidates the entire
+// output. Never hold a view into the module across an allocating call.
+priv fn copy(src: [u8], mut out: [u8]) -> i32 {
+    if src.len() > out.len() { return -1 }
+    for i in 0..src.len() { out[i] = src[i] }
+    src.len().to_i32()
+}
+
+@export("tw_title")
+pub fn title(index: u32, mut out: [u8]) -> i32 {
+    let .Some(name) = tidewatch.title(index.to_u64()) else { return -1 }
+    copy(name, mut out)
+}
+
+@export("tw_route")
+pub fn route(index: u32, mut out: [u8]) -> i32 {
+    let .Some(orders) = tidewatch.route(index.to_u64()) else { return -1 }
+    copy(orders, mut out)
+}
+
+// Validate the complete file before passing it to the host JSON parser.
+// This catches ambiguous keys while the original spelling is available.
+@export("tw_open")
+pub fn open(bytes: [u8], mut out: [u8]) -> i32 {
+    if bytes.len() > 4096 { return -1 }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return -1 }
+    let .Some(v) = tidewatch.Voyage.decode(text) else { return -1 }
+    let .Some(canonical) = v.encode() else { return -1 }
+    copy(canonical, mut out)
+}
+
+// Include boundary zero. The caller commits a new trace only after every
+// order has passed Board.turn. No simulation work runs on animation frames.
+@export("tw_replay")
+pub fn replay(index: u32, orders: [u8], mut out: [u8]) -> i32 {
+    let row = tidewatch.SAMPLE
+    if orders.len() > 512 || out.len() < (orders.len()+1)*row { return -1 }
+    let .Some(map) = tidewatch.chart(index.to_u64()) else { return -1 }
+    let .Some(b) = tidewatch.Board.parse(map) else { return -1 }
+    if !b.sample(mut out[..row]) { return -1 }
+    for c in orders {
+        let .Some(order) = tidewatch.command(c) else { return -1 }
+        if !b.turn(order) { return -1 }
+        let i = b.turns()*row
+        if !b.sample(mut out[i..i+row]) { return -1 }
+    }
+    (orders.len()+1).to_i32()
+}
+
+@export("tw_harbour")
+pub fn harbour(index: u32, mut bg: [u32]) -> i32 {
+    let .Some(map) = tidewatch.chart(index.to_u64()) else { return -1 }
+    let .Some(b) = tidewatch.Board.parse(map) else { return -1 }
+    if !b.harbour(mut bg) { return -1 }
+    0
+}
+
+@export("tw_icons")
+pub fn icons(mut atlas: [u32]) -> i32 {
+    if !tidewatch.icons(mut atlas) { return -1 }
+    0
+}
+
+@export("tw_paint")
+pub fn paint(mut pixels: [u32], bg: [u32], sheet: [u32], before: [u8], after: [u8],
+             travel: i32, clock: u32) -> i32 {
+    if !tidewatch.paint(mut pixels, bg, sheet, before, after, travel, clock.to_u64()) { return -1 }
+    0
+}
+
+@export("tw_png")
+pub fn png(pixels: [u32], mut out: [u8]) -> i32 {
+    let .Some(data) = draw.encode_png(tidewatch.WIDTH, tidewatch.HEIGHT, pixels) else { return -1 }
+    copy(data, mut out)
+}
+
+@export("tw_sound")
+pub fn sound(index: u32, mut out: [i16]) -> i32 {
+    let .Some(samples) = tidewatch.effect(index) else { return -1 }
+    if samples.len() > out.len() { return -1 }
+    for i in 0..samples.len() { out[i] = samples[i] }
+    samples.len().to_i32()
+}
