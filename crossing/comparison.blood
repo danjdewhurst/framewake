@@ -17,11 +17,16 @@ pub struct Comparison {
 /// how far comparison got and how much remained unique to either run.
 pub fn Run.comparison(a: Run, b: Run) -> Option<Comparison> {
     let through = std.num.min(a.ticks(), b.ticks())
+    comparison_report(a, b, a.timeline().compare(b.timeline(), 0, through))
+}
+
+priv fn comparison_report(a: Run, b: Run, compared: framewake.Comparison) -> Option<Comparison> {
+    let through = std.num.min(a.ticks(), b.ticks())
     let result = Comparison {
         first: 0, common_through: through, compared_through: through, first_difference: .None
         unmatched_a: a.ticks()-through, unmatched_b: b.ticks()-through
     }
-    match a.timeline().compare(b.timeline(), 0, through) {
+    match compared {
         .Unavailable => { return .None },
         .Matched { .. } => {},
         .Diverged { boundary, difference } => {
@@ -30,6 +35,32 @@ pub fn Run.comparison(a: Run, b: Run) -> Option<Comparison> {
         }
     }
     .Some(move result)
+}
+
+pub struct ComparedRuns { pub first: Run, pub second: Run, pub world: Comparison }
+
+/// Compare the live worlds as the recordings play. Once either run ends or
+/// the worlds differ, finish each recording independently for inspection.
+pub fn Document.play_pair(a: Document, b: Document) -> Option<ComparedRuns> {
+    let .Some(first) = a.begin() else { return .None }
+    let .Some(second) = b.begin() else { return .None }
+    let compared: framewake.Comparison = .Unavailable
+    while true {
+        let boundary = first.ticks()
+        if first.timeline().world().difference(second.timeline().world()) is .Some(difference) {
+            compared = .Diverged { boundary, difference }
+            break
+        }
+        if boundary == a.inputs.len() || boundary == b.inputs.len() ||
+            first.current().outcome != .Playing || second.current().outcome != .Playing {
+            compared = .Matched { first: 0, through: boundary }
+            break
+        }
+        if !first.step(a.inputs[boundary]) || !second.step(b.inputs[boundary]) { return .None }
+    }
+    if !a.finish(mut first) || !b.finish(mut second) { return .None }
+    let .Some(world) = comparison_report(first, second, compared) else { return .None }
+    .Some(ComparedRuns { first: move first, second: move second, world: move world })
 }
 
 @derive(Copy, Eq, Show)

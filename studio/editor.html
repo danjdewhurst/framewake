@@ -200,7 +200,7 @@
             </div>
         </section>
         <section class="group comparison" id="comparison">
-            <div class="bar sectionTitle"><h2><svg><use href="#branch"/></svg>Compare runs</h2></div>
+            <div class="bar sectionTitle"><h2><svg><use href="#branch"/></svg>Compare runs</h2><span id="coverage"></span></div>
             <div id="events"></div>
             <p id="interval"></p>
         </section>
@@ -209,7 +209,8 @@
 <div id="notice" role="status" hidden></div>
 <dialog id="instructions">
     <form method="dialog" class="bar sectionTitle"><h2>Working in Framewake</h2><button class="icon flat" aria-label="Close"><svg><use href="#cross"/></svg></button></form>
-    <p>Original records a missed jump. Trial replays the same buttons with three extra ticks of jump grace. Try setting grace to zero, then undo the edit. Use Compare runs to find the first changed world field.</p>
+    <p>Original records a missed jump. Trial replays the same buttons with three extra ticks of jump grace. Try setting grace to zero, then undo the edit.</p>
+    <p>Compare runs shows the first change in the courier and the first change in the world. Values run from Original to Trial. The count includes every shared boundary where position, velocity, controller state or outcome differs. Rules, inputs and scenery are excluded. Choose the last difference to see where the runs last disagreed.</p>
     <p>Boundary 30 is the state after tick 29. The input at boundary 30 drives the next tick. Scrub either track or step with the arrow keys. With the timeline focused, press Space to play or pause. Space activates a focused button. Home and End go to the ends of the selected recording.</p>
     <p>Take control waits at the selected boundary. Move with A/D or jump with Space to start. Press P to start without moving. Keep trial commits the take. Discard restores the previous view. A pause retains pending time. Other edits replay from spawn.</p>
     <p>Open a recording or a project. Save keeps both runs, the active view and the boundary. Export uses the selected run. PNG exports the game view without editing guides. Up to 32 changes can be undone. Reloading the page clears unsaved work.</p>

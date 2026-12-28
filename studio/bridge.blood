@@ -115,17 +115,41 @@ priv fn load(row: [i32]) -> Option<crossing.Sample> {
 pub fn simulate(bytes: [u8], mut out: [i32]) -> i32 {
     let .Some(doc) = read(bytes) else { return -1 }
     let .Some(run) = doc.play() else { return -1 }
+    if out.len < 1+(run.ticks()+1)*STRIDE { return -1 }
+    store_run(doc.course, run, mut out)
+    (run.ticks()+1).to_i32()
+}
+
+priv fn store_run(course: crossing.Course, run: crossing.Run, mut out: [i32]) {
     let count = run.ticks()+1
-    if out.len < 1+count*STRIDE { return -1 }
     out[0] = if run.first_slip() is .Some(tick) { tick.to_i32() } else { -1 }
     let previous = run.history()[0]
     for i in 0..count {
         let sample = run.history()[i]
         let base = 1+i*STRIDE
-        store(doc.course, previous, sample, mut out[base..base+STRIDE])
+        store(course, previous, sample, mut out[base..base+STRIDE])
         previous = sample
     }
-    count.to_i32()
+}
+
+@derive(std.Json)
+priv struct Reports { world: crossing.Comparison, samples: crossing.SampleComparison }
+
+// Return the poses and both reports from the very same two replays. A
+// rejected edit must leave all three output buffers untouched.
+@export("fw_prepare")
+pub fn prepare(left: [u8], right: [u8], mut original: [i32], mut trial: [i32], mut out: [u8]) -> i32 {
+    let .Some(a) = read(left) else { return -1 }
+    let .Some(b) = read(right) else { return -1 }
+    let .Some(pair) = a.play_pair(b) else { return -1 }
+    if original.len < 1+(pair.first.ticks()+1)*STRIDE ||
+        trial.len < 1+(pair.second.ticks()+1)*STRIDE { return -1 }
+    let .Some(samples) = pair.first.compare_all(pair.second) else { return -1 }
+    let size = copy(std.json.encode(Reports { world: pair.world, samples }), mut out)
+    if size < 0 { return -1 }
+    store_run(a.course, pair.first, mut original)
+    store_run(b.course, pair.second, mut trial)
+    size
 }
 
 // Live input and painting receive the course without its recording. Work

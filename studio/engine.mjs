@@ -16,6 +16,7 @@ export async function createEngine(wasm) {
     const source = alloc(2 * BYTES + 2048), second = alloc(BYTES), output = alloc(OUTPUT)
     const capacity = 1 + STRIDE * (LIMIT + 1)
     const poses = alloc(capacity * 4), current = alloc(STRIDE * 4)
+    let trialPoses // The standalone player never needs a second replay buffer.
     const pixels = alloc(PIXELS * 4), overlay = alloc(PIXELS * 4), carry = alloc(16)
     const bytes = (ptr, n) => new Uint8Array(fw.memory.buffer, ptr, n)
     const words = (ptr, n) => new Int32Array(fw.memory.buffer, ptr, n)
@@ -43,7 +44,10 @@ export async function createEngine(wasm) {
     function run(doc, live = false) {
         const packed = pack(doc)
         const count = ok(fw.fw_simulate(source, put(packed), poses, capacity))
-        const data = words(poses, 1 + count * STRIDE)
+        return fromRows(doc, poses, count, live)
+    }
+    function fromRows(doc, address, count, live = false) {
+        const data = words(address, 1 + count * STRIDE)
         const rows = live ? new Int32Array((LIMIT + 1) * STRIDE) : data.slice(1)
         if (live) rows.set(data.subarray(1))
         const inputs = new Uint8Array(3 * (live ? LIMIT : count - 1))
@@ -111,6 +115,18 @@ export async function createEngine(wasm) {
         },
         compare: (a, b) => compare(fw.fw_compare, a, b),
         compareAll: (a, b) => compare(fw.fw_compare_all, a, b),
+        prepare(a, b) {
+            const left = put(pack(a)), right = put(pack(b), second)
+            trialPoses ??= alloc(capacity * 4)
+            const report = result(fw.fw_prepare(source, left, second, right, poses, capacity,
+                                                trialPoses, capacity, output, OUTPUT))
+            const {common_through, unmatched_a, unmatched_b} = report.samples
+            return {
+                left: fromRows(a, poses, common_through + unmatched_a + 1),
+                right: fromRows(b, trialPoses, common_through + unmatched_b + 1),
+                report
+            }
+        },
         explain(run, tick) {
             if (!Number.isInteger(tick) || tick < 0 || tick >= LIMIT || tick >= run.end)
                 throw new RangeError("Unknown played tick.")
