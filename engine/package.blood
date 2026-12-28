@@ -1,6 +1,6 @@
 Package {
     name: "framewake"
-    version: "0.24.0"
+    version: "0.25.0"
     caps: []
     test_caps: [.Scheduler]
 }

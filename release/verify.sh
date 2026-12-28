@@ -428,12 +428,41 @@ const at = read("--inspect", file, "124")
 assert.equal(at.boundary, 124)
 assert.deepEqual(at.original, {...replay, lit: 3, won: false})
 assert.deepEqual(at.replay, replay)
+const first = read("--explain", file, "0")
+assert.equal(first.input, null)
+assert.equal(first.step, null)
+const hit = read("--explain", file, "124")
+assert.deepEqual(hit.original_before, {tick: 123, x: 270, y: 48, lit: 3})
+assert.deepEqual(hit.original, {tick: 124, x: 272, y: 48, lit: 3})
+assert.deepEqual(hit.input, {left: false, right: true, up: false, down: false})
+assert.deepEqual(hit.replay_before, {...hit.original_before, won: false})
+assert.deepEqual(hit.replay, replay)
+assert.deepEqual(hit.step.lamps[2], {id: 2, centre: {x: 280, y: 48},
+    distance_squared: 64, threshold_squared: 64, lit_this_step: true})
+const past = read("--explain", file, "125")
+assert.deepEqual(past.original_before, hit.original)
+assert.deepEqual(past.input, hit.input)
+assert.deepEqual(past.replay_before, replay)
+assert.deepEqual(past.original, {tick: 125, x: 274, y: 48, lit: 3})
+assert.equal(past.replay, null)
+assert.equal(past.step, null)
 JS
 
     # The report alone cannot distinguish different inputs after the replay wins.
     cd "$tmp/far pond"
     sed -i 's/x: 280, y: 48/x: 284, y: 48/; s/DEMO_TICKS: u64 = 124/DEMO_TICKS: u64 = 126/' game/game.blood
     blood build demo.main --release -o "$tmp/far-demo"
+    timeout 15 "$tmp/far-demo" --explain "$tmp/pond.mote" 124 > "$tmp/miss.json"
+    node --input-type=module - "$tmp/miss.json" <<'JS'
+import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
+
+const miss = JSON.parse(readFileSync(process.argv[2], "utf8"))
+assert.deepEqual(miss.original, {tick: 124, x: 272, y: 48, lit: 7})
+assert.deepEqual(miss.replay, {tick: 124, x: 272, y: 48, lit: 3, won: false})
+assert.deepEqual(miss.step.lamps[2], {id: 2, centre: {x: 284, y: 48},
+    distance_squared: 144, threshold_squared: 64, lit_this_step: false})
+JS
     timeout 15 "$tmp/far-demo" --record > "$tmp/far-lantern.mote"
     if ! cmp "$tmp/far-lantern.mote" "$out/far-lantern.mote"; then
         echo "Mote recording differs from the far lantern demo" >&2
