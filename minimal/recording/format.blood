@@ -152,3 +152,19 @@ pub fn Diff.json(d: Diff) -> str {
     json.push("}")
     move json
 }
+
+priv fn side_json(value: Option<DiffSide>) -> str {
+    let .Some(side) = value else { return "null" }
+    "{\"state\":${observation_json(.Some(side.state))},\"input\":${input_json(side.input)}}"
+}
+
+priv fn equality_json(value: Option<bool>) -> str {
+    let .Some(equal) = value else { return "null" }
+    "$equal"
+}
+
+pub fn BoundaryDiff.json(d: BoundaryDiff) -> str {
+    let json = "{\"boundary\":${d.boundary},\"left\":${side_json(d.left)},\"right\":${side_json(d.right)}"
+    json.push(",\"input_equal\":${equality_json(d.input_equal)},\"state_equal\":${equality_json(d.state_equal)}}")
+    move json
+}

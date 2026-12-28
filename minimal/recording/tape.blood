@@ -233,3 +233,39 @@ pub fn Tape.diff(left: Tape, right: Tape) -> Diff {
     }
     move result
 }
+
+@derive(Copy)
+pub struct DiffSide {
+    pub state: mote.State
+    pub input: Option<mote.Input>
+}
+
+pub struct BoundaryDiff {
+    pub boundary: u64
+    pub left: Option<DiffSide>
+    pub right: Option<DiffSide>
+    pub input_equal: Option<bool>
+    pub state_equal: Option<bool>
+}
+
+priv fn Tape.side(t: Tape, boundary: u64) -> Option<DiffSide> {
+    let state = t.at(boundary)?
+    let input: Option<mote.Input> = if boundary == 0 { .None } else { t.input(boundary - 1) }
+    .Some(DiffSide { state, input })
+}
+
+/// Read just this stored boundary. Neither an absent side nor the lack of
+/// incoming inputs at spawn counts as a match.
+pub fn Tape.diff_at(left: Tape, right: Tape, boundary: u64) -> Option<BoundaryDiff> {
+    let a = left.side(boundary)
+    let b = right.side(boundary)
+    if a is .None && b is .None { return .None }
+    let pair = BoundaryDiff {
+        boundary, left: a, right: b, input_equal: .None, state_equal: .None
+    }
+    if a is .Some(l) && b is .Some(r) {
+        pair.state_equal = .Some(l.state == r.state)
+        if boundary > 0 { pair.input_equal = .Some(l.input == r.input) }
+    }
+    .Some(pair)
+}

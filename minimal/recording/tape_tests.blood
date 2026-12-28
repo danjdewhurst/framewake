@@ -205,4 +205,39 @@ test "diff checks the last incoming input at capacity even when all states match
     let .Some(d) = report.input else { assert false; return }
     assert d.first == LIMIT && d.last == LIMIT && d.count == 1
     assert d.left == mote.Input {} && d.right == held
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    let .Some(pair) = left.diff_at(right, LIMIT) else { assert false; return }
+    assert pair.input_equal == .Some(false) && pair.state_equal == .Some(true)
+    let .Some(last) = pair.right else { assert false; return }
+    assert last.input == .Some(held) && last.state == s
+    assert left.diff_at(right, LIMIT + 1) is .None && left.diff_at(right, std.u64.MAX) is .None
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+}
+
+test "diff_at compares stored observations independently of inputs and earlier differences" {
+    let left = Tape.new()
+    let right = Tape.new()
+    right.initial.position.y += 1
+    let .Some(spawn) = left.diff_at(right, 0) else { assert false; return }
+    assert spawn.input_equal is .None && spawn.state_equal == .Some(false)
+    assert left.diff_at(right, 1) is .None
+
+    let s = mote.start()
+    let held = mote.Input { left: true, right: true }
+    for i in 1u64..4 {
+        s.tick = i
+        let other = s
+        if i == 2 { other.lit = 1 }
+        let input = if i == 1 { held } else { mote.Input {} }
+        assert left.record(input, s) && right.record(mote.Input {}, other)
+    }
+    for i in 1u64..4 {
+        let .Some(pair) = left.diff_at(right, i) else { assert false; return }
+        assert pair.boundary == i && pair.input_equal == .Some(i != 1) && pair.state_equal == .Some(i != 2)
+        let .Some(a) = pair.left else { assert false; return }
+        let .Some(b) = pair.right else { assert false; return }
+        assert a.input == left.input(i - 1) && b.input == right.input(i - 1)
+        assert left.at(i) == .Some(a.state) && right.at(i) == .Some(b.state)
+    }
 }

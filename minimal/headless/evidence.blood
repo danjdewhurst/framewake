@@ -40,15 +40,15 @@ priv fn compare(original: motetape.Tape, replay: motetape.Tape) -> str {
     move json
 }
 
-priv fn boundary(original: motetape.Tape, text: str) -> u64 fails { Problem } {
+priv fn boundary(end: u64, text: str) -> u64 fails { Problem } {
     let parsed: Option<u64> = try std.num.parse_u64(text)
     let .Some(i) = parsed else { fail Problem { message: "expected a nonnegative boundary" } }
-    if i > original.end() { fail Problem { message: "boundary must be in 0..${original.end()} inclusive" } }
+    if i > end { fail Problem { message: "boundary must be in 0..$end inclusive" } }
     i
 }
 
 priv fn inspect(original: motetape.Tape, replay: motetape.Tape, text: str) -> str fails { Problem } {
-    let i = boundary(original, text)?
+    let i = boundary(original.end(), text)?
     // Input i advances boundary i to i + 1. A replay that won earlier has no state here.
     let json = "{\"boundary\":$i,\"original\":${motetape.state_json(original.at(i))},\"replay\":${motetape.state_json(replay.at(i))}"
     json.push(",\"input\":${motetape.input_json(original.input(i))},\"replay_input\":${motetape.input_json(replay.input(i))}}")
@@ -87,18 +87,23 @@ priv fn retry(original: motetape.Tape, i: u64, inputs: [str]) -> Vec<u8> fails {
 
 priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 1 && args[0] == "--record" { return record()? }
-    if args.len() == 3 && args[0] == "--diff" {
+    if (args.len() == 3 && args[0] == "--diff") || (args.len() == 4 && args[0] == "--diff-at") {
         let left = load(args[1])?
         let right = load(args[2])?
+        if args[0] == "--diff-at" {
+            let i = boundary(std.num.max(left.end(), right.end()), args[3])?
+            let .Some(pair) = left.diff_at(right, i) else { assert false }
+            return std.bytes.of_str("${pair.json()}\n")
+        }
         return std.bytes.of_str("${left.diff(right).json()}\n")
     }
     if args.len() >= 4 && args[0] == "--retry" {
         let original = load(args[1])?
-        return retry(original, boundary(original, args[2])?, args[3..])?
+        return retry(original, boundary(original.end(), args[2])?, args[3..])?
     }
     if args.len() == 3 && args[0] == "--explain" {
         let original = load(args[1])?
-        let .Some(report) = original.explain(boundary(original, args[2])?)
+        let .Some(report) = original.explain(boundary(original.end(), args[2])?)
             else { fail Problem { message: "the current game cannot explain this boundary in MOTR v1" } }
         return std.bytes.of_str("${report.json()}\n")
     }
@@ -109,5 +114,5 @@ priv fn evidence(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } 
         if args[0] == "--compare" { return std.bytes.of_str("${compare(original, replay)}\n") }
         return std.bytes.of_str("${inspect(original, replay, args[2])?}\n")
     }
-    fail Problem { message: "usage: demo [--record | --compare RUN.mote | --diff LEFT.mote RIGHT.mote | --inspect RUN.mote BOUNDARY | --explain RUN.mote BOUNDARY | --retry RUN.mote BOUNDARY INPUT...]" }
+    fail Problem { message: "usage: demo [--record | --compare RUN.mote | --diff LEFT.mote RIGHT.mote | --diff-at LEFT.mote RIGHT.mote BOUNDARY | --inspect RUN.mote BOUNDARY | --explain RUN.mote BOUNDARY | --retry RUN.mote BOUNDARY INPUT...]" }
 }
