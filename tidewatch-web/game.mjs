@@ -28,27 +28,38 @@ function message(value) {
 }
 
 function audioBank(game) {
-    let audio, clips, muted = true
+    let audio, clips, muted = true, pending = 0
     const active = new Set()
     function stop() {
+        ++pending
         for (const sound of active) sound.stop()
         active.clear()
+    }
+    function refresh() {
+        stop()
+        if (!audio) return
+        clips = Array.from({length: 6}, (_, i) => {
+            const pcm = game.effect(i)
+            // Allow two simultaneous voices. Scale only the playback copy.
+            let peak = 0
+            for (const sample of pcm) peak = Math.max(peak, Math.abs(sample))
+            if (peak > 0.5) for (let j = 0; j < pcm.length; ++j) pcm[j] *= 0.5 / peak
+            const clip = audio.createBuffer(1, pcm.length, 48000)
+            clip.copyToChannel(pcm, 0)
+            return clip
+        })
+    }
+    async function ready() {
+        if (!audio) audio = new AudioContext()
+        if (!clips) refresh()
+        if (audio.state !== "running") await audio.resume()
+        if (audio.state !== "running") throw new Error()
     }
     on("sound", async () => {
         const button = byId("sound")
         button.disabled = true
         try {
-            if (!audio) {
-                audio = new AudioContext()
-                clips = Array.from({length: 6}, (_, i) => {
-                    const pcm = game.effect(i)
-                    const clip = audio.createBuffer(1, pcm.length, 48000)
-                    clip.copyToChannel(pcm, 0)
-                    return clip
-                })
-            }
-            if (muted) await audio.resume()
-            if (audio.state !== "running") throw new Error()
+            if (muted) await ready()
             muted = !muted
             if (muted) stop()
             button.title = muted ? "Enable sound" : "Mute sound"
@@ -58,8 +69,8 @@ function audioBank(game) {
         } catch { message("Sound is unavailable on this device.") }
         finally { button.disabled = false }
     })
-    function play(index) {
-        if (muted || audio.state !== "running") return
+    function play(index, preview = false) {
+        if ((!preview && muted) || audio.state !== "running") return
         if (active.size >= 2) {
             const oldest = active.values().next().value
             active.delete(oldest)
@@ -72,13 +83,22 @@ function audioBank(game) {
         source.onended = () => active.delete(source)
         source.start()
     }
-    return {play, stop}
+    async function preview(index) {
+        stop()
+        const wait = ready()
+        const request = pending
+        await wait
+        if (pending === request) play(index, true)
+    }
+    return {play, stop, refresh, preview}
 }
 
 async function start() {
     const context = canvas.getContext("2d", {alpha: false})
     const image = context.createImageData(WIDTH, HEIGHT)
-    const game = await createGame(Uint8Array.from(atob(byId("module").textContent), c => c.charCodeAt(0)))
+    const game = await createGame(decode64(byId("module").textContent))
+    const art = byId("assets").textContent
+    if (art) game.usePack(decode64(art))
     const sound = audioBank(game)
     const wins = new Set()
     const attempt = (run, turn = run.end) => ({run, turn})
@@ -270,6 +290,7 @@ async function start() {
 
     const log = byId("logbook")
     const label = ({run, turn}) => names[run.district] + " · Turn " + turn + " of " + run.end
+    workshop(game, sound, () => active, () => { draw(performance.now()); focusMap() })
     on("log", () => {
         text("summary", label(active))
         byId("watchRun").disabled = !active.run.end
@@ -388,9 +409,12 @@ async function start() {
     }
 
     changed()
+    byId("boot").hidden = true
+    document.querySelector("main").hidden = false
     requestAnimationFrame(animate)
 }
 start().catch(() => {
+    byId("boot").hidden = true
     document.querySelector("main").hidden = true
     byId("startup").hidden = false
 })
