@@ -67,7 +67,8 @@ each route at boundary 52. The two routes must show different frames.
 For Windpost (ticks 46 and 51) and Crossing (ticks 27 and 29), the check
 compares the full JSON reports from the native tools and embedded WebAssembly
 for the walk off the ledge and the failed and successful jumps. It compares
-the final played ticks too. Both runtimes must reject the first unused tick.
+the final played ticks too. The native tools and the browser interfaces
+must reject the first unused tick.
 The generated Windpost tool must reproduce both route files, the same reports
 and the same rejections. The Crossing recordings must differ only in jump
 grace. Both must keep the full input sequence, even after a fall.
