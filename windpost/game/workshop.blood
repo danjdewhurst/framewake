@@ -1,9 +1,10 @@
 namespace windpost
 
-priv const BRUSH_LIMIT: u64 = 1200
+pub const BRUSH_LIMIT: u64 = 1200
 
 pub struct Workshop {
     priv baseline: Run
+    priv source: Vec<framewake.Buttons>
     priv branch: Run
     priv tape: Vec<framewake.Buttons>
     priv history: framewake.TileHistory
@@ -16,11 +17,13 @@ pub fn Workshop.new(move map: framewake.TileMap, tape: [framewake.Buttons]) -> O
     let history = framewake.TileHistory.new(baseline.map().fork(), 8192)?
     let result = baseline.compare(branch)
     .Some(Workshop {
-        baseline: move baseline, branch: move branch, tape: tape.to_vec(), history: move history, result
+        baseline: move baseline, source: tape.to_vec(), branch: move branch,
+        tape: tape.to_vec(), history: move history, result
     })
 }
 
 pub fn Workshop.original(w: Workshop) -> view Run { w.baseline }
+pub fn Workshop.original_inputs(w: Workshop) -> [framewake.Buttons] { w.source.view_of() }
 pub fn Workshop.trial(w: Workshop) -> view Run { w.branch }
 pub fn Workshop.inputs(w: Workshop) -> [framewake.Buttons] { w.tape.view_of() }
 pub fn Workshop.comparison(w: Workshop) -> Comparison { w.result }
@@ -33,11 +36,10 @@ priv fn Workshop.replace_trial(mut w: Workshop, move next: Run) {
     w.branch = move next
 }
 
+/// Replace only the trial recording. Undo and redo still refer to map edits.
 pub fn Workshop.record(mut w: Workshop, tape: [framewake.Buttons]) -> bool {
-    let .Some(baseline) = Run.replay(w.baseline.map().fork(), tape) else { return false }
     let .Some(branch) = Run.replay(w.branch.map().fork(), tape) else { return false }
     w.tape = tape.to_vec()
-    w.baseline = move baseline
     w.replace_trial(move branch)
     true
 }

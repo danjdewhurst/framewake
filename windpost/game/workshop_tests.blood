@@ -84,9 +84,14 @@ test "import groups only changed cells and map history uses the most recent reco
     assert w.paint([stroke(2, 1, 1)]) && w.undo()
     let keys = Vec.filled(LIMIT, framewake.Buttons {})
     assert w.record(keys) && w.can_undo() && w.can_redo() && w.remaining() == 8190
-    assert w.original().end() == LIMIT && w.trial().end() == LIMIT
-    assert w.comparison() == Comparison.Matched { through: LIMIT }
+    assert w.original().end() == 60 && w.trial().end() == LIMIT
+    let saved = demo()
+    assert w.original_inputs() == saved.view_of() && w.inputs() == keys.view_of()
+    assert w.comparison() == Comparison.Diverged {
+        boundary: 1, field: .PositionX, last: 60, different: 60, through: 60
+    }
     assert w.undo() && !w.can_undo() && w.trial().map().serialize() == map.serialize()
+    assert w.original().current().status == .Fell
     assert w.trial().current().status == .Late && w.trial().end() == LIMIT
     assert w.record(demo()) && w.redo() && w.trial().map().serialize() == bytes
     check_delivery(w)
@@ -112,4 +117,23 @@ test "workshop bounds each stroke and never evicts older writes" {
     for _ in 0u64..7 { assert w.undo() }
     assert !w.undo() && w.remaining() == 8192
     assert w.original().map().serialize() == w.trial().map().serialize()
+}
+
+test "retiming the jump preserves the original fall and the rest of the recording" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let original = demo()
+    let .Some(w) = Workshop.new(move map, original) else { assert false; return }
+    let early = original.clone()
+    early[51].jump = false
+    early[49].jump = true
+    assert w.record(early)
+    early.clear()
+    assert w.trial().current().status == .Delivered && w.trial().end() == 583
+    assert w.trial().current().score() == 6 && w.trial().map().serialize() == w.original().map().serialize()
+    assert w.original().current().status == .Fell && w.original_inputs() == original.view_of()
+    assert w.comparison() == Comparison.Diverged {
+        boundary: 50, field: .PositionY, last: 60, different: 11, through: 60
+    }
+    assert !w.can_undo() && w.record(original)
+    assert w.comparison() == Comparison.Matched { through: 60 }
 }
