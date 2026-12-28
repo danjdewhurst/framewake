@@ -188,6 +188,23 @@ down and both. Files must be UTF-8, at most 65,536 bytes and playable to
 the end. They contain no course data or rule version. Keep a copy of the
 source with a recording to reproduce it after a rule change.
 
+Each flight reserves eleven in-memory checkpoints, from tick 0 to 1,200
+in steps of 120. The session reserves a second game for seeks and swaps.
+It validates the last checkpoint at or before the target and plays up to
+119 inputs in that game. From the checkpoint through the target it checks
+the firefly's position against the recorded ghost. Before replacing a
+recorded input, the session checks the checkpoints it will keep and
+reconstructs the fork from the nearest one. It compares that game with
+the live game. A swap checks both the return path to the current
+cursor and the destination. Earlier intervals are not replayed. If a
+check fails, both flights and their cursors stay where they were.
+Loading a file rebuilds the checkpoints from its inputs.
+
+In Blood, call `session.swap()` to return to the other flight. After a
+successful swap, `session.discard_spare()` drops the flight you just left
+and frees that slot for the next edit. Both calls return false if there
+is no other flight.
+
 [Painting](scene/paint.blood) reads the game without advancing it.
 [Controls](play/controls.blood) translate SDL key events into tick inputs.
 [The command line](headless/main.blood) uses the same game and session.

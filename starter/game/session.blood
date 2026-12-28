@@ -6,86 +6,132 @@ priv struct Sample { input: Input, after: framewake.Vec2 }
 /// The live tick is the cursor. Inputs after it are still available for replay.
 pub struct Session {
     priv live: Game
-    priv inputs: Vec<Sample>
-    priv spare: Vec<Sample>
+    priv candidate: Game
+    priv active: framewake.Replay<Sample, Checkpoint>
+    priv spare: framewake.Replay<Sample, Checkpoint>
     priv spare_tick: u64 = 0
+}
+
+priv fn recording(g: Game) -> Option<framewake.Replay<Sample, Checkpoint>> {
+    let count = FINISH / framewake.REPLAY_INTERVAL + 1
+    let slots = Vec.with_capacity<Checkpoint>(count)
+    for _ in 0u64..count { slots.push(g.checkpoint()) }
+    framewake.Replay.new(FINISH, move slots)
 }
 
 pub fn Session.new() -> Option<Session> {
     let .Some(live) = Game.new() else { return .None }
+    let candidate = Game.new()?
+    let active = recording(live)?
+    let spare = recording(live)?
     .Some(Session {
-        live: move live, inputs: Vec.with_capacity(FINISH), spare: Vec.with_capacity(FINISH)
+        live: move live, candidate: move candidate
+        active: move active, spare: move spare
     })
 }
 
 pub fn Session.current(s: Session) -> view Game { s.live }
-pub fn Session.end(s: Session) -> u64 { s.inputs.len() }
+pub fn Session.end(s: Session) -> u64 { s.active.inputs().len() }
 
 /// The active flight's control from tick to tick + 1, even after rewinding.
 pub fn Session.input(s: Session, tick: u64) -> Option<Input> {
     if tick >= s.end() { return .None }
-    .Some(s.inputs[tick].input)
+    .Some(s.active.inputs()[tick].input)
 }
 
 // A branch always has at least one input beyond the fork.
-pub fn Session.has_spare(s: Session) -> bool { s.spare.len() > 0 }
+pub fn Session.has_spare(s: Session) -> bool { s.spare.inputs().len() > 0 }
 
 /// Position in the other flight at this boundary. Never hold its final
 /// position beyond the recorded interval. The start is common to both.
 pub fn Session.ghost(s: Session) -> Option<framewake.Vec2> {
     let tick = s.live.ticks()
-    if !s.has_spare() || tick > s.spare.len() { return .None }
+    if !s.has_spare() || tick > s.spare.inputs().len() { return .None }
     if tick == 0 { return .Some(s.live.actor(0)?.position) }
-    .Some(s.spare[tick-1].after)
+    .Some(s.spare.inputs()[tick-1].after)
 }
 
-priv fn restore(inputs: [Sample], turn: u64) -> Option<Game> {
-    if turn > inputs.len() { return .None }
-    let .Some(g) = Game.new() else { return .None }
-    for i in 0..turn {
-        if !g.step(inputs[i].input) { return .None }
+priv fn restore_into(run: framewake.Replay<Sample, Checkpoint>, turn: u64, mut g: Game) -> bool {
+    let .Some(window) = run.seek(turn) else { return false }
+    if window.saved.ticks() != window.start { return false }
+    let .Some(origin) = run.seek(0) else { return false }
+    if !window.saved.resume_into(origin.saved, mut g) { return false }
+    // Check the ghost against the checkpoint itself and every step we
+    // replay. Earlier positions are outside this seek's interval.
+    if window.start > 0 {
+        let .Some(fly) = g.actor(0) else { return false }
+        if fly.position != run.inputs()[window.start-1].after { return false }
     }
-    .Some(move g)
+    for sample in window.inputs {
+        if advance(mut g, sample.input) != .Some(sample.after) { return false }
+    }
+    true
 }
 
 pub fn Session.seek(mut s: Session, turn: u64) -> bool {
-    let .Some(g) = restore(s.inputs, turn) else { return false }
-    s.live = move g
+    if !restore_into(s.active, turn, mut s.candidate) { return false }
+    std.mem.swap(mut s.live, mut s.candidate)
     true
+}
+
+// Forward play can cross a damaged checkpoint or ghost without using it.
+// Before leaving a cursor in the other slot, verify the way back.
+priv fn Session.can_return(mut s: Session) -> bool {
+    let tick = s.live.ticks()
+    restore_into(s.active, tick, mut s.candidate) && s.candidate.same(s.live)
 }
 
 /// Each flight remembers where you left it.
 pub fn Session.swap(mut s: Session) -> bool {
-    if !s.has_spare() { return false }
-    let .Some(g) = restore(s.spare, s.spare_tick) else { return false }
+    if !s.has_spare() || !s.can_return() { return false }
+    if !restore_into(s.spare, s.spare_tick, mut s.candidate) { return false }
     s.spare_tick = s.live.ticks()
-    std.mem.swap(mut s.inputs, mut s.spare)
-    s.live = move g
+    std.mem.swap(mut s.active, mut s.spare)
+    std.mem.swap(mut s.live, mut s.candidate)
     true
 }
 
 pub fn Session.replay_one(mut s: Session) -> bool {
     let tick = s.live.ticks()
-    tick < s.end() && s.live.step(s.inputs[tick].input)
+    tick < s.end() && s.live.step(s.active.inputs()[tick].input)
+}
+
+// Playing forward can cross a checkpoint without reading it. Check the
+// earlier slots, then make sure we can return to the fork on either flight.
+priv fn Session.can_edit(mut s: Session, tick: u64) -> bool {
+    if tick == s.end() { return true }
+    for slot in 1u64..(tick / framewake.REPLAY_INTERVAL) {
+        if !restore_into(s.active, slot * framewake.REPLAY_INTERVAL, mut s.candidate) { return false }
+    }
+    s.can_return()
 }
 
 /// Reuse matching inputs. Keep the first displaced flight in the other slot.
 pub fn Session.step(mut s: Session, input: Input) -> bool {
     let tick = s.live.ticks()
     if s.input(tick) == .Some(input) { return s.replay_one() }
+    if !s.can_edit(tick) { return false }
     let .Some(after) = advance(mut s.live, input) else { return false }
-    if tick < s.end() {
-        if !s.has_spare() {
-            // Leave the original in its own buffer. Only the prefix is
-            // shared by the new flight, even after a long recording.
-            std.mem.swap(mut s.spare, mut s.inputs)
-            s.inputs.items.copy_from_slice(0, s.spare.view_of(), 0, tick)
-            s.spare_tick = tick
-        } else {
-            s.inputs.truncate(tick)
+    if tick < s.end() && !s.has_spare() {
+        std.mem.swap(mut s.spare, mut s.active)
+        assert s.active.copy_prefix(s.spare, tick) { dst, src =>
+            dst.capture(src.world, src.sensors, src.score, src.status)
         }
+        s.spare_tick = tick
     }
-    s.inputs.push(Sample { input, after })
+    // A successful advance cannot exceed the course limit.
+    let live = s.live
+    assert s.active.record(tick, Sample { input, after }) { slot =>
+        slot.capture(live.world, live.sensors, live.score, live.status)
+    }
+    true
+}
+
+/// To abandon the active trial, swap back first and discard the spare.
+pub fn Session.discard_spare(mut s: Session) -> bool {
+    if !s.has_spare() { return false }
+    s.spare.clear()
+    s.spare_tick = 0
     true
 }
 
@@ -103,7 +149,7 @@ priv struct Flight { firefly: u64, inputs: str }
 /// Save the entire active flight, including the future. B holds both buttons.
 pub fn Session.encode(s: Session) -> str {
     let inputs = ""
-    for sample in s.inputs {
+    for sample in s.active.inputs() {
         let input = sample.input
         if input.up { inputs.push(if input.down { "B" } else { "U" }) }
         else { inputs.push(if input.down { "D" } else { "." }) }

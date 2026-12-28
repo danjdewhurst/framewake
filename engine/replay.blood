@@ -1,0 +1,60 @@
+namespace framewake
+
+pub const REPLAY_INTERVAL: u64 = 120
+
+/// One input per tick. Slot zero is the initial state. Later slots hold
+/// the state before input n * REPLAY_INTERVAL, valid only through inputs().len().
+pub struct Replay<I: Copy, S> {
+    priv limit: u64
+    priv inputs: Vec<I>
+    priv slots: Vec<S>
+}
+
+/// Supply limit / REPLAY_INTERVAL + 1 initialized slots. Only the
+/// first needs to contain valid state when the recording is empty.
+pub fn Replay.new<I: Copy, S>(limit: u64, move slots: Vec<S>) -> Option<Replay<I, S>> {
+    if slots.len() != limit / REPLAY_INTERVAL + 1 { return .None }
+    .Some(Replay { limit, inputs: Vec.with_capacity(limit), slots: move slots })
+}
+
+pub fn Replay.inputs<I: Copy, S>(r: Replay<I, S>) -> [I] { r.inputs.view_of() }
+
+/// Record a successful step, replacing any future. Save into reserved
+/// storage only when the new boundary needs a checkpoint.
+pub fn Replay.record<I: Copy, S>(mut r: Replay<I, S>, tick: u64, input: I, save: (mut S) -> ()) -> bool {
+    if tick > r.inputs.len() || tick >= r.limit { return false }
+    let after = tick + 1
+    if after % REPLAY_INTERVAL == 0 { save(mut r.slots[after / REPLAY_INTERVAL]) }
+    r.inputs.truncate(tick)
+    r.inputs.push(input.clone())
+    true
+}
+
+/// Reuse the destination buffers. Copy all valid slots including the
+/// initial state, so later edits to either recording are independent.
+pub fn Replay.copy_prefix<I: Copy, S>(mut dst: Replay<I, S>, src: Replay<I, S>, through: u64, copy: (mut S, S) -> ()) -> bool {
+    if through > src.inputs.len() || through > dst.limit { return false }
+    for i in 0u64..(through / REPLAY_INTERVAL + 1) { copy(mut dst.slots[i], src.slots[i]) }
+    dst.inputs.clear()
+    dst.inputs.items.copy_from_slice(0, src.inputs.view_of(), 0, through)
+    true
+}
+
+@derive(Copy)
+pub struct ReplayWindow<I, S> {
+    pub start: u64
+    pub saved: view S
+    pub inputs: [I]
+}
+
+/// Validate the saved state and replay these inputs on a candidate before
+/// publishing it. An exact checkpoint has an empty suffix.
+pub fn Replay.seek<I: Copy, S>(r: Replay<I, S>, turn: u64) -> Option<ReplayWindow<I, S>> {
+    if turn > r.inputs.len() { return .None }
+    let slot = turn / REPLAY_INTERVAL
+    let start = slot * REPLAY_INTERVAL
+    .Some(ReplayWindow { start, saved: r.slots[slot], inputs: r.inputs[start..turn] })
+}
+
+/// Keep the origin and reserved storage for the next recording.
+pub fn Replay.clear<I: Copy, S>(mut r: Replay<I, S>) { r.inputs.clear() }

@@ -72,3 +72,11 @@ pub fn Components.same<T: Copy + Eq>(a: Components<T>, left: World, b: Component
     }
     true
 }
+
+/// Copy all entries, including stale generations, into an equal-size store.
+pub fn Components.copy_from<T: Copy>(mut dst: Components<T>, src: Components<T>) -> bool {
+    if dst.entries.len() != src.entries.len() { return false }
+    dst.entries.clear()
+    dst.entries.append_copy(src.entries)
+    true
+}

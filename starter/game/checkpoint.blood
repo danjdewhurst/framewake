@@ -94,15 +94,39 @@ priv fn Checkpoint.valid(saved: Checkpoint, mut course: Game) -> bool {
 pub fn Checkpoint.resume(saved: Checkpoint) -> Option<Game> {
     let .Some(g) = Game.new() else { return .None }
     if !saved.valid(mut g) { return .None }
-    g.world = saved.world.fork()
-    g.sensors = saved.sensors.fork()
+    saved.apply_to(mut g)
+    .Some(move g)
+}
+
+// Only for a session's disposable candidate. Its origin is the immutable
+// tick-zero slot created by Game.new, never data supplied by a flight file.
+fn Checkpoint.resume_into(saved: Checkpoint, origin: Checkpoint, mut candidate: Game) -> bool {
+    origin.apply_to(mut candidate)
+    if !saved.valid(mut candidate) { return false }
+    if saved.ticks() != 0 { saved.apply_to(mut candidate) }
+    true
+}
+
+// The destination already owns the same actor list and scan capacity.
+// The next step always scans before reading any pairs.
+priv fn Checkpoint.apply_to(saved: Checkpoint, mut g: Game) {
+    assert g.world.copy_from(saved.world)
+    assert g.sensors.copy_from(saved.sensors)
     g.score = saved.score
     g.status = saved.status
-    .Some(move g)
 }
 
 pub fn Game.restore(mut g: Game, saved: Checkpoint) -> bool {
     let .Some(next) = saved.resume() else { return false }
     g = move next
     true
+}
+
+// Session slots start on the same course and keep its immutable actor list.
+// Only capture states from that session, never an unvalidated import.
+fn Checkpoint.capture(mut slot: Checkpoint, world: framewake.World, sensors: framewake.Components<framewake.Sensor>, score: u64, status: Status) {
+    assert slot.world.copy_from(world)
+    assert slot.sensors.copy_from(sensors)
+    slot.score = score
+    slot.status = status
 }
