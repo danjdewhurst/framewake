@@ -176,3 +176,19 @@ test "checkpoint restore updates gate collisions in both directions and rejects 
     play(mut b, 2)
     assert b.same(opened)
 }
+
+test "matching handles and exit do not make different charts interchangeable" {
+    let map = harbour("*S+**E#P", "###################")
+    let .Some(b) = Board.parse(map) else { assert false; return }
+    let closed = b.checkpoint().fork()
+    let .Some(wall) = Board.parse(harbour("*S#**E#P", "###################"))
+        else { assert false; return }
+    let .Some(other) = Board.parse(map) else { assert false; return }
+    assert b.same(other)
+    assert !b.restore(wall.checkpoint()) && b.same(other)
+    assert !closed.copy_from(wall.checkpoint())
+    play(mut other, 4)
+    assert b.restore(other.checkpoint()) && b.same(other)
+    assert b.restore(closed) && b.tile(xy(2, 0)) == '+'
+    rejected(mut b, 2)
+}

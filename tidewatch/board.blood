@@ -7,6 +7,9 @@ fn xy(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
 
 /// All handles stay live for the board's lifetime. Only World owns positions.
 pub struct Checkpoint {
+    // The mutable tiles lose lanterns and gates. Keep the exact chart so
+    // even maps with the same actor handles and exit stay distinct.
+    priv chart: str
     priv world: framewake.World
     priv skiffs: framewake.Components<Skiff>
     priv pilot: framewake.Entity
@@ -68,7 +71,7 @@ pub fn Board.parse(map: str) -> Option<Board> {
     let skiffs: framewake.Components<Skiff> = framewake.Components.new(world)
     let _ = skiffs.set(world, id, Skiff {})
     let state = Checkpoint {
-        world: move world, skiffs: move skiffs, pilot: id, patrols: move patrols
+        chart: map.clone(), world: move world, skiffs: move skiffs, pilot: id, patrols: move patrols
         goal: exit, tiles: move tiles
     }
     .Some(Board { state: move state, grid: move grid })
@@ -145,7 +148,7 @@ pub fn Checkpoint.turns(c: Checkpoint) -> u64 { c.world.ticks() }
 
 pub fn Checkpoint.fork(c: Checkpoint) -> Checkpoint {
     Checkpoint {
-        world: c.world.fork(), skiffs: c.skiffs.fork(), pilot: c.pilot
+        chart: c.chart.clone(), world: c.world.fork(), skiffs: c.skiffs.fork(), pilot: c.pilot
         patrols: c.patrols.clone(), goal: c.goal, tiles: c.tiles.clone()
     }
 }
@@ -155,11 +158,11 @@ pub fn Board.fork(b: Board) -> Board {
 }
 
 priv fn Checkpoint.compatible(a: Checkpoint, b: Checkpoint) -> bool {
-    a.pilot == b.pilot && a.patrols == b.patrols && a.goal == b.goal
+    a.chart == b.chart
 }
 
-/// Actor handles and exit are fixed. All parsed boards have four world
-/// and component slots and 209 tiles, so the copies cannot fail after this check.
+/// Parsing the same chart always assigns the same handles and exit. The
+/// tables have four slots and 209 tiles, so the copies fit after this check.
 pub fn Checkpoint.copy_from(mut dst: Checkpoint, src: Checkpoint) -> bool {
     if !dst.compatible(src) { return false }
     assert dst.world.copy_from(src.world)
