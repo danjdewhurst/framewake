@@ -197,15 +197,18 @@ blood run flight.rewind.main --release
 blood run flight.pass.main --release
 BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS=4 blood test --engine native --release
 BLOOD_THREADS=4 blood run movement.main --release
+blood run movement.sensors.main --release
 ```
 
 The [benchmark](bench/main.blood) compares the production step with a serial packed array. Half of 100,000 entities move. It alternates run order and verifies all positions after each pair. It reports the median of ten timed batches of 100 ticks after two warmup batches. Setup, scheduling input and verification are outside the timer.
+
+The [sensor benchmark](docs/sensors.md#measure-a-scan) checks ordered results in 12 layouts. It measures the scan separately from movement and game logic. The grid reduces work for separated actors. Overlapping crowds can still produce a pair for every two actors.
 
 ## Roadmap
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Game systems** — Make it practical to scan thousands of moving actors within a frame. Compare every pair with a simple reference implementation.
+- **Game systems** — Track when contacts begin and end so gameplay code can react once to a crossing.
 - **New projects** — Start an independent Blood game with local engine packages and a playable example. Run it headless or with a display.
 
 ## Contributing
