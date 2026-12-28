@@ -11,7 +11,7 @@ pub struct Take {
 pub fn Take.new(source: Run, tape: [framewake.Buttons], boundary: u64) -> Option<Take> {
     if tape.len > LIMIT || boundary > tape.len || boundary > source.end() { return .None }
     if source.at(boundary)?.status != .Running { return .None }
-    let run = Run.start(source.map().fork())?
+    let run = Run.start_with(source.map().fork(), source.rules())?
     if run.current() != source.at(0)? { return .None }
     let inputs: Vec<framewake.Buttons> = Vec.with_capacity(LIMIT)
     for keys in tape[..boundary] {

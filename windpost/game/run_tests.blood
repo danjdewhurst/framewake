@@ -189,3 +189,30 @@ test "the last stamp fits in bit 31 and an outcome on the final tick beats timeo
     let .Some(b) = Run.replay(move map, tape) else { assert false; return }
     assert b.end() == LIMIT && b.current().status == .Fell
 }
+
+test "movement limits apply before starting or replaying even an empty tape" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let empty: Vec<framewake.Buttons> = Vec.new()
+    let base = default_rules()
+    assert base == framewake.Movement { speed: 2, gravity: 1, jump_speed: 9, grace: 3, buffer: 4 }
+    let low = framewake.Movement { speed: 1, gravity: 1, jump_speed: 1 }
+    let high = framewake.Movement { speed: 16, gravity: 16, jump_speed: 32, grace: 120, buffer: 120 }
+    for rules in [low, base, high] {
+        assert valid_rules(rules)
+        let .Some(run) = Run.start_with(map.fork(), rules) else { assert false; return }
+        assert run.rules() == rules && run.step(framewake.Buttons { right: true, jump: true })
+        assert run.current().control.motion.velocity == framewake.Vec2 { x: rules.speed, y: -rules.jump_speed }
+        assert run.step(framewake.Buttons { jump: true })
+        assert run.current().control.pending == rules.buffer
+        assert run.current().control.motion.velocity.y == rules.gravity - rules.jump_speed
+    }
+    for bad in [framewake.Movement { speed: 0, ..base }, framewake.Movement { speed: 17, ..base },
+                framewake.Movement { gravity: 0, ..base }, framewake.Movement { gravity: 17, ..base },
+                framewake.Movement { jump_speed: 0, ..base }, framewake.Movement { jump_speed: 33, ..base },
+                framewake.Movement { grace: 121, ..base }, framewake.Movement { buffer: 121, ..base }] {
+        assert !valid_rules(bad)
+        assert Run.start_with(map.fork(), bad) is .None
+        assert Run.replay_with(map.fork(), empty, bad) is .None
+        assert Workshop.new_with(map.fork(), empty, bad) is .None
+    }
+}
