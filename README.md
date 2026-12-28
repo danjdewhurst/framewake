@@ -4,7 +4,7 @@
 
 Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/blood). Advance the world at 60 ticks per second in a real-time game or once per turn in a puzzle. The display has its own clock. Run on one thread or split movement across workers.
 
-[Studio](#try-framewake-studio) · [Windpost](#repair-a-route-in-windpost) · [Firefly](#retry-a-flight-in-firefly) · [Tidewatch](#play-tidewatch) · [Quick start](#quick-start) · [Crossing](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
+[framewake.ddewhurst.com](https://framewake.ddewhurst.com/) · [Studio](#try-framewake-studio) · [Windpost](#repair-a-route-in-windpost) · [Firefly](#retry-a-flight-in-firefly) · [Tidewatch](#play-tidewatch) · [Quick start](#quick-start) · [Crossing](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
 > **Early development.** The engine API is experimental. Studio edits Crossing. Windpost has its own terrain and recording editor. The reusable Blood packages also work without a display.
 
