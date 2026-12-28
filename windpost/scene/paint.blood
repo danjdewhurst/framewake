@@ -53,6 +53,34 @@ priv fn bird_at(p: windpost.Pose) -> framewake.Vec2 {
     p.at.plus(framewake.Vec2 { x: -7, y: -10 })
 }
 
+// Keep the terrain and the brush on the same grid during a high jump.
+// Once the courier's centre leaves the view, mark its column and show
+// its real Y coordinate. Panning away should still reveal the clear map.
+priv fn high_jump(mut p: [u32], atlas: [u32], pose: windpost.Pose, camera: i32) {
+    let x = pose.at.x - camera
+    if pose.at.y + windpost.size().y/2 >= 0 || x + windpost.size().x <= 0 || x >= WIDTH { return }
+    // Clip the wings at either edge. Only the badge needs room to fit.
+    let centre = std.num.clamp(x + windpost.size().x/2, 0, WIDTH - 1)
+    let left = std.num.clamp(centre - 29, 0, WIDTH - 58)
+    let view = draw.View { width: WIDTH, height: HEIGHT }
+    let navy = 0x16213fu32
+    rect(mut p, left+2, 8, 54, 20, navy)
+    rect(mut p, left, 10, 58, 16, navy)
+    rect(mut p, left+2, 10, 19, 16, 0x73dded)
+    let face = draw.Rect { x: 6, y: 3, width: 16, height: 12 }
+    let _ = view.sprite(mut p, atlas, 240, 24, face, framewake.Vec2 { x: left+4, y: 12 }, pose.left)
+    for i in 0i32..6 { rect(mut p, centre-i, 2+i, 2*i+1, 1, navy) }
+    for i in 0i32..4 { rect(mut p, centre-i, 5+i, 2*i+1, 1, 0xffcf38) }
+    let _ = view.label(mut p, framewake.Vec2 { x: left+25, y: 15 }, "Y-", 1, ink(0x73dded, 255))
+    let digits = ["0","1","2","3","4","5","6","7","8","9"]
+    let height = (-pose.at.y).to_u64()
+    for i in 0i32..3 {
+        let point = framewake.Vec2 { x: left+49-i*6, y: 15 }
+        let _ = view.label(mut p, point, digits[height%10], 1, ink(0xfffbed, 255))
+        height /= 10
+    }
+}
+
 priv fn outline(mut p: [u32], x: i32, y: i32, w: i32, h: i32, color: u32) {
     rect(mut p, x, y, w, 1, color)
     rect(mut p, x, y+h-1, w, 1, color)
@@ -119,5 +147,6 @@ pub fn Scene.paint(s: Scene, run: windpost.Run, boundary: u64, mut pixels: [u32]
     if overlay.boxes {
         outline(mut pixels, pose.at.x-camera, pose.at.y, windpost.size().x, windpost.size().y, 0x1720df)
     }
+    high_jump(mut pixels, s.bird, pose, camera)
     true
 }

@@ -77,6 +77,38 @@ test "after pickup the same stamp cell shows the background" {
     assert strip[8*80+72] == scene.mark[8*16+8] && scene.terrain[8*80+72] == 0
 }
 
+test "a high jump keeps the courier visible without moving the editable grid" {
+    let .Some(map) = windpost.generate(42) else { assert false; return }
+    let rules = framewake.Movement { jump_speed: 32, ..windpost.default_rules() }
+    let tape = Vec.filled(65, framewake.Buttons {})
+    tape[0].jump = true
+    let .Some(run) = windpost.Run.replay_with(move map, tape, rules) else { assert false; return }
+    let .Some(apex) = run.at(32) else { assert false; return }
+    assert apex.at == framewake.Vec2 { x: 51, y: -382 }
+    let scene = Scene.new()
+    let frame = pixels()
+    let still = pixels()
+    let grid = Overlay { grid: true, boxes: true }
+    render(scene, run, 32, mut frame, grid)
+    let tip = 5 * 432 + 56
+    assert frame[tip] == ink(0xffcf38, 255)
+    let ledge = 166 * 432 + 63
+    assert frame[ledge] == ink(0x28524a, 255)
+    render(scene, run, 32, mut still, Overlay { camera: .Some(35), ..grid })
+    assert still[tip-35] == ink(0xffcf38, 255) && still[tip] != frame[tip]
+    render(scene, run, 32, mut still, Overlay { camera: .Some(56), ..grid })
+    assert still[5*432] == frame[tip]
+    render(scene, run, 32, mut still, Overlay { camera: .Some(63), ..grid })
+    assert still[5*432] != frame[tip] && still[5*432+8] != frame[tip]
+    let right = windpost.Pose { at: framewake.Vec2 { x: WIDTH-6, y: -382 }, ..apex }
+    high_jump(mut still, scene.bird, right, 0)
+    assert still[5*432+431] == frame[tip]
+    render(scene, run, 65, mut still, grid)
+    assert still[tip] != frame[tip] && still[ledge] == frame[ledge]
+    render(scene, run, 32, mut still, grid)
+    assert still == frame
+}
+
 test "an invalid request leaves the previous frame intact" {
     let .Some(run) = route() else { assert false; return }
     let scene = Scene.new()

@@ -93,3 +93,17 @@ test "take can fork before a fall but cannot append after it" {
     record_tail(mut t, tape.view_of()[end - 1..end])
     assert t.run().current().status == .Fell && t.inputs() == tape.view_of()[..end]
 }
+
+test "a take uses the trial grace for its prefix and the next jump" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let tape = demo()
+    let .Some(w) = Workshop.new(move map, tape) else { assert false; return }
+    let rules = framewake.Movement { grace: 5, ..default_rules() }
+    assert w.retune(rules)
+    let .Some(t) = Take.new(w.trial(), w.inputs(), 51) else { assert false; return }
+    assert t.run().rules() == rules
+    record_tail(mut t, tape.view_of()[51..])
+    assert t.run().current().status == .Delivered && t.inputs() == tape.view_of()
+    assert w.record(t.inputs()) && w.trial().rules() == rules
+    assert w.trial().compare(t.run()) == Comparison.Matched { through: 583 }
+}

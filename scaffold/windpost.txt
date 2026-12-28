@@ -7,6 +7,8 @@ windpost/game/compare.blood windpost/game/compare.blood
 windpost/game/islands.blood windpost/game/islands.blood
 windpost/game/islands_tests.blood windpost/game/islands_tests.blood
 windpost/game/package.blood windpost/game/package.blood
+windpost/game/route.blood windpost/game/route.blood
+windpost/game/route_tests.blood windpost/game/route_tests.blood
 windpost/game/run.blood windpost/game/run.blood
 windpost/game/run_tests.blood windpost/game/run_tests.blood
 windpost/game/take.blood windpost/game/take.blood
@@ -24,6 +26,7 @@ windpost/player/package.blood windpost/player/package.blood
 windpost/player/player_tests.blood windpost/player/player_tests.blood
 windpost/player/smoke.sh windpost/player/smoke.sh
 windpost/player/window.blood windpost/player/window.blood
+windpost/route.md windpost/route.md
 windpost/scene/courier.blood windpost/scene/courier.blood
 windpost/scene/courier_tests.blood windpost/scene/courier_tests.blood
 windpost/scene/effects.blood windpost/scene/effects.blood

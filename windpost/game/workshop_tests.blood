@@ -137,3 +137,62 @@ test "retiming the jump preserves the original fall and the rest of the recordin
     assert !w.can_undo() && w.record(original)
     assert w.comparison() == Comparison.Matched { through: 60 }
 }
+
+test "five grace ticks rescue the original demo without changing a tile or button" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let tape = demo()
+    let .Some(saved) = Run.replay(map.fork(), tape) else { assert false; return }
+    let .Some(w) = Workshop.new(map.fork(), tape) else { assert false; return }
+    let rules = framewake.Movement { grace: 5, ..default_rules() }
+    assert w.retune(rules)
+    assert w.original().rules() == default_rules() && w.trial().rules() == rules
+    assert w.original().map().serialize() == map.serialize() && w.trial().map().serialize() == map.serialize()
+    assert w.original_inputs() == tape.view_of() && w.inputs() == tape.view_of()
+    assert w.original().end() == 60 && w.original().current().status == .Fell
+    for i in 0u64..=saved.end() { assert w.original().at(i) == saved.at(i) }
+    assert w.comparison() == Comparison.Diverged {
+        boundary: 47, field: .Grace, last: 60, different: 14, through: 60
+    }
+    let .Some(before) = w.original().at(47) else { assert false; return }
+    let .Some(after) = w.trial().at(47) else { assert false; return }
+    assert before.at == after.at && before.control.grace == 3 && after.control.grace == 5
+    let .Some(miss) = w.original().at(52) else { assert false; return }
+    let .Some(jump) = w.trial().at(52) else { assert false; return }
+    assert !miss.control.jumped && jump.control.jumped
+    assert w.trial().end() == 583 && w.trial().current().status == .Delivered
+    assert w.trial().current().score() == 6
+    assert !w.can_undo() && w.retune(default_rules())
+    assert w.comparison() == Comparison.Matched { through: 60 }
+    assert w.inputs() == tape.view_of()
+}
+
+test "retuning preserves both sides of map history and the complete replacement tape" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let tape = demo()
+    let heavy = framewake.Movement { gravity: 2, ..default_rules() }
+    let .Some(w) = Workshop.new_with(map.fork(), tape, heavy) else { assert false; return }
+    assert w.original().rules() == heavy && w.trial().rules() == heavy
+    let replacement = tape.clone()
+    replacement.push(framewake.Buttons { left: true })
+    assert w.record(replacement) && w.trial().rules() == heavy
+    let mark = stroke(2, 1, 1)
+    assert w.paint([mark]) && w.trial().rules() == heavy
+    assert w.paint([stroke(9, FLOOR, 1)]) && w.undo()
+    let rules = framewake.Movement { grace: 5, ..default_rules() }
+    assert w.retune(rules) && w.trial().map().get(mark.at) == .Some(mark.tile)
+    assert w.trial().current().status == .Delivered && w.trial().end() == 583
+    let .Some(saved) = Run.replay_with(w.trial().map().fork(), replacement, rules) else { assert false; return }
+    let result = w.comparison()
+    assert !w.retune(framewake.Movement { gravity: 0, ..rules })
+    assert w.retune(rules)
+    assert w.can_undo() && w.can_redo() && w.remaining() == 8191
+    assert w.trial().rules() == rules && w.comparison() == result
+    assert w.trial().map().serialize() == saved.map().serialize() && w.trial().end() == saved.end()
+    for i in 0u64..=saved.end() { assert w.trial().at(i) == saved.at(i) }
+    assert w.redo() && w.trial().rules() == rules
+    assert w.undo() && w.trial().rules() == rules
+    assert w.load_map(map.serialize()) && w.trial().rules() == rules
+    assert w.trial().map().serialize() == map.serialize() && w.trial().current().status == .Delivered
+    assert w.original().rules() == heavy && w.original().current().status == .Fell
+    assert w.original_inputs() == tape.view_of() && w.inputs() == replacement.view_of()
+}

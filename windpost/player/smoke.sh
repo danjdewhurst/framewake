@@ -19,9 +19,19 @@ reject() {
     grep -q '^windpost-player:' "$tmp/err"
 }
 
+usage_error() {
+    status=0
+    play "$@" || status=$?
+    [ "$status" -eq 2 ]
+    [ ! -s "$tmp/out" ]
+    grep -q '^usage: windpost-player ' "$tmp/err"
+}
+
 for flag in --help -h; do
     SDL_VIDEODRIVER=missing play "$flag"
     grep -q '^usage: windpost-player ' "$tmp/out"
+    grep -q -- '--route FILE' "$tmp/out"
+    grep -q -- '--save-route' "$tmp/out"
     test ! -s "$tmp/err"
 done
 play --smoke
@@ -32,6 +42,16 @@ play --smoke --boxes --record
 [ "$(wc -c <"$tmp/out")" -eq 584 ]
 awk 'NR != 1 || length != 583 { exit 1 }
      { for (i=0; i<583; i++) if (substr($0,i+1,1) != (i%80 == 51 ? 6 : 2)) exit 1 }' "$tmp/out"
+
+mv "$tmp/out" "$tmp/demo.keys"
+play --smoke --save-route
+[ ! -s "$tmp/err" ]
+mv "$tmp/out" "$tmp/demo.fwpr"
+[ "$(wc -c <"$tmp/demo.fwpr")" -eq 4231 ]
+printf 'FWPR\001\002\001\011\003\004\107\002' >"$tmp/header"
+dd if="$tmp/demo.fwpr" bs=1 count=12 2>/dev/null | cmp - "$tmp/header"
+dd if="$tmp/demo.fwpr" bs=1 skip=12 count=3636 of="$tmp/map" 2>/dev/null
+{ dd if="$tmp/demo.fwpr" bs=1 skip=3648 2>/dev/null; printf '\n'; } | cmp - "$tmp/demo.keys"
 
 SDL_AUDIODRIVER=missing reject --smoke --record
 export SDL_VIDEODRIVER=missing
@@ -53,8 +73,22 @@ play --replay "$tmp/keys" --at 3 --png --boxes
 [ ! -s "$tmp/err" ]
 printf '\211PNG\r\n\032\n' >"$tmp/png"
 dd if="$tmp/out" bs=1 count=8 2>/dev/null | cmp - "$tmp/png"
-status=0
-play --demo --replay "$tmp/bad" || status=$?
-[ "$status" -eq 2 ]
-[ ! -s "$tmp/out" ]
-grep -q '^usage: windpost-player ' "$tmp/err"
+play --route "$tmp/demo.fwpr" --at 52 --boxes --png
+[ ! -s "$tmp/err" ]
+mv "$tmp/out" "$tmp/frame.png"
+play --map "$tmp/map" --replay "$tmp/demo.keys" --at 52 --boxes --png
+cmp "$tmp/out" "$tmp/frame.png"
+
+mkfifo "$tmp/pipe"
+cp "$tmp/demo.fwpr" "$tmp/invalid"
+printf '\377' | dd of="$tmp/invalid" bs=1 seek=8 conv=notrunc 2>/dev/null
+for file in bad invalid pipe; do
+    reject --route "$tmp/$file"
+    grep -q '^windpost-player: invalid' "$tmp/err"
+done
+reject --route "$tmp/demo.fwpr" --at 584
+grep -q '^windpost-player: invalid' "$tmp/err"
+usage_error --demo --replay "$tmp/bad"
+usage_error --route "$tmp/demo.fwpr" --map "$tmp/map"
+usage_error --route "$tmp/demo.fwpr" --record --save-route
+usage_error --route "$tmp/demo.fwpr" --at 0 --save-route --png

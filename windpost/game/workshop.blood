@@ -12,8 +12,13 @@ pub struct Workshop {
 }
 
 pub fn Workshop.new(move map: framewake.TileMap, tape: [framewake.Buttons]) -> Option<Workshop> {
-    let baseline = Run.replay(move map, tape)?
-    let branch = Run.replay(baseline.map().fork(), tape)?
+    Workshop.new_with(move map, tape, default_rules())
+}
+
+pub fn Workshop.new_with(move map: framewake.TileMap, tape: [framewake.Buttons],
+                         rules: framewake.Movement) -> Option<Workshop> {
+    let baseline = Run.replay_with(move map, tape, rules)?
+    let branch = Run.replay_with(baseline.map().fork(), tape, rules)?
     let history = framewake.TileHistory.new(baseline.map().fork(), 8192)?
     let result = baseline.compare(branch)
     .Some(Workshop {
@@ -36,9 +41,19 @@ priv fn Workshop.replace_trial(mut w: Workshop, move next: Run) {
     w.branch = move next
 }
 
+/// Replay the complete trial tape, including any buttons after the previous fall.
+/// Undo and redo remain available for map edits.
+pub fn Workshop.retune(mut w: Workshop, rules: framewake.Movement) -> bool {
+    if !valid_rules(rules) { return false }
+    if rules == w.branch.rules() { return true }
+    let .Some(next) = Run.replay_with(w.branch.map().fork(), w.inputs(), rules) else { return false }
+    w.replace_trial(move next)
+    true
+}
+
 /// Replace only the trial recording. Undo and redo still refer to map edits.
 pub fn Workshop.record(mut w: Workshop, tape: [framewake.Buttons]) -> bool {
-    let .Some(branch) = Run.replay(w.branch.map().fork(), tape) else { return false }
+    let .Some(branch) = Run.replay_with(w.branch.map().fork(), tape, w.branch.rules()) else { return false }
     w.tape = tape.to_vec()
     w.replace_trial(move branch)
     true
@@ -56,7 +71,7 @@ pub fn Workshop.paint(mut w: Workshop, edits: [framewake.TileEdit]) -> bool {
         if map.get(edit.at) != w.branch.map().get(edit.at) { break }
     } else { return true }
     if edits.len > w.remaining().to_u64() { return false }
-    let .Some(next) = Run.replay(move map, w.inputs()) else { return false }
+    let .Some(next) = Run.replay_with(move map, w.inputs(), w.branch.rules()) else { return false }
     if !w.history.paint(edits) { return false }
     w.replace_trial(move next)
     true
@@ -65,7 +80,7 @@ pub fn Workshop.paint(mut w: Workshop, edits: [framewake.TileEdit]) -> bool {
 pub fn Workshop.load_map(mut w: Workshop, bytes: [u8]) -> bool {
     if bytes.len != MAP_BYTES { return false }
     let .Some(map) = framewake.TileMap.deserialize(bytes) else { return false }
-    let .Some(next) = Run.replay(move map, w.inputs()) else { return false }
+    let .Some(next) = Run.replay_with(move map, w.inputs(), w.branch.rules()) else { return false }
     let edits: Vec<framewake.TileEdit> = Vec.with_capacity(BRUSH_LIMIT)
     for y in 0i32..ROWS {
         for x in 0i32..COLUMNS {
@@ -86,7 +101,7 @@ priv fn Workshop.navigate(mut w: Workshop, forward: bool) -> bool {
     let moved = if forward { w.history.redo() } else { w.history.undo() }
     if !moved { return false }
     // Moving the cursor is reversible. Keep both runs until replay succeeds.
-    let .Some(next) = Run.replay(w.history.map().fork(), w.inputs()) else {
+    let .Some(next) = Run.replay_with(w.history.map().fork(), w.inputs(), w.branch.rules()) else {
         if forward { assert w.history.undo() } else { assert w.history.redo() }
         return false
     }

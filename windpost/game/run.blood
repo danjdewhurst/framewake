@@ -36,7 +36,20 @@ pub fn tile(frame: u16) -> Option<framewake.Tile> {
     .Some(framewake.Tile { frame, solid: frame > 0 && frame < 5 })
 }
 
+pub fn default_rules() -> framewake.Movement {
+    framewake.Movement { speed: 2, gravity: 1, jump_speed: 9, grace: 3, buffer: 4 }
+}
+
+pub fn valid_rules(rules: framewake.Movement) -> bool {
+    // Delivery checks the final position. A tick must not skip the mailbox cell.
+    rules.speed >= 1 && rules.speed <= CELL &&
+    rules.gravity >= 1 && rules.gravity <= 16 &&
+    rules.jump_speed >= 1 && rules.jump_speed <= 32 &&
+    rules.grace <= 120 && rules.buffer <= 120
+}
+
 pub struct Run {
+    priv rules: framewake.Movement
     priv map: framewake.TileMap
     priv world: framewake.World
     priv bird: framewake.Entity
@@ -44,6 +57,7 @@ pub struct Run {
     priv poses: Vec<Pose>
 }
 
+pub fn Run.rules(r: Run) -> framewake.Movement { r.rules }
 pub fn Run.map(r: Run) -> view framewake.TileMap { r.map }
 pub fn Run.stamps(r: Run) -> [framewake.Vec2] { r.stamps.view_of() }
 pub fn Run.end(r: Run) -> u64 { r.world.ticks() }
@@ -78,6 +92,11 @@ priv fn scan(map: framewake.TileMap) -> Option<Vec<framewake.Vec2>> {
 }
 
 pub fn Run.start(move map: framewake.TileMap) -> Option<Run> {
+    Run.start_with(move map, default_rules())
+}
+
+pub fn Run.start_with(move map: framewake.TileMap, rules: framewake.Movement) -> Option<Run> {
+    if !valid_rules(rules) { return .None }
     let stamps = scan(map)?
     let at = framewake.Vec2 { x: START * CELL + 3, y: FLOOR * CELL - size().y }
     let control = framewake.Controller.start_tiles(at, size(), map)?
@@ -85,19 +104,29 @@ pub fn Run.start(move map: framewake.TileMap) -> Option<Run> {
     let bird = world.spawn(at, .Some(framewake.Vec2 {}))?
     let poses: Vec<Pose> = Vec.with_capacity(LIMIT + 1)
     poses.push(Pose { at, control })
-    .Some(Run { map: move map, world: move world, bird, stamps: move stamps, poses: move poses })
+    .Some(Run { rules, map: move map, world: move world, bird, stamps: move stamps, poses: move poses })
 }
 
 // One bit per stamp in row-major order. The map remains immutable during play.
-priv fn collect(r: Run, start: Pose, velocity: framewake.Vec2) -> u32 {
+priv fn collect(r: Run, start: Pose, end: framewake.Vec2) -> u32 {
     let found = start.collected
-    let bird = framewake.Solid { position: start.at, size: size() }
+    // Tile motion moves horizontally, then vertically. Sweep the bird's
+    // box along each leg. A diagonal would cut through solid corners.
+    let a = start.at
+    let across = framewake.Solid {
+        position: framewake.Vec2 { x: std.num.min(a.x, end.x), y: a.y }
+        size: framewake.Vec2 { x: size().x + std.i32.abs(end.x - a.x), y: size().y }
+    }
+    let vertical = framewake.Solid {
+        position: framewake.Vec2 { x: end.x, y: std.num.min(a.y, end.y) }
+        size: framewake.Vec2 { x: size().x, y: size().y + std.i32.abs(end.y - a.y) }
+    }
     for i in 0u64..r.stamps.len() {
         let bit = 1u32 << i.to_u32()
         if (found & bit) != 0 { continue }
         let pos = r.stamps[i].plus(framewake.Vec2 { x: 3, y: 3 })
         let stamp = framewake.Solid { position: pos, size: framewake.Vec2 { x: 10, y: 10 } }
-        if framewake.swept_overlap(bird, velocity, stamp, framewake.Vec2 {}) == .Some(true) {
+        if framewake.overlaps(across, stamp) == .Some(true) || framewake.overlaps(vertical, stamp) == .Some(true) {
             found = found | bit
         }
     }
@@ -107,14 +136,13 @@ priv fn collect(r: Run, start: Pose, velocity: framewake.Vec2) -> u32 {
 pub fn Run.step(mut r: Run, buttons: framewake.Buttons) -> bool {
     let start = r.current()
     if start.status != .Running { return false }
-    let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 9, grace: 3, buffer: 4 }
-    let .Some(control) = start.control.resolve_tiles(start.at, size(), r.map, rules, buttons) else { return false }
+    let .Some(control) = start.control.resolve_tiles(start.at, size(), r.map, r.rules, buttons) else { return false }
     let velocity = control.motion.velocity
     if !r.world.set_velocity(r.bird, .Some(velocity)) { return false }
     r.world.step()
     let .Some(at) = r.world.position(r.bird) else { assert false; return false }
     let left = if buttons.left == buttons.right { start.left } else { buttons.left }
-    let next = Pose { at, control, left, collected: collect(r, start, velocity) }
+    let next = Pose { at, control, left, collected: collect(r, start, at) }
     if at.x >= MAILBOX * CELL && at.x < (MAILBOX + 1) * CELL &&
        at.y + size().y == FLOOR * CELL && control.motion.grounded {
         next.status = .Delivered
@@ -128,8 +156,13 @@ pub fn Run.step(mut r: Run, buttons: framewake.Buttons) -> bool {
 /// The same tape can run longer on a repaired route. Never invent poses
 /// beyond a terminal boundary for the route that ended first.
 pub fn Run.replay(move map: framewake.TileMap, inputs: [framewake.Buttons]) -> Option<Run> {
+    Run.replay_with(move map, inputs, default_rules())
+}
+
+pub fn Run.replay_with(move map: framewake.TileMap, inputs: [framewake.Buttons],
+                       rules: framewake.Movement) -> Option<Run> {
     if inputs.len > LIMIT { return .None }
-    let run = Run.start(move map)?
+    let run = Run.start_with(move map, rules)?
     for buttons in inputs {
         if run.current().status != .Running { break }
         if !run.step(buttons) { return .None }
