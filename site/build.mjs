@@ -1,6 +1,6 @@
 import { uploadedAssets } from './assets.mjs'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import MarkdownIt from 'markdown-it'
 import GithubSlugger from 'github-slugger'
@@ -63,6 +63,7 @@ function render(markdown, file = 'README.md') {
 }
 
 rmSync('dist', { recursive: true, force: true })
+cpSync('public', 'dist', { recursive: true })
 function write(path, data) {
   const target = join('dist', path)
   mkdirSync(dirname(target), { recursive: true })
@@ -74,14 +75,48 @@ const font = 'node_modules/@fontsource-variable/inter/'
 copyFileSync(font + 'files/inter-latin-wght-normal.woff2', 'dist/inter.woff2')
 copyFileSync(font + 'LICENSE', 'dist/inter-license.txt')
 
+const origin = 'https://framewake.ddewhurst.com'
+const imageAlt = 'Framewake, a 2D game engine in Blood. A coral cube leaves a wireframe trail.'
+
 function page(path, title, main) {
+  const label = path === '/' ? 'Framewake · ' + title : title + ' · Framewake'
+  const description = path === '/'
+    ? 'A 2D game engine in Blood. Replay a jump, change the rules and compare both runs.'
+    : path === '/releases/'
+      ? 'Download Framewake ' + tag + ' and read the release notes.'
+      : title + ' — Framewake ' + tag + ' documentation and examples.'
+  const metadata = path === '/404.html' ? '<meta name="robots" content="noindex">' : `
+<link rel="canonical" href="${escape(origin + path)}">
+<meta name="description" content="${escape(description)}">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="Framewake">
+<meta property="og:title" content="${escape(label)}">
+<meta property="og:description" content="${escape(description)}">
+<meta property="og:url" content="${escape(origin + path)}">
+<meta property="og:image" content="${origin}/social.png">
+<meta property="og:image:type" content="image/png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="${imageAlt}">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="${escape(label)}">
+<meta name="twitter:description" content="${escape(description)}">
+<meta name="twitter:image" content="${origin}/social.png">
+<meta name="twitter:image:alt" content="${imageAlt}">`
   write(
     path === '/404.html' ? path : path + 'index.html',
     `<!doctype html>
 <html lang="en"><head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${escape(title)} · Framewake</title>
-<link rel="icon" href="/cube.svg"><link rel="stylesheet" href="/style.css">
+<title>${escape(label)}</title>
+${metadata}
+<meta name="theme-color" content="#0e1220">
+<link rel="manifest" href="/site.webmanifest">
+<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+<link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
+<link rel="icon" href="/cube.svg" sizes="any" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
+<link rel="stylesheet" href="/style.css">
 </head><body>
 <header><a class="brand" href="/"><img src="/cube.svg" alt="">Framewake</a>
 <nav><a href="/docs/">Documentation</a><a href="/#examples">Examples</a>
