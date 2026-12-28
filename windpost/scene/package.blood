@@ -1,5 +1,5 @@
 Package {
     name: "postscene"
-    deps: [Dep { name: "framewake" }, Dep { name: "windpost" }, Dep { name: "draw" }, Dep { name: "sound" }]
+    deps: [Dep { name: "framewake" }, Dep { name: "windpost" }, Dep { name: "draw" }, Dep { name: "sound" }, Dep { name: "assets" }]
     caps: []
 }

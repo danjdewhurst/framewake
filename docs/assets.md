@@ -17,6 +17,41 @@ Tidewatch generates its own defaults in
 the shared package. The game still defines sprite positions and what each
 effect means.
 
+## Windpost
+
+Use `postscene.Assets.defaults()` or `postscene.Assets.decode(bytes)`.
+Both return an option. Check `postscene.MAX_PACK_BYTES` (272,680) before
+reading a WPAP file. Each of the five clips can hold 1 to 24,960 samples.
+Use `postscene.effect_index(name)` for the exact names `jump`, `stamp`,
+`fall`, `delivery` and `tile`, in that order. Use `postscene.effect_name(index)`
+for the reverse lookup. Both return an option.
+
+The 240 × 24 sheet contains ten 24 × 24 cells. From left to right they
+show idle, blink, four strides, ascent, descent, arrival and the post box.
+The ghost uses the source alpha. Navy outlines (#16213f) have a stronger
+tint. Fully transparent pixels stay invisible regardless of RGB.
+
+Use the same `encode`, `png`, `wav`, `replace_png` and `replace_wav`
+operations as on the shared pack. After the edits succeed, prepare the
+scene and mixer once before playback.
+
+```blood
+let scene = pack.scene()
+let track = desktop.Track.new(pack.clips(), pack.voices())
+```
+
+The scene owns a copy of the sheet. The track borrows its clips, so keep
+the pack alive and unchanged until the track is retired. Recreate both
+after replacing the pack. Use `pack.replay_audio(run)` for interleaved
+stereo including effect tails. The tile sound belongs to editing and
+does not play during a replay.
+
+`postscene.Scene.new()`, `postscene.clips()`, `postscene.VOICES` and
+`postscene.replay_audio(run)` still use the defaults. Use `pack.voices()`
+for an imported bank. The default needs 20 slots. At 800 frames per tick,
+the longest effects can overlap for 32 ticks. This needs at most 65 slots
+for 32 jumps, 32 stamps and one terminal cue.
+
 ## A 16 × 16 game with two effects
 
 Add `Dep { name: "assets" }` to the game package. Choose a unique four-byte

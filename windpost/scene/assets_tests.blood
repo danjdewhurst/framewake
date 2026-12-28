@@ -1,0 +1,112 @@
+namespace postscene
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_bank(a: Assets) {
+    assert a.clips().len() == 5 && a.voices() == VOICES
+    for i in 0u32..5 {
+        let .Some(samples) = a.samples(i) else { assert false; return }
+        assert samples == a.clips()[i.to_u64()].view_of()
+    }
+}
+
+test "WPAP defaults round trip the original courier sheet and five named effects" {
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let data = a.encode()
+    assert std.bytes.cmp(data[..4], b"WPAP") == .Equal
+    let .Some(b) = Assets.decode(data) else { assert false; return }
+    assert b.encode() == data
+    check_bank(b)
+    let original = courier_atlas()
+    assert b.atlas() == original.view_of()
+    let .Some(png) = b.png() else { assert false; return }
+    assert a.replace_png(png)
+    let bank = clips()
+    let names = ["jump", "stamp", "fall", "delivery", "tile"]
+    for i in 0u32..5 {
+        let name = names[i.to_u64()]
+        let .Some(label) = effect_name(i) else { assert false; return }
+        assert effect_index(name) == .Some(i) && label == name
+        assert b.clips()[i.to_u64()] == bank[i.to_u64()]
+        let .Some(wav) = b.wav(i) else { assert false; return }
+        assert a.replace_wav(i, wav)
+    }
+    assert a.encode() == data
+    assert effect_index("Jump") is .None && effect_name(5) is .None
+    assert a.samples(5) is .None && a.wav(5) is .None
+    data[0] = 'T'
+    assert Assets.decode(data) is .None
+}
+
+test "default ghost keeps its palette and imported ghost respects straight alpha" {
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let original = a.scene()
+    for i in 0..original.bird.len() {
+        let pixel = original.bird[i]
+        let expected = if pixel == 0 { 0u32 }
+            else if pixel == ink(0x16213f, 255) { ink(0x07487a, 191) }
+            else { ink(0x51efff, 167) }
+        assert original.shade[i] == expected
+    }
+    let .Some(run) = route() else { assert false; return }
+    let overlay = Overlay { ghost: run.at(40) }
+    let expected = pixels()
+    let actual = pixels()
+    render(Scene.new(), run, 0, mut expected, overlay)
+    let sheet = Vec.filled(240 * 24, ink(0xff00ff, 0))
+    sheet[1] = ink(0x16213f, 128)
+    sheet[2] = ink(0xffffff, 128)
+    let .Some(png) = draw.encode_png(240, 24, sheet) else { assert false; return }
+    let .Some(wrong) = draw.encode_png(24, 240, sheet) else { assert false; return }
+    assert a.replace_png(png) && !a.replace_png(wrong)
+    let .Some(b) = Assets.decode(a.encode()) else { assert false; return }
+    assert b.png() == .Some(png)
+    let edited = b.scene()
+    assert edited.bird == sheet && edited.shade[0] == 0
+    assert edited.shade[1] == ink(0x07487a, 96) && edited.shade[2] == ink(0x51efff, 84)
+    render(edited, run, 0, mut actual, overlay)
+    assert actual != expected
+    render(original, run, 0, mut actual, overlay)
+    assert actual == expected
+}
+
+test "replay uses the edited bank and keeps the longer tail of simultaneous cues" {
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let .Some(map) = windpost.generate(42) else { assert false; return }
+    assert map.set(framewake.Vec2 { x: 4, y: 9 }, framewake.Tile { frame: 5 })
+    let tape = Vec.filled(4, framewake.Buttons { right: true })
+    tape[3].jump = true
+    let .Some(run) = windpost.Run.replay(move map, tape) else { assert false; return }
+    assert a.replay_audio(run) == replay_audio(run)
+    let jump = [42i16, -137]
+    let stamp = Vec.filled(MAX_EFFECT_SAMPLES, 3i16)
+    let .Some(first) = sound.mono_wav(jump) else { assert false; return }
+    let .Some(second) = sound.mono_wav(stamp) else { assert false; return }
+    assert a.replace_wav(0, first) && a.replace_wav(1, second)
+    let .Some(b) = Assets.decode(a.encode()) else { assert false; return }
+    assert b.voices() == 34 && b.wav(0) == .Some(first) && b.wav(1) == .Some(second)
+    let expected = Vec.filled(2 * (3 * 800 + MAX_EFFECT_SAMPLES), 0i16)
+    add_clip(mut expected, 3, jump)
+    add_clip(mut expected, 3, stamp)
+    assert b.replay_audio(run) == .Some(expected)
+}
+
+test "maximum WPAP fits 32 consecutive jump and stamp pairs plus the terminal cue" {
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let samples = Vec.filled(24961, 1i16)
+    let .Some(wav) = sound.mono_wav(samples[..24960]) else { assert false; return }
+    let .Some(long) = sound.mono_wav(samples) else { assert false; return }
+    for i in 0u32..5 { assert a.replace_wav(i, wav) }
+    let data = a.encode()
+    assert data.len() == MAX_PACK_BYTES && MAX_PACK_BYTES == 272680
+    assert !a.replace_wav(0, long) && !a.replace_wav(5, wav) && a.encode() == data
+    let .Some(b) = Assets.decode(data) else { assert false; return }
+    assert b.voices() == 65
+    let track = sound.Cues.new(b.clips(), b.voices(), 65, 0)
+    for tick in 0u64..32 {
+        assert track.submit(tick, 0, 256, 0) && track.submit(tick, 1, 256, 0)
+    }
+    assert track.submit(31, 3, 256, 0)
+    let output = Vec.filled(2 * (31 * 800 + 24960), 0i16)
+    assert track.render(mut output) == .Some(0) && !track.pending()
+    assert output[2 * 31 * 800] == 65 && output[output.len()-1] == 3
+}

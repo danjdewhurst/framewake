@@ -1,0 +1,61 @@
+namespace postscene
+
+pub const EFFECT_COUNT: u64 = 5
+pub const MAX_EFFECT_SAMPLES: u64 = 24960
+pub const MAX_ASSET_BYTES: u64 = assets.MAX_ASSET_BYTES
+pub const MAX_PACK_BYTES: u64 = 20 + 4 * 240 * 24 + (4 + 2 * MAX_EFFECT_SAMPLES) * EFFECT_COUNT
+
+pub fn effect_name(index: u32) -> Option<str> {
+    match index {
+        0 => .Some("jump"),
+        1 => .Some("stamp"),
+        2 => .Some("fall"),
+        3 => .Some("delivery"),
+        4 => .Some("tile"),
+        _ => .None
+    }
+}
+
+pub fn effect_index(name: str) -> Option<u32> {
+    for i in 0u32..EFFECT_COUNT.to_u32() {
+        let candidate = effect_name(i)?
+        if candidate == name { return .Some(i) }
+    }
+    .None
+}
+
+pub struct Assets {
+    priv pack: assets.Pack
+}
+
+priv fn wpap() -> Option<assets.Format> {
+    assets.Format.with_limit(b"WPAP", 240, 24, EFFECT_COUNT, MAX_EFFECT_SAMPLES)
+}
+
+pub fn Assets.defaults() -> Option<Assets> {
+    let pack = assets.Pack.new(wpap()?, courier_atlas(), clips())?
+    .Some(Assets { pack })
+}
+
+pub fn Assets.decode(bytes: [u8]) -> Option<Assets> {
+    let pack = assets.Pack.decode(wpap()?, bytes)?
+    .Some(Assets { pack })
+}
+
+pub fn Assets.encode(a: Assets) -> Vec<u8> { a.pack.encode() }
+pub fn Assets.atlas(a: Assets) -> [u32] { a.pack.atlas() }
+pub fn Assets.clips(a: Assets) -> [Vec<i16>] { a.pack.clips() }
+pub fn Assets.samples(a: Assets, index: u32) -> Option<[i16]> { a.pack.samples(index) }
+pub fn Assets.png(a: Assets) -> Option<Vec<u8>> { a.pack.png() }
+pub fn Assets.wav(a: Assets, index: u32) -> Option<Vec<u8>> { a.pack.wav(index) }
+
+pub fn Assets.replace_png(mut a: Assets, bytes: [u8]) -> bool {
+    a.pack.replace_png(bytes)
+}
+
+pub fn Assets.replace_wav(mut a: Assets, index: u32, bytes: [u8]) -> bool {
+    a.pack.replace_wav(index, bytes)
+}
+
+/// Take a snapshot so later pack edits cannot change an active scene.
+pub fn Assets.scene(a: Assets) -> Scene { prepare(a.atlas().to_vec()) }

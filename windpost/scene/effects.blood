@@ -77,17 +77,36 @@ pub fn cues(run: windpost.Run, boundary: u64) -> u32 {
     bits
 }
 
-/// At 800 frames per tick, 14 jumps and 5 pickups can still be playing
-/// when the last effect starts. Reserve the same voices on both hosts.
+/// Default bank only. Edited banks use Assets.voices() at setup.
 pub const VOICES: u16 = 14 + 5 + 1
+
+/// One jump and one stamp can start per tick, plus one terminal cue.
+/// Reserve only as many slots as can overlap, since the mixer scans each
+/// slot per frame. At 24,960 samples both clips span at most 32 ticks.
+pub fn Assets.voices(a: Assets) -> u16 {
+    let bank = a.clips()
+    let frames = sound.FRAMES_PER_TICK
+    let jumps = (bank[0].len() + frames - 1) / frames
+    let stamps = (bank[1].len() + frames - 1) / frames
+    (jumps + std.num.min(stamps, windpost.STAMP_LIMIT) + 1).to_u16()
+}
+
+pub fn Assets.replay_audio(a: Assets, run: windpost.Run) -> Option<Vec<i16>> {
+    render_audio(run, a.clips(), a.voices())
+}
 
 /// Render the played ticks and any remaining effect tails as interleaved stereo.
 pub fn replay_audio(run: windpost.Run) -> Option<Vec<i16>> {
     if run.end() == 0 { return .None }
     let bank = clips()
+    render_audio(run, bank, VOICES)
+}
+
+priv fn render_audio(run: windpost.Run, bank: [Vec<i16>], voices: u16) -> Option<Vec<i16>> {
+    if run.end() == 0 { return .None }
     // At most one jump per tick, one pickup per stamp and one terminal cue.
     let capacity = (windpost.LIMIT + windpost.STAMP_LIMIT + 1).to_u16()
-    let effects = sound.Cues.new(bank, VOICES, capacity, 0)
+    let effects = sound.Cues.new(bank, voices, capacity, 0)
     let frames = run.end() * sound.FRAMES_PER_TICK
     for tick in 0u64..run.end() {
         let bits = cues(run, tick + 1)
