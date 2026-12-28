@@ -176,6 +176,15 @@ test "keep-world rejects a lost reflection and preserves the child and published
     assert f.matrix(node(2)) is .Some(b) && (b.t.x+1.0).abs() < 1e-9
     assert f.visual(node(1)) is .Some(v) && v.parent == node(0)
     assert f.at(0) == .Some(node(1)) && f.sync(w,false) == 0
+
+    // Without a distant child the matrix drift is below tolerance. The
+    // loss of orientation alone must still prevent the edit.
+    assert f.remove(node(2))
+    f.sync(w, false)
+    assert !f.reparent(w, node(1), node(3), .World)
+    assert f.matrix(node(1)) is .Some(root) && root.mirrored()
+    assert f.visual(node(1)) is .Some(unchanged) && unchanged.parent == node(0)
+    assert f.at(0) == .Some(node(1)) && f.sync(w, false) == 0
 }
 
 test "reject amplified roundoff even when a reparented root keeps its orientation" {
