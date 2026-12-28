@@ -4,6 +4,6 @@ Workspace {
         "engine", "example", "bench", "crossing", "draw", "sound", "tools",
         "desktop", "player", "studio", "tidewatch", "logbook", "tidewatch-web",
         "tidewatch-player", "starter/game", "starter/headless", "starter/scene",
-        "starter/play", "starter/web"
+        "starter/play", "starter/web", "windpost/game", "windpost/headless"
     ]
 }

@@ -1,0 +1,6 @@
+Package {
+    name: "post"
+    entry: "post.main"
+    deps: [Dep { name: "windpost" }, Dep { name: "framewake" }]
+    caps: [.Env, .Fs, .Stdio]
+}

@@ -1,0 +1,191 @@
+namespace windpost
+
+priv fn repair(map: framewake.TileMap) -> Option<framewake.TileMap> {
+    let branch = map.fork()
+    if !branch.set(framewake.Vec2 { x: 9, y: 10 }, tile(1)?) { return .None }
+    .Some(move branch)
+}
+
+test "one repair turns a missed jump into six stamps and a delivery on 256 routes" {
+    let tape = demo()
+    assert tape.len() == 583
+    for seed in 0u64..256 {
+        let .Some(map) = generate(seed) else { assert false; return }
+        let original = map.serialize()
+        let .Some(edited) = repair(map) else { assert false; return }
+        assert map.serialize() == original
+        let .Some(a) = Run.replay(move map, tape) else { assert false; return }
+        let .Some(b) = Run.replay(move edited, tape) else { assert false; return }
+        assert a.current().status == .Fell && a.end() < b.end() && a.current().score() == 0
+        assert a.at(a.end() + 1) is .None && b.end() == tape.len()
+        assert b.current().status == .Delivered && b.current().score() == 6
+        assert a.compare(b) == Comparison.Diverged {
+            boundary: 47, field: .PositionY, last: 60, different: 14, through: 60
+        }
+        let .Some(ledge) = a.at(46) else { assert false; return }
+        let .Some(fall) = a.at(47) else { assert false; return }
+        let .Some(safe) = b.at(47) else { assert false; return }
+        assert ledge.control.motion.grounded && !fall.control.motion.grounded && safe.control.motion.grounded
+        assert fall.at.y == 147 && safe.at.y == 146
+        let .Some(left) = a.at(52) else { assert false; return }
+        let .Some(right) = b.at(52) else { assert false; return }
+        assert !left.control.jumped && right.control.jumped
+        assert !a.step(framewake.Buttons {}) && !b.step(framewake.Buttons {})
+        assert a.map().serialize() == original
+    }
+}
+
+test "run preserves a bounded input tape including unused buttons after a fall" {
+    let .Some(keys) = decode(b"01234567\r\n") else { assert false; return }
+    assert keys.len() == 8 && encode(keys).view_of() == b"01234567"
+    assert keys[1] == framewake.Buttons { left: true }
+    assert keys[2] == framewake.Buttons { right: true }
+    assert keys[4] == framewake.Buttons { jump: true }
+    assert decode(b"") is .Some && decode(b"0\n") is .Some
+    assert decode(b"\r") is .None && decode(b"2\n4") is .None
+    assert decode(b"0\n\n") is .None && decode(b"8") is .None
+    let too_long = Vec.filled(LIMIT + 1, 48u8)
+    assert decode(too_long) is .None
+    assert decode(too_long.view_of()[..LIMIT]) is .Some
+    let .Some(level) = generate(0) else { assert false; return }
+    let full = Vec.filled(LIMIT + 1, framewake.Buttons {})
+    assert Run.replay(level.fork(), full) is .None
+    let .Some(s) = Run.replay(move level, full.view_of()[..LIMIT]) else { assert false; return }
+    assert s.current().status == .Late && s.end() == LIMIT && !s.step(keys[1])
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn fly(mut a: Run, b: Run, tape: [framewake.Buttons]) {
+    assert a.compare(b) == Comparison.Matched { through: 0 }
+    for keys in tape {
+        assert a.step(keys)
+        assert b.at(a.end()) == .Some(a.current())
+    }
+    assert a.compare(b) == Comparison.Matched { through: a.end() }
+}
+
+test "release the controls and resume without losing the last direction or grace" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let .Some(a) = Run.start(map.fork()) else { assert false; return }
+    assert a.step(framewake.Buttons { left: true })
+    assert a.current().left
+    assert a.step(framewake.Buttons { left: true, right: true })
+    assert a.current().left && a.current().control.motion.velocity.x == 0
+    assert a.step(framewake.Buttons {}) && a.current().left
+    assert a.step(framewake.Buttons { right: true }) && !a.current().left
+    let .Some(b) = Run.start(move map) else { assert false; return }
+    for _ in 0u64..47 { assert b.step(framewake.Buttons { right: true }) }
+    assert b.current().control.grace == 3
+    for _ in 0u64..2 { assert b.step(framewake.Buttons { right: true }) }
+    assert b.step(framewake.Buttons { right: true, jump: true }) && b.current().control.jumped
+}
+
+test "an archived route and a live run match every pose without allocating on the tick" {
+    let .Some(source) = generate(std.u64.MAX) else { assert false; return }
+    let .Some(map) = repair(source) else { assert false; return }
+    let tape = demo()
+    let .Some(decoded) = decode(encode(tape)) else { assert false; return }
+    let .Some(level) = framewake.TileMap.deserialize(map.serialize()) else { assert false; return }
+    let .Some(playback) = Run.replay(move level, decoded) else { assert false; return }
+    let .Some(live) = Run.start(move map) else { assert false; return }
+    fly(mut live, playback, tape)
+}
+
+test "Windpost rejects incompatible archives and unsafe delivery cells before the first tick" {
+    let .Some(good) = generate(0) else { assert false; return }
+    let empty = framewake.Vec2 {}
+    let cell = framewake.Vec2 { x: CELL, y: CELL }
+    for i in 0i32..5 {
+        let .Some(other) = framewake.TileMap.new(
+            if i == 0 { COLUMNS - 1 } else { COLUMNS }, if i == 1 { ROWS + 1 } else { ROWS },
+            if i == 2 { framewake.Vec2 { x: CELL, y: 8 } } else { cell },
+            if i == 3 { framewake.Vec2 { x: -1 } } else { empty }, if i == 4 { FRAMES + 1 } else { FRAMES }
+        ) else { assert false; return }
+        for x in [START, MAILBOX] {
+            assert other.set(framewake.Vec2 { x, y: FLOOR }, framewake.Tile { frame: 1, solid: true })
+        }
+        assert Run.start(move other) is .None
+    }
+    for item in [framewake.Tile { solid: true }, framewake.Tile { frame: 1 },
+                 framewake.Tile { frame: 5, solid: true }] {
+        let invalid = good.fork()
+        assert invalid.set(empty, item)
+        assert Run.start(move invalid) is .None
+    }
+    for x in [START, MAILBOX] {
+        let floor = good.fork()
+        assert floor.set(framewake.Vec2 { x, y: FLOOR }, framewake.Tile {})
+        assert Run.start(move floor) is .None
+        for item in [framewake.Tile { frame: 2, solid: true }, framewake.Tile { frame: 5 }] {
+            let air = good.fork()
+            assert air.set(framewake.Vec2 { x, y: FLOOR - 1 }, item)
+            assert Run.start(move air) is .None
+        }
+    }
+    let stamp = framewake.Tile { frame: 5 }
+    for x in 0i32..26 { assert good.set(framewake.Vec2 { x }, stamp) }
+    let .Some(full) = Run.start(good.fork()) else { assert false; return }
+    assert full.stamps().len() == 32
+    assert good.set(framewake.Vec2 { x: 26 }, stamp)
+    assert Run.start(move good) is .None
+}
+
+test "compare collected locations even when a new uncollected stamp shifts the bit indices" {
+    let .Some(map) = generate(0) else { assert false; return }
+    let .Some(level) = repair(map) else { assert false; return }
+    let moved = level.fork()
+    let extra = level.fork()
+    let marker = framewake.Tile { frame: 5 }
+    assert extra.set(framewake.Vec2 {}, marker)
+    assert moved.set(framewake.Vec2 { x: 15, y: 9 }, framewake.Tile {})
+    assert moved.set(framewake.Vec2 { x: 16, y: 9 }, marker)
+    let tape = demo()
+    let .Some(a) = Run.replay(move level, tape) else { assert false; return }
+    let .Some(b) = Run.replay(move extra, tape) else { assert false; return }
+    let .Some(c) = Run.replay(move moved, tape) else { assert false; return }
+    assert a.current().collected != b.current().collected
+    assert a.compare(b) == Comparison.Matched { through: 583 }
+    assert a.current() == c.current()
+    let .Diverged { boundary, field, last, different, through } = a.compare(c) else { assert false; return }
+    assert field == .Stamps && boundary < 110
+    assert last == through && through == 583 && different == through - boundary + 1
+    assert !same_stamps(a, a.current().collected, c, c.current().collected)
+}
+
+test "comparison counts separate differences and the matching tail" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let right = framewake.Buttons { right: true }
+    let left = framewake.Buttons { left: true }
+    let rest = framewake.Buttons {}
+    let .Some(a) = Run.replay(map.fork(), [right, left, right, right, left, right, rest])
+        else { assert false; return }
+    let .Some(b) = Run.replay(move map, [rest, rest, right, rest, rest, right, rest])
+        else { assert false; return }
+    assert a.at(3) == b.at(3) && a.current() == b.current()
+    assert a.compare(b) == Comparison.Diverged {
+        boundary: 1, field: .PositionX, last: 5, different: 4, through: 7
+    }
+    assert b.compare(a) == a.compare(b)
+}
+
+test "the last stamp fits in bit 31 and an outcome on the final tick beats timeout" {
+    let cell = framewake.Vec2 { x: CELL, y: CELL }
+    let .Some(map) = framewake.TileMap.new(COLUMNS, ROWS, cell, framewake.Vec2 {}, FRAMES) else {
+        assert false
+        return
+    }
+    for x in 0i32..COLUMNS {
+        assert map.set(framewake.Vec2 { x, y: FLOOR }, framewake.Tile { frame: 1, solid: true })
+    }
+    for x in 4i32..36 {
+        assert map.set(framewake.Vec2 { x, y: FLOOR - 1 }, framewake.Tile { frame: 5 })
+    }
+    let tape = Vec.filled(LIMIT, framewake.Buttons {})
+    for i in (LIMIT - 583)..LIMIT { tape[i].right = true }
+    let .Some(a) = Run.replay(map.fork(), tape) else { assert false; return }
+    assert a.end() == LIMIT && a.current().status == .Delivered
+    assert a.current().collected == std.u32.MAX && a.current().score() == 32
+    for i in (LIMIT - 583)..LIMIT { tape[i] = framewake.Buttons { left: i >= LIMIT - 31 } }
+    let .Some(b) = Run.replay(move map, tape) else { assert false; return }
+    assert b.end() == LIMIT && b.current().status == .Fell
+}

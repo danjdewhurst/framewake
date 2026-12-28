@@ -1,0 +1,47 @@
+namespace windpost
+
+pub const COLUMNS: i32 = 80
+pub const ROWS: i32 = 15
+pub const CELL: i32 = 16
+pub const FRAMES: u16 = 5
+/// FWTM version 1 uses 36 header bytes and three bytes per cell.
+pub const MAP_BYTES: u64 = 3636
+
+/// Leave (9, 10) open for the ledge repair. Only the six later crossings vary.
+pub fn generate(seed: u64) -> Option<framewake.TileMap> {
+    let cell = framewake.Vec2 { x: CELL, y: CELL }
+    let .Some(map) = framewake.TileMap.new(COLUMNS, ROWS, cell, framewake.Vec2 {}, FRAMES) else { return .None }
+    let terrain = framewake.Random.new(seed)
+    // Keep the non-colliding decoration independent of the island shapes.
+    let art = framewake.Random.new(seed ^ 0x77696e64706f7374u64)
+    let rock = framewake.Random.new(seed ^ 0x73616e6473746f6eu64)
+    let row = 10i32
+    for i in 0i32..8 {
+        let left = if i == 0 { 0i32 } else { 10*i + 1 }
+        let right = if i == 0 { 8i32 } else { 10*i + 9 }
+        if i >= 2 {
+            left += (terrain.next() & 1).to_i32()
+        }
+        if i >= 2 && i < 7 {
+            let .Some(height) = terrain.below(3) else { return .None }
+            let target = 9 + height.to_i32()
+            row = if std.i32.abs(target - row) <= 1 { target } else { 10 }
+        } else { row = 10 }
+        for x in left..(right + 1) {
+            let top = if (art.next() & 3) == 0 { 2u16 } else { 1u16 }
+            let edge = std.num.min(x - left, right - x)
+            let depth = std.num.min(edge + 1, 3i32)
+            if edge == 2 { depth -= (rock.next() & 1).to_i32() }
+            for d in 0i32..(depth + 1) {
+                let frame = if d == 0 { top } else if d == depth { 4u16 } else { 3u16 }
+                let pos = framewake.Vec2 { x, y: row + d }
+                if !map.set(pos, framewake.Tile { frame, solid: true }) { return .None }
+            }
+        }
+        if i > 0 && i < 7 {
+            let stamp = framewake.Vec2 { x: 10*i + 5, y: row - 1 }
+            if !map.set(stamp, framewake.Tile { frame: 5 }) { return .None }
+        }
+    }
+    .Some(move map)
+}

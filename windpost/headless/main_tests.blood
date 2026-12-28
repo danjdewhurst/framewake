@@ -1,0 +1,29 @@
+namespace post
+
+test "the fork repairs the jump without moving the original end boundary" {
+    let report = example()?
+    assert report.contains("Compared boundaries 0 through 60.")
+    assert report.contains("First difference at boundary 47: Field.PositionY.")
+    assert report.contains("Differing poses: 14. Last difference at boundary 60.")
+    assert report.contains("Jump at tick 51: original false, trial true.")
+    assert report.contains("Original: Status.Fell at boundary 60, stamps 0/6")
+    assert report.contains("Trial: Status.Delivered at boundary 583, stamps 6/6")
+}
+
+test "compare stops at the end of a short shared tape and includes its last boundary" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/a", command(["generate", "42"])?)?
+        std.sys.Fs.write("/b", command(["paint", "/a", "9", "10", "1"])?)?
+        for count in [0u64, 46, 47] {
+            std.sys.Fs.write("/keys", Vec.filled(count, 50u8))?
+            let tape = inputs("/keys")?
+            let a = replay(load("/a")?, tape, "/a")?
+            let b = replay(load("/b")?, tape, "/b")?
+            let report = compare(a, b)
+            assert report.contains("Compared boundaries 0 through $count.")
+            if count == 47 { assert report.contains("First difference at boundary 47") }
+            else { assert report.contains("Courier and stamps match.") }
+            assert (try inspect(a, count + 1)) is .Err(_)
+        }
+    }
+}

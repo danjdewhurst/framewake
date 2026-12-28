@@ -1,0 +1,37 @@
+namespace windpost
+
+/// A tape describes intent, so keep the inputs after a fall. The same
+/// commands still have work to do on the repaired course.
+pub fn demo() -> Vec<framewake.Buttons> {
+    let tape = Vec.filled(583, framewake.Buttons { right: true })
+    for gap in 0u64..7 { tape[51 + 80 * gap].jump = true }
+    move tape
+}
+
+/// One ASCII digit per tick. Left, right and jump occupy bits 0, 1 and 2.
+pub fn encode(inputs: [framewake.Buttons]) -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.with_capacity(inputs.len)
+    for keys in inputs {
+        let digit = 48u8
+        if keys.left { digit += 1 }
+        if keys.right { digit += 2 }
+        if keys.jump { digit += 4 }
+        bytes.push(digit)
+    }
+    move bytes
+}
+
+pub fn decode(bytes: [u8]) -> Option<Vec<framewake.Buttons>> {
+    let n = bytes.len
+    if n > 0 && bytes[n - 1] == 10 {
+        n -= 1
+        if n > 0 && bytes[n - 1] == 13 { n -= 1 }
+    }
+    if n > LIMIT { return .None }
+    let inputs: Vec<framewake.Buttons> = Vec.with_capacity(n)
+    for c in bytes[..n] {
+        if c < 48 || c > 55 { return .None }
+        inputs.push(framewake.Buttons { left: (c & 1) != 0, right: (c & 2) != 0, jump: (c & 4) != 0 })
+    }
+    .Some(move inputs)
+}

@@ -1,0 +1,138 @@
+namespace windpost
+
+pub const LIMIT: u64 = 1800
+pub const START: i32 = 3
+pub const MAILBOX: i32 = 76
+pub const FLOOR: i32 = 10
+pub const STAMP_LIMIT: u64 = 32
+
+@derive(Copy, Eq, Show)
+pub enum Status { Running, Delivered, Fell, Late }
+
+@derive(Copy, Eq)
+pub struct Pose {
+    pub at: framewake.Vec2
+    pub control: framewake.Controller
+    pub left: bool = false
+    pub collected: u32 = 0
+    pub status: Status = .Running
+}
+
+pub fn Pose.score(p: Pose) -> u32 {
+    let marks = p.collected
+    let count = 0u32
+    while marks > 0 {
+        marks = marks & (marks - 1)
+        count += 1
+    }
+    count
+}
+
+pub fn size() -> framewake.Vec2 { framewake.Vec2 { x: 10, y: 14 } }
+
+/// Restrict imported and painted tiles to the same five images as the game.
+pub fn tile(frame: u16) -> Option<framewake.Tile> {
+    if frame > FRAMES { return .None }
+    .Some(framewake.Tile { frame, solid: frame > 0 && frame < 5 })
+}
+
+pub struct Run {
+    priv map: framewake.TileMap
+    priv world: framewake.World
+    priv bird: framewake.Entity
+    priv stamps: Vec<framewake.Vec2>
+    priv poses: Vec<Pose>
+}
+
+pub fn Run.map(r: Run) -> view framewake.TileMap { r.map }
+pub fn Run.stamps(r: Run) -> [framewake.Vec2] { r.stamps.view_of() }
+pub fn Run.end(r: Run) -> u64 { r.world.ticks() }
+pub fn Run.current(r: Run) -> Pose { r.poses[r.end()] }
+
+pub fn Run.at(r: Run, boundary: u64) -> Option<Pose> {
+    if boundary > r.end() { return .None }
+    .Some(r.poses[boundary])
+}
+
+// The courier and delivery box both need headroom and a solid base.
+// Other edits, including a route with no solution, are valid experiments.
+priv fn scan(map: framewake.TileMap) -> Option<Vec<framewake.Vec2>> {
+    if map.columns() != COLUMNS || map.rows() != ROWS || map.frames() != FRAMES ||
+       map.cell() != (framewake.Vec2 { x: CELL, y: CELL }) || map.origin() != (framewake.Vec2 {}) { return .None }
+    let stamps: Vec<framewake.Vec2> = Vec.with_capacity(STAMP_LIMIT)
+    for y in 0i32..ROWS {
+        for x in 0i32..COLUMNS {
+            let item = map.get(framewake.Vec2 { x, y })?
+            if tile(item.frame) != .Some(item) { return .None }
+            if x == START || x == MAILBOX {
+                if y == FLOOR && !item.solid { return .None }
+                if y == FLOOR - 1 && item.frame != 0 { return .None }
+            }
+            if item.frame == 5 {
+                if stamps.len() == STAMP_LIMIT { return .None }
+                stamps.push(framewake.Vec2 { x: x * CELL, y: y * CELL })
+            }
+        }
+    }
+    .Some(move stamps)
+}
+
+pub fn Run.start(move map: framewake.TileMap) -> Option<Run> {
+    let stamps = scan(map)?
+    let at = framewake.Vec2 { x: START * CELL + 3, y: FLOOR * CELL - size().y }
+    let control = framewake.Controller.start_tiles(at, size(), map)?
+    let world = framewake.World.new(1)
+    let bird = world.spawn(at, .Some(framewake.Vec2 {}))?
+    let poses: Vec<Pose> = Vec.with_capacity(LIMIT + 1)
+    poses.push(Pose { at, control })
+    .Some(Run { map: move map, world: move world, bird, stamps: move stamps, poses: move poses })
+}
+
+// One bit per stamp in row-major order. The map remains immutable during play.
+priv fn collect(r: Run, start: Pose, velocity: framewake.Vec2) -> u32 {
+    let found = start.collected
+    let bird = framewake.Solid { position: start.at, size: size() }
+    for i in 0u64..r.stamps.len() {
+        let bit = 1u32 << i.to_u32()
+        if (found & bit) != 0 { continue }
+        let pos = r.stamps[i].plus(framewake.Vec2 { x: 3, y: 3 })
+        let stamp = framewake.Solid { position: pos, size: framewake.Vec2 { x: 10, y: 10 } }
+        if framewake.swept_overlap(bird, velocity, stamp, framewake.Vec2 {}) == .Some(true) {
+            found = found | bit
+        }
+    }
+    found
+}
+
+pub fn Run.step(mut r: Run, buttons: framewake.Buttons) -> bool {
+    let start = r.current()
+    if start.status != .Running { return false }
+    let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 9, grace: 3, buffer: 4 }
+    let .Some(control) = start.control.resolve_tiles(start.at, size(), r.map, rules, buttons) else { return false }
+    let velocity = control.motion.velocity
+    if !r.world.set_velocity(r.bird, .Some(velocity)) { return false }
+    r.world.step()
+    let .Some(at) = r.world.position(r.bird) else { assert false; return false }
+    let left = if buttons.left == buttons.right { start.left } else { buttons.left }
+    let next = Pose { at, control, left, collected: collect(r, start, velocity) }
+    if at.x >= MAILBOX * CELL && at.x < (MAILBOX + 1) * CELL &&
+       at.y + size().y == FLOOR * CELL && control.motion.grounded {
+        next.status = .Delivered
+    } else if at.y >= ROWS * CELL || at.x + size().x <= 0 || at.x >= COLUMNS * CELL {
+        next.status = .Fell
+    } else if r.end() == LIMIT { next.status = .Late }
+    r.poses.push(next)
+    true
+}
+
+/// The same tape can run longer on a repaired route. Never invent poses
+/// beyond a terminal boundary for the route that ended first.
+pub fn Run.replay(move map: framewake.TileMap, inputs: [framewake.Buttons]) -> Option<Run> {
+    if inputs.len > LIMIT { return .None }
+    let run = Run.start(move map)?
+    for buttons in inputs {
+        if run.current().status != .Running { break }
+        if !run.step(buttons) { return .None }
+    }
+    .Some(move run)
+}
