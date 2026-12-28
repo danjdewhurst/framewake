@@ -54,6 +54,7 @@ pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i
     }
     for i in 0u64..23 {
         let j = i*9
+        if tiles[j] == 0 { continue }
         let a = point(tiles,j+3)
         let b = point(tiles,j+6)
         let centre = a.add(b).mul(0.5)
@@ -65,7 +66,7 @@ pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i
         match kind {
             0 | 1 => {
                 let heading = 0.0f64
-                if i+1 < 23 && tiles[j+10] < 2 {
+                if i+1 < 23 && tiles[j+9] != 0 && tiles[j+10] < 2 {
                     let next = point(tiles,j+12).add(point(tiles,j+15)).mul(0.5)
                     heading = next.sub(centre).unit().z
                 }
@@ -90,6 +91,7 @@ pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i
     // Additive billboards need the final opaque depth buffer, including sky.
     for i in 0u64..23 {
         let j = i*9
+        if tiles[j] == 0 { continue }
         let index = tiles[j+2]
         if tiles[j+1] == 2 && index >= 0 && index < 5 && (state[1] & (1i32 << index)) == 0 {
             let centre = point(tiles,j+3).add(point(tiles,j+6)).mul(0.5)

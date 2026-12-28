@@ -75,3 +75,46 @@ test "the same airborne courier and ghost have matching vertices" {
         i += 10
     }
 }
+
+test "absent rows omit geometry, bounds and glow without redirecting the previous deck" {
+    let state = [0i32;24]
+    state[1] = 16
+    state[14] = 1
+    let camera = [0.28f32,0.4,7.5,1.6]
+    let tiles = sample()
+    // Both following decks would turn the first arrow. Keep the cell in bounds range.
+    for row in [1u64,2] {
+        tiles[row*9+5] += 108000
+        tiles[row*9+8] += 108000
+    }
+    let cell = 15u64*9
+    tiles[cell+3] = 36000
+    tiles[cell+6] = 72000
+    let out = Vec.filled(WORDS,0.0f32)
+    let dense = art_frame(state,tiles,camera,mut out)
+    assert dense > 0
+    let deck_at = 32u64
+    while deck_at < 32+dense.to_u64()*10 && out[deck_at+9] != 3.0 { deck_at += 10 }
+    assert deck_at < 32+dense.to_u64()*10 && out[deck_at+4] > 0.0
+
+    tiles[9] = 0
+    tiles[cell] = 0
+    let sparse = art_frame(state,tiles,camera,mut out)
+    assert sparse > 0 && sparse < dense
+    assert out[deck_at+9] == 3.0 && out[deck_at+4] == 0.0
+    // Three later cells still glow after the sky quad.
+    let end = 32+sparse.to_u64()*10
+    let glow_vertices = 3u64*6
+    assert out[end-1-glow_vertices*10] == 1.0
+    for i in 0u64..glow_vertices { assert out[end-1-i*10] == 5.0 }
+
+    // Collected cells already omit the entire row. Compare every later vertex too.
+    for j in [9u64,cell] {
+        tiles[j] = (j/9).to_i32()+1
+        tiles[j+1] = 2
+        tiles[j+2] = 4
+    }
+    let expected = Vec.filled(WORDS,0.0f32)
+    assert art_frame(state,tiles,camera,mut expected) == sparse
+    for i in 0u64..end { assert out[i] == expected[i] }
+}
