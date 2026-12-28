@@ -1,0 +1,143 @@
+namespace movement.controller
+
+@derive(Copy, Eq)
+priv struct Boundary { position: framewake.Vec2, controller: framewake.Controller }
+
+@derive(Copy, Eq)
+priv struct Traced { position: framewake.Vec2, trace: framewake.MovementTrace }
+
+priv fn xy(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
+// From rest, walk off, wait one tick, jump into the ceiling on the last
+// grace tick, hit the wall, press before landing, then use the buffered jump.
+priv fn route() -> Vec<Boundary> {
+    let floor = framewake.PlatformMotion { velocity: xy(0, 0), grounded: true }
+    let fall = framewake.PlatformMotion { velocity: xy(2, 1) }
+    let rise = framewake.PlatformMotion { velocity: xy(0, -4), ceiling: true, wall: true }
+    let slide = framewake.PlatformMotion { velocity: xy(0, 1), wall: true }
+    let down = framewake.PlatformMotion { velocity: xy(0, 2) }
+    let land = framewake.PlatformMotion { grounded: true, ..down }
+    let bounce = framewake.PlatformMotion { velocity: xy(0, -5), ..rise }
+    [
+        Boundary { position: xy(0, 3), controller: framewake.Controller { motion: floor } },
+        Boundary { position: xy(2, 4), controller: framewake.Controller { motion: fall, grace: 2 } },
+        Boundary { position: xy(2, 6), controller: framewake.Controller { motion: down, grace: 1 } },
+        Boundary { position: xy(2, 2), controller: framewake.Controller { motion: rise, jumped: true } },
+        Boundary { position: xy(2, 3), controller: framewake.Controller { motion: slide } },
+        Boundary { position: xy(2, 5), controller: framewake.Controller { motion: down, pending: 2 } },
+        Boundary { position: xy(2, 7), controller: framewake.Controller { motion: land, pending: 1 } },
+        Boundary { position: xy(2, 2), controller: framewake.Controller { motion: bounce, jumped: true } }
+    ]
+}
+
+priv fn decisions(route: [Boundary]) -> Vec<Traced> {
+    let velocities = [xy(0, 1), xy(2, 1), xy(0, 2), xy(0, -5), xy(2, 1), xy(0, 2), xy(0, 3), xy(0, -5)]
+    let expected: Vec<Traced> = Vec.with_capacity(route.len())
+    for i in 0..route.len() {
+        let jump: framewake.JumpSource = if i == 3 { .Press } else if i == 7 { .Buffer } else { .None }
+        let support: framewake.JumpSupport = if i < 2 || i == 7 { .Ground }
+                                               else if i < 4 { .Grace } else { .Unsupported }
+        let trace = framewake.MovementTrace { next: route[i].controller, requested: velocities[i],
+                                              jump, support, walked_off: i == 1 }
+        expected.push(Traced { position: route[i].position, trace })
+    }
+    expected
+}
+
+priv fn measure(tiles: bool) -> u8 needs { std.sys.Stdio } {
+    let size = xy(1, 1)
+    let .Some(map) = framewake.TileMap.new(4, 9, size, xy(0, 0), 0) else { return 1 }
+    let solids: Vec<framewake.Solid> = Vec.with_capacity(5)
+    for position in [xy(0, 4), xy(2, 1), xy(3, 2), xy(3, 3), xy(2, 8)] {
+        if !map.set(position, framewake.Tile { solid: true }) { return 2 }
+        solids.push(framewake.Solid { position, size })
+    }
+    let terrain = solids.view_of()
+    let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 5, grace: 2, buffer: 2 }
+    let right = framewake.Buttons { right: true }
+    let press = framewake.Buttons { jump: true }
+    let idle = framewake.Buttons {}
+    let inputs = [idle, right, idle, press, right, press, idle, idle]
+    let expected = route()
+    let traces = decisions(expected)
+    let start = expected[0] // The first idle tick leaves the starting pose unchanged.
+    if framewake.Controller.start(start.position, size, terrain) != .Some(start.controller)
+        || framewake.Controller.start_tiles(start.position, size, map) != .Some(start.controller) { return 3 }
+
+    if expected.len() != inputs.len() { return 3 }
+    let n = inputs.len() * 4096
+    let results: Vec<Option<Boundary>> = Vec.filled(n, .None)
+    let diagnostics: Vec<Option<Traced>> = Vec.filled(n, .None)
+    let plain: Vec<u64> = Vec.with_capacity(10)
+    let traced: Vec<u64> = Vec.with_capacity(10)
+    let allocs = 0u64
+    let copies = 0u64
+    // Two warmup pairs, then ten measured pairs with alternating order.
+    // Count only this thread. Include input, reset, integration and writing
+    // each full result (including trace metadata). Check outside the timer.
+    for pair in 0u64..12 {
+        for pass in 0u64..2 {
+            let trace = pass == pair % 2
+            let heaps = std.perf.heap_allocs()
+            let buffers = std.perf.buffer_copies()
+            let begin = std.perf.now_ns()
+            let i = 0u64
+            while i < n {
+                let pos = start.position
+                let c = start.controller
+                for buttons in inputs {
+                    if trace {
+                        let next = if tiles { c.trace_tiles(pos, size, map, rules, buttons) }
+                                   else { c.trace(pos, size, terrain, rules, buttons) }
+                        let .Some(step) = next else { return 4 }
+                        c = step.next
+                        pos = pos.plus(c.motion.velocity)
+                        diagnostics[i] = .Some(Traced { position: pos, trace: step })
+                    } else {
+                        let next = if tiles { c.resolve_tiles(pos, size, map, rules, buttons) }
+                                   else { c.resolve(pos, size, terrain, rules, buttons) }
+                        let .Some(step) = next else { return 4 }
+                        c = step
+                        pos = pos.plus(c.motion.velocity)
+                        results[i] = .Some(Boundary { position: pos, controller: c })
+                    }
+                    i += 1
+                }
+            }
+            let elapsed = std.perf.now_ns() - begin
+            if pair >= 2 {
+                allocs += std.perf.heap_allocs() - heaps
+                copies += std.perf.buffer_copies() - buffers
+                if trace { traced.push(elapsed) } else { plain.push(elapsed) }
+            }
+            for tick in 0..n {
+                let index = tick % expected.len()
+                let ok = if trace { diagnostics[tick] == .Some(traces[index]) }
+                         else { results[tick] == .Some(expected[index]) }
+                if !ok {
+                    std.sys.Stdio.write_out("mismatch tiles=$tiles trace=$trace tick=$tick\n") ?? return 5
+                    return 6
+                }
+                if trace { diagnostics[tick] = .None } else { results[tick] = .None }
+            }
+        }
+    }
+    if !report(mut plain, tiles, false, n) || !report(mut traced, tiles, true, n) { return 7 }
+    std.sys.Stdio.write_out("allocs=$allocs copies=$copies\n") ?? return 8
+    if allocs == 0 && copies == 0 { 0 } else { 9 }
+}
+
+priv fn report(mut times: Vec<u64>, tiles: bool, trace: bool, n: u64) -> bool needs { std.sys.Stdio } {
+    times.sort()
+    let median = (times[4] + times[5]) / (2 * n)
+    std.sys.Stdio.write_out("tiles=$tiles trace=$trace ticks=$n ns/tick median=$median min=${times[0] / n} max=${times[9] / n}\n") ?? return false
+    true
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemStdio } {
+        let status = measure(false)
+        if status != 0 { return status }
+        measure(true)
+    }
+}
