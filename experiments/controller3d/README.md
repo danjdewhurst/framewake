@@ -39,7 +39,7 @@ The trace contains the initial and resulting states, rules, input, initial suppo
 1. Validate both corners at each endpoint. Use i32 positions in ±1,800,000,000 grid units on each axis, 36,000 units/m, right-handed +Y up and −Z forward. Widths must be positive. Use i64 for differences, speed sums, scaling and integration. Reject values outside the destination range before narrowing. Reject duplicate or zero IDs, more than 32 bodies, initial penetration of a matching solid, invalid input, invalid carry or invalid rules. Both masks must accept the other layer.
 2. Exact foot height with positive X and Z overlap gives support. The lowest ID wins. Resolve a new press before a buffered press, using initial support or positive remaining grace. Apply that support's full translation for this tick, including on launch or reversal. The next free tick has no inherited platform velocity.
 3. At 60 ticks/s approach the target speed on each horizontal axis by at most 36,000 units/s per tick. Default speed is 216,000 units/s. Round diagonal components using 707107/1000000. Integrate updated horizontal speed with a signed remainder modulo 60. Launch at 216,000 units/s, apply gravity of 7,200 units/s per tick and integrate the sum of old and new vertical speeds with a signed remainder modulo 120. Division truncates toward zero. Clear vertical carry on launch or support. A valid impulse must satisfy `2 * jump_speed - gravity >= 120` in i64. This gives at least one upward grid unit relative to the support on the first tick. A smaller impulse could spend its entire first tick in fractional carry, which floor contact would erase. Record acceleration separately from the jump impulse and contact response.
-4. Sweep X, then Z, then Y. All bodies follow the same sequence. For each leg, use strict overlap on the two stationary axes. Each solid imposes an upper or lower displacement limit from its translated face. Clamp to their intersection. This also lets fast solids push a stationary actor. If the interval is empty, reject the tick as a crush. An exact fit is valid. Record the lowest ID per touching side **at the end of that leg**. Reset velocity and carry into blocking faces. Final lower Y contact is ground.
+4. Sweep X, then Z, then Y. All bodies follow the same sequence. For each leg, use strict overlap on the two stationary axes. Each solid imposes an upper or lower displacement limit from its translated face. Clamp to their intersection. This also lets fast solids push a stationary actor. If the interval is empty, reject the tick as a crush. An exact fit is valid. Record the lowest ID per touching side **at the end of that leg**. Check velocity and fractional carry separately. Clear each component pointing into a blocking face. At a ceiling the midpoint displacement may still point up after the velocity has turned down. Keep the downward velocity. Final lower Y contact is ground and clears both vertical components.
 5. Test each trigger along the resolved leg relative to its own translation. Require interior overlap. A complete crossing counts even when both endpoints are outside. Return each hit once per tick, sorted by ID with zero padding. Reject a fifth distinct hit. Triggers do not obstruct motion.
 6. Walking off without launching starts the configured number of **subsequent** grace ticks. A rejected press remains available for the configured number of subsequent ticks. Landing can first use it on the next tick. Launch consumes both timers. Both defaults are three ticks.
 
@@ -67,16 +67,16 @@ For the intentional edit, the first rule difference is `rules.grace` on tick 1. 
 
 ## Results on 28 December 2026
 
-Linux x86-64 KVM guest, AMD Ryzen 7 3800X, Blood 0.0.25 (#e480e909), Ubuntu LLD 21.1.8, Node 26.15.1 and Python 3.14.4. Check and lint passed. All 21 native tests passed in dev and release. All 71 fields matched across 102,162 ticks per configuration, four builds, four schedules and two scene orders. No unintentional divergence was found.
+Linux x86-64 KVM guest, AMD Ryzen 7 3800X, Blood 0.0.25 (#e480e909), Ubuntu LLD 21.1.8, Node 26.15.1 and Python 3.14.4. Check and lint passed. All 23 native tests passed in dev, release and guarded release. All 71 fields matched across 102,162 ticks per configuration, four builds, four schedules and two scene orders. No unintentional divergence was found.
 
 Median elapsed ns/tick over six measured calls per path. Warm both once, then alternate which goes first in each pair. Brackets show the minimum and maximum call averages.
 
 | Target and mode | Solver baseline | Full controller including solver |
 | --- | ---: | ---: |
-| Linux dev (-O0) | 6,792.14 [6,771.63, 6,928.94] | 7,062.12 [6,933.73, 7,098.37] |
-| Wasm dev (-O0) | 6,402.22 [6,372.97, 6,441.25] | 6,678.84 [6,641.06, 7,034.24] |
-| Linux release (-O3) | 310.04 [303.64, 332.44] | 373.27 [368.92, 429.19] |
-| Wasm release (-O3) | 396.23 [393.31, 421.68] | 468.38 [463.36, 470.87] |
+| Linux dev (-O0) | 6,589.98 [6,539.30, 6,654.76] | 6,910.78 [6,849.70, 6,963.32] |
+| Wasm dev (-O0) | 6,378.02 [6,363.41, 6,502.20] | 6,587.60 [6,543.11, 6,842.03] |
+| Linux release (-O3) | 303.43 [295.17, 312.86] | 365.87 [364.33, 374.67] |
+| Wasm release (-O3) | 388.54 [382.82, 430.10] | 494.03 [487.06, 513.59] |
 
 Time a synchronous export over all 100,000 ticks of case 18. Each call starts from the same boundary. Both paths build the same scene, validate it, advance from their own previous bounds and write 19 motion words per tick. The solver reads pre-recorded world requests from the reference. The full controller computes them from the input stream. Compare all motion words with the reference after each call, including warmup. The timing includes the host call, fixture generation and output writes. It excludes scratch setup, checkpoint round trips, comparison, IPC, file access and counter reads. There is no prior 3D implementation here. The two paths share a solver and differ in request preparation, so subtracting the times cannot isolate decision cost.
 

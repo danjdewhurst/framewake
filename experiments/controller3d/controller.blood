@@ -66,8 +66,8 @@ priv fn integrate(sum: i64, divisor: i64, platform: i32, mut carry: i32) -> Opti
     narrow(n / divisor + platform.to_i64())
 }
 
-priv fn blocked(c: Contacts, speed: i32) -> bool {
-    (speed < 0 && c.low != 0) || (speed > 0 && c.high != 0)
+priv fn blocked(c: Contacts, value: i32) -> bool {
+    (value < 0 && c.low != 0) || (value > 0 && c.high != 0)
 }
 
 /// Inspect, decide and sweep against the supplied start-of-tick scene.
@@ -107,19 +107,15 @@ pub fn tick(s: State, rules: Rules, input: Input, scene: [Body]) -> Option<Trace
         z: integrate(velocity.z.to_i64(), 60, support.delta.z, mut carry.z)?
     }
     let motion = resolve(s.bounds, rules.filter, scene, requested)?
-    if blocked(motion.x, velocity.x) {
-        velocity.x = 0
-        carry.x = 0
-    }
-    if blocked(motion.z, velocity.z) {
-        velocity.z = 0
-        carry.z = 0
-    }
+    // The midpoint step may still move upward after gravity has reversed
+    // the velocity. Remove only the components pointing into a contact.
+    if blocked(motion.x, velocity.x) { velocity.x = 0 }
+    if blocked(motion.x, carry.x) { carry.x = 0 }
+    if blocked(motion.z, velocity.z) { velocity.z = 0 }
+    if blocked(motion.z, carry.z) { carry.z = 0 }
     let landed = motion.y.low != 0
-    if landed || blocked(motion.y, velocity.y) {
-        velocity.y = 0
-        carry.y = 0
-    }
+    if landed || blocked(motion.y, velocity.y) { velocity.y = 0 }
+    if landed || blocked(motion.y, carry.y) { carry.y = 0 }
     let walked_off = grounded && !launch && !landed
     let next = State { bounds: motion.bounds, velocity, carry }
     if !launch {

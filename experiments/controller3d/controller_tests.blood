@@ -101,6 +101,33 @@ test "ceiling clips a jump and gravity resumes immediately" {
     assert fall.motion.resolved.y == -60 && fall.motion.y.high == 0
 }
 
+test "ceiling removes upward carry even when velocity reaches zero or reverses" {
+    let scene = [floor(), block(7, point(0, 64807, 0), point(18000, 66000, 18000))]
+    for n in 250..252 {
+        let gravity = n.to_i32()
+        let rules = Rules { jump_speed: 500, gravity }
+        let .Some(rise) = tick(spawn(8), rules, Input { jump: true }, scene) else { assert false; return }
+        assert rise.motion.resolved.y == 6 && rise.next.carry.y == 280 - gravity
+        let .Some(hit) = tick(rise.next, rules, Input {}, scene) else { assert false; return }
+        assert hit.requested.y == 2 && hit.motion.resolved.y == 1 && hit.motion.y.high == 7
+        assert hit.next.velocity.y == 500 - 2 * gravity && hit.next.carry.y == 0
+        let .Some(fall) = tick(hit.next, rules, Input {}, scene) else { assert false; return }
+        assert fall.motion.resolved.y == -2 && fall.next.bounds.lo.y == 5
+    }
+}
+
+test "a stationary actor against two walls loses only carry into the walls" {
+    let scene = [floor(), block(6, point(18000, 0, 0), point(19000, 65000, 18000)),
+                 block(7, point(0, 0, -1000), point(18000, 65000, 0))]
+    let s = spawn(8)
+    s.carry = point(41, 0, -18)
+    let .Some(into) = tick(s, Rules {}, Input {}, scene) else { assert false; return }
+    assert into.motion.x.high == 6 && into.motion.z.low == 7 && into.next.carry == V3 {}
+    s.carry = point(-41, 0, 18)
+    let .Some(away) = tick(s, Rules {}, Input {}, scene) else { assert false; return }
+    assert away.next.carry == s.carry
+}
+
 test "slide along one wall then stop at the corner" {
     let state = spawn(13)
     for t in 0u64..4 {
