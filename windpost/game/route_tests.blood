@@ -1,0 +1,90 @@
+namespace windpost
+
+priv fn check_route(source: Run, inputs: [framewake.Buttons], expected: Run) {
+    let .Some(bytes) = route_bytes(source, inputs) else { assert false; return }
+    assert bytes.len() == 12 + MAP_BYTES + inputs.len
+    assert bytes.view_of()[12..(12 + MAP_BYTES)] == source.map().serialize().view_of()
+    assert bytes.view_of()[(12 + MAP_BYTES)..] == encode(inputs).view_of()
+    let .Some(route) = Route.decode(bytes) else { assert false; return }
+    assert route.tape.view_of() == inputs
+    assert route.run.map().serialize() == source.map().serialize()
+    assert route.run.rules() == source.rules()
+    assert route.run.end() == expected.end()
+    for i in 0u64..=expected.end() { assert route.run.at(i) == expected.at(i) }
+    let .Some(again) = route_bytes(route.run, route.tape) else { assert false; return }
+    assert again == bytes
+}
+
+test "route replays the supplied demo from boundary zero through fall or delivery" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let tape = demo()
+    let custom = framewake.Movement { grace: 5, ..default_rules() }
+    for rules in [default_rules(), custom] {
+        let .Some(source) = Run.start_with(map.fork(), rules) else { assert false; return }
+        let .Some(expected) = Run.replay_with(map.fork(), tape, rules) else { assert false; return }
+        if rules == custom {
+            assert expected.end() == 583 && expected.current().status == .Delivered
+        } else {
+            assert expected.end() == 60 && expected.current().status == .Fell
+        }
+        check_route(source, tape, expected)
+    }
+}
+
+test "route accepts zero through 1800 inputs and rejects an extra tick in both directions" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let tape = Vec.filled(LIMIT, framewake.Buttons {})
+    let .Some(full) = Run.replay(map.fork(), tape) else { assert false; return }
+    let .Some(start) = Run.start(move map) else { assert false; return }
+    check_route(full, tape.view_of()[..0], start)
+    check_route(full, tape, full)
+    let .Some(bytes) = route_bytes(full, tape) else { assert false; return }
+    assert bytes.len() == ROUTE_LIMIT && ROUTE_LIMIT == 5448
+    assert bytes.view_of()[..4] == b"FWPR"
+    assert bytes.view_of()[4..12] == [1u8, 2, 1, 9, 3, 4, 8, 7]
+    tape.push(framewake.Buttons {})
+    assert route_bytes(full, tape) is .None
+    bytes[10] = 9
+    bytes.push(48)
+    assert Route.decode(bytes) is .None
+}
+
+test "route rejects every truncation, trailing bytes and invalid input after a fall" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let .Some(run) = Run.start(move map) else { assert false; return }
+    let .Some(bytes) = route_bytes(run, demo()) else { assert false; return }
+    let n = bytes.len()
+    for i in 0u64..n { assert Route.decode(bytes.view_of()[..i]) is .None }
+    for bad in [47u8, 56u8, 10u8, 255u8] {
+        bytes[n - 1] = bad
+        assert Route.decode(bytes) is .None
+    }
+    bytes[n - 2] = 13
+    bytes[n - 1] = 10
+    assert Route.decode(bytes) is .None
+    bytes[n - 2] = 50
+    bytes[n - 1] = 50
+    assert Route.decode(bytes) is .Some
+    bytes.push(48)
+    assert Route.decode(bytes) is .None
+}
+
+test "route rejects incompatible headers, movement fields and maps even without inputs" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let .Some(run) = Run.start(move map) else { assert false; return }
+    let empty: Vec<framewake.Buttons> = Vec.new()
+    let .Some(bytes) = route_bytes(run, empty) else { assert false; return }
+    for i in 0u64..10 {
+        let bad = bytes.clone()
+        bad[i] = 255
+        assert Route.decode(bad) is .None
+    }
+    bytes[12] = 0
+    assert Route.decode(bytes) is .None
+    // A well-formed FWTM map can still lack a floor at the mailbox.
+    let invalid = run.map().fork()
+    assert invalid.set(framewake.Vec2 { x: MAILBOX, y: FLOOR }, framewake.Tile {})
+    let archive = invalid.serialize()
+    for i in 0u64..MAP_BYTES { bytes[12 + i] = archive[i] }
+    assert Route.decode(bytes) is .None
+}

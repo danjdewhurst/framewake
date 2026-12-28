@@ -1,0 +1,47 @@
+namespace windpost
+
+priv const MAP_OFFSET: u64 = 12
+priv const TAPE_OFFSET: u64 = MAP_OFFSET + MAP_BYTES
+pub const ROUTE_LIMIT: u64 = TAPE_OFFSET + LIMIT
+
+pub struct Route {
+    pub run: Run
+    pub tape: Vec<framewake.Buttons>
+}
+
+/// The run supplies a validated map and rules. The caller supplies the
+/// entire recording, which can extend past the last pose or replace it.
+pub fn route_bytes(run: Run, tape: [framewake.Buttons]) -> Option<Vec<u8>> {
+    if tape.len > LIMIT { return .None }
+    let rules = run.rules()
+    let out: Vec<u8> = Vec.with_capacity(TAPE_OFFSET + tape.len)
+    out.append_copy(b"FWPR")
+    out.push(1)
+    out.push(rules.speed.to_u8())
+    out.push(rules.gravity.to_u8())
+    out.push(rules.jump_speed.to_u8())
+    out.push(rules.grace.to_u8())
+    out.push(rules.buffer.to_u8())
+    out.push_u16_le(tape.len.to_u16())
+    out.append_copy(run.map().serialize())
+    out.append_copy(encode(tape))
+    .Some(move out)
+}
+
+pub fn Route.decode(bytes: [u8]) -> Option<Route> {
+    if bytes.len < TAPE_OFFSET || bytes.len > ROUTE_LIMIT { return .None }
+    if bytes[..4] != b"FWPR" || bytes[4] != 1 { return .None }
+    let count = std.bytes.load_u16_le(bytes, 10).to_u64()
+    if bytes.len != TAPE_OFFSET + count { return .None }
+    let rules = framewake.Movement {
+        speed: bytes[5].to_i32(), gravity: bytes[6].to_i32(), jump_speed: bytes[7].to_i32(),
+        grace: bytes[8].to_u32(), buffer: bytes[9].to_u32()
+    }
+    let map = framewake.TileMap.deserialize(bytes[MAP_OFFSET..TAPE_OFFSET])?
+    let tape = decode(bytes[TAPE_OFFSET..])?
+    // Standalone key files allow a final line ending. Every route byte
+    // must represent a tick, including those after a terminal pose.
+    if tape.len() != count { return .None }
+    let run = Run.replay_with(move map, tape, rules)?
+    .Some(Route { run: move run, tape: move tape })
+}
