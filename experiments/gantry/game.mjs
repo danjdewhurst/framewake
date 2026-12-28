@@ -15,16 +15,24 @@ export function timeline(course) {
     const changes = []
     const info = course.info
     let epoch = 0, done = 0, held = 0, jumps = 0, recording = false, running = false
+    let suspended = null
     const due = time => Math.max(0, Math.floor((Math.round(time * 1000) - epoch) * 60 / 1000000))
     function stop() {
+        suspended = null
         running = recording = false
         changes.length = 0
         held = jumps = 0
     }
     return {
         get running() { return running },
-        get recording() { return recording },
+        get recording() { return running && recording },
         start(time, live) {
+            if (suspended !== null && live === recording) {
+                epoch += Math.max(0,Math.round(time * 1000) - suspended)
+                suspended = null
+                running = true
+                return
+            }
             stop()
             epoch = Math.round(time * 1000)
             done = 0
@@ -32,10 +40,18 @@ export function timeline(course) {
             recording = live
         },
         stop,
+        pause(time) {
+            if (!running) return
+            // Keep already elapsed ticks, queued jumps and the partial tick.
+            // Reset the held keys only after the queued controls have run.
+            this.buttons(time,0,false)
+            suspended = Math.round(time * 1000)
+            running = false
+        },
         buttons(time, bits, press) {
-            if (!recording) return
-            const tick = Math.max(done, due(time))
+            if (!running || !recording) return
             const last = changes.at(-1)
+            const tick = Math.max(done, due(time), last?.tick ?? 0)
             if (last && last.tick === tick) {
                 last.bits = bits
                 if (press) last.jumps++
@@ -219,15 +235,22 @@ export async function startGantry(data) {
         $("sprint").setAttribute("aria-pressed",false)
         $("pad").firstElementChild.style.transform = ""
     }
-    function pause() {
-        clock.stop()
+    function stamp(event) {
+        const now = performance.now()
+        // Event creation and requestAnimationFrame share the performance
+        // time origin. A busy renderer can defer dispatch by several ticks.
+        return event?.timeStamp > 0 ? Math.min(event.timeStamp,now) : now
+    }
+    function pause(event) {
+        clock.pause(stamp(event))
         clearInput()
         update()
     }
     function seek(i) {
         if (inputLock || i < 0 || i > v[24]) return
         pause()
-        if (!course.command(Op.seek,i)) inform("Cannot seek to this boundary.",true)
+        if (course.command(Op.seek,i)) clock.stop()
+        else inform("Cannot seek to this boundary.",true)
         update()
     }
     function moveTo(i) {
@@ -236,14 +259,14 @@ export async function startGantry(data) {
         seek(i)
         $("inspect").scrollTop = 0
     }
-    function toggle() {
+    function toggle(event) {
         if (inputLock || lost) return
-        if (clock.running) return pause()
+        if (clock.running) return pause(event)
         if (!canDrive() && atTail()) {
             if (!v[24]) return
             seek(0)
         }
-        clock.start(performance.now(),canDrive())
+        clock.start(stamp(event),canDrive())
         update()
     }
     function edit(op, value=0) {
@@ -254,6 +277,7 @@ export async function startGantry(data) {
             inform(trial ? "Keep or discard the trial before that change." : "This change is unavailable here.",true)
             return
         }
+        clock.stop()
         inform("")
         if ((op === Op.edit || op === Op.branch) && !trial) {
             wasLive = live
@@ -285,7 +309,7 @@ export async function startGantry(data) {
         if (inspector) $("inspect").scrollTop = 0
     }
     $("play").onclick = toggle
-    $("action").onclick = () => v[2]===1 && v[29]>=0 ? moveTo(v[29]) : toggle()
+    $("action").onclick = e => v[2]===1 && v[29]>=0 ? moveTo(v[29]) : toggle(e)
     $("prev").onclick = () => seek(v[0]-1)
     $("next").onclick = () => seek(v[0]+1)
     $("seek").oninput = event => seek(event.target.valueAsNumber)
@@ -331,6 +355,7 @@ export async function startGantry(data) {
                 inform("Invalid or incompatible recording. The current run is unchanged.",true)
                 return
             }
+            clock.stop()
             sample = live = false
             resetCamera()
             inform("Opened " + v[25] + " inputs · grace " + v[26])
@@ -372,10 +397,10 @@ export async function startGantry(data) {
         pose[2]=limit(pose[2]+e.deltaY*(e.deltaMode ? .25 : .012),3.5,20)
         dirty=true
     }
-    function buttons(press=false) {
+    function buttons(event,press=false) {
         let bits = thumb | (sprint ? 32 : 0)
         for (const key of held) bits |= directions[key]
-        clock.buttons(performance.now(),bits,press)
+        clock.buttons(stamp(event),bits,press)
     }
     function steer(e) {
         if (e.pointerId!==stick) return
@@ -384,7 +409,7 @@ export async function startGantry(data) {
         const scale = .29*r.width / Math.max(1,Math.hypot(x,y))
         $("pad").firstElementChild.style.transform = "translate("+(x*scale)+"px,"+(y*scale)+"px)"
         thumb = (x>.28 ? 8 : x<-.28 ? 4 : 0) | (y>.28 ? 2 : y<-.28 ? 1 : 0)
-        buttons()
+        buttons(e)
     }
     $("pad").onpointerdown = e => {
         if (stick!==undefined) return
@@ -398,15 +423,15 @@ export async function startGantry(data) {
         stick=undefined
         thumb=0
         $("pad").firstElementChild.style.transform=""
-        buttons()
+        buttons(e)
     }
-    $("sprint").onclick = () => {
+    $("sprint").onclick = e => {
         sprint = !sprint
         $("sprint").setAttribute("aria-pressed",sprint)
-        buttons()
+        buttons(e)
     }
-    $("leap").onpointerdown = e => { e.preventDefault(); buttons(true) }
-    $("leap").onclick = e => { if (!e.detail) buttons(true) }
+    $("leap").onpointerdown = e => { e.preventDefault(); buttons(e,true) }
+    $("leap").onclick = e => { if (!e.detail) buttons(e,true) }
     const shortcuts = {
         KeyP:toggle, KeyL:$("last").onclick, KeyJ:$("jump").onclick, KeyF:$("first").onclick,
         ArrowLeft:$("prev").onclick, ArrowRight:$("next").onclick, Home:()=>seek(0), End:()=>seek(v[24]),
@@ -421,13 +446,13 @@ export async function startGantry(data) {
             e.preventDefault()
             if (e.repeat) return
             if (e.code!=="Space") held.add(e.code)
-            buttons(e.code==="Space")
+            buttons(e,e.code==="Space")
         } else if (e.code in shortcuts) {
             e.preventDefault()
-            if (!e.repeat || e.code.startsWith("Arrow")) shortcuts[e.code]()
+            if (!e.repeat || e.code.startsWith("Arrow")) shortcuts[e.code](e)
         }
     })
-    document.addEventListener("keyup", e => { if (held.delete(e.code)) buttons() })
+    document.addEventListener("keyup", e => { if (held.delete(e.code)) buttons(e) })
     addEventListener("blur",pause)
     document.addEventListener("visibilitychange",()=>{ if (document.hidden) pause() })
 
@@ -442,18 +467,18 @@ export async function startGantry(data) {
     }
     const observer = new ResizeObserver(()=>{ dirty=true })
     observer.observe(sky)
-    sky.onwebglcontextlost = event => {
+    sky.addEventListener("webglcontextlost", event => {
         event.preventDefault()
         lost=true
         pause()
         inform("The display was interrupted. Recording paused.",true)
-    }
-    sky.onwebglcontextrestored = () => {
-        renderer.destroy()
+    })
+    sky.addEventListener("webglcontextrestored", () => {
         renderer=rendererFor()
         lost=false
+        inform("")
         update()
-    }
+    })
     function frame(now) {
         if (closed) return
         if (!lost && !document.hidden) try {

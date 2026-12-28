@@ -163,6 +163,69 @@ def desktop(page):
     print("Desktop replay, trace, orbit, input, branch, recovery and native interchange passed")
 
 
+def delayed_input(browser):
+    page = browser.new_page(offline=True, viewport={"width": 920, "height": 620})
+    page.add_init_script("""
+        let stamp = 1000, next
+        performance.now = () => stamp
+        window.requestAnimationFrame = callback => { next = callback; return 1 }
+        window.stepTo = time => { stamp = time; next(stamp) }
+        window.keyAt = (code, time, down=true) => {
+            const event = new KeyboardEvent(down ? "keydown" : "keyup", {code})
+            Object.defineProperty(event, "timeStamp", {value:time})
+            document.dispatchEvent(event)
+        }
+    """)
+    page.goto(url)
+    page.wait_for_selector("#app[data-ready=true]")
+    page.evaluate("""() => {
+        keyAt("KeyR",1000)
+        stepTo(1500)
+        // These DOM events were created at 250 ms and 350 ms. They reach
+        // the handlers at 500 ms, with 18 ticks still awaiting simulation.
+        keyAt("KeyW",1250)
+        keyAt("Space",1251)
+        keyAt("KeyW",1350,false)
+        keyAt("KeyP",1500)
+        stepTo(7500)
+    }""")
+    expect(page.locator("#tick")).to_have_text("12")
+    page.evaluate("""() => {
+        keyAt("KeyP",7500)
+        stepTo(7500)
+        stepTo(7500)
+        keyAt("KeyP",7500)
+    }""")
+    expect(page.locator("#tick")).to_have_text("30")
+    assert list(save(page)[24:-4]) == [0]*15+[17]+[1]*5+[0]*9
+    page.context.close()
+    print("Delayed controls, pause during catch-up and retained elapsed ticks passed")
+
+
+def context_recovery(page):
+    extension = page.evaluate("""() => {
+        window.loss = document.getElementById("sky").getContext("webgl2").getExtension("WEBGL_lose_context")
+        return !!window.loss
+    }""")
+    if not extension:
+        print("WEBGL_lose_context unavailable. Recovery unverified.")
+        return
+    page.keyboard.press("Home")
+    page.keyboard.press("p")
+    page.evaluate("loss.loseContext()")
+    expect(page.locator("#play")).to_be_disabled()
+    expect(page.locator("#notice")).to_contain_text("interrupted")
+    prior = page.locator("#tick").inner_text()
+    page.evaluate("loss.restoreContext()")
+    expect(page.locator("#play")).to_be_enabled()
+    capture(page, "restored")
+    expect(page.locator("#tick")).to_have_text(prior)
+    assert save(page) == win
+    page.keyboard.press("End")
+    expect(page.locator("#tick")).to_have_text("1286")
+    print("WebGL loss paused playback. Restoration kept the selected boundary and saved bytes.")
+
+
 def mobile(page, width, height):
     q = page.locator
     tap = lambda button: q("#" + button).tap()
@@ -232,7 +295,9 @@ with sync_playwright() as pw:
             mobile(page, w, h)
         else:
             desktop(page)
+            context_recovery(page)
         context.close()
         assert not errors, errors
+    delayed_input(browser)
     print(f"Offline Gantry passed on Chrome {browser.version}")
     browser.close()
