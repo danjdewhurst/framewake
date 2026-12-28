@@ -106,6 +106,16 @@ pub fn save(id: u64, side: u32, mut out: [u8]) -> i32 {
     }
 }
 
+// Compare stored evidence without opening either recording in a session.
+@export("mote_diff")
+pub fn diff(left: [u8], right: [u8], mut out: [u8]) -> i32 {
+    let .Some(a) = motetape.Tape.decode(left) else { return -1 }
+    let .Some(b) = motetape.Tape.decode(right) else { return -1 }
+    let json = a.diff(b).json()
+    let bytes: [u8] = json
+    write_bytes(bytes, mut out)
+}
+
 // Return both final observations and the scan in one call. Only replace
 // the previous pair after validating the file and replaying all usable inputs.
 @export("mote_open")

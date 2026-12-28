@@ -69,7 +69,13 @@ function nativeDemo(game) {
         const recording = execFileSync(demo, ["--record"], options)
         const path = join(dir, "demo.mote")
         writeFileSync(path, recording)
+        function checkDiff(left, right) {
+            const expected = execFileSync(demo, ["--diff", left, right], options)
+            assert.deepEqual(game.diff(readFileSync(left), readFileSync(right)), JSON.parse(expected))
+        }
         function check(file) {
+            checkDiff(file, path)
+            checkDiff(path, file)
             const expected = JSON.parse(execFileSync(demo, ["--compare", file], options))
             const bytes = readFileSync(file)
             const report = game.open(bytes)
@@ -99,6 +105,9 @@ function nativeDemo(game) {
                 const prior = game.save()
                 for (const input of ["right", "still"]) {
                     const retry = execFileSync(demo, ["--retry", file, String(at), input], options)
+                    const branch = join(dir, "retry.mote")
+                    writeFileSync(branch, retry)
+                    checkDiff(file, branch)
                     assert.ok(game.canTake(at))
                     game.takeControl(at)
                     game.event(512)

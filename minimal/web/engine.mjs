@@ -4,7 +4,7 @@ export async function createMote(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
     for (const name of [
         "mote_new", "mote_width", "mote_height", "mote_event", "mote_aim", "mote_advance",
-        "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_inspect", "mote_explain",
+        "mote_state", "mote_paint", "mote_max_bytes", "mote_save", "mote_open", "mote_diff", "mote_inspect", "mote_explain",
         "mote_recording_paint", "mote_can_take", "mote_take_control", "mote_finish_trial", "mote_in_trial"
     ])
         if (typeof api[name] !== "function") throw new Error("Rebuild mote.wasm before making the page.")
@@ -14,10 +14,29 @@ export async function createMote(wasm) {
     const area = width * height
     const maxRecordingBytes = api.mote_max_bytes()
     // Keep the 18-word open result separate from its input slice.
-    const scratch = api.blood_alloc(Math.max(area * 4, 18 * 8 + maxRecordingBytes, 20 * 8), 16) >>> 0
+    const capacity = Math.max(area * 4, 18 * 8 + maxRecordingBytes, 20 * 8)
+    const scratch = api.blood_alloc(capacity, 16) >>> 0
+    let extra = 0
     const file = scratch + 18 * 8
     if (!id || !scratch) throw new Error("Cannot start Mote.")
 
+    function recordingSize(bytes) {
+        if (Reflect.get(Uint8Array.prototype, Symbol.toStringTag, bytes) !== "Uint8Array")
+            throw new TypeError("Expected Uint8Array recording bytes.")
+        // A subclass may shadow length. Never read an old suffix from Wasm scratch.
+        const size = Reflect.get(Uint8Array.prototype, "length", bytes)
+        if (!Number.isInteger(size) || size <= 0 || size > maxRecordingBytes) throw new RangeError("Invalid .mote size.")
+        return size
+    }
+    function stableBytes(bytes) {
+        // Either source can overlap either destination or detach on allocation.
+        return Reflect.get(Uint8Array.prototype, "buffer", bytes) === api.memory.buffer
+            ? new Uint8Array(bytes) : bytes
+    }
+    function readJSON(address, size) {
+        const bytes = new Uint8Array(api.memory.buffer, address, size)
+        return JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes))
+    }
     function sideCode(side) {
         if (side === "original") return 1
         if (side === "replay") return 2
@@ -60,13 +79,28 @@ export async function createMote(wasm) {
             if (size <= 0 || size > maxRecordingBytes) throw new Error("Cannot save this Mote recording.")
             return new Uint8Array(api.memory.buffer, file, size).slice()
         },
+        diff(left, right) {
+            const a = recordingSize(left), b = recordingSize(right)
+            left = stableBytes(left)
+            right = stableBytes(right)
+            // The fixed report contains only the first differing states and inputs.
+            // Most pairs fit alongside it in scratch. Reserve overflow space once.
+            const limit = 1024
+            let second = scratch + a
+            if (a + b + limit > capacity) {
+                if (!extra) extra = api.blood_alloc(maxRecordingBytes + limit, 16) >>> 0
+                if (!extra) throw new Error("Cannot allocate Mote comparison space.")
+                second = extra
+            }
+            new Uint8Array(api.memory.buffer, scratch, a).set(left)
+            new Uint8Array(api.memory.buffer, second, b).set(right)
+            const size = api.mote_diff(scratch, a, second, b, second + b, limit)
+            if (size <= 0 || size > limit) throw new Error("Invalid .mote recording or incompatible rules.")
+            return readJSON(second + b, size)
+        },
         open(bytes) {
             if (api.mote_in_trial(id)) throw Error("Keep or discard the trial first.")
-            if (Reflect.get(Uint8Array.prototype, Symbol.toStringTag, bytes) !== "Uint8Array")
-                throw new TypeError("Expected Uint8Array recording bytes.")
-            // A subclass may shadow length. Never read an old suffix from Wasm scratch.
-            const size = Reflect.get(Uint8Array.prototype, "length", bytes)
-            if (!Number.isInteger(size) || size <= 0 || size > maxRecordingBytes) throw new RangeError("Invalid .mote size.")
+            const size = recordingSize(bytes)
             new Uint8Array(api.memory.buffer, file, size).set(bytes)
             if (!api.mote_open(id, file, size, scratch, 18)) throw new Error("Invalid .mote recording or incompatible rules.")
             const r = new BigUint64Array(api.memory.buffer, scratch, 18)
@@ -92,8 +126,7 @@ export async function createMote(wasm) {
             if (!validBoundary(boundary)) throw new RangeError("Missing Mote boundary.")
             const size = api.mote_explain(id, boundary, file, maxRecordingBytes)
             if (size <= 0 || size > maxRecordingBytes) throw new RangeError("Cannot explain this Mote boundary.")
-            const bytes = new Uint8Array(api.memory.buffer, file, size)
-            return JSON.parse(new TextDecoder("utf-8", {fatal: true}).decode(bytes))
+            return readJSON(file, size)
         },
         // Like pixels(), this RGBA view expires on the next call.
         recordingPixels(side, boundary) {
