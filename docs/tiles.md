@@ -59,6 +59,10 @@ and edit the independent copy. Discard it if any edit fails. Keep the
 original map with its world when branching a run. Forking copies the full
 grid and takes time and storage proportional to its area.
 
+For a brush that paints several cells at once, use
+[`TileHistory`](tile-history.md). Each stroke that changes a tile has one
+undo step. A rejected stroke leaves the grid and the redo history unchanged.
+
 ## Motion
 
 `motion(position: Vec2, size: Vec2, requested: Vec2)` uses world units.

@@ -1,0 +1,74 @@
+namespace framewake
+
+@derive(Copy, Eq)
+pub struct TileEdit { pub at: Vec2, pub tile: Tile }
+
+@derive(Copy)
+priv struct TileChange { edit: TileEdit, before: Tile, first: bool }
+
+pub struct TileHistory {
+    priv grid: TileMap
+    priv changes: Vec<TileChange>
+    priv cursor: u64 = 0
+    priv limit: u64
+}
+
+pub fn TileHistory.new(move map: TileMap, limit: u32) -> Option<TileHistory> {
+    if limit > 65536 { return .None }
+    .Some(TileHistory {
+        grid: move map, changes: Vec.with_capacity(limit.to_u64()), limit: limit.to_u64()
+    })
+}
+
+pub fn TileHistory.map(h: TileHistory) -> view TileMap { h.grid }
+pub fn TileHistory.can_undo(h: TileHistory) -> bool { h.cursor > 0 }
+pub fn TileHistory.can_redo(h: TileHistory) -> bool { h.cursor < h.changes.len() }
+
+/// Writes available for a new group, including space occupied by redo.
+pub fn TileHistory.remaining(h: TileHistory) -> u32 { (h.limit - h.cursor).to_u32() }
+
+/// Any difference from the starting grid means at least one write changes
+/// a cell, even if a later write in this group restores its original value.
+pub fn TileHistory.paint(mut h: TileHistory, edits: [TileEdit]) -> bool {
+    if edits.len > h.limit { return false }
+    let changed = false
+    for edit in edits {
+        let .Some(old) = h.grid.get(edit.at) else { return false }
+        if edit.tile.frame > h.grid.frames() { return false }
+        if old != edit.tile { changed = true }
+    }
+    if !changed { return true }
+    if edits.len > h.limit - h.cursor { return false }
+
+    h.changes.truncate(h.cursor)
+    for i in 0u64..edits.len {
+        let edit = edits[i]
+        let .Some(before) = h.grid.get(edit.at) else { assert false; return false }
+        h.changes.push(TileChange { edit, before, first: i == 0 })
+        assert h.grid.set(edit.at, edit.tile)
+    }
+    h.cursor = h.changes.len()
+    true
+}
+
+pub fn TileHistory.undo(mut h: TileHistory) -> bool {
+    if !h.can_undo() { return false }
+    while true {
+        h.cursor -= 1
+        let change = h.changes[h.cursor]
+        assert h.grid.set(change.edit.at, change.before)
+        if change.first { break }
+    }
+    true
+}
+
+pub fn TileHistory.redo(mut h: TileHistory) -> bool {
+    if !h.can_redo() { return false }
+    while true {
+        let change = h.changes[h.cursor]
+        assert h.grid.set(change.edit.at, change.edit.tile)
+        h.cursor += 1
+        if !h.can_redo() || h.changes[h.cursor].first { break }
+    }
+    true
+}

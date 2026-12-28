@@ -36,10 +36,14 @@ pub fn main() -> u8 {
     inputs[12].jump = true
     let original = map.serialize()
     let .Some(before) = replay(map, inputs) else { return 1 }
-    let trial = map.fork()
-    if !trial.set(framewake.Vec2 { x: 4, y: 2 }, floor) { return 1 }
-    let .Some(after) = replay(trial, inputs) else { return 1 }
-    let .Some(saved) = framewake.TileMap.deserialize(trial.serialize()) else { return 1 }
+    let .Some(trial) = framewake.TileHistory.new(map.fork(), 1) else { return 1 }
+    let brush = [framewake.TileEdit { at: framewake.Vec2 { x: 4, y: 2 }, tile: floor }]
+    if !trial.paint(brush) { return 1 }
+    let .Some(after) = replay(trial.map(), inputs) else { return 1 }
+    if !trial.undo() || trial.map().serialize() != original { return 1 }
+    let .Some(restored) = replay(trial.map(), inputs) else { return 1 }
+    if restored != before || !trial.redo() { return 1 }
+    let .Some(saved) = framewake.TileMap.deserialize(trial.map().serialize()) else { return 1 }
     let .Some(again) = replay(saved, inputs) else { return 1 }
     if again != after || map.serialize() != original { return 1 }
 
@@ -52,6 +56,7 @@ pub fn main() -> u8 {
         std.sys.Stdio.write_out("Boundary $first | original lost support | trial grounded\n") ?? return 2
         std.sys.Stdio.write_out("Tick 12 | same jump press | only the trial jumped\n") ?? return 2
         std.sys.Stdio.write_out("Boundary 20 | original y=${before[20].at.y} | trial y=${after[20].at.y}\n") ?? return 2
+        std.sys.Stdio.write_out("Undo and redo matched all 21 boundaries\n") ?? return 2
     }
     0
 }
