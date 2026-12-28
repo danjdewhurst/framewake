@@ -47,7 +47,8 @@ try {
             for (let t = 1; t <= ticks; t++) {
                 anchor.compare(anchor.reference[t], node.reference[t], t, "node dev vs node " + mode)
             }
-            console.log("node dev vs node", mode, "matched ticks", ticks)
+            anchor.compareFork(anchor.fork, node.fork, "node dev vs node " + mode)
+            console.log("node dev vs node", mode, "matched ticks", ticks, "fork", node.fork.length)
         }
         const chrome = await page.evaluateHandle(execute, args)
         console.log("chrome", browser.version(), mode, JSON.stringify(await chrome.evaluate(r => r.summary)))
@@ -60,8 +61,11 @@ try {
                 anchor.compare(anchor.reference[first + i], row, first + i, "node dev vs chrome " + mode)
             }
         }
+        const fork = await chrome.evaluate(({fork}) => fork.map(row => new Uint8Array(row.buffer).toBase64()))
+        anchor.compareFork(anchor.fork, fork.map(s => new Uint32Array(Uint8Array.fromBase64(s).buffer)),
+            "node dev vs chrome " + mode)
         await chrome.dispose()
-        console.log("node dev vs chrome", mode, "matched ticks", ticks)
+        console.log("node dev vs chrome", mode, "matched ticks", ticks, "fork", fork.length)
     }
 } finally {
     await browser.close()

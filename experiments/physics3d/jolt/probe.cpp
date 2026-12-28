@@ -98,7 +98,7 @@ struct Contacts : ContactListener {
 
 struct Row {
     uint32_t size = 0;
-    float data[5 + 119 * 15 + 512];
+    float data[5 + 119 * 15 + 512 + 4]; // Fork rows append gap and original support.
     void put(float x) {
         check(std::isfinite(x) && size < std::size(data), "row");
         data[size++] = x;
@@ -205,7 +205,7 @@ struct World {
         add(13, dyn, new SphereShape(.3f), Vec3(0,2,12));
         api.SetLinearVelocity(ids[13], Vec3(2,0,0));
         for (int i = 0; i < 5; i++) {
-            float h = (5-i)*.15f;
+            const float h = (5-i)*150 / 1000.f;
             add(14+i, fixed, box(.5,h,1), Vec3(i,h,12));
         }
         for (int i = 0; i < 100; i++)
@@ -305,6 +305,13 @@ static void verify(World &w, int t, const Row &row) {
         check(!memcmp(&actual, &expected, sizeof(float)), "lift phase bits");
     }
     if (t == 1) {
+        // Check both stored dimensions against the JS inputs rounded once to f32.
+        for (int i = 0; i < 5; ++i) {
+            const float expected = float((5-i) * 0.15);
+            const auto *step = static_cast<const BoxShape *>(w.body(14+i).GetShape());
+            check(pos(14+i).GetY() == expected && step->GetHalfExtent().GetY() == expected,
+                  "stair centre or half-height");
+        }
         float x = pos(10).GetX();
         check(x > 19.5f && row.has(9, 10, true), "linear cast travel or wall hit");
         printf("linear cast tick 1 hit 9/10 x %.6f\n", x);
@@ -325,14 +332,14 @@ static void verify(World &w, int t, const Row &row) {
     }
 }
 
-static Row reference[ticks+1];
-static void verifyFork(World &repeat) {
-    StateRecorderImpl branch;
-    repeat.physics.SaveState(branch);
-    check(!branch.IsFailed(), "fork save");
-    World trial(repeat.jobs, 300, &branch);
-    Row row;
-    for (int t = 301; t <= 360; ++t) {
+// Export only the occupied fork rows after the original. File length encodes fork length.
+constexpr int forkLimit = 60;
+static Row reference[ticks+1+forkLimit];
+static int runFork(JobSystem &jobs, StateRecorderImpl &branch, Row *rows) {
+    World trial(jobs, 300, &branch);
+    for (int i = 0; i < forkLimit; ++i) {
+        const int t = 301+i;
+        auto &row = rows[i];
         trial.step(t, &row, true);
         const auto &source = reference[t];
         check(source.data[1] == 5, "source lost support");
@@ -342,15 +349,20 @@ static void verifyFork(World &repeat) {
         check(gap > .05f, "fork failed to separate");
         constexpr int riderY = 5 + 5 * 15 + 2;
         if (t == 301) check(row.data[0] == 6 && row.data[riderY] > source.data[riderY], "trial unchanged");
+        const bool stopped = row.has(5, 6, false);
         printf("fork %d gap %.6f support/normal/points original %.0f/%.6f/%.0f trial %.0f/%.6f/%.0f stop %d\n",
                t, gap, source.data[1], source.data[3], source.data[4],
-               row.data[1], row.data[3], row.data[4], row.has(5, 6, false));
+               row.data[1], row.data[3], row.data[4], stopped);
+        // Append evidence after querying events. The trial support is in the row header.
+        row.put(gap);
+        row.put(source.data[1]); row.put(source.data[3]); row.put(source.data[4]);
         if (!row.data[1]) {
-            check(row.has(5, 6, false), "missing lift stop");
-            return;
+            check(stopped, "missing lift stop");
+            return i+1;
         }
     }
     check(false, "fork never lost support");
+    return 0;
 }
 
 static void run(JobSystem &jobs) {
@@ -406,13 +418,22 @@ static void run(JobSystem &jobs) {
         check(stair == 19, "missing stair contact");
     }
     printf("trace bytes %zu changes %zu\n", bytes, events);
+    Row *forkRows = &reference[ticks+1];
+    const int forkCount = runFork(jobs, saves[0], forkRows);
     Row row;
     {
         World repeat(jobs);
         for (int t = 1; t <= ticks; t++) {
             repeat.step(t, &row);
             reference[t].compare(row,t);
-            if (t == 300) verifyFork(repeat);
+            if (t == 300) {
+                StateRecorderImpl branch;
+                repeat.physics.SaveState(branch);
+                check(!branch.IsFailed(), "fork save");
+                std::vector<Row> other(forkLimit);
+                check(runFork(jobs, branch, other.data()) == forkCount, "fork length mismatch");
+                for (int i = 0; i < forkCount; ++i) forkRows[i].compare(other[i],301+i);
+            }
         }
     }
     int continued = 0;
@@ -444,11 +465,12 @@ static void run(JobSystem &jobs) {
             reference[ticks].compare(row,ticks);
         }
     }
+    const size_t count = ticks + forkCount;
 #ifdef __EMSCRIPTEN__
-    EM_ASM({ globalThis.trace = HEAPU8.subarray($0, $0+$1); }, &reference[1], ticks*sizeof(Row));
+    EM_ASM({ globalThis.trace = HEAPU8.subarray($0, $0+$1); }, &reference[1], count*sizeof(Row));
 #else
     auto file = fopen("trace.bin","wb");
-    check(file && fwrite(&reference[1], sizeof(Row), ticks, file) == ticks && !fclose(file), "trace export");
+    check(file && fwrite(&reference[1], sizeof(Row), count, file) == count && !fclose(file), "trace export");
 #endif
 }
 

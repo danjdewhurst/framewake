@@ -128,46 +128,60 @@ function step(sim, tick, trial, api, events) {
     return new Uint32Array(row.buffer)
 }
 
-function field(row, word) {
+const forkFields = ["gap", "source.support", "source.normalY", "source.points"]
+
+function field(row, word, suffix = []) {
     if (word >= row.length) return "end"
     if (word < header.length) return header[word]
     const values = new Float32Array(row.buffer, row.byteOffset, row.length)
-    const firstEvent = row.length - values[2]
+    const end = row.length - suffix.length
+    if (word >= end) return suffix[word - end]
+    const firstEvent = end - values[2]
     if (word >= firstEvent) return "event[" + (word - firstEvent) + "]"
     const offset = (word - header.length) % fields.length
     return "body " + values[word - offset] + " " + fields[offset]
 }
 
-function compare(a, b, tick, label) {
+function compare(a, b, tick, label, suffix) {
     // Check the common prefix first. A changed event count can also change row length.
     const words = Math.max(a.length, b.length)
     for (let i = 0; i < words; i++) {
         if (a[i] !== b[i]) {
-            const describe = row => field(row, i) + (i < row.length ? " 0x" + row[i].toString(16) : "")
+            const describe = row => field(row, i, suffix) + (i < row.length ? " 0x" + row[i].toString(16) : "")
             throw Error(label + " tick " + tick + " word " + i + ": " + describe(a) + " vs " + describe(b))
         }
     }
+}
+
+function compareFork(a, b, label) {
+    check(a.length === b.length, label + " fork length " + a.length + " vs " + b.length)
+    for (let i = 0; i < a.length; i++) compare(a[i], b[i], 301 + i, label + " fork", forkFields)
 }
 
 function trial(saved, reference, api, events) {
     const sim = open(saved)
     const lift = sim.bodies.get(5).collider(0)
     const rider = sim.bodies.get(6).collider(0)
-    const evidence = []
+    const rows = [], evidence = []
     for (let t = 301; t <= 360; t++) {
         const source = new Float32Array(reference[t].buffer)
         const row = new Float32Array(step(sim, t, true, api, events).buffer)
         check(source[1] === 5, "source lost lift at " + t)
         // The solver can still report support after the shapes have separated.
         const gap = rider.contactCollider(lift, 2)?.distance
-        check(gap > 0.05, "no rider separation at " + t)
+        check(Number.isFinite(gap) && gap > 0.05, "no rider separation at " + t)
         const riderY = header.length + 5 * fields.length + 2
         if (t === 301) check(row[0] === 6 && row[riderY] > source[riderY], "trial had no effect")
+        // The trial header already contains the rider's support record.
+        const full = new Float32Array(row.length + forkFields.length)
+        full.set(row)
+        full.set([gap, source[1], source[3], source[4]], row.length)
+        rows.push(new Uint32Array(full.buffer))
         evidence.push({tick: t, gap, source: [source[1], source[3], source[4]],
             trial: [row[1], row[3], row[4]]})
         if (!row[1]) {
             sim.close()
-            return evidence
+            return {rows, evidence}
         }
     }
     throw Error("trial never lost support")
@@ -210,6 +224,12 @@ export function run(api) {
         totalEvents += count
         const b = id => original.bodies.get(id)
         if (t === 1) {
+            for (let i = 0; i < 5; i++) {
+                const stair = b(14 + i)
+                const expected = Math.fround((5 - i) * 150 / 1000)
+                check(stair.translation().y === expected && stair.collider(0).halfExtents().y === expected,
+                    "stair centre or half-height " + (14 + i))
+            }
             ccd.enabledX = b(10).translation().x
             check(original.world.maxCcdSubsteps > 0 && b(10).isCcdEnabled() && ccd.enabledX > 19.5, "CCD travel")
         }
@@ -248,11 +268,11 @@ export function run(api) {
     check(totalEvents > 0 && saves.size === 10, "incomplete reference")
     const final = original.save().bytes
     original.close()
-    let departure
+    const {rows: fork, evidence: departure} = trial(saves.get(300), reference, api, events)
     const repeat = open()
     for (let t = 1; t <= ticks; t++) {
         compare(reference[t], step(repeat, t, false, api, events), t, "repeat")
-        if (t === 300) departure = trial(repeat.save(), reference, api, events)
+        if (t === 300) compareFork(fork, trial(repeat.save(), reference, api, events).rows, "repeat")
     }
     repeat.close()
     let continued = 0
@@ -284,7 +304,8 @@ export function run(api) {
     api.blood_free(ptr, 2048)
     const summary = {ccd, stairs, departure, version: R.version(), alias, contact, totalEvents, continued, times,
         rapierBytes: globalThis.rapierMemory.buffer.byteLength, bloodBytes: api.memory.buffer.byteLength,
+        forkBytes: fork.reduce((n, r) => n + r.byteLength, 0),
         traceBytes: reference.reduce((n, r) => n + r.byteLength, 0),
         snapshots: Array.from(saves.values(), s => s.bytes.length)}
-    return {summary, reference, compare}
+    return {summary, reference, compare, fork, compareFork}
 }
