@@ -296,8 +296,11 @@ class Scaffold(unittest.TestCase):
             elif template == "windpost":
                 commands.extend([["test.mjs"], ["parity.mjs", "target/post"]])
             else:
-                # The clip comparison compiles effects.blood in isolation.
-                # Project builds alone cannot catch accidental dependencies.
+                # Keep the standalone PCM script under this project's workspace.
+                # An outer Blood checkout in TMPDIR can otherwise claim the
+                # script and reject our disposable cache as an in-tree path.
+                target = str(project / "target")
+                env = {**env, "TMPDIR": target, "TEMP": target, "TMP": target}
                 commands.append(["test.mjs", "--native-sound"])
                 commands.append(["evidence_test.mjs", "target/firefly.wasm",
                                  *(["target/trial.json"] if os.name == "posix" else [])])

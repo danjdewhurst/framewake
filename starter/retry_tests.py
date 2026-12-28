@@ -316,17 +316,29 @@ class Launcher(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "pin Blood"):
             retry.snapshot(self.root)
 
-    def test_private_cache_cleanup_on_failure(self):
-        script = "import os; print(os.environ['XDG_CACHE_HOME'])"
+    def test_private_cache_follows_workspace_on_success_and_failure(self):
+        sentinel = self.root / "sentinel"
+        sentinel.write_bytes(b"keep")
+        script = """import os, sys
+from pathlib import Path
+cache = Path(os.environ["XDG_CACHE_HOME"])
+cache.mkdir(exist_ok=True)
+(cache / "sentinel").write_bytes(b"private")
+sys.exit(int(sys.argv[1]))
+"""
         with patch.dict(os.environ, XDG_CACHE_HOME=str(self.root)):
-            with self.assertRaisesRegex(ValueError, "compile error"), retry.workspace() as folder:
-                cache = Path(os.fsdecode(retry.run(folder, sys.executable, "-c", script)).strip())
-                self.assertEqual(cache.parent, folder.parent)
-                self.assertNotEqual(cache, folder)
-                cache.mkdir()
-                raise ValueError("compile error")
-            self.assertFalse(cache.exists())
-            self.assertTrue(self.root.is_dir())
+            for code in (0, 3):
+                with self.subTest(code=code):
+                    with retry.workspace() as folder:
+                        args = (folder, sys.executable, "-c", script, str(code))
+                        if code:
+                            with self.assertRaisesRegex(ValueError, "exited 3"):
+                                retry.run(*args)
+                        else:
+                            self.assertEqual(retry.run(*args), b"")
+                        self.assertEqual((folder.parent / "cache/sentinel").read_bytes(), b"private")
+                    self.assertFalse(folder.parent.exists())
+                    self.assertEqual(sentinel.read_bytes(), b"keep")
 
     def test_process_limits(self):
         for script, error in (("import time; time.sleep(5)", subprocess.TimeoutExpired),
