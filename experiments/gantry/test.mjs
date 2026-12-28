@@ -1,0 +1,164 @@
+import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
+import {join} from "node:path"
+import {createCourse, Op} from "./engine.mjs"
+import {timeline} from "./game.mjs"
+
+// Exercise the packaged Wasm bytes against the two native recordings.
+const root = process.argv[2]
+const read = name => readFileSync(join(root, name))
+const simulation = /simulation: decode\("([A-Za-z0-9+/=]+)"\)/.exec(read("gantry.html").toString())
+const wasm = Buffer.from(simulation[1], "base64")
+const fall = new Uint8Array(read("fall.gtry")), win = new Uint8Array(read("win.gtry"))
+const bits = win.subarray(24,-4)
+assert.equal(bits.length,1286)
+assert.deepEqual(bits,fall.subarray(24,-4))
+
+const expected = await createCourse(wasm)
+assert.ok(expected.open(win))
+const reference = []
+for (let t=0;t<=1286;t++) {
+    assert.ok(expected.command(Op.seek,t))
+    reference.push(expected.info.slice())
+}
+assert.deepEqual(Array.from(expected.info.slice(0,3)),[1286,31,3])
+assert.equal(reference[37][33],1)
+expected.close()
+
+for (const hz of [30,60,144]) {
+    const course = await createCourse(wasm)
+    const v = course.info
+    assert.deepEqual(course.save(),fall)
+    assert.ok(course.command(Op.restart,4))
+    let checked = 0
+    // Check each tick even on a frame that advances by two or more.
+    const clock = timeline({
+        info:v,
+        command(op,value) {
+            if (!course.command(op,value)) return false
+            assert.equal(v[0],++checked)
+            const row = reference[checked]
+            // The selected pose, actor, incoming step and contacts match.
+            // A growing live recording has different tail metadata.
+            assert.deepEqual(v.subarray(0,24),row.subarray(0,24))
+            assert.deepEqual(v.subarray(31,49),row.subarray(31,49))
+            assert.deepEqual(v.subarray(53,59),row.subarray(53,59))
+            return true
+        },
+    })
+    const start=459
+    clock.start(start,true)
+    let next=0
+    // Skip ~0.5 s of presentation. The host must retain the time debt,
+    // associate later inputs with their own ticks, and cap frame work.
+    for (let frame=1;clock.running && frame<=hz*23;frame++) {
+        const ms = 1000*frame/hz
+        if (ms>401 && ms<904) continue
+        while (next<bits.length && (next+.25)*1000/60<=ms) {
+            const b = bits[next]
+            clock.buttons(start+(next+.25)*1000/60,b&~16,!!(b&16))
+            next++
+        }
+        const before=checked
+        clock.advance(start+ms)
+        assert.ok(checked-before<=12)
+    }
+    assert.equal(clock.running,false)
+    assert.equal(checked,1286)
+    assert.deepEqual(course.save(),win)
+    assert.ok(course.open(fall))
+    const playback = timeline(course)
+    playback.start(0,false)
+    for (let i=1;i<=hz*2;i++) playback.advance(1000*i/hz)
+    assert.equal(v[0],91)
+    assert.equal(v[2],1)
+    assert.equal(playback.running,false)
+    assert.deepEqual(course.save(),fall)
+    course.close()
+    console.log(hz+" Hz: 1286 live ticks, retained debt, matching files and terminal replay")
+}
+
+const c = await createCourse(wasm)
+const v = c.info
+assert.ok(c.command(Op.seek,37))
+assert.equal(v[33],3)
+assert.equal(v[30],32)
+const saved = v.slice()
+assert.ok(c.command(Op.edit,4))
+assert.deepEqual(c.save(true),fall)
+assert.deepEqual(c.save(),win)
+assert.equal(v[28],33)
+assert.equal(v[10],1)
+for (const at of [32,33,37,91,92,240,1286]) {
+    assert.ok(c.command(Op.seek,at))
+    assert.equal(v[10],Number(at<=91))
+}
+const trial = v.slice()
+for (const [op,value] of [[Op.seek,1287],[Op.edit,-1],[Op.edit,9],[Op.demo,3],[Op.restart,0],[Op.branch,0]]) {
+    assert.equal(c.command(op,value),false)
+    assert.deepEqual(v,trial)
+}
+assert.equal(c.open(win),false)
+assert.deepEqual(c.save(true),fall)
+assert.deepEqual(c.save(),win)
+assert.ok(c.command(Op.discard))
+assert.deepEqual(v,saved)
+const bad = win.slice()
+bad[34] ^= 1
+for (const file of [new Uint8Array(),new Uint8Array(36029),fall.slice(0,100),bad]) {
+    assert.equal(c.open(file),false)
+    assert.deepEqual(c.save(),fall)
+    assert.deepEqual(v,saved)
+}
+assert.ok(c.command(Op.seek,32))
+assert.ok(c.command(Op.branch))
+assert.ok(c.command(Op.tick,17))
+assert.deepEqual(c.save(true),fall)
+assert.equal(v[28],33)
+assert.equal(c.command(Op.edit,4),false)
+assert.ok(c.command(Op.discard))
+assert.equal(v[0],32)
+assert.deepEqual(c.save(),fall)
+// Two taps between presented frames become presses on consecutive ticks,
+// as in the SDL host. An interrupted sequence cannot leak into a new run.
+assert.ok(c.command(Op.restart,3))
+const clock = timeline(c)
+clock.start(0,true)
+clock.buttons(1,1,true)
+clock.buttons(2,1,true)
+clock.advance(50)
+assert.deepEqual([...c.save().subarray(24,-4)],[17,17,1])
+clock.buttons(51,2,true)
+clock.stop()
+clock.start(100,true)
+clock.advance(117)
+assert.equal(v[31],0)
+// A 500 ms stall leaves 18 unpaid ticks after the first capped frame.
+// Paused wall time is excluded, including a second pause within a tick.
+assert.ok(c.command(Op.restart,3))
+clock.stop()
+clock.start(0,true)
+clock.buttons(250,1,true)
+clock.buttons(350,0,false)
+clock.advance(500)
+assert.equal(v[0],12)
+clock.pause(500)
+clock.buttons(800,2,true)
+clock.advance(2500)
+assert.equal(v[0],12)
+clock.start(2500,true)
+clock.advance(2500)
+assert.equal(v[0],24)
+clock.advance(2500)
+assert.equal(v[0],30)
+const elapsed = [...c.save().subarray(24,-4)]
+assert.deepEqual(elapsed, [...Array(15).fill(0),17,...Array(5).fill(1),...Array(9).fill(0)])
+clock.advance(2510)
+clock.pause(2510)
+clock.start(9010,true)
+clock.advance(9016)
+assert.equal(v[0],30)
+clock.advance(9017)
+assert.equal(v[0],31)
+c.close()
+console.log("Inspection, ghost lifetime, rollback, branch and rejected edits passed")

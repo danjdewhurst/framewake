@@ -1,0 +1,76 @@
+namespace gantryart
+
+priv const RED: u32 = 0xf04423
+priv const ORANGE: u32 = 0xff6928
+priv const ICE: u32 = 0x79ffff
+
+// Bevel the helmet at the temples to keep a readable silhouette in profile.
+priv fn Pen.helmet(mut p: Pen, mut out: [f32], y: f64) {
+    p.block(mut out,v(0.015,y,0.0),v(0.57,0.45,0.46),RED)
+    p.block(mut out,v(0.015,y,0.0),v(0.41,0.45,0.62),RED)
+    for a in [-1.0f64,1.0] {
+        for b in [-1.0f64,1.0] {
+            let x = 0.015+0.205*a
+            let start = p.base.add(p.rotate(v(x+0.08*a,y-0.225,0.23*b)))
+            let end = p.base.add(p.rotate(v(x,y-0.225,0.31*b)))
+            let up = v(0.0,0.45,0.0)
+            p.quad(mut out,start,end,end.add(up),start.add(up),p.rotate(v(a,0.0,b)),rgb(RED))
+        }
+    }
+    p.block(mut out,v(0.017,y+0.25,0.0),v(0.50,0.074,0.54),ORANGE)
+    p.block(mut out,v(0.04,y+0.253,0.0),v(0.56,0.077,0.105),IVORY)
+    p.block(mut out,v(0.23,y,0.0),v(0.17,0.262,0.58),INK)
+    p.block(mut out,v(0.263,y+0.16,0.0),v(0.178,0.064,0.61),ORANGE)
+    // Cooling slots on the back. Only the visor carries eye lights.
+    for i in -1i32..2 {
+        p.block(mut out,v(-0.274,y+0.055*i.to_f64(),0.0),v(0.021,0.025,0.29),INK)
+    }
+    for s in [-1.0f64,1.0] {
+        p.block(mut out,v(-0.06,y-0.02,0.315*s),v(0.18,0.24,0.05),STEEL)
+        p.block(mut out,v(-0.06,y-0.02,0.344*s),v(0.1,0.14,0.025),IVORY)
+        p.block(mut out,v(0.321,y,0.108*s),v(0.018,0.135,0.063),ICE)
+        p.block(mut out,v(-0.274,y-0.137,0.16*s),v(0.021,0.052,0.048),IVORY)
+    }
+    p.block(mut out,v(-0.18,y+0.27,0.21),v(0.038,0.29,0.038),INK)
+    p.block(mut out,v(-0.18,y+0.415,0.21),v(0.081,0.083,0.081),YELLOW)
+}
+priv fn courier(mut p: Pen, mut out: [f32], feet: V, facing: i32, air: bool, time: f64, ghost: bool) {
+    let dx = (facing&1)-((facing>>1)&1)
+    let dz = ((facing>>3)&1)-((facing>>2)&1)
+    let walking = dx != 0 || dz != 0
+    let dir = if walking { v(dx.to_f64(),0.0,dz.to_f64()).unit() } else { v(1.0,0.0,0.0) }
+    p.turn(feet,dir)
+    p.mat = if ghost { 8 } else { 7 }
+    let phase = time*(if (facing&32) != 0 { 21.0 } else { 15.0 })
+    let swing = if air { 0.91 } else if walking { phase.sin() } else { 0.0 }
+    let bob = if air { 0.03 } else if walking { 0.046*swing*swing } else { 0.012*(time*3.0).sin() }
+    let y = 0.89+bob
+    p.block(mut out,v(0.0,y-0.28,0.0),v(0.32,0.23,0.39),STEEL)
+    p.block(mut out,v(0.0,y,0.0),v(0.40,0.43,0.46),ORANGE)
+    p.block(mut out,v(0.0,y+0.21,0.0),v(0.34,0.14,0.35),INK)
+    p.block(mut out,v(0.2,y,0.0),v(0.052,0.25,0.29),IVORY)
+    for s in [-1.0f64,1.0] {
+        p.beam(mut out,v(0.23,y+0.063,s*0.10),v(0.23,y-0.018,0.0),0.033,RED)
+    }
+    p.helmet(mut out,y+0.47)
+    // Framed parcel pack with a bright up-chevron.
+    p.block(mut out,v(-0.26,y,0.0),v(0.20,0.53,0.43),INK)
+    p.block(mut out,v(-0.354,y,0.0),v(0.096,0.39,0.35),YELLOW)
+    p.block(mut out,v(-0.406,y-0.11,0.0),v(0.018,0.037,0.24),INK)
+    for s in [-1.0f64,1.0] {
+        p.beam(mut out,v(-0.41,y+0.108,0.0),v(-0.41,y+0.02,s*0.107),0.055,INK)
+        let step = swing*s
+        let arm = v(-step*0.27,y-(if air { 0.05 } else { 0.28 }),s*(if air { 0.51 } else { 0.35 }))
+        p.beam(mut out,v(0.0,y+0.12,s*0.29),arm,0.123,INK)
+        p.block(mut out,v(-0.03*step,y+0.07,s*0.303),v(0.23,0.224,0.17),IVORY)
+        p.block(mut out,arm,v(0.18,0.21,0.17),RED)
+        let rise = if air { 0.15-0.09*s } else { std.num.max(0.0,-s*phase.cos())*(if walking { 0.14 } else { 0.0 }) }
+        let boot = v(step*0.285,0.105+rise,0.148*s)
+        let knee = v(step*0.13+0.065+rise*0.63,0.36+rise*0.55,0.14*s)
+        p.beam(mut out,v(0.0,y-0.24,0.14*s),knee,0.157,INK)
+        p.beam(mut out,knee,boot,0.139,STEEL)
+        p.block(mut out,knee,v(0.192,0.156,0.176),ORANGE)
+        p.block(mut out,boot.add(v(0.04,0.0,0.0)),v(0.33,0.21,0.213),INK)
+        p.block(mut out,boot.add(v(0.025,0.04,0.0)),v(0.353,0.077,0.223),ORANGE)
+    }
+}

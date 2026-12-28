@@ -1,0 +1,15 @@
+namespace yardcli
+
+test "retry preserves every control beyond the fall and writes only GTRY bytes" {
+    provide { std.sys.MemFs } {
+        let .Some(original) = gantry.Run.example(3) else { assert false }
+        let .Some(trial) = gantry.Run.example(4) else { assert false }
+        let bytes = command(["--record", "3"])?
+        assert bytes == original.encode()
+        std.sys.Fs.write("/demo", bytes)?
+        assert command(["--retry", "/demo", "4"])? == trial.encode()
+        assert std.sys.Fs.read_regular_bounded("/demo", gantry.LIMIT + 28)? == bytes
+        assert (try command(["--inspect", "/demo", "92"])) is .Err(_)
+        assert (try command(["--retry", "/demo", "4294967296"])) is .Err(_)
+    }
+}

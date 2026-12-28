@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# Build a self-contained browser game, a Linux SDL host and a headless tool.
+set -euo pipefail
+if [[ $# != 1 ]]; then
+    echo "usage: bash build.sh NEW_OUTPUT_DIRECTORY | --check | --bench" >&2
+    exit 2
+fi
+mode=build
+case $1 in
+    --check|--bench) mode=$1 ;;
+    *) [[ ! -e "$1" && ! -L "$1" ]] || { echo "Output already exists" >&2; exit 2; }
+       out=$(realpath -m -- "$1") ;;
+esac
+cd "$(dirname "$0")"
+here=$PWD
+[[ "$(blood --version)" == 'blood 0.0.25 '* ]]
+export BLOOD_OFFLINE=1 BLOOD_THREADS=2 BLOOD_JOBS=2
+BLOOD_WASM_LD=$(command -v wasm-ld)
+export BLOOD_WASM_LD
+queue=()
+if [[ -x "$HOME/.local/bin/aiq" ]]; then
+    queue=("$HOME/.local/bin/aiq" run --)
+fi
+run() { timeout 200 "${queue[@]}" "$@"; }
+mkdir -p "$HOME/.cache"
+work=$(mktemp -d "$HOME/.cache/gantry.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+mkdir "$work"/{ws,art,bin}
+bin="$work/bin"
+for package in ../../engine ../controller3d ../gantry headless; do
+    mkdir "$work/ws/${package##*/}"
+    cp "$package"/*.blood "$work/ws/${package##*/}/"
+done
+echo 'Workspace { toolchain: "0.0.25", members: ["engine", "controller3d", "gantry", "headless"] }' > "$work/ws/workspace.blood"
+# The geometry library is a separate Wasm instance with no world access.
+cp ../gantryart/*.blood "$work/art/"
+build() {
+    run blood build "$1" --release --emit cdylib --emit-header "$bin/$2.h" -o "$bin/$2.so"
+    run blood build "$1" --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/$2.wasm"
+}
+if [[ $mode == --check ]]; then
+    cd "$work/ws/headless"
+    run blood check
+    run blood lint
+    # Blood discovers all four workspace members from the gantry directory.
+    for package in "$work/ws/gantry" "$work/art"; do
+        cd "$package"
+        run blood check
+        run blood lint
+        run blood test --engine native --dev
+        run blood test --engine native --release
+        run blood test --engine native --release --guard
+    done
+fi
+cd "$work/ws/gantry"
+build gantry yard
+cd ../headless
+run blood build yardcli.main --release -o "$bin/yardcli"
+cd "$work/art"
+build gantryart art
+cd "$here"
+python3 -B pack.py "$bin"
+run cc -std=c11 -O2 -Wall -Wextra -Werror -I"$bin" host.c -L"$bin" \
+    -l:yard.so -l:art.so -l:libSDL2-2.0.so.0 -l:libGL.so.1 \
+    -Wl,-rpath,'$ORIGIN' -lm -o "$bin/gantry"
+
+if [[ $mode == build ]]; then
+    mkdir -- "$out"
+    cp "$bin"/{gantry,art.so,yard.so,yardcli,gantry.html} "$out/"
+    echo "Gantry built in $out"
+    exit 0
+fi
+
+export SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1
+"$bin/yardcli" --record 3 > "$bin/fall.gtry"
+"$bin/yardcli" --retry "$bin/fall.gtry" 4 > "$bin/win.gtry"
+cmp "$bin/fall.gtry" samples/fall.gtry
+cmp "$bin/win.gtry" samples/win.gtry
+browser() {
+    timeout 600 "${queue[@]}" uv run --offline --no-project --with playwright python -B "$@"
+}
+if [[ $mode == --check ]]; then
+    run "$bin/yardcli"
+    run "$bin/gantry" --test --save "$bin/linux.gtry" --open "$bin/fall.gtry"
+    cmp "$bin/linux.gtry" "$bin/win.gtry"
+    run node test.mjs "$bin"
+    browser play_test.py "$bin"
+    run "$bin/gantry" --test --open "$bin/browser.gtry"
+else
+    run "$bin/gantry" --bench
+    cp bench/measure.blood "$work/ws/gantry/"
+    cd "$work/ws/gantry"
+    run blood build gantry --release --emit cdylib -o "$bin/bench.so"
+    run blood build gantry --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/bench.wasm"
+    cd "$here"
+    browser bench/measure.py "$bin/bench.so" "$bin/bench.wasm"
+    browser bench/frames.py "$bin"
+fi

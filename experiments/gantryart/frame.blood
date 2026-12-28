@@ -1,0 +1,101 @@
+namespace gantryart
+
+pub fn point(data: [i32], i: u64) -> V {
+    v(data[i].to_f64(),data[i+1].to_f64(),data[i+2].to_f64()).mul(1.0/36000.0)
+}
+
+priv fn camera_data(mut out: [f32], camera: [f32], feet: V, time: f64, status: i32) -> V {
+    let yaw = camera[0].to_f64()
+    // Look down into the gap on a missed jump. Preserve underside orbits.
+    let manual = camera[1].to_f64()
+    let fall = std.num.min(1.0,std.num.max(0.0,(-feet.y-1.0)/4.7))
+    let pitch = manual+fall*std.num.min(1.0,std.num.max(0.0,manual*3.0))*std.num.max(0.0,0.98-manual)
+    let distance = camera[2].to_f64()
+    let aspect = camera[3].to_f64()
+    let right = v(yaw.sin(),0.0,yaw.cos())
+    let orbit = v(yaw.cos(),0.0,-yaw.sin())
+    let vertical = v(0.0,1.0,0.0)
+    let eye = feet.add(vertical.mul(0.95+distance*pitch.sin())).sub(orbit.mul(distance*pitch.cos()))
+    // Shift the principal point to leave room ahead of the courier.
+    let forward = orbit.mul(pitch.cos()).sub(vertical.mul(pitch.sin()))
+    let scale = std.num.min(2.0,1.68*aspect)
+    let x = right.mul(scale/aspect).sub(forward.mul(0.12))
+    let y = right.cross(forward).mul(scale).sub(forward.mul(0.34))
+    let near = 0.08
+    let far = 210.0
+    let z = forward.mul((far+near)/(far-near))
+    vector(mut out,0,v(x.x,y.x,z.x),forward.x)
+    vector(mut out,4,v(x.y,y.y,z.y),forward.y)
+    vector(mut out,8,v(x.z,y.z,z.z),forward.z)
+    vector(mut out,12,v(-x.dot(eye),-y.dot(eye),-z.dot(eye)-2.0*near*far/(far-near)),-forward.dot(eye))
+    vector(mut out,16,eye,time)
+    vector(mut out,20,feet,status.to_f64())
+    vector(mut out,24,forward,scale)
+    vector(mut out,28,right,aspect)
+    eye
+}
+
+@export("art_frame")
+pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i32 {
+    if state.len() != 24 || tiles.len() != 207 || camera.len() != 4 || out.len() < WORDS ||
+       !(camera[2] > 0.0 && camera[3] > 0.0) { return 0 }
+    for a in camera { if !a.is_finite() { return 0 } }
+    let time = (state[0]%216000).to_f64()/60.0
+    let lo = point(state,4)
+    let hi = point(state,7)
+    let feet = v((lo.x+hi.x)*0.5,lo.y,(lo.z+hi.z)*0.5)
+    let eye = camera_data(mut out,camera,feet,time,state[2])
+    let zero = v(0.0,0.0,0.0)
+    let forward = feet.add(v(0.0,0.95,0.0)).sub(eye).unit()
+    let p = Pen { base: zero, axis: v(1.0,0.0,0.0), eye, forward }
+    courier(mut p,mut out,feet,state[3],state[15] == 0,time,false)
+    if state[10] != 0 {
+        courier(mut p,mut out,point(state,11).add(v(0.3,0.0,0.3)),state[22],state[23] == 0,time,true)
+    }
+    for i in 0u64..23 {
+        let j = i*9
+        let a = point(tiles,j+3)
+        let b = point(tiles,j+6)
+        let centre = a.add(b).mul(0.5)
+        let size = b.sub(a)
+        let delta = centre.sub(eye)
+        let kind = tiles[j+1]
+        let index = tiles[j+2]
+        if kind == 2 && (index < 0 || index > 4 || (state[1] & (1i32 << index)) != 0) { continue }
+        match kind {
+            0 | 1 => {
+                let heading = 0.0f64
+                if i+1 < 23 && tiles[j+10] < 2 {
+                    let next = point(tiles,j+12).add(point(tiles,j+15)).mul(0.5)
+                    heading = next.sub(centre).unit().z
+                }
+                deck(mut p,mut out,v(centre.x,b.y,centre.z),size,tiles[j],kind,heading,delta.dot(delta))
+            },
+            2 => p.cell(mut out,centre,time),
+            3 => p.vent(mut out,centre,size,time),
+            4 => p.gate(mut out,centre,size,state[1]),
+            _ => {}
+        }
+        if state[14] != 0 && delta.dot(delta) < 900.0 {
+            p.bounds(mut out,a,b,if tiles[j] == state[15] { 0x7eff60 } else { 0x20eafe })
+        }
+    }
+    if state[14] != 0 {
+        p.bounds(mut out,lo,hi,0xff54cd)
+        p.vectors(mut out,state,lo.add(hi).mul(0.5))
+    }
+    p.district(mut out,eye)
+    p.mat = 1
+    p.quad(mut out,v(-1.0,-1.0,0.0),v(1.0,-1.0,0.0),v(1.0,1.0,0.0),v(-1.0,1.0,0.0),zero,zero)
+    // Additive billboards need the final opaque depth buffer, including sky.
+    for i in 0u64..23 {
+        let j = i*9
+        let index = tiles[j+2]
+        if tiles[j+1] == 2 && index >= 0 && index < 5 && (state[1] & (1i32 << index)) == 0 {
+            let centre = point(tiles,j+3).add(point(tiles,j+6)).mul(0.5)
+            p.glow(mut out,cell_centre(centre,time),1.08,0xffaa0b)
+        }
+    }
+    if p.at > WORDS { return 0 }
+    ((p.at-32)/10).to_i32()
+}

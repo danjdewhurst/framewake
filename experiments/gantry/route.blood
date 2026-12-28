@@ -1,0 +1,17 @@
+namespace gantry
+
+pub const DEMO_TICKS: u64 = 1286
+
+/// A recording recipe only. It never reads the actor or adjusts for a miss.
+pub fn demo(tick: u64) -> u8 {
+    if tick >= DEMO_TICKS { return 0 }
+    let bits = if tick < 100 { 1u8 } else { 33u8 }
+    if tick == 36 || (tick >= 130 && tick <= 1210 && (tick-130) % 90 == 0) {
+        bits |= 16
+    }
+    if (tick >= 116 && tick < 166) || (tick >= 208 && tick < 274) ||
+       (tick >= 605 && tick < 692) || (tick >= 740 && tick < 814) ||
+       (tick >= 1190 && tick < 1250) { bits |= 8 }
+    if (tick >= 360 && tick < 526) || (tick >= 890 && tick < 1060) { bits |= 4 }
+    bits
+}
