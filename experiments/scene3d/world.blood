@@ -87,10 +87,17 @@ pub fn World.at_slot(w: World, slot: u64) -> Option<Handle> {
 }
 
 fn World.locate(w: World, h: Handle) -> Option<u64> {
+    let slot = w.slot(h)?
+    .Some(w.slots[slot].row)
+}
+
+/// Index a parallel component array only while this exact handle is live.
+/// A slot by itself does not identify the body that occupied it.
+pub fn World.slot(w: World, h: Handle) -> Option<u64> {
     if h.run != w.run || h.key.slot >= w.slots.len() { return .None }
     let s = w.slots[h.key.slot]
     if s.generation != h.key.generation || s.row == w.limit { return .None }
-    .Some(s.row)
+    .Some(h.key.slot)
 }
 
 pub fn World.body(w: World, h: Handle) -> Option<Body> {

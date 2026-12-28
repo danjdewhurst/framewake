@@ -134,3 +134,17 @@ test "all nonzero authored bits survive slot reuse, capture and lookup" {
     assert w.body(next) == .Some(body) && w.body(h) is .None
     assert !w.translate(next, Point { z: -1 }) && w.body(next) == .Some(body)
 }
+
+test "parallel storage uses a live slot even when the packed row moves" {
+    let a = World.new(21, 2)
+    let .Some(first) = a.spawn(placed_body(1)) else { assert false }
+    let .Some(last) = a.spawn(placed_body(2)) else { assert false }
+    assert a.slot(first) == .Some(0) && a.slot(last) == .Some(1)
+    assert a.despawn(first) && a.slot(last) == .Some(1)
+    assert a.slot(first) is .None
+    let .Some(reused) = a.spawn(placed_body(3)) else { assert false }
+    assert a.slot(reused) == .Some(0) && a.slot(first) is .None
+    let b = World.new(22, 2)
+    assert b.spawn(placed_body(1)) is .Some(_)
+    assert b.slot(first) is .None
+}
