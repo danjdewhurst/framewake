@@ -1,0 +1,144 @@
+namespace sound
+
+test "four ticks of queued effects match per-tick playback across split blocks" {
+    let clips: Vec<Vec<i16>> = [Vec.filled<i16>(801, 20000), [30000, -30000], [-32768, 99]]
+    let reference = Mixer.new(clips, 3)
+    let expected = Vec.filled<i16>(6400, 9)
+    for tick in 0..4 {
+        if tick == 0 { assert reference.play(0, 256, 0).is_some() }
+        if tick == 1 {
+            assert reference.play(1, 256, -256).is_some()
+            assert reference.play(2, 128, 256).is_some()
+        }
+        if tick == 3 { assert reference.play(1, 128, 64).is_some() }
+        assert reference.mix(mut expected[tick * 1600..(tick + 1) * 1600])
+    }
+    assert expected[0] == 20000 && expected[1600] == 32767 && expected[1601] == 3616
+    for split in 0..2 {
+        let c = Cues.new(clips, 3, 4, 17)
+        assert c.submit(17, 0, 256, 0)
+        assert c.submit(18, 1, 256, -256)
+        assert c.submit(18, 2, 128, 256)
+        assert c.submit(20, 1, 128, 64)
+        let actual = Vec.filled<i16>(6400, 1)
+        let at = 0u64
+        if split == 1 {
+            let ends: Vec<u64> = [2, 1598, 1600, 1602, 4806]
+            for end in ends {
+                assert c.render(mut actual[at..end]) == .Some(0)
+                at = end
+            }
+        }
+        assert c.render(mut actual[at..6400]) == .Some(0)
+        assert actual == expected
+    }
+}
+
+test "queue wrap preserves FIFO winners and consumes lost starts once" {
+    let clips: Vec<Vec<i16>> = [[11], [22], [33]]
+    let c = Cues.new(clips, 1, 3, 0)
+    assert c.submit(0, 0, 256, 0)
+    assert c.submit(1, 1, 256, 0)
+    let block = Vec.filled<i16>(1600, 9)
+    assert c.render(mut block) == .Some(0) && block[0] == 11
+    assert c.submit(1, 2, 256, 0)
+    assert c.submit(1, 0, 256, 0)
+    assert !c.submit(2, 0, 256, 0)
+    assert c.render(mut block[..2]) == .Some(2) && block[0] == 22
+    assert c.submit(2, 2, 256, 0)
+    assert c.render(mut block) == .Some(0)
+    assert block[0] == 0 && block[1598] == 33
+}
+
+test "invalid unordered late and odd requests preserve the queue and active cursor" {
+    let clips: Vec<Vec<i16>> = [[11, 22, 33], []]
+    let c = Cues.new(clips, 1, 2, 7)
+    assert !c.submit(6, 0, 256, 0)
+    assert !c.submit(8, 1, 256, 0)
+    assert !c.submit(8, 2, 256, 0)
+    assert !c.submit(8, 0, 257, 0)
+    assert !c.submit(8, 0, 256, -257)
+    assert !c.submit(8, 0, 256, 257)
+    let block = Vec.filled<i16>(1600, 9)
+    assert c.render(mut block[..0]) == .Some(0)
+    assert c.submit(7, 0, 256, 0)
+    assert c.render(mut block[..2]) == .Some(0) && block[0] == 11
+    assert !c.submit(7, 0, 256, 0)
+    assert c.submit(9, 0, 256, -256)
+    assert !c.submit(8, 0, 256, 0)
+    assert c.submit(9, 0, 256, 256)
+    assert c.render(mut block[..3]).is_none()
+    assert block[0] == 11 && block[1] == 11 && block[2] == 9
+    assert c.render(mut block) == .Some(0) && block[0] == 22
+    assert c.render(mut block) == .Some(1) && block[1598] == 11 && block[1599] == 0
+}
+
+test "zero queue or voice capacity and retired slots are explicit" {
+    let clips: Vec<Vec<i16>> = [[55, 66]]
+    let block = Vec.filled<i16>(2, 9)
+    let empty = Cues.new(clips, 1, 0, 0)
+    assert !empty.submit(0, 0, 256, 0)
+    assert empty.render(mut block) == .Some(0) && block == [0, 0]
+    let silent = Cues.new(clips, 0, 1, 0)
+    assert silent.submit(0, 0, 256, 0)
+    assert silent.render(mut block[..0]) == .Some(0)
+    assert silent.render(mut block) == .Some(1) && block == [0, 0]
+    let c = Cues.new(clips, 1, 1, 0)
+    c.mixer.voices[0].generation = std.u64.MAX - 1
+    assert c.submit(0, 0, 256, 0)
+    assert c.render(mut block) == .Some(0) && block[0] == 55
+    assert c.submit(1, 0, 256, 0)
+    c.reset(1)
+    assert c.submit(1, 0, 256, 0)
+    assert c.render(mut block) == .Some(1) && block == [0, 0]
+}
+
+test "the last tick renders completely and rejects overruns atomically" {
+    let clips: Vec<Vec<i16>> = [[10, 20]]
+    let c = Cues.new(clips, 1, 1, std.u64.MAX - 1)
+    assert c.submit(std.u64.MAX, 0, 256, 0)
+    let block = Vec.filled<i16>(1602, 9)
+    assert c.render(mut block) == .Some(0) && block[1600] == 10
+    assert c.render(mut block[..1600]).is_none() && block[0] == 0
+    assert c.render(mut block[..1598]) == .Some(0) && block[0] == 20
+    assert c.render(mut block[..2]).is_none() && block[0] == 20
+    assert c.render(mut block[..0]) == .Some(0)
+    assert !c.submit(std.u64.MAX, 0, 256, 0)
+    assert !c.submit(0, 0, 256, 0)
+    c.reset(0)
+    assert c.submit(0, 0, 256, 0)
+    assert c.render(mut block[..2]) == .Some(0) && block[0] == 10
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn cue_cycle(mut c: Cues, mut block: [i16]) -> bool {
+    c.reset(5)
+    c.submit(5, 0, 256, 0) && c.submit(6, 1, 128, 0) &&
+        c.render(mut block[..10]) == .Some(0) && c.submit(7, 0, 256, 0) &&
+        c.render(mut block[10..1602]) == .Some(0) && block[0] == 9 && block[1601] == 11
+}
+
+test "reset submit and split rendering reuse reserved storage" {
+    let clips: Vec<Vec<i16>> = [Vec.filled<i16>(802, 9), [4]]
+    let c = Cues.new(clips, 2, 2, 0)
+    let block = Vec.filled<i16>(1602, 0)
+    assert cue_cycle(mut c, mut block)
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    let ok = true
+    for _ in 0..100 { ok = cue_cycle(mut c, mut block) && ok }
+    let used = std.perf.heap_allocs() - allocations
+    let copied = std.perf.buffer_copies() - copies
+    assert ok && used == 0 && copied == 0
+}
+
+test "a busy voice keeps its tail and a missed cue never starts late" {
+    let clips: Vec<Vec<i16>> = [Vec.filled<i16>(801, 9), [77]]
+    let c = Cues.new(clips, 1, 3, 0)
+    assert c.submit(0, 0, 256, 0)
+    assert c.submit(1, 1, 256, 0)
+    assert c.submit(2, 1, 256, 0)
+    let block = Vec.filled<i16>(3202, 1)
+    assert c.render(mut block) == .Some(1)
+    assert block[1600] == 9 && block[1602] == 0 && block[3200] == 77
+}

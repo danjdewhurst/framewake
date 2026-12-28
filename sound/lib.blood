@@ -27,10 +27,14 @@ pub fn Mixer.new(clips: [Vec<i16>], capacity: u16) -> Mixer {
     Mixer { clips, voices: Vec.filled<Voice>(capacity.to_u64(), Voice {}) }
 }
 
+fn Mixer.valid(m: Mixer, clip: u64, gain: u16, pan: i16) -> bool {
+    gain <= 256 && pan >= -256 && pan <= 256 && clip < m.clips.len() && !m.clips[clip].is_empty()
+}
+
 /// Gain 0..256 (unity). Pan -256 (left) to +256 (right), both full at 0.
 /// Invalid controls, missing/empty clips and full mixers return None.
 pub fn Mixer.play(mut m: Mixer, clip: u64, gain: u16, pan: i16) -> Option<Handle> {
-    if gain > 256 || pan < -256 || pan > 256 || clip >= m.clips.len() || m.clips[clip].is_empty() {
+    if !m.valid(clip, gain, pan) {
         return .None
     }
     for slot in 0..m.voices.len() {
