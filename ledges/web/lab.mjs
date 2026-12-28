@@ -79,12 +79,14 @@ function explainRule(data, n) {
     const tick = data.trial.ticks[n]
     const summary = data.different === 1 ? "Only boundary " + first + " differs." :
         "Poses differ at " + data.different + " boundaries from " + first + " to " + data.last_difference + "."
+    if (tick && (tick.input & 4) && tick.jump === "none" && data.trial.boundaries[n + 1].pending)
+        return ["B queues the press", "At boundary " + n + " the poses still match. A misses the jump. B keeps the press for a later tick. " + summary]
     if (tick?.jump === "buffer")
         return ["B uses the buffered press", "B kept the press from tick " + data.press + " until landing. No new press is needed. " + summary]
     if (tick?.jump === "press" && tick.support === "grace")
         return ["B jumps after leaving the ledge", "The press at tick " + n + " falls inside B’s grace period. A has no support. " + summary]
     if (n < first)
-        return ["The runs still match", "First change takes you to boundary " + first + ", where the " +
+        return ["The poses still match", "First change takes you to boundary " + first + ", where the " +
             (grace ? "grace" : "buffer") + " counter changes."]
     if (n === first)
         return [grace ? "B has time to jump" : "B keeps the press", "The first change is the " +
@@ -156,7 +158,6 @@ function openLab(compare) {
         }
     }
     function stop() {
-        revision++
         clearInterval(playing)
         playing = 0
         get("play").setAttribute("aria-label", "Play")
@@ -165,6 +166,7 @@ function openLab(compare) {
         get("finding").setAttribute("aria-live", "polite")
     }
     function seek(current) {
+        revision++
         stop()
         show(current)
     }
@@ -204,6 +206,7 @@ function openLab(compare) {
     }
 
     function apply(replay, goToChange = false) {
+        revision++
         stop()
         try {
             data = replay()
@@ -243,7 +246,7 @@ function openLab(compare) {
         if (!file) return
         stop()
         // An edit, seek or second open supersedes a slow local read.
-        const request = revision
+        const request = ++revision
         try {
             if (file.size > 16384) throw new Error("File too large")
             const bytes = new Uint8Array(await file.arrayBuffer())
@@ -270,7 +273,8 @@ function openLab(compare) {
     get("boxes").onclick = () => {
         inspect = !inspect
         get("boxes").setAttribute("aria-pressed", String(inspect))
-        seek(n)
+        stop()
+        show(n)
     }
     get("play").onclick = () => {
         if (playing) return stop()
@@ -289,7 +293,8 @@ function openLab(compare) {
     get("inspect").onclick = () => {
         movement.hidden = !movement.hidden
         get("inspect").setAttribute("aria-expanded", String(!movement.hidden))
-        seek(n)
+        stop()
+        show(n)
     }
     function save(name, type, contents) {
         stop()

@@ -206,20 +206,40 @@ def retry(page, native):
     expect(find("#first")).to_be_disabled()
     expect(find("#result")).to_have_text("All 23 poses match")
 
-    # Finish a pending read after reset. Neither run nor file may come back.
+    def delayed_open():
+        page.evaluate("""() => {
+            delete document.body.dataset.pendingRead
+            const read = File.prototype.arrayBuffer
+            File.prototype.arrayBuffer = async function () {
+                File.prototype.arrayBuffer = read
+                const bytes = await read.call(this)
+                return new Promise(resolve => {
+                    window.completeRead = () => resolve(bytes)
+                    document.body.dataset.pendingRead = "yes"
+                })
+            }
+        }""")
+        load("slow.json", late)
+        expect(find("body")).to_have_attribute("data-pending-read", "yes")
+
+    # A hidden tab, a view toggle and a download only pause playback.
+    delayed_open()
     page.evaluate("""() => {
-        const read = File.prototype.arrayBuffer
-        File.prototype.arrayBuffer = async function () {
-            File.prototype.arrayBuffer = read
-            const bytes = await read.call(this)
-            return new Promise(resolve => {
-                window.completeRead = () => resolve(bytes)
-                document.body.dataset.pendingRead = "yes"
-            })
-        }
+        Object.defineProperty(document, "hidden", {value: true, configurable: true})
+        document.dispatchEvent(new Event("visibilitychange"))
+        delete document.hidden
+        document.dispatchEvent(new Event("visibilitychange"))
     }""")
-    load("slow.json", late)
-    expect(find("body")).to_have_attribute("data-pending-read", "yes")
+    find("#boxes").click()
+    find("#inspect").click()
+    saved("ledges-13-13-grace-0.json")
+    page.evaluate("window.completeRead()")
+    expect(find("#terrain")).to_have_attribute("aria-pressed", "true")
+    expect(find("#press")).to_have_value("13")
+    expect(find("#restore")).to_be_disabled()
+
+    # A deliberate reset supersedes the read. Neither run nor file may come back.
+    delayed_open()
     find("#reset").click()
     page.evaluate("window.completeRead()")
     expect(find("#opened")).to_be_hidden()
@@ -284,6 +304,8 @@ def touch(page, native):
     expect(find("#outgoing tr").filter(has_text="Buffered").locator("td")).to_have_text(["0", "1"])
     find("#prev").tap()
     expect(find("#trial .decision")).to_have_text("Queued")
+    expect(find("#result")).to_have_text("B queues the press")
+    expect(find("#reason")).to_contain_text("poses still match")
     drag(page, "#ticks", 3)
     find("#first").tap()
     expect(find("#when")).to_have_text("12")
