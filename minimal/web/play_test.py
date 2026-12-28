@@ -172,10 +172,42 @@ def recordings(page, touch):
         assert event.value.suggested_filename.endswith(".mote")
         return Path(event.value.path()).read_bytes()
 
-    def load(data):
+    def load(data, button="openRun", filename="flight.mote"):
         with page.expect_file_chooser() as event:
-            press("openRun")
-        event.value.set_files({"name": "flight.mote", "mimeType": "application/octet-stream", "buffer": data})
+            press(button)
+        event.value.set_files({"name": filename, "mimeType": "application/octet-stream", "buffer": data})
+
+    pair = page.locator("#pairLog")
+
+    def delay_read(data, button="compareFile"):
+        page.evaluate("""() => {
+            delete window.finishRead
+            const read = File.prototype.arrayBuffer
+            File.prototype.arrayBuffer = function() {
+                File.prototype.arrayBuffer = read
+                return window.delayed = new Promise(resolve => {
+                    window.finishRead = () => resolve(read.call(this))
+                })
+            }
+        }""")
+        load(data, button)
+        page.wait_for_function("!!window.finishRead", polling=10)
+        expect(page.locator("#runBusy")).to_be_visible()
+
+    def finish_read():
+        page.evaluate("async () => { finishRead(); await delayed }")
+        expect(page.locator("#runBusy")).to_be_hidden()
+        expect(page.locator("#at")).to_be_enabled()
+
+    def back(opener="compareFile"):
+        expect(page.locator("#pairBack")).to_be_focused()
+        if touch:
+            press("pairBack")
+        else:
+            page.keyboard.press("Escape")
+        expect(pair).to_be_hidden()
+        expect(page.locator("#" + opener)).to_be_focused()
+        expect(page.locator("#recorder")).to_be_visible()
 
     def position(value):
         expect(page.locator("#at")).to_have_value(str(value))
@@ -226,6 +258,12 @@ def recordings(page, touch):
         expect(page.locator("#details")).to_be_hidden()
     empty = save("saveOriginal")
     assert len(empty) == 42
+    load(empty, "compareFile")
+    expect(pair.locator("#leftName")).to_have_text("Live flight")
+    expect(pair.locator("#pairSummary")).to_have_text("Flights match")
+    expect(pair.locator("#inputs p")).to_have_text("No shared inputs")
+    expect(pair.locator("#pairTail")).to_be_hidden()
+    back()
     press("closeRuns")
     press("resume")
     page.keyboard.down("d")
@@ -253,6 +291,42 @@ def recordings(page, touch):
     expect(page.locator("#incoming")).to_have_text("Input · right")
     expect(page.locator("#pastPath")).to_have_text("(24, 132) → (27, 132)")
     expect(page.locator("#nowPath")).to_have_text("(24, 132) → (26, 132)")
+    # Only the stored first X changed. Opposite keys later in the second
+    # file cancel. Comparing just the last poses would miss both changes.
+    other = bytearray(original)
+    for i in (1, 2):
+        other[38 + 15 * i] |= 12
+    pack_into("<I", other, len(other) - 4, crc32(other[:-4]))
+    filename = "keys-" + "x" * 160 + ".mote"
+    load(bytes(other), "compareFile", filename)
+    expect(pair.locator("#leftName")).to_have_text("flight.mote")
+    expect(pair.locator("#rightName")).to_have_text(filename)
+    expect(pair.locator("#pairRange")).to_have_text("Shared boundaries 0–3")
+    expect(pair.locator("#inputs p")).to_have_text("First change at 2 · 2 changed · last at 3")
+    expect(pair.locator("#inputs span")).to_have_text(["right", "right + up + down"])
+    expect(pair.locator("#observations p")).to_have_text("X first differs at 1")
+    expect(pair.locator("#observations span")).to_have_text(["(27, 132) · None lit", "(26, 132) · None lit"])
+    if touch:
+        size = page.viewport_size
+        for width, height in [(320, 568), (568, 320)]:
+            page.set_viewport_size({"width": width, "height": height})
+            assert pair.evaluate("el => el.scrollWidth <= el.clientWidth")
+            for item in ["#inputs p", "#observations p", ".scope", "#pairBack"]:
+                row = pair.locator(item)
+                row.scroll_into_view_if_needed()
+                expect(row).to_be_in_viewport(ratio=1)
+        page.set_viewport_size(size)
+    back()
+    load(bytes(other[:-1]), "compareFile")
+    expect(page.locator("#runError")).to_be_visible()
+    expect(pair).to_be_hidden()
+    expect(page.locator("#compareFile")).to_be_focused()
+    with page.expect_file_chooser() as retry:
+        page.keyboard.press("Enter")
+    retry.value.set_files({"name": "retry.mote", "mimeType": "application/octet-stream", "buffer": original})
+    back()
+    position(1)
+    expect(page.locator("#pastPath")).to_have_text("(24, 132) → (27, 132)")
     press("next")
     expect(page.locator("#stepTitle")).to_have_text("Step 1 → 2")
     expect(page.locator("#pastPath")).to_have_text("(27, 132) → (28, 132)")
@@ -302,27 +376,38 @@ def recordings(page, touch):
     assert paintings() == before
     # A slow read resolving after the log was closed cannot replace the
     # pair on a later opening.
-    page.evaluate("""() => {
-        const read = File.prototype.arrayBuffer
-        File.prototype.arrayBuffer = function() {
-            File.prototype.arrayBuffer = read
-            return window.delayed = new Promise(resolve => {
-                window.finishRead = () => resolve(read.call(this))
-            })
-        }
-    }""")
-    load(original)
-    page.wait_for_function("!!window.finishRead", polling=10)
-    expect(page.locator("#runBusy")).to_be_visible()
-    for name in ["saveOriginal", "saveReplay", "take"]:
-        expect(page.locator("#" + name)).to_be_disabled()
-    page.keyboard.press("Escape")
-    expect(page.locator("#recorder")).to_be_hidden()
-    expect(page.locator("#resume")).to_be_visible()
-    press("runs")
-    page.evaluate("async () => { finishRead(); await delayed }")
+    for button in ("openRun", "compareFile"):
+        delay_read(original, button)
+        for name in ["saveOriginal", "saveReplay", "take", "compareFile"]:
+            expect(page.locator("#" + name)).to_be_disabled()
+        page.keyboard.press("Escape")
+        expect(page.locator("#recorder")).to_be_hidden()
+        expect(page.locator("#resume")).to_be_visible()
+        press("runs")
+        finish_read()
+        expect(pair).to_be_hidden()
+        expect(page.locator("#saveReplay")).to_be_enabled()
+        position(1)
+        assert save("saveOriginal") == changed
+    # Do not let a modal blur commit a partially typed boundary. The
+    # other navigation controls stay available while the file loads.
+    delay_read(original)
+    expect(at).to_be_disabled()
+    finish_read()
+    back()
+    position(1)
+    delay_read(original[:-1])
+    press("next")
+    page.locator("#next").focus()
+    finish_read()
+    expect(page.locator("#runError")).to_be_visible()
+    expect(page.locator("#next")).to_be_focused()
+    position(2)
+    delay_read(original)
+    load(changed)
     expect(page.locator("#runBusy")).to_be_hidden()
-    expect(page.locator("#saveReplay")).to_be_enabled()
+    finish_read()
+    expect(pair).to_be_hidden()
     position(1)
     assert save("saveOriginal") == changed
     page.keyboard.press("r")
@@ -378,6 +463,14 @@ def recordings(page, touch):
     fork += pack("<BHHHQ", 4, 2, 26, 130, 0)
     fork += pack("<I", crc32(fork))
     assert save("saveTrial") == fork
+    press("compareTrial")
+    expect(pair.locator("#rightName")).to_have_text("Trial from 1")
+    expect(pair.locator("#inputs p")).to_have_text("First change at 2")
+    expect(pair.locator("#observations p")).to_have_text("X first differs at 1 · 2 changed · last at 2")
+    expect(pair.locator("#pairTail")).to_have_text("A only · boundary 3")
+    back("compareTrial")
+    assert save("savePrevious") == original
+    assert save("saveTrial") == fork
     page.keyboard.press("Escape")
     expect(page.locator("#status")).to_have_text("Trial paused")
     press("runs")
@@ -388,7 +481,13 @@ def recordings(page, touch):
     position(1)
     assert save("saveOriginal") == changed
     assert save("saveReplay") == original
+    load(empty, "compareFile")
+    expect(pair.locator("#pairTail")).to_have_text("A only · 3 unpaired boundaries, 1–3")
+    back()
+    delay_read(original)
     press("live")
+    finish_read()
+    expect(pair).to_be_hidden()
     position(3)
     assert save("saveOriginal") == original
     if touch:

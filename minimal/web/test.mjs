@@ -129,6 +129,9 @@ assert.throws(() => reader.inspect(0))
 assert.throws(() => reader.explain(0), RangeError)
 assert.throws(() => reader.recordingPixels("original", 0))
 assert.throws(() => reader.save("replay"))
+// A stored flight equals itself even when current rules would change it.
+assert.equal(reader.diff(historical, historical).equal, true)
+assert.throws(() => reader.inspect(0))
 reader.event(79)
 reader.advance(16)
 const report = reader.open(historical)
@@ -170,10 +173,34 @@ const short = historical.slice(0, -1)
 Object.defineProperty(short, "length", {value: historical.length})
 assert.throws(() => reader.open(short), /Invalid .mote/)
 assert.deepEqual(reader.save("original"), historical)
-for (const bad of [null, [], historical.buffer, new Uint16Array(4)])
+const stored = reader.diff(historical, replay)
+assert.deepEqual(stored.state, {
+    first: 0, field: "x", last: 1, count: 2,
+    left: spawn.original, right: {tick: 0, x: 24, y: 132, lit: 0}
+})
+assert.equal(stored.input.count, 0)
+// Swap the two source slices in Wasm scratch. Writing the left argument
+// directly would destroy the right one before it could be read.
+const pixels = reader.pixels()
+const right = new Uint8Array(pixels.buffer, pixels.byteOffset, replay.length)
+const left = new Uint8Array(pixels.buffer, pixels.byteOffset + replay.length, historical.length)
+right.set(replay)
+left.set(historical)
+assert.deepEqual(reader.diff(left, right), stored)
+for (const bad of [null, [], historical.buffer, new Uint16Array(4), new Uint8ClampedArray(historical),
+                   new DataView(historical.buffer), {[Symbol.toStringTag]: "Uint8Array"}]) {
     assert.throws(() => reader.open(bad), TypeError)
-for (const bad of [new Uint8Array(), corrupt, historical.subarray(1), new Uint8Array(reader.maxRecordingBytes + 1)])
+    assert.throws(() => reader.diff(bad, replay), TypeError)
+    assert.throws(() => reader.diff(replay, bad), TypeError)
+}
+const detached = historical.slice()
+structuredClone(detached.buffer, {transfer: [detached.buffer]})
+for (const bad of [new Uint8Array(), detached, corrupt, short, historical.subarray(1),
+                   new Uint8Array(reader.maxRecordingBytes + 1)]) {
     assert.throws(() => reader.open(bad), /Invalid .mote/)
+    assert.throws(() => reader.diff(bad, replay), /Invalid .mote/)
+    assert.throws(() => reader.diff(replay, bad), /Invalid .mote/)
+}
 for (const bad of [-1, 2, 0.5, NaN, null, "0", 1n, 2 ** 32]) {
     assert.throws(() => reader.inspect(bad), RangeError)
     assert.throws(() => reader.explain(bad), RangeError)
@@ -226,6 +253,13 @@ assert.throws(() => trial.finishTrial(false))
 assert.deepEqual(trial.explain(1), incoming)
 trial.advance(100)
 trial.event(82)
+assert.equal(trial.diff(paused, live).input.first, 1)
+assert.throws(() => trial.diff(live, corrupt), /Invalid .mote/)
+assert.equal(trial.inTrial(), true)
+assert.deepEqual(trial.save(), replay)
+assert.deepEqual(trial.save("previous"), paused)
+assert.deepEqual(trial.save("original"), historical)
+assert.deepEqual(trial.save("replay"), replay)
 trial.advance(17)
 trial.event(513)
 assert.deepEqual(trial.state(), {...start, tick: 2, x: 22, focused: false})
@@ -249,7 +283,39 @@ assert.equal(long.pixels().buffer, memory)
 assert.equal(long.state().tick, 36000)
 const complete = long.save()
 assert.equal(complete.length, long.maxRecordingBytes)
+// The first large pair can detach a source view while reserving space.
+const frame = long.pixels()
+const view = new Uint8Array(frame.buffer, frame.byteOffset, empty.length)
+view.set(empty)
+assert.equal(long.diff(complete, view).unmatched_left, 36000)
 assert.equal(long.open(complete).compared_through, 36000)
+for (let i = 0; i < 8; i++) {
+    const heap = long.pixels().buffer
+    const full = long.diff(complete, complete)
+    assert.equal(full.equal, true)
+    assert.equal(full.shared_boundaries, 36001)
+    assert.equal(long.diff(empty, complete).unmatched_right, 36000)
+    assert.throws(() => long.diff(complete, corrupt), /Invalid .mote/)
+    if (i >= 2) assert.equal(long.pixels().buffer, heap)
+}
+assert.deepEqual(long.save(), complete)
+// A maximum-size comparison can grow Wasm memory while all four
+// histories (original, replay, paused player and trial) are live.
+const reviewing = await createMote(wasm)
+for (let i = 0; i < 9000; ++i) reviewing.advance(100)
+reviewing.event(513)
+reviewing.open(complete)
+reviewing.takeControl(35999)
+assert.equal(reviewing.state().tick, 35999)
+const trialBytes = reviewing.save()
+assert.equal(reviewing.diff(complete, complete).equal, true)
+assert.throws(() => reviewing.diff(corrupt, complete), /Invalid .mote/)
+assert.deepEqual(reviewing.save("previous"), complete)
+assert.deepEqual(reviewing.save("original"), complete)
+assert.deepEqual(reviewing.save("replay"), complete)
+assert.deepEqual(reviewing.save(), trialBytes)
+reviewing.finishTrial(false)
+assert.deepEqual(reviewing.save(), complete)
 const last = long.explain(36000)
 assert.equal(last.replay.tick, 36000)
 const warmed = long.pixels().buffer

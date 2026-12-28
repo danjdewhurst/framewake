@@ -46,6 +46,10 @@ Both views draw the current pond. The log compares position and lit lanterns at 
 
 [Step details on a phone](docs/mote-step.png) · [Explain a step from the command line](minimal/README.md#explain-one-step)
 
+The source build also compares two recordings directly. Open `far-lantern.mote`, choose **Save replay**, then choose **Compare file** and select the replay you saved. Both flights used the same controls through boundary 124. The lanterns differ there, and only the original continues to 126. During a trial, **Trial → Compare** compares the new route with the original.
+
+[Compare saved flights](docs/mote-pair.png) · [Compare a trial](docs/mote-trial-diff.png) · [Read the report in a terminal](minimal/README.md#compare-two-recordings)
+
 ## Repair a route in Windpost
 
 [Download Windpost](https://github.com/danjdewhurst/framewake/releases/download/v0.25.0/windpost.html) and open the workshop offline. The courier falls before the first jump. Paint grass in the marked cell. The same buttons now deliver the letter and collect all six stamps.
@@ -386,7 +390,7 @@ The goal is to make a bug in a running game easy to reproduce. If a character fa
 
 [Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. A recording alone cannot tell us which rules ran in the old build.
 
-The next step is to compare two saved flights directly. A player should be able to find the first different input and the first different result, even when those happen on different ticks.
+Two saved flights can have different controls but identical movement. Mote now reports the first changed input separately from the first changed position or lantern. The next step is to follow both saved paths one boundary at a time and see where they meet again.
 
 ## Contributing
 

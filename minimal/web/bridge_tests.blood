@@ -105,3 +105,20 @@ test "live export refuses an incomplete prefix and recovers on restart" {
     let .Some(tape) = motetape.Tape.decode(bytes[..size.to_u64()]) else { assert false; return }
     assert tape.end() == 0
 }
+
+test "diff validates both tapes and requires space for the entire report" {
+    let left = motetape.Tape.new()
+    let right = motetape.Tape.new()
+    let state = mote.start()
+    let input = mote.Input { right: true }
+    assert state.step(input) && right.record(input, state)
+    let .Some(a) = left.encode() else { assert false; return }
+    let .Some(b) = right.encode() else { assert false; return }
+    let expected = std.bytes.of_str(left.diff(right).json())
+    let out = Vec.filled(expected.len(), 99u8)
+    assert diff(a[1..], b, mut out) == -1 && out[0] == 99
+    assert diff(a, b[1..], mut out) == -1 && out[0] == 99
+    assert diff(a, b, mut out[..out.len() - 1]) == -1 && out[0] == 99
+    assert diff(a, b, mut out) == expected.len().to_i32()
+    assert std.bytes.cmp(out, expected) == .Equal
+}

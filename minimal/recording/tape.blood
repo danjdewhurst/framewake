@@ -166,3 +166,70 @@ pub fn Tape.explain(t: Tape, boundary: u64) -> Option<Explanation> {
     }
     .Some(report)
 }
+
+/// Each pair holds the recorded values at the first differing boundary.
+pub struct StateDifferences {
+    pub first: u64
+    pub field: Field
+    pub last: u64
+    pub count: u64
+    pub left: mote.State
+    pub right: mote.State
+}
+
+@derive(Copy)
+pub struct InputDifferences {
+    pub first: u64
+    pub last: u64
+    pub count: u64
+    pub left: mote.Input
+    pub right: mote.Input
+}
+
+pub struct Diff {
+    pub common_through: u64
+    pub unmatched_left: u64
+    pub unmatched_right: u64
+    pub state: Option<StateDifferences>
+    pub input: Option<InputDifferences>
+}
+
+pub fn Diff.shared_boundaries(d: Diff) -> u64 { d.common_through + 1 }
+
+pub fn Diff.equal(d: Diff) -> bool {
+    d.unmatched_left == 0 && d.unmatched_right == 0 && d.state is .None && d.input is .None
+}
+
+/// Compare the recordings as stored. Boundary zero has a state only.
+/// Input differences name the destination boundary, even if motion cancelled.
+pub fn Tape.diff(left: Tape, right: Tape) -> Diff {
+    let report = left.compare(right)
+    let result = Diff {
+        common_through: report.common_through
+        unmatched_left: report.unmatched_a, unmatched_right: report.unmatched_b
+        state: .None, input: .None
+    }
+    if report.differences is .Some(d) {
+        let .Some(a) = left.at(d.first) else { assert false }
+        let .Some(b) = right.at(d.first) else { assert false }
+        result.state = .Some(StateDifferences {
+            first: d.first, field: d.field, last: d.last, count: d.count, left: a, right: b
+        })
+    }
+    for i in 0u64..report.common_through {
+        let a = left.ticks[i].input
+        let b = right.ticks[i].input
+        if a == b { continue }
+        if result.input is .Some(previous) {
+            let d = previous
+            d.last = i + 1
+            d.count += 1
+            result.input = .Some(d)
+        } else {
+            result.input = .Some(InputDifferences {
+                first: i + 1, last: i + 1, count: 1, left: a, right: b
+            })
+        }
+    }
+    move result
+}

@@ -130,3 +130,25 @@ pub fn Explanation.json(e: Explanation) -> str {
     json.push(",\"replay_before\":${state_json(e.replay_before)},\"step\":${step_json(e.step)},\"replay\":${state_json(e.replay)}}")
     move json
 }
+
+pub fn Diff.json(d: Diff) -> str {
+    let end = d.common_through
+    let json = "{\"equal\":${d.equal()},\"left_end\":${end + d.unmatched_left},\"right_end\":${end + d.unmatched_right}"
+    json.push(",\"common_through\":$end,\"shared_boundaries\":${d.shared_boundaries()}")
+    json.push(",\"unmatched_left\":${d.unmatched_left},\"unmatched_right\":${d.unmatched_right}")
+    if d.state is .Some(s) {
+        let field = match s.field { .X => "x", .Y => "y", .Lit => "lit" }
+        json.push(",\"state\":{\"first\":${s.first},\"field\":\"$field\",\"last\":${s.last},\"count\":${s.count}")
+        json.push(",\"left\":${observation_json(.Some(s.left))},\"right\":${observation_json(.Some(s.right))}}")
+    } else {
+        json.push(r#","state":{"first":null,"field":null,"last":null,"count":0,"left":null,"right":null}"#)
+    }
+    if d.input is .Some(i) {
+        json.push(",\"input\":{\"first\":${i.first},\"last\":${i.last},\"count\":${i.count}")
+        json.push(",\"left\":${input_json(.Some(i.left))},\"right\":${input_json(.Some(i.right))}}")
+    } else {
+        json.push(r#","input":{"first":null,"last":null,"count":0,"left":null,"right":null}"#)
+    }
+    json.push("}")
+    move json
+}
