@@ -1,6 +1,6 @@
 namespace postplay
 
-priv const USAGE: str = "usage: windpost-player [--demo | --smoke | --route FILE | [--map FILE] [--replay INPUTS]] [--at BOUNDARY] [--boxes] [--record | --save-route | --png]"
+priv const USAGE: str = "usage: windpost-player [--demo | --smoke | --route FILE | [--map FILE] [--replay INPUTS]] [--assets PACK] [--at BOUNDARY] [--boxes] [--record | --save-route | --png]"
 
 @derive(Copy, Eq)
 enum Mode { Live, Replay, Demo, Smoke }
@@ -10,6 +10,7 @@ enum Output { Summary, Record, Route, Png }
 
 struct Options {
     mode: Mode = .Live
+    assets: str = ""
     map: str = ""
     tape: str = ""
     route: str = ""
@@ -35,9 +36,10 @@ fn options(args: [str]) -> Option<Options> {
             if opt.start is .None { return .None }
             i += 1
         }
-        else if arg == "--map" || arg == "--replay" || arg == "--route" {
+        else if arg == "--map" || arg == "--replay" || arg == "--route" || arg == "--assets" {
             if i == args.len || args[i] == "" || args[i].starts_with("--") { return .None }
-            if arg == "--map" && opt.map == "" { opt.map = args[i].clone() }
+            if arg == "--assets" && opt.assets == "" { opt.assets = args[i].clone() }
+            else if arg == "--map" && opt.map == "" { opt.map = args[i].clone() }
             else if arg == "--route" && opt.mode == .Live {
                 opt.mode = .Replay
                 opt.route = args[i].clone()
@@ -52,6 +54,12 @@ fn options(args: [str]) -> Option<Options> {
     if opt.start is .Some(_) && opt.mode != .Demo && opt.mode != .Replay { return .None }
     if opt.output == .Png && opt.start is .None { return .None }
     .Some(move opt)
+}
+
+fn load_assets(path: str) -> Option<postscene.Assets> needs { std.sys.Fs } {
+    if path == "" { return postscene.Assets.defaults() }
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, postscene.MAX_PACK_BYTES) else { return .None }
+    postscene.Assets.decode(bytes)
 }
 
 priv fn course(opt: Options) -> Option<framewake.TileMap> needs { std.sys.Fs } {
@@ -117,6 +125,7 @@ Step with comma and period. Press T to try a different ending and V to swap.
 Press R to restart or Escape to quit.
 
 Use --route FILE to replay a map, movement rules and inputs together.
+Use --assets PACK to load a WPAP courier sheet and effects.
 Use --at with --demo, --route or --replay to start paused. Add --png for a still.
 On exit, --record writes inputs only. --save-route writes the full route.
 Both use stdout.
@@ -129,12 +138,16 @@ Redirect binary output and recordings to separate new files.
             std.sys.Stdio.eprintln("windpost-player: invalid route, map, recording or start boundary")
             return 1
         }
+        let .Some(bank) = load_assets(opt.assets) else {
+            std.sys.Stdio.eprintln("windpost-player: invalid WPAP asset pack")
+            return 1
+        }
         if opt.output == .Png {
-            let .Some(png) = snapshot(p) else { std.sys.Stdio.eprintln("windpost-player: cannot encode frame"); return 1 }
+            let .Some(png) = snapshot(p, bank.scene()) else { std.sys.Stdio.eprintln("windpost-player: cannot encode frame"); return 1 }
             std.sys.Stdio.write_out(png) ?? return 2
             return 0
         }
-        if !window(mut p) { std.sys.Stdio.eprintln("windpost-player: player failed"); return 1 }
+        if !window(mut p, bank) { std.sys.Stdio.eprintln("windpost-player: player failed"); return 1 }
         return finish(p, opt.output)
     }
 }

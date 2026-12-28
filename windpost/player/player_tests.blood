@@ -175,7 +175,7 @@ test "snapshot validates the cursor and renders exactly the same paused frame wi
         let .Some(opt) = options(["--demo", "--at", "52", "--boxes", "--png"]) else { assert false; return }
         let .Some(p) = prepare(opt) else { assert false; return }
         assert p.pose().control.jumped && !p.tick()
-        let .Some(png) = snapshot(p) else { assert false; return }
+        let .Some(png) = snapshot(p, postscene.Scene.new()) else { assert false; return }
         let .Some(image) = draw.decode_png(png, 432*240) else { assert false; return }
         let pixels = Vec.filled<u32>(432*240, 0)
         let scene = postscene.Scene.new()
@@ -325,5 +325,28 @@ test "a tuned route keeps jump grace across seek, takeover, swap, save and resta
         assert p.run().rules() == rules && p.take.run().rules() == rules
         for _ in 0..583 { assert p.tick() }
         assert p.pose().status == .Delivered && p.finished()
+    }
+}
+
+test "a loaded transparent sheet hides both couriers after takeover" {
+    provide { std.sys.MemFs } {
+        let .Some(bank) = postscene.Assets.defaults() else { assert false; return }
+        let .Some(sheet) = draw.encode_png(240, 24, Vec.filled<u32>(240*24, 0)) else { assert false; return }
+        assert bank.replace_png(sheet)
+        std.sys.Fs.write("/clear", bank.encode())?
+        let .Some(opt) = options(["--assets", "/clear", "--demo", "--at", "20"]) else { assert false; return }
+        let .Some(loaded) = load_assets(opt.assets) else { assert false; return }
+        let .Some(p) = prepare(opt) else { assert false; return }
+        assert p.event(23) && p.event(80)
+        for _ in 0..8 { assert p.tick() }
+        assert p.other() is .Some(_)
+        let scene = loaded.scene()
+        let normal = postscene.Scene.new()
+        let .Some(blank) = snapshot(p, scene) else { assert false; return }
+        let .Some(both) = snapshot(p, normal) else { assert false; return }
+        assert p.event(10) && p.other() is .None
+        let .Some(one) = snapshot(p, normal) else { assert false; return }
+        assert both != one && one != blank
+        assert snapshot(p, scene) == .Some(blank)
     }
 }
