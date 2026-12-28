@@ -1,0 +1,285 @@
+namespace postweb
+
+// The host keeps one generation-checked handle for the instance's lifetime.
+// Only the workshop changes on open. The immutable scene survives every edit.
+priv struct Session {
+    work: windpost.Workshop
+    live: Option<windpost.Take> = .None
+    scene: postscene.Scene
+}
+
+priv fn generated(seed: u64) -> Option<windpost.Workshop> {
+    let map = windpost.generate(seed)?
+    windpost.Workshop.new(move map, windpost.demo())
+}
+
+@export("post_new")
+pub fn new() -> u64 {
+    let .Some(work) = generated(42) else { return 0 }
+    std.hot.box_new(Session { work: move work, scene: postscene.Scene.new() })
+}
+
+// No operation on the committed workshop may invalidate a live fork.
+priv fn edit(id: u64, f: |mut windpost.Workshop| -> bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.live is .None && f(mut s.work)
+}
+
+@export("post_open")
+pub fn open(id: u64, bytes: [u8], tape: [u8]) -> bool {
+    if bytes.len != windpost.MAP_BYTES { return false }
+    edit(id) { work =>
+        let .Some(map) = framewake.TileMap.deserialize(bytes) else { return false }
+        let .Some(inputs) = windpost.decode(tape) else { return false }
+        let .Some(next) = windpost.Workshop.new(move map, inputs) else { return false }
+        work = move next
+        true
+    }
+}
+
+@export("post_seed")
+pub fn seed(id: u64, value: u64) -> bool {
+    edit(id) { work =>
+        let .Some(next) = generated(value) else { return false }
+        work = move next
+        true
+    }
+}
+
+@export("post_load_map")
+pub fn load_map(id: u64, bytes: [u8]) -> bool {
+    edit(id) { work => work.load_map(bytes) }
+}
+
+@export("post_record")
+pub fn record(id: u64, bytes: [u8]) -> bool {
+    edit(id) { work =>
+        let .Some(inputs) = windpost.decode(bytes) else { return false }
+        work.record(inputs)
+    }
+}
+
+@export("post_stroke")
+pub fn stroke(id: u64, triples: [u8]) -> bool {
+    if triples.len % 3 != 0 || triples.len / 3 > windpost.BRUSH_LIMIT { return false }
+    edit(id) { work =>
+        let edits: Vec<framewake.TileEdit> = Vec.with_capacity(triples.len / 3)
+        for i in 0u64..(triples.len / 3) {
+            let at = framewake.Vec2 { x: triples[3*i].to_i32(), y: triples[3*i+1].to_i32() }
+            let .Some(tile) = windpost.tile(triples[3*i+2].to_u16()) else { return false }
+            edits.push(framewake.TileEdit { at, tile })
+        }
+        work.paint(edits)
+    }
+}
+
+@export("post_undo")
+pub fn undo(id: u64) -> bool { edit(id) { work => work.undo() } }
+
+@export("post_redo")
+pub fn redo(id: u64) -> bool { edit(id) { work => work.redo() } }
+
+@export("post_take")
+pub fn take(id: u64, boundary: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    if s.live is .Some(_) { return false }
+    s.live = windpost.Take.new(s.work.trial(), s.work.inputs(), boundary.to_u64())
+    s.live is .Some(_)
+}
+
+priv fn with_take(id: u64, f: |mut windpost.Take| -> bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    let .Some(t) = s.live.take() else { return false }
+    defer s.live = .Some(move t)
+    f(mut t)
+}
+
+@export("post_sample")
+pub fn sample(id: u64, held: u32) -> bool {
+    if held > 7 { return false }
+    with_take(id) { t =>
+        t.sample(framewake.Buttons { left: held & 1 != 0, right: held & 2 != 0, jump: held & 4 != 0 })
+        true
+    }
+}
+
+@export("post_step")
+pub fn step(id: u64) -> bool { with_take(id) { t => t.step() } }
+
+@export("post_release")
+pub fn release(id: u64) -> bool {
+    with_take(id) { t =>
+        t.reset_controls()
+        true
+    }
+}
+
+@export("post_finish")
+pub fn finish(id: u64, keep: bool) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    let .Some(t) = s.live else { return false }
+    if keep && !s.work.record(t.inputs()) { return false }
+    s.live = .None
+    true
+}
+
+// Keep every borrowed run and tape inside the lifetime of the boxed session.
+priv fn selected<R>(id: u64, side: u32, f: |Session, windpost.Run, [framewake.Buttons]| -> R) -> Option<R> {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return .None }
+    defer std.hot.box_put(id, move s)
+    match side {
+        0 => .Some(f(s, s.work.original(), s.work.original_inputs())),
+        1 => .Some(f(s, s.work.trial(), s.work.inputs())),
+        2 => {
+            let .Some(t) = s.live else { return .None }
+            .Some(f(s, t.run(), t.inputs()))
+        },
+        _ => .None
+    }
+}
+
+priv fn copy_bytes(bytes: [u8], mut out: [u8]) -> i32 {
+    if bytes.len > out.len { return -1 }
+    for i in 0..bytes.len { out[i] = bytes[i] }
+    bytes.len.to_i32()
+}
+
+@export("post_map")
+pub fn map(id: u64, side: u32, mut out: [u8]) -> i32 {
+    selected<i32>(id, side) { _, run, _ => copy_bytes(run.map().serialize(), mut out) } ?? -1
+}
+
+@export("post_keys")
+pub fn keys(id: u64, side: u32, mut out: [u8]) -> i32 {
+    selected<i32>(id, side) { _, _, inputs => copy_bytes(windpost.encode(inputs), mut out) } ?? -1
+}
+
+@export("post_paint")
+pub fn paint(id: u64, side: u32, boundary: u32, camera: i32, flags: u32, mut pixels: [u32]) -> bool {
+    if flags > 7 { return false }
+    selected<bool>(id, side) { s, run, _ =>
+        let tick = boundary.to_u64()
+        let overlay = postscene.Overlay { grid: flags & 1 != 0, boxes: flags & 2 != 0 }
+        if camera != -1 { overlay.camera = .Some(camera) }
+        if flags & 4 != 0 {
+            overlay.ghost = if side == 0 { s.work.trial().at(tick) } else { s.work.original().at(tick) }
+        }
+        s.scene.paint(run, tick, mut pixels, overlay)
+    } ?? false
+}
+
+priv fn status(value: windpost.Status) -> i32 {
+    match value { .Running => 0, .Delivered => 1, .Fell => 2, .Late => 3 }
+}
+
+priv fn field_index(field: windpost.Field) -> i32 {
+    match field {
+        .PositionX => 0, .PositionY => 1, .VelocityX => 2, .VelocityY => 3,
+        .Grounded => 4, .Ceiling => 5, .Wall => 6, .Jumped => 7, .Grace => 8,
+        .Buffer => 9, .Facing => 10, .Stamps => 11, .Status => 12
+    }
+}
+
+priv fn bit(value: bool) -> i32 { if value { 1 } else { 0 } }
+
+// Sides 0 original, 1 committed trial, 2 live. Exactly 32 signed words.
+//  0..7  end, x, y, vx, vy, grounded, ceiling, wall
+//  8..15 jumped, grace, buffer, facing left, score, total, status, tape[boundary]
+// 16..23 follow camera, cues, original end/status, trial end/status, undo, redo
+// 24..31 history remaining, through, first, field, last, different, live end/status
+// Status and field use the codes above. Missing values are -1. Input bits are
+// left/right/jump (1/2/4), including unused tape digits after a terminal step.
+// Cue bits are jump/stamp/fall/delivery (1/2/4/8). Compare only committed runs.
+@export("post_state")
+pub fn state(id: u64, side: u32, at: u32, mut out: [i32]) -> bool {
+    if out.len != 32 { return false }
+    selected<bool>(id, side) { s, run, inputs =>
+        let tick = at.to_u64()
+        let .Some(p) = run.at(tick) else { return false }
+        let m = p.control.motion
+        out[0] = run.end().to_i32()
+        out[1] = p.at.x
+        out[2] = p.at.y
+        out[3] = m.velocity.x
+        out[4] = m.velocity.y
+        out[5] = bit(m.grounded)
+        out[6] = bit(m.ceiling)
+        out[7] = bit(m.wall)
+        out[8] = bit(p.control.jumped)
+        out[9] = p.control.grace.to_i32()
+        out[10] = p.control.pending.to_i32()
+        out[11] = bit(p.left)
+        out[12] = p.score().to_i32()
+        out[13] = run.stamps().len.to_i32()
+        out[14] = status(p.status)
+        out[15] = -1
+        if tick < inputs.len {
+            let b = inputs[tick]
+            out[15] = bit(b.left) + 2*bit(b.right) + 4*bit(b.jump)
+        }
+        out[16] = postscene.follow(p.at)
+        out[17] = postscene.cues(run, tick).to_i32()
+        out[18] = s.work.original().end().to_i32()
+        out[19] = status(s.work.original().current().status)
+        out[20] = s.work.trial().end().to_i32()
+        out[21] = status(s.work.trial().current().status)
+        out[22] = bit(s.work.can_undo())
+        out[23] = bit(s.work.can_redo())
+        out[24] = s.work.remaining().to_i32()
+        match s.work.comparison() {
+            .Matched { through } => {
+                out[25] = through.to_i32()
+                out[26] = -1
+                out[27] = -1
+                out[28] = -1
+                out[29] = 0
+            },
+            .Diverged { boundary, field, last, different, through } => {
+                out[25] = through.to_i32()
+                out[26] = boundary.to_i32()
+                out[27] = field_index(field)
+                out[28] = last.to_i32()
+                out[29] = different.to_i32()
+            }
+        }
+        out[30] = -1
+        out[31] = -1
+        if s.live is .Some(t) {
+            out[30] = t.run().end().to_i32()
+            out[31] = status(t.run().current().status)
+        }
+        true
+    } ?? false
+}
+
+@export("post_clock")
+pub fn advance(mut carry: [u64], nanos: u64) -> i32 {
+    if carry.len != 2 { return -1 }
+    let clock = framewake.Clock { debt: carry[0], fraction: carry[1] }
+    let count = clock.advance(nanos, 8)
+    carry[0] = clock.debt
+    carry[1] = clock.fraction
+    count.to_i32()
+}
+
+@export("post_sound")
+pub fn sound(index: u32, mut out: [i16]) -> i32 {
+    let bank = postscene.clips()
+    if index.to_u64() >= bank.len() { return -1 }
+    let clip = bank[index.to_u64()].view_of()
+    if clip.len > out.len { return -1 }
+    for i in 0..clip.len { out[i] = clip[i] }
+    clip.len.to_i32()
+}
+
+@export("post_brushes")
+pub fn brushes(mut out: [u32]) -> bool {
+    let sheet = postscene.brushes()
+    if out.len != sheet.len() { return false }
+    for i in 0..out.len { out[i] = sheet[i] }
+    true
+}

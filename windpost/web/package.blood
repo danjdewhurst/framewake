@@ -1,0 +1,6 @@
+Package {
+    name: "postweb"
+    deps: [Dep { name: "framewake" }, Dep { name: "windpost" }, Dep { name: "postscene" }]
+    caps: []
+    ffi: Ffi { symbols: ["post_*"] }
+}

@@ -1,0 +1,131 @@
+namespace postweb
+
+test "repair, undo and import preserve the original and report the common interval" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let original = Vec.filled(windpost.MAP_BYTES, 0u8)
+    let fixed = original.clone()
+    let bytes = original.clone()
+    let demo = windpost.encode(windpost.demo())
+    let out = Vec.filled(32, -99i32)
+    assert map(id, 0, mut original) == 3636
+    assert keys(id, 0, mut bytes) == 583 && bytes[..583] == demo.view_of()
+    assert state(id, 0, 60, mut out)
+    assert out[14] == 2 && out[15] == 2 && out[17] == 4
+    assert out[25..] == [60i32, -1, -1, -1, 0, -1, -1]
+    assert stroke(id, [9u8, 10, 5, 9, 10, 1])
+    assert map(id, 1, mut fixed) == 3636 && fixed != original
+    assert state(id, 1, 583, mut out)
+    assert out[12..18] == [6i32, 6, 1, -1, postscene.SCROLL, 8]
+    assert out[18..] == [60i32, 2, 583, 1, 1, 0, 8190, 60, 47, 1, 60, 14, -1, -1]
+    assert undo(id) && map(id, 1, mut bytes) == 3636 && bytes == original
+    assert redo(id) && map(id, 1, mut bytes) == 3636 && bytes == fixed
+    assert seed(id, 42) && !undo(id) && load_map(id, fixed)
+    assert map(id, 0, mut bytes) == 3636 && bytes == original
+    assert map(id, 1, mut bytes) == 3636 && bytes == fixed
+    assert undo(id) && map(id, 1, mut bytes) == 3636 && bytes == original && redo(id)
+    assert open(id, fixed, b"62\r\n") && !undo(id) && !redo(id)
+    for side in [0u32, 1] {
+        assert map(id, side, mut bytes) == 3636 && bytes == fixed
+        assert keys(id, side, mut bytes) == 2 && bytes[..2] == b"62"
+    }
+    assert record(id, b"") && keys(id, 1, mut bytes) == 0
+    assert state(id, 1, 0, mut out) && out[15] == -1
+    assert keys(id, 0, mut bytes) == 2 && bytes[..2] == b"62"
+}
+
+test "rejected edits and short buffers preserve history, runs and output" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let original = Vec.filled(windpost.MAP_BYTES, 0u8)
+    let fixed = original.clone()
+    let bytes = original.clone()
+    let before = Vec.filled(32, 0i32)
+    let out = Vec.filled(32, 99i32)
+    assert map(id, 0, mut original) == 3636
+    assert stroke(id, [9u8, 10, 1]) && map(id, 1, mut fixed) == 3636
+    assert undo(id) && state(id, 1, 0, mut before)
+    assert !open(id, fixed, b"8") && !open(id, b"FWTM", b"2")
+    let corrupt = fixed.clone()
+    corrupt[0] = 0
+    assert !open(id, corrupt, b"1") && !load_map(id, corrupt)
+    assert !record(id, b"2\n2") && !record(id, Vec.filled(windpost.LIMIT+1, 48u8))
+    assert !stroke(id, [9u8, 10]) && !stroke(id, Vec.filled(windpost.BRUSH_LIMIT*3+3, 0u8))
+    assert !stroke(id, [9u8, 10, 1, 2, 3, 6]) && !stroke(id, [9u8, 10, 1, 80, 0, 1])
+    assert !stroke(id, [9u8, 10, 1, 3, 10, 0])
+    assert map(id, 0, mut bytes[..32]) == -1 && keys(id, 1, mut bytes[..32]) == -1
+    assert keys(id, 2, mut bytes) == -1 && map(id, 3, mut bytes) == -1
+    assert bytes == Vec.filled(windpost.MAP_BYTES, 0u8)
+    assert !state(id, 0, 61, mut out) && !state(id, 1, 0, mut out[..31])
+    assert !state(id, 2, 0, mut out) && !state(id, 3, 0, mut out)
+    assert !state(0, 0, 0, mut out) && out == Vec.filled(32, 99i32)
+    assert state(id, 1, 0, mut out) && out == before
+    for side in [0u32, 1] {
+        assert map(id, side, mut bytes) == 3636 && bytes == original
+        assert keys(id, side, mut bytes) == 583 && bytes[..583] == windpost.encode(windpost.demo()).view_of()
+    }
+    assert redo(id) && map(id, 1, mut bytes) == 3636 && bytes == fixed
+}
+
+test "live controls, discard and keep use only the repaired trial" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let original = Vec.filled(windpost.MAP_BYTES, 0u8)
+    let fixed = original.clone()
+    let bytes = original.clone()
+    let before = Vec.filled(32, 0i32)
+    let out = before.clone()
+    assert !step(id) && !sample(id, 2) && !release(id) && !finish(id, false)
+    assert !take(id, 60) && !take(id, 61)
+    assert map(id, 0, mut original) == 3636
+    assert stroke(id, [9u8, 10, 1]) && stroke(id, [1u8, 1, 5]) && undo(id)
+    assert map(id, 1, mut fixed) == 3636 && state(id, 1, 61, mut before)
+    assert take(id, 61) && !take(id, 0)
+    assert map(id, 2, mut bytes) == 3636 && bytes == fixed
+    assert state(id, 2, 0, mut out) && out[0] == 61
+    assert !seed(id, 1) && !open(id, original, b"1") && !load_map(id, original)
+    assert !record(id, b"7") && !stroke(id, [9u8, 10, 0]) && !undo(id) && !redo(id)
+    assert sample(id, 6) && !sample(id, 8) && step(id)
+    assert state(id, 2, 62, mut out) && out[18..30] == before[18..30] && out[30..] == [62i32, 0]
+    assert finish(id, false) && state(id, 1, 61, mut out) && out == before
+    assert take(id, 1) && sample(id, 6) && !sample(id, 8) && step(id) && step(id)
+    assert sample(id, 0) && sample(id, 5) && release(id) && step(id)
+    assert keys(id, 2, mut bytes) == 4 && bytes[..4] == b"2620"
+    assert state(id, 2, 4, mut before) && finish(id, true) && !step(id)
+    assert state(id, 1, 4, mut out) && out[..18] == before[..18]
+    assert keys(id, 1, mut bytes) == 4 && bytes[..4] == b"2620"
+    assert keys(id, 0, mut bytes) == 583 && bytes[..583] == windpost.encode(windpost.demo()).view_of()
+    assert map(id, 0, mut bytes) == 3636 && bytes == original
+    assert undo(id) && map(id, 1, mut bytes) == 3636 && bytes == original
+}
+
+test "ghost uses a real pose only at common boundaries" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let frame = Vec.filled((postscene.WIDTH*postscene.HEIGHT).to_u64(), 0u32)
+    let other = frame.clone()
+    assert !paint(id, 0, 61, -1, 0, mut frame) && !paint(id, 1, 0, -2, 0, mut frame)
+    assert !paint(id, 0, 0, postscene.SCROLL+1, 0, mut frame) && !paint(id, 3, 0, 0, 0, mut frame)
+    assert !paint(id, 0, 0, -1, 8, mut frame) && !paint(id, 0, 0, -1, 0, mut frame[..1])
+    assert frame == other && stroke(id, [9u8, 10, 1])
+    for side in [0u32, 1] {
+        assert paint(id, side, 52, 0, 0, mut frame) && paint(id, side, 52, 0, 4, mut other)
+        assert frame != other
+    }
+    assert take(id, 61)
+    for side in [1u32, 2] {
+        assert paint(id, side, 61, -1, 3, mut frame) && paint(id, side, 61, -1, 7, mut other)
+        assert frame == other
+    }
+}
+
+test "clock retains debt and assets respect host buffer sizes" {
+    let carry = Vec.filled(2, 0u64)
+    assert advance(mut carry[..1], 10) == -1 && advance(mut carry, 1000000000) == 8
+    assert carry[0] == 52 && advance(mut carry, 0) == 8 && carry[0] == 44
+    let sheet = Vec.filled(80*16, 0u32)
+    assert !brushes(mut sheet[..1]) && brushes(mut sheet) && sheet == postscene.brushes()
+    let pcm = Vec.filled(24960, -1i16)
+    assert sound(5, mut pcm) == -1 && sound(3, mut pcm[..1]) == -1 && pcm[0] == -1
+    assert sound(3, mut pcm) == 24960 && pcm == postscene.clips()[3]
+}
