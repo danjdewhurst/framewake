@@ -75,7 +75,10 @@ function describeTick(report) {
     if (target) {
         const name = target.actor.kind === "thorn" ? "Thorn" : "Light"
         const {x, y} = target.actor.position
-        fact(`${name} ${target.index}`, `${pos({x, y})} → ${pos({x: x + target.motion.x, y: y + target.motion.y})}`, target.actor.kind)
+        const end = pos({x: x + target.motion.x, y: y + target.motion.y})
+        const removed = events.some(e => e.kind === "pickup" && e.target.index === target.index)
+        el("projection").textContent = removed ? "Projected " + end : "Projected end"
+        fact(`${name} ${target.index}`, removed ? "Removed at " + pos({x, y}) : `${pos({x, y})} → ${end}`, target.actor.kind)
     }
     fact("Lights", `${report.score} / 12`)
 }

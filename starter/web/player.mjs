@@ -40,6 +40,7 @@ function player(game) {
     const running = () => mode === "live" || mode === "watch"
 
     const inspector = el("inspector"), events = el("events"), filter = el("filter")
+    const readout = inspector.querySelector(".event-readout")
     const pauseOn = el("stopOnHit")
     let armed = false
 
@@ -57,31 +58,34 @@ function player(game) {
             state.end ? "At the start. Choose Next to find the first match." :
             "Choose an event and turn on Auto-pause. Close Events and start a flight to stop on the first match."
     }
+    function revealReport() {
+        readout.scrollTop = 0
+        readout.scrollIntoView({block: "nearest"})
+    }
     function showEvents(open, focus = false) {
         inspector.hidden = !open
         main.classList.toggle("inspecting", open)
         events.setAttribute("aria-expanded", open)
-        if (open) {
-            inspector.querySelector(".event-readout").scrollTop = 0
-            inspect()
-        }
+        if (open) inspect()
         if (focus) {
             const close = el("closeEvents")
             const target = open && close.offsetWidth ? close : events
             target.focus({preventScroll: true})
-            const view = open ? inspector.querySelector(".event-readout") : events
-            view.scrollIntoView({block: "nearest"})
+            if (open) revealReport()
+            else events.scrollIntoView({block: "nearest"})
         }
     }
     function jumpEvent(previous) {
         pause()
-        if (inspector.hidden) showEvents(true)
         const t = state.tick
         const step = previous ? (t ? game.previousEvent(t - 1, filter.value) : null) : game.nextEvent(t, filter.value)
         if (step?.result === "ready") {
             seek(step.boundary)
+            if (inspector.hidden) showEvents(true, true)
+            else revealReport()
             return
         }
+        if (inspector.hidden) showEvents(true, true)
         const notice = el("eventNotice")
         notice.textContent = step?.result === "overflow" ? "No complete report for this step." :
             previous ? "No earlier match in this flight." : "No later match in this flight."
@@ -353,20 +357,19 @@ function player(game) {
             showEvents(false, true)
             return
         }
-        if (event.target === filter || (event.target === cursor && key.startsWith("Arrow"))) return
-        if (["KeyE", "BracketLeft", "BracketRight"].includes(key)) {
+        if (key === "BracketLeft" || key === "BracketRight") {
             event.preventDefault()
-            if (event.repeat) return
-            if (key === "KeyE") events.click()
-            else jumpEvent(key === "BracketLeft")
+            if (!event.repeat) jumpEvent(key === "BracketLeft")
             return
         }
+        if (event.target === filter || (event.target === cursor && key.startsWith("Arrow"))) return
         if (directions[key]) {
             event.preventDefault()
             if (!event.repeat) steer(key, directions[key])
-        } else if (["KeyP", "KeyR", "KeyH", "KeyX", "KeyZ", "ArrowLeft", "ArrowRight"].includes(key)) {
+        } else if (["KeyE", "KeyP", "KeyR", "KeyH", "KeyX", "KeyZ", "ArrowLeft", "ArrowRight"].includes(key)) {
             event.preventDefault()
             if (event.repeat && !key.startsWith("Arrow")) return
+            if (key === "KeyE") events.click()
             if (key === "KeyP") primary.click()
             if (key === "KeyR") replace()
             if (key === "KeyH") el("boxes").click()
