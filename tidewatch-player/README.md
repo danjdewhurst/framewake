@@ -15,6 +15,8 @@ opens the striped gates. The red patrol warning means the boats will move
 after your next order. Avoid their starting and ending cells. A blocked move
 costs no time. You have 512 turns.
 
+![The patrol warning at turn seven in Salt Lock](../docs/tidewatch-linux.png)
+
 | Key | Action |
 | --- | --- |
 | Arrows or WASD | Move one cell per press |
@@ -28,8 +30,38 @@ costs no time. You have 512 turns.
 After undo, repeating an order follows the same route. A different legal
 order keeps the original at the branch point. Press X then Y to resume it.
 A new branch or replacing a nonempty voyage can displace the previous one.
-Both routes live in memory and disappear on exit. The player reads local
-files only. It can run offline and plays silently if audio is unavailable.
+The player runs offline. It plays silently if audio is unavailable.
+
+## Record a route and try another move
+
+Use fresh output paths. A shell redirect truncates an existing file before
+the player starts. Build Logbook once and generate the first solution.
+
+```sh
+blood build logbook.main --release -o target/logbook
+voyages=$(mktemp -d)
+target/logbook demo 0 > "$voyages/original.json"
+target/tidewatch-player --resume "$voyages/original.json" 2 --record > "$voyages/trial.json"
+```
+
+The game opens just after the first pickup. **Turn 2/22** means the
+recording has 20 more orders. Press Space to wait, then Esc to quit.
+
+```sh
+target/logbook compare "$voyages/original.json" "$voyages/trial.json"
+target/tidewatch-player --resume "$voyages/trial.json" --png > "$voyages/trial.png"
+```
+
+The first difference is at turn 3. Open either recording in the browser's
+**Logbook** or pass it to `--resume` to play from its end. You can supply a
+turn from zero to the last recorded turn. The player validates the entire
+voyage, including the redo orders, before opening a window.
+
+To record from a fresh board, use `target/tidewatch-player --record` with
+a new output path. On Esc or window close, `--record` writes the active
+voyage to stdout. This includes the redo orders. The previous voyage and
+the current cursor stay in memory only. Without `--record`, both routes
+disappear on exit.
 
 ## Watch a voyage
 
@@ -47,16 +79,19 @@ JSON files up to 4096 bytes) and TWAP packs (up to 324908 bytes).
 The optional pack supplies both sprites and sound effects.
 
 Append `--png` to a demo, replay or smoke run to write the last presented
-456 × 312 frame to stdout instead of the summary. Its board uses Logbook's
-animation clock of eight ticks per order. Use a new output path. The shell
-truncates redirected files before the player starts.
+456 × 312 frame to stdout. Cancelling playback before capture reports an
+error. With `--resume`, the same flag captures the selected turn immediately
+and exits. The board uses Logbook's animation clock of eight ticks per order.
+Place `--pack PACK` before `--png` or `--record`. The pack stays separate
+from the recorded orders.
 
 ## Offline checks
 
 The smoke run injects SDL key presses and releases, including a branch and
 swap in Salt Lock. It checks the final board and exits. The Python checks
 need Python 3.9+ and Pillow. They compare the board with Logbook, change
-the atlas, exercise replay and test invalid inputs and missing drivers.
+the atlas, exercise recording, resume and replay, and test invalid inputs
+and missing drivers.
 
 ```sh
 blood check tidewatch_player
