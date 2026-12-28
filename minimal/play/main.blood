@@ -9,7 +9,7 @@ priv fn window(smoke: bool, png: bool) -> u8 needs { desktop.Host, std.sys.Stdio
     if desktop.Host.open(c"Mote", mote.WIDTH, mote.HEIGHT) < 0 { return 1 }
     defer desktop.Host.close()
     let pixels = Vec.filled<u32>((mote.WIDTH*mote.HEIGHT).to_u64(), 0)
-    let p = Player.new()
+    let p = motecontrols.Player.new()
     let previous = desktop.Host.now()
     let expected = mote.start()
     let held = mote.Input {}

@@ -1,0 +1,15 @@
+namespace moteweb
+
+test "invalid events, times and output lengths leave the player usable" {
+    let id = new()
+    defer std.hot.box_drop<motecontrols.Player>(id)
+    for scan in [0i32, 41, 514, 515, -512, std.i32.MIN] { assert !event(id, scan) }
+    assert !aim(id, -1, 3) && !aim(id, 0, height()) && !aim(id, width(), 0)
+    assert !advance(id, -1)
+    let out = Vec.filled(6, 99u64)
+    let pixels = Vec.filled(1, 99u32)
+    assert !state(id, mut out[..5]) && out[0] == 99
+    assert !paint(id, mut pixels) && pixels[0] == 99
+    assert event(id, 79) && advance(id, 17) && state(id, mut out)
+    assert out.view_of() == [1u64, 26, 132, 0, 0, 1]
+}

@@ -33,6 +33,18 @@ To share Firefly or Windpost as one offline web page, install LLVM's `wasm-ld`
 and Node.js. Follow the browser build instructions in the new project's
 `README.md`. Share `target/firefly.html` or `target/windpost.html`.
 
+Open the separate `mote.html` download in a WebAssembly browser to play
+offline. To share a changed copy, install the same browser build tools
+and run these commands inside `../my-pond`.
+
+```sh
+mkdir -p target
+blood build moteweb --target wasm32-unknown-unknown --emit cdylib --release -o target/mote.wasm
+node web/build.mjs
+```
+
+Share `target/mote.html` on its own.
+
 ## Firefly
 
 Run `./firefly-player`. Steer with Up and Down or W and S. Fly through

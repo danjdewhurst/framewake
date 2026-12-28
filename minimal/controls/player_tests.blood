@@ -1,4 +1,4 @@
-namespace moteplay
+namespace motecontrols
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 priv fn fly(mut p: Player, frames: u64, ms: u64) {
@@ -44,6 +44,7 @@ test "focus loss clears held keys, pending taps and debt even within one frame" 
     let saved = p.state
     p.event(26)
     p.event(-26)
+    assert p.aim(80, 76)
     p.event(513)
     p.event(21)
     p.event(80)
@@ -60,6 +61,49 @@ test "focus loss clears held keys, pending taps and debt even within one frame" 
     p.event(513)
     p.event(514)
     assert p.quit
+}
+
+test "a short pointer tap moves once and rejected points preserve its target" {
+    let p = Player.new()
+    assert p.aim(76, 80)
+    assert !p.aim(std.i32.MIN, 0) && !p.aim(0, mote.HEIGHT)
+    assert p.aim(-1, -1)
+    p.advance(50)
+    assert p.state.tick == 3 && p.state.position == framewake.Vec2 { x: 26, y: 130 }
+}
+
+test "off-centre holds converge on one lamp at every frame rate" {
+    for hz in [15u64, 30, 60, 144] {
+        let p = Player.new()
+        assert p.aim(76, 80)
+        let previous = 0u64
+        for frame in 1u64..=hz {
+            let now = frame*1000/hz
+            p.advance(now-previous)
+            previous = now
+        }
+        // The first 66 ms frame at 15 Hz runs three ticks. Later frames
+        // hit the four-tick cap, so the last tick is still owed at 1 s.
+        if hz == 15 { assert p.state.tick == 59 }
+        p.advance(0)
+        assert p.state.position == framewake.Vec2 { x: 80, y: 76 }
+        assert p.state.lit == 1 && p.state.tick == 60
+        p.event(21)
+        p.advance(1000)
+        p.advance(50)
+        assert p.state.position == mote.start().position
+    }
+}
+
+test "releasing after a held tick leaves only the keyboard in control" {
+    let p = Player.new()
+    p.event(80)
+    assert p.aim(80, 76)
+    p.advance(17)
+    assert p.state.position == framewake.Vec2 { x: 24, y: 130 }
+    assert p.aim(-1, -1)
+    p.advance(17)
+    assert p.state.position == framewake.Vec2 { x: 22, y: 130 }
 }
 
 test "winning ends the batch, exposure redraws and R starts fresh" {

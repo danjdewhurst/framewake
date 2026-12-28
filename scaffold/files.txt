@@ -87,4 +87,5 @@ starter/web/player.mjs web/player.mjs
 starter/web/test.mjs web/test.mjs
 studio/bundle.mjs vendor/studio/bundle.mjs
 studio/effects.mjs vendor/studio/effects.mjs
+studio/frames.mjs vendor/studio/frames.mjs
 scaffold/workspace.in workspace.blood

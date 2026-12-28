@@ -19,9 +19,9 @@ test -z "$(ls -A "$tmp/existing")"
 
 (
     cd "$out"
-    printf '%s\n' SHA256SUMS crossing.html firefly-assist.json firefly.html "$package.tar.gz" framewake.html tidewatch.html windpost.html |
+    printf '%s\n' SHA256SUMS crossing.html firefly-assist.json firefly.html "$package.tar.gz" framewake.html mote.html tidewatch.html windpost.html |
         diff - <(LC_ALL=C ls -A1)
-    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html "$package.tar.gz" firefly-assist.json | diff SHA256SUMS -
+    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html "$package.tar.gz" firefly-assist.json | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
         "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
@@ -52,7 +52,7 @@ done
 
 # Rebuild with the packaged modules. Check startup scripts, styles and notices too.
 mkdir -p "$tmp/site/target"
-git archive "$commit" LICENSE studio tidewatch-web starter/web windpost/web | tar -x -C "$tmp/site"
+git archive "$commit" LICENSE studio tidewatch-web starter/web windpost/web minimal/web | tar -x -C "$tmp/site"
 node --input-type=module - "$out" "$pkg" "$tmp/site/target" <<'JS'
 import assert from "node:assert/strict"
 import {spawn, spawnSync} from "node:child_process"
@@ -207,7 +207,7 @@ function checkExplanations(tool, file, explain, walk, jump, end, outcome, repair
     assert.throws(() => explain(end), RangeError)
 }
 
-for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]) {
+for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost", "mote"]) {
     const html = readFileSync(out + "/" + name + ".html", "utf8")
     assert(html.includes("Blood 0.0.25"))
     const data = id => Buffer.from(html.match(new RegExp('id="' + id + '">([^<]+)</script>'))[1], "base64")
@@ -245,6 +245,8 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         const module = name === "framewake" ? "studio" : name
         writeFileSync(target + "/" + module + ".wasm", wasm, {flag: "wx"})
     }
+    // Mote runs its full input and rendering tests below against the extracted module.
+    if (name === "mote") continue
     if (name === "tidewatch") {
         const game = await createGame(wasm)
         assert.deepEqual(Buffer.from(game.pack()), readFileSync(pkg + "/default.twap"))
@@ -330,7 +332,9 @@ JS
     node tidewatch-web/build.mjs
     node starter/web/build.mjs
     node windpost/web/build.mjs
-    for page in framewake.html crossing.html tidewatch.html firefly.html windpost.html; do
+    node minimal/web/test.mjs
+    node minimal/web/build.mjs
+    for page in framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html; do
         if ! cmp "target/$page" "$out/$page"; then
             echo "Bundled page differs from the source build: $page" >&2
             exit 1
@@ -372,6 +376,13 @@ PY
     cd "$tmp/fresh pond"
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/pond-cache"
     unset BLOOD_CPU
+    mkdir target
+    BLOOD_WASM_LD="$(command -v wasm-ld)" blood build moteweb \
+        --target wasm32-unknown-unknown --emit cdylib --release -o target/mote.wasm
+    cmp target/mote.wasm "$tmp/site/target/mote.wasm"
+    node web/build.mjs
+    cmp target/mote.html "$out/mote.html"
+    TMPDIR="$tmp" node web/parity.mjs
     blood build demo.main --release -o "$tmp/demo"
     blood build moteplay.main --release -o "$tmp/moteplay"
     timeout 15 "$tmp/demo" | grep -Fx 'All lamps lit at tick 124. Replay from tick 120 matched the final state.'

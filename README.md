@@ -143,6 +143,8 @@ In **Mote**, steer a spirit over a pond to light three lanterns. The demo lights
 
 ![The spirit approaches the last lantern above a moonlit pond](docs/mote.png)
 
+You can [share your pond as one offline page](minimal/README.md#share-a-browser-game). Hold a lantern to steer towards it. See Mote on a [desktop](docs/mote-web.png), a [phone in portrait](docs/mote-touch.png) or a [phone in landscape](docs/mote-wide.png).
+
 **Firefly** is the default. Edit `game/game.blood` to change the course. On Linux with SDL2 run `blood run play.main --release` to fly it.
 
 For a platformer with editable terrain and a replay workshop, start a **Windpost** project. Run these commands from the extracted Linux package. From a source checkout use `target/framewake` in place of `./framewake`.
@@ -155,7 +157,7 @@ blood run post.main --release
 
 Edit `windpost/game/islands.blood` to change the terrain. Run `blood run postplay.main --release` on Linux with SDL2 to play the result.
 
-To share an offline browser game, add LLVM's `wasm-ld` and Node.js. Follow the [Firefly](starter/README.md#share-a-browser-game) or [Windpost](scaffold/windpost.md#build-the-offline-browser-workshop) guide in the project. Share the generated HTML file on its own.
+To share an offline browser game, add LLVM's `wasm-ld` and Node.js. Follow the [Firefly](starter/README.md#share-a-browser-game), [Mote](minimal/README.md#share-a-browser-game) or [Windpost](scaffold/windpost.md#build-the-offline-browser-workshop) guide in the project. Share the generated HTML file on its own.
 
 ## Play Crossing offline
 
@@ -359,8 +361,8 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Share a small game.** Build one offline HTML file from the minimal project. Check that touch and keyboard input reach the same game code as the desktop player.
 - **Bring your own art and sound.** Replace a sprite sheet or a sound effect without changing a recorded run.
+- **Keep a run across edits.** Save a route in your own game. Replay it after a rebuild and find the first tick that changed.
 
 ## Contributing
 

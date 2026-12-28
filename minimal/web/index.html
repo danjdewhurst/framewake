@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<meta name="theme-color" content="#11102c">
+<title>Mote · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<svg class="icons" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="pause" viewBox="0 0 16 16"><path d="M3 2h4v12H3zm6 0h4v12H9z"/></symbol>
+    <symbol id="north" viewBox="0 0 16 16"><path d="M7 3h2v2h2v2h2v2h2v3h-3v-2h-2V8H6v2H4v2H1V9h2V7h2V5h2z"/></symbol>
+    <symbol id="play" viewBox="0 0 16 16"><path d="M3 1v14h2v-1h2v-1h2v-2h2v-1h2V9h2V7h-2V6h-2V5H9V3H7V2H5V1z"/></symbol>
+    <symbol id="turn" viewBox="0 0 16 16"><path d="M2 2h2v2h1V3h2V2h5v1h2v2h1v6h-1v2h-2v1H6v-1H4v-2H3V9h2v2h2v1h4v-1h2V6h-1V5h-1V4H8v1H6v1h2v2H2z"/></symbol>
+    <symbol id="lamp" viewBox="0 0 14 20">
+        <path d="M5 0h4v1h1v3h1v2h2v2h1v6h-1v1h-2v2H8v3H6v-3H3v-2H1v-1H0V8h1V6h2V4h1V1h1z"/>
+        <path fill="#302454" d="M5 1h4v3H5zM3 5h8v1H3zm-2 5h12v1H1zm2 5h8v1H3z"/>
+        <path class="wick" d="M6 8h2v1h1v3H8v1H6v-1H5V9h1z"/>
+    </symbol>
+</svg>
+<p id="message" role="status">Opening the pond…</p>
+<main hidden>
+    <header>
+        <h1 aria-label="Mote"><svg viewBox="0 0 40 9" aria-hidden="true">
+            <path d="M0 9V0h2v1h1v1h1v1h1V2h1V1h1V0h2v9H7V4H6v1H5v1H4V5H3V4H2v5z
+                     M12 0h5v1h1v1h1v5h-1v1h-1v1h-5V8h-1V7h-1V2h1V1h1zM13 2v1h-1v3h1v1h3V6h1V3h-1V2z
+                     M20 0h8v2h-3v7h-2V2h-3zM29 0h7v2h-5v1h4v2h-4v2h5v2h-7z" fill-rule="evenodd"/>
+            <path class="spark" d="M38 0h1v1h1v1h-1v1h-1V2h-1V1h1z"/>
+        </svg></h1>
+        <div id="lamps" aria-hidden="true">
+            <svg><use href="#lamp"/></svg><svg><use href="#lamp"/></svg><svg><use href="#lamp"/></svg>
+        </div>
+        <div class="actions">
+            <button id="hold" aria-label="Pause" title="Pause (P)"><svg aria-hidden="true"><use href="#pause"/></svg></button>
+            <button id="restart" aria-label="Restart" title="Restart (R)"><svg aria-hidden="true"><use href="#turn"/></svg></button>
+        </div>
+    </header>
+    <section class="pond" aria-label="Pond">
+        <canvas width="320" height="180" aria-label="Steer the spirit to light all three lanterns." aria-describedby="help"></canvas>
+        <div id="veil" hidden><button id="resume">Resume</button></div>
+    </section>
+    <footer>
+        <p id="status" role="status">Light the three lanterns</p>
+        <p id="help"><span class="keys">Move with <kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd> or <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span class="touch">Hold a lantern<span class="slide"> or slide the pad</span></span></p>
+    </footer>
+    <div id="pad" role="group" aria-label="Fly">
+        <button aria-label="Up" data-scan="82"><svg aria-hidden="true"><use href="#north"/></svg></button>
+        <button aria-label="Left" data-scan="80"><svg aria-hidden="true"><use href="#north"/></svg></button>
+        <button aria-label="Right" data-scan="79"><svg aria-hidden="true"><use href="#north"/></svg></button>
+        <button aria-label="Down" data-scan="81"><svg aria-hidden="true"><use href="#north"/></svg></button>
+        <span aria-hidden="true"></span>
+    </div>
+</main>
+<script type="application/octet-stream" id="module">@@WASM@@</script>
+<script type="module">@@SCRIPT@@</script>
+<script type="text/plain" id="notices">@@NOTICES@@</script>
+</body>
+</html>

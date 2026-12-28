@@ -19,7 +19,7 @@ const evidence = read("evidence.mjs").replace(/^import \{createGame\} from "\.\/
 const parts = {
     CSS: read("player.css"),
     SCRIPT: [read("engine.mjs"), evidence, read(new URL("effects.mjs", bundle)),
-        read("inspector.mjs"), read("comparison.mjs"), read("player.mjs")].join("\n"),
+        read(new URL("frames.mjs", bundle)), read("inspector.mjs"), read("comparison.mjs"), read("player.mjs")].join("\n"),
     WASM: wasm.toString("base64"),
     NOTICES: notices
 }

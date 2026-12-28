@@ -1,0 +1,199 @@
+"""Run from the project root after building target/mote.html. Requires Playwright and Chrome."""
+
+from pathlib import Path
+
+from playwright.sync_api import expect, sync_playwright
+
+
+# Supply animation timestamps only. The host and Wasm still handle all inputs and time.
+FRAMES = """
+let now = 0, serial = 0
+const callbacks = new Map()
+window.requestAnimationFrame = fn => { callbacks.set(++serial, fn); return serial }
+window.cancelAnimationFrame = id => callbacks.delete(id)
+window.elapse = ms => {
+    now += ms
+    const pending = [...callbacks.values()]
+    callbacks.clear()
+    for (const fn of pending) fn(now)
+}
+"""
+
+
+def ticks(page, count):
+    page.evaluate("""n => {
+        elapse(0)
+        for (let i = 0; i < n; i++) elapse(i % 3 === 2 ? 16 : 17)
+    }""", count)
+
+
+def spirit(page, x, y):
+    # The two teal mouth pixels start one row below the spirit's centre.
+    mouth = page.locator("canvas").evaluate("""(c, [x, y]) =>
+        [...c.getContext("2d").getImageData(x, y + 1, 2, 1).data]""", [x, y])
+    assert mouth == [33, 100, 120, 255] * 2, (x, y, mouth)
+
+
+def progress(page, lit):
+    expect(page.locator("#lamps .lit")).to_have_count(lit)
+    expect(page.locator("#status")).to_have_text([
+        "Light the three lanterns", "Two lanterns left", "One lantern left", "All three lanterns lit!"
+    ][lit])
+
+
+def keyboard(page):
+    key = page.keyboard
+    initial = page.locator("canvas").evaluate("c => c.toDataURL()")
+    for right, up, down in [("ArrowRight", "ArrowUp", "ArrowDown"), ("d", "w", "s")]:
+        key.down(right)
+        key.down(up)
+        ticks(page, 28)
+        key.up(up)
+        progress(page, 1)
+        key.down(down)
+        ticks(page, 30)
+        key.up(down)
+        ticks(page, 18)
+        progress(page, 2)
+        key.down(up)
+        ticks(page, 44)
+        key.up(up)
+        ticks(page, 3)
+        spirit(page, 270, 48)
+        progress(page, 2)
+        ticks(page, 1)
+        progress(page, 3)
+        expect(page.locator("#hold")).to_be_disabled()
+        ticks(page, 8)
+        spirit(page, 272, 48)
+        key.up(right)
+        key.press("r")
+        progress(page, 0)
+        assert page.locator("canvas").evaluate("c => c.toDataURL()") == initial
+
+    key.press("a")
+    ticks(page, 3)
+    spirit(page, 22, 132)
+    key.down("ArrowLeft")
+    ticks(page, 2)
+    page.evaluate("dispatchEvent(new Event('blur')); elapse(60000)")
+    expect(page.locator("#status")).to_have_text("Flight paused")
+    spirit(page, 18, 132)
+    key.press("p")
+    ticks(page, 3)
+    key.up("ArrowLeft")
+    spirit(page, 18, 132)
+    key.press("p")
+    expect(page.locator("#resume")).to_be_visible()
+    page.locator("#resume").click()
+    key.press("d")
+    ticks(page, 2)
+    spirit(page, 20, 132)
+
+
+def fit(page):
+    assert page.evaluate("""() => document.documentElement.scrollWidth <= innerWidth &&
+        document.documentElement.scrollHeight <= innerHeight + 1"""), page.viewport_size
+    for element in page.locator("canvas, button:visible, #status, #lamps").all():
+        expect(element).to_be_in_viewport(ratio=1)
+
+
+def touch(page):
+    session = page.context.new_cdp_session(page)
+
+    def finger(event, selector=None, x=.5, y=.5):
+        points = []
+        if selector:
+            box = page.locator(selector).bounding_box()
+            points.append({"x": box["x"] + x * box["width"], "y": box["y"] + y * box["height"]})
+        session.send("Input.dispatchTouchEvent", {"type": event, "touchPoints": points})
+
+    expect(page.locator("#pad")).to_be_visible()
+    fit(page)
+    finger("touchStart", '#pad [aria-label="Up"]')
+    ticks(page, 3)
+    spirit(page, 24, 126)
+    finger("touchMove", '#pad [aria-label="Right"]')
+    ticks(page, 3)
+    spirit(page, 30, 126)
+    finger("touchCancel")
+    ticks(page, 3)
+    spirit(page, 30, 126)
+    expect(page.locator("#pad .active")).to_have_count(0)
+
+    # Release each source first. The other must keep steering until it too is released.
+    for cancel_first, x in [(True, 42), (False, 54)]:
+        page.keyboard.down("ArrowRight")
+        finger("touchStart", '#pad [aria-label="Right"]')
+        ticks(page, 3)
+        if cancel_first:
+            finger("touchCancel")
+            ticks(page, 3)
+            page.keyboard.up("ArrowRight")
+        else:
+            page.keyboard.up("ArrowRight")
+            ticks(page, 3)
+            finger("touchEnd")
+        ticks(page, 3)
+        spirit(page, x, 126)
+    page.locator("#restart").tap()
+    spirit(page, 24, 132)
+
+    for width, height in [(400, 300), (568, 320), (844, 390)]:
+        page.set_viewport_size({"width": width, "height": height})
+        expect(page.locator("#pad")).to_be_hidden()
+        fit(page)
+    # Holding just inside the first lantern used to leave the spirit
+    # outside the activation radius because steering stopped too soon.
+    for lit, (x, y) in enumerate([(76, 80), (176, 136), (280, 48)], 1):
+        finger("touchStart", "canvas", x / 320, y / 180)
+        ticks(page, 60)
+        finger("touchEnd")
+        progress(page, lit)
+        expect(page.locator("#lamps svg").nth(lit - 1)).to_have_class("lit")
+    fit(page)
+
+
+def background(page, hidden):
+    if hidden:
+        page.add_init_script("Object.defineProperty(document, 'hidden', {value: true, configurable: true})")
+    else:
+        page.add_init_script("Object.defineProperty(document, 'hasFocus', {value: () => false, configurable: true})")
+    page.reload()
+    expect(page.locator("#resume")).to_be_visible()
+    if hidden:
+        page.evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))")
+    else:
+        page.evaluate("delete document.hasFocus; window.dispatchEvent(new Event('focus'))")
+    page.evaluate("elapse(60000)")
+    expect(page.locator("#status")).to_have_text("Flight paused")
+    page.locator("#resume").click()
+    page.keyboard.press("ArrowRight")
+    ticks(page, 3)
+    spirit(page, 26, 132)
+
+
+if __name__ == "__main__":
+    url = Path("target/mote.html").resolve().as_uri()
+    errors = []
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        for test, width, height in [(keyboard, 1280, 720), (touch, 390, 844)]:
+            context = browser.new_context(offline=True, has_touch=test is touch, is_mobile=test is touch,
+                                          viewport={"width": width, "height": height})
+            page = context.new_page()
+            page.set_default_timeout(5000)
+            page.add_init_script(FRAMES)
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
+            page.on("request", lambda req: errors.append(req.url) if req.url != url else None)
+            page.on("websocket", lambda socket: errors.append(socket.url))
+            page.goto(url)
+            expect(page.locator("canvas")).to_be_visible()
+            progress(page, 0)
+            test(page)
+            background(page, hidden=test is keyboard)
+            context.close()
+        assert not errors, errors
+        print("Offline Mote keyboard, touch, pause, reset and layout passed in Chrome", browser.version)
+        browser.close()

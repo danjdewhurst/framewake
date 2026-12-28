@@ -1,0 +1,55 @@
+namespace moteweb
+
+@export("mote_width")
+pub fn width() -> i32 { mote.WIDTH }
+
+@export("mote_height")
+pub fn height() -> i32 { mote.HEIGHT }
+
+@export("mote_new")
+pub fn new() -> u64 { std.hot.box_new(motecontrols.Player.new()) }
+
+@export("mote_event")
+pub fn event(id: u64, scan: i32) -> bool {
+    std.hot.with_box_mut<motecontrols.Player, bool>(id) { p =>
+        if !p.accepts_input(scan) { false } else {
+            p.event(scan)
+            true
+        }
+    }
+}
+
+@export("mote_aim")
+pub fn aim(id: u64, x: i32, y: i32) -> bool {
+    std.hot.with_box_mut<motecontrols.Player, bool>(id) { p => p.aim(x, y) }
+}
+
+@export("mote_advance")
+pub fn advance(id: u64, elapsed_ms: i32) -> bool {
+    if elapsed_ms < 0 { return false }
+    std.hot.with_box_mut<motecontrols.Player, bool>(id) { p =>
+        p.advance(elapsed_ms.to_u64())
+        true
+    }
+}
+
+@export("mote_state")
+pub fn state(id: u64, mut out: [u64]) -> bool {
+    if out.len() != 6 { return false }
+    let p = std.hot.box_take<motecontrols.Player>(id)
+    defer std.hot.box_put(id, move p)
+    out[0] = p.state.tick
+    out[1] = p.state.position.x.to_u64()
+    out[2] = p.state.position.y.to_u64()
+    out[3] = p.state.lit
+    out[4] = if p.state.won() { 1 } else { 0 }
+    out[5] = if p.focused { 1 } else { 0 }
+    true
+}
+
+@export("mote_paint")
+pub fn paint(id: u64, mut pixels: [u32]) -> bool {
+    let p = std.hot.box_take<motecontrols.Player>(id)
+    defer std.hot.box_put(id, move p)
+    motescene.paint(p.state, mut pixels)
+}
