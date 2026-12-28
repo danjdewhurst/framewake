@@ -1,0 +1,132 @@
+namespace game
+
+@derive(Copy)
+priv struct Sample { input: Input, after: framewake.Vec2 }
+
+/// The live tick is the cursor. Inputs after it are still available for replay.
+pub struct Session {
+    priv live: Game
+    priv inputs: Vec<Sample>
+    priv spare: Vec<Sample>
+    priv spare_tick: u64 = 0
+}
+
+pub fn Session.new() -> Option<Session> {
+    let .Some(live) = Game.new() else { return .None }
+    .Some(Session {
+        live: move live, inputs: Vec.with_capacity(FINISH), spare: Vec.with_capacity(FINISH)
+    })
+}
+
+pub fn Session.current(s: Session) -> view Game { s.live }
+pub fn Session.end(s: Session) -> u64 { s.inputs.len() }
+
+/// The active flight's control from tick to tick + 1, even after rewinding.
+pub fn Session.input(s: Session, tick: u64) -> Option<Input> {
+    if tick >= s.end() { return .None }
+    .Some(s.inputs[tick].input)
+}
+
+// A branch always has at least one input beyond the fork.
+pub fn Session.has_spare(s: Session) -> bool { s.spare.len() > 0 }
+
+/// Position in the other flight at this boundary. Never hold its final
+/// position beyond the recorded interval. The start is common to both.
+pub fn Session.ghost(s: Session) -> Option<framewake.Vec2> {
+    let tick = s.live.ticks()
+    if !s.has_spare() || tick > s.spare.len() { return .None }
+    if tick == 0 { return .Some(s.live.actor(0)?.position) }
+    .Some(s.spare[tick-1].after)
+}
+
+priv fn restore(inputs: [Sample], turn: u64) -> Option<Game> {
+    if turn > inputs.len() { return .None }
+    let .Some(g) = Game.new() else { return .None }
+    for i in 0..turn {
+        if !g.step(inputs[i].input) { return .None }
+    }
+    .Some(move g)
+}
+
+pub fn Session.seek(mut s: Session, turn: u64) -> bool {
+    let .Some(g) = restore(s.inputs, turn) else { return false }
+    s.live = move g
+    true
+}
+
+/// Each flight remembers where you left it.
+pub fn Session.swap(mut s: Session) -> bool {
+    if !s.has_spare() { return false }
+    let .Some(g) = restore(s.spare, s.spare_tick) else { return false }
+    s.spare_tick = s.live.ticks()
+    std.mem.swap(mut s.inputs, mut s.spare)
+    s.live = move g
+    true
+}
+
+pub fn Session.replay_one(mut s: Session) -> bool {
+    let tick = s.live.ticks()
+    tick < s.end() && s.live.step(s.inputs[tick].input)
+}
+
+/// Reuse matching inputs. Keep the first displaced flight in the other slot.
+pub fn Session.step(mut s: Session, input: Input) -> bool {
+    let tick = s.live.ticks()
+    if s.input(tick) == .Some(input) { return s.replay_one() }
+    let .Some(after) = advance(mut s.live, input) else { return false }
+    if tick < s.end() {
+        if !s.has_spare() {
+            // Leave the original in its own buffer. Only the prefix is
+            // shared by the new flight, even after a long recording.
+            std.mem.swap(mut s.spare, mut s.inputs)
+            s.inputs.items.copy_from_slice(0, s.spare.view_of(), 0, tick)
+            s.spare_tick = tick
+        } else {
+            s.inputs.truncate(tick)
+        }
+    }
+    s.inputs.push(Sample { input, after })
+    true
+}
+
+pub fn Session.demo() -> Option<Session> {
+    let .Some(s) = Session.new() else { return .None }
+    for tick in 0u64..FINISH {
+        if !s.step(game.demo(tick)) { return .None }
+    }
+    .Some(move s)
+}
+
+@derive(std.Json)
+priv struct Flight { firefly: u64, inputs: str }
+
+/// Save the entire active flight, including the future. B holds both buttons.
+pub fn Session.encode(s: Session) -> str {
+    let inputs = ""
+    for sample in s.inputs {
+        let input = sample.input
+        if input.up { inputs.push(if input.down { "B" } else { "U" }) }
+        else { inputs.push(if input.down { "D" } else { "." }) }
+    }
+    std.json.encode(Flight { firefly: 1, inputs: move inputs })
+}
+
+/// Play every input before returning, even when the caller intends to rewind.
+pub fn Session.decode(text: str) -> Option<Session> {
+    if text.len() > 65536 { return .None }
+    let .Ok(f) = try std.json.decode<Flight>(text) else { return .None }
+    if f.firefly != 1 || f.inputs.len() > FINISH { return .None }
+    let .Some(s) = Session.new() else { return .None }
+    let bytes: [u8] = f.inputs
+    for c in bytes {
+        let input = match c {
+            '.' => Input {},
+            'U' => Input { up: true },
+            'D' => Input { down: true },
+            'B' => Input { up: true, down: true },
+            _ => return .None
+        }
+        if !s.step(input) { return .None }
+    }
+    .Some(move s)
+}

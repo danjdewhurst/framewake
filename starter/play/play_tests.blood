@@ -1,0 +1,125 @@
+namespace play
+
+test "a tap survives zero ticks and the clock keeps catch-up debt" {
+    let .Some(flight) = game.Session.new() else { assert false; return }
+    let p = Player.new(move flight, .Live)
+    assert p.due(0) == 0 && p.event(26) && p.event(-26)
+    assert p.due(5) == 0 && p.due(95) == 4
+    for _ in 0..4 { assert p.tick() }
+    assert p.due(0) == 2 && p.tick() && p.tick() && p.due(0) == 0
+    assert p.event(81) && p.event(22) && p.event(-81) && p.tick()
+    assert p.event(82) && p.tick()
+    assert p.flight.encode() == r#"{"firefly":1,"inputs":"U.....DB"}"#
+}
+
+test "focus clears pending input and preserves manual pause" {
+    let .Some(flight) = game.Session.new() else { assert false; return }
+    let p = Player.new(move flight, .Live)
+    assert p.event(82) && p.event(513) && p.stopped() && !p.tick()
+    assert p.event(22) && p.event(19) && p.event(512) && !p.stopped()
+    assert p.due(8000) == 0 && p.tick()
+    assert p.event(19) && p.event(513) && p.event(512) && p.stopped()
+    assert p.due(8000) == 0 && p.event(19) && p.due(8000) == 0
+    assert p.due(17) == 1 && p.tick()
+    assert p.flight.encode() == r#"{"firefly":1,"inputs":".."}"#
+    assert p.event(513) && p.event(514) && p.quit
+}
+
+test "rewind from a loss, branch, swap, clamp at zero and restart" {
+    let .Some(flight) = game.Session.new() else { assert false; return }
+    let p = Player.new(move flight, .Live)
+    assert p.event(27) && !p.stopped()
+    for _ in 0..144 { assert p.tick() }
+    assert p.finished() && !p.tick()
+    let original = p.flight.encode()
+    assert p.event(29) && p.paused && p.flight.current().ticks() == 84
+    assert p.event(19) && p.tick() && !p.flight.has_spare()
+    assert p.event(26) && p.tick() && p.flight.has_spare()
+    assert p.event(27) && p.paused && p.flight.current().ticks() == 85
+    assert p.flight.encode() == original
+    assert p.event(27) && p.flight.current().ticks() == 86
+    assert p.event(29) && p.event(29) && p.flight.current().ticks() == 0
+    assert p.event(21) && !p.paused && !p.flight.has_spare() && p.flight.end() == 0
+}
+
+test "automatic playback ignores steering and stops at the recorded boundary" {
+    provide { std.sys.MemFs } {
+        let .Some(opt) = options(["--demo"]) else { assert false; return }
+        let .Some(p) = prepare(opt) else { assert false; return }
+        assert p.event(22) && p.event(29) && p.event(21)
+        for _ in 0..game.FINISH { assert p.tick() }
+        assert p.finished() && p.flight.current().status() == .Won
+        assert p.flight.current().score() == game.LIGHTS
+        std.sys.write_text("/short", r#"{"firefly":1,"inputs":"U."}"#)?
+        let .Some(replay) = options(["--replay", "/short"]) else { assert false; return }
+        let .Some(q) = prepare(replay) else { assert false; return }
+        assert q.overlay().playback && q.tick() && q.tick() && q.finished() && !q.tick()
+        assert q.event(29) && q.finished()
+    }
+}
+
+test "resume validates future input and tick before opening a window" {
+    assert options(["--demo", "--record", "--png"]) is .None
+    assert options(["--resume", "/a", "-1"]) is .None
+    assert options(["--replay", "/a", "3"]) is .None
+    assert options(["--bogus"]) is .None
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", r#"{"firefly":1,"inputs":".UD"}"#)?
+        let .Some(opt) = options(["--resume", "/a", "--record"]) else { assert false; return }
+        let .Some(p) = prepare(opt) else { assert false; return }
+        assert p.paused && p.flight.current().ticks() == 3 && opt.output == .Record
+        opt.tick = .Some(4)
+        assert prepare(opt) is .None
+        opt.tick = .Some(0)
+        std.sys.write_text("/a", r#"{"firefly":1,"inputs":".U?"}"#)?
+        assert prepare(opt) is .None
+    }
+}
+
+test "audio queue failure and early presentation failure leave the entire flight recordable" {
+    provide { std.sys.MemFs, desktop.Host, std.sys.Stdio.Capture } {
+        let original = r#"{"firefly":1,"inputs":".UD"}"#
+        std.sys.write_text("/a", original)?
+        let .Some(opt) = options(["--resume", "/a", "1", "--record"]) else { assert false; return }
+        let .Some(p) = prepare(opt) else { assert false; return }
+        assert p.paused && p.flight.current().ticks() == 1
+        let clips = scene.clips()
+        let mixer = sound.Mixer.new(clips, 4)
+        let block = Vec.filled<i16>(1600, 0)
+        assert !pump(mut mixer, mut block)
+        assert p.event(19) && p.event(82) && p.tick() && !p.flight.has_spare()
+        assert finish(p, opt.output, 1) == 1
+        assert std.sys.Stdio.Capture.stdout_text()? == "$original\n"
+    }
+}
+
+test "step either side of a collision without replacing the recorded controls" {
+    let .Some(flight) = game.Session.new() else { assert false; return }
+    let p = Player.new(move flight, .Live)
+    for _ in 0..144 { assert p.tick() }
+    let loss = p.flight.encode()
+    assert p.finished() && !p.overlay().boxes && !p.overlay().playback
+    assert p.event(11) && p.overlay().boxes
+    assert p.event(80) && p.stopped() && !p.finished()
+    assert p.flight.current().ticks() == 143 && !p.tick()
+    assert p.event(79) && p.finished() && p.flight.current().ticks() == 144
+    assert p.event(79) && p.flight.current().ticks() == 144
+    assert p.flight.encode() == loss && !p.overlay().spare
+    assert p.event(29) && p.event(19) && p.event(82)
+    for _ in 0..12 { assert p.tick() }
+    assert p.overlay().spare && p.overlay().ghost is .Some
+    assert p.event(27) && p.flight.encode() == loss
+    assert p.event(11) && !p.overlay().boxes && p.stopped()
+}
+
+test "show collision boxes in a still with a validated resume tick" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", r#"{"firefly":1,"inputs":"U."}"#)?
+        let .Some(o) = options(["--resume", "/a", "1", "--boxes", "--png"]) else { assert false; return }
+        let .Some(p) = prepare(o) else { assert false; return }
+        assert p.overlay().boxes && p.overlay().paused && o.output == .Png
+        assert p.flight.current().ticks() == 1 && p.flight.end() == 2
+        assert options(["--boxes", "--boxes"]) is .None
+        assert options(["--boxes", "--png", "--record"]) is .None
+    }
+}

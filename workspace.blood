@@ -3,6 +3,7 @@ Workspace {
     members: [
         "engine", "example", "bench", "crossing", "draw", "sound", "tools",
         "desktop", "player", "studio", "tidewatch", "logbook", "tidewatch-web",
-        "tidewatch-player"
+        "tidewatch-player", "starter/game", "starter/headless", "starter/scene",
+        "starter/play"
     ]
 }

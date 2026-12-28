@@ -4,7 +4,7 @@
 
 Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/blood). Advance the world at 60 ticks per second in a real-time game or once per turn in a puzzle. The display has its own clock. Run on one thread or split movement across workers.
 
-[Studio](#try-framewake-studio) · [Tidewatch](#play-tidewatch) · [Quick start](#quick-start) · [Crossing](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
+[Studio](#try-framewake-studio) · [Firefly](#retry-a-flight-in-firefly) · [Tidewatch](#play-tidewatch) · [Quick start](#quick-start) · [Crossing](#play-crossing-offline) · [Linux](#play-crossing-on-linux) · [Fix a jump](#fix-a-jump) · [Rewind a flight](#rewind-a-flight) · [Engine guide](#engine-guide) · [Tests and benchmarks](#tests-and-benchmarks) · [Roadmap](#roadmap) · [MIT licence](LICENSE)
 
 > **Early development.** The engine API is experimental. The visual editor supports the Crossing platform game. The reusable Blood packages also work without a display.
 
@@ -20,6 +20,18 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 ![The trial clears the first gap while the original falls](docs/studio.png)
 
 [Studio guide](studio/EDITOR.md) · [Build from source](studio/README.md#build) · [Edit a recording from the command line](docs/edits.md)
+
+## Retry a flight in Firefly
+
+Run `blood run headless.main --release` from this checkout. Flying straight hits a thorn. Starting a climb at tick 90 saves the flight. The example restores the original and identifies the first different actor field at boundary 91.
+
+![The retry flies above the cyan ghost of the original at boundary 120](docs/firefly.png)
+
+On Linux with SDL2, run `blood run play.main --release`. Fly straight until you hit the first thorn. Press **H** to show collision boxes, then **Left** to step back one tick. **Right** repeats the collision. Press **Z** to rewind a second and **P** to resume. Steer with **Up** and **Down**. Press **X** to swap flights after a change.
+
+![The firefly just touches the thorn before the fatal step](docs/firefly-boxes.png)
+
+[Play, record and edit Firefly](starter/README.md) · [Game rules](starter/game/game.blood) · [Replay and compare](starter/headless/main.blood)
 
 ## Play Tidewatch
 

@@ -1,0 +1,103 @@
+namespace play
+
+fn pump(mut mixer: sound.Mixer, mut block: [i16]) -> bool needs { desktop.Host } {
+    // Two 800-frame stereo blocks cover about 33 ms at 48 kHz.
+    for _ in 0..2 {
+        if desktop.Host.queued() >= 2*3200 { break }
+        if !mixer.mix(mut block) || desktop.Host.queue(block) != 0 { return false }
+    }
+    true
+}
+
+priv fn tap(key: i32) -> bool needs { desktop.Host } {
+    desktop.Host.key(key) == 1 && desktop.Host.key(-key) == 1
+}
+
+// Use the real SDL queue. In smoke mode the player takes one tick per
+// unpaused frame. Check each cursor before sending the next command.
+priv fn smoke_input(p: Player, frame: u64) -> bool needs { desktop.Host } {
+    let g = p.flight.current()
+    if frame < 144 { return g.ticks() == frame }
+    if frame >= 148 && frame < 154 { return tap(79) } // follow the recording to 90
+    match frame {
+        144 => g.status() == .Lost && tap(80), // Left
+        145 => g.ticks() == 143 && !p.finished() && tap(11) && tap(79),
+        146 => g.status() == .Lost && tap(11) && tap(29), // Z
+        147 => g.ticks() == 84 && p.stopped(),
+        154 => g.ticks() == 90 && tap(19) && desktop.Host.key(26) == 1,
+        174 => g.ticks() == 110 && desktop.Host.key(-26) == 1,
+        184 => g.ticks() == 120 && tap(19) && tap(27), // pause and swap
+        185 => g.ticks() == 90 && p.flight.end() == 144 && tap(27),
+        186 => g.ticks() == 120 && p.paused && p.flight.ghost() is .Some && tap(41),
+        _ => frame < 186
+    }
+}
+
+fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
+    let device = desktop.Host.open(c"Firefly", game.WIDTH, game.HEIGHT)
+    if device < 0 { return 1 }
+    defer desktop.Host.close()
+    let audio = device == 1
+    let clips = scene.clips()
+    let mixer = sound.Mixer.new(clips, 4)
+    let block = Vec.filled<i16>(1600, 0)
+    let pixels = Vec.filled<u32>((game.WIDTH*game.HEIGHT).to_u64(), 0)
+    let previous = desktop.Host.now()
+    let end = 0u64
+    let smoke = p.mode == .Smoke
+    let index = 0u64
+    loop {
+        if smoke {
+            if !smoke_input(p, index) { return 1 }
+            index += 1
+        }
+        loop {
+            let scan = desktop.Host.poll_game()
+            if scan == 0 { break }
+            if !p.event(scan) { return 1 }
+            if p.quit {
+                if smoke {
+                    if index != 187 || p.flight.end() != 120 { return 1 }
+                    for t in 0u64..120 {
+                        if p.flight.input(t) != .Some(game.demo(t)) { return 1 }
+                    }
+                }
+                return 0
+            }
+        }
+        let now = desktop.Host.now()
+        if p.rebase && audio {
+            desktop.Host.clear()
+            mixer = sound.Mixer.new(clips, 4)
+            desktop.Host.pause(if p.stopped() { 1 } else { 0 })
+        }
+        let count = p.due(now - previous)
+        previous = now
+        for _ in 0..count {
+            let score = p.flight.current().score()
+            if !p.tick() { return 1 }
+            let g = p.flight.current()
+            if audio && g.score() > score { let _ = mixer.play(0, 256, 0) }
+            if audio && g.status() == .Lost { let _ = mixer.play(1, 256, 0) }
+            if audio && g.status() == .Won { let _ = mixer.play(2, 256, 0) }
+            if p.finished() { break }
+        }
+        if audio && !p.stopped() && !pump(mut mixer, mut block) {
+            desktop.Host.pause(1)
+            desktop.Host.clear()
+            audio = false
+            std.sys.Stdio.eprintln("Audio queue failed. Continuing without sound.")
+        }
+        if p.redraw {
+            if !scene.paint(p.flight.current(), mut pixels, p.overlay()) ||
+                desktop.Host.present(pixels) != 0 { return 1 }
+            p.redraw = false
+        }
+        // Let the final sound play. Live flights stay open for rewind or restart.
+        if p.playback() && p.finished() {
+            if end == 0 { end = now + 750 }
+            if now >= end { return 0 }
+        }
+        if !smoke { desktop.Host.delay(if p.stopped() || p.finished() { 10 } else { 2 }) }
+    }
+}

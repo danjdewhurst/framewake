@@ -1,0 +1,126 @@
+namespace game
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn record_and_replay(mut s: Session) {
+    for tick in 0u64..FINISH { assert s.step(demo(tick)) }
+    assert !s.step(Input {})
+    assert !s.replay_one()
+}
+
+test "record and follow the full future without allocating" {
+    let .Some(s) = Session.new() else { assert false; return }
+    assert !s.swap() && !s.replay_one() && !s.seek(1)
+    record_and_replay(mut s)
+    assert s.seek(0)
+    record_and_replay(mut s)
+    assert !s.has_spare() && s.current().status() == .Won
+    assert s.current().score() == LIGHTS && s.end() == FINISH
+}
+
+test "the first displaced flight survives later edits and both cursors survive swaps" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let original = s.encode()
+    assert s.seek(89) && s.step(Input {})
+    assert !s.has_spare() && s.end() == FINISH && s.encode() == original
+    assert s.step(Input {}) && s.has_spare() && s.end() == 91
+    assert s.seek(90) && s.step(Input { down: true })
+    let trial = s.encode()
+    assert !s.seek(92) && s.current().ticks() == 91 && s.encode() == trial
+    assert s.swap() && s.current().ticks() == 90 && s.encode() == original
+    assert s.replay_one() && s.replay_one()
+    assert s.swap() && s.current().ticks() == 91 && s.encode() == trial
+    assert s.swap() && s.current().ticks() == 92
+    assert s.seek(FINISH) && s.current().status() == .Won
+}
+
+test "a flight stores both buttons and rejects malformed or unplayable suffixes" {
+    let text = r#"{"firefly":1,"inputs":".UDB"}"#
+    let .Some(s) = Session.decode(text) else { assert false; return }
+    assert s.current().ticks() == 4 && s.seek(3)
+    assert s.step(Input { up: true, down: true }) && !s.has_spare()
+    let .Some(copy) = Session.decode(s.encode()) else { assert false; return }
+    assert copy.encode() == s.encode() && copy.current().ticks() == 4
+    for bad in [
+        r#"{"firefly":2,"inputs":""}"#,
+        r#"{"firefly":1,"inputs":".U?"}"#,
+        r#"{"firefly":1,"inputs":"."}x"#,
+        r#"{"firefly":1,"inputs":"?","inputs":"."}"#,
+        r#"{"firefly":1}"#
+    ] { assert Session.decode(bad) is .None }
+    let inputs = ""
+    for _ in 0u64..144 { inputs.push(".") }
+    let f = Flight { firefly: 1, inputs: move inputs }
+    let .Some(loss) = Session.decode(std.json.encode(f)) else { assert false; return }
+    assert loss.current().status() == .Lost && !loss.step(Input {})
+    assert loss.end() == 144 && !loss.has_spare()
+    f.inputs.push(".")
+    assert Session.decode(std.json.encode(f)) is .None
+}
+
+test "a full flight can resume at the last input but cannot extend past the finish" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let f = std.json.decode<Flight>(s.encode())?
+    f.inputs.push(".")
+    assert Session.decode(std.json.encode(f)) is .None
+    let .Some(copy) = Session.decode(s.encode()) else { assert false; return }
+    assert copy.seek(FINISH-1) && copy.replay_one()
+    assert !copy.replay_one() && !copy.step(Input { up: true })
+    assert copy.current().status() == .Won && copy.encode() == s.encode()
+}
+
+test "input follows the active flight independently of the cursor" {
+    let .Some(s) = Session.new() else { assert false; return }
+    assert s.input(0) is .None
+    let up = Input { up: true }
+    let down = Input { down: true }
+    assert s.step(up) && s.seek(0)
+    assert s.input(0) == .Some(up) && s.input(1) is .None
+    assert s.step(down) && s.input(0) == .Some(down)
+    assert s.swap() && s.input(0) == .Some(up)
+    assert s.current().ticks() == 0
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn take_control(mut s: Session) {
+    assert s.step(Input { up: true })
+    assert s.has_spare() && s.end() == 90
+}
+
+test "the first edit reuses reserved space and leaves the entire original available" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let original = s.encode()
+    assert s.seek(89)
+    take_control(mut s)
+    for t in 0u64..89 { assert s.input(t) == .Some(demo(t)) }
+    assert s.swap() && s.encode() == original && s.current().ticks() == 89
+}
+
+test "the ghost follows the other boundary and disappears beyond its last input" {
+    let .Some(s) = Session.new() else { assert false; return }
+    while s.current().status() == .Playing { assert s.step(Input {}) }
+    let original = s.encode()
+    assert s.end() == 144 && s.ghost() is .None
+    assert s.seek(90)
+    for t in 90u64..146 {
+        assert s.step(demo(t))
+        if t < 144 { assert s.ghost() == .Some(framewake.Vec2 { x: 64, y: 104 }) }
+        else { assert s.ghost() is .None }
+    }
+    assert s.swap() && s.encode() == original && s.current().ticks() == 90
+    assert s.ghost() == .Some(framewake.Vec2 { x: 64, y: 104 })
+    assert s.seek(144) && s.current().status() == .Lost
+    assert s.ghost() == .Some(framewake.Vec2 { x: 64, y: 64 })
+    assert s.seek(0) && s.ghost() == .Some(framewake.Vec2 { x: 64, y: 104 })
+    assert s.swap() && s.current().ticks() == 146 && s.ghost() is .None
+    let .Some(loaded) = Session.decode(s.encode()) else { assert false; return }
+    assert !loaded.has_spare() && loaded.seek(120) && loaded.ghost() is .None
+}
+
+test "the flight file limit includes trailing JSON whitespace" {
+    let text = r#"{"firefly":1,"inputs":"D"}"#
+    while text.len() < 65536 { text.push(" ") }
+    let .Some(s) = Session.decode(text) else { assert false; return }
+    assert s.end() == 1
+    text.push(" ")
+    assert Session.decode(text) is .None
+}

@@ -1,0 +1,39 @@
+namespace scene
+
+// Soft pulses with a 48,000-unit period. Keep effects identical on the two
+// hosts, even when their mixers run on different schedules.
+priv fn pulse(phase: i32) -> i32 {
+    let n = phase%24000
+    let v = n*(24000-n)/144000
+    if phase%48000 < 24000 { v } else { -v }
+}
+
+/// Pickup chirp, thorn impact and a rising flutter. Mono 48 kHz PCM.
+pub fn clips() -> Vec<Vec<i16>> {
+    let bank: Vec<Vec<i16>> = []
+    for length in [9600i32, 14000, 26400] {
+        let samples = Vec.with_capacity<i16>(length.to_u64())
+        let phase = 0i32
+        let seed = 1597i32
+        for i in 0..length {
+            let tail = 1000*(length-i-1)/length
+            let gain = std.num.min(i*8, 1000)*tail/1000
+            let raw = 0i32
+            if length == 9600 {
+                phase += 730+std.num.min(i/3, 840)
+                raw = 7*pulse(phase)+3*pulse(phase*2)
+            } else if length == 14000 {
+                seed = (seed*673+517)%65521
+                phase += 55+tail/4
+                raw = 9*pulse(phase)+4*(seed%2001-1000)
+            } else {
+                phase += 320+i/20+pulse(i*8)/9
+                raw = 6*pulse(phase)+3*pulse(phase*3/2)
+                gain = gain*(700+pulse(i*12)/4)/1000
+            }
+            samples.push((raw*gain/1000*tail/1000).to_i16())
+        }
+        bank.push(move samples)
+    }
+    move bank
+}

@@ -1,0 +1,98 @@
+namespace game
+
+test "opposite buttons cancel and held movement stops at both edges" {
+    for up in [true, false] {
+        let .Some(g) = Game.new() else { assert false; return }
+        let .Some(start) = g.actor(0) else { assert false; return }
+        assert start.kind == .Firefly && start.position == framewake.Vec2 { x: 64, y: 104 }
+        assert g.actor(g.count()) is .None
+        assert g.step(Input { up: true, down: true })
+        assert g.actor(0) == .Some(start)
+        let held = Input { up, down: !up }
+        for _ in 0u64..60 { assert g.step(held) }
+        let .Some(edge) = g.actor(0) else { assert false; return }
+        let y = if up { 0i32 } else { HEIGHT-start.size.y }
+        assert edge.position == framewake.Vec2 { x: 64, y }
+        assert g.step(Input { up: !up, down: up })
+        let .Some(back) = g.actor(0) else { assert false; return }
+        assert back.position.y == (if up { 2 } else { y-2 })
+        assert g.score() == 0
+    }
+}
+
+test "neutral flight takes one light then clips the first lower thorn" {
+    let .Some(g) = Game.new() else { assert false; return }
+    for _ in 0u64..54 { assert g.step(Input {}) }
+    let .Some(light) = g.actor(1) else { assert false; return }
+    assert light.kind == .Light && light.position.x == 75 && g.score() == 0
+    assert g.step(Input {})
+    assert g.actor(1) is .None && g.score() == 1
+    for _ in 55u64..143 { assert g.step(Input {}) }
+    assert g.status() == .Playing && g.ticks() == 143
+    assert g.step(Input {})
+    assert g.status() == .Lost && g.score() == 1
+    assert !g.step(Input { up: true })
+    assert g.ticks() == 144 && g.status() == .Lost
+}
+
+test "a missed light costs a point but leaves the course open" {
+    let .Some(g) = Game.new() else { assert false; return }
+    for tick in 0u64..FINISH {
+        let input = demo(tick)
+        if tick < 10 { input = Input { up: true } }
+        if tick >= 70 && tick < 80 { input = Input { down: true } }
+        assert g.step(input)
+    }
+    assert g.status() == .Won && g.score() == LIGHTS-1
+    assert g.actor(1) is .Some
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn fly_course(mut g: Game) {
+    for tick in 0u64..FINISH { assert g.step(demo(tick)) }
+}
+
+test "the demo uses reserved storage and collects every light" {
+    let .Some(g) = Game.new() else { assert false; return }
+    fly_course(mut g)
+    assert g.status() == .Won && g.score() == LIGHTS
+    assert !g.step(Input { down: true })
+    assert g.ticks() == FINISH
+}
+
+test "recorded input reproduces every actor, score and outcome each tick" {
+    let .Some(original) = Game.new() else { assert false; return }
+    let .Some(replay) = Game.new() else { assert false; return }
+    let inputs: Vec<Input> = []
+    let turns = 0u64
+    let previous = Input {}
+    for tick in 0u64..FINISH {
+        let input = demo(tick)
+        if input != previous { turns += 1 }
+        inputs.push(input)
+        previous = input
+    }
+    assert turns == 22
+    for tick in 0u64..FINISH {
+        assert original.step(demo(tick))
+        assert replay.step(inputs[tick])
+        assert original.ticks() == tick+1 && replay.ticks() == tick+1
+        assert original.status() == replay.status()
+        assert original.score() == replay.score()
+        assert original.count() == replay.count()
+        for i in 0..original.count() { assert original.actor(i) == replay.actor(i) }
+    }
+    assert replay.status() == .Won && replay.score() == LIGHTS
+}
+
+test "descending clear by the end of the tick still hits a thorn on the way" {
+    let .Some(g) = Game.new() else { assert false; return }
+    for tick in 0u64..143 { assert g.step(Input { up: tick < 35 }) }
+    // The thorn starts at the firefly's right edge. At the end of
+    // the tick its tip just touches the firefly's top edge.
+    let .Some(before) = g.actor(0) else { assert false; return }
+    assert before.position.y == 34 && g.status() == .Playing
+    assert g.step(Input { down: true })
+    let .Some(after) = g.actor(0) else { assert false; return }
+    assert after.position.y == 36 && g.status() == .Lost
+}
