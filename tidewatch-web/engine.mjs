@@ -8,6 +8,14 @@ const encoder = new TextEncoder(), decoder = new TextDecoder("utf-8", {fatal: tr
 
 export async function createGame(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
+    // A previous build can play all five solutions and still lack the
+    // editor. Reject that combination before the builder saves a page.
+    for (const name of ["__wasm_call_ctors", "blood_alloc", "tw_title", "tw_route", "tw_open",
+        "tw_replay", "tw_harbour", "tw_paint", "tw_png", "tw_icons", "tw_sound", "tw_defaults",
+        "tw_replace_atlas", "tw_replace_effect", "tw_atlas_png", "tw_effect_wav", "tw_load_pack"]) {
+        if (typeof api[name] !== "function")
+            throw new Error("Rebuild tidewatch.wasm. Missing export " + name)
+    }
     api.__wasm_call_ctors()
     function alloc(bytes) {
         const p = api.blood_alloc(bytes, 16) >>> 0

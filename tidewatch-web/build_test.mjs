@@ -1,18 +1,35 @@
 // Use only new paths. Check that a custom game cannot overwrite its inputs.
 import assert from "node:assert/strict"
 import {spawnSync} from "node:child_process"
-import {existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from "node:fs"
+import {existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync} from "node:fs"
+import {fileURLToPath} from "node:url"
 import {createGame, MAX_PACK_BYTES} from "./engine.mjs"
 import {decode64, encode64, gamePage} from "./page.mjs"
 
 const dir = mkdtempSync("target/tidewatch-build-")
-const game = await createGame(readFileSync("target/tidewatch.wasm"))
+const wasm = readFileSync("target/tidewatch.wasm")
+const game = await createGame(wasm)
 const build = (...args) => {
     const run = spawnSync(process.execPath, ["tidewatch-web/build.mjs", ...args], {timeout: 10000})
     if (run.error) throw run.error
     return run.status
 }
 try {
+    // Simulate a build left over from before the workshop. Rename an
+    // export in a private copy without changing its byte length or type.
+    const stale = Buffer.from(wasm)
+    const offset = stale.indexOf("tw_defaults")
+    assert.ok(offset >= 0)
+    stale.write("xx_defaults", offset)
+    assert.ok(WebAssembly.validate(stale))
+    mkdirSync(dir + "/target")
+    writeFileSync(dir + "/target/tidewatch.wasm", stale)
+    const result = spawnSync(process.execPath, [fileURLToPath(new URL("build.mjs", import.meta.url))],
+        {cwd: dir, encoding: "utf8", timeout: 10000})
+    assert.equal(result.status, 1)
+    assert.match(result.stderr, /tw_defaults/)
+    assert.ok(!existsSync(dir + "/target/tidewatch.html"))
+
     const pack = dir + "/test.twap", output = dir + "/play.html", invalid = dir + "/bad.twap"
     game.replaceEffect(5, game.effectWAV(0))
     const selected = game.pack()
