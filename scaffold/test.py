@@ -239,7 +239,7 @@ class Scaffold(unittest.TestCase):
         if not desktop:
             packages = ["framewake", "draw", "sound"]
             if template == "minimal":
-                packages.extend(["mote", "demo", "motescene", "motecontrols", "moteweb"])
+                packages.extend(["mote", "motetape", "demo", "motescene", "motecontrols", "moteweb"])
             elif template == "windpost":
                 packages.extend(["assets", "windpost", "post", "postscene", "postweb"])
             else:
@@ -310,8 +310,24 @@ class Scaffold(unittest.TestCase):
 
     def verify_mote(self, project, env, desktop):
         demo = ["blood", "run", "demo.main", "--release"]
+
+        def evidence(*args):
+            return subprocess.check_output([*demo, "--", *args], cwd=project, env=env, timeout=180)
+
         report = b"All lamps lit at tick 124. Replay from tick 120 matched the final state.\n"
         self.assertEqual(subprocess.check_output(demo, cwd=project, env=env, timeout=180), report)
+        saved = project / "target/original.mote"
+        recording = evidence("--record")
+        saved.write_bytes(recording)
+        self.assertTrue(json.loads(evidence("--compare", saved))["equal"])
+        broken = project / "target/truncated.mote"
+        broken.write_bytes(recording[:-1])
+        result = subprocess.run([*demo, "--", "--compare", broken], cwd=project, env=env,
+                                timeout=180, capture_output=True)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(b"invalid .mote recording", result.stderr)
+        self.assertFalse(result.stdout)
+
         rule = project / "game/game.blood"
         original = rule.read_bytes()
         if desktop and supports_sdl():
@@ -324,6 +340,8 @@ class Scaffold(unittest.TestCase):
             dummy = {**env, "SDL_VIDEODRIVER": "dummy", "SDL_AUDIODRIVER": "dummy"}
             output = subprocess.check_output(smoke, cwd=project, env=dummy, timeout=180)
             self.assertEqual(output, b"All lamps lit at tick 126.\n")
+            played = subprocess.check_output([*smoke, "--record"], cwd=project, env=dummy, timeout=180)
+            self.assertEqual(played, evidence("--record"))
 
         # Follow the README exercise in the generated copy.
         moved = original.replace(b"x: 280", b"x: 284")
@@ -331,9 +349,29 @@ class Scaffold(unittest.TestCase):
         result = subprocess.run(demo, cwd=project, env=env, timeout=180, capture_output=True)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertFalse(result.stdout)
+        won = {"tick": 124, "x": 272, "y": 48, "lit": 7, "won": True}
+        missed = {**won, "lit": 3, "won": False}
+        comparison = json.loads(evidence("--compare", saved))
+        self.assertEqual(comparison, {
+            "equal": False, "original_end": 124, "replay_end": 124,
+            "original": won, "replay": missed, "compared_from": 0, "compared_through": 124,
+            "unmatched_original": 0, "unmatched_replay": 0,
+            "first": 124, "field": "lit", "last": 124, "count": 1,
+        })
+        before = json.loads(evidence("--inspect", saved, "123"))
+        self.assertEqual(before["original"], before["replay"])
+        self.assertEqual(before["input"], {"left": False, "right": True, "up": False, "down": False})
+        self.assertEqual(before["replay_input"], before["input"])
+        self.assertEqual(json.loads(evidence("--inspect", saved, "124")), {
+            "boundary": 124, "original": won, "replay": missed, "input": None, "replay_input": None,
+        })
+
         rule.write_bytes(moved.replace(b"DEMO_TICKS: u64 = 124", b"DEMO_TICKS: u64 = 126"))
         self.assertEqual(subprocess.check_output(demo, cwd=project, env=env, timeout=180),
                          report.replace(b"124", b"126"))
+        # Extending the demo must not add two inputs to the saved run.
+        self.assertEqual(json.loads(evidence("--compare", saved)), comparison)
+        self.assertEqual(saved.read_bytes(), recording)
         test = project / "headless/main_tests.blood"
         test.write_bytes(test.read_bytes().replace(b"124", b"126").replace(b"x: 272", b"x: 276"))
         subprocess.run(["blood", "test", "--engine", "native", "-k", "demo."],
