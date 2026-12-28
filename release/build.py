@@ -43,7 +43,7 @@ def check_glibc(binary):
 def build_linux(package, compiler, commit):
     package.mkdir()
     cc = str(Path("release/cc").resolve())
-    env = dict(os.environ, BLOOD_CC=cc, BLOOD_RELEASE_CC=cc, BLOOD_DIRECT_LD="0")
+    env = dict(os.environ, BLOOD_CPU="generic", BLOOD_CC=cc, BLOOD_RELEASE_CC=cc, BLOOD_DIRECT_LD="0")
     for name, entry in PROGRAMS.items():
         binary = package.parent / name
         run("blood", "build", entry, "--release", "-o", binary, env=env)
@@ -100,8 +100,14 @@ def main():
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         parser.error("build on Linux x86-64")
 
+    # Resolve caller-relative tools and scratch space before entering the archive.
+    os.environ["PATH"] = os.pathsep.join(map(os.path.abspath, os.get_exec_path()))
+    if os.getenv("TMPDIR"):
+        os.environ["TMPDIR"] = os.path.abspath(os.environ["TMPDIR"])
     os.chdir(ROOT)
-    os.environ.update(LC_ALL="C", BLOOD_OFFLINE="1", BLOOD_CPU="generic", GIT_NO_LAZY_FETCH="1")
+    os.environ.update(LC_ALL="C", BLOOD_OFFLINE="1", GIT_NO_LAZY_FETCH="1")
+    # The generic native CPU flag also changes Blood's WebAssembly code generation.
+    os.environ.pop("BLOOD_CPU", None)
     for tool in ("git", "tar", "blood", "clang", "wasm-ld", "node", "strip", "readelf"):
         if not shutil.which(tool):
             parser.error(f"missing tool: {tool}")

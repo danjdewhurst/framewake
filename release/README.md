@@ -18,7 +18,8 @@ python3 release/build.py target/downloads
 ```
 
 The builder prints the commit and unpacks a local Git archive in temporary
-storage. It sets `BLOOD_OFFLINE=1` and `BLOOD_CPU=generic`. Both WebAssembly
+storage. It sets `BLOOD_OFFLINE=1` and uses `BLOOD_CPU=generic` for Linux only.
+WebAssembly uses Blood's default target settings. Both WebAssembly
 modules and all four native programs use release mode. The native Clang
 wrapper disables packed relative relocations because they require a newer
 loader than glibc 2.34. The builder checks the stripped binaries' glibc
@@ -41,6 +42,8 @@ release/verify.sh target/downloads
 
 The check covers destination refusal, the file lists and checksums, notices,
 documentation, embedded WebAssembly, CLI smoke tests and regenerated samples.
+It rebuilds all three HTML files from their embedded modules and compares
+each complete page, including its startup code, styles and licence text.
 Both players run with dummy SDL video and audio. No display is needed.
 The checksums detect changes against a trusted copy of the manifest.
 They cannot establish who built a download.
@@ -51,6 +54,9 @@ use the commit time. A different linker, compiler or compression library
 can change the output.
 
 ```sh
-python3 release/build.py target/repeat
-diff -r target/downloads target/repeat
+release/test.sh
 ```
+
+This test builds twice with different temporary paths and permissions.
+It also disables a page's startup script in a temporary copy and updates
+the checksums. Verification must still reject that page.

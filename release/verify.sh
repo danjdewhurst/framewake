@@ -2,7 +2,10 @@
 # Run only against trusted local output. This executes the packaged programs.
 set -euo pipefail
 [[ $# == 1 ]] || { echo "usage: $0 DIRECTORY" >&2; exit 1; }
-out=$(realpath -e "$1")
+out=$(realpath -e -- "$1")
+PATH=$(python3 -c 'import os; print(os.pathsep.join(map(os.path.abspath, os.get_exec_path())))')
+TMPDIR=$(realpath -e -- "${TMPDIR:-/tmp}")
+export TMPDIR
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -40,20 +43,25 @@ for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
     cmp "$blood/$file" "$pkg/blood/$file"
 done
 
-# Run the modules embedded in the delivered pages against the native samples.
-node --input-type=module - "$out" "$pkg" <<'JS'
+# Rebuild with the packaged modules. Check startup scripts, styles and notices too.
+mkdir -p "$tmp/site/target"
+git archive "$commit" LICENSE studio tidewatch-web | tar -x -C "$tmp/site"
+node --input-type=module - "$out" "$pkg" "$tmp/site/target" <<'JS'
 import assert from "node:assert/strict"
-import {readFileSync} from "node:fs"
+import {readFileSync, writeFileSync} from "node:fs"
 import {createEngine} from "./studio/engine.mjs"
 import {createGame} from "./tidewatch-web/engine.mjs"
 
-const [out, pkg] = process.argv.slice(2)
+const [out, pkg, target] = process.argv.slice(2)
 const harbour = JSON.parse(readFileSync(pkg + "/harbour.json"))
 for (const name of ["crossing", "framewake", "tidewatch"]) {
     const html = readFileSync(out + "/" + name + ".html", "utf8")
     assert(html.includes("Blood 0.0.25"))
     const data = id => Buffer.from(html.match(new RegExp('id="' + id + '">([^<]+)</script>'))[1], "base64")
     const wasm = data(name === "framewake" ? "wasm" : "module")
+    if (name !== "crossing") {
+        writeFileSync(target + (name === "framewake" ? "/studio.wasm" : "/tidewatch.wasm"), wasm)
+    }
     if (name === "tidewatch") {
         const game = await createGame(wasm)
         assert.deepEqual(Buffer.from(game.pack()), readFileSync(pkg + "/default.twap"))
@@ -64,6 +72,14 @@ for (const name of ["crossing", "framewake", "tidewatch"]) {
     }
 }
 JS
+(
+    cd "$tmp/site"
+    node studio/build.mjs
+    node tidewatch-web/build.mjs
+    for page in framewake.html crossing.html tidewatch.html; do
+        cmp "target/$page" "$out/$page"
+    done
+)
 
 tools/smoke.sh "$pkg/wake"
 logbook/smoke.sh "$pkg/logbook"
