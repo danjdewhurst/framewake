@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 450">
+  <defs>
+    <pattern id="grid" width="96" height="48" patternUnits="userSpaceOnUse">
+      <path d="M0 0 96 48M0 48 96 0" stroke="#30405e" fill="none"/>
+    </pattern>
+    <radialGradient id="fade"><stop offset=".45" stop-color="white"/><stop offset="1" stop-color="white" stop-opacity="0"/></radialGradient>
+    <mask id="edge"><rect width="720" height="450" fill="url(#fade)"/></mask>
+    <g id="cube" stroke="#ff7266" stroke-width="3.5" stroke-linejoin="round" fill="#151622">
+      <path d="M0 -72 63 -36V36L0 72 -63 36V-36Z"/>
+      <path d="M-63 -36 0 0 63 -36M0 0V72" fill="none"/>
+    </g>
+  </defs>
+  <rect width="720" height="450" fill="url(#grid)" mask="url(#edge)"/>
+  <use href="#cube" transform="translate(164 330) scale(.64)" opacity=".15"/>
+  <use href="#cube" transform="translate(216 304) scale(.74)" opacity=".28"/>
+  <use href="#cube" transform="translate(273 275) scale(.84)" opacity=".45"/>
+  <use href="#cube" transform="translate(335 244) scale(.94)" opacity=".62"/>
+  <use href="#cube" transform="translate(403 210) scale(1.04)" opacity=".83"/>
+  <use href="#cube" transform="translate(477 173) scale(1.14)"/>
+  <g transform="translate(555 134) scale(1.24)">
+  <path d="M0 -72 63 -36 0 0 -63 -36Z" fill="#ffa58a"/>
+  <path d="M-63 -36 0 0V72L-63 36Z" fill="#ff665c"/>
+  <path d="M63 -36 0 0V72L63 36Z" fill="#bd3244"/>
+  </g>
+</svg>
