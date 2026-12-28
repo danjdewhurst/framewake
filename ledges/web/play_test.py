@@ -8,15 +8,22 @@ import sys
 from playwright.sync_api import expect, sync_playwright
 
 
+def next_download(page):
+    # Chrome can drop the 11th download in a one-second burst even when
+    # every anchor was clicked. Pace only the synthetic input in this test.
+    page.wait_for_timeout(120)
+    return page.expect_download()
+
+
 def exported(page, width, press, native):
-    with page.expect_download() as event:
+    with next_download(page) as event:
         page.locator("#save").click()
     download = event.value
     assert download.suggested_filename == f"ledges-{width}-{press}.json"
     expected = check_output([native, "--json", str(width), str(press)], timeout=5)
     assert download.path().read_bytes() == expected
 
-    with page.expect_download() as event:
+    with next_download(page) as event:
         page.get_by_role("button", name="Save map for trial B").click()
     download = event.value
     assert download.suggested_filename == f"ledges-{width}.fwtm"
@@ -26,7 +33,7 @@ def exported(page, width, press, native):
 
 def recording(page, side, name, *, grace=0, buffer=0, touch=False):
     button = page.get_by_role("button", name=f"Save {side} as a movement recording")
-    with page.expect_download() as event:
+    with next_download(page) as event:
         if touch:
             button.tap()
         else:
@@ -187,7 +194,7 @@ def retry(page, native):
         picker.value.set_files({"name": name, "mimeType": "application/json", "buffer": data})
 
     def saved(name):
-        with page.expect_download() as event:
+        with next_download(page) as event:
             find("#save").click()
         assert event.value.suggested_filename == name
         return event.value.path()
