@@ -177,20 +177,12 @@ pub fn Controller.trace_with_ledges(c: Controller, position: Vec2, size: Vec2,
 /// Resolve once with diagnostics against the terrain used for the previous contacts.
 pub fn Controller.trace_tiles(c: Controller, position: Vec2, size: Vec2, map: TileMap,
                               rules: Movement, buttons: Buttons) -> Option<MovementTrace> {
-    let request = c.request(rules, buttons)?
-    let motion = map.motion(position, size, request.velocity)?
-    .Some(c.describe(request, motion, rules, buttons))
+    trace_tile_step(c, position, size, map, rules, buttons, [])
 }
-// A movement run never changes the map, rules or size. The previous
-// request is available only if the last step left the position unchanged.
-// Share collision work even when timers or equivalent buttons differ.
-priv fn continue_tile_run(pose: MovementPose, map: TileMap, size: Vec2, rules: Movement,
-                          buttons: Buttons, stationary_request: Option<Vec2>) -> Option<MovementTrace> {
-    let request = pose.control.request(rules, buttons)?
-    let motion = if stationary_request == .Some(request.velocity) {
-        pose.control.motion
-    } else {
-        tile_sweep(map, pose.at, size, request.velocity, false)?
-    }
-    .Some(pose.control.describe(request, motion, rules, buttons))
+
+priv fn trace_tile_step(c: Controller, position: Vec2, size: Vec2, map: TileMap, rules: Movement,
+                        buttons: Buttons, counts: [TileCount]) -> Option<MovementTrace> {
+    let request = c.request(rules, buttons)?
+    let motion = tile_sweep(map, position, size, request.velocity, counts)?
+    .Some(c.describe(request, motion, rules, buttons))
 }

@@ -186,7 +186,7 @@ test "movement recording retains a maximum pending count and decrements while st
     }
 }
 test "movement recording matches checked tile sweeps across stops, ledges and landings" {
-    let .Some(map) = TileMap.new(12, 8, xy(2, 2), xy(-12, -8), 0) else { assert false; return }
+    let .Some(map) = TileMap.new(12, 24, xy(2, 2), xy(-12, -8), 0) else { assert false; return }
     for x in 0i32..12 {
         assert map.set(xy(x, 7), Tile { solid: true })
         if x >= 3 && x <= 8 { assert map.set(xy(x, 5), Tile { ledge: true }) }
@@ -211,5 +211,30 @@ test "movement recording matches checked tile sweeps across stops, ledges and la
         controller = step.next
         at = at.plus(controller.motion.velocity)
         assert run.poses()[i + 1] == MovementPose { at, control: controller }
+    }
+}
+test "movement recordings handle alternating saturated requests on the widest map" {
+    let start = xy(std.i32.MIN, -1)
+    let size = xy(65536, 1)
+    let .Some(map) = TileMap.new(65536, 1, xy(1, 1), xy(std.i32.MIN, 0), 0)
+        else { assert false; return }
+    assert map.set(xy(65535, 0), Tile { solid: true })
+    let rules = Movement { speed: 1, gravity: 1, jump_speed: 1 }
+    let keys = Vec.filled(128, Buttons {})
+    for i in 0u64..keys.len() { keys[i].left = i % 2 == 0 }
+    let .Some(saved) = MovementRecording.record(map, start, size, rules, keys) else { assert false; return }
+    let .Verified { recording } = MovementRecording.verify(saved.serialize()) else { assert false; return }
+    assert recording.run() == saved.run()
+    let poses = recording.run().poses()
+    for p in poses { assert p.at == start && p.control.motion.grounded && p.control.motion.velocity == Vec2 {} }
+    // The same long sweep in opposite directions must find the nearest blocker.
+    let counts = count_tiles(map)
+    let unit = xy(1, 1)
+    let far = xy(std.i32.MIN + 65536, 0)
+    let left = xy(std.i32.MIN, 0)
+    for p in [far, left] {
+        for v in [xy(-65536, 0), xy(65536, 0)] {
+            assert tile_sweep(map, p, unit, v, counts) == map.motion(p, unit, v)
+        }
     }
 }

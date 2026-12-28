@@ -92,8 +92,41 @@ priv fn TileAxis.cells(a: TileAxis, lo: i64, hi: i64) -> CellRange {
     }
 }
 
-priv fn TileMap.blocked(m: TileMap, xs: CellRange, ys: CellRange, ledges: bool) -> bool {
-    if xs.lo == xs.hi { return false }
+// A summed-area table bounds the work for broad bodies and long sweeps.
+// Two counts distinguish solids from surfaces that also catch a fall.
+// The zero border keeps empty rectangles and map edges on the same path.
+@derive(Copy)
+priv struct TileCount { solid: u32 = 0, either: u32 = 0 }
+
+priv fn count_tiles(m: TileMap) -> Vec<TileCount> {
+    let stride = m.width.to_u64() + 1
+    let counts = Vec.filled(stride * (m.height.to_u64() + 1), TileCount {})
+    for y in 0u64..m.height.to_u64() {
+        let row = TileCount {}
+        for x in 0u64..m.width.to_u64() {
+            let tile = m.tiles[y * m.width.to_u64() + x]
+            if tile.solid { row.solid += 1 }
+            if tile.solid || tile.ledge { row.either += 1 }
+            let i = y * stride + x + 1
+            let above = counts[i]
+            counts[i + stride] = TileCount { solid: above.solid + row.solid, either: above.either + row.either }
+        }
+    }
+    move counts
+}
+
+priv fn TileMap.blocked(m: TileMap, xs: CellRange, ys: CellRange,
+                         ledges: bool, counts: [TileCount]) -> bool {
+    if xs.lo == xs.hi || ys.lo == ys.hi { return false }
+    if counts.len > 0 {
+        let stride = m.width.to_i64() + 1
+        let a = counts[(ys.lo * stride + xs.lo).to_u64()]
+        let b = counts[(ys.lo * stride + xs.hi).to_u64()]
+        let c = counts[(ys.hi * stride + xs.lo).to_u64()]
+        let d = counts[(ys.hi * stride + xs.hi).to_u64()]
+        if ledges { return a.either + d.either != b.either + c.either }
+        return a.solid + d.solid != b.solid + c.solid
+    }
     for y in ys.lo..ys.hi {
         let row = y * m.width.to_i64()
         for x in xs.lo..xs.hi {
@@ -107,16 +140,35 @@ priv fn TileMap.blocked(m: TileMap, xs: CellRange, ys: CellRange, ledges: bool) 
 // The starting box is clear. Scan only the strip crossed by its leading
 // edge, nearest first. A ledge only blocks a downward crossing of its top.
 priv fn TileMap.clip(m: TileMap, axis: TileAxis, horizontal: bool, cross: CellRange,
-                     lo: i64, hi: i64, delta: i64) -> i64 {
+                     lo: i64, hi: i64, delta: i64, counts: [TileCount]) -> i64 {
     if delta == 0 || cross.lo == cross.hi { return delta }
     let forward = delta > 0
     let path = if forward { axis.cells(hi, hi + delta) } else { axis.cells(lo + delta, lo) }
+    if counts.len > 0 {
+        // A partial first cell already overlaps the clear starting box.
+        // Its top is behind the leading edge, so it cannot catch a fall.
+        let ledges = !horizontal && forward
+        if ledges && path.lo < path.hi && axis.origin + path.lo * axis.step < hi {
+            path.lo += 1
+        }
+        // Discard empty halves, always examining the nearer half first.
+        while path.hi - path.lo > 1 {
+            let mid = (path.lo + path.hi) / 2
+            let near = if forward { CellRange { lo: path.lo, hi: mid } }
+                       else { CellRange { lo: mid, hi: path.hi } }
+            let hit = if horizontal { m.blocked(near, cross, false, counts) }
+                      else { m.blocked(cross, near, ledges, counts) }
+            if hit { path = near }
+            else if forward { path.lo = mid }
+            else { path.hi = mid }
+        }
+    }
     for i in 0i64..(path.hi - path.lo) {
         let at = if forward { path.lo + i } else { path.hi - 1 - i }
         let slice = CellRange { lo: at, hi: at + 1 }
         let edge = axis.origin + at * axis.step
-        let hit = if horizontal { m.blocked(slice, cross, false) }
-                  else { m.blocked(cross, slice, forward && edge >= hi) }
+        let hit = if horizontal { m.blocked(slice, cross, false, counts) }
+                  else { m.blocked(cross, slice, forward && edge >= hi, counts) }
         if hit {
             return if forward { edge - hi } else { edge + axis.step - lo }
         }
@@ -127,13 +179,11 @@ priv fn TileMap.clip(m: TileMap, axis: TileAxis, horizontal: bool, cross: CellRa
 /// Same X-then-Y sweep and contacts as platform_motion_with_ledges with
 /// one Solid or Ledge per blocking cell. Space outside the map is open.
 pub fn TileMap.motion(m: TileMap, position: Vec2, size: Vec2, requested: Vec2) -> Option<PlatformMotion> {
-    tile_sweep(m, position, size, requested, true)
+    tile_sweep(m, position, size, requested, [])
 }
 
-// Only the movement writer may skip the overlap test. Its spawn passed
-// validation and every prior step ended clear on the same static map.
 priv fn tile_sweep(m: TileMap, position: Vec2, size: Vec2, requested: Vec2,
-                   check_overlap: bool) -> Option<PlatformMotion> {
+                   counts: [TileCount]) -> Option<PlatformMotion> {
     if size.x <= 0 || size.y <= 0 { return .None }
     let x = TileAxis { origin: m.offset.x.to_i64(), step: m.spacing.x.to_i64(), count: m.width.to_i64() }
     let y = TileAxis { origin: m.offset.y.to_i64(), step: m.spacing.y.to_i64(), count: m.height.to_i64() }
@@ -142,12 +192,12 @@ priv fn tile_sweep(m: TileMap, position: Vec2, size: Vec2, requested: Vec2,
     let right = left + size.x.to_i64()
     let bottom = top + size.y.to_i64()
     let start_rows = y.cells(top, bottom)
-    if check_overlap && m.blocked(x.cells(left, right), start_rows, false) { return .None }
+    if m.blocked(x.cells(left, right), start_rows, false, counts) { return .None }
 
     let target = position.plus(requested)
-    let dx = m.clip(x, true, start_rows, left, right, target.x.to_i64() - left)
+    let dx = m.clip(x, true, start_rows, left, right, target.x.to_i64() - left, counts)
     let cols = x.cells(left + dx, right + dx)
-    let dy = m.clip(y, false, cols, top, bottom, target.y.to_i64() - top)
+    let dy = m.clip(y, false, cols, top, bottom, target.y.to_i64() - top, counts)
     let rows = y.cells(top + dy, bottom + dy)
 
     // Probe one world unit beyond each face. Exclude the corners.
@@ -156,9 +206,9 @@ priv fn tile_sweep(m: TileMap, position: Vec2, size: Vec2, requested: Vec2,
     let on_top = requested.y >= 0 && y.origin + feet.lo * y.step == bottom + dy
     .Some(PlatformMotion {
         velocity: Vec2 { x: dx.to_i32(), y: dy.to_i32() }
-        grounded: m.blocked(cols, feet, on_top)
-        ceiling: m.blocked(cols, y.cells(top + dy - 1, top + dy), false)
-        wall: m.blocked(x.cells(left + dx - 1, left + dx), rows, false) ||
-              m.blocked(x.cells(right + dx, right + dx + 1), rows, false)
+        grounded: m.blocked(cols, feet, on_top, counts)
+        ceiling: m.blocked(cols, y.cells(top + dy - 1, top + dy), false, counts)
+        wall: m.blocked(x.cells(left + dx - 1, left + dx), rows, false, counts) ||
+              m.blocked(x.cells(right + dx, right + dx + 1), rows, false, counts)
     })
 }

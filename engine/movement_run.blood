@@ -34,6 +34,7 @@ priv struct MovementWriter {
     size: Vec2
     rules: Movement
     run: MovementRun
+    counts: Vec<TileCount>
 }
 
 priv fn start_movement_run(map: TileMap, start: Vec2, size: Vec2, rules: Movement,
@@ -48,7 +49,14 @@ priv fn start_movement_run(map: TileMap, start: Vec2, size: Vec2, rules: Movemen
         traces: Vec.with_capacity(ticks)
     }
     run.poses.push(MovementPose { at: start, control })
-    .Some(MovementWriter { world: move world, runner, size, rules, run: move run })
+    // Keep direct sweeps for short runs and small maps. Otherwise reserve
+    // one table for the entire run, which never edits the terrain.
+    let counts: Vec<TileCount> = if ticks >= 64 && map.columns() * map.rows() > 256 {
+        count_tiles(map)
+    } else { [] }
+    .Some(MovementWriter {
+        world: move world, runner, size, rules, run: move run, counts: move counts
+    })
 }
 
 priv fn advance_movement_run(mut w: MovementWriter, map: TileMap,
@@ -56,10 +64,7 @@ priv fn advance_movement_run(mut w: MovementWriter, map: TileMap,
     let i = w.run.inputs.len()
     let current = w.run.poses[i]
     let at = current.at
-    let previous: Option<Vec2> = if i > 0 && w.run.poses[i - 1].at == at {
-        .Some(w.run.traces[i - 1].requested)
-    } else { .None }
-    let trace = continue_tile_run(current, map, w.size, w.rules, buttons, previous)?
+    let trace = trace_tile_step(current.control, at, w.size, map, w.rules, buttons, w.counts)?
     let next = trace.next
     let jump: JumpSource = if !next.jumped { .None } else if buttons.jump { .Press } else { .Buffer }
     if trace.jump != jump { return .None }

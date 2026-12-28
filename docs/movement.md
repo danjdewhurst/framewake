@@ -117,8 +117,11 @@ with the same terrain and inputs. It returns a separate recording.
 
 Verification checks the entire encoding before simulation. It stops
 replaying at the first different pose. The displayed traces describe the
-current build. Use these operations outside the game tick. Long routes and
-large moving bodies can require many tile checks even in a small file.
+current build. Use these operations outside the game tick. For runs of 64 or more ticks
+on maps larger than 256 cells, the engine reserves a table of solid and
+one-way surface counts. This bounds the work of checking wide bodies
+and long sweeps. The table uses `8 × (columns + 1) × (rows + 1)` bytes,
+at most 1,048,592 bytes in addition to the run. It stays out of the file.
 
 ## Jump through a ledge
 
