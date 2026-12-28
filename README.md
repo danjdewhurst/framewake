@@ -10,14 +10,14 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 
 ## Try Framewake Studio
 
-[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.16.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
+[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.17.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
 
 1. Turn on **Ghost** to see the two actors together. Choose **Left platform** to see the first unsupported pose.
 2. Choose **Position Y differs**. Switch between **Original** and **Trial** at boundary 30. The trial has started moving up.
 3. In **Trial**, set **Jump grace** to 0. Both attempts now fall. Undo to restore the successful jump.
 4. Choose **Jump pressed**, then **Take control**. The game waits at boundary 29. Press Space to jump, then hold Right to cross the gap. **Discard** returns to the recording. **Keep trial** replaces only the trial.
 
-In the current source, choose **Jump pressed** and switch between runs. The inspector shows why the same press at tick 29 fails in **Original** and works in **Trial**. It also shows the position after that tick.
+Choose **Jump pressed** and switch between runs. The inspector shows why the same press at tick 29 fails in **Original** and works in **Trial**. It also shows the position after that tick.
 
 ![The trial clears the first gap while the original falls](docs/studio.png)
 
@@ -25,7 +25,7 @@ In the current source, choose **Jump pressed** and switch between runs. The insp
 
 ## Repair a route in Windpost
 
-[Download Windpost](https://github.com/danjdewhurst/framewake/releases/download/v0.16.0/windpost.html) and open the workshop offline. The courier falls before the first jump. Paint grass in the marked cell. The same buttons now deliver the letter and collect all six stamps.
+[Download Windpost](https://github.com/danjdewhurst/framewake/releases/download/v0.17.0/windpost.html) and open the workshop offline. The courier falls before the first jump. Paint grass in the marked cell. The same buttons now deliver the letter and collect all six stamps.
 
 Choose **First difference** to see the courier lose support at boundary 47. At boundary 58 the cyan ghost of the original is falling. The trial is still rising. Undo the tile and choose **Inputs → Move jump to 49** to repair the recording instead.
 
@@ -33,11 +33,11 @@ Choose **First difference** to see the courier lose support at boundary 47. At b
 
 [Workshop guide](windpost/web/README.md) · [Touch layout](docs/windpost-touch.png) · [Linux player](windpost/player/README.md) · [Command-line tools](windpost/README.md)
 
-In the current source, start from the original demo and choose **Rules → Set grace to 5**. [Inspect tick 51](windpost/web/README.md#inspect-a-jump) to see why the same press now works. **Save → Route** keeps the map, movement rules and full recording together. [Replay the file](windpost/route.md) with the command-line tool or the Linux player.
+Start from the original demo and choose **Rules → Set grace to 5**. [Inspect tick 51](windpost/web/README.md#inspect-a-jump) to see why the same press now works. **Save → Route** keeps the map, movement rules and full recording together. [Replay the file](windpost/route.md) with the command-line tool or the Linux player.
 
 ## Retry a flight in Firefly
 
-[Download Firefly](https://github.com/danjdewhurst/framewake/releases/download/v0.16.0/firefly.html) and open it offline. Choose **Play** and fly straight until you hit a thorn. Choose **Rewind**, drag to tick 90 and choose **Fly**. Hold **Up** for about a third of a second. The cyan ghost shows your first flight. Pause and choose **Swap** to return to it.
+[Download Firefly](https://github.com/danjdewhurst/framewake/releases/download/v0.17.0/firefly.html) and open it offline. Choose **Play** and fly straight until you hit a thorn. Choose **Rewind**, drag to tick 90 and choose **Fly**. Hold **Up** for about a third of a second. The cyan ghost shows your first flight. Pause and choose **Swap** to return to it.
 
 Run `./firefly` in the [Linux package](release/linux.md#firefly) or `blood run headless.main --release` from source. The example compares both routes and identifies the first different actor field at boundary 91.
 
@@ -53,7 +53,7 @@ On Linux with SDL2, run `blood run play.main --release`. Fly straight until you 
 
 ## Play Tidewatch
 
-[Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.16.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.
+[Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.17.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.
 
 ![The first district of Tidewatch](docs/tidewatch.png)
 
@@ -85,7 +85,7 @@ Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The e
 
 ### Start your own game
 
-Download the [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.16.0/framewake-linux-x86_64.tar.gz), extract it and run `./framewake new ../my-game` from the extracted folder. Choose an unused name under an existing directory.
+Download the [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.17.0/framewake-linux-x86_64.tar.gz), extract it and run `./framewake new ../my-game` from the extracted folder. Choose an unused name under an existing directory.
 
 To build the [project generator](scaffold/README.md) from source, use Python 3.9 or later and run these commands from the repository root.
 
@@ -115,7 +115,7 @@ To share an offline browser game, add LLVM's `wasm-ld` and Node.js. Follow the [
 
 ## Play Crossing offline
 
-Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.16.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
+Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.17.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
 
 ![Crossing in the browser](docs/web-player.png)
 
@@ -123,7 +123,7 @@ Download [the standalone game](https://github.com/danjdewhurst/framewake/release
 
 ## Play Crossing on Linux
 
-The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.16.0/framewake-linux-x86_64.tar.gz) includes all four players, command-line tools, a project generator and example recordings. It needs Linux x86-64 and glibc 2.34 or later. The players also need SDL2 2.0.18 or later in the 2.x series. Build the [Crossing player](player/README.md) from source with these commands.
+The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.17.0/framewake-linux-x86_64.tar.gz) includes all four players, command-line tools, a project generator and example recordings. Compare the [two Windpost routes](release/linux.md) to see how changing one rule affects the same jump. It needs Linux x86-64 and glibc 2.34 or later. The players also need SDL2 2.0.18 or later in the 2.x series. Build the [Crossing player](player/README.md) from source with these commands.
 
 ```sh
 mkdir -p target
