@@ -1,0 +1,37 @@
+namespace coordinates
+
+priv const SCALE: f64 = 36000.0
+priv const LIMIT: i64 = 1800000000
+
+priv fn bounded(m: f64) -> bool {
+    m.is_finite() && m.abs() <= 50000.0
+}
+
+priv fn position(units: i64) -> Option<i32> {
+    if units < -LIMIT || units > LIMIT { return .None }
+    .Some(units.to_i32())
+}
+
+// Reject before scaling. Round the binary64 product, ties away from zero.
+priv fn quantize(m: f64) -> Option<i32> {
+    if !bounded(m) { return .None }
+    position((m * SCALE).round().to_i64())
+}
+
+// Compare one world axis and a camera origin in metres. Widen before
+// subtracting, since the span between valid endpoints exceeds i32.
+@export("coordinates_axis")
+pub fn axis(m: f64, eye: f64, mut out: [f64]) -> bool {
+    if out.len() != 7 { return false }
+    let .Some(p) = quantize(m) else { return false }
+    let .Some(origin) = quantize(eye) else { return false }
+    let .Some(back) = quantize(m.to_f32().to_f64()) else { return false }
+    out[0] = p.to_f64()
+    out[1] = p.to_f64() / SCALE
+    out[2] = back.to_f64()
+    out[3] = ((p.to_i64() - origin.to_i64()).to_f64() / SCALE).to_f32().to_f64()
+    out[4] = (m.to_f32() - eye.to_f32()).to_f64()
+    out[5] = m - eye
+    out[6] = (m - eye).to_f32().to_f64()
+    true
+}

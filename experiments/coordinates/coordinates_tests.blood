@@ -1,0 +1,44 @@
+namespace coordinates
+
+test "reject out of range units before narrowing" {
+    assert position(1800000001) is .None
+    assert position(-1800000001) is .None
+    assert position(4294967296) is .None
+    assert position(-4294967296) is .None
+    assert quantize(50000.000001) is .None
+    assert quantize(-50000.000001) is .None
+}
+
+test "ties round away from zero in both directions" {
+    // 1/64 metre is exactly 562.5 units.
+    assert quantize(0.015625) is .Some(a) && a == 563
+    assert quantize(-0.015625) is .Some(b) && b == -563
+}
+
+test "subtract the origin before narrowing" {
+    let row = [0.0f64; 7]
+    assert axis(-50000.0, 50000.0, mut row)
+    assert row[3] == -100000.0
+    assert axis(49999.999, 50000.0, mut row)
+    assert row[0] == 1799999964.0 && row[2] == 1800000000.0
+    assert row[3] == -0.001f32.to_f64() && row[4] == 0.0
+}
+
+test "positive yaw turns forward toward negative X" {
+    let row = [0.0f64; 12]
+    assert render(2.0, 0.0, -2.0, std.f64.HALF_PI, mut row)
+    assert (row[0]+1.0).abs() < 0.000001
+    assert (row[2]+2.0).abs() < 0.000001
+    assert (row[6]+0.5).abs() < 0.000001
+    assert (row[9]-2.0).abs() < 0.000001
+}
+
+test "clip before dividing and reject invalid inputs without writing" {
+    let row = [42.0f64; 12]
+    assert !render(-1.0, -0.5, 0.0, 0.0, mut row)
+    assert !render(-1.0, -0.5, 1.0, 0.0, mut row)
+    assert !render(0.0, 0.0, -1.0, std.f64.INFINITY, mut row)
+    assert !turn(0.1, mut row)
+    assert !axis(0.0, 0.0, mut row)
+    for v in row { assert v == 42.0 }
+}
