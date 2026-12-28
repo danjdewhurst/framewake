@@ -263,7 +263,7 @@ def recordings(page, touch):
     load(original)
     page.wait_for_function("!!window.finishRead", polling=10)
     expect(page.locator("#runBusy")).to_be_visible()
-    for name in ["saveOriginal", "saveReplay"]:
+    for name in ["saveOriginal", "saveReplay", "take"]:
         expect(page.locator("#" + name)).to_be_disabled()
     page.keyboard.press("Escape")
     expect(page.locator("#recorder")).to_be_hidden()
@@ -277,6 +277,39 @@ def recordings(page, touch):
     page.keyboard.press("r")
     page.keyboard.press("p")
     ticks(page, 5)
+    # Resume the replay at X 26. The historical file says 27 and the
+    # paused live player is at 30. All three must remain distinct.
+    press("take")
+    expect(page.locator("#status")).to_have_text("Trial paused")
+    expect(page.locator("#restart")).to_be_disabled()
+    page.keyboard.press("r")
+    ticks(page, 5)
+    spirit(page, 26, 132)
+    press("resume")
+    page.keyboard.press("ArrowUp")
+    ticks(page, 1)
+    spirit(page, 26, 130)
+    press("runs")
+    expect(page.locator("#trialFrom")).to_have_text("Trial from 1")
+    expect(page.locator("#liveLength")).to_have_text("3 ticks")
+    expect(page.locator("#trialLength")).to_have_text("2 ticks")
+    expect(page.locator("#openRun")).to_be_hidden()
+    assert save("savePrevious") == original
+    fork = bytearray(original[:38 + 15])
+    pack_into("<I", fork, 20, 2)
+    fork += pack("<BHHHQ", 4, 2, 26, 130, 0)
+    fork += pack("<I", crc32(fork))
+    assert save("saveTrial") == fork
+    page.keyboard.press("Escape")
+    expect(page.locator("#status")).to_have_text("Trial paused")
+    press("runs")
+    press("discardTrial")
+    spirit(page, 30, 132)
+    expect(page.locator("#restart")).to_be_enabled()
+    press("runs")
+    position(1)
+    assert save("saveOriginal") == changed
+    assert save("saveReplay") == original
     press("live")
     position(3)
     assert save("saveOriginal") == original
@@ -315,8 +348,10 @@ def recordings(page, touch):
     load(bytes(late))
     expect(page.locator("#interval")).to_contain_text("1 unpaired")
     position(124)
+    expect(page.locator("#take")).to_be_disabled()
     press("next")
     position(125)
+    expect(page.locator("#take")).to_be_disabled()
     expect(page.locator("#replay canvas")).to_be_hidden()
     expect(page.locator("#replay .position")).to_have_text("Ended at 124")
     expect(page.locator(".lanes .changed")).to_have_count(0)
@@ -325,7 +360,43 @@ def recordings(page, touch):
     position(124)
     expect(page.locator("#replay canvas")).to_be_visible()
     expect(page.locator(".lamplight.changed")).to_have_count(2)
+    press("previous")
+    position(123)
+    press("take")
+    spirit(page, 270, 48)
+    press("resume")
+    page.keyboard.press("ArrowLeft")
+    ticks(page, 1)
+    press("runs")
+    if touch:
+        for width, height in [(320, 568), (568, 320), (844, 390)]:
+            page.set_viewport_size({"width": width, "height": height})
+            assert page.locator("#recorder").evaluate("r => r.scrollWidth <= r.clientWidth")
+            page.locator("#keepTrial").scroll_into_view_if_needed()
+            expect(page.locator("#keepTrial")).to_be_in_viewport(ratio=1)
+    assert save("savePrevious") == demo
+    kept = save("saveTrial")
+    assert len(kept) == len(demo) and kept != demo
+    press("keepTrial")
+    spirit(page, 268, 48)
+    expect(page.locator("#status")).to_have_text("Flight paused")
+    press("runs")
+    position(123)
+    assert save("saveOriginal") == late
     press("live")
+    assert save("saveOriginal") == kept
+    press("take")
+    press("resume")
+    page.keyboard.down("ArrowRight")
+    ticks(page, 2)
+    page.keyboard.up("ArrowRight")
+    progress(page, 3)
+    press("runs")
+    press("keepTrial")
+    progress(page, 3)
+    expect(page.locator("#restart")).to_be_enabled()
+    press("runs")
+    position(126)
     press("closeRuns")
 
 

@@ -20,10 +20,15 @@ function playPond(game) {
     }
     function controls() {
         const paused = !state.focused
+        const trial = game.inTrial()
+        byId("runs").querySelector("span").textContent = trial ? "Trial" : "Runs"
+        byId("runs").title = trial ? "Save, keep or discard this trial" : "Save or compare a flight"
+        byId("restart").disabled = trial
         lamps.forEach((lamp, i) => lamp.classList.toggle("lit", !!(state.lit & (1 << i))))
         const remaining = lamps.filter(lamp => !lamp.classList.contains("lit")).length
         byId("status").textContent = state.won ? "All three lanterns lit!" :
-            paused ? "Flight paused" : ["", "One lantern left", "Two lanterns left", "Light the three lanterns"][remaining]
+            paused ? (trial ? "Trial paused" : "Flight paused") :
+            ["", "One lantern left", "Two lanterns left", "Light the three lanterns"][remaining]
         veil.hidden = !paused
         hold.disabled = state.won
         pad.inert = paused || state.won
@@ -74,7 +79,7 @@ function playPond(game) {
         controls()
     }
     function resume(restart = false) {
-        if (document.hidden || (state.won && !restart)) return
+        if (document.hidden || (state.won && !restart) || (restart && game.inTrial())) return
         frames.stop()
         clear()
         if (!state.focused) game.event(512)
@@ -87,7 +92,13 @@ function playPond(game) {
     hold.onclick = () => state.focused ? pause() : resume()
     byId("resume").onclick = () => resume()
     byId("restart").onclick = () => resume(true)
-    setupRuns(game, pause)
+    setupRuns(game, pause, () => {
+        clear()
+        state = game.state()
+        draw()
+        controls()
+        byId(state.won ? "runs" : "resume").focus()
+    })
     document.addEventListener("keydown", e => {
         if (byId("recorder").open) return
         if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
