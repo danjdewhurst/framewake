@@ -339,6 +339,16 @@ class Scaffold(unittest.TestCase):
 
         rule = project / "game/game.blood"
         original = rule.read_bytes()
+        # If an edited rule moves again after checking the lanterns, use
+        # the position and threshold from the check, not the final state.
+        shifted = original.replace(b"s.tick += 1", b"s.position.x += 1\n    s.tick += 1")
+        rule.write_bytes(shifted.replace(b"8*8", b"80*80"))
+        changed = json.loads(evidence("--explain", saved, "1"))
+        self.assertEqual(changed["replay"]["x"], 27)
+        self.assertEqual(changed["step"]["lamps"][0], {
+            "id": 0, "centre": {"x": 80, "y": 76}, "position": {"x": 26, "y": 130},
+            "distance_squared": 5832, "threshold_squared": 6400, "lit_this_step": True,
+        })
         if desktop and supports_sdl():
             # Start one tick to the left, then reverse. This needs two more
             # ticks to reach the same lamp and exercises all four SDL keys.

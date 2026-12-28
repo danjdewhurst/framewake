@@ -66,9 +66,9 @@ test "an earlier win leaves historical states inspectable beyond the replay" {
         assert tail.contains(r#""replay":null,"input":{"#) && tail.contains(r#""replay_input":null"#)
         let missing = evidence(["--explain", "/old", "$past"])?.into_str()?
         assert missing.contains(r#""input":{"left":false,"right":false,"up":false,"down":false}"#)
-        assert missing.contains(r#""replay_before":{"tick":124,"x":272,"y":48,"lit":7,"won":true},"step":null,"replay":null"#)
+        assert missing.contains("\"replay_before\":{\"tick\":$ticks,\"x\":$x,\"y\":48,\"lit\":7,\"won\":true},\"step\":null,\"replay\":null")
         let later = evidence(["--explain", "/old", "$last"])?.into_str()?
-        assert later.contains(r#""original":{"tick":126,"x":272,"y":48,"lit":3}"#)
+        assert later.contains("\"original\":{\"tick\":$last,\"x\":$x,\"y\":48,\"lit\":3}")
         assert later.contains(r#""replay_before":null,"step":null,"replay":null"#)
     }
 }
@@ -160,25 +160,32 @@ test "explain shows incoming movement and the inclusive last lamp check only on 
         let initial = evidence(["--explain", "/demo", "0"])?.into_str()?
         let expected = r#"{"boundary":0,"original_before":null,"original":{"tick":0,"x":24,"y":132,"lit":0},"input":null,"replay_before":null,"step":null,"replay":{"tick":0,"x":24,"y":132,"lit":0,"won":false}}"#
         assert initial == "$expected\n"
-        let end = evidence(["--explain", "/demo", "124"])?.into_str()?
-        assert end.contains(r#""original_before":{"tick":123,"x":270,"y":48,"lit":3},"original":{"tick":124,"x":272,"y":48,"lit":7}"#)
+        let ticks = mote.DEMO_TICKS
+        let prior = ticks - 1
+        let x = mote.start().position.x + mote.SPEED * ticks.to_i32()
+        let before = x - mote.SPEED
+        let centre = x + 8
+        let end = evidence(["--explain", "/demo", "$ticks"])?.into_str()?
+        assert end.contains("\"original_before\":{\"tick\":$prior,\"x\":$before,\"y\":48,\"lit\":3}")
+        assert end.contains("\"original\":{\"tick\":$ticks,\"x\":$x,\"y\":48,\"lit\":7}")
         assert end.contains(r#""input":{"left":false,"right":true,"up":false,"down":false}"#)
-        assert end.contains(r#""replay_before":{"tick":123,"x":270,"y":48,"lit":3,"won":false}"#)
+        assert end.contains("\"replay_before\":{\"tick\":$prior,\"x\":$before,\"y\":48,\"lit\":3,\"won\":false}")
         assert end.contains(r#""requested":{"x":2,"y":0},"clamped":{"x":2,"y":0}"#)
-        assert end.contains(r#"{"id":2,"centre":{"x":280,"y":48},"distance_squared":64,"threshold_squared":64,"lit_this_step":true}"#)
-        assert end.contains(r#""replay":{"tick":124,"x":272,"y":48,"lit":7,"won":true}"#)
+        assert end.contains("{\"id\":2,\"centre\":{\"x\":$centre,\"y\":48},\"distance_squared\":64,\"threshold_squared\":64,\"lit_this_step\":true}")
+        assert end.contains("\"replay\":{\"tick\":$ticks,\"x\":$x,\"y\":48,\"lit\":7,\"won\":true}")
     }
 }
 
 test "invalid explanation requests produce no partial JSON" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
         std.sys.Fs.write("/demo", record()?)?
-        for i in ["-1", "1x", "125", "18446744073709551616"] {
+        let past = mote.DEMO_TICKS + 1
+        for i in ["-1", "1x", "$past", "18446744073709551616"] {
             assert (try evidence(["--explain", "/demo", i.clone()])) is .Err(_)
         }
         assert (try evidence(["--explain", "/demo"])) is .Err(_)
         assert (try evidence(["--explain", "/demo", "0", "1"])) is .Err(_)
-        for arg in ["--explain", "/demo", "125"] { std.sys.Env.Test.push_arg(arg) }
+        for arg in ["--explain", "/demo", "$past"] { std.sys.Env.Test.push_arg(arg) }
         assert main() == 1 && std.sys.Stdio.Capture.stdout_bytes().len() == 0
         std.sys.Fs.write("/demo", b"MOTR")?
         assert main() == 1 && std.sys.Stdio.Capture.stdout_bytes().len() == 0

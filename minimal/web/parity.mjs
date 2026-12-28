@@ -7,8 +7,8 @@ import {tmpdir} from "node:os"
 import {basename, join, resolve} from "node:path"
 import {createMote} from "./engine.mjs"
 
-// Prefix the demo with a historical tape whose hero never moved. Today's
-// replay diverges on the first step and wins two ticks before the file ends.
+// Prefix the demo with a historical tape whose hero never moved. This
+// gives us two unpaired steps even when the edited game starts by waiting.
 // Each demo boundary has one JSON line followed by a complete raw RGBA frame.
 const oracle = `namespace oracle
 
@@ -127,7 +127,6 @@ function nativeDemo(game) {
         const historical = join(dir, "historical.mote")
         writeFileSync(historical, native.subarray(start, end))
         const past = check(historical)
-        assert.equal(past.first, 1)
         assert.equal(past.unmatched_original, 2)
         check(path)
         return {native: native.subarray(end), recording}

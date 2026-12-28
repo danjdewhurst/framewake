@@ -208,11 +208,22 @@ def recordings(page, touch):
     press("runs")
     position(0)
     expect(page.locator("#scrub")).to_be_disabled()
-    press("explain")
+    if touch:
+        press("explain")
+    else:
+        expect(page.locator("#closeRuns")).to_be_focused()
+        page.keyboard.press("Shift+Tab")
+        expect(page.locator("#explain")).to_be_focused()
+        page.keyboard.press("Enter")
     expect(page.locator("#stepTitle")).to_have_text("Starting positions")
     expect(page.locator("#incoming")).to_have_text("No input yet")
     expect(page.locator("#checks")).to_be_hidden()
-    press("explain")
+    if touch:
+        press("explain")
+    else:
+        page.keyboard.press("Space")
+        expect(page.locator("#explain")).to_be_focused()
+        expect(page.locator("#details")).to_be_hidden()
     empty = save("saveOriginal")
     assert len(empty) == 42
     press("closeRuns")
