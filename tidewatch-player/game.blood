@@ -30,11 +30,10 @@ fn Orders.at(o: Orders, turn: u64) -> u8 { o.replay.inputs()[turn] }
 
 // Replay off the live board. A failed seek can only change the candidate.
 fn Orders.restore(mut o: Orders, mut board: tidewatch.Board, turn: u64) -> bool {
-    let .Some(window) = o.replay.seek(turn) else { return false }
-    if window.saved.turns() != window.start || !o.candidate.restore(window.saved) { return false }
-    for order in window.inputs {
-        if !o.candidate.turn(order) { return false }
-    }
+    let restored = o.replay.restore_into(turn, mut o.candidate, { candidate, saved, start =>
+        saved.turns() == start && candidate.restore(saved)
+    }, tidewatch.Board.turn)
+    if !restored { return false }
     std.mem.swap(mut board, mut o.candidate)
     true
 }

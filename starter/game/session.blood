@@ -52,20 +52,17 @@ pub fn Session.ghost(s: Session) -> Option<framewake.Vec2> {
 }
 
 priv fn restore_into(run: framewake.Replay<Sample, Checkpoint>, turn: u64, mut g: Game) -> bool {
-    let .Some(window) = run.seek(turn) else { return false }
-    if window.saved.ticks() != window.start { return false }
-    let .Some(origin) = run.seek(0) else { return false }
-    if !window.saved.resume_into(origin.saved, mut g) { return false }
-    // Check the ghost against the checkpoint itself and every step we
-    // replay. Earlier positions are outside this seek's interval.
-    if window.start > 0 {
-        let .Some(fly) = g.actor(0) else { return false }
-        if fly.position != run.inputs()[window.start-1].after { return false }
+    run.restore_into(turn, mut g, { candidate, saved, start =>
+        if saved.ticks() != start { return false }
+        let .Some(origin) = run.seek(0) else { return false }
+        if !saved.resume_into(origin.saved, mut candidate) { return false }
+        // Check the ghost even when the suffix is empty.
+        if start == 0 { return true }
+        let .Some(fly) = candidate.actor(0) else { return false }
+        fly.position == run.inputs()[start-1].after
+    }) { candidate, sample =>
+        advance(mut candidate, sample.input) == .Some(sample.after)
     }
-    for sample in window.inputs {
-        if advance(mut g, sample.input) != .Some(sample.after) { return false }
-    }
-    true
 }
 
 pub fn Session.seek(mut s: Session, turn: u64) -> bool {
@@ -81,10 +78,13 @@ priv fn Session.can_return(mut s: Session) -> bool {
     restore_into(s.active, tick, mut s.candidate) && s.candidate.same(s.live)
 }
 
+priv fn Session.prepare_spare(mut s: Session) -> bool {
+    s.has_spare() && s.can_return() && restore_into(s.spare, s.spare_tick, mut s.candidate)
+}
+
 /// Each flight remembers where you left it.
 pub fn Session.swap(mut s: Session) -> bool {
-    if !s.has_spare() || !s.can_return() { return false }
-    if !restore_into(s.spare, s.spare_tick, mut s.candidate) { return false }
+    if !s.prepare_spare() { return false }
     s.spare_tick = s.live.ticks()
     std.mem.swap(mut s.active, mut s.spare)
     std.mem.swap(mut s.live, mut s.candidate)

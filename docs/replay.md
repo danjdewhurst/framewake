@@ -20,10 +20,15 @@ test "seek to the fifth tick after a checkpoint" {
         x += 2
         assert run.record(tick, 2) { saved => saved = x }
     }
-    let .Some(window) = run.seek(125) else { assert false; return }
-    assert window.start == 120 && window.inputs.len == 5
-    let candidate = window.saved.to_owned()
-    for dx in window.inputs { candidate += dx }
+    let candidate = 0i32
+    assert run.restore_into(125, mut candidate, { cart, saved, start =>
+        if saved != start.to_i32() * 2 { return false }
+        cart = saved
+        true
+    }) { cart, dx =>
+        cart += dx
+        true
+    }
     assert candidate == 250 && x == 480
 }
 ```
@@ -46,13 +51,16 @@ that opened when the skiff picked up a lantern.
    with a function that copies each checkpoint into a reserved slot. The
    trial gets the inputs before that boundary and every checkpoint through
    it, including the origin. An invalid boundary leaves the trial alone.
-3. Call `seek` on a recorded boundary. The returned inputs start at
-   `window.start` and stop before the target. At an exact checkpoint the
-   slice is empty. The window borrows the recording. Finish using it before
-   making another edit.
-4. Validate the snapshot and replay the slice in a separate game. Swap
-   that game into place only after every step succeeds. A seek checks
-   the interval it visits. To verify the whole recording, replay from zero.
+3. Call `restore_into` with a separate candidate. An out-of-range boundary
+   returns `false` before either callback runs. The first callback must
+   validate the checkpoint at `start` and restore the full candidate, even
+   at an exact checkpoint. The second applies each input from `start` up
+   to but excluding the target. Either callback can stop replay with
+   `false`, leaving the candidate partially changed.
+4. Swap the candidate into play only on success. To inspect the checkpoint
+   and suffix directly, use `seek`. Its window borrows the recording.
+   Neither operation verifies earlier inputs. To verify the whole recording,
+   replay from zero.
 
 `clear()` drops the recording and keeps the origin and reserved storage.
 Start a new replay when the initial state or rules change. Keep the
