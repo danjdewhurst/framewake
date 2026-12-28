@@ -110,7 +110,9 @@ same ledge slice immediately after the solids in each call.
 - Use `Controller.start_with_ledges` to start at rest.
 - Use `resolve_with_ledges` to advance the controller, or
   `trace_with_ledges` to inspect the same decision. Apply the result
-  once. The example calls both to check them against each other.
+  once. Ledge lab uses a tile map and takes its next
+  controller from `trace_tiles`. Tests check it against `resolve_tiles` and compare the
+  course with a separate list of ledges and solids.
 - For direct motion, use `platform_motion_with_ledges`. The original
   solid-list calls still work without ledges.
 
