@@ -1,5 +1,23 @@
 namespace scene3d
 
+test "replay an existing birth only in order with the recorded provenance" {
+    let src = World.new(10, 2)
+    let .Some(first) = src.spawn(spawned_body(1)) else { assert false }
+    let .Some(second) = src.spawn(spawned_body(2)) else { assert false }
+    let .Some(a) = src.birth(first) else { assert false }
+    let .Some(b) = src.birth(second) else { assert false }
+    let dst = World.new(11, 2)
+    assert dst.birth(first) is .None
+    assert dst.replay_spawn(spawned_body(2), b) is .None
+    assert dst.replay_spawn(spawned_body(2), a) is .None && dst.len() == 0
+    let .Some(fresh) = dst.replay_spawn(spawned_body(1), a) else { assert false }
+    assert dst.inspect(src, first) == .SameBirth(fresh) && dst.body(first) is .None
+    assert dst.replay_spawn(spawned_body(1), a) is .None && dst.len() == 1
+    assert dst.replay_spawn(spawned_body(2), b) is .Some(_) && dst.equivalent(src)
+    let earlier = World.new(9, 2)
+    assert earlier.replay_spawn(spawned_body(1), a) is .None && earlier.len() == 0
+}
+
 fn placed_body(id: u32) -> Body {
     Body { origin: .Placed(Authored { id }), position: Point { x: id.to_i32() } }
 }

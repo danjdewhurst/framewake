@@ -16,6 +16,7 @@ fn Snapshot.restore(s: Snapshot, mut g: Game, mut ids: Runs) -> bool {
 // A Run is paused until advanced. The inspection camera belongs to the caller.
 pub struct Run {
     priv history: framewake.Replay<u8, Snapshot>
+    priv births: Vec<scene3d.Birth>
     priv initial: Core
     priv rules: controller3d.Rules
     priv live: Game
@@ -35,7 +36,8 @@ pub fn Run.new(mut ids: Runs, capacity: u64, seed: u64, grace: u32) -> Option<Ru
     }
     slots[0].capture(live)
     let history = framewake.Replay.new<u8, Snapshot>(capacity, move slots)?
-    .Some(Run { history: move history, initial: move initial, rules: controller3d.Rules { grace },
+    .Some(Run { history: move history, births: Vec.with_capacity(birth_count(capacity)),
+                initial: move initial, rules: controller3d.Rules { grace },
                 live: move live, scratch: move scratch, capacity })
 }
 
@@ -45,8 +47,17 @@ pub fn Run.actor(r: Run) -> controller3d.State { r.live.core.actor }
 
 pub fn Run.record(mut r: Run, bits: u8) -> bool {
     let t = r.turn()
-    if t != r.end() || t >= r.capacity || !r.live.step(r.rules, bits) { return false }
+    if t != r.end() || t >= r.capacity || !record_step(mut r.live, r.rules, bits, mut r.births) { return false }
     append(mut r.history, t, bits, r.live)
+}
+
+fn record_step(mut live: Game, rules: controller3d.Rules, bits: u8, mut births: Vec<scene3d.Birth>) -> bool {
+    live.simulate(rules, bits) { world, body, index =>
+        assert births.len() == index
+        let .Some(h) = world.spawn(body) else { assert false }
+        let .Some(birth) = world.birth(h) else { assert false }
+        births.push(birth)
+    }
 }
 
 fn append(mut log: framewake.Replay<u8, Snapshot>, t: u64, bits: u8, live: Game) -> bool {
@@ -55,14 +66,14 @@ fn append(mut log: framewake.Replay<u8, Snapshot>, t: u64, bits: u8, live: Game)
 
 pub fn Run.advance(mut r: Run) -> bool {
     let t = r.turn()
-    t < r.end() && r.live.step(r.rules, r.history.inputs()[t])
+    t < r.end() && r.live.play(r.rules, r.history.inputs()[t], r.births.view_of())
 }
 
 pub fn Run.seek(mut r: Run, mut ids: Runs, turn: u64) -> bool {
     let .Some(window) = r.history.seek(turn) else { return false }
     if !window.saved.restore(mut r.scratch, mut ids) { return false }
     for bits in window.inputs {
-        if !r.scratch.step(r.rules, bits) { return false }
+        if !r.scratch.play(r.rules, bits, r.births.view_of()) { return false }
     }
     std.mem.swap(mut r.live, mut r.scratch)
     true
@@ -71,7 +82,10 @@ pub fn Run.seek(mut r: Run, mut ids: Runs, turn: u64) -> bool {
 // Checkpoint owns private scene storage. Copy via the public restore/capture
 // pair so the branch owns every slot, even the free stack and generations.
 fn Run.copy_prefix(mut dst: Run, src: Run, mut ids: Runs, through: u64) -> bool {
-    copy_slots(mut dst.history, src.history, through, mut dst.scratch, mut ids)
+    if !copy_slots(mut dst.history, src.history, through, mut dst.scratch, mut ids) { return false }
+    dst.births.clear()
+    dst.births.items.copy_from_slice(0, src.births.view_of(), 0, birth_count(through))
+    true
 }
 
 fn copy_slots(mut log: framewake.Replay<u8, Snapshot>, src: framewake.Replay<u8, Snapshot>,

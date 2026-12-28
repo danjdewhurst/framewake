@@ -28,6 +28,11 @@ fn seeks(mut r: Run, mut ids: Runs) -> bool {
 fn forks(r: Run, mut ids: Runs, bytes: Vec<u8>) -> bool {
     let .Some(copy) = Run.new(mut ids, 601, 0, 0) else { return false }
     if !r.branch_into(mut copy, mut ids, 129) || copy.turn() != 129 { return false }
+    let selected = copy.live.world.at_slot(2) ?? return false
+    let id = copy.live.world.recording(selected) ?? return false
+    if id.serial != 10 || !copy.seek(mut ids, 128) || copy.live.world.resolve(id) is .Some(_) ||
+        !copy.advance() || copy.live.world.body(selected) is .Some(_) ||
+        copy.live.world.resolve(id) is .None { return false }
     let .Some(prefix) = r.compare(copy, mut ids) else { return false }
     if prefix.differences is .Some(_) || prefix.compared_through != 129 ||
         prefix.unmatched_a != 471 || prefix.unmatched_b != 0 { return false }
@@ -39,6 +44,13 @@ fn forks(r: Run, mut ids: Runs, bytes: Vec<u8>) -> bool {
     let .Some(inputs) = r.compare(copy, mut ids) else { return false }
     let .Some(change) = inputs.differences else { return false }
     if change.first != 130 || inputs.compared_through != 600 || change.field != 0 { return false }
+    // Copying a shared prefix a second time preserves its selected marker.
+    // A later birth with the same serial in each trial stays independent.
+    let .Some(sibling) = Run.new(mut ids, 161, 0, 0) else { return false }
+    if !r.branch_into(mut sibling, mut ids, 161) || !copy.seek(mut ids, 161) { return false }
+    let fresh = copy.live.world.at_slot(1) ?? return false
+    if sibling.live.world.inspect(copy.live.world, fresh) != .Missing ||
+        !sibling.seek(mut ids, 129) || sibling.live.world.resolve(id) is .None { return false }
 
     // Replace the branch with a different trial. Omit only the late press.
     if !r.branch_into(mut copy, mut ids, 9) { return false }

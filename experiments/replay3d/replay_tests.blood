@@ -62,6 +62,42 @@ test "restored free list reuses slot two first and never revives handles" {
     let .Some(id) = r.live.world.recording(h) else { assert false }
     assert id.serial == 10
     assert r.seek(mut ids, 129) && r.live.world.body(h) is .None
+    let .Some(restored_marker) = r.live.world.resolve(id) else { assert false }
+    assert r.live.world.body(restored_marker) == .Some(body)
+    let .Some(branch) = Run.new(mut ids, 240, 0, 0) else { assert false }
+    assert r.branch_into(mut branch, mut ids, 129)
+    let .Some(inherited) = branch.live.world.resolve(id) else { assert false }
+    assert branch.live.world.inspect(r.live.world, restored_marker) == .SameBirth(inherited)
+    assert branch.live.world.equivalent(r.live.world)
+    for i in 129u64..161 { assert branch.record(sample(i)) }
+    let .Some(twin) = Run.new(mut ids, 240, 0, 0) else { assert false }
+    assert r.branch_into(mut twin, mut ids, 161)
+    let .Some(fresh) = branch.live.world.at_slot(1) else { assert false }
+    let .Some(trial_id) = branch.live.world.recording(fresh) else { assert false }
+    assert twin.live.world.inspect(branch.live.world, fresh) == .Missing
+    assert twin.live.world.resolve(trial_id) is .None
+    assert branch.seek(mut ids, 120) && branch.live.world.resolve(id) is .None
+    assert branch.seek(mut ids, 129) && branch.live.world.resolve(id) is .Some(_)
+    assert branch.seek(mut ids, 161) && branch.live.world.resolve(trial_id) is .Some(_)
+    assert branch.live.world.body(fresh) is .None
+}
+
+test "long unequal histories differ at the final shared input in either order" {
+    let ids = Runs {}
+    let .Some(full) = Run.new(mut ids, LIMIT, 42, 3) else { assert false }
+    let .Some(short) = Run.new(mut ids, LIMIT-1, 42, 3) else { assert false }
+    for t in 0u64..LIMIT { assert full.record(sample(t)) }
+    assert full.branch_into(mut short, mut ids, LIMIT-2)
+    assert short.record(sample(LIMIT-2) ^ 16)
+    let .Some(a) = full.compare(short, mut ids) else { assert false }
+    let .Some(b) = short.compare(full, mut ids) else { assert false }
+    assert a.unmatched_a == 1 && a.unmatched_b == 0
+    assert b.unmatched_a == 0 && b.unmatched_b == 1
+    for report in [a, b] {
+        assert report.common_through == LIMIT-1 && report.compared_through == LIMIT-1
+        let .Some(change) = report.differences else { assert false }
+        assert change.first == LIMIT-1 && change.last == LIMIT-1 && change.count == 1
+    }
 }
 
 test "empty tape, seeded divergence, input domain and capacity guards" {

@@ -33,6 +33,11 @@ pub enum Origin {
 @derive(Copy, Eq)
 pub struct Recording { pub birth_run: u64, pub serial: u64 }
 
+// Only the in-memory history retains this proof of a particular spawn.
+// A public Recording is a lookup key. It cannot grant a new body that ID.
+@derive(Copy)
+pub struct Birth { priv id: Recording, priv origin: Origin }
+
 @derive(Copy, Eq)
 struct Key { slot: u64, generation: u64 }
 
@@ -110,6 +115,23 @@ pub fn World.placed(w: World, id: Authored) -> Option<Handle> {
         if r.body.origin == .Placed(id) { return .Some(Handle { run: w.run, key: r.key }) }
     }
     .None
+}
+
+pub fn World.birth(w: World, h: Handle) -> Option<Birth> {
+    let i = w.locate(h) ?? return .None
+    .Some(Birth { id: w.rows[i].recording, origin: w.rows[i].body.origin })
+}
+
+// Only for an unchanged history after a checkpoint restore. New events
+// after a fork always use spawn, even if the same slot and serial recur.
+pub fn World.replay_spawn(mut w: World, body: Body, birth: Birth) -> Option<Handle> {
+    if birth.id.birth_run >= w.run || birth.origin != body.origin ||
+        w.serial == std.u64.MAX || birth.id.serial != w.serial + 1 { return .None }
+    let h = w.spawn(body)?
+    // Keep the new handle local to this world. Only the recording key
+    // survives the restore. No other row can have the next serial.
+    w.rows[w.slots[h.key.slot].row].recording = birth.id
+    .Some(h)
 }
 
 pub fn World.spawn(mut w: World, body: Body) -> Option<Handle> {

@@ -82,9 +82,11 @@ fn Game.height(g: Game) -> i32 {
     b.position.y
 }
 
-// Two markers leave two vacancies across checkpoints. The next pair exposes
-// the restored LIFO order, generation handling and recorded serial sequence.
-fn Game.markers(mut g: Game) {
+// Each cycle opens with a pair of markers. Only the session needs their
+// birth keys. Reopening a portable file starts a new session.
+fn birth_count(turn: u64) -> u64 { ((turn + 31) / 32) * 2 }
+
+fn Game.markers(mut g: Game, spawn: (mut scene3d.World, scene3d.Body, u64) -> ()) {
     let t = g.core.turn
     match t % 32 {
         1 => {
@@ -94,7 +96,7 @@ fn Game.markers(mut g: Game) {
                     origin: .Spawned { source: LIFT, tick: t, ordinal }
                     position: scene3d.Point { x }
                 }
-                assert g.world.spawn(body) is .Some(_)
+                spawn(mut g.world, body, birth_count(t-1) + ordinal.to_u64())
             }
         },
         16 | 17 => {
@@ -106,6 +108,17 @@ fn Game.markers(mut g: Game) {
 }
 
 fn Game.step(mut g: Game, rules: controller3d.Rules, bits: u8) -> bool {
+    g.simulate(rules, bits) { world, body, _ => assert world.spawn(body) is .Some(_) }
+}
+
+fn Game.play(mut g: Game, rules: controller3d.Rules, bits: u8, births: [scene3d.Birth]) -> bool {
+    g.simulate(rules, bits) { world, body, index =>
+        assert world.replay_spawn(body, births[index]) is .Some(_)
+    }
+}
+
+fn Game.simulate(mut g: Game, rules: controller3d.Rules, bits: u8,
+                 spawn: (mut scene3d.World, scene3d.Body, u64) -> ()) -> bool {
     let .Some(input) = movement(bits) else { return false }
     let dy = if g.core.turn < 60 { -300 } else { 0 }
     let bodies = solids(g.height(), dy)
@@ -118,6 +131,6 @@ fn Game.step(mut g: Game, rules: controller3d.Rules, bits: u8) -> bool {
     g.core.walked = trace.walked_off
     g.core.jump = trace.jump
     g.core.input = bits
-    g.markers()
+    g.markers(spawn)
     true
 }
