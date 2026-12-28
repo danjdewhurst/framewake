@@ -39,6 +39,8 @@ sound/package.blood vendor/sound/package.blood
 sound/wav.blood vendor/sound/wav.blood
 starter/.gitignore .gitignore
 starter/README.md README.md
+starter/RETRY.md RETRY.md
+starter/assist.blood.example assist.blood.example
 starter/game/checkpoint.blood game/checkpoint.blood
 starter/game/checkpoint_tests.blood game/checkpoint_tests.blood
 starter/game/events.blood game/events.blood
@@ -58,6 +60,8 @@ starter/play/main.blood play/main.blood
 starter/play/package.blood play/package.blood
 starter/play/play_tests.blood play/play_tests.blood
 starter/play/window.blood play/window.blood
+starter/retry.py retry.py
+starter/retry_tests.py retry_tests.py
 starter/scene/actors.blood scene/actors.blood
 starter/scene/audio.blood scene/audio.blood
 starter/scene/effects.blood scene/effects.blood

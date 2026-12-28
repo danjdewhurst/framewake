@@ -22,6 +22,26 @@ and replays the retry, then compares it with the original.
 At boundary 91 the two Y positions are 104 and 102. Both flights were at
 104 before the input at tick 90. Y increases downwards.
 
+## Change the rule and keep the controls
+
+Try a different movement rule from boundary 137. On Linux or macOS,
+use Python 3.9 or later with Blood 0.0.25 and Clang. Run only trusted
+projects and rules. Both builds run as native code with your permissions.
+
+In a generated project, run
+
+```sh
+mkdir -p target
+python3 retry.py --save target/trial.json assist.blood.example
+python3 retry.py --show target/trial.json
+```
+
+In the engine checkout, prefix the script and rule with `starter/`.
+Use a new filename for each comparison. The first change is at boundary
+138. With the same buttons, the original loses at 144 and the assisted
+firefly is still flying. See [Try a movement rule offline](RETRY.md)
+for your own recordings, multiple candidates and the limits of the check.
+
 ## Explain a tick or find an event offline
 
 Build the headless tool and create two recordings in a fresh directory.
@@ -30,7 +50,7 @@ The first contains 144 neutral inputs. The second follows the demo route.
 ```sh
 mkdir -p target
 blood build headless.main --release -o target/headless
-printf '{"firefly":1,"inputs":"%0144d"}\n' 0 | tr 0 . > target/straight.json
+target/headless --straight > target/straight.json
 target/headless --demo > target/demo.json
 target/headless --previous target/straight.json 144 thorn
 target/headless --explain target/straight.json 143

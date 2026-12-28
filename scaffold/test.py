@@ -1,5 +1,6 @@
 """Exercise the release binary away from its build tree."""
 
+import json
 import os
 import platform
 from pathlib import Path
@@ -22,6 +23,8 @@ class Scaffold(unittest.TestCase):
         root = HERE.parent
         sources = dict(line.split() for line in (HERE / "files.txt").read_text().splitlines())
         self.assertEqual(sources.get("studio/bundle.mjs"), "vendor/studio/bundle.mjs")
+        for name in ("RETRY.md", "assist.blood.example", "retry.py", "retry_tests.py"):
+            self.assertEqual(sources.get("starter/" + name), name)
         for package in ("engine", "desktop", "draw", "sound"):
             for source in (root / package).glob("*.blood"):
                 if not source.name.endswith("_tests.blood"):
@@ -227,6 +230,27 @@ class Scaffold(unittest.TestCase):
         else:
             self.assertIn(b"First difference at tick 91.", report)
             self.assertIn(b"Status.Won, score 12/12", report)
+            if os.name == "posix":
+                # Run from the generated copy. It must build both rule
+                # versions from its own packages and preserve the baseline.
+                rule = project / "game/rule.blood"
+                original = rule.read_bytes()
+                command = [sys.executable, "-B", "retry.py"]
+                trial = "target/trial.json"
+                output = subprocess.check_output(
+                    [*command, "--save", trial, "assist.blood.example"],
+                    cwd=project, env=env, timeout=420)
+                evidence = json.loads((project / trial).read_bytes())
+                self.assertEqual(evidence["flight"], {"firefly": 1, "inputs": "." * 144})
+                self.assertEqual(evidence["comparison"], {
+                    "first": 138, "last": 144, "field": "after.position.y", "left": 104, "right": 102,
+                    "differing": 7, "unmatched": 0})
+                self.assertEqual(evidence["baseline"][-1]["status"], "lost")
+                self.assertEqual(evidence["candidate"][-1]["status"], "playing")
+                self.assertEqual(rule.read_bytes(), original)
+                shown = subprocess.check_output([*command, "--show", trial], cwd=project,
+                                                env={**env, "PATH": ""}, timeout=10)
+                self.assertEqual(shown, output.replace(b"assist.blood.example", b"Candidate"))
 
         if shutil.which("wasm-ld") and shutil.which("node"):
             env["BLOOD_WASM_LD"] = shutil.which("wasm-ld")

@@ -27,6 +27,14 @@ package. Keep its namespace and function signature. Pass one or more
 candidate files. The fork is the first recorded tick that can use the new
 rule. It must be less than the number of inputs.
 
+The rule receives the firefly before the tick, the original buttons and
+the normal vertical movement. Return `-2` to rise, `0` to hold level or
+`2` to descend. The game rejects another speed or a move past the top or
+bottom before taking the step. The runner keeps the original buttons.
+Both runs use the same contact, pickup and loss code.
+
+To try the baseline and the example rule on an existing recording, run
+
 ```sh
 python3 retry.py --flight target/first.json --fork 90 game/rule.blood assist.blood.example
 ```
@@ -47,13 +55,16 @@ Recordings and rules are limited to 65,536 bytes each. The source snapshot
 allows 256 files, 1 MiB each and 4 MiB total. Each build has 180 seconds.
 Each replay has 10 seconds. Both have a 4 MiB output limit.
 
+To check the launcher without a compiler, run `python3 -B retry_tests.py`.
+
 ## Save and inspect one comparison
 
 Choose a new file in an existing directory. From the project directory run
 
 ```sh
-python3 retry.py --save trial.json assist.blood.example
-python3 retry.py --show trial.json
+mkdir -p target
+python3 retry.py --save target/trial.json assist.blood.example
+python3 retry.py --show target/trial.json
 ```
 
 Use exactly one rule with `--save`. You can also set `--flight` and `--fork`.
@@ -66,8 +77,10 @@ the result. An earlier file at that name still describes the earlier run.
 Use `--show` alone. It needs only Python, this script and the saved file.
 It validates both traces and recomputes the comparison before printing
 the summary. The label `Candidate` replaces the rule path. This checks
-internal consistency. It cannot authenticate the file or prove that a
-particular rule produced the traces.
+internal consistency, including continuous positions, legal vertical
+motion, event pairs, scores and terminal outcomes. It does not replay the
+course or check whether each contact was possible. It cannot authenticate
+the file or prove that a particular rule produced the traces.
 
 ### Evidence version 1
 

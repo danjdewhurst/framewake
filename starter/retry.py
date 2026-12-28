@@ -157,6 +157,7 @@ def actor(obj, kinds):
     require(obj["kind"] in kinds, "unexpected actor")
     vector(obj["position"])
     vector(obj["size"])
+    require(all(n > 0 for n in obj["size"].values()), "invalid actor size")
 
 
 def events(records):
@@ -214,9 +215,17 @@ def validate_ticks(ticks, inputs, fork, baseline=None):
         actor(after, ("firefly",))
         vector(tick["requested"])
         vector(tick["resolved"])
+        # Version 1 allows only vertical motion. The game clips the
+        # request before reporting it, and a contact never blocks travel.
+        move = tick["resolved"]
+        require(tick["requested"] == move and move["x"] == 0 and move["y"] in (-2, 0, 2),
+                f"invalid vertical motion at tick {i}")
+        for pose in (before, after):
+            require(0 <= pose["position"]["y"] <= 216 - pose["size"]["y"],
+                    f"offscreen firefly at tick {i}")
         require(not i or before == ticks[i - 1]["after"], f"broken continuity at tick {i}")
         require(before["size"] == after["size"] and all(
-            after["position"][k] - before["position"][k] == tick["resolved"][k] for k in "xy"),
+            after["position"][k] - before["position"][k] == move[k] for k in "xy"),
             f"inconsistent movement at tick {i}")
         kinds = events(tick["events"])
         score += kinds.count("pickup")

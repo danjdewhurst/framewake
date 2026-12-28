@@ -53,11 +53,30 @@ class Reports(unittest.TestCase):
     def test_equal_and_rejoined(self):
         self.assertIn("0 differing", retry.compare(self.original, self.candidate(report())))
         obj = report()
-        for i in (1, 3):
-            obj["ticks"][i]["requested"]["y"] = -2
+        obj["ticks"][1].update(after=actor(102), requested=vector(-2), resolved=vector(-2))
+        obj["ticks"][2].update(before=actor(102), requested=vector(2), resolved=vector(2))
         summary = retry.compare(self.original, self.candidate(obj))
         self.assertIn("2 differing", summary)
-        self.assertIn("boundary 2 (requested.y 0 -> -2), last at 4", summary)
+        self.assertIn("boundary 2 (after.position.y 104 -> 102), last at 3", summary)
+
+    def test_impossible_motion(self):
+        for x, dy in ((0, 3), (2, 0)):
+            obj = report()
+            move = {"x": x, "y": dy}
+            after = actor(104 + dy)
+            after["position"]["x"] = x
+            obj["ticks"][-1].update(requested=move, resolved=move, after=after)
+            with self.assertRaisesRegex(ValueError, "vertical motion"):
+                self.candidate(obj)
+        obj = report()
+        obj["ticks"][-1]["requested"]["y"] = 2
+        with self.assertRaisesRegex(ValueError, "vertical motion"):
+            self.candidate(obj)
+        obj = report(".", 0)
+        obj["ticks"][0].update(before=actor(0), after=actor(-2),
+                               requested=vector(-2), resolved=vector(-2))
+        with self.assertRaisesRegex(ValueError, "offscreen"):
+            retry.validate(encode(obj), ".", 0)
 
     def test_early_terminal(self):
         obj = report(loss=2)
@@ -99,11 +118,12 @@ class Reports(unittest.TestCase):
 
     def test_changed_prefix_and_start(self):
         obj = report()
-        obj["ticks"][0]["requested"]["y"] = 2
+        obj["ticks"][0].update(after=actor(106), requested=vector(2), resolved=vector(2))
+        obj["ticks"][1].update(before=actor(106), requested=vector(-2), resolved=vector(-2))
         with self.assertRaisesRegex(ValueError, "pre-fork"):
             self.candidate(obj)
         obj = report(fork=0)
-        obj["ticks"][0].update(before=actor(106), resolved=vector(-2))
+        obj["ticks"][0].update(before=actor(106), requested=vector(-2), resolved=vector(-2))
         with self.assertRaisesRegex(ValueError, "initial"):
             retry.validate(encode(obj), ".UDB", 0, self.original)
 
