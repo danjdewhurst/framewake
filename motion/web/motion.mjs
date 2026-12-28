@@ -1,0 +1,354 @@
+const get = id => document.getElementById(id)
+const text = (id, value) => { get(id).textContent = value }
+const bytesOf = id => Uint8Array.from(atob(get(id).textContent), c => c.charCodeAt(0))
+const pair = p => "(" + p.x + ", " + p.y + ")"
+const count = (n, singular, plural) => n + " " + (n === 1 ? singular : plural)
+const main = document.querySelector("main")
+const cursor = get("cursor")
+const fields = {
+    "position.x": "Position X", "position.y": "Position Y",
+    "velocity.x": "Velocity X", "velocity.y": "Velocity Y",
+    grounded: "Ground contact", ceiling: "Ceiling contact", wall: "Wall contact",
+    jumped: "Jump state", grace: "Grace", pending: "Buffered press"
+}
+let runs = [], names = [], active = 0, n = 0, last = 0, changes = []
+let timer = 0, revision = 0, worker, timeout
+
+function problem(message) {
+    text("error", message)
+    get("error").hidden = !message
+    if (message) get("error").scrollIntoView({block: "nearest"})
+}
+
+function stop() {
+    clearInterval(timer)
+    timer = 0
+    const play = get("play")
+    play.title = "Play"
+    play.setAttribute("aria-label", play.title)
+    play.querySelector("use").setAttribute("href", "#playIcon")
+}
+
+function cancel() {
+    revision++
+    worker?.terminate()
+    worker = undefined
+    clearTimeout(timeout)
+    get("progress").hidden = true
+    main.inert = false
+    get("compare").disabled = !runs.length
+}
+
+// Keep the current run untouched while a file is being read or verified.
+// A newer file, a cancelled read or a fresh example always wins the race.
+async function request(kind, file, edit) {
+    stop()
+    cancel()
+    const id = revision
+    const focus = main.contains(document.activeElement) ? document.activeElement : null
+    get("progress").hidden = false
+    main.inert = true
+    // Compare must bind to an installed A, even if the file picker stays open.
+    get("compare").disabled = true
+    problem("")
+    const fail = message => {
+        if (id !== revision) return
+        cancel()
+        problem(message + (runs.length ? " The previous view is still open." : " Open a recording or reload the example."))
+    }
+    try {
+        if (file && (!file.size || file.size > 1132721))
+            throw new Error("Choose an FWMR file up to 1,132,721 bytes.")
+        const bytes = file ? new Uint8Array(await file.arrayBuffer()) : null
+        if (id !== revision) return
+        const blob = new Blob([get("worker").textContent], {type: "text/javascript"})
+        const url = URL.createObjectURL(blob)
+        try {
+            worker = new Worker(url)
+        } finally {
+            URL.revokeObjectURL(url)
+        }
+        worker.onerror = () => fail("Could not start the replay worker. Use a browser with WebAssembly and local workers.")
+        worker.onmessageerror = () => fail("Could not read the replay result.")
+        worker.onmessage = ({data}) => {
+            if (id !== revision) return
+            if (data.error) return fail(data.error)
+            const a = data.a ?? runs[0]
+            const b = data.b
+            const trial = edit ? edit.rule + "-" + edit.ticks + ".fwmr" : file?.name
+            const name = kind === "demo" ? "fall.fwmr" : data.a ? file.name : names[0]
+            const changed = b ? seekIndex(a, b, data.comparison) : []
+            if (!changed) return fail("The change index did not match the verified poses.")
+            cancel()
+            install([a, b], [name, trial], data.comparison, changed, edit)
+            if (focus && document.activeElement === document.body) focus.focus({preventScroll: true})
+        }
+        timeout = setTimeout(() => fail("The recording took too long to verify."), 30000)
+        worker.postMessage({
+            wasm: bytesOf("module"), edit,
+            sample: kind === "demo" ? bytesOf("sample") : kind === "open" ? bytes : null,
+            original: kind === "retry" || kind === "compare" ? runs[0].bytes : null,
+            other: kind === "compare" ? bytes : null
+        })
+    } catch (error) {
+        fail(error.message)
+    }
+}
+
+// FWMR v1 encodes a complete pose in 25 bytes with no padding. Walk only
+// the paired range and check the navigation index against Blood's summary.
+function seekIndex(a, b, report) {
+    const offset = run => run.bytes.length - 25 * (run.ticks + 1)
+    let ia = offset(a), ib = offset(b)
+    const list = []
+    for (let t = 0; t <= report.common_through; t++, ia += 25, ib += 25) {
+        for (let i = 0; i < 25; i++) {
+            if (a.bytes[ia + i] !== b.bytes[ib + i]) {
+                list.push(t)
+                break
+            }
+        }
+    }
+    const d = report.differences
+    return list.length === (d?.count ?? 0) && list[0] === d?.first && list.at(-1) === d?.last ? list : null
+}
+
+function rows(id, values, items) {
+    const body = get(id)
+    body.replaceChildren()
+    for (const [label, format] of items) {
+        const tr = body.insertRow()
+        const head = document.createElement("th")
+        head.scope = "row"
+        head.textContent = label
+        tr.append(head)
+        const entries = values.map(v => v ? String(format(v)) : "—")
+        for (const entry of entries) tr.insertCell().textContent = entry
+        tr.classList.toggle("changed", !!(values[0] && values[1]) && entries[0] !== entries[1])
+    }
+}
+
+function install(pairOfRuns, filenames, report, list, edit, start = 0) {
+    runs = pairOfRuns
+    names = filenames
+    changes = list
+    const [a, b] = runs
+    active = b ? 1 : 0
+    last = Math.max(a.ticks, b?.ticks ?? 0)
+    main.hidden = false
+    main.classList.toggle("solo", !b)
+    get("b").hidden = get("discard").hidden = !b
+    get("tickTitle").colSpan = b ? 3 : 2
+    get("compare").disabled = false
+    text("bLabel", edit ? "Trial" : "Compare")
+    text("discard", edit ? "Discard trial" : "Remove comparison")
+    get("first").disabled = !changes.length
+    get("different").disabled = changes.length < 2
+    document.querySelector(".seek").hidden = !b
+    text("location", "Checked " + count(a.ticks, "tick", "ticks") + (b ? " in A and " + b.ticks + " in B" : " in A"))
+    const diff = report?.differences
+    if (!b) {
+        text("result", a.ticks ? "All " + (a.ticks + 1) + " poses verified" : "Spawn pose verified")
+        text("detail", "Retry one rule or choose Compare to check a second recording.")
+    } else {
+        const tail = report.unmatched_a + report.unmatched_b
+        const total = report.common_through + 1
+        text("result", diff ? fields[diff.field] + " changes at boundary " + diff.first : "All shared poses match")
+        text("detail", changes.length + " of " + total + " shared poses differ." +
+            (tail ? " " + (report.unmatched_a ? "A" : "B") + " has " + count(tail, "unpaired pose.", "unpaired poses.") :
+                " Compared through boundary " + report.common_through + "."))
+    }
+    rows("settings", runs, [
+        ["Grid", r => r.terrain.columns + " × " + r.terrain.rows],
+        ["Cell", r => pair(r.terrain.cell)], ["Origin", r => pair(r.terrain.origin)],
+        ["Body", r => pair(r.size)], ["Speed", r => r.rules.speed],
+        ["Gravity", r => r.rules.gravity], ["Jump speed", r => r.rules.jump_speed],
+        ["Grace", r => r.rules.grace], ["Buffer", r => r.rules.buffer]
+    ])
+    cursor.max = last
+    cursor.disabled = !last
+    get("play").disabled = !last
+    get("rule").value = edit?.rule ?? "grace"
+    suggest()
+    if (edit) get("ticks").value = edit.ticks
+    show(changes[0] ?? (b ? n : start), true)
+}
+
+function suggest() {
+    const rule = get("rule").value
+    const value = runs[0].rules[rule]
+    text("hint", (rule === "grace" ? "Jump just after leaving the floor." : "Keep an early press until landing.") +
+        " A uses " + count(value, "tick.", "ticks."))
+    get("ticks").value = value ? 0 : 1
+    get("invalid").hidden = true
+}
+
+function controls(keys) {
+    return [keys.left && "Left", keys.right && "Right", keys.jump && "Jump"].filter(Boolean).join(" + ") || "None"
+}
+
+function decision(p, next) {
+    if (!p) return "No pose was recorded here."
+    const step = p.next
+    if (!step) return "This is the final pose. No further input was recorded."
+    if (step.jump === "buffer") return "The player uses a buffered press to jump."
+    if (step.jump === "press") return step.support === "grace" ?
+        "Grace lets the player jump after leaving the floor." : "The ground supports this jump press."
+    if (step.input.jump) return next?.pending ?
+        "No support yet. The jump press stays buffered for " + count(next.pending, "tick.", "ticks.") :
+        "The player has no support for this jump press."
+    if (step.walked_off) return "The player loses ground contact during this tick."
+    return ""
+}
+
+function reason(p, next) {
+    const what = decision(p, next)
+    const step = p?.next
+    if (!step) return what
+    const {requested, resolved} = step
+    const notes = []
+    if (what) notes.push(what)
+    if (requested.x !== resolved.x) notes.push("Horizontal movement was limited.")
+    if (requested.y !== resolved.y) {
+        if (requested.y < 0 && next.ceiling)
+            notes.push(resolved.y ? "The ceiling cut the rise short." : "The ceiling stopped all upward movement.")
+        else notes.push("Vertical movement was limited.")
+    }
+    return notes.join(" ") || "The player moves by the requested amount on this tick."
+}
+
+function refreshMarks() {
+    const current = runs[active]
+    drawMarks(get("marks"), current, last, changes)
+    get("jump").disabled = !current.poses.some(p => p.next?.input.jump)
+}
+
+function show(boundary, refresh = false) {
+    n = Math.min(last, Math.max(0, boundary))
+    if (n > runs[active].ticks) {
+        active = 1 - active
+        refresh = true
+    }
+    if (refresh) {
+        get("a").setAttribute("aria-pressed", String(active === 0))
+        get("b").setAttribute("aria-pressed", String(active === 1))
+        text("filename", names[active])
+        get("filename").title = names[active]
+        get("save").title = "Save " + (active ? "B" : "A") + " as an FWMR recording"
+        get("save").setAttribute("aria-label", get("save").title)
+        refreshMarks()
+    }
+    get("prev").disabled = !n
+    get("next").disabled = n === last
+    cursor.value = n
+    text("now", n)
+    text("end", last)
+    const poses = runs.map(r => r?.poses[n])
+    const alone = runs[1] && !poses[1 - active]
+    get("sceneNote").hidden = !alone
+    if (alone) text("sceneNote", (active ? "A" : "B") + " ended at boundary " + runs[1 - active].ticks)
+    drawScene(get("view"), runs, active, n)
+    text("poseTitle", "Boundary " + n)
+    rows("pose", poses, [
+        ["Position", p => pair(p.position)], ["Velocity", p => pair(p.velocity)],
+        ["Grounded", p => p.grounded ? "Yes" : "No"], ["Wall", p => p.wall ? "Yes" : "No"],
+        ["Ceiling", p => p.ceiling ? "Yes" : "No"], ["Jumped", p => p.jumped ? "Yes" : "No"],
+        ["Grace left", p => p.grace], ["Buffered", p => p.pending]
+    ])
+    text("tickTitle", n === last ? "End of recording" : "Tick " + n + "  ·  " + n + " → " + (n + 1))
+    rows("decision", poses.map(p => p?.next), n === last ? [] : [
+        ["Input", t => controls(t.input)], ["Support", t => t.support],
+        ["Jump", t => t.jump], ["Requested", t => pair(t.requested)],
+        ["Resolved", t => pair(t.resolved)], ["Walked off", t => t.walked_off ? "Yes" : "No"]
+    ])
+    text("cause", (active ? "B · " : "A · ") + reason(poses[active], runs[active].poses[n + 1]))
+}
+
+function seek(boundary) {
+    stop()
+    show(boundary)
+}
+
+for (const [index, id] of ["a", "b"].entries()) {
+    get(id).onclick = () => {
+        stop()
+        active = index
+        show(Math.min(n, runs[index].ticks), true)
+    }
+}
+cursor.oninput = () => seek(cursor.valueAsNumber)
+get("prev").onclick = () => seek(n - 1)
+get("next").onclick = () => seek(n + 1)
+get("first").onclick = () => seek(changes[0])
+get("different").onclick = () => seek(changes.find(change => change > n) ?? changes[0])
+get("jump").onclick = () => {
+    const list = runs[active].poses
+    const jump = p => p.next?.input.jump
+    seek((list.find(p => p.boundary > n && jump(p)) ?? list.find(jump)).boundary)
+}
+get("play").onclick = () => {
+    if (timer) return stop()
+    if (n === last) show(0)
+    const play = get("play")
+    play.title = "Pause"
+    play.setAttribute("aria-label", "Pause")
+    play.querySelector("use").setAttribute("href", "#pauseIcon")
+    timer = setInterval(() => {
+        show(n + 1)
+        if (n === last) stop()
+    }, 150)
+}
+document.addEventListener("visibilitychange", () => { if (document.hidden) stop() })
+new ResizeObserver(() => {
+    if (!runs.length) return
+    drawScene(get("view"), runs, active, n)
+    refreshMarks()
+}).observe(get("view"))
+
+get("rule").onchange = suggest
+get("ticks").oninput = () => { get("invalid").hidden = true }
+document.querySelector(".retry").onsubmit = event => {
+    event.preventDefault()
+    const value = get("ticks").value.trim()
+    if (!/^[0-9]+$/.test(value) || Number(value) > 4294967295) {
+        text("invalid", "Use a whole number from 0 to 4294967295.")
+        get("invalid").hidden = false
+        get("ticks").focus()
+        return
+    }
+    request("retry", null, {rule: get("rule").value, ticks: Number(value)})
+}
+get("discard").onclick = () => {
+    stop()
+    problem("")
+    install([runs[0], null], [names[0], null], null, [], null, n)
+    get("a").focus()
+}
+get("cancel").onclick = cancel
+for (const id of ["open", "compare"]) {
+    get(id).onclick = () => {
+        stop()
+        const picker = get("file")
+        picker.value = ""
+        picker.onchange = () => {
+            if (picker.files[0]) request(id, picker.files[0])
+        }
+        picker.click()
+    }
+}
+get("save").onclick = () => {
+    stop()
+    try {
+        const url = URL.createObjectURL(new Blob([runs[active].bytes], {type: "application/octet-stream"}))
+        setTimeout(() => URL.revokeObjectURL(url), 10000)
+        const link = document.createElement("a")
+        link.download = active ? "motion-B.fwmr" : "motion-A.fwmr"
+        link.href = url
+        link.click()
+        problem("")
+    } catch {
+        problem("Could not start the download. Your recording is still open.")
+    }
+}
+get("demo").onclick = () => request("demo", null, {rule: "grace", ticks: 1})
+get("demo").click()

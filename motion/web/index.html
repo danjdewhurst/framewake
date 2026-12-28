@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d131e">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Motion · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="openIcon" viewBox="0 0 24 24"><path d="M3 18V5h6l2 3h10v3H7l-4 8h15l4-8"/></symbol>
+    <symbol id="saveIcon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
+    <symbol id="pairIcon" viewBox="0 0 24 24"><path d="M9 4H3v16h6M15 4h6v16h-6M12 2v20"/></symbol>
+    <symbol id="undoIcon" viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.5 8.5 0 1 1 2 8"/></symbol>
+    <symbol id="playIcon" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4l13 8-13 8z"/></symbol>
+    <symbol id="pauseIcon" viewBox="0 0 24 24"><path stroke-width="5" d="M7 5v14M17 5v14"/></symbol>
+    <symbol id="stepIcon" viewBox="0 0 24 24"><path d="M6 5l9 7-9 7zM18 5v14"/></symbol>
+    <symbol id="jumpIcon" viewBox="0 0 24 24"><path d="M3 20C4 2 16 2 19 11m-6-1 7 3 1-7M15 20h7"/></symbol>
+    <symbol id="checkIcon" viewBox="0 0 24 24"><path d="m4 12 5 5L20 6"/></symbol>
+</svg>
+<header>
+    <div class="brand">
+        <svg viewBox="0 0 44 32" aria-hidden="true">
+                <path d="m2 11 11-6 11 6v12l-11 6-11-6zM13 17v12M2 11l11 6 11-6" fill="none" stroke="#86566b" stroke-width="2"/>
+                <path d="m10 9 11-6 11 6v12l-11 6-11-6zM21 15v12M10 9l11 6 11-6" fill="#141b28" stroke="#ef7969" stroke-width="2"/>
+                <path fill="#ff9473" d="M17 7 29 0l12 7-12 7z"/><path fill="#f75f53" d="M17 7l12 7v14l-12-7z"/><path fill="#cd4555" d="M29 14l12-7v14l-12 7z"/>
+            </svg>
+        <strong>Framewake</strong><h1>Motion</h1>
+    </div>
+    <nav aria-label="Recordings">
+        <input id="file" type="file" accept=".fwmr" hidden>
+        <button id="demo" aria-label="Load example" title="Load example"><svg aria-hidden="true"><use href="#undoIcon"/></svg><span>Example</span></button>
+        <button id="open" aria-label="Open recording" title="Open an FWMR recording"><svg aria-hidden="true"><use href="#openIcon"/></svg>Open<span> recording</span></button>
+        <button id="compare" title="Compare a second FWMR recording" disabled><svg aria-hidden="true"><use href="#pairIcon"/></svg>Compare</button>
+    </nav>
+</header>
+<div id="progress"><span role="status">Checking movement…</span><button id="cancel">Cancel</button></div>
+<p id="error" role="alert" hidden></p>
+<main hidden>
+    <section class="workspace" aria-label="Recording and replay">
+        <div class="viewer panel">
+            <div class="viewhead">
+                <div class="switch" role="group" aria-label="View terrain and player">
+                    <button id="a" aria-pressed="true"><b>A</b>Original</button>
+                    <button id="b" aria-pressed="false"><b>B</b><span id="bLabel">Trial</span></button>
+                </div>
+                <span id="filename" dir="auto"></span>
+                <button id="save" aria-label="Save recording" title="Save recording"><svg aria-hidden="true"><use href="#saveIcon"/></svg><span>Save</span></button>
+            </div>
+            <div class="scene">
+                <canvas id="view" role="img" aria-label="Recorded positions"></canvas>
+                <span id="sceneNote" hidden></span>
+            </div>
+            <div class="player">
+                <div class="steps">
+                    <button id="prev" aria-label="Previous boundary" title="Previous boundary"><svg aria-hidden="true"><use href="#stepIcon"/></svg></button>
+                    <button id="play" aria-label="Play" title="Play"><svg aria-hidden="true"><use href="#playIcon"/></svg></button>
+                    <button id="next" aria-label="Next boundary" title="Next boundary"><svg aria-hidden="true"><use href="#stepIcon"/></svg></button>
+                </div>
+                <div class="where">
+                    <label for="cursor">Boundary <strong id="now"></strong> / <span id="end"></span></label>
+                    <div class="track">
+                        <canvas id="marks" aria-hidden="true"></canvas>
+                        <input type="range" id="cursor" min="0" value="0">
+                    </div>
+                </div>
+                <button id="jump" title="Find the next jump press in the selected recording"><svg aria-hidden="true"><use href="#jumpIcon"/></svg>Jump press</button>
+            </div>
+        </div>
+        <div class="summary panel">
+            <div role="status" aria-atomic="true">
+                <h2 id="result"></h2>
+                <p id="detail"></p>
+            </div>
+            <div class="seek">
+                <button id="first">First change</button>
+                <button id="different">Next change</button>
+            </div>
+        </div>
+        <form class="retry panel">
+            <div><h2>Retry original</h2><p id="hint"></p></div>
+            <label>Rule<select id="rule"><option value="grace">Grace</option><option value="buffer">Buffer</option></select></label>
+            <label>Ticks<input id="ticks" type="text" inputmode="numeric" value="1" autocomplete="off" spellcheck="false"></label>
+            <button type="submit" id="retry">Run trial</button>
+            <p role="alert" id="invalid" hidden></p>
+        </form>
+    </section>
+    <aside class="inspector panel" aria-label="Inspect movement">
+        <div class="title"><h2>Inspector</h2><span class="verified"><svg aria-hidden="true"><use href="#checkIcon"/></svg>Verified</span></div>
+        <table>
+            <caption id="location"></caption>
+            <thead><tr><th id="poseTitle" scope="col"></th><th scope="col"><b>A</b></th><th scope="col"><b>B</b></th></tr></thead>
+            <tbody id="pose"></tbody>
+            <tbody><tr><th id="tickTitle" colspan="3" scope="rowgroup"></th></tr></tbody>
+            <tbody id="decision"></tbody>
+        </table>
+        <p id="cause"></p>
+        <details>
+            <summary>Terrain and rules</summary>
+            <table><caption>Settings by runner</caption>
+                <thead><tr><th scope="col">Setting</th><th scope="col"><b>A</b></th><th scope="col"><b>B</b></th></tr></thead>
+                <tbody id="settings"></tbody>
+            </table>
+        </details>
+        <button id="discard">Discard trial</button>
+    </aside>
+</main>
+<footer>Open a local .fwmr recording. Each tick moves the player from one boundary to the next. Y increases downwards.</footer>
+<script type="application/octet-stream" id="module">@@WASM@@</script>
+<script type="application/octet-stream" id="sample">@@SAMPLE@@</script>
+<script type="text/plain" id="worker">@@WORKER@@</script>
+<script type="module">@@SCRIPT@@</script>
+<script type="text/plain" id="notices">@@NOTICES@@</script>
+</body>
+</html>
