@@ -223,3 +223,21 @@ test "explain copies only a complete report from the selected run and tape" {
     assert explain(id, 2, 51, mut out) == n && out[..n.to_u64()] == trial[..n.to_u64()]
     assert finish(id, false) && explain(id, 2, 51, mut out) == -1
 }
+
+test "session assets fit the frame buffer and failed reads leave it intact" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let bytes = Vec.filled((postscene.WIDTH * postscene.HEIGHT * 4).to_u64(), 99u8)
+    assert postscene.MAX_PACK_BYTES <= bytes.len()
+    assert assets(0, mut bytes) == -1 && assets(id, mut bytes[..4]) == -1
+    assert bytes[0] == 99
+    let size = assets(id, mut bytes)
+    assert size > 0 && size.to_u64() <= postscene.MAX_PACK_BYTES
+    let pack = bytes[..size.to_u64()].to_vec()
+    assert !load_assets(0, pack) && !load_assets(id, pack[..pack.len() - 1])
+    assert load_assets(id, pack)
+    let pcm = Vec.filled(postscene.MAX_EFFECT_SAMPLES, -1i16)
+    assert session_sound(0, 0, mut pcm) == -1 && session_sound(id, 5, mut pcm) == -1
+    assert session_sound(id, 3, mut pcm[..1]) == -1 && pcm[0] == -1
+    assert session_sound(id, 3, mut pcm) == 24960 && pcm == postscene.clips()[3]
+}

@@ -54,6 +54,9 @@ async function start() {
     const module = $("wasm").textContent, code = $("code").textContent
     const template = JSON.parse($("pageSource").textContent)
     const w = await createWorkshop(decode(module))
+    const assets = JSON.parse($("assets").textContent)
+    if (assets !== null && (typeof assets !== "string" || assets.length > 4 * Math.ceil(MAX_PACK_BYTES / 3) ||
+        !w.loadAssets(decode(assets)))) throw new Error("Cannot load Windpost assets.")
     const sound = audioBank(w)
     const demo = w.keys(0)
     let side = 1, tick = 46, seed = "42", previous = null, previousRules = null
@@ -911,7 +914,7 @@ async function start() {
     }
     $("savePage").onclick = () => {
         const project = {seed, side, tick, aRoute: base64(w.route(0)), bRoute: base64(w.route(1))}
-        const html = pack(template, module, code, project)
+        const html = pack(template, module, code, project, assets)
         download(new Blob([html], {type: "text/html;charset=utf-8"}), "route-" + (seed ?? "imported") + ".html")
         $("exporter").close()
     }

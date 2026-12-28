@@ -4,7 +4,8 @@ import {spawnSync} from "node:child_process"
 import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs"
 import {join} from "node:path"
 import {fileURLToPath} from "node:url"
-import {createWorkshop} from "./engine.mjs"
+import {customPack} from "./test_pack.mjs"
+import {createWorkshop, MAX_PACK_BYTES} from "./engine.mjs"
 import {pack} from "./pack.mjs"
 
 const script = fileURLToPath(new URL("build.mjs", import.meta.url))
@@ -37,6 +38,7 @@ try {
     assert.deepEqual(Buffer.from(embedded, "base64"), wasm)
     const w = await createWorkshop(Buffer.from(embedded, "base64"))
     assert.equal(w.state(1, 46).trialEnd, 60)
+    assert.equal(JSON.parse(source(copy, "assets")), null)
     const shell = JSON.parse(source(copy, "pageSource"))
     const code = source(copy, "code")
     assert.equal(pack(shell, embedded, code, null), copy)
@@ -46,7 +48,43 @@ try {
     assert.deepEqual(JSON.parse(source(saved, "project")), project)
     assert.equal(pack(JSON.parse(source(saved, "pageSource")), embedded, code, project), saved)
 
-    for (const args of [[name], ["target/windpost.wasm"], ["target/windpost.html"], [""], ["a", "b"]])
+    const custom = customPack(w)
+    const file = join(cwd, "courier.wpap"), page = join(cwd, "custom.html")
+    for (const invalid of [customPack(w, "TWAP"), custom.subarray(0, -1), new Uint8Array(MAX_PACK_BYTES + 1)]) {
+        writeFileSync(file, invalid)
+        build(false, "custom.html", "courier.wpap")
+        build(false, name, "courier.wpap")
+        assert.deepEqual(readFileSync(file), Buffer.from(invalid))
+        assert.equal(readFileSync(join(cwd, name), "utf8"), copy)
+    }
+    build(false, "custom.html", "target")
+    writeFileSync(file, custom)
+    build(false, "courier.wpap", "courier.wpap")
+    build(false, name, "courier.wpap")
+    build(true, "custom.html", "courier.wpap")
+    assert.deepEqual(readFileSync(file), Buffer.from(custom))
+    rmSync(file)
+    const bundled = readFileSync(page, "utf8")
+    const assets = JSON.parse(source(bundled, "assets"))
+    assert.deepEqual(Buffer.from(assets, "base64"), Buffer.from(custom))
+    assert.equal(bundled, pack(shell, embedded, code, null, assets))
+    assert.ok(w.stroke(Uint8Array.of(9, 10, 1)))
+    const route = side => Buffer.from(w.route(side)).toString("base64")
+    const routes = {seed: "42", side: 1, tick: 58, aRoute: route(0), bRoute: route(1)}
+    const exported = pack(shell, embedded, code, routes, assets)
+    const restored = await createWorkshop(Buffer.from(source(exported, "wasm"), "base64"))
+    const selected = JSON.parse(source(exported, "assets"))
+    const data = JSON.parse(source(exported, "project"))
+    assert.ok(restored.loadAssets(Buffer.from(selected, "base64")))
+    assert.ok(restored.openRoute(Buffer.from(data.aRoute, "base64")) && restored.loadRoute(Buffer.from(data.bRoute, "base64")))
+    assert.deepEqual(restored.assets(), custom)
+    assert.equal(restored.sound(4)[0] * 32768, -104)
+    assert.notDeepEqual(restored.paint(1, 58, 0, 4), w.paint(1, 58, 0, 4))
+    assert.equal(pack(JSON.parse(source(exported, "pageSource")), source(exported, "wasm"),
+        source(exported, "code"), data, selected), exported)
+    rmSync(page)
+
+    for (const args of [[name], ["target/windpost.wasm"], ["target/windpost.html"], [""], ["a", "b"], ["a", ""], ["a", "b", "c"]])
         build(false, ...args)
     assert.deepEqual(readFileSync(module), wasm)
     assert.equal(readFileSync(join(cwd, name), "utf8"), copy)
