@@ -36,6 +36,13 @@ to compare saved settings with this build without playing the route.
 New recordings use MOTR v2. Earlier v1 files still open. Their recorded
 settings are unknown. Use the new player to open v2 files.
 
+To preview a rule change, use fresh filenames. From the generated pond,
+run `blood run demo.main --release -- --replay original.mote > current.mote`.
+Then run `blood run demo.main --release -- --move-lamp original.mote 2 284 48 > moved.mote`.
+Compare with `blood run demo.main --release -- --diff current.mote moved.mote`.
+Lantern ID 2 is the third lantern. It stays dark at boundary 124 in the
+moved flight. The game and the original file are unchanged.
+
 To try a different finish with the stock game, run
 `blood run demo.main --release -- --retry original.mote 123 left > trial.mote`.
 Use a fresh filename for the trial. To compare the two saved flights, run

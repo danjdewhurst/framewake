@@ -33,6 +33,26 @@ pub fn lamp(i: u64) -> Option<framewake.Vec2> {
     }
 }
 
+@derive(Copy)
+pub struct LanternMove {
+    priv id: u64
+    priv centre: framewake.Vec2
+}
+
+pub fn LanternMove.new(id: u64, x: i32, y: i32) -> Option<LanternMove> {
+    if id >= LAMPS || x < 0 || x >= WIDTH || y < 0 || y >= HEIGHT { return .None }
+    let original = lamp(id)?
+    let centre = framewake.Vec2 { x, y }
+    if centre == original { return .None }
+    .Some(LanternMove { id, centre })
+}
+
+/// Simulation, drawing and MOTR declarations use the same effective centre.
+pub fn lamp_with(i: u64, change: Option<LanternMove>) -> Option<framewake.Vec2> {
+    if change is .Some(edit) && edit.id == i { return .Some(edit.centre) }
+    lamp(i)
+}
+
 pub fn State.won(s: State) -> bool { s.lit == (1u64 << LAMPS) - 1 }
 
 priv fn axis(negative: bool, positive: bool) -> i32 {
@@ -44,12 +64,16 @@ pub const THRESHOLD_SQUARED: i32 = 8*8
 
 /// Move once and light every lamp within eight pixels. A win freezes the game.
 pub fn State.step(mut s: State, input: Input) -> bool {
+    s.step_with(input, .None)
+}
+
+pub fn State.step_with(mut s: State, input: Input, change: Option<LanternMove>) -> bool {
     let empty: [Step; 0] = []
-    s.advance(input, mut empty)
+    s.advance(input, change, mut empty)
 }
 
 // An empty slice omits diagnostics. Only trace supplies a slot for evidence.
-priv fn State.advance(mut s: State, input: Input, mut evidence: [Step]) -> bool {
+priv fn State.advance(mut s: State, input: Input, change: Option<LanternMove>, mut evidence: [Step]) -> bool {
     if s.won() || s.tick == std.u64.MAX { return false }
     let origin = s.position
     let requested = framewake.Vec2 {
@@ -65,15 +89,17 @@ priv fn State.advance(mut s: State, input: Input, mut evidence: [Step]) -> bool 
         }
     }
     for i in 0u64..LAMPS {
-        let .Some(at) = lamp(i) else { continue }
+        let .Some(at) = lamp_with(i, change) else { continue }
         let position = s.position
-        let dx = at.x - position.x
-        let dy = at.y - position.y
+        // A valid MOTR coordinate can be 65535. Square in i64, even
+        // when only one axis of a custom pond exceeds 46340 pixels.
+        let dx = at.x.to_i64() - position.x.to_i64()
+        let dy = at.y.to_i64() - position.y.to_i64()
         let distance = dx*dx + dy*dy
         let threshold = THRESHOLD_SQUARED
         let before = s.lit
         let mask = 1u64 << i
-        if distance <= threshold { s.lit |= mask }
+        if distance <= threshold.to_i64() { s.lit |= mask }
         if evidence.len() != 0 {
             evidence[0].checks[i] = .Some(LampCheck {
                 centre: at, position, distance_squared: distance, threshold_squared: threshold
@@ -89,14 +115,14 @@ pub struct Step {
     pub requested: framewake.Vec2
     pub clamped: framewake.Vec2
     pub result: State
-    priv checks: [Option<LampCheck>; 3] = [.None; 3]
+    priv checks: [Option<LampCheck>; 64] = [.None; 64]
 }
 
 @derive(Copy)
 pub struct LampCheck {
     pub centre: framewake.Vec2
     pub position: framewake.Vec2
-    pub distance_squared: i32
+    pub distance_squared: i64
     pub threshold_squared: i32
     pub lit_this_step: bool
 }
@@ -104,11 +130,15 @@ pub struct LampCheck {
 /// Run the production step on a copy. Only a requested diagnostic pays for
 /// the deltas and lamp observations. No trace lives in State or on the tape.
 pub fn State.trace(s: State, input: Input) -> Option<Step> {
+    s.trace_with(input, .None)
+}
+
+pub fn State.trace_with(s: State, input: Input, change: Option<LanternMove>) -> Option<Step> {
     let after = s
     let evidence = [Step { requested: framewake.Vec2 {}, clamped: framewake.Vec2 {}, result: s }]
     // Blood requires a literal array length. Reject a course that outgrows it.
     if LAMPS > evidence[0].checks.len() { return .None }
-    if !after.advance(input, mut evidence) { return .None }
+    if !after.advance(input, change, mut evidence) { return .None }
     evidence[0].result = after
     .Some(evidence[0].clone())
 }

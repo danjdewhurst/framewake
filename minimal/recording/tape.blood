@@ -17,12 +17,12 @@ pub struct Tape {
 }
 
 pub fn Tape.new() -> Tape {
-    fresh(LIMIT)
+    fresh(LIMIT, .None)
 }
 
-priv fn fresh(capacity: u64) -> Tape {
+priv fn fresh(capacity: u64, change: Option<mote.LanternMove>) -> Tape {
     let rules = std.bytes.Bytes.with_capacity(RULE_BYTES)
-    capture(mut rules)
+    capture(mut rules, change)
     Tape { initial: mote.start(), ticks: Vec.with_capacity(capacity), rules: move rules }
 }
 
@@ -30,7 +30,7 @@ pub fn Tape.reset(mut t: Tape) {
     t.initial = mote.start()
     t.ticks.clear()
     t.sealed = false
-    capture(mut t.rules)
+    capture(mut t.rules, .None)
 }
 
 pub fn Tape.end(t: Tape) -> u64 { t.ticks.len() }
@@ -83,7 +83,15 @@ pub fn Tape.record(mut t: Tape, input: mote.Input, after: mote.State) -> bool {
 pub fn Tape.replay(t: Tape) -> Option<Tape> {
     // A comparison can consume at most the inputs in this file.
     // Reserve the full live budget only for a player that can keep flying.
-    t.replay_to(t.end(), t.end())
+    t.replay_to(t.end(), t.end(), .None)
+}
+
+/// Use the entire original input stream, even if the stock replay wins sooner.
+/// Seal the result so stock steps cannot extend a trial under different rules.
+pub fn Tape.move_lamp(t: Tape, change: mote.LanternMove) -> Option<Tape> {
+    let run = t.replay_to(t.end(), t.end(), .Some(change))?
+    run.sealed = true
+    .Some(move run)
 }
 
 /// Replay from today's spawn with one saved input replaced. A win before
@@ -92,10 +100,10 @@ pub fn Tape.replay(t: Tape) -> Option<Tape> {
 pub fn Tape.replace_input(t: Tape, index: u64, input: mote.Input) -> Option<Tape> {
     let saved = t.input(index)?
     if saved == input { return .None }
-    let run = t.replay_to(index, t.end())?
+    let run = t.replay_to(index, t.end(), .None)?
     let state = run.current()
     if state.won() || !state.step(input) || !run.record(input, state) { return .None }
-    if !run.replay_ticks(t.ticks[index + 1..]) { return .None }
+    if !run.replay_ticks(t.ticks[index + 1..], .None) { return .None }
     .Some(move run)
 }
 
@@ -104,7 +112,7 @@ pub fn Tape.replace_input(t: Tape, index: u64, input: mote.Input) -> Option<Tape
 /// the old run won, or it might end before the requested boundary.
 pub fn Tape.branch(t: Tape, boundary: u64) -> Option<Tape> {
     if boundary > t.end() || boundary >= LIMIT { return .None }
-    let run = t.replay_to(boundary, LIMIT)?
+    let run = t.replay_to(boundary, LIMIT, .None)?
     if !run.can_continue(boundary) { return .None }
     .Some(move run)
 }
@@ -115,18 +123,18 @@ pub fn Tape.can_continue(t: Tape, boundary: u64) -> bool {
     boundary < LIMIT && !state.won() && state.lit != ALL_LIT
 }
 
-priv fn Tape.replay_to(t: Tape, boundary: u64, capacity: u64) -> Option<Tape> {
-    let run = fresh(capacity)
+priv fn Tape.replay_to(t: Tape, boundary: u64, capacity: u64, change: Option<mote.LanternMove>) -> Option<Tape> {
+    let run = fresh(capacity, change)
     if run.initial.tick != 0 || !valid(run.initial) { return .None }
-    if !run.replay_ticks(t.ticks[..boundary]) { return .None }
+    if !run.replay_ticks(t.ticks[..boundary], change) { return .None }
     .Some(move run)
 }
 
-priv fn Tape.replay_ticks(mut run: Tape, ticks: [Tick]) -> bool {
+priv fn Tape.replay_ticks(mut run: Tape, ticks: [Tick], change: Option<mote.LanternMove>) -> bool {
     let state = run.current()
     for tick in ticks {
         if state.won() { break }
-        if !state.step(tick.input) || !run.record(tick.input, state) { return false }
+        if !state.step_with(tick.input, change) || !run.record(tick.input, state) { return false }
     }
     true
 }

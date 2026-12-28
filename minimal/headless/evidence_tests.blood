@@ -73,9 +73,18 @@ test "an earlier win leaves historical states inspectable beyond the replay" {
         state.tick += 1
         assert original.record(mote.Input {}, state)
     }
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
         let .Some(bytes) = original.encode() else { assert false; return }
         std.sys.Fs.write("/old", bytes)?
+        for arg in ["--replay", "/old"] { std.sys.Env.Test.push_arg(arg) }
+        assert main() == 0 && std.sys.Stdio.Capture.stderr_text()? == ""
+        assert std.sys.Stdio.Capture.stdout_bytes() == record()?
+        // The trial can reach controls beyond the current game's win.
+        let trial = evidence(["--move-lamp", "/old", "2", "40", "40"])?
+        let .Some(moved) = motetape.Tape.decode(trial) else { assert false; return }
+        assert moved.end() == original.end() && moved.current().lit == 3
+        for i in 0u64..original.end() { assert moved.input(i) == original.input(i) }
+        assert std.sys.Fs.read_regular_bounded("/old", motetape.MAX_BYTES)? == bytes
         let report = evidence(["--compare", "/old"])?.into_str()?
         let ticks = mote.DEMO_TICKS
         let last = ticks + 2
@@ -401,5 +410,52 @@ test "replace rejects missing, unchanged and malformed inputs without writing by
         for arg in ["--replace", "/demo", "0", "up-right"] { std.sys.Env.Test.push_arg(arg) }
         assert main() == 1 && std.sys.Stdio.Capture.stdout_bytes().len() == 0
         assert std.sys.Stdio.Capture.stderr_text()?.contains("input at index 0 is unchanged")
+    }
+}
+
+test "move-lamp emits only MOTR with the first lantern moved and all controls intact" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let original = record()?
+        std.sys.Fs.write("/demo", original)?
+        for arg in ["--move-lamp", "/demo", "0", "116", "40"] { std.sys.Env.Test.push_arg(arg) }
+        assert main() == 0 && std.sys.Stdio.Capture.stderr_text()? == ""
+        let .Some(run) = motetape.Tape.decode(std.sys.Stdio.Capture.stdout_bytes()) else { assert false; return }
+        assert run.end() == mote.DEMO_TICKS && run.current().lit == 6
+        for i in 0u64..run.end() { assert run.input(i) == .Some(mote.demo(i)) }
+        assert std.sys.Fs.read_regular_bounded("/demo", motetape.MAX_BYTES)? == original
+    }
+}
+
+test "replay and move-lamp reject invalid arguments and files without binary output" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg("--replay")
+        assert main() == 1
+        std.sys.Env.Test.push_arg("/bad")
+        std.sys.Fs.write("/bad", b"MOTR")?
+        assert main() == 1
+        assert (try evidence(["--replay", "/bad", "extra"])) is .Err(_)
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--replay RUN.mote")
+    }
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        let original = record()?
+        std.sys.Fs.write("/demo", original)?
+        for id in ["-1", "1x", "3", "4294967296", "18446744073709551616"] {
+            assert (try evidence(["--move-lamp", "/demo", id.clone(), "40", "40"])) is .Err(_)
+        }
+        for n in ["", "-1", "1.5", "500", "2147483648", "4294967336", "18446744073709551616"] {
+            assert (try evidence(["--move-lamp", "/demo", "0", n.clone(), "40"])) is .Err(_)
+            assert (try evidence(["--move-lamp", "/demo", "0", "40", n.clone()])) is .Err(_)
+        }
+        assert (try evidence(["--move-lamp", "/demo", "0", "40", "40", "extra"])) is .Err(_)
+        for arg in ["--move-lamp", "/demo", "0", "80"] { std.sys.Env.Test.push_arg(arg) }
+        assert main() == 1
+        std.sys.Env.Test.push_arg("76")
+        assert main() == 1
+        assert std.sys.Fs.read_regular_bounded("/demo", motetape.MAX_BYTES)? == original
+        std.sys.Fs.write("/demo", b"MOTR")?
+        assert main() == 1 && std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("--move-lamp RUN.mote ID X Y")
+        assert std.sys.Stdio.Capture.stderr_text()?.contains("invalid .mote recording")
     }
 }

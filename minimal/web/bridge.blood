@@ -8,6 +8,7 @@ priv struct Comparison {
 priv struct StoredPair {
     left: motetape.Tape
     right: motetape.Tape
+    change: Option<mote.LanternMove> = .None
 }
 
 priv struct Session {
@@ -22,6 +23,9 @@ pub fn width() -> i32 { mote.WIDTH }
 
 @export("mote_height")
 pub fn height() -> i32 { mote.HEIGHT }
+
+@export("mote_lamp_count")
+pub fn lamp_count() -> u32 { mote.LAMPS.to_u32() }
 
 @export("mote_new")
 pub fn new() -> u64 { std.hot.box_new(Session { player: motecontrols.Player.new() }) }
@@ -109,6 +113,11 @@ pub fn save(id: u64, side: u32, mut out: [u8]) -> i32 {
         if previous.over_limit() { return -2 }
         return write_tape(previous.save(), mut out)
     }
+    if side == 4 {
+        let .Some(pair) = s.pair else { return -1 }
+        if pair.change is .None { return -1 }
+        return write_tape(pair.right.encode(), mut out)
+    }
     let .Some(c) = s.comparison else { return -1 }
     match side {
         1 => write_tape(c.original.encode(), mut out),
@@ -162,6 +171,23 @@ pub fn open_pair(id: u64, left: [u8], right: [u8], mut out: [u8]) -> i32 {
     size
 }
 
+// Both sides start from the complete original controls. The current replay
+// may already have won and discarded a suffix the moved lantern still needs.
+@export("mote_open_lamp_trial")
+pub fn open_lamp_trial(id: u64, lamp: u32, x: i32, y: i32, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    if s.previous is .Some(_) { return -1 }
+    let .Some(c) = s.comparison else { return -1 }
+    let .Some(change) = mote.LanternMove.new(lamp.to_u64(), x, y) else { return -1 }
+    let .Some(a) = c.original.replay() else { return -1 }
+    let .Some(b) = c.original.move_lamp(change) else { return -1 }
+    let pair = StoredPair { left: move a, right: move b, change: .Some(change) }
+    let size = pair.report(mut out)
+    if size > 0 { s.pair = .Some(move pair) }
+    size
+}
+
 @export("mote_close_pair")
 pub fn close_pair(id: u64) -> bool {
     let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
@@ -193,7 +219,7 @@ pub fn pair_paint(id: u64, side: u32, boundary: u32, mut pixels: [u32]) -> bool 
     let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
     defer std.hot.box_put(id, move s)
     let .Some(pair) = s.pair else { return false }
-    paint_side(pair.left, pair.right, side, boundary, mut pixels)
+    paint_side(pair.left, pair.right, pair.change, side, boundary, mut pixels)
 }
 
 // Return both final observations and the scan in one call. Only replace
@@ -327,15 +353,15 @@ pub fn recording_paint(id: u64, side: u32, boundary: u32, mut pixels: [u32]) -> 
     let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
     defer std.hot.box_put(id, move s)
     let .Some(c) = s.comparison else { return false }
-    paint_side(c.original, c.replay, side, boundary, mut pixels)
+    paint_side(c.original, c.replay, .None, side, boundary, mut pixels)
 }
 
-priv fn paint_side(a: motetape.Tape, b: motetape.Tape, side: u32, boundary: u32, mut pixels: [u32]) -> bool {
+priv fn paint_side(a: motetape.Tape, b: motetape.Tape, change: Option<mote.LanternMove>, side: u32, boundary: u32, mut pixels: [u32]) -> bool {
     let value: Option<mote.State> = match side {
         1 => a.at(boundary.to_u64()),
         2 => b.at(boundary.to_u64()),
         _ => .None
     }
     let .Some(frame) = value else { return false }
-    motescene.paint(frame, mut pixels)
+    motescene.paint_with(frame, if side == 2 { change } else { .None }, mut pixels)
 }

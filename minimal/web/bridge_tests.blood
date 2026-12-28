@@ -276,3 +276,43 @@ test "replacement accepts every MOTR mask and leaves the trial, original and sto
     assert pair_at(id, 1, mut pair) > 0
     assert finish_trial(id, false) && state(id, mut report[..6]) && report[0] == 0
 }
+
+test "a lantern preview owns its pond and only replaces the pair after a full report" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let tape = motetape.Tape.new()
+    let .Some(bytes) = tape.encode() else { assert false; return }
+    let out = Vec.filled(1024, 55u8)
+    let report = Vec.filled(18, 0u64)
+    assert open_lamp_trial(id, 2, 284, 48, mut out) == -1 && save(id, 4, mut out) == -1
+    assert open(id, bytes, mut report)
+    let .Some(change) = mote.LanternMove.new(2, 284, 48) else { assert false; return }
+    let .Some(moved) = tape.move_lamp(change) else { assert false; return }
+    let .Some(expected) = moved.encode() else { assert false; return }
+    let summary = std.bytes.of_str(tape.diff(moved).json())
+    assert open_lamp_trial(id, 2, 284, 48, mut out) == summary.len().to_i32()
+    assert std.bytes.cmp(out[..summary.len()], summary) == .Equal
+    out[0] = 55
+    assert open_lamp_trial(id, 2, 12, 30, mut out[..1]) == -1
+    assert open_lamp_trial(id, 3, 20, 30, mut out) == -1
+    assert open_lamp_trial(id, 2, -1, 0, mut out) == -1
+    assert save(id, 4, mut out[..1]) == -1 && out[0] == 55
+    assert save(id, 4, mut out) == expected.len().to_i32()
+    assert std.bytes.cmp(out[..expected.len()], expected) == .Equal
+    for side in [0u32, 1, 2] {
+        assert save(id, side, mut out) == bytes.len().to_i32()
+        assert std.bytes.cmp(out[..bytes.len()], bytes) == .Equal
+    }
+    let pixels = Vec.filled((width() * height()).to_u64(), 0u32)
+    let reference = Vec.filled(pixels.len(), 0u32)
+    assert pair_paint(id, 1, 0, mut pixels) && motescene.paint(mote.start(), mut reference)
+    assert pixels == reference
+    assert pair_paint(id, 2, 0, mut pixels) && pixels != reference
+    assert motescene.paint_with(mote.start(), .Some(change), mut reference)
+    assert pixels == reference
+    assert open_pair(id, bytes, bytes, mut out) > 0 && save(id, 4, mut out) == -1
+    assert pair_paint(id, 2, 0, mut pixels) && pixels != reference
+    assert event(id, 513) && take_control(id, 0)
+    assert open_lamp_trial(id, 2, 284, 48, mut out) == -1
+    assert close_pair(id) && save(id, 4, mut out) == -1
+}

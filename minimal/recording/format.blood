@@ -13,13 +13,13 @@ priv const RULE_BYTES: u64 = PARAMETERS + mote.LAMPS * CENTRE_BYTES
 pub const MAX_BYTES: u64 = FIXED + LIMIT * (1 + STATE_BYTES) + RULE_BYTES
 
 // Integer conversions preserve the two's complement bits of signed i32s.
-priv fn capture(mut rules: std.bytes.Bytes) {
+priv fn capture(mut rules: std.bytes.Bytes, change: Option<mote.LanternMove>) {
     rules.clear()
     rules.push_u32_le(mote.SPEED.to_u32())
     rules.push_u32_le(mote.THRESHOLD_SQUARED.to_u32())
     rules.push_u32_le(mote.INSET.to_u32())
     for i in 0u64..mote.LAMPS {
-        if mote.lamp(i) is .Some(at) {
+        if mote.lamp_with(i, change) is .Some(at) {
             rules.push_byte(1)
             rules.push_u32_le(at.x.to_u32())
             rules.push_u32_le(at.y.to_u32())
@@ -247,7 +247,7 @@ priv fn description(bytes: [u8]) -> str {
 /// Compare declared parameters independently of the observed run.
 pub fn Tape.rules_json(t: Tape) -> str {
     let rules = std.bytes.Bytes.with_capacity(RULE_BYTES)
-    capture(mut rules)
+    capture(mut rules, .None)
     let current = description(rules.view_of())
     if t.rules.len() == 0 {
         return "{\"recorded\":null,\"current\":$current,\"equal\":null}"

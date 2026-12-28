@@ -240,6 +240,48 @@ win, the original can still have a step. The replay and its checks are
 `null`. The preceding replay state appears only if that boundary existed.
 The command evaluates just the prefix to the requested boundary.
 
+## Try a lantern move
+
+A preview changes one lantern centre for one replay. It uses the current
+start, movement and light rule. It leaves the source recording and game
+code alone. Only a saved move persists as a new recording.
+
+In the browser, choose **Runs → Rule settings**. Select a lantern. Enter
+whole pixels in the pond (X 0–319, Y 0–179). When the file contains a
+different, usable centre, **Use recorded** copies those coordinates into
+the fields. Nothing moves until you choose **Preview move**.
+
+- **A** replays the original controls with the current pond.
+- **B** replays the same controls with the new centre. **Step through**
+  draws the moved lantern only in B. Use **Save move** to download B.
+- **Back** or Escape returns to the same boundary. Change a coordinate
+  to repeat the experiment. **Save original** still gives the input file.
+
+To run the same test offline with the [saved demo](#keep-a-run-across-builds),
+use fresh output filenames. Both commands on the first two lines write
+binary data. The third prints JSON.
+
+```sh
+blood run demo.main --release -- --replay original.mote > current.mote
+blood run demo.main --release -- --move-lamp original.mote 2 284 48 > moved.mote
+blood run demo.main --release -- --diff current.mote moved.mote
+```
+
+The command takes a zero-based lantern ID, X and Y. ID 2 is **Lantern 3**
+in the browser. An absent lantern, unchanged centre or out-of-bounds
+pixel fails before any recording bytes are written. Centres can overlap.
+
+With the 124-input demo, both spirits reach (272, 48). Only A lights all
+three lanterns. Moving the last lantern four pixels further right leaves
+B outside the eight-pixel limit. The preview adds no inputs. For a longer
+recording, B can use inputs beyond A's win. Each run stops at its own
+first win or the end of the original controls.
+
+In Blood, pass a validated `mote.LanternMove` to `Tape.move_lamp`. The
+result is sealed. Its MOTR v2 settings include the new centre. Reopening
+that file compares its saved observations with the current game. To keep
+the new centre in the game, [edit the pond](#move-the-last-lantern).
+
 ## Change one input
 
 Start with `original.mote` from [Keep a run across builds](#keep-a-run-across-builds).
@@ -356,13 +398,15 @@ Both views draw the current pond. For example, if you move a lantern,
 the old and new images show its new location. The recorded position and
 lantern bits on the left still belong to the original game. Files from
 the browser work with `--compare`, `--diff`, `--diff-at`, `--next-gap`, `--inspect`, `--explain`,
-`--replace`, `--retry` and the SDL
+`--replace`, `--replay`, `--move-lamp`, `--retry` and the SDL
 player's `--resume` on the command line.
 
 Expand **Rule settings** to see what the original saved alongside this
 build's values. Changed rows appear in gold. **Not recorded** means the
 old file has no settings. **Save original** preserves the file version
-and bytes. **Save replay**, trials and edits use this build's settings.
+and bytes. **Save replay**, live trials and input edits use this build's
+settings. [Preview a move](#try-a-lantern-move) to compare two runs
+with one different centre.
 
 Choose **Step details** to see the input into this boundary, the two
 paths and the replay's lantern checks. Step or drag to follow the checks
@@ -427,9 +471,11 @@ page or reloading it.
 
 ## Check the browser build
 
-Run `node web/parity.mjs` to compare the native demo with the compiled
-WebAssembly. It checks the game state and every pixel from the start
-through tick 124. To check the original controls and build before editing,
+Use Node.js 24 for these checks. The recording tests use `node:zlib`'s
+`crc32`. Run `node web/parity.mjs` to compare the native demo with the
+compiled WebAssembly. It checks every state and pixel through tick 124,
+then checks a moved lantern's recording and last frame. To check the
+original controls and build before editing,
 run `node web/test.mjs` and `node web/build_test.mjs`. With Playwright for
 Python and Google Chrome installed, `python3 web/play_test.py` also plays
 the page with keyboard and touch input.
@@ -495,6 +541,17 @@ rebuild any copies you want to change back.
 - `controls/player.blood` turns key events, pointer targets and time into ticks.
 - `web/pond.mjs` connects the browser controls to the Blood player.
 - `headless/main.blood` checks the final state without opening a window.
+
+When changing the lamp count, update `LAMPS` and `lamp` together. The
+browser reads the count from the game. The recording stores a 64-bit mask.
+This game uses the next bit to compute a win, so keep 1–63 lanterns.
+The supplied artwork fills 320 × 180 pixels. Larger ponds have a dark
+margin. MOTR records positions up to 65,535 on each axis.
+
+If you read `LampCheck.distance_squared` from Blood, use `i64` instead of
+`i32`. A long distance can exceed a signed 32-bit integer. Convert
+`threshold_squared` with `.to_i64()` before comparing. The recording
+format and existing centre coordinates stay the same.
 
 The generated project includes the engine and desktop dependencies in
 `vendor/`. Their licence is in `vendor/LICENSE`.

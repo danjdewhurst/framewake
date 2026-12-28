@@ -9,7 +9,9 @@ function playPond(game) {
     canvas.width = game.width
     canvas.height = game.height
     const ctx = canvas.getContext("2d", {alpha: false})
-    const lamps = [...byId("lamps").children]
+    const meter = byId("lamps"), lamps = [...meter.children]
+    const customCount = game.lampCount !== lamps.length
+    if (customCount) canvas.setAttribute("aria-label", "Steer the spirit to light every lantern.")
     const hold = byId("hold"), veil = byId("veil"), pad = byId("pad")
     const stick = pad.querySelector("span")
     const frames = createFrameLoop(frame, pause, 1)
@@ -36,11 +38,14 @@ function playPond(game) {
         byId("runs").querySelector("span").textContent = trial ? "Trial" : "Runs"
         byId("runs").title = trial ? "Save, keep or discard this trial" : "Save or compare a flight"
         byId("restart").disabled = trial
-        lamps.forEach((lamp, i) => lamp.classList.toggle("lit", !!(state.lit & (1 << i))))
-        const remaining = lamps.filter(lamp => !lamp.classList.contains("lit")).length
+        const lit = litLamps(state.lit, game.lampCount)
+        if (customCount) meter.textContent = lit.length + " / " + game.lampCount
+        else lamps.forEach((lamp, i) => lamp.classList.toggle("lit", lit.includes(i + 1)))
+        const remaining = game.lampCount - lit.length
         byId("status").textContent = paintFailed ? "Could not draw the pond" :
-            state.won ? "All three lanterns lit!" :
+            state.won ? (customCount ? "All lanterns lit!" : "All three lanterns lit!") :
             paused ? (trial ? "Trial paused" : "Flight paused") :
+            customCount ? (remaining === 1 ? "One lantern left" : remaining + " lanterns left") :
             ["", "One lantern left", "Two lanterns left", "Light the three lanterns"][remaining]
         canvas.style.visibility = paintFailed ? "hidden" : ""
         byId("resume").textContent = paintFailed ? "Retry drawing" : "Resume"

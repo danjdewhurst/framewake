@@ -99,6 +99,18 @@
                 <thead><tr><th>Setting</th><th>Recorded</th><th>Current</th></tr></thead>
                 <tbody></tbody>
             </table>
+            <fieldset id="moveLamp" aria-label="Move one lantern" aria-describedby="moveHint" hidden>
+                <div class="moveFields">
+                    <select id="lampNumber" aria-label="Lantern to move"></select>
+                    <label>X <input id="lampX" type="number" inputmode="numeric" min="0" required></label>
+                    <label>Y <input id="lampY" type="number" inputmode="numeric" min="0" required></label>
+                </div>
+                <div class="moveActions">
+                    <button id="useCentre" hidden>Use recorded</button>
+                    <button id="previewLamp" aria-haspopup="dialog" disabled>Preview move</button>
+                </div>
+                <span id="moveHint" role="status"></span>
+            </fieldset>
             <p>Centres and edge inset use pixels. Speed is pixels per tick. The light limit is a squared distance. Saved settings do not include custom code.</p>
         </details>
         <section id="details" aria-labelledby="stepTitle" hidden>
@@ -229,7 +241,7 @@
                     <div id="gapState"><span>Position + lights</span><button></button><button></button><span></span></div>
                 </section>
             </div>
-            <p class="scope">Saved controls lead into this boundary. Both views use this pond.</p>
+            <p id="pairCaption" class="scope">Saved controls lead into this boundary. Both views use this pond.</p>
         </div>
     </div>
     <p id="pairProblem" role="alert" hidden></p>

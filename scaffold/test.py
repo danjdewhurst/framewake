@@ -347,6 +347,39 @@ class Scaffold(unittest.TestCase):
 
         rule = project / "game/game.blood"
         original = rule.read_bytes()
+        if shutil.which("wasm-ld") and shutil.which("node"):
+            # A custom project can place its fourth lantern outside the
+            # original 320 by 180 artwork. B must never leave a ghost in A.
+            # At 512 by 262 the original 125 frames fit in 64 MiB. The
+            # extra moved frame requires its own allowance.
+            course = original.replace(b"WIDTH: i32 = 320", b"WIDTH: i32 = 512")
+            course = course.replace(b"HEIGHT: i32 = 180", b"HEIGHT: i32 = 262")
+            # Co-locate lanterns 4 through 54 with the first one. Bit 53
+            # plus bit 0 would round if the JSON reader used a JS Number.
+            course = course.replace(b"LAMPS: u64 = 3", b"LAMPS: u64 = 54")
+            course = course.replace(b"_ => .None", b"_ => .Some(framewake.Vec2 { x: 80, y: 76 })", 1)
+            rule.write_bytes(course)
+            subprocess.run(["blood", "build", "moteweb", "--target", "wasm32-unknown-unknown",
+                            "--emit", "cdylib", "--release", "-o", "target/mote.wasm"],
+                           cwd=project, env=env, timeout=180, check=True)
+            subprocess.run(["node", "--input-type=module", "-"], cwd=project, env=env, check=True,
+                           timeout=30, text=True, input="""
+import assert from "node:assert/strict"
+import {readFileSync} from "node:fs"
+import {createMote} from "./web/engine.mjs"
+const game = await createMote(readFileSync("target/mote.wasm"))
+assert.equal(game.lampCount, 54)
+game.advance(17)
+game.open(game.save())
+game.openLampTrial(3, 24, 132)
+assert.equal(game.pairAt(1).right.state.lit, 8)
+game.openLampTrial(3, 360, 195)
+const a = game.pairPixels("left", 0).slice()
+assert.notDeepEqual(game.pairPixels("right", 0), a)
+assert.deepEqual(game.pairPixels("left", 0), a)
+""")
+            subprocess.run(["node", "web/parity.mjs"], cwd=project, env=env, timeout=200, check=True)
+            rule.write_bytes(original)
         # If an edited rule moves again after checking the lanterns, use
         # the position and threshold from the check, not the final state.
         shifted = original.replace(b"s.tick += 1", b"s.position.x += 1\n    s.tick += 1")

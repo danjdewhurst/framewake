@@ -5,7 +5,14 @@ import {execFileSync, spawnSync} from "node:child_process"
 import {cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
 import {tmpdir} from "node:os"
 import {basename, join, resolve} from "node:path"
-import {createMote} from "./engine.mjs"
+import {createMote, parseReport} from "./engine.mjs"
+
+// Convert only the lit fields back to decimal integers when comparing the
+// complete native JSON line. JSON.stringify cannot emit BigInt directly.
+function reportLine(data) {
+    const text = JSON.stringify(data, (_, value) => typeof value === "bigint" ? String(value) : value)
+    return text.replace(/"lit":"(\d+)"/g, '"lit":$1') + "\n"
+}
 
 // Prefix the demo with a historical tape whose hero never moved. This
 // gives us two unpaired steps even when the edited game starts by waiting.
@@ -26,12 +33,23 @@ pub fn main() -> u8 {
     provide { std.sys.SystemStdio } {
         std.sys.Stdio.write_out("\${history.len()}\\n") ?? return 2
         std.sys.Stdio.write_out(history) ?? return 2
+        // The moved view must render its own pond, even when the same
+        // controls stop early in the ordinary replay.
+        let id = mote.LAMPS - 1
+        let .Some(at) = mote.lamp(id) else { return 1 }
+        let x = if at.x == 0 { 1 } else { 0 }
+        let .Some(change) = mote.LanternMove.new(id, x, 0) else { return 1 }
+        let .Some(moved) = old.move_lamp(change) else { return 1 }
+        if !motescene.paint_with(moved.current(), .Some(change), mut pixels) { return 1 }
+        std.sys.Stdio.write_out("[$id,$x,\${moved.end()}]\\n") ?? return 2
+        for pixel in pixels { bytes.push_u32_le(pixel) }
+        std.sys.Stdio.write_out(bytes) ?? return 2
         std.sys.Stdio.write_out("[\${mote.WIDTH},\${mote.HEIGHT},\${mote.DEMO_TICKS}]\\n") ?? return 2
         for tick in 0u64..=mote.DEMO_TICKS {
             let input = mote.demo(tick)
             if s.tick != tick || !motescene.paint(s, mut pixels) { return 1 }
             let keys = "\${input.left},\${input.right},\${input.up},\${input.down}"
-            std.sys.Stdio.write_out("[\${s.tick},\${s.position.x},\${s.position.y},\${s.lit},\${s.won()},$keys]\\n") ?? return 2
+            std.sys.Stdio.write_out("[\${s.tick},\${s.position.x},\${s.position.y},\\\"\${s.lit}\\\",\${s.won()},$keys]\\n") ?? return 2
             bytes.clear()
             for pixel in pixels { bytes.push_u32_le(pixel) }
             std.sys.Stdio.write_out(bytes) ?? return 2
@@ -69,25 +87,25 @@ function nativeDemo(game) {
         const recording = execFileSync(demo, ["--record"], options)
         const path = join(dir, "demo.mote")
         writeFileSync(path, recording)
-        function checkDiff(left, right) {
-            const expected = JSON.parse(execFileSync(demo, ["--diff", left, right], options))
+        function checkDiff(left, right, preview) {
+            const expected = parseReport(execFileSync(demo, ["--diff", left, right], options).toString())
             const a = readFileSync(left), b = readFileSync(right)
             assert.deepEqual(game.diff(a, b), expected)
-            assert.deepEqual(game.openPair(a, b), expected)
+            assert.deepEqual(preview ?? game.openPair(a, b), expected)
             const boundaries = new Set([0, expected.common_through, expected.left_end, expected.right_end,
                                         expected.state.first, expected.state.last, expected.input.first])
             if (expected.left_end !== expected.right_end) boundaries.add(expected.common_through + 1)
             for (const boundary of boundaries) {
                 if (boundary === null) continue
                 const args = ["--diff-at", left, right, String(boundary)]
-                assert.equal(JSON.stringify(game.pairAt(boundary)) + "\n", execFileSync(demo, args, options).toString(),
+                assert.equal(reportLine(game.pairAt(boundary)), execFileSync(demo, args, options).toString(),
                     `Stored pair at boundary ${boundary}`)
                 if (boundary > expected.common_through) {
                     assert.throws(() => game.pairGap(boundary), RangeError)
                     continue
                 }
                 const search = ["--next-gap", left, right, String(boundary)]
-                assert.equal(JSON.stringify(game.pairGap(boundary)) + "\n", execFileSync(demo, search, options).toString(),
+                assert.equal(reportLine(game.pairGap(boundary)), execFileSync(demo, search, options).toString(),
                     `Stored gaps from boundary ${boundary}`)
             }
             game.closePair()
@@ -95,9 +113,9 @@ function nativeDemo(game) {
         function check(file) {
             checkDiff(file, path)
             checkDiff(path, file)
-            const expected = JSON.parse(execFileSync(demo, ["--compare", file], options))
+            const expected = parseReport(execFileSync(demo, ["--compare", file], options).toString())
             const bytes = readFileSync(file)
-            const rules = JSON.parse(execFileSync(demo, ["--rules", file], options))
+            const rules = parseReport(execFileSync(demo, ["--rules", file], options).toString())
             assert.deepEqual(game.rules(bytes), rules)
             if (file === path) {
                 assert.equal(rules.equal, true)
@@ -112,9 +130,9 @@ function nativeDemo(game) {
             for (const boundary of boundaries) {
                 if (boundary === null) continue
                 const args = ["--inspect", file, String(boundary)]
-                assert.deepEqual(game.inspect(boundary), JSON.parse(execFileSync(demo, args, options)))
+                assert.deepEqual(game.inspect(boundary), parseReport(execFileSync(demo, args, options).toString()))
                 const explanation = execFileSync(demo, ["--explain", file, String(boundary)], options)
-                assert.equal(JSON.stringify(game.explain(boundary)) + "\n", explanation.toString(),
+                assert.equal(reportLine(game.explain(boundary)), explanation.toString(),
                     `Explanation at boundary ${boundary}`)
             }
             // The last shared input can precede a win in just one build.
@@ -154,7 +172,11 @@ function nativeDemo(game) {
             return report
         }
         if (process.argv[2]) check(resolve(process.argv[2]))
-        const native = execFileSync("blood", ["run", "oracle.main", "--release"], options)
+        // Preserve the original 64 MiB demo budget. The moved view adds one
+        // RGBA frame and a short header, even when the demo fills the budget.
+        const extraFrame = Math.min(options.maxBuffer, game.width * game.height * 4 + 128)
+        const native = execFileSync("blood", ["run", "oracle.main", "--release"],
+            {...options, maxBuffer: options.maxBuffer + extraFrame})
         const start = native.indexOf(10) + 1
         const end = start + Number(native.toString("ascii", 0, start - 1))
         assert.ok(start > 0 && end > start && end < native.length)
@@ -194,9 +216,24 @@ function nativeDemo(game) {
             const expected = execFileSync(demo, ["--replace", historical, String(index), name], options)
             assert.ok(expected.equals(game.replaceInput(index, mask)), `Replacement at ${index}: ${name}`)
         }
+        const frame = native.indexOf(10, end) + 1
+        assert.ok(frame > end)
+        const [lamp, x, boundary] = JSON.parse(native.toString("ascii", end, frame))
+        const replay = execFileSync(demo, ["--replay", historical], options)
+        const moved = execFileSync(demo, ["--move-lamp", historical, String(lamp), String(x), "0"], options)
+        const preview = game.openLampTrial(lamp, x, 0)
+        assert.equal(preview.right_end, boundary)
+        assert.ok(recording.equals(replay) && replay.equals(game.save("replay")))
+        assert.ok(moved.equals(game.save("lamp")))
+        const next = frame + game.width * game.height * 4
+        assert.ok(native.subarray(frame, next).equals(Buffer.from(game.pairPixels("right", boundary))),
+            "Native and Wasm lantern views differ")
+        const trial = join(dir, "lamp.mote")
+        writeFileSync(trial, moved)
+        checkDiff(path, trial, preview)
         assert.ok(native.subarray(start, end).equals(game.save("original")))
         check(path)
-        return {native: native.subarray(end), recording}
+        return {native: native.subarray(next), recording}
     } finally {
         rmSync(dir, {recursive: true, force: true})
     }
@@ -220,7 +257,8 @@ const scans = [80, 79, 82, 81]
 let held = scans.map(() => false)
 let elapsed = 0
 for (let tick = 0; tick <= ticks; tick++) {
-    const [boundary, x, y, lit, won, ...input] = line()
+    const [boundary, x, y, mask, won, ...input] = line()
+    const lit = Number.isSafeInteger(Number(mask)) ? Number(mask) : BigInt(mask)
     assert.equal(boundary, tick)
     assert.deepEqual(game.state(), {tick, x, y, lit, won, focused: true}, `State at tick ${tick}`)
     const end = offset + width * height * 4

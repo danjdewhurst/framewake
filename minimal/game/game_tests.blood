@@ -48,7 +48,7 @@ priv fn compare_trace(mut state: State, input: Input) {
         assert lamp(i) == .Some(check.centre)
         assert check.position == state.position && check.threshold_squared == 64
         assert check.lit_this_step == (before.lit & mask == 0 && state.lit & mask != 0)
-        assert check.lit_this_step == (before.lit & mask == 0 && check.distance_squared <= THRESHOLD_SQUARED)
+        assert check.lit_this_step == (before.lit & mask == 0 && check.distance_squared <= THRESHOLD_SQUARED.to_i64())
     }
     assert step.check_lamp(LAMPS) is .None
 }
@@ -90,4 +90,39 @@ test "lamp evidence retains the evaluation position independently of the final s
     let .Some(check) = step.check_lamp(0) else { assert false; return }
     assert check.position == framewake.Vec2 { x: 72, y: 76 }
     assert check.distance_squared == 64 && check.threshold_squared == 64 && check.lit_this_step
+}
+
+test "a move needs a different centre on the canvas for an existing lamp" {
+    assert LanternMove.new(LAMPS, 0, 0) is .None
+    assert LanternMove.new(std.u64.MAX, 0, 0) is .None
+    assert LanternMove.new(0, 80, 76) is .None
+    assert LanternMove.new(0, -1, 0) is .None
+    assert LanternMove.new(0, 0, -1) is .None
+    assert LanternMove.new(0, WIDTH, 0) is .None
+    assert LanternMove.new(0, 0, HEIGHT) is .None
+}
+
+test "overlapping lamps light together on the same traced and ordinary trial step" {
+    let change = LanternMove.new(2, 80, 76)
+    let s = State { position: framewake.Vec2 { x: 72, y: 76 } }
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    let .Some(step) = s.trace_with(Input {}, change) else { assert false; return }
+    assert s.lit == 0 && s.step_with(Input {}, change)
+    assert s.lit == 5 && step.result == s
+    let .Some(check) = step.check_lamp(2) else { assert false; return }
+    assert check.centre == framewake.Vec2 { x: 80, y: 76 }
+    assert check.distance_squared == 64 && check.lit_this_step
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+}
+
+test "a distant lantern cannot light through a narrow squared distance" {
+    // Build an internal move to exercise the same calculation as a
+    // 50000-pixel course without making every test allocate that frame.
+    let change = LanternMove { id: 2, centre: framewake.Vec2 { x: 49999, y: 132 } }
+    let s = start()
+    let .Some(step) = s.trace_with(Input {}, .Some(change)) else { assert false; return }
+    let .Some(check) = step.check_lamp(2) else { assert false; return }
+    assert check.distance_squared == 2497500625i64 && !check.lit_this_step
+    assert s.step_with(Input {}, .Some(change)) && s == step.result && s.lit == 0
 }

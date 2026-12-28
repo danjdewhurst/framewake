@@ -1,3 +1,13 @@
+function lampIsLit(mask, i) { return !!(BigInt(mask) & (1n << BigInt(i))) }
+
+function litLamps(mask, count) {
+    const lit = []
+    for (let i = 0; i < count; i++) {
+        if (lampIsLit(mask, i)) lit.push(i + 1)
+    }
+    return lit
+}
+
 // The two tapes belong to Blood. Scrubbing only paints those observations,
 // so reviewing an older file never advances or replaces the live player.
 function setupRuns(game, pause, refresh) {
@@ -13,6 +23,67 @@ function setupRuns(game, pause, refresh) {
     const lanes = panel.querySelector(".lanes"), scope = panel.querySelector(".scope")
     let report, source, cursor = 0, request = 0, liveTick = 0
     let seekFailed = false, imported = ""
+
+    const move = byId("moveLamp"), number = byId("lampNumber")
+    const x = byId("lampX"), y = byId("lampY")
+    const useCentre = byId("useCentre"), previewLamp = byId("previewLamp")
+    x.max = game.width - 1
+    y.max = game.height - 1
+    let centres, recordedCentres
+    function canCopy(i) {
+        const point = recordedCentres?.[i], current = centres[i]
+        return current && point && point.x >= 0 && point.x < game.width && point.y >= 0 && point.y < game.height &&
+            (point.x !== current.x || point.y !== current.y)
+    }
+    function offerMove() {
+        const current = centres[number.value]
+        const valid = x.validity.valid && y.validity.valid
+        const changed = valid && (x.valueAsNumber !== current.x || y.valueAsNumber !== current.y)
+        previewLamp.disabled = !changed
+        byId("moveHint").textContent = !valid ? `Whole pixels only. X 0–${x.max}, Y 0–${y.max}.` :
+            !changed ? "Change a coordinate to try the same controls with one lantern moved." :
+            `Move from (${current.x}, ${current.y}) and replay the original controls. Your flight stays intact.`
+    }
+    function fillCentre(point) {
+        x.value = point.x
+        y.value = point.y
+        offerMove()
+    }
+    number.onchange = () => {
+        useCentre.hidden = !canCopy(number.value)
+        fillCentre(centres[number.value])
+    }
+    x.oninput = y.oninput = offerMove
+    useCentre.onclick = () => {
+        if (canCopy(number.value)) fillCentre(recordedCentres[number.value])
+    }
+    function setLamps({current, recorded}) {
+        centres = current.lamps
+        recordedCentres = recorded?.lamps
+        number.replaceChildren()
+        let first
+        centres.forEach((point, i) => {
+            if (!point) return
+            number.add(new Option("Lantern " + (i + 1), i))
+            if (first === undefined && canCopy(i)) first = i
+        })
+        move.hidden = !number.length
+        if (move.hidden) return
+        if (first !== undefined) number.value = first
+        number.onchange()
+    }
+    previewLamp.onclick = () => {
+        offerMove()
+        if (previewLamp.disabled || move.disabled || move.hidden) return
+        const i = Number(number.value), left = x.valueAsNumber, top = y.valueAsNumber
+        try {
+            const pair = game.openLampTrial(i, left, top)
+            previewLamp.focus()
+            showPair(pair, `Lantern ${i + 1} · (${left}, ${top})`, {
+                lamp: true, save: () => download("lamp", "lantern-" + (i + 1))
+            })
+        } catch (e) { problem(e) }
+    }
 
     function offerTrial() {
         // A click can follow a blur or a failed paint. Never accept a
@@ -35,6 +106,7 @@ function setupRuns(game, pause, refresh) {
 
     function pending(busy, comparing = false) {
         byId("runBusy").hidden = !busy
+        move.disabled = busy
         // Opening a modal blurs this field, committing even a partial edit.
         at.disabled = busy && comparing
         byId("saveOriginal").disabled = byId("saveReplay").disabled = busy
@@ -69,7 +141,7 @@ function setupRuns(game, pause, refresh) {
         return pair
     }
     const lights = state => {
-        const lamps = [1, 2, 3].filter(i => state.lit & (1 << (i - 1)))
+        const lamps = litLamps(state.lit, game.lampCount)
         return lamps.length ? "Lit " + lamps.join(" · ") : "None lit"
     }
     const direction = input => ["left", "right", "up", "down"].filter(key => input[key]).join(" + ") || "still"
@@ -117,7 +189,7 @@ function setupRuns(game, pause, refresh) {
                 cursor ? "No replay step at this boundary." : "Movement and lantern checks start on the first step."
             if (step) for (const check of step.lamps) {
                 const row = body.insertRow()
-                const lit = e.replay.lit & (1 << check.id)
+                const lit = lampIsLit(e.replay.lit, check.id)
                 row.classList.toggle("justLit", check.lit_this_step)
                 row.insertCell().textContent = check.id + 1
                 row.insertCell().textContent = point(check.centre)
@@ -197,7 +269,7 @@ function setupRuns(game, pause, refresh) {
         current.lamps.forEach((p, i) => row("Lantern " + (i + 1), centre(recorded?.lamps[i]), centre(p)))
         const summary = equal === null ? "Not recorded" : equal ? "All match" :
             changes.length === 1 ? changes[0] + " differs" : changes.length + " differences"
-        return {rows, summary, changed: equal === false}
+        return {rows, summary, changed: equal === false, current, recorded}
     }
 
     function review(bytes, filename) {
@@ -224,6 +296,7 @@ function setupRuns(game, pause, refresh) {
         report = candidate
         const info = byId("ruleInfo")
         info.open = false
+        setLamps(rules)
         info.querySelector("tbody").replaceWith(rules.rows)
         byId("ruleDelta").textContent = rules.summary
         byId("ruleDelta").classList.toggle("different", rules.changed)
@@ -421,6 +494,9 @@ function setupRuns(game, pause, refresh) {
         // Both sides of a one-input experiment must use today's rules.
         const edited = editIndex !== undefined
         const d = game.openPair(edited ? game.save("replay") : source, bytes)
+        showPair(d, label, edited ? {save: () => download(bytes, "input-" + editIndex)} : null)
+    }
+    function showPair(d, label, edit) {
         storedReport = d
         const end = Math.max(d.left_end, d.right_end)
         pairAt.max = pairScrub.max = byId("pairEnd").textContent = end
@@ -437,16 +513,20 @@ function setupRuns(game, pause, refresh) {
         hideGaps()
         storedCursor = Math.min(d.input.first ?? end, d.state.first ?? end, unpaired ?? end)
         toggleStored(false)
-        byId("leftName").textContent = edited ? "Current replay" : imported || "Live flight"
-        saveEdit.hidden = !edited
-        saveEdit.onclick = edited ? () => download(bytes, "input-" + editIndex) : null
-        byId("pairScope").textContent = edited ? "Both flights use this pond. The original is unchanged." :
+        byId("leftName").textContent = edit ? "Current replay" : imported || "Live flight"
+        saveEdit.hidden = !edit
+        saveEdit.textContent = edit?.lamp ? "Save move" : "Save edit"
+        saveEdit.onclick = edit?.save ?? null
+        byId("pairCaption").textContent = edit?.lamp ? "Only B uses the moved lantern. Both runs use the original controls." :
+            "Saved controls lead into this boundary. Both views use this pond."
+        byId("pairScope").textContent = edit?.lamp ? "Both runs use the original controls. Only the lantern in B moved." :
+            edit ? "Both flights use this pond. The original is unchanged." :
             "This compares the two recordings without replaying them."
         byId("rightName").textContent = label
         byId("leftEnd").textContent = tick(d.left_end)
         byId("rightEnd").textContent = tick(d.right_end)
         const through = d.common_through
-        byId("pairSummary").textContent = d.equal ? "Flights match" :
+        byId("pairSummary").textContent = d.equal ? (edit?.lamp ? "All observations match" : "Flights match") :
             d.input.count || d.state.count ? "Flights differ" : "Match over the shared interval"
         byId("pairRange").textContent = through ? "Shared boundaries 0–" + through : "Only boundary 0 is shared"
         differences("inputs", d.input, "First change", through ? "All shared inputs match" : "No shared inputs", direction)
