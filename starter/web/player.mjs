@@ -37,7 +37,8 @@ function player(game, wasm) {
     const guide = el("guide"), confirm = el("confirm")
     const comparison = el("comparison")
     let state = game.state(), mode = "ready", boxes = false
-    let last, request, clockSource, pressed = 0
+    const frames = createFrameLoop(frame, pause)
+    let clockSource, pressed = 0
     const running = () => mode === "live" || mode === "watch"
 
     const inspector = el("inspector"), events = el("events"), filter = el("filter")
@@ -174,11 +175,10 @@ function player(game, wasm) {
         }
     }
     function stop() {
-        cancelAnimationFrame(request)
+        frames.stop()
         held.clear()
         pressed = 0
         mark()
-        last = undefined
         mode = "paused"
     }
     function pause() {
@@ -216,13 +216,8 @@ function player(game, wasm) {
         if (armed) return game.stepWatching(filter.value, mask & 1, mask & 2)
         return game.step(mask & 1, mask & 2) ? "advanced" : "end"
     }
-    function frame(timestamp) {
-        if (!running()) return
-        // Subtract rounded timestamps. Framewake keeps whole tick debt and
-        // fractions between frames, including across a pause without edits.
-        const now = Math.max(last ?? 0, Math.round(timestamp * 1e6))
-        const count = game.ticks(now - (last ?? now))
-        last = now
+    function frame(elapsedNs) {
+        const count = game.ticks(elapsedNs)
         sound.frame(count)
         for (let i = 0; i < count; ++i) {
             let mask = pressed
@@ -255,7 +250,6 @@ function player(game, wasm) {
             }
         }
         if (count) draw()
-        request = requestAnimationFrame(frame)
     }
     function run(next) {
         if (document.hidden) return
@@ -268,7 +262,7 @@ function player(game, wasm) {
         if (!inspector.hidden) showEvents(false, inspector.contains(document.activeElement))
         mode = next
         controls()
-        request = requestAnimationFrame(frame)
+        frames.start()
     }
 
     function ask(title, warning, action, apply) {
@@ -425,8 +419,6 @@ function player(game, wasm) {
             if (!event.detail && mode === "live") pressed |= mask
         }
     }
-    window.addEventListener("blur", pause)
-    document.addEventListener("visibilitychange", () => { if (document.hidden) pause() })
     controls()
     main.hidden = false
     message.hidden = true
