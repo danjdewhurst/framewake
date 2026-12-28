@@ -123,6 +123,46 @@ one-way surface counts. This bounds the work of checking wide bodies
 and long sweeps. The table uses `8 × (columns + 1) × (rows + 1)` bytes,
 at most 1,048,592 bytes in addition to the run. It stays out of the file.
 
+## Record a live controller
+
+Use `MovementRecorder` when the next input depends on what the player
+does. Start it with a static tile map, a spawn at rest, a body size,
+movement rules and a tick limit from 0 to 36,000. It owns a copy of
+the terrain. Starting it reserves space for the run. A long reservation
+on a large map also builds the tile index described above.
+
+```blood
+let .Some(live) = framewake.MovementRecorder.start(map, start, size, rules, 600)
+    else { return 1 }
+
+// Repeat once per simulation tick with that tick’s controls.
+let buttons = framewake.Buttons { right: true }
+let .Some(pose) = live.step(buttons) else { return 1 }
+let position = pose.at
+
+// Finish when the player stops, even with space left.
+let saved = framewake.MovementRecorder.finish(move live)
+let bytes = saved.serialize()
+```
+
+Use the returned pose to present the player. The recorder advances its
+own controller and world. Each successful call adds one input, one
+trace and one pose to `live.run()`. Use `live.map()` to draw the terrain.
+The views borrow the recorder. Finish reading them before the next step.
+
+Check `live.remaining()` before consuming an input. When it reaches
+zero, `step` returns `.None` and keeps the last pose and the whole run.
+A limit of zero still records the spawn. Finishing transfers the run
+and map without replaying it. Serialize outside the tick. To abandon
+the run, drop the recorder.
+
+Run `blood run movement.capture.main --release` to [measure live
+capture](../bench/capture.blood) against recording the same 36,000
+inputs at once. The two courses use direct and indexed collision
+checks. The benchmark checks all poses, inputs, traces and file bytes.
+It counts allocations and buffer copies on the calling thread during
+the live steps, after setup and two warmup pairs.
+
 ## Inspect a saved fall from the command line
 
 Build the terrain example from a checkout with Blood 0.0.25. Choose unused

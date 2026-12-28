@@ -260,3 +260,84 @@ test "indexed falls stop at the nearest ledge and rising bodies pass through" {
     let .Some(c) = tile_sweep(map, inside, size, fall, counts) else { assert false; return }
     assert c.grounded && inside.y + size.y + c.velocity.y == 15777 * 4 - 8
 }
+
+test "live movement recorder preserves a static course and the accepted prefix" {
+    let size = xy(1, 1)
+    let start = xy(0, 5)
+    let .Some(grid) = TileMap.new(1, 7, size, Vec2 {}, 0) else { assert false; return }
+    for y in [3i32, 6] { assert grid.set(xy(0, y), Tile { ledge: true }) }
+    let rules = Movement { speed: 1, gravity: 2, jump_speed: 3, buffer: 1 }
+    let press = Buttons { jump: true }
+    let keys = [press, Buttons {}, press, Buttons {}]
+    let .Some(expected) = MovementRecording.record(grid, start, size, rules, keys)
+        else { assert false; return }
+    let .Some(live) = MovementRecorder.start(grid, start, size, rules, 6)
+        else { assert false; return }
+    assert grid.set(xy(0, 6), Tile {})
+    assert live.map().serialize() == expected.map().serialize()
+    for i in 0u64..keys.len {
+        assert live.remaining() == 6 - i
+        assert live.run().poses()[i] == expected.run().poses()[i]
+        assert live.step(keys[i]) == .Some(expected.run().poses()[i + 1])
+        assert live.run().traces()[i] == expected.run().traces()[i]
+    }
+    assert live.remaining() == 2 && live.run().traces()[3].jump == .Buffer
+    let saved = MovementRecorder.finish(move live)
+    assert saved.serialize() == expected.serialize()
+    let .Verified { recording } = MovementRecording.verify(saved.serialize()) else { assert false; return }
+    assert recording.run() == expected.run()
+}
+
+test "live movement recorder rejects invalid starts and never consumes a tick past the end" {
+    let size = xy(1, 1)
+    let .Some(grid) = TileMap.new(1, 1, size, Vec2 {}, 0) else { assert false; return }
+    let rules = Movement { speed: 1, gravity: 1, jump_speed: 2 }
+    let start = Vec2 {}
+    assert MovementRecorder.start(grid, start, size, rules, 36001) is .None
+    assert MovementRecorder.start(grid, start, Vec2 {}, rules, 0) is .None
+    assert MovementRecorder.start(grid, start, size, Movement { gravity: -1, ..rules }, 1) is .None
+    for n in [0u64, 1, 17] {
+        let .Some(live) = MovementRecorder.start(grid, start, size, rules, n) else { assert false; return }
+        for i in 0u64..n {
+            assert live.step(Buttons { right: true }) is .Some(_)
+        }
+        assert live.remaining() == 0
+        for i in 0u64..2 { assert live.step(Buttons { left: true, jump: true }) is .None }
+        assert live.run().inputs().len == n && live.run().poses().len == n + 1
+        let controls = Vec.filled(n, Buttons { right: true })
+        let .Some(expected) = MovementRun.record(grid, start, size, rules, controls)
+            else { assert false; return }
+        assert live.run() == expected
+        let saved = MovementRecorder.finish(move live)
+        assert saved.run() == expected
+    }
+    assert grid.set(start, Tile { solid: true })
+    assert MovementRecorder.start(grid, start, size, rules, 1) is .None
+}
+
+test "a short recorded prefix on indexed terrain verifies with direct sweeps" {
+    let size = xy(2, 1)
+    let start = xy(0, 4)
+    let .Some(map) = TileMap.new(43, 6, xy(1, 1), Vec2 {}, 0) else { assert false; return }
+    for x in 0i32..43 {
+        assert map.set(xy(x, 5), Tile { solid: true })
+        assert map.set(xy(x, 3), Tile { ledge: true })
+    }
+    assert map.set(xy(23, 2), Tile { solid: true })
+    let rules = Movement { speed: 3, gravity: 1, jump_speed: 3 }
+    let .Some(live) = MovementRecorder.start(map, start, size, rules, 36000)
+        else { assert false; return }
+    // The recorder must use the same frozen terrain for playback and for export.
+    assert map.set(xy(23, 2), Tile {})
+    for i in 0u64..8 {
+        assert live.step(Buttons { right: true, jump: i == 0 }) is .Some(_)
+    }
+    assert live.remaining() == 35992
+    let saved = MovementRecorder.finish(move live)
+    let .Verified { recording } = MovementRecording.verify(saved.serialize())
+        else { assert false; return }
+    assert saved.run() == recording.run()
+    let end = recording.run().poses()[8]
+    assert end.at == xy(21, 2)
+    assert end.control.motion.grounded && end.control.motion.wall
+}
