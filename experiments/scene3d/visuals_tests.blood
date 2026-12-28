@@ -141,6 +141,21 @@ test "reject nonfinite locals and lossy keep-world cancellation before changing 
     assert f.sync(w,false) == 0
 }
 
+test "keep-world rejects a singular parent even when the raw determinant rounds away from zero" {
+    let w = World.new(1, 0)
+    let f = Forest.new(2)
+    let column = Vector { x: 1.0, y: 1.0, z: 1.0 }
+    let singular = Affine { x: column, y: column, z: Vector { x: 1.0, z: 1e16 } }
+    // The zero pose would survive composition with any candidate inverse.
+    let zero = Affine { x: Vector {}, y: Vector {}, z: Vector {} }
+    assert f.add(w, Visual { id: node(1), local: move zero })
+    assert f.add(w, Visual { id: node(2), local: move singular }) && f.sync(w, false) == 2
+    assert !f.reparent(w, node(1), node(2), .World)
+    assert f.visual(node(1)) is .Some(v) && v.parent == node(0)
+    assert f.matrix(node(1)) is .Some(m) && m.x.x == 0.0 && m.y.y == 0.0 && m.z.z == 0.0
+    assert f.at(0) == .Some(node(1)) && f.sync(w, false) == 0
+}
+
 test "reflected columns retain orientation across extreme uniform scales" {
     for scale in [1e-120f64, 1e120f64] {
         let basis = Affine { x: Vector { x: -scale }, y: Vector { y: scale }, z: Vector { z: scale } }

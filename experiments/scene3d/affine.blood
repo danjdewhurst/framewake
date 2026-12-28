@@ -67,6 +67,9 @@ fn Affine.orientation(a: Affine) -> i32 {
 pub fn Affine.mirrored(a: Affine) -> bool { a.orientation() < 0 }
 
 fn Affine.inverse(a: Affine) -> Option<Affine> {
+    // Large dependent columns can leave a nonzero rounding residual in
+    // the raw determinant. A collapsed child cannot expose a bad inverse.
+    if a.orientation() == 0 { return .None }
     let det = a.x.dot(a.y.cross(a.z))
     if !det.is_finite() || det.abs() < 1e-12 { return .None }
     let u = a.y.cross(a.z).times(1.0/det)

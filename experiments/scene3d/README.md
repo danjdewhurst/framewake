@@ -80,8 +80,8 @@ recompute dirty nodes, moved anchors and affected descendants.
 parent world) × old world. [affine.blood](affine.blood) retains the full
 f64 basis and translation in metres so rotations under nonuniform or
 negative scale preserve shear and reflection. Keep-world rejects invalid
-attachments, nonfinite products and parent inverses with an absolute
-determinant below 1e−12. It recomputes both poses for every affected
+attachments, nonfinite products, parents with indeterminate orientation
+and absolute determinants below 1e−12. It recomputes both poses for every affected
 descendant before committing. Any change of orientation or round-trip
 error above 1e−9 per entry rejects the edit. A small error in a root
 axis can otherwise shift a distant child.
@@ -124,9 +124,11 @@ driver. The final command builds `blood build scene3d.main --release`
 and runs it through [summarize.py](summarize.py). Each build, test or
 benchmark has a 120 s limit. Each Wasm invocation has a 30 s limit.
 
-On 2026-12-28, check and lint were clean. All 13 native tests passed in
-dev, release and guarded release, including a reverse-ID 10,000-deep chain, reordered packed
-rows, invalid edits and divergent forks. Both Wasm smoke checks passed.
+On 2026-12-28, check and lint were clean. All 14 native tests passed in
+dev, release and guarded release. They cover a reverse-ID 10,000-deep
+chain, reordered packed rows, invalid edits and divergent forks. Both
+Wasm smoke checks passed. To repeat the extra guarded run, use
+`blood test --engine native --release --guard` from this package.
 Wasm did not run the full native test suite or timing harness.
 
 ## Measurements
@@ -162,6 +164,16 @@ entry outside timing. An independent expected height catches skipped
 edits. The 10,000-node sparse pass took 38% of the baseline time. The full
 pass took 1.1% less time. These shared-host samples establish no general
 full-update advantage.
+
+The table records the run before the final singular-parent check. The
+timed operations do not reparent nodes. With that check in place, a
+second run on the same VM took 121,161 ns for the sparse pass versus
+179,143 ns forced and 207,152 ns for the full pass versus 219,243 ns
+forced at 10,000 nodes. In ten alternating pairs of the two builds
+after two warmup pairs, the sparse pass varied from 74,481 to 179,522 ns
+before the check and 52,511 to 207,923 ns after it. All output and
+counter checks passed. Use the paired baseline on the target machine
+before choosing a threshold for switching update strategies.
 
 World construction and respawn include filling a preallocated caller handle
 list. Other rows time the named operation alone, excluding setup, destruction,
