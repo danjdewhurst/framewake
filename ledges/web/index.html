@@ -12,6 +12,7 @@
 <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
     <symbol id="resetIcon" viewBox="0 0 24 24"><path d="M4 4v6h6 M4 10a8.5 8.5 0 1 1 2 8"/></symbol>
     <symbol id="mapIcon" viewBox="0 0 24 24"><path d="M3 5l6-2 6 2 6-2v16l-6 2-6-2-6 2zM9 3v16m6 2V5"/></symbol>
+    <symbol id="openIcon" viewBox="0 0 24 24"><path d="M12 16V3m-5 5 5-5 5 5M4 15v5h16v-5"/></symbol>
     <symbol id="saveIcon" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
     <symbol id="nextIcon" viewBox="0 0 24 24"><path d="M6 5l9 7-9 7zM18 5v14"/></symbol>
     <symbol id="playIcon" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4l13 8-13 8z"/></symbol>
@@ -73,19 +74,44 @@
     </section>
     <div class="experiment">
         <section class="controls" aria-label="Experiment settings">
-            <div>
+            <div class="modes">
+                <div role="group" aria-label="Compare">
+                    <button id="terrain" aria-pressed="true">Terrain</button>
+                    <button id="rules" aria-pressed="false">Jump rules</button>
+                </div>
+                <input id="file" type="file" accept=".json,application/json" hidden>
+                <button id="open"><svg aria-hidden="true"><use href="#openIcon"/></svg>Open JSON</button>
+            </div>
+            <div class="terrainSetting">
                 <div class="setting"><label for="width">Ledge width</label><output for="width" id="widthValue"></output></div>
                 <input id="width" type="range" min="1" max="28" value="13">
                 <div class="presets">
                     <button data-width="12">12 px</button><button data-width="13">13 px</button><button data-width="28">28 px</button>
                 </div>
             </div>
-            <div>
+            <div class="terrainSetting">
                 <div class="setting"><label for="press">Second jump</label><output for="press" id="pressValue"></output></div>
                 <input id="press" type="range" min="7" max="18" value="12">
                 <div class="presets">
                     <button data-press="11">Tick 11</button><button data-press="12">Tick 12</button><button data-press="13">Tick 13</button>
                 </div>
+            </div>
+            <div class="ruleSetting" hidden>
+                <div class="setting">Change one rule</div>
+                <div class="presets" role="group" aria-label="Jump rule">
+                    <button id="grace" aria-pressed="false">Grace</button>
+                    <button id="buffer" aria-pressed="false">Buffer</button>
+                </div>
+                <p id="ruleHint"></p>
+            </div>
+            <div class="ruleSetting" hidden>
+                <div class="setting"><label for="ticks">Extra ticks</label><output for="ticks" id="ticksValue"></output></div>
+                <input id="ticks" type="range" min="0" max="6" value="1" aria-describedby="ruleHint">
+                <p id="course"></p>
+            </div>
+            <div id="opened" hidden>
+                <span id="source" role="status"></span>
+                <button id="restore">Restore file</button>
             </div>
         </section>
         <section class="explanation" aria-label="Comparison">
@@ -105,7 +131,7 @@
         <div id="outgoing"></div>
         <p>Coordinates increase right and down. The velocity at a boundary comes from the preceding tick. Overlap measures horizontal distance only. Look at feet Y and ground contact to check a landing.</p>
     </section>
-    <footer>Both runners hold Right for 22 ticks and first jump at tick 6. Only B has the ledge.</footer>
+    <footer>Both runners hold Right for 22 ticks and first jump at tick 6. <span id="terrainNote">Only B has the ledge.</span></footer>
 </main>
 <script type="application/octet-stream" id="module">@@WASM@@</script>
 <script type="module">@@SCRIPT@@</script>

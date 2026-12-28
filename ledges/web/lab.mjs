@@ -2,25 +2,28 @@ const get = id => document.getElementById(id)
 const pixels = value => value + " px"
 const pair = v => "(" + v.x + ", " + v.y + ")"
 
-function describeLane(side, name, label, draw) {
+function describeLane(side, label, draw) {
     const lane = get(side)
     lane.append(get("lane").content.cloneNode(true))
     const find = selector => lane.querySelector(selector)
     find("b").textContent = label
-    find("h2 span").textContent = name
     const canvas = find("canvas")
     return (data, n, inspect) => {
         const pose = data[side].boundaries[n], tick = data[side].ticks[n]
+        const name = side === "trial" ? "Trial" : data.jump_rule ? "Baseline" : "Original"
+        const hasLedge = side === "trial" || data.jump_rule
+        find("h2 span").textContent = name
+        lane.setAttribute("aria-label", name + (hasLedge ? " with a jump-through ledge" : ", no ledge"))
         const state = pose.grounded ? "Grounded" : "Airborne"
         find(".state").textContent = state
         find(".state").classList.toggle("ground", pose.grounded)
         find(".feet").textContent = pixels(pose.feet_y)
-        find(".overlap").textContent = side === "original" ? "—" : pixels(pose.overlap)
+        find(".overlap").textContent = hasLedge ? pixels(pose.overlap) : "—"
         find(".tick").textContent = tick ? "Tick " + n : "Run"
-        find(".decision").textContent = !tick ? "End" : tick.jump === "press" ? "Jump" :
-            (tick.input & 4) ? "Miss" : "Right"
+        find(".decision").textContent = !tick ? "End" : tick.jump !== "none" ? "Jump" :
+            !(tick.input & 4) ? "Right" : data[side].boundaries[n + 1].pending ? "Queued" : "Miss"
         canvas.setAttribute("aria-label", name + " at " + pair(pose) + ". " + state +
-            ". Feet Y " + pose.feet_y + (side === "trial" ? ". Horizontal overlap " + pixels(pose.overlap) : ""))
+            ". Feet Y " + pose.feet_y + (hasLedge ? ". Horizontal overlap " + pixels(pose.overlap) : ""))
         draw(canvas, data, side, n, inspect)
     }
 }
@@ -45,6 +48,10 @@ function inspectStep(container, data, n, title) {
     row("Feet Y", p => pixels(p.feet_y))
     row("Velocity", p => pair(p.velocity))
     row("Grounded", p => p.grounded ? "Yes" : "No")
+    if (data.jump_rule) {
+        row("Grace left", p => p.grace)
+        row("Buffered", p => p.pending)
+    }
     row("Wall contact", p => p.wall ? "Yes" : "No")
     row("Ceiling", p => p.ceiling ? "Yes" : "No")
     if (!a.ticks[n]) {
@@ -61,7 +68,36 @@ function inspectStep(container, data, n, title) {
     row("Next position", (_, t, next) => pair(next))
 }
 
+function explainRule(data, n) {
+    const first = data.first_difference
+    const grace = data.change.rule === "grace"
+    if (first === null) {
+        const hint = data.change.ticks === 0 ? "Try adding a tick." :
+            "In Terrain, set the ledge to 13 px and the press to tick " + (grace ? 13 : 11) + "."
+        return ["All 23 poses match", "The rule leaves this run unchanged. " + hint]
+    }
+    const tick = data.trial.ticks[n]
+    const summary = data.different === 1 ? "Only boundary " + first + " differs." :
+        "Poses differ at " + data.different + " boundaries from " + first + " to " + data.last_difference + "."
+    if (tick && (tick.input & 4) && tick.jump === "none" && data.trial.boundaries[n + 1].pending)
+        return ["B queues the press", "At boundary " + n + " the poses still match. A misses the jump. B keeps the press for a later tick. " + summary]
+    if (tick?.jump === "buffer")
+        return ["B uses the buffered press", "B kept the press from tick " + data.press + " until landing. No new press is needed. " + summary]
+    if (tick?.jump === "press" && tick.support === "grace")
+        return ["B jumps after leaving the ledge", "The press at tick " + n + " falls inside B’s grace period. A has no support. " + summary]
+    if (n < first)
+        return ["The poses still match", "First change takes you to boundary " + first + ", where the " +
+            (grace ? "grace" : "buffer") + " counter changes."]
+    if (n === first)
+        return [grace ? "B has time to jump" : "B keeps the press", "The first change is the " +
+            (grace ? "grace" : "buffer") + " counter. " + summary]
+    if (n > data.last_difference)
+        return ["The runs match again", summary]
+    return ["The first change was at " + first, summary + " Inspect movement for the counters and jump decision."]
+}
+
 function explain(data, n) {
+    if (data.jump_rule) return explainRule(data, n)
     const pose = data.trial.boundaries[n], tick = data.trial.ticks[n]
     const first = data.first_difference
     if (first === null) {
@@ -96,12 +132,13 @@ function explain(data, n) {
 
 function openLab(compare) {
     const draw = shoreView()
-    const lanes = [describeLane("original", "Original", "A", draw), describeLane("trial", "Trial", "B", draw)]
+    const lanes = [describeLane("original", "A", draw), describeLane("trial", "B", draw)]
     const markers = Array.from({length: 23}, () => get("marks").appendChild(document.createElement("i")))
-    const presets = document.querySelectorAll(".presets button")
+    const presets = document.querySelectorAll(".terrainSetting button")
     const movement = get("movement")
     for (const id of ["arrival", "outgoing"])
         get(id).append(get("trace").content.cloneNode(true))
+    let opened, revision = 0
     let data, n = 12, inspect = false, playing = 0
 
     function show(current) {
@@ -129,18 +166,31 @@ function openLab(compare) {
         get("finding").setAttribute("aria-live", "polite")
     }
     function seek(current) {
+        revision++
         stop()
         show(current)
     }
-    function edit(width, press) {
-        stop()
-        try {
-            data = compare(width, press)
-            get("error").hidden = true
-        } catch (error) {
-            if (!data) throw error
-            get("error").textContent = "Could not replay the edit. The previous comparison is still open."
-            get("error").hidden = false
+    function syncSettings() {
+        const rules = !!data.jump_rule
+        get("rules").setAttribute("aria-pressed", String(rules))
+        get("terrain").setAttribute("aria-pressed", String(!rules))
+        for (const group of document.querySelectorAll(".terrainSetting")) group.hidden = rules
+        for (const group of document.querySelectorAll(".ruleSetting")) group.hidden = !rules
+        get("terrainNote").textContent = rules ? "Both use the same ledge. Only B uses the edited rule." : "Only B has the ledge."
+        if (rules) {
+            const grace = data.change.rule === "grace"
+            get("grace").setAttribute("aria-pressed", String(grace))
+            get("buffer").setAttribute("aria-pressed", String(!grace))
+            get("ruleHint").textContent = grace ? "Jump just after walking off." : "Keep an early press until landing."
+            get("ticks").value = data.change.ticks
+            get("ticksValue").value = data.change.ticks
+            get("course").textContent = pixels(data.ledge.width) + " ledge · Press at tick " + data.press
+        }
+        get("opened").hidden = !opened
+        if (opened) {
+            get("source").textContent = "Opened · " + pixels(opened.ledge.width) + " · Tick " + opened.press +
+                (opened.jump_rule ? " · " + opened.change.rule + " " + opened.change.ticks : "")
+            get("restore").disabled = data === opened
         }
         get("width").value = data.ledge.width
         get("press").value = data.press
@@ -155,6 +205,62 @@ function openLab(compare) {
         show(n)
     }
 
+    function apply(replay, goToChange = false) {
+        revision++
+        stop()
+        try {
+            data = replay()
+            if (goToChange) n = data.first_difference ?? data.press
+            get("error").hidden = true
+        } catch {
+            if (!data) throw new Error("Could not start the comparison.")
+            get("error").textContent = "Could not replay the edit. The previous comparison is still open."
+            get("error").hidden = false
+        }
+        syncSettings()
+    }
+    function edit(width, press) {
+        apply(() => compare(width, press))
+    }
+    function retry(rule, ticks) {
+        const report = new TextEncoder().encode(JSON.stringify(data))
+        apply(() => compare.retry(report, rule, ticks), true)
+    }
+    get("terrain").onclick = () => {
+        if (data.jump_rule) edit(data.ledge.width, data.press)
+    }
+    get("rules").onclick = () => {
+        if (!data.jump_rule) retry(data.press < 12 ? "buffer" : "grace", 1)
+    }
+    get("grace").onclick = () => retry("grace", data.change.ticks)
+    get("buffer").onclick = () => retry("buffer", data.change.ticks)
+    get("ticks").oninput = () => retry(data.change.rule, get("ticks").valueAsNumber)
+    get("restore").onclick = () => apply(() => opened, true)
+    get("open").onclick = () => {
+        stop()
+        get("file").click()
+    }
+    get("file").onchange = async () => {
+        const file = get("file").files[0]
+        get("file").value = ""
+        if (!file) return
+        stop()
+        // An edit, seek or second open supersedes a slow local read.
+        const request = ++revision
+        try {
+            if (file.size > 16384) throw new Error("File too large")
+            const bytes = new Uint8Array(await file.arrayBuffer())
+            if (request !== revision) return
+            const saved = compare.reopen(bytes)
+            opened = saved
+            apply(() => saved, true)
+        } catch {
+            if (request !== revision) return
+            get("error").textContent = "Could not verify this report. Open an unchanged Ledge lab JSON file up to 16 KiB. The current comparison is still open."
+            get("error").hidden = false
+        }
+    }
+
     for (const button of presets)
         button.onclick = () => edit(Number(button.dataset.width ?? data.ledge.width), Number(button.dataset.press ?? data.press))
     get("width").oninput = () => edit(get("width").valueAsNumber, data.press)
@@ -167,10 +273,12 @@ function openLab(compare) {
     get("boxes").onclick = () => {
         inspect = !inspect
         get("boxes").setAttribute("aria-pressed", String(inspect))
-        seek(n)
+        stop()
+        show(n)
     }
     get("play").onclick = () => {
         if (playing) return stop()
+        revision++
         if (n === 22) show(0)
         get("play").setAttribute("aria-label", "Pause")
         get("play").title = "Pause"
@@ -185,7 +293,8 @@ function openLab(compare) {
     get("inspect").onclick = () => {
         movement.hidden = !movement.hidden
         get("inspect").setAttribute("aria-expanded", String(!movement.hidden))
-        seek(n)
+        stop()
+        show(n)
     }
     function save(name, type, contents) {
         stop()
@@ -202,8 +311,11 @@ function openLab(compare) {
             get("error").hidden = false
         }
     }
-    get("save").onclick = () => save("ledges-" + data.ledge.width + "-" + data.press + ".json",
-        "application/json", () => JSON.stringify(data) + "\n")
+    get("save").onclick = () => {
+        const suffix = data.jump_rule ? "-" + data.change.rule + "-" + data.change.ticks : ""
+        save("ledges-" + data.ledge.width + "-" + data.press + suffix + ".json",
+            "application/json", () => JSON.stringify(data) + "\n")
+    }
     get("map").onclick = () => save("ledges-" + data.ledge.width + ".fwtm",
         "application/octet-stream", () => compare.terrain(data.ledge.width))
     get("reset").onclick = () => {
@@ -211,6 +323,7 @@ function openLab(compare) {
         get("boxes").setAttribute("aria-pressed", "false")
         movement.hidden = true
         get("inspect").setAttribute("aria-expanded", "false")
+        opened = undefined
         n = 12
         edit(13, 12)
     }

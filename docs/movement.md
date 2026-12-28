@@ -198,10 +198,37 @@ with a 13 px ledge. The text demo without arguments uses 28 px.
 On a [narrow screen](ledges-phone.png) both runners stay side by side.
 Drag the boundary slider or use its arrow keys to step through the run.
 **Play** advances through recorded poses and stops at boundary 22.
-**Save JSON** downloads both runs for the current width and press.
-It matches the command-line report, including the final newline.
-The file omits the playback position. **Reset** returns to the opening
-comparison. You can [reopen a report from the command line](#retry-a-saved-jump).
+**Save JSON** downloads both runs, including the trial rule if you
+changed one. It matches the command-line report down to the final
+newline. The file omits the playback position.
+
+### Try the same press with a different rule
+
+1. In **Terrain**, choose **13 px** and **Tick 11**. The second press
+   comes one tick before landing. Choose **Save JSON**.
+2. Choose **Open JSON** and select the file. The lab replays both
+   lanes and checks every observation before replacing the comparison.
+   You can also continue straight to **Jump rules** without saving.
+3. Choose **Jump rules**. Both runners now use the ledge from the
+   terrain trial. A keeps the original rules. B gets one tick of
+   **Buffer**. Choose **Inspect movement**. At boundary 12 the runners
+   are in the same place, but B has one buffered press. B jumps on
+   tick 12 without another press.
+4. Choose **Extra ticks** and move the slider to zero. All 23 poses
+   match. Each edit starts from A. Switching to **Grace** replaces the
+   buffer edit. To try a late press, choose **Terrain**, **Tick 13**,
+   then **Jump rules**.
+
+![Both runners land together. Only B has a buffered press at boundary 12.](ledges-retry.png)
+
+**Restore file** returns to the last comparison you opened. **Reset**
+forgets that selection and returns to the initial 13 px, tick 12 trial.
+Neither changes files on disk. If verification fails, the previous
+comparison and the last opened file are still available.
+
+Use an unchanged JSON download up to 16 KiB. **Open JSON** accepts
+terrain reports from 0.32.0 as well as rule trials. You can
+[verify and retry the same file from the command line](#retry-a-saved-jump).
 
 ### Save the terrain
 

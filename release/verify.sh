@@ -27,7 +27,7 @@ test -z "$(ls -A "$tmp/existing")"
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
         "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,draw-tiles.md,dusk.wpap,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
-        "$package"/{grace.fwpr,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,ledges-contact.png,ledges-phone.png} \
+        "$package"/{grace.fwpr,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,ledges-contact.png,ledges-phone.png,ledges-retry.png} \
         "$package"/{logbook,movement.md,original.fwpr,original.fwtm,paddle.wav} \
         "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,sheets.md,thorn.png} \
         "$package"/{tidewatch-player,tidewatch.png,tile-archive.md,tile-history.md,tiles.md,wake,windpost-player} |
@@ -48,7 +48,7 @@ for file in compare.md draw-tiles.md edits.md movement.md recordings.md sheets.m
     grep -Fq "]($file)" "$pkg/README.md"
     sed "s|](\\.\\./|]($source_url/|g" "docs/$file" | cmp - "$pkg/$file"
 done
-for file in resize-{before,after}.png ledges-{contact,phone}.png; do cmp "docs/$file" "$pkg/$file"; done
+for file in resize-{before,after}.png ledges-{contact,phone,retry}.png; do cmp "docs/$file" "$pkg/$file"; done
 blood=$(dirname "$(realpath "$(command -v blood)")")
 for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
     cmp "$blood/$file" "$pkg/blood/$file"
