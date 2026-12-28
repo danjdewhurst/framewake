@@ -12,7 +12,12 @@ pub struct Sensor {
 pub struct SensorPair { pub a: Entity, pub b: Entity }
 
 priv struct SensorBody {
-    id: Entity, box: Solid, velocity: Vec2, layer: u32, mask: u32
+    id: Entity, box: Solid, end: Vec2, layer: u32, mask: u32
+}
+
+priv const GRID_MIN: u64 = 64
+
+priv struct SensorLink {
     // One hash table slot per reserved body, independent of its own cell.
     head: u64 = 0
     next: [u64; 4] = [0u64; 4]
@@ -24,6 +29,7 @@ pub struct SensorPairs {
     priv capacity: u64
     priv limit: u64
     priv bodies: Vec<SensorBody>
+    priv links: Vec<SensorLink>
     priv result: Vec<SensorPair>
     priv scratch: Vec<SensorPair>
 }
@@ -32,6 +38,7 @@ pub fn SensorPairs.new(w: World, max_pairs: u64) -> SensorPairs {
     SensorPairs {
         capacity: w.capacity(), limit: max_pairs
         bodies: Vec.with_capacity(w.capacity())
+        links: Vec.filled(if w.capacity() < GRID_MIN { 0 } else { w.capacity() }, SensorLink {})
         result: Vec.with_capacity(max_pairs)
         scratch: Vec.with_capacity(max_pairs)
     }
@@ -59,9 +66,10 @@ pub fn SensorPairs.scan(mut q: SensorPairs, w: World, sensors: Components<Sensor
         layers |= sensor.layer
         masks |= sensor.mask
         let velocity = if loc.moving { w.moving[loc.row].velocity } else { Vec2 {} }
+        let position = w.position_at(loc)
         q.bodies.push(SensorBody {
-            id, box: Solid { position: w.position_at(loc), size: sensor.size }
-            velocity, layer: sensor.layer, mask: sensor.mask
+            id, box: Solid { position, size: sensor.size }
+            end: position.plus(velocity), layer: sensor.layer, mask: sensor.mask
         })
     }
 
@@ -75,29 +83,38 @@ pub fn SensorPairs.scan(mut q: SensorPairs, w: World, sensors: Components<Sensor
     let n = q.bodies.len()
     // For small sets a contiguous scan costs less than building the grid.
     // The body count is the end marker for every list.
-    let indexed = n >= 64
-    let wide = if indexed { index_sensors(mut q.bodies.view_of_mut()) } else { n }
+    let wide = if n < GRID_MIN { n } else { index_sensors(q.bodies, mut q.links.view_of_mut()) }
     for i in 0..n {
         let a = q.bodies[i]
-        // Wide boxes compare with every later body. Other rows merge the
-        // cell and wide lists in slot order. The lists are disjoint.
-        let linear = !indexed || i == wide
-        if i == wide { wide = a.first }
-        let cursor = if linear { i + 1 } else { a.first }
-        let extra = if linear { n } else { wide }
-        while cursor < n || extra < n {
-            let b = q.bodies[std.num.min(cursor, extra)]
-            if extra < cursor { extra = b.first }
-            else if linear { cursor += 1 }
-            else { cursor = b.next[a.lane] }
-            if (a.mask & b.layer) == 0 || (b.mask & a.layer) == 0 { continue }
-            if swept_overlap(a.box, a.velocity, b.box, b.velocity) == .Some(true) {
-                if q.scratch.len() == q.limit { return false }
-                q.scratch.push(SensorPair { a: a.id, b: b.id })
+        // A wide box has to compare with every later slot.
+        if n < GRID_MIN || i == wide {
+            if i == wide { wide = q.links[i].first }
+            for j in (i + 1)..n {
+                if !consider(mut q.scratch, q.limit, a, q.bodies[j]) { return false }
             }
+            continue
+        }
+        // Merge two disjoint lists in slot order.
+        let cursor = q.links[i].first
+        let lane = q.links[i].lane
+        let extra = wide
+        while cursor < n || extra < n {
+            let j = std.num.min(cursor, extra)
+            if extra < cursor { extra = q.links[j].first }
+            else { cursor = q.links[j].next[lane] }
+            if !consider(mut q.scratch, q.limit, a, q.bodies[j]) { return false }
         }
     }
     std.mem.swap(mut q.result, mut q.scratch)
+    true
+}
+
+@inline(always)
+priv fn consider(mut out: Vec<SensorPair>, limit: u64, a: SensorBody, b: SensorBody) -> bool {
+    if (a.mask & b.layer) == 0 || (b.mask & a.layer) == 0 { return true }
+    if !swept_between(a.box, a.end, b.box, b.end) { return true }
+    if out.len() == limit { return false }
+    out.push(SensorPair { a: a.id, b: b.id })
     true
 }
 
@@ -122,22 +139,23 @@ priv fn grid_extent(counts: [u64], n: u64) -> u64 {
     1u64 << power
 }
 
-priv fn index_sensors(mut bodies: [SensorBody]) -> u64 {
+priv fn index_sensors(bodies: [SensorBody], mut links: [SensorLink]) -> u64 {
     let n = bodies.len()
     // A clamped displacement plus a positive i32 size fits in 32 bits.
     // Bucket each span by the exponent of its next power of two.
     let widths = [0u64; 33]
     let heights = [0u64; 33]
     let single_bit = true
-    for b in mut bodies {
+    for i in 0..n {
+        let b = bodies[i]
         if (b.layer & (b.layer - 1)) != 0 || (b.mask & (b.mask - 1)) != 0 { single_bit = false }
         let p = b.box.position
-        let end = p.plus(b.velocity)
+        let end = b.end
         let x = sensor_span(p.x, end.x, b.box.size.x)
         let y = sensor_span(p.y, end.y, b.box.size.y)
         widths[64 - (x.1 - 1).leading_zeros()] += 1
         heights[64 - (y.1 - 1).leading_zeros()] += 1
-        b.head = n
+        links[i].head = n
     }
     let width = grid_extent(widths, n)
     let height = grid_extent(heights, n)
@@ -150,11 +168,11 @@ priv fn index_sensors(mut bodies: [SensorBody]) -> u64 {
     for r in 0..n {
         let i = n - 1 - r
         let p = bodies[i].box.position
-        let end = p.plus(bodies[i].velocity)
+        let end = bodies[i].end
         let sx = sensor_span(p.x, end.x, bodies[i].box.size.x)
         let sy = sensor_span(p.y, end.y, bodies[i].box.size.y)
         if sx.1 > width || sy.1 > height {
-            bodies[i].first = wide
+            links[i].first = wide
             wide = i
             continue
         }
@@ -175,11 +193,11 @@ priv fn index_sensors(mut bodies: [SensorBody]) -> u64 {
                 // Its chain contains only later slots in increasing order.
                 if u == x / 2 && v == y / 2 {
                     let query = ((base + mask * 32 + layer) % (n / 4)) * 4 + lane
-                    bodies[i].first = bodies[query].head
-                    bodies[i].lane = lane
+                    links[i].first = links[query].head
+                    links[i].lane = lane
                 }
-                bodies[i].next[lane] = bodies[bucket].head
-                bodies[bucket].head = i
+                links[i].next[lane] = links[bucket].head
+                links[bucket].head = i
             }
         }
     }

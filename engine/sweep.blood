@@ -29,14 +29,20 @@ priv fn sweep_axis(a: i32, a_end: i32, a_size: i32, b: i32, b_end: i32, b_size: 
 /// to position.plus(delta). A nonpositive dimension invalidates the query.
 pub fn swept_overlap(a: Solid, da: Vec2, b: Solid, db: Vec2) -> Option<bool> {
     if a.size.x <= 0 || a.size.y <= 0 || b.size.x <= 0 || b.size.y <= 0 { return .None }
-    let p = a.position.plus(da)
-    let q = b.position.plus(db)
-    let .Some(x) = sweep_axis(a.position.x, p.x, a.size.x, b.position.x, q.x, b.size.x) else { return .Some(false) }
-    let .Some(y) = sweep_axis(a.position.y, p.y, a.size.y, b.position.y, q.y, b.size.y) else { return .Some(false) }
+    .Some(swept_between(a, a.position.plus(da), b, b.position.plus(db)))
+}
+
+// Both sizes have already been checked. A sensor scan reuses the
+// clamped endpoint for every pair that includes the same actor.
+@inline(always)
+fn swept_between(a: Solid, p: Vec2, b: Solid, q: Vec2) -> bool {
+    if a.position == b.position { return true }
+    let .Some(x) = sweep_axis(a.position.x, p.x, a.size.x, b.position.x, q.x, b.size.x) else { return false }
+    let .Some(y) = sweep_axis(a.position.y, p.y, a.size.y, b.position.y, q.y, b.size.y) else { return false }
 
     // Relative speed is at most 2^32 - 1. Each clipped numerator is
     // at most its scale, so even the largest cross product fits in u64.
-    .Some(x.enter * y.scale < y.leave * x.scale && y.enter * x.scale < x.leave * y.scale)
+    x.enter * y.scale < y.leave * x.scale && y.enter * x.scale < x.leave * y.scale
 }
 
 /// Test positive area at the current positions.
