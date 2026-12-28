@@ -11,8 +11,14 @@ pub struct Sensor {
 @derive(Copy, Eq)
 pub struct SensorPair { pub a: Entity, pub b: Entity }
 
-@derive(Copy)
-priv struct SensorBody { id: Entity, box: Solid, velocity: Vec2, layer: u32, mask: u32 }
+priv struct SensorBody {
+    id: Entity, box: Solid, velocity: Vec2, layer: u32, mask: u32
+    // One hash table slot per reserved body, independent of its own cell.
+    head: u64 = 0
+    next: [u64; 4] = [0u64; 4]
+    first: u64 = 0
+    lane: u64 = 0
+}
 
 pub struct SensorPairs {
     priv capacity: u64
@@ -41,12 +47,17 @@ pub fn SensorPairs.scan(mut q: SensorPairs, w: World, sensors: Components<Sensor
 
     // Resolve each live handle once, in slot order, before testing pairs.
     q.bodies.clear()
+    let layers = 0u32
+    let masks = 0u32
     for cell in sensors.entries {
         let .Some(entry) = cell else { continue }
         let id = entry.0
         let .Some(loc) = w.locate(id) else { continue }
         let sensor = entry.1
         if sensor.size.x <= 0 || sensor.size.y <= 0 { return false }
+        if sensor.layer == 0 || sensor.mask == 0 { continue }
+        layers |= sensor.layer
+        masks |= sensor.mask
         let velocity = if loc.moving { w.moving[loc.row].velocity } else { Vec2 {} }
         q.bodies.push(SensorBody {
             id, box: Solid { position: w.position_at(loc), size: sensor.size }
@@ -54,11 +65,31 @@ pub fn SensorPairs.scan(mut q: SensorPairs, w: World, sensors: Components<Sensor
         })
     }
 
+    // Even dense scenes need no pairs if no mask accepts any live layer.
+    // Validate every live size before publishing an empty result.
+    if (layers & masks) == 0 {
+        q.result.clear()
+        return true
+    }
     q.scratch.clear()
-    for i in 0..q.bodies.len() {
+    let n = q.bodies.len()
+    // For small sets a contiguous scan costs less than building the grid.
+    // The body count is the end marker for every list.
+    let indexed = n >= 64
+    let wide = if indexed { index_sensors(mut q.bodies.view_of_mut()) } else { n }
+    for i in 0..n {
         let a = q.bodies[i]
-        for j in (i + 1)..q.bodies.len() {
-            let b = q.bodies[j]
+        // Wide boxes compare with every later body. Other rows merge the
+        // cell and wide lists in slot order. The lists are disjoint.
+        let linear = !indexed || i == wide
+        if i == wide { wide = a.first }
+        let cursor = if linear { i + 1 } else { a.first }
+        let extra = if linear { n } else { wide }
+        while cursor < n || extra < n {
+            let b = q.bodies[std.num.min(cursor, extra)]
+            if extra < cursor { extra = b.first }
+            else if linear { cursor += 1 }
+            else { cursor = b.next[a.lane] }
             if (a.mask & b.layer) == 0 || (b.mask & a.layer) == 0 { continue }
             if swept_overlap(a.box, a.velocity, b.box, b.velocity) == .Some(true) {
                 if q.scratch.len() == q.limit { return false }
@@ -68,4 +99,89 @@ pub fn SensorPairs.scan(mut q: SensorPairs, w: World, sensors: Components<Sensor
     }
     std.mem.swap(mut q.result, mut q.scratch)
     true
+}
+
+// The minimum origin and the width of the swept interval. Bias the origin
+// before division so negative coordinates use the same grid.
+priv fn sensor_span(p: i32, end: i32, size: i32) -> (u64, u64) {
+    let lo = std.num.min(p, end).to_i64()
+    let hi = std.num.max(p, end).to_i64() + size.to_i64()
+    ((lo - std.i32.MIN.to_i64()).to_u64(), (hi - lo).to_u64())
+}
+
+// Cover all but the widest fraction with a power-of-two cell. A single
+// fast or very large box must not collapse the entire scene into one cell.
+priv fn grid_extent(counts: [u64], n: u64) -> u64 {
+    // Limit the separate linear list to one plus one per 512 per axis.
+    let remaining = n - 1 - n / 512
+    let power = 0u64
+    while remaining > counts[power] {
+        remaining -= counts[power]
+        power += 1
+    }
+    1u64 << power
+}
+
+priv fn index_sensors(mut bodies: [SensorBody]) -> u64 {
+    let n = bodies.len()
+    // A clamped displacement plus a positive i32 size fits in 32 bits.
+    // Bucket each span by the exponent of its next power of two.
+    let widths = [0u64; 33]
+    let heights = [0u64; 33]
+    let single_bit = true
+    for b in mut bodies {
+        if (b.layer & (b.layer - 1)) != 0 || (b.mask & (b.mask - 1)) != 0 { single_bit = false }
+        let p = b.box.position
+        let end = p.plus(b.velocity)
+        let x = sensor_span(p.x, end.x, b.box.size.x)
+        let y = sensor_span(p.y, end.y, b.box.size.y)
+        widths[64 - (x.1 - 1).leading_zeros()] += 1
+        heights[64 - (y.1 - 1).leading_zeros()] += 1
+        b.head = n
+    }
+    let width = grid_extent(widths, n)
+    let height = grid_extent(heights, n)
+    let wide = n
+    // If swept boxes overlap, their lower bounds differ by less than a
+    // cell width on each axis, so their cell indices differ by at most one.
+    // Group fine cells in twos. The three possible neighbours then fall
+    // into two consecutive groups, one even and one odd. Keep the four
+    // parity combinations separate so hash collisions never repeat a pair.
+    for r in 0..n {
+        let i = n - 1 - r
+        let p = bodies[i].box.position
+        let end = p.plus(bodies[i].velocity)
+        let sx = sensor_span(p.x, end.x, bodies[i].box.size.x)
+        let sy = sensor_span(p.y, end.y, bodies[i].box.size.y)
+        if sx.1 > width || sy.1 > height {
+            bodies[i].first = wide
+            wide = i
+            continue
+        }
+        // Offset by one to keep the left neighbour nonnegative.
+        let x = sx.0 / width + 1
+        let y = sy.0 / height + 1
+        // With single-bit layers and masks a match must have the reverse
+        // (layer, mask) key. Otherwise rely on the exact mask checks.
+        let layer = if single_bit { bodies[i].layer.trailing_zeros().to_u64() } else { 0 }
+        let mask = if single_bit { bodies[i].mask.trailing_zeros().to_u64() } else { 0 }
+        for u in ((x - 1) / 2)..=((x + 1) / 2) {
+            for v in ((y - 1) / 2)..=((y + 1) / 2) {
+                let lane = u % 2 + 2 * (v % 2)
+                let hash = (u * 73_856_093) ^ (v * 19_349_663)
+                let base = hash ^ (hash >> 16)
+                let bucket = ((base + layer * 32 + mask) % (n / 4)) * 4 + lane
+                // Snapshot this body's own group before prepending it.
+                // Its chain contains only later slots in increasing order.
+                if u == x / 2 && v == y / 2 {
+                    let query = ((base + mask * 32 + layer) % (n / 4)) * 4 + lane
+                    bodies[i].first = bodies[query].head
+                    bodies[i].lane = lane
+                }
+                bodies[i].next[lane] = bodies[bucket].head
+                bodies[bucket].head = i
+            }
+        }
+    }
+    wide
 }

@@ -1,8 +1,10 @@
 namespace framewake
 
-// IDs are in spawn slot order. Use public lookups and the independent
-// quarter-tick sampler from sweep_tests for velocities in -1..=1.
-fn check_sensor_pairs(w: World, sensors: Components<Sensor>, ids: [Entity], pairs: [SensorPair]) {
+// IDs are in slot order. Enumerate every pair via public lookups, using
+// the independent quarter-tick sampler for velocities in -1..=1 and
+// the public narrow phase for arbitrary motion.
+priv fn check_sensor_pairs(w: World, sensors: Components<Sensor>, ids: [Entity], pairs: [SensorPair],
+                           hit: (Solid, Vec2, Solid, Vec2) -> bool) {
     let count = 0u64
     for a in ids {
         let .Some(sa) = sensors.get(w, a) else { continue }
@@ -12,8 +14,8 @@ fn check_sensor_pairs(w: World, sensors: Components<Sensor>, ids: [Entity], pair
             let .Some(sb) = sensors.get(w, b) else { continue }
             if (sa.layer & sb.mask) == 0 || (sb.layer & sa.mask) == 0 { continue }
             let .Some(pb) = w.position(b) else { assert false; return }
-            if quarter_overlap(Solid { position: pa, size: sa.size }, w.velocity(a) ?? Vec2 {},
-                               Solid { position: pb, size: sb.size }, w.velocity(b) ?? Vec2 {}) {
+            if hit(Solid { position: pa, size: sa.size }, w.velocity(a) ?? Vec2 {},
+                   Solid { position: pb, size: sb.size }, w.velocity(b) ?? Vec2 {}) {
                 assert count < pairs.len()
                 assert pairs[count] == SensorPair { a, b }
                 count += 1
@@ -32,7 +34,7 @@ test "sensor pairs match all pairs through table moves and parallel ticks" {
             let p = Vec2 { x: (i % 7).to_i32(), y: (i % 5).to_i32() }
             let v = Vec2 { x: (i % 3).to_i32() - 1, y: (i / 3 % 3).to_i32() - 1 }
             let .Some(id) = w.spawn(p, .Some(v)) else { assert false; return }
-            if i % 199 == 0 || i == w.capacity() - 1 {
+            if i % 101 == 0 || i == w.capacity() - 1 {
                 ids.push(id)
                 let size = Vec2 { x: 1 + (i % 2).to_i32(), y: 2 }
                 assert sensors.set(w, id, Sensor { size, layer: 1 + (i % 4).to_u32(), mask: (i % 8).to_u32() })
@@ -47,7 +49,7 @@ test "sensor pairs match all pairs through table moves and parallel ticks" {
             let v: Option<Vec2> = if tick < 6 { .None } else { .Some(Vec2 { x: 1 }) }
             assert w.set_velocity(id, v) && parallel.set_velocity(id, v)
             assert q.scan(w, sensors) && r.scan(parallel, other)
-            check_sensor_pairs(w, sensors, ids.view_of(), q.pairs())
+            check_sensor_pairs(w, sensors, ids.view_of(), q.pairs(), quarter_overlap)
             assert q.pairs().len() == r.pairs().len()
             for i in 0..q.pairs().len() { assert q.pairs()[i] == r.pairs()[i] }
             w.step()
@@ -133,4 +135,98 @@ test "sensor pairs use reserved buffers and keep complete results on failure" {
     }
     assert sensors.remove(w, a) && sensors.remove(w, c)
     assert q.scan(w, sensors) && q.pairs().len() == 0
+}
+
+priv fn sensor_hit(a: Solid, da: Vec2, b: Solid, db: Vec2) -> bool {
+    swept_overlap(a, da, b, db) == .Some(true)
+}
+
+priv fn sensor_random(mut seed: u64, n: u64) -> i32 {
+    seed = seed * 48271 % 2147483647
+    (seed % n).to_i32()
+}
+
+test "sensor grid matches every swept pair with mixed layers, motion, clamping and recycled slots" {
+    let w = World.new(193)
+    let sensors: Components<Sensor> = Components.new(w)
+    let ids: Vec<Entity> = []
+    let q = SensorPairs.new(w, 193 * 96)
+    let seed = 713u64
+    for i in 0..w.capacity() {
+        let x = sensor_random(mut seed, 151) - 75
+        let y = sensor_random(mut seed, 151) - 75
+        let p = match i % 5 {
+            0 => Vec2 { x: std.i32.MIN + (x + 75), y: std.i32.MAX - (y + 75) },
+            1 => Vec2 { x: std.i32.MAX - (x + 75), y: std.i32.MIN + (y + 75) },
+            _ => Vec2 { x, y }
+        }
+        let .Some(id) = w.spawn(p, .None) else { assert false; return }
+        ids.push(id)
+        let size = Vec2 { x: 1 + sensor_random(mut seed, 11), y: 1 + sensor_random(mut seed, 11) }
+        let layer = if i % 7 == 0 { 0x80000000u32 } else { sensor_random(mut seed, 16).to_u32() }
+        let mask = if i % 4 == 0 { std.u32.MAX } else { sensor_random(mut seed, 16).to_u32() }
+        assert sensors.set(w, id, Sensor { size, layer, mask })
+    }
+    for tick in 0u64..24 {
+        for id in ids {
+            let v = Vec2 { x: sensor_random(mut seed, 35) - 17, y: sensor_random(mut seed, 35) - 17 }
+            assert w.set_velocity(id, if sensor_random(mut seed, 4) == 0 { .None } else { .Some(v) })
+        }
+        let slot = tick * 59 % w.capacity()
+        assert w.despawn(ids[slot])
+        let .Some(fresh) = w.spawn(Vec2 {}, .None) else { assert false; return }
+        ids[slot] = fresh
+        if tick % 2 == 0 { assert sensors.set(w, fresh, Sensor { size: Vec2 { x: 9, y: 5 } }) }
+        assert q.scan(w, sensors)
+        check_sensor_pairs(w, sensors, ids.view_of(), q.pairs(), sensor_hit)
+        w.step()
+    }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn exercise_grid(mut q: SensorPairs, w: World, mut sensors: Components<Sensor>, ids: [Entity]) {
+    for _ in 0u64..8 {
+        assert q.scan(w, sensors) && q.pairs().len() == 1
+        let pair = SensorPair { a: ids[0], b: ids[1] }
+        assert q.pairs()[0] == pair
+        assert sensors.set(w, ids[2], Sensor { size: Vec2 { x: 1, y: 1 } })
+        assert !q.scan(w, sensors) && q.pairs().len() == 1 && q.pairs()[0] == pair
+        assert sensors.set(w, ids[2], Sensor { size: Vec2 {}, mask: 0 })
+        assert !q.scan(w, sensors) && q.pairs()[0] == pair
+        assert sensors.remove(w, ids[2])
+    }
+}
+
+test "sensor grid keeps the last complete scan on invalid sizes and overflow without allocation" {
+    let w = World.new(131)
+    let sensors: Components<Sensor> = Components.new(w)
+    let ids: Vec<Entity> = []
+    for i in 0..w.capacity() {
+        let p = Vec2 { x: if i < 3 { 0 } else { i.to_i32() * 13 } }
+        let .Some(id) = w.spawn(p, .None) else { assert false; return }
+        ids.push(id)
+        if i != 2 { assert sensors.set(w, id, Sensor { size: Vec2 { x: 1, y: 1 } }) }
+    }
+    let q = SensorPairs.new(w, 1)
+    exercise_grid(mut q, w, mut sensors, ids.view_of())
+    let rejected = Sensor { size: Vec2 { x: 1, y: 1 }, mask: 0xfffffffeu32 }
+    for id in ids { assert sensors.set(w, id, rejected) }
+    assert sensors.set(w, ids[130], Sensor { size: Vec2 {}, mask: 0 })
+    assert !q.scan(w, sensors) && q.pairs().len() == 1
+    assert sensors.set(w, ids[130], rejected)
+    assert q.scan(w, sensors) && q.pairs().len() == 0
+
+    // Two outliers interleave with regular pairs. Their swept spans exceed
+    // i32.MAX on different axes. Single-bit masks must match in both directions.
+    for i in 0..ids.len() {
+        let size = Vec2 { x: 30, y: 2 }
+        let layer = if i % 2 == 0 { 1u32 } else { 0x80000000u32 }
+        let mask = if i % 2 == 0 { 0x80000000u32 } else { 1u32 }
+        assert sensors.set(w, ids[i], Sensor { size, layer, mask })
+    }
+    assert w.set_velocity(ids[27], .Some(Vec2 { x: std.i32.MIN }))
+    assert w.set_velocity(ids[92], .Some(Vec2 { y: std.i32.MAX }))
+    let all = SensorPairs.new(w, w.capacity() * 4)
+    assert all.scan(w, sensors)
+    check_sensor_pairs(w, sensors, ids.view_of(), all.pairs(), sensor_hit)
 }
