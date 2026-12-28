@@ -195,6 +195,11 @@ boundary 55. Press **P** to continue to the loss at tick 143, boundary 144.
 Each stop writes one JSON line to stderr, identical to `--explain` for
 that tick. **Escape** closes the player and leaves the recording on stdout.
 
+The pause clears queued sound, including the triggering effect. Resume
+keeps any unplayed ticks from that frame. If one or three ticks remain,
+the Linux player adds a silent audio block before the first resumed tick
+so the next slow frame has time to arrive.
+
 While paused, press **[** or **]** to jump to the previous or next matching
 boundary in the active recording. Each jump reports the selected tick and
 keeps the game paused. A missing match leaves the cursor in place.

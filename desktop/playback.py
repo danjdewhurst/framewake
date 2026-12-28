@@ -94,6 +94,21 @@ def breakpoints(folder, run):
                        events="1:19,100:41,", reports=loss)
     assert result == straight
 
+    # A four-tick frame can leave zero through three ticks after the
+    # pickup. The next 66 ms supply only three more. A device can pull
+    # seven times before the next write. Check the full loss effect too.
+    offline = samples(subprocess.check_output(
+        ["./headless.bin", "--audio", "straight"], cwd=folder, timeout=10))
+    for start, lead in ((51, 2), (52, 1), (53, 0), (54, 3)):
+        for pull in (0, 127, 383, 511):
+            result, pcm, clears = run(15, "--resume", "straight", str(start), "--break", "pickup",
+                                      "--record", phase=14, pull=pull,
+                                      events="0:19,2:19,40:41,", reports=pickup)
+            assert result == straight and clears[-1] == (2, 0)
+            # The earlier pickup tail was discarded, leaving only the loss.
+            suffix = bytes((lead + 143 - 55) * BLOCK) + offline[143*BLOCK:]
+            assert pcm == suffix.ljust(len(pcm), b"\0"), (start, pull)
+
     # The replay must stay open on loss for longer than its normal timeout.
     # Navigate both ways, missing once at each end, then resume to auto-exit.
     result, _, clears = run(60, "--replay", "straight", "--break", "any", "--record",
