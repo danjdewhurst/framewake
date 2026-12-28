@@ -192,6 +192,7 @@ priv fn command(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
   motion --record FILE                       Save the original jump to a new file
   motion --inspect FILE [BOUNDARY]           Show a pose and the next input as JSON
   motion --retry FILE grace|buffer TICKS OUT Replay a rule change to a new file
+  motion --from-lab JSON A|B OUT             Save one runner from Ledge lab
   motion --compare A B                       Compare shared poses as JSON
 
 Use FWMR recordings. Inspection defaults to the last boundary. Boundary zero
@@ -199,6 +200,23 @@ is the spawn. Comparison counts unmatched boundaries separately. TICKS is an
 integer between 0 and 4294967295. The original file stays unchanged.
 "#) ?? return 2
         return 0
+    }
+    if args.len == 4 && args[0] == "--from-lab" {
+        let side = match args[2] {
+            "A" => ledgetrial.LaneSide.Original
+            "B" => ledgetrial.LaneSide.Trial
+            _ => { std.sys.Stdio.eprintln("Choose runner A or B."); return 1 }
+        }
+        let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(args[1], ledgetrial.REPORT_LIMIT) else {
+            std.sys.Stdio.eprintln("Choose a Ledge lab JSON file up to 16 KiB.")
+            return 1
+        }
+        let .Some(source) = ledgetrial.SavedJump.open(bytes) else {
+            std.sys.Stdio.eprintln("Cannot verify that Ledge lab comparison.")
+            return 1
+        }
+        let .Some(run) = source.recording(side) else { return 1 }
+        return save(run, args[3])
     }
     if (args.len == 2 || args.len == 3) && args[0] == "--inspect" {
         let .Some(saved) = load_run(args[1]) else { return 1 }

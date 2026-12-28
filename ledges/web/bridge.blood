@@ -35,6 +35,18 @@ pub fn retry(data: [u8], rule: u32, ticks: u32, mut out: [u8]) -> i32 {
     copy_out(bytes, mut out)
 }
 
+@export("ledge_recording")
+pub fn recording(data: [u8], lane: u32, mut out: [u8]) -> i32 {
+    let side = match lane {
+        0 => ledgetrial.LaneSide.Original
+        1 => ledgetrial.LaneSide.Trial
+        _ => { return -1 }
+    }
+    let .Some(saved) = ledgetrial.SavedJump.open(data) else { return -1 }
+    let .Some(run) = saved.recording(side) else { return -1 }
+    copy_out(run.serialize(), mut out)
+}
+
 priv fn copy_out(bytes: [u8], mut out: [u8]) -> i32 {
     if bytes.len() > out.len() { return -1 }
     for i in 0u64..bytes.len() { out[i] = bytes[i] }

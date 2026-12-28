@@ -41,3 +41,16 @@ test "opening and retrying a jump validate the source before writing a complete 
     assert retry(source, 1, 1, mut out) == changed.len().to_i32()
     assert std.bytes.cmp(out[..changed.len()], changed) == .Equal
 }
+test "lane export verifies the complete comparison before writing FWMR" {
+    let .Some(report) = ledgetrial.compare(13, 12) else { assert false; return }
+    let .Some(saved) = ledgetrial.SavedJump.open(report) else { assert false; return }
+    let .Some(expected) = saved.recording(.Trial) else { assert false; return }
+    let data = expected.serialize()
+    let out = Vec.filled(data.len(), 88u8)
+    assert recording(report, 2, mut out) == -1
+    assert recording(b"{}", 0, mut out) == -1
+    assert recording(report, 1, mut out[..data.len() - 1]) == -1
+    for byte in out { assert byte == 88 }
+    assert recording(report, 1, mut out) == data.len().to_i32()
+    assert std.bytes.cmp(out, data) == .Equal
+}
