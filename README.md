@@ -10,7 +10,7 @@ Framewake is a 2D game engine written in [Blood](https://github.com/anomalyco/bl
 
 ## Try Framewake Studio
 
-[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.18.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
+[Download Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.19.0/framewake.html) and open the file in a browser. It works offline. The harbour project starts with a failed jump and a successful retry. Both use the same buttons.
 
 1. Turn on **Ghost** to see the two actors together. Choose **Left platform** to see the first unsupported pose.
 2. Choose **Position Y differs**. Switch between **Original** and **Trial** at boundary 30. The trial has started moving up.
@@ -27,7 +27,7 @@ Choose **Grace differs** to go back to boundary 28. The trial has three ticks of
 
 ## Repair a route in Windpost
 
-[Download Windpost](https://github.com/danjdewhurst/framewake/releases/download/v0.18.0/windpost.html) and open the workshop offline. The courier falls before the first jump. Paint grass in the marked cell. The same buttons now deliver the letter and collect all six stamps.
+[Download Windpost](https://github.com/danjdewhurst/framewake/releases/download/v0.19.0/windpost.html) and open the workshop offline. The courier falls before the first jump. Paint grass in the marked cell. The same buttons now deliver the letter and collect all six stamps.
 
 Choose **First difference** to see the courier lose support at boundary 47. At boundary 58 the cyan ghost of the original is falling. The trial is still rising. Undo the tile and choose **Inputs → Move jump to 49** to repair the recording instead.
 
@@ -39,7 +39,7 @@ Start from the original demo and choose **Rules → Set grace to 5**. [Inspect t
 
 ## Retry a flight in Firefly
 
-[Download Firefly](https://github.com/danjdewhurst/framewake/releases/download/v0.18.0/firefly.html) and open it offline. Choose **Play** and fly straight until you hit a thorn. Choose **Rewind**, drag to tick 90 and choose **Fly**. Hold **Up** for about a third of a second. The cyan ghost shows your first flight. Pause and choose **Swap** to return to it.
+[Download Firefly](https://github.com/danjdewhurst/framewake/releases/download/v0.19.0/firefly.html) and open it offline. Choose **Play** and fly straight until you hit a thorn. Choose **Rewind**, drag to tick 90 and choose **Fly**. Hold **Up** for about a third of a second. The cyan ghost shows your first flight. Pause and choose **Swap** to return to it.
 
 Run `./firefly` in the [Linux package](release/linux.md#firefly) or `blood run headless.main --release` from source. The example compares both routes and identifies the first different actor field at boundary 91.
 
@@ -47,13 +47,13 @@ Run `./firefly` in the [Linux package](release/linux.md#firefly) or `blood run h
 
 **Save** downloads the active flight, including the remaining recorded inputs. Swap and save again to keep both. You can open a Linux flight in the browser or compare browser flights with the command-line program.
 
-In a [browser build from source](starter/README.md#inspect-a-flight-in-the-browser), open **Events** and turn on **Auto-pause**. The first pickup pauses play at boundary 55. Resume to see why the firefly lost at 144. It stayed level while thorn 4 moved two pixels left.
+Before you start a new flight in the browser, open [**Events**](starter/README.md#inspect-a-flight-in-the-browser). Choose **Any event** and turn on **Auto-pause**. Close the panel and choose **Play**. Fly straight to pause on the first pickup at boundary 55. Resume to see why the firefly lost at 144. It stayed level while thorn 4 moved two pixels left.
 
 ![Firefly shows the contact with thorn 4 and the resulting loss at boundary 144](docs/firefly-events.png)
 
 On Linux with SDL2, run `blood run play.main --release`. Fly straight until you hit the first thorn. Press **H** to show collision boxes, then **Left** to step back one tick. **Right** repeats the collision. Press **Z** to rewind a second and **P** to resume. Steer with **Up** and **Down**. Press **X** to swap flights after a change.
 
-From source, build the [Linux player](starter/README.md#stop-on-a-gameplay-event) and run `target/play --break any`. Fly straight to pause on the pickup at boundary 55. Press **P** to continue to the loss at 144. Use **[** and **]** to move between those events. The terminal shows the inputs, motion, contacts and outcome at each stop.
+In the [Linux package](release/linux.md#firefly), run `./firefly-player --break any`. Fly straight to pause on the pickup at boundary 55. Press **P** to continue to the loss at 144. Use **[** and **]** to move between those events. The terminal shows the inputs, motion, contacts and outcome at each stop.
 
 ![The firefly just touches the thorn before the fatal step](docs/firefly-boxes.png)
 
@@ -61,17 +61,17 @@ From source, build the [Linux player](starter/README.md#stop-on-a-gameplay-event
 
 ## Play Tidewatch
 
-[Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.18.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.
+[Download Tidewatch](https://github.com/danjdewhurst/framewake/releases/download/v0.19.0/tidewatch.html) and open it offline. Steer the white boat through five districts. Collect three lanterns and reach the green lighthouse. The patrols move on every second turn.
 
 ![The first district of Tidewatch](docs/tidewatch.png)
 
 Press ↑ twice to collect the first lantern. Press Z to undo the second move, then Space to wait instead. Open **Logbook** and choose **Swap voyages** to get back to the original route. Press Y to redo the pickup.
 
-In a [browser build from source](tidewatch/README.md#build-from-source), wait 18 times in Gull Haven. Choose **Inspect last turn**. Patrol 0 moved onto your cell. Choose **Retry from turn 17** and move east. You escape that patrol step. Open **Logbook → Swap voyages** to recover the original.
+To [inspect a capture](tidewatch/README.md#inspect-a-turn), start a new voyage in Gull Haven and wait 18 times. Choose **Inspect last turn**. Patrol 0 moved onto your cell. Choose **Retry from turn 17** and move east. You escape that patrol step. Open **Logbook → Swap voyages** to recover the original.
 
 ![Salt Lock shows which gates opened before the patrol moved](docs/tidewatch-turn.png)
 
-To [explain one order](docs/tidewatch-events.md), build Logbook from source and run `target/logbook explain voyage.json 1` on your saved route. Turn 1 is the second order. The report shows whether you collected the lantern and which cells the patrol occupied before and after the move.
+To [explain one order](docs/tidewatch-events.md), run `./logbook explain voyage.json 1` on your saved route in the [Linux package](release/linux.md#tidewatch). Turn 1 is the second order. The report shows whether you collected the lantern and which cells the patrol occupied before and after the move.
 
 To [change the art and sound](tidewatch/README.md#change-the-art-and-sound), open **Logbook → Art & sound**. Try a sprite sheet or a short WAV effect at the current turn. Save the assets or export a new offline game. Save each voyage separately to keep the recorded orders.
 
@@ -99,7 +99,7 @@ Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The e
 
 ### Start your own game
 
-Download the [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.18.0/framewake-linux-x86_64.tar.gz), extract it and run `./framewake new ../my-game` from the extracted folder. Choose an unused name under an existing directory.
+Download the [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.19.0/framewake-linux-x86_64.tar.gz), extract it and run `./framewake new ../my-game` from the extracted folder. Choose an unused name under an existing directory.
 
 To build the [project generator](scaffold/README.md) from source, use Python 3.9 or later and run these commands from the repository root.
 
@@ -129,7 +129,7 @@ To share an offline browser game, add LLVM's `wasm-ld` and Node.js. Follow the [
 
 ## Play Crossing offline
 
-Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.18.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
+Download [the standalone game](https://github.com/danjdewhurst/framewake/releases/download/v0.19.0/crossing.html) and open it in a browser. Move with A/D or the arrow keys. Tap Space to jump. Touch controls are available on small screens. Use **Watch demo** to see the route to the beacon. Pause or finish a run to save the buttons.
 
 ![Crossing in the browser](docs/web-player.png)
 
@@ -137,7 +137,7 @@ Download [the standalone game](https://github.com/danjdewhurst/framewake/release
 
 ## Play Crossing on Linux
 
-The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.18.0/framewake-linux-x86_64.tar.gz) includes all four players, command-line tools, a project generator and example recordings. Compare the [two Windpost routes](release/linux.md) to see how changing one rule affects the same jump. It needs Linux x86-64 and glibc 2.34 or later. The players also need SDL2 2.0.18 or later in the 2.x series. Build the [Crossing player](player/README.md) from source with these commands.
+The [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.19.0/framewake-linux-x86_64.tar.gz) includes all four players, command-line tools, a project generator and example recordings. Compare the [two Windpost routes](release/linux.md) to see how changing one rule affects the same jump. It needs Linux x86-64 and glibc 2.34 or later. The players also need SDL2 2.0.18 or later in the 2.x series. Build the [Crossing player](player/README.md) from source with these commands.
 
 ```sh
 mkdir -p target
