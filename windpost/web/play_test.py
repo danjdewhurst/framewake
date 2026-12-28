@@ -60,6 +60,9 @@ def save(page, button):
     page.locator("#save").click()
     with page.expect_download() as event:
         page.locator("#save" + button).click()
+    if button == "Route":
+        side = "trial" if page.locator("#trial").get_attribute("aria-pressed") == "true" else "original"
+        assert event.value.suggested_filename == f"windpost-{side}.fwpr"
     return Path(event.value.path()).read_bytes()
 
 

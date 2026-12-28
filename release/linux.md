@@ -132,7 +132,7 @@ without SDL or a display.
 Open the separate `windpost.html` download. Choose **Open → Route in Trial**
 and select `grace.fwpr`. To try another rule, select **Rules** and edit a
 value. With **Trial** selected, choose **Save → Route**. Put the downloaded
-file beside the player and run `./windpost-player --route trial.fwpr`.
+file beside the player and run `./windpost-player --route windpost-trial.fwpr`.
 Use the name your browser gave the file.
 
 **Save → Offline workshop** keeps both routes in one HTML file.
