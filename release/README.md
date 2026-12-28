@@ -22,7 +22,7 @@ python3 release/build.py target/downloads
 The builder prints the commit and unpacks a local Git archive in temporary
 storage. It sets `BLOOD_OFFLINE=1` and uses `BLOOD_CPU=generic` for Linux only.
 WebAssembly uses Blood's default target settings. All six WebAssembly
-modules and all nine packaged programs use release mode. The native Clang
+modules and all ten packaged programs use release mode. The native Clang
 wrapper disables packed relative relocations because they require a newer
 loader than glibc 2.34. The builder checks the stripped binaries' glibc
 version requirements with `readelf`. This check does not run an older loader.
@@ -34,6 +34,11 @@ The output contains Studio (`framewake.html`), `crossing.html`, `tidewatch.html`
 Open the HTML files directly in a WebAssembly browser. See the
 [Linux quick start](linux.md) for the games and sample files. The builder
 creates no tag and publishes nothing.
+
+The Linux archive includes `motion` and its sample `fall.fwmr`. The builder
+runs `./motion --record fall.fwmr` in the package directory. Follow
+[Retry a missed jump](linux.md#retry-a-missed-jump) to compare the fall
+with a landing.
 
 The builder saves the Firefly comparison with
 `python3 starter/retry.py --save target/firefly-assist.json starter/assist.blood.example`.
@@ -76,6 +81,11 @@ The check covers destination refusal, the file lists and checksums, notices,
 documentation, embedded WebAssembly, CLI smoke tests and regenerated samples.
 It follows relative links and image paths in the extracted Markdown guides.
 The target files must be present inside the package.
+The verifier recreates `fall.fwmr` with the packaged `motion` and compares
+the bytes. It runs `example/terrain_test.py` against that binary to check
+both outcomes, the comparison report and rejection of invalid recordings
+and unsafe output paths.
+
 It rebuilds all seven HTML files from their embedded modules and the source
 commit. It compares each complete page, including its
 startup code, styles and licence text. For Ledge lab it compares the
@@ -214,8 +224,9 @@ release/test.sh
 This test builds twice with different temporary paths and permissions.
 It disables the Crossing, Firefly, Windpost, Mote and Ledge lab startup
 scripts one at a time in a temporary copy and updates the checksums. Verification must
-reject each changed page. It must also reject two changes with updated
-checksums. One adds a newline to the Firefly comparison. The other replaces
+reject each changed page. It must also reject three changes with updated
+checksums. One replaces `fall.fwmr` in the archive with a valid retry.
+Another adds a newline to the Firefly comparison. The last replaces
 the Mote recording with a flight that holds both vertical directions on
 the final tick. They cancel, so every recorded position and lantern bit
 stays the same. Verification must still detect the different input.

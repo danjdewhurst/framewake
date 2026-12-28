@@ -26,9 +26,9 @@ test -z "$(ls -A "$tmp/existing")"
         "$package.tar.gz" firefly-assist.json far-lantern.mote | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
-        "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,draw-tiles.md,dusk.wpap,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
+        "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,draw-tiles.md,dusk.wpap,edits.md,fall.fwmr,fall.json,firefly,firefly-player,framewake,glide.json} \
         "$package"/{grace.fwpr,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,ledges-contact.png,ledges-phone.png,ledges-retry.png} \
-        "$package"/{logbook,movement.md,original.fwpr,original.fwtm,paddle.wav} \
+        "$package"/{logbook,motion,movement.md,original.fwpr,original.fwtm,paddle.wav} \
         "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,sheets.md,thorn.png} \
         "$package"/{tidewatch-player,tidewatch.png,tile-archive.md,tile-history.md,tiles.md,wake,windpost-player} |
         diff - <(tar -tzf "$package.tar.gz")
@@ -53,6 +53,13 @@ blood=$(dirname "$(realpath "$(command -v blood)")")
 for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
     cmp "$blood/$file" "$pkg/blood/$file"
 done
+
+(cd "$pkg" && timeout 15 ./motion --record "$tmp/fall.fwmr")
+if ! cmp "$tmp/fall.fwmr" "$pkg/fall.fwmr"; then
+    echo "Motion recording differs from the original fall" >&2
+    exit 1
+fi
+timeout 60 python3 -B example/terrain_test.py "$pkg/motion"
 
 # Rebuild with the packaged modules. Check startup scripts, styles and notices too.
 mkdir -p "$tmp/site/target"

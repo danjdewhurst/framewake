@@ -51,6 +51,24 @@ update_checksums() {
     sha256sum -c SHA256SUMS
 }
 
+# A valid retry is still the wrong sample. Reject it before rebuilding anything.
+(
+    cd "$scratch/second"
+    package=framewake-linux-x86_64
+    tar -xzf "$package.tar.gz"
+    timeout 15 "$package/motion" --retry "$package/fall.fwmr" grace 1 ../trial.fwmr
+    mv ../trial.fwmr "$package/fall.fwmr"
+    tar --sort=name -czf "$package.tar.gz" "$package"
+    mv "$package" ../modified
+    update_checksums
+)
+if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
+    echo "verification accepted a retry in place of the original fall" >&2
+    exit 1
+fi
+grep -Fx "Motion recording differs from the original fall" "$scratch/log"
+cp "$scratch/first/framewake-linux-x86_64.tar.gz" "$scratch/second/"
+
 # Disable each startup script separately while keeping valid checksums and Wasm.
 for page in crossing.html firefly.html windpost.html mote.html ledges.html; do
     (
