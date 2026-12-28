@@ -1,7 +1,7 @@
 // One device clock for live and recorded effects. The simulation still owns
 // the events. A silent tick occupies exactly the same time as an audible one.
 export function createEffects(game, count, sampleRate = 48000) {
-    let context, clips, enabled = false, next, interval
+    let context, clips, enabled = false, next, interval, change = 0
     const voices = new Set()
 
     function quiet() {
@@ -9,13 +9,7 @@ export function createEffects(game, count, sampleRate = 48000) {
         for (const voice of voices) voice.stop()
         voices.clear()
     }
-    async function toggle(suspend = false) {
-        if (enabled) {
-            enabled = false
-            quiet()
-            if (suspend) await context.suspend()
-            return false
-        }
+    function prepare() {
         if (!context) {
             context = new AudioContext()
             context.onstatechange = () => {
@@ -28,10 +22,29 @@ export function createEffects(game, count, sampleRate = 48000) {
             clip.copyToChannel(pcm, 0)
             return clip
         })
-        await context.resume()
-        if (context.state !== "running") throw new Error("Audio unavailable.")
-        enabled = true
-        return true
+    }
+
+    // A second click can mute a pending resume. Only the newest click
+    // updates the button or plays confirmation, even on device failure.
+    async function toggle(suspend = false) {
+        const id = ++change
+        enabled = !enabled
+        try {
+            if (enabled) {
+                prepare()
+                await context.resume()
+                if (context.state !== "running") throw new Error("Audio unavailable.")
+            } else {
+                quiet()
+                if (suspend) await context.suspend()
+            }
+        } catch (error) {
+            if (id !== change) return
+            enabled = false
+            quiet()
+            throw error
+        }
+        if (id === change) return enabled
     }
 
     function frame(ticks, rate = 1) {
@@ -61,8 +74,8 @@ export function createEffects(game, count, sampleRate = 48000) {
         voice.buffer = clips[index]
         voice.connect(context.destination)
         voice.onended = () => voices.delete(voice)
-        voices.add(voice)
         voice.start(when)
+        voices.add(voice)
     }
     return {toggle, quiet, frame, tick, play}
 }

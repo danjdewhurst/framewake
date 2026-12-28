@@ -18,7 +18,9 @@ function audioBank(w) {
     const sound = createEffects(w, 5, SAMPLE_RATE)
     $("audio").onclick = async () => {
         try {
-            if (await sound.toggle(true)) {
+            const enabled = await sound.toggle(true)
+            if (enabled === undefined) return
+            if (enabled) {
                 icon("audio", "speaker", "Turn sound off")
                 sound.play(4)
             } else icon("audio", "mute", "Turn sound on")

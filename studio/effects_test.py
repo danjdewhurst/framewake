@@ -1,14 +1,19 @@
 """Build all three web games first. Drive their unmodified offline pages in Chrome."""
 
-from math import isclose
+import argparse
+from base64 import b64encode
+from io import BytesIO
+from math import ceil, isclose
 from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import wave
 
 from playwright.sync_api import sync_playwright
 
 
-# Keep the device clock independent of the frame timestamp. Sources remain
-# active until explicitly stopped or until the test delivers an ended event.
-CLOCK = """
+# Keep the device clock independent of the frame timestamp.
+FRAMES = """
 let ms = 0, id = 0
 const frames = new Map()
 performance.now = () => ms
@@ -21,6 +26,10 @@ window.advance = (seconds, audio = seconds) => {
     frames.clear()
     for (const fn of pending) fn(ms)
 }
+"""
+
+# Sources remain active until stopped or until the test delivers an ended event.
+CLOCK = FRAMES + """
 window.sources = []
 window.AudioContext = class {
     constructor() { window.device = this }
@@ -52,7 +61,27 @@ def load(browser, game):
     page.set_default_timeout(5000)
     page.goto(Path(f"target/{game}.html").resolve().as_uri())
     button = "#soundToggle" if game == "framewake" else "#audio"
-    page.locator(button).click()
+    toggle = page.locator(button)
+    # Give the mute click time to win before the first resume completes.
+    # Late success and late failure must both leave the button usable.
+    for fail in (False, True):
+        toggle.evaluate("""async (button, fail) => {
+            const proto = AudioContext.prototype, resume = proto.resume
+            let finish
+            proto.resume = function() {
+                return new Promise((ok, reject) => {
+                    finish = () => fail ? reject(new Error("Cancelled")) : ok(resume.call(this))
+                })
+            }
+            button.click()
+            button.click()
+            proto.resume = resume
+            finish()
+        }""", fail)
+        assert toggle.is_enabled()
+        assert toggle.get_attribute("title") == ("Turn sound on" if game == "windpost" else "Enable sound")
+        assert page.evaluate("sources.length === 0")
+    toggle.click()
     page.wait_for_function("window.device?.state === 'running'", polling=20)
     return page
 
@@ -186,10 +215,81 @@ def studio(browser):
     page.close()
 
 
+def render(browser, game, recording):
+    """Run real Web Audio nodes and compare both channels with the native WAV."""
+    with wave.open(BytesIO(recording)) as wav:
+        assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 2, 2)
+        frames = wav.getnframes()
+        pcm = wav.readframes(frames)
+        assert len(pcm) == frames * 4 and any(pcm)
+    for hz in (15, 30, 60, 144):
+        # The first frame with a full tick sets the clock, plus 20 ms lead.
+        lead = round(48000 * ceil(hz / 60) / hz) + 960
+        expected = bytes(lead * 4) + pcm + bytes(4800 * 4)
+        page = browser.new_page(offline=True, viewport={"width": 1440, "height": 900})
+        page.add_init_script(FRAMES + """
+            window.AudioContext = class {
+                constructor() {
+                    window.device = this
+                    this.ctx = new OfflineAudioContext(2, LENGTH, 48000)
+                    this.destination = this.ctx.destination
+                }
+                currentTime = 0
+                state = "suspended"
+                resume() { this.state = "running"; this.onstatechange() }
+                createBuffer(...args) { return this.ctx.createBuffer(...args) }
+                createBufferSource() { return this.ctx.createBufferSource() }
+            }
+        """.replace("LENGTH", str(len(expected) // 4)))
+        page.goto(Path(f"target/{game}.html").resolve().as_uri())
+        page.locator("#audio").click()
+        if game == "windpost":
+            # Seeking cancels the speaker button's confirmation sound.
+            page.locator("#original").click()
+            page.locator("#restart").click()
+        page.locator("#play" if game == "windpost" else "#watch").click()
+        mismatch = page.evaluate("""async ([hz, count, expected]) => {
+            advance(0)
+            for (let i = 0; i < count; ++i) advance(1 / hz)
+            const native = new DataView(Uint8Array.from(atob(expected), c => c.charCodeAt(0)).buffer)
+            const audio = await device.ctx.startRendering()
+            for (let channel = 0; channel < 2; ++channel) {
+                const pcm = audio.getChannelData(channel)
+                for (let i = 0; i < pcm.length; ++i) {
+                    const sample = Math.max(-32768, Math.min(32767, Math.round(pcm[i] * 32768)))
+                    const want = native.getInt16(4 * i + 2 * channel, true)
+                    if (sample !== want) return {channel, frame: i, sample, want}
+                }
+            }
+        }""", [hz, ceil(frames * hz / 48000) + 1, b64encode(expected).decode("ascii")])
+        page.close()
+        assert mismatch is None, (game, hz, mismatch)
+    print(game, frames, "stereo frames matched at 15, 30, 60 and 144 Hz")
+
+
+def compare_exports(browser):
+    def run(program, *args):
+        return subprocess.check_output(["target/" + program, *args], timeout=15)
+
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "recording"
+        path.write_bytes(run("wake", "demo"))
+        render(browser, "crossing", run("wake", "audio", path))
+        path.write_bytes(run("firefly", "--demo"))
+        render(browser, "firefly", run("firefly", "--audio", path))
+        path.write_bytes(run("post", "generate", "42"))
+        render(browser, "windpost", run("post", "audio", path))
+
+
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--render", action="store_true", help="compare with native WAV exports")
+    args = parser.parse_args()
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         for test in (crossing, windpost, firefly, studio):
             test(browser)
             print(test.__name__, "passed in Chrome", browser.version)
+        if args.render:
+            compare_exports(browser)
         browser.close()

@@ -198,6 +198,8 @@ The [mixer](sound/lib.blood) accepts mono signed 16-bit clips at 48 kHz and prod
 
 The current source also exports the effects from a saved recording. Use [`wake audio`](docs/recordings.md#export-sound-effects) for Crossing, [`post audio`](windpost/README.md#save-a-frame-or-sound) for Windpost or [`--audio`](starter/README.md#save-and-inspect-a-flight) for Firefly. These commands run offline without a sound device.
 
+The [Linux players](desktop/README.md#tick-based-playback) and [browser players](studio/README.md#boundaries) in the source tree keep effects on separate ticks when one display frame advances several ticks. A pause or seek stops pending sounds. Device latency can vary.
+
 ## Rewind a flight
 
 Run `blood run flight.rewind.main --release`. The [rewind example](example/rewind.blood) returns to the moment before the turn and flies the same route. On an independent branch, it delays the turn by 15 ticks.
@@ -309,9 +311,9 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Sound timing** — Keep recorded effects aligned with simulation ticks when a slow frame advances the game several times.
 - **Game checkpoints** — Restore game-owned state alongside a world. Use it to seek through a long recording without always starting at spawn.
 - **Game events** — Stop at a contact in Firefly and inspect how it changed the flight.
+- **Rule changes** — Try an edited Blood movement rule on the same inputs from a selected boundary. Keep the original flight available if the new build fails.
 
 ## Contributing
 

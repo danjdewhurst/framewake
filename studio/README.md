@@ -50,7 +50,16 @@ python3 studio/editor_test.py
 
 The Node tests check the compiled module, live and recorded poses, the fixed clock, effects, native PNG equality, safe file creation and project history. The second command also compares [movement reports](../docs/movement.md) with the native `wake` executable built above. The optional Python tests need Playwright and installed Chrome. They open the two HTML files with the network disabled and exercise keyboard, touch, recording, edits, undo, save and export.
 
-After building [Windpost](../windpost/web/README.md) and [Firefly](../starter/README.md) as well, run `python3 studio/effects_test.py`. It drives all four offline pages in Chrome with a controlled Web Audio clock. It checks source start times and cancellation. It cannot measure speaker latency.
+After building the browser versions of [Windpost](../windpost/web/README.md) and [Firefly](../starter/README.md) as well, run `python3 studio/effects_test.py`. It drives all four offline pages in Chrome with a controlled Web Audio clock. It checks start times, cancellation, replay speed and mute clicks during device startup.
+
+To compare both channels with the native WAV exports, run these commands in the Framewake checkout. Chrome renders the Crossing and Firefly demos and the original Windpost fall at 15, 30, 60 and 144 Hz. This checks the scheduled audio down to the sample. It cannot measure speaker latency.
+
+```sh
+blood build wake.main --release -o target/wake
+blood build headless.main --release -o target/firefly
+blood build post.main --release -o target/post
+python3 studio/effects_test.py --render
+```
 
 Run `node studio/stress.mjs` for a longer check. It paints 36,000 frames with 128 solids and compares each new pose to a separate replay. After 600 warmup ticks it reports the 50th, 95th and 99th percentile times in milliseconds for appending input, painting into an RGBA buffer and explaining a tick. These include calls across the JavaScript and WebAssembly boundary. They exclude browser presentation and audio. Memory counts cover WebAssembly linear memory only.
 

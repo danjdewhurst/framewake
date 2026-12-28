@@ -283,6 +283,7 @@ async function startStudio() {
     on("soundToggle", async () => {
         try {
             const enabled = await player.toggleSound()
+            if (enabled === undefined) return
             const button = el("soundToggle")
             button.title = enabled ? "Mute sound" : "Enable sound"
             button.setAttribute("aria-label", button.title)

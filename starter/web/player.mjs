@@ -16,15 +16,14 @@ function audioOutput(game) {
     const sound = createEffects(game, 3, SAMPLE_RATE)
     const toggle = el("audio")
     toggle.onclick = async () => {
-        toggle.disabled = true
         let enabled = false
         try {
             enabled = await sound.toggle()
+            if (enabled === undefined) return
         } catch { warn("Sound is unavailable. You can still play.") }
         toggle.setAttribute("aria-pressed", enabled)
         toggle.querySelector("use").setAttribute("href", enabled ? "#speaker" : "#mute")
         toggle.title = enabled ? "Mute sound" : "Enable sound"
-        toggle.disabled = false
     }
     return sound
 }
