@@ -119,10 +119,10 @@ pub fn simulate(bytes: [u8], mut out: [i32]) -> i32 {
 // per tick stays independent of the number of buttons recorded so far.
 @export("fw_step")
 pub fn step(scene: [u8], row: [i32], input: u32, mut out: [i32]) -> i32 {
-    if input > 7 || out.len != STRIDE { return -1 }
+    if out.len != STRIDE { return -1 }
+    let .Some(buttons) = framewake.Buttons.from_mask(input.to_u64()) else { return -1 }
     let .Some(doc) = read(scene) else { return -1 }
     let .Some(previous) = load(row) else { return -1 }
-    let buttons = framewake.Buttons { left: (input&1) != 0, right: (input&2) != 0, jump: (input&4) != 0 }
     let .Some(next) = doc.course.advance(previous, doc.rules, buttons) else { return -1 }
     store(doc.course, previous, next, mut out)
     0

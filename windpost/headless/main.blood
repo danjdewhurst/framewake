@@ -66,20 +66,20 @@ priv fn recording(tape: [framewake.Buttons]) -> Vec<u8> {
     move bytes
 }
 
-priv fn revise(tape: [framewake.Buttons], args: [str]) -> Vec<u8> fails { Problem } {
+priv fn revise(move tape: Vec<framewake.Buttons>, args: [str]) -> Vec<u8> fails { Problem } {
     if args.len == 0 || args.len%2 != 0 || args.len/2 > windpost.LIMIT {
         fail Problem { message: "expected 1 to ${windpost.LIMIT} groups of TICK MASK" }
     }
-    let bytes = windpost.encode(tape)
     for i in 0..args.len/2 {
         let tick = number(args[2*i], "tick")?
         let mask = number(args[2*i+1], "mask")?
-        if tick >= tape.len { fail Problem { message: "tick $tick outside the ${tape.len} input samples" } }
-        if mask > 7 { fail Problem { message: "mask must be 0 through 7" } }
-        bytes[tick] = 48 + mask.to_u8()
+        if tick >= tape.len() { fail Problem { message: "tick $tick outside the ${tape.len()} input samples" } }
+        let .Some(buttons) = framewake.Buttons.from_mask(mask)
+            else { fail Problem { message: "mask must be 0 through 7" } }
+        let change = framewake.ButtonEdit.Set { tick, buttons }
+        if !change.apply(mut tape, windpost.LIMIT) { fail Problem { message: "cannot change tick $tick" } }
     }
-    bytes.push(10)
-    move bytes
+    recording(tape)
 }
 
 priv fn take(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {

@@ -69,6 +69,22 @@ assert.deepEqual(w.sound(3), sound)
 // Rejected imports must preserve the redo branch, including empty vs detached inputs.
 assert.ok(w.undo())
 const before = w.state(1, 60)
+for (const n of invalid) {
+    assert.ok(!w.revise(n, 2) && !w.revise(49, 6, 51, n))
+}
+assert.ok(!w.revise() && !w.revise(49) && !w.revise(...Array(2 * LIMIT + 2).fill(0)))
+assert.ok(!w.revise(49, 6, 51, 8) && !w.revise(49, 6, 583, 2))
+assert.deepEqual(w.keys(1), demo)
+assert.deepEqual(w.state(1, 60), before)
+assert.ok(w.revise(49, 0, 49, 6, 51, 2))
+const early = demo.slice()
+early[49] = 54
+early[51] = 50
+assert.deepEqual(w.keys(1), early)
+assert.deepEqual(w.keys(0), demo)
+assert.equal(w.state(1, 583).first, 50)
+assert.ok(w.record(demo))
+assert.deepEqual(w.state(1, 60), before)
 const detached = new Uint8Array(3)
 structuredClone(detached, {transfer: [detached.buffer]})
 const oversized = new Uint8Array(MAP_BYTES + 1)
@@ -98,6 +114,7 @@ assert.ok(w.redo())
 assert.deepEqual(w.map(1), fixed)
 
 assert.ok(w.take(61))
+assert.equal(w.revise(0, 7), false)
 assert.deepEqual(w.map(2), fixed)
 assert.ok(!w.take(0) && !w.seed(42n) && !w.undo() && !w.record(demo) && !w.loadMap(original))
 assert.ok(!w.open(original, demo) && !w.stroke(repair))

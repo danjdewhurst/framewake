@@ -67,6 +67,32 @@ test "rejected edits and short buffers preserve history, runs and output" {
     assert redo(id) && map(id, 1, mut bytes) == 3636 && bytes == fixed
 }
 
+test "revising input pairs is atomic and preserves the unused recording and terrain history" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let original = windpost.encode(windpost.demo())
+    let bytes = original.clone()
+    let state_row = Vec.filled(STATE_WORDS, -1i32)
+    assert stroke(id, [9u8, 10, 1]) && undo(id)
+    assert !revise(id, []) && !revise(id, [0u32])
+    assert !revise(id, Vec.filled(2 * windpost.LIMIT + 2, 0u32))
+    assert !revise(id, [49u32, 6, 583, 2])
+    for mask in [8u32, 255, 256, 262, std.u32.MAX] {
+        assert !revise(id, [49u32, 6, 51, mask])
+    }
+    assert keys(id, 1, mut bytes) == 583 && bytes == original
+    assert state(id, 1, 60, mut state_row) && state_row[23] == 1 && state_row[26] == -1
+    assert revise(id, [49u32, 7, 49, 6, 51, 2])
+    assert state(id, 1, 583, mut state_row) && state_row[14] == 1 && state_row[26] == 50
+    assert keys(id, 0, mut bytes) == 583 && bytes == original
+    assert keys(id, 1, mut bytes) == 583
+    original[49] = 54
+    original[51] = 50
+    assert bytes == original && redo(id)
+    assert take(id, 0) && !revise(id, [0u32, 0]) && !sample(id, 256) && finish(id, false)
+    assert keys(id, 1, mut bytes) == 583 && bytes == original
+}
+
 test "live controls, discard and keep use only the repaired trial" {
     let id = new()
     defer std.hot.box_drop<Session>(id)

@@ -74,6 +74,14 @@ export async function createWorkshop(wasm) {
             const size = copy(keys, LIMIT + 2)
             return size >= 0 && !!api.post_record(id, scratch, size)
         },
+        revise(...pairs) {
+            if (!pairs.length || pairs.length % 2 || pairs.length > LIMIT * 2) return false
+            for (let i = 0; i < pairs.length; i += 2) {
+                if (!valid(pairs[i], LIMIT - 1) || !valid(pairs[i + 1], 7)) return false
+            }
+            new Uint32Array(api.memory.buffer, scratch, pairs.length).set(pairs)
+            return !!api.post_revise(id, scratch, pairs.length)
+        },
         stroke(triples) {
             const size = copy(triples, COLUMNS * ROWS * 3)
             return size >= 0 && !!api.post_stroke(id, scratch, size)

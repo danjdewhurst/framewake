@@ -1,0 +1,53 @@
+namespace framewake
+
+/// Preserve both directions and the recorded jump edge, even on adjacent ticks.
+pub fn Buttons.mask(keys: Buttons) -> u8 {
+    let bits = 0u8
+    if keys.left { bits += 1 }
+    if keys.right { bits += 2 }
+    if keys.jump { bits += 4 }
+    bits
+}
+
+/// Accept a wide input so invalid file or host values cannot wrap into a byte.
+pub fn Buttons.from_mask(mask: u64) -> Option<Buttons> {
+    if mask > 7 { return .None }
+    .Some(Buttons { left: (mask & 1) != 0, right: (mask & 2) != 0, jump: (mask & 4) != 0 })
+}
+
+@derive(Copy, Eq)
+pub enum ButtonEdit {
+    Set { tick: u64, buttons: Buttons }
+    Truncate { boundary: u64 }
+}
+
+/// Set replaces one tick or appends at the end. Truncate keeps ticks before
+/// the boundary. The tape must fit the limit before and after each edit.
+/// On failure the tape is unchanged.
+pub fn ButtonEdit.apply(edit: ButtonEdit, mut tape: Vec<Buttons>, limit: u64) -> bool {
+    let n = tape.len()
+    if n > limit { return false }
+    match edit {
+        .Set { tick, buttons } => {
+            if tick > n || tick >= limit { return false }
+            if tick == n { tape.push(buttons) }
+            else { tape[tick] = buttons }
+        }
+        .Truncate { boundary } => {
+            if boundary > n { return false }
+            tape.truncate(boundary)
+        }
+    }
+    true
+}
+
+/// Apply edits in order to one private copy of the entire recording.
+/// Return no candidate if any intermediate edit fails.
+pub fn edited_buttons(source: [Buttons], edits: [ButtonEdit], limit: u64) -> Option<Vec<Buttons>> {
+    if source.len > limit { return .None }
+    let candidate = source.to_vec()
+    for edit in edits {
+        if !edit.apply(mut candidate, limit) { return .None }
+    }
+    .Some(move candidate)
+}

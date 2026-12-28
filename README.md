@@ -197,6 +197,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Clock](engine/clock.blood) | Converts elapsed nanoseconds to whole ticks. Caps catch-up work and keeps the remaining time for the next call. |
 | [Random streams](docs/random.md) | Reproduce a level from a seed. Save a stream's state alongside the world and resume it independently on each branch. |
 | [Digital actions](docs/actions.md) | Bind several keys to one action. Keep short taps until the next tick and track held keys across frames. |
+| [Recorded buttons](docs/buttons.md) | Move a jump, append a tick or trim a recording. Replay the edited copy and keep the original intact. |
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
 | [Game components](docs/components.md) | Attach game-defined values to entities. Visit live values in slot order and fork them alongside the world. |
 | [Sensors](docs/sensors.md) | Find moving actors that overlap during a tick. Filter by layer and read pairs in slot order. |
@@ -275,7 +276,8 @@ The [tile benchmark](docs/tiles.md#measure-a-sweep) compares a grid with one sol
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Reusable input editing** — Give Blood games a shared way to change a recorded button press, replay the new inputs and keep the original recording.
+- **Movement inspection** — Explain why a jump succeeded or failed. Show which input, contact and grace period the controller used.
+- **Portable trials** — Keep terrain, movement rules and input together when moving a Windpost trial between the workshop and the Linux player.
 
 ## Contributing
 
