@@ -1,0 +1,88 @@
+namespace framewake
+
+// A second simulation with momentum. Both fields affect future ticks.
+@derive(Copy, Eq)
+struct Cart { position: i64 = 0, speed: i64 = 0 }
+
+fn Cart.drive(mut cart: Cart, thrust: i32) {
+    cart.speed += thrust.to_i64()
+    cart.position += cart.speed
+}
+
+fn route() -> Option<Replay<i32, Cart>> {
+    let slots = Vec.filled(301, Cart {})
+    let run = Replay.new<i32, Cart>(36000, move slots)?
+    let cart = Cart {}
+    let rng = Random.new(42)
+    for tick in 0u64..36000 {
+        let thrust = (rng.next() % 7).to_i32() - 3
+        cart.drive(thrust)
+        assert run.record(tick, thrust) { saved => saved = cart }
+    }
+    .Some(move run)
+}
+
+fn drive_to(run: Replay<i32, Cart>, turn: u64, indexed: bool) -> Cart {
+    if indexed {
+        let .Some(window) = run.seek(turn) else { assert false; return Cart {} }
+        assert window.inputs.len < 120 && window.start + window.inputs.len == turn
+        let cart = window.saved.to_owned()
+        for thrust in window.inputs { cart.drive(thrust) }
+        return cart
+    }
+    let cart = Cart {}
+    for thrust in run.inputs()[0..turn] { cart.drive(thrust) }
+    cart
+}
+
+test "1000 random indexed seeks match replay from zero on 36000 inputs" {
+    let .Some(run) = route() else { assert false; return }
+    let rng = Random.new(77)
+    for _ in 0u64..1000 {
+        let turn = rng.next() % 36001
+        assert drive_to(run, turn, true) == drive_to(run, turn, false)
+    }
+    for turn in [0u64, 119, 120, 121, 35999, 36000] {
+        assert drive_to(run, turn, true) == drive_to(run, turn, false)
+    }
+}
+
+test "replay rejects wrong storage, holes, overflow and invalid prefixes before saving" {
+    assert Replay.new<i32, Cart>(120, Vec.filled(1, Cart {})) is .None
+    assert Replay.new<i32, Cart>(119, Vec.filled(2, Cart {})) is .None
+    let .Some(empty) = Replay.new<i32, Cart>(0, Vec.filled(1, Cart {})) else { assert false; return }
+    assert empty.seek(0) is .Some && empty.seek(1) is .None
+    assert !empty.record(0, 2) { _ => assert false }
+    let .Some(short) = Replay.new<i32, Cart>(120, Vec.filled(2, Cart {})) else { assert false; return }
+    assert !short.record(119, 2) { _ => assert false }
+    let .Some(run) = route() else { assert false; return }
+    assert !run.record(36000, 0) { _ => assert false }
+    assert !run.record(std.u64.MAX, 0) { _ => assert false }
+    assert run.seek(std.u64.MAX) is .None
+    assert short.copy_prefix(run, 120) { dst, src => dst = src }
+    assert !short.copy_prefix(run, 121) { _, _ => assert false }
+    assert !short.copy_prefix(empty, 1) { _, _ => assert false }
+    assert drive_to(short, 120, true) == drive_to(run, 120, false)
+    assert short.record(118, 9) { _ => assert false }
+    assert short.seek(120) is .None
+    let next = drive_to(short, 119, false)
+    next.drive(12)
+    assert short.record(119, 12) { saved => saved = next }
+    assert drive_to(short, 120, true) == drive_to(short, 120, false)
+    assert drive_to(short, 120, true) != drive_to(run, 120, true)
+    short.clear()
+    assert short.inputs().len == 0 && short.seek(120) is .None
+}
+
+test "reusing world and component storage rejects mismatches without changing either" {
+    let w = World.new(1)
+    let values: Components<i32> = Components.new(w)
+    let .Some(id) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    assert values.set(w, id, 7)
+    let other = World.new(0)
+    let none: Components<i32> = Components.new(other)
+    assert !w.copy_from(other) && !values.copy_from(none)
+    assert values.get(w, id) == .Some(7)
+    assert w.copy_from(World.new(1)) && w.position(id) is .None
+    assert values.copy_from(Components.new(w)) && values.valid(w)
+}

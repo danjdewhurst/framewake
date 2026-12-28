@@ -24,6 +24,7 @@ engine/movement_report.blood vendor/engine/movement_report.blood
 engine/package.blood vendor/engine/package.blood
 engine/platform.blood vendor/engine/platform.blood
 engine/random.blood vendor/engine/random.blood
+engine/replay.blood vendor/engine/replay.blood
 engine/schedule.blood vendor/engine/schedule.blood
 engine/sensors.blood vendor/engine/sensors.blood
 engine/sweep.blood vendor/engine/sweep.blood

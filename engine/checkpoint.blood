@@ -4,12 +4,23 @@ namespace framewake
 /// the same handles. Reserve both tables even when one is currently empty.
 pub fn World.fork(w: World) -> World {
     let branch = World.new(w.limit)
+    assert branch.copy_from(w)
+    branch
+}
+
+/// Reuse all four tables. Reject a different capacity before any write.
+pub fn World.copy_from(mut branch: World, w: World) -> bool {
+    if branch.limit != w.limit { return false }
+    branch.slots.clear()
+    branch.free.clear()
+    branch.still.clear()
+    branch.moving.clear()
     branch.elapsed = w.elapsed
     branch.slots.append_copy(w.slots)
     branch.free.append_copy(w.free)
     branch.still.append_copy(w.still)
     branch.moving.append_copy(w.moving)
-    branch
+    true
 }
 
 @derive(Copy, Eq, Show)
