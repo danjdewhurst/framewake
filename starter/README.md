@@ -42,7 +42,9 @@ buttons. **Watch demo** follows the supplied route.
 
 Pause or finish a flight and drag the slider. **Watch** follows recorded
 controls. **Fly** takes control at the selected tick. The first change
-keeps the old flight in the other slot. Choose **Swap** to go back.
+keeps the old flight in the other slot. Choose **Swap** to go back. With
+both slots full, a changed input replaces the active flight's remaining
+controls, even if you have swapped back to the original.
 **Save** downloads the entire active flight including its recorded future.
 Swap and save again to keep both. **Open** accepts the same JSON as
 `target/play --resume`. A failed import keeps your flights. Restarting,

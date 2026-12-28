@@ -121,6 +121,10 @@ def retry(page):
     page.locator("#swap").click()
     expect(page.locator("#time")).to_have_text("Tick 90 / 144")
     assert save(page) == "." * 144
+    page.keyboard.press("p")
+    expect(page.locator("#warning")).to_contain_text("replace the rest of this flight")
+    page.locator("#cancel").click()
+    assert save(page) == "." * 144
     page.keyboard.press("x")
     expect(page.locator("#time")).to_have_text("Tick 120 / 120")
 
@@ -146,6 +150,14 @@ def retry(page):
     page.keyboard.up("ArrowUp")
     expect(page.locator("#time")).to_have_text("Tick 144 / 144")
     assert save(page) == "." * 144
+    page.locator("#primary").click()
+    page.locator("#primary").click()
+    page.locator("#replace").click()
+    page.keyboard.press("s")
+    ticks(page, 1)
+    assert save(page) == "." * 84 + "D"
+    page.locator("#swap").click()
+    assert save(page) == trial
     upload(page, b'{"firefly":1,"inputs":".UDB"}')
     page.locator("#replace").click()
     expect(page.locator("#swap")).to_be_hidden()
@@ -163,6 +175,27 @@ def retry(page):
     page.keyboard.press("p")
     ticks(page, 2)
     assert save(page) == "U.D.."
+    page.context.close()
+
+
+def short_replay(page):
+    upload(page, b'{"firefly":1,"inputs":"U"}')
+    expect(page.locator("#time")).to_have_text("Tick 1 / 1")
+    page.locator("#watch").click()
+    page.evaluate("elapse(0); elapse(1000000000)")
+    expect(page.locator("#time")).to_have_text("Tick 1 / 1")
+    page.locator("#primary").click()
+    page.evaluate("elapse(0)")
+    assert save(page) == "U"
+
+    # The same debt is still owed when pausing and continuing a live run.
+    page.locator("#primary").click()
+    page.evaluate("elapse(0); elapse(1000000000)")
+    page.keyboard.press("p")
+    expect(page.locator("#time")).to_have_text("Tick 9 / 9")
+    page.keyboard.press("p")
+    page.evaluate("elapse(0)")
+    assert save(page) == "U" + "." * 16
     page.context.close()
 
 
@@ -215,6 +248,7 @@ if __name__ == "__main__":
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        short_replay(load(browser, errors))
         retry(load(browser, errors))
         demo(load(browser, errors))
         touch(load(browser, errors, 390, 844, touch=True))

@@ -97,7 +97,7 @@ function player(game) {
         cursor.value = state.tick
         el("time").textContent = "Tick " + state.tick + " / " + state.end
         el("status").textContent = [ended ? state.status : mode, "tick " + state.tick,
-            state.score + " lights", state.spare ? "two flights" : ""].join(" ")
+            state.score + (state.score === 1 ? " light" : " lights"), state.spare ? "two flights" : ""].join(" ")
         el("hint").textContent = mode === "watch" ? "Pause to inspect a tick or take control." :
             running() || ready ? (matchMedia("(pointer: coarse)").matches ?
                 "Hold Up or Down to steer. Release to fly level." : "Steer with ↑ and ↓ or W and S. Press P to pause.") :
@@ -174,6 +174,9 @@ function player(game) {
             if (state.score > score) sound.play(0)
             if (state.status !== "playing") sound.play(state.status === "won" ? 2 : 1)
             if (state.status !== "playing" || (mode === "watch" && state.tick === state.end)) {
+                // A slow replay frame can cover time beyond the recording.
+                // Live steering starts a new clock interval at this boundary.
+                if (mode === "watch") game.resetClock()
                 stop()
                 controls()
                 return
@@ -190,10 +193,24 @@ function player(game) {
         request = requestAnimationFrame(frame)
     }
 
+    function ask(title, warning, action, apply) {
+        el("confirmTitle").textContent = title
+        el("warning").textContent = warning
+        el("replace").textContent = action
+        el("replace").onclick = () => {
+            confirm.close()
+            apply()
+        }
+        confirm.showModal()
+    }
+    el("cancel").onclick = () => confirm.close()
     primary.onclick = () => {
-        if (running()) pause()
-        else if (state.status === "playing") run("live")
-        else seek(state.tick - 60)
+        if (running()) return pause()
+        if (state.status !== "playing") return seek(state.tick - 60)
+        if (state.spare && state.tick < state.end) {
+            ask("Fly from this tick?", "Both slots are full. Changing an input will replace the rest of this flight. The other flight stays available. Cancel to save first.",
+                "Fly", () => run("live"))
+        } else run("live")
     }
     watch.onclick = () => {
         if (mode === "ready" && !game.demo()) return warn("This course has no complete demo.")
@@ -225,16 +242,10 @@ function player(game) {
             } else if (edit(() => game.restart())) run("live")
         }
         if (!state.end && !state.spare) return apply()
-        el("confirmTitle").textContent = bytes ? "Open this flight?" : "Start a new flight?"
-        el("warning").textContent = state.spare ? "This will replace both flights." : "This will replace the current flight."
-        el("replace").textContent = bytes ? "Open" : "Restart"
-        el("replace").onclick = () => {
-            confirm.close()
-            apply()
-        }
-        confirm.showModal()
+        ask(bytes ? "Open this flight?" : "Start a new flight?",
+            state.spare ? "This will replace both flights." : "This will replace the current flight.",
+            bytes ? "Open" : "Restart", apply)
     }
-    el("cancel").onclick = () => confirm.close()
     el("again").onclick = () => replace()
     el("open").onclick = () => {
         pause()
