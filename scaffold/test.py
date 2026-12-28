@@ -394,6 +394,13 @@ assert.deepEqual(game.pairPixels("left", 0), a)
             "id": 0, "centre": {"x": 80, "y": 76}, "position": {"x": 26, "y": 130},
             "distance_squared": 5832, "threshold_squared": 6400, "lit_this_step": True,
         })
+        trial = json.loads(evidence("--explain-lamp", saved, "0", "26", "130", "1"))
+        self.assertEqual(trial["left"]["distance_squared"], 5832)
+        self.assertEqual(trial["right"]["distance_squared"], 0)
+        for side in ("left", "right"):
+            self.assertEqual(trial[side]["position"], {"x": 26, "y": 130})
+            self.assertEqual(trial[side]["threshold_squared"], 6400)
+            self.assertTrue(trial[side]["lit_this_step"])
         if desktop and supports_sdl():
             # Start one tick to the left, then reverse. This needs two more
             # ticks to reach the same lamp and exercises all four SDL keys.

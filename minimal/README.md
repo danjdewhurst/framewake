@@ -258,13 +258,14 @@ the fields. Nothing moves until you choose **Preview move**.
   to repeat the experiment. **Save original** still gives the input file.
 
 To run the same test offline with the [saved demo](#keep-a-run-across-builds),
-use fresh output filenames. Both commands on the first two lines write
-binary data. The third prints JSON.
+use fresh output filenames. The first two commands write binary data.
+The last two print JSON.
 
 ```sh
 blood run demo.main --release -- --replay original.mote > current.mote
 blood run demo.main --release -- --move-lamp original.mote 2 284 48 > moved.mote
 blood run demo.main --release -- --diff current.mote moved.mote
+blood run demo.main --release -- --explain-lamp original.mote 2 284 48 124
 ```
 
 The command takes a zero-based lantern ID, X and Y. ID 2 is **Lantern 3**
@@ -276,6 +277,20 @@ three lanterns. Moving the last lantern four pixels further right leaves
 B outside the eight-pixel limit. The preview adds no inputs. For a longer
 recording, B can use inputs beyond A's win. Each run stops at its own
 first win or the end of the original controls.
+
+**Step through** shows the check that led into the selected boundary.
+At 124, A is eight pixels from lantern 3. Its squared distance is 64,
+exactly the limit, so the lantern lights. B is twelve pixels away.
+Its squared distance is 144, so the lantern stays dark. **Already lit**
+means the lantern was on before this step. If your rule moves again
+after checking the lantern, **Checked from** shows the position used.
+
+`--explain-lamp` takes the original input file, the same move arguments
+and a boundary. It returns a zero-based `id`, the `boundary` and one check
+per side (`left` and `right`). Each check includes the centre, position,
+squared distance, squared limit and the flags `lit_before` and
+`lit_this_step`. Both checks are `null` at the start. A side that already
+ended has no check at a later boundary. Asking past both ends fails.
 
 In Blood, pass a validated `mote.LanternMove` to `Tape.move_lamp`. The
 result is sealed. Its MOTR v2 settings include the new centre. Reopening

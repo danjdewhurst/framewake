@@ -352,7 +352,7 @@ function setupRuns(game, pause, refresh) {
     const pairAt = byId("pairAt"), pairScrub = byId("pairScrub")
     const pairStep = byId("pairStep"), pairProblem = byId("pairProblem")
     const findGap = byId("findGap"), gaps = byId("gapResults")
-    let storedCursor, storedReport
+    let storedCursor, storedReport, storedMove
     function hideGaps() {
         gaps.hidden = true
         findGap.setAttribute("aria-expanded", false)
@@ -412,7 +412,7 @@ function setupRuns(game, pause, refresh) {
             pairProblem.scrollIntoView({block: "nearest"})
         }
     }
-    function storedSide(side, entry, end) {
+    function storedSide(side, entry, end, check) {
         const lane = byId(side)
         const canvas = lane.querySelector("canvas")
         if (entry) present(side, canvas)
@@ -421,18 +421,33 @@ function setupRuns(game, pause, refresh) {
         text("lamplight", entry ? lights(entry.state) : "Unpaired")
         text("position", entry ? `X ${entry.state.x}   Y ${entry.state.y}` : "Ended at " + end)
         text("direction", !entry ? "" : entry.input ? "In · " + direction(entry.input) : "Start")
+        const detail = lane.querySelector(".lampCheck")
+        detail.hidden = !check
+        if (!check) return
+        const point = p => `(${p.x}, ${p.y})`
+        const lit = check.lit_before || check.lit_this_step
+        detail.classList.toggle("lit", lit)
+        detail.querySelector("strong").textContent = check.lit_before ? "Already lit" :
+            check.lit_this_step ? "Lit now" : "Still dark"
+        text("centre", "Lamp " + point(check.centre))
+        const compare = check.distance_squared <= check.threshold_squared ? "≤" : ">"
+        text("distance", `Distance² ${check.distance_squared} ${compare} ${check.threshold_squared}`)
+        // A custom rule can move the spirit again after checking the lamp.
+        const {x, y} = check.position
+        text("checkedAt", x === entry.state.x && y === entry.state.y ? "" : "Checked from " + point(check.position))
     }
     function storedSeek(i) {
         if (!storedReport || !pairLog.open) return false
         const end = Number(pairAt.max)
         try {
             const pair = game.pairAt(i)
+            const evidence = storedMove ? game.lampEvidence(i) : null
             // Pixels are transient. Finish each copy before requesting the other.
             for (const side of ["left", "right"]) {
                 if (pair[side]) paint(side, game.pairPixels(side, i))
             }
-            storedSide("left", pair.left, storedReport.left_end)
-            storedSide("right", pair.right, storedReport.right_end)
+            storedSide("left", pair.left, storedReport.left_end, evidence?.left)
+            storedSide("right", pair.right, storedReport.right_end, evidence?.right)
             const a = pair.left?.state, b = pair.right?.state
             const paired = a && b
             const highlight = (name, yes) => {
@@ -444,6 +459,8 @@ function setupRuns(game, pause, refresh) {
             byId("pairStatus").textContent = !paired ? (a ? "A" : "B") + " only · no comparison" :
                 (i === 0 ? "Start" : pair.input_equal ? "Same controls" : "Controls differ") +
                 (pair.state_equal ? " · same observations" : " · observations differ")
+            if (storedMove) byId("pairCaption").textContent = i === 0 ? "No lantern check before the first step." :
+                `Lantern ${evidence.id + 1} lights when the squared distance is within the limit. Only B moves the lantern.`
             storedCursor = i
             hideGaps()
             findGap.disabled = !paired
@@ -498,6 +515,7 @@ function setupRuns(game, pause, refresh) {
     }
     function showPair(d, label, edit) {
         storedReport = d
+        storedMove = !!edit?.lamp
         const end = Math.max(d.left_end, d.right_end)
         pairAt.max = pairScrub.max = byId("pairEnd").textContent = end
         const unpaired = end > d.common_through ? d.common_through + 1 : null
@@ -517,8 +535,7 @@ function setupRuns(game, pause, refresh) {
         saveEdit.hidden = !edit
         saveEdit.textContent = edit?.lamp ? "Save move" : "Save edit"
         saveEdit.onclick = edit?.save ?? null
-        byId("pairCaption").textContent = edit?.lamp ? "Only B uses the moved lantern. Both runs use the original controls." :
-            "Saved controls lead into this boundary. Both views use this pond."
+        if (!storedMove) byId("pairCaption").textContent = "Saved controls lead into this boundary. Both views use this pond."
         byId("pairScope").textContent = edit?.lamp ? "Both runs use the original controls. Only the lantern in B moved." :
             edit ? "Both flights use this pond. The original is unchanged." :
             "This compares the two recordings without replaying them."

@@ -225,6 +225,14 @@ function nativeDemo(game) {
         assert.equal(preview.right_end, boundary)
         assert.ok(recording.equals(replay) && replay.equals(game.save("replay")))
         assert.ok(moved.equals(game.save("lamp")))
+        const shared = Math.min(preview.left_end, preview.right_end)
+        const endOfPair = Math.max(preview.left_end, preview.right_end)
+        for (const at of new Set([0, Math.min(1, shared), shared, endOfPair])) {
+            const args = ["--explain-lamp", historical, String(lamp), String(x), "0", String(at)]
+            assert.equal(reportLine(game.lampEvidence(at)), execFileSync(demo, args, options).toString(),
+                `Lantern check at boundary ${at}`)
+        }
+        assert.throws(() => game.lampEvidence(endOfPair + 1), RangeError)
         const next = frame + game.width * game.height * 4
         assert.ok(native.subarray(frame, next).equals(Buffer.from(game.pairPixels("right", boundary))),
             "Native and Wasm lantern views differ")
