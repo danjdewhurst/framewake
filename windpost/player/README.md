@@ -39,6 +39,22 @@ device. Effects stay one tick apart for consecutive ticks in a catch-up
 batch. Pausing, seeking, changing focus, restarting or taking control
 clears pending sound. Play continues silently if audio fails.
 
+## Art and sound
+
+Use one [Windpost pack](../README.md#change-the-courier-and-sound) for
+the live game, both replays, the ghost and PNG exports. For example,
+from the repository root after building the player, run
+
+```sh
+folder=$(mktemp -d) || exit 1
+blood run post.main --release -- pack dusk > "${folder:?}/dusk.wpap"
+target/windpost-player --assets "$folder/dusk.wpap" --demo
+```
+
+Leave out `--assets` to restore the default sheet and effects. The player
+rejects a damaged or incompatible pack before play. Recordings and
+routes carry no pack data.
+
 ## Replay and record
 
 ```text

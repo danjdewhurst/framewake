@@ -19,8 +19,10 @@ effect means.
 
 ## Windpost
 
-Use `postscene.Assets.defaults()` or `postscene.Assets.decode(bytes)`.
-Both return an option. Check `postscene.MAX_PACK_BYTES` (272,680) before
+Use `postscene.Assets.defaults()`, `postscene.Assets.dusk()` or
+`postscene.Assets.decode(bytes)`. Each returns an option.
+The [Windpost guide](../windpost/README.md#change-the-courier-and-sound)
+shows how to mix the two packs. Check `postscene.MAX_PACK_BYTES` (272,680) before
 reading a WPAP file. Each of the five clips can hold 1 to 24,960 samples.
 Use `postscene.effect_index(name)` for the exact names `jump`, `stamp`,
 `fall`, `delivery` and `tile`, in that order. Use `postscene.effect_name(index)`

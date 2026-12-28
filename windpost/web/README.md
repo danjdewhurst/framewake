@@ -20,6 +20,27 @@ Open `target/windpost.html` in a current WebAssembly browser. The default
 output replaces an earlier generated page. Pass an unused path to the
 builder to write a separate copy.
 
+## Use a different pack
+
+After building the module above, bundle [a Windpost pack](../README.md#change-the-courier-and-sound)
+with the page. Choose a new output path.
+
+```sh
+folder=$(mktemp -d) || exit 1
+blood run post.main --release -- pack dusk > "${folder:?}/dusk.wpap"
+node windpost/web/build.mjs "$folder/dusk.html" "$folder/dusk.wpap"
+```
+
+Open `dusk.html` offline. Both runs use the new art and effects. **Save →
+Offline workshop** includes the selected pack. A saved route contains
+only the map, movement rules and inputs. Build without a pack to restore
+the daytime palette and original effects.
+
+In JavaScript, `game.assets()` returns a copy of the current WPAP bytes.
+`game.loadAssets(bytes)` accepts a `Uint8Array` and returns false on
+invalid data. A successful load keeps both routes and edit histories.
+Read fresh pixels and sound buffers after loading.
+
 ## Try three repairs
 
 1. The workshop opens at boundary 46. Tick 46 has yet to run. Select

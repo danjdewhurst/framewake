@@ -187,6 +187,46 @@ For example, the fall at boundary 60 starts at frame 47,200 (tick 59).
 The export includes silent ticks and lets overlapping effects finish.
 Unused inputs after a fall or delivery add no time.
 
+## Change the courier and sound
+
+Keep the route from [Repair the route](#repair-the-route). Apply the
+Dusk pack to the same jump. The cap turns plum and the effects get softer.
+Omit `--assets` to go back to the original.
+
+```sh
+target/post pack > "${route:?}/day.wpap"
+target/post pack dusk > "${route:?}/dusk.wpap"
+target/post check-assets "$route/dusk.wpap"
+target/post --assets "$route/dusk.wpap" frame "$route/trial.fwtm" 58 "$route/route.keys" > "${route:?}/dusk.png"
+target/post --assets "$route/dusk.wpap" audio "$route/trial.fwtm" "$route/route.keys" > "${route:?}/dusk.wav"
+```
+
+| Before · Day | After · Dusk |
+| --- | --- |
+| ![Red scarf and teal cap](../docs/windpost-day.png) | ![Gold scarf and plum cap](../docs/windpost-dusk.png) |
+
+Mix the Dusk sheet and jump with the four remaining daytime effects.
+To use your own art and sound, edit the PNG and WAV before the last two
+commands. Redirect each result to a **new** file. The shell truncates a
+redirection target even if validation fails.
+
+```sh
+target/post atlas "$route/dusk.wpap" > "${route:?}/sheet.png"
+target/post effect "$route/dusk.wpap" jump > "${route:?}/leap.wav"
+target/post set-atlas "$route/day.wpap" "$route/sheet.png" > "${route:?}/plum.wpap"
+target/post set-effect "$route/plum.wpap" jump "$route/leap.wav" > "${route:?}/mine.wpap"
+```
+
+Keep all ten 24 × 24 cells in one 240 × 24 RGB8 or RGBA8 PNG. Each
+effect (`jump`, `stamp`, `fall`, `delivery`, `tile`) takes a mono 48 kHz
+PCM16 WAV of 1 to 24,960 samples. Each source file can be at most 1 MiB.
+See the [pack format and cell order](../docs/assets.md#windpost).
+
+Use the result with the [Linux player](player/README.md#art-and-sound)
+or [build an offline workshop](web/README.md#use-a-different-pack).
+A route stores the simulation inputs separately. Send the pack with the
+route to reproduce the same look and sound.
+
 ## File formats
 
 Maps are [FWTM version 1](../docs/tile-archive.md) with 80 columns, 15 rows,
