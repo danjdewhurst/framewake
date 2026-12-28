@@ -48,3 +48,19 @@ world alone can make an unrelated value appear valid.
 World comparisons, timeline checkpoints, replay and archive serialization
 do not include these stores. To rewind, restore matching game state or rebuild
 it from the same inputs. Compare game values separately when checking replay.
+
+## Validate and compare a branch
+
+Call `health.valid(world)` before accepting a store. It checks capacity and
+the owner of every occupied entry. An older generation can safely remain
+after despawn. A handle for a slot the world has yet to issue, or for a
+generation a future spawn could issue, fails validation. This check cannot
+prove which world produced a handle.
+
+For a value type that also implements `Eq`, use
+`health.same(world, other_health, other_world)`. Both stores must be valid
+and the capacities must match. The comparison checks each live component's
+handle and value. A stale entry compares equal to an empty entry. Both
+operations scan capacity without allocating. Check
+`world.difference(other_world)` separately for motion, ticks and allocation
+state.
