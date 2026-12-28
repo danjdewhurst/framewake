@@ -195,3 +195,11 @@ assert.deepEqual(long.save("original"), complete)
 long.event(21)
 assert.deepEqual(long.save(), empty)
 assert.deepEqual(long.save("replay"), complete)
+// Warm both replacement sizes. Alternating open operations must reuse
+// the Wasm heap even when the incoming and outgoing tapes differ greatly.
+for (let i = 0; i < 8; ++i) {
+    const heap = long.pixels().buffer
+    assert.equal(long.open(empty).original_end, 0)
+    assert.equal(long.open(complete).replay_end, 36000)
+    if (i >= 2) assert.equal(long.pixels().buffer, heap)
+}

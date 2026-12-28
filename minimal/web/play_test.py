@@ -1,7 +1,7 @@
 """Run from the project root after building target/mote.html. Requires Playwright and Chrome."""
 
 from pathlib import Path
-from struct import pack_into
+from struct import pack, pack_into
 from zlib import crc32
 
 from playwright.sync_api import expect, sync_playwright
@@ -176,6 +176,9 @@ def recordings(page, touch):
         expect(page.locator("#at")).to_have_value(str(value))
         expect(page.locator("#scrub")).to_have_value(str(value))
 
+    def paintings():
+        return page.locator(".lanes canvas").evaluate_all("items => items.map(c => c.toDataURL())")
+
     press("restart")
     press("runs")
     position(0)
@@ -221,6 +224,30 @@ def recordings(page, touch):
     expect(page.locator("#runError")).to_be_visible()
     position(1)
     assert save("saveOriginal") == changed
+    # The second panel can fail after the first one was painted. The
+    # cursor, images and both exports must still refer to the previous pair.
+    before = paintings()
+    page.evaluate("""() => {
+        const get = HTMLCanvasElement.prototype.getContext
+        let calls = 0
+        HTMLCanvasElement.prototype.getContext = function(...args) {
+            if (++calls === 2) {
+                HTMLCanvasElement.prototype.getContext = get
+                return null
+            }
+            return get.apply(this, args)
+        }
+    }""")
+    load(original)
+    expect(page.locator("#runError")).to_contain_text("draw")
+    position(1)
+    assert paintings() == before
+    assert save("saveOriginal") == changed
+    assert save("saveReplay") == original
+    press("next")
+    press("previous")
+    position(1)
+    assert paintings() == before
     # A slow read resolving after the log was closed cannot replace the
     # pair on a later opening.
     page.evaluate("""() => {
@@ -234,11 +261,16 @@ def recordings(page, touch):
     }""")
     load(original)
     page.wait_for_function("!!window.finishRead", polling=10)
+    expect(page.locator("#runBusy")).to_be_visible()
+    for name in ["saveOriginal", "saveReplay"]:
+        expect(page.locator("#" + name)).to_be_disabled()
     page.keyboard.press("Escape")
     expect(page.locator("#recorder")).to_be_hidden()
     expect(page.locator("#resume")).to_be_visible()
     press("runs")
     page.evaluate("async () => { finishRead(); await delayed }")
+    expect(page.locator("#runBusy")).to_be_hidden()
+    expect(page.locator("#saveReplay")).to_be_enabled()
     position(1)
     assert save("saveOriginal") == changed
     page.keyboard.press("r")
@@ -258,6 +290,42 @@ def recordings(page, touch):
     press("resume")
     ticks(page, 1)
     spirit(page, 30, 132)
+
+    # Use the current demo as a source, then move its final observation
+    # one input later as it might be in an older build.
+    press("restart")
+    page.keyboard.down("d")
+    for direction, count in [("w", 28), ("s", 30), (None, 18), ("w", 44), (None, 4)]:
+        if direction:
+            page.keyboard.down(direction)
+        ticks(page, count)
+        if direction:
+            page.keyboard.up(direction)
+    page.keyboard.up("d")
+    progress(page, 3)
+    press("runs")
+    demo = save("saveOriginal")
+    assert len(demo) == 42 + 124 * 15
+    late = bytearray(demo[:-4])
+    pack_into("<I", late, 20, 125)
+    pack_into("<Q", late, len(late) - 8, 3)
+    late += pack("<BHHHQ", 2, 125, 274, 48, 7)
+    late += pack("<I", crc32(late))
+    load(bytes(late))
+    expect(page.locator("#interval")).to_contain_text("1 unpaired")
+    position(124)
+    press("next")
+    position(125)
+    expect(page.locator("#replay canvas")).to_be_hidden()
+    expect(page.locator("#replay .position")).to_have_text("Ended at 124")
+    expect(page.locator(".lanes .changed")).to_have_count(0)
+    assert save("saveReplay") == demo
+    press("jump")
+    position(124)
+    expect(page.locator("#replay canvas")).to_be_visible()
+    expect(page.locator(".lamplight.changed")).to_have_count(2)
+    press("live")
+    press("closeRuns")
 
 
 def background(page, hidden):

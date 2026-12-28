@@ -5,46 +5,93 @@ function setupRuns(game, pause) {
     const range = byId("scrub"), at = byId("at"), jump = byId("jump")
     const live = byId("live"), error = byId("runError")
     const tick = n => `${n} tick${n === 1 ? "" : "s"}`
-    let report, imported = false, request = 0
+    let report, source, cursor = 0, imported = false, request = 0
 
-    function drawSide(side, state, input) {
+    function pending(busy) {
+        byId("runBusy").hidden = !busy
+        byId("saveOriginal").disabled = byId("saveReplay").disabled = busy
+    }
+
+    // Paint both sides offscreen before changing either visible canvas.
+    // Reuse the previous canvases on the next scrub.
+    const spare = {}
+    function prepare(i) {
+        const pair = game.inspect(i)
+        for (const side of ["original", "replay"]) {
+            if (!pair[side]) continue
+            const canvas = spare[side] ??= byId(side).querySelector("canvas").cloneNode(false)
+            if (canvas.width !== game.width) canvas.width = game.width
+            if (canvas.height !== game.height) canvas.height = game.height
+            const ctx = canvas.getContext("2d", {alpha: false})
+            if (!ctx) throw Error("Cannot draw the recording.")
+            const pixels = game.recordingPixels(side, i)
+            ctx.putImageData(new ImageData(pixels, game.width, game.height), 0, 0)
+        }
+        return pair
+    }
+    function showSide(side, state, input) {
         const lane = byId(side)
         const canvas = lane.querySelector("canvas")
         const text = (key, value) => { lane.querySelector("." + key).textContent = value }
-        canvas.hidden = !state
         if (!state) {
+            canvas.hidden = true
             text("lamplight", "No replay here")
             text("position", "Ended at " + report.replay_end)
             text("direction", "Unpaired")
             return
         }
-        if (canvas.width !== game.width || canvas.height !== game.height) {
-            canvas.width = game.width
-            canvas.height = game.height
-        }
-        const pixels = game.recordingPixels(side, state.tick)
-        canvas.getContext("2d", {alpha: false}).putImageData(new ImageData(pixels, game.width, game.height), 0, 0)
+        spare[side].hidden = false
+        canvas.replaceWith(spare[side])
+        spare[side] = canvas
         const lamps = [1, 2, 3].filter(i => state.lit & (1 << (i - 1)))
         text("lamplight", lamps.length ? "Lit " + lamps.join(" · ") : "None lit")
         text("position", `X ${state.x}   Y ${state.y}`)
         const directions = input && ["left", "right", "up", "down"].filter(key => input[key])
         text("direction", input ? "Next · " + (directions.join(" + ") || "still") : "End of run")
     }
-    function seek(i) {
-        const pair = game.inspect(i)
+    function show(pair) {
+        const i = cursor = pair.boundary
         range.value = at.value = i
         byId("previous").disabled = i === 0
         byId("next").disabled = i === report.original_end
-        drawSide("original", pair.original, pair.input)
-        drawSide("replay", pair.replay, pair.replay_input)
+        showSide("original", pair.original, pair.input)
+        showSide("replay", pair.replay, pair.replay_input)
         for (const name of ["lamplight", "position"]) {
             const differs = pair.replay && (name === "lamplight" ? pair.original.lit !== pair.replay.lit :
                 pair.original.x !== pair.replay.x || pair.original.y !== pair.replay.y)
             for (const el of panel.querySelectorAll("." + name)) el.classList.toggle("changed", !!differs)
         }
     }
+    function seek(i) {
+        try {
+            show(prepare(i))
+            error.hidden = true
+        } catch (e) {
+            range.value = at.value = cursor
+            problem(e)
+        }
+    }
     function review(bytes, fromFile) {
-        report = game.open(bytes)
+        const candidate = game.open(bytes)
+        let pair
+        try {
+            pair = prepare(candidate.first ?? (candidate.unmatched_original ?
+                candidate.compared_through + 1 : candidate.original_end))
+        } catch (e) {
+            // Blood accepted the file, but this browser could not display it.
+            // Restore the pair used by inspect and export along with the view.
+            if (source) {
+                try { game.open(source) }
+                catch {
+                    byId("comparison").hidden = true
+                    imported = false
+                    source = null
+                }
+            }
+            throw e
+        }
+        source = bytes
+        report = candidate
         imported = fromFile
         live.setAttribute("aria-pressed", !imported)
         byId("original").querySelector("h3").textContent = imported ? "Original" : "Live run"
@@ -63,7 +110,7 @@ function setupRuns(game, pause) {
         range.disabled = report.original_end === 0
         byId("comparison").hidden = false
         error.hidden = true
-        seek(report.first ?? (extra ? report.compared_through + 1 : report.original_end))
+        show(pair)
     }
 
     function problem(e) {
@@ -72,6 +119,7 @@ function setupRuns(game, pause) {
     }
     function reviewLive() {
         ++request
+        pending(false)
         try { review(game.save(), false) }
         catch (e) {
             // Never label the previous live run as the current one.
@@ -91,6 +139,7 @@ function setupRuns(game, pause) {
 
     byId("runs").onclick = () => {
         ++request
+        pending(false)
         pause()
         live.textContent = "Live · " + tick(game.state().tick)
         if (!imported) reviewLive()
@@ -105,12 +154,16 @@ function setupRuns(game, pause) {
         picker.value = ""
         if (!file) return
         const id = ++request
+        error.hidden = true
+        pending(true)
         try {
             if (!file.size || file.size > game.maxRecordingBytes) throw Error("Invalid .mote size.")
             const bytes = new Uint8Array(await file.arrayBuffer())
             if (panel.open && id === request) review(bytes, true)
         } catch (e) {
             if (panel.open && id === request) problem(e)
+        } finally {
+            if (id === request) pending(false)
         }
     }
     byId("saveOriginal").onclick = () => download("original")
