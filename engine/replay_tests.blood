@@ -112,7 +112,9 @@ test "checked restore stops at the first failure and reuses scratch without publ
     let live = Cart { position: 99, speed: 1 }
     let scratch = Cart {}
     assert coast_to(run, 119, mut scratch) && scratch.position == 119
-    assert !coast_to(run, 242, mut scratch) && scratch.position == 119
+    // No checkpoint or step callback may run for an invalid boundary.
+    assert !run.restore_into(242, mut scratch, { _, _, _ => assert false; true }) { _, _ => assert false; true }
+    assert scratch.position == 119
     assert !coast_to(run, 240, mut scratch) && scratch.position == 119
     assert !coast_to(run, 241, mut scratch) && scratch.position == 119
     if coast_to(run, 123, mut scratch) { std.mem.swap(mut live, mut scratch) }
