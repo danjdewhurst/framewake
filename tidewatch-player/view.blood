@@ -26,9 +26,11 @@ priv fn hud(mut pixels: [u32], game: Game, replay: bool, blocked: bool) -> bool 
     let gold = draw.rgba(255, 203, 100, 255)
     let white = draw.rgba(223, 241, 247, 255)
     let coral = draw.rgba(255, 126, 116, 255)
-    let mode = if replay { "Replay" } else { "Turn" }
+    let mode = if replay { "Replay $turn" }
+        else if turn < a.orders.len() { "Turn $turn/${a.orders.len()}" }
+        else { "Turn $turn" }
     if !label(mut pixels, 9, 5, "${a.district+1} / $name", mint) { return false }
-    if !label(mut pixels, 143, 5, "$mode $turn", white) { return false }
+    if !label(mut pixels, 143, 5, mode, white) { return false }
     if !label(mut pixels, 227, 5, "Lanterns $lights/3", gold) { return false }
     if !label(mut pixels, 345, 5, watch, if warning { coral } else { mint }) { return false }
     let hint = if blocked { "Route blocked" }

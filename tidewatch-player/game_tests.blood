@@ -1,5 +1,40 @@
 namespace tidewatch_player
 
+test "resume keeps redo orders, branches at the chosen turn and records the selected voyage" {
+    let v = tidewatch.Voyage { district: 0, orders: "NNEN" }
+    let .Some(active) = Attempt.resume(v, 2) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    let .Some(original) = v.encode() else { assert false; return }
+    assert g.active.board.turns() == 2 && g.active.board.collected() == 1
+    assert g.active.recording() == .Some(original.clone())
+    assert g.key(44) == .Sail(5)
+    let .Some(recorded) = g.active.recording() else { assert false; return }
+    let .Some(branch) = tidewatch.Voyage.decode(recorded) else { assert false; return }
+    assert branch.district == 0 && branch.orders == "NN."
+    assert g.key(27) == .Seek && g.active.board.turns() == 2
+    assert g.key(28) == .Seek && g.key(28) == .Seek
+    assert g.active.recording() == .Some(original.clone())
+    let .Some(end) = v.play(4) else { assert false; return }
+    assert g.active.board.same(end)
+    assert g.key(27) == .Seek && g.key(29) == .Seek
+    assert g.active.recording() == .Some(move recorded)
+}
+
+test "resume checks every future turn and the full 512 turn history" {
+    let bad = tidewatch.Voyage { district: 0, orders: "NSS" }
+    assert Attempt.resume(bad, 1) is .None
+    let orders = ".N"
+    for _ in 0..17 { orders.push("NNNNEEEEEEEEEEESSSSWWWWWWWWWWW") }
+    let v = tidewatch.Voyage { district: 0, orders: move orders }
+    assert Attempt.resume(v, 513) is .None
+    let .Some(first) = Attempt.resume(v, 0) else { assert false; return }
+    let .Some(last) = Attempt.resume(v, 512) else { assert false; return }
+    assert first.board.turns() == 0 && last.board.status() == 3
+    let .Some(expected) = v.encode() else { assert false; return }
+    assert first.recording() == .Some(expected.clone())
+    assert last.recording() == .Some(move expected)
+}
+
 test "ignored edges and blocked branches preserve both futures" {
     let .Some(active) = Attempt.start(0) else { assert false; return }
     let g = Game { active: move active, spare: .None }
@@ -57,6 +92,8 @@ test "all five solutions agree with Voyage at every turn and across arrival undo
             if i+1 == bytes.len() { assert effect == 3 }
         }
         assert g.key(44) == .Ignore
+        let .Some(encoded) = v.encode() else { assert false; return }
+        assert g.active.recording() == .Some(move encoded)
         assert g.key(29) == .Seek && g.active.board.status() == 0
         assert g.key(28) == .Seek && g.active.board.status() == 1
     }

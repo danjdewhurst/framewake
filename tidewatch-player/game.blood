@@ -15,6 +15,25 @@ fn Attempt.start(district: u64) -> Option<Attempt> {
     .Some(Attempt { district, board: move board, orders: Vec.with_capacity(512) })
 }
 
+// Validate the entire future, including turns beyond the selected one.
+fn Attempt.resume(v: tidewatch.Voyage, boundary: u64) -> Option<Attempt> {
+    let board = v.play(boundary)?
+    let bytes: [u8] = v.orders
+    let orders = Vec.with_capacity<u8>(512)
+    for c in bytes { orders.push(tidewatch.command(c)?) }
+    .Some(Attempt { district: v.district, board: move board, orders: move orders })
+}
+
+// Like the browser, preserve the redo suffix when recording after an undo.
+fn Attempt.recording(a: Attempt) -> Option<str> {
+    let symbols: [u8] = ".NESW"
+    let out = Vec.with_capacity<u8>(a.orders.len())
+    for c in a.orders { out.push(symbols[c.to_u64()]) }
+    let .Ok(orders) = try std.text.from_utf8_slice(out) else { return .None }
+    let v = tidewatch.Voyage { district: a.district, orders: move orders }
+    v.encode()
+}
+
 priv fn Game.replace(mut g: Game, move next: Attempt) {
     let old = std.mem.replace(mut g.active, move next)
     if !old.orders.is_empty() { g.spare = .Some(move old) }

@@ -38,10 +38,28 @@ with tempfile.TemporaryDirectory() as directory:
     expected = json.loads(run(logbook, "inspect", trace, "7"))
     assert expected["state"] == "playing" and expected["collected"] == 0
     assert run(player, "--smoke") == b"Salt Lock | turn 7 | playing | lanterns 0 | audio true\n"
+    assert b"--resume" in run(player, "--help", SDL_VIDEODRIVER="missing")
+    recorded = root / "with spaces.json"
+    recorded.write_bytes(run(player, "--smoke", "--record"))
+    # Inspect returns every order, including the selected demo's later turns.
+    assert json.loads(run(logbook, "inspect", recorded)) == (expected | {"orders": expected["orders"][:7]})
     assert run(player, "--smoke", SDL_AUDIODRIVER="missing").endswith(b"audio false\n")
     run(player, "--smoke", SDL_VIDEODRIVER="missing", status=1)
     default = board(run(player, "--smoke", "--png"))
     assert default == Image.open(io.BytesIO(run(logbook, "frame", trace, "7"))).tobytes()
+    assert board(run(player, "--resume", recorded, "--png")) == default
+    assert board(run(player, "--resume", trace, "7", "--png")) == default
+    assert recorded.read_bytes() == run(logbook, "branch", trace, "7", "")
+    for district in range(5):
+        voyage = root / f"district-{district}.json"
+        original_bytes = run(logbook, "demo", str(district))
+        voyage.write_bytes(original_bytes)
+        end = len(json.loads(original_bytes)["orders"])
+        for turn in (0, 1, end - 1, end):
+            image = run(player, "--resume", voyage, str(turn), "--png")
+            assert board(image) == Image.open(io.BytesIO(run(logbook, "frame", voyage, str(turn)))).tobytes()
+        run(player, "--resume", voyage, str(end + 1), "--png", status=1)
+        assert voyage.read_bytes() == original_bytes
 
     # A visibly different player tests actual pack selection, including replay.
     original = root / "original.twap"
@@ -59,12 +77,18 @@ with tempfile.TemporaryDirectory() as directory:
     short = run(logbook, "branch", trace, "7", "")
     trace.write_bytes(short)
     assert board(run(player, "--replay", trace, "--pack", pack, "--png")) == custom
+    assert board(run(player, "--resume", trace, "7", "--pack", pack, "--png")) == custom
     assert pack.read_bytes() == before and trace.read_bytes() == short
 
     assert run(player, "--demo") == b"Gull Haven | turn 22 | arrived | lanterns 3 | audio true\n"
     trace.write_bytes(run(logbook, "branch", trace, "0", "").ljust(4096))
     assert b"turn 0 | playing" in run(player, "--replay", trace)
     run(player, "--png", status=2)
+    run(player, "--demo", "--record", status=2)
+    run(player, "--resume", trace, "-1", "--png", status=2)
+    run(player, "--resume", trace, "18446744073709551616", "--png", status=2)
+    run(player, "--resume", trace, "--record", "--png", status=2)
+    run(player, "--replay", trace, "--record", status=2)
     run(player, "--demo", "--replay", trace, status=2)
     run(player, "--replay", root, status=1)
     run(player, "--smoke", "--pack", root / "missing", status=1)
@@ -72,8 +96,9 @@ with tempfile.TemporaryDirectory() as directory:
                     short.ljust(4097)):
         trace.write_bytes(invalid)
         run(player, "--replay", trace, status=1)
+        run(player, "--resume", trace, "0", "--png", status=1)
     for invalid in (before[:-1], before + b"x", bytes(324909)):
         pack.write_bytes(invalid)
         run(player, "--smoke", "--pack", pack, status=1)
 
-print("Native keys, replay, Logbook pixels, packs, import failures and SDL fallback passed")
+print("Native keys, recording, resume, replay, Logbook pixels, packs, import failures and SDL fallback passed")
