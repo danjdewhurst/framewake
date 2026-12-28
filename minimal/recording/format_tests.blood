@@ -122,6 +122,13 @@ priv fn assert_derived(mut original: Tape, bytes: [u8]) {
     assert_current(branch)
     let .Some(replacement) = original.replace_input(0, mote.Input {}) else { assert false; return }
     assert_current(replacement)
+    let .Some(change) = mote.LanternMove.new(2, 284, 48) else { assert false; return }
+    let .Some(trial) = original.move_lamp(change) else { assert false; return }
+    assert trial.diff(replay).equal()
+    let .Some(moved) = trial.encode() else { assert false; return }
+    let .Some(saved) = Tape.decode(moved) else { assert false; return }
+    let effective = r#"{"speed":2,"threshold_squared":64,"inset":8,"lamps":[{"x":80,"y":76},{"x":176,"y":136},{"x":284,"y":48}]}"#
+    assert saved.rules_json() == "{\"recorded\":$effective,\"current\":${stock()},\"equal\":false}"
     let .Some(encoded) = original.encode() else { assert false; return }
     assert std.bytes.cmp(encoded, bytes) == .Equal
     original.reset()

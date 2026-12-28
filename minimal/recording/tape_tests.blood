@@ -18,6 +18,9 @@ test "an empty tape still compares boundary zero" {
     assert saved.end() == 0 && saved.at(0) == .Some(mote.start())
     assert saved.input(0) is .None && saved.at(1) is .None
     let .Some(run) = saved.replay() else { assert false; return }
+    let .Some(change) = mote.LanternMove.new(2, 0, 0) else { assert false; return }
+    let .Some(empty) = saved.move_lamp(change) else { assert false; return }
+    assert empty.end() == 0 && empty.current() == mote.start()
     let report = saved.compare(run)
     assert report.compared_through == 0 && report.differences is .None
 }
@@ -45,6 +48,9 @@ test "reserve once for ten minutes, refuse overflow and reuse after reset" {
     let .Some(saved) = Tape.decode(bytes) else { assert false; return }
     assert_lengths(saved, bytes)
     assert saved.end() == LIMIT && saved.compare(t).differences is .None
+    let .Some(change) = mote.LanternMove.new(2, 0, 0) else { assert false; return }
+    let .Some(full) = saved.move_lamp(change) else { assert false; return }
+    assert full.end() == LIMIT && full.diff(saved).equal()
     assert saved.input(LIMIT - 1) == .Some(mote.Input {
         left: true, right: true, up: true, down: true
     })
@@ -402,4 +408,34 @@ test "replacement cannot append even at capacity" {
     let .Some(d) = report.input else { assert false; return }
     assert report.state is .None && d.count == 1 && d.first == LIMIT
     assert t.encode() == before
+}
+
+test "moving a lamp can miss, win early or consume the original tail past a stock win" {
+    let t = Tape.new()
+    let historical = mote.start()
+    let .Some(far) = mote.LanternMove.new(2, 284, 48) else { assert false; return }
+    for i in 0u64..124 {
+        historical.tick += 1
+        assert t.record(mote.demo(i), historical)
+    }
+    let .Some(miss) = t.move_lamp(far) else { assert false; return }
+    assert miss.end() == 124 && miss.current().lit == 3
+    let right = mote.Input { right: true }
+    for _ in 0u64..2 {
+        historical.tick += 1
+        assert !miss.record(right, historical)
+        assert t.record(right, historical)
+    }
+    let .Some(bytes) = t.encode() else { assert false; return }
+    let .Some(saved) = Tape.decode(bytes) else { assert false; return }
+    let .Some(stock_run) = saved.replay() else { assert false; return }
+    assert stock_run.end() == 124 && stock_run.current().won()
+    let .Some(later) = saved.move_lamp(far) else { assert false; return }
+    assert later.at(124) == .Some(miss.current())
+    assert later.end() == 126 && later.current().won()
+    assert saved.diff(later).input is .None
+    let .Some(near) = mote.LanternMove.new(2, 276, 48) else { assert false; return }
+    let .Some(earlier) = saved.move_lamp(near) else { assert false; return }
+    assert earlier.end() == 122 && earlier.current().won()
+    assert saved.encode() == .Some(move bytes)
 }

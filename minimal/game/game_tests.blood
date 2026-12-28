@@ -91,3 +91,27 @@ test "lamp evidence retains the evaluation position independently of the final s
     assert check.position == framewake.Vec2 { x: 72, y: 76 }
     assert check.distance_squared == 64 && check.threshold_squared == 64 && check.lit_this_step
 }
+
+test "a move needs a different centre on the canvas for an existing lamp" {
+    assert LanternMove.new(LAMPS, 0, 0) is .None
+    assert LanternMove.new(std.u64.MAX, 0, 0) is .None
+    assert LanternMove.new(0, 80, 76) is .None
+    assert LanternMove.new(0, -1, 0) is .None
+    assert LanternMove.new(0, 0, -1) is .None
+    assert LanternMove.new(0, WIDTH, 0) is .None
+    assert LanternMove.new(0, 0, HEIGHT) is .None
+}
+
+test "overlapping lamps light together on the same traced and ordinary trial step" {
+    let change = LanternMove.new(2, 80, 76)
+    let s = State { position: framewake.Vec2 { x: 72, y: 76 } }
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    let .Some(step) = s.trace_with(Input {}, change) else { assert false; return }
+    assert s.lit == 0 && s.step_with(Input {}, change)
+    assert s.lit == 5 && step.result == s
+    let .Some(check) = step.check_lamp(2) else { assert false; return }
+    assert check.centre == framewake.Vec2 { x: 80, y: 76 }
+    assert check.distance_squared == 64 && check.lit_this_step
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+}

@@ -57,3 +57,19 @@ test "the spirit stays centred when its glow clips at the screen edges" {
         }
     }
 }
+
+test "a trial draws the moved lamp at each clipped corner and clears its old centre" {
+    let p = Vec.filled(57600, 0u32)
+    let s = mote.start()
+    s.lit = 4
+    for x in [0i32, mote.WIDTH-1] {
+        for y in [0i32, mote.HEIGHT-1] {
+            let change = mote.LanternMove.new(2, x, y)
+            render(s, mut p)
+            assert p[48*320+280] == ink(0xffffed, 255)
+            assert paint_with(s, change, mut p)
+            assert p[(y*mote.WIDTH+x).to_u64()] == ink(0xffffed, 255)
+            assert p[48*320+280] != ink(0xffffed, 255)
+        }
+    }
+}
