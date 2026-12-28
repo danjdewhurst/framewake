@@ -179,3 +179,17 @@ test "import limits include metadata even when the decoded assets fit" {
     assert sound.decode_wav(large_wav, MAX_EFFECT_SAMPLES) is .Some
     assert !a.replace_png(large_png) && !a.replace_wav(1, large_wav)
 }
+
+test "TWAP remains specific to Tidewatch even for another game with the same layout" {
+    let .Some(f) = assets.Format.new(b"TEST", 96, 96, 6) else { assert false; return }
+    assert f.max_pack_bytes() == MAX_PACK_BYTES
+    let .Some(a) = Assets.defaults() else { assert false; return }
+    let bytes = a.encode()
+    assert assets.Pack.decode(f, bytes) is .None
+    let other = std.bytes.Bytes.new()
+    other.push_str("TEST")
+    other.push_bytes(bytes[4..bytes.len() - 4])
+    let valid = with_crc(other.view_of())
+    assert assets.Pack.decode(f, valid) is .Some
+    assert Assets.decode(valid) is .None
+}

@@ -1,0 +1,71 @@
+namespace assets
+
+priv fn bank(count: u64) -> Vec<Vec<i16>> {
+    let clips = Vec.with_capacity<Vec<i16>>(2)
+    clips.push([1i16])
+    clips.push(Vec.filled(count, -1i16))
+    clips
+}
+
+test "game format and default data must fit the storage budget" {
+    assert Format.new(b"ABC", 16, 16, 2) is .None
+    assert Format.new(b"ABCDE", 16, 16, 2) is .None
+    assert Format.new(b"TEST", 0, 16, 2) is .None
+    assert Format.new(b"TEST", 16, -1, 2) is .None
+    assert Format.new(b"TEST", 9217, 1, 2) is .None
+    assert Format.new(b"TEST", std.i32.MAX, std.i32.MAX, 2) is .None
+    assert Format.new(b"TEST", 16, 16, 0) is .None
+    assert Format.new(b"TEST", 16, 16, std.u64.MAX) is .None
+    let .Some(f) = Format.new(b"TEST", 16, 16, 2) else { assert false; return }
+    assert Pack.new(f, Vec.filled(255, 0u32), bank(1)) is .None
+    assert Pack.new(f, Vec.filled(256, 0u32), Vec.new<Vec<i16>>()) is .None
+    assert Pack.new(f, Vec.filled(256, 0u32), bank(0)) is .None
+    assert Pack.new(f, Vec.filled(256, 0u32), bank(24001)) is .None
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn reject(f: Format, data: [u8]) {
+    assert Pack.decode(f, data) is .None
+}
+
+test "small packs validate game identity, dimensions, lengths and CRC before allocation" {
+    let .Some(f) = Format.new(b"TEST", 16, 16, 2) else { assert false; return }
+    let .Some(other) = Format.new(b"ELSE", 16, 16, 2) else { assert false; return }
+    let .Some(wide) = Format.new(b"TEST", 32, 8, 2) else { assert false; return }
+    let .Some(p) = Pack.new(f, Vec.filled(256, 0u32), bank(24000)) else { assert false; return }
+    let .Some(wav) = p.wav(1) else { assert false; return }
+    assert p.replace_wav(0, wav)
+    let data = p.encode()
+    assert data.len() == 97052 && data.len() == f.max_pack_bytes()
+    assert std.bytes.cmp(data[..4], b"TEST") == .Equal
+    let .Some(q) = Pack.decode(f, data) else { assert false; return }
+    assert q.encode() == data
+    reject(other, data)
+    reject(wide, data)
+    reject(f, data[..0])
+    reject(f, data[..data.len() - 1])
+    data[24] = 1
+    reject(f, data)
+    data[24] = 0
+    data.push(0)
+    reject(f, data)
+}
+
+test "failed edits keep the last successful small sheet and effect" {
+    let .Some(f) = Format.new(b"TEST", 16, 16, 2) else { assert false; return }
+    let .Some(p) = Pack.new(f, Vec.filled(256, 0u32), bank(1)) else { assert false; return }
+    let pixels = Vec.filled(256, 0x00402010u32)
+    let .Some(png) = draw.encode_png(16, 16, pixels) else { assert false; return }
+    let .Some(wide) = draw.encode_png(32, 8, pixels) else { assert false; return }
+    let samples: Vec<i16> = [-32768, 32767]
+    let .Some(wav) = sound.mono_wav(samples) else { assert false; return }
+    assert p.replace_png(png) && p.replace_wav(1, wav)
+    let before = p.encode()
+    assert !p.replace_png(wide) && !p.replace_png(png[..23])
+    assert !p.replace_wav(1, wav[..45]) && !p.replace_wav(2, wav)
+    assert p.encode() == before
+    let .Some(q) = Pack.decode(f, before) else { assert false; return }
+    assert q.atlas() == pixels.view_of()
+    assert q.clips()[0] == [1i16] && q.clips()[1] == samples
+    assert q.samples(2) is .None
+}

@@ -1,5 +1,5 @@
 Package {
     name: "tidewatch"
-    deps: [Dep { name: "framewake" }, Dep { name: "draw" }, Dep { name: "sound" }]
+    deps: [Dep { name: "framewake" }, Dep { name: "draw" }, Dep { name: "sound" }, Dep { name: "assets" }]
     caps: []
 }
