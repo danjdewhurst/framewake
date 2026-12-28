@@ -163,6 +163,23 @@ priv fn frame(run: windpost.Run, boundary: u64) -> Vec<u8> fails { Problem } {
 
 priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 0 { return std.bytes.of_str("${example()?}\n") }
+    if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+        return std.bytes.of_str(r#"usage: post
+  post generate SEED
+  post demo
+  post paint MAP X Y FRAME ...
+  post input INPUTS TICK MASK ...
+  post take MAP BOUNDARY INPUTS HELD
+  post inspect MAP BOUNDARY [INPUTS]
+  post frame MAP BOUNDARY [INPUTS]
+  post sound INDEX
+  post compare ORIGINAL TRIAL [INPUTS [TRIAL_INPUTS]]
+
+Run without arguments to check a repair. Redirect generated maps, recordings,
+PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
+2 for right and 4 for jump. In HELD the jump bit means the button is down.
+"#)
+    }
     if args.len() == 1 && args[0] == "demo" { return recording(windpost.demo()) }
     if args.len() == 2 && args[0] == "generate" {
         let .Some(run) = windpost.Run.start(generate(number(args[1], "seed")?)?)
@@ -193,7 +210,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         if args[0] == "frame" { return frame(a, boundary)? }
         return std.bytes.of_str("${inspect(a, boundary)?}\n")
     }
-    fail Problem { message: "usage: post [generate SEED | demo | paint MAP X Y FRAME ... | input INPUTS TICK MASK ... | take MAP BOUNDARY INPUTS HELD | inspect MAP BOUNDARY [INPUTS] | frame MAP BOUNDARY [INPUTS] | sound INDEX | compare ORIGINAL TRIAL [INPUTS [TRIAL_INPUTS]]]" }
+    fail Problem { message: "unknown command or arguments. Run post --help for usage." }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

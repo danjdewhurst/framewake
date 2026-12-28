@@ -61,6 +61,7 @@ Keep both players on the same version of the course and rules.
 Run `./windpost-player`. Collect six stamps and deliver the letter to the
 mailbox. Move with Left and Right or A and D. Press Space to jump. Press
 P to pause or resume, R to restart or Escape to quit.
+Use `./windpost-player --help` for controls and `./post --help` for file commands.
 
 The recorded courier falls off the first island. Start paused at the last
 chance to jump. Press T, then Right and Space together. Press V to switch

@@ -189,6 +189,8 @@ cd "$pkg"
 ./logbook effect "$tmp/trial.twap" 5 | cmp paddle.wav -
 ./logbook set-atlas "$tmp/trial.twap" tidewatch.png | cmp "$tmp/trial.twap" -
 unset DISPLAY
+timeout 15 ./post --help | grep -Fx 'usage: post'
+timeout 15 ./windpost-player --help | grep -F 'usage: windpost-player '
 timeout 15 ./post generate 42 | cmp original.fwtm -
 timeout 15 ./post paint original.fwtm 9 10 1 | cmp repaired.fwtm -
 timeout 15 ./post demo | cmp demo.keys -
