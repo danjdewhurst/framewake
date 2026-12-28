@@ -1,0 +1,85 @@
+namespace ledgetrial
+
+test "invalid requests cannot index the tape or make an out of range ledge" {
+    for width in [-1i32, 0, 29] { assert compare(width, 12) is .None }
+    for press in [0u64, 6, 19, std.u64.MAX] { assert compare(28, press) is .None }
+}
+
+test "the right edge is exclusive and one pixel is enough to land" {
+    let .Some(miss) = compare(12, 12) else { assert false; return }
+    let a = std.json.decode<Report>(miss)?
+    assert a.first_difference is .None
+    let falling = a.trial.boundaries[12]
+    assert falling.x == 32 && falling.feet_y == 13 && !falling.grounded && falling.overlap == 0
+    assert a.trial.ticks[12].jump == "none"
+
+    let .Some(hit) = compare(13, 12) else { assert false; return }
+    let b = std.json.decode<Report>(hit)?
+    assert b.first_difference == .Some(12)
+    let standing = b.trial.boundaries[12]
+    assert standing.x == 32 && standing.feet_y == 12 && standing.grounded && standing.overlap == 1
+    assert b.trial.ticks[11].requested.y == 2 && b.trial.ticks[11].resolved.y == 1
+    assert b.trial.ticks[12].support == "ground" && b.trial.ticks[12].jump == "press"
+    assert b.original.ticks[12].support == "unsupported" && b.original.ticks[12].jump == "none"
+    assert b.trial.boundaries[13].jumped && !b.original.boundaries[13].jumped
+}
+
+test "an early press is lost and a late press comes after walking off" {
+    for press in [11u64, 13] {
+        let .Some(json) = compare(13, press) else { assert false; return }
+        let b = std.json.decode<Report>(json)?
+        assert b.trial.ticks[press].input == 6 && b.trial.ticks[press].jump == "none"
+        assert b.trial.ticks[12].walked_off && !b.trial.boundaries[13].jumped
+    }
+}
+
+test "default replay and report repeat through the last gravity step" {
+    let .Some(e) = experiment(28, 12) else { assert false; return }
+    assert e.verify()
+    let .Some(json) = compare(28, 12) else { assert false; return }
+    let .Some(again) = compare(28, 12) else { assert false; return }
+    assert json == again && !json.ends_with("\n")
+    let b = std.json.decode<Report>(json)?
+    assert b.trial.ticks[19].walked_off
+    assert b.trial.ticks[21].requested.y == 3 && b.trial.ticks[21].resolved.y == 1
+    assert b.trial.boundaries[22].grounded && b.trial.boundaries[22].y == 10
+    assert !b.original.boundaries[22].grounded && b.original.boundaries[22].y == 82
+}
+
+priv fn check_lane(lane: Lane, press: u64) {
+    assert lane.boundaries.len() == 23 && lane.ticks.len() == 22
+    for i in 0u64..22 {
+        let before = lane.boundaries[i]
+        let after = lane.boundaries[i+1]
+        let t = lane.ticks[i]
+        assert before.boundary == i && t.tick == i && after.boundary == i+1
+        assert t.input == (if i == 6 || i == press { 6u8 } else { 2u8 })
+        assert before.x + t.resolved.x == after.x && before.y + t.resolved.y == after.y
+        assert after.velocity.x == t.resolved.x && after.velocity.y == t.resolved.y
+        assert after.feet_y == after.y + 6 && after.jumped == (t.jump == "press")
+        assert before.grounded == (t.support == "ground")
+    }
+}
+
+test "all 336 comparisons share the tape and leave the original unchanged" {
+    let .Some(reference) = experiment(28, 12) else { assert false; return }
+    for w in 1u64..=28 {
+        let width = w.to_i32()
+        for press in 7u64..=18 {
+            let .Some(json) = compare(width, press) else { assert false; return }
+            let b = std.json.decode<Report>(json)?
+            assert b.ledge.width == width && b.press == press
+            if width <= 12 { assert b.first_difference is .None }
+            else { assert b.first_difference == .Some(12) }
+            check_lane(b.original, press)
+            check_lane(b.trial, press)
+            for i in 0u64..23 {
+                let original = b.original.boundaries[i]
+                let expected = reference.original.poses[i]
+                assert original.overlap == 0 && original.x == expected.at.x && original.y == expected.at.y
+                assert original.grounded == expected.control.motion.grounded && original.jumped == expected.control.jumped
+                assert b.trial.boundaries[i].overlap >= 0 && b.trial.boundaries[i].overlap <= 4
+            }
+        }
+    }
+}

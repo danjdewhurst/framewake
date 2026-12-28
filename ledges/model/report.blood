@@ -1,0 +1,104 @@
+namespace ledgetrial
+
+@derive(Copy, std.Json)
+priv struct Vector { x: i32, y: i32 }
+
+priv fn vector(v: framewake.Vec2) -> Vector { Vector { x: v.x, y: v.y } }
+
+@derive(Copy, std.Json)
+priv struct Rectangle { x: i32, y: i32, width: i32, height: i32 }
+
+@derive(Copy, std.Json)
+priv struct Platform { x: i32, y: i32, width: i32 }
+
+@derive(Copy, std.Json)
+priv struct Boundary {
+    boundary: u64
+    x: i32
+    y: i32
+    velocity: Vector
+    feet_y: i32
+    grounded: bool
+    jumped: bool
+    overlap: i32
+}
+
+// Tick n takes boundaries[n] to boundaries[n+1]. Keep each pose only once.
+@derive(std.Json)
+priv struct Tick {
+    tick: u64
+    input: u8
+    support: str
+    jump: str
+    requested: Vector
+    resolved: Vector
+    walked_off: bool
+}
+
+@derive(std.Json)
+priv struct Lane { boundaries: Vec<Boundary>, ticks: Vec<Tick> }
+
+@derive(std.Json)
+priv struct Report {
+    size: Vector
+    floor: Vec<Rectangle>
+    ledge: Platform
+    press: u64
+    first_difference: Option<u64>
+    original: Lane
+    trial: Lane
+}
+
+priv fn overlap(x: i32, width: i32, ledge: Option<framewake.Ledge>) -> i32 {
+    let .Some(l) = ledge else { return 0 }
+    let left = if x > l.position.x { x } else { l.position.x }
+    let end = l.position.x + l.width
+    let right = if x + width < end { x + width } else { end }
+    if right > left { right - left } else { 0 }
+}
+
+priv fn lane(run: Run, inputs: [framewake.Buttons], size: framewake.Vec2,
+             ledge: Option<framewake.Ledge>) -> Lane {
+    let boundaries: Vec<Boundary> = Vec.with_capacity(run.poses.len())
+    for i in 0u64..run.poses.len() {
+        let pose = run.poses[i]
+        let motion = pose.control.motion
+        boundaries.push(Boundary {
+            boundary: i, x: pose.at.x, y: pose.at.y, velocity: vector(motion.velocity)
+            feet_y: pose.at.y + size.y, grounded: motion.grounded, jumped: pose.control.jumped
+            overlap: overlap(pose.at.x, size.x, ledge)
+        })
+    }
+    let ticks: Vec<Tick> = Vec.with_capacity(inputs.len())
+    for i in 0u64..inputs.len() {
+        let trace = run.traces[i]
+        let support = match trace.support {
+            .Ground => "ground", .Grace => "grace", .Unsupported => "unsupported"
+        }
+        let jump = match trace.jump {
+            .None => "none", .Press => "press", .Buffer => "buffer"
+        }
+        ticks.push(Tick {
+            tick: i, input: inputs[i].mask(), support, jump
+            requested: vector(trace.requested), resolved: vector(trace.next.motion.velocity)
+            walked_off: trace.walked_off
+        })
+    }
+    Lane { boundaries: move boundaries, ticks: move ticks }
+}
+
+/// Return one compact JSON document, without a trailing newline.
+pub fn compare(width: i32, press: u64) -> Option<str> {
+    let e = experiment(width, press)?
+    let floor: Vec<Rectangle> = Vec.with_capacity(e.floor.len())
+    for s in e.floor {
+        floor.push(Rectangle { x: s.position.x, y: s.position.y, width: s.size.x, height: s.size.y })
+    }
+    .Some(std.json.encode(Report {
+        size: vector(e.size), floor: move floor
+        ledge: Platform { x: e.ledge.position.x, y: e.ledge.position.y, width }
+        press, first_difference: e.first_difference
+        original: lane(e.original, e.inputs, e.size, .None)
+        trial: lane(e.trial, e.inputs, e.size, .Some(e.ledge))
+    }))
+}
