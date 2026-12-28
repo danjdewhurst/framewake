@@ -7,6 +7,7 @@ priv const DOWN: u64 = 8
 
 pub struct Player {
     pub state: mote.State = mote.start()
+    priv tape: motetape.Tape = motetape.Tape.new()
     priv clock: framewake.Clock = framewake.Clock {}
     priv actions: framewake.Actions = framewake.Actions.new()
     priv bindings: Vec<framewake.Binding>
@@ -30,6 +31,9 @@ pub fn Player.new() -> Player {
     }
 }
 
+/// A shorter tape than state.tick means play continued past the recording limit.
+pub fn Player.recording(p: Player) -> view motetape.Tape { p.tape }
+
 pub fn Player.event(mut p: Player, scan: i32) {
     if scan == 41 || scan == 514 { p.quit = true; return } // Escape or close
     if scan == 515 { p.redraw = true; return }
@@ -37,8 +41,10 @@ pub fn Player.event(mut p: Player, scan: i32) {
         if p.focused == (scan == 512) { return }
         p.focused = scan == 512
     } else if !p.focused { return }
-    else if scan == 21 { p.state = mote.start() } // R
-    else {
+    else if scan == 21 { // R
+        p.state = mote.start()
+        p.tape.reset()
+    } else {
         p.actions.event(p.bindings, std.i32.abs(scan), scan > 0)
         return
     }
@@ -88,10 +94,13 @@ pub fn Player.advance(mut p: Player, elapsed_ms: u64) {
             if point.y < at.y-margin { keys = keys | UP }
             if point.y > at.y+margin { keys = keys | DOWN }
         }
-        let _ = p.state.step(mote.Input {
+        let input = mote.Input {
             left: keys & LEFT != 0, right: keys & RIGHT != 0
             up: keys & UP != 0, down: keys & DOWN != 0
-        })
+        }
+        if !p.state.step(input) { break }
+        // Keep playing after the tape fills. The host checks completeness on save.
+        let _ = p.tape.record(input, p.state)
         p.redraw = true
         if p.state.won() { break }
     }
