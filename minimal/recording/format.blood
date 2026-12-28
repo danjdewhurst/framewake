@@ -168,3 +168,18 @@ pub fn BoundaryDiff.json(d: BoundaryDiff) -> str {
     json.push(",\"input_equal\":${equality_json(d.input_equal)},\"state_equal\":${equality_json(d.state_equal)}}")
     move json
 }
+
+priv fn gap_json(value: Option<Gap>) -> str {
+    let .Some(gap) = value else { return "null" }
+    let rejoin = match gap.rejoin { .Some(i) => "$i", .None => "null" }
+    "{\"first\":${gap.first},\"last\":${gap.last},\"rejoin\":$rejoin}"
+}
+
+/// A valid search with no differences still reports the shared interval.
+pub fn Tape.next_gap_json(left: Tape, right: Tape, from: u64) -> Option<str> {
+    let through = std.num.min(left.end(), right.end())
+    if from > through { return .None }
+    let position = gap_json(left.next_gap(right, from, true))
+    let state = gap_json(left.next_gap(right, from, false))
+    .Some("{\"from\":$from,\"common_through\":$through,\"position\":$position,\"state\":$state}")
+}

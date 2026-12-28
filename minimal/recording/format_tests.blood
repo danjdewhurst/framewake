@@ -111,3 +111,24 @@ test "MOTR v1 agrees with independent little endian packing and CRC32" {
     let .Some(encoded) = t.encode() else { assert false; return }
     assert std.bytes.cmp(encoded, bytes) == .Equal
 }
+
+test "gap JSON separates a position rejoin from a lamp difference and ignores incoming inputs" {
+    let left = Tape.new()
+    let right = Tape.new()
+    let s = mote.start()
+    for i in 1u64..4 {
+        s.tick = i
+        let other = s
+        if i == 1 { other.position.y += 1 }
+        if i == 2 { other.lit = 1 }
+        assert left.record(mote.Input { up: true }, s)
+        assert right.record(mote.Input {}, other)
+    }
+    let .Some(start) = left.next_gap_json(right, 0) else { assert false; return }
+    assert start == r#"{"from":0,"common_through":3,"position":{"first":1,"last":1,"rejoin":2},"state":{"first":1,"last":2,"rejoin":3}}"#
+    let .Some(inside) = left.next_gap_json(right, 2) else { assert false; return }
+    assert inside == r#"{"from":2,"common_through":3,"position":null,"state":{"first":1,"last":2,"rejoin":3}}"#
+    let .Some(end) = left.next_gap_json(right, 3) else { assert false; return }
+    assert end == r#"{"from":3,"common_through":3,"position":null,"state":null}"#
+    assert left.next_gap_json(right, 4) is .None
+}
