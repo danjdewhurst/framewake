@@ -144,3 +144,65 @@ test "MOTR requires one tick per input and ends at all lamps even under edited r
     assert valid_transition(1, 0, after)
     assert !valid_transition(1, ALL_LIT, after)
 }
+
+test "diff includes spawn and excludes unmatched boundaries from both counts" {
+    let left = Tape.new()
+    let right = Tape.new()
+    let empty = left.diff(right)
+    assert empty.equal() && empty.shared_boundaries() == 1 && empty.common_through == 0
+    assert empty.state is .None && empty.input is .None
+    let s = mote.start()
+    s.tick = 1
+    assert right.record(mote.Input { up: true }, s)
+    let tail = left.diff(right)
+    assert !tail.equal() && tail.unmatched_left == 0 && tail.unmatched_right == 1
+    assert tail.state is .None && tail.input is .None
+    let reverse = right.diff(left)
+    assert !reverse.equal() && reverse.unmatched_left == 1 && reverse.unmatched_right == 0
+    left.initial.position.y += 1
+    let spawn = left.diff(right)
+    let .Some(d) = spawn.state else { assert false; return }
+    assert d.first == 0 && d.last == 0 && d.count == 1 && d.field == .Y
+    assert d.left == left.initial && d.right == right.initial && spawn.input is .None
+    assert left.record(mote.Input { up: true }, s)
+    assert !left.diff(right).equal() && left.current() == right.current()
+}
+
+test "diff tracks separate intermittent changes even after both streams agree again" {
+    let left = Tape.new()
+    let right = Tape.new()
+    let s = mote.start()
+    let held = mote.Input { left: true, right: true }
+    for i in 1u64..7 {
+        s.tick = i
+        let other = s
+        if i == 2 || i == 5 { other.lit = 1 }
+        let input = if i == 1 || i == 4 { held } else { mote.Input {} }
+        assert left.record(input, s) && right.record(mote.Input {}, other)
+    }
+    let report = left.diff(right)
+    assert !report.equal() && report.shared_boundaries() == 7
+    let .Some(state) = report.state else { assert false; return }
+    assert state.first == 2 && state.field == .Lit && state.last == 5 && state.count == 2
+    assert left.at(2) == .Some(state.left) && right.at(2) == .Some(state.right)
+    let .Some(input) = report.input else { assert false; return }
+    assert input.first == 1 && input.last == 4 && input.count == 2
+    assert input.left == held && input.right == mote.Input {}
+}
+
+test "diff checks the last incoming input at capacity even when all states match" {
+    let left = Tape.new()
+    let right = Tape.new()
+    let s = mote.start()
+    let held = mote.Input { up: true, down: true }
+    for i in 0u64..LIMIT {
+        s.tick += 1
+        let input = if i + 1 == LIMIT { held } else { mote.Input {} }
+        assert left.record(mote.Input {}, s) && right.record(input, s)
+    }
+    let report = left.diff(right)
+    assert !report.equal() && report.state is .None && report.shared_boundaries() == LIMIT + 1
+    let .Some(d) = report.input else { assert false; return }
+    assert d.first == LIMIT && d.last == LIMIT && d.count == 1
+    assert d.left == mote.Input {} && d.right == held
+}
