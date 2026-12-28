@@ -65,14 +65,20 @@ priv fn pack(path: str) -> Option<tidewatch.Assets> needs { std.sys.Fs } {
     tidewatch.Assets.decode(bytes)
 }
 
+// Recording belongs to the session, independent of rendering and sound.
+// A failed live presentation still leaves a valid route to recover.
+fn record(game: Game, status: u8) -> u8 needs { std.sys.Stdio } {
+    let .Some(text) = game.active.recording() else { return 1 }
+    std.sys.Stdio.write_out("$text\n") ?? return 2
+    if status != 0 { std.sys.Stdio.eprintln("Play stopped early. Saved the last valid voyage.") }
+    status
+}
+
 priv fn finish(game: Game, pixels: [u32], output: Output, audio: bool) -> u8 needs { std.sys.Stdio } {
-    if output == .Record {
-        let .Some(text) = game.active.recording() else { return 1 }
-        std.sys.Stdio.write_out("$text\n") ?? return 2
-    } else if output == .Png {
+    if output == .Png {
         let .Some(data) = draw.encode_png(tidewatch.WIDTH, HEIGHT, pixels) else { return 1 }
         std.sys.Stdio.write_out(data) ?? return 2
-    } else {
+    } else if output == .Default {
         let b = game.active.board
         let name = tidewatch.title(game.active.district) ?? ""
         let state = match b.status() {
@@ -83,11 +89,12 @@ priv fn finish(game: Game, pixels: [u32], output: Output, audio: bool) -> u8 nee
     0
 }
 
-priv fn play(move active: Attempt, assets: tidewatch.Assets, mode: Mode, output: Output,
-             audio: bool) -> u8 needs { desktop.Host, std.sys.Stdio } {
+priv fn play(mut game: Game, assets: tidewatch.Assets, mode: Mode, output: Output,
+             opened_audio: bool) -> u8 needs { desktop.Host, std.sys.Stdio } {
     let replay = mode == .Demo || mode == .Replay
     let smoke = mode == .Smoke
-    let game = Game { active: move active, spare: .None }
+    let audio = opened_audio
+    let focused = true
     let view = View.new(replay)
     let start = desktop.Host.now()
     if !view.update(game, .Seek, start) { return 1 }
@@ -114,11 +121,10 @@ priv fn play(move active: Attempt, assets: tidewatch.Assets, mode: Mode, output:
         let now = desktop.Host.now()
         let done = false
         loop {
-            let scan = desktop.Host.poll()
+            let scan = desktop.Host.poll_game()
             if scan == 0 { break }
             if scan == 41 || scan == 514 {
                 if !smoke {
-                    if output == .Record { return finish(game, view.pixels, output, audio) }
                     if output == .Png {
                         std.sys.Stdio.eprintln("Replay stopped before capture")
                         return 1
@@ -129,8 +135,9 @@ priv fn play(move active: Attempt, assets: tidewatch.Assets, mode: Mode, output:
                 done = true
                 break
             }
+            if scan == 512 || scan == 513 { focused = scan == 512 }
             if scan == 515 { view.next = now }
-            if replay || scan < 1 || scan > 511 { continue }
+            if replay || !focused || scan < 1 || scan > 511 { continue }
             let change = game.key(scan)
             if change == .Ignore { continue }
             if !view.update(game, change, now) { return 1 }
@@ -148,7 +155,12 @@ priv fn play(move active: Attempt, assets: tidewatch.Assets, mode: Mode, output:
                 due = now + if turn+1 == game.active.orders.len() { 600u64 } else { 280u64 }
             }
         }
-        if audio && !soundboard.pump(mut block) { return 1 }
+        if audio && !soundboard.pump(mut block) {
+            desktop.Host.pause(1)
+            desktop.Host.clear()
+            audio = false
+            std.sys.Stdio.eprintln("Audio queue failed. Continuing without sound.")
+        }
         if now >= view.next || done {
             let capture: Option<u64> = if done || smoke { .Some(game.active.board.turns()) } else { .None }
             if !view.paint(assets.atlas(), now, capture) || desktop.Host.present(view.pixels) != 0 { return 1 }
@@ -201,6 +213,11 @@ pub fn main() -> u8 {
         let audio = desktop.Host.open(c"Tidewatch", tidewatch.WIDTH, HEIGHT)
         if audio < 0 { return 1 }
         defer desktop.Host.close()
-        return play(move active, assets, opt.mode, opt.output, audio == 1)
+        let game = Game { active: move active, spare: .None }
+        let status = play(mut game, assets, opt.mode, opt.output, audio == 1)
+        if opt.output == .Record && (status == 0 || opt.mode != .Smoke) {
+            return record(game, status)
+        }
+        status
     }
 }

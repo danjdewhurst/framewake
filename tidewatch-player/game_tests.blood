@@ -1,5 +1,24 @@
 namespace tidewatch_player
 
+test "a device failure leaves a recordable voyage and preserves exit status" {
+    let .Some(active) = Attempt.start(0) else { assert false; return }
+    let g = Game { active: move active, spare: .None }
+    assert g.key(26) == .Sail(0)
+    let .Some(assets) = tidewatch.Assets.defaults() else { assert false; return }
+    let audio = Audio.new(assets)
+    let block = Vec.filled(1600, 0i16)
+    audio.trigger(0)
+    // The host has no open device. Queueing the real block must fail.
+    provide { desktop.Host, std.sys.Stdio.Capture } {
+        assert !audio.pump(mut block)
+        assert g.key(26) == .Sail(1)
+        assert record(g, 1) == 1
+        let .Some(v) = tidewatch.Voyage.decode(std.sys.Stdio.Capture.stdout_text()?)
+            else { assert false; return }
+        assert v.district == 0 && v.orders == "NN"
+    }
+}
+
 test "resume keeps redo orders, branches at the chosen turn and records the selected voyage" {
     let v = tidewatch.Voyage { district: 0, orders: "NNEN" }
     let .Some(active) = Attempt.resume(v, 2) else { assert false; return }

@@ -30,7 +30,9 @@ costs no time. You have 512 turns.
 After undo, repeating an order follows the same route. A different legal
 order keeps the original at the branch point. Press X then Y to resume it.
 A new branch or replacing a nonempty voyage can displace the previous one.
-The player runs offline. It plays silently if audio is unavailable.
+The player runs offline. It ignores gameplay presses while unfocused or
+while Ctrl, Alt or a GUI key is down. It continues silently if audio is
+unavailable or queuing fails during play.
 
 ## Record a route and try another move
 
@@ -61,7 +63,8 @@ To record from a fresh board, use `target/tidewatch-player --record` with
 a new output path. On Esc or window close, `--record` writes the active
 voyage to stdout. This includes the redo orders. The previous voyage and
 the current cursor stay in memory only. Without `--record`, both routes
-disappear on exit.
+disappear on exit. If presentation fails during live recording, the player
+tries to write the last valid voyage and returns a failure status.
 
 ## Watch a voyage
 
