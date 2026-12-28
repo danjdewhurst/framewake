@@ -31,6 +31,21 @@ export function createEffects(game, count, sampleRate = 48000) {
         })
     }
 
+    // A pack change retires any queued voices. Keep the device and mute
+    // preference. Muted games load the replacement on the next toggle.
+    function reload() {
+        quiet()
+        clips = undefined
+        if (!enabled) return
+        try {
+            prepare()
+        } catch (error) {
+            ++change
+            enabled = false
+            throw error
+        }
+    }
+
     // A second click can mute a pending resume. Only the newest click
     // updates the button or plays confirmation, even on device failure.
     async function toggle({suspend = false, confirmation = -1} = {}) {
@@ -90,5 +105,5 @@ export function createEffects(game, count, sampleRate = 48000) {
         voice.start((when ?? 0) + late, late)
         voices.add(voice)
     }
-    return {toggle, quiet, frame, tick, play}
+    return {toggle, quiet, reload, frame, tick, play}
 }

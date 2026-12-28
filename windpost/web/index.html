@@ -220,13 +220,14 @@
 </dialog>
 <dialog id="importer" aria-labelledby="importerTitle">
     <div class="heading">
-        <h2 id="importerTitle">Open a file</h2>
+        <h2 id="importerTitle">Open</h2>
         <button class="square" aria-label="Close" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    <p>Replace part or all of Trial. Original stays intact.</p>
+    <p>Load a file into Trial or preview a pack for both routes.</p>
     <button class="choice" id="openRoute"><svg aria-hidden="true"><use href="#i-envelope"/></svg><span>Route in Trial <small>Map, rules and recording · .fwpr</small></span></button>
     <button class="choice" id="openMap"><svg aria-hidden="true"><use href="#i-map"/></svg><span>Map <small>Windpost .fwtm · Undo restores the last map</small></span></button>
     <button class="choice" id="openKeys"><svg aria-hidden="true"><use href="#i-file"/></svg><span>Recording <small>Windpost .keys · Swap inputs restores the last take</small></span></button>
+    <button class="choice" id="openAssets"><svg aria-hidden="true"><use href="#i-pencil"/></svg><span>Art &amp; sound <small>Try a new look or load a pack for both routes</small></span></button>
     <h3>Start over</h3>
     <p>Save your work first. This replaces both routes and clears all edit history.</p>
     <button class="choice" id="openBoth"><svg aria-hidden="true"><use href="#i-new"/></svg><span>Route as Original and Trial <small>Start a new workshop from one .fwpr</small></span></button>
@@ -238,12 +239,51 @@
         <h2 id="exporterTitle">Save a copy</h2>
         <button class="square" aria-label="Close" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
     </div>
-    <button class="choice" id="savePage"><svg aria-hidden="true"><use href="#i-envelope"/></svg><span>Offline workshop <small>Both routes in one HTML file. Map edits become one change. Spare inputs and rules are omitted.</small></span></button>
+    <button class="choice" id="savePage"><svg aria-hidden="true"><use href="#i-envelope"/></svg><span>Offline workshop <small>Both routes, art and sound in one HTML file. Map edits become one change. Spare inputs and rules are omitted.</small></span></button>
+    <button class="choice" id="saveAssets"><svg aria-hidden="true"><use href="#i-pencil"/></svg><span>Art &amp; sound <small>Courier sheet and five effects · .wpap</small></span></button>
     <p id="saveSide"></p>
     <button class="choice" id="saveRoute"><svg aria-hidden="true"><use href="#i-folder"/></svg><span>Route <small>Map, rules and full recording · .fwpr</small></span></button>
     <button class="choice" id="saveMap"><svg aria-hidden="true"><use href="#i-map"/></svg><span>Map <small>Terrain and stamps · .fwtm</small></span></button>
     <button class="choice" id="saveKeys"><svg aria-hidden="true"><use href="#i-file"/></svg><span>Recording <small>Every recorded tick · .keys</small></span></button>
     <button class="choice" id="saveImage"><svg aria-hidden="true"><use href="#i-image"/></svg><span>Current frame <small>432 × 240 with the selected overlays · .png</small></span></button>
+</dialog>
+<dialog id="art" aria-labelledby="artTitle">
+    <div class="heading">
+        <h2 id="artTitle">Art &amp; sound</h2>
+        <button class="square" aria-label="Cancel changes" data-close><svg aria-hidden="true"><use href="#i-close"/></svg></button>
+    </div>
+    <p>Preview changes without editing either route.</p>
+    <fieldset id="artControls" disabled>
+        <div class="packTools">
+            <button id="day" aria-pressed="false">Day</button>
+            <button id="dusk" aria-pressed="false">Dusk</button>
+            <button id="loadPack"><svg aria-hidden="true"><use href="#i-folder"/></svg>Open pack</button>
+        </div>
+        <div class="detailHead"><h3>Courier sheet</h3><span>240 × 24 px</span></div>
+        <div class="strip"><img id="sheet" width="240" height="24" alt="Courier poses and post box"></div>
+        <div class="fileButtons">
+            <button id="loadSheet">Open PNG</button>
+            <button id="getSheet"><svg aria-hidden="true"><use href="#i-save"/></svg>Save PNG</button>
+        </div>
+        <div class="detailHead"><h3>Sound effect</h3><span id="duration"></span></div>
+        <div class="listen">
+            <select id="clip" aria-label="Sound effect">
+                <option>Jump</option><option>Stamp</option><option>Fall</option><option>Delivery</option><option>Tile</option>
+            </select>
+            <canvas id="wave" width="400" height="80" aria-hidden="true"></canvas>
+            <button id="hearClip" aria-label="Play effect" title="Play effect"><svg aria-hidden="true"><use href="#i-play"/></svg></button>
+        </div>
+        <div class="fileButtons">
+            <button id="loadClip">Open WAV</button>
+            <button id="getClip"><svg aria-hidden="true"><use href="#i-save"/></svg>Save WAV</button>
+        </div>
+        <input type="file" id="artFile" hidden>
+    </fieldset>
+    <p id="artStatus" role="status"></p>
+    <div class="artActions">
+        <button id="cancelArt" data-close>Cancel</button>
+        <button class="teal" id="applyArt" disabled>Apply to both</button>
+    </div>
 </dialog>
 <dialog id="guide" aria-labelledby="guideTitle">
     <div class="heading">

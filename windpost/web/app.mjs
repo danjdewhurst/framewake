@@ -2,7 +2,13 @@
 const $ = id => document.getElementById(id)
 const all = selector => Array.from(document.querySelectorAll(selector))
 const equal = (a, b) => a.length === b.length && a.every((n, i) => b[i] === n)
-const base64 = bytes => btoa(String.fromCharCode(...bytes))
+// A full pack can exceed the browser's argument limit in a single call.
+function base64(bytes) {
+    let data = ""
+    for (let i = 0; i < bytes.length; i += 16384)
+        data += String.fromCharCode(...bytes.subarray(i, i + 16384))
+    return btoa(data)
+}
 const decode = text => Uint8Array.from(atob(text), c => c.charCodeAt(0))
 const pressed = (button, on) => button.setAttribute("aria-pressed", String(!!on))
 const clamp = (n, max) => Math.max(0, Math.min(max, n))
@@ -16,6 +22,12 @@ function icon(id, name, label) {
 
 function audioBank(w) {
     const sound = createEffects(w, 5, SAMPLE_RATE)
+    function unavailable() {
+        sound.quiet()
+        icon("audio", "mute", "Turn sound on")
+        $("audio").title = "Sound unavailable"
+        $("audio").disabled = true
+    }
     $("audio").onclick = async () => {
         try {
             const enabled = await sound.toggle({suspend: true, confirmation: 4})
@@ -23,13 +35,12 @@ function audioBank(w) {
             if (enabled) icon("audio", "speaker", "Turn sound off")
             else icon("audio", "mute", "Turn sound on")
         } catch {
-            sound.quiet()
-            icon("audio", "mute", "Turn sound on")
-            $("audio").title = "Sound unavailable"
-            $("audio").disabled = true
+            unavailable()
         }
     }
-    return sound
+    return {...sound, reload() {
+        try { sound.reload() } catch { unavailable() }
+    }}
 }
 
 const labels = ["Recording ends", "Delivered", "Fell", "Timed out"]
@@ -54,7 +65,7 @@ async function start() {
     const module = $("wasm").textContent, code = $("code").textContent
     const template = JSON.parse($("pageSource").textContent)
     const w = await createWorkshop(decode(module))
-    const assets = JSON.parse($("assets").textContent)
+    let assets = JSON.parse($("assets").textContent)
     if (assets !== null && (typeof assets !== "string" || assets.length > 4 * Math.ceil(MAX_PACK_BYTES / 3) ||
         !w.loadAssets(decode(assets)))) throw new Error("Cannot load Windpost assets.")
     const sound = audioBank(w)
@@ -894,6 +905,16 @@ async function start() {
         $("saveSide").textContent = (side ? "Trial" : "Original") + " · Boundary " + tick
         show("exporter")
     }
+    $("saveAssets").onclick = () => {
+        download(new Blob([w.assets()], {type: "application/octet-stream"}), "art.wpap")
+        $("exporter").close()
+    }
+    setupArt(w, module, download, isDay => {
+        assets = isDay ? null : base64(w.assets())
+        sound.reload()
+        draw()
+        notice("Updated art and sound on both routes.")
+    })
     const filename = () => side ? "trial" : "original"
     $("saveRoute").onclick = () => {
         download(new Blob([w.route(side)], {type: "application/octet-stream"}), filename() + ".fwpr")

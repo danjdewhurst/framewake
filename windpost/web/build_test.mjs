@@ -88,7 +88,8 @@ try {
         build(false, ...args)
     assert.deepEqual(readFileSync(module), wasm)
     assert.equal(readFileSync(join(cwd, name), "utf8"), copy)
-    for (const name of ["post_assets", "post_load_assets", "post_session_sound"]) {
+    for (const name of ["post_assets", "post_load_assets", "post_session_sound",
+        "post_atlas", "post_effect", "post_load_atlas", "post_load_effect", "post_preset"]) {
         const stale = Buffer.from(wasm)
         const at = stale.indexOf(name)
         assert.ok(at > 0)

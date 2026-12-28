@@ -224,6 +224,12 @@ rules when you pass those separate files with `--map` and `--replay`.
 
 ### Try the Dusk pack
 
+In the separate Windpost HTML download, choose **Open → Art & sound**.
+Try **Dusk** or choose **Open pack** and select `dusk.wpap`. Choose
+**Apply to both** to use the pack on both routes. To bring your own
+changes back to Linux, choose **Save → Art & sound**. Use that file
+in place of `dusk.wpap` below.
+
 Run the same jump with a plum cap and quieter sound effects. Omit
 `--assets` to restore the original art and sound. A route and a pack
 are separate files. The same pack applies to both sides of a comparison.
@@ -244,7 +250,8 @@ art=$(mktemp -d) || exit 1
 
 The last pack uses the Dusk sheet and jump with four daytime effects.
 Keep the ten 24 × 24 cells in a single 240 × 24 RGB8 or RGBA8 PNG.
-Use mono 48 kHz PCM16 WAV files with up to 24,960 samples. Limit each
+Use mono 48 kHz PCM16 WAV files with a 16-byte `fmt ` chunk and
+one data chunk of 1 to 24,960 samples. Limit each
 file to 1 MiB. Write each pack to a fresh path. The shell clears an
 existing output file before `post` checks the inputs.
 

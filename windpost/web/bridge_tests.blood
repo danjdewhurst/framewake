@@ -241,3 +241,29 @@ test "session assets fit the frame buffer and failed reads leave it intact" {
     assert session_sound(id, 3, mut pcm[..1]) == -1 && pcm[0] == -1
     assert session_sound(id, 3, mut pcm) == 24960 && pcm == postscene.clips()[3]
 }
+
+test "individual presentation edits preserve the other assets and reject invalid files" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let .Some(day) = postscene.Assets.defaults() else { assert false; return }
+    let .Some(dusk) = postscene.Assets.dusk() else { assert false; return }
+    let .Some(png) = dusk.png() else { assert false; return }
+    let .Some(wav) = dusk.wav(4) else { assert false; return }
+    let out = Vec.filled(postscene.MAX_PACK_BYTES, 99u8)
+    assert !preset(0, 1) && !load_atlas(0, png) && !load_effect(0, 4, wav)
+    assert atlas(0, mut out) == -1 && effect(0, 4, mut out) == -1
+    assert atlas(id, mut out[..1]) == -1 && effect(id, 4, mut out[..1]) == -1
+    assert effect(id, 5, mut out) == -1 && out[0] == 99
+    assert preset(id, 1)
+    assert atlas(id, mut out) == png.len().to_i32() && out[..png.len()] == png.view_of()
+    assert effect(id, 4, mut out) == wav.len().to_i32() && out[..wav.len()] == wav.view_of()
+    assert preset(id, 0)
+    let original = day.encode()
+    assert assets(id, mut out) == original.len().to_i32() && out[..original.len()] == original.view_of()
+    assert load_atlas(id, png) && load_effect(id, 4, wav)
+    assert day.replace_png(png) && day.replace_wav(4, wav)
+    let edited = day.encode()
+    assert !preset(id, 2) && !load_effect(id, 5, wav)
+    assert !load_atlas(id, png[..png.len() - 1]) && !load_effect(id, 4, wav[..wav.len() - 1])
+    assert assets(id, mut out) == edited.len().to_i32() && out[..edited.len()] == edited.view_of()
+}
