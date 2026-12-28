@@ -71,7 +71,9 @@ const names = ["Empty", "Grass", "Blooms", "Soil", "Rock", "Stamp"]
 const seedValid = value => typeof value === "string" && /^[0-9]{1,20}$/.test(value) && BigInt(value) < (1n << 64n)
 
 async function start() {
-    const w = await createWorkshop(decode($("wasm").textContent))
+    const module = $("wasm").textContent, code = $("code").textContent
+    const template = JSON.parse($("pageSource").textContent)
+    const w = await createWorkshop(decode(module))
     const sound = audioBank(w)
     const demo = w.keys(0)
     let side = 1, tick = 46, seed = "42", previous = null
@@ -116,10 +118,12 @@ async function start() {
         if (message) timer = setTimeout(() => { $("notice").hidden = true }, 3500)
     }
 
-    function refresh() {
+    function refresh(rememberInputs = false) {
         w.resetClock()
         maps = [w.map(0), w.map(1)]
-        keys = [w.keys(0), w.keys(1)]
+        const trial = w.keys(1)
+        if (rememberInputs && !equal(keys[1], trial)) previous = keys[1]
+        keys = [w.keys(0), trial]
         demoKeys = equal(keys[1], demo)
         tick = Math.min(tick, w.state(side, 0).end)
         markerKey = null
@@ -436,22 +440,24 @@ async function start() {
         camera = clamp(Math.round(x), SCROLL)
         draw()
     }
-    const slider = $("pan")
+    const slider = $("pan"), route = $("route")
     function panToPointer(e) {
         const box = slider.getBoundingClientRect()
         pan((e.clientX - box.left) / box.width * COLUMNS * CELL - WIDTH / 2)
     }
     slider.oninput = e => pan(e.target.valueAsNumber)
-    slider.onpointerdown = e => {
+    // Use the map's full width for both mouse and touch. A native range drag
+    // maps to the left edge of the camera, not the island under the finger.
+    route.onpointerdown = e => {
         if (live || panPointer !== null || e.button) return
         e.preventDefault()
         slider.focus({preventScroll: true})
-        slider.setPointerCapture(e.pointerId)
+        route.setPointerCapture(e.pointerId)
         panPointer = e.pointerId
         panToPointer(e)
     }
-    slider.onpointermove = e => { if (e.pointerId === panPointer) panToPointer(e) }
-    slider.onlostpointercapture = () => { panPointer = null }
+    route.onpointermove = e => { if (e.pointerId === panPointer) panToPointer(e) }
+    route.onlostpointercapture = () => { panPointer = null }
 
     // Collect a whole gesture in screen order, then submit one validated stroke.
     function edit(apply) {
@@ -478,8 +484,10 @@ async function start() {
     $("keysTab").onclick = () => mode(true)
     function choose(next) {
         if (!canEdit()) return
+        if (stroke) cancelStroke()
         brush = next
-        mode(false)
+        editingKeys = false
+        draw()
     }
 
     function point(e) {
@@ -543,6 +551,10 @@ async function start() {
         if (batch.length) edit(() => w.stroke(Uint8Array.from(batch)))
     }
 
+    screen.onfocus = () => {
+        if (screen.matches(":focus-visible")) keyboardCell("")
+    }
+    screen.onblur = () => { if (!stroke) cancelStroke() }
     function keyboardCell(code) {
         if (!canPaint() || stroke) return
         if (!cursor) cursor = {x: clamp(Math.floor(camera / CELL) + 9, COLUMNS - 1), y: 10}
@@ -572,8 +584,7 @@ async function start() {
             notice("Cannot use those inputs. Both runs are intact.")
             return
         }
-        previous = keys[1]
-        refresh()
+        refresh(true)
     }
     for (const el of masks) {
         el.onclick = () => {
@@ -611,12 +622,11 @@ async function start() {
             draw()
             return
         }
-        if (keep) previous = keys[1]
-        else tick = from
+        if (!keep) tick = from
         side = 1
         live = false
         notice(keep ? "Trial recording saved in this workshop." : "Trial restored.")
-        refresh()
+        refresh(keep)
     }
     $("take").onclick = take
     $("discard").onclick = () => finish(false)
@@ -740,7 +750,12 @@ async function start() {
         notice("")
         refresh()
     }
-    $("seed").onkeydown = e => { if (e.code === "Enter") $("generate").click() }
+    $("seed").onkeydown = e => {
+        if (e.key !== "Enter" || e.isComposing) return
+        // Closing restores focus to New. Consume Enter before that button can fire.
+        e.preventDefault()
+        $("generate").click()
+    }
 
     // The browser may finish reading after the dialog closes or another file wins.
     const importer = $("importer"), picker = $("file")
@@ -770,12 +785,11 @@ async function start() {
                 if (current()) $("importError").textContent = error
                 return
             }
-            if (!map) previous = keys[1]
             importer.close()
             side = 1
             editingKeys = !map
             follow = true
-            refresh()
+            refresh(!map)
             notice(map ? "Opened map in Trial." : "Opened recording in Trial.")
         }
         picker.click()
@@ -814,7 +828,7 @@ async function start() {
     $("savePage").onclick = () => {
         const project = {seed, side, tick, aMap: base64(maps[0]), aKeys: base64(keys[0]),
             bMap: base64(maps[1]), bKeys: base64(keys[1])}
-        const html = pack(JSON.parse($("pageSource").textContent), $("wasm").textContent, $("code").textContent, project)
+        const html = pack(template, module, code, project)
         download(new Blob([html], {type: "text/html;charset=utf-8"}), "route-" + seed + ".html")
         $("exporter").close()
     }
