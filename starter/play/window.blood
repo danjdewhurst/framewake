@@ -59,7 +59,7 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
         if p.rebase && audio { track.reset() }
         let count = p.due(now - previous)
         previous = now
-        for _ in 0..count {
+        for i in 0..count {
             let tick = p.flight.current().ticks()
             let original = p.flight.input(tick)
             let score = p.flight.current().score()
@@ -67,7 +67,12 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
             if audio {
                 // Matching recorded inputs can play for many ticks after
                 // resume. Discard that timeline only at the actual fork.
-                if original.is_some() && original != p.flight.input(tick) { track.reset() }
+                if original.is_some() && original != p.flight.input(tick) {
+                    track.reset()
+                    // Keep the batch duration when the fork lands mid-frame.
+                    // Replay none of the old voices while the device primes.
+                    for _ in 0..i { track.advance(0) }
+                }
                 let g = p.flight.current()
                 let bits = if g.score() > score { 1u32 } else { 0u32 }
                 if g.status() == .Lost { bits = bits | 2 }

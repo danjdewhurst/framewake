@@ -159,6 +159,15 @@ def check(folder, game):
         assert clears == [(0, 0), (1, 0), (60, 58)]
         assert pcm == reference[:58*BLOCK] + bytes(5*BLOCK)
 
+        # Fork on each tick of the first slow frame. Keep the pickup at
+        # tick 54, after the two priming blocks and three quiet ticks.
+        for fork in range(51, 55):
+            flight = {"firefly": 1, "inputs": "." * fork + "U" + "." * 10}
+            (folder / "flight").write_text(json.dumps(flight))
+            _, pcm, clears = run(15, "--resume", "flight", "51", phase=7, pull=200, events="0:19,8:41,")
+            assert clears == [(0, 0), (1, 0)]
+            assert pcm == bytes(5 * BLOCK) + reference[54*BLOCK:78*BLOCK]
+
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
