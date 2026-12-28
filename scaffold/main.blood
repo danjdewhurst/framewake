@@ -55,8 +55,9 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         return 1
     }
     let message = if template == "windpost" {
-        r#"Created a Windpost project. Run these commands from the new directory.
+        r#"Created a Windpost project. Check the route in the new directory.
   blood run post.main --release
+Play on Linux x86-64 with SDL2.
   blood run postplay.main --release
 See README.md for the offline browser workshop.
 "#

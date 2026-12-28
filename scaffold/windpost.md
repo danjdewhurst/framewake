@@ -78,11 +78,14 @@ file. Rebuilding replaces the generated page.
 
 ## Change the game
 
-- Edit the islands in [islands.blood](windpost/game/islands.blood).
-- In [Run.step](windpost/game/run.blood), change `jump_speed` from 9 to 10.
-  Run the comparison again. Restore 9 to reproduce the original results.
-- Edit [the courier](windpost/scene/courier.blood) or
-  [the sound effects](windpost/scene/effects.blood). Rebuild the workshop
+- Edit the islands in `windpost/game/islands.blood`.
+- In `windpost/game/run.blood`, find `Run.step` and change `jump_speed`
+  from 9 to 10. Rebuild `target/post`. Repeat the `inspect` command from
+  the first exercise. At boundary 52 the courier is one pixel higher.
+  Vertical velocity changes from −9 to −10. Restore 9 and rebuild to
+  reproduce the original jump.
+- Edit the courier in `windpost/scene/courier.blood` or the sound effects
+  in `windpost/scene/effects.blood`. Rebuild the workshop
   after source changes.
 
 Run these checks on the original project before changing the rules.

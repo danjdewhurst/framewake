@@ -1,6 +1,7 @@
 """Exercise the release binary away from its build tree."""
 
 import os
+import platform
 from pathlib import Path
 import shutil
 import subprocess
@@ -115,6 +116,29 @@ class Scaffold(unittest.TestCase):
         self.assertEqual(os.readlink(run_dir / "dangling"), "missing")
         self.assertFalse((run_dir / "missing").exists())
 
+        if sys.platform == "linux":
+            import resource
+            import signal
+
+            def limit_file_size():
+                # Affect only the child. A partial write followed by EFBIG
+                # must give recovery instructions and leave earlier files intact.
+                signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+
+            result = subprocess.run([binary, "new", "partial", "--template", "windpost"],
+                                    cwd=run_dir, capture_output=True, timeout=10,
+                                    preexec_fn=limit_file_size)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertFalse(result.stdout)
+            self.assertIn(b"failed to write partial/", result.stderr)
+            self.assertIn(b"Inspect the incomplete project", result.stderr)
+            partial = run_dir / "partial"
+            files = {p: p.read_bytes() for p in partial.rglob("*") if p.is_file()}
+            self.assertTrue(files)
+            cli("new", "partial", "--template", "windpost")
+            self.assertEqual(files, {p: p.read_bytes() for p in partial.rglob("*") if p.is_file()})
+
         project = run_dir / "Firefly 夜"
         message = cli("new", project.name, ok=True)
         self.assertEqual(message, b"Created a Framewake project. Run these commands from the new directory.\n"
@@ -162,9 +186,23 @@ class Scaffold(unittest.TestCase):
         # Check the private copy. The compiler must resolve every dependency
         # here without reaching back into the checkout or a package registry.
         env = {**os.environ, "BLOOD_OFFLINE": "1", "BLOOD_NO_VERDICT_CACHE": "1"}
-        for args in (["check"], ["lint"], ["test", "--engine", "native"],
-                     ["test", "--engine", "native", "--release"],
-                     ["test", "--engine", "native", "--release", "--guard"]):
+        desktop = sys.platform == "linux" and platform.machine().lower() in ("x86_64", "amd64")
+        # Only the Linux player links the native SDL host. Other machines
+        # can still test their copy of the simulation, CLI and browser game.
+        packages = []
+        if not desktop:
+            packages = ["framewake", "draw", "sound"]
+            if template == "windpost":
+                packages.extend(["windpost", "post", "postscene", "postweb"])
+            else:
+                packages.extend(["game", "headless", "scene", "firefly_web"])
+        # Package targets also select tests of dependent players in Blood
+        # 0.0.25. Filter by the test namespace to exclude the Linux host.
+        native = ["test", "--engine", "native"]
+        for package in packages:
+            native.extend(["-k", package + "."])
+        for args in (["check", *packages], ["lint", *packages], native,
+                     [*native, "--release"], [*native, "--release", "--guard"]):
             subprocess.run(["blood", *args], cwd=project, env=env, timeout=180, check=True)
         entry = "post" if template == "windpost" else "headless"
         report = subprocess.check_output(
@@ -173,7 +211,10 @@ class Scaffold(unittest.TestCase):
         if template == "windpost":
             self.assertIn(b"First difference at boundary 47:", report)
             self.assertIn(b"Status.Delivered at boundary 583, stamps 6/6", report)
-            for entry, name in (("post", "post"), ("postplay", "windpost-player")):
+            programs = [("post", "post")]
+            if desktop:
+                programs.append(("postplay", "windpost-player"))
+            for entry, name in programs:
                 subprocess.run(["blood", "build", entry + ".main", "--release", "-o", "target/" + name],
                                cwd=project, env=env, timeout=180, check=True)
                 help_text = subprocess.check_output([project / "target" / name, "--help"],
