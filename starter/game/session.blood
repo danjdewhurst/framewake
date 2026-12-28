@@ -74,9 +74,16 @@ pub fn Session.seek(mut s: Session, turn: u64) -> bool {
     true
 }
 
+// Forward play can cross a damaged checkpoint or ghost without using it.
+// Before leaving a cursor in the other slot, verify the way back.
+priv fn Session.can_return(mut s: Session) -> bool {
+    let tick = s.live.ticks()
+    restore_into(s.active, tick, mut s.candidate) && s.candidate.same(s.live)
+}
+
 /// Each flight remembers where you left it.
 pub fn Session.swap(mut s: Session) -> bool {
-    if !s.has_spare() { return false }
+    if !s.has_spare() || !s.can_return() { return false }
     if !restore_into(s.spare, s.spare_tick, mut s.candidate) { return false }
     s.spare_tick = s.live.ticks()
     std.mem.swap(mut s.active, mut s.spare)
@@ -96,7 +103,7 @@ priv fn Session.can_edit(mut s: Session, tick: u64) -> bool {
     for slot in 1u64..(tick / framewake.REPLAY_INTERVAL) {
         if !restore_into(s.active, slot * framewake.REPLAY_INTERVAL, mut s.candidate) { return false }
     }
-    restore_into(s.active, tick, mut s.candidate) && s.candidate.same(s.live)
+    s.can_return()
 }
 
 /// Reuse matching inputs. Keep the first displaced flight in the other slot.

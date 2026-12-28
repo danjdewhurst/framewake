@@ -282,3 +282,20 @@ test "a broken ghost in the fork interval cannot strand either flight" {
     assert s.step(change) && s.seek(121) && s.swap()
     assert s.current().same(before) && s.encode() == original
 }
+
+test "swap verifies the cursor it will leave behind" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let good = s.active.inputs()[120]
+    let wrong = Sample { input: good.input, after: framewake.Vec2 {} }
+    assert s.active.record(120, wrong) { _ => assert false }
+    assert s.seek(119) && s.step(Input { up: true })
+    let trial = s.encode()
+    assert s.swap() && s.replay_one() && s.replay_one()
+    let original = s.encode()
+    let .Some(before) = s.current().checkpoint().resume() else { assert false; return }
+    assert !s.swap() && s.current().same(before) && s.encode() == original
+    assert s.has_spare() && s.spare_tick == 120
+    // Move to a recoverable boundary, then return to both flights.
+    assert s.seek(120) && s.swap() && s.encode() == trial
+    assert s.swap() && s.encode() == original && s.current().ticks() == 120
+}

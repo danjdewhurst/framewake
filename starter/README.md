@@ -195,9 +195,10 @@ It validates the last checkpoint at or before the target and plays up to
 the firefly's position against the recorded ghost. Before replacing a
 recorded input, the session checks the checkpoints it will keep and
 reconstructs the fork from the nearest one. It compares that game with
-the live game. Earlier intervals are not replayed. If a check fails,
-both flights and their cursors stay where they were. Loading a file
-rebuilds the checkpoints from its inputs.
+the live game. A swap checks both the return path to the current
+cursor and the destination. Earlier intervals are not replayed. If a
+check fails, both flights and their cursors stay where they were.
+Loading a file rebuilds the checkpoints from its inputs.
 
 In Blood, call `session.swap()` to return to the other flight. After a
 successful swap, `session.discard_spare()` drops the flight you just left
