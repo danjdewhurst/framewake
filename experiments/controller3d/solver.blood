@@ -1,0 +1,187 @@
+namespace controller3d
+
+@derive(Copy, Eq)
+pub struct V3 { pub x: i32 = 0, pub y: i32 = 0, pub z: i32 = 0 }
+
+@derive(Copy, Eq)
+pub struct Bounds { pub lo: V3, pub hi: V3 }
+
+@derive(Copy, Eq)
+pub struct Filter { pub layer: u32 = 1, pub mask: u32 = std.u32.MAX }
+
+priv fn Filter.accepts(a: Filter, b: Filter) -> bool {
+    (a.layer & b.mask) != 0 && (b.layer & a.mask) != 0
+}
+
+/// Start bounds and translation for one tick. Zero is never an authored ID.
+@derive(Copy, Eq)
+pub struct Body {
+    pub id: u32
+    pub bounds: Bounds
+    pub delta: V3 = V3 {}
+    pub filter: Filter = Filter {}
+    pub trigger: bool = false
+}
+
+@derive(Copy, Eq)
+pub struct Support { pub id: u32 = 0, pub delta: V3 = V3 {} }
+
+/// IDs on the negative and positive sides at the end of this axis sweep.
+@derive(Copy, Eq)
+pub struct Contacts { pub low: u32 = 0, pub high: u32 = 0 }
+
+@derive(Eq)
+pub struct Motion {
+    pub bounds: Bounds
+    pub resolved: V3 = V3 {}
+    pub x: Contacts = Contacts {}
+    pub y: Contacts = Contacts {}
+    pub z: Contacts = Contacts {}
+    pub triggers: [u32; 4] = [0u32; 4]
+}
+
+priv fn coordinate(p: i32, d: i32) -> Option<i32> {
+    let n = p.to_i64() + d.to_i64()
+    if n < -1800000000 || n > 1800000000 { return .None }
+    .Some(n.to_i32())
+}
+
+priv fn V3.shift(p: V3, d: V3) -> Option<V3> {
+    .Some(V3 { x: coordinate(p.x, d.x)?, y: coordinate(p.y, d.y)?, z: coordinate(p.z, d.z)? })
+}
+
+pub fn Bounds.shift(b: Bounds, d: V3) -> Option<Bounds> {
+    .Some(Bounds { lo: b.lo.shift(d)?, hi: b.hi.shift(d)? })
+}
+
+priv fn Bounds.valid(b: Bounds) -> bool {
+    b.lo.x < b.hi.x && b.lo.y < b.hi.y && b.lo.z < b.hi.z &&
+        b.shift(V3 {}) is .Some(_)
+}
+
+priv fn Bounds.crosses(a: Bounds, b: Bounds, axis: Axis) -> bool {
+    (axis == .X || (a.lo.x < b.hi.x && a.hi.x > b.lo.x)) &&
+    (axis == .Z || (a.lo.z < b.hi.z && a.hi.z > b.lo.z)) &&
+    (axis == .Y || (a.lo.y < b.hi.y && a.hi.y > b.lo.y))
+}
+
+/// Validate even masked bodies so a later mask change cannot reveal bad geometry.
+pub fn inspect(actor: Bounds, filter: Filter, scene: [Body]) -> Option<Support> {
+    if !actor.valid() || scene.len() > 32 { return .None }
+    let support = Support {}
+    for i in 0u64..scene.len() {
+        let b = scene[i]
+        if b.id == 0 || !b.bounds.valid() || b.bounds.shift(b.delta) is .None { return .None }
+        for j in 0u64..i {
+            if b.id == scene[j].id { return .None }
+        }
+        if b.trigger || !filter.accepts(b.filter) || !actor.crosses(b.bounds, .Y) { continue }
+        if actor.lo.y < b.bounds.hi.y && actor.hi.y > b.bounds.lo.y { return .None }
+        if actor.lo.y == b.bounds.hi.y && (support.id == 0 || b.id < support.id) {
+            support = Support { id: b.id, delta: b.delta }
+        }
+    }
+    .Some(support)
+}
+
+@derive(Copy, Eq)
+priv enum Axis { X, Z, Y }
+
+priv fn V3.at(v: V3, axis: Axis) -> i64 {
+    match axis { .X => v.x, .Z => v.z, .Y => v.y }.to_i64()
+}
+
+// Other axes must use the same phase of the path for both participants.
+priv fn Body.phase(b: Body, axis: Axis) -> Option<Bounds> {
+    let d = match axis {
+        .X => V3 {},
+        .Z => V3 { x: b.delta.x },
+        .Y => V3 { x: b.delta.x, z: b.delta.z }
+    }
+    // inspect already checked both endpoints. Each component is one or the other.
+    b.bounds.shift(d)
+}
+
+@derive(Copy)
+priv struct Limit { value: i64, id: u32 = 0 }
+
+priv fn Limit.tighten(mut bound: Limit, value: i64, id: u32, lower: bool) {
+    if (lower && value > bound.value) || (!lower && value < bound.value) ||
+        (value == bound.value && id < bound.id) {
+        bound.value = value
+        bound.id = id
+    }
+}
+
+// One event per trigger per tick, even if the path crosses it on multiple legs.
+priv fn Motion.record(mut m: Motion, id: u32) -> bool {
+    let insert = id
+    for i in 0u64..4 {
+        let old = m.triggers[i]
+        if old == insert { return true }
+        if old == 0 || old > insert {
+            m.triggers[i] = insert
+            if old == 0 { return true }
+            insert = old
+        }
+    }
+    false
+}
+
+priv fn sweep(mut m: Motion, filter: Filter, scene: [Body], request: V3, axis: Axis) -> Option<Contacts> {
+    let a = m.bounds
+    let low = Limit { value: std.i64.MIN }
+    let high = Limit { value: std.i64.MAX }
+    for b in scene {
+        if b.trigger || !filter.accepts(b.filter) { continue }
+        let other = b.phase(axis)?
+        if !a.crosses(other, axis) { continue }
+        // Starting disjoint and ending on the same side implies no penetration
+        // anywhere along this linear leg, even for a fast moving obstacle.
+        if a.lo.at(axis) >= other.hi.at(axis) {
+            low.tighten(other.hi.at(axis) + b.delta.at(axis) - a.lo.at(axis), b.id, true)
+        } else if a.hi.at(axis) <= other.lo.at(axis) {
+            high.tighten(other.lo.at(axis) + b.delta.at(axis) - a.hi.at(axis), b.id, false)
+        } else { return .None }
+    }
+    if low.value > high.value { return .None }
+    let step = std.num.max(low.value, std.num.min(high.value, request.at(axis)))
+    if step < -2147483648 || step > 2147483647 { return .None }
+    for b in scene {
+        if !b.trigger || !filter.accepts(b.filter) { continue }
+        let other = b.phase(axis)?
+        if !a.crosses(other, axis) { continue }
+        let travel = step - b.delta.at(axis)
+        if a.lo.at(axis) + std.num.min(travel, 0) < other.hi.at(axis) &&
+           a.hi.at(axis) + std.num.max(travel, 0) > other.lo.at(axis) &&
+           !m.record(b.id) { return .None }
+    }
+    let d = step.to_i32()
+    let offset = match axis {
+        .X => { m.resolved.x = d
+                V3 { x: d } },
+        .Z => { m.resolved.z = d
+                V3 { z: d } },
+        .Y => { m.resolved.y = d
+                V3 { y: d } }
+    }
+    m.bounds = a.shift(offset)?
+    .Some(Contacts {
+        low: if step == low.value { low.id } else { 0 },
+        high: if step == high.value { high.id } else { 0 }
+    })
+}
+
+priv fn resolve(actor: Bounds, filter: Filter, scene: [Body], request: V3) -> Option<Motion> {
+    let m = Motion { bounds: actor }
+    m.x = sweep(mut m, filter, scene, request, .X)?
+    m.z = sweep(mut m, filter, scene, request, .Z)?
+    m.y = sweep(mut m, filter, scene, request, .Y)?
+    .Some(m)
+}
+
+/// World-space request, including any desired platform carry.
+pub fn solve(actor: Bounds, filter: Filter, scene: [Body], request: V3) -> Option<Motion> {
+    let _ = inspect(actor, filter, scene)?
+    resolve(actor, filter, scene, request)
+}

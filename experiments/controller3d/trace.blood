@@ -1,0 +1,163 @@
+namespace controller3d
+
+// Explicit word layout, independent of struct padding and enum representation.
+priv const WIDTH: u64 = 71
+priv const MOTION_WORDS: u64 = 19
+
+priv fn flag(value: bool) -> u32 { if value { 1 } else { 0 } }
+
+priv fn motion_words(m: Motion, mut out: [u32]) {
+    vector(m.bounds.lo, mut out)
+    vector(m.bounds.hi, mut out[3..])
+    vector(m.resolved, mut out[6..])
+    out[9] = m.x.low
+    out[10] = m.x.high
+    out[11] = m.y.low
+    out[12] = m.y.high
+    out[13] = m.z.low
+    out[14] = m.z.high
+    for i in 0u64..4 { out[15+i] = m.triggers[i] }
+}
+
+priv fn write_trace(row: Trace, mut out: [u32]) {
+    let _ = row.before.save(mut out[..14])
+    out[14] = row.input.x.to_u32()
+    out[15] = row.input.z.to_u32()
+    out[16] = flag(row.input.jump)
+    out[17] = row.support.id
+    vector(row.support.delta, mut out[18..])
+    out[21] = flag(row.eligible)
+    out[22] = match row.jump { .None => 0, .Press => 1, .Buffer => 2 }
+    vector(row.acceleration, mut out[23..])
+    vector(row.requested, mut out[26..])
+    motion_words(row.motion, mut out[29..])
+    out[48] = flag(row.walked_off)
+    let _ = row.next.save(mut out[49..63])
+    out[63] = row.rules.speed.to_u32()
+    out[64] = row.rules.acceleration.to_u32()
+    out[65] = row.rules.jump_speed.to_u32()
+    out[66] = row.rules.gravity.to_u32()
+    out[67] = row.rules.grace
+    out[68] = row.rules.buffer
+    out[69] = row.rules.filter.layer
+    out[70] = row.rules.filter.mask
+}
+
+@export("gantry_trace")
+pub fn run_trace(kind: i32, hz: u32, reverse: bool, mut out: [u32]) -> bool {
+    let n = out.len() / WIDTH
+    if kind < 0 || kind > 19 || n == 0 || n > 100000 || out.len() % WIDTH != 0 ||
+        (hz != 0 && hz != 30 && hz != 60 && hz != 144) ||
+        (kind != STRESS && n > 120) { return false }
+    let state = spawn(kind)
+    let bodies = [floor(); 8]
+    let debt = 0u32
+    let t = 0u64
+    while t < n {
+        // A frame contributes 60/hz ticks. Headless dispatches one directly.
+        let count = 1u32
+        if hz != 0 {
+            debt += 60
+            count = debt / hz
+            debt %= hz
+        }
+        for _ in 0u32..count {
+            if t == n { break }
+            let sample = fixture(kind, t, mut bodies)
+            if reverse {
+                for i in 0u64..sample.count/2 {
+                    let j = sample.count - 1 - i
+                    let saved = bodies[i]
+                    bodies[i] = bodies[j]
+                    bodies[j] = saved
+                }
+            }
+            let scene = bodies[..sample.count]
+            if t > 0 {
+                // Resume from the previous row and check the full boundary before proceeding.
+                let at = (t-1)*WIDTH + 49
+                let .Some(saved) = State.restore(out[at..at+14], sample.rules.filter, scene) else { return false }
+                if saved != state { return false }
+                state = saved
+            }
+            let .Some(row) = tick(state, sample.rules, sample.input, scene) else { return false }
+            write_trace(row, mut out[t*WIDTH..(t+1)*WIDTH])
+            state = row.next
+            t += 1
+        }
+    }
+    true
+}
+
+// Both arms rebuild the same scene, advance from their own previous result,
+// and write the same motion fields. Only the solver arm reads recorded requests.
+@export("gantry_bench")
+pub fn bench(controller: bool, requests: [i32], mut out: [u32]) -> bool {
+    if requests.len() != 300000 || out.len() != 100000 * MOTION_WORDS { return false }
+    let state = spawn(STRESS)
+    let bodies = [floor(); 8]
+    for t in 0u64..100000 {
+        let sample = fixture(STRESS, t, mut bodies)
+        if controller {
+            let .Some(row) = tick(state, sample.rules, sample.input, bodies) else { return false }
+            motion_words(row.motion, mut out[t*MOTION_WORDS..])
+            state = row.next
+        } else {
+            let request = point(requests[3*t], requests[3*t+1], requests[3*t+2])
+            let .Some(m) = solve(state.bounds, sample.rules.filter, bodies, request) else { return false }
+            motion_words(m, mut out[t*MOTION_WORDS..])
+            state.bounds = m.bounds
+        }
+    }
+    true
+}
+
+@export("gantry_counts")
+pub fn counts(control: bool, mut out: [u64]) -> bool {
+    if out.len() != 3 { return false }
+    if control {
+        let v = Vec.filled(100, 3u64)
+        let copy = v.clone()
+        if copy[0].black_box() != v[99] { return false }
+    }
+    out[0] = std.perf.heap_allocs()
+    out[1] = std.perf.heap_bytes()
+    out[2] = std.perf.buffer_copies()
+    true
+}
+
+// Exercise failed transactions in the same four binaries as successful runs.
+@export("gantry_limits")
+pub fn limits() -> bool {
+    let start = spawn(8)
+    let bad = Body { id: 0, ..floor() }
+    let scene = [floor(); 33]
+    for i in 0u64..scene.len() { scene[i].id = i.to_u32() + 1 }
+    let rules = Rules {}
+    let input = Input {}
+    if tick(start, rules, input, scene) is .Some(_) ||
+       tick(start, rules, input, scene[..32]) is .None ||
+       tick(start, rules, input, [bad]) is .Some(_) ||
+       tick(start, rules, input, [floor(), floor()]) is .Some(_) ||
+       tick(start, rules, input, [block(1, V3 {}, V3 {})]) is .Some(_) ||
+       tick(start, rules, input, [Body { id: 1, bounds: start.bounds }]) is .Some(_) { return false }
+
+    let edge = spawn(16)
+    let overflow = Body { id: 1, bounds: edge.bounds, delta: V3 { y: 1 }, trigger: true }
+    if tick(start, rules, input, [overflow]) is .Some(_) ||
+       tick(edge, rules, Input { x: -1 }, scene[..0]) is .Some(_) ||
+       tick(State { velocity: V3 { y: std.i32.MIN }, ..start }, rules, input, scene[..0]) is .Some(_) {
+        return false
+    }
+
+    let roof = block(2, point(0, 64800, 0), point(1, 64801, 1))
+    let rising = Body { delta: V3 { y: 1 }, ..floor() }
+    if tick(start, rules, input, [rising, roof]) is .Some(_) { return false }
+    for i in 0u64..5 {
+        scene[i].trigger = true
+        scene[i].bounds = start.bounds
+    }
+    tick(start, rules, input, scene[..5]) is .None &&
+        tick(start, rules, input, scene[..4]) is .Some(_) &&
+        start == spawn(8) && scene[4].bounds == start.bounds
+}
