@@ -5,15 +5,19 @@ cd "$(dirname "$0")/.."
 mkdir -p target
 scratch=$(mktemp -d target/release-test.XXXXXXXX)
 trap 'rm -rf "$scratch"' EXIT
-mkdir "$scratch/bin" "$scratch/tmp" "$scratch/shadow"
+mkdir -p "$scratch/bin" "$scratch/tmp" "$scratch/shadow" "$scratch/sdk/bin" "$scratch/sdk/v1"
 touch "$scratch/shadow/blood"
-ln -s "$(realpath "$(command -v blood)")" "$scratch/bin/blood"
+ln -s "$(realpath "$(command -v blood)")" "$scratch/sdk/bin/blood"
+ln -s sdk/v1 "$scratch/current"
+# Collapsing '..' before following current selects this broken toolchain.
+printf '#!/bin/sh\nexit 1\n' > "$scratch/bin/blood"
+chmod +x "$scratch/bin/blood"
 export TMPDIR="$scratch/tmp"
 
 # No absolute fallback paths. The first file named blood is not executable.
 (
     relative=$(python3 -c 'import os; print(os.pathsep.join(os.path.relpath(p or ".") for p in os.get_exec_path()))')
-    export PATH="$scratch/shadow:$scratch/bin:$relative"
+    export PATH="$scratch/shadow:$scratch/current/../bin:$relative"
     python3 release/build.py "$scratch/first"
     release/verify.sh "$scratch/first"
 )
@@ -31,5 +35,5 @@ if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
     echo "verification accepted a disabled startup script" >&2
     exit 1
 fi
-grep -F 'target/crossing.html' "$scratch/log"
+grep -Fx 'Bundled page differs from the source build: crossing.html' "$scratch/log"
 echo "Repeated builds match. Verification rejected disabled startup code."

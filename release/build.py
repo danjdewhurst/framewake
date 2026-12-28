@@ -101,9 +101,9 @@ def main():
         parser.error("build on Linux x86-64")
 
     # Resolve caller-relative tools and scratch space before entering the archive.
-    os.environ["PATH"] = os.pathsep.join(map(os.path.abspath, os.get_exec_path()))
+    os.environ["PATH"] = os.pathsep.join(map(os.path.realpath, os.get_exec_path()))
     if os.getenv("TMPDIR"):
-        os.environ["TMPDIR"] = os.path.abspath(os.environ["TMPDIR"])
+        os.environ["TMPDIR"] = os.path.realpath(os.environ["TMPDIR"])
     os.chdir(ROOT)
     os.environ.update(LC_ALL="C", BLOOD_OFFLINE="1", GIT_NO_LAZY_FETCH="1")
     # The generic native CPU flag also changes Blood's WebAssembly code generation.

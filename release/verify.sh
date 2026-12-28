@@ -3,7 +3,7 @@
 set -euo pipefail
 [[ $# == 1 ]] || { echo "usage: $0 DIRECTORY" >&2; exit 1; }
 out=$(realpath -e -- "$1")
-PATH=$(python3 -c 'import os; print(os.pathsep.join(map(os.path.abspath, os.get_exec_path())))')
+PATH=$(python3 -c 'import os; print(os.pathsep.join(map(os.path.realpath, os.get_exec_path())))')
 TMPDIR=$(realpath -e -- "${TMPDIR:-/tmp}")
 export TMPDIR
 cd "$(dirname "$0")/.."
@@ -77,7 +77,10 @@ JS
     node studio/build.mjs
     node tidewatch-web/build.mjs
     for page in framewake.html crossing.html tidewatch.html; do
-        cmp "target/$page" "$out/$page"
+        if ! cmp "target/$page" "$out/$page"; then
+            echo "Bundled page differs from the source build: $page" >&2
+            exit 1
+        fi
     done
 )
 
