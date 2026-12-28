@@ -56,7 +56,14 @@ pub struct Controller {
 }
 
 pub fn Controller.start(position: Vec2, size: Vec2, solids: [Solid]) -> Option<Controller> {
-    let .Some(motion) = platform_motion(position, size, Vec2 {}, solids) else { return .None }
+    Controller.start_with_ledges(position, size, solids, [])
+}
+
+/// Sample at rest. Keep the returned controller across ticks so rising
+/// through a ledge cannot turn into a grounded start at the same position.
+pub fn Controller.start_with_ledges(position: Vec2, size: Vec2,
+                                    solids: [Solid], ledges: [Ledge]) -> Option<Controller> {
+    let motion = platform_motion_with_ledges(position, size, Vec2 {}, solids, ledges)?
     .Some(Controller { motion })
 }
 
@@ -102,8 +109,15 @@ priv fn Controller.finish(c: Controller, motion: PlatformMotion, rules: Movement
 /// only if its resolved velocity is accepted and the world advances.
 pub fn Controller.resolve(c: Controller, position: Vec2, size: Vec2, solids: [Solid],
                           rules: Movement, buttons: Buttons) -> Option<Controller> {
-    let .Some(request) = c.request(rules, buttons) else { return .None }
-    let .Some(motion) = platform_motion(position, size, request.velocity, solids) else { return .None }
+    c.resolve_with_ledges(position, size, solids, [], rules, buttons)
+}
+
+/// Resolve one tick with solid obstacles and jump-through ledges.
+pub fn Controller.resolve_with_ledges(c: Controller, position: Vec2, size: Vec2,
+                                      solids: [Solid], ledges: [Ledge],
+                                      rules: Movement, buttons: Buttons) -> Option<Controller> {
+    let request = c.request(rules, buttons)?
+    let motion = platform_motion_with_ledges(position, size, request.velocity, solids, ledges)?
     .Some(c.finish(motion, rules, buttons, request.jump).next)
 }
 
@@ -144,8 +158,15 @@ priv fn Controller.describe(c: Controller, request: MoveRequest, motion: Platfor
 /// Resolve once with diagnostics. Invalid requests and geometry fail as in resolve.
 pub fn Controller.trace(c: Controller, position: Vec2, size: Vec2, solids: [Solid],
                         rules: Movement, buttons: Buttons) -> Option<MovementTrace> {
+    c.trace_with_ledges(position, size, solids, [], rules, buttons)
+}
+
+/// Resolve once with the same jump and contact rules as resolve_with_ledges.
+pub fn Controller.trace_with_ledges(c: Controller, position: Vec2, size: Vec2,
+                                    solids: [Solid], ledges: [Ledge],
+                                    rules: Movement, buttons: Buttons) -> Option<MovementTrace> {
     let request = c.request(rules, buttons)?
-    let motion = platform_motion(position, size, request.velocity, solids)?
+    let motion = platform_motion_with_ledges(position, size, request.velocity, solids, ledges)?
     .Some(c.describe(request, motion, rules, buttons))
 }
 

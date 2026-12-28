@@ -1,0 +1,69 @@
+namespace flight.ledges
+
+@derive(Copy, Eq)
+priv struct Pose { at: framewake.Vec2, control: framewake.Controller }
+
+priv fn xy(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
+priv fn replay(ledges: [framewake.Ledge], inputs: [framewake.Buttons]) -> Option<Vec<Pose>> {
+    let floor: Vec<framewake.Solid> = [
+        framewake.Solid { position: xy(0, 16), size: xy(32, 8) },
+        framewake.Solid { position: xy(48, 16), size: xy(32, 8) }
+    ]
+    let size = xy(4, 6)
+    let start = xy(8, 10)
+    let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 3 }
+    let world = framewake.World.new(1)
+    let runner = world.spawn(start, .Some(framewake.Vec2 {}))?
+    let control = framewake.Controller.start_with_ledges(start, size, floor, ledges)?
+    let poses: Vec<Pose> = Vec.with_capacity(inputs.len() + 1)
+    poses.push(Pose { at: start, control })
+    for buttons in inputs {
+        let at = world.position(runner)?
+        let next = control.resolve_with_ledges(at, size, floor, ledges, rules, buttons)?
+        let trace = control.trace_with_ledges(at, size, floor, ledges, rules, buttons)?
+        if trace.next != next || (trace.jump == .Press) != next.jumped { return .None }
+        if !world.set_velocity(runner, .Some(next.motion.velocity)) { return .None }
+        world.step()
+        control = next
+        poses.push(Pose { at: world.position(runner)?, control })
+    }
+    .Some(move poses)
+}
+
+pub fn main() -> u8 {
+    let inputs = Vec.filled(22, framewake.Buttons { right: true })
+    inputs[6].jump = true
+    inputs[12].jump = true
+    let ledges = [framewake.Ledge { position: xy(20, 12), width: 28 }]
+    let .Some(original) = replay([], inputs) else { return 1 }
+    let .Some(trial) = replay(ledges, inputs) else { return 1 }
+    let .Some(again) = replay(ledges, inputs) else { return 1 }
+    if again != trial { return 1 }
+
+    // The runner's feet rise from y=13 to y=11 through the ledge at y=12.
+    if !trial[7].control.jumped || trial[7].at != xy(22, 7) || trial[8].at != xy(24, 5) { return 1 }
+    let first = 0u64
+    while first < trial.len() && original[first] == trial[first] { first += 1 }
+    if first != 12 || original[12].at != xy(32, 7) || trial[12].at != xy(32, 6) ||
+       original[12].control.motion.grounded || !trial[12].control.motion.grounded ||
+       original[13].control.jumped || !trial[13].control.jumped { return 1 }
+
+    // The second jump lands back on the ledge one tick before running off its end.
+    if trial[19].at != xy(46, 6) || !trial[19].control.motion.grounded || trial[20].control.motion.grounded ||
+       original[20].at != xy(48, 59) || trial[20].at != xy(48, 7) { return 1 }
+    // Crossing X=48 is not a landing. Check the next two gravity steps.
+    if trial[21].control.motion.grounded || trial[21].at != xy(50, 9) ||
+       !trial[22].control.motion.grounded || trial[22].at != xy(52, 10) ||
+       original[22].at != xy(52, 82) || original[22].control.motion.grounded { return 1 }
+    let fall = original[22].at
+    let crossing = trial[22].at
+    provide { std.sys.SystemStdio } {
+        std.sys.Stdio.write_out("Tick 6 | both jump | trial rises through the ledge between boundaries 7 and 8\n") ?? return 2
+        std.sys.Stdio.write_out("First difference at boundary $first | original falls | trial lands on the ledge\n") ?? return 2
+        std.sys.Stdio.write_out("Tick 12 | same press | only the trial jumps\n") ?? return 2
+        std.sys.Stdio.write_out("Boundary 22 | original falling at (${fall.x}, ${fall.y}) | trial on far floor at (${crossing.x}, ${crossing.y})\n") ?? return 2
+        std.sys.Stdio.write_out("Trial replay matched all 23 boundaries | traces matched every controller update\n") ?? return 2
+    }
+    0
+}

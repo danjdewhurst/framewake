@@ -5,6 +5,10 @@ namespace framewake
 @derive(Copy, Eq)
 pub struct Solid { pub position: Vec2, pub size: Vec2 }
 
+/// Horizontal jump-through surface. Position is the top left, width is positive.
+@derive(Copy, Eq)
+pub struct Ledge { pub position: Vec2, pub width: i32 }
+
 /// Apply velocity for one World.step. Contacts describe the final pose, even
 /// at rest. A corner alone is not a contact. A wall can be on either side.
 @derive(Copy, Eq)
@@ -54,6 +58,13 @@ priv fn Span.clip(a: Span, b: Span, delta: i64) -> i64 {
 /// Sweep X, then Y from the resolved X. Reject nonpositive dimensions and
 /// initial penetration. Clamp motion like Vec2.plus. Grid limits are not solids.
 pub fn platform_motion(position: Vec2, size: Vec2, requested: Vec2, solids: [Solid]) -> Option<PlatformMotion> {
+    platform_motion_with_ledges(position, size, requested, solids, [])
+}
+
+/// Apply solid clipping first. Ledges support resting and falling bodies at
+/// the resolved X. Rising through a ledge never grants ground on that tick.
+pub fn platform_motion_with_ledges(position: Vec2, size: Vec2, requested: Vec2,
+                                   solids: [Solid], ledges: [Ledge]) -> Option<PlatformMotion> {
     if size.x <= 0 || size.y <= 0 { return .None }
     let target = position.plus(requested)
     let x = span(position.x, size.x)
@@ -76,8 +87,18 @@ pub fn platform_motion(position: Vec2, size: Vec2, requested: Vec2, solids: [Sol
         }
     }
 
+    let landed = false
+    for ledge in ledges {
+        if ledge.width <= 0 { return .None }
+        let gap = ledge.position.y.to_i64() - y.hi
+        if requested.y >= 0 && gap >= 0 && gap <= dy && end_x.overlaps(span(ledge.position.x, ledge.width)) {
+            dy = gap
+            landed = true
+        }
+    }
+
     let end_y = Span { lo: y.lo + dy, hi: y.hi + dy }
-    let result = PlatformMotion { velocity: Vec2 { x: dx.to_i32(), y: dy.to_i32() } }
+    let result = PlatformMotion { velocity: Vec2 { x: dx.to_i32(), y: dy.to_i32() }, grounded: landed }
     for s in solids {
         let sx = span(s.position.x, s.size.x)
         let sy = span(s.position.y, s.size.y)

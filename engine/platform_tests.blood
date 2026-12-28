@@ -17,7 +17,16 @@ fn occupied(p: Vec2, size: Vec2, solids: [Solid]) -> bool {
     false
 }
 
-fn walk_grid(start: Vec2, size: Vec2, v: Vec2, solids: [Solid]) -> Option<PlatformMotion> {
+fn feet_on_ledge(p: Vec2, size: Vec2, ledges: [Ledge]) -> bool {
+    for x in p.x..(p.x + size.x) {
+        for l in ledges {
+            if p.y + size.y == l.position.y && x >= l.position.x && x < l.position.x + l.width { return true }
+        }
+    }
+    false
+}
+
+fn walk_grid(start: Vec2, size: Vec2, v: Vec2, solids: [Solid], ledges: [Ledge]) -> Option<PlatformMotion> {
     let p = start
     if occupied(p, size, solids) { return .None }
     while p.x != start.x + v.x {
@@ -26,13 +35,15 @@ fn walk_grid(start: Vec2, size: Vec2, v: Vec2, solids: [Solid]) -> Option<Platfo
         p = next
     }
     while p.y != start.y + v.y {
+        if v.y > 0 && feet_on_ledge(p, size, ledges) { break }
         let next = p.plus(Vec2 { y: if v.y > 0 { 1 } else { -1 } })
         if occupied(next, size, solids) { break }
         p = next
     }
     .Some(PlatformMotion {
         velocity: Vec2 { x: p.x - start.x, y: p.y - start.y }
-        grounded: occupied(p.plus(Vec2 { y: 1 }), size, solids)
+        grounded: occupied(p.plus(Vec2 { y: 1 }), size, solids) ||
+                  (v.y >= 0 && feet_on_ledge(p, size, ledges))
         ceiling: occupied(p.plus(Vec2 { y: -1 }), size, solids)
         wall: occupied(p.plus(Vec2 { x: -1 }), size, solids) ||
               occupied(p.plus(Vec2 { x: 1 }), size, solids)
@@ -55,7 +66,7 @@ test "platform sweep matches unit steps and final contacts in both obstacle orde
                     for dx in -5i32..6 {
                         for dy in -5i32..6 {
                             let v = Vec2 { x: dx, y: dy }
-                            let expected = walk_grid(p, size, v, forward.view_of())
+                            let expected = walk_grid(p, size, v, forward.view_of(), [])
                             assert platform_motion(p, size, v, forward.view_of()) == expected
                             assert platform_motion(p, size, v, reverse.view_of()) == expected
                         }
@@ -111,4 +122,87 @@ test "platform widens endpoints and gaps and clamps the origin at grid limits" {
     let near: Vec<Solid> = [block(hi - 3, hi, 1, hi), block(hi - 2, hi - 1, hi, 1)]
     assert platform_motion(big, big, up, near.view_of()) ==
         .Some(PlatformMotion { velocity: Vec2 { x: -2 }, ceiling: true, wall: true })
+}
+
+fn ledge(x: i32, y: i32, width: i32) -> Ledge {
+    Ledge { position: xy(x, y), width }
+}
+
+test "ledge sweep matches cell steps in both solid and ledge orders" {
+    let a = block(2, -1, 1, 4)
+    let b = block(-3, 3, 6, 1)
+    let c = ledge(-2, 0, 3)
+    let d = ledge(0, 2, 3)
+    let solids: Vec<Solid> = [a, b]
+    let reversed: Vec<Solid> = [b, a]
+    let ledges: Vec<Ledge> = [c, d]
+    let backward: Vec<Ledge> = [d, c]
+    for size in [xy(1, 1), xy(2, 1), xy(1, 2), xy(2, 2)] {
+        for x in -3i32..4 {
+            for y in -3i32..4 {
+                let p = xy(x, y)
+                for dx in -4i32..5 {
+                    for dy in -4i32..5 {
+                        let v = xy(dx, dy)
+                        let expected = walk_grid(p, size, v, solids, ledges)
+                        assert platform_motion_with_ledges(p, size, v, solids, ledges) == expected
+                        assert platform_motion_with_ledges(p, size, v, reversed, ledges) == expected
+                        assert platform_motion_with_ledges(p, size, v, solids, backward) == expected
+                        assert platform_motion_with_ledges(p, size, v, reversed, backward) == expected
+                        assert platform_motion_with_ledges(p, size, v, solids, []) == platform_motion(p, size, v, solids)
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "ledge stops at clipped X and only the actual landing contributes contacts" {
+    let size = xy(2, 2)
+    let fall = xy(20, 20)
+    let wall = block(4, 0, 1, 2)
+    let floor = block(0, 10, 6, 1)
+    let solids: Vec<Solid> = [wall, floor, block(1, 8, 1, 2)]
+    let ledges: Vec<Ledge> = [ledge(2, 12, 2), ledge(0, 2, 2), ledge(3, 5, 1), ledge(3, 5, 1)]
+    // The initial wall and the wall beside the solid floor are both out of reach at y=3.
+    let hit = PlatformMotion { velocity: xy(2, 3), grounded: true }
+    assert platform_motion_with_ledges(Vec2 {}, size, fall, solids, ledges) == .Some(hit)
+    assert platform_motion_with_ledges(Vec2 {}, size, hit.velocity, solids, ledges) == .Some(hit)
+    let rest = PlatformMotion { velocity: Vec2 {}, grounded: true }
+    assert platform_motion_with_ledges(hit.velocity, size, Vec2 {}, solids, ledges) == .Some(rest)
+    let enclosed: Vec<Solid> = [block(2, 2, 2, 1), block(4, 3, 1, 1)]
+    assert platform_motion_with_ledges(hit.velocity, size, xy(0, 5), enclosed, ledges) ==
+        .Some(PlatformMotion { ceiling: true, wall: true, ..rest })
+    let low: Vec<Ledge> = [ledge(2, 12, 2)]
+    assert platform_motion_with_ledges(Vec2 {}, size, fall, solids, low) ==
+        .Some(PlatformMotion { velocity: xy(2, 8), grounded: true, wall: true })
+}
+
+test "ledge sides and undersides allow passage including upward exact flush" {
+    let size = xy(2, 2)
+    let ledges: Vec<Ledge> = [ledge(0, 2, 2)]
+    for v in [xy(0, -1), xy(0, -4), xy(0, 4), xy(4, 0), xy(-4, 0), Vec2 {}] {
+        assert platform_motion_with_ledges(xy(0, 1), size, v, [], ledges) == .Some(PlatformMotion { velocity: v })
+    }
+    let ceiling: Vec<Solid> = [block(0, -1, 2, 1)]
+    assert platform_motion_with_ledges(Vec2 {}, size, xy(0, -1), ceiling, ledges) ==
+        .Some(PlatformMotion { velocity: Vec2 {}, ceiling: true })
+    for v in [xy(-2, 3), xy(2, 3)] {
+        assert platform_motion_with_ledges(Vec2 {}, size, v, [], ledges) == .Some(PlatformMotion { velocity: v })
+    }
+}
+
+test "ledge gaps and right edges widen before clipping at coordinate limits" {
+    let lo = std.i32.MIN
+    let hi = std.i32.MAX
+    let ledges: Vec<Ledge> = [ledge(hi, lo, hi), ledge(hi, hi, hi)]
+    let big = xy(hi, hi)
+    assert platform_motion_with_ledges(xy(hi - 1, lo), big, big, [], ledges) ==
+        .Some(PlatformMotion { velocity: xy(1, hi) })
+    assert platform_motion_with_ledges(xy(hi, lo + 1), big, big, [], ledges) ==
+        .Some(PlatformMotion { velocity: xy(0, hi), grounded: true })
+    assert platform_motion_with_ledges(big, big, big, [], ledges) ==
+        .Some(PlatformMotion { velocity: Vec2 {} })
+    assert platform_motion_with_ledges(xy(hi, hi - 1), xy(1, 1), big, [], ledges) ==
+        .Some(PlatformMotion { velocity: Vec2 {}, grounded: true })
 }

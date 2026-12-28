@@ -48,6 +48,44 @@ test "a press on the last grace tick" {
 }
 ```
 
+## Jump through a ledge
+
+Run `blood run flight.ledges.main --release` from the repository root.
+The [example](../example/ledges.blood) tries the same 22 inputs with
+two floors, then adds a horizontal ledge across their gap. The runner
+moves right and presses jump at ticks 6 and 12.
+
+| Boundary | Original | With the ledge |
+| --- | --- | --- |
+| 7 to 8 | Feet rise from Y 13 to 11 | Pass through the surface at Y 12 |
+| 12 | Feet reach Y 13 in the gap | Feet stop at Y 12. The runner has support |
+| 13 | The second jump fails | The same press starts a jump |
+| 19 | Still falling | The runner lands back on the ledge at (46, 6) |
+| 20 | Falling at (48, 59) | Above the far floor at (48, 7) |
+| 22 | Falling at (52, 82) | Grounded on the far floor at (52, 10) |
+
+Define a surface with `Ledge { position, width }`. Its position is the left
+end of the top edge. A nonpositive width rejects the request. Pass the
+same ledge slice immediately after the solids in each call.
+
+- Use `Controller.start_with_ledges` to start at rest.
+- Use `resolve_with_ledges` to advance the controller, or
+  `trace_with_ledges` to inspect the same decision. Apply the result
+  once. The example calls both to check them against each other.
+- For direct motion, use `platform_motion_with_ledges`. The original
+  solid-list calls still work without ledges.
+
+The body moves horizontally first. Its final horizontal span must overlap
+the ledge by a positive distance. Resting or falling feet stop at the
+first top surface they reach from above. A body already below the surface
+passes through. A rising body can finish exactly flush without gaining
+support for another jump. Starting at rest on the same surface gives
+ground contact.
+
+Keep the ledges with the level when replaying. To resume during a jump,
+restore the controller as well as the position. The tile map format does
+not store ledges.
+
 ## Inspect a recording
 
 Tick `n` starts at boundary `n` and produces boundary `n+1`. A final
@@ -75,8 +113,10 @@ outside the simulation loop.
 
 Run `blood run movement.controller.main --release` in the repository
 root with Blood 0.0.25. The [benchmark](../bench/controller.blood) uses
-the same five blocks as individual solids and as tiles. It repeats an
-eight-tick sequence 4,096 times per batch. The character walks off a
+three versions of one course. The first uses five solids. The second
+replaces the two floor blocks with jump-through ledges while keeping
+the walls and ceiling solid. The third uses five solid tiles. Each
+version repeats an eight-tick sequence 4,096 times per batch. The character walks off a
 ledge, jumps on the last grace tick, hits a ceiling and wall, lands and
 uses a buffered jump.
 
