@@ -79,3 +79,44 @@ test "frame writes a complete PNG only for reachable boundaries" {
         assert (try run(["frame", "/v", "23"])) is .Err(_)
     }
 }
+
+test "a replacement atlas changes rendered pixels only when selected" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/v", command(["demo", "0"])?)?
+        std.sys.Fs.write("/pack", run(["pack"])?)?
+        let start = run(["frame", "/v", "0"])?
+        assert start == run(["frame", "/v", "0", "/pack"])?
+
+        let sheet = Vec.filled(tidewatch.ATLAS_PIXELS, 0xffff00ffu32)
+        let .Some(png) = draw.encode_png(96, 96, sheet) else { assert false; return }
+        std.sys.Fs.write("/png", png)?
+        std.sys.Fs.write("/edited", run(["set-atlas", "/pack", "/png"])?)?
+        let exported = run(["atlas", "/edited"])?
+        let .Some(atlas) = draw.decode_png(exported, tidewatch.ATLAS_PIXELS) else { assert false; return }
+        assert atlas.pixels == sheet
+        let edited = run(["frame", "/v", "0", "/edited"])?
+        let .Some(before) = draw.decode_png(start, tidewatch.PIXELS) else { assert false; return }
+        let .Some(after) = draw.decode_png(edited, tidewatch.PIXELS) else { assert false; return }
+        assert before.pixels != after.pixels
+        assert start == run(["frame", "/v", "0", "/pack"])?
+    }
+}
+
+test "replacing the last effect preserves the first clip and atlas" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/pack", run(["pack"])?)?
+        let wav = run(["effect", "/pack", "0"])?
+        std.sys.Fs.write("/wav", wav)?
+        std.sys.Fs.write("/edited", run(["set-effect", "/pack", "5", "/wav"])?)?
+        let original = load_pack("/pack")?
+        let edited = load_pack("/edited")?
+        let .Some(expected) = original.samples(0) else { assert false; return }
+        let .Some(before) = original.samples(5) else { assert false; return }
+        let .Some(after) = edited.samples(5) else { assert false; return }
+        assert after == expected && before.len() < after.len()
+        assert before != after[..before.len()]
+        assert run(["effect", "/edited", "5"])? == run(["effect", "/pack", "0"])?
+        assert run(["effect", "/edited", "0"])? == run(["effect", "/pack", "0"])?
+        assert edited.atlas() == original.atlas()
+    }
+}

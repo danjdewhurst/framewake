@@ -4,20 +4,45 @@ priv fn help() -> str {
     r#"Usage
   logbook demo DISTRICT              Write a winning voyage for district 0 to 4
   logbook inspect FILE [BOUNDARY]    Show the selected state (default last)
-  logbook frame FILE [BOUNDARY]      Write a 456x264 PNG (default last)
+  logbook frame VOYAGE [BOUNDARY [PACK]]
+                                     Write a 456x264 PNG (default last)
   logbook branch FILE BOUNDARY ORDERS
                                      Keep the prefix and replace all later orders
   logbook compare A B                Find the first different board, starting at zero
 
-Files are UTF-8 voyage JSON up to 4096 bytes. Boundary zero is the start.
-Use at most 512 orders. A dot waits. N, E, S and W move one cell."#
+  logbook pack                       Write the default TWAP pack
+  logbook atlas PACK                 Write the atlas PNG
+  logbook effect PACK INDEX          Write one effect WAV
+  logbook set-atlas PACK PNG         Write a new pack with this atlas
+  logbook set-effect PACK INDEX WAV  Write a new pack with this effect
+
+Output goes to stdout. Redirect to a new file. Effect indices run from 0 to 5.
+Voyages are UTF-8 JSON up to 4096 bytes. Boundary zero is the start.
+Use at most 512 orders. A dot waits. N, E, S and W move one cell.
+
+Examples in an empty directory
+  logbook pack > default.twap
+  logbook effect default.twap 0 > stroke.wav
+  logbook set-effect default.twap 5 stroke.wav > trial.twap"#
 }
 
 priv struct Problem { message: str }
 
+priv fn read_bytes(path: str, limit: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, limit)
+        else { fail Problem { message: "cannot read $path (regular file, maximum $limit bytes)" } }
+    move bytes
+}
+
+priv fn load_pack(path: str) -> tidewatch.Assets needs { std.sys.Fs } fails { Problem } {
+    let bytes = read_bytes(path, tidewatch.MAX_PACK_BYTES)?
+    let .Some(assets) = tidewatch.Assets.decode(bytes)
+        else { fail Problem { message: "invalid Tidewatch pack in $path" } }
+    move assets
+}
+
 priv fn load(path: str) -> tidewatch.Voyage needs { std.sys.Fs } fails { Problem } {
-    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, 4096)
-        else { fail Problem { message: "cannot read $path (regular file, maximum 4096 bytes)" } }
+    let bytes = read_bytes(path, 4096)?
     let .Ok(text) = try bytes.into_str() else { fail Problem { message: "invalid UTF-8 in $path" } }
     let .Some(v) = tidewatch.Voyage.decode(text)
         else { fail Problem { message: "invalid voyage in $path" } }
@@ -141,13 +166,18 @@ priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
     fail Problem { message: "invalid arguments\n${help()}" }
 }
 
-priv fn frame(v: tidewatch.Voyage, boundary: u64) -> Vec<u8> fails { Problem } {
+priv fn effect_index(text: str) -> u32 fails { Problem } {
+    let index = number(text)?
+    if index >= tidewatch.EFFECT_COUNT { fail Problem { message: "expected effect index 0 to 5" } }
+    index.to_u32()
+}
+
+priv fn frame(v: tidewatch.Voyage, boundary: u64, sheet: [u32]) -> Vec<u8> fails { Problem } {
     let .Some(board) = v.play(boundary) else { fail Problem { message: "invalid boundary $boundary" } }
     let bg = Vec.filled(tidewatch.PIXELS, 0u32)
     let pixels = Vec.filled(tidewatch.PIXELS, 0u32)
-    let sheet = Vec.filled(tidewatch.ATLAS_PIXELS, 0u32)
     let pose = Vec.filled(tidewatch.SAMPLE, 0u8)
-    if !board.harbour(mut bg) || !board.sample(mut pose) || !tidewatch.icons(mut sheet) ||
+    if !board.harbour(mut bg) || !board.sample(mut pose) ||
        !tidewatch.paint(mut pixels, bg, sheet, pose, pose, 24, boundary*8) {
         fail Problem { message: "cannot render the selected board" }
     }
@@ -157,10 +187,45 @@ priv fn frame(v: tidewatch.Voyage, boundary: u64) -> Vec<u8> fails { Problem } {
 }
 
 priv fn run(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
-    if (args.len() == 2 || args.len() == 3) && args[0] == "frame" {
+    if args.len() == 1 && args[0] == "pack" {
+        let .Some(assets) = tidewatch.Assets.defaults()
+            else { fail Problem { message: "cannot generate default assets" } }
+        return assets.encode()
+    }
+    if args.len() == 2 && args[0] == "atlas" {
+        let assets = load_pack(args[1])?
+        let .Some(png) = assets.png() else { fail Problem { message: "cannot encode PNG" } }
+        return move png
+    }
+    if args.len() == 3 && args[0] == "effect" {
+        let index = effect_index(args[2])?
+        let assets = load_pack(args[1])?
+        let .Some(wav) = assets.wav(index) else { fail Problem { message: "cannot encode WAV" } }
+        return move wav
+    }
+    if args.len() == 3 && args[0] == "set-atlas" {
+        let assets = load_pack(args[1])?
+        let png = read_bytes(args[2], tidewatch.MAX_ASSET_BYTES)?
+        if !assets.replace_png(png) { fail Problem { message: "invalid atlas PNG in ${args[2]}" } }
+        return assets.encode()
+    }
+    if args.len() == 4 && args[0] == "set-effect" {
+        let index = effect_index(args[2])?
+        let assets = load_pack(args[1])?
+        let wav = read_bytes(args[3], tidewatch.MAX_ASSET_BYTES)?
+        if !assets.replace_wav(index, wav) { fail Problem { message: "invalid effect WAV in ${args[3]}" } }
+        return assets.encode()
+    }
+    if args.len() >= 2 && args.len() <= 4 && args[0] == "frame" {
         let v = load(args[1])?
-        let boundary = if args.len() == 3 { number(args[2])? } else { v.orders.len() }
-        return frame(v, boundary)?
+        let boundary = if args.len() >= 3 { number(args[2])? } else { v.orders.len() }
+        if args.len() == 4 {
+            let assets = load_pack(args[3])?
+            return frame(v, boundary, assets.atlas())?
+        }
+        let sheet = Vec.filled(tidewatch.ATLAS_PIXELS, 0u32)
+        if !tidewatch.icons(mut sheet) { fail Problem { message: "cannot render the selected board" } }
+        return frame(v, boundary, sheet)?
     }
     let text = command(args)?
     text.push("\n")

@@ -39,3 +39,27 @@ sprite sheet as the game and samples animation at eight ticks per order.
 The other voyage commands write JSON to stdout. A difference is a successful
 comparison. Errors go to stderr. Exit status 1 indicates invalid input or
 a read failure. Status 2 indicates a stdout write failure.
+
+## Tidewatch assets
+
+Use the same directory and voyage as above. These commands export the
+default assets, replace effect 5 with effect 0 and render a frame with the
+selected pack. Edit the exported PNG before `set-atlas` to change sprites.
+
+```sh
+target/logbook pack > "$voyages/default.twap"
+target/logbook atlas "$voyages/default.twap" > "$voyages/atlas.png"
+target/logbook effect "$voyages/default.twap" 0 > "$voyages/stroke.wav"
+target/logbook set-atlas "$voyages/default.twap" "$voyages/atlas.png" > "$voyages/art.twap"
+target/logbook set-effect "$voyages/art.twap" 5 "$voyages/stroke.wav" > "$voyages/trial.twap"
+target/logbook frame "$voyages/original.json" 2 "$voyages/trial.twap" > "$voyages/trial.png"
+```
+
+Each setter writes a complete new TWAP pack to stdout. Keep the input pack
+to undo an edit. Use `frame VOYAGE [BOUNDARY [PACK]]` with an explicit
+boundary when selecting a pack. Without a pack, Frame uses the built-in atlas.
+
+Supply regular files. Each PNG or WAV can be at most 1 MiB including metadata.
+Use a 96 × 96 noninterlaced RGB8 or RGBA8 PNG without tRNS. Effect indices
+run from 0 through 5. Use mono 48 kHz signed 16-bit PCM WAV with 1 to 24,000
+samples (up to half a second).
