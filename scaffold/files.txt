@@ -69,6 +69,7 @@ starter/web/bridge.blood web/bridge.blood
 starter/web/build.mjs web/build.mjs
 starter/web/build_test.mjs web/build_test.mjs
 starter/web/engine.mjs web/engine.mjs
+starter/web/inspector.mjs web/inspector.mjs
 starter/web/package.blood web/package.blood
 starter/web/parity.mjs web/parity.mjs
 starter/web/play_test.py web/play_test.py

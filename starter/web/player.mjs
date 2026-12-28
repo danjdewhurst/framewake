@@ -39,6 +39,82 @@ function player(game) {
     let last, request, clockSource, pressed = 0
     const running = () => mode === "live" || mode === "watch"
 
+    const inspector = el("inspector"), events = el("events"), filter = el("filter")
+    const readout = inspector.querySelector(".event-readout")
+    const pauseOn = el("stopOnHit")
+    let armed = false
+
+    function inspect() {
+        if (inspector.hidden) return
+        el("eventNotice").hidden = true
+        el("prevEvent").disabled = state.tick <= 1
+        el("nextEvent").disabled = state.tick >= state.end
+        const report = state.tick ? game.explain(state.tick - 1) : null
+        const ready = report?.result === "ready"
+        el("eventHelp").hidden = ready
+        el("eventDetails").hidden = !ready
+        if (ready) describeTick(report)
+        else el("eventHelp").textContent = report ? "No complete report for this step." :
+            state.end ? "At the start. Choose Next to find the first match." :
+            "Choose an event and turn on Auto-pause. Close Events and start a flight to stop on the first match."
+    }
+    function revealReport() {
+        readout.scrollTop = 0
+        readout.scrollIntoView({block: "nearest"})
+    }
+    function showEvents(open, focus = false) {
+        inspector.hidden = !open
+        main.classList.toggle("inspecting", open)
+        events.setAttribute("aria-expanded", open)
+        if (open) inspect()
+        if (focus) {
+            const close = el("closeEvents")
+            const target = open && close.offsetWidth ? close : events
+            target.focus({preventScroll: true})
+            if (open) revealReport()
+            else events.scrollIntoView({block: "nearest"})
+        }
+    }
+    function jumpEvent(previous) {
+        pause()
+        const t = state.tick
+        const step = previous ? (t ? game.previousEvent(t - 1, filter.value) : null) : game.nextEvent(t, filter.value)
+        if (step?.result === "ready") {
+            seek(step.boundary)
+            if (inspector.hidden) showEvents(true, true)
+            else revealReport()
+            return
+        }
+        if (inspector.hidden) showEvents(true, true)
+        const notice = el("eventNotice")
+        notice.textContent = step?.result === "overflow" ? "No complete report for this step." :
+            previous ? "No earlier match in this flight." : "No later match in this flight."
+        notice.hidden = false
+        notice.scrollIntoView({block: "nearest"})
+    }
+    events.onclick = () => {
+        pause()
+        showEvents(inspector.hidden, true)
+    }
+    el("closeEvents").onclick = () => showEvents(false, true)
+    el("prevEvent").onclick = () => jumpEvent(true)
+    el("nextEvent").onclick = () => jumpEvent(false)
+    filter.onchange = () => {
+        el("eventNotice").hidden = true
+        markFilter()
+    }
+    pauseOn.onclick = () => {
+        armed = !armed
+        pauseOn.setAttribute("aria-pressed", armed)
+        markFilter()
+    }
+    function markFilter() {
+        const label = filter.selectedOptions[0].textContent
+        events.classList.toggle("armed", armed)
+        events.title = armed ? `Events (E) · Pausing on ${label.toLowerCase()}` : "Flight events (E)"
+        events.setAttribute("aria-label", events.title)
+    }
+
     function draw() {
         game.paint(mode === "paused", image.data, boxes, mode === "watch")
         context.putImageData(image, 0, 0)
@@ -77,6 +153,7 @@ function player(game) {
             ended ? "Drag the timeline to try a different route." :
             future ? "Watch the recorded flight or fly from here to try a change." :
             "Step back with ← or rewind one second with Z."
+        inspect()
         draw()
     }
 
@@ -110,21 +187,34 @@ function player(game) {
         controls()
     }
     function edit(change) {
-        // The Blood operation validates its candidate before replacement.
-        // If loading throws, keep the current browser mode and controls too.
         if (!change()) {
             warn("Cannot make that change.")
             return false
         }
+        refreshFlight()
+        return true
+    }
+    function refreshFlight() {
         stop()
         sound.quiet()
         message.hidden = true
         clockSource = undefined
         state = game.state()
         controls()
-        return true
     }
-    function seek(tick) { edit(() => game.seek(Math.max(0, tick))) }
+    function seek(tick) {
+        const at = Math.max(0, tick)
+        if (state.tick === at) return pause()
+        edit(() => game.seek(at))
+    }
+    function advance(mask) {
+        if (mode === "watch") {
+            if (armed) return game.replayWatching(filter.value)
+            return game.replayOne() ? "advanced" : "end"
+        }
+        if (armed) return game.stepWatching(filter.value, mask & 1, mask & 2)
+        return game.step(mask & 1, mask & 2) ? "advanced" : "end"
+    }
     function frame(timestamp) {
         if (!running()) return
         // Subtract rounded timestamps. Framewake keeps whole tick debt and
@@ -137,13 +227,23 @@ function player(game) {
             let mask = pressed
             for (const value of held.values()) mask |= value
             pressed = 0
-            if (!(mode === "watch" ? game.replayOne() : game.step(mask & 1, mask & 2))) {
+            const result = advance(mask)
+            if (result === "end") {
                 pause()
                 warn("Flight stopped. Save the recording before restarting.")
                 return
             }
             const score = state.score
             state = game.state()
+            if (result === "hit" || result === "overflow") {
+                game.deferTicks(count - i - 1)
+                stop()
+                sound.quiet()
+                controls()
+                showEvents(true, true)
+                if (result === "overflow") warn("Stopped. No complete event report.")
+                return
+            }
             const when = sound.tick()
             if (state.score > score) sound.play(0, when)
             if (state.status !== "playing") sound.play(state.status === "won" ? 2 : 1, when)
@@ -164,6 +264,7 @@ function player(game) {
         sound.quiet()
         if (clockSource !== next) game.resetClock()
         clockSource = next
+        if (!inspector.hidden) showEvents(false, inspector.contains(document.activeElement))
         mode = next
         controls()
         request = requestAnimationFrame(frame)
@@ -213,8 +314,11 @@ function player(game) {
         pause()
         function apply() {
             if (bytes) {
-                try { edit(() => game.open(bytes)) }
-                catch { warn("Invalid Firefly flight. Your flights are unchanged.") }
+                // Only the engine can reject a replacement. A later display
+                // error cannot undo the successful load.
+                try { game.open(bytes) }
+                catch { return warn("Invalid Firefly flight. Your flights are unchanged.") }
+                refreshFlight()
             } else if (edit(() => game.restart())) run("live")
         }
         if (!state.end && !state.spare) return apply()
@@ -234,9 +338,11 @@ function player(game) {
         pause()
         if (!file.size || file.size > MAX_BYTES) return warn("Choose a flight from 1 to 65,536 bytes.")
         main.inert = true
-        try { replace(new Uint8Array(await file.arrayBuffer())) }
-        catch { warn("Unable to open this file.") }
+        let bytes
+        try { bytes = new Uint8Array(await file.arrayBuffer()) }
+        catch { return warn("Unable to open this file.") }
         finally { main.inert = false }
+        replace(bytes)
     }
     el("save").onclick = () => {
         pause()
@@ -252,7 +358,19 @@ function player(game) {
         if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
             guide.open || confirm.open || main.inert || document.hidden) return
         const key = event.code
-        if (event.target === cursor && key.startsWith("Arrow")) return
+        if (key === "Escape" && !inspector.hidden) {
+            event.preventDefault()
+            showEvents(false, true)
+            return
+        }
+        if (key === "KeyE" || key === "BracketLeft" || key === "BracketRight") {
+            event.preventDefault()
+            if (event.repeat) return
+            if (key === "KeyE") events.click()
+            else jumpEvent(key === "BracketLeft")
+            return
+        }
+        if (event.target === filter || (event.target === cursor && key.startsWith("Arrow"))) return
         if (directions[key]) {
             event.preventDefault()
             if (!event.repeat) steer(key, directions[key])
