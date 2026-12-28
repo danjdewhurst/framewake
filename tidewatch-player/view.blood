@@ -4,43 +4,12 @@ const HEIGHT: i32 = 312
 const TOP: u64 = 28*456
 const END: u64 = TOP + tidewatch.PIXELS
 
-// Five columns per glyph, low bit at the top. The HUD uses ASCII only.
-priv fn glyph(c: u8) -> u64 {
-    match c {
-        'A' => 0x7e0909097e, 'B' => 0x364949497f, 'C' => 0x224141413e,
-        'D' => 0x1c2241417f, 'E' => 0x414949497f, 'F' => 0x010909097f,
-        'G' => 0x7a4941413e, 'H' => 0x7f0808087f, 'I' => 0x00417f4100,
-        'J' => 0x013f414120, 'K' => 0x412214087f, 'L' => 0x404040407f,
-        'M' => 0x7f020c027f, 'N' => 0x7f1008047f, 'O' => 0x3e4141413e,
-        'P' => 0x060909097f, 'Q' => 0x5e2151413e, 'R' => 0x462919097f,
-        'S' => 0x3149494946, 'T' => 0x01017f0101, 'U' => 0x3f4040403f,
-        'V' => 0x1f2040201f, 'W' => 0x3f4038403f, 'X' => 0x6314081463,
-        'Y' => 0x0304780403, 'Z' => 0x4345495161,
-        '0' => 0x3e4549513e, '1' => 0x00407f4200, '2' => 0x4649516142,
-        '3' => 0x3649494922, '4' => 0x107f121418, '5' => 0x3945454527,
-        '6' => 0x304949493e, '7' => 0x0305097101, '8' => 0x3649494936,
-        '9' => 0x3e49494906, '/' => 0x0204081020, '-' => 0x0808080808,
-        _ => 0
-    }
+priv fn label(mut pixels: [u32], x: i32, y: i32, text: str, colour: u32) -> bool {
+    let screen = draw.View { width: tidewatch.WIDTH, height: HEIGHT }
+    screen.label(mut pixels, framewake.Vec2 { x, y }, text, 1, colour)
 }
 
-priv fn label(mut pixels: [u32], x: u64, y: u64, text: str, colour: u32) {
-    let chars: [u8] = text
-    let left = x
-    for c in chars {
-        let bits = glyph(if c >= 'a' && c <= 'z' { c-32 } else { c })
-        for i in 0u64..5 {
-            for j in 0u64..7 {
-                if bits & 1 != 0 { pixels[(y+j)*456+left+i] = colour }
-                bits >>= 1
-            }
-            bits >>= 1
-        }
-        left += 6
-    }
-}
-
-priv fn hud(mut pixels: [u32], game: Game, replay: bool, blocked: bool) {
+priv fn hud(mut pixels: [u32], game: Game, replay: bool, blocked: bool) -> bool {
     let a = game.active
     let name = tidewatch.title(a.district) ?? ""
     let turn = a.board.turns()
@@ -58,17 +27,17 @@ priv fn hud(mut pixels: [u32], game: Game, replay: bool, blocked: bool) {
     let white = draw.rgba(223, 241, 247, 255)
     let coral = draw.rgba(255, 126, 116, 255)
     let mode = if replay { "Replay" } else { "Turn" }
-    label(mut pixels, 9, 5, "${a.district+1} / $name", mint)
-    label(mut pixels, 143, 5, "$mode $turn", white)
-    label(mut pixels, 227, 5, "Lanterns $lights/3", gold)
-    label(mut pixels, 345, 5, watch, if warning { coral } else { mint })
+    if !label(mut pixels, 9, 5, "${a.district+1} / $name", mint) { return false }
+    if !label(mut pixels, 143, 5, "$mode $turn", white) { return false }
+    if !label(mut pixels, 227, 5, "Lanterns $lights/3", gold) { return false }
+    if !label(mut pixels, 345, 5, watch, if warning { coral } else { mint }) { return false }
     let hint = if blocked { "Route blocked" }
         else if status == 1 { "All lanterns delivered" }
         else if status != 0 { "Voyage over" }
         else if lights == 3 { "Reach the green lighthouse" }
         else { "Collect three lanterns and reach the green lighthouse" }
-    label(mut pixels, 9, 17, hint, if blocked { coral } else { white })
-    if !replay && game.spare is .Some { label(mut pixels, 345, 17, "X swap voyages", gold) }
+    if !label(mut pixels, 9, 17, hint, if blocked { coral } else { white }) { return false }
+    if !replay && game.spare is .Some && !label(mut pixels, 345, 17, "X swap voyages", gold) { return false }
     if replay {
         label(mut pixels, 9, 299, "Watching voyage    Esc quit", white)
     } else {
@@ -110,7 +79,7 @@ fn View.update(mut v: View, game: Game, change: Change, now: u64) -> bool {
     if !a.board.sample(mut v.after) { return false }
     for i in 0..TOP { v.pixels[i] = 0xff302011 }
     for i in END..v.pixels.len() { v.pixels[i] = 0xff302011 }
-    hud(mut v.pixels, game, v.replay, change == .Blocked)
+    if !hud(mut v.pixels, game, v.replay, change == .Blocked) { return false }
     v.next = now
     true
 }
