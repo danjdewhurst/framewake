@@ -183,20 +183,35 @@ test "100 successive edits leave the first displaced flight intact" {
     assert s.encode() == original && s.current().status() == .Won
 }
 
-test "a malformed cached score cannot replace live state on seek or swap" {
+test "a malformed cached score cannot replace live state on seek, edit or swap" {
     let .Some(s) = Session.new() else { assert false; return }
     for t in 0u64..119 { assert s.step(demo(t)) }
     // Inject a bad score only into the next checkpoint.
     s.live.score = LIGHTS + 1
-    assert s.step(demo(119)) && s.step(demo(120))
+    assert s.step(demo(119))
     assert s.seek(119) && s.replay_one()
     let .Some(expected) = s.current().checkpoint().resume() else { assert false; return }
+    for t in 120u64..242 { assert s.step(demo(t)) }
     let original = s.encode()
-    assert !s.seek(121) && s.current().same(expected) && s.encode() == original
     let change = Input { up: true }
-    assert s.step(change) && expected.step(change)
+    // A good checkpoint at 240 cannot make the earlier one safe to copy.
+    assert s.seek(240) && !s.step(change) && !s.has_spare()
+    assert s.current().ticks() == 240 && s.encode() == original
+    assert s.seek(119) && s.replay_one()
+    assert !s.seek(121) && s.current().same(expected) && s.encode() == original
+    // Playing from 119 crossed a broken checkpoint without using it.
+    // Do not copy it into a new branch at 120 or in its suffix.
+    assert !s.step(change) && !s.has_spare() && s.current().same(expected)
+    assert s.encode() == original && s.replay_one() && expected.step(demo(120))
+    assert !s.step(change) && !s.has_spare() && s.current().same(expected)
+    assert s.encode() == original
+
+    // Editing before the bad checkpoint does not need it.
+    assert s.seek(119) && s.step(change) && s.seek(120)
+    let .Some(edited) = s.current().checkpoint().resume() else { assert false; return }
     let trial = s.encode()
-    assert !s.swap() && s.has_spare() && s.current().same(expected)
+    s.spare_tick = 120
+    assert !s.swap() && s.has_spare() && s.current().same(edited)
     assert s.encode() == trial && s.spare_tick == 120
 }
 

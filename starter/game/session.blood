@@ -89,10 +89,22 @@ pub fn Session.replay_one(mut s: Session) -> bool {
     tick < s.end() && s.live.step(s.active.inputs()[tick].input)
 }
 
+// Playing forward can cross a checkpoint without reading it. Before an
+// edit keeps that prefix, check every retained slot except the trusted
+// origin. No suffix needs replaying at an exact checkpoint.
+priv fn Session.can_edit(mut s: Session, tick: u64) -> bool {
+    if tick == s.end() { return true }
+    for slot in 1u64..(tick / framewake.REPLAY_INTERVAL + 1) {
+        if !restore_into(s.active, slot * framewake.REPLAY_INTERVAL, mut s.candidate) { return false }
+    }
+    true
+}
+
 /// Reuse matching inputs. Keep the first displaced flight in the other slot.
 pub fn Session.step(mut s: Session, input: Input) -> bool {
     let tick = s.live.ticks()
     if s.input(tick) == .Some(input) { return s.replay_one() }
+    if !s.can_edit(tick) { return false }
     let .Some(after) = advance(mut s.live, input) else { return false }
     if tick < s.end() && !s.has_spare() {
         std.mem.swap(mut s.spare, mut s.active)
