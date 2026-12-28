@@ -11,6 +11,30 @@ static int32_t state[3];
 static int ortho, selected;
 static int width, height;
 
+static int attachment(U buffer, U attribute) {
+    int value = 0;
+    glGetFramebufferAttachmentParameteriv(FRAMEBUFFER,buffer,attribute,&value);
+    return value;
+}
+
+// SDL attributes are requests. Check the current context and the actual
+// default framebuffer before compiling GLSL 330 or testing occlusion.
+static int supported(void) {
+    int major = 0, minor = 0, profile = 0, back = 0;
+    glGetIntegerv(MAJOR_VERSION,&major);
+    glGetIntegerv(MINOR_VERSION,&minor);
+    glGetIntegerv(PROFILE_MASK,&profile);
+    glGetIntegerv(DOUBLEBUFFER,&back);
+    U color = back ? BACK_LEFT : FRONT_LEFT;
+    int red = attachment(color,RED_SIZE), green = attachment(color,GREEN_SIZE);
+    int blue = attachment(color,BLUE_SIZE), depth = attachment(DEFAULT_DEPTH,DEPTH_SIZE);
+    int type = attachment(color,COMPONENT_TYPE);
+    fprintf(stderr,"GL %d.%d profile %#x, RGB %d/%d/%d type %#x, depth %d, %s buffer\n",
+            major,minor,profile,red,green,blue,type,depth,back ? "double" : "single");
+    return !glGetError() && (major > 3 || (major == 3 && minor >= 3)) && (profile & CORE_PROFILE_BIT) &&
+           type == UNSIGNED_NORMALIZED && red >= 8 && green >= 8 && blue >= 8 && depth >= 24;
+}
+
 static int attach(U type, const char *source) {
     const char *parts[] = {"#version 330 core\n", source};
     U shader = glCreateShader(type);
@@ -130,33 +154,44 @@ static void toggle(Clock *clock, U timestamp, uint64_t now) {
     clock->paused ^= 1;
 }
 
+static int drawable(void *window) {
+    SDL_GL_GetDrawableSize(window,&width,&height);
+    return width > 0 && height > 0 && !(SDL_GetWindowFlags(window) & MINIMIZED);
+}
+
+static int poll_events(void *window, Clock *clock) {
+    Event e;
+    while (SDL_PollEvent(&e)) {
+        if (e.type == QUIT) return 0;
+        if (e.type == KEYDOWN && !e.key.repeat) {
+            if (e.key.scan == ESC) return 0;
+            if (e.key.scan == O) ortho ^= 1;
+            if (e.key.scan == SPACE) toggle(clock,e.key.time,SDL_GetTicks64());
+        }
+        if (e.type == MOUSEDOWN && e.mouse.button == 1) {
+            // Polling can apply a resize before this click. Sample both
+            // coordinate spaces together, including on high-DPI displays.
+            int w,h;
+            SDL_GetWindowSize(window,&w,&h);
+            if (w > 0 && h > 0 && drawable(window)) selected = deck_pick(state,3,width,height,ortho,
+                (int64_t)e.mouse.x*width/w,(int64_t)e.mouse.y*height/h);
+        }
+    }
+    return 1;
+}
+
 static int run(void *window) {
     Clock clock = {.last = SDL_GetTicks64()};
-    for (;;) {
-        Event e;
-        SDL_GL_GetDrawableSize(window,&width,&height);
-        while (SDL_PollEvent(&e)) {
-            if (e.type == QUIT) return 1;
-            if (e.type == KEYDOWN && !e.key.repeat) {
-                if (e.key.scan == ESC) return 1;
-                if (e.key.scan == O) ortho ^= 1;
-                if (e.key.scan == SPACE) toggle(&clock,e.key.time,SDL_GetTicks64());
-            }
-            if (e.type == MOUSEDOWN && e.mouse.button == 1) {
-                int w,h;
-                SDL_GetWindowSize(window,&w,&h);
-                if (w && h) selected = deck_pick(state,3,width,height,ortho,
-                    e.mouse.x*width/w,e.mouse.y*height/h);
-            }
-        }
+    while (poll_events(window,&clock)) {
         account(&clock,SDL_GetTicks64());
         if (clock.elapsed > INT32_MAX || !advance((int)clock.elapsed)) return 0;
-        if (width > 0 && height > 0) {
+        if (drawable(window)) {
             if (!render()) return 0;
             SDL_GL_SwapWindow(window);
         }
         SDL_Delay(clock.paused ? 15 : 1);
     }
+    return 1;
 }
 
 // Sample interior pixels only. Edge coverage differs between devices.
@@ -173,7 +208,7 @@ static int landmarks(void) {
 }
 
 // A bounded offscreen probe. Emit the final framebuffer in top-down PPM.
-static int probe(const char *path) {
+static int probe(void *window, const char *path) {
     // Keep ten active milliseconds across a long pause, then process
     // three queued toggles in one poll batch before sampling the frame.
     Clock clock = {0};
@@ -185,6 +220,16 @@ static int probe(const char *path) {
     account(&clock,5100);
     if (clock.paused || clock.elapsed != 19 || deck_ticks(clock.elapsed) != 1) return 0;
     if (!landmarks()) return 0;
+    // The click hits only with the new aspect ratio. Leave the cached
+    // drawable at 960x640 until the resize and click are polled together.
+    ortho = 1;
+    SDL_SetWindowSize(window,480,640);
+    Event click = {.mouse = {.type=MOUSEDOWN, .button=1, .x=364, .y=292}};
+    if (deck_pick(state,3,960,640,1,728,292) || SDL_PushEvent(&click) != 1 ||
+        !poll_events(window,&clock) || !selected || width != 480 || height != 640) return 0;
+    SDL_SetWindowSize(window,960,640);
+    ortho = selected = 0;
+    if (!poll_events(window,&clock) || !drawable(window) || !landmarks()) return 0;
     int rates[] = {30,60,144};
     int32_t reference[61][3] = {{0}};
     for (int i=1; i<=60; i++) {
@@ -263,15 +308,20 @@ int main(int argc, char **argv) {
     int ok = 0;
     if (SDL_Init(SDL_VIDEO) || SDL_GL_SetAttribute(GL_PROFILE,CORE) ||
         SDL_GL_SetAttribute(GL_MAJOR,3) || SDL_GL_SetAttribute(GL_MINOR,3) ||
-        SDL_GL_SetAttribute(GL_DEPTH_SIZE,24)) goto end;
+        SDL_GL_SetAttribute(GL_RED_SIZE,8) || SDL_GL_SetAttribute(GL_GREEN_SIZE,8) ||
+        SDL_GL_SetAttribute(GL_BLUE_SIZE,8) || SDL_GL_SetAttribute(GL_DEPTH_SIZE,24)) goto end;
     window = SDL_CreateWindow("Kestrel 07  |  O camera   Space pause   Click gold cube",CENTERED,CENTERED,
                               960,640,OPENGL | RESIZABLE | HIGHDPI);
     if (!window || !(context = SDL_GL_CreateContext(window))) goto end;
     fprintf(stderr,"GL renderer: %s\n",glGetString(RENDERER));
+    if (!supported()) {
+        fprintf(stderr,"Requires OpenGL 3.3+ core, normalized RGB8+ and 24+ depth bits.\n");
+        goto end;
+    }
     SDL_GL_SetSwapInterval(argc == 1);
-    SDL_GL_GetDrawableSize(window,&width,&height);
+    if ((test || frames) && !drawable(window)) goto end;
     if (upload()) {
-        if (test) ok = probe(argv[2]);
+        if (test) ok = probe(window,argv[2]);
         else if (frames) ok = workload(frames);
         else ok = run(window);
     }

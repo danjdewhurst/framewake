@@ -13,8 +13,9 @@ typedef union {
 } Event;
 _Static_assert(sizeof(Event) == 56 && offsetof(Event,key.scan) == 16 &&
                offsetof(Event,mouse.x) == 20, "unexpected SDL2 ABI");
-enum { SDL_VIDEO=32, OPENGL=2, RESIZABLE=32, HIGHDPI=8192, CENTERED=0x2fff0000,
-       GL_DEPTH_SIZE=6, GL_MAJOR=17, GL_MINOR=18, GL_PROFILE=21, CORE=1,
+enum { SDL_VIDEO=32, OPENGL=2, RESIZABLE=32, MINIMIZED=64, HIGHDPI=8192, CENTERED=0x2fff0000,
+       GL_RED_SIZE=0, GL_GREEN_SIZE=1, GL_BLUE_SIZE=2, GL_DEPTH_SIZE=6,
+       GL_MAJOR=17, GL_MINOR=18, GL_PROFILE=21, CORE=1,
        QUIT=256, KEYDOWN=768, MOUSEDOWN=1025, ESC=41, SPACE=44, O=18 };
 int SDL_Init(U);
 const char *SDL_GetError(void);
@@ -24,6 +25,9 @@ void *SDL_GL_CreateContext(void *);
 void SDL_GL_GetDrawableSize(void *,int *,int *);
 int SDL_GL_SetSwapInterval(int);
 void SDL_GL_SwapWindow(void *);
+U SDL_GetWindowFlags(void *);
+void SDL_SetWindowSize(void *,int,int);
+int SDL_PushEvent(Event *);
 void SDL_GetWindowSize(void *,int *,int *);
 void SDL_GL_DeleteContext(void *);
 void SDL_DestroyWindow(void *);
@@ -39,6 +43,12 @@ enum { VERTEX=0x8b31, FRAGMENT=0x8b30, COMPILED=0x8b81, LINKED=0x8b82,
        UNSIGNED_SHORT=0x1403, UNSIGNED_BYTE=0x1401, TEXTURE=0xde1, RGBA=0x1908,
        CULL_FACE=0xb44, DEPTH_TEST=0xb71, POLYGON_OFFSET_FILL=0x8037, CCW=0x901,
        CW=0x900, TRIANGLES=4, LINES=1, COLOR=0x4000, DEPTH=0x100, RENDERER=0x1f01 };
+enum { MAJOR_VERSION=0x821b, MINOR_VERSION=0x821c, PROFILE_MASK=0x9126, CORE_PROFILE_BIT=1,
+       DOUBLEBUFFER=0x0c32, FRAMEBUFFER=0x8d40, FRONT_LEFT=0x400, BACK_LEFT=0x402,
+       DEFAULT_DEPTH=0x1801, COMPONENT_TYPE=0x8211, UNSIGNED_NORMALIZED=0x8c17, RED_SIZE=0x8212,
+       GREEN_SIZE=0x8213, BLUE_SIZE=0x8214, DEPTH_SIZE=0x8216 };
+void glGetIntegerv(U,int *);
+void glGetFramebufferAttachmentParameteriv(U,U,U,int *);
 U glCreateShader(U);
 void glShaderSource(U,int,const char *const *,const int *);
 void glCompileShader(U);

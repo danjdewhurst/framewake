@@ -12,6 +12,14 @@ C11 compiler and Linux x86-64 with SDL2 2.0.18+ and OpenGL 3.3 core.
 The build links the runtime sonames directly. It needs no SDK headers.
 It produces both hosts in the ignored local `target` directory.
 
+The native host checks the actual GL version, profile and default framebuffer
+at startup. It uses GLSL 330 core and requires unsigned normalized RGB with
+at least 8 bits per channel to preserve the scene's 8-bit colour values.
+The supported depth baseline is 24 bits to keep close surfaces and the
+offset selection outline at the precision used by the occlusion probe.
+It checks the back buffer for double-buffered contexts and the front buffer
+for single-buffered contexts such as SDL offscreen. Alpha is unused.
+
 ```sh
 export BLOOD_THREADS=2
 ./build.sh
@@ -35,8 +43,10 @@ node web-test.cjs target/screens
 ```
 
 The native probe needs an SDL offscreen driver and a 960 × 640 drawable.
-It checks queued pause transitions, samples interior pixels, compares every
-tick at three synthetic frame rates and saves the last framebuffer.
+It checks queued pause transitions and polls a resize to 480 × 640 with a
+click that misses at the old aspect ratio. It restores the original size,
+samples interior pixels, compares every tick at three synthetic frame rates
+and saves the last framebuffer.
 
 The browser check needs Node, Chrome and Playwright available to
 `require("playwright")`. It launches sandboxed headless Chrome offline.
@@ -91,6 +101,10 @@ The browser samples `performance.now()` at each frame and activity change.
 It accumulates integer microseconds and passes only whole milliseconds to
 Blood. Pausing, hiding the tab or losing WebGL suspends the clock until
 all three conditions clear.
+
+SDL samples the current window and drawable sizes for each click, then
+refreshes the drawable after polling. It skips picking and drawing while
+minimised or without a valid drawable.
 
 Both hosts stop at 2³¹ active milliseconds (about 24.9 days) because
 `deck_ticks` takes a signed 32-bit value. Reload the page or restart the
