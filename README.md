@@ -47,13 +47,17 @@ Run `./firefly` in the [Linux package](release/linux.md#firefly) or `blood run h
 
 **Save** downloads the active flight, including the remaining recorded inputs. Swap and save again to keep both. You can open a Linux flight in the browser or compare browser flights with the command-line program.
 
+In a [browser build from source](starter/README.md#inspect-a-flight-in-the-browser), open **Events** and turn on **Auto-pause**. The first pickup pauses play at boundary 55. Resume to see why the firefly lost at 144. It stayed level while thorn 4 moved two pixels left.
+
+![Firefly shows the contact with thorn 4 and the resulting loss at boundary 144](docs/firefly-events.png)
+
 On Linux with SDL2, run `blood run play.main --release`. Fly straight until you hit the first thorn. Press **H** to show collision boxes, then **Left** to step back one tick. **Right** repeats the collision. Press **Z** to rewind a second and **P** to resume. Steer with **Up** and **Down**. Press **X** to swap flights after a change.
 
 From source, build the [Linux player](starter/README.md#stop-on-a-gameplay-event) and run `target/play --break any`. Fly straight to pause on the pickup at boundary 55. Press **P** to continue to the loss at 144. Use **[** and **]** to move between those events. The terminal shows the inputs, motion, contacts and outcome at each stop.
 
 ![The firefly just touches the thorn before the fatal step](docs/firefly-boxes.png)
 
-[Play, record and edit Firefly](starter/README.md) · [Touch controls](docs/firefly-touch.png) · [Game rules](starter/game/game.blood) · [Replay and compare](starter/headless/main.blood)
+[Play, record and edit Firefly](starter/README.md) · [Touch controls](docs/firefly-touch.png) · [Events on a phone](docs/firefly-events-mobile.png) · [Game rules](starter/game/game.blood) · [Replay and compare](starter/headless/main.blood)
 
 ## Play Tidewatch
 
@@ -316,7 +320,7 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Browser inspection** — Pause on a contact and see the inputs, actor positions and outcome alongside the game.
+- **Turn inspection** — Explain how a Tidewatch order changes the board, moves the patrols and determines the outcome.
 - **Rule changes** — Try an edited Blood movement rule on the same inputs from a selected boundary. Keep the original flight available if the new build fails.
 
 ## Contributing

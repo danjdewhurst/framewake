@@ -39,6 +39,78 @@ function player(game) {
     let last, request, clockSource, pressed = 0
     const running = () => mode === "live" || mode === "watch"
 
+    const inspector = el("inspector"), events = el("events"), filter = el("filter")
+    const pauseOn = el("stopOnHit")
+    let armed = false
+
+    function inspect() {
+        if (inspector.hidden) return
+        el("eventNotice").hidden = true
+        el("prevEvent").disabled = state.tick <= 1
+        el("nextEvent").disabled = state.tick >= state.end
+        const report = state.tick ? game.explain(state.tick - 1) : null
+        const ready = report?.result === "ready"
+        el("eventHelp").hidden = ready
+        el("eventDetails").hidden = !ready
+        if (ready) describeTick(report)
+        else el("eventHelp").textContent = report ? "No complete report for this step." :
+            state.end ? "At the start. Choose Next to find the first match." :
+            "Choose an event and turn on Auto-pause. Close Events and start a flight to stop on the first match."
+    }
+    function showEvents(open, focus = false) {
+        inspector.hidden = !open
+        main.classList.toggle("inspecting", open)
+        events.setAttribute("aria-expanded", open)
+        if (open) {
+            inspector.querySelector(".event-readout").scrollTop = 0
+            inspect()
+        }
+        if (focus) {
+            const close = el("closeEvents")
+            const target = open && close.offsetWidth ? close : events
+            target.focus({preventScroll: true})
+            const view = open ? inspector.querySelector(".event-readout") : events
+            view.scrollIntoView({block: "nearest"})
+        }
+    }
+    function jumpEvent(previous) {
+        pause()
+        if (inspector.hidden) showEvents(true)
+        const t = state.tick
+        const step = previous ? (t ? game.previousEvent(t - 1, filter.value) : null) : game.nextEvent(t, filter.value)
+        if (step?.result === "ready") {
+            seek(step.boundary)
+            return
+        }
+        const notice = el("eventNotice")
+        notice.textContent = step?.result === "overflow" ? "No complete report for this step." :
+            previous ? "No earlier match in this flight." : "No later match in this flight."
+        notice.hidden = false
+        notice.scrollIntoView({block: "nearest"})
+    }
+    events.onclick = () => {
+        pause()
+        showEvents(inspector.hidden, true)
+    }
+    el("closeEvents").onclick = () => showEvents(false, true)
+    el("prevEvent").onclick = () => jumpEvent(true)
+    el("nextEvent").onclick = () => jumpEvent(false)
+    filter.onchange = () => {
+        el("eventNotice").hidden = true
+        markFilter()
+    }
+    pauseOn.onclick = () => {
+        armed = !armed
+        pauseOn.setAttribute("aria-pressed", armed)
+        markFilter()
+    }
+    function markFilter() {
+        const label = filter.selectedOptions[0].textContent
+        events.classList.toggle("armed", armed)
+        events.title = armed ? `Events (E) · Pausing on ${label.toLowerCase()}` : "Flight events (E)"
+        events.setAttribute("aria-label", events.title)
+    }
+
     function draw() {
         game.paint(mode === "paused", image.data, boxes, mode === "watch")
         context.putImageData(image, 0, 0)
@@ -77,6 +149,7 @@ function player(game) {
             ended ? "Drag the timeline to try a different route." :
             future ? "Watch the recorded flight or fly from here to try a change." :
             "Step back with ← or rewind one second with Z."
+        inspect()
         draw()
     }
 
@@ -124,7 +197,19 @@ function player(game) {
         controls()
         return true
     }
-    function seek(tick) { edit(() => game.seek(Math.max(0, tick))) }
+    function seek(tick) {
+        const at = Math.max(0, tick)
+        if (state.tick === at) return pause()
+        edit(() => game.seek(at))
+    }
+    function advance(mask) {
+        if (mode === "watch") {
+            if (armed) return game.replayWatching(filter.value)
+            return game.replayOne() ? "advanced" : "end"
+        }
+        if (armed) return game.stepWatching(filter.value, mask & 1, mask & 2)
+        return game.step(mask & 1, mask & 2) ? "advanced" : "end"
+    }
     function frame(timestamp) {
         if (!running()) return
         // Subtract rounded timestamps. Framewake keeps whole tick debt and
@@ -137,13 +222,23 @@ function player(game) {
             let mask = pressed
             for (const value of held.values()) mask |= value
             pressed = 0
-            if (!(mode === "watch" ? game.replayOne() : game.step(mask & 1, mask & 2))) {
+            const result = advance(mask)
+            if (result === "end") {
                 pause()
                 warn("Flight stopped. Save the recording before restarting.")
                 return
             }
             const score = state.score
             state = game.state()
+            if (result === "hit" || result === "overflow") {
+                game.deferTicks(count - i - 1)
+                stop()
+                sound.quiet()
+                controls()
+                showEvents(true, true)
+                if (result === "overflow") warn("Stopped. No complete event report.")
+                return
+            }
             const when = sound.tick()
             if (state.score > score) sound.play(0, when)
             if (state.status !== "playing") sound.play(state.status === "won" ? 2 : 1, when)
@@ -164,6 +259,7 @@ function player(game) {
         sound.quiet()
         if (clockSource !== next) game.resetClock()
         clockSource = next
+        if (!inspector.hidden) showEvents(false, inspector.contains(document.activeElement))
         mode = next
         controls()
         request = requestAnimationFrame(frame)
@@ -252,7 +348,19 @@ function player(game) {
         if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing ||
             guide.open || confirm.open || main.inert || document.hidden) return
         const key = event.code
-        if (event.target === cursor && key.startsWith("Arrow")) return
+        if (key === "Escape" && !inspector.hidden) {
+            event.preventDefault()
+            showEvents(false, true)
+            return
+        }
+        if (event.target === filter || (event.target === cursor && key.startsWith("Arrow"))) return
+        if (["KeyE", "BracketLeft", "BracketRight"].includes(key)) {
+            event.preventDefault()
+            if (event.repeat) return
+            if (key === "KeyE") events.click()
+            else jumpEvent(key === "BracketLeft")
+            return
+        }
         if (directions[key]) {
             event.preventDefault()
             if (!event.repeat) steer(key, directions[key])

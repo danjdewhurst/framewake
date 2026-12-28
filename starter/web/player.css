@@ -239,3 +239,191 @@ small { color: var(--dim) }
     .actions button { min-height: 35px }
     .actions { gap: 4px }
 }
+
+/* The inspector shares the game clock and the existing timeline. */
+#events { position: relative }
+#events use:last-child { display: none }
+#events[aria-expanded="true"] { background: #25284a; border-color: #57537b; color: var(--cream) }
+#events.armed { color: var(--mint) }
+#events.armed::after {
+    content: "";
+    position: absolute;
+    top: 6px;
+    right: 5px;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: var(--mint);
+    box-shadow: 0 0 7px #88fbe288;
+}
+#inspector {
+    min-width: 0;
+    padding: 13px 18px 18px;
+    background: linear-gradient(145deg, #232342, #151831);
+    border: 1px solid #524c76;
+    border-radius: 13px;
+    box-shadow: 0 3px 0 #080b20;
+    font-size: 14px;
+}
+.event-head, .tick-head, .event-nav, .event-options {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+}
+.event-head { margin: -5px -9px 10px 0 }
+#eventTitle { color: var(--cream); letter-spacing: -.02em; font-size: 19px }
+#closeEvents { padding: 0; background: transparent; box-shadow: none; border-color: transparent; color: var(--dim) }
+.event-nav { margin-top: 10px }
+#inspector button { font-size: 14px; padding: 0 10px; gap: 7px }
+.event-nav button { flex: 1; background: #2a2b4b }
+.event-nav svg { width: 16px; height: 16px }
+#filter {
+    flex: 1;
+    min-width: 0;
+    font: inherit;
+    font-weight: 600;
+    color: var(--cream);
+    padding: 0 6px;
+    height: 44px;
+    border: 1px solid #545275;
+    border-radius: 8px;
+    background: #13152e;
+    cursor: pointer;
+}
+#stopOnHit::before {
+    content: "";
+    width: 9px;
+    height: 9px;
+    background: transparent;
+    border-radius: 50%;
+    border: 2px solid #acaac9;
+}
+#stopOnHit[aria-pressed="true"]::before { border-color: var(--mint); background: var(--mint) }
+#eventNotice, #eventHelp { color: var(--dim); margin: 12px 0 0 }
+#eventNotice { color: var(--gold) }
+.event-readout { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 16px }
+#eventHelp { margin: 0 }
+#eventDetails { --tone: var(--mint) }
+#eventDetails[data-tone="loss"] { --tone: #ff939c }
+#eventDetails[data-tone="reward"] { --tone: var(--gold) }
+#outcome { color: var(--tone); font-size: 18px }
+#stepNumber { color: var(--dim); font: 600 13px ui-monospace, monospace }
+#sequence { padding: 0; margin: 5px 0 0; list-style: none; display: flex; flex-wrap: wrap; gap: 6px; color: #eeeafa }
+#sequence li + li::before { content: "→"; color: var(--dim); margin-right: 6px }
+#sweep { margin: 16px 0 0 }
+#boxesDiagram { image-rendering: auto }
+#sweep figcaption { display: flex; margin-top: 4px; font-size: 12px; color: var(--dim) }
+#sweep span { text-align: center; flex: 1 }
+#facts { margin: 16px 0 0; font-size: 14px; gap: 8px }
+#facts dt { color: var(--dim); font-weight: 550 }
+#facts dd { text-align: right; align-self: center; font: 500 13px ui-monospace, monospace; color: #f3f0ff }
+#facts .fly { color: var(--mint) }
+#facts .thorn { color: #ff939c }
+#facts .light { color: var(--gold) }
+@media (hover: hover) {
+    #inspector button:enabled:hover { background: #373862; border-color: #77739e; color: white }
+}
+@media (max-width: 580px), (max-height: 605px) and (max-width: 700px) {
+    header button span, header .divider { display: none }
+}
+@media (max-width: 390px) {
+    .wordmark { width: 112px; height: 28px }
+}
+@media (max-width: 340px) {
+    .wordmark { width: 96px; height: 24px }
+}
+@media (min-width: 1000px) and (min-height: 606px),
+       (min-width: 760px) and (min-height: 606px) and (orientation: landscape) {
+    main.inspecting {
+        width: min(100%, 1512px, max(964px, (100dvh - 250px) * 16 / 9 + 360px));
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) clamp(300px, 32vw, 336px);
+        grid-template-rows: auto auto 1fr;
+        align-items: start;
+        column-gap: 24px;
+    }
+    .inspecting header { grid-column: 1/-1 }
+    #inspector { grid-column: 2; grid-row: 2/4 }
+    .inspecting .actions { flex-wrap: wrap; gap: 8px }
+    .inspecting #primary { min-width: 112px }
+}
+@media (orientation: portrait) and (max-width: 999px) {
+    .inspecting #hint { display: none }
+    .inspecting section { min-height: 0; margin: 16px 0 10px }
+    .inspecting #timeline { margin-top: 4px }
+    .inspecting #inspector { margin-top: 10px }
+}
+@media (min-width: 640px) and (max-width: 999px) and (orientation: portrait) {
+    .inspecting #inspector { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-content: start; column-gap: 24px; grid-template-rows: auto auto auto 1fr }
+    .event-readout { grid-column: 2; grid-row: 1/5; padding: 6px 0 0 20px; margin: 0; border: none; border-left: 1px solid var(--line) }
+    #sweep { max-width: 325px; margin-inline: auto }
+}
+@media (max-width: 639px), (max-height: 605px) {
+    .inspecting #inspector { padding: 7px 13px 13px }
+    .event-head { margin-bottom: 2px }
+    .event-options, .event-nav { gap: 7px }
+    .event-nav, #sweep, #facts { margin-top: 8px }
+    .event-readout { margin-top: 10px; padding-top: 10px }
+    #facts { gap: 4px; font-size: 13px }
+    #facts dd, #stepNumber { font-size: 12px }
+    #outcome { font-size: 16px }
+    #sequence { font-size: 13px }
+    #sweep { max-width: 300px; margin-inline: auto }
+    .inspecting #time { display: none }
+    .inspecting #timeline { flex-wrap: nowrap }
+    .inspecting #goal, .inspecting #rew, .inspecting #swap, .inspecting #tools { display: none }
+}
+@media (max-height: 605px) and (orientation: landscape),
+       (max-width: 759px) and (orientation: landscape) {
+    main.inspecting {
+        display: grid;
+        width: min(100%, max(550px, (100dvh - 210px) * 16 / 9 + 360px));
+        grid-template-columns: minmax(0, 1fr) clamp(270px, 46%, 350px);
+        grid-template-rows: auto auto auto auto auto;
+        align-items: start;
+        column-gap: 16px;
+    }
+    .inspecting header { grid-column: 1/-1; margin-bottom: 6px }
+    .inspecting section { min-width: 0; min-height: 0; margin: 0 }
+    .inspecting #hint, .inspecting #time { display: none }
+    .inspecting .screen {
+        width: min(100%, (100dvh - 218px) * 16 / 9);
+        justify-self: center;
+    }
+    .inspecting .actions { display: none }
+    .inspecting #cursor { order: unset; flex: 1 }
+    .inspecting #timeline { margin: 7px 0; height: 36px }
+    #inspector { display: contents }
+    .event-options, .event-nav { grid-column: 1 }
+    .event-head { grid-column: 2; grid-row: 2; margin: 0 0 0 6px }
+    .event-readout {
+        grid-column: 2;
+        grid-row: 2/6;
+        margin-top: 44px;
+        padding: 10px 12px;
+        background: #181b37;
+        border: 1px solid var(--line);
+        border-radius: 10px;
+        max-height: calc(100dvh - 112px);
+        overflow-y: auto;
+    }
+    #eventNotice { margin: 0 0 6px }
+}
+@media (max-height: 380px) and (orientation: landscape) {
+    .event-head { display: none }
+    .inspecting #events use:first-child { display: none }
+    .inspecting #events use:last-child { display: inline }
+    .event-readout { margin-top: 0; max-height: calc(100dvh - 68px) }
+    .inspecting .screen { width: min(100%, (100dvh - 190px) * 16 / 9) }
+    .inspecting #timeline { margin: 5px 0; height: 32px }
+    .inspecting #timeline button, #inspector button, #filter { min-height: 36px; height: 36px }
+    #sweep { max-width: 210px }
+    #facts { gap: 2px 4px }
+}
+@media (max-width: 560px) and (orientation: landscape) {
+    main.inspecting { grid-template-columns: minmax(0, 1fr) 50%; column-gap: 12px }
+    .event-nav svg { display: none }
+    #inspector button, #filter { padding-inline: 4px; font-size: 12px }
+    #facts dd, #stepNumber { font-size: 11px }
+}

@@ -132,6 +132,34 @@ Swap and save again to keep both. **Open** accepts the same JSON as
 `target/play --resume`. A failed import keeps your flights. Restarting,
 opening a valid file or reloading the page clears both old slots.
 
+### Inspect a flight in the browser
+
+Open **Events** with the pulse button or **E**. Choose **Any event**,
+turn on **Auto-pause**, then close the panel and choose **Play**.
+Leave the controls alone. The first stop shows tick 54 and its result
+at boundary 55. Resume to reach the thorn at boundary 144.
+
+The list shows contacts and responses in game order. For the first
+contact, the two diagrams show a close-up at the start and projected
+end of the sensor sweep. The mint box is the firefly. The other box
+is a thorn or a light. Positions give the top-left corner in pixels.
+The projection can include a light the game removed. Boxes can also
+cross between the two pictures.
+
+Use **Previous** and **Next**, or **[** and **]**, to visit matching
+steps in the active recording. A jump selects the boundary after that
+step. A missing match leaves the flight alone. Drag the timeline to
+inspect a quiet step. Boundary zero has no previous step.
+
+The filter affects navigation and automatic stops. It never hides part
+of a tick. Close the panel with **E**, **Escape** or the close button
+to reach all playback controls on a small screen. The dot on **Events**
+means automatic stops are still on. They apply to play, replay and the
+demo. Changing the filter or turning off automatic stops leaves both
+recordings intact.
+
+### Rebuild after a course change
+
 After changing the course, rerun both build commands. The demo may no
 longer finish. Update `game.demo` to fit your rules. The default output
 can replace a previous marked build. Keep hand edits elsewhere. To write

@@ -42,7 +42,7 @@ def fit(page):
         const root = document.documentElement
         const issues = []
         if (root.scrollWidth > innerWidth || root.scrollHeight > innerHeight + 1) issues.push("scroll")
-        for (const el of document.querySelectorAll("button,canvas,input")) {
+        for (const el of document.querySelectorAll("button,canvas,input,select")) {
             if (!el.offsetWidth) continue
             const r = el.getBoundingClientRect()
             if (r.x < 0 || r.y < 0 || r.right > innerWidth || r.bottom > innerHeight + 1 ||
@@ -254,6 +254,168 @@ def touch(page):
     page.context.close()
 
 
+def inspect_flight(page):
+    press = page.keyboard.press
+    box = page.locator
+    press("e")
+    expect(box("#eventHelp")).to_contain_text("Auto-pause")
+    expect(box("#prevEvent")).to_be_disabled()
+    expect(box("#nextEvent")).to_be_disabled()
+    box("#stopOnHit").click()
+    box("#primary").click()
+    expect(box("#events")).to_have_attribute("aria-expanded", "false")
+    ticks(page, 54)
+    page.evaluate("elapse(75000000)")
+    expect(box("#time")).to_have_text("Tick 55 / 55")
+    expect(box("#stepNumber")).to_have_text("Tick 54 → 55")
+    expect(box("#sequence li")).to_have_text(["Contact · light 1", "Pickup"])
+    expect(box("#facts")).to_contain_text("(75, 102) → (73, 102)")
+    expect(box("#sweep")).to_be_visible()
+    # Right at the live end must not lose the remaining 3.5 ticks.
+    press("ArrowRight")
+    press("p")
+    page.evaluate("elapse(0); elapse(8333333)")
+    press("p")
+    expect(box("#time")).to_have_text("Tick 58 / 58")
+    press("p")
+    page.evaluate("elapse(0); elapse(1)")
+    press("p")
+    expect(box("#time")).to_have_text("Tick 59 / 59")
+    press("p")
+    ticks(page, 90)
+    expect(box("#time")).to_have_text("Tick 144 / 144")
+    expect(box("#sequence li")).to_have_text(["Contact · thorn 4", "Loss"])
+    expect(box("#facts")).to_contain_text("(74, 100) → (72, 100)")
+    expect(box("#outcome")).to_have_text("Thorn hit")
+    # A different filter cannot change the selected step or recording.
+    box("#filter").select_option("thorn")
+    box("#prevEvent").click()
+    expect(box("#eventNotice")).to_contain_text("No earlier match")
+    expect(box("#time")).to_have_text("Tick 144 / 144")
+    box("#filter").select_option("any")
+    box("#prevEvent").click()
+    expect(box("#outcome")).to_have_text("Light caught")
+    expect(box("#time")).to_have_text("Tick 55 / 144")
+    press("]")
+    expect(box("#time")).to_have_text("Tick 144 / 144")
+    press("[")
+    press("ArrowLeft")
+    expect(box("#stepNumber")).to_have_text("Tick 53 → 54")
+    expect(box("#sweep")).to_be_hidden()
+    expect(box("#sequence")).to_be_hidden()
+    press("ArrowRight")
+    expect(box("#outcome")).to_have_text("Light caught")
+    press("Escape")
+    expect(box("#events")).to_be_focused()
+    assert save(page) == "." * 144
+
+    # Follow recorded inputs and pause again at a terminal match.
+    box("#watch").click()
+    ticks(page, 100)
+    expect(box("#outcome")).to_have_text("Thorn hit")
+    box("#watch").click()
+    ticks(page, 54)
+    page.evaluate("elapse(75000000)")
+    box("#watch").click()
+    page.evaluate("elapse(0)")
+    press("e")
+    expect(box("#time")).to_have_text("Tick 58 / 144")
+    box("#prevEvent").click()
+    press("p")
+    press("w")
+    ticks(page, 2)
+    press("e")
+    expect(box("#time")).to_have_text("Tick 57 / 57")
+    assert save(page) == "." * 55 + "U."
+    press("x")
+    expect(box("#time")).to_have_text("Tick 55 / 144")
+    expect(box("#outcome")).to_have_text("Light caught")
+    box("#nextEvent").click()
+    expect(box("#outcome")).to_have_text("Thorn hit")
+    press("x")
+    expect(box("#time")).to_have_text("Tick 57 / 57")
+    expect(box("#outcome")).to_have_text("Free flight")
+    expect(box("#sweep")).to_be_hidden()
+    assert save(page) == "." * 55 + "U."
+    press("x")
+    assert save(page) == "." * 144
+    box("#help").click()
+    press("[")
+    expect(box("#time")).to_have_text("Tick 144 / 144")
+    box("#closeGuide").click()
+    upload(page, b'{"firefly":1,"inputs":"?"}')
+    box("#replace").click()
+    expect(box("#message")).to_contain_text("Invalid")
+    expect(box("#outcome")).to_have_text("Thorn hit")
+    upload(page, b'{"firefly":1,"inputs":"B"}')
+    box("#replace").click()
+    expect(box("#facts")).to_contain_text("Up + Down")
+    expect(box("#stepNumber")).to_have_text("Tick 0 → 1")
+    press("ArrowLeft")
+    expect(box("#eventHelp")).to_contain_text("At the start")
+    box("#nextEvent").click()
+    expect(box("#eventNotice")).to_contain_text("No later match")
+    expect(box("#time")).to_have_text("Tick 0 / 1")
+    page.context.close()
+
+
+def event_layout(page):
+    page.locator("#events").tap()
+    page.locator("#stopOnHit").tap()
+    page.locator("#primary").tap()
+    ticks(page, 54)
+    page.keyboard.down("w")
+    ticks(page, 6)
+    expect(page.locator("#outcome")).to_have_text("Light caught")
+    page.locator("#primary").tap()
+    ticks(page, 100)
+    page.keyboard.up("w")
+    assert save(page) == "." * 54 + "U" + "." * 89
+    for width, height in [(320, 568), (390, 844), (540, 720), (480, 320), (568, 320), (740, 360),
+                          (844, 390), (768, 1024), (1024, 768), (1280, 720), (1440, 900)]:
+        page.set_viewport_size({"width": width, "height": height})
+        page.locator("#prevEvent").tap()
+        expect(page.locator("#outcome")).to_have_text("Light caught")
+        page.locator("#nextEvent").tap()
+        expect(page.locator("#outcome")).to_have_text("Thorn hit")
+        # A narrow portrait can scroll from the game to the report.
+        if (width, height) in [(320, 568), (540, 720)]:
+            page.locator("#facts").scroll_into_view_if_needed()
+            expect(page.locator("#facts")).to_be_in_viewport(ratio=1)
+            page.locator("#events").scroll_into_view_if_needed()
+            expect(page.locator("#events")).to_be_in_viewport(ratio=1)
+            assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+        else:
+            fit(page)
+    page.locator("#stopOnHit").tap()
+    page.locator("#watch").tap()
+    ticks(page, 144)
+    expect(page.locator("#time")).to_have_text("Tick 144 / 144")
+    expect(page.locator("#events")).to_have_attribute("aria-expanded", "false")
+    page.context.close()
+
+
+def event_rates(page):
+    page.locator("#events").click()
+    page.locator("#filter").select_option("win")
+    page.locator("#stopOnHit").click()
+    for hz in (15, 30, 60, 144):
+        page.locator("#watch").click()
+        page.evaluate("""hz => {
+            elapse(0)
+            for (let i = 1; i <= 20*hz; ++i)
+                elapse(Math.round(i*1e9/hz) - Math.round((i-1)*1e9/hz))
+        }""", hz)
+        expect(page.locator("#time")).to_have_text("Tick 1200 / 1200")
+        expect(page.locator("#outcome")).to_have_text("Daybreak")
+        expect(page.locator("#stepNumber")).to_have_text("Tick 1199 → 1200")
+        expect(page.locator("#sequence li")).to_have_text(["Win"])
+        expect(page.locator("#sweep")).to_be_hidden()
+        expect(page.locator("#facts")).to_contain_text("12 / 12")
+        assert len(save(page)) == 1200
+    page.context.close()
+
+
 def realtime(page):
     page.locator("#primary").click()
     expect(page.locator("#primary")).to_have_text("Rewind", timeout=9000)
@@ -265,11 +427,14 @@ if __name__ == "__main__":
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        inspect_flight(load(browser, errors))
+        event_layout(load(browser, errors, 390, 844, touch=True))
+        event_rates(load(browser, errors))
         short_replay(load(browser, errors))
         retry(load(browser, errors))
         demo(load(browser, errors))
         touch(load(browser, errors, 390, 844, touch=True))
         realtime(load(browser, errors, controlled=False))
         assert not errors, errors
-        print("Offline flights, branching, file recovery, controls, touch and layout passed in Chrome", browser.version)
+        print("Offline flights, events, branching, file recovery, controls, touch and layout passed in Chrome", browser.version)
         browser.close()

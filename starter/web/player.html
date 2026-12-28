@@ -16,6 +16,7 @@
     <symbol id="mute" viewBox="0 0 24 24"><path d="M3 9h4l5-5v16l-5-5H3ZM16 9l6 6m0-6-6 6"/></symbol>
     <symbol id="question" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.5 2.6Q12 12.5 12 14m0 3h.01"/></symbol>
     <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M6 4v16l14-8z"/></symbol>
+    <symbol id="signal" viewBox="0 0 24 24"><path d="M2 12h5l3-9 4 18 3-9h5"/></symbol>
     <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="4"/></symbol>
     <symbol id="replay" viewBox="0 0 24 24"><path d="M3 4v6h6M3.3 10a9 9 0 1 1 1 7"/></symbol>
     <symbol id="film" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="3"/><path fill="currentColor" d="M10 9v6l5-3z"/></symbol>
@@ -45,6 +46,7 @@
                 </g>
             </svg>
         </h1>
+        <button id="events" aria-label="Flight events" aria-expanded="false" aria-controls="inspector" title="Flight events (E)"><svg><use href="#signal"/><use href="#close"/></svg><span>Events</span></button>
         <button id="open" aria-label="Open flight" title="Open a flight"><svg><use href="#folder"/></svg><span>Open</span></button>
         <input id="file" type="file" accept=".json,application/json" hidden>
         <button id="save" aria-label="Save flight" title="Save the active flight"><svg><use href="#download"/></svg><span>Save</span></button>
@@ -81,6 +83,44 @@
         <p id="hint"></p>
         <p class="sr" id="status" role="status"></p>
     </section>
+    <aside id="inspector" aria-labelledby="eventTitle" hidden>
+        <div class="event-head">
+            <h2 id="eventTitle">Flight events</h2>
+            <button id="closeEvents" aria-label="Close events" title="Close events (Esc)"><svg><use href="#close"/></svg></button>
+        </div>
+        <div class="event-options">
+            <select id="filter" aria-label="Event filter">
+                <option value="any">Any event</option>
+                <option value="contact">Contact</option>
+                <option value="light">Light</option>
+                <option value="thorn">Thorn</option>
+                <option value="pickup">Pickup</option>
+                <option value="loss">Loss</option>
+                <option value="win">Win</option>
+            </select>
+            <button id="stopOnHit" aria-pressed="false" title="Pause after each matching event">Auto-pause</button>
+        </div>
+        <div class="event-nav">
+            <button id="prevEvent" title="Previous match ([)" aria-label="Previous event"><svg><use href="#before"/></svg>Previous</button>
+            <button id="nextEvent" title="Next match (])" aria-label="Next event">Next<svg class="flip"><use href="#before"/></svg></button>
+        </div>
+        <div class="event-readout" aria-live="polite" aria-atomic="true">
+            <p id="eventNotice" hidden></p>
+            <p id="eventHelp"></p>
+            <div id="eventDetails" hidden>
+                <div class="tick-head">
+                    <strong id="outcome"></strong>
+                    <span id="stepNumber"></span>
+                </div>
+                <ol id="sequence" aria-label="Events in order"></ol>
+                <figure id="sweep">
+                    <canvas id="boxesDiagram" width="600" height="168" role="img"></canvas>
+                    <figcaption><span>Start</span><span>Projected end</span></figcaption>
+                </figure>
+                <dl id="facts"></dl>
+            </div>
+        </div>
+    </aside>
 </main>
 <p id="message" role="alert">Starting Firefly…</p>
 <dialog id="guide" aria-labelledby="guideTitle">
@@ -92,10 +132,13 @@
         <dt>P</dt><dd>Pause or fly from here.</dd>
         <dt>Z</dt><dd>Rewind one second.</dd>
         <dt>← &nbsp; →</dt><dd>Step back or follow a recorded tick.</dd>
+        <dt>E</dt><dd>Pause and inspect the last completed tick. Escape closes the panel.</dd>
+        <dt>[ &nbsp; ]</dt><dd>Go to the previous or next matching event.</dd>
         <dt>H</dt><dd>Show collision boxes.</dd>
         <dt>X</dt><dd>Swap flights.</dd>
         <dt>R</dt><dd>Start a new flight.</dd>
     </dl>
+    <p>Open Events and turn on Auto-pause to stop after the selected event in play or replay. The two close-ups show the collision boxes at the start and projected end of the sweep. A collected light is removed before it moves.</p>
     <p>Pause and drag the timeline. The first changed input keeps the old flight in a second slot. A cyan ghost follows it. With both slots full, changing an input replaces the rest of the active flight, even after a swap.</p>
     <p>Save includes the active flight’s recorded future. Swap and save again to keep both. Opening a flight or restarting clears both slots.</p>
     <small>Firefly &nbsp;·&nbsp; Made with Framewake</small>
