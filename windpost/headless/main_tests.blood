@@ -28,6 +28,33 @@ test "compare stops at the end of a short shared tape and includes its last boun
     }
 }
 
+test "explanations use the supplied inputs and rules and stop at the last played tick" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/m", command(["generate", "42"])?)?
+        std.sys.Fs.write("/k", command(["demo"])?)?
+        std.sys.Fs.write("/fall", command(["route", "/m", "/k"])?)?
+        std.sys.Fs.write("/jump", command(["tune", "/fall", "grace", "5"])?)?
+        let missed = command(["explain", "/fall", "51"])?
+        assert missed == command(["explain", "/m", "51"])?
+        assert missed == command(["explain", "/m", "51", "/k"])?
+        let .Ok(miss) = try missed.into_str() else { assert false; return }
+        assert miss.contains(r#""support":"unsupported","jump":"none""#)
+        let taken = command(["explain", "/jump", "51"])?
+        let .Ok(jump) = try taken.into_str() else { assert false; return }
+        assert jump.contains(r#""support":"grace","jump":"press""#)
+        assert jump.contains(r#""after":{"boundary":52"#)
+        assert command(["explain", "/fall", "59"])?.len() > 0
+        assert (try command(["explain", "/fall", "60"])) is .Err(_)
+        assert (try command(["explain", "/jump", "51", "/k"])) is .Err(_)
+        assert (try command(["explain", "/m", "0", "/missing"])) is .Err(_)
+        std.sys.write_text("/k", "4")?
+        assert command(["explain", "/m", "0", "/k"])? != command(["explain", "/m", "0"])?
+        assert (try command(["explain", "/m", "1", "/k"])) is .Err(_)
+        std.sys.write_text("/k", "")?
+        assert (try command(["explain", "/m", "0", "/k"])) is .Err(_)
+    }
+}
+
 test "exported PNG pixels match a selected pose on a custom tape" {
     provide { std.sys.MemFs } {
         std.sys.Fs.write("/map", command(["generate", "42"])?)?

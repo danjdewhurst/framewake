@@ -65,21 +65,23 @@ priv fn bundled(bytes: [u8]) -> bool {
 
 priv struct Source {
     run: windpost.Run
+    tape: Vec<framewake.Buttons>
     bundled: bool
 }
 
 // Explicit input files require standalone maps. Otherwise inspect the magic
 // in the same bounded read that supplies the bytes for validation.
-priv fn source(path: str, explicit: Option<Vec<framewake.Buttons>>) -> Source needs { std.sys.Fs } fails { Problem } {
+priv fn source(path: str, move explicit: Option<Vec<framewake.Buttons>>) -> Source needs { std.sys.Fs } fails { Problem } {
     if explicit is .Some(tape) {
-        return Source { run: replay(load(path)?, tape, path)?, bundled: false }
+        return Source { run: replay(load(path)?, tape, path)?, tape: move tape, bundled: false }
     }
     let bytes = read(path, windpost.ROUTE_LIMIT)?
     if bundled(bytes) {
         let route = decode_route(bytes, path)?
-        return Source { run: move route.run, bundled: true }
+        return Source { run: move route.run, tape: move route.tape, bundled: true }
     }
-    Source { run: replay(decode_map(bytes, path)?, windpost.demo(), path)?, bundled: false }
+    let tape = windpost.demo()
+    Source { run: replay(decode_map(bytes, path)?, tape, path)?, tape: move tape, bundled: false }
 }
 
 priv fn pack(run: windpost.Run, tape: [framewake.Buttons]) -> Vec<u8> fails { Problem } {
@@ -281,8 +283,10 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
   post input ROUTE TICK MASK ...
   post take ROUTE BOUNDARY HELD
   post inspect MAP BOUNDARY [INPUTS]
+  post explain MAP TICK [INPUTS]
   post frame MAP BOUNDARY [INPUTS]
   post inspect ROUTE BOUNDARY
+  post explain ROUTE TICK
   post frame ROUTE BOUNDARY
   post sound INDEX
   post compare ORIGINAL TRIAL [INPUTS [TRIAL_INPUTS]]
@@ -291,6 +295,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
 Tune each rule at most once: speed 1-16, gravity 1-16, jump_speed 1-32,
 grace 0-120, buffer 0-120. Routes contain their own inputs and rules.
 Paint, input and take write a complete route when given one.
+Explain reports one played tick as JSON, from boundary TICK to TICK+1.
 Run without arguments to check a repair. Redirect maps, routes, recordings,
 PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
 2 for right and 4 for jump. In HELD the jump bit means the button is down.
@@ -326,16 +331,23 @@ PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
     if args.len() >= 2 && args[0] == "input" { return change_inputs(args[1], args[2..])? }
     if (args.len() == 4 || args.len() == 5) && args[0] == "take" { return take(args)? }
     if args.len() >= 3 && args.len() <= 5 && args[0] == "compare" {
-        let tape = optional_inputs(args[3..])?
-        let a = source(args[1], tape)?
+        let a = source(args[1], optional_inputs(args[3..])?)?
+        // A single input file supplies both runs. Read it only once.
         let b = if args.len() == 5 { source(args[2], .Some(inputs(args[4])?))? }
-                else { source(args[2], tape)? }
+                else if args.len() == 4 { source(args[2], .Some(move a.tape))? }
+                else { source(args[2], .None)? }
         if a.bundled != b.bundled { fail Problem { message: "compare requires two maps or two routes" } }
         return std.bytes.of_str("${compare(a.run, b.run)}\n")
     }
-    if (args.len() == 3 || args.len() == 4) && (args[0] == "inspect" || args[0] == "frame") {
-        let tape = optional_inputs(args[3..])?
-        let a = source(args[1], tape)?
+    if (args.len() == 3 || args.len() == 4) &&
+       (args[0] == "inspect" || args[0] == "frame" || args[0] == "explain") {
+        let a = source(args[1], optional_inputs(args[3..])?)?
+        if args[0] == "explain" {
+            let tick = number(args[2], "tick")?
+            let .Some(report) = a.run.explain(a.tape, tick)
+                else { fail Problem { message: "no played tick $tick" } }
+            return std.bytes.of_str("$report\n")
+        }
         let boundary = number(args[2], "boundary")?
         if args[0] == "frame" { return frame(a.run, boundary)? }
         return std.bytes.of_str("${inspect(a.run, boundary)?}\n")

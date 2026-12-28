@@ -85,12 +85,21 @@ rules. In the same shell, increase jump grace from three ticks to five.
 target/post route "$route/original.fwtm" "$route/route.keys" > "${route:?}/fall.fwpr"
 target/post tune "$route/fall.fwpr" grace 5 > "${route:?}/grace.fwpr"
 target/post compare "$route/fall.fwpr" "$route/grace.fwpr"
+target/post explain "$route/fall.fwpr" 51
+target/post explain "$route/grace.fwpr" 51
 target/post inspect "$route/grace.fwpr" 52
 ```
 
 Only the grace setting changes. The grace counters first differ at
-boundary 47. The press at tick 51 now works. The original stops at
-boundary 60 and the trial delivers all six stamps at 583.
+boundary 47. At tick 51 the original has no support. The press enters
+the buffer. The trial has one grace tick left and jumps immediately.
+The original stops at boundary 60 and the trial delivers all six stamps
+at 583.
+
+Use `explain MAP TICK [INPUTS]` or `explain ROUTE TICK` to see the input,
+contacts, jump decision and resolved movement as JSON. Tick 59 explains
+the fall. There is a pose to inspect at boundary 60, but no tick 60 to
+explain on that run. See the [movement trace guide](../docs/movement.md).
 
 The [route guide](route.md) shows how to change terrain or inputs in a
 complete route. The Linux player accepts `--route FILE` and writes the

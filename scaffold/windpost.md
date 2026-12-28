@@ -46,11 +46,15 @@ the courier five ticks of grace after walking off a ledge.
 target/post route "$route/original.fwtm" "$route/demo.keys" > "${route:?}/fall.fwpr"
 target/post tune "$route/fall.fwpr" grace 5 > "${route:?}/jump.fwpr"
 target/post compare "$route/fall.fwpr" "$route/jump.fwpr"
+target/post explain "$route/fall.fwpr" 51
+target/post explain "$route/jump.fwpr" 51
 target/post inspect "$route/jump.fwpr" 52
 ```
 
-The grace counters differ at boundary 47. At boundary 52 the courier
-has jumped. The same 583 inputs now deliver all six stamps. Use the
+The grace counters differ at boundary 47. Read `support` and `jump`
+in each tick report. One tick of grace remains in the trial at tick 51,
+so the controller accepts the press. At boundary 52 the courier has
+jumped. The same 583 inputs now deliver all six stamps. Use the
 fall route again to undo the rule change. See `windpost/route.md` for
 the other rules and the file format.
 

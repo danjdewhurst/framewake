@@ -18,6 +18,7 @@ engine/contacts.blood vendor/engine/contacts.blood
 engine/controller.blood vendor/engine/controller.blood
 engine/grid.blood vendor/engine/grid.blood
 engine/math.blood vendor/engine/math.blood
+engine/movement_report.blood vendor/engine/movement_report.blood
 engine/package.blood vendor/engine/package.blood
 engine/platform.blood vendor/engine/platform.blood
 engine/random.blood vendor/engine/random.blood
