@@ -168,6 +168,24 @@ runs at boundary 38. For the file formats see [Recordings](recordings.md)
 and [Edits](edits.md). Their build instructions refer to the source tree.
 Here, use `./wake` and the supplied `harbour.json`.
 
+## Export the sound of a replay
+
+These commands need no sound device. Choose a new directory to keep the
+WAV files separate from previous exports.
+
+```sh
+effects=$(mktemp -d)
+./wake audio harbour.json > "${effects:?}/crossing.wav"
+./post audio grace.fwpr > "${effects:?}/delivery.wav"
+./firefly --audio climb.json > "${effects:?}/flight.wav"
+printf 'Saved effects in %s\n' "$effects"
+```
+
+Each file contains stereo 16-bit PCM at 48 kHz. A tick lasts 800 stereo
+frames. The commands include silent ticks and let the last effect finish.
+Crossing appends half a second of audio even for an empty recording.
+Firefly and Windpost require at least one played tick.
+
 ## Tidewatch
 
 Run `./tidewatch-player`. Collect three lanterns and reach the green lighthouse.

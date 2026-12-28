@@ -99,3 +99,14 @@ test "mono export accepts odd sample counts and preserves signed PCM" {
     let .Some(decoded) = decode_wav(bytes, 5) else { assert false; return }
     assert decoded == samples
 }
+
+test "streamed stereo headers match the complete encoder and guard RIFF size" {
+    let samples: Vec<i16> = [-1, 1, 2, 3]
+    let .Some(wav) = stereo_wav(samples) else { assert false; return }
+    let .Some(header) = stereo_wav_header(2) else { assert false; return }
+    assert header.view_of() == wav[..44]
+    assert stereo_wav_header(0) is .None
+    assert stereo_wav_header(1_073_741_814).is_some()
+    assert stereo_wav_header(1_073_741_815) is .None
+    assert stereo_wav_header(std.u64.MAX) is .None
+}

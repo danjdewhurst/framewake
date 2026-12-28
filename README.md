@@ -196,6 +196,8 @@ The [renderer](draw/raster.blood) paints the 480×270 frame at boundary 38. It c
 
 The [mixer](sound/lib.blood) accepts mono signed 16-bit clips at 48 kHz and produces stereo samples. [WAV import](sound/wav.blood) accepts PCM with a 16-byte format chunk. Each voice has a generation-checked handle, gain and pan. The example mixes 800 stereo frames per simulation tick, followed by half a second for the last effect. Use `mixer.playing()` to check whether any voices still have samples to mix. Audio already queued on a device can continue after it returns false. Rendering, sound and encoding run outside the simulation.
 
+The current source also exports the effects from a saved recording. Use [`wake audio`](docs/recordings.md#export-sound-effects) for Crossing, [`post audio`](windpost/README.md#save-a-frame-or-sound) for Windpost or [`--audio`](starter/README.md#save-and-inspect-a-flight) for Firefly. These commands run offline without a sound device.
+
 ## Rewind a flight
 
 Run `blood run flight.rewind.main --release`. The [rewind example](example/rewind.blood) returns to the moment before the turn and flies the same route. On an independent branch, it delays the turn by 15 ticks.
@@ -235,6 +237,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Navigation](docs/grid.md) | Find a shortest step for each actor towards a shared target on a grid. Wall edits invalidate old routes. |
 | [Sprite sheets](docs/sheets.md) | Select a frame by tick. Loop a sequence or hold its final frame. Clip, flip and blend it through the camera. |
 | [Bitmap labels](docs/labels.md) | Measure and paint a line of 5 × 7 text with clipping, scaling and alpha blending. |
+| [Sound effects](docs/cues.md) | Schedule effects by tick, mix stereo audio in blocks and report missed starts. |
 | [Desktop host](desktop/README.md) | Open an SDL2 window on Linux, read keyboard and focus changes, present RGBA pixels and queue stereo sound. |
 | [Schedule](engine/schedule.blood) | Applies velocity changes before movement. A late change or stale handle rejects the whole batch for that tick. |
 | [Checkpoints](engine/checkpoint.blood) | Copies allocation state and entity data. Compares slots in stable order, independent of packed rows. |

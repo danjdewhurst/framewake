@@ -63,6 +63,33 @@ const fall = JSON.parse(readFileSync(pkg + "/fall.json"))
 // The unused buttons after the fall must survive the rule edit too.
 assert.deepEqual(fall, {...harbour, rules: {...harbour.rules, grace: 0}})
 
+// Each of these terminal effects plays alone. Compare both channels to
+// the entire browser clip, including its tail after the last input.
+function checkAudio(tool, file, tick, clip, tailTicks = 0) {
+    const mode = tool === "firefly" ? "--audio" : "audio"
+    const result = spawnSync("./" + tool, [mode, file], {cwd: pkg, timeout: 15000})
+    assert.equal(result.status, 0, result.stderr?.toString())
+    const wav = result.stdout
+    const start = tick * 800
+    const frames = Math.max((tick + 1 + tailTicks) * 800, start + clip.length)
+    assert.equal(wav.length, 44 + 4 * frames)
+    assert.equal(wav.toString("ascii", 0, 4), "RIFF")
+    assert.equal(wav.readUInt32LE(4), wav.length - 8)
+    assert.equal(wav.toString("ascii", 8, 16), "WAVEfmt ")
+    assert.equal(wav.readUInt16LE(20), 1)
+    assert.equal(wav.readUInt16LE(22), 2)
+    assert.equal(wav.readUInt32LE(24), 48000)
+    assert.equal(wav.readUInt16LE(34), 16)
+    assert.equal(wav.toString("ascii", 36, 40), "data")
+    assert.equal(wav.readUInt32LE(40), 4 * frames)
+    assert(clip.some(Boolean))
+    for (let i = start; i < frames; i++) {
+        const expected = (clip[i - start] ?? 0) * 32768
+        assert.equal(wav.readInt16LE(44 + 4*i), expected, file + " left frame " + i)
+        assert.equal(wav.readInt16LE(46 + 4*i), expected, file + " right frame " + i)
+    }
+}
+
 function checkExplanations(tool, file, explain, walk, jump, end, outcome, repaired) {
     function native(tick) {
         return spawnSync("./" + tool, ["explain", file, String(tick)],
@@ -112,6 +139,7 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         assert.equal(game.rules(0).grace, 3)
         assert.deepEqual(game.rules(1), {...game.rules(0), grace: 5})
         assert.equal(game.state(1, 583).collected, 63)
+        checkAudio("post", "original.fwpr", 59, game.sound(2))
         checkExplanations("post", "original.fwpr", tick => game.explain(0, tick),
                           46, 51, 60, "Status.Fell", false)
         checkExplanations("post", "grace.fwpr", tick => game.explain(1, tick),
@@ -136,6 +164,7 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         assert.equal(game.state().status, "won")
         assert(game.open(glide))
         assert.deepEqual(game.state(), {tick: 144, end: 144, score: 1, status: "lost", spare: false, x: 64, y: 104})
+        checkAudio("firefly", "glide.json", 143, game.sound(1))
 
         // Take the demo's first upward step. An input after the loss must
         // be rejected without replacing either flight.
@@ -157,6 +186,7 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost"]
         assert.deepEqual(engine.demo(), harbour)
         if (name === "crossing") assert.deepEqual(JSON.parse(data("recording")), harbour)
         const missed = engine.run(fall), rescued = engine.run(harbour)
+        checkAudio("wake", "fall.json", 38, engine.sound(2), 30)
         checkExplanations("wake", "fall.json", tick => engine.explain(missed, tick),
                           27, 29, 39, "Outcome.Fell", false)
         checkExplanations("wake", "harbour.json", tick => engine.explain(rescued, tick),

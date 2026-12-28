@@ -84,8 +84,21 @@ pub fn stereo_wav(samples: [i16]) -> Option<Vec<u8>> {
 
 priv fn pcm_wav(samples: [i16], channels: u16) -> Option<Vec<u8>> {
     if samples.len() == 0 || samples.len() % channels.to_u64() != 0 || samples.len() > 0x3fffffff { return .None }
-    let bytes = samples.len() * 2
-    let out = std.bytes.Bytes.with_capacity(bytes + 44)
+    let out = std.bytes.Bytes.with_capacity(samples.len() * 2 + 44)
+    header(mut out, samples.len() * 2, channels)
+    for sample in samples { out.push_u16_le(sample.to_u16()) }
+    .Some(out.into_vec())
+}
+
+/// Write this header first, followed by exactly frames pairs of little-endian i16.
+pub fn stereo_wav_header(frames: u64) -> Option<Vec<u8>> {
+    if frames == 0 || frames > (0xffffffffu64 - 36) / 4 { return .None }
+    let out = std.bytes.Bytes.with_capacity(44)
+    header(mut out, frames * 4, 2)
+    .Some(out.into_vec())
+}
+
+priv fn header(mut out: std.bytes.Bytes, bytes: u64, channels: u16) {
     out.push_str("RIFF")
     out.push_u32_le((bytes + 36).to_u32())
     out.push_str("WAVEfmt ")
@@ -98,6 +111,4 @@ priv fn pcm_wav(samples: [i16], channels: u16) -> Option<Vec<u8>> {
     out.push_u16_le(16)
     out.push_str("data")
     out.push_u32_le(bytes.to_u32())
-    for sample in samples { out.push_u16_le(sample.to_u16()) }
-    .Some(out.into_vec())
 }

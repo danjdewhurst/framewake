@@ -31,6 +31,7 @@ engine/tile_history.blood vendor/engine/tile_history.blood
 engine/tiles.blood vendor/engine/tiles.blood
 engine/timeline.blood vendor/engine/timeline.blood
 engine/world.blood vendor/engine/world.blood
+sound/cues.blood vendor/sound/cues.blood
 sound/lib.blood vendor/sound/lib.blood
 sound/package.blood vendor/sound/package.blood
 sound/wav.blood vendor/sound/wav.blood
@@ -50,6 +51,7 @@ starter/play/package.blood play/package.blood
 starter/play/play_tests.blood play/play_tests.blood
 starter/play/window.blood play/window.blood
 starter/scene/actors.blood scene/actors.blood
+starter/scene/audio.blood scene/audio.blood
 starter/scene/effects.blood scene/effects.blood
 starter/scene/forest.blood scene/forest.blood
 starter/scene/hud.blood scene/hud.blood

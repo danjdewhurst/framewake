@@ -71,3 +71,43 @@ test "the effects contain distinct finite pulses and start and end at silence" {
         assert positive && negative
     }
 }
+
+// The supplied course spaces these cues far enough apart to compare each
+// mono effect directly with both channels, including all intervening silence.
+priv fn place(mut stereo: [i16], tick: u64, clip: [i16]) {
+    for i in 0..clip.len() {
+        let at = 2 * (tick * 800 + i)
+        stereo[at] = clip[i]
+        stereo[at + 1] = clip[i]
+    }
+}
+
+test "audio spans silent ticks and keeps a pickup tail beyond the recording" {
+    let .Some(s) = game.Session.new() else { assert false; return }
+    assert replay_audio(s) is .None
+    for _ in 0..54 { assert s.step(game.Input {}) }
+    assert replay_audio(s) == .Some(Vec.filled<i16>(2 * 54 * 800, 0))
+    assert s.step(game.Input {})
+    let bank = clips()
+    let expected = Vec.filled<i16>(2 * (54 * 800 + 9600), 0)
+    place(mut expected, 54, bank[0])
+    assert replay_audio(s) == .Some(expected)
+    for _ in 55..144 { assert s.step(game.Input {}) }
+    assert s.seek(20)
+    let loss = Vec.filled<i16>(2 * (143 * 800 + 14000), 0)
+    place(mut loss, 54, bank[0])
+    place(mut loss, 143, bank[1])
+    assert replay_audio(s) == .Some(loss)
+    assert s.current().ticks() == 20 && s.end() == 144
+}
+
+test "demo audio plays all twelve pickups and the complete winning flutter" {
+    let .Some(s) = game.Session.demo() else { assert false; return }
+    let bank = clips()
+    let expected = Vec.filled<i16>(2 * (1199 * 800 + 26400), 0)
+    for tick in [54u64, 144, 279, 399, 514, 624, 724, 819, 909, 994, 1074, 1144] {
+        place(mut expected, tick, bank[0])
+    }
+    place(mut expected, 1199, bank[2])
+    assert replay_audio(s) == .Some(expected)
+}

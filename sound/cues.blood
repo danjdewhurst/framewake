@@ -1,0 +1,79 @@
+namespace sound
+
+pub const FRAMES_PER_TICK: u64 = 800
+
+@derive(Copy)
+priv struct Cue {
+    tick: u64 = 0
+    clip: u64 = 0
+    gain: u16 = 0
+    pan: i16 = 0
+}
+
+pub struct Cues {
+    priv mixer: Mixer
+    priv queue: Vec<Cue>
+    priv head: u64 = 0
+    priv count: u64 = 0
+    priv tick: u64
+    priv offset: u64 = 0
+}
+
+/// The first output frame corresponds to the start of tick.
+pub fn Cues.new(clips: [Vec<i16>], voices: u16, capacity: u16, tick: u64) -> Cues {
+    Cues { mixer: Mixer.new(clips, voices), queue: Vec.filled<Cue>(capacity.to_u64(), Cue {}), tick }
+}
+
+/// Append in nondecreasing tick order. A tick is late after its first frame.
+pub fn Cues.submit(mut c: Cues, tick: u64, clip: u64, gain: u16, pan: i16) -> bool {
+    let size = c.queue.len()
+    if c.count == size || tick < c.tick || (tick == c.tick && c.offset != 0) ||
+        !c.mixer.valid(clip, gain, pan) {
+        return false
+    }
+    let tail = c.head + c.count
+    if c.count != 0 && tick < c.queue[(tail - 1) % size].tick { return false }
+    c.queue[tail % size] = Cue { tick, clip, gain, pan }
+    c.count += 1
+    true
+}
+
+/// Overwrite stereo samples. Return the number of starts lost to unavailable
+/// voices. Reject odd lengths and blocks beyond the last tick before mixing.
+pub fn Cues.render(mut c: Cues, mut output: [i16]) -> Option<u64> {
+    if output.len() % 2 != 0 { return .None }
+    let frames = output.len() / 2
+    if frames == 0 { return .Some(0) }
+    // Check the last requested frame without multiplying an absolute tick.
+    if (c.offset + frames - 1) / FRAMES_PER_TICK > std.u64.MAX - c.tick { return .None }
+
+    let lost = 0u64
+    let at = 0u64
+    while at < frames {
+        while c.count != 0 && c.queue[c.head].tick == c.tick {
+            let cue = c.queue[c.head]
+            if c.mixer.play(cue.clip, cue.gain, cue.pan).is_none() { lost += 1 }
+            c.head = (c.head + 1) % c.queue.len()
+            c.count -= 1
+        }
+        let n = std.num.min(frames - at, FRAMES_PER_TICK - c.offset)
+        let _ = c.mixer.mix(mut output[at * 2..(at + n) * 2])
+        at += n
+        c.offset += n
+        // Leave offset at 800 after the final representable tick.
+        if c.offset == FRAMES_PER_TICK && c.tick != std.u64.MAX {
+            c.tick += 1
+            c.offset = 0
+        }
+    }
+    .Some(lost)
+}
+
+/// Discard pending and active effects. Keep voice generations and storage.
+pub fn Cues.reset(mut c: Cues, tick: u64) {
+    c.head = 0
+    c.count = 0
+    c.tick = tick
+    c.offset = 0
+    for v in mut c.mixer.voices { v.active = false }
+}

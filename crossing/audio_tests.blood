@@ -2,32 +2,70 @@ namespace crossing.audio
 
 // A transition on tick t starts at stereo frame 800*t, even for the last
 // transition. Each of these effects has room to finish before the next one.
-priv fn check_clip(pcm: [i16], tick: u64, effect: crossing.Effect) {
+priv fn check_clip(pcm: [u8], tick: u64, effect: crossing.Effect) {
     let clip = effect.samples()
-    let offset = tick * 1600
+    let offset = tick * 3200
     let audible = false
     for i in 0..clip.len() {
         audible = audible || clip[i] != 0
-        assert pcm[offset + 2*i] == clip[i] && pcm[offset + 2*i + 1] == clip[i]
+        assert std.bytes.load_u16_le(pcm, offset + 4*i) == clip[i].to_u16()
+        assert std.bytes.load_u16_le(pcm, offset + 4*i + 2) == clip[i].to_u16()
     }
     assert audible
 }
 
+priv fn track(grace: u32) -> Option<Vec<u8>> {
+    let doc = crossing.Document.demo()?
+    doc.rules.grace = grace
+    let run = doc.play()?
+    provide { std.sys.Stdio.Capture } {
+        let ok = write(run) ?? return .None
+        if !ok { return .None }
+        let wav = std.sys.Stdio.Capture.stdout_bytes()
+        assert std.bytes.load_u32_le(wav, 4).to_u64() == wav.len() - 8
+        assert std.bytes.load_u32_le(wav, 40).to_u64() == wav.len() - 44
+        return .Some(wav[44..].to_vec())
+    }
+}
+
 test "the first jump and beacon start on their ticks and the beacon rings out" {
     let .Some(pcm) = track(3) else { assert false; return }
-    assert pcm.len() == 296_800 * 2
-    for i in 0u64..29*1600 { assert pcm[i] == 0 }
+    assert pcm.len() == 296_800 * 4
+    for i in 0u64..29*3200 { assert pcm[i] == 0 }
     check_clip(pcm, 29, .Jump)
     check_clip(pcm, 49, .Land)
     check_clip(pcm, 340, .Beacon)
-    for i in (340u64*1600 + crossing.Effect.Beacon.samples().len()*2)..pcm.len() {
+    for i in (340u64*3200 + crossing.Effect.Beacon.samples().len()*4)..pcm.len() {
         assert pcm[i] == 0
     }
 }
 
 test "a missed jump stays silent until the splash on the final tick" {
     let .Some(pcm) = track(0) else { assert false; return }
-    assert pcm.len() == (39+30)*1600
-    for i in 0u64..38*1600 { assert pcm[i] == 0 }
+    assert pcm.len() == (39+30)*3200
+    for i in 0u64..38*3200 { assert pcm[i] == 0 }
     check_clip(pcm, 38, .Splash)
+}
+
+test "overlapping jumps and landings match the mixer through the last input and tail" {
+    let .Some(doc) = crossing.Document.demo() else { assert false; return }
+    doc.rules.jump_speed = 1
+    doc.rules.gravity = 64
+    doc.inputs = Vec.filled(11, framewake.Buttons { jump: true })
+    let .Some(run) = doc.play() else { assert false; return }
+    let clips: Vec<Vec<i16>> = [crossing.Effect.Jump.samples(), crossing.Effect.Land.samples()]
+    let mixer = sound.Mixer.new(clips, 16)
+    let block = Vec.filled<i16>(1600, 0)
+    provide { std.sys.Stdio.Capture } {
+        assert write(run)?
+        let wav = std.sys.Stdio.Capture.stdout_bytes()
+        assert wav.len() == 44 + 41*3200
+        for tick in 0u64..41 {
+            if tick < 11 { assert mixer.play(tick % 2, 256, 0).is_some() }
+            assert mixer.mix(mut block)
+            for i in 0..block.len() {
+                assert std.bytes.load_u16_le(wav, 44 + tick*3200 + i*2) == block[i].to_u16()
+            }
+        }
+    }
 }

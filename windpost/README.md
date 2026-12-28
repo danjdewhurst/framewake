@@ -157,6 +157,9 @@ the courier is still rising on the trial and falling on the original.
 target/post frame "$route/original.fwtm" 58 > "${route:?}/fall.png"
 target/post frame "$route/trial.fwtm" 58 "$route/route.keys" > "${route:?}/jump.png"
 target/post sound 0 > "${route:?}/jump.wav"
+target/post audio "$route/original.fwtm" > "${route:?}/fall.wav"
+target/post audio "$route/trial.fwtm" "$route/route.keys" > "${route:?}/delivery.wav"
+target/post audio "$route/grace.fwpr" > "${route:?}/grace.wav"
 ```
 
 | Before the repair | After the repair |
@@ -173,6 +176,16 @@ column and shows its Y coordinate. The terrain stays in place.
 `sound INDEX` writes a mono 48 kHz, 16-bit PCM WAV. Choose 0 for a jump,
 1 for a stamp, 2 for a fall, 3 for delivery or 4 for a tile edit. Blood
 [generates the effects](scene/effects.blood) locally.
+
+`audio MAP [INPUTS]` and `audio ROUTE` write a stereo 48 kHz, 16-bit PCM
+WAV offline without SDL. A map defaults to the demo inputs. A route uses
+its saved inputs and movement rules. Empty recordings are rejected.
+
+Each played tick occupies 800 audio frames. Effects start at the first
+frame of the tick that caused them and mix equally into both channels.
+For example, the fall at boundary 60 starts at frame 47,200 (tick 59).
+The export includes silent ticks and lets overlapping effects finish.
+Unused inputs after a fall or delivery add no time.
 
 ## File formats
 
