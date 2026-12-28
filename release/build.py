@@ -1,4 +1,4 @@
-"""Build the eight offline downloads from a clean local commit."""
+"""Build the nine offline downloads from a clean local commit."""
 
 import argparse
 import gzip
@@ -99,6 +99,24 @@ def build_linux(package, compiler, commit):
         shutil.copyfile(compiler.parent / name, package / "blood" / name)
 
 
+def record_far_lantern(generator, path):
+    with tempfile.TemporaryDirectory() as tmp:
+        project = Path(tmp) / "pond"
+        run(generator, "new", project, "--template", "minimal")
+        game = project / "game/game.blood"
+        source = game.read_text()
+        for old, new in [("x: 280, y: 48", "x: 284, y: 48"),
+                         ("DEMO_TICKS: u64 = 124", "DEMO_TICKS: u64 = 126")]:
+            if source.count(old) != 1:
+                raise SystemExit(f"Expected one occurrence of {old} in {game}")
+            source = source.replace(old, new)
+        game.write_text(source)
+        demo = Path(tmp) / "demo"
+        run("blood", "build", "demo.main", "--release", "-o", demo, cwd=project)
+        with path.open("xb") as stream:
+            run(demo, "--record", cwd=project, stdout=stream, timeout=15)
+
+
 def archive(package, path, epoch):
     def normalize(member):
         member.uid = member.gid = 0
@@ -169,7 +187,9 @@ def main():
         archive(package, target / bundle, int(timestamp))
         evidence = "firefly-assist.json"
         run("python3", "starter/retry.py", "--save", target / evidence, "starter/assist.blood.example")
-        downloads = (*PAGES, bundle, evidence)
+        recording = "far-lantern.mote"
+        record_far_lantern(package / "framewake", target / recording)
+        downloads = (*PAGES, bundle, evidence, recording)
         with (target / "SHA256SUMS").open("x") as sums:
             for name in downloads:
                 digest = hashlib.sha256((target / name).read_bytes()).hexdigest()

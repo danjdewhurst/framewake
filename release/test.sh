@@ -27,7 +27,7 @@ diff -r "$scratch/first" "$scratch/second"
 
 update_checksums() {
     sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html \
-        framewake-linux-x86_64.tar.gz firefly-assist.json > SHA256SUMS
+        framewake-linux-x86_64.tar.gz firefly-assist.json far-lantern.mote > SHA256SUMS
     sha256sum -c SHA256SUMS
 }
 
@@ -49,6 +49,28 @@ for page in crossing.html firefly.html windpost.html mote.html; do
     grep -Fx "Bundled page differs from the source build: $page" "$scratch/log"
     cp "$scratch/first/$page" "$scratch/second/"
 done
+# Fly up then down during the two unpaired ticks. The comparison still matches.
+(
+    cd "$scratch"
+    export TMPDIR="$PWD/tmp" BLOOD_OFFLINE=1 XDG_CACHE_HOME="$PWD/cache"
+    tar -xzf second/framewake-linux-x86_64.tar.gz framewake-linux-x86_64/framewake
+    framewake-linux-x86_64/framewake new detour --template minimal
+    cd detour
+    sed -i 's/x: 280, y: 48/x: 284, y: 48/
+            s/DEMO_TICKS: u64 = 124/DEMO_TICKS: u64 = 126/
+            s/up: tick < 28/up: tick == 124 || tick < 28/
+            s/down: tick >= 28/down: tick == 125 || tick >= 28/' game/game.blood
+    blood build demo.main --release -o ../detour-demo
+    cd ../second
+    timeout 15 ../detour-demo --record > far-lantern.mote
+    update_checksums
+)
+if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
+    echo "verification accepted a different Mote flight" >&2
+    exit 1
+fi
+grep -Fx "Mote recording differs from the far lantern demo" "$scratch/log"
+cp "$scratch/first/far-lantern.mote" "$scratch/second/"
 # Extra whitespace preserves the replay but changes the native bytes.
 (
     cd "$scratch/second"

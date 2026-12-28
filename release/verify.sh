@@ -19,9 +19,11 @@ test -z "$(ls -A "$tmp/existing")"
 
 (
     cd "$out"
-    printf '%s\n' SHA256SUMS crossing.html firefly-assist.json firefly.html "$package.tar.gz" framewake.html mote.html tidewatch.html windpost.html |
+    printf '%s\n' SHA256SUMS crossing.html far-lantern.mote firefly-assist.json firefly.html "$package.tar.gz" \
+        framewake.html mote.html tidewatch.html windpost.html |
         diff - <(LC_ALL=C ls -A1)
-    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html "$package.tar.gz" firefly-assist.json | diff SHA256SUMS -
+    sha256sum framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html \
+        "$package.tar.gz" firefly-assist.json far-lantern.mote | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
         "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,dusk.wpap,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
@@ -383,6 +385,7 @@ for root, expected in zip(sys.argv[1:], (firefly, windpost, minimal)):
         raise SystemExit(f"Generated project differs from the source inventory at {project}")
 PY
 (
+    cp -R "$tmp/fresh pond" "$tmp/far pond"
     cd "$tmp/fresh pond"
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/pond-cache"
     unset BLOOD_CPU
@@ -392,11 +395,41 @@ PY
     cmp target/mote.wasm "$tmp/site/target/mote.wasm"
     node web/build.mjs
     cmp target/mote.html "$out/mote.html"
-    TMPDIR="$tmp" node web/parity.mjs
+    TMPDIR="$tmp" node web/parity.mjs "$out/far-lantern.mote"
     blood build demo.main --release -o "$tmp/demo"
     blood build moteplay.main --release -o "$tmp/moteplay"
     timeout 15 "$tmp/demo" | grep -Fx 'All lamps lit at tick 124. Replay from tick 120 matched the final state.'
     timeout 15 "$tmp/demo" --record > "$tmp/pond.mote"
+    node --input-type=module - "$tmp/demo" "$out/far-lantern.mote" <<'JS'
+import assert from "node:assert/strict"
+import {execFileSync} from "node:child_process"
+
+const [, , demo, file] = process.argv
+function read(...args) {
+    return JSON.parse(execFileSync(demo, args, {timeout: 15000}))
+}
+const replay = {tick: 124, x: 272, y: 48, lit: 7, won: true}
+assert.deepEqual(read("--compare", file), {
+    equal: false, original_end: 126, replay_end: 124,
+    original: {tick: 126, x: 276, y: 48, lit: 7, won: true}, replay,
+    compared_from: 0, compared_through: 124, unmatched_original: 2, unmatched_replay: 0,
+    first: 124, field: "lit", last: 124, count: 1,
+})
+const at = read("--inspect", file, "124")
+assert.equal(at.boundary, 124)
+assert.deepEqual(at.original, {...replay, lit: 3, won: false})
+assert.deepEqual(at.replay, replay)
+JS
+
+    # The report alone cannot distinguish different inputs after the replay wins.
+    cd "$tmp/far pond"
+    sed -i 's/x: 280, y: 48/x: 284, y: 48/; s/DEMO_TICKS: u64 = 124/DEMO_TICKS: u64 = 126/' game/game.blood
+    blood build demo.main --release -o "$tmp/far-demo"
+    timeout 15 "$tmp/far-demo" --record > "$tmp/far-lantern.mote"
+    if ! cmp "$tmp/far-lantern.mote" "$out/far-lantern.mote"; then
+        echo "Mote recording differs from the far lantern demo" >&2
+        exit 1
+    fi
 )
 (
     cd "$tmp/fresh project"

@@ -66,6 +66,7 @@ function nativeDemo(game) {
             assert.ok(bytes.equals(game.save("original")))
             const boundaries = new Set([0, Math.floor(report.original_end / 2), report.original_end,
                                         report.first, report.last, report.compared_through])
+            if (report.unmatched_original) boundaries.add(report.compared_through + 1)
             for (const boundary of boundaries) {
                 if (boundary === null) continue
                 const args = ["--inspect", file, String(boundary)]
