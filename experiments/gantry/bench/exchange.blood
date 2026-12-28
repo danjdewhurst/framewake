@@ -4,6 +4,15 @@ namespace gantry
 // traversal with no checkpoint reads and no replayed births.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 priv fn check_seeks(mut r: SceneRun, mut ids: SceneIds, mut stage: Stage, mut rows: [u32]) -> bool {
+    // Wire observations exclude host-local run numbers. Check the full
+    // keys against this host's original end state before leaving it.
+    let births: [Option<scene3d.Recording>; 32] = [.None; 32]
+    for slot in 0u64..32 {
+        if r.live.world.at_slot(slot) is .Some(h) {
+            let .Some(key) = r.live.recording(h) else { return false }
+            births[slot] = .Some(key)
+        }
+    }
     let count = r.end()+1
     for index in 0u64..count {
         let boundary = count-1-index
@@ -28,6 +37,12 @@ priv fn check_seeks(mut r: SceneRun, mut ids: SceneIds, mut stage: Stage, mut ro
         }
         incoming = stage.advance(r.recipe.controls[t], r.grace())
         if incoming is .None || !r.advance(mut ids) { return false }
+    }
+    for slot in 0u64..32 {
+        if births[slot] is .Some(key) {
+            let .Some(h) = r.live.resolve(key) else { return false }
+            if r.live.world.at_slot(slot) != .Some(h) { return false }
+        } else if r.live.world.at_slot(slot) is .Some(_) { return false }
     }
     pos == r.recipe.edits.len() && !r.advance(mut ids)
 }

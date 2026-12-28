@@ -102,9 +102,10 @@ status. Status 0 means playing, 1 fell, 2 hit a vent and 3 powered the exit.
 At spawn, a dash marks each field with no incoming step.
 
 The first and last boundaries must be in order and reachable. A single
-boundary is valid. A failure produces no rows. The CLI buffers the entire
-report before writing it. At the file limit it can include 36,001 rows,
-including spawn.
+boundary is valid. A failed load, range check or step writes no rows.
+The CLI buffers the entire report before writing it. A failed write
+may leave partial output. Use the report only after a successful exit.
+At the file limit a report can include 36,001 rows, including spawn.
 
 ## Edit a recording and compare runs
 
