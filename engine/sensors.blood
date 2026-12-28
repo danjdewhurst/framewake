@@ -37,10 +37,14 @@ pub struct SensorPairs {
 }
 
 pub fn SensorPairs.new(w: World, max_pairs: u64) -> SensorPairs {
+    SensorPairs.reserve(w.capacity(), max_pairs)
+}
+
+fn SensorPairs.reserve(slots: u64, max_pairs: u64) -> SensorPairs {
     SensorPairs {
-        capacity: w.capacity(), limit: max_pairs
-        bodies: Vec.with_capacity(w.capacity())
-        links: Vec.filled(if w.capacity() < GRID_MIN { 0 } else { w.capacity() }, SensorLink {})
+        capacity: slots, limit: max_pairs
+        bodies: Vec.with_capacity(slots)
+        links: Vec.filled(if slots < GRID_MIN { 0 } else { slots }, SensorLink {})
         result: Vec.with_capacity(max_pairs)
         scratch: Vec.with_capacity(max_pairs)
     }
@@ -77,11 +81,13 @@ pub fn SensorPairs.scan(mut q: SensorPairs, w: World, sensors: Components<Sensor
 
     // Even dense scenes need no pairs if no mask accepts any live layer.
     // Validate every live size before publishing an empty result.
+    q.scratch.clear()
     if (layers & masks) == 0 {
-        q.result.clear()
+        // Contacts reads the prior result after every successful scan,
+        // including the transition from a nonempty set to no active pairs.
+        std.mem.swap(mut q.result, mut q.scratch)
         return true
     }
-    q.scratch.clear()
     let n = q.bodies.len()
     // For small sets a contiguous scan costs less than building the grid.
     // The body count is the end marker for every list.

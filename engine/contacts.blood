@@ -9,18 +9,27 @@ pub struct ContactEvent { pub pair: SensorPair, pub phase: ContactPhase }
 /// One tracker per uninterrupted sequence of predicted ticks in one world.
 pub struct Contacts {
     priv query: SensorPairs
-    priv previous: Vec<SensorPair>
     priv result: Vec<ContactEvent>
     priv tick: Option<u64> = .None
 }
 
 pub fn Contacts.new(w: World, max_pairs: u64) -> Contacts {
-    Contacts {
-        query: SensorPairs.new(w, max_pairs)
-        previous: Vec.with_capacity(max_pairs)
-        // At most one End per previous pair and one Start or Stay per new pair.
-        result: Vec.with_capacity(2 * max_pairs)
+    // At most one End per previous pair and one Start or Stay per new pair.
+    Contacts { query: SensorPairs.new(w, max_pairs), result: Vec.with_capacity(2 * max_pairs) }
+}
+
+/// Fork at the same boundary as the world and sensor components. Only
+/// published pairs and events belong to the checkpoint, never scratch data.
+pub fn Contacts.fork(c: Contacts) -> Contacts {
+    let limit = c.query.limit
+    let branch = Contacts {
+        query: SensorPairs.reserve(c.query.capacity, limit)
+        result: Vec.with_capacity(2 * limit)
+        tick: c.tick
     }
+    branch.query.result.append_copy(c.query.result)
+    branch.result.append_copy(c.result)
+    move branch
 }
 
 /// Boundary t of the last successful sweep from t to t + 1.
@@ -28,14 +37,14 @@ pub fn Contacts.scanned_tick(c: Contacts) -> Option<u64> { c.tick }
 
 pub fn Contacts.events(c: Contacts) -> [ContactEvent] { c.result.view_of() }
 
-/// Forget history without emitting ends. Reset before switching worlds or branches.
+/// Forget history without emitting ends. Reset when the world has no matching tracker.
 pub fn Contacts.reset(mut c: Contacts) {
     c.tick = .None
-    c.previous.clear()
+    c.query.result.clear()
     c.result.clear()
 }
 
-fn earlier_pair(a: SensorPair, b: SensorPair) -> bool {
+priv fn earlier_pair(a: SensorPair, b: SensorPair) -> bool {
     a.a.slot < b.a.slot || (a.a.slot == b.a.slot && a.b.slot < b.b.slot)
 }
 
@@ -48,12 +57,15 @@ pub fn Contacts.scan(mut c: Contacts, w: World, sensors: Components<Sensor>) -> 
     }
     if !c.query.scan(w, sensors) { return false }
 
+    // A successful scan swaps the output buffers. Reuse the previous
+    // ordered list in place so the merge needs no third copy of the pairs.
+    let previous = c.query.scratch.view_of()
     c.result.clear()
     let i = 0u64
     for pair in c.query.pairs() {
         let phase = ContactPhase.Start
-        while i < c.previous.len() {
-            let old = c.previous[i]
+        while i < previous.len() {
+            let old = previous[i]
             if earlier_pair(pair, old) { break }
             i += 1
             if old == pair {
@@ -65,12 +77,10 @@ pub fn Contacts.scan(mut c: Contacts, w: World, sensors: Components<Sensor>) -> 
         }
         c.result.push(ContactEvent { pair, phase })
     }
-    while i < c.previous.len() {
-        c.result.push(ContactEvent { pair: c.previous[i], phase: .End })
+    while i < previous.len() {
+        c.result.push(ContactEvent { pair: previous[i], phase: .End })
         i += 1
     }
-    c.previous.clear()
-    for pair in c.query.pairs() { c.previous.push(pair) }
     c.tick = .Some(tick)
     true
 }

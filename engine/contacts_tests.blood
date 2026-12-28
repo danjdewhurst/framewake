@@ -75,6 +75,49 @@ test "contacts require consecutive ticks until reset even for empty scans" {
     assert c.scan(w, sensors) && c.scanned_tick() == .Some(2)
 }
 
+test "forking after a failed scan keeps the published contacts on independent branches" {
+    let w = World.new(3)
+    let sensors: Components<Sensor> = Components.new(w)
+    let original = Contacts.new(w, 1)
+    let .Some(a) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(b) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let .Some(d) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    let unit = Sensor { size: Vec2 { x: 1, y: 1 } }
+    let pair = SensorPair { a, b: d }
+    assert sensors.set(w, a, unit) && sensors.set(w, d, unit)
+    assert original.scan(w, sensors)
+    w.step()
+    // Overflow after writing (a, b) into scratch. Only (a, d) is published.
+    assert sensors.set(w, b, unit) && !original.scan(w, sensors)
+    assert sensors.remove(w, b)
+    let trial = w.fork()
+    let tags = sensors.fork()
+    let branch = original.fork()
+    one_contact(branch, 0, pair, .Start)
+    assert tags.remove(trial, a) && tags.remove(trial, d)
+    assert branch.scan(trial, tags)
+    one_contact(branch, 1, pair, .End)
+    one_contact(original, 0, pair, .Start)
+    assert original.scan(w, sensors)
+    one_contact(original, 1, pair, .Stay)
+    trial.step()
+    assert branch.scan(trial, tags) && branch.events().len() == 0
+    branch.reset()
+    one_contact(original, 1, pair, .Stay)
+}
+
+test "touching the last representable tick cannot create another contact interval" {
+    let w = World.new(0)
+    let sensors: Components<Sensor> = Components.new(w)
+    let c = Contacts.new(w, 0)
+    w.elapsed = std.u64.MAX - 1
+    assert c.scan(w, sensors)
+    w.step()
+    assert !c.scan(w, sensors) && c.scanned_tick() == .Some(std.u64.MAX - 1)
+    c.reset()
+    assert !c.scan(w, sensors) && c.scanned_tick() is .None
+}
+
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 fn exercise_contacts(mut c: Contacts, mut w: World, mut sensors: Components<Sensor>, a: Entity, b: Entity, d: Entity) {
     let unit = Sensor { size: Vec2 { x: 1, y: 1 } }
