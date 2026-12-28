@@ -2,6 +2,7 @@ LICENSE vendor/LICENSE
 desktop/host.blood vendor/desktop/host.blood
 desktop/host.c vendor/desktop/host.c
 desktop/package.blood vendor/desktop/package.blood
+desktop/track.blood vendor/desktop/track.blood
 draw/label.blood vendor/draw/label.blood
 draw/package.blood vendor/draw/package.blood
 draw/png.blood vendor/draw/png.blood

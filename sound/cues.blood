@@ -57,7 +57,9 @@ pub fn Cues.render(mut c: Cues, mut output: [i16]) -> Option<u64> {
             c.count -= 1
         }
         let n = std.num.min(frames - at, FRAMES_PER_TICK - c.offset)
-        let _ = c.mixer.mix(mut output[at * 2..(at + n) * 2])
+        // Preserve quiet intervals without scanning every voice per sample.
+        if c.mixer.playing() { let _ = c.mixer.mix(mut output[at * 2..(at + n) * 2]) }
+        else { std.slice.fill(mut output[at * 2..(at + n) * 2], 0) }
         at += n
         c.offset += n
         // Leave offset at 800 after the final representable tick.
@@ -77,3 +79,6 @@ pub fn Cues.reset(mut c: Cues, tick: u64) {
     c.offset = 0
     for v in mut c.mixer.voices { v.active = false }
 }
+
+/// True while there are pending starts or voices with samples left to mix.
+pub fn Cues.pending(c: Cues) -> bool { c.count != 0 || c.mixer.playing() }

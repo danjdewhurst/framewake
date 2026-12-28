@@ -59,7 +59,10 @@ a separate copy, pass a new filename as in `node web/build.mjs target/dusk.html`
 
 Use Linux x86-64 and SDL2 2.0.18 or later in the 2.x series. The desktop
 player loads SDL2 when it opens a window. An unavailable audio device
-leaves the game playable in silence.
+leaves the game playable in silence. Effects start on the tick that caused
+them. Pausing, seeking, changing focus or branching clears pending sound.
+After the last tick, a demo or replay holds the frame for at least 750 ms
+and waits up to three seconds for audio to drain.
 
 ```sh
 mkdir -p target

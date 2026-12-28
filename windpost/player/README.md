@@ -35,7 +35,9 @@ Try jumping a little earlier than the recorded courier on the first island.
 The window title shows the current state. Losing focus suspends play and
 releases controls. Returning restores the previous pause state. Press
 movement keys again after a pause. Sound effects use the available audio
-device. Play continues silently if audio fails.
+device. Effects stay one tick apart for consecutive ticks in a catch-up
+batch. Pausing, seeking, changing focus, restarting or taking control
+clears pending sound. Play continues silently if audio fails.
 
 ## Replay and record
 

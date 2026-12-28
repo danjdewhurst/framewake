@@ -1,6 +1,7 @@
 Package {
     name: "desktop"
     version: "0.11.0"
+    deps: [Dep { name: "sound" }]
     ffi: Ffi {
         symbols: ["fw_*"]
         linux: Link { c_sources: ["host.c"], libs: ["dl"] }

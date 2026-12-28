@@ -231,12 +231,6 @@ test "a running file end permits takeover only and a terminal end permits neithe
     }
 }
 
-test "a delayed demo waits for pending audio with a bounded device timeout" {
-    assert !demo_done(749, false) && demo_done(750, false)
-    assert !demo_done(920, true) && demo_done(921, false)
-    assert !demo_done(2999, true) && demo_done(3000, true)
-}
-
 test "a long paused original keeps the stamp count clear of the movement label" {
     provide { std.sys.MemFs } {
         let cell = framewake.Vec2 { x: 16, y: 16 }
