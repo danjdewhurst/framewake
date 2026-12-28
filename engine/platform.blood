@@ -26,6 +26,25 @@ priv fn span(origin: i32, size: i32) -> Span {
 
 priv fn Span.overlaps(a: Span, b: Span) -> bool { a.lo < b.hi && b.lo < a.hi }
 
+// A resolved leg can span the entire grid. Widen before adding the size.
+priv fn swept_span(start: i32, end: i32, size: i32) -> Span {
+    Span { lo: std.num.min(start, end).to_i64(), hi: std.num.max(start, end).to_i64() + size.to_i64() }
+}
+
+/// Test positive area against a stationary trigger along the resolved X then Y
+/// path, including both endpoints. A nonpositive dimension invalidates the query.
+pub fn platform_overlap(body: Solid, end: Vec2, trigger: Solid) -> Option<bool> {
+    let size = body.size
+    if size.x <= 0 || size.y <= 0 || trigger.size.x <= 0 || trigger.size.y <= 0 { return .None }
+    let start = body.position
+    let x = span(trigger.position.x, trigger.size.x)
+    let y = span(trigger.position.y, trigger.size.y)
+    if y.overlaps(span(start.y, size.y)) && x.overlaps(swept_span(start.x, end.x, size.x)) {
+        return .Some(true)
+    }
+    .Some(x.overlaps(span(end.x, size.x)) && y.overlaps(swept_span(start.y, end.y, size.y)))
+}
+
 // The spans start disjoint. Each solid can only shorten the current sweep.
 priv fn Span.clip(a: Span, b: Span, delta: i64) -> i64 {
     if a.hi <= b.lo { return std.num.min(delta, b.lo - a.hi) }
