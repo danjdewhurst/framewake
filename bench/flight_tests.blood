@@ -1,0 +1,20 @@
+namespace movement
+
+test "the flight rejects missing, incomplete and blank paints" {
+    let frame = [0xff123456u32, 0xffabcdef]
+    assert fingerprint(mut frame) is .Some
+    assert fingerprint(mut frame) is .None
+    frame[0] = 0xff123456
+    assert fingerprint(mut frame) is .None
+    frame[1] = frame[0]
+    assert fingerprint(mut frame) is .None
+}
+
+test "equal motion cannot hide an incorrect recorded input" {
+    let .Some(plain) = game.Game.new() else { assert false; return }
+    let .Some(tape) = game.Session.new() else { assert false; return }
+    let both = game.Input { up: true, down: true }
+    assert plain.step(game.Input {}) && tape.step(both)
+    assert recorded(tape, plain, 0, both)
+    assert !recorded(tape, plain, 0, game.Input {})
+}

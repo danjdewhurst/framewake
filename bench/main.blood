@@ -52,8 +52,10 @@ fn measure(parallel: bool) -> u8 needs { std.sys.Stdio, std.tasks.Tasks } {
     0
 }
 
-pub fn main() -> u8 {
+pub fn main() -> u8 needs { std.sys.Env } {
     provide { std.sys.SystemStdio, std.tasks.PoolTasks } {
+        let args = std.os.args()
+        if args.len() == 1 && args[0] == "--flight" { return flight() }
         let status = measure(false)
         if status != 0 { return status }
         measure(true)

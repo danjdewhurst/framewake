@@ -1,6 +1,6 @@
 Package {
     name: "movement"
     entry: "movement.main"
-    deps: [Dep { name: "framewake" }]
-    caps: [.Stdio, .Scheduler]
+    deps: [Dep { name: "framewake" }, Dep { name: "game" }, Dep { name: "scene" }]
+    caps: [.Stdio, .Scheduler, .Env]
 }
