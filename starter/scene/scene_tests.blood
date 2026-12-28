@@ -1,0 +1,70 @@
+namespace scene
+
+priv fn frame() -> Vec<u32> {
+    Vec.filled((game.WIDTH*game.HEIGHT).to_u64(), 0u32)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn render(g: game.Game, mut p: [u32], overlay: Overlay) {
+    assert paint(g, mut p, overlay)
+}
+
+test "a direct seek and step-by-step replay give identical opaque frames" {
+    let .Some(s) = game.Session.demo() else { assert false; return }
+    let .Some(linear) = game.Game.new() else { assert false; return }
+    let first = frame()
+    let other = frame()
+    for tick in [0u64, 55, 91, 144, 402, 631, 830, 1199, 1200] {
+        while linear.ticks() < tick { assert linear.step(game.demo(linear.ticks())) }
+        assert s.seek(tick)
+        render(s.current(), mut first, Overlay {})
+        render(linear, mut other, Overlay {})
+        assert first == other
+        for pixel in first { assert pixel >> 24 == 255 }
+    }
+}
+
+test "an invalid frame does not write and decoration stays out of the simulation" {
+    let .Some(s) = game.Session.new() else { assert false; return }
+    let small = [19u32, 8, 0]
+    assert !paint(s.current(), mut small, Overlay {}) && small == [19u32, 8, 0]
+    let p = frame()
+    let q = frame()
+    for _ in 0..143 { assert s.step(game.Input {}) }
+    let original = s.encode()
+    render(s.current(), mut p, Overlay {})
+    render(s.current(), mut q, Overlay { paused: true })
+    assert p != q
+    // At boundary 143 the firefly and the first lower thorn just touch.
+    render(s.current(), mut q, Overlay { boxes: true })
+    assert q[104*384+73] == ink(0x69ffff, 255)
+    assert q[104*384+74] == ink(0xff9db4, 255)
+    assert s.encode() == original && s.current().ticks() == 143
+    assert s.step(game.Input {}) && s.current().status() == .Lost
+    render(s.current(), mut q, Overlay { boxes: true })
+    assert q[104*384+72] == ink(0xff9db4, 255)
+    assert s.seek(90)
+    for i in 90u64..120 { assert s.step(game.demo(i)) }
+    render(s.current(), mut p, Overlay { spare: true })
+    render(s.current(), mut q, Overlay { spare: true, ghost: s.ghost() })
+    assert p != q && q[108*384+67] == ink(0xbaffff, 255)
+    assert s.current().ticks() == 120 && s.current().score() == 1
+}
+
+test "the effects contain distinct finite pulses and start and end at silence" {
+    let bank = clips()
+    assert bank.len() == 3
+    assert bank[0] != bank[1] && bank[1] != bank[2] && bank[2] != bank[0]
+    for clip in bank {
+        assert clip.len() >= 480 && clip.len() <= 48000
+        assert clip[0] == 0 && clip[clip.len()-1] == 0
+        let positive = false
+        let negative = false
+        for sample in clip {
+            assert sample > -16000 && sample < 16000
+            if sample > 1000 { positive = true }
+            if sample < -1000 { negative = true }
+        }
+        assert positive && negative
+    }
+}

@@ -1,0 +1,67 @@
+namespace scene
+
+priv fn label(mut p: [u32], x: i32, y: i32, text: str, scale: i32, rgb: u32) {
+    let v = draw.View { width: game.WIDTH, height: game.HEIGHT }
+    let _ = v.label(mut p, framewake.Vec2 { x, y }, text, scale, ink(rgb, 255))
+}
+
+priv fn number(mut p: [u32], right: i32, y: i32, value: u64, places: i32, rgb: u32) {
+    let digits = ["0","1","2","3","4","5","6","7","8","9"]
+    let n = value
+    for i in 0..places {
+        label(mut p, right-5-i*6, y, digits[n%10], 1, rgb)
+        n /= 10
+    }
+}
+
+priv fn badge(mut p: [u32], x: i32, w: i32) {
+    shade(mut p, x, 7, w, 13, 0x0d102c, 224)
+    shade(mut p, x+2, 5, w-4, 2, 0x0d102c, 224)
+    shade(mut p, x+2, 20, w-4, 2, 0x0d102c, 224)
+}
+
+priv fn hud(mut p: [u32], state: game.Game, overlay: Overlay) {
+    let cream = 0xfff3ccu32
+    let mint = 0x87ffe2u32
+    let t = state.ticks()
+    badge(mut p, 6, 51)
+    spark(mut p, 15, 13, 4, 0xffde53)
+    number(mut p, 33, 10, state.score(), 2, cream)
+    label(mut p, 35, 10, "/12", 1, 0xc7c4e5)
+    badge(mut p, 315, 63)
+    label(mut p, 320, 10, "TICK", 1, 0xb2b7df)
+    number(mut p, 372, 10, t, 4, cream)
+    if overlay.spare {
+        badge(mut p, 256, 55)
+        label(mut p, 260, 10, "TWO RUNS", 1, mint)
+    }
+    if state.status() == .Playing {
+        if overlay.paused {
+            badge(mut p, 161, 62)
+            block(mut p, 168, 10, 2, 7, mint)
+            block(mut p, 172, 10, 2, 7, mint)
+            label(mut p, 181, 10, "PAUSED", 1, cream)
+        } else {
+            let progress = (t*114/game.FINISH).to_i32()
+            block(mut p, 134, 12, 117, 3, 0x10132c)
+            block(mut p, 135, 13, 115, 1, 0x535083)
+            if progress > 0 { block(mut p, 135, 13, progress, 1, mint) }
+            spark(mut p, 135+progress, 13, 2, cream)
+        }
+        return
+    }
+
+    let won = state.status() == .Won
+    let accent = if won { mint } else { 0xff8985 }
+    let title = if won { "DAYBREAK" } else { "SNAGGED!" }
+    let subtitle = if !won { "REWIND TO TRY AGAIN" }
+        else if state.score() == game.LIGHTS { "ALL LIGHTS FOUND" }
+        else { "CLEAR OF THE BRIARS" }
+    shade(mut p, 116, 81, 152, 54, 0x0e1230, 242)
+    block(mut p, 119, 80, 146, 1, accent)
+    block(mut p, 119, 135, 146, 1, accent)
+    spark(mut p, 133, 101, 3, accent)
+    spark(mut p, 251, 101, 3, accent)
+    label(mut p, 145, 94, title, 2, accent)
+    label(mut p, 192-3*subtitle.len().to_i32(), 117, subtitle, 1, cream)
+}

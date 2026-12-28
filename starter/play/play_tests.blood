@@ -91,3 +91,34 @@ test "audio queue failure and early presentation failure leave the entire flight
         assert std.sys.Stdio.Capture.stdout_text()? == "$original\n"
     }
 }
+
+test "step either side of a collision without replacing the recorded controls" {
+    let .Some(flight) = game.Session.new() else { assert false; return }
+    let p = Player.new(move flight, .Live)
+    for _ in 0..144 { assert p.tick() }
+    let loss = p.flight.encode()
+    assert p.finished() && !p.overlay().boxes
+    assert p.event(11) && p.overlay().boxes
+    assert p.event(80) && p.stopped() && !p.finished()
+    assert p.flight.current().ticks() == 143 && !p.tick()
+    assert p.event(79) && p.finished() && p.flight.current().ticks() == 144
+    assert p.event(79) && p.flight.current().ticks() == 144
+    assert p.flight.encode() == loss && !p.overlay().spare
+    assert p.event(29) && p.event(19) && p.event(82)
+    for _ in 0..12 { assert p.tick() }
+    assert p.overlay().spare && p.overlay().ghost is .Some
+    assert p.event(27) && p.flight.encode() == loss
+    assert p.event(11) && !p.overlay().boxes && p.stopped()
+}
+
+test "show collision boxes in a still with a validated resume tick" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", r#"{"firefly":1,"inputs":"U."}"#)?
+        let .Some(o) = options(["--resume", "/a", "1", "--boxes", "--png"]) else { assert false; return }
+        let .Some(p) = prepare(o) else { assert false; return }
+        assert p.overlay().boxes && p.overlay().paused && o.output == .Png
+        assert p.flight.current().ticks() == 1 && p.flight.end() == 2
+        assert options(["--boxes", "--boxes"]) is .None
+        assert options(["--boxes", "--png", "--record"]) is .None
+    }
+}

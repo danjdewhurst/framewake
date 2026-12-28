@@ -1,0 +1,96 @@
+namespace scene
+
+priv fn light(mut p: [u32], x: i32, y: i32, t: i32) {
+    let pulse = triangle(t/3, 6)
+    disc(mut p, x, y, 16+pulse/2, 0xffb239, 24)
+    disc(mut p, x, y, 11+pulse/2, 0xffc943, 47)
+    disc(mut p, x, y, 8, 0xffd358, 68)
+    // A hollow diamond stays legible against the sunset.
+    for i in -6i32..=6 {
+        let w = 6-std.i32.abs(i)
+        block(mut p, x-w, y+i, 2*w+1, 1, 0x89384c)
+        if w > 0 { block(mut p, x-w+1, y+i, 2*w-1, 1, 0xffb53c) }
+        if w > 2 { block(mut p, x-w+3, y+i, 2*w-5, 1, 0xfff9ac) }
+    }
+    spark(mut p, x, y, 3+pulse/3, 0xfffee3)
+    spark(mut p, x-8, y-5-pulse, 1, 0xffec86)
+    spark(mut p, x+7, y+10-pulse, 1, 0xfffbbb)
+}
+
+priv fn briar(mut p: [u32], x: i32, y: i32, h: i32) {
+    // Both stalks grow towards the gap. Draw the teeth inside the box.
+    let dir = if y == 0 { -1 } else { 1 }
+    let tip = if y == 0 { h-1 } else { y }
+    for v in 5..h {
+        let row = tip+v*dir
+        let bend = triangle(v, 9)/3
+        let twist = triangle(v+7, 14)*2/3
+        block(mut p, x+bend, row, 15, 1, 0x29152d)
+        block(mut p, x+1+bend, row, 13, 1, 0x762244)
+        block(mut p, x+3+bend, row, 10, 1, 0x421535)
+        block(mut p, x+2+twist, row, 4, 1, 0x951e47)
+        block(mut p, x+2+twist, row, 1, 1, 0xdd405d)
+        for side in 0i32..2 {
+            let j = (v+8*side)%17
+            if j < 8 {
+                let w = 1+std.num.min(j, 7-j)
+                let edge = if side == 0 { j/2 } else { 18-j/2-w }
+                block(mut p, x+edge, row, w, 1, 0xd63451)
+                block(mut p, x+edge, row, 1, 1, 0xff7e76)
+            }
+        }
+    }
+    for i in 0i32..3 {
+        for j in 0i32..8 {
+            let w = std.num.min(6, 1+j)
+            let left = x+6*i+if i == 0 { 0 } else if i == 1 { (6-w)/2 } else { 6-w }
+            let row = tip+j*dir
+            block(mut p, left, row, w, 1, 0xa52c54)
+            block(mut p, left, row, 1+(w-1)/2, 1, 0xff5260)
+            if j < 4 { block(mut p, left, row, 1, 1, 0xffb47f) }
+        }
+    }
+    let eye = tip+dir*10
+    disc(mut p, x+8, eye, 4, 0x39173a, 255)
+    spark(mut p, x+8, eye, 3, 0xf54b62)
+    block(mut p, x+8, eye-1, 1, 3, 0xffcb86)
+}
+
+priv fn firefly(mut p: [u32], x: i32, y: i32, t: i32, hit: bool) {
+    for i in 0i32..13 {
+        let distance = (t+7*i)%47
+        let v = y+triangle(i*5+t/4, 9)
+        let u = x-distance
+        shade(mut p, u, v, 3-distance/17, 1, 0xffef77, (235-distance*4).to_u8())
+    }
+    let glow = if hit { 0xff6573u32 } else { 0xffdb47 }
+    disc(mut p, x+1, y+4, 19, glow, 26)
+    disc(mut p, x+1, y+4, 13, glow, 37)
+    disc(mut p, x+1, y+4, 8, glow, 71)
+    let wing = triangle(t, 4)
+    for i in 0i32..7 {
+        let top = y+1-i*wing/4
+        block(mut p, x+6-i, top-1, 1, 4, 0x227792)
+        block(mut p, x+6-i, top-1, 1, 2, 0x65ffeb)
+        block(mut p, x+4-i, top-2, 1, 3, 0x76dae0)
+        block(mut p, x+4-i, top-2, 1, 1, 0xf0fff5)
+    }
+    // Dark face, antennae and a bright tail. The wings are decoration.
+    block(mut p, x+7, y-1, 1, 3, 0x18132b)
+    block(mut p, x+9, y, 2, 2, 0x18132b)
+    block(mut p, x+10, y-1, 1, 1, 0xffd872)
+    block(mut p, x+1, y+2, 8, 6, 0x18132b)
+    block(mut p, x, y+3, 10, 4, 0x18132b)
+    block(mut p, x+6, y+1, 3, 1, 0x18132b)
+    block(mut p, x+7, y+3, 2, 2, 0xb1ffff)
+    block(mut p, x+8, y+3, 1, 1, 0xffffff)
+    block(mut p, x+8, y+5, 2, 1, 0xf38c6b)
+    disc(mut p, x+2, y+5, 3, 0xff9c25, 255)
+    disc(mut p, x+1, y+4, 2, 0xffec52, 255)
+    block(mut p, x, y+3, 3, 2, 0xffffc0)
+    if hit {
+        for i in 0i32..3 {
+            spark(mut p, x+8+i*3, y-6+9*i, 2, 0xff9367)
+        }
+    }
+}

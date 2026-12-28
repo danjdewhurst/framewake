@@ -11,6 +11,7 @@ struct Player {
     clock: framewake.Clock = framewake.Clock {}
     focused: bool = true
     paused: bool = false
+    boxes: bool = false
     quit: bool = false
     redraw: bool = true
     rebase: bool = true
@@ -30,6 +31,12 @@ fn Player.new(move flight: game.Session, mode: Mode) -> Player {
 fn Player.playback(p: Player) -> bool { p.mode == .Demo || p.mode == .Replay }
 
 fn Player.stopped(p: Player) -> bool { p.paused || !p.focused }
+fn Player.overlay(p: Player) -> scene.Overlay {
+    scene.Overlay {
+        paused: p.stopped(), boxes: p.boxes
+        spare: p.flight.has_spare(), ghost: p.flight.ghost()
+    }
+}
 
 fn Player.finished(p: Player) -> bool {
     p.flight.current().status() != .Playing ||
@@ -44,12 +51,19 @@ fn Player.event(mut p: Player, scan: i32) -> bool {
         if p.focused == (scan == 512) { return true }
         p.focused = scan == 512
     } else if !p.focused { return true }
-    else if scan == 19 { p.paused = !p.paused } // P
+    else if scan == 11 { // H
+        p.boxes = !p.boxes
+        p.redraw = true
+        return true
+    } else if scan == 19 { p.paused = !p.paused } // P
     else if p.playback() { return true }
-    else if scan == 29 || scan == 27 || scan == 21 {
-        if scan == 29 { // Z
+    else if scan == 29 || scan == 27 || scan == 21 || scan == 80 || scan == 79 {
+        if scan == 29 || scan == 80 { // Z or Left
             let tick = p.flight.current().ticks()
-            if !p.flight.seek(tick - std.num.min(tick, 60)) { return false }
+            let back = if scan == 29 { 60u64 } else { 1 }
+            if !p.flight.seek(tick - std.num.min(tick, back)) { return false }
+        } else if scan == 79 { // Right follows only the recorded future.
+            if p.flight.current().ticks() < p.flight.end() && !p.flight.replay_one() { return false }
         } else if scan == 27 { // X
             if !p.flight.has_spare() { return true }
             if !p.flight.swap() { return false }

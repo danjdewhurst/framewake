@@ -1,6 +1,6 @@
 namespace play
 
-priv const USAGE: str = "usage: play [--demo | --smoke | --replay FILE | --resume FILE [TICK]] [--record | --png]"
+priv const USAGE: str = "usage: play [--demo | --smoke | --replay FILE | --resume FILE [TICK]] [--boxes] [--record | --png]"
 
 @derive(Copy, Eq)
 enum Mode { Live, Demo, Replay, Resume, Smoke }
@@ -11,6 +11,7 @@ enum Output { Summary, Record, Png }
 struct Options {
     mode: Mode, output: Output
     file: str = ""
+    boxes: bool = false
     tick: Option<u64> = .None
 }
 
@@ -21,6 +22,7 @@ fn options(args: [str]) -> Option<Options> {
         else { Output.Summary }
     if output != .Summary { n -= 1 }
     let opt = Options { mode: .Live, output }
+    if n > 0 && args[n-1] == "--boxes" { opt.boxes = true; n -= 1 }
     if n == 0 { return .Some(move opt) }
     if n == 1 && args[0] == "--demo" { opt.mode = .Demo }
     else if n == 1 && args[0] == "--smoke" { opt.mode = .Smoke }
@@ -47,6 +49,7 @@ fn prepare(opt: Options) -> Option<Player> needs { std.sys.Fs } {
         } else { game.Session.new()? }
     // Decoding validated every tick. A still can use that final state directly.
     let p = Player.new(move flight, opt.mode)
+    p.boxes = opt.boxes
     if p.playback() && opt.output != .Png && !p.flight.seek(0) { return .None }
     if opt.tick is .Some(tick) && !p.flight.seek(tick) { return .None }
     .Some(move p)
@@ -59,7 +62,7 @@ fn finish(p: Player, output: Output, status: u8) -> u8 needs { std.sys.Stdio } {
         if status != 0 { std.sys.Stdio.eprintln("Play stopped early. Saved the active flight.") }
     } else if status == 0 && output == .Png {
         let pixels = Vec.filled<u32>((game.WIDTH*game.HEIGHT).to_u64(), 0)
-        if !scene.paint(p.flight.current(), mut pixels, p.stopped(), p.flight.has_spare()) { return 1 }
+        if !scene.paint(p.flight.current(), mut pixels, p.overlay()) { return 1 }
         let .Some(data) = draw.encode_png(game.WIDTH, game.HEIGHT, pixels) else { return 1 }
         std.sys.Stdio.write_out(data) ?? return 2
     } else if status == 0 {
