@@ -78,4 +78,4 @@ samples (up to half a second).
 | 4 | Blocked move |
 | 5 | Wait |
 
-Use **Logbook → Art & sound → Open pack** in [Tidewatch](../tidewatch/README.md#change-the-art-and-sound) to check the result. **Save pack** in the game writes the same format. Packs hold decoded samples and pixels. The [format implementation](../tidewatch/assets.blood) checks the dimensions, counts, total length, version and CRC32 before making an edit available.
+Use **Logbook → Art & sound → Open pack** in [Tidewatch](../tidewatch/README.md#change-the-art-and-sound) to check the result. **Save pack** in the game writes the same [format](../docs/assets.md#pack-v1-layout). Packs hold decoded samples and pixels. The [shared decoder](../assets/pack.blood) checks the dimensions, counts, total length, version and CRC32 before making an edit available.

@@ -12,6 +12,9 @@ priv fn check_views(a: Assets) {
 test "default pack preserves the generated atlas and every sample through both formats" {
     let .Some(a) = Assets.defaults() else { assert false; return }
     let bytes = a.encode()
+    // Fingerprint the released 0.20.0 default.twap independently of our decoder.
+    assert bytes.len() == 202028
+    assert std.hash.crc32(bytes[..bytes.len() - 4]) == 0x19c7ebd2
     let .Some(b) = Assets.decode(bytes) else { assert false; return }
     assert b.encode() == bytes
     let sheet = Vec.filled(ATLAS_PIXELS, 0u32)

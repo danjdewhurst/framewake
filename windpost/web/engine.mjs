@@ -8,6 +8,10 @@ const STATE_WORDS = 33
 // Read views only after the Blood call, since memory growth detaches old views.
 export async function createWorkshop(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
+    // Older modules can still paint a frame, but cannot play the selected effects.
+    for (const name of ["post_assets", "post_load_assets", "post_session_sound"]) {
+        if (typeof api[name] !== "function") throw new Error("Rebuild Windpost WebAssembly. Missing " + name)
+    }
     api.__wasm_call_ctors()
     const id = api.post_new()
     const area = WIDTH * HEIGHT

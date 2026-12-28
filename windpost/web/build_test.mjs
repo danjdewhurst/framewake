@@ -88,6 +88,16 @@ try {
         build(false, ...args)
     assert.deepEqual(readFileSync(module), wasm)
     assert.equal(readFileSync(join(cwd, name), "utf8"), copy)
+    for (const name of ["post_assets", "post_load_assets", "post_session_sound"]) {
+        const stale = Buffer.from(wasm)
+        const at = stale.indexOf(name)
+        assert.ok(at > 0)
+        stale[at] = "x".charCodeAt(0)
+        assert.ok(WebAssembly.validate(stale))
+        writeFileSync(module, stale)
+        build(false)
+        assert.equal(readFileSync(output, "utf8"), html)
+    }
     writeFileSync(module, "bad module")
     build(false)
     assert.equal(readFileSync(output, "utf8"), html)

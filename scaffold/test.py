@@ -241,7 +241,7 @@ class Scaffold(unittest.TestCase):
             if template == "minimal":
                 packages.extend(["mote", "demo", "motescene", "motecontrols", "moteweb"])
             elif template == "windpost":
-                packages.extend(["windpost", "post", "postscene", "postweb"])
+                packages.extend(["assets", "windpost", "post", "postscene", "postweb"])
             else:
                 packages.extend(["game", "headless", "scene", "firefly_web"])
         # Package targets also select tests of dependent players in Blood
