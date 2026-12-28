@@ -2,7 +2,7 @@ namespace gantry
 
 pub const TILE_COUNT: u64 = 23
 
-@derive(Copy)
+@derive(Copy, Eq)
 pub struct Tile {
     pub body: controller3d.Body
     pub kind: u32
@@ -29,14 +29,34 @@ priv fn scaled(axis: controller3d.V3, n: i32) -> controller3d.V3 {
     controller3d.V3 { x: axis.x*n, y: axis.y*n, z: axis.z*n }
 }
 
-priv fn shuttle(tile: Tile, t: u64, axis: controller3d.V3, half: i32, phase: i32) -> Tile {
+@derive(Copy)
+struct Ride { offset: controller3d.V3, delta: controller3d.V3 }
+
+priv fn travel_at(t: u64, axis: controller3d.V3, half: i32, phase: i32) -> Ride {
     let p = (t % (2*half).to_u64()).to_i32()
     let a = (p+phase) % (2*half)
     let b = (a+1) % (2*half)
     let here = travel(a, half)
     let offset = scaled(axis, here)
     let delta = scaled(axis, travel(b, half)-here)
-    let .Some(bounds) = tile.body.bounds.shift(offset) else { assert false; return tile }
+    Ride { offset, delta }
+}
+
+// Only the placed shuttles follow the route. Reusing a collision ID for a
+// spawned body must not give it the removed deck's motion.
+fn ride(id: u32, t: u64) -> Option<Ride> {
+    match id {
+        1 => .Some(travel_at(t, controller3d.V3 { y: -300 }, 180, 90)),
+        4 => .Some(travel_at(t, controller3d.V3 { z: 1200 }, 120, 5)),
+        9 => .Some(travel_at(t, controller3d.V3 { x: 720 }, 100, 50)),
+        _ => .None
+    }
+}
+
+priv fn shuttle(tile: Tile, t: u64) -> Tile {
+    let .Some(path) = ride(tile.body.id, t) else { assert false; return tile }
+    let delta = path.delta
+    let .Some(bounds) = tile.body.bounds.shift(path.offset) else { assert false; return tile }
     Tile { body: controller3d.Body { bounds, delta, ..tile.body }, kind: 1 }
 }
 
@@ -54,16 +74,16 @@ priv fn cell(index: u32, x: i32, y: i32, z: i32) -> Tile {
 pub fn course(tick: u64) -> [Tile; 23] {
     [
         // Freight lift, receiving bay and cross rail.
-        shuttle(deck(1, -32, 20, -22, 22, 0), tick, controller3d.V3 { y: -300 }, 180, 90),
+        shuttle(deck(1, -32, 20, -22, 22, 0), tick),
         deck(2, 54, 119, -23, 27, -3),
         deck(3, 148, 212, 20, 69, 3),
-        shuttle(deck(4, 237, 307, 86, 138, 3), tick, controller3d.V3 { z: 1200 }, 120, 5),
+        shuttle(deck(4, 237, 307, 86, 138, 3), tick),
         // The return dogleg drops between the two banks of machinery.
         deck(5, 338, 408, 73, 134, 10),
         deck(6, 426, 486, -11, 49, 4),
         deck(7, 511, 585, -56, -10, 8),
         deck(8, 615, 675, -23, 36, 0),
-        shuttle(deck(9, 700, 769, 21, 81, 0), tick, controller3d.V3 { x: 720 }, 100, 50),
+        shuttle(deck(9, 700, 769, 21, 81, 0), tick),
         // Climb the switchback and cross the last span into the substation.
         deck(10, 783, 857, 87, 130, 6),
         deck(11, 887, 952, 53, 118, 12),

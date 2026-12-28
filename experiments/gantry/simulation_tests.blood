@@ -105,6 +105,7 @@ test "platform deltas predict the next scene across every reversal" {
         let next = course(t+1)
         assert tiles.len() == TILE_COUNT
         for i in 0u64..TILE_COUNT {
+            assert valid_tile(tiles[i])
             let body = tiles[i].body
             assert body.id == i.to_u32()+1
             assert body.trigger == (tiles[i].kind >= 2)

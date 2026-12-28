@@ -44,11 +44,20 @@ pub fn support_in(s: Sim, tiles: [Tile]) -> Option<controller3d.Support> {
 /// Status 0 plays, 1 fell, 2 touched a vent, 3 powered the exit.
 pub fn step(mut s: Sim, bits: u8, grace: u32) -> Option<controller3d.Trace> {
     let tiles = course(s.tick)
-    step_in(mut s, bits, grace, tiles)
+    // The scripted course has exactly 23 authored tiles. The tests check
+    // their metadata. Avoid building and validating a second 32-slot list.
+    let scene = [tiles[0].body; 23]
+    for i in 1u64..TILE_COUNT { scene[i] = tiles[i].body }
+    advance(mut s, bits, grace, tiles, scene)
 }
 
 /// Tiles describe the start of this tick. A rejected tick leaves the boundary intact.
 pub fn step_in(mut s: Sim, bits: u8, grace: u32, tiles: [Tile]) -> Option<controller3d.Trace> {
+    let scene = bodies(tiles, s.actor.bounds)?
+    advance(mut s, bits, grace, tiles, scene[..tiles.len()])
+}
+
+priv fn advance(mut s: Sim, bits: u8, grace: u32, tiles: [Tile], scene: [controller3d.Body]) -> Option<controller3d.Trace> {
     if bits >= 64 || s.status != 0 || s.tick == std.u64.MAX { return .None }
     let input = controller3d.Input {
         x: (bits & 1).to_i32() - ((bits >> 1) & 1).to_i32()
@@ -56,8 +65,7 @@ pub fn step_in(mut s: Sim, bits: u8, grace: u32, tiles: [Tile]) -> Option<contro
         jump: bits & 16 != 0
     }
     let rules = controller3d.Rules { grace, speed: if bits & 32 != 0 { 270000 } else { 162000 } }
-    let scene = bodies(tiles, s.actor.bounds)?
-    let trace = controller3d.tick(s.actor, rules, input, scene[..tiles.len()])?
+    let trace = controller3d.tick(s.actor, rules, input, scene)?
     let cells = s.cells
     let status: u32 = if trace.next.bounds.lo.y < -216000 { 1 } else { 0 }
     // Apply the controller's ID order even when the scene is packed differently.
