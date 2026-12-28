@@ -1,0 +1,6 @@
+#!/bin/sh
+# Blood 0.0.25 requests RELR with LLD. Keep the games usable on glibc 2.34.
+case " $* " in
+    *" -Wl,-z,pack-relative-relocs "*) set -- "$@" -Wl,-z,nopack-relative-relocs ;;
+esac
+exec clang "$@"

@@ -1,0 +1,141 @@
+"""Build the four offline downloads from a clean local commit."""
+
+import argparse
+import gzip
+import hashlib
+import os
+from pathlib import Path
+import platform
+import re
+import shutil
+import subprocess
+import tarfile
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE = "framewake-linux-x86_64"
+PAGES = ("framewake.html", "crossing.html", "tidewatch.html")
+PROGRAMS = {
+    "wake": "wake.main",
+    "logbook": "logbook.main",
+    "crossing-player": "player.main",
+    "tidewatch-player": "tidewatch_player.main",
+}
+
+
+def output(*args):
+    return subprocess.check_output(args, text=True).strip()
+
+
+def run(*args, **kwargs):
+    subprocess.run(args, check=True, **kwargs)
+
+
+def check_glibc(binary):
+    info = output("readelf", "--version-info", binary)
+    versions = re.findall(r"Name: GLIBC_(\S+)", info)
+    # Reject nonnumeric requirements too, including GLIBC_ABI_DT_RELR.
+    if not versions or any(not re.fullmatch(r"\d+(\.\d+)+", v)
+                           or tuple(map(int, v.split("."))) > (2, 34) for v in versions):
+        raise SystemExit(f"{binary} exceeds glibc 2.34 or has unknown requirements: {versions}")
+
+
+def build_linux(package, compiler):
+    package.mkdir()
+    cc = str(Path("release/cc").resolve())
+    env = dict(os.environ, BLOOD_CC=cc, BLOOD_RELEASE_CC=cc, BLOOD_DIRECT_LD="0")
+    for name, entry in PROGRAMS.items():
+        binary = package / name
+        run("blood", "build", entry, "--release", "-o", binary, env=env)
+        run("strip", binary)
+        check_glibc(binary)
+
+    def sample(name, *command):
+        with (package / name).open("xb") as stream:
+            run(*command, cwd=package, stdout=stream, timeout=15)
+
+    sample("harbour.json", "./wake", "demo")
+    sample("fall.json", "./wake", "set", "harbour.json", "grace", "0")
+    sample("jump.fw.json", "./wake", "pair", "fall.json", "harbour.json", "38")
+    sample("gull-haven.json", "./logbook", "demo", "0")
+    sample("default.twap", "./logbook", "pack")
+    sample("tidewatch.png", "./logbook", "frame", "gull-haven.json", "2", "default.twap")
+    sample("paddle.wav", "./logbook", "effect", "default.twap", "0")
+
+    shutil.copyfile("release/linux.md", package / "README.md")
+    shutil.copyfile("LICENSE", package / "LICENSE")
+    for name in ("edits.md", "recordings.md", "resize-before.png", "resize-after.png"):
+        shutil.copyfile(Path("docs") / name, package / name)
+    (package / "blood").mkdir()
+    for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
+        shutil.copyfile(compiler.parent / name, package / "blood" / name)
+
+
+def archive(package, path, epoch):
+    def normalize(member):
+        member.uid = member.gid = 0
+        member.uname = member.gname = "root"
+        member.mode = 0o755 if member.isdir() or Path(member.name).name in PROGRAMS else 0o644
+        member.mtime = epoch
+        return member
+
+    with path.open("xb") as raw, gzip.GzipFile("", "wb", fileobj=raw, mtime=epoch) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            tar.add(package, arcname=PACKAGE, filter=normalize)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("destination", metavar="NEW-DIRECTORY", type=Path)
+    dest = parser.parse_args().destination.absolute()
+    if os.path.lexists(dest):
+        parser.error(f"destination already exists: {dest}")
+    if platform.system() != "Linux" or platform.machine() != "x86_64":
+        parser.error("build on Linux x86-64")
+
+    os.chdir(ROOT)
+    os.environ.update(LC_ALL="C", BLOOD_OFFLINE="1", BLOOD_CPU="generic", GIT_NO_LAZY_FETCH="1")
+    for tool in ("git", "tar", "blood", "clang", "wasm-ld", "node", "strip", "readelf"):
+        if not shutil.which(tool):
+            parser.error(f"missing tool: {tool}")
+    compiler = Path(shutil.which("blood")).resolve()
+    if not re.match(r"blood 0\.0\.25(\s|$)", output("blood", "--version")):
+        parser.error("use Blood 0.0.25")
+    if output("git", "status", "--porcelain"):
+        parser.error("commit or set aside local changes first")
+    commit, timestamp = output("git", "log", "-1", "--format=%H %ct").split()
+    print(f"Building {commit}", flush=True)
+    os.environ.update(SOURCE_DATE_EPOCH=timestamp, BLOOD_WASM_LD=shutil.which("wasm-ld"))
+
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        run("git", "-C", ROOT, "archive", "-o", Path.cwd() / "source.tar", commit)
+        run("tar", "-xf", "source.tar")
+        target = Path("target")
+        target.mkdir()
+        for entry, wasm, builder in (("studio", "studio", "studio"),
+                                     ("tidewatch_web", "tidewatch", "tidewatch-web")):
+            run("blood", "build", entry, "--target", "wasm32-unknown-unknown",
+                "--emit", "cdylib", "--release", "-o", target / f"{wasm}.wasm")
+            run("node", f"{builder}/build.mjs")
+
+        package = target / PACKAGE
+        build_linux(package, compiler)
+        bundle = PACKAGE + ".tar.gz"
+        archive(package, target / bundle, int(timestamp))
+        downloads = (*PAGES, bundle)
+        with (target / "SHA256SUMS").open("x") as sums:
+            for name in downloads:
+                digest = hashlib.sha256((target / name).read_bytes()).hexdigest()
+                print(f"{digest}  {name}", file=sums)
+
+        # Reserve the directory only after a successful build. Recheck atomically.
+        dest.mkdir()
+        for name in (*downloads, "SHA256SUMS"):
+            with (dest / name).open("xb") as stream:
+                stream.write((target / name).read_bytes())
+        os.chdir(ROOT)
+
+
+if __name__ == "__main__":
+    main()
