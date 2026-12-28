@@ -1,12 +1,13 @@
 """Checks against the real Blender export, with deterministic mutations."""
 from copy import deepcopy
+from math import cos, nextafter, radians, sin
 from pathlib import Path
 import struct
 import sys
 import tempfile
 import zlib
 
-from convert import LIMIT, build, chunks, convert, texture
+from convert import LIMIT, build, chunks, collision_axis, compose, convert, local, texture
 from host import WORDS, c, load, pack, render, replace
 
 out = Path(sys.argv[1])
@@ -48,6 +49,57 @@ def reject(fn, *args):
     except (ValueError, KeyError, zlib.error):
         return
     raise AssertionError(f"unexpected acceptance by {fn.__name__}")
+
+
+def nested(y):
+    scene = deepcopy(doc)
+    def rotation(degrees):
+        angle = radians(degrees)/2
+        return [0, 0, sin(angle), cos(angle)]
+    scene["nodes"][0].update(scale=[1, y, 2], children=[9])
+    scene["nodes"].extend([
+        {"extras": {"fw_id": 91}, "rotation": rotation(45), "scale": [1, .01, 1], "children": [10]},
+        {"extras": {"fw_id": 92}, "rotation": rotation(-44), "mesh": 0},
+    ])
+    return scene
+
+
+# The final rotation can flip handedness on the packing grid despite a nonzero determinant.
+for sign in (1, -1):
+    reject(convert, nested(sign*.0001), binary)
+    packed = convert(nested(sign*.0002), binary)
+    a, b, _, _, d, e = struct.unpack_from("<6i", packed, 4*(1035+7*14+2))
+    assert sign*(a*e-b*d) > 0
+
+
+# Rounding nearly proportional rows would produce a large negative packed determinant.
+uncertain = local({})
+uncertain[0][:2] = [1, .712345]
+uncertain[1][:2] = [.34567, nextafter(.712345*.34567, 0)]
+reject(compose, uncertain, local({}), -1)
+
+
+def triangle(b, c):
+    data = bytearray(binary)
+    index_start = doc["bufferViews"][3]["byteOffset"]
+    for i, point in zip(struct.unpack_from("<3H", binary, index_start), ((0, 0, 0), b, c)):
+        struct.pack_into("<3f", data, doc["bufferViews"][0]["byteOffset"]+12*i, *point)
+    return data
+
+
+# Collinear before packing, collapsed only after packing, and a small valid triangle.
+reject(convert, doc, triangle((1/8192, 1/16384, 0), (1/4096, 1/8192, 0)))
+reject(convert, doc, triangle((1, 0, 0), (0, 1/32768, 0)))
+convert(doc, triangle((1/8192, 0, 0), (0, 1/8192, 0)))
+
+box = deepcopy(doc)
+box["nodes"][1].update(scale=[1/32]*3, translation=[0]*3)
+assert struct.unpack_from("<6i", convert(box, binary), 12) == (-563,)*3 + (563,)*3
+for sign in (1, -1):
+    assert collision_axis(sign*nextafter(1/64, 0)) == sign*562
+    assert collision_axis(sign*nextafter(1/64, 1)) == sign*563
+    assert collision_axis(sign*50) == sign*1800000
+    reject(collision_axis, sign*nextafter(50, 51))
 
 
 for data in (raw[:12], raw[:-1], raw+b"x", bytes(LIMIT+1), raw[:12]+b"\xff"*4+raw[16:],

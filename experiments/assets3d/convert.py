@@ -95,21 +95,36 @@ def local(node):
     return [[a*b for a, b in zip(row, s)] + [offset] for row, offset in zip(r, t)] + [[0, 0, 0, 1]]
 
 
-def compose(parent, child):
+def compose(parent, child, handedness):
     world = [[sum(a*b for a, b in zip(row, col)) for col in zip(*child)] for row in parent]
     q = [round(x*UNIT) for row in world[:3] for x in vector(row, 4)]
+    # Reject cancellation in the composed matrix before trusting the packing grid.
+    (a,b,c,_), (d,e,f,_), (g,h,i,_), _ = world
+    terms = (a*e*i, b*f*g, c*d*h, -c*e*g, -b*d*i, -a*f*h)
+    error = 8*sys.float_info.epsilon*sum(map(abs, terms))
+    check(handedness*sum(terms) > error, "indeterminate world transform")
     a,b,c,_,d,e,f,_,g,h,i,_ = q
-    check(abs(a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g)) >= 1000000, "singular quantized transform")
+    det = a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g)
+    check(handedness*det >= 1000000, "singular or reversed quantized transform")
     return world, q
+
+
+def collision_axis(metres):
+    # Match experiments/coordinates, including the bound before rounding.
+    check(abs(metres) <= 50, "collision outside 50m")
+    units = metres*36000
+    whole = int(units)
+    if abs(units-whole) < .5:
+        return whole
+    return whole + (1 if units > 0 else -1)
 
 
 def collision_box(world, mesh):
     pos, _, _, indices, _ = mesh
-    points = [tuple(round(36000*sum(x*y for x, y in zip(row, (*p, 1)))) for row in world[:3]) for p in pos]
+    points = [tuple(collision_axis(sum(x*y for x, y in zip(row, (*p, 1)))) for row in world[:3]) for p in pos]
     lo, hi = tuple(map(min, zip(*points))), tuple(map(max, zip(*points)))
     check(len(set(points)) == 8 and len(indices) == 12 and
           all(all(x in edge for x, edge in zip(p, zip(lo, hi))) for p in points), "collision needs box corners")
-    check(all(abs(x) <= 1800000 for x in lo+hi), "collision outside 50m")
     faces = {}
     for tri in indices:
         corners = {points[i] for i in tri}
@@ -122,6 +137,12 @@ def collision_box(world, mesh):
         check(len(triangles) == 2 and len(common) == 2 and
               sum(min(v) != max(v) for v in zip(*common)) == 2, "collision face needs shared diagonal")
     return [*lo, *hi]
+
+
+def has_area(a, b, c):
+    u = [x-y for x,y in zip(b, a)]
+    v = [x-y for x,y in zip(c, a)]
+    return any(u[i]*v[i-1] != u[i-1]*v[i] for i in range(3))
 
 
 def convert(doc, binary):
@@ -190,11 +211,12 @@ def convert(doc, binary):
             check(all(-16 <= x <= 16 for x in p) and all(0 <= x <= 1 for x in t)
                   and all(-1 <= x <= 1 for x in n) and abs(sum(x*x for x in n)-1) < .001, "invalid position, UV or normal")
         check(all(max(tri) < len(pos) and len(set(tri)) == 3 for tri in indices), "invalid triangle index")
+        # Every finite float32 is a multiple of 2^-149. Use that grid for exact cross products.
+        source = [tuple(int(x*(1 << 149)) for x in p) for p in pos]
         quantized = [tuple(round(x*UNIT) for x in p) for p in pos]
         for a,b,c in indices:
-            u = [x-y for x,y in zip(quantized[b], quantized[a])]
-            v = [x-y for x,y in zip(quantized[c], quantized[a])]
-            check(any(u[i]*v[i-1] != u[i-1]*v[i] for i in range(3)), "collapsed triangle")
+            check(has_area(source[a], source[b], source[c]), "degenerate source triangle")
+            check(has_area(quantized[a], quantized[b], quantized[c]), "collapsed triangle")
         meshes.append((pos, normals, uv, indices, ref(materials, prim["material"], "material")))
     check(len(used) == len(accessors), "unused accessor")
 
@@ -204,7 +226,7 @@ def convert(doc, binary):
     nodes = array(doc["nodes"], 2, 64, "node")
     visited, ids, draws, boxes = set(), set(), [], []
 
-    def walk(index, parent):
+    def walk(index, parent, handedness=1):
         node = ref(nodes, index, "node")
         check(index not in visited, "cycle or repeated parent")
         visited.add(index)
@@ -214,7 +236,12 @@ def convert(doc, binary):
         identity = integer(extras["fw_id"], 1, 2147483647, "fw_id")
         check(identity not in ids, "duplicate fw_id")
         ids.add(identity)
-        world, q = compose(parent, local(node))
+        child_matrix = local(node)
+        # Rotations preserve orientation. Each negative scale axis reverses it.
+        for scale in node.get("scale", ()):
+            if scale < 0:
+                handedness = -handedness
+        world, q = compose(parent, child_matrix, handedness)
         if "collision" in extras:
             check(extras["collision"] is True, "collision must be true when present")
             boxes.append([identity, *collision_box(world, ref(meshes, node["mesh"], "collision mesh"))])
@@ -224,7 +251,7 @@ def convert(doc, binary):
         else:
             check(node.get("children"), "missing geometry")
         for child in array(node.get("children", []), 0, 64, "child"):
-            walk(child, world)
+            walk(child, world, handedness)
 
     for root in array(scene["nodes"], 1, 64, "root"):
         walk(root, local({}))
