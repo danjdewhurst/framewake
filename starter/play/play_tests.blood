@@ -84,9 +84,9 @@ test "audio queue failure and early presentation failure leave the entire flight
         let .Some(p) = prepare(opt) else { assert false; return }
         assert p.paused && p.flight.current().ticks() == 1
         let clips = scene.clips()
-        let mixer = sound.Mixer.new(clips, 4)
-        let block = Vec.filled<i16>(1600, 0)
-        assert !pump(mut mixer, mut block)
+        let track = desktop.Track.new(clips, 4)
+        track.advance(1)
+        assert !track.pump(false) && !track.pending()
         assert p.event(19) && p.event(82) && p.tick() && !p.flight.has_spare()
         assert finish(p, opt.output, 1) == 1
         assert std.sys.Stdio.Capture.stdout_text()? == "$original\n"

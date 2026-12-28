@@ -1,0 +1,58 @@
+namespace desktop
+
+test "catch-up preserves quiet ticks, simultaneous cues and the last tail" {
+    let clips: Vec<Vec<i16>> = [[10], [20], Vec.filled<i16>(801, 30)]
+    let track = Track.new(clips, 4)
+    let block = Vec.filled<i16>(1600, 0)
+    track.advance(1)
+    track.advance(3)
+    track.advance(0)
+    track.advance(4)
+    for first in [10i16, 30, 0, 30, 30] {
+        assert track.cues.pending()
+        assert track.cues.render(mut block) == .Some(0)
+        assert block[0] == first && block[1] == first
+    }
+    assert !track.cues.pending()
+}
+
+test "a missing clip and a busy voice do not displace a valid start" {
+    let clips: Vec<Vec<i16>> = [[21], [33]]
+    let track = Track.new(clips, 1)
+    let block = Vec.filled<i16>(1600, 0)
+    track.advance(7)
+    track.advance(2)
+    assert track.cues.render(mut block) == .Some(1)
+    assert block[0] == 21 && block[1] == 21
+    assert track.cues.render(mut block) == .Some(0)
+    assert block[0] == 33 && block[1] == 33
+    assert !track.cues.pending()
+}
+
+test "discard a partial batch, voices and device audio without allocating" {
+    provide { Host } {
+        let clips: Vec<Vec<i16>> = [Vec.filled<i16>(801, 42)]
+        let track = Track.new(clips, 1)
+        let block = Vec.filled<i16>(1600, 0)
+        track.reset()
+        let heaps = std.perf.heap_allocs()
+        let copies = std.perf.buffer_copies()
+        for _ in 0..100 {
+            track.advance(1)
+            track.advance(1)
+            assert track.cues.render(mut block) == .Some(0) && block[0] == 42
+            track.reset()
+            assert !track.pending()
+            track.advance(0)
+            assert track.cues.render(mut block) == .Some(0) && block[0] == 0
+            track.reset()
+        }
+        assert std.perf.heap_allocs() == heaps && std.perf.buffer_copies() == copies
+    }
+}
+
+test "a delayed demo waits for pending audio with a bounded device timeout" {
+    assert !playback_done(749, false) && playback_done(750, false)
+    assert !playback_done(920, true) && playback_done(921, false)
+    assert !playback_done(2999, true) && playback_done(3000, true)
+}

@@ -1,0 +1,100 @@
+namespace desktop
+
+priv const BLOCK_BYTES: u32 = 3200
+// SDL reads 512 stereo frames at a time. A callback can be just about to
+// start when a game batch arrives, leaving one extra pull in the queue.
+priv const QUEUE_BYTES: u32 = 6 * BLOCK_BYTES + 512 * 4
+priv const BATCH: u32 = 4
+
+/// A single 60 Hz timeline. The clip bank must outlive playback.
+pub struct Track {
+    priv cues: sound.Cues
+    priv block: Vec<i16> = Vec.filled<i16>(1600, 0)
+    priv tick: u64 = 0
+    priv ready: u32 = 0
+    priv started: bool = false
+}
+
+pub fn Track.new(clips: [Vec<i16>], voices: u16) -> Track {
+    Track { cues: sound.Cues.new(clips, voices, (BATCH * 32).to_u16(), 0) }
+}
+
+priv fn Track.flush(mut t: Track) needs { Host } {
+    Host.pause(1)
+    Host.clear()
+    t.started = false
+}
+
+/// Use on every discontinuity, including an explicit pause or a new branch.
+pub fn Track.reset(mut t: Track) needs { Host } {
+    t.flush()
+    t.cues.reset(0)
+    t.tick = 0
+    t.ready = 0
+}
+
+/// One mask per completed tick, including quiet ticks. Bit i starts clip i.
+/// The player clocks admit at most four ticks between pumps.
+pub fn Track.advance(mut t: Track, bits: u32) {
+    assert t.ready < BATCH
+    let mask = bits
+    let clip = 0u64
+    while mask != 0 {
+        if mask & 1 != 0 { let _ = t.cues.submit(t.tick, clip, 256, 0) }
+        mask = mask >> 1
+        clip += 1
+    }
+    t.tick += 1
+    t.ready += 1
+}
+
+pub fn Track.pending(t: Track) -> bool needs { Host } {
+    t.ready != 0 || t.cues.pending() || Host.queued() != 0
+}
+
+priv fn write_block(mut cues: sound.Cues, mut block: Vec<i16>) -> bool needs { Host } {
+    cues.render(mut block).is_some() && Host.queue(block) == 0
+}
+
+/// Finish a batch. Only render beyond known ticks on an automatic stop.
+/// After draining, reset before advancing again.
+pub fn Track.pump(mut t: Track, stopped: bool) -> bool needs { Host } {
+    if t.ready == 0 && (!stopped || (t.started && !t.cues.pending())) { return true }
+    let bytes = Host.queued()
+    // A slow device may fall behind. Keep the complete newest batch and
+    // the voices at their current positions, dropping stale device PCM.
+    if bytes > QUEUE_BYTES - t.ready * BLOCK_BYTES {
+        t.flush()
+        bytes = 0
+    }
+    // Usually we start with three real blocks, enough for a 30 Hz
+    // presentation interval plus a 512-frame device pull. If the first
+    // batch took three or four ticks, cover a 15 Hz host. A 67 ms first
+    // frame gives four ticks but the next 66 ms can give only three.
+    if !t.started && bytes == 0 && t.ready >= 3 && !stopped {
+        std.slice.fill(mut t.block, 0)
+        for _ in 0..2 {
+            if Host.queue(t.block) != 0 { t.reset(); return false }
+            bytes += BLOCK_BYTES
+        }
+    }
+    while t.ready != 0 || (stopped && bytes < 5 * BLOCK_BYTES && t.cues.pending()) {
+        if !write_block(mut t.cues, mut t.block) {
+            t.reset()
+            return false
+        }
+        if t.ready != 0 { t.ready -= 1 }
+        bytes += BLOCK_BYTES
+    }
+    // A stop can arrive after the last pump queued a short, quiet take.
+    if !t.started && (bytes >= 3 * BLOCK_BYTES || (stopped && bytes != 0)) {
+        Host.pause(0)
+        t.started = true
+    }
+    true
+}
+
+/// Hold a final frame for at least 750 ms. Bound the wait for a slow device.
+pub fn playback_done(elapsed_ms: u64, pending: bool) -> bool {
+    elapsed_ms >= 3000 || (elapsed_ms >= 750 && !pending)
+}

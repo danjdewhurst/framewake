@@ -1,0 +1,177 @@
+"""Test Linux player loops with deterministic 512-frame audio pulls."""
+
+import io
+import json
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import tempfile
+import wave
+
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGES = ["engine", "sound", "desktop", "draw", "starter/game", "starter/scene",
+            "starter/play", "starter/headless", "windpost/game", "windpost/scene",
+            "windpost/player", "windpost/headless",
+            "crossing", "player", "tools"]
+BLOCK = 3200
+
+
+def build(folder):
+    for package in PACKAGES:
+        dest = folder / package
+        dest.mkdir(parents=True)
+        for path in (ROOT / package).glob("*.blood"):
+            shutil.copyfile(path, dest / path.name)
+    shutil.copyfile(ROOT / "desktop/device.c", folder / "desktop/host.c")
+    (folder / "workspace.blood").write_text(
+        'Workspace { toolchain: "0.0.25", members: ' + json.dumps(PACKAGES) + ' }\n')
+    for game in ("play", "postplay", "player", "wake", "headless", "post"):
+        subprocess.run(["blood", "build", game + ".main", "--release", "-o", game + ".bin"],
+                       cwd=folder, check=True, timeout=120)
+
+
+def samples(data):
+    with wave.open(io.BytesIO(data)) as wav:
+        assert (wav.getframerate(), wav.getnchannels(), wav.getsampwidth()) == (48000, 2, 2)
+        return wav.readframes(wav.getnframes())
+
+
+def exported(folder, game):
+    def command(*args):
+        return subprocess.check_output(args, cwd=folder, timeout=10)
+
+    if game == "play":
+        (folder / "demo.json").write_bytes(command("./headless.bin", "--demo"))
+        data = command("./headless.bin", "--audio", "demo.json")
+    elif game == "postplay":
+        # The delivery demo extends the ledge at tile (9, 10).
+        (folder / "original").write_bytes(command("./post.bin", "generate", "42"))
+        (folder / "edited").write_bytes(command("./post.bin", "paint", "original", "9", "10", "1"))
+        data = command("./post.bin", "audio", "edited")
+    else:
+        data = command("./wake.bin", "audio", "route")
+    return samples(data)
+
+
+def busy_route(folder):
+    def post(*args):
+        return subprocess.check_output(["./post.bin", *args], cwd=folder, timeout=10)
+
+    # Jump every other tick and collect a stamp every tick. At tick 6,
+    # four jump effects and five stamp effects overlap.
+    tiles = [str(n) for x in range(4, 14) for n in (x, 9, 5, x, 10, 1)]
+    (folder / "flat").write_bytes(post("paint", "original", *tiles))
+    (folder / "keys").write_bytes(b"62" * 5)
+    (folder / "base").write_bytes(post("route", "flat", "keys"))
+    (folder / "busy").write_bytes(post("tune", "base", "gravity", "16", "speed", "16", "jump_speed", "1"))
+    return samples(post("audio", "busy"))
+
+
+def check(folder, game):
+    def run(hz, *args, events="", phase=0, pull=0, **flags):
+        env = {"HZ": str(hz), "EVENTS": events, "PHASE": str(phase), "PULL": str(pull), **flags}
+        proc = subprocess.run(["./" + game + ".bin", *args], cwd=folder, env=env,
+                              capture_output=True, timeout=10, check=True)
+        pcm = (folder / "device.pcm").read_bytes()
+        stats = re.search(rb"peak (\d+) gaps (\d+) remaining (\d+)", proc.stderr)
+        peak, gaps, remaining = map(int, stats.groups())
+        clears = [(int(at), int(blocks)) for at, blocks in
+                  re.findall(rb"clear (\d+) (\d+)", proc.stderr)]
+        assert peak <= 4800 + 512 and gaps == 0, (game, hz, phase, pull, stats.group())
+        if not events and not flags:
+            assert remaining == 0 and clears == [(0, 0)]
+        if "FAIL_WRITE" in flags:
+            assert proc.stderr.count(b"Audio queue failed") == 1
+        return proc.stdout, pcm, clears
+
+    args = ("--demo",)
+    if game == "player":
+        route = subprocess.check_output(["./wake.bin", "demo"], cwd=folder, timeout=10)
+        (folder / "route").write_bytes(route)
+        args = ("--replay", "route")
+    summary, reference, _ = run(60, *args)
+    ticks, first, total = {
+        "play": (1200, 54, 1232), "postplay": (583, 51, 614), "player": (341, 29, 356)
+    }[game]
+    assert len(reference) == total * BLOCK
+    # The device rounds up the final partial tick. Crossing's exporter
+    # keeps a fixed half-second tail, including quiet time after the beacon.
+    offline = exported(folder, game)
+    size = max(len(offline), len(reference))
+    assert offline.ljust(size, b"\0") == reference.ljust(size, b"\0")
+    assert not any(reference[:first*BLOCK]) and any(reference[first*BLOCK:(first+1)*BLOCK])
+    assert any(reference[(ticks-1)*BLOCK:ticks*BLOCK]) and any(reference[-2*BLOCK:])
+    if game == "postplay":
+        busy = busy_route(folder)
+        result, pcm, _ = run(60, "--route", "busy", events="60:41,")
+        assert b"boundary 10, stamps 10/" in result, result
+        assert pcm == busy.ljust(len(pcm), b"\0"), "overlapping jumps and stamps"
+    # At 15 Hz the first batch can be three or four ticks. Change the
+    # callback phase independently of the host's millisecond rounding.
+    for hz, phase, pull in [(30, 0, 0), (144, 0, 0), (15, 0, 0), (15, 7, 0), (15, 14, 383)]:
+        result, pcm, _ = run(hz, *args, phase=phase, pull=pull)
+        lead = 2 * BLOCK if hz == 15 else 0
+        assert result == summary and pcm == bytes(lead) + reference
+    for flags in ({"SILENT": "1"}, {"FAIL_WRITE": "1"}):
+        assert run(60, *args, **flags)[:2] == (summary, b"")
+    result, stalled, clears = run(60, *args, STALL="1")
+    assert result == summary and clears[1] == (8, 6)
+
+    if game == "player":
+        assert summary == b"Boundary 341 | Outcome.Arrived\n"
+        assert stalled == reference[:ticks*BLOCK]
+        # Pause during a jump, then lose focus after resuming. Neither
+        # transition may leak old voices into the following quiet ticks.
+        _, pcm, clears = run(60, *args, events="32:19,36:19,39:513,45:512,49:41,")
+        assert clears == [(0, 0), (32, 30), (36, 30), (39, 32), (45, 32)]
+        assert pcm == reference[:30*BLOCK] + bytes(5*BLOCK)
+        # Pause during the beacon for longer than the device timeout. A
+        # restart after resume must still play the entire route again.
+        result, pcm, clears = run(60, *args, events="343:19,540:19,541:21,")
+        assert result == summary and clears == [(0, 0), (343, 345), (540, 345), (541, 345)]
+        assert pcm == reference[:345*BLOCK] + reference
+        return
+
+    # Pause mid-effect, resume, lose and regain focus, step back, then
+    # resume or take over. Check every flush and that no old tail returns.
+    events = "57:19,60:19,66:513,71:512,"
+    expected = [(0, 0), (57, 55), (60, 55), (66, 60), (71, 60), (76, 64), (80, 64)]
+    if game == "play":
+        _, pcm, clears = run(60, events=events + "76:80,80:19,85:21,95:41,")
+        expected += [(85, 68)]
+    else:
+        _, pcm, clears = run(60, "--demo", events=events + "76:54,80:23,85:7,95:21,100:41,")
+        expected += [(85, 64), (95, 73)]
+    assert clears == expected and pcm == reference[:55*BLOCK] + bytes(22*BLOCK)
+
+    if game == "play":
+        # A pause or focus loss on the final frame must hold it until resume.
+        for stop, resume in ((19, 19), (513, 512)):
+            _, pcm, clears = run(60, "--demo", events=f"1202:{stop},1400:{resume},")
+            assert [at for at, _ in clears] == [0, 1202, 1400]
+            assert pcm == reference[:len(pcm)] and len(pcm) >= ticks * BLOCK
+
+        # Follow the recording until steering changes during the first pickup.
+        (folder / "flight").write_text(json.dumps({"firefly": 1, "inputs": "." * 65}))
+        _, pcm, clears = run(60, "--resume", "flight", "0", events="1:19,60:26,61:-26,65:41,")
+        assert clears == [(0, 0), (1, 0), (60, 58)]
+        assert pcm == reference[:58*BLOCK] + bytes(5*BLOCK)
+
+        # Fork on each tick of the first slow frame. Keep the pickup at
+        # tick 54, after the two priming blocks and three quiet ticks.
+        for fork in range(51, 55):
+            flight = {"firefly": 1, "inputs": "." * fork + "U" + "." * 10}
+            (folder / "flight").write_text(json.dumps(flight))
+            _, pcm, clears = run(15, "--resume", "flight", "51", phase=7, pull=200, events="0:19,8:41,")
+            assert clears == [(0, 0), (1, 0)]
+            assert pcm == bytes(5 * BLOCK) + reference[54*BLOCK:78*BLOCK]
+
+
+if __name__ == "__main__":
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp)
+        build(folder)
+        for game in ("play", "postplay", "player"):
+            check(folder, game)

@@ -40,6 +40,8 @@ test "four ticks in one audio block" {
   An empty block returns `.Some(0)`. Odd sample counts and blocks that
   extend past the end of tick `std.u64.MAX` return `.None` and leave
   output and playback unchanged.
+- `pending()` reports queued starts and voices with samples left to mix.
+  It excludes output already written to the device.
 - `reset(tick)` stops all voices, clears pending effects and returns to
   the start of that tick. It preserves storage and voice generations.
   Flush any audio already queued on the device separately when seeking.

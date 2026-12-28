@@ -39,18 +39,17 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, ope
         crossing.Effect.Jump.samples(), crossing.Effect.Land.samples(),
         crossing.Effect.Splash.samples(), crossing.Effect.Beacon.samples()
     ]
-    let block = Vec.filled<i16>(1600, 0)
-    let silence = Vec.filled<i16>(1600, 0)
     let limit = 36_000u64
     let .Some(run) = crossing.Run.start(course.clone(), doc.rules, limit) else { return 1 }
-    let mixer = sound.Mixer.new(clips, 16)
+    let last = if replay { doc.inputs.len() } else if demo { 341u64 } else { limit }
+    let track = desktop.Track.new(clips, 16)
     let clock = framewake.Clock {}
     let input = Input.new()
     let previous = desktop.Host.now()
     let start = previous
-    let tail = 0u64
+    let end: Option<u64> = .None
     loop {
-        if demo && !script(run.ticks()) { return 1 }
+        if demo && end is .None && !script(run.ticks()) { return 1 }
         loop {
             let code = desktop.Host.poll_game()
             if code == 0 { break }
@@ -62,59 +61,51 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, ope
         if input.restart {
             let .Some(next) = crossing.Run.start(course.clone(), doc.rules, limit) else { return 1 }
             run = move next
-            mixer = sound.Mixer.new(clips, 16)
             clock = framewake.Clock {}
-            tail = 0
-            if audio { desktop.Host.clear() }
             input.restart = false
         }
         if input.quit { return finish(doc, run, record, 0) }
         let now = desktop.Host.now()
-        if demo {
+        let active = run.current().outcome == .Playing && run.ticks() < last
+        if demo && active {
             // Round up to the first millisecond on or after the next tick.
             let deadline = start + ((run.ticks()+1)*1000+59)/60
             if now < deadline { desktop.Host.delay((deadline-now).to_u32()) }
             now = deadline
         }
-        let elapsed = (now - previous) * 1_000_000
+        let elapsed = if active { (now - previous) * 1_000_000 } else { 0u64 }
         previous = now
         if input.rebase {
             if !demo { elapsed = 0 }
             input.rebase = false
-            if audio { desktop.Host.pause(if input.stopped() { 1 } else { 0 }) }
+            end = .None
+            if audio { track.reset() }
         }
-        let active = run.current().outcome == .Playing && run.ticks() < limit && (!replay || run.ticks() < doc.inputs.len())
-        let count = if input.stopped() || (!active && tail == 0) { 0u64 } else { clock.advance(elapsed, 4) }
-        if demo && count != 1 { return 1 }
+        let count = if input.stopped() || !active { 0u64 } else { clock.advance(elapsed, 4) }
+        if demo && active && count != 1 { return 1 }
         let update_title = input.redraw
         for _ in 0..count {
-            if run.current().outcome == .Playing && run.ticks() < limit && (!replay || run.ticks() < doc.inputs.len()) {
-                let buttons = if replay { doc.inputs[run.ticks()] } else { input.consume() }
-                if demo && buttons != crossing.demonstration(run.ticks()) { return 1 }
-                let before = run.current()
-                if !run.step(buttons) { return 1 }
-                if before.effect(run.current()) is .Some(effect) {
-                    if audio && mixer.play(effect.index(), 256, 0) is .None { return 1 }
-                }
-                input.redraw = true
-                if run.current().outcome != .Playing || run.ticks() == limit || (replay && run.ticks() == doc.inputs.len()) {
-                    update_title = true
-                    tail = 22 // let the longest clip (17,408 frames) finish
-                }
-            } else if tail > 0 { tail -= 1 }
-            else { break }
-            // Queue 800 stereo frames per tick. Prime an empty device and
-            // bound audio latency while the clock catches up after a stall.
+            let buttons = if replay { doc.inputs[run.ticks()] } else { input.consume() }
+            if demo && buttons != crossing.demonstration(run.ticks()) { return 1 }
+            let before = run.current()
+            if !run.step(buttons) { return 1 }
             if audio {
-                if !mixer.mix(mut block) { return 1 }
-                if (desktop.Host.queued() == 0 && desktop.Host.queue(silence) != 0) ||
-                   (desktop.Host.queued() < 4*3200 && desktop.Host.queue(block) != 0) {
-                    desktop.Host.pause(1)
-                    desktop.Host.clear()
-                    audio = false
-                    std.sys.Stdio.eprintln("Audio queue failed. Continuing without sound.")
+                let bits = match before.effect(run.current()) {
+                    .Some(effect) => 1u32 << effect.index().to_u32(),
+                    .None => 0u32
                 }
+                track.advance(bits)
             }
+            input.redraw = true
+            if run.current().outcome != .Playing || run.ticks() == last {
+                update_title = true
+                active = false
+                break
+            }
+        }
+        if audio && !track.pump(!active) {
+            audio = false
+            std.sys.Stdio.eprintln("Audio queue failed. Continuing without sound.")
         }
         if update_title { caption(input, run.current().outcome, run.ticks() == limit) }
         if input.redraw {
@@ -123,16 +114,24 @@ priv fn play(doc: crossing.Document, demo: bool, replay: bool, record: bool, ope
             }
             input.redraw = false
         }
-        if replay && tail == 0 && (run.ticks() == doc.inputs.len() || run.current().outcome != .Playing) {
-            std.sys.Stdio.write_out("Boundary ${run.ticks()} | ${run.current().outcome}\n") ?? return 2
-            return 0
+        // Keep polling while the last effect plays. Explicit pauses reset
+        // the track and restart the final-frame wait only on resume.
+        if (replay || demo) && !active && !input.stopped() {
+            let presented = desktop.Host.now()
+            let since = end ?? presented
+            end = .Some(since)
+            if desktop.playback_done(presented-since, audio && track.pending()) {
+                if demo {
+                    if run.ticks() != 341 || run.current().outcome != .Arrived { return 1 }
+                    std.sys.Stdio.write_out("Arrived at boundary 341 | audio $audio\n") ?? return 2
+                } else {
+                    std.sys.Stdio.write_out("Boundary ${run.ticks()} | ${run.current().outcome}\n") ?? return 2
+                }
+                return 0
+            }
         }
-        if demo && (run.current().outcome != .Playing || run.ticks() >= 341) {
-            if run.ticks() != 341 || run.current().outcome != .Arrived { return 1 }
-            std.sys.Stdio.write_out("Arrived at boundary 341 | audio $audio\n") ?? return 2
-            return 0
-        }
-        if count == 0 { desktop.Host.delay(if input.stopped() || !active { 12 } else { 1 }) }
+        // Give the device a chance to pull between full catch-up batches.
+        if count == 0 || count == 4 { desktop.Host.delay(if input.stopped() || !active { 12 } else { 1 }) }
     }
 }
 

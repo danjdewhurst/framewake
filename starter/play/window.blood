@@ -1,14 +1,5 @@
 namespace play
 
-fn pump(mut mixer: sound.Mixer, mut block: [i16]) -> bool needs { desktop.Host } {
-    // Two 800-frame stereo blocks cover about 33 ms at 48 kHz.
-    for _ in 0..2 {
-        if desktop.Host.queued() >= 2*3200 { break }
-        if !mixer.mix(mut block) || desktop.Host.queue(block) != 0 { return false }
-    }
-    true
-}
-
 priv fn tap(key: i32) -> bool needs { desktop.Host } {
     desktop.Host.key(key) == 1 && desktop.Host.key(-key) == 1
 }
@@ -39,11 +30,10 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
     defer desktop.Host.close()
     let audio = device == 1
     let clips = scene.clips()
-    let mixer = sound.Mixer.new(clips, 4)
-    let block = Vec.filled<i16>(1600, 0)
+    let track = desktop.Track.new(clips, 4)
     let pixels = Vec.filled<u32>((game.WIDTH*game.HEIGHT).to_u64(), 0)
     let previous = desktop.Host.now()
-    let end = 0u64
+    let end: Option<u64> = .None
     let smoke = p.mode == .Smoke
     let index = 0u64
     loop {
@@ -66,25 +56,32 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
             }
         }
         let now = desktop.Host.now()
-        if p.rebase && audio {
-            desktop.Host.clear()
-            mixer = sound.Mixer.new(clips, 4)
-            desktop.Host.pause(if p.stopped() { 1 } else { 0 })
-        }
+        if p.rebase && audio { track.reset() }
         let count = p.due(now - previous)
         previous = now
-        for _ in 0..count {
+        for i in 0..count {
+            let tick = p.flight.current().ticks()
+            let original = p.flight.input(tick)
             let score = p.flight.current().score()
             if !p.tick() { return 1 }
-            let g = p.flight.current()
-            if audio && g.score() > score { let _ = mixer.play(0, 256, 0) }
-            if audio && g.status() == .Lost { let _ = mixer.play(1, 256, 0) }
-            if audio && g.status() == .Won { let _ = mixer.play(2, 256, 0) }
+            if audio {
+                // Matching recorded inputs can play for many ticks after
+                // resume. Discard that timeline only at the actual fork.
+                if original.is_some() && original != p.flight.input(tick) {
+                    track.reset()
+                    // Keep the batch duration when the fork lands mid-frame.
+                    // Replay none of the old voices while the device primes.
+                    for _ in 0..i { track.advance(0) }
+                }
+                let g = p.flight.current()
+                let bits = if g.score() > score { 1u32 } else { 0u32 }
+                if g.status() == .Lost { bits = bits | 2 }
+                if g.status() == .Won { bits = bits | 4 }
+                track.advance(bits)
+            }
             if p.finished() { break }
         }
-        if audio && !p.stopped() && !pump(mut mixer, mut block) {
-            desktop.Host.pause(1)
-            desktop.Host.clear()
+        if audio && !track.pump(p.finished()) {
             audio = false
             std.sys.Stdio.eprintln("Audio queue failed. Continuing without sound.")
         }
@@ -94,10 +91,12 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
             p.redraw = false
         }
         // Let the final sound play. Live flights stay open for rewind or restart.
-        if p.playback() && p.finished() {
-            if end == 0 { end = now + 750 }
-            if now >= end { return 0 }
-        }
+        if p.playback() && p.finished() && !p.stopped() {
+            let presented = desktop.Host.now()
+            let start = end ?? presented
+            end = .Some(start)
+            if desktop.playback_done(presented-start, audio && track.pending()) { return 0 }
+        } else { end = .None }
         if !smoke { desktop.Host.delay(if p.stopped() || p.finished() { 10 } else { 2 }) }
     }
 }

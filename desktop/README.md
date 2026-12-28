@@ -29,6 +29,35 @@ Use one window on the main thread. Make every call on that thread. The host owns
 - Use `poll_game()` for a game that should ignore shortcuts. It skips presses with Ctrl, Alt or a GUI key held. Shift is allowed. Releases still arrive so a modifier change cannot leave an action stuck. Both polling calls drain the same queue.
 - Audio starts paused. Use `pause(0)` to play and `pause(1)` to suspend. `queue(samples)` accepts exactly 1,600 interleaved i16 samples (800 left/right frames at 48 kHz). It returns 0 on success or -1 on error, including absent audio. `queued()` counts bytes. `clear()` discards pending sound. The caller limits queue depth. Device hot swapping is unsupported.
 
+## Tick-based playback
+
+Crossing, Firefly and Windpost use `desktop.Track` with [sound.Cues](../docs/cues.md).
+Keep the clip bank alive and unchanged. With an open audio device, call
+`advance(mask)` once per simulated tick, including quiet ticks. Bit i starts
+clip i at full gain and centre pan. Invalid clips and starts that exceed the
+voice limit are skipped. The players allow up to four ticks per batch.
+
+Call `pump(stopped)` once per host loop. Each completed tick contributes
+800 stereo frames, even during catch-up. At an automatic stop, keep pumping
+to finish the last voices. No more blocks follow the final tail. A failed
+write clears playback and returns false. Continue the simulation silently.
+Call `reset()` on manual pause, seek, focus changes, restart or fork and
+before resuming a drained track. It pauses and clears SDL and discards
+pending and active cues. Samples already sent to hardware cannot be recalled.
+
+Playback normally starts after three blocks. A first batch of three or
+four ticks gets two blocks of leading silence for slow hosts.
+Short takes start immediately when stopped. Allow six blocks plus one
+512-frame device read (5,312 frames, about 111 ms) in the queue.
+If a batch would exceed that limit, discard old device
+audio and queue the entire new batch at its current voice positions.
+A stall can cause a gap. The simulation clock and inputs are unchanged.
+
+Run `python3 desktop/playback.py` from the repository root to compare all
+three players with their WAV exports at 15, 30, 60 and 144 Hz. The test
+uses a simulated device that reads 512 frames at a time. It checks PCM,
+queue depth, controls, stalls, missing audio and write failures.
+
 ## Native smoke test
 
 Run from the workspace root with SDL2 installed. The test selects dummy drivers, simulates missing drivers and checks both window sizes, event delivery, buffer rejection and repeated sessions. It resizes the window to nonintegral multiples of each logical size and checks every RGB pixel and the black borders at 1×, 2× and 3×. Expect diagnostics for missing video and audio.

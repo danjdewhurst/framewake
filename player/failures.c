@@ -1,5 +1,5 @@
 // Test-only SDL callbacks. recovery.py appends this to an isolated copy of host.c.
-// Drive one tick per frame and fail either the priming write or the first block.
+// Drive one tick per frame and fail either of the first two block writes.
 #include <stdlib.h>
 
 static uint64_t fake_now(void) {
