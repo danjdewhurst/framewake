@@ -52,6 +52,14 @@ continue after reopening. Two dynamic scene markers spawn every 32 ticks
 and leave two free slots. Restoring 120 then advancing to 129 reuses slot
 2 first with serial 10. Handles from before restoration remain invalid.
 
+Each run reserves one in-memory birth record per scheduled marker. A
+seek reuses those records for the suffix after the checkpoint. A fork
+copies them through the branch point. A selection made at 129 resolves
+after a seek and in the shared prefix. The markers born at 161 on each
+side remain distinct even with identical spawn order. A new rule trial
+or file import creates independent births. A portable file cannot rebind
+a selection from a previous session.
+
 ## Evidence
 
 The actor walks off the descending lift on tick 6. Grace first differs at
@@ -64,7 +72,9 @@ original retains its state and bytes during the trials and after discard.
 `Run.compare` uses `ReplayComparison` from zero through the shorter end,
 inclusive. It reports the first boundary and word index, last differing
 boundary, count and unmatched lengths. Comparing 600 and 129 covered
-0..129 with 471 original ticks unmatched. No observation means unknown.
+0..129 with 471 original ticks unmatched. The native test also compares
+100,000 and 99,999 ticks in both orders with just one difference at the
+last shared boundary. No observation means unknown.
 The 32 words in order are actor bounds (lo then hi), velocity and carry
 (each XYZ), grace, pending, random low/high, lift Y, incoming input byte,
 start support ID, walked-off flag, jump result, turn, then serial, source,
@@ -90,37 +100,41 @@ Three warmups then 17 samples. Medians in µs per operation except memory
 
 | Target | Ticks | Bytes | Capture | Restore | Prefix | Near | Arbitrary | Longest suffix | Rebuild ms |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Linux | 30 | 1688128 | .026 | .027 | 82.8 | 3.5 | 3.2 | 6.4 | 12.1 |
-| Linux | 60 | 881728 | .027 | .026 | 45.2 | 6.5 | 6.5 | 12.9 | 8.8 |
-| Linux | 120 | 478528 | .043 | .043 | 30.9 | 31.4 | 19.8 | 40.1 | 12.5 |
-| Linux | 240 | 276928 | .039 | .040 | 15.6 | 49.6 | 37.9 | 71.2 | 10.7 |
-| Chrome | 30 | 1495648 | .037 | .043 | 100 | 4.6 | 3.1 | 7.7 | 11.6 |
-| Chrome | 60 | 785248 | .037 | .049 | 62.5 | 9.2 | 10.8 | 21.5 | 13.7 |
-| Chrome | 120 | 430048 | .037 | .037 | 25 | 29.2 | 18.5 | 36.9 | 11.6 |
-| Chrome | 240 | 252448 | .037 | .043 | 12.5 | 61.5 | 33.8 | 69.2 | 11.1 |
+| Linux | 30 | 1904144 | 0.176 | 0.147 | 142.674 | 3.323 | 3.044 | 5.933 | 8.00 |
+| Linux | 60 | 1097744 | 0.171 | 0.149 | 79.464 | 6.283 | 5.961 | 11.534 | 8.39 |
+| Linux | 120 | 694544 | 0.151 | 0.129 | 33.936 | 18.122 | 11.842 | 23.474 | 7.38 |
+| Linux | 240 | 492944 | 0.144 | 0.121 | 21.532 | 40.521 | 23.275 | 46.62 | 7.14 |
+| Chrome | 30 | 1711664 | 0.183 | 0.146 | 121.875 | 4.28 | 4.669 | 8.171 | 11.30 |
+| Chrome | 60 | 1001264 | 0.159 | 0.134 | 65.625 | 8.171 | 8.171 | 16.342 | 10.70 |
+| Chrome | 120 | 646064 | 0.177 | 0.146 | 37.5 | 25.292 | 17.51 | 35.019 | 11.80 |
+| Chrome | 240 | 468464 | 0.159 | 0.122 | 21.875 | 57.977 | 34.241 | 67.315 | 10.30 |
 
 Times span a single exported call including FFI, excluding preparation,
-validation, file I/O, graphics and browser transport. Batches cover 512
-steps, 16,384 captures or restores, eight prefix copies through 35,999,
-65 seeks or 8,193 swaps of ready runs at tick 10. Nearby seeks move
-three ticks. Arbitrary targets sample both halves. The longest suffix
-alternates 23,999 and 35,999. Each sample's final row must equal the
-corresponding sequential Linux baseline. Rebuild includes allocating,
-replaying with four grace ticks and replacing the previous trial.
+validation, file I/O, graphics and browser transport. Batches cover 4,096
+steps, 16,384 captures or restores, 32 prefix copies through 35,999,
+257 seeks or 65,537 swaps of ready runs at tick 10. For capture and
+restore, alternate between ticks 10 and 42. Each destination starts at
+tick zero. Check every result after the timed call. Each prefix has a
+separate destination. Check its inputs and each copied checkpoint.
+Nearby seeks move three ticks. Arbitrary targets sample both halves.
+The longest suffix alternates 23,999 and 35,999. Each sample's final
+row must equal the corresponding sequential Linux baseline. Rebuild
+includes allocating, replaying with four grace ticks and replacing
+the previous trial.
 
-At 120, median step/swap was 0.330/0.036 µs on Linux and 0.391/0.037 µs
-in Chrome. Across all spacings, single step and ready
-swap calls took under 0.01 ms on Linux and rounded to zero at Chrome's
-0.1 ms resolution (16.67 ms budget). Single-call maxima across both
-targets were 2.74 ms nearby (50 ms) and 0.20 ms arbitrary including the
-longest suffix (100 ms). Full rebuild reached 39.86 ms
-on Linux and 31.9 ms in Chrome. Prepare it outside the frame. Shared VM
-load varied. These samples give no real-time guarantee.
+At 120 the median step and swap took 0.217 and 0.022 µs on Linux,
+0.317 and 0.032 µs in Chrome. Across all intervals the maximum single
+step or ready swap was 9.82 µs on Linux. Chrome rounded these calls to
+zero at its 0.1 ms resolution (16.67 ms budget). Single calls on both
+targets took at most 0.1 ms for nearby seeks (50 ms) and arbitrary
+seeks including the longest suffix (100 ms). Rebuild took up to
+10.82 ms on Linux and 14.30 ms in Chrome. Prepare it outside the frame.
+The VM was shared. These samples give no real-time guarantee.
 
 Calling-thread Blood heap allocation, byte and buffer-copy counters passed
 a vector clone control. Two-run reservation includes both scratch worlds,
-inputs and checkpoints. Allocation counts at 30/60/120/240 were
-7,222/3,622/1,822/922 on each platform. Rebuild used half the corresponding
+inputs, births and checkpoints. Allocation counts at 30/60/120/240 were
+7,224/3,624/1,824/924 on each platform. Rebuild used half the corresponding
 bytes and allocations. All other timed operations reported zero allocations
 and bytes. All timed operations reported zero buffer copies. Explicit slot,
 row and input writes still move data. Counters exclude stack, host memory,

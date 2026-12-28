@@ -57,6 +57,11 @@ remainders and random state alongside this data.
    Dynamic spawns after a fork can share slot, generation, serial and even
    provenance while remaining distinct births. Never rebind a stale
    attachment on placement evidence alone.
+7. For a seek between checkpoints, retain each `birth(handle)` when
+   recording. Use `replay_spawn` only for those same recorded events, in
+   order, after restoring into a fresh run. A different provenance or
+   serial fails before allocation. Keep these records in session memory.
+   New events after a fork use `spawn`.
 
 ## Visual edits
 
