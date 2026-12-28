@@ -227,3 +227,9 @@ test "a running file end permits takeover only and a terminal end permits neithe
         assert done.event(54) && done.can_pause() && done.can_take()
     }
 }
+
+test "a delayed demo waits for pending audio with a bounded device timeout" {
+    assert !demo_done(749, false) && demo_done(750, false)
+    assert !demo_done(920, true) && demo_done(921, false)
+    assert !demo_done(2999, true) && demo_done(3000, true)
+}

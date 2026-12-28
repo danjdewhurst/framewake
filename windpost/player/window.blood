@@ -66,6 +66,12 @@ priv fn pump(mut mixer: sound.Mixer, mut block: [i16]) -> bool needs { desktop.H
     true
 }
 
+// Hold the delivered frame long enough to see it. Allow a slow audio
+// queue to drain, but do not wait forever on a disconnected device.
+fn demo_done(elapsed_ms: u64, pending: bool) -> bool {
+    elapsed_ms >= 3000 || (elapsed_ms >= 750 && !pending)
+}
+
 // Drive a live take through the SDL queue. Check every pose against the replay.
 priv fn smoke_input(p: Player) -> bool needs { desktop.Host } {
     if p.cursor >= p.tape.len() { return false }
@@ -89,7 +95,7 @@ fn window(mut p: Player) -> bool needs { desktop.Host, std.sys.Stdio } {
     let scene = postscene.Scene.new()
     let pixels = Vec.filled<u32>((postscene.WIDTH*postscene.HEIGHT).to_u64(), 0)
     let previous = desktop.Host.now()
-    let end = 0u64
+    let delivered: Option<u64> = .None
     let smoke_tick = 0u64
     loop {
         if smoke {
@@ -142,9 +148,12 @@ fn window(mut p: Player) -> bool needs { desktop.Host, std.sys.Stdio } {
         }
         if p.mode == .Demo && p.playback && !p.branched && p.finished() && !p.paused && p.focused {
             if p.pose().status != .Delivered { return false }
-            if end == 0 { end = now + 750 }
-            if now >= end { return true }
-        } else { end = 0 }
+            let presented = desktop.Host.now()
+            let start = delivered ?? presented
+            delivered = .Some(start)
+            let pending = audio && (mixer.playing() || desktop.Host.queued() > 0)
+            if demo_done(presented-start, pending) { return true }
+        } else { delivered = .None }
         if !smoke { desktop.Host.delay(if p.stopped() { 10 } else { 2 }) }
     }
 }

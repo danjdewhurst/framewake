@@ -42,8 +42,9 @@ postplay [--demo | --smoke | [--map FILE] [--replay INPUTS]] [--at BOUNDARY] [--
 ```
 
 `--demo` repairs the missing tile at (9, 10) on seed 42 and plays the
-583-tick delivery. It exits after the delivery sound. Use `--boxes` to
-start with the collision outlines visible.
+583-tick delivery. It holds the delivered frame for at least 750 ms
+and waits up to three seconds for the audio to drain. Use `--boxes`
+to start with the collision outlines visible.
 
 Use the same [FWTM maps and input tapes](../README.md#file-formats) as
 `post`. Omit `--map` for the unmodified seed 42 route. Omit `--replay`
