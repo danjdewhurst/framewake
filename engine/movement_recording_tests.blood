@@ -227,14 +227,36 @@ test "movement recordings handle alternating saturated requests on the widest ma
     assert recording.run() == saved.run()
     let poses = recording.run().poses()
     for p in poses { assert p.at == start && p.control.motion.grounded && p.control.motion.velocity == Vec2 {} }
-    // The same long sweep in opposite directions must find the nearest blocker.
+    // Both sweeps cross the same two separated walls, in opposite order.
+    assert map.set(xy(65535, 0), Tile {})
+    assert map.set(xy(2073, 0), Tile { solid: true })
+    assert map.set(xy(45001, 0), Tile { solid: true })
     let counts = count_tiles(map)
     let unit = xy(1, 1)
     let far = xy(std.i32.MIN + 65536, 0)
     let left = xy(std.i32.MIN, 0)
-    for p in [far, left] {
-        for v in [xy(-65536, 0), xy(65536, 0)] {
-            assert tile_sweep(map, p, unit, v, counts) == map.motion(p, unit, v)
-        }
-    }
+    let .Some(a) = tile_sweep(map, left, unit, xy(65536, 0), counts) else { assert false; return }
+    let .Some(b) = tile_sweep(map, far, unit, xy(-65536, 0), counts) else { assert false; return }
+    assert a.wall && a.velocity.x == 2072
+    assert b.wall && b.velocity.x == 45002 - 65536
+}
+
+test "indexed falls stop at the nearest ledge and rising bodies pass through" {
+    let .Some(map) = TileMap.new(1, 32768, xy(3, 4), xy(-1, -8), 0) else { assert false; return }
+    for y in [37i32, 22001] { assert map.set(xy(0, y), Tile { solid: true }) }
+    for y in [99i32, 15777] { assert map.set(xy(0, y), Tile { ledge: true }) }
+    let counts = count_tiles(map)
+    let size = xy(1, 3)
+    let high = xy(0, 160)
+    let low = xy(0, 80000)
+    let fall = xy(0, 120000)
+    let rise = xy(0, -120000)
+    let .Some(a) = tile_sweep(map, high, size, fall, counts) else { assert false; return }
+    let .Some(b) = tile_sweep(map, low, size, rise, counts) else { assert false; return }
+    assert a.grounded && high.y + size.y + a.velocity.y == 99 * 4 - 8
+    assert b.ceiling && low.y + b.velocity.y == 38 * 4 - 8
+    // Feet already inside row 99. Its top cannot catch the runner again.
+    let inside = xy(0, 99 * 4 - 8 - 2)
+    let .Some(c) = tile_sweep(map, inside, size, fall, counts) else { assert false; return }
+    assert c.grounded && inside.y + size.y + c.velocity.y == 15777 * 4 - 8
 }
