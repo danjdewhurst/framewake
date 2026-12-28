@@ -26,6 +26,16 @@ for d in 0 1 2 3 4; do
 done
 
 cp "$tmp/0" "$tmp/original"
+logbook --help >"$tmp/help"
+grep -Fq 'explain VOYAGE TURN' "$tmp/help"
+logbook explain "$tmp/1" 11 >"$tmp/report"
+grep -Fq '"GateOpened":{"at":{"x":10,"y":3}}' "$tmp/report"
+reject explain "$tmp/0"
+reject explain "$tmp/0" 0 extra
+reject explain /dev/null 0
+for t in '' -1 +1 ' 1' 1.0 1e0 22 4294967296 18446744073709551616; do
+    reject explain "$tmp/0" "$t"
+done
 logbook frame "$tmp/0" 0 >"$tmp/start.png"
 test -s "$tmp/start.png"
 reject frame "$tmp/0" 23

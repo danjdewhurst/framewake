@@ -11,7 +11,7 @@ export async function createGame(wasm) {
     // A previous build can play all five solutions and still lack the
     // editor. Reject that combination before the builder saves a page.
     for (const name of ["__wasm_call_ctors", "blood_alloc", "tw_title", "tw_route", "tw_open",
-        "tw_replay", "tw_harbour", "tw_paint", "tw_png", "tw_icons", "tw_sound", "tw_defaults",
+        "tw_explain", "tw_replay", "tw_harbour", "tw_paint", "tw_png", "tw_icons", "tw_sound", "tw_defaults",
         "tw_replace_atlas", "tw_replace_effect", "tw_atlas_png", "tw_effect_wav", "tw_load_pack"]) {
         if (typeof api[name] !== "function")
             throw new Error("Rebuild tidewatch.wasm. Missing export " + name)
@@ -148,6 +148,17 @@ export async function createGame(wasm) {
         open(data) {
             const {district, orders} = JSON.parse(decoder.decode(checked(data)))
             return run(district, orders)
+        },
+        explain(data, turn) {
+            if (arguments.length !== 2 || !Number.isInteger(turn) || turn < 0 || turn >= LIMIT)
+                throw new RangeError("Expected a zero-based order index from 0 to 511.")
+            const length = stage(data, MAX_BYTES, input)
+            const size = api.tw_explain(input, length, turn, output, OUTPUT)
+            if (size === -2) throw new RangeError("Missing order at turn " + turn + ".")
+            if (size === -3) throw new Error("Turn report overflow.")
+            const report = JSON.parse(string(size))
+            if (report?.version !== 1) throw new Error("Unknown Tidewatch report version.")
+            return report
         },
         paint(voyage, turn, pixels, clock, travel) {
             render(voyage, turn, clock, travel)

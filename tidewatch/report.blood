@@ -1,0 +1,75 @@
+namespace tidewatch
+
+@derive(Copy, std.Json)
+priv struct Point { x: i32, y: i32 }
+
+priv fn point(p: framewake.Vec2) -> Point { Point { x: p.x, y: p.y } }
+
+@derive(std.Json)
+priv enum Decision {
+    Pickup { at: Point, lanterns: u8 }
+    GateOpened { at: Point }
+    Patrol { index: u64, before: Point, applied: Point, after: Point, capture: str }
+    Exit { admitted: bool }
+    TimedOut
+}
+
+@derive(std.Json)
+priv struct Report {
+    version: u8
+    district: u64
+    turn: u64
+    order: str
+    before: Point
+    requested: Point
+    applied: Point
+    after: Point
+    pursuit: bool
+    events: Vec<Decision>
+    lanterns: u8
+    state: str
+}
+
+priv fn decision(event: Event) -> Decision {
+    match event {
+        .Pickup { at, lanterns } => .Pickup { at: point(at), lanterns },
+        .GateOpened { at } => .GateOpened { at: point(at) },
+        .Patrol { index, motion, capture } => {
+            let timing = match capture {
+                .None => "none", .AtStart => "at_start", .AfterMotion => "after_motion"
+            }
+            .Patrol { index, before: point(motion.before), applied: point(motion.delta)
+                      after: point(motion.after), capture: timing }
+        }
+        .Exit { admitted } => .Exit { admitted },
+        .TimedOut => .TimedOut
+    }
+}
+
+pub enum Explanation { Ready { json: str }, Missing, Overflow }
+
+/// Read one order without publishing a partial trace.
+pub fn Voyage.explain(v: Voyage, turn: u64, mut trace: Trace) -> Explanation {
+    match v.inspect(turn, mut trace) {
+        .Missing => { return .Missing }
+        .Overflow => { return .Overflow }
+        .Ready => {}
+    }
+    let .Some(t) = trace.turn() else { return .Missing }
+    let order = match t.command {
+        0 => ".", 1 => "N", 2 => "E", 3 => "S", _ => "W"
+    }
+    let state = match t.status {
+        0 => "playing", 1 => "arrived", 2 => "captured", _ => "timed_out"
+    }
+    let events: Vec<Decision> = Vec.with_capacity(trace.events().len())
+    for event in trace.events() { events.push(decision(event)) }
+    let m = t.skiff
+    .Ready { json: std.json.encode(Report {
+        version: 1, district: v.district, turn: t.turn, order
+        before: point(m.before), requested: point(m.delta)
+        applied: Point { x: m.after.x - m.before.x, y: m.after.y - m.before.y }
+        after: point(m.after), pursuit: t.pursuit, events: move events
+        lanterns: t.lanterns, state
+    }) }
+}

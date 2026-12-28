@@ -31,6 +31,19 @@ pub fn open(bytes: [u8], mut out: [u8]) -> i32 {
     copy(canonical, mut out)
 }
 
+@export("tw_explain")
+pub fn explain(bytes: [u8], turn: u32, mut out: [u8]) -> i32 {
+    let .Some(report) = tidewatch.explain_recording(bytes, turn.to_u64()) else { return -1 }
+    match report {
+        .Ready { json } => {
+            if json.len() > out.len() { return -3 }
+            copy(json, mut out)
+        }
+        .Missing => -2,
+        .Overflow => -3
+    }
+}
+
 // Include boundary zero. The caller commits a new trace only after every
 // order has passed Board.turn. No simulation work runs on animation frames.
 @export("tw_replay")
@@ -146,4 +159,19 @@ test "pack loading checks both output capacities and the complete input before w
     assert load_pack(pack, mut sheet, mut bank[..1]) == -1
     assert load_pack(pack[..pack.len() - 1], mut sheet, mut bank) == -1
     assert sheet[0] == 1 && bank[0] == -1
+}
+
+test "explain publishes only complete reports and distinguishes failure modes" {
+    let valid = r#"{"tidewatch":1,"district":0,"orders":"N"}"#
+    let bad = r#"{"tidewatch":1,"district":0,"orders":"NSS"}"#
+    let out = Vec.filled(4096, 17u8)
+    let size = explain(valid, 0, mut out)
+    assert size > 1
+    let saved = Vec.filled(4096, 17u8)
+    let rejected = saved.clone()
+    assert explain(valid, 0, mut rejected[..size.to_u64()-1]) == -3
+    assert explain(valid, 1, mut rejected) == -2
+    assert explain(bad, 0, mut rejected) == -1
+    assert explain(bad, 3, mut rejected) == -1
+    assert rejected == saved
 }

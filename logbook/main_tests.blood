@@ -120,3 +120,22 @@ test "replacing the last effect preserves the first clip and atlas" {
         assert edited.atlas() == original.atlas()
     }
 }
+
+test "explain selects a zero-based order and validates the whole recording" {
+    provide { std.sys.MemFs } {
+        let original = command(["demo", "1"])?
+        std.sys.write_text("/a", original)?
+        let v = load("/a")?
+        let trace = tidewatch.Trace.new(tidewatch.EVENT_LIMIT)
+        let .Ready { json } = v.explain(11, mut trace) else { assert false; return }
+        assert command(["explain", "/a", "11"])? == json
+        assert (try command(["explain", "/a"])) is .Err(_)
+        assert (try command(["explain", "/a", "0", "1"])) is .Err(_)
+        for bad in ["", "-1", "+1", "1.0", " 1", "1e0", "40", "18446744073709551616"] {
+            assert (try command(["explain", "/a", bad.clone()])) is .Err(_)
+        }
+        std.sys.write_text("/bad", r#"{"tidewatch":1,"district":0,"orders":"NSS"}"#)?
+        assert (try command(["explain", "/bad", "0"])) is .Err(_)
+        assert std.sys.Fs.read_regular_bounded("/a", 4096)?.into_str()? == original
+    }
+}

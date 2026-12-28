@@ -95,17 +95,23 @@ pub fn Board.tile(b: Board, p: framewake.Vec2) -> u8 {
     b.state.tiles[index(p)]
 }
 
-priv fn Board.open_gates(mut b: Board) {
+priv fn Board.open_gates(mut b: Board, tracing: bool, mut trace: Trace) {
     for i in 0..b.state.tiles.len() {
         if b.state.tiles[i] == '+' {
             b.state.tiles[i] = '.'
             let _ = b.grid.set_blocked(cell(i), false)
+            if tracing { trace.emit(.GateOpened { at: cell(i) }) }
         }
     }
 }
 
 /// Wait, north, east, south, west. Validate before changing any actor or tile.
 pub fn Board.turn(mut b: Board, command: u8) -> bool {
+    let unused = Trace { limit: 0, records: [] }
+    b.advance(command, false, mut unused)
+}
+
+fn Board.advance(mut b: Board, command: u8, tracing: bool, mut trace: Trace) -> bool {
     let state = b.skiff()
     if state.status != 0 || command > 4 { return false }
     let delta = match command {
@@ -115,30 +121,54 @@ pub fn Board.turn(mut b: Board, command: u8) -> bool {
         4 => framewake.Vec2 { x: -1 }
         _ => framewake.Vec2 {}
     }
-    let target = b.player().plus(delta)
+    let before = b.player()
+    let target = before.plus(delta)
     if !b.grid.passable(target) { return false }
     if b.tile(target) == '*' {
         b.state.tiles[index(target)] = '.'
         state.lanterns += 1
-        if state.lanterns == 1 { b.open_gates() }
+        if tracing { trace.emit(.Pickup { at: target, lanterns: state.lanterns }) }
+        if state.lanterns == 1 { b.open_gates(tracing, mut trace) }
     }
 
     let _ = b.state.world.set_velocity(b.state.pilot, .Some(delta))
-    let chase = b.turns() % 2 == 1
+    let turn = b.turns()
+    let chase = turn % 2 == 1
     if chase { let _ = b.grid.route_to(target) }
-    for id in b.state.patrols {
+    for i in 0..b.state.patrols.len() {
+        let id = b.state.patrols[i]
         let p = b.state.world.position(id) ?? framewake.Vec2 {}
         let q = if chase { b.grid.next_step(p) ?? p } else { p }
-        if p == target || q == target { state.status = 2 }
+        let capture = if p == target { Capture.AtStart }
+                      else if q == target { Capture.AfterMotion }
+                      else { Capture.None }
+        if capture != .None { state.status = 2 }
         let v = framewake.Vec2 { x: q.x - p.x, y: q.y - p.y }
         let _ = b.state.world.set_velocity(id, .Some(v))
+        if tracing {
+            let motion = Motion { before: p, delta: v, after: q }
+            trace.emit(.Patrol { index: i, motion, capture })
+        }
     }
     b.state.world.step()
     if state.status == 0 {
-        if target == b.state.goal && state.lanterns == 3 { state.status = 1 }
-        else if b.turns() == 512 { state.status = 3 }
+        if target == b.state.goal {
+            let admitted = state.lanterns == 3
+            if tracing { trace.emit(.Exit { admitted }) }
+            if admitted { state.status = 1 }
+        }
+        if state.status == 0 && b.turns() == 512 {
+            state.status = 3
+            if tracing { trace.emit(.TimedOut) }
+        }
     }
     let _ = b.state.skiffs.set(b.state.world, b.state.pilot, state)
+    if tracing {
+        trace.detail = .Some(Turn {
+            turn, command, skiff: Motion { before, delta, after: target }
+            pursuit: chase, lanterns: state.lanterns, status: state.status
+        })
+    }
     true
 }
 

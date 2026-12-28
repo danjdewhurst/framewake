@@ -67,6 +67,8 @@ From source, build the [Linux player](starter/README.md#stop-on-a-gameplay-event
 
 Press ↑ twice to collect the first lantern. Press Z to undo the second move, then Space to wait instead. Open **Logbook** and choose **Swap voyages** to get back to the original route. Press Y to redo the pickup.
 
+To [explain one order](docs/tidewatch-events.md), build Logbook from source and run `target/logbook explain voyage.json 1` on your saved route. Turn 1 is the second order. The report shows whether you collected the lantern and which cells the patrol occupied before and after the move.
+
 To [change the art and sound](tidewatch/README.md#change-the-art-and-sound), open **Logbook → Art & sound**. Try a sprite sheet or a short WAV effect at the current turn. Save the assets or export a new offline game. Save each voyage separately to keep the recorded orders.
 
 [Play and build guide](tidewatch/README.md) · [Play and record on Linux](tidewatch-player/README.md) · [Compare voyages or edit asset packs from the command line](logbook/README.md)
@@ -320,7 +322,7 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
-- **Turn inspection** — Explain how a Tidewatch order changes the board, moves the patrols and determines the outcome.
+- **Turn inspection** — Show the recorded order and the patrols’ decisions next to the board in the Tidewatch browser game.
 - **Rule changes** — Try an edited Blood movement rule on the same inputs from a selected boundary. Keep the original flight available if the new build fails.
 
 ## Contributing

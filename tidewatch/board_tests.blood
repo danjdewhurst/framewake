@@ -1,6 +1,6 @@
 namespace tidewatch
 
-priv fn harbour(top: str, below: str) -> str {
+fn harbour(top: str, below: str) -> str {
     let map = top.clone()
     while map.len() < 19 { map.push(".") }
     map.push("\n")
@@ -17,7 +17,7 @@ priv fn rejected(mut b: Board, command: u8) {
 }
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
-priv fn play(mut b: Board, command: u8) {
+fn play(mut b: Board, command: u8) {
     let tick = b.turns()
     assert b.turn(command)
     assert b.turns() == tick + 1
@@ -116,22 +116,26 @@ test "fork and serial replay match at each boundary through arrival" {
 
 test "turn 512 times out only while still playing" {
     let .Some(b) = Board.parse(harbour("S***E#PPP", "###################")) else { assert false; return }
-    for _ in 0..508 { play(mut b, 0) }
+    let trace = Trace.new(EVENT_LIMIT)
+    let tracked = b.fork()
+    for _ in 0..508 { compare_turn(mut b, mut tracked, 0, mut trace) }
     let win = b.fork()
-    for _ in 0..4 { play(mut win, 2) }
+    let arrival = tracked.fork()
+    for _ in 0..4 { compare_turn(mut win, mut arrival, 2, mut trace) }
+    assert trace.events().len() == 4 && trace.events()[3] == Event.Exit { admitted: true }
     assert win.status() == 1 && win.turns() == 512
-    for _ in 0..3 { play(mut b, 0) }
+    for _ in 0..3 { compare_turn(mut b, mut tracked, 0, mut trace) }
     assert b.status() == 0
     rejected(mut b, 1)
-    play(mut b, 0)
+    compare_turn(mut b, mut tracked, 0, mut trace)
     assert b.status() == 3 && b.turns() == 512
     rejected(mut b, 2)
 
     let .Some(loss) = Board.parse(harbour("S*+P**E", "###################")) else { assert false; return }
-    for _ in 0..509 { play(mut loss, 0) }
-    play(mut loss, 2)
-    play(mut loss, 0)
-    play(mut loss, 0)
+    let caught = loss.fork()
+    for _ in 0..509 { compare_turn(mut loss, mut caught, 0, mut trace) }
+    for order in [2u8, 0, 0] { compare_turn(mut loss, mut caught, order, mut trace) }
+    assert trace.events().len() == 1
     assert loss.status() == 2 && loss.turns() == 512
 }
 
