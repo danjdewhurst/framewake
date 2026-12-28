@@ -98,9 +98,9 @@ pub struct PreparedProject {
 /// Keep the partially checked parse private until that boundary is known.
 pub fn Project.prepare(text: str) -> Option<PreparedProject> {
     let .Some(project) = parse_project(text) else { return .None }
-    let .Some(runs) = project.original.play_pair(project.trial) else { return .None }
-    let end = if project.selected_trial { runs.second.ticks() } else { runs.first.ticks() }
-    if project.boundary > end { return .None }
+    let .Some(runs) = project.original.play_pair_at(
+        project.trial, project.selected_trial, project.boundary
+    ) else { return .None }
     let canonical = project.canonical()
     .Some(PreparedProject {
         original: move project.original.course, trial: move project.trial.course

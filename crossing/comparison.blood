@@ -42,6 +42,11 @@ pub struct ComparedRuns { pub first: Run, pub second: Run, pub world: Comparison
 /// Compare the live worlds as the recordings play. Once either run ends or
 /// the worlds differ, finish each recording independently for inspection.
 pub fn Document.play_pair(a: Document, b: Document) -> Option<ComparedRuns> {
+    a.play_pair_at(b, false, 0)
+}
+
+fn Document.play_pair_at(a: Document, b: Document, select_second: bool,
+                         required: u64) -> Option<ComparedRuns> {
     let .Some(first) = a.begin() else { return .None }
     let .Some(second) = b.begin() else { return .None }
     let compared: framewake.Comparison = .Unavailable
@@ -58,7 +63,13 @@ pub fn Document.play_pair(a: Document, b: Document) -> Option<ComparedRuns> {
         }
         if !first.step(a.inputs[boundary]) || !second.step(b.inputs[boundary]) { return .None }
     }
-    if !a.finish(mut first) || !b.finish(mut second) { return .None }
+    // A saved selection past the end of a short run can be rejected before
+    // replaying thousands of remaining inputs from the other recording.
+    if select_second {
+        if !b.finish(mut second) || second.ticks() < required || !a.finish(mut first) { return .None }
+    } else {
+        if !a.finish(mut first) || first.ticks() < required || !b.finish(mut second) { return .None }
+    }
     let .Some(world) = comparison_report(first, second, compared) else { return .None }
     .Some(ComparedRuns { first: move first, second: move second, world: move world })
 }

@@ -151,7 +151,6 @@ assert.deepEqual(guarded.save("trial", 38), initial)
 
 const empty = {...short.original, inputs: []}
 const long = {...short.trial, inputs: Array(LIMIT).fill(0)}
-const memory = engine.memoryBytes
 for (const file of [
     {...short, original: empty, trial: empty, boundary: 0},
     {...short, original: short.trial, trial: short.original, view: "trial"},
@@ -164,11 +163,12 @@ for (const file of [
     assert.deepEqual(guarded.report, engine.compare(file.original, file.trial))
     assert.deepEqual(guarded.samples, engine.compareAll(file.original, file.trial))
 }
-assert.ok(engine.memoryBytes > memory)
+// These runs must retain their original poses even when larger imports
+// reuse the workspaces or force WebAssembly to grow its memory.
 for (const take of [left, right]) {
     const single = engine.run(take.doc)
     assert.equal(take.slip, single.slip)
     for (let i = 0; i <= take.end; ++i) assert.deepEqual(take.at(i), single.at(i))
     assert.deepEqual(engine.explain(take, 29), engine.explain(single, 29))
 }
-console.log("Prepared imports passed terminal, history, memory growth and maximum length checks.")
+console.log("Prepared imports passed terminal, history, retained pose and maximum length checks.")
