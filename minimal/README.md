@@ -64,7 +64,7 @@ To undo the exercise, restore the original values in both files.
 
 - `game/game.blood` defines movement, lamp positions and demo inputs.
 - `scene/paint.blood` draws the pond from the current game state.
-- `play/player.blood` turns key events and elapsed time into ticks.
+- `controls/player.blood` turns key events and elapsed time into ticks.
 - `headless/main.blood` checks the final state without opening a window.
 
 The generated project includes the engine and desktop dependencies in

@@ -1,22 +1,22 @@
-namespace moteplay
+namespace motecontrols
 
 priv const LEFT: u64 = 1
 priv const RIGHT: u64 = 2
 priv const UP: u64 = 4
 priv const DOWN: u64 = 8
 
-struct Player {
-    state: mote.State = mote.start()
-    clock: framewake.Clock = framewake.Clock {}
-    actions: framewake.Actions = framewake.Actions.new()
-    bindings: Vec<framewake.Binding>
-    focused: bool = true
-    rebase: bool = false
-    redraw: bool = true
-    quit: bool = false
+pub struct Player {
+    pub state: mote.State = mote.start()
+    priv clock: framewake.Clock = framewake.Clock {}
+    priv actions: framewake.Actions = framewake.Actions.new()
+    priv bindings: Vec<framewake.Binding>
+    pub focused: bool = true
+    priv rebase: bool = false
+    pub redraw: bool = true
+    pub quit: bool = false
 }
 
-fn Player.new() -> Player {
+pub fn Player.new() -> Player {
     // SDL scancodes for the arrows and A, D, W, S.
     Player {
         bindings: [
@@ -28,7 +28,7 @@ fn Player.new() -> Player {
     }
 }
 
-fn Player.event(mut p: Player, scan: i32) {
+pub fn Player.event(mut p: Player, scan: i32) {
     if scan == 41 || scan == 514 { p.quit = true; return } // Escape or close
     if scan == 515 { p.redraw = true; return }
     if scan == 512 || scan == 513 {
@@ -47,7 +47,7 @@ fn Player.event(mut p: Player, scan: i32) {
     p.redraw = true
 }
 
-fn Player.advance(mut p: Player, elapsed_ms: u64) {
+pub fn Player.advance(mut p: Player, elapsed_ms: u64) {
     if p.rebase { p.rebase = false; return }
     if !p.focused || p.state.won() { return }
     let count = p.clock.advance(elapsed_ms * 1_000_000, 4)
@@ -62,4 +62,13 @@ fn Player.advance(mut p: Player, elapsed_ms: u64) {
         p.redraw = true
         if p.state.won() { break }
     }
+}
+
+/// Hosts without a window accept only movement, reset and focus changes.
+pub fn Player.accepts_input(p: Player, scan: i32) -> bool {
+    if scan == 512 || scan == 513 || scan == 21 || scan == -21 { return true }
+    for binding in p.bindings {
+        if scan == binding.source || scan == -binding.source { return true }
+    }
+    false
 }

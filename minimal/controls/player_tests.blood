@@ -1,4 +1,4 @@
-namespace moteplay
+namespace motecontrols
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 priv fn fly(mut p: Player, frames: u64, ms: u64) {

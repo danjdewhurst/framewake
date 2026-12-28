@@ -1,0 +1,5 @@
+Package {
+    name: "motecontrols"
+    deps: [Dep { name: "framewake" }, Dep { name: "mote" }]
+    caps: []
+}

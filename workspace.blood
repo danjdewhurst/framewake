@@ -6,6 +6,6 @@ Workspace {
         "tidewatch-player", "starter/game", "starter/headless", "starter/scene",
         "starter/play", "starter/web", "windpost/game", "windpost/headless", "windpost/scene",
         "windpost/player", "windpost/web", "minimal/game", "minimal/headless", "minimal/scene",
-        "minimal/play"
+        "minimal/controls", "minimal/play", "minimal/web"
     ]
 }

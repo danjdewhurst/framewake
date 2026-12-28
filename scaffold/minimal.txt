@@ -2,6 +2,9 @@ LICENSE vendor/LICENSE
 starter/.gitignore .gitignore
 scaffold/minimal.in workspace.blood
 minimal/README.md README.md
+minimal/controls/package.blood controls/package.blood
+minimal/controls/player.blood controls/player.blood
+minimal/controls/player_tests.blood controls/player_tests.blood
 minimal/game/game.blood game/game.blood
 minimal/game/game_tests.blood game/game_tests.blood
 minimal/game/package.blood game/package.blood
@@ -10,8 +13,6 @@ minimal/headless/main_tests.blood headless/main_tests.blood
 minimal/headless/package.blood headless/package.blood
 minimal/play/main.blood play/main.blood
 minimal/play/package.blood play/package.blood
-minimal/play/player.blood play/player.blood
-minimal/play/player_tests.blood play/player_tests.blood
 minimal/scene/package.blood scene/package.blood
 minimal/scene/paint.blood scene/paint.blood
 minimal/scene/paint_tests.blood scene/paint_tests.blood

@@ -2,7 +2,7 @@ Package {
     name: "moteplay"
     entry: "moteplay.main"
     deps: [
-        Dep { name: "framewake" }, Dep { name: "mote" }, Dep { name: "motescene" },
+        Dep { name: "motecontrols" }, Dep { name: "mote" }, Dep { name: "motescene" },
         Dep { name: "draw" }, Dep { name: "desktop", allow_ffi: true }
     ]
     caps: [.Env, .Stdio]
