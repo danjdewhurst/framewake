@@ -37,6 +37,23 @@ target/post inspect "$route/trial.fwtm" 52 "$route/demo.keys"
 This adds grass at cell (9, 10). Return to the original map to undo it.
 The comparison covers only boundaries where both recordings have a pose.
 
+## Change a rule and try the same jump
+
+Keep the original map and recording. Bundle them as a route, then give
+the courier five ticks of grace after walking off a ledge.
+
+```sh
+target/post route "$route/original.fwtm" "$route/demo.keys" > "${route:?}/fall.fwpr"
+target/post tune "$route/fall.fwpr" grace 5 > "${route:?}/jump.fwpr"
+target/post compare "$route/fall.fwpr" "$route/jump.fwpr"
+target/post inspect "$route/jump.fwpr" 52
+```
+
+The grace counters differ at boundary 47. At boundary 52 the courier
+has jumped. The same 583 inputs now deliver all six stamps. Use the
+fall route again to undo the rule change. See `windpost/route.md` for
+the other rules and the file format.
+
 ## Play on Linux
 
 Use little-endian Linux x86-64 with libdl and SDL2 2.0.18 or later in
@@ -57,6 +74,7 @@ exercise in the same shell.
 
 ```sh
 target/windpost-player --map "$route/trial.fwtm" --replay "$route/demo.keys" --at 52 --boxes
+target/windpost-player --route "$route/jump.fwpr" --at 52 --boxes
 ```
 
 ## Build the offline browser workshop
@@ -79,7 +97,7 @@ file. Rebuilding replaces the generated page.
 ## Change the game
 
 - Edit the islands in `windpost/game/islands.blood`.
-- In `windpost/game/run.blood`, find `Run.step` and change `jump_speed`
+- In `windpost/game/run.blood`, find `default_rules` and change `jump_speed`
   from 9 to 10. Rebuild `target/post`. Repeat the `inspect` command from
   the first exercise. At boundary 52 the courier is one pixel higher.
   Vertical velocity changes from −9 to −10. Restore 9 and rebuild to

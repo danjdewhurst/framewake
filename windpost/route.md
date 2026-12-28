@@ -7,22 +7,24 @@ stores no poses, cursor or edit history.
 
 ## Try a longer grace period
 
-[Build the headless tool](README.md#repair-the-route) from the repository
-root. Use a new file for each result. Shell redirection truncates a file
-before the command runs, even if validation fails.
+Run these commands from the project root with Blood 0.0.25 and Clang.
+Use a new file for each result. Redirection truncates a file before
+the command runs. Discard the output if the command fails.
 
 ```sh
+mkdir -p target
+blood build post.main --release -o target/post
 dir=$(mktemp -d)
-target/post generate 42 > "$dir/map"
-target/post demo > "$dir/keys"
-target/post route "$dir/map" "$dir/keys" > "$dir/original"
+target/post generate 42 > "${dir:?}/map"
+target/post demo > "${dir:?}/keys"
+target/post route "$dir/map" "$dir/keys" > "${dir:?}/original"
 target/post rules "$dir/original"
-target/post tune "$dir/original" grace 5 > "$dir/trial"
+target/post tune "$dir/original" grace 5 > "${dir:?}/trial"
 target/post compare "$dir/original" "$dir/trial"
 target/post inspect "$dir/trial" 52
-target/post frame "$dir/trial" 583 > "$dir/delivery.png"
-target/post map "$dir/trial" > "$dir/trial-map"
-target/post keys "$dir/trial" > "$dir/trial-keys"
+target/post frame "$dir/trial" 583 > "${dir:?}/delivery.png"
+target/post map "$dir/trial" > "${dir:?}/trial-map"
+target/post keys "$dir/trial" > "${dir:?}/trial-keys"
 cmp "$dir/map" "$dir/trial-map"
 cmp "$dir/keys" "$dir/trial-keys"
 ```
@@ -45,6 +47,32 @@ Give `compare` either two routes or two maps. Only standalone maps accept
 extra input files for `compare`, `inspect` or `frame`. Standalone recordings
 allow one final LF or CRLF. `keys` always writes a final LF. Neither the
 extracted map nor the recording stores movement rules.
+
+## Edit a complete route
+
+`paint`, `input` and `take` each write a new route when the source is a
+route. Each command keeps the other parts intact. In the same shell,
+try three independent changes to the original.
+
+```sh
+target/post paint "$dir/original" 9 10 1 > "${dir:?}/grass.fwpr"
+target/post input "$dir/original" 51 2 49 6 > "${dir:?}/early.fwpr"
+printf '666222\n' > "${dir:?}/held"
+target/post take "$dir/original" 49 "$dir/held" > "${dir:?}/take.fwpr"
+target/post compare "$dir/early.fwpr" "$dir/take.fwpr"
+```
+
+The first command adds one tile. The second moves a jump two ticks
+earlier. The third keeps the first 49 ticks and replaces the future
+with six samples of held buttons. Holding jump for three ticks creates
+one press. The two couriers agree through boundary 55. That is the
+last boundary of the take. An empty held file trims a route. You
+cannot take control at a terminal pose.
+
+A paint stroke accepts up to 1,200 groups of column, row and frame.
+Clear a cell with 0. Use 1 through 4 for solid tiles or 5 for a stamp.
+An input edit accepts up to 1,800 pairs of existing tick and mask.
+Edits run in order. A rejected group rejects the whole command.
 
 ## Binary layout
 

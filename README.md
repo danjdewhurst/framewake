@@ -31,6 +31,8 @@ Choose **First difference** to see the courier lose support at boundary 47. At b
 
 [Workshop guide](windpost/web/README.md) · [Touch layout](docs/windpost-touch.png) · [Linux player](windpost/player/README.md) · [Command-line tools](windpost/README.md)
 
+In the current source, [save a Windpost route](windpost/route.md) with its map, movement rules and full recording. The command-line tool and Linux player can replay it. Set jump grace to five ticks to reach the mailbox with the original terrain and buttons.
+
 ## Retry a flight in Firefly
 
 [Download Firefly](https://github.com/danjdewhurst/framewake/releases/download/v0.16.0/firefly.html) and open it offline. Choose **Play** and fly straight until you hit a thorn. Choose **Rewind**, drag to tick 90 and choose **Fly**. Hold **Up** for about a third of a second. The cyan ghost shows your first flight. Pause and choose **Swap** to return to it.

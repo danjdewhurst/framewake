@@ -86,10 +86,10 @@ Discard output if the command fails.
 ```sh
 blood build post.main --release -o target/post
 route=$(mktemp -d)
-target/post generate 42 > "$route/original.fwtm"
-target/post paint "$route/original.fwtm" 9 10 1 > "$route/trial.fwtm"
-target/post demo > "$route/demo.keys"
-target/windpost-player --map "$route/trial.fwtm" --replay "$route/demo.keys" --record > "$route/take.keys"
+target/post generate 42 > "${route:?}/original.fwtm"
+target/post paint "$route/original.fwtm" 9 10 1 > "${route:?}/trial.fwtm"
+target/post demo > "${route:?}/demo.keys"
+target/windpost-player --map "$route/trial.fwtm" --replay "$route/demo.keys" --record > "${route:?}/take.keys"
 target/post compare "$route/original.fwtm" "$route/trial.fwtm" "$route/take.keys"
 ```
 
@@ -97,8 +97,8 @@ To try a different ending, start paused, press T and play. Exit with
 Escape to save the active recording. Replay the saved route from the start.
 
 ```sh
-target/windpost-player --demo --save-route > "$route/demo.fwpr"
-target/windpost-player --route "$route/demo.fwpr" --at 51 --save-route > "$route/take.fwpr"
+target/windpost-player --demo --save-route > "${route:?}/demo.fwpr"
+target/windpost-player --route "$route/demo.fwpr" --at 51 --save-route > "${route:?}/take.fwpr"
 target/windpost-player --route "$route/take.fwpr"
 ```
 
@@ -109,8 +109,8 @@ the boundary, position, stamp count and movement state. Add `--png` to
 save that paused view without opening SDL. Use a new output path.
 
 ```sh
-target/windpost-player --replay "$route/demo.keys" --at 47 --boxes --png > "$route/grace.png"
-target/windpost-player --demo --at 52 --boxes --png > "$route/jumped.png"
+target/windpost-player --replay "$route/demo.keys" --at 47 --boxes --png > "${route:?}/grace.png"
+target/windpost-player --demo --at 52 --boxes --png > "${route:?}/jumped.png"
 ```
 
 | Original at 47 | Repaired at 52 |

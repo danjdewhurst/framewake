@@ -35,8 +35,9 @@ ground, ceiling and wall contacts, jump, grace and buffer state, facing,
 collected stamp locations and status. It checks every common boundary
 and reports the first changed field, the last differing boundary and the
 number of differing poses. Here 14 poses differ from boundary 47 through
-60. The map and the input file are separate. A change to an unvisited
-tile can leave every pose unchanged.
+60. A change to an unvisited tile can leave every pose unchanged. The
+comparison reports what happened in play. It does not compare the
+underlying map, rules or input bytes.
 
 ## Repair the route
 
@@ -48,10 +49,10 @@ the command starts. Never redirect onto an input file.
 mkdir -p target
 blood build post.main --release -o target/post
 route=$(mktemp -d)
-target/post generate 42 > "$route/original.fwtm"
-target/post demo > "$route/route.keys"
+target/post generate 42 > "${route:?}/original.fwtm"
+target/post demo > "${route:?}/route.keys"
 target/post inspect "$route/original.fwtm" 47
-target/post paint "$route/original.fwtm" 9 10 1 > "$route/trial.fwtm"
+target/post paint "$route/original.fwtm" 9 10 1 > "${route:?}/trial.fwtm"
 target/post compare "$route/original.fwtm" "$route/trial.fwtm" "$route/route.keys"
 target/post inspect "$route/trial.fwtm" 52 "$route/route.keys"
 ```
@@ -75,13 +76,34 @@ in memory.
   Each coordinate and frame must be valid. The final map must pass the
   game rules. A valid map need not have a solution.
 
+## Try a longer jump window
+
+Bundle the original terrain and recording with the default movement
+rules. In the same shell, increase jump grace from three ticks to five.
+
+```sh
+target/post route "$route/original.fwtm" "$route/route.keys" > "${route:?}/fall.fwpr"
+target/post tune "$route/fall.fwpr" grace 5 > "${route:?}/grace.fwpr"
+target/post compare "$route/fall.fwpr" "$route/grace.fwpr"
+target/post inspect "$route/grace.fwpr" 52
+```
+
+Only the grace setting changes. The grace counters first differ at
+boundary 47. The press at tick 51 now works. The original stops at
+boundary 60 and the trial delivers all six stamps at 583.
+
+The [route guide](route.md) shows how to change terrain or inputs in a
+complete route. The Linux player accepts `--route FILE` and writes the
+active route with `--save-route`. A `.fwpr` file contains one run. Keep
+the original to undo a change.
+
 ## Change the controls
 
 Keep the map unchanged. Move the first jump from tick 51 to tick 49 on a
 copy of the recording. Tick 49 is the last tick of grace on this ledge.
 
 ```sh
-target/post input "$route/route.keys" 51 2 49 6 > "$route/early.keys"
+target/post input "$route/route.keys" 51 2 49 6 > "${route:?}/early.keys"
 target/post compare "$route/original.fwtm" "$route/original.fwtm" "$route/route.keys" "$route/early.keys"
 target/post inspect "$route/original.fwtm" 50 "$route/early.keys"
 ```
@@ -96,8 +118,8 @@ running boundary. The first 49 ticks stay intact. Hold Right and Jump for
 three ticks. Release Jump and keep moving right for three more ticks.
 
 ```sh
-printf '666222\n' > "$route/held"
-target/post take "$route/original.fwtm" 49 "$route/route.keys" "$route/held" > "$route/take.keys"
+printf '666222\n' > "${route:?}/held"
+target/post take "$route/original.fwtm" 49 "$route/route.keys" "$route/held" > "${route:?}/take.keys"
 target/post inspect "$route/original.fwtm" 55 "$route/take.keys"
 ```
 
@@ -108,10 +130,10 @@ above become `622222`. The output ends at boundary 55. An empty held
 file trims the recording to the chosen boundary. Extra held samples
 after a terminal pose cause the command to fail.
 
-The [workshop](game/workshop.blood) keeps the original map, inputs and
-poses. A paint stroke or a map import updates the trial and replays its
+The [workshop](game/workshop.blood) keeps the original map, rules,
+inputs and poses. A paint stroke or a map import updates the trial and replays its
 inputs. Undo and redo move through the map edits using the latest trial
-recording. Replacing that recording leaves the map history intact. The
+recording and movement rules. Replacing either leaves the map history intact. The
 history holds 8,192 cell writes. An import counts only changed cells.
 A stroke with no net change preserves redo. If an edit is invalid or too
 large, both runs and their history stay intact.
@@ -122,9 +144,9 @@ Continue in the same shell with the files from the repair. At boundary 58
 the courier is still rising on the trial and falling on the original.
 
 ```sh
-target/post frame "$route/original.fwtm" 58 > "$route/fall.png"
-target/post frame "$route/trial.fwtm" 58 "$route/route.keys" > "$route/jump.png"
-target/post sound 0 > "$route/jump.wav"
+target/post frame "$route/original.fwtm" 58 > "${route:?}/fall.png"
+target/post frame "$route/trial.fwtm" 58 "$route/route.keys" > "${route:?}/jump.png"
+target/post sound 0 > "${route:?}/jump.wav"
 ```
 
 | Before the repair | After the repair |
@@ -157,7 +179,7 @@ moving right with a jump on the third tick. Keep unused inputs after a
 fall. The same controls may carry the courier further on the next map.
 
 The [simulation](game/run.blood) runs at 60 ticks per second. The body is
-10 × 14 units. Speed is 2 units per tick. Jump speed is 9 and gravity is
+10 × 14 units. By default, speed is 2 units per tick. Jump speed is 9 and gravity is
 1. You can jump for three ticks after losing support. A press during a
 fall stays buffered for four more ticks. Landing at the mailbox delivers
 the letter. Leaving the map completely at either side or below ends the
