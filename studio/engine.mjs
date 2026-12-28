@@ -84,16 +84,32 @@ export async function createEngine(wasm) {
         const left = put(pack(a)), right = put(pack(b), second)
         return result(operation(source, left, second, right, output, OUTPUT))
     }
+    function putProject(data) {
+        if (data.length > 2 * BYTES + 2048) throw new Error("The project exceeds the file size limit.")
+        bytes(source, data.length).set(data)
+        return data.length
+    }
+    function prepared(a, b, report) {
+        const {common_through, unmatched_a, unmatched_b} = report.samples
+        return {
+            left: fromRows(a, poses, common_through + unmatched_a + 1),
+            right: fromRows(b, trialPoses, common_through + unmatched_b + 1),
+            report
+        }
+    }
     function resetClock() { bytes(carry, 16).fill(0) }
     resetClock()
     return {
         get memoryBytes() { return fw.memory.buffer.byteLength },
         demo: () => result(fw.fw_demo(output, OUTPUT)),
         open: data => result(fw.fw_normalize(source, put(data), output, OUTPUT)),
-        openProject(data) {
-            if (data.length > 2 * BYTES + 2048) throw new Error("The project exceeds the file size limit.")
-            bytes(source, data.length).set(data)
-            return result(fw.fw_project(source, data.length, output, OUTPUT))
+        openProject: data => result(fw.fw_project(source, putProject(data), output, OUTPUT)),
+        prepareProject(data) {
+            const size = putProject(data)
+            trialPoses ??= alloc(capacity * 4)
+            const [project, report] = result(fw.fw_prepare_project(source, size, poses, capacity,
+                                                                  trialPoses, capacity, output, OUTPUT))
+            return {project, ...prepared(project.original, project.trial, report)}
         },
         save(doc) {
             const size = ok(fw.fw_normalize(source, put(pack(doc)), output, OUTPUT))
@@ -120,12 +136,7 @@ export async function createEngine(wasm) {
             trialPoses ??= alloc(capacity * 4)
             const report = result(fw.fw_prepare(source, left, second, right, poses, capacity,
                                                 trialPoses, capacity, output, OUTPUT))
-            const {common_through, unmatched_a, unmatched_b} = report.samples
-            return {
-                left: fromRows(a, poses, common_through + unmatched_a + 1),
-                right: fromRows(b, trialPoses, common_through + unmatched_b + 1),
-                report
-            }
+            return prepared(a, b, report)
         },
         explain(run, tick) {
             if (!Number.isInteger(tick) || tick < 0 || tick >= LIMIT || tick >= run.end)

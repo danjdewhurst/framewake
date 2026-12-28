@@ -142,13 +142,21 @@ pub fn prepare(left: [u8], right: [u8], mut original: [i32], mut trial: [i32], m
     let .Some(a) = read(left) else { return -1 }
     let .Some(b) = read(right) else { return -1 }
     let .Some(pair) = a.play_pair(b) else { return -1 }
+    store_pair(a.course, b.course, move pair, .None, mut original, mut trial, mut out)
+}
+
+priv fn store_pair(a: crossing.Course, b: crossing.Course, move pair: crossing.ComparedRuns,
+                   canonical: Option<str>, mut original: [i32], mut trial: [i32], mut out: [u8]) -> i32 {
     if original.len < 1+(pair.first.ticks()+1)*STRIDE ||
         trial.len < 1+(pair.second.ticks()+1)*STRIDE { return -1 }
     let .Some(samples) = pair.first.compare_all(pair.second) else { return -1 }
-    let size = copy(std.json.encode(Reports { world: pair.world, samples }), mut out)
+    let report = std.json.encode(Reports { world: pair.world, samples })
+    // Only project import needs the normalized documents alongside the reports.
+    let size = if canonical is .Some(text) { copy("[${text},${report}]", mut out) }
+               else { copy(report, mut out) }
     if size < 0 { return -1 }
-    store_run(a.course, pair.first, mut original)
-    store_run(b.course, pair.second, mut trial)
+    store_run(a, pair.first, mut original)
+    store_run(b, pair.second, mut trial)
     size
 }
 
@@ -254,7 +262,15 @@ pub fn advance(mut carry: [u64], nanos: u64) -> i32 {
 pub fn project(bytes: [u8], mut out: [u8]) -> i32 {
     if bytes.len > 526_336 { return -1 }
     let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return -1 }
-    let .Some(doc) = crossing.Project.decode(text) else { return -1 }
-    let .Some(canonical) = doc.encode() else { return -1 }
+    let .Some(canonical) = crossing.Project.normalize(text) else { return -1 }
     copy(canonical, mut out)
+}
+
+@export("fw_prepare_project")
+pub fn prepare_project(bytes: [u8], mut original: [i32], mut trial: [i32], mut out: [u8]) -> i32 {
+    if bytes.len > 526_336 { return -1 }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return -1 }
+    let .Some(p) = crossing.Project.prepare(text) else { return -1 }
+    store_pair(p.original, p.trial, move p.runs, .Some(move p.canonical),
+               mut original, mut trial, mut out)
 }

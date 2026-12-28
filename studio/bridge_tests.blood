@@ -136,3 +136,28 @@ test "pair preparation checks both row buffers and the report before writing" {
     assert a[0] == 27 && b[0] == 27
     assert a[1+39*STRIDE+6] == 1 && b[1+341*STRIDE+6] == 2
 }
+
+test "prepared imports reject unreachable selections and short buffers before writing" {
+    let .Some(doc) = crossing.Document.demo() else { assert false; return }
+    let p = crossing.Project {
+        name: "Fall", original: doc.clone(), trial: move doc, selected_trial: false, boundary: 39
+    }
+    p.original.rules.grace = 0
+    let .Some(bytes) = p.encode() else { assert false; return }
+    let late = bytes.replace(r#""boundary":39"#, r#""boundary":40"#)
+    let a = Vec.filled<i32>(1 + 40*STRIDE, -99)
+    let b = Vec.filled<i32>(1 + 342*STRIDE, -77)
+    let out = Vec.filled<u8>(8192, 23)
+    assert project(late, mut out) == -1
+    assert prepare_project(late, mut a, mut b, mut out) == -1
+    assert prepare_project(bytes, mut a[..40*STRIDE], mut b, mut out) == -1
+    assert prepare_project(bytes, mut a, mut b[..342*STRIDE], mut out) == -1
+    assert prepare_project(bytes, mut a, mut b, mut out[..bytes.len()]) == -1
+    assert a == Vec.filled<i32>(a.len(), -99) && b == Vec.filled<i32>(b.len(), -77)
+    assert out == Vec.filled<u8>(out.len(), 23)
+    assert project(bytes, mut out) == bytes.len().to_i32()
+    let .Ok(json) = try std.text.from_utf8_slice(out[..bytes.len()]) else { assert false; return }
+    assert json == bytes
+    assert prepare_project(bytes, mut a, mut b, mut out) > bytes.len().to_i32()
+    assert a[1+39*STRIDE+6] == 1 && b[1+341*STRIDE+6] == 2
+}

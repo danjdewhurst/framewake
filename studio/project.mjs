@@ -26,30 +26,31 @@ export function createProject(engine) {
     let state, original, trial, comparison, saved
     function prepare(next) {
         if (next.original === original?.doc && next.trial === trial?.doc)
-            return {next, left: original, right: trial, report: comparison}
-        return {next, ...engine.prepare(next.original, next.trial)}
+            return {left: original, right: trial, report: comparison}
+        return engine.prepare(next.original, next.trial)
     }
-    function install({next, left, right, report}) {
+    function install(next, {left, right, report}) {
         state = next
         original = left
         trial = right
         comparison = report
     }
-    function change(next) {
+    function change(next, runs) {
         if (state && JSON.stringify(state) === JSON.stringify(next)) return false
-        const prepared = prepare(next)
+        const prepared = runs ?? prepare(next)
         if (state) past.push(state)
         if (past.length > 32) past.shift()
         future.length = 0
-        install(prepared)
+        install(next, prepared)
         return true
     }
     function travel(from, to) {
         if (!from.length) return false
-        const prepared = prepare(from.at(-1))
+        const next = from.at(-1)
+        const prepared = prepare(next)
         from.pop()
         to.push(state)
-        install(prepared)
+        install(next, prepared)
         return true
     }
     function demo() {
@@ -78,11 +79,11 @@ export function createProject(engine) {
         if (file && Object.hasOwn(file, "framewake_studio")) {
             // Use the original bytes. JSON.parse above only selects the
             // format and cannot validate duplicate fields or integer tokens.
-            const checked = engine.openProject(bytes)
+            const {project: checked, ...runs} = engine.prepareProject(bytes)
             change({
                 name: projectName(checked.name), original: lockedDocument(checked.original),
                 trial: lockedDocument(checked.trial)
-            })
+            }, runs)
             saved = state
             return {view: checked.view, boundary: checked.boundary}
         }
