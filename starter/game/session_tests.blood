@@ -94,3 +94,24 @@ test "the first edit reuses reserved space and leaves the entire original availa
     for t in 0u64..89 { assert s.input(t) == .Some(demo(t)) }
     assert s.swap() && s.encode() == original && s.current().ticks() == 89
 }
+
+test "the ghost follows the other boundary and disappears beyond its last input" {
+    let .Some(s) = Session.new() else { assert false; return }
+    while s.current().status() == .Playing { assert s.step(Input {}) }
+    let original = s.encode()
+    assert s.end() == 144 && s.ghost() is .None
+    assert s.seek(90)
+    for t in 90u64..146 {
+        assert s.step(demo(t))
+        if t < 144 { assert s.ghost() == .Some(framewake.Vec2 { x: 64, y: 104 }) }
+        else { assert s.ghost() is .None }
+    }
+    assert s.swap() && s.encode() == original && s.current().ticks() == 90
+    assert s.ghost() == .Some(framewake.Vec2 { x: 64, y: 104 })
+    assert s.seek(144) && s.current().status() == .Lost
+    assert s.ghost() == .Some(framewake.Vec2 { x: 64, y: 64 })
+    assert s.seek(0) && s.ghost() == .Some(framewake.Vec2 { x: 64, y: 104 })
+    assert s.swap() && s.current().ticks() == 146 && s.ghost() is .None
+    let .Some(loaded) = Session.decode(s.encode()) else { assert false; return }
+    assert !loaded.has_spare() && loaded.seek(120) && loaded.ghost() is .None
+}

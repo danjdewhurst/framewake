@@ -86,16 +86,21 @@ pub fn Game.actor(g: Game, index: u64) -> Option<Actor> {
 
 /// Advance one tick at 60 Hz. Return false if no tick was taken.
 pub fn Game.step(mut g: Game, input: Input) -> bool {
-    if g.status != .Playing { return false }
-    let .Some(fly) = g.actor(0) else { return false }
+    advance(mut g, input) is .Some
+}
+
+// Sessions retain this post-step position for the other flight's ghost.
+priv fn advance(mut g: Game, input: Input) -> Option<framewake.Vec2> {
+    if g.status != .Playing { return .None }
+    let .Some(fly) = g.actor(0) else { return .None }
     let dy = 0i32
     if input.up != input.down {
         let y = fly.position.y
         if input.up { dy = -std.num.min(2i32, y) }
         if input.down { dy = std.num.min(2i32, HEIGHT-fly.size.y-y) }
     }
-    if !g.world.set_velocity(g.actors[0].0, .Some(framewake.Vec2 { y: dy })) { return false }
-    if !g.hits.scan(g.world, g.sensors) { return false }
+    if !g.world.set_velocity(g.actors[0].0, .Some(framewake.Vec2 { y: dy })) { return .None }
+    if !g.hits.scan(g.world, g.sensors) { return .None }
 
     for pair in g.hits.pairs() {
         let other = if pair.a == g.actors[0].0 { pair.b } else { pair.a }
@@ -108,7 +113,7 @@ pub fn Game.step(mut g: Game, input: Input) -> bool {
     }
     g.world.step()
     if g.ticks() == FINISH && g.status == .Playing { g.status = .Won }
-    true
+    g.world.position(g.actors[0].0)
 }
 
 /// A perfect flight. Pass the tick number before calling step.

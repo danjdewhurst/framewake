@@ -1,10 +1,13 @@
 namespace game
 
+@derive(Copy)
+priv struct Sample { input: Input, after: framewake.Vec2 }
+
 /// The live tick is the cursor. Inputs after it are still available for replay.
 pub struct Session {
     priv live: Game
-    priv inputs: Vec<Input>
-    priv spare: Vec<Input>
+    priv inputs: Vec<Sample>
+    priv spare: Vec<Sample>
     priv spare_tick: u64 = 0
 }
 
@@ -21,17 +24,26 @@ pub fn Session.end(s: Session) -> u64 { s.inputs.len() }
 /// The active flight's control from tick to tick + 1, even after rewinding.
 pub fn Session.input(s: Session, tick: u64) -> Option<Input> {
     if tick >= s.end() { return .None }
-    .Some(s.inputs[tick])
+    .Some(s.inputs[tick].input)
 }
 
 // A branch always has at least one input beyond the fork.
 pub fn Session.has_spare(s: Session) -> bool { s.spare.len() > 0 }
 
-priv fn restore(inputs: [Input], turn: u64) -> Option<Game> {
+/// Position in the other flight at this boundary. Never hold its final
+/// position beyond the recorded interval. The start is common to both.
+pub fn Session.ghost(s: Session) -> Option<framewake.Vec2> {
+    let tick = s.live.ticks()
+    if !s.has_spare() || tick > s.spare.len() { return .None }
+    if tick == 0 { return .Some(s.live.actor(0)?.position) }
+    .Some(s.spare[tick-1].after)
+}
+
+priv fn restore(inputs: [Sample], turn: u64) -> Option<Game> {
     if turn > inputs.len() { return .None }
     let .Some(g) = Game.new() else { return .None }
     for i in 0..turn {
-        if !g.step(inputs[i]) { return .None }
+        if !g.step(inputs[i].input) { return .None }
     }
     .Some(move g)
 }
@@ -54,26 +66,26 @@ pub fn Session.swap(mut s: Session) -> bool {
 
 pub fn Session.replay_one(mut s: Session) -> bool {
     let tick = s.live.ticks()
-    tick < s.end() && s.live.step(s.inputs[tick])
+    tick < s.end() && s.live.step(s.inputs[tick].input)
 }
 
 /// Reuse matching inputs. Keep the first displaced flight in the other slot.
 pub fn Session.step(mut s: Session, input: Input) -> bool {
     let tick = s.live.ticks()
-    if tick < s.end() && s.inputs[tick] == input { return s.replay_one() }
-    if !s.live.step(input) { return false }
+    if s.input(tick) == .Some(input) { return s.replay_one() }
+    let .Some(after) = advance(mut s.live, input) else { return false }
     if tick < s.end() {
         if !s.has_spare() {
             // Leave the original in its own buffer. Only the prefix is
             // shared by the new flight, even after a long recording.
             std.mem.swap(mut s.spare, mut s.inputs)
-            for i in 0..tick { s.inputs.push(s.spare[i]) }
+            s.inputs.items.copy_from_slice(0, s.spare.view_of(), 0, tick)
             s.spare_tick = tick
         } else {
             s.inputs.truncate(tick)
         }
     }
-    s.inputs.push(input)
+    s.inputs.push(Sample { input, after })
     true
 }
 
@@ -91,7 +103,8 @@ priv struct Flight { firefly: u64, inputs: str }
 /// Save the entire active flight, including the future. B holds both buttons.
 pub fn Session.encode(s: Session) -> str {
     let inputs = ""
-    for input in s.inputs {
+    for sample in s.inputs {
+        let input = sample.input
         if input.up { inputs.push(if input.down { "B" } else { "U" }) }
         else { inputs.push(if input.down { "D" } else { "." }) }
     }
