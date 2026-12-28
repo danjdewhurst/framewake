@@ -44,3 +44,34 @@ test('publication waits for the checksum file', () => {
   files.at(-1).state = 'uploaded'
   assert.ok(uploadedAssets(files).has('SHA256SUMS'))
 })
+
+function pngSize(path) {
+  const data = readFileSync('dist' + path)
+  return data.readUInt32BE(16) + 'x' + data.readUInt32BE(20)
+}
+
+test('share cards use the public page URL and a large image', () => {
+  const origin = 'https://framewake.ddewhurst.com'
+  assert.equal(pngSize('/social.png'), '1200x630')
+  for (const page of pages) {
+    const html = readFileSync('dist/' + page, 'utf8')
+    if (page === '404.html') {
+      assert.match(html, /name="robots" content="noindex"/)
+      continue
+    }
+    const url = origin + '/' + page.replace(/index\.html$/, '')
+    assert.ok(html.includes(`rel="canonical" href="${url}"`), page)
+    assert.ok(html.includes(`property="og:url" content="${url}"`), page)
+    for (const key of ['og:image', 'twitter:image'])
+      assert.ok(html.includes(`"${key}" content="${origin}/social.png"`), page)
+  }
+})
+
+test('manifest and touch icons have the advertised dimensions', () => {
+  const manifest = JSON.parse(readFileSync('dist/site.webmanifest', 'utf8'))
+  assert.equal(manifest.start_url, '/')
+  assert.ok(manifest.icons.some((icon) => icon.purpose === 'maskable'))
+  for (const icon of manifest.icons) assert.equal(pngSize(icon.src), icon.sizes)
+  assert.equal(pngSize('/apple-touch-icon.png'), '180x180')
+  assert.equal(pngSize('/favicon-32.png'), '32x32')
+})
