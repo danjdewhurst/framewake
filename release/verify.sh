@@ -73,12 +73,15 @@ const eventOptions = {
     cwd: pkg, timeout: 15000, killSignal: "SIGKILL",
     env: {...process.env, SDL_VIDEODRIVER: "dummy", SDL_AUDIODRIVER: "dummy"}
 }
-function query(tool, args, status = 0) {
+function query(tool, args, status = 0, diagnostic) {
     const result = spawnSync("./" + tool, args, {...eventOptions, encoding: "utf8"})
     assert.equal(result.status, status, result.stderr)
-    if (status === 0) return JSON.parse(result.stdout)
+    if (status === 0) {
+        assert.equal(result.stderr, "")
+        return JSON.parse(result.stdout)
+    }
     assert.equal(result.stdout, "")
-    assert.ok(result.stderr.length)
+    assert.match(result.stderr, diagnostic)
 }
 
 const hit = query("firefly", ["--explain", "glide.json", "143"])
@@ -96,10 +99,10 @@ const win = query("firefly", ["--next", "climb.json", "0", "win"])
 assert.deepEqual([win.tick, win.boundary, win.status, win.score], [1199, 1200, "won", 12])
 assert.deepEqual(query("firefly", ["--explain", "glide.json", "144"]), {result: "missing"})
 assert.deepEqual(query("firefly", ["--next", "glide.json", "0", "win"]), {result: "missing"})
-query("firefly", ["--next", "glide.json", "145", "any"], 1)
-query("firefly", ["--next", "glide.json", "0", "unknown"], 1)
-query("firefly-player", ["--break", "unknown", "--record"], 2)
-query("firefly-player", ["--break", "any", "--png"], 2)
+query("firefly", ["--next", "glide.json", "145", "any"], 1, /^boundary must be in 0\.\.144/)
+query("firefly", ["--next", "glide.json", "0", "unknown"], 1, /^expected any, contact/)
+query("firefly-player", ["--break", "unknown", "--record"], 2, /^usage: play /)
+query("firefly-player", ["--break", "any", "--png"], 2, /^usage: play /)
 
 const turn = query("logbook", ["explain", "gull-haven.json", "1"])
 assert.deepEqual(turn, {
@@ -110,7 +113,7 @@ assert.deepEqual(turn, {
         {Patrol: {index: 0, before: {x: 2, y: 1}, applied: {x: 0, y: 1}, after: {x: 2, y: 2}, capture: "none"}}
     ]
 })
-query("logbook", ["explain", "gull-haven.json", "22"], 1)
+query("logbook", ["explain", "gull-haven.json", "22"], 1, /^logbook: missing order at turn 22/)
 
 // Even an early query must reject an input after the terminal state.
 for (const [file, field, tool, mode] of [["glide", "inputs", "firefly", "--explain"],
@@ -119,7 +122,8 @@ for (const [file, field, tool, mode] of [["glide", "inputs", "firefly", "--expla
     recording[field] += "."
     const invalid = target + "/" + file + ".json"
     writeFileSync(invalid, JSON.stringify(recording), {flag: "wx"})
-    query(tool, [mode, invalid, "1"], 1)
+    const diagnostic = tool === "firefly" ? /^invalid flight in / : /^logbook: invalid voyage in /
+    query(tool, [mode, invalid, "1"], 1, diagnostic)
 }
 
 // Give a live player time to advance past the pickup if it only printed
