@@ -19,8 +19,8 @@ undisturbed ride.
 | [Rapier JS](rapier/README.md) | Four points remain with an 11.8 cm gap | Support clears | Reject raw handles for gameplay. |
 
 Blood launches relative to the lift. The solver trials set vertical
-velocity in world space. Compare the timing of support decisions, not
-the trajectories. A stored contact can also disappear when a body sleeps.
+velocity in world space. That difference limits this comparison to the timing
+of support decisions. A stored contact can also disappear when a body sleeps.
 Record the gameplay rule, selected support and reason for losing it. Do
 not infer permission to jump from the most recent callback alone.
 

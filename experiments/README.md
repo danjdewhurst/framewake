@@ -47,6 +47,14 @@ the same birth when the world is restored. If two branches spawn a new
 object in the same slot, they get separate identities. The visual hierarchy
 can change without changing a collision body.
 
+## Deciding when a rider leaves a lift
+
+In the [physics comparison](physics3d/README.md), Jolt and Rapier still
+reported four contact points after a jump opened a gap of nearly 12 cm.
+The Blood controller cleared its floor contact on the jump tick. Keep
+jump permission in Blood. The optional solver probes have their own
+builds and offline tests.
+
 ## Drawing and inspecting a scene
 
 For the next Gantry experiment, use SDL2 with OpenGL 3.3 core on Linux
