@@ -1,0 +1,5 @@
+Package {
+    name: "game"
+    deps: [Dep { name: "framewake" }]
+    caps: []
+}

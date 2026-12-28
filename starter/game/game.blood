@@ -1,0 +1,130 @@
+namespace game
+
+pub const WIDTH: i32 = 384
+pub const HEIGHT: i32 = 216
+pub const FINISH: u64 = 1200
+pub const LIGHTS: u64 = 12
+priv const SCROLL: i32 = 2
+
+@derive(Copy, Eq)
+pub struct Input { pub up: bool = false, pub down: bool = false }
+
+@derive(Copy, Eq, Show)
+pub enum Status { Playing, Won, Lost }
+
+@derive(Copy, Eq)
+pub enum Kind { Firefly, Light, Thorn }
+
+/// Positions are the top left of each collision box, in pixels.
+@derive(Copy, Eq)
+pub struct Actor {
+    pub kind: Kind
+    pub position: framewake.Vec2
+    pub size: framewake.Vec2
+}
+
+pub struct Game {
+    priv world: framewake.World
+    priv sensors: framewake.Components<framewake.Sensor>
+    priv hits: framewake.SensorPairs
+    priv actors: Vec<(framewake.Entity, Kind)>
+    priv score: u64 = 0
+    priv status: Status = .Playing
+}
+
+priv fn Game.add(mut g: Game, kind: Kind, x: i32, y: i32, width: i32, height: i32) -> bool {
+    let player = kind == .Firefly
+    let velocity = framewake.Vec2 { x: if player { 0 } else { -SCROLL } }
+    let .Some(id) = g.world.spawn(framewake.Vec2 { x, y }, .Some(velocity)) else { return false }
+    g.actors.push((id, kind))
+    // Lights and thorns only interact with the firefly.
+    let size = framewake.Vec2 { x: width, y: height }
+    let layer = if player { 1u32 } else { 2 }
+    g.sensors.set(g.world, id, framewake.Sensor { size, layer, mask: if player { 2 } else { 1 } })
+}
+
+pub fn Game.new() -> Option<Game> {
+    // Tick when the light reaches the firefly, centre height, half opening.
+    let course = [
+        (60i32, 108i32, 108i32), (150, 68, 32), (285, 148, 36),
+        (405, 108, 40), (520, 56, 34), (630, 152, 34),
+        (730, 100, 32), (825, 60, 32), (915, 112, 30),
+        (1000, 156, 30), (1080, 96, 28), (1150, 128, 28)
+    ]
+    let capacity = 1 + 3 * course.len()
+    let world = framewake.World.new(capacity)
+    let sensors: framewake.Components<framewake.Sensor> = framewake.Components.new(world)
+    let hits = framewake.SensorPairs.new(world, capacity - 1)
+    let g = Game {
+        world: move world, sensors: move sensors, hits: move hits
+        actors: Vec.with_capacity(capacity)
+    }
+    let centre = 69i32
+    if !g.add(.Firefly, centre-5, 104, 10, 8) { return .None }
+    for (tick, y, gap) in course {
+        let x = centre + tick * SCROLL
+        if !g.add(.Light, x-6, y-6, 12, 12) { return .None }
+        if y > gap && !g.add(.Thorn, x-9, 0, 18, y-gap) { return .None }
+        if y+gap < HEIGHT && !g.add(.Thorn, x-9, y+gap, 18, HEIGHT-y-gap) { return .None }
+    }
+    .Some(move g)
+}
+
+pub fn Game.status(g: Game) -> Status { g.status }
+pub fn Game.ticks(g: Game) -> u64 { g.world.ticks() }
+pub fn Game.score(g: Game) -> u64 { g.score }
+pub fn Game.count(g: Game) -> u64 { g.actors.len() }
+
+/// Index zero is the firefly. Collected lights leave empty slots.
+pub fn Game.actor(g: Game, index: u64) -> Option<Actor> {
+    if index >= g.count() { return .None }
+    let (id, kind) = g.actors[index]
+    let .Some(position) = g.world.position(id) else { return .None }
+    let .Some(sensor) = g.sensors.get(g.world, id) else { return .None }
+    .Some(Actor { kind, position, size: sensor.size })
+}
+
+/// Advance one tick at 60 Hz. Return false if no tick was taken.
+pub fn Game.step(mut g: Game, input: Input) -> bool {
+    if g.status != .Playing { return false }
+    let .Some(fly) = g.actor(0) else { return false }
+    let dy = 0i32
+    if input.up != input.down {
+        let y = fly.position.y
+        if input.up { dy = -std.num.min(2i32, y) }
+        if input.down { dy = std.num.min(2i32, HEIGHT-fly.size.y-y) }
+    }
+    if !g.world.set_velocity(g.actors[0].0, .Some(framewake.Vec2 { y: dy })) { return false }
+    if !g.hits.scan(g.world, g.sensors) { return false }
+
+    for pair in g.hits.pairs() {
+        let other = if pair.a == g.actors[0].0 { pair.b } else { pair.a }
+        for (id, kind) in g.actors {
+            if id != other { continue }
+            if kind == .Thorn { g.status = .Lost }
+            if kind == .Light && g.world.despawn(id) { g.score += 1 }
+            break
+        }
+    }
+    g.world.step()
+    if g.ticks() == FINISH && g.status == .Playing { g.status = .Won }
+    true
+}
+
+/// A perfect flight. Pass the tick number before calling step.
+pub fn demo(tick: u64) -> Input {
+    let up = Input { up: true }
+    let down = Input { down: true }
+    if tick >= 90 && tick < 110 { return up }
+    if tick >= 190 && tick < 230 { return down }
+    if tick >= 330 && tick < 350 { return up }
+    if tick >= 450 && tick < 476 { return up }
+    if tick >= 550 && tick < 598 { return down }
+    if tick >= 660 && tick < 686 { return up }
+    if tick >= 765 && tick < 785 { return up }
+    if tick >= 855 && tick < 881 { return down }
+    if tick >= 945 && tick < 967 { return down }
+    if tick >= 1025 && tick < 1055 { return up }
+    if tick >= 1105 && tick < 1121 { return down }
+    Input {}
+}
