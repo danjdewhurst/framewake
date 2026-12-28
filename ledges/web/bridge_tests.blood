@@ -13,3 +13,13 @@ test "a rejected edit or a short output leaves the previous comparison intact" {
     assert compare(13, 12, mut short) == -1
     for byte in short { assert byte == 99 }
 }
+
+test "map export leaves its destination intact on invalid width or capacity" {
+    let .Some(bytes) = ledgetrial.save_map(13) else { assert false; return }
+    let out = Vec.filled(bytes.len(), 99u8)
+    assert terrain(13, mut out[..bytes.len() - 1]) == -1
+    assert terrain(29, mut out) == -1
+    for byte in out { assert byte == 99 }
+    assert terrain(13, mut out) == bytes.len().to_i32()
+    assert std.bytes.cmp(out, bytes) == .Equal
+}

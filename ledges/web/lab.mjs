@@ -94,7 +94,7 @@ function explain(data, n) {
     return ["B is in the air", "The first change was at boundary " + first + ". Inspect movement to compare the two positions and velocities."]
 }
 
-function openLab(compare) {
+function openLab({compare, terrain}) {
     const draw = shoreView()
     const lanes = [describeLane("original", "Original", "A", draw), describeLane("trial", "Trial", "B", draw)]
     const markers = Array.from({length: 23}, () => get("marks").appendChild(document.createElement("i")))
@@ -187,15 +187,25 @@ function openLab(compare) {
         get("inspect").setAttribute("aria-expanded", String(!movement.hidden))
         seek(n)
     }
-    get("save").onclick = () => {
+    function save(name, type, contents) {
         stop()
-        const url = URL.createObjectURL(new Blob([JSON.stringify(data) + "\n"], {type: "application/json"}))
-        const link = document.createElement("a")
-        link.download = "ledges-" + data.ledge.width + "-" + data.press + ".json"
-        link.href = url
-        link.click()
-        setTimeout(() => URL.revokeObjectURL(url), 10000)
+        try {
+            const url = URL.createObjectURL(new Blob([contents()], {type}))
+            setTimeout(() => URL.revokeObjectURL(url), 10000)
+            const link = document.createElement("a")
+            link.download = name
+            link.href = url
+            link.click()
+            get("error").hidden = true
+        } catch {
+            get("error").textContent = "Could not start the download. The comparison is still open."
+            get("error").hidden = false
+        }
     }
+    get("save").onclick = () => save("ledges-" + data.ledge.width + "-" + data.press + ".json",
+        "application/json", () => JSON.stringify(data) + "\n")
+    get("map").onclick = () => save("ledges-" + data.ledge.width + ".fwtm",
+        "application/octet-stream", () => terrain(data.ledge.width))
     get("reset").onclick = () => {
         inspect = false
         get("boxes").setAttribute("aria-pressed", "false")

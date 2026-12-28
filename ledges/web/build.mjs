@@ -8,9 +8,12 @@ if (args.length > 1 || args.some(x => !x.trim())) throw new Error("Expected one 
 const wasm = readFileSync("target/ledges.wasm")
 if (WebAssembly.Module.imports(new WebAssembly.Module(wasm)).length)
     throw new Error("Ledge lab must be self-contained.")
-const compare = await createLedgeTrial(wasm)
+const {compare, terrain} = await createLedgeTrial(wasm)
 if (compare(12, 12).first_difference !== null || compare(13, 12).trial.ticks[12].jump !== "press")
     throw new Error("Unexpected landing. Rebuild ledges.wasm.")
+
+if (!Buffer.from(terrain(13)).subarray(0, 4).equals(Buffer.from("FWTM")))
+    throw new Error("Unexpected terrain. Rebuild ledges.wasm.")
 
 const read = name => readFileSync(new URL(name, import.meta.url), "utf8")
 const parts = {

@@ -15,6 +15,13 @@ def exported(page, width, press, native):
     expected = check_output([native, "--json", str(width), str(press)], timeout=5)
     assert download.path().read_bytes() == expected
 
+    with page.expect_download() as event:
+        page.get_by_role("button", name="Save map for trial B").click()
+    download = event.value
+    assert download.suggested_filename == f"ledges-{width}.fwtm"
+    expected = check_output([native, "--map", str(width)], timeout=5)
+    assert download.path().read_bytes() == expected
+
 
 def layout(page):
     assert page.evaluate("""() => {
@@ -75,6 +82,23 @@ def inspect(page, native):
     expect(find("#when")).to_have_text("13")
     expect(find("#result")).to_have_text("Only B can jump")
     exported(page, 28, 13, native)
+
+    # Both downloads must recover without replacing the current comparison.
+    page.evaluate("""() => {
+        window.originalDownload = URL.createObjectURL
+        URL.createObjectURL = () => { throw new Error("Download unavailable") }
+    }""")
+    for button in ["#map", "#save"]:
+        find(button).click()
+        expect(find("#error")).to_contain_text("Could not start the download")
+        expect(find("#when")).to_have_text("13")
+        expect(find("#result")).to_have_text("Only B can jump")
+    page.evaluate("""() => {
+        URL.createObjectURL = window.originalDownload
+        delete window.originalDownload
+    }""")
+    exported(page, 28, 13, native)
+    expect(find("#error")).to_be_hidden()
 
     # Simulate a malformed edit at the UI boundary. Restore the control and both lanes.
     find("#width").evaluate("""el => {
@@ -202,7 +226,7 @@ def main():
         page.goto(source)
         expect(page.locator("#boot")).to_contain_text("Could not open")
         expect(page.locator("main")).to_be_hidden()
-        print("Offline ledge controls, contact, JSON, recovery, keyboard and touch passed in Chrome", browser.version)
+        print("Offline ledge controls, contact, JSON, terrain, recovery, keyboard and touch passed in Chrome", browser.version)
         browser.close()
 
 

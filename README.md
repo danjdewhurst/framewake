@@ -345,7 +345,7 @@ Set velocities before scanning and check that the scan succeeded before using th
 
 ### Test a one-pixel landing
 
-[Build Ledge lab](docs/movement.md#inspect-the-landing-in-ledge-lab) and open `target/ledges.html` offline. Change the width from **13 px** to **12 px**. B loses support and misses the second jump. Restore **13 px** and choose **Inspect movement** to see the landing and the jump side by side. Both runners use the same input sequence.
+[Build Ledge lab](docs/movement.md#inspect-the-landing-in-ledge-lab) and open `target/ledges.html` offline. Change the width from **13 px** to **12 px**. B loses support and misses the second jump. Restore **13 px** and choose **Inspect movement** to see the landing and the jump side by side. Both runners use the same input sequence. Choose **Save map** to [keep B’s terrain](docs/movement.md#save-the-terrain) for another game.
 
 ![Two runs in Ledge lab at the first change, boundary 12](docs/ledges.png)
 
@@ -411,7 +411,7 @@ The goal is to make a bug in a running game easy to reproduce. If a character fa
 
 [Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. New recordings also describe the movement and lantern settings. They cannot tell us what custom code ran in the old build.
 
-Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. Move one lantern without rebuilding the game to see the lighting check on each side of the experiment. [Ledge lab](#test-a-one-pixel-landing) shows how changing a platform by one pixel changes the next jump. The next step is to let developers paint jump-through ledges in a tile map and recover earlier terrain edits.
+Two saved flights can have different controls but identical movement. Mote can find where the paths meet again and check whether the same lanterns are lit. You can change one input and replay the remaining controls without editing the original. Move one lantern without rebuilding the game to see the lighting check on each side of the experiment. [Ledge lab](#test-a-one-pixel-landing) shows how changing a platform by one pixel changes the next jump. The engine can paint a ledge, undo the edit and save the grid. The next step is to reopen a saved experiment, try a different movement rule and compare the result with the original.
 
 ## Contributing
 

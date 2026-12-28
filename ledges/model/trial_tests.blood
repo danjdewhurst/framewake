@@ -1,7 +1,10 @@
 namespace ledgetrial
 
 test "invalid requests cannot index the tape or make an out of range ledge" {
-    for width in [-1i32, 0, 29] { assert compare(width, 12) is .None }
+    for width in [-1i32, 0, 29] {
+        assert compare(width, 12) is .None
+        assert save_map(width) is .None
+    }
     for press in [0u64, 6, 19, std.u64.MAX] { assert compare(28, press) is .None }
 }
 
@@ -92,6 +95,44 @@ test "all 336 comparisons share the tape and leave the original unchanged" {
                 assert original.grace == expected.control.grace && original.pending == expected.control.pending
                 assert b.trial.boundaries[i].overlap >= 0 && b.trial.boundaries[i].overlap <= 4
             }
+        }
+    }
+}
+
+// Keep an independent description of the course. Every pose and action,
+// including a wall contact with no clipping, must match the list solver.
+priv fn check_course(e: Experiment, run: Run, ledges: [framewake.Ledge]) {
+    let rules = framewake.Movement { speed: 2, gravity: 1, jump_speed: 3 }
+    let position = xy(8, 10)
+    let .Some(control) = framewake.Controller.start_with_ledges(position, e.size, e.floor, ledges) else { assert false; return }
+    assert run.poses[0] == Pose { at: position, control }
+    for i in 0u64..e.inputs.len() {
+        let .Some(step) = control.trace_with_ledges(position, e.size, e.floor, ledges, rules, e.inputs[i]) else { assert false; return }
+        assert step == run.traces[i]
+        control = step.next
+        position = position.plus(control.motion.velocity)
+        assert run.poses[i + 1] == Pose { at: position, control }
+    }
+}
+
+test "one stroke and its archive replay both sides of every ledge comparison" {
+    for width in 1i32..=28 {
+        for press in 7u64..=18 {
+            let .Some(e) = experiment(width, press) else { assert false; return }
+            check_course(e, e.original, [])
+            check_course(e, e.trial, [e.ledge])
+            assert e.verify()
+            let trial = e.terrain()
+            let .Some(saved) = save_map(width) else { assert false; return }
+            assert trial == saved
+            assert std.bytes.load_u32_le(trial, 4) == 2
+            assert e.history.undo() && !e.history.can_undo()
+            let .Some(start) = course(e.floor) else { assert false; return }
+            assert start.serialize() == e.terrain()
+            let .Some(restored) = replay(e.size, e.history.map(), e.inputs) else { assert false; return }
+            assert restored.poses == e.original.poses && restored.traces == e.original.traces
+            assert e.history.redo() && !e.history.can_redo() && e.terrain() == trial
+            assert e.verify()
         }
     }
 }

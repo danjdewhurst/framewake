@@ -87,7 +87,8 @@ Share `target/mote.html` on its own.
 For a one-pixel landing experiment, open the separate `ledges.html`
 download. It works offline. Switch between 12 px and 13 px at boundary
 12. Choose **Inspect movement** to compare the landing and the next
-jump. The [movement guide](../docs/movement.md) explains both steps.
+jump. **Save map** keeps B’s collision grid. **Save JSON** keeps both
+runs. The [movement guide](../docs/movement.md) explains both steps.
 
 ## Firefly
 

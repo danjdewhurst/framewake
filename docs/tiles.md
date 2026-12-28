@@ -67,6 +67,9 @@ grid and takes time and storage proportional to its area.
 For a brush that paints several cells at once, use
 [`TileHistory`](tile-history.md). Each stroke that changes a tile has one
 undo step. A rejected stroke leaves the grid and the redo history unchanged.
+[Ledge lab](movement.md#save-the-terrain) uses one stroke to paint
+the jump-through surface on a fork. Save the trial map to use the same
+terrain in your own controller test.
 
 ## Motion
 
