@@ -28,6 +28,7 @@ test "short browser buffers and invalid data leave prior output alone" {
     assert normalize(bytes, mut small) == -1 && small[0] == 17
     assert archive(bytes, mut small) == -1 && small[0] == 17
     assert compare(bytes, bytes, mut small) == -1 && small[0] == 17
+    assert compare_all(bytes, bytes, mut small) == -1 && small[0] == 17
     assert simulate(bytes, mut pose) == -1 && pose[0] == 23
     assert step(bytes, [0], 8, mut pose) == -1 && pose[0] == 23
     assert frame(bytes, [0], 0, 0, mut pixels) == -1 && pixels[0] == 19

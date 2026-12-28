@@ -30,6 +30,13 @@ test "a fall ends playback and comparison reports the first difference and unmat
         assert result.unmatched_a == 302 && result.unmatched_b == 0
         let .Some(d) = result.first_difference else { assert false; return }
         assert d.boundary == 30 && d.field == "Field.PositionY" && d.slot == .Some(0)
+        let .Text(all) = command(["compare-all", "/a", "/b"])? else { assert false; return }
+        let samples = std.json.decode<crossing.SampleComparison>(all)?
+        let .Some(first) = samples.first_difference else { assert false; return }
+        assert first.boundary == 28 && first.field == "SampleField.Grace" && first.slot is .None
+        assert samples.last_difference == .Some(39) && samples.different_boundaries == 12
+        assert samples.first == 0 && samples.common_through == 39 && samples.compared_through == 39
+        assert samples.unmatched_a == 302 && samples.unmatched_b == 0
     }
 }
 

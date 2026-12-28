@@ -13,6 +13,7 @@ engine/archive.blood vendor/engine/archive.blood
 engine/button_tape.blood vendor/engine/button_tape.blood
 engine/checkpoint.blood vendor/engine/checkpoint.blood
 engine/clock.blood vendor/engine/clock.blood
+engine/compare.blood vendor/engine/compare.blood
 engine/components.blood vendor/engine/components.blood
 engine/contacts.blood vendor/engine/contacts.blood
 engine/controller.blood vendor/engine/controller.blood

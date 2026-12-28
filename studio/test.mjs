@@ -22,6 +22,30 @@ assert.deepEqual(engine.compare(original, trial), {
 })
 assert.equal(engine.compare(trial, trial).first_difference, null)
 assert.equal(engine.compare({...trial, inputs: []}, trial).unmatched_b, 341)
+const spawn = {...trial, inputs: []}
+const idle = {...trial, inputs: [0, 0, 0, 0, 0, 0]}
+const cancel = {...original, inputs: [3, 3, 3, 3, 3, 3]}
+const returnTwice = {...trial, inputs: [2, 1, 0, 2, 1, 0]}
+const match = {
+    first: 0, common_through: 0, compared_through: 0,
+    first_difference: null, last_difference: null, different_boundaries: 0,
+    unmatched_a: 0, unmatched_b: 0
+}
+assert.deepEqual(engine.compareAll(spawn, spawn), match)
+assert.deepEqual(engine.compareAll(trial, spawn), {...match, unmatched_a: 341})
+assert.deepEqual(engine.compareAll(idle, cancel), {...match, common_through: 6, compared_through: 6})
+// The courier returns to spawn at 2 and 5, but velocity differs until 3 and 6.
+assert.deepEqual(engine.compareAll(idle, returnTwice), {
+    ...match, common_through: 6, compared_through: 6,
+    first_difference: {boundary: 1, field: "SampleField.PositionX", slot: null},
+    last_difference: 5, different_boundaries: 4
+})
+assert.deepEqual(engine.compareAll(original, trial), {
+    first: 0, common_through: 39, compared_through: 39,
+    first_difference: {boundary: 28, field: "SampleField.Grace", slot: null},
+    last_difference: 39, different_boundaries: 12, unmatched_a: 0, unmatched_b: 302
+})
+assert.throws(() => engine.compareAll(trial, {...trial, inputs: [8]}))
 assert.throws(() => fall.at(40))
 assert.throws(() => engine.live(original, 40))
 assert.equal(fall.append(2), false)
@@ -91,6 +115,13 @@ if (process.argv[3]) {
     const dir = mkdtempSync("target/studio-explain-")
     try {
         const path = join(dir, "scene.json")
+        const other = join(dir, "other.json")
+        for (const [a, b] of [[original, trial], [trial, spawn], [spawn, spawn], [idle, cancel], [idle, returnTwice]]) {
+            writeFileSync(path, engine.save(a))
+            writeFileSync(other, engine.save(b))
+            const report = execFileSync(process.argv[3], ["compare-all", path, other], {encoding: "utf8"})
+            assert.equal(report.trimEnd(), JSON.stringify(engine.compareAll(a, b)))
+        }
         for (const [run, ticks] of [
             [success, [0, 27, 29, 340]], [fall, [29, 38]], [buffered, [2, 3]], [branch, [29]], [low, [0]]
         ]) {
@@ -171,6 +202,7 @@ const long = {...trial, inputs: Array(LIMIT).fill(0)}
 assert.equal(engine.live(long, LIMIT).append(0), false)
 const full = engine.run(long)
 assert.equal(full.end, LIMIT)
+assert.deepEqual(engine.compareAll(long, long), {...match, common_through: LIMIT, compared_through: LIMIT})
 // No iteration, slicing or serialization of the recording during inspection.
 long.inputs = new Proxy(long.inputs, {get(inputs, key) {
     assert.equal(key, String(LIMIT - 1))

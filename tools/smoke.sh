@@ -31,21 +31,33 @@ grep -Fq '"buffer":3' "$tmp/report"
 wake explain "$tmp/fall.json" 38 >"$tmp/report"
 grep -Fq '"outcome":"Outcome.Fell"' "$tmp/report"
 
-reject_explanation() {
+wake compare "$tmp/fall.json" "$scene" >"$tmp/report"
+cmp "$tmp/report" - <<'JSON'
+{"first":0,"common_through":39,"compared_through":30,"first_difference":{"boundary":30,"field":"Field.PositionY","slot":0},"unmatched_a":0,"unmatched_b":302}
+JSON
+wake compare-all "$tmp/fall.json" "$scene" >"$tmp/report"
+cmp "$tmp/report" - <<'JSON'
+{"first":0,"common_through":39,"compared_through":39,"first_difference":{"boundary":28,"field":"SampleField.Grace","slot":null},"last_difference":39,"different_boundaries":12,"unmatched_a":0,"unmatched_b":302}
+JSON
+
+reject_report() {
     status=0
-    wake explain "$@" >"$tmp/out" 2>"$tmp/err" || status=$?
+    wake "$@" >"$tmp/out" 2>"$tmp/err" || status=$?
     [ "$status" -eq 1 ]
     [ ! -s "$tmp/out" ]
     grep -q '^wake:' "$tmp/err"
 }
-reject_explanation "$tmp/fall.json" 39
-reject_explanation "$scene" 341
-reject_explanation "$scene" -1
-reject_explanation "$scene" 18446744073709551615
+reject_report explain "$tmp/fall.json" 39
+reject_report explain "$scene" 341
+reject_report explain "$scene" -1
+reject_report explain "$scene" 18446744073709551615
 printf '%s\n' '{' >"$tmp/broken.json"
-reject_explanation "$tmp/broken.json" 0
-reject_explanation "$scene" 18446744073709551616
-reject_explanation "$scene"
+reject_report explain "$tmp/broken.json" 0
+reject_report compare-all "$scene" "$tmp/broken.json"
+reject_report compare-all "$tmp/broken.json" "$scene"
+reject_report compare-all "$scene"
+reject_report explain "$scene" 18446744073709551616
+reject_report explain "$scene"
 
 wake pair "$tmp/fall.json" "$scene" 38 >"$tmp/project.fw.json"
 wake extract "$tmp/project.fw.json" original >"$tmp/a.json"

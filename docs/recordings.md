@@ -44,6 +44,46 @@ Use integer pixels. All ranges below include both endpoints.
 
 Run `tools/smoke.sh target/wake` on a Unix host with `timeout` or `gtimeout` to test redirected files and exit codes. The script checks failed writes when `/dev/full` is available.
 
+### Compare every recorded state
+
+Use `wake compare-all A B`, `engine.compareAll(left, right)` in JavaScript or
+`a.compare_all(b)` on two Crossing runs in Blood. The CLI and JavaScript
+replay both documents first. The Blood method reads existing samples.
+
+```sh
+target/wake demo > target/harbour.json
+target/wake set target/harbour.json grace 0 > target/fall.json
+target/wake compare-all target/fall.json target/harbour.json
+```
+
+```json
+{
+  "first": 0, "common_through": 39, "compared_through": 39,
+  "first_difference": {"boundary": 28, "field": "SampleField.Grace", "slot": null},
+  "last_difference": 39, "different_boundaries": 12,
+  "unmatched_a": 0, "unmatched_b": 302
+}
+```
+
+The courier loses support at boundary 28. Only the successful run retains
+jump grace. The first world difference appears at boundary 30 in
+`Field.PositionY`, as reported by `wake compare` and `engine.compare`.
+The fall ends play at 39. Only the successful run has boundaries 40 to 341.
+
+The scan includes spawn and ends at the earlier final boundary. Even two
+empty input lists compare boundary zero. Each differing boundary counts
+once, including differences after the runs agree again. On a shared match,
+`first_difference` and `last_difference` are null and `different_boundaries`
+is zero. Check both unmatched counts before claiming the runs match in full.
+Unused inputs after a fall or arrival add no boundaries.
+
+If several fields differ together, the first wins in this order under
+`SampleField` — `PositionX`, `PositionY`, `VelocityX`, `VelocityY`, `Grounded`,
+`Ceiling`, `Wall`, `Jumped`, `Grace`, `Pending` (buffered jump) and `Outcome`.
+The slot is null because the sample describes the courier. The scan excludes
+buttons, level geometry, rules, rendering and anything outside the sample.
+For example, pressing left and right together can match standing idle.
+
 ### Explain a movement tick
 
 Use `wake explain SCENE TICK` to read one played tick as JSON. Compare the same press with and without grace.

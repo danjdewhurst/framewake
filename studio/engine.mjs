@@ -76,6 +76,10 @@ export async function createEngine(wasm) {
         played.set(take, inputs)
         return take
     }
+    function compare(operation, a, b) {
+        const left = put(pack(a)), right = put(pack(b), second)
+        return result(operation(source, left, second, right, output, OUTPUT))
+    }
     function resetClock() { bytes(carry, 16).fill(0) }
     resetClock()
     return {
@@ -105,10 +109,8 @@ export async function createEngine(wasm) {
             if (size < 0) throw new Error("Edit rejected. Check the bounds, floor support and clearance.")
             return result(size)
         },
-        compare(a, b) {
-            const left = put(pack(a)), right = put(pack(b), second)
-            return result(fw.fw_compare(source, left, second, right, output, OUTPUT))
-        },
+        compare: (a, b) => compare(fw.fw_compare, a, b),
+        compareAll: (a, b) => compare(fw.fw_compare_all, a, b),
         explain(run, tick) {
             if (!Number.isInteger(tick) || tick < 0 || tick >= LIMIT || tick >= run.end)
                 throw new RangeError("Unknown played tick.")

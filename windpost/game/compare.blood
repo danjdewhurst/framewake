@@ -53,17 +53,14 @@ priv fn changed(a: Run, x: Pose, b: Run, y: Pose) -> Option<Field> {
 /// Compare the courier and pickups at every common boundary. The two maps
 /// may differ, and neither side supplies a pose after its run ends.
 pub fn Run.compare(a: Run, b: Run) -> Comparison {
-    let through = std.num.min(a.end(), b.end())
-    let first: Option<(u64, Field)> = .None
-    let last = 0u64
-    let different = 0u64
-    for boundary in 0u64..=through {
-        if changed(a, a.poses[boundary], b, b.poses[boundary]) is .Some(field) {
-            if first is .None { first = .Some((boundary, field)) }
-            last = boundary
-            different += 1
-        }
+    // Runs always contain the spawn pose and are bounded by LIMIT.
+    let .Some(scan) = framewake.ReplayComparison.new<Field>(a.end(), b.end())
+        else { assert false }
+    for i in 0u64..=scan.common_through() {
+        assert scan.observe(i, changed(a, a.poses[i], b, b.poses[i]))
     }
-    let .Some((boundary, field)) = first else { return .Matched { through } }
-    .Diverged { boundary, field, last, different, through }
+    let .Some(report) = scan.report() else { assert false }
+    let through = report.compared_through
+    let .Some(d) = report.differences else { return .Matched { through } }
+    .Diverged { boundary: d.first, field: d.field, last: d.last, different: d.count, through }
 }

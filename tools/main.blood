@@ -10,6 +10,7 @@ priv fn help() -> str {
   wake pair A B [BOUNDARY]          Make a Studio project with trial B selected
   wake extract PROJECT SIDE         Write the original or trial recording
   wake compare A B                  Compare world states, report the first difference as JSON
+  wake compare-all A B              Compare recorded states at every shared boundary as JSON
   wake frame SCENE BOUNDARY         Write a 480x270 PNG to stdout
   wake archive SCENE                Write a binary engine timeline to stdout
   wake archive-info FILE            Validate a wake archive and report JSON
@@ -22,7 +23,7 @@ Boundary 0 is the spawn. Input n advances boundary n to n+1.
 Playback stops at arrival, a fall or the end of the inputs.
 Inspect reports the final outcome and the position at BOUNDARY (default last).
 Compare includes both endpoints and counts unmatched boundaries on each side.
-It excludes controller state.
+Only compare-all includes controller state and outcome. Both exclude raw buttons.
 Archives contain resolved world changes, without the course or raw buttons.
 "#
 }
@@ -145,9 +146,13 @@ priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
     }
     if args.len() == 2 && args[0] == "archive-info" { return .Text(archive_info(args[1])?) }
     if args.len() == 3 && args[0] == "explain" { return .Text(explain(load(args[1])?, args[2])?) }
-    if args.len() == 3 && args[0] == "compare" {
+    if args.len() == 3 && (args[0] == "compare" || args[0] == "compare-all") {
         let a = play(load(args[1])?)?
         let b = play(load(args[2])?)?
+        if args[0] == "compare-all" {
+            let .Some(report) = a.compare_all(b) else { fail Problem { message: "sample comparison unavailable" } }
+            return .Text(std.json.encode(report))
+        }
         let .Some(report) = a.comparison(b) else { fail Problem { message: "world comparison unavailable" } }
         return .Text(std.json.encode(report))
     }
