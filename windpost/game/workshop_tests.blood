@@ -1,0 +1,115 @@
+namespace windpost
+
+priv fn stroke(x: i32, y: i32, frame: u16) -> framewake.TileEdit {
+    let at = framewake.Vec2 { x, y }
+    let .Some(item) = tile(frame) else { assert false; return framewake.TileEdit { at, tile: framewake.Tile {} } }
+    framewake.TileEdit { at, tile: item }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_delivery(w: Workshop) {
+    assert w.inputs().len == 583 && w.original().current().status == .Fell
+    assert w.trial().end() == 583 && w.trial().current().status == .Delivered
+    assert w.comparison() == Comparison.Diverged {
+        boundary: 47, field: .PositionY, last: 60, different: 14, through: 60
+    }
+}
+
+test "workshop retains unused buttons and replays ordered writes as one stroke" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let tape = demo()
+    let .Some(w) = Workshop.new(move map, tape) else { assert false; return }
+    tape.clear()
+    assert w.comparison() == Comparison.Matched { through: 60 }
+    assert !w.undo() && !w.redo() && w.remaining() == 8192
+    let ledge = stroke(9, FLOOR, 1)
+    assert w.paint([stroke(9, FLOOR, 5), stroke(9, FLOOR, 0), ledge])
+    assert w.remaining() == 8189 && w.trial().map().get(ledge.at) == .Some(ledge.tile)
+    check_delivery(w)
+    assert w.undo() && !w.can_undo() && w.can_redo()
+    assert w.trial().map().serialize() == w.original().map().serialize()
+    assert w.comparison() == Comparison.Matched { through: 60 }
+    assert w.redo() && !w.can_redo()
+    check_delivery(w)
+}
+
+test "rejected changes and no-ops preserve both runs, the tape and redo" {
+    let .Some(map) = generate(0) else { assert false; return }
+    let tape = demo()
+    let .Some(w) = Workshop.new(map.fork(), tape) else { assert false; return }
+    let ledge = stroke(9, FLOOR, 1)
+    let mark = stroke(2, 1, 5)
+    assert w.paint([ledge]) && w.paint([mark]) && w.undo()
+    let .Some(fixed) = repair(map) else { assert false; return }
+    let .Some(a) = Run.replay(map.fork(), tape) else { assert false; return }
+    let .Some(b) = Run.replay(fixed.fork(), tape) else { assert false; return }
+    let invalid = framewake.TileEdit { at: mark.at, tile: framewake.Tile { frame: 1 } }
+    assert !w.paint([mark, invalid, mark])
+    assert !w.paint([mark, stroke(COLUMNS, 0, 1)])
+    assert !w.paint([mark, stroke(START, FLOOR, 0)])
+    assert !w.paint([mark, stroke(MAILBOX, FLOOR - 1, 5)])
+    let stamps: Vec<framewake.TileEdit> = Vec.new()
+    for x in 0i32..27 { stamps.push(stroke(x, 0, 5)) }
+    assert !w.paint(stamps)
+    assert !w.load_map(b"FWTM")
+    let bytes = fixed.serialize()
+    bytes[0] = 0
+    assert !w.load_map(bytes)
+    let unsuitable = fixed.fork()
+    assert unsuitable.set(framewake.Vec2 { x: MAILBOX, y: FLOOR }, framewake.Tile {})
+    assert !w.load_map(unsuitable.serialize())
+    let long = Vec.filled(LIMIT + 1, framewake.Buttons {})
+    assert !w.record(long) && Workshop.new(map.fork(), long) is .None
+    assert w.paint(stamps.view_of()[..0]) && w.paint([ledge])
+    assert w.paint([mark, stroke(2, 1, 0)]) && w.load_map(fixed.serialize())
+    assert w.remaining() == 8191 && w.can_redo() && w.can_undo()
+    assert w.inputs() == tape.view_of()
+    assert w.original().map().serialize() == map.serialize() && w.trial().map().serialize() == fixed.serialize()
+    for i in 0u64..=b.end() {
+        assert w.original().at(i) == a.at(i) && w.trial().at(i) == b.at(i)
+    }
+    check_delivery(w)
+    assert w.redo() && w.trial().map().get(mark.at) == .Some(mark.tile)
+}
+
+test "import groups only changed cells and map history uses the most recent recording" {
+    let .Some(map) = generate(1) else { assert false; return }
+    let .Some(w) = Workshop.new(map.fork(), demo()) else { assert false; return }
+    let .Some(level) = repair(map) else { assert false; return }
+    assert level.set(framewake.Vec2 {}, framewake.Tile { frame: 5 })
+    let bytes = level.serialize()
+    assert w.load_map(bytes) && w.remaining() == 8190
+    check_delivery(w)
+    assert w.original().map().serialize() == map.serialize()
+    assert w.paint([stroke(2, 1, 1)]) && w.undo()
+    let keys = Vec.filled(LIMIT, framewake.Buttons {})
+    assert w.record(keys) && w.can_undo() && w.can_redo() && w.remaining() == 8190
+    assert w.original().end() == LIMIT && w.trial().end() == LIMIT
+    assert w.comparison() == Comparison.Matched { through: LIMIT }
+    assert w.undo() && !w.can_undo() && w.trial().map().serialize() == map.serialize()
+    assert w.trial().current().status == .Late && w.trial().end() == LIMIT
+    assert w.record(demo()) && w.redo() && w.trial().map().serialize() == bytes
+    check_delivery(w)
+    assert w.redo() && !w.can_redo()
+}
+
+test "workshop bounds each stroke and never evicts older writes" {
+    let .Some(map) = generate(0) else { assert false; return }
+    let keys: Vec<framewake.Buttons> = Vec.new()
+    let .Some(w) = Workshop.new(move map, keys) else { assert false; return }
+    let edits = Vec.filled(1201, stroke(0, 0, 1))
+    assert !w.paint(edits) && w.remaining() == 8192
+    for x in 1i32..7 {
+        edits[0] = stroke(x, 0, 1)
+        assert w.paint(edits.view_of()[..1200])
+    }
+    assert w.remaining() == 992
+    edits[0] = stroke(7, 0, 1)
+    assert w.paint(edits.view_of()[..992]) && w.remaining() == 0
+    assert !w.paint([stroke(1, 0, 5)]) && !w.load_map(w.original().map().serialize())
+    assert w.undo() && w.remaining() == 992
+    assert !w.paint(edits.view_of()[..993]) && w.redo()
+    for _ in 0u64..7 { assert w.undo() }
+    assert !w.undo() && w.remaining() == 8192
+    assert w.original().map().serialize() == w.trial().map().serialize()
+}
