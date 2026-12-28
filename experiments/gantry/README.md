@@ -1,0 +1,109 @@
+# Gantry
+
+A courier walks off a descending freight lift. The jump button arrives one
+tick too late. Can you change the movement rule, try the same jump again
+and get back to the exact run you started with?
+
+![A trial clears the gap while the original courier falls in cyan](samples/trial.png)
+
+This is an [isolated engine experiment](https://github.com/danjdewhurst/framewake/issues/80).
+It uses the [Blood controller](../controller3d/), the engine's fixed-interval
+history and a [generated scene](../gantryart/). The Linux and web players
+use the same Blood simulation, recording reader and geometry generator.
+The course uses fixed deck IDs. It does not need a scene graph, external
+art, a model, a server or a rigid-body solver.
+
+## Build and run
+
+On Linux x86-64, use Blood 0.0.25, Clang, a C11 compiler, LLVM's
+`wasm-ld`, Python 3, GNU coreutils, Bash and the SDL2 and libGL runtimes.
+Use SDL 2.0.18 or later in the 2.x series. Run from the repository root.
+Choose a new output directory. The script builds inside a temporary
+workspace under `$HOME/.cache` and leaves the 2D workspace alone.
+
+```sh
+bash experiments/gantry/build.sh ./gantry-out
+./gantry-out/yardcli
+./gantry-out/gantry
+```
+
+- **Web**. Open `gantry-out/gantry.html` directly in a browser with
+  WebGL2 and WebAssembly. That single file contains both modules and
+  the shaders. Copy it anywhere and use it offline.
+- **Linux**. Keep `gantry`, `art.so` and `yard.so` together. Use a
+  desktop with OpenGL 3.3 core or later. See the [controls](NATIVE.md).
+- **Terminal**. Run `yardcli` alone, without a display. See the
+  [record, retry and inspect commands](headless/README.md).
+
+## Investigate the missed jump
+
+1. Press **P** to watch the original. The courier falls at boundary 91.
+   On Linux enable **I**. Press **J** in either player or select
+   **Inspect jump** on the web. Input 36 leads into
+   boundary 37. The jump has no support or remaining grace. The game
+   buffers the press for three ticks, but the courier never lands.
+2. Press **L** to return to boundary 32. This is the last supported start
+   of a tick before the press. Select **Orbit under the lift** on the web,
+   or drag up across the Linux view. Scroll to zoom. Camera movement does
+   not advance the clock.
+3. Step right to 33. The courier has left deck 1. Press **J** and increase
+   grace once with **]**. The trial now accepts input 36. Its vertical
+   velocity changes from −1 to +5.8 m/s.
+4. Press **F**. The first difference is at 33, before the jump
+   press. The grace counters start at three and four. Press **J** again,
+   then **P**. The cyan ghost lasts through boundary 91. The trial
+   collects five cells and reaches the exit at 1,286.
+5. Save the trial. **Backspace** or **Discard** restores the original and
+   its selected boundary. **K** or **Keep trial** replaces the original.
+   Keep an external copy before committing a change you may want to undo.
+
+[Under the lift](samples/lift.png) · [Linux trial](samples/linux.png) ·
+[Phone inspector](samples/phone.png)
+
+Each tick has one input. Both [the fall](samples/fall.gtry) and
+[the winning trial](samples/win.gtry) store the same 1,286 controls.
+The original demo contains a preplanned route beyond the fall. A live
+run ends at failure and cannot supply those later inputs. A new grace
+edit always starts from the retained original. The first-change marker
+compares simulation states, including counters, and can also identify a
+boundary reached on one side only. See [recording semantics](TAPE.md).
+
+## Drive the courier
+
+Start a fresh recording with **R** or **New run**. Use **W A S D**,
+**Shift** to run and **Space** to jump. Movement follows the
+[course axes](COURSE.md) even when you orbit. On a touch device, drag
+the stick, tap **Run** to toggle sprint and press **Jump**. Avoid the
+red vents. Find all five gold cells to power the exit.
+
+Pause with **P**, step with **← →**, drag the timeline or use **Home**
+and **End**. **I** opens the step inspector. At any playable boundary of
+the original, **C** or **Take control** copies the route up to that
+boundary. Resume from the end of the branch to add more controls.
+Keep or discard the branch before changing grace. **G** brings back
+the sample. Save first because a new run, a successful open or reloading
+the sample replaces the current original.
+
+On the web use **Save** and **Open**. On Linux use **F5** and **F9**
+with the [configured file paths](NATIVE.md#recordings). The active run
+is saved, including the trial if one exists. Files reopen at spawn. A
+failed open leaves the previous recording and selection intact.
+
+## Verify
+
+Use Node.js, Chrome, uv and a cached Playwright Python package in addition
+to the build prerequisites. The Linux graphics checks require SDL's
+offscreen driver and software OpenGL. The game itself has no test-tool
+dependencies. From the root, run each command separately.
+
+```sh
+bash experiments/gantry/build.sh --check
+bash experiments/gantry/build.sh --bench
+```
+
+The checks rebuild from local files. They exercise file interchange,
+failed edits, a real WebGL context loss when supported, touch input,
+timing and replay across presentation rates. The [measurements and
+limitations](bench/README.md) distinguish simulation costs from renderer
+and readback time. These experiments do not establish a physical GPU
+requirement or a production frame rate.
