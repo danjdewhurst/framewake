@@ -15,13 +15,13 @@ priv fn read(path: str, limit: u64) -> std.bytes.Bytes needs { std.sys.Fs } fail
 }
 
 priv fn load(path: str) -> framewake.TileMap needs { std.sys.Fs } fails { Problem } {
-    let .Some(map) = framewake.TileMap.deserialize(read(path, 3636)?)
+    let .Some(map) = framewake.TileMap.deserialize(read(path, windpost.MAP_BYTES)?)
         else { fail Problem { message: "invalid FWTM in $path" } }
     move map
 }
 
 priv fn inputs(path: str) -> Vec<framewake.Buttons> needs { std.sys.Fs } fails { Problem } {
-    let .Some(tape) = windpost.decode(read(path, 1802)?)
+    let .Some(tape) = windpost.decode(read(path, windpost.LIMIT + 2)?)
         else { fail Problem { message: "expected up to ${windpost.LIMIT} digits from 0 to 7 in $path" } }
     move tape
 }
@@ -63,7 +63,7 @@ priv fn inspect(run: windpost.Run, boundary: u64) -> str fails { Problem } {
 
 priv fn outcome(run: windpost.Run) -> str {
     let p = run.current()
-    "${p.status} at tick ${run.end()}, stamps ${p.score()}/${run.stamps().len}"
+    "${p.status} at boundary ${run.end()}, stamps ${p.score()}/${run.stamps().len}"
 }
 
 priv fn compare(a: windpost.Run, b: windpost.Run) -> str {

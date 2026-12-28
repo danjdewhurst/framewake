@@ -28,7 +28,8 @@ test "the same seed reproduces every byte of the islands" {
     for seed in [0u64, 42, std.u64.MAX] {
         let .Some(a) = generate(seed) else { assert false; return }
         let .Some(b) = generate(seed) else { assert false; return }
-        assert a.serialize() == b.serialize()
+        let bytes = a.serialize()
+        assert bytes.len() == MAP_BYTES && bytes == b.serialize()
     }
 }
 

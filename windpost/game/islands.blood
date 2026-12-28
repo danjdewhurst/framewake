@@ -4,6 +4,8 @@ pub const COLUMNS: i32 = 80
 pub const ROWS: i32 = 15
 pub const CELL: i32 = 16
 pub const FRAMES: u16 = 5
+/// FWTM version 1 uses 36 header bytes and three bytes per cell.
+pub const MAP_BYTES: u64 = 3636
 
 /// Leave (9, 10) open for the ledge repair. Only the six later crossings vary.
 pub fn generate(seed: u64) -> Option<framewake.TileMap> {
