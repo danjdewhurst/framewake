@@ -142,7 +142,11 @@ typedef struct {
 } Clock;
 
 static void account(Clock *clock, uint64_t now) {
-    if (!clock->paused) clock->elapsed += now - clock->last;
+    if (!clock->paused) {
+        uint64_t delta = now - clock->last;
+        uint64_t left = INT32_MAX - clock->elapsed;
+        clock->elapsed += delta < left ? delta : left;
+    }
     clock->last = now;
 }
 
@@ -184,10 +188,14 @@ static int run(void *window) {
     Clock clock = {.last = SDL_GetTicks64()};
     while (poll_events(window,&clock)) {
         account(&clock,SDL_GetTicks64());
-        if (clock.elapsed > INT32_MAX || !advance((int)clock.elapsed)) return 0;
+        if (!advance((int)clock.elapsed)) return 0;
         if (drawable(window)) {
             if (!render()) return 0;
             SDL_GL_SwapWindow(window);
+        }
+        if (clock.elapsed == INT32_MAX) {
+            puts("Time limit reached. Restart to begin again.");
+            return 1;
         }
         SDL_Delay(clock.paused ? 15 : 1);
     }
@@ -230,6 +238,15 @@ static int probe(void *window, const char *path) {
     SDL_SetWindowSize(window,960,640);
     ortho = selected = 0;
     if (!poll_events(window,&clock) || !drawable(window) || !landmarks()) return 0;
+    // At 30 Hz the last frame can straddle the signed millisecond limit.
+    Clock late = {.elapsed = 2147483633};
+    state[0] = deck_ticks((int)late.elapsed);
+    state[1] = state[0]%360;
+    state[2] = state[0]%120;
+    account(&late,33);
+    if (late.elapsed != INT32_MAX || !advance((int)late.elapsed) || state[0] != 128849018 ||
+        state[1] != state[0]%360 || state[2] != state[0]%120 || !render()) return 0;
+    memset(state,0,sizeof state);
     int rates[] = {30,60,144};
     int32_t reference[61][3] = {{0}};
     for (int i=1; i<=60; i++) {

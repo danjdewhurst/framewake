@@ -75,6 +75,35 @@ async function inspect(page,mobile,capture=true) {
     assert.equal(await page.evaluate(() => selected),false)
 }
 
+async function verifyLimitedBuffer(page) {
+    await page.evaluate(() => {
+        // Let the canvas report a 960px request while the context can
+        // draw only 480px. CSS coordinates still cover the entire view.
+        const width = Object.getOwnPropertyDescriptor(HTMLCanvasElement.prototype,"width")
+        Object.defineProperty(canvas,"width",{
+            configurable:true, get:() => 960, set:() => width.set.call(canvas,480)
+        })
+        canvas.style.width = "960px"
+        canvas.style.height = "640px"
+        camera(1)
+        resize()
+    })
+    const dims = await page.evaluate(() => [canvas.width,gl.drawingBufferWidth,
+        ...gl.getParameter(gl.VIEWPORT)])
+    assert.deepEqual(dims,[960,480,0,0,480,640])
+    // The cargo is here at 480x640, but misses at 960x640.
+    await page.locator("canvas").click({position:{x:728,y:292}})
+    assert.equal(await page.evaluate(() => selected),true)
+    await page.locator("canvas").click({position:{x:5,y:5}})
+    assert.equal(await page.evaluate(() => selected),false)
+    await page.evaluate(() => {
+        delete canvas.width
+        canvas.style.cssText = ""
+        resize()
+        camera(0)
+    })
+}
+
 async function verify(page) {
     await page.evaluate(() => {
         const check = (ok, message) => { if (!ok) throw Error(message) }
@@ -147,6 +176,11 @@ async function verify(page) {
         selected,paused,gl.getError()]),[4,60,60,60,true,true,0])
     await page.locator("#pause").click()
     await page.waitForFunction(() => new Int32Array(api.memory.buffer,state,3)[0] > 60)
+    await page.locator("canvas").focus()
+    await page.keyboard.down("Enter")
+    await page.keyboard.down("Enter")
+    await page.keyboard.up("Enter")
+    assert.deepEqual(await page.evaluate(() => [running,selected]),[true,false])
     await verifyClock(page)
     assert.deepEqual(await page.evaluate(() => [pauseButton.disabled,statusLine.textContent]),
                      [true,"Time limit reached. Reload to restart."])
@@ -299,6 +333,7 @@ async function main() {
                     assert.deepEqual(await page.evaluate(() => [selected,paused,elapsedUs]),[expected,true,0])
                 }
             }
+            if (!mobile) await verifyLimitedBuffer(page)
             await page.setViewportSize({width:830,height:480})
             await page.locator("#perspective").click()
             await page.waitForFunction(() => canvas.width === Math.round(canvas.clientWidth*devicePixelRatio))

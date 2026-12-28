@@ -112,9 +112,14 @@ SDL samples the current window and drawable sizes for each click, then
 refreshes the drawable after polling. It skips picking and drawing while
 minimised or without a valid drawable.
 
-Both hosts stop at 2³¹ active milliseconds (about 24.9 days) because
-`deck_ticks` takes a signed 32-bit value. Reload the page or restart the
-executable to begin again. A restored context uploads the retained geometry and texture once.
+Both hosts clamp a late frame to 2,147,483,647 active milliseconds (about
+24.9 days), the signed limit for `deck_ticks`. The last tick is 128,849,018.
+The native host then exits successfully. Reload the page or restart the
+executable to begin again.
+
+Projection, viewport and picking use WebGL's actual drawing buffer. The
+probe checks a 960 × 640 request with a 480 × 640 buffer. A restored
+context uploads the retained geometry and texture once.
 The C host releases GL objects before deleting its context. The hosts use
 the same GLSL source.
 
@@ -132,12 +137,12 @@ assets, allocation counts or other graphics APIs.
 ## Results on 28 December 2026
 
 On a 12-vCPU Ryzen 7 3800X KVM guest running Ubuntu 26.04, Blood 0.0.25
-release and C11 -O2 produced a 32,312-byte host plus a 105,464-byte shared
-library. The offline HTML was 40,691 bytes including the 21,557-byte Wasm
+release and C11 -O2 produced a 32,360-byte host plus a 105,464-byte shared
+library. The offline HTML was 40,923 bytes including the 21,557-byte Wasm
 module encoded as base64. System libraries and the browser are excluded.
 
 - SDL offscreen used Mesa 26.2.4 llvmpipe with two workers, GL 4.6 core,
-  RGB8 and depth 24. The 600-frame workload above took 1.272 s in one
+  RGB8 and depth 24. The 600-frame workload above took 1.328 s in one
   run. All 15,600 draws completed. Tick, rotation and hover ended at
   600, 240 and 0. See the [paired submission measurements](../instances/README.md)
   for individual and instanced draws with identical geometry.

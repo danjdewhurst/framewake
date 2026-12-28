@@ -75,11 +75,14 @@ function upload() {
 }
 
 function render() {
-    if (!gpu || !canvas.width || !canvas.height) return
-    const count = requireOK(api.deck_frame(state,stateWords,canvas.width,canvas.height,
+    if (!gpu) return
+    // Large, high-DPI canvases can receive a smaller drawing buffer.
+    const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight
+    if (!width || !height) return
+    const count = requireOK(api.deck_frame(state,stateWords,width,height,
                                           projection | (selected ? 2 : 0),frame,frameWords))
     const f = new Float32Array(api.memory.buffer,frame,frameWords)
-    gl.viewport(0,0,canvas.width,canvas.height)
+    gl.viewport(0,0,width,height)
     gl.clearColor(224/255,235/255,246/255,1)
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
     gl.uniformMatrix4fv(gpu.camera,false,f,0,16)
@@ -216,9 +219,11 @@ async function start() {
     canvas.onclick = event => {
         if (!gpu) return
         const rect = canvas.getBoundingClientRect()
-        selected = !!api.deck_pick(state,stateWords,canvas.width,canvas.height,projection,
-            Math.floor((event.clientX-rect.left)*canvas.width/rect.width),
-            Math.floor((event.clientY-rect.top)*canvas.height/rect.height))
+        const width = gl.drawingBufferWidth, height = gl.drawingBufferHeight
+        if (!width || !height || !rect.width || !rect.height) return
+        selected = !!api.deck_pick(state,stateWords,width,height,projection,
+            Math.floor((event.clientX-rect.left)*width/rect.width),
+            Math.floor((event.clientY-rect.top)*height/rect.height))
         render()
         describe()
     }
