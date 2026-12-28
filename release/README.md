@@ -19,16 +19,17 @@ python3 release/build.py target/downloads
 
 The builder prints the commit and unpacks a local Git archive in temporary
 storage. It sets `BLOOD_OFFLINE=1` and uses `BLOOD_CPU=generic` for Linux only.
-WebAssembly uses Blood's default target settings. Both WebAssembly
+WebAssembly uses Blood's default target settings. All three WebAssembly
 modules and all seven native programs use release mode. The native Clang
 wrapper disables packed relative relocations because they require a newer
 loader than glibc 2.34. The builder checks the stripped binaries' glibc
 version requirements with `readelf`. This check does not run an older loader.
 
 The output contains Studio (`framewake.html`), `crossing.html`, `tidewatch.html`,
-`framewake-linux-x86_64.tar.gz` and `SHA256SUMS`. Open the HTML files directly
-in a WebAssembly browser. See the [Linux quick start](linux.md) for the games
-and sample files. The builder creates no tag and publishes nothing.
+`firefly.html`, `framewake-linux-x86_64.tar.gz` and `SHA256SUMS`. Open the HTML
+files directly in a WebAssembly browser. See the [Linux quick start](linux.md)
+for the games and sample files. The builder creates no tag and publishes
+nothing.
 
 ## Verify the package
 
@@ -42,12 +43,19 @@ release/verify.sh target/downloads
 
 The check covers destination refusal, the file lists and checksums, notices,
 documentation, embedded WebAssembly, CLI smoke tests and regenerated samples.
-It rebuilds all three HTML files from their embedded modules and compares
+It rebuilds all four HTML files from their embedded modules and compares
 each complete page, including its startup code, styles and licence text.
+The Firefly check compares the demo with `climb.json` and confirms the loss
+in `glide.json`. It branches at tick 90 and checks that a failed import leaves
+both flights intact.
+
 The packaged generator runs with an empty executable search path. The check
 compares the files in the new project with the source inventory, builds
-both Firefly programs from those files and compares the recordings and
-still images. All three players run with dummy SDL video and audio.
+both native Firefly programs and compares the recordings and still images.
+It compiles Firefly to WebAssembly again from the generated project,
+then compares both the module and the complete HTML file with the download.
+Use the same Blood and LLVM tools as the builder for this byte comparison.
+All three players run with dummy SDL video and audio.
 No display is needed.
 The checksums detect changes against a trusted copy of the manifest.
 They cannot establish who built a download.
@@ -62,5 +70,6 @@ release/test.sh
 ```
 
 This test builds twice with different temporary paths and permissions.
-It also disables a page's startup script in a temporary copy and updates
-the checksums. Verification must still reject that page.
+It disables the Crossing and Firefly startup scripts one at a time in a
+temporary copy and updates the checksums. Verification must reject each
+changed page.

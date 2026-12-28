@@ -17,6 +17,10 @@ To build and change your copy, install Blood 0.0.25 and Clang. From inside
 `README.md` for an exercise that changes the course. The programs in the
 download already work without a compiler.
 
+To share your game as one offline web page, install LLVM's `wasm-ld`
+and Node.js. In your new project, follow **Share a browser game** in
+`README.md`. The output is `target/firefly.html`.
+
 ## Firefly
 
 Run `./firefly-player`. Steer with Up and Down or W and S. Fly through
@@ -46,6 +50,11 @@ only until you restart or quit.
 ./firefly --inspect retry.json
 ./firefly-player --replay retry.json
 ```
+
+In the browser version, choose **Open** to load `retry.json`. Drag the
+timeline and choose **Fly** to try another route. **Save** downloads a
+flight that works with `./firefly --inspect` and `./firefly-player --resume`.
+Keep both players on the same version of the course and rules.
 
 ## Crossing
 

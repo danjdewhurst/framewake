@@ -19,9 +19,9 @@ test -z "$(ls -A "$tmp/existing")"
 
 (
     cd "$out"
-    printf '%s\n' SHA256SUMS crossing.html "$package.tar.gz" framewake.html tidewatch.html |
+    printf '%s\n' SHA256SUMS crossing.html firefly.html "$package.tar.gz" framewake.html tidewatch.html |
         diff - <(LC_ALL=C ls -A1)
-    sha256sum framewake.html crossing.html tidewatch.html "$package.tar.gz" | diff SHA256SUMS -
+    sha256sum framewake.html crossing.html tidewatch.html firefly.html "$package.tar.gz" | diff SHA256SUMS -
     sha256sum -c SHA256SUMS
     printf '%s\n' "$package"/{,LICENSE,README.md,blood/,blood/LICENSE,blood/THIRD-PARTY-NOTICES.md,blood/UNICODE-LICENSE.txt} \
         "$package"/{climb.json,crossing-player,default.twap,edits.md,fall.json,firefly,firefly-player,framewake,glide.json} \
@@ -46,26 +46,54 @@ done
 
 # Rebuild with the packaged modules. Check startup scripts, styles and notices too.
 mkdir -p "$tmp/site/target"
-git archive "$commit" LICENSE studio tidewatch-web | tar -x -C "$tmp/site"
+git archive "$commit" LICENSE studio tidewatch-web starter/web | tar -x -C "$tmp/site"
 node --input-type=module - "$out" "$pkg" "$tmp/site/target" <<'JS'
 import assert from "node:assert/strict"
 import {readFileSync, writeFileSync} from "node:fs"
 import {createEngine} from "./studio/engine.mjs"
 import {createGame} from "./tidewatch-web/engine.mjs"
+import {createGame as createFirefly} from "./starter/web/engine.mjs"
 
 const [out, pkg, target] = process.argv.slice(2)
 const harbour = JSON.parse(readFileSync(pkg + "/harbour.json"))
-for (const name of ["crossing", "framewake", "tidewatch"]) {
+for (const name of ["crossing", "framewake", "tidewatch", "firefly"]) {
     const html = readFileSync(out + "/" + name + ".html", "utf8")
     assert(html.includes("Blood 0.0.25"))
     const data = id => Buffer.from(html.match(new RegExp('id="' + id + '">([^<]+)</script>'))[1], "base64")
     const wasm = data(name === "framewake" ? "wasm" : "module")
     if (name !== "crossing") {
-        writeFileSync(target + (name === "framewake" ? "/studio.wasm" : "/tidewatch.wasm"), wasm)
+        const module = name === "framewake" ? "studio" : name
+        writeFileSync(target + "/" + module + ".wasm", wasm, {flag: "wx"})
     }
     if (name === "tidewatch") {
         const game = await createGame(wasm)
         assert.deepEqual(Buffer.from(game.pack()), readFileSync(pkg + "/default.twap"))
+    } else if (name === "firefly") {
+        const game = await createFirefly(wasm)
+        const climb = JSON.parse(readFileSync(pkg + "/climb.json"))
+        const glide = readFileSync(pkg + "/glide.json")
+        const saved = () => JSON.parse(Buffer.from(game.save()))
+        assert(game.demo())
+        assert.deepEqual(saved(), climb)
+        assert.equal(game.state().status, "won")
+        assert(game.open(glide))
+        assert.deepEqual(game.state(), {tick: 144, end: 144, score: 1, status: "lost", spare: false, x: 64, y: 104})
+
+        // Take the demo's first upward step. An input after the loss must
+        // be rejected without replacing either flight.
+        assert(game.seek(90) && game.step(true))
+        const branch = game.state()
+        const trial = {firefly: 1, inputs: climb.inputs.slice(0, 91)}
+        assert.equal(branch.tick, 91)
+        assert(branch.spare)
+        assert.deepEqual(saved(), trial)
+        const invalid = {firefly: 1, inputs: JSON.parse(glide).inputs + "."}
+        assert.throws(() => game.open(Buffer.from(JSON.stringify(invalid))), /Invalid Firefly flight/)
+        assert.deepEqual(game.state(), branch)
+        assert.deepEqual(saved(), trial)
+        assert(game.swap())
+        assert.equal(game.state().tick, 90)
+        assert.deepEqual(saved(), JSON.parse(glide))
     } else {
         const engine = await createEngine(wasm)
         assert.deepEqual(engine.demo(), harbour)
@@ -77,7 +105,8 @@ JS
     cd "$tmp/site"
     node studio/build.mjs
     node tidewatch-web/build.mjs
-    for page in framewake.html crossing.html tidewatch.html; do
+    node starter/web/build.mjs
+    for page in framewake.html crossing.html tidewatch.html firefly.html; do
         if ! cmp "target/$page" "$out/$page"; then
             echo "Bundled page differs from the source build: $page" >&2
             exit 1
@@ -106,6 +135,15 @@ PY
 (
     cd "$tmp/fresh project"
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/cache"
+    mkdir target
+    # Rebuild from the generator's own Blood sources as well. Reusing the
+    # download's module here would let a stale but playable game pass.
+    unset BLOOD_CPU
+    BLOOD_WASM_LD="$(command -v wasm-ld)" blood build firefly_web \
+        --target wasm32-unknown-unknown --emit cdylib --release -o target/firefly.wasm
+    cmp target/firefly.wasm "$tmp/site/target/firefly.wasm"
+    node web/build.mjs
+    cmp target/firefly.html "$out/firefly.html"
     blood build headless.main --release -o "$tmp/headless"
     blood build play.main --release -o "$tmp/play"
     "$tmp/headless" --demo | cmp "$pkg/climb.json" -
