@@ -1,0 +1,88 @@
+namespace rushpack
+
+test "read normalises universal newlines and rejects missing, empty or invalid UTF-8 text" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/source", "é\r\nx\ry\n")?
+        assert read("/source")? == "é\nx\ny\n"
+        assert (try read("/missing")) is .Err(_)
+        std.sys.write_text("/empty", "")?
+        assert (try read("/empty")) is .Err(_)
+        std.sys.Fs.write("/bad", b"\xff")?
+        assert (try read("/bad")) is .Err(_)
+    }
+}
+
+test "credits escape all five HTML characters and retain UTF-8" {
+    assert escape("&<>\"' é") == "&amp;&lt;&gt;&quot;&#x27; é"
+}
+
+test "join modules in order removing only column-zero imports and keeping blank lines" {
+    let code = std.bytes.Bytes.new()
+    module(mut code, "import a\n\n import b\nx\u{2028}y\u{85}z")
+    module(mut code, "import c\nlast\n\n")
+    assert code.to_str()? == "\n import b\nx\ny\nz\nlast\n\n"
+}
+
+test "bootstrap has exact JSON escaping, separators and final newline" {
+    let code = std.bytes.Bytes.new()
+    let result = finish(mut code, "é😀\x7f", "\"\n\\\t", "AA==")?
+    let expected = r#"startRush({"vert": "\u00e9\ud83d\ude00\u007f", "frag": "\"\n\\\t", "wasm": "AA=="}).catch(showFailure)"#
+    assert result == "$expected\n"
+}
+
+test "mixed case script terminators in modules and shaders stop packaging" {
+    let code = std.bytes.Bytes.new()
+    module(mut code, "// </sCrIPt>")
+    assert (try finish(mut code, "", "", "")) is .Err(_)
+    let clean = std.bytes.Bytes.new()
+    assert (try finish(mut clean, "", "</SCRIPT", "")) is .Err(_)
+}
+
+test "binary assets require their signature and use padded standard base64" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/asset", b"\xfb\xff")?
+        assert encoded("/asset", b"\xfb")? == "+/8="
+        assert (try encoded("/asset", b"wOF2")) is .Err(_)
+        assert (try encoded("/asset", b"xx")) is .Err(_)
+    }
+}
+
+test "invalid paths fail before reading inputs" {
+    provide { std.sys.MemFs } {
+        for args in [["src", "/out", "/compiler"], ["/src", "out", "/compiler"], ["/src", "/out", "compiler"]] {
+            let .Err(problem) = try pack(args) else { assert false; return }
+            assert problem.message.contains("absolute paths")
+        }
+    }
+}
+
+test "pack embeds local assets and keeps unescaped notices separate" {
+    provide { std.sys.MemFs } {
+        let here = "/experiments/bloodrush"
+        for dir in [here.clone(), "/site/public", "/experiments/skyview", "/experiments/material3d",
+                    "/experiments/gantryart", "/compiler", "/out"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        for path in ["../../LICENSE", "../../site/public/inter-license.txt", "../skyview/vert.glsl",
+                     "../material3d/tonemap.glsl", "../material3d/steel.glsl", "../material3d/shadow.glsl",
+                     "frag.glsl", "../gantryart/viewer.mjs", "../material3d/shadow.mjs",
+                     "bridge.mjs", "controls.mjs", "play.mjs"] {
+            std.sys.write_text("$here/$path", "$path\r\n")?
+        }
+        for name in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] {
+            std.sys.write_text("/compiler/$name", "<$name>")?
+        }
+        std.sys.write_text("$here/index.html", "@@LICENSE@@|@@CSS@@|@@SCRIPT@@")?
+        std.sys.write_text("$here/viewer.css", "font:@@FONT@@")?
+        std.sys.Fs.write("$here/../../site/public/inter.woff2", b"wOF2")?
+        std.sys.Fs.write("/out/rush.wasm", b"\x00asm\x01\x00\x00\x00")?
+        pack([here, "/out", "/compiler"])?
+        let credits = std.sys.Fs.read_text("/out/NOTICES.txt")?
+        assert credits.starts_with("Framewake\n\n../../LICENSE\n\n\nInter\n\n")
+        assert credits.ends_with("Blood 0.0.25 / UNICODE-LICENSE.txt\n\n<UNICODE-LICENSE.txt>")
+        let page = std.sys.Fs.read_text("/out/bloodrush.html")?
+        assert page.contains("&lt;UNICODE-LICENSE.txt&gt;|font:d09GMg==|../gantryart/viewer.mjs\n")
+        assert page.contains("../material3d/shadow.mjs\nbridge.mjs\ncontrols.mjs\nplay.mjs\nstartRush(")
+        assert page.contains(r#""frag": "../material3d/tonemap.glsl\n\n../material3d/steel.glsl\n\n../material3d/shadow.glsl\n\n#define RUSH_SCENE\nfrag.glsl\n", "wasm": "AGFzbQEAAAA=""#)
+    }
+}
