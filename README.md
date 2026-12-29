@@ -1,4 +1,4 @@
-<h1 align="center"><img src="site/cube.svg" width="31" alt=""> Framewake</h1>
+<h1 align="center"><img src="site/cube.svg" width="21" alt=""> Framewake</h1>
 
 <p align="center">A game engine in Blood. Rewind to a bug, try a fix and keep the original run.</p>
 
