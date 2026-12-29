@@ -30,7 +30,9 @@ for (const name of ["original","visual","trial","beacon"]) {
     version[3]++
     for (const data of [null,new Uint8Array(),new Uint8Array(PACK_BYTES+4),
                         pack.subarray(1),pack.subarray(4),bad,version]) {
+        const submitted = deck.frame.slice()
         assert.equal(deck.open(data),false)
+        assert.deepEqual(deck.frame,submitted)
         assert(texture.equals(deck.texture))
         const n = deck.prepare(poses[0])
         assert(read(name+".0").equals(Buffer.from(deck.frame.buffer,deck.frame.byteOffset,4*(32+10*n))))
