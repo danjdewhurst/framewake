@@ -1,0 +1,59 @@
+namespace deckjump
+
+/// FWA1 already stores the collision box in controller units. Mesh transforms
+/// affect rendering only, but validate the entire pack before reading the box.
+pub fn tile(pack: [i32], offset: controller3d.V3) -> Option<gantry.Tile> {
+    if assets3d.validate(pack) != 0 || pack[2] == 1 { return .None }
+    let lo = controller3d.V3 { x: pack[3], y: pack[4], z: pack[5] }
+    let hi = controller3d.V3 { x: pack[6], y: pack[7], z: pack[8] }
+    let bounds = controller3d.Bounds { lo, hi }.shift(offset)?
+    let body = controller3d.Body { id: pack[2].to_u32(), bounds }
+    .Some(gantry.Tile { body, kind: 0 })
+}
+
+priv fn layout(pack: [i32]) -> Option<Vec<gantry.Edit>> {
+    let deck = tile(pack, controller3d.V3 { x: 304200 })?
+    let course = gantry.course(0)
+    let launch = course[0]
+    launch.kind = 0
+    launch.body.delta = controller3d.V3 {}
+    // The controller checks the actor against bodies, not bodies against
+    // each other. Reject an imported box embedded in the launch platform.
+    if controller3d.inspect(launch.body.bounds, controller3d.Filter {}, [deck.body]) is .None {
+        return .None
+    }
+    let edits: Vec<gantry.Edit> = Vec.with_capacity(gantry.TILE_COUNT+2)
+    for old in course {
+        edits.push(gantry.Edit { at: 0, change: .Remove(old.body.id) })
+    }
+    edits.push(gantry.Edit { at: 0, change: .Spawn(launch) })
+    edits.push(gantry.Edit { at: 0, change: .Spawn(deck) })
+    .Some(move edits)
+}
+
+pub fn run(pack: [i32], mut ids: gantry.SceneIds) -> Option<gantry.SceneRun> {
+    let edits = layout(pack)?
+    let controls = Vec.filled(180, 0u8)
+    controls[0] = 17
+    for t in 1u64..60 { controls[t] = 1 }
+    let recipe = gantry.Recipe { grace: 3, controls: move controls, edits: move edits }
+    gantry.SceneRun.play(move recipe, mut ids)
+}
+
+/// Read the recorded edits even at boundary zero, before either deck exists.
+/// Only replace the final spawn in this layout. Keep every recorded input,
+/// including the unused suffix after a fall.
+pub fn revise(original: gantry.SceneRun, pack: [i32], mut ids: gantry.SceneIds) -> Option<gantry.SceneRun> {
+    let edits = layout(pack)?
+    let bytes = original.encode()?
+    let recipe = gantry.Recipe.decode(bytes)?
+    if recipe.edits.len() != edits.len() { return .None }
+    let last = edits.len()-1
+    for i in 0u64..last {
+        if recipe.edits[i] != edits[i] { return .None }
+    }
+    let .Spawn(old) = recipe.edits[last].change else { return .None }
+    if recipe.edits[last].at != 0 || old.body.id != pack[2].to_u32() { return .None }
+    recipe.edits = move edits
+    gantry.SceneRun.play(move recipe, mut ids)
+}
