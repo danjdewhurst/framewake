@@ -9,7 +9,7 @@ from unittest.mock import patch
 import zlib
 
 from convert import LIMIT, build, chunks, collision_axis, compose, convert, local, texture
-from host import WORDS, c, load, pack, png, preview, render, replace
+from host import WORDS, c, load, main as host_main, pack, png, preview, render, replace
 
 
 if not __debug__:
@@ -69,6 +69,14 @@ def check_preview(out, pixels):
             raise AssertionError("preview accepted a truncated pack")
         assert not target.exists()
         source.write_bytes(data)
+        with patch.object(c, "CDLL") as loader:
+            try:
+                host_main(["preview", "", str(source), str(target)])
+            except ValueError as error:
+                assert "nonempty build directory" in str(error)
+            else:
+                raise AssertionError("preview accepted an empty directory argument")
+            loader.assert_not_called()
         preview(out, source, target)
         assert target.read_bytes() == png(pixels)
         for used in (target, source):

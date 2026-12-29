@@ -82,15 +82,23 @@ def bundle(out):
     (out / "deck.html").write_text(page)
 
 
+def main(args):
+    # Path("") means the current directory, which can contain an unrelated
+    # view.so. Require "." when the user wants the current directory.
+    if len(args) >= 2 and not args[1]:
+        raise ValueError("expected a nonempty build directory")
+    if len(args) == 4 and args[0] == "preview":
+        if any(os.path.basename(path) in ("", ".", "..") for path in args[2:]):
+            raise ValueError("expected file paths for the pack and the new PNG")
+        preview(*map(Path, args[1:]))
+    elif len(args) == 2 and args[0] in ("offline", "bundle"):
+        {"offline": offline, "bundle": bundle}[args[0]](Path(args[1]))
+    else:
+        sys.exit("Usage: host.py (offline|bundle) DIR | preview DIR SOURCE.pack NEW.png")
+
+
 if __name__ == "__main__":
     try:
-        if len(sys.argv) == 5 and sys.argv[1] == "preview":
-            if any(os.path.basename(path) in ("", ".", "..") for path in sys.argv[3:]):
-                raise ValueError("expected file paths for the pack and the new PNG")
-            preview(*map(Path, sys.argv[2:]))
-        elif len(sys.argv) == 3 and sys.argv[1] in ("offline", "bundle"):
-            {"offline": offline, "bundle": bundle}[sys.argv[1]](Path(sys.argv[2]))
-        else:
-            sys.exit("Usage: host.py (offline|bundle) DIR | preview DIR SOURCE.pack NEW.png")
+        main(sys.argv[1:])
     except (OSError, ValueError) as error:
         sys.exit(f"Cannot {sys.argv[1]}: {error}")
