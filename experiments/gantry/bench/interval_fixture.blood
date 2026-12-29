@@ -1,5 +1,36 @@
 namespace gantry
 
+// Compare the live append path with playback of an independent import.
+// Rows include the incoming trace, every slot and each birth serial.
+// Fresh host run numbers intentionally differ between branches.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn drive_interval(mut source: SceneRun, mut trial: SceneRun, mut ids: SceneIds) {
+    let a = [0u32; 987]
+    let b = [0u32; 987]
+    for t in 0u64..LIMIT {
+        let .Some(bits) = source.control(t) else { assert false; return }
+        assert source.advance(mut ids) && trial.record(bits, mut ids)
+        assert observe(source.live, source.incoming, mut a)
+        assert observe(trial.live, trial.incoming, mut b)
+        assert a == b
+    }
+    assert !trial.record(0, mut ids)
+}
+
+test "a full manual recording matches all 36000 edited steps without allocating" {
+    let ids = SceneIds.new()
+    let .Some(source) = SceneRun.play(interval_recipe(), mut ids) else { assert false }
+    assert source.seek(0, mut ids)
+    let .Some(trial) = source.branch(mut ids) else { assert false }
+    drive_interval(mut source, mut trial, mut ids)
+    assert trial.encode() == source.encode() && trial.branch(mut ids) is .None
+    for t in [35999u64, 121, 120, 119, LIMIT] {
+        assert source.seek(t, mut ids) && trial.seek(t, mut ids)
+        assert trial.trace() == source.trace() && trial.actor() == source.actor()
+        assert trial.tile(1) == source.tile(1)
+    }
+}
+
 fn interval_recipe() -> Recipe {
     let controls: Vec<u8> = Vec.with_capacity(LIMIT)
     let edits: Vec<Edit> = Vec.with_capacity(EDIT_LIMIT)

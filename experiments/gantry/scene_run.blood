@@ -45,6 +45,8 @@ pub struct SceneRun {
     priv incoming: Option<controller3d.Trace>
     priv end: u64
     priv next_edit: u64
+    // Only a manual branch keeps a plan. Its recipe records applied edits.
+    priv schedule: Option<Vec<Edit>> = .None
 }
 
 // Edit only an unpublished stage. Failure after part of a batch is safe

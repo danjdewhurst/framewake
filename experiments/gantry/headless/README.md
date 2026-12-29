@@ -90,6 +90,44 @@ first shows the extra tick in `grace` at 33.
 [Historical observations](../OBSERVATIONS.md) explains revision checks,
 failure behaviour and the difference from `--compare`.
 
+## Drive from a boundary
+
+Use `--drive RECORDING BOUNDARY CONTROLS.bin` to keep all inputs before
+a playable boundary and replace the rest. The first new byte drives the
+step from that boundary. The command writes the complete GTRY or GSCN
+recording in the source format with the same grace rule. Use fresh paths.
+Use the [source build](#gantry-in-a-terminal) and the recordings above.
+The 0.5.0 terminal download predates this command.
+
+```sh
+set -C
+printf '\021\001' > inputs.bin
+./yardcli --drive failed.gtry 35 inputs.bin > jump.gtry
+./yardcli --trace jump.gtry 35 37
+printf '\001' > right.bin
+./yardcli --drive held.gscn 12 right.bin > step.gscn
+./yardcli --inspect step.gscn 13
+: > empty.bin
+./yardcli --drive held.gscn 12 empty.bin > prefix.gscn
+```
+
+Each byte is one tick, with no header or trailing newline. Add the values
+for +X (1), −X (2), −Z (4), +Z (8), jump press (16) and run (32).
+The first example uses octal escapes for bytes 17 and 1. The courier
+launches at boundary 36 and the recording ends at 37.
+
+A scene keeps each edit whose input runs. The step from 12 applies the
+lift hold. The empty file exports the prefix through boundary 12, before
+that edit. A saved prefix can accept more controls at its playable end.
+To try a later edit again, drive from the original recording.
+
+Select a boundary from 0 through 35,999 that the source reached while
+still playing. Supply a regular file with bytes from 0 through 63.
+The prefix and new inputs can total 36,000 ticks. The final input may
+end the game. An unreachable or terminal fork, invalid data or a run
+that cannot take every new input causes exit 1 with a diagnostic on
+stderr and no recording on stdout.
+
 ## Move a jump press
 
 Use the held lift recording above or the copy in the Linux CLI preview.

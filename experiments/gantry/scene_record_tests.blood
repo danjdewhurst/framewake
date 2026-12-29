@@ -1,0 +1,134 @@
+namespace gantry
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn drive_demo(mut branch: SceneRun, mut ids: SceneIds, end: u64) {
+    for t in branch.end()..end {
+        assert branch.record(demo(t), mut ids)
+        assert branch.actor().tick == t+1 && branch.end() == t+1
+    }
+}
+
+test "driving from a checkpoint retains the prefix but gives future spawns independent births" {
+    let ids = SceneIds.new()
+    let .Some(input) = Recipe.held_lift(12, 4) else { assert false }
+    let tile = deck(91, -60, -40, -20, -10, 0)
+    input.edits.push(Edit { at: 119, change: .Spawn(tile) })
+    input.edits.push(Edit { at: 120, change: .Remove(91) })
+    input.edits.push(Edit { at: 120, change: .Spawn(tile) })
+    let .Some(source) = SceneRun.play(move input, mut ids) else { assert false }
+    let full = source.encode()
+    assert source.branch(mut ids) is .None && !source.record(1, mut ids)
+    let .Some(final) = source.live.find(91) else { assert false }
+    let .Some(replaced) = source.live.recording(final) else { assert false }
+    assert source.seek(120, mut ids)
+    let .Some(h) = source.live.find(91) else { assert false }
+    let .Some(key) = source.live.recording(h) else { assert false }
+    let .Some(trial) = source.branch(mut ids) else { assert false }
+    assert trial.live.resolve(key) is .Some(_) && trial.live.tile(h) is .None
+    assert trial.trace() == source.trace() && trial.length() == 120 && trial.end() == 120
+    assert trial.recipe.edits.len() == 3 && trial.control(120) is .None
+    drive_demo(mut trial, mut ids, DEMO_TICKS)
+    assert trial.encode() == full && trial.actor().status == 3
+    assert trial.live.resolve(key) is .None && trial.live.resolve(replaced) is .None
+    let .Some(current) = trial.live.find(91) else { assert false }
+    let .Some(mine) = trial.live.recording(current) else { assert false }
+    assert trial.seek(120, mut ids) && trial.live.resolve(key) is .Some(_)
+    assert !trial.record(1, mut ids) && trial.trace() == source.trace() && trial.encode() == full
+    for t in [121u64, 239, 240, 241, DEMO_TICKS] {
+        assert trial.seek(t, mut ids) && trial.live.resolve(mine) is .Some(_)
+    }
+    assert source.live.find(91) == .Some(h) && source.encode() == full
+}
+
+test "a scheduled solid in the new path rolls back the whole input and every birth" {
+    let ids = SceneIds.new()
+    // The source stands still. Walking east instead reaches the second box.
+    let input = Recipe {
+        grace: 3, controls: Vec.filled(12, 0u8)
+        edits: [
+            Edit { at: 10, change: .Remove(2) },
+            Edit { at: 10, change: .Spawn(deck(81, -60, -40, -20, -10, 0)) },
+            Edit { at: 10, change: .Spawn(deck(82, 4, 8, -5, 5, 4)) }
+        ]
+    }
+    let .Some(source) = SceneRun.play(move input, mut ids) else { assert false }
+    assert source.seek(0, mut ids)
+    let .Some(trial) = source.branch(mut ids) else { assert false }
+    drive_demo(mut trial, mut ids, 10)
+    let .Some(handle) = trial.live.find(2) else { assert false }
+    let data = trial.encode()
+    let pose = trial.actor()
+    let row = trial.trace()
+    for bits in [64u8, 1, 0] {
+        assert !trial.record(bits, mut ids)
+        assert trial.live.find(2) == .Some(handle) && trial.tile(81) is .None
+        assert trial.next_edit == 0 && trial.births.len() == 0 && trial.end() == 10
+        assert trial.actor() == pose && trial.trace() == row && trial.encode() == data
+    }
+    let .Some(nested) = trial.branch(mut ids) else { assert false }
+    assert !nested.record(1, mut ids) && nested.encode() == data
+    assert source.seek(12, mut ids) && source.tile(82) is .Some(_)
+}
+
+test "forking a manual trial preserves its unexecuted hold and gives each deck its own birth" {
+    let ids = SceneIds.new()
+    let .Some(input) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(source) = SceneRun.play(move input, mut ids) else { assert false }
+    assert source.seek(12, mut ids)
+    let .Some(first) = source.branch(mut ids) else { assert false }
+    let .Some(second) = first.branch(mut ids) else { assert false }
+    let prefix = first.encode()
+    assert prefix == second.encode() && second.recipe.edits.len() == 0
+    drive_demo(mut second, mut ids, 13)
+    let .Some(held) = second.tile(1) else { assert false }
+    assert held.body.delta.y == 0 && held.body.bounds.hi.y == -3600
+    assert second.recipe.edits.len() == 2 && first.encode() == prefix
+    assert first.tile(1) == source.tile(1) && first.end() == 12
+    let .Some(h) = second.live.find(1) else { assert false }
+    let .Some(key) = second.live.recording(h) else { assert false }
+    drive_demo(mut first, mut ids, 13)
+    assert first.encode() == second.encode() && first.live.resolve(key) is .None
+}
+
+test "a manual branch can extend past the original fall or stop before its next edit" {
+    let ids = SceneIds.new()
+    let .Some(input) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(source) = SceneRun.play(move input, mut ids) else { assert false }
+    let original = source.encode()
+    assert source.end() == 92 && source.seek(12, mut ids)
+    let .Some(trial) = source.branch(mut ids) else { assert false }
+    let .Some(prefix) = trial.encode() else { assert false }
+    let .Some(reopened) = SceneRun.decode(prefix, mut ids) else { assert false }
+    assert reopened.recipe.edits.len() == 0 && reopened.actor() == source.actor()
+    drive_demo(mut trial, mut ids, 35)
+    assert trial.recipe.edits.len() == 2
+    assert trial.record(17, mut ids) && trial.record(1, mut ids)
+    drive_demo(mut trial, mut ids, DEMO_TICKS)
+    assert trial.actor().status == 3 && trial.actor().cells == 31 && !trial.record(1, mut ids)
+    let .Some(retry) = source.move_jump(36, 35, mut ids) else { assert false }
+    assert trial.encode() == retry.encode() && trial.trace() == retry.trace()
+    assert source.actor().tick == 12 && source.encode() == original
+    ids.last = std.u64.MAX
+    assert source.branch(mut ids) is .None && source.encode() == original
+}
+
+test "a failed sweep after the last spawn can retry the same batch with another input" {
+    let ids = SceneIds.new()
+    let input = Recipe { grace: 3, controls: [0], edits: Vec.new() }
+    let edge = corner(3, 0, -1)
+    edge.x += 1
+    for id in 80u32..85 {
+        input.edits.push(Edit { at: 0, change: .Spawn(zone(id, 2, edge, corner(5, 5, 1))) })
+    }
+    let .Some(source) = SceneRun.play(move input, mut ids) else { assert false }
+    assert source.seek(0, mut ids)
+    let .Some(trial) = source.branch(mut ids) else { assert false }
+    let bytes = trial.encode()
+    // All five triggers fit the stage, but one tick can report only four.
+    assert !trial.record(1, mut ids) && trial.encode() == bytes && trial.trace() is .None
+    assert trial.births.len() == 0 && trial.live.world.len() == TILE_COUNT
+    assert trial.record(0, mut ids) && trial.encode() == source.encode()
+    assert trial.live.world.len() == TILE_COUNT + 5 && trial.births.len() == 5
+    assert trial.seek(0, mut ids) && trial.live.world.len() == TILE_COUNT
+    assert trial.advance(mut ids) && trial.live.world.len() == TILE_COUNT + 5
+}

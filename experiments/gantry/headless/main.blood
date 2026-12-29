@@ -206,6 +206,35 @@ priv fn comparison(result: gantry.SceneComparison) -> str {
     move out
 }
 
+priv fn drive_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let bytes = read_tape(args[1])?
+    let at = number(args[2], gantry.LIMIT-1)?
+    let remaining = gantry.LIMIT - at
+    let .Ok(controls) = try std.sys.Fs.read_regular_bounded(args[3], remaining)
+        else { fail Problem { message: "expected a regular file of at most $remaining control bytes" } }
+    let data = bytes.view_of()
+    if data.len() >= 4 && std.bytes.cmp(data[..4], b"GSCN") == .Equal {
+        let ids = gantry.SceneIds.new()
+        let .Some(scene) = gantry.SceneRun.decode(bytes, mut ids)
+            else { fail Problem { message: "invalid GSCN recording or scene edit" } }
+        if !scene.seek(at, mut ids) { fail Problem { message: "cannot restore scene" } }
+        if scene.actor().status != 0 { fail Problem { message: "cannot drive from a terminal boundary" } }
+        let .Some(trial) = scene.branch(mut ids) else { fail Problem { message: "cannot fork scene" } }
+        for bits in controls.view_of() {
+            if !trial.record(bits, mut ids) { fail Problem { message: "cannot apply all controls and scene edits" } }
+        }
+        let .Some(result) = trial.encode() else { fail Problem { message: "cannot save scene" } }
+        return move result
+    }
+    let .Some(source) = gantry.Run.decode(bytes) else { fail Problem { message: "invalid GTRY recording" } }
+    let .Some(trial) = source.branch(at) else { fail Problem { message: "cannot restore boundary" } }
+    if trial.actor().status != 0 { fail Problem { message: "cannot drive from a terminal boundary" } }
+    for bits in controls.view_of() {
+        if !trial.record(bits) { fail Problem { message: "invalid control or run ended before all inputs" } }
+    }
+    trial.encode()
+}
+
 priv fn edit_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     let ids = gantry.SceneIds.new()
     let r = load_scene(args[1], mut ids)?
@@ -276,6 +305,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(data) = run.encode() else { fail Problem { message: "cannot save scene" } }
         return move data
     }
+    if args.len() == 4 && args[0] == "--drive" { return drive_file(args)? }
     if args.len() == 4 && args[0] == "--trace" { return trace_file(args)? }
     if args.len() == 5 && args[0] == "--edit" { return edit_file(args)? }
     if args.len() == 2 && args[0] == "--observe" { return retain(args[1])? }
@@ -305,7 +335,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(report) = inspect(mut r, boundary) else { fail Problem { message: "cannot restore boundary" } }
         return std.bytes.of_str(report)
     }
-    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --move-jump FILE SOURCE TARGET | --edit FILE BOUNDARY hold|remove ID | --compare LEFT RIGHT | --observe FILE | --compare-observations GOBS FILE | --explain-observations GOBS FILE | --trace FILE FIRST LAST]" }
+    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --drive RECORDING BOUNDARY CONTROLS.bin | --move-jump FILE SOURCE TARGET | --edit FILE BOUNDARY hold|remove ID | --compare LEFT RIGHT | --observe FILE | --compare-observations GOBS FILE | --explain-observations GOBS FILE | --trace FILE FIRST LAST]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

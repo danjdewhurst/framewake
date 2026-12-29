@@ -150,6 +150,7 @@ if [[ $mode == --check ]]; then
     run "$bin/yardcli" --edit "$bin/win.gtry" 0 remove 2 > "$bin/missing.gscn"
     run "$bin/yardcli" --edit "$bin/win.gtry" 0 remove 16 > "$bin/empty-cell.gscn"
     run python3 -B bench/observed_cli.py "$bin"
+    run python3 -B bench/drive.py "$bin/yardcli"
     run "$bin/gantry" --test-scene --open "$bin/held.gscn" --save "$bin/linux.gscn"
     cmp "$bin/linux.gscn" "$bin/delivered.gscn"
     run "$bin/gantry" --test --save "$bin/linux.gtry" --open "$bin/fall.gtry"
@@ -202,7 +203,8 @@ cd "$work/ws/gantry"
 run blood check
 run blood lint
 if [[ $mode == --check ]]; then
-    run blood test --engine native --release
+    # The full manual recording budget lives in the private interval fixture.
+    run blood test --engine native --release --guard
 fi
 run blood build gantry --release --emit cdylib -o "$bin/bench.so"
 run blood build gantry --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/bench.wasm"
