@@ -1,7 +1,9 @@
 // Linux x86-64. Blood owns recordings, comparison, camera framing and geometry.
-#define _POSIX_C_SOURCE 200809L
+#define _XOPEN_SOURCE 700
+#include <errno.h>
 #include <fcntl.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
@@ -12,7 +14,8 @@
 #include "jump_assets.h"
 
 enum { CLOSE=14, DROPFILE=0x1000, DROPTEXT, DROPBEGIN, DROPCOMPLETE,
-       Q=20, KEY1=30, KEY2, KEY3, HIDDEN=8, WIDTH=1280, HEIGHT=760,
+       B=5, Q=20, T=23, KEY1=30, KEY2, KEY3, KEY4, KEY5, KEY6, KEY7, KEY8,
+       HIDDEN=8, WIDTH=1280, HEIGHT=760,
        SMALL_W=560, SMALL_H=360 };
 int SDL_WaitEvent(Event *);
 int SDL_WaitEventTimeout(Event *,int);
@@ -41,7 +44,7 @@ static float frame[32+65536*10];
 static const float home[4]={1.92f,.18f,1.12f,1};
 static float camera[4];
 static const U modes[]={0,1,4,5};
-static int at=59, mode, wide, playing, fraction;
+static int at, mode, wide, playing, fraction, tracing, scrubbing;
 static const char *notice;
 static char *dropped;
 static int rejected;
@@ -82,7 +85,8 @@ static int stage(Pane *p) {
         !jump_texture(p->id,rgba,LEN(rgba))) return 0;
     // Validate an actual imported mesh, even at spawn or past the end.
     int preview=at>0 && at<=p->row[1]?at:1;
-    if (!scene_fits(LEN(frame),prepare(p,source.id,preview))) return 0;
+    if (!scene_fits(LEN(frame),jump_frame(p->id,source.id,preview,1,camera,
+                                         LEN(camera),frame,LEN(frame)))) return 0;
     glGenTextures(1,&p->texture);
     if (p->texture) glBindTexture(TEX,p->texture);
     // A failed bind must never direct the upload to a live texture.
@@ -115,7 +119,7 @@ static int install(const int32_t *words, size_t n, const char *name) {
 static int load(const char *path) {
     static int32_t words[47037];
     struct stat st;
-    int fd=open(path,O_RDONLY|O_NONBLOCK|O_NOCTTY);
+    int fd=open(path,O_RDONLY|O_NONBLOCK|O_NOCTTY|O_NOFOLLOW);
     if (fd<0) return 0;
     size_t n=0;
     if (!fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_size>0 &&
@@ -127,6 +131,28 @@ static int load(const char *path) {
     return !close(fd) && n && install(words,n/4,source.id?"LOCAL REVISION":"LOCAL ORIGINAL");
 }
 
+// Publish only a complete recipe. A same-directory hard link cannot
+// replace an existing destination, including a link to another recording.
+static int save(const Pane *pane, const char *path) {
+    if (!pane->id) { notice="NO REVISION"; return 0; }
+    uint8_t bytes[68800];
+    int n=jump_save(pane->id,bytes,sizeof bytes);
+    notice="SAVE FAILED";
+    if (n<=0 || n>(int)sizeof bytes) return 0;
+    char temp[]=".jump-XXXXXX";
+    int fd=mkstemp(temp);
+    if (fd<0) return 0;
+    int ready=write(fd,bytes,n)==n && !fsync(fd);
+    int ok=!close(fd) && ready;
+    if (ok && link(temp,path)) {
+        if (errno==EEXIST) notice="FILE EXISTS";
+        ok=0;
+    }
+    if (ok) notice=pane==&source?"SAVED ORIGINAL.GSCN":"SAVED REVISION.GSCN";
+    if (unlink(temp)) perror("Cannot remove temporary recording");
+    return ok;
+}
+
 static void clear_drop(void) {
     SDL_free(dropped);
     dropped=NULL;
@@ -136,15 +162,29 @@ static void clear_drop(void) {
 static int first(void) {
     if (!trial.id) return -1;
     const int32_t *v=trial.row;
-    return v[8]>=0?v[8]:v[7]>=0?v[7]:v[5]>=0?v[5]:v[4];
+    if (v[8]>=0) return v[8];
+    for (int i=4;i<8;i++) if (v[i]>=0) return v[i];
+    return -1;
 }
+
+#include "native/display.h"
 
 static int handle(const Event *e) {
     switch (e->type) {
     case QUIT: return 0;
-    case WINDOW: return e->window.event!=CLOSE;
+    case WINDOW:
+        if (e->window.event==FOCUS_LOST) { scrubbing=0; playing=0; }
+        return e->window.event!=CLOSE;
+    case MOUSEDOWN:
+        if (e->mouse.button==1) scrubbing=scrub(e->mouse.x,e->mouse.y,0);
+        break;
+    case MOUSEUP:
+        if (e->mouse.button==1) scrubbing=0;
+        break;
     case MOTION:
-        if (e->motion.buttons&1) {
+        if (!(e->motion.buttons&1)) scrubbing=0;
+        else if (scrubbing) scrub(e->motion.x,e->motion.y,1);
+        else if (!tracing && modes[mode]!=5) {
             camera[0]=remainderf(camera[0]+.008f*e->motion.dx,6.283185307f);
             camera[1]=fminf(1.52f,fmaxf(-1.52f,camera[1]+.008f*e->motion.dy));
         }
@@ -152,7 +192,7 @@ static int handle(const Event *e) {
     case WHEEL:
         camera[2]=fminf(4,fmaxf(.25f,camera[2]*powf(1.125f,(e->wheel.flipped?-1.f:1.f)*e->wheel.y)));
         break;
-    case DROPBEGIN: clear_drop(); break;
+    case DROPBEGIN: playing=0; clear_drop(); break;
     case DROPFILE: case DROPTEXT:
         if (e->type==DROPFILE && e->drop.file && !dropped && !rejected)
             dropped=e->drop.file;
@@ -171,13 +211,23 @@ static int handle(const Event *e) {
         switch (e->key.scan) {
         case Q: return 0;
         case ESC:
+            if (tracing) { tracing=0; break; }
             if (!trial.id) return 0;
             release(&trial);
             seek(at);
             break;
-        case KEY1: install(original_words,LEN(original_words),"ORIGINAL"); break;
+        case KEY1: install(original_words,LEN(original_words),"BASE SAMPLE"); break;
         case KEY2: install(visual_words,LEN(visual_words),"ART ONLY"); break;
         case KEY3: install(trial_words,LEN(trial_words),"RAISED"); break;
+        case KEY4: case KEY5: case KEY6: case KEY7: case KEY8: {
+            int marker=trial.row[4+e->key.scan-KEY4];
+            if (!trial.id) notice="NO REVISION";
+            else if (marker<0) notice="NO CHANGE";
+            else seek(marker);
+            break;
+        }
+        case A: playing=0; save(&source,"original.gscn"); break;
+        case B: playing=0; save(&trial,"revision.gscn"); break;
         case RIGHT: seek(at+1); break;
         case LEFT: seek(at-1); break;
         case HOME: seek(0); break;
@@ -190,15 +240,14 @@ static int handle(const Event *e) {
             if (first()>=0) seek(first());
             else notice=trial.id?"NO MARKERS":"NO REVISION";
             break;
-        case C: mode=(mode+1)%LEN(modes); break;
+        case T: playing=0; tracing=!tracing; break;
+        case C: tracing=0; mode=(mode+1)%LEN(modes); break;
         case W: wide^=2; break;
-        case R: memcpy(camera,home,sizeof camera); break;
+        case R: memcpy(camera,home,sizeof camera); wide=0; break;
         }
     }
     return 1;
 }
-
-#include "native/display.h"
 
 static int interactive(void) {
     SDL_SetWindowMinimumSize(window,SMALL_W,SMALL_H);
@@ -230,9 +279,9 @@ static int interactive(void) {
 #include "native/probe.h"
 
 int main(int argc, char **argv) {
-    int test=argc==5 && !strcmp(argv[1],"--test");
+    int test=argc==4 && !strcmp(argv[1],"--test");
     if (!test && (argc>3 || (argc>=2 && !strncmp(argv[1],"--",2)))) {
-        fprintf(stderr,"Usage: jumpview [ORIGINAL.pack [REVISION.pack]] | --test trial.pack LARGE.ppm SMALL.ppm\n");
+        fprintf(stderr,"Usage: jumpview [ORIGINAL.pack [REVISION.pack]] | --test trial.pack NEW_DIR\n");
         return 2;
     }
     int ok=0;
@@ -258,7 +307,12 @@ int main(int argc, char **argv) {
         fprintf(stderr,"Cannot open or validate jump pack\n");
         goto end;
     }
-    ok=test?probe(argv[2],argv[3],argv[4]):interactive();
+    if (first()>=0) seek(first());
+    if (test) {
+        char *path=realpath(argv[2],NULL);
+        ok=path && !mkdir(argv[3],0700) && !chdir(argv[3]) && probe(path);
+        free(path);
+    } else ok=interactive();
 end:
     clear_drop();
     if (context) {

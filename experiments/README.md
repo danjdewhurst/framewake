@@ -87,7 +87,8 @@ Keep the scene runnable without either host.
 - [Replay a jump on a revised deck](deckjump/README.md) in the terminal.
   Check contact IDs and blocked motion separately. A raised box stops
   the courier at boundary 59, one tick before the original landing.
-- [Compare both decks in the jump inspector](jumpview/README.md).
+- [Compare both decks in the jump inspector](jumpview/README.md)
+  on Linux or in an offline browser.
   Switch from the artwork to a side view of the collision boxes.
   Export either recording for the same terminal tools.
 
