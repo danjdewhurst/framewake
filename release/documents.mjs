@@ -1,4 +1,5 @@
 import assert from "node:assert/strict"
+import {crc32} from "node:zlib"
 import {createEngine, BYTES} from "../studio/engine.mjs"
 import {createProject, PROJECT_BYTES} from "../studio/project.mjs"
 import {createGame, MAX_BYTES} from "../tidewatch-web/engine.mjs"
@@ -121,6 +122,8 @@ export async function tidewatch({prior, tool, read, json, save, wasm, run}) {
     const bytes = read(file), voyage = game.open(bytes)
     assert.equal(game.title(voyage.district), "Gull Haven")
     assert.equal(voyage.end, 22)
+    const arrival = voyage.at(22)
+    assert.deepEqual([arrival[214], arrival[215]], [1, 3]) // Arrived with all lanterns.
     const saved = game.save(voyage)
     pageBytes(saved, bytes)
     const reopened = save("reopened-voyage.json", saved)
@@ -146,8 +149,18 @@ export async function tidewatch({prior, tool, read, json, save, wasm, run}) {
     const base = prior("default.twap"), atlas = prior("tidewatch.png"), clip = prior("paddle.wav")
     game.usePack(read(base))
     assert.deepEqual(Buffer.from(game.pack()), read(base))
+    // Change one pixel after the TWAP v1 header and six effect sizes.
+    // Restoring the historical PNG must undo exactly this edit.
+    const changed = read(base)
+    changed[16 + 4 * 6] ^= 1
+    changed.writeUInt32LE(crc32(changed.subarray(0, -4)), changed.length - 4)
+    const variant = save("one-pixel.twap", changed)
+    game.usePack(changed)
+    assert.notDeepEqual(Buffer.from(game.atlasPNG()), read(atlas))
     game.replaceAtlas(read(atlas))
     assert.deepEqual(Buffer.from(game.atlasPNG()), read(atlas))
+    assert.deepEqual(Buffer.from(game.pack()), read(base))
+    assert.deepEqual(run(logbook, ["set-atlas", variant, atlas]), read(base))
     const modified = run(logbook, ["set-effect", base, "5", clip])
     assert.notDeepEqual(modified, read(base))
     game.replaceEffect(5, read(clip))
@@ -155,8 +168,11 @@ export async function tidewatch({prior, tool, read, json, save, wasm, run}) {
     assert.deepEqual(Buffer.from(game.pack()), modified)
     const trialPack = save("paddle.twap", modified)
     assert.deepEqual(run(logbook, ["set-atlas", trialPack, atlas]), modified)
-    assert.throws(() => game.replaceAtlas(read(atlas).subarray(0, -1)), /Invalid Tidewatch asset/)
-    assert.throws(() => game.replaceEffect(5, read(clip).subarray(0, -1)), /Invalid Tidewatch asset/)
+    const shortPNG = read(atlas).subarray(0, -1), shortWAV = read(clip).subarray(0, -1)
+    run(logbook, ["set-atlas", trialPack, save("short-tide.png", shortPNG)], {reject: /invalid atlas PNG/})
+    run(logbook, ["set-effect", trialPack, "5", save("short-tide.wav", shortWAV)], {reject: /invalid effect WAV/})
+    assert.throws(() => game.replaceAtlas(shortPNG), /Invalid Tidewatch asset/)
+    assert.throws(() => game.replaceEffect(5, shortWAV), /Invalid Tidewatch asset/)
     assert.throws(() => game.usePack(read(prior("dusk.wpap"))), /Invalid Tidewatch pack/)
     assert.deepEqual(Buffer.from(game.pack()), modified)
     const original = JSON.parse(bytes)
@@ -262,8 +278,11 @@ export async function windpost({prior, tool, read, save, wasm, run}) {
     assert.notDeepEqual(modified, recolored)
     assert.ok(w.loadAtlas(atlas) && w.loadEffect(0, clip))
     assert.deepEqual(Buffer.from(w.assets()), modified)
-    assert.equal(w.loadAtlas(atlas.subarray(0, -1)), false)
-    assert.equal(w.loadEffect(0, clip.subarray(0, -1)), false)
+    const shortPNG = atlas.subarray(0, -1), shortWAV = clip.subarray(0, -1)
+    run(post, ["set-atlas", dusk, save("short-wind.png", shortPNG)], {reject: /expected a 240x24 PNG/})
+    run(post, ["set-effect", dusk, "jump", save("short-wind.wav", shortWAV)], {reject: /expected mono 48 kHz PCM16 WAV/})
+    assert.equal(w.loadAtlas(shortPNG), false)
+    assert.equal(w.loadEffect(0, shortWAV), false)
     assert.equal(w.loadAssets(read(prior("default.twap"))), false)
     assert.deepEqual(Buffer.from(w.assets()), modified)
     check()
