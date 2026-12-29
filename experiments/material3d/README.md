@@ -42,8 +42,9 @@ Each directory contains seven PNGs and a `run.json` with the player
 digest, browser, reported renderer, exposed game state, measured frame
 numbers, raw samples and summaries. The comparison rejects a different
 device string, Chrome version, resolution, warmup, frame sequence or
-recorded state. It compares the fields returned by the game at each
-boundary, excluding playback metadata. It cannot compare hidden state.
+recorded state. At every boundary it compares both 32-float camera
+headers and the fields returned by the game, excluding playback
+metadata. It cannot compare hidden state.
 
 ## Read the maps
 

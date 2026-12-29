@@ -103,9 +103,23 @@ window.captureFrames = async (assets, measure) => {
         if (!gpu) timer.finish()
         renderer.destroy()
     }
+    // A matching actor pose would miss a changed lens, eye or gun camera.
+    // Check both headers at every boundary outside the timing interval.
+    const cameras = []
+    const inspect = {draw(buffer,count,gun) {
+        if (gun !== (cameras.length%2 === 1)) throw Error("Wrong camera order")
+        const header = Array.from(buffer.subarray(0,32))
+        if (!header.every(Number.isFinite)) throw Error("Invalid camera header")
+        cameras.push(header)
+    }}
+    for (const {tick} of states) {
+        seek(tick)
+        arena.draw(inspect,canvas.width/canvas.height)
+        if (cameras.length !== tick*2) throw Error("Missing camera pass")
+    }
     const materials = typeof createRushRenderer === "function"
         ? checkFinish(arena, canvas, assets, gl) : null
-    return {device,states,frames,submit,wait,gpu,captures,materials}
+    return {device,states,cameras,frames,submit,wait,gpu,captures,materials}
 }
 
 // Probe the production shaders with one channel at a time. Render the same

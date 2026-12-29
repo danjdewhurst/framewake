@@ -65,6 +65,10 @@ def compare(run, reference):
     for tick, (current, previous) in enumerate(zip(run["states"], reference["states"], strict=True), 1):
         if current != previous:
             raise ValueError(f"State changed at tick {tick}")
+    for index, (current, previous) in enumerate(zip(run["cameras"], reference["cameras"], strict=True)):
+        if current != previous:
+            layer = "gun" if index % 2 else "world"
+            raise ValueError(f"Changed {layer} camera header at boundary {index // 2 + 1}")
 
 
 def main():
@@ -100,7 +104,8 @@ def main():
     (args.output/"run.json").write_text(json.dumps(run, indent=2)+"\n")
     print(run["chrome"], run["device"], run["timing_ms"])
     if args.against:
-        print("Matched", len(run["states"]), "recorded states and", len(run["frames"]), "draws")
+        print("Matched", len(run["states"]), "states,", len(run["cameras"]), "camera headers and",
+              len(run["frames"]), "draws")
     if run["materials"]:
         print("Material probes", run["materials"])
 
