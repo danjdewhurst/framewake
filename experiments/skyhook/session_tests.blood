@@ -1,0 +1,212 @@
+namespace skyhook
+
+priv fn observed(s: Session) -> Moment {
+    let .Some(m) = s.moment() else { assert false }
+    move m
+}
+
+priv fn same_game(a: Moment, b: Moment) -> bool {
+    a.boundary == b.boundary && a.grace == b.grace && a.actor == b.actor &&
+    a.lift == b.lift && a.pad == b.pad && a.beacon == b.beacon &&
+    a.incoming == b.incoming && a.status == b.status && a.dwell == b.dwell
+}
+
+test "live play and recorded controls reach the same scene at every boundary" {
+    let plan = route(265)
+    let .Some(tape) = Session.new(plan.view_of(), 3) else { assert false }
+    let .Some(human) = Session.live(3) else { assert false }
+    let ids = Runs.new()
+    let .Some(g) = Game.new(mut ids) else { assert false }
+    for t in 0u64..305 {
+        let m = observed(tape)
+        let free = observed(human)
+        assert m.boundary == t && m.end == 304 && m.planned == 360
+        assert free.end == t && free.planned == t && free.writable == (t < 304)
+        assert !m.writable && !m.trial && !free.trial && same_game(m, free)
+        assert m.actor == g.actor() && m.status == g.status() && m.dwell == g.dwell()
+        assert g.lift_bounds() == .Some(m.lift.bounds)
+        assert m.lift.delta.y == (if t < 240 { 300 } else { 0 })
+        assert m.lift.id == 11 && m.pad.id == 22 && m.beacon.id == 33 && m.beacon.trigger
+        if t == 0 {
+            assert m.incoming is .None
+        } else {
+            let .Some(last) = m.incoming else { assert false }
+            assert last.index == t-1 && last.trace.input == plan[t-1]
+            assert last.trace.next == g.actor() && last.shift == (controller3d.V3 {})
+            assert human.control(t-1) == tape.control(t-1)
+        }
+        if t == 304 { break }
+        assert g.step(plan[t], 3)
+        assert human.play(free.revision, plan[t])
+        assert tape.advance(m.revision)
+    }
+    let .Some(unused) = tape.control(304) else { assert false }
+    assert unused.input == plan[304] && unused.shift is .None
+    assert human.control(304) is .None && tape.control(360) is .None
+    let fell = observed(human)
+    assert fell.status == .Fell && !human.play(fell.revision, plan[304])
+    assert !human.advance(fell.revision) && fell == observed(human)
+}
+
+test "a live recording can return to its tip without overwriting the future" {
+    let .Some(s) = Session.live(3) else { assert false }
+    let blank = observed(s)
+    assert !s.play(blank.revision, controller3d.Input { x: 2 })
+    assert !s.discard(blank.revision) && blank == observed(s)
+    for _ in 0u64..LIMIT {
+        let rev = s.revision()
+        assert s.play(rev, controller3d.Input {})
+    }
+    let tip = observed(s)
+    assert tip.boundary == LIMIT && tip.end == LIMIT && !tip.writable && tip.status == .Flying
+    assert !s.play(tip.revision, controller3d.Input {})
+    assert s.seek(tip.revision, 119)
+    let paused = observed(s)
+    assert !paused.writable && !s.play(paused.revision, controller3d.Input { jump: true })
+    assert !s.advance(tip.revision) && !s.seek(tip.revision, 120)
+    assert s.control(119) is .Some && s.control(std.u64.MAX) is .None
+    assert observed(s) == paused
+    for t in 119u64..LIMIT {
+        let rev = s.revision()
+        assert s.advance(rev)
+    }
+    assert same_game(tip, observed(s))
+    assert !s.seek(blank.revision, 0)
+}
+
+test "a shift from the failure can be inspected and discarded without moving the original" {
+    let plan = route(265)
+    let .Some(s) = Session.new(plan.view_of(), 3) else { assert false }
+    let opening = s.revision()
+    assert s.seek(opening, 304)
+    let held = observed(s)
+    let shift = controller3d.V3 { x: 1800 }
+    assert !s.shift_lift(opening, 261, shift)
+    assert !s.shift_lift(held.revision, 261, controller3d.V3 {})
+    assert !s.shift_lift(held.revision, 262, shift)
+    assert !s.shift_lift(held.revision, 304, shift)
+    assert !s.shift_lift(held.revision, std.u64.MAX, shift)
+    assert !s.retry(held.revision, 3) && !s.retry(held.revision, 9)
+    assert !s.seek(held.revision, 305) && observed(s) == held
+    assert s.shift_lift(held.revision, 261, shift)
+    let at = observed(s)
+    assert at.trial && !at.writable && at.boundary == 261 && at.end == 351
+    assert at.lift.bounds == held.lift.bounds
+    let .Some(command) = s.control(261) else { assert false }
+    assert command.input == plan[261] && command.shift == .Some(shift)
+    assert !s.play(at.revision, command.input) && !s.retry(at.revision, 4)
+    assert !s.shift_lift(at.revision, 261, shift) && !s.discard(held.revision)
+    assert s.advance(at.revision)
+    let caught = observed(s)
+    let .Some(arrival) = caught.incoming else { assert false }
+    assert arrival.index == 261 && arrival.shift == shift && !arrival.trace.walked_off
+    assert caught.lift.bounds.lo.x == held.lift.bounds.lo.x+1800
+    assert s.advance(caught.revision)
+    let left = observed(s)
+    let .Some(step) = left.incoming else { assert false }
+    assert step.index == 262 && step.trace.walked_off && step.shift == (controller3d.V3 {})
+    assert s.seek(left.revision, 351)
+    let won = observed(s)
+    assert won.status == .Docked && won.dwell == 8
+    assert s.discard(won.revision)
+    let restored = observed(s)
+    assert restored.revision > won.revision && !s.advance(held.revision)
+    held.revision = restored.revision
+    assert restored == held
+    let .Some(original) = s.control(261) else { assert false }
+    assert original.shift == .Some(controller3d.V3 {})
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn replay_input(mut s: Session, plan: [controller3d.Input]) {
+    for i in 0u64..304 {
+        let rev = s.revision()
+        assert s.play(rev, plan[i])
+        let row = observed(s)
+        let .Some(arrival) = row.incoming else { assert false }
+        assert row.boundary == i+1 && arrival.index == i
+        let .Some(cmd) = s.control(i) else { assert false }
+        assert arrival.trace.input == cmd.input
+    }
+    for i in 0u64..304 {
+        let rev = s.revision()
+        assert s.seek(rev, 303-i)
+        let row = observed(s)
+        assert row.boundary == 303-i && s.advance(row.revision)
+    }
+}
+
+test "preallocated live play, inspection, seeks and replay steps stay in budget" {
+    let plan = route(265)
+    let .Some(s) = Session.live(3) else { assert false }
+    replay_input(mut s, plan.view_of())
+    let resumed = observed(s)
+    assert resumed.boundary == 1 && resumed.end == 304
+    assert s.seek(resumed.revision, 304)
+    let held = observed(s)
+    assert s.retry(held.revision, 4)
+    let trial = observed(s)
+    // A human recording ends at the fall. The retry can only replay
+    // those inputs, even when the extra grace keeps the rider alive.
+    assert trial.trial && trial.boundary == 0 && trial.grace == 4 && trial.end == 304
+    assert s.seek(trial.revision, 304)
+    let last = observed(s)
+    assert last.status == .Flying && !last.writable && !s.advance(last.revision)
+    assert s.discard(last.revision) && same_game(observed(s), held)
+}
+
+test "replaying a complete plan under a new rule can use its unexecuted suffix" {
+    let plan = route(265)
+    let .Some(s) = Session.new(plan.view_of(), 3) else { assert false }
+    let rev = s.revision()
+    assert s.seek(rev, 266)
+    let held = observed(s)
+    assert s.retry(held.revision, 4)
+    let fresh = observed(s)
+    assert fresh.boundary == 0 && fresh.trial && fresh.end == 351
+    assert s.seek(fresh.revision, 351)
+    let docked = observed(s)
+    assert docked.status == .Docked && docked.dwell == 8
+    let .Some(cmd) = s.control(350) else { assert false }
+    assert cmd.shift is .Some && cmd.input == plan[350]
+    assert s.discard(docked.revision) && same_game(observed(s), held)
+}
+
+test "live recording can continue at the tip after a seek and a discarded edit" {
+    let .Some(s) = Session.live(3) else { assert false }
+    let plan = route(265)
+    for i in 0u64..265 {
+        let rev = s.revision()
+        assert s.play(rev, plan[i])
+    }
+    let tip = observed(s)
+    assert tip.writable && s.seek(tip.revision, 120)
+    let old = observed(s)
+    assert !old.writable && !s.play(old.revision, plan[265])
+    assert s.shift_lift(old.revision, 261, controller3d.V3 { x: 1800 })
+    let trial = observed(s)
+    assert trial.trial && !trial.writable && s.discard(trial.revision)
+    let restored = observed(s)
+    assert same_game(old, restored) && s.seek(restored.revision, 265)
+    let there = observed(s)
+    assert there.writable && s.play(there.revision, plan[265])
+    let step = observed(s)
+    assert step.boundary == 266 && step.end == 266
+}
+
+test "empty sessions and exhausted revisions reject impossible operations" {
+    assert Session.live(9) is .None
+    let .Some(empty) = Session.new([], 3) else { assert false }
+    let begin = observed(empty)
+    assert begin.end == 0 && begin.planned == 0 && !begin.writable
+    assert empty.control(0) is .None && !empty.advance(begin.revision)
+    assert !empty.play(begin.revision, controller3d.Input {})
+    assert !empty.shift_lift(begin.revision, 0, controller3d.V3 { x: 1 })
+    assert observed(empty) == begin
+    let .Some(s) = Session.live(3) else { assert false }
+    s.revision = std.u64.MAX
+    let held = observed(s)
+    assert !held.writable && !s.play(held.revision, controller3d.Input {})
+    assert !s.seek(held.revision, 0) && !s.retry(held.revision, 4)
+    assert observed(s) == held
+}

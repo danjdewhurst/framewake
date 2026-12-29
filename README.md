@@ -334,6 +334,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [3D collision stage](stage3d/README.md) | Move a character and its platforms together. Try an edit on a fork and restore the original. |
 | [3D camera](camera3d/README.md) | Orbit a point, project labels and keep millimetre motion visible far from the world origin. |
 | [3D geometry](geometry3d/README.md) | Write boxes, beams, quads and imported vertices into a fixed buffer. Discard an incomplete draw. |
+| [Skyhook session](experiments/skyhook/README.md#record-and-inspect-a-session) | Record live controls, inspect a 3D scene, retry a jump and return to the paused original. |
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
 | [Game components](docs/components.md) | Attach values to entities. Visit live owners in slot order, validate a store and compare it with a branch. |
 | [Sensors](docs/sensors.md) | Find moving actors that overlap during a tick. Filter by layer and read pairs in slot order. |

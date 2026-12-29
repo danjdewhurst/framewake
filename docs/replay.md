@@ -44,6 +44,11 @@ that opened when the skiff picked up a lantern.
 
 ## Keep the original
 
+Before stepping a live game, call `run.can_record(tick)`. This checks the
+reserved limit and rejects gaps. A tick inside the recording is writable.
+To preserve its future, also require `tick == run.inputs().len()`. Keep
+the recording unchanged between this check and the call to `record`.
+
 1. After a successful step, call `record` with the tick that started it.
    Recording over an existing tick removes its future. A tick beyond the
    recorded end or at the capacity limit fails before calling the save function.

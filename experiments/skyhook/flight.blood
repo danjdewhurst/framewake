@@ -44,36 +44,58 @@ pub fn Flight.record(mut ids: Runs, controls: [controller3d.Input], grace: u32) 
     build(mut ids, controls, grace, [], .None)
 }
 
+fn prepare(mut ids: Runs, capacity: u64, grace: u32) -> Option<Flight> {
+    if grace > 8 || capacity > LIMIT { return .None }
+    let live = Game.new(mut ids)?
+    let scratch = Game.new(mut ids)?
+    let count = 1 + capacity/framewake.REPLAY_INTERVAL
+    let marks: Vec<Mark> = Vec.with_capacity(count)
+    for _ in 0u64..count {
+        marks.push(Mark { stage: live.stage.checkpoint(), progress: live.progress.clone() })
+    }
+    let history = framewake.Replay.new<Command, Mark>(capacity, move marks)?
+    let plan: Vec<controller3d.Input> = Vec.with_capacity(capacity)
+    .Some(Flight { plan: move plan, history: move history, grace, live: move live, scratch: move scratch })
+}
+
+priv fn save_step(mut history: framewake.Replay<Command, Mark>, t: u64, command: Command, game: Game) {
+    // The caller checked can_record before the step. No one else can
+    // change the recording between that check and this commit.
+    let ok = history.record(t, command) { slot => slot.capture(game) }
+    assert ok
+}
+
+// Both live play and complete plans record the same successful step. Refuse
+// to overwrite a future or advance a game without a reserved recording slot.
+fn Flight.append(mut r: Flight, input: controller3d.Input, reposition: controller3d.V3) -> bool {
+    let t = r.live.tick()
+    if t != r.end() || t != r.plan.len() || !r.history.can_record(t) || !input.valid() { return false }
+    if !r.live.step_with_lift(input, r.grace, reposition) { return false }
+    save_step(mut r.history, t, Command { input, reposition }, r.live)
+    r.plan.push(input)
+    true
+}
+
 priv fn build(mut ids: Runs, controls: [controller3d.Input], grace: u32,
               previous: [Command], edit: Option<LiftEdit>) -> Option<Flight> {
     if grace > 8 || controls.len() > LIMIT { return .None }
     for input in controls {
         if !input.valid() { return .None }
     }
-    let live = Game.new(mut ids)?
-    let scratch = Game.new(mut ids)?
-    let count = 1 + controls.len()/framewake.REPLAY_INTERVAL
-    let marks: Vec<Mark> = Vec.with_capacity(count)
-    for _ in 0u64..count {
-        marks.push(Mark { stage: live.stage.checkpoint(), progress: live.progress.clone() })
-    }
-    let history = framewake.Replay.new<Command, Mark>(controls.len(), move marks)?
-    let plan: Vec<controller3d.Input> = Vec.with_capacity(controls.len())
+    let r = prepare(mut ids, controls.len(), grace)?
     for t in 0u64..controls.len() {
         let input = controls[t]
-        plan.push(input)
         let reposition = if t < previous.len() { previous[t].reposition } else { controller3d.V3 {} }
         if edit is .Some(change) && change.at == t { reposition = change.offset }
-        if live.status() != .Flying {
+        if r.live.status() != .Flying {
             // A shorter flight can leave controls unused, never a level edit.
             if reposition != (controller3d.V3 {}) { return .None }
+            r.plan.push(input)
             continue
         }
-        if !live.step_with_lift(input, grace, reposition) { return .None }
-        let ok = history.record(t, Command { input, reposition }) { slot => slot.capture(live) }
-        if !ok { return .None }
+        if !r.append(input, reposition) { return .None }
     }
-    .Some(Flight { plan: move plan, history: move history, grace, live: move live, scratch: move scratch })
+    .Some(move r)
 }
 
 pub fn Flight.current(r: Flight) -> view Game { r.live }
@@ -89,7 +111,10 @@ pub fn Flight.retry(r: Flight, mut ids: Runs, grace: u32) -> Option<Flight> {
 /// Set the shift just before the selected input. Zero removes that edit.
 /// Return a complete trial or nothing. The original stays at its selection.
 pub fn Flight.shift_lift(r: Flight, mut ids: Runs, offset: controller3d.V3) -> Option<Flight> {
-    let at = r.live.tick()
+    r.shift_at(mut ids, r.live.tick(), offset)
+}
+
+fn Flight.shift_at(r: Flight, mut ids: Runs, at: u64, offset: controller3d.V3) -> Option<Flight> {
     if at >= r.end() || r.history.inputs()[at].reposition == offset { return .None }
     build(mut ids, r.controls(), r.grace, r.history.inputs(), .Some(LiftEdit { at, offset }))
 }

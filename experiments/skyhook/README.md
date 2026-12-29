@@ -100,6 +100,52 @@ For a live step use `Game.step_with_lift`. Inspect the current platform
 with `Game.lift_bounds`. The [collision stage](../../stage3d/README.md#reposition-a-body-before-an-input)
 applies the offset and the tick together.
 
+## Record and inspect a session
+
+[Session](session.blood) is a Blood interface. A host can draw or inspect a
+selection without owning any gameplay rules. For example, add this test to a
+package that depends on `skyhook` and `controller3d`.
+
+```blood
+test "move the lift from a paused fall" {
+    let plan = skyhook.route(265)
+    let .Some(s) = skyhook.Session.new(plan.view_of(), 3) else { assert false }
+    let rev = s.revision()
+    assert s.seek(rev, 304)
+    let .Some(fall) = s.moment() else { assert false }
+    assert s.shift_lift(fall.revision, 261, controller3d.V3 { x: 1800 })
+    let .Some(before) = s.moment() else { assert false }
+    assert before.boundary == 261 && s.advance(before.revision)
+    let .Some(after) = s.moment() else { assert false }
+    let .Some(step) = after.incoming else { assert false }
+    assert step.index == 261 && !step.trace.walked_off
+    assert s.discard(after.revision)
+    let .Some(back) = s.moment() else { assert false }
+    assert back.boundary == 304 && back.actor == fall.actor && !back.trial
+}
+```
+
+Use the latest revision from the same session. Each successful operation
+advances it, even when returning to a previously selected boundary. A stale
+revision, invalid input or failed edit returns false and keeps the current
+selection. An edit cannot replace a trial. Discard the trial first.
+
+- `Session.new` starts at boundary zero. `advance` replays the next recorded
+  input. `seek` selects any boundary through `end`. At boundary *b*, the
+  incoming trace describes input *b − 1*. At zero there is no incoming trace.
+  The lift's delta describes its next scheduled movement.
+- `Session.live(3)` reserves storage for 360 inputs and four checkpoints.
+  Call `play` once per tick with a validated input. It can extend only the
+  original live recording at its tip. Seeking into its history disables new
+  input until you return to the tip.
+- `control(i)` returns a planned input. Its shift is zero for an ordinary
+  executed step, absent for an unused input. Outside the plan the whole
+  lookup returns `.None`. A live recording has no unused tail.
+- `shift_lift` creates a complete retry and selects the boundary just before
+  the edited input. `retry` applies a different grace rule from boundary zero.
+  Each can allocate a new flight. Both leave the original paused in place.
+  `discard` restores that exact selection and its controls.
+
 ## Verify offline
 
 `bash experiments/skyhook/run.sh --check` needs Blood 0.0.25, Bash,
@@ -110,4 +156,6 @@ boundary across Linux and offline Chrome for the original, the extra
 grace tick and the five-centimetre lift shift. It covers the actor,
 incoming controller trace, game progress and all three boxes.
 Playback from spawn must match restoring every boundary backwards.
+Each selection is also checked against a separate session, including
+live control capture, playback of a trial and its return to the original.
 The comparison rows are temporary test data.
