@@ -410,3 +410,131 @@ async function testHold() {
 }
 await testHold()
 console.log("Moving support, hold, cancellation, ghost, grace retry, discard and keep passed")
+
+async function testDeckShift() {
+    const landing = new Uint8Array(read("catch.gscn"))
+    const missing = new Uint8Array(read("missing.gscn"))
+    const mask = [2,3,5,6,7,8,10,11,12,13,14,15].reduce((bits,id) => bits | (1<<id),0)
+    const desk = await createCourse(wasm)
+    const args = [32,2,-150,-50,0]
+    const edit = {at:32,deck:2,x:-150,y:-50,z:0}
+    const v = desk.info
+    assert.ok(desk.command(Op.seek,91))
+    assert.equal(desk.fixedDecks(),0)
+    assert.ok(desk.command(Op.seek,32))
+    const paused = v.slice()
+    const tiles = desk.tiles.slice()
+    assert.equal(desk.fixedDecks(),mask)
+    assert.equal(desk.trialDeck(),null)
+    // Include values that Wasm coercion would turn into a valid request.
+    for (const [index,value] of args.entries()) {
+        for (const bad of [String(value),value+Math.sign(value || 1)*0.5,value+2**32,NaN,Infinity]) {
+            const invalid = args.slice()
+            invalid[index] = bad
+            assert.equal(desk.shiftDeck(...invalid),0)
+        }
+    }
+    for (const bad of [-5965233,5965233]) assert.equal(desk.shiftDeck(32,2,bad,0,0),0)
+    for (const deck of [0,1,4,9,16,23]) assert.equal(desk.shiftDeck(32,deck,1,0,0),0)
+    assert.equal(desk.shiftDeck(32,2,0,0,0),0)
+    assert.equal(desk.shiftDeck(31,2,-150,-50,0),0)
+    assert.equal(desk.shiftDeck(...args),2)
+    assert.equal(desk.fixedDecks(),0)
+    assert.equal(desk.shiftDeck(...args),0)
+    assert.equal(desk.pump(0),2)
+    assert.equal(desk.pump(50),52)
+    assert.equal(desk.trialDeck(),null)
+    assert.deepEqual(desk.save(),fall)
+    assert.ok(desk.cancel())
+    assert.equal(desk.pump(1),0)
+    assert.equal(desk.fixedDecks(),mask)
+    assert.deepEqual(v,paused)
+    assert.deepEqual(desk.tiles,tiles)
+
+    function publish() {
+        assert.equal(desk.shiftDeck(...args),2)
+        assert.equal(desk.pump(480),482)
+        assert.equal(desk.pump(bits.length-480),1)
+        assert.equal(desk.fixedDecks(),0)
+        assert.equal(desk.shiftDeck(...args),0)
+        const tag = desk.trialDeck()
+        assert.deepEqual(desk.save(),landing)
+        assert.deepEqual(desk.save(true),fall)
+        assert.deepEqual(tag,edit)
+    }
+    publish()
+    assert.equal(v[0],32)
+    assert.equal(v[26],3)
+    assert.equal(v[28],50)
+    assert.deepEqual(desk.tiles,tiles)
+    assert.ok(desk.command(Op.seek,37))
+    assert.equal(v[33],3)
+    assert.ok(desk.command(Op.seek,50))
+    assert.equal(v[15],2)
+    assert.equal(v[23],0)
+    assert.ok(desk.command(Op.seek,1286))
+    assert.deepEqual([...v.slice(0,3)],[1286,31,3])
+    assert.ok(desk.command(Op.seek,37))
+    assert.equal(desk.retry(4),2)
+    assert.equal(desk.pump(bits.length),1)
+    assert.equal(v[26],4)
+    assert.deepEqual(desk.trialDeck(),edit)
+    assert.deepEqual(desk.save(true),fall)
+    assert.ok(desk.command(Op.discard))
+    assert.equal(desk.trialDeck(),null)
+    assert.deepEqual(desk.save(),fall)
+    assert.deepEqual(v,paused)
+    assert.deepEqual(desk.tiles,tiles)
+
+    publish()
+    assert.ok(desk.command(Op.keep))
+    assert.equal(desk.trialDeck(),null)
+    assert.deepEqual(desk.save(true),landing)
+    // Apply the inverse after the scheduled replacement at this same input.
+    assert.equal(desk.fixedDecks(),mask)
+    assert.equal(desk.shiftDeck(32,2,150,50,0),2)
+    assert.equal(desk.pump(bits.length),1)
+    assert.ok(desk.command(Op.seek,33))
+    assert.deepEqual(desk.tiles.slice(9,18),tiles.slice(9,18))
+    assert.ok(desk.command(Op.discard))
+    assert.deepEqual(desk.save(),landing)
+    assert.equal(desk.prepare(missing),2)
+    assert.equal(desk.pump(bits.length),1)
+    // Deck 2 is still visible at zero, but removed before input zero.
+    assert.equal(desk.tiles[9],2)
+    assert.equal(desk.fixedDecks(),mask & ~(1<<2))
+    assert.equal(desk.shiftDeck(0,2,1,0,0),0)
+    assert.deepEqual(desk.save(),missing)
+    assert.ok(desk.command(Op.restart,3))
+    assert.equal(desk.fixedDecks(),0)
+    assert.equal(desk.shiftDeck(0,2,1,0,0),0)
+    desk.close()
+    assert.equal(desk.fixedDecks(),0)
+    assert.equal(desk.shiftDeck(...args),0)
+    assert.equal(desk.trialDeck(),null)
+}
+
+async function testDeckBuffer() {
+    const {instance:{exports:api}} = await WebAssembly.instantiate(wasm)
+    api.__wasm_call_ctors()
+    const id = api.yard_new()
+    const ptr = api.blood_alloc(28,16) >>> 0
+    assert.ok(id && ptr)
+    assert.equal(api.yard_command(id,Op.seek,32),1)
+    assert.equal(api.yard_shift_deck(id,31,2,-150,-50,0),0)
+    assert.equal(api.yard_shift_deck(id,32,2,-150,-50,0),2)
+    assert.equal(api.yard_pump(id,bits.length),1)
+    const words = new Int32Array(api.memory.buffer,ptr,7).fill(-1)
+    const untouched = words.slice()
+    for (const length of [0,4,6]) {
+        assert.equal(api.yard_trial_deck(id,ptr+4,length),0)
+        assert.deepEqual(words,untouched)
+    }
+    assert.equal(api.yard_trial_deck(id,ptr+4,5),1)
+    assert.deepEqual([...words],[-1,32,2,-150,-50,0,-1])
+    api.yard_drop(id)
+    api.blood_free(ptr,28)
+}
+await testDeckShift()
+await testDeckBuffer()
+console.log("Deck shift matched native landing, cancellation, retry, discard, keep and buffer guards")
