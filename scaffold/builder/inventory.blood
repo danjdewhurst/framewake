@@ -1,0 +1,128 @@
+namespace scaffoldbuild
+
+priv struct Entry { source: str, dest: str }
+priv struct Destination { path: str, directory: bool }
+
+priv fn safe_path(path: str) fails { Problem } {
+    for part in path.split("/") {
+        if part.is_empty() || part.ends_with(".") { fail Problem { message: "unsafe manifest path: $path" } }
+        for i in 0..part.len() {
+            let c = part.byte(i)
+            if !std.text.is_ascii_alnum(c) && c != '_' && c != '-' && c != '.' {
+                fail Problem { message: "unsafe manifest path: $path" }
+            }
+        }
+        let base = std.text.ascii_lower_str(part.split(".")[0])
+        if base == "con" || base == "prn" || base == "aux" || base == "nul" ||
+            (base.len() == 4 && (base.starts_with("com") || base.starts_with("lpt")) &&
+             std.text.is_ascii_digit(base.byte(3))) {
+            fail Problem { message: "reserved manifest path: $path" }
+        }
+    }
+}
+
+fn read_source(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    safe_path(path)?
+    // NoFollow covers the leaf only. Check every parent in the checkout.
+    for i in 0..path.len() {
+        if path.byte(i) == '/' {
+            let parent = std.sys.Fs.lstat(path[0..i]) ?? fail Problem { message: "missing or unsafe source: $path" }
+            if parent.kind != .Dir { fail Problem { message: "missing or unsafe source: $path" } }
+        }
+    }
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow(path, 8 * 1024 * 1024)
+        ?? fail Problem { message: "missing, unsafe or oversized source: $path" }
+    bytes.to_str() ?? fail Problem { message: "invalid UTF-8 source: $path" }
+}
+
+// Match splitlines() followed by split(), including CRLF and Unicode separators.
+// All other manifest characters must be ASCII for portable file names.
+priv fn manifest_text(text: str) -> str fails { Problem } {
+    let out = ""
+    for c in text.replace("\r\n", "\n").chars() {
+        if (c >= 10 && c <= 13) || (c >= 28 && c <= 30) || c == 0x85 || c == 0x2028 || c == 0x2029 {
+            out.push("\n")
+        } else if c == 31 || std.text.is_whitespace(c) {
+            out.push(" ")
+        } else if c < 128 {
+            std.text.push_ascii(mut out, std.text.Ascii(c.to_u8()))
+        } else {
+            fail Problem { message: "unsafe manifest path" }
+        }
+    }
+    out
+}
+
+priv fn inventory(name: str, inherited: Vec<Entry>) -> Vec<Entry> needs { std.sys.Fs } fails { Problem } {
+    let entries = inherited.clone()
+    let text = read_source("scaffold/$name")?
+    for line in manifest_text(text)?.lines() {
+        let fields = std.text.split_whitespace(line)
+        if fields.len() != 2 { fail Problem { message: "expected source and destination in $name: $line" } }
+        safe_path(fields[0])?
+        safe_path(fields[1])?
+        entries.push(Entry { source: fields[0].clone(), dest: fields[1].clone() })
+    }
+    if entries.len() == inherited.len() { fail Problem { message: "empty source manifest: $name" } }
+    entries
+}
+
+priv fn directories(entries: Vec<Entry>) -> Vec<str> fails { Problem } {
+    let seen = Map.new<str, Destination>()
+    let folders: Vec<str> = []
+    for entry in entries {
+        let dest = entry.dest.clone()
+        for i in 0..(dest.len() + 1) {
+            let directory = i < dest.len()
+            if directory && dest.byte(i) != '/' { continue }
+            let path = dest[0..i].clone()
+            let key = std.text.ascii_lower_str(path)
+            if seen.get_view(key) is .Some(old) {
+                if old.path != path { fail Problem { message: "destination case collision: $dest" } }
+                if !directory || !old.directory { fail Problem { message: "destination collision: $dest" } }
+            } else {
+                // Path components sort separately. '!' sorts before every legal name byte.
+                if directory { folders.push(path.replace("/", "!")) }
+                seen.insert(move key, Destination { path, directory })
+            }
+        }
+    }
+    folders.sort()
+    for i in 0..folders.len() { folders[i] = folders[i].replace("!", "/") }
+    folders
+}
+
+priv fn literal(text: str) -> str {
+    let escaped = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("$$", "$$$$")
+        .replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t")
+    "\"$escaped\""
+}
+
+priv fn populate(template: str, entries: Vec<Entry>) -> str needs { std.sys.Fs } fails { Problem } {
+    let code = "priv fn populate_${template}(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {\n"
+    for folder in directories(entries)? {
+        code.push("    std.sys.Fs.create_dir_mode(\"$$root/$folder\", 448u32)?\n")
+    }
+    for entry in entries {
+        let contents = literal(read_source(entry.source)?)
+        code.push("    write_new(\"$$root/${entry.dest}\", $contents)?\n")
+    }
+    code.push("}\n")
+    code
+}
+
+fn generate() -> str needs { std.sys.Fs } fails { Problem } {
+    let firefly = inventory("files.txt", [])?
+    let vendor: Vec<Entry> = []
+    for entry in firefly {
+        if entry.dest.starts_with("vendor/engine/") || entry.dest.starts_with("vendor/draw/") ||
+           entry.dest.starts_with("vendor/sound/") || entry.dest.starts_with("vendor/desktop/") {
+            vendor.push(entry.clone())
+        }
+    }
+    let first = populate("firefly", firefly)?
+    let second = populate("windpost", inventory("windpost.txt", vendor)?)?
+    let third = populate("minimal", inventory("minimal.txt", vendor)?)?
+    let main = read_source("scaffold/main.blood")?
+    std.text.join([move main, move first, move second, move third], "\n")
+}

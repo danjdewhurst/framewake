@@ -60,7 +60,7 @@ def build_linux(package, compiler, commit):
     for name, entry in PROGRAMS.items():
         binary = package.parent / name
         if entry is None:
-            run("python3", "scaffold/build.py", binary.resolve(), env=env)
+            run("blood", "run", "scaffoldbuild.main", "--release", "--", binary.resolve(), env=env)
         else:
             run("blood", "build", entry, "--release", "-o", binary, env=env)
         run("strip", binary)

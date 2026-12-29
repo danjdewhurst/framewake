@@ -5,6 +5,7 @@ import json
 import os
 import platform
 from pathlib import Path
+import runpy
 import shutil
 import subprocess
 import sys
@@ -24,6 +25,14 @@ def supports_sdl():
 
 
 class Scaffold(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.builder = Path(tmp.name).resolve() / ("builder.exe" if os.name == "nt" else "builder")
+        subprocess.run(["blood", "build", "scaffoldbuild.main", "--release", "-o", cls.builder],
+                       cwd=HERE.parent, env={**os.environ, "BLOOD_OFFLINE": "1"}, check=True, timeout=180)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -62,43 +71,161 @@ class Scaffold(unittest.TestCase):
                 self.assertEqual(minimal.get(source.relative_to(root).as_posix()),
                                  source.relative_to(root / "minimal").as_posix())
 
+    def test_generated_source(self):
+        reference = runpy.run_path(str(HERE / "reference.py"))
+        expected = reference["generate"]().encode("utf-8")
+        actual = subprocess.check_output([self.builder, "--source"], cwd=HERE.parent,
+                                         env={**os.environ, "PATH": ""}, timeout=30)
+        self.assertEqual(actual, expected)
+
     def test_invalid_manifest_preserves_binary(self):
         folder = self.cwd / "scaffold"
         folder.mkdir()
-        shutil.copy(HERE / "build.py", folder)
+        shutil.copy(HERE / "main.blood", folder)
         output = self.cwd / "framewake"
         output.write_bytes(b"old")
         (self.cwd / "file").write_bytes(b"data")
+        (self.cwd / "binary").write_bytes(b"bad\xff")
         (self.cwd / "link").symlink_to("file")
         (self.cwd / "alias").symlink_to("scaffold", target_is_directory=True)
 
-        def reject(name, manifest):
+        # Detect compiler calls even if the builder handles a failed build.
+        marker = self.cwd / "compiled"
+        if os.name == "posix":
+            compiler = self.cwd / "blood"
+            compiler.write_text('#!/bin/sh\n> "$MARKER"\nexit 1\n')
+            compiler.chmod(0o700)
+        env = {**os.environ, "PATH": str(self.cwd), "MARKER": str(marker)}
+
+        def reject(*args):
+            result = subprocess.run([self.builder, *args], cwd=self.cwd, env=env,
+                                    capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b"framewake build:", result.stderr)
+            self.assertNotIn(b"main.blood", result.stderr)
+            self.assertFalse(marker.exists())
+            self.assertEqual(output.read_bytes(), b"old")
+
+        def invalid(name, manifest):
             with self.subTest(name=name, manifest=manifest):
                 (folder / name).write_text(manifest, encoding="utf-8")
-                result = subprocess.run([sys.executable, "scaffold/build.py", output],
-                                        cwd=self.cwd, capture_output=True, timeout=10)
-                self.assertEqual(result.returncode, 1)
-                self.assertIn(b"framewake build:", result.stderr)
-                self.assertNotIn(b"main.blood", result.stderr)
-                self.assertEqual(output.read_bytes(), b"old")
+                reject(output)
 
+        (folder / "files.txt").write_text("file vendor/engine/game")
         (folder / "windpost.txt").write_text("file valid")
         (folder / "minimal.txt").write_text("file valid")
+        subprocess.run([self.builder, "--source"], cwd=self.cwd, env=env,
+                       stdout=subprocess.DEVNULL, check=True, timeout=10)
+        self.assertFalse(marker.exists())
+        if os.name == "posix":
+            reject(b"bad\xff")
+            reject(b"--verify\xff", output)
+            dangling = self.cwd / "dangling"
+            dangling.symlink_to("absent")
+            reject("missing-parent/../dangling")
+            self.assertTrue(dangling.is_symlink())
+            self.assertFalse((self.cwd / "absent").exists())
+            reject("link")
+            self.assertTrue((self.cwd / "link").is_symlink())
+        reject("scaffold")
+        (folder / "files.txt").write_bytes(b"file game\xff")
+        reject(output)
         for manifest in (
-            "", "missing game", "link game", "alias/build.py game", "scaffold game",
+            "", "file", "file game extra", "missing game", "binary game", "link game",
+            "alias/files.txt game", "scaffold game", "file con.txt", "file a/LpT1",
+            "file game.", "file a:b", "file 夜", "file A/b\nfile a/c",
             "../file game", "file ../game", "file /game", "file a\\b", "file a//b",
             "file a\nfile a", "file A\nfile a", "file a\nfile a/b", "file a/b\nfile a",
         ):
-            reject("files.txt", manifest)
+            invalid("files.txt", manifest)
         (folder / "files.txt").write_text("file vendor/engine/game")
         for manifest in ("", "file ../game", "file vendor/engine/game", "file Vendor/engine/new"):
-            reject("windpost.txt", manifest)
+            invalid("windpost.txt", manifest)
         (folder / "windpost.txt").write_text("file valid")
-        reject("minimal.txt", "file vendor/engine/game")
+        invalid("minimal.txt", "file vendor/engine/game")
+
+    @unittest.skipUnless(os.name == "posix", "uses a POSIX compiler stub")
+    def test_failed_compiler_keeps_output(self):
+        folder = self.cwd / "scaffold"
+        folder.mkdir()
+        for name in ("main.blood", "main_tests.blood"):
+            shutil.copy(HERE / name, folder)
+        for name in ("files.txt", "windpost.txt", "minimal.txt"):
+            (folder / name).write_text("file game\n")
+        (self.cwd / "file").write_bytes(b"template")
+        sdk = self.cwd / "sdk"
+        (sdk / "v1").mkdir(parents=True)
+        (self.cwd / "current").symlink_to("sdk/v1")
+        compiler = sdk / "blood"
+        compiler.write_text("""#!/bin/sh
+set -eu
+test "$BLOOD_OFFLINE" = 1
+test -f cli/main.blood
+test "$XDG_CACHE_HOME" = "${PWD%/*}/cache"
+printf '%s\\n' "$1" >> "$MARKER"
+if [ "$1" = build ]; then
+    printf incomplete > "$5"
+    exit 1
+fi
+""")
+        compiler.chmod(0o700)
+        marker = self.cwd / "calls"
+        env = {**os.environ, "PATH": "current/..", "BLOOD_OFFLINE": "0", "MARKER": str(marker)}
+        dest = self.cwd / "my tools"
+        dest.mkdir()
+        output = dest / "framewake"
+        output.write_bytes(b"previous")
+        result = subprocess.run([self.builder, "my tools/framewake", "--verify"],
+                                cwd=self.cwd, env=env, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(b"blood build failed", result.stderr)
+        self.assertEqual(marker.read_text().splitlines(), ["check", "lint", "test", "test", "test", "build"])
+        self.assertEqual(output.read_bytes(), b"previous")
+        self.assertEqual(list(dest.iterdir()), [output])
+
+        # Empty POSIX search entries select the caller's working directory.
+        (self.cwd / "blood").symlink_to(compiler)
+        for directory, interpreter in (("stale", "/does-not-exist/framewake-test"),
+                                       ("notdir", "/dev/null/python")):
+            script = self.cwd / directory / "blood"
+            script.parent.mkdir()
+            script.write_text(f"#!{interpreter}\n")
+            script.chmod(0o700)
+        for search in (":missing", "missing::absent", "missing:", "", "stale:notdir:.:current/.."):
+            with self.subTest(search=search):
+                marker.unlink(missing_ok=True)
+                result = subprocess.run([self.builder, output], cwd=self.cwd,
+                                        env={**env, "PATH": search}, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(b"blood build failed", result.stderr)
+                self.assertEqual(marker.read_text().splitlines(), ["build"])
+                self.assertEqual(output.read_bytes(), b"previous")
+                self.assertEqual(list(dest.iterdir()), [output])
+
+    def test_compatibility_launcher(self):
+        output = Path("tools here") / ("framewake.exe" if os.name == "nt" else "framewake")
+        if os.name == "posix":
+            compiler = self.cwd / "blood"
+            compiler.write_text("""#!/bin/sh
+set -eu
+test "$BLOOD_OFFLINE" = 1
+printf '%s\\n' "$@"
+""")
+            compiler.chmod(0o700)
+            command = [sys.executable, "-IB", HERE / "build.py", output, "--verify"]
+            args = subprocess.check_output(command, cwd=self.cwd, timeout=10,
+                                           env={**os.environ, "PATH": ".", "BLOOD_OFFLINE": "0"})
+            self.assertEqual(args.decode().splitlines(), ["run", "scaffoldbuild.main", "--release",
+                                                          "--", "--verify", str(self.cwd / output)])
+        subprocess.run([sys.executable, "-IB", HERE / "build.py", output], cwd=self.cwd,
+                       env={**os.environ, "BLOOD_OFFLINE": "0"}, check=True, timeout=360)
+        result = subprocess.check_output([self.cwd / output, "--help"], cwd=self.cwd,
+                                         env={**os.environ, "PATH": ""}, timeout=10)
+        self.assertIn(b"framewake new DEST", result)
 
     def test_cli(self):
         binary = self.cwd / ("framewake.exe" if os.name == "nt" else "framewake")
-        subprocess.run([sys.executable, HERE / "build.py", "--verify", binary],
+        subprocess.run([self.builder, "--verify", binary], cwd=HERE.parent,
                        check=True, timeout=360)
         run_dir = self.cwd / "elsewhere"
         run_dir.mkdir()
