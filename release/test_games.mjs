@@ -141,12 +141,14 @@ async function firefly() {
     }
     // Edit the loss, then try replacing the flight. The failed imports must
     // preserve the new cursor as well as the unused inputs in the old flight.
+    const old = JSON.parse(read(prior("glide.json")))
     const original = game.save()
+    assert.deepEqual(JSON.parse(Buffer.from(original)), old)
     assert.ok(game.seek(137) && game.step(true))
     const trial = game.save(), cursor = game.state()
-    assert.equal(cursor.tick, 138)
+    assert.deepEqual([cursor.tick, cursor.end], [138, 138])
     assert.ok(cursor.spare)
-    const old = JSON.parse(Buffer.from(original))
+    assert.deepEqual(JSON.parse(Buffer.from(trial)), {firefly: 1, inputs: old.inputs.slice(0, 137) + "U"})
     const over = Buffer.concat([Buffer.from(original), Buffer.alloc(MAX_BYTES + 1 - original.length, 32)])
     const invalid = [Buffer.from(original.subarray(0, -1)), json({...old, firefly: 2}),
         json({...old, inputs: ".".repeat(1201)}), over]
@@ -160,10 +162,12 @@ async function firefly() {
         assert.deepEqual(game.state(), cursor)
         assert.deepEqual(game.save(), trial)
         assert.ok(game.swap())
-        assert.equal(game.state().tick, 137)
+        const restored = game.state()
+        assert.deepEqual([restored.tick, restored.end], [137, 144])
         assert.deepEqual(game.save(), original)
         assert.ok(game.swap())
         assert.deepEqual(game.state(), cursor)
+        assert.deepEqual(game.save(), trial)
     }
 
     const bytes = historical("firefly-assist.json", "1229d30c6d7eda8d5fa8b8dd0bdd66cc7b9aeb6c173746bea875d9d86e7509f3")
