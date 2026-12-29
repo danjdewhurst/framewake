@@ -61,6 +61,14 @@
                     </button>
                     <div id="heldDeck" hidden><b id="heldName"></b><span id="heldAt"></span></div>
                 </div>
+                <div id="timing" role="group" aria-label="Move jump press by one input" hidden>
+                    <button id="earlier" aria-keyshortcuts="Q" title="Move jump one input earlier (Q)">Earlier <kbd>Q</kbd></button>
+                    <button id="later" aria-keyshortcuts="E" title="Move jump one input later (E)">Later <kbd>E</kbd></button>
+                </div>
+                <div id="movedJump" hidden>
+                    <b id="movedPress"></b>
+                    <p>Keep or discard this trial before editing again.</p>
+                </div>
             </div>
             <div class="row rule"><span>Grace <em>ticks</em></span><div class="adjust">
                 <button id="less" aria-label="Reduce grace by one tick">−</button><output id="rule">3</output>
@@ -130,6 +138,9 @@
     <p>Use <b>New run</b> or <b>R</b> to start. Use <b>W A S D</b> to move, <b>Shift</b> to run and <b>Space</b> to jump. W always heads along the first platforms. On touch screens use the stick, tap Run to toggle it and press Jump.</p>
     <h3>Inspect a jump</h3>
     <p>Choose <b>Load demo</b>. Go to <b>Jump 37</b> and raise grace from three to four ticks. The trial reuses the same 1,286 inputs. Jump to <b>First change</b>, then play to follow the original ghost. <b>Discard</b> restores the selection you left. <b>Keep trial</b> replaces the original.</p>
+    <h3>Move a jump press</h3>
+    <p>Pause on a jump press in <b>Inspect</b>. Choose <b>Earlier (Q)</b> or <b>Later (E)</b> to move it by one input. At Jump 37, Earlier moves input 36 to 35. The jump arrives at boundary 36. <b>J</b> still selects the original miss. <b>F</b> selects the first change in movement.</p>
+    <p>You can move a press once in a grace or deck trial. Keep or discard the trial before making another edit.</p>
     <h3>Hold a moving deck</h3>
     <p>Pause the demo at boundary 12. Open <b>Inspect</b> and choose <b>Hold deck 1</b> or press <b>H</b>. The lift stops before input 12. Step to 13 to compare the courier with the original. Changing grace keeps the hold. Discard the trial to undo both changes.</p>
     <h3>Open a recording</h3>

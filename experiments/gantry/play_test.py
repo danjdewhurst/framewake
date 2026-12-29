@@ -50,6 +50,54 @@ def fits(page):
     }""")
 
 
+def earlier_trial(page, original, touch=False):
+    q = page.locator
+    key = page.keyboard.press
+    tick = expect(q("#tick"))
+    tick.to_have_text("37")
+    expect(q("#earlier")).to_be_enabled()
+    expect(q("#later")).to_be_enabled()
+    fits(page)
+    if touch:
+        q("#earlier").tap()
+    else:
+        key("q")
+    tick.to_have_text("36")
+    expect(q("#movedPress")).to_have_text("Press 36 → 35")
+    expect(q("#incoming")).to_have_text("Input 35 → Boundary 36")
+    expect(q("#verdict")).to_have_text("Jump accepted")
+    expect(q("#rule")).to_have_text("3")
+    expect(q("#trialResult")).to_have_text("Delivered · 1286")
+    expect(q("#timing")).to_be_hidden()
+    expect(q("#more")).to_be_disabled()
+    expect(q("#less")).to_be_disabled()
+    fits(page)
+    if not touch:
+        for shortcut in ("e", "]", "c", "h"):
+            key(shortcut)
+            expect(q("#notice")).to_contain_text("Keep or discard")
+            tick.to_have_text("36")
+        key("j")
+        tick.to_have_text("37")
+        expect(q("#jumpKey")).to_have_text("No")
+        key("f")
+        tick.to_have_text("36")
+    # Only the two jump bits and checksum may change, including in a scene.
+    offset = 28 if original.startswith(b"GSCN") else 24
+    payload = bytearray(original[:-4])
+    payload[offset+35] ^= 16
+    payload[offset+36] ^= 16
+    assert save(page) == checked(payload)
+    if touch:
+        q("#discard").tap()
+    else:
+        key("Backspace")
+    tick.to_have_text("37")
+    expect(q("#movedJump")).to_be_hidden()
+    expect(q("#earlier")).to_be_enabled()
+    assert save(page) == original
+
+
 def desktop(page):
     q = page.locator
     key = page.keyboard.press
@@ -67,6 +115,30 @@ def desktop(page):
     expect(q("#verdict")).to_have_text("Jump rejected")
     expect(q("#buffer")).to_have_text("0 → 3")
     capture(page, "rejected")
+    # Seeking back to the same press still invalidates a pending click or Space.
+    q("#earlier").hover()
+    page.mouse.down()
+    key("j")
+    page.mouse.up()
+    expect(q("#notice")).to_contain_text("Selection changed")
+    q("#later").focus()
+    page.keyboard.down("Space")
+    key("j")
+    page.keyboard.up("Space")
+    expect(q("#keep")).to_be_hidden()
+    key("i")
+    page.keyboard.down("q")
+    key("i")
+    page.keyboard.down("q")  # Auto-repeat after opening the inspector.
+    page.keyboard.up("q")
+    expect(q("#keep")).to_be_hidden()
+    earlier_trial(page, fall)
+    key("]")
+    key("e")
+    expect(q("#movedPress")).to_have_text("Press 36 → 37")
+    expect(q("#rule")).to_have_text("4")
+    key("Backspace")
+    assert save(page) == fall
     q("#last").click()
     tick.to_have_text("32")
     key("ArrowRight")
@@ -230,6 +302,10 @@ def scene_playback(page):
     expect(q("#heldAt")).to_have_text("Hold at 12")
     expect(q("#first")).to_contain_text("13")
     assert save(page) == delivered
+    q("#earlier").click()
+    expect(q("#movedPress")).to_have_text("Press 36 → 35")
+    expect(q("#heldAt")).to_have_text("Hold at 12")
+    expect(q("#first")).to_contain_text("13")
     key("Backspace")
     tick.to_have_text("12")
     expect(q("#heldDeck")).to_be_hidden()
@@ -258,6 +334,7 @@ def scene_playback(page):
     q("#jump").click()
     tick.to_have_text("37")
     expect(q("#verdict")).to_have_text("Jump rejected")
+    earlier_trial(page, held)
     q("#more").click()
     expect(q("#trialResult")).to_have_text("Delivered · 1286")
     expect(q("#heldDeck")).to_be_hidden()
@@ -321,7 +398,19 @@ def scene_playback(page):
     expect(q("#branch")).to_be_visible()
     expect(q("#bodies")).to_be_hidden()
     assert save(page) == win
-    print("GSCN retry, both hosts' saves, ghost, removal and import rollback passed")
+    key("g")
+    key("j")
+    q("#later").press("Space")
+    expect(q("#movedPress")).to_have_text("Press 36 → 37")
+    moved = save(page)
+    key("k")
+    expect(q("#movedJump")).to_be_hidden()
+    expect(q("#earlier")).to_be_enabled()
+    assert save(page) == moved
+    key("q")
+    expect(q("#movedPress")).to_have_text("Press 37 → 36")
+    assert save(page) == fall
+    print("GSCN retry, jump timing, both hosts' saves, ghost, removal and import rollback passed")
 
 
 def checked(payload):
@@ -455,6 +544,16 @@ def scene_progress(browser):
     page.evaluate("step(100)")
     assert int(q("#tick").inner_text()) > 0
     assert save(page) == long_run
+    upload(page, held, wait=False)
+    page.wait_for_function("() => { step(); return !document.querySelector('#load').disabled }", polling=25)
+    q("#jump").tap()
+    q("#earlier").tap()
+    assert q("#app").evaluate("el => el.inert")
+    page.evaluate("step()")
+    page.keyboard.press("Escape")
+    expect(q("#tick")).to_have_text("37")
+    expect(q("#earlier")).to_be_enabled()
+    assert save(page) == held
     page.context.close()
     print("Scene progress, cancel by keyboard and touch, full import and retry rollback passed")
 
@@ -486,6 +585,7 @@ def scene_touch(page):
     fits(page)
     assert q("#bodies").bounding_box()["x"] + q("#bodies").bounding_box()["width"] < q("#reset").bounding_box()["x"]
     q("#jump").tap()
+    earlier_trial(page, held, touch=True)
     q("#more").tap()
     expect(q("#keep")).to_be_visible()
     fits(page)
@@ -596,6 +696,7 @@ def mobile(page, width, height):
     fits(page)
     expect(q("#tick")).to_have_text("37")
     expect(q("#verdict")).to_have_text("Jump rejected")
+    earlier_trial(page, fall, touch=True)
     tap("more")
     fits(page)
     tap("first")

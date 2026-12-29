@@ -110,6 +110,11 @@ h2 {font-size:1.18rem;letter-spacing:-.025em}
 #hold:hover {background:#ffe99f}
 #heldDeck {flex:none;color:var(--gold);text-align:right;font-size:.82rem}
 #heldName {display:block}
+#timing {display:flex;gap:8px;margin-top:9px}
+#timing button {flex:1;border-color:#658293;padding-inline:6px}
+#timing kbd {font:700 .84rem var(--mono);color:var(--gold)}
+#movedJump {margin-top:8px;font-size:.84rem}
+#movedPress {font:700 .94rem var(--mono);color:var(--ice)}
 #reason, em, dt, #hits, #measure {color:var(--muted);font-style:normal}
 #reason {color:#d9e5eb}
 .rule {font-weight:650;margin-block:11px}

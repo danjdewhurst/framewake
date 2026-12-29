@@ -56,6 +56,17 @@ export async function createCourse(bytes) {
             if (closed || !Number.isInteger(grace) || grace < 0 || grace > 8) return 0
             return progress(api.yard_retry(id,grace))
         },
+        jumpTargets() { return closed ? 0 : api.yard_jump_targets(id) },
+        moveJump(at, direction) {
+            if (closed || !Number.isInteger(at) || at < 1 || at > 36000 ||
+                (direction !== 1 && direction !== 2)) return 0
+            return progress(api.yard_move_jump(id,at,direction))
+        },
+        trialJump() {
+            if (closed || !api.yard_trial_jump(id,ptr,2)) return null
+            const [source,target] = new Uint32Array(api.memory.buffer,ptr,2)
+            return {source,target}
+        },
         movingSupport() { return closed ? 0 : api.yard_moving_support(id) },
         hold(at, deck) {
             if (closed || !Number.isInteger(at) || at < 0 || at >= 36000 ||

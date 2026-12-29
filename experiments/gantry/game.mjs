@@ -19,8 +19,8 @@ export async function startGantry(data) {
     let renderer = rendererFor()
     let live = false, wasLive = false, sample = true, wasSample = true
     let pending = null, inspector = false, lost = false, closed = false
-    let activeHold = null
-    let holdPointer = null, holdSpace = false
+    let activeHold = null, activeJump = null
+    let pressedButton = null, pressedPointer = null, spaceButton = null
     const progress = $("progress")
     let noticeHandle, nextFrame, dirty = true, priorEnd = -1
     const pose = new Float32Array([.28,.4,7.5,1])
@@ -50,6 +50,11 @@ export async function startGantry(data) {
     }
     const deck = id => id ? "Deck " + id : "Air"
     const label = (result, end) => (result ? statuses[result] : "Ends") + " · " + end
+    function jumpTargets() {
+        if (!inspector || live || pending || lost || manual.open || clock.running ||
+            v[61] || activeJump || !(v[31]&16)) return 0
+        return course.jumpTargets()
+    }
     function trace() {
         const step = v[0] > 0
         set("incoming", step ? "Input " + (v[0]-1) + "  →  Boundary " + v[0] : "Boundary 0")
@@ -73,9 +78,16 @@ export async function startGantry(data) {
             set("heldName",deck(activeHold.deck))
             set("heldAt","Hold at "+activeHold.at)
         }
+        const targets = jumpTargets()
+        $("timing").hidden = !targets
+        $("earlier").disabled = !(targets&1)
+        $("later").disabled = !(targets&2)
+        $("movedJump").hidden = !activeJump
+        if (activeJump) set("movedPress","Press "+activeJump.source+" → "+activeJump.target)
         set("rule",v[26])
-        $("less").disabled = !!pending || !!v[61] || v[26]===0
-        $("more").disabled = !!pending || !!v[61] || v[26]===8
+        const locked = !!pending || !!v[61] || !!activeJump
+        $("less").disabled = locked || v[26]===0
+        $("more").disabled = locked || v[26]===8
         set("baseLine","Original · grace "+v[50])
         set("baseResult",label(v[59],v[49]))
         $("trialLine").hidden = $("ghost").hidden = !v[27]
@@ -129,10 +141,8 @@ export async function startGantry(data) {
         set("action",miss ? "Inspect jump" : first ? "Watch replay" : canDrive() ? "Resume" : "Replay")
     }
     function update() {
-        // Release must not target a new selection, even if a seek or
-        // replacement left the same deck under the courier.
-        holdPointer = null
-        holdSpace = false
+        // A seek or replacement can leave the same button under the pointer.
+        pressedButton = pressedPointer = spaceButton = null
         app.classList.toggle("trial",!!v[27])
         set("mode",v[62] ? v[27] ? "Scene trial" : "Scene" :
             v[27] ? v[61] ? "Branch" : "Trial" : live ? "Live" : "Original")
@@ -222,6 +232,7 @@ export async function startGantry(data) {
     }
     function edit(op, value=0, event) {
         if (pending || lost) return
+        if (activeJump && (op===Op.edit || op===Op.branch)) return editingLocked()
         if (op===Op.branch && v[62]) {
             inform("Scenes are replay only. Use New run to play.")
             return
@@ -254,10 +265,11 @@ export async function startGantry(data) {
             live = op===Op.restart || op===Op.branch
             sample = op===Op.demo
         }
-        if (!v[27]) activeHold = null
+        if (!v[27]) activeHold = activeJump = null
         if (op===Op.edit) {
             inspector = true
             activeHold = course.trialHold()
+            activeJump = course.trialJump()
         }
         if (op===Op.branch || op===Op.restart || op===Op.demo) {
             inspector = false
@@ -269,6 +281,16 @@ export async function startGantry(data) {
     function changeRule(delta) {
         const value = v[26]+delta
         if (value>=0 && value<=8) edit(Op.edit,value)
+    }
+    function editingLocked() {
+        inform("Keep or discard this trial before editing again.")
+    }
+    function moveJump(direction) {
+        if (activeJump) return editingLocked()
+        if (!(jumpTargets() & direction)) return
+        const at = v[0]
+        begin("jump")
+        prepare(() => course.moveJump(at,direction))
     }
     function holdDeck() {
         if (pending || lost || manual.open) return
@@ -308,30 +330,41 @@ export async function startGantry(data) {
     $("keep").onclick = () => edit(Op.keep)
     $("more").onclick = () => changeRule(1)
     $("less").onclick = () => changeRule(-1)
-    const selectionChanged = () => inform("Selection changed. Choose the deck again.")
-    $("hold").onpointerdown = event => { holdPointer = event.pointerId }
-    $("hold").onpointercancel = event => {
-        if (holdPointer === event.pointerId) holdPointer = null
-    }
-    $("hold").onkeydown = event => {
-        if (event.code==="Space" && !event.repeat) holdSpace = true
-    }
-    $("hold").onkeyup = event => {
-        if (event.code!=="Space") return
-        if (!holdSpace) {
-            event.preventDefault()
-            selectionChanged()
+    function bindSelection(id, action) {
+        const button = $(id)
+        const changed = () => inform("Selection changed. Choose the action again.")
+        button.onpointerdown = event => {
+            pressedButton = button
+            pressedPointer = event.pointerId
         }
-        holdSpace = false
+        button.onpointercancel = event => {
+            if (pressedPointer === event.pointerId) pressedButton = pressedPointer = null
+        }
+        button.onkeydown = event => {
+            if (event.repeat && (event.code==="Enter" || event.code==="Space")) event.preventDefault()
+            else if (event.code==="Space") spaceButton = button
+        }
+        button.onkeyup = event => {
+            if (event.code!=="Space") return
+            if (spaceButton !== button) {
+                event.preventDefault()
+                changed()
+            }
+            spaceButton = null
+        }
+        button.onclick = event => {
+            if (event.detail && (button !== pressedButton || event.pointerId !== pressedPointer)) return changed()
+            pressedButton = pressedPointer = null
+            action()
+        }
     }
-    $("hold").onclick = event => {
-        if (event.detail && event.pointerId !== holdPointer) return selectionChanged()
-        holdPointer = null
-        holdDeck()
-    }
+    bindSelection("hold",holdDeck)
+    bindSelection("earlier",() => moveJump(1))
+    bindSelection("later",() => moveJump(2))
     $("scan").onclick = $("dismiss").onclick = openInspector
     $("boxes").onchange = () => { dirty = true }
-    $("help").onclick = () => { pause(); manual.showModal() }
+    $("help").onclick = () => { manual.showModal(); pause() }
+    manual.onclose = update
     $("done").onclick = () => manual.close()
 
     $("save").onclick = () => {
@@ -402,7 +435,8 @@ export async function startGantry(data) {
             const done = status-2
             // Avoid flashing a dialog for short recordings.
             if (done>=1440 || progress.open) {
-                set("job",action==="hold" ? "Holding deck" : action==="retry" ? "Trying a new rule" : "Opening scene")
+                set("job",action==="jump" ? "Moving jump press" :
+                    action==="hold" ? "Holding deck" : action==="retry" ? "Trying a new rule" : "Opening scene")
                 set("replayed",done+" controls replayed")
                 if (!progress.open) progress.showModal()
             }
@@ -410,11 +444,12 @@ export async function startGantry(data) {
         }
         unlock()
         if (!status) {
-            inform(action==="hold" ? "Cannot hold this deck. Current run unchanged." :
+            inform(action==="jump" ? "Cannot move this press. Current run unchanged." :
+                action==="hold" ? "Cannot hold this deck. Current run unchanged." :
                 action==="retry" ? "Cannot apply this rule. Current run unchanged." :
                 "Invalid or unsupported recording. Current run unchanged.",true)
         } else if (action!=="open") {
-            if (action==="hold") $("inspect").scrollTop = 0
+            if (action==="hold" || action==="jump") $("inspect").scrollTop = 0
             return applied(Op.edit,trial)
         } else {
             clock.stop()
@@ -519,6 +554,7 @@ export async function startGantry(data) {
         ArrowLeft:$("prev").onclick, ArrowRight:$("next").onclick, Home:()=>seek(0), End:()=>seek(v[24]),
         KeyI:openInspector, KeyC:$("branch").onclick, KeyG:$("demo").onclick, KeyR:$("fresh").onclick,
         KeyK:$("keep").onclick, Backspace:$("discard").onclick, KeyH:holdDeck,
+        KeyQ:() => moveJump(1), KeyE:() => moveJump(2),
         BracketLeft:$("less").onclick, BracketRight:$("more").onclick,
     }
     document.addEventListener("keydown", e => {
