@@ -173,16 +173,19 @@ static int replacement(int kind, int status) {
     } else {
         // Dispatch has already paid whole ticks up to this event. Preserve
         // the fractional time and queued presses until the load commits.
+        if (kind==COMPARING) {
+            if (!read_pair(yard,&pair)) return 0;
+            pair.source_live=live;
+            pair.source_jumps=jumps;
+            pair.source_debt=debt;
+            inspect=1;
+        }
         live=jumps=debt=0;
         if (!view()) return 0;
         // GTRY can publish immediately. A GSCN source must finish its
         // own pump before we even read the second recording.
         if (kind==STARTUP && compare_path)
             return replacement(COMPARING,read_recording(compare_path,1));
-        if (kind==COMPARING) {
-            if (!read_pair(yard,&pair)) return 0;
-            inspect=1;
-        }
     }
     notice=NULL;
     if (status==1 && kind==OPENING) tell("OPENED RECORDING");
@@ -200,8 +203,13 @@ static int change(int op, int value) {
         return 1;
     }
     jumps=debt=0;
-    if (op==DISCARD) pair.active=0;
     live=playing=op==CONTROL || op==NEW_RUN;
+    if (op==DISCARD && pair.active) {
+        pair.active=0;
+        live=pair.source_live;
+        jumps=pair.source_jumps;
+        debt=pair.source_debt;
+    }
     notice=NULL;
     return view();
 }
@@ -248,6 +256,7 @@ static int key(int k) {
     int replace=k==C || k==R || k==G || k==H || k==M || k==F9;
     if (pair.active) {
         if ((k>=KEY_1 && k<=KEY_4) || k==F) {
+            inspect=1;
             pair.selected=k==F?1:k-KEY_1;
             int at=pair_boundary(&pair,pair.selected);
             if (at>=0) return change(SEEK,at);
@@ -267,7 +276,6 @@ static int key(int k) {
     }
     if (k==F10 && compare_path) {
         if (v[27]) tell("KEEP OR DISCARD TRIAL FIRST");
-        else if (live) tell("END RECORDING FIRST");
         else if (playing) tell("PAUSE TO COMPARE");
         else return replacement(COMPARING,read_recording(compare_path,1));
         return 1;
@@ -288,8 +296,8 @@ static int key(int k) {
     case RIGHT: return change(SEEK,v[0]<v[24]?v[0]+1:v[24]);
     case HOME: return change(SEEK,0);
     case END: return change(SEEK,v[24]);
-    case L: return change(SEEK,v[27]?v[52]:v[30]);
-    case J: return change(SEEK,v[27]?v[51]:v[29]);
+    case L: return change(SEEK,v[27] && !pair.active?v[52]:v[30]);
+    case J: return change(SEEK,v[27] && !pair.active?v[51]:v[29]);
     case F:
         if (v[28]>v[24]) tell("DIFFERENCE PAST TRIAL END");
         else return change(SEEK,v[28]);
@@ -744,6 +752,7 @@ static int file_test(const char *export_path, const char *import_path) {
 }
 
 #include "scene_probe.h"
+#include "pair_probe.h"
 
 static double cpu_ms(void) {
     struct timespec ts;
@@ -863,22 +872,24 @@ int main(int argc, char **argv) {
 #endif
     int test=argc>=2 && !strcmp(argv[1],"--test");
     int scene_test=argc>=2 && !strcmp(argv[1],"--test-scene");
+    int pair_test=argc>=2 && !strcmp(argv[1],"--test-pair");
     int bench=argc==2 && !strcmp(argv[1],"--bench");
     const char *prefix=NULL;
-    int interactive=!test && !scene_test && !bench && !displaying;
+    int interactive=!test && !scene_test && !pair_test && !bench && !displaying;
     int i=interactive?1:2;
-    if ((test || scene_test) && i<argc && strncmp(argv[i],"--",2)) prefix=argv[i++];
+    if ((test || scene_test || pair_test) && i<argc && strncmp(argv[i],"--",2)) prefix=argv[i++];
     for (;i<argc;i+=2) {
         if (i+1<argc && !strcmp(argv[i],"--open")) open_path=argv[i+1];
         else if (i+1<argc && !strcmp(argv[i],"--save")) save_path=argv[i+1];
-        else if (interactive && i+1<argc && !strcmp(argv[i],"--compare")) compare_path=argv[i+1];
-        else if (interactive && i+1<argc && !strcmp(argv[i],"--save-source")) save_source_path=argv[i+1];
+        else if ((interactive || pair_test) && i+1<argc && !strcmp(argv[i],"--compare")) compare_path=argv[i+1];
+        else if ((interactive || pair_test) && i+1<argc && !strcmp(argv[i],"--save-source")) save_source_path=argv[i+1];
         else break;
     }
-    if (i<argc || (compare_path && !open_path) || (save_source_path && !compare_path)) {
+    if (i<argc || (compare_path && !open_path) || ((pair_test || save_source_path) && !compare_path)) {
         fprintf(stderr,"usage: gantry [--open PATH [--compare PATH [--save-source PATH]]] [--save PATH]\n"
                        "       gantry --test [PREFIX] [--open PATH] [--save PATH] | --bench\n"
-                       "       gantry --test-scene [PREFIX] --open PATH --save PATH\n");
+                       "       gantry --test-scene [PREFIX] --open PATH --save PATH\n"
+                       "       gantry --test-pair [PREFIX] --open PATH --compare PATH [--save PATH] [--save-source PATH]\n");
         return 2;
     }
     void *context=NULL;
@@ -904,6 +915,7 @@ int main(int argc, char **argv) {
     if (setup() && (interactive || drawable())) {
         if (test) ok=probe(prefix) && file_test(save_path,open_path);
         else if (scene_test) ok=scene_probe(prefix);
+        else if (pair_test) ok=pair_probe(prefix);
         else if (bench) ok=benchmark();
 #ifdef GANTRY_DISPLAY_PROBE
         else if (displaying) ok=display_probe(context);

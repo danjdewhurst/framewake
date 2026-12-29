@@ -47,9 +47,10 @@ static void inspector(int x, int y, const int *v, int can_hold, int comparing) {
     label(x,y+113,SOFT,"HITS %02d/%02d  %02d/%02d %02d/%02d",v[53],v[54],v[55],v[56],v[57],v[58]);
     rect(x,y+125,154,1,LINE);
     if (comparing) {
-        label(x,y+131,TEAL,"A ORIGINAL %-9s %05d",result[v[59]],v[49]);
-        label(x,y+142,LEMON,"B VISIBLE  %-9s %05d",result[v[60]],v[24]);
-        label(x,y+153,SOFT,"GRACE      A %d       B %d",v[50],v[26]);
+        label(x,y+129,TEAL,"A ORIGINAL %-9s %05d",result[v[59]],v[49]);
+        label(x,y+139,LEMON,"B VISIBLE  %-9s %05d",result[v[60]],v[24]);
+        label(x,y+149,SOFT,"GRACE      A %d       B %d",v[50],v[26]);
+        label(x,y+159,TEAL,v[10]?"A GHOST ON":"A ENDED / NO GHOST");
         return;
     }
     label(x,y+131,TEAL,"BASE %d  %-9s %05d",v[50],result[v[59]],v[49]);
@@ -79,7 +80,7 @@ static void pair_panel(const Pair *pair, const int *v) {
         U ink=selected?DARK:at<0?SOFT:IVORY;
         if (selected) rect(17,y-3,158,13,LEMON);
         label(20,y,ink,"%d %s",i+1,groups[i]);
-        if (at<0) label(90,y,ink,"NONE");
+        if (at<0) label(90,y,ink,!r[0] && (i==0 || i==2)?"NO STEPS":"NONE");
         else {
             label(90,y,ink,"%05d",at);
             if (!i) label(129,y,ink,"%02d > %02d",r[6],r[7]);
@@ -88,7 +89,10 @@ static void pair_panel(const Pair *pair, const int *v) {
     }
     rect(19,131,154,1,LINE);
     int group=pair->selected, at=pair_boundary(pair,group);
-    if (at<0) {
+    if (!r[0] && (group==0 || group==2)) {
+        label(19,137,IVORY,"NO SHARED STEPS");
+        label(19,148,SOFT,"ONLY THE START IS SHARED");
+    } else if (at<0) {
         label(19,137,IVORY,"NO %s CHANGE",groups[group]);
         label(19,148,SOFT,"IN THE SHARED INTERVAL");
     } else if (!group) {
@@ -110,7 +114,7 @@ static void pair_panel(const Pair *pair, const int *v) {
     label(90,178,IVORY,"%05d   %05d",v[49]-r[0],v[24]-r[0]);
     label(19,190,IVORY,"UNUSED");
     label(90,190,IVORY,"%05d   %05d",r[1],r[2]);
-    label(19,206,SOFT,"1 INDEX / 2-4 BOUNDARIES");
+    label(19,206,SOFT,"1 INPUT / 2-4 BOUNDARIES");
 }
 
 static int mark(Layout s, int at, int end) {
@@ -157,7 +161,8 @@ static void transport(Layout s, const int *v, int playing, const char *job, int 
     rect(s.left,y+10,s.right-s.left,3,LINE);
     rect(s.left,y+10,at-s.left,3,TEAL);
     for (int i=0; i<=20; i++) rect(mark(s,i,20),y+14,1,i%5?2:4,SOFT);
-    int last=v[27]?v[52]:v[30], denied=v[27]?v[51]:v[29];
+    int original=v[27] && !comparing;
+    int last=original?v[52]:v[30], denied=original?v[51]:v[29];
     if (last>=0 && last<=end) rect(mark(s,last,end)-1,y+6,3,7,TEAL);
     if (denied>=0 && denied<=end) rect(mark(s,denied,end)-1,y+6,3,7,CORAL);
     if (v[28]>=0 && v[28]<=end) rect(mark(s,v[28],end)-1,y+5,3,5,LEMON);
@@ -208,8 +213,9 @@ static int hud(int width, int height, const int *v, int playing, int live,
     }
     label(s.w-75,19,LEMON,"CELLS %d/5",cells);
     if (inspect) inspector(s.w-182,39,v,can_hold && !form->mask,pair!=NULL);
-    if (pair) pair_panel(pair,v);
-    else if (form->mask) {
+    if (pair) {
+        if (inspect) pair_panel(pair,v);
+    } else if (form->mask) {
         move_panel(form,v[0]);
     } else {
         rect(10,39,205,18,NAVY);

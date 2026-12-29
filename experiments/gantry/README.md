@@ -228,7 +228,9 @@ can lead to the same landing.
 
 [Before at 50](samples/landing-before.png) · [After at 50](samples/landing-after.png)
 
-## Compare two recordings on the web
+## Compare two recordings
+
+Use the browser steps below or [open both recordings on Linux](NATIVE.md#compare-two-saved-runs).
 
 1. Start with the demo or open `failed.gtry` from the
    [landing example](#move-the-landing-deck). Choose **Jump 37**.

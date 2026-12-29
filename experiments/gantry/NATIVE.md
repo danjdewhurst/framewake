@@ -78,6 +78,45 @@ successful save, otherwise the startup path or the configured save path.
 Finish any trial first. Files preserve the rule, inputs and any scene
 edits. The cursor and camera stay local.
 
+### Compare two saved runs
+
+Use the [landing example](README.md#move-the-landing-deck) or any two
+recordings the player can draw. Start from the directory with the tools.
+
+```sh
+./yardcli --record 3 > failed.gtry
+./yardcli --edit failed.gtry 32 shift-cm 2 -150 -50 0 > catch.gscn
+./gantry --open failed.gtry --compare catch.gscn
+```
+
+**A** is the original recording. The camera, jump and support markers,
+timeline and step inspector follow **B**. The cyan ghost follows A until
+its final boundary. **I** hides or shows both panels.
+
+| Key | First difference | In this example |
+| --- | --- | --- |
+| **1** | Input index. Seek to the boundary after that input. | All 91 shared inputs match. |
+| **2** or **F** | Courier state | The courier lands on deck 2 at 50. |
+| **3** | Step trace | The resolved height changes at 50. |
+| **4** | Collider | The left edge of deck 2 moves at 33. |
+
+**None** leaves the selection in place. **Unmatched** counts extra
+boundaries reached by one run. **Unused** counts controls stored after
+a terminal result. Here A falls at 91 with 1,195 unused inputs.
+B executes all of them and delivers the cells at 1,286.
+
+**F5** saves B to `gantry.gscn` and **F6** saves A to `gantry-source.gtry`
+in this example. The default extensions follow each recording. Supply
+`--save` for B and `--save-source` for A to choose new paths. Neither key
+overwrites an existing file or changes the path for **F9**.
+
+**Backspace** leaves the comparison and restores A. Editing is available
+again. To compare from another point, pause and press **F10**. This reads
+the `--compare` file again. **Esc** during preparation cancels the load.
+If the second file fails to load, A stays paused at its previous selection.
+
+[Landing](samples/compare-linux.png) · [Missing deck at 920 × 560](samples/compare-min.png)
+
 ### Replay and drive an edited scene
 
 ```sh
@@ -110,8 +149,8 @@ During a scene load or edit, the player pauses the previous selection.
 It processes up to 480 controls per update and shows the
 [completed count](samples/native-progress.png).
 **Esc** cancels. A cancelled or rejected build leaves the selection intact.
-At startup the demo is the fallback for cancellation. An invalid startup
-file exits with an error.
+Cancelling the initial `--open` returns to the demo. An invalid `--open`
+file at startup exits with an error.
 
 ## Offscreen checks
 
@@ -125,6 +164,10 @@ out=$(mktemp -d)
 ./gantry --test-scene "$out/scene" --open "$out/held.gscn" --save "$out/kept.gscn"
 ./yardcli --retry "$out/held.gscn" 4 > "$out/expected.gscn"
 cmp "$out/kept.gscn" "$out/expected.gscn"
+./gantry --test-pair "$out/pair" --open "$out/win.gtry" --compare "$out/held.gscn" \
+    --save-source "$out/copy.gtry" --save "$out/copy.gscn"
+cmp "$out/copy.gtry" "$out/win.gtry"
+cmp "$out/copy.gscn" "$out/held.gscn"
 ./gantry --bench
 ```
 
@@ -141,6 +184,10 @@ discard and reopen. It also drives through the hold, checks a refused
 step and resumes recording after a seek. The captures include the held
 deck, manual trial (`scene-drive`), progress, launch, ghost and minimum-size
 window.
+
+`--test-pair` exercises comparison controls, both exclusive saves,
+cancellation, return to a paused recorder and the minimum window size.
+The full check also compares the reported fields with `yardcli --explain`.
 
 The benchmark seeks to 120-tick boundaries and reads the view 600 times.
 It then records the four-tick demo inputs live at 1280×720, with 60 warmup
