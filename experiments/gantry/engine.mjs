@@ -56,6 +56,26 @@ export async function createCourse(bytes) {
         },
         open(data) { return load(data, api.yard_open) === 1 },
         prepare(data) { return load(data, api.yard_prepare) },
+        compare(data) { return load(data, api.yard_compare) },
+        comparison() {
+            if (closed || !api.yard_comparison(id,ptr,12)) return null
+            // Copy the words before the three labels reuse our scratch space.
+            const [shared,unusedSource,unusedCandidate,first,last,count,source,candidate,
+                   courier,trace,collider,body] = new Int32Array(api.memory.buffer,ptr,12)
+            function change(group,at) {
+                if (at < 0) return null
+                const n = api.yard_comparison_change(id,group,ptr,MAX_BYTES)
+                if (n <= 0 || n > MAX_BYTES) throw Error("Cannot read this difference.")
+                const detail = new TextDecoder().decode(new Uint8Array(api.memory.buffer,ptr,n))
+                return {at,detail}
+            }
+            return {
+                shared,unusedSource,unusedCandidate,
+                input: count ? {first,last,count,source,candidate} : null,
+                courier: change(1,courier), trace: change(2,trace),
+                collider: collider < 0 ? null : {...change(3,collider),body},
+            }
+        },
         retry(grace) {
             if (closed || !Number.isInteger(grace) || grace < 0 || grace > 8) return 0
             return progress(api.yard_retry(id,grace))

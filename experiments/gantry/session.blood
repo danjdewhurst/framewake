@@ -162,7 +162,7 @@ priv fn write_recording(id: u64, original: u32, mut out: [u8]) -> i32 {
         d.active.encode()
     } else if d.scenes.len() > 0 {
         let index = if original == 1 { 0u64 } else { d.scenes.len()-1 }
-        let .Some(bytes) = d.scenes[index].run.encode() else { return 0 }
+        let .Some(bytes) = d.scenes[index].encode() else { return 0 }
         move bytes
     } else if d.trial && original == 1 { d.original.encode() } else { d.active.encode() }
     if data.len() > out.len() { return 0 }

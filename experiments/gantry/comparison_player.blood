@@ -1,0 +1,107 @@
+namespace gantry
+
+/// Inspect a second recording against the paused source. Pump it like
+/// yard_prepare. Neither recording is editable until command 6 drops it.
+@export("yard_compare")
+pub fn compare_recording(id: u64, data: [u8]) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    if d.trial || d.pending is .Some(_) { return 0 }
+    let .Some(build) = SceneBuild.from_recording(data, mut d.ids) else { return 0 }
+    if !drawable(build.recipe) { return 0 }
+    let tape = std.bytes.cmp(data[..4], b"GTRY") == .Equal
+    d.queue(move build, .Compare(tape), .None)
+}
+
+// Until publication the candidate's seek scratch is free. Restore the
+// shared spawn there and replay only the source's executed controls.
+fn Opening.begin_comparison(mut p: Opening, mut ids: SceneIds) -> bool {
+    let .Some(run) = ids.issue() else { return false }
+    if !p.build.marks[0].restore(mut p.build.scratch, run) { return false }
+    p.pair.observe(p.build.scratch, p.build.live, .None, .None) is .Some(_)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn Opening.compare_recordings(mut p: Opening, d: Desk, t: u64) -> bool {
+    let end = if d.script_source() { d.active.end() } else { d.scenes[0].run.end() }
+    if t > end { return true }
+    let bits = if d.script_source() { d.active.history.inputs()[t-1] } else {
+        d.scenes[0].run.recipe.controls[t-1]
+    }
+    p.pair.input(t-1, bits, p.build.recipe.controls[t-1])
+    let incoming = if d.script_source() {
+        p.build.scratch.advance(bits, d.active.grace())
+    } else {
+        replay_input(d.scenes[0].run, mut p.build.scratch, mut p.source_edit)
+    }
+    if incoming is .None { return false }
+    p.pair.observe(p.build.scratch, p.build.live, incoming, p.build.incoming) is .Some(_)
+}
+
+priv fn changed_at(change: Option<ObservationChange>) -> i32 {
+    if change is .Some(c) { return c.boundary.to_i32() }
+    -1
+}
+
+/// Shared input count, two unused counts, first/last/count and bytes of
+/// the first changed input, three first boundaries and the collider ID.
+/// A missing index or boundary is -1. Neither tail is a changed value.
+@export("yard_comparison")
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn comparison(id: u64, mut out: [i32]) -> i32 {
+    if out.len() != 12 { return 0 }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    if !d.comparing() { return 0 }
+    let n = d.scenes.len()-1
+    let end = if d.script_source() { d.active.end() } else { d.scenes[0].run.end() }
+    let length = if d.script_source() { d.active.length() } else { d.scenes[0].run.length() }
+    out[0] = std.num.min(end, d.scenes[n].run.end()).to_i32()
+    out[1] = (length-end).to_i32()
+    out[2] = (d.scenes[n].run.length()-d.scenes[n].run.end()).to_i32()
+    out[3] = -1
+    out[4] = -1
+    for i in 5u64..8 { out[i] = 0 }
+    if d.scenes[n].pair.controls is .Some(c) {
+        out[3] = c.first.to_i32()
+        out[4] = c.last.to_i32()
+        out[5] = c.count.to_i32()
+        out[6] = c.left.to_i32()
+        out[7] = c.right.to_i32()
+    }
+    out[8] = changed_at(d.scenes[n].pair.first.courier)
+    out[9] = changed_at(d.scenes[n].pair.first.trace)
+    out[10] = changed_at(d.scenes[n].pair.first.collider)
+    out[11] = 0
+    if d.scenes[n].pair.first.collider is .Some(body) && body.collider is .Some(key) {
+        out[11] = key.to_i32()
+    }
+    1
+}
+
+priv fn display_value(value: Option<i64>) -> str {
+    match value { .Some(n) => "$n", .None => "absent" }
+}
+
+/// Read once on publication. Both hosts use the observation field names
+/// and signed values from Blood. Return the byte count without a terminator.
+@export("yard_comparison_change")
+pub fn comparison_change(id: u64, group: u32, mut out: [u8]) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    if !d.comparing() { return 0 }
+    let n = d.scenes.len()-1
+    let item: Option<ObservationChange> = match group {
+        1 => d.scenes[n].pair.first.courier,
+        2 => d.scenes[n].pair.first.trace,
+        3 => d.scenes[n].pair.first.collider,
+        _ => .None
+    }
+    let .Some(change) = item else { return 0 }
+    let a = display_value(change.recorded)
+    let b = display_value(change.current)
+    let bytes = std.bytes.of_str("${change.field.name()} $a > $b")
+    if bytes.len() > out.len() { return 0 }
+    for i in 0u64..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i32()
+}

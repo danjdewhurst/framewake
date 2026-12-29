@@ -7,18 +7,29 @@ const SIMULATION: u32 = 1
 const COURSE: u32 = 1
 
 pub fn Run.encode(r: Run) -> Vec<u8> {
-    let out: Vec<u8> = Vec.with_capacity(FIXED + r.length())
+    encode_tape(r.history.inputs(), r.grace())
+}
+
+fn encode_tape(controls: [u8], grace: u32) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(FIXED + controls.len())
     out.append_copy(b"GTRY")
-    for word in [FORMAT, SIMULATION, COURSE, r.length().to_u32(), r.grace()] {
+    for word in [FORMAT, SIMULATION, COURSE, controls.len().to_u32(), grace] {
         out.push_u32_le(word)
     }
-    for bits in r.history.inputs() { out.push(bits) }
+    for bits in controls { out.push(bits) }
     let crc = std.hash.crc32(out.view_of())
     out.push_u32_le(crc)
     out
 }
 
 pub fn Run.decode(bytes: [u8]) -> Option<Run> {
+    let grace = validate_tape(bytes)?
+    replay_controls(tape_controls(bytes), grace)
+}
+
+fn tape_controls(bytes: [u8]) -> [u8] { bytes[HEADER..bytes.len()-4] }
+
+fn validate_tape(bytes: [u8]) -> Option<u32> {
     if bytes.len() < FIXED || bytes.len() > FIXED + LIMIT ||
         std.bytes.cmp(bytes[..4], b"GTRY") != .Equal ||
         std.bytes.load_u32_le(bytes, 4) != FORMAT ||
@@ -29,9 +40,8 @@ pub fn Run.decode(bytes: [u8]) -> Option<Run> {
     let end = HEADER + count
     if count + FIXED != bytes.len() || grace > 8 ||
         std.hash.crc32(bytes[..end]) != std.bytes.load_u32_le(bytes, end) { return .None }
-    let controls = bytes[HEADER..end]
-    for bits in controls {
+    for bits in tape_controls(bytes) {
         if bits >= 64 { return .None }
     }
-    replay_controls(controls, grace)
+    .Some(grace)
 }

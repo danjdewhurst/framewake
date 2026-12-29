@@ -152,6 +152,7 @@ if [[ $mode == --check ]]; then
     run "$bin/yardcli" --edit "$bin/fall.gtry" 32 shift-cm 2 -150 -50 0 > "$bin/catch.gscn"
     run python3 -B bench/observed_cli.py "$bin"
     run python3 -B bench/drive.py "$bin/yardcli"
+    run python3 -B bench/compare_player.py "$bin"
     run "$bin/gantry" --test-scene --open "$bin/held.gscn" --save "$bin/linux.gscn"
     cmp "$bin/linux.gscn" "$bin/delivered.gscn"
     run "$bin/gantry" --test --save "$bin/linux.gtry" --open "$bin/fall.gtry"

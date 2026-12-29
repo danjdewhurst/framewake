@@ -20,14 +20,24 @@ fn Pose.matches(p: Pose, s: Sim) -> bool {
 
 // Label only the edit made in this trial. Imported or kept recipes can
 // contain earlier edits that belong to the source. Store offsets in cm.
+// A comparison replays either format as a scene. Remember a GTRY import
+// so that a save still produces its original tape.
 @derive(Copy, Eq)
-enum SceneAction { Open, Retry, Hold(u32, u32), MoveDeck(u32, u32, controller3d.V3) }
+enum SceneAction { Open, Retry, Hold(u32, u32), MoveDeck(u32, u32, controller3d.V3), Compare(bool) }
 
 struct Playback {
     run: SceneRun
     track: Vec<Pose>
     markers: JumpMarkers
     action: SceneAction
+    pair: PairChanges = PairChanges {}
+}
+
+fn Playback.encode(p: Playback) -> Option<Vec<u8>> {
+    if p.action == .Compare(true) {
+        return .Some(encode_tape(p.run.recipe.controls, p.run.grace()))
+    }
+    p.run.encode()
 }
 
 struct Opening {
@@ -38,6 +48,8 @@ struct Opening {
     shift: Option<PressMove>
     scripted: Sim = start()
     change: Option<u64> = .None
+    pair: PairChanges = PairChanges {}
+    source_edit: u64 = 0
 }
 
 // In scene mode the last playback is visible. A GSCN source occupies
@@ -46,9 +58,15 @@ fn Desk.script_source(d: Desk) -> bool {
     d.scenes.len() == 0 || (d.trial && d.scenes.len() == 1)
 }
 
+fn Desk.comparing(d: Desk) -> bool {
+    d.trial && d.scenes.len() != 0 && d.scenes[d.scenes.len()-1].action is .Compare(_)
+}
+
 fn Desk.queue(mut d: Desk, move build: SceneBuild, action: SceneAction, shift: Option<PressMove>) -> i32 {
     let track: Vec<Pose> = Vec.with_capacity(build.length()+1)
-    d.pending = .Some(Box.new(Opening { build: move build, track: move track, action, shift }))
+    let next = Opening { build: move build, track: move track, action, shift }
+    if action is .Compare(_) && !next.begin_comparison(mut d.ids) { return 0 }
+    d.pending = .Some(Box.new(move next))
     2
 }
 
@@ -71,7 +89,7 @@ pub fn prepare(id: u64, data: [u8]) -> i32 {
 pub fn retry(id: u64, grace: u32) -> i32 {
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
-    if d.pending is .Some(_) || d.shift is .Some(_) || d.manual { return 0 }
+    if d.pending is .Some(_) || d.shift is .Some(_) || d.manual || d.comparing() { return 0 }
     if d.scenes.len() == 0 { return if d.edit(5, grace) { 1 } else { 0 } }
     // Reuse every edit in the visible recipe, including a new hold.
     // The comparison still uses the unchanged original.
@@ -168,9 +186,10 @@ priv fn stage_floor(stage: Stage) -> Option<u32> {
     .Some(support_in(stage.sim, tiles[..count])?.id)
 }
 
-// A script already owns a seekable replay. Compare its inputs in lockstep
-// until the first difference without moving its cursor during preparation.
+// A saved pair includes traces and collider changes throughout the shared
+// prefix. For an edit trial, stop as soon as the courier differs.
 priv fn Opening.compare_step(mut p: Opening, d: Desk, t: u64) -> bool {
+    if p.action is .Compare(_) { return p.compare_recordings(d, t) }
     if p.action == .Open || p.change is .Some(_) { return true }
     if d.script_source() {
         if t <= d.active.end() {
@@ -227,14 +246,19 @@ fn Desk.publish(mut d: Desk, move p: Opening) -> bool {
     if !run.seek(cursor, mut d.ids) { return false }
     if trial {
         let end = if d.script_source() { d.active.end() } else { d.scenes[0].run.end() }
-        if p.change is .None && run.end() < end { p.change = .Some(run.end()+1) }
+        if p.action is .Compare(_) {
+            if p.pair.first.courier is .Some(c) { p.change = .Some(c.boundary) }
+        } else if p.change is .None && run.end() < end { p.change = .Some(run.end()+1) }
         if d.script_source() {
             if cursor <= end && !d.active.seek(cursor) { return false }
             if !d.trial { d.selection = at }
             d.scenes.clear()
         } else { d.scenes.truncate(1) }
     } else { d.scenes.clear() }
-    d.scenes.push(Playback { run: move run, track: move p.track, markers: move p.markers, action: p.action })
+    d.scenes.push(Playback {
+        run: move run, track: move p.track, markers: move p.markers, action: p.action,
+        pair: move p.pair
+    })
     d.trial = trial
     d.shift = p.shift
     d.change = p.change
@@ -265,6 +289,7 @@ pub fn cancel(id: u64) -> i32 {
 }
 
 fn Desk.scene_command(mut d: Desk, op: u32, value: u32) -> bool {
+    if d.comparing() && op != 1 && op != 6 { return false }
     if op == 1 {
         let index = d.scenes.len()-1
         let t = value.to_u64()
