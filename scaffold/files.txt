@@ -20,6 +20,7 @@ engine/components.blood vendor/engine/components.blood
 engine/contacts.blood vendor/engine/contacts.blood
 engine/controller.blood vendor/engine/controller.blood
 engine/grid.blood vendor/engine/grid.blood
+engine/jumps.blood vendor/engine/jumps.blood
 engine/math.blood vendor/engine/math.blood
 engine/movement_recording.blood vendor/engine/movement_recording.blood
 engine/movement_report.blood vendor/engine/movement_report.blood

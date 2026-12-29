@@ -1,5 +1,11 @@
 namespace windpost
 
+pub fn Run.compare_jumps(a: Run, b: Run) -> framewake.JumpComparison {
+    framewake.compare_jumps(a.end(), b.end(),
+        { t => a.poses[t + 1].control.jump_source(a.played[t]) },
+        { t => b.poses[t + 1].control.jump_source(b.played[t]) })
+}
+
 @derive(Copy, Eq, Show)
 pub enum Field {
     PositionX, PositionY, VelocityX, VelocityY, Grounded, Ceiling, Wall,

@@ -21,6 +21,7 @@ target/post route "$dir/map" "$dir/keys" > "${dir:?}/original"
 target/post rules "$dir/original"
 target/post tune "$dir/original" grace 5 > "${dir:?}/trial"
 target/post compare "$dir/original" "$dir/trial"
+target/post compare-jumps "$dir/original" "$dir/trial"
 target/post explain "$dir/original" 51
 target/post explain "$dir/trial" 51
 target/post inspect "$dir/trial" 52
@@ -36,6 +37,13 @@ The trial gives five. The first difference is `Field.Grace` at boundary 47.
 The jump at tick 51 succeeds in the trial, as shown at boundary 52.
 The original falls at boundary 60, where the comparison stops. The trial
 delivers all six stamps at boundary 583.
+
+`compare-jumps` checks which press started a jump on each shared tick.
+Here it finds one difference in 60 ticks. At tick 51 the original
+reports `none` and the trial reports `press`. The other possible source
+is `buffer` for a press saved from an earlier tick. The trial's final
+523 ticks have no counterpart. Use two routes or the same map and input
+arguments as `compare`. See the [JSON fields](../docs/recordings.md#find-the-first-different-jump).
 
 `explain ROUTE TICK` reports the input and movement between two adjacent
 boundaries. Read `support` and `jump` in the JSON. At tick 51 the original

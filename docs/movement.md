@@ -85,6 +85,11 @@ repeat it later, also keep the map, body size and rules or save a
   ground, ceiling, wall, jump, grace and pending jump. The
   [report](compare.md) counts differing boundaries and unmatched tails
   separately. Run equality also checks the inputs and traces.
+- `a.compare_jumps(b)` checks accepted jumps in the two sets of traces.
+  If `first_difference` contains a value, read its `tick`, `a` and `b`.
+  Each source is `JumpSource.None`, `.Press` or `.Buffer`. Use
+  `compared_ticks` to distinguish no shared play from a shared match.
+  Reopened recordings use the current build to reconstruct traces.
 - A matching final position can hide an earlier difference. In the
   [terrain example](../example/terrain.blood), the game undoes the stroke
   and compares the entire restored run before applying the edit again.

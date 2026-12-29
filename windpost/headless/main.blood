@@ -370,11 +370,14 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
   post --assets PACK audio ROUTE
   post compare ORIGINAL TRIAL [INPUTS [TRIAL_INPUTS]]
   post compare ORIGINAL_ROUTE TRIAL_ROUTE
+  post compare-jumps ORIGINAL TRIAL [INPUTS [TRIAL_INPUTS]]
+  post compare-jumps ORIGINAL_ROUTE TRIAL_ROUTE
 
 Tune each rule at most once: speed 1-16, gravity 1-16, jump_speed 1-32,
 grace 0-120, buffer 0-120. Routes contain their own inputs and rules.
 Paint, input and take write a complete route when given one.
 Explain reports one played tick as JSON, from boundary TICK to TICK+1.
+Compare-jumps reports accepted jump sources on shared ticks as JSON.
 Audio writes a stereo WAV of all played ticks and their effect tails.
 Pack and set commands write a complete WPAP. Redirect to a new file.
 Effect names are jump, stamp, fall, delivery and tile.
@@ -419,12 +422,13 @@ PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
     if args.len() >= 2 && args[0] == "paint" { return paint(args[1], args[2..])? }
     if args.len() >= 2 && args[0] == "input" { return change_inputs(args[1], args[2..])? }
     if (args.len() == 4 || args.len() == 5) && args[0] == "take" { return take(args)? }
-    if args.len() >= 3 && args.len() <= 5 && args[0] == "compare" {
+    if args.len() >= 3 && args.len() <= 5 && (args[0] == "compare" || args[0] == "compare-jumps") {
         let tape = optional_inputs(args[3..])?
         let a = source(args[1], tape)?
         let b = if args.len() == 5 { source(args[2], .Some(inputs(args[4])?))? }
                 else { source(args[2], tape)? }
-        if a.bundled != b.bundled { fail Problem { message: "compare requires two maps or two routes" } }
+        if a.bundled != b.bundled { fail Problem { message: "${args[0]} requires two maps or two routes" } }
+        if args[0] == "compare-jumps" { return std.bytes.of_str("${a.run.compare_jumps(b.run).report()}\n") }
         return std.bytes.of_str("${compare(a.run, b.run)}\n")
     }
     if (args.len() == 3 || args.len() == 4) &&

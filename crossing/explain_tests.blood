@@ -36,6 +36,14 @@ test "explain distinguishes a landing press from the following buffered jump" {
     assert jump.before == landing.after && jump.after.buttons == idle
     assert jump.trace.support == .Ground && jump.trace.jump == .Buffer
     assert !jump.trace.walked_off && jump.after.controller.pending == 0
+
+    let .Some(run) = doc.play() else { assert false; return }
+    let .Some(branch) = run.branch(3, movement(0)) else { assert false; return }
+    assert run.compare_jumps(branch).unmatched_a == 1
+    assert branch.step(press)
+    let diff = run.compare_jumps(branch)
+    assert diff.first_difference == .Some(framewake.JumpDifference { tick: 3, a: .Buffer, b: .Press })
+    assert diff.different_ticks == 1 && diff.compared_ticks == 4
 }
 
 test "explain excludes unused inputs, missing ticks and invalid documents" {
