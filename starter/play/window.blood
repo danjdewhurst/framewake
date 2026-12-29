@@ -32,11 +32,52 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
     let clips = scene.clips()
     let track = desktop.Track.new(clips, 4)
     let pixels = Vec.filled<u32>((game.WIDTH*game.HEIGHT).to_u64(), 0)
+    if !p.mode.benchmark() {
+        let unused = Trial {}
+        return run(mut p, audio, mut track, mut pixels, mut unused)
+    }
+    if !audio { std.sys.Stdio.eprintln("Benchmark requires audio"); return 1 }
+    let paced = p.mode == .Paced
+    let mode = if paced { "paced" } else { "normal" }
+    std.sys.Stdio.write_out("mode=$mode sha256=${p.digest} warmup=1 flights=3\n") ?? return 2
+    let status = 0u8
+    for pass in 0u64..4 {
+        if !p.flight.seek(0) { return 1 }
+        p.clock = framewake.Clock {}
+        p.redraw = true
+        p.rebase = !paced
+        track.reset()
+        let trial = Trial {}
+        if !trial.begin(p.flight.current()) || run(mut p, true, mut track, mut pixels, mut trial) != 0 {
+            std.sys.Stdio.eprintln("Benchmark interrupted flight=$pass tick=${p.flight.current().ticks()}")
+            return 1
+        }
+        let g = p.flight.current()
+        if g.ticks() != game.FINISH || g.status() != .Won || g.score() != game.LIGHTS {
+            std.sys.Stdio.eprintln("Incomplete benchmark flight=$pass")
+            return 1
+        }
+        if pass == 0 && trial.overflows != 0 {
+            std.sys.Stdio.eprintln("Warm-up audio_overflows=${trial.overflows}")
+            status = 1
+        }
+        if pass > 0 && !trial.report(pass, paced) { status = 1 }
+    }
+    status
+}
+
+priv fn run(mut p: Player, enabled: bool, mut track: desktop.Track, mut pixels: [u32], mut trial: Trial) -> u8
+    needs { desktop.Host, std.sys.Stdio } {
+    let audio = enabled
+    let benchmark = p.mode.benchmark()
+    let paced = p.mode == .Paced
     let previous = desktop.Host.now()
     let end: Option<u64> = .None
     let smoke = p.mode == .Smoke
     let index = 0u64
     loop {
+        let measuring = benchmark && end is .None
+        if paced && measuring { trial.pace() }
         if smoke {
             if !smoke_input(p, index) { return 1 }
             index += 1
@@ -45,6 +86,7 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
             let scan = desktop.Host.poll_game()
             if scan == 0 { break }
             if !p.event(scan) { return 1 }
+            if benchmark && (p.quit || p.stopped() || p.boxes) { return 1 }
             if p.hit { std.sys.Stdio.eprintln(p.trace.report_json(.Ready)) }
             if p.quit {
                 if smoke {
@@ -65,11 +107,15 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
         // four audio blocks so the device has enough for the next pulls.
         let lead = if resumed { count % 2 } else { 0 }
         previous = now
+        let batch = 0u64
         for i in 0..count {
             let tick = p.flight.current().ticks()
             let original = p.flight.input(tick)
             let score = p.flight.current().score()
             if !p.tick() { return 1 }
+            batch += 1
+            // A normal batch may replace this state before presentation.
+            if benchmark && !paced && !trial.compare(p.flight.current()) { return 1 }
             if p.hit {
                 // due reserved the whole batch. Resume owes its unused ticks.
                 p.clock.debt += count - i - 1
@@ -94,13 +140,19 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
             }
             if p.finished() { break }
         }
-        if audio && !track.pump(p.finished()) {
+        if audio && !track.pump_counted(p.finished(), mut trial.overflows) {
+            if benchmark { std.sys.Stdio.eprintln("Benchmark audio queue failed"); return 1 }
             audio = false
             std.sys.Stdio.eprintln("Audio queue failed. Continuing without sound.")
         }
         if p.redraw {
             if !scene.paint(p.flight.current(), mut pixels, p.overlay()) ||
                 desktop.Host.present(pixels) != 0 { return 1 }
+            if measuring {
+                trial.presented(std.perf.now_ns(), batch, paced)
+                if paced && !trial.compare(p.flight.current()) { return 1 }
+                if p.finished() { trial.stop() }
+            }
             p.redraw = false
         }
         // Let the final sound play. Live flights stay open for rewind or restart.
@@ -108,8 +160,12 @@ fn window(mut p: Player) -> u8 needs { desktop.Host, std.sys.Stdio } {
             let presented = desktop.Host.now()
             let start = end ?? presented
             end = .Some(start)
-            if desktop.playback_done(presented-start, audio && track.pending()) { return 0 }
+            let pending = audio && track.pending()
+            if desktop.playback_done(presented-start, pending) {
+                if benchmark && pending { std.sys.Stdio.eprintln("Benchmark audio drain timed out"); return 1 }
+                return 0
+            }
         } else { end = .None }
-        if !smoke { desktop.Host.delay(if p.stopped() || p.finished() { 10 } else { 2 }) }
+        if !smoke && (!paced || p.finished()) { desktop.Host.delay(if p.stopped() || p.finished() { 10 } else { 2 }) }
     }
 }

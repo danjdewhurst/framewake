@@ -71,8 +71,9 @@ at the original 384 × 216 game resolution with audio. Record CPU, GPU,
 driver, display mode, window size, OS, SDL, compiler and build flags.
 Log the input file digest and verify every tick against the headless run.
 
-Require a paced benchmark mode that uses the production tick, audio and
-presentation paths. Warm up for one 1,200-tick flight. In the same process
+Run the [paced and normal benchmarks](../starter/README.md#measure-a-flight)
+with the production tick, audio and presentation paths. Warm up for one
+1,200-tick flight. In the same process
 reset the game and measure three complete flights. Pace at 60 Hz with
 one tick and one presentation per frame, even when late. Require 1,200
 samples per measured flight. Time the main thread from input processing
@@ -98,7 +99,7 @@ other threads and driver work separately when measured.
 - **G1, partial.** The [API inventory](../release/README.md#inspect-the-2d-public-api)
   checks all 290 public declarations, 34 implementations and five package
   manifests from 0.38.0. The [additions](../release/compat/additions.txt)
-  cover `Clock.advance_hz`, `Replay.can_record` and the
+  cover `Clock.advance_hz`, `Replay.can_record`, `Track.pump_counted` and the
   [jump press query](movement.md#follow-a-jump-press).
   The external consumer checks the five public
   constant values. The [command comparison](../release/README.md#compare-the-2d-command-line)
@@ -151,8 +152,12 @@ other threads and driver work separately when measured.
   for two clean builds, byte comparison, verification and rejection of
   modified downloads without the 3D packages. The whole 2D test matrix
   and public release candidate checks remain open.
-- The benchmark mode, physical frame results and independent game reports
-  are still outstanding.
+- **G6, partial.** With the 0.38 `climb.json` and SDL dummy drivers,
+  all three paced flights and three normal flights matched 1,201 boundaries
+  each with zero dropped ticks, queue overflows, Blood heap allocations
+  and buffer copies. The [SDL fixture](../desktop/playback.py) checks
+  presentations and audio independently at 25 Hz. Physical frame results
+  and the independent G5 game reports are still outstanding.
 
 To repeat the native movement check from the repository root, use Blood
 0.0.25. Run each configuration in a fresh process to set the pool width.

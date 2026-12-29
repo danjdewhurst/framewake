@@ -184,3 +184,84 @@ test "breaks clear steering, skip the current hit and preserve the spare on miss
         assert p.paused && p.hit
     }
 }
+
+test "benchmark options are exclusive and require the complete demo" {
+    for flag in ["--benchmark", "--benchmark-normal"] {
+        assert options([flag.clone()]) is .None && options([flag.clone(), ""]) is .None
+        assert options([flag.clone(), "--demo"]) is .None
+        assert options([flag.clone(), "/a", "--boxes"]) is .None
+        assert options([flag.clone(), "/a", "--record"]) is .None
+        assert options([flag.clone(), "/a", "--png"]) is .None
+        assert options([flag.clone(), "/a", "--break", "any"]) is .None
+        provide { std.sys.MemFs } {
+            let .Some(opt) = options([flag.clone(), "/a"]) else { assert false; return }
+            std.sys.write_text("/a", r#"{"firefly":1,"inputs":"."}"#)?
+            assert prepare(opt) is .None
+            let .Some(demo) = game.Session.demo() else { assert false; return }
+            let data = "${demo.encode()}\n"
+            std.sys.write_text("/a", data)?
+            let .Some(p) = prepare(opt) else { assert false; return }
+            assert p.playback() && p.flight.current().ticks() == 0
+            assert p.digest == std.enc.hex_32(std.crypto.sha256(data))
+            assert p.due(0) == if flag == "--benchmark" { 1u64 } else { 0 }
+            // Both buttons cancel. The same final state cannot excuse changed input.
+            assert demo.seek(0) && demo.step(game.Input { up: true, down: true })
+            for i in 1u64..game.FINISH { assert demo.step(game.demo(i)) }
+            assert demo.current().status() == .Won
+            std.sys.write_text("/a", demo.encode())?
+            assert prepare(opt) is .None
+        }
+    }
+}
+
+test "frame statistics keep stalls, nearest-rank p99 and first maximum tick" {
+    let times: Vec<u64> = []
+    assert stats(mut times, 1) is .None
+    times.push(16_670_001)
+    for i in 1u64..99 { times.push(i) }
+    times.push(16_670_000)
+    let .Some(s) = stats(mut times, 1) else { assert false; return }
+    assert s.p99 == 16_670_000 && s.median == 50 && s.over == 1
+    assert s.worst == 16_670_001 && s.tick == 1
+    times.push(16_670_001)
+    let .Some(c) = stats(mut times, 2) else { assert false; return }
+    assert c.p99 == 16_670_001 && c.median == 51 && c.tick == 101
+}
+
+test "compare every demo boundary and reject an incorrect state at the same tick" {
+    let .Some(g) = game.Game.new() else { assert false; return }
+    let trial = Trial {}
+    assert trial.begin(g)
+    for i in 0u64..game.FINISH {
+        assert g.step(game.demo(i)) && trial.compare(g)
+    }
+    trial.stop()
+    assert trial.checked == game.FINISH+1 && trial.allocs == 0 && trial.bytes == 0 && trial.copies == 0
+    let .Some(other) = game.Game.new() else { assert false; return }
+    let different = Trial {}
+    assert different.begin(other)
+    assert other.step(game.Input { up: true }) && !different.compare(other)
+}
+
+test "paced budget includes stalls and rejects missing work or queue discards" {
+    provide { std.sys.Stdio.Capture } {
+        let t = Trial { checked: game.FINISH+1, batches: Vec.filled<u64>(5, 0) }
+        for i in 0u64..game.FINISH {
+            t.start = i*1_000_000_000/60
+            t.presented(t.start + 16_670_000, 1, true)
+        }
+        // The rounded budget is slightly longer than a 60 Hz deadline.
+        assert t.missed == game.FINISH && t.cadence.len() == game.FINISH-1
+        assert t.report(1, true)
+        t.overflows += 1
+        assert !t.report(1, true)
+        t.overflows = 0
+        t.checked -= 1
+        assert !t.report(1, true)
+        t.checked += 1
+        for i in 0..12 { t.work[i] += 1 }
+        assert t.report(1, true)
+        t.work[0] += 1
+        assert !t.report(1, true)
+    }
+}

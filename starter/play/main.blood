@@ -1,9 +1,11 @@
 namespace play
 
-priv const USAGE: str = "usage: play [--demo | --smoke | --replay FILE | --resume FILE [TICK]] [--break FILTER] [--boxes] [--record | --png]"
+priv const USAGE: str = "usage: play [--demo | --smoke | --replay FILE | --resume FILE [TICK]] [--break FILTER] [--boxes] [--record | --png]\n       play (--benchmark | --benchmark-normal) FILE"
 
 @derive(Copy, Eq)
-enum Mode { Live, Demo, Replay, Resume, Smoke }
+enum Mode { Live, Demo, Replay, Resume, Smoke, Paced, Normal }
+
+fn Mode.benchmark(mode: Mode) -> bool { mode == .Paced || mode == .Normal }
 
 @derive(Copy, Eq)
 enum Output { Summary, Record, Png }
@@ -18,6 +20,11 @@ struct Options {
 
 fn options(args: [str]) -> Option<Options> {
     let n = args.len()
+    if n > 0 && (args[0] == "--benchmark" || args[0] == "--benchmark-normal") {
+        if n != 2 || args[1] == "" || args[1].starts_with("--") { return .None }
+        let mode = if args[0] == "--benchmark" { Mode.Paced } else { Mode.Normal }
+        return .Some(Options { mode, output: .Summary, file: args[1].clone() })
+    }
     let output = if n > 0 && args[n-1] == "--record" { Output.Record }
         else if n > 0 && args[n-1] == "--png" { Output.Png }
         else { Output.Summary }
@@ -48,14 +55,23 @@ fn options(args: [str]) -> Option<Options> {
 }
 
 fn prepare(opt: Options) -> Option<Player> needs { std.sys.Fs } {
+    let digest = ""
     let flight = if opt.mode == .Demo { game.Session.demo()? }
-        else if opt.mode == .Resume || opt.mode == .Replay {
+        else if opt.mode == .Resume || opt.mode == .Replay || opt.mode.benchmark() {
             let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(opt.file, 65536) else { return .None }
+            if opt.mode.benchmark() { digest = std.enc.hex_32(std.crypto.sha256(bytes)) }
             let .Ok(text) = try bytes.into_str() else { return .None }
             game.Session.decode(text)?
         } else { game.Session.new()? }
     // Decoding validated every tick. A still can use that final state directly.
     let p = Player.new(move flight, opt.mode)
+    if opt.mode.benchmark() {
+        if p.flight.end() != game.FINISH { return .None }
+        for i in 0u64..game.FINISH {
+            if p.flight.input(i) != .Some(game.demo(i)) { return .None }
+        }
+        p.digest = move digest
+    }
     p.boxes = opt.boxes
     p.filter = opt.filter
     if opt.filter is .Some { p.trace = game.Trace.new(game.EVENT_LIMIT) }
@@ -90,6 +106,7 @@ pub fn main() -> u8 {
                 return 1
             }
             let status = if opt.output == .Png && opt.mode != .Smoke { 0u8 } else { window(mut p) }
+            if opt.mode.benchmark() { return status }
             return finish(p, opt.output, status)
         }
     }

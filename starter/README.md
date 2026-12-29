@@ -325,6 +325,41 @@ target/play --resume target/climb.json 90 --boxes --png > target/paused.png
 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy target/play --smoke --png > target/retry.png
 ```
 
+## Measure a flight
+
+Use the release builds above. Keep the player focused at its initial
+window size with audio on. Each command plays the same 20-second flight
+four times. Allow about 90 seconds per command.
+
+```sh
+target/headless --demo > target/climb.json
+target/play --benchmark target/climb.json
+target/play --benchmark-normal target/climb.json
+```
+
+Both commands require all 1,200 demo inputs. The header identifies the
+original file by SHA-256. The first flight warms up the player. Each of
+the next three must match a headless game at all 1,201 boundaries, collect
+12 lights and win. A missing tick, audio queue overflow, allocation or
+buffer copy fails the run. Follow the exit status even if some flights pass.
+
+`--benchmark` schedules one tick and one presentation per frame at
+60 Hz. Late frames stay in the sample. The `work` line measures input
+polling through return from presentation in nanoseconds. It excludes
+pacing and reference checks. The nearest-rank p99 must stay at or below
+16,670,000 ns. `over_budget` counts samples above this limit.
+`missed_deadlines` counts presentations that returned after the next
+scheduled start. `present_intervals` measures the 1,199 gaps between
+returns. This includes pacing and checks. It cannot measure display scanout.
+`max_boundary` identifies the first boundary with the longest time.
+
+`--benchmark-normal` runs the normal scheduler. Read `ticks_per_present`
+as pairs of batch size and presentation count. A slow frame can require
+several ticks before the next draw. Both modes count Blood heap activity
+and buffer copies on the main thread, including reference checks, from the
+start of the flight through the last state check. The counters exclude
+driver and audio device work, startup, final audio drain and reporting.
+
 ## Restore a flight in memory
 
 Save the game just before the first light. Step once to collect it, then

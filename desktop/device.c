@@ -5,6 +5,7 @@
 #include <stdlib.h>
 
 static unsigned hz, frame, queued, peak, blocks, gaps, phase, pull;
+static unsigned presentations;
 static int paused = 1, starved;
 static const char *events;
 static FILE *pcm;
@@ -96,6 +97,14 @@ int SDL_RenderCopy(void *r, void *tex, const void *src, const void *dst) {
 void SDL_RenderPresent(void *r) {
     assert(r == &renderer && stage == COPIED);
     stage = IDLE;
+    ++presentations;
+}
+
+// A reset ends the previous flight. Report the final flight at shutdown.
+static void report_flight(void) {
+    if (presentations && getenv("TRACE_FLIGHTS"))
+        fprintf(stderr, "presents %u blocks %u queued %u\n", presentations, blocks, queued);
+    presentations = 0;
 }
 
 U SDL_OpenAudioDevice(const char *name, int capture, const Spec *spec, Spec *got, int changes) {
@@ -107,6 +116,7 @@ U SDL_OpenAudioDevice(const char *name, int capture, const Spec *spec, Spec *got
 void SDL_Quit(void) {
     assert(initialized && !window && !renderer && !texture);
     initialized = 0;
+    report_flight();
     assert(!fclose(pcm));
     fprintf(stderr, "peak %u gaps %u remaining %u\n", peak, gaps, queued);
 }
@@ -155,6 +165,7 @@ void SDL_PauseAudioDevice(U dev, int value) { assert(dev == 2); paused = value; 
 void SDL_ClearQueuedAudio(U dev) {
     assert(dev == 2);
     fprintf(stderr, "clear %u %u\n", frame, blocks);
+    report_flight();
     queued = starved = 0;
 }
 U SDL_GetQueuedAudioSize(U dev) { assert(dev == 2); return queued * 4; }

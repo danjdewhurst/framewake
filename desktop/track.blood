@@ -61,6 +61,13 @@ priv fn mix_block(mut cues: sound.Cues, mut block: Vec<i16>) -> bool {
 /// Finish a batch. Only render beyond known ticks on an automatic stop.
 /// After draining, reset before advancing again.
 pub fn Track.pump(mut t: Track, stopped: bool) -> bool needs { Host } {
+    let ignored = 0u64
+    t.pump_counted(stopped, mut ignored)
+}
+
+/// As pump, but increment the caller's count when a full device queue
+/// forces a discard. An explicit reset does not count as an overflow.
+pub fn Track.pump_counted(mut t: Track, stopped: bool, mut overflows: u64) -> bool needs { Host } {
     if !t.buffered && t.ready == 0 && (!stopped || (t.started && !t.cues.pending())) { return true }
     let bytes = Host.queued()
     let blocks = t.ready + if t.buffered { 1u32 } else { 0 }
@@ -70,6 +77,7 @@ pub fn Track.pump(mut t: Track, stopped: bool) -> bool needs { Host } {
     // batch cannot fit even then, discard stale PCM as on a stall.
     if bytes > QUEUE_BYTES - BLOCK_BYTES && t.ready == 0 { return true }
     if bytes > QUEUE_BYTES + BLOCK_BYTES - blocks * BLOCK_BYTES {
+        if overflows < std.u64.MAX { overflows += 1 }
         t.flush()
         bytes = 0
     }

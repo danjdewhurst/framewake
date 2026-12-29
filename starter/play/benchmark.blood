@@ -1,0 +1,120 @@
+namespace play
+
+priv const LIMIT_NS: u64 = 16_670_000
+
+struct Trial {
+    reference: Option<game.Game> = .None
+    checked: u64 = 0
+    work: Vec<u64> = []
+    cadence: Vec<u64> = []
+    batches: Vec<u64> = []
+    epoch: u64 = 0
+    previous: u64 = 0
+    start: u64 = 0
+    missed: u64 = 0
+    overflows: u64 = 0
+    allocs: u64 = 0
+    bytes: u64 = 0
+    copies: u64 = 0
+}
+
+fn Trial.begin(mut t: Trial, g: game.Game) -> bool {
+    let .Some(reference) = game.Game.new() else { return false }
+    if g.ticks() != 0 || !reference.same(g) { return false }
+    t.reference = .Some(move reference)
+    t.checked = 1
+    t.work.reserve(game.FINISH)
+    t.cadence.reserve(game.FINISH)
+    t.batches = Vec.filled<u64>(5, 0)
+    t.allocs = std.perf.heap_allocs()
+    t.bytes = std.perf.heap_bytes()
+    t.copies = std.perf.buffer_copies()
+    t.epoch = std.perf.now_ns()
+    true
+}
+
+fn Trial.compare(mut t: Trial, g: game.Game) -> bool {
+    let .Some(reference) = t.reference.take() else { return false }
+    if g.ticks() != t.checked || !reference.step(game.demo(t.checked-1)) || !reference.same(g) {
+        return false
+    }
+    t.reference = .Some(move reference)
+    t.checked += 1
+    true
+}
+
+// Derive every release from the same epoch. A stall never moves the
+// schedule forward or authorises skipping a simulation or presentation.
+fn Trial.pace(mut t: Trial) needs { desktop.Host } {
+    let target = t.epoch + t.work.len() * 1_000_000_000 / 60
+    loop {
+        let now = std.perf.now_ns()
+        if now >= target { t.start = now; return }
+        let ms = (target-now)/1_000_000
+        if ms > 1 { desktop.Host.delay((ms-1).to_u32()) }
+    }
+}
+
+fn Trial.presented(mut t: Trial, now: u64, batch: u64, paced: bool) {
+    t.batches[batch] += 1
+    if paced {
+        if t.previous != 0 { t.cadence.push(now-t.previous) }
+        t.previous = now
+        t.work.push(now-t.start)
+        if now > t.epoch + t.work.len() * 1_000_000_000 / 60 { t.missed += 1 }
+    }
+}
+
+fn Trial.stop(mut t: Trial) {
+    t.allocs = std.perf.heap_allocs() - t.allocs
+    t.bytes = std.perf.heap_bytes() - t.bytes
+    t.copies = std.perf.buffer_copies() - t.copies
+}
+
+@derive(Copy)
+struct Stats {
+    median: u64, p99: u64, worst: u64, tick: u64, over: u64
+}
+
+// Label samples by the resulting boundary. The first interval ends at 2.
+fn stats(mut times: Vec<u64>, first: u64) -> Option<Stats> {
+    let n = times.len()
+    if n == 0 { return .None }
+    let peak = 0u64
+    let over = 0u64
+    for i in 0u64..n {
+        if times[i] > times[peak] { peak = i }
+        if times[i] > LIMIT_NS { over += 1 }
+    }
+    times.sort()
+    .Some(Stats {
+        median: (times[(n-1)/2]+times[n/2])/2, p99: times[(99*n+99)/100-1]
+        worst: times[n-1], tick: first+peak, over
+    })
+}
+
+priv fn Stats.line(s: Stats) -> str {
+    "median_ns=${s.median} p99_ns=${s.p99} max_ns=${s.worst} max_boundary=${s.tick} over_budget=${s.over}"
+}
+
+fn Trial.report(mut t: Trial, pass: u64, paced: bool) -> bool needs { std.sys.Stdio } {
+    let b = t.batches
+    let frames = b[0]+b[1]+b[2]+b[3]+b[4]
+    let ticks = b[1]+2*b[2]+3*b[3]+4*b[4]
+    let dropped = game.FINISH - std.num.min(ticks, game.FINISH)
+    let ok = ticks == game.FINISH && t.checked == game.FINISH+1 && t.overflows == 0 &&
+        t.allocs == 0 && t.bytes == 0 && t.copies == 0
+    if paced {
+        let .Some(work) = stats(mut t.work, 1) else { return false }
+        let .Some(cadence) = stats(mut t.cadence, 2) else { return false }
+        ok = ok && frames == game.FINISH && b[1] == frames && t.work.len() == frames &&
+            t.cadence.len()+1 == frames && work.p99 <= LIMIT_NS
+        std.sys.Stdio.write_out("flight=$pass work samples=${t.work.len()} ${work.line()} missed_deadlines=${t.missed}\n") ?? return false
+        std.sys.Stdio.write_out("flight=$pass present_intervals samples=${t.cadence.len()} ${cadence.line()}\n") ?? return false
+    }
+    let histogram = "0:${b[0]},1:${b[1]},2:${b[2]},3:${b[3]},4:${b[4]}"
+    let counts = "ticks=$ticks presentations=$frames ticks_per_present=$histogram boundaries=${t.checked}"
+    let memory = "heap_allocs=${t.allocs} heap_bytes=${t.bytes} buffer_copies=${t.copies}"
+    std.sys.Stdio.write_out("flight=$pass $counts dropped_ticks=$dropped audio_overflows=${t.overflows} $memory passed=$ok\n") ?? return false
+    ok
+}
