@@ -30,6 +30,10 @@ static Pair pair;
 static int building, completed;
 static uint8_t held[230];
 static uint64_t last, debt;
+static struct {
+    int live, jumps;
+    uint64_t debt;
+} source_clock;
 static const char *save_path, *open_path, *notice;
 static const char *compare_path, *save_source_path;
 static uint64_t expires;
@@ -149,6 +153,15 @@ static int view(void) {
     return yard_view(yard,v,64,tiles,207);
 }
 
+// Called on publication, before view() replaces the previous selection.
+// Further edits and seeks in the trial must leave its source clock alone.
+static void retain_clock(void) {
+    if (v[27]) return;
+    source_clock.live=live;
+    source_clock.jumps=jumps;
+    source_clock.debt=debt;
+}
+
 // Publication is the only point at which a candidate changes the view.
 // A cancelled build leaves the previous run paused, including a live tail.
 static int replacement(int kind, int status) {
@@ -175,11 +188,9 @@ static int replacement(int kind, int status) {
         // the fractional time and queued presses until the load commits.
         if (kind==COMPARING) {
             if (!read_pair(yard,&pair)) return 0;
-            pair.source_live=live;
-            pair.source_jumps=jumps;
-            pair.source_debt=debt;
             inspect=1;
         }
+        if (kind!=STARTUP && kind!=OPENING) retain_clock();
         live=jumps=debt=0;
         if (!view()) return 0;
         // GTRY can publish immediately. A GSCN source must finish its
@@ -202,15 +213,17 @@ static int change(int op, int value) {
         tell("UNAVAILABLE AT THIS TICK");
         return 1;
     }
-    jumps=debt=0;
-    live=playing=op==CONTROL || op==NEW_RUN;
-    if (op==DISCARD && pair.active) {
-        // Do not let motion from B's unfinished scrub seek the restored A.
-        drag=0;
+    if (op==DISCARD) {
+        // A drag on the trial must not seek the restored recording.
+        playing=drag=0;
         pair.active=0;
-        live=pair.source_live;
-        jumps=pair.source_jumps;
-        debt=pair.source_debt;
+        live=source_clock.live;
+        jumps=source_clock.jumps;
+        debt=source_clock.debt;
+    } else {
+        if (op==CONTROL) retain_clock();
+        jumps=debt=0;
+        live=playing=op==CONTROL || op==NEW_RUN;
     }
     notice=NULL;
     return view();
@@ -656,6 +669,31 @@ static int jump_probe(const char *prefix) {
     return 1;
 }
 
+static int trial_clock(void) {
+    for (int manual=0;manual<=1;manual++) {
+        int budget=8, start=manual?0:3;
+        CHECK(press(R) && advance(last+(manual?10:60),&budget) && v[0]==start);
+        CHECK(press(SPACE) && press(P) && live && !playing && jumps==1 && debt==600);
+        if (manual) {
+            CHECK(press(C) && playing && live && v[61] && !debt && !jumps);
+            CHECK(step() && !v[31] && press(SPACE) && press(SPACE) && jumps==2);
+        } else {
+            CHECK(press(RBRACKET) && v[27] && !live && !jumps && !debt);
+            CHECK(press(HOME) && press(RBRACKET) && v[26]==5 && !v[0]);
+            CHECK(send((Event){.mouse={.type=MOUSEDOWN,.button=1,.x=586,.y=508}}) && drag==SCRUB);
+        }
+        CHECK(press(BACKSPACE) && !v[27] && !playing && !drag);
+        CHECK(send((Event){.motion={.type=MOTION,.x=254,.y=508}}));
+        CHECK(send((Event){.mouse={.type=MOUSEUP,.button=1}}));
+        CHECK(v[0]==start && v[24]==start && live && debt==600 && jumps==1);
+        CHECK(press(P) && advance(last+7,&budget) && v[0]==start+1 && v[31]==16);
+        CHECK(!jumps && debt==20 && press(P));
+    }
+    CHECK(press(RBRACKET) && press(K) && !playing && !live && !debt && !jumps);
+    CHECK(press(C) && press(BACKSPACE) && !live && !debt && !jumps);
+    return 1;
+}
+
 static int probe(const char *prefix) {
     CHECK(width==1280 && height==720 && v[24]==91 && v[25]==1286 && !playing);
     CHECK(!save(NULL) && !load(NULL));
@@ -715,6 +753,7 @@ static int probe(const char *prefix) {
     CHECK(step() && v[31]==16 && step() && !v[31]);
     CHECK(press(SPACE) && step() && press(P) && live && !jump_targets());
     CHECK(press(KEY_Q) && !v[27] && live && !playing);
+    CHECK(trial_clock());
     CHECK(press(G) && !playing);
     CHECK(press(RBRACKET) && replay_rates() && press(K));
     CHECK(press(LBRACKET) && v[24]==91 && press(BACKSPACE) && v[2]==3);

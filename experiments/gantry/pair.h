@@ -4,8 +4,6 @@ typedef struct {
     int active, selected;
     int32_t report[12];
     char detail[3][65];
-    int source_live, source_jumps;
-    uint64_t source_debt;
 } Pair;
 
 static int pair_boundary(const Pair *pair, int group) {

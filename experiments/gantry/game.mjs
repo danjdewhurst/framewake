@@ -15,8 +15,8 @@ export async function startGantry(data) {
     const sky = $("sky"), app = $("app"), manual = $("manual")
     const course = await createCourse(data.simulation)
     const scene = await createScene(data.art)
-    const originalClock = timeline(course), comparisonClock = timeline(course), v = course.info
-    let clock = originalClock
+    const v = course.info
+    let clock = timeline(course), spare = timeline(course)
     const rendererFor = () => createRenderer(sky, data.vertex, data.fragment)
     let renderer = rendererFor()
     let live = false, wasLive = false, sample = true, wasSample = true
@@ -259,11 +259,11 @@ export async function startGantry(data) {
         if (activeJump && (op===Op.edit || op===Op.branch)) return editingLocked()
         if (op===Op.edit) {
             if (v[61]) return inform("Keep or discard this branch before editing grace.",true)
-            begin("retry")
+            begin("retry",event)
             prepare(() => course.retry(value))
             return
         }
-        pause()
+        pause(event)
         const trial = v[27]
         if (!course.command(op,value)) {
             inform(trial ? "Keep or discard the trial before that change." : "This change is unavailable here.",true)
@@ -287,28 +287,39 @@ export async function startGantry(data) {
         set("resultB",label(v[60],v[24]))
         differences.show(report,v[49],v[24])
     }
+    function swapClocks() {
+        const previous = clock
+        clock = spare
+        spare = previous
+    }
     function applied(op,trial,event) {
-        clock.stop()
         inform("")
-        if ((op === Op.edit || op === Op.branch) && !trial) {
-            wasLive = live
-            wasSample = sample
-        }
         if (op===Op.discard) {
+            clock.stop()
+            swapClocks()
             // Touch input can keep dragging a range even after disabling it.
             // Detach that gesture before the restored recording takes over.
             const slider = $("seek"), focused = document.activeElement === slider
             slider.replaceWith(slider.cloneNode())
             if (focused) $("seek").focus({preventScroll:true})
-            if (paired) {
-                clock = originalClock
-                showComparison(null)
-            }
+            if (paired) showComparison(null)
             live = wasLive
             sample = wasSample
-        } else if (op===Op.keep && v[62]) {
-            live = false
-        } else if (op!==Op.keep) {
+        } else if (op===Op.keep) {
+            spare.stop()
+            // A kept scene becomes playback. A live GTRY branch can
+            // still resume with its own queued input.
+            if (v[62]) live = false
+            if (!live) clock.stop()
+        } else {
+            // Only the first successful edit takes ownership of a fresh
+            // clock. Seeks and subsequent edits may reset that clock.
+            if (!trial && (op===Op.edit || op===Op.branch)) {
+                wasLive = live
+                wasSample = sample
+                swapClocks()
+            }
+            clock.stop()
             live = op===Op.restart || op===Op.branch
             sample = op===Op.demo
         }
@@ -328,9 +339,9 @@ export async function startGantry(data) {
         }
         update()
     }
-    function changeRule(delta) {
+    function changeRule(delta,event) {
         const value = v[26]+delta
-        if (value>=0 && value<=8) edit(Op.edit,value)
+        if (value>=0 && value<=8) edit(Op.edit,value,event)
     }
     function editingLocked() {
         inform(paired ? "Go back to A before editing." : "Keep or discard this trial before editing again.")
@@ -427,9 +438,9 @@ export async function startGantry(data) {
     $("demo").onclick = () => edit(Op.demo,3)
     $("branch").onclick = e => edit(Op.branch, 0, e)
     $("discard").onclick = () => edit(Op.discard)
-    $("keep").onclick = () => edit(Op.keep)
-    $("more").onclick = () => changeRule(1)
-    $("less").onclick = () => changeRule(-1)
+    $("keep").onclick = e => edit(Op.keep,0,e)
+    $("more").onclick = e => changeRule(1,e)
+    $("less").onclick = e => changeRule(-1,e)
     function bindSelection(id, action) {
         const button = $(id)
         const changed = () => inform("Selection changed. Choose the action again.")
@@ -488,12 +499,12 @@ export async function startGantry(data) {
     }
     // Keep the previous clock paused until Blood publishes a replacement.
     // Each file read owns one ticket. A cancelled read may resolve much later.
-    function begin(action) {
+    function begin(action,event) {
         const ticket = {action, trial:v[27], started:false}
         pending = ticket
         app.inert = true
         inform("")
-        pause()
+        pause(event)
         if (action==="open" || action==="compare") {
             // A file picker can return a slow, remote-backed file. Offer
             // touch cancellation even before there are bytes to replay.
@@ -558,9 +569,6 @@ export async function startGantry(data) {
                 "Invalid or unsupported recording. Current run unchanged.",true)
         } else if (action!=="open") {
             if (action!=="retry") $("inspect").scrollTop = 0
-            // A paused live run can still own elapsed time and queued
-            // presses. Play or seek B without resetting that clock.
-            if (action==="compare") clock = comparisonClock
             return applied(Op.edit,trial)
         } else {
             clock.stop()
