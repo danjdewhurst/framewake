@@ -6,6 +6,28 @@ pub struct SceneComparison {
     pub colliders: framewake.ReplayReport<u32>
 }
 
+/// Input indices start at zero. The two byte values are from the first
+/// different input, even when both combinations gave the same motion.
+@derive(Copy, Eq)
+pub struct ControlDifferences {
+    pub first: u64
+    pub last: u64
+    pub count: u64
+    pub left: u8
+    pub right: u8
+}
+
+/// Both recordings run on this build. In each ObservationChange, recorded
+/// is the left value and current is the right value. Unused controls follow
+/// a terminal step. Unpaired steps are counted separately in comparison.
+pub struct SceneExplanation {
+    pub comparison: SceneComparison
+    pub first: ObservationChanges
+    pub controls: Option<ControlDifferences>
+    pub unused_left: u64
+    pub unused_right: u64
+}
+
 // Rebuild gameplay only. The temporary stages never export recording keys.
 priv fn replay_input(r: SceneRun, mut stage: Stage, mut pos: u64) -> Option<controller3d.Trace> {
     let t = stage.sim.tick
@@ -46,28 +68,64 @@ priv fn changed(different: bool) -> Option<u32> {
 /// Compare every shared boundary independently of the two paused cursors.
 /// Boundary zero has no incoming trace. Edits for input t appear at t+1.
 pub fn SceneRun.compare(a: SceneRun, b: SceneRun, mut ids: SceneIds) -> Option<SceneComparison> {
+    let detail = a.explain(b, mut ids)?
+    .Some(move detail.comparison)
+}
+
+/// Explain different controls, edits or rules without moving either cursor.
+/// Only inputs strictly before comparison.actor.compared_through ran on both sides.
+pub fn SceneRun.explain(a: SceneRun, b: SceneRun, mut ids: SceneIds) -> Option<SceneExplanation> {
     let left = Stage.new(ids.issue()?)?
     let right = Stage.new(ids.issue()?)?
     compare_stages(a, b, mut left, mut right)
 }
 
+priv fn note_control(mut changes: Option<ControlDifferences>, at: u64, left: u8, right: u8) {
+    if left == right { return }
+    if changes is .Some(prior) {
+        let next = prior
+        next.last = at
+        next.count += 1
+        changes = .Some(next)
+    } else {
+        changes = .Some(ControlDifferences { first: at, last: at, count: 1, left, right })
+    }
+}
+
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
-priv fn compare_stages(a: SceneRun, b: SceneRun, mut left: Stage, mut right: Stage) -> Option<SceneComparison> {
+priv fn compare_stages(a: SceneRun, b: SceneRun, mut left: Stage, mut right: Stage) -> Option<SceneExplanation> {
     let actor = framewake.ReplayComparison.new<u32>(a.end(), b.end())?
     let trace = actor
     let colliders = actor
     let i = 0u64
     let j = 0u64
+    let first = ObservationChanges {}
+    let controls: Option<ControlDifferences> = .None
     for t in 0u64..actor.common_through()+1 {
-        let different = false
+        let x: Option<controller3d.Trace> = .None
+        let y: Option<controller3d.Trace> = .None
         if t != 0 {
-            let x = replay_input(a, mut left, mut i)?
-            let y = replay_input(b, mut right, mut j)?
-            different = x != y
+            note_control(mut controls, t-1, a.recipe.controls[t-1], b.recipe.controls[t-1])
+            x = .Some(replay_input(a, mut left, mut i)?)
+            y = .Some(replay_input(b, mut right, mut j)?)
         }
-        if !actor.observe(t, changed(left.sim != right.sim)) ||
-            !trace.observe(t, changed(different)) ||
-            !colliders.observe(t, collider_difference(left, right)) { return .None }
+        let courier = left.sim != right.sim
+        let incoming = x != y
+        let body = collider_difference(left, right)
+        if !actor.observe(t, changed(courier)) || !trace.observe(t, changed(incoming)) ||
+            !colliders.observe(t, body) { return .None }
+        // Materialize field values on at most three boundaries per comparison.
+        if (courier && first.courier is .None) || (incoming && first.trace is .None) ||
+            (body is .Some(_) && first.collider is .None) {
+            let l = [0u32; 602]
+            let r = [0u32; 602]
+            if !observed(left, x, mut l) || !observed(right, y, mut r) { return .None }
+            note_changes(mut first, t, l, r, courier, incoming, body)
+        }
     }
-    .Some(SceneComparison { actor: actor.report()?, trace: trace.report()?, colliders: colliders.report()? })
+    .Some(SceneExplanation {
+        comparison: SceneComparison { actor: actor.report()?, trace: trace.report()?, colliders: colliders.report()? }
+        first: move first, controls
+        unused_left: a.length() - a.end(), unused_right: b.length() - b.end()
+    })
 }
