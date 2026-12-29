@@ -142,8 +142,11 @@ other threads and driver work separately when measured.
   follows the press at tick 51 on seed 42. The courier walks off on tick
   46. The original loses grace at tick 50 and the press expires at tick 55.
   With five grace ticks the same press launches and the courier lands at
-  boundary 69. Selection recovery, failed edits and unknown intervals
-  still need an end-to-end check.
+  boundary 69. The [native and Wasm checks](../windpost/web/README.md#verify)
+  compare both reports, reject invalid grace and recover the original
+  route, selected pose and future through the fall. A shorter trial
+  leaves boundaries 52 through 60 unknown. Check the same steps through
+  the browser controls on the release candidate.
 - [Movement](movement.md), [replay](replay.md) and the
   [game generator tests](../scaffold/test.py) cover parts of the contract.
   The [engine benchmark](../bench/main.blood) measures movement. It excludes

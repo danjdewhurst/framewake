@@ -224,6 +224,26 @@ test "explain copies only a complete report from the selected run and tape" {
     assert finish(id, false) && explain(id, 2, 51, mut out) == -1
 }
 
+test "jump reports use only played presses and never copy a partial result" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let out = Vec.filled(512, 99u8)
+    let .Some(map) = windpost.generate(42) else { assert false; return }
+    let .Some(run) = windpost.Run.replay(move map, windpost.demo()) else { assert false; return }
+    let .Some(a) = run.jump_attempt(51) else { assert false; return }
+    let text = a.report()
+    let expected: [u8] = text
+    assert jump(0, 0, 51, mut out) == -1 && jump(id, 3, 51, mut out) == -1
+    assert jump(id, 1, 50, mut out) == -1 && jump(id, 0, 131, mut out) == -1
+    assert jump(id, 1, std.u32.MAX, mut out) == -1 && jump(id, 2, 51, mut out) == -1
+    assert jump(id, 0, 51, mut out[..expected.len-1]) == -1 && out == Vec.filled(512, 99u8)
+    assert jump(id, 0, 51, mut out[..expected.len]) == expected.len.to_i32()
+    assert out[..expected.len] == expected && out[expected.len] == 99
+    assert take(id, 51) && jump(id, 2, 51, mut out) == -1
+    assert sample(id, 6) && step(id) && jump(id, 2, 51, mut out) > 0
+    assert finish(id, false) && jump(id, 2, 51, mut out) == -1
+}
+
 test "session assets fit the frame buffer and failed reads leave it intact" {
     let id = new()
     defer std.hot.box_drop<Session>(id)

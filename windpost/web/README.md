@@ -202,13 +202,17 @@ import {createWorkshop} from "./windpost/web/engine.mjs"
 const w = await createWorkshop(readFileSync("target/windpost.wasm"))
 if (!w.retune({...w.rules(1), grace: 5})) throw Error("Invalid movement")
 console.log(w.explain(0, 51).jump, w.explain(1, 51).jump)
+console.log(w.jump(0, 51).resolved_tick, w.jump(1, 51).landing_boundary)
 console.log(w.state(0, 0).end, w.state(1, 0).end)
 JS
 ```
 
-The default route prints `none press` and `60 583`. Read side 0 for
+The default route prints `none press`, `55 69` and `60 583`. Read side 0 for
 Original, 1 for Trial and 2 for an active take. `explain` requires a
 played tick. A final boundary or an unused input raises a `RangeError`.
+`jump` requires a played jump press. It uses the same
+[report as the command line](../route.md). Here the failed press expires
+at tick 55. The trial lands at boundary 69.
 
 `route(side)` returns a copy of the [route bytes](../route.md).
 `openRoute(bytes)` starts both sides from the same route and clears
