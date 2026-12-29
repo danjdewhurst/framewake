@@ -267,6 +267,50 @@ deck, a position outside the controller grid or an overlap with the
 courier. Like a hold, a shift takes two edit slots. The whole trial
 must replay successfully before the tool writes any bytes.
 
+## Explain two recordings
+
+Use a [source build](#gantry-in-a-terminal) for `--explain`. The 0.6.0
+download includes the two sample recordings and `--compare`. To recreate
+the example from source, start with `moved.gscn` from the previous section.
+Use new filenames to try two 18-step approaches to the same deck.
+
+```sh
+set -C
+{
+    printf '\001\001\001\001\021'
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do printf '\001'; done
+} > press.bin
+for i in 1 2 3; do printf '\001\001\001\001\001\001'; done > walk.bin
+./yardcli --drive moved.gscn 32 press.bin > jump-end.gscn
+./yardcli --drive moved.gscn 32 walk.bin > walk-end.gscn
+./yardcli --explain jump-end.gscn walk-end.gscn
+```
+
+Both couriers land on deck 2 at 50. The comparison shows a difference
+in courier state at 37–39 and in the incoming trace at 37–40. The last
+lines identify the input and the first changed values.
+
+```text
+Shared inputs=50, unused controls on left=0, right=0.
+Control differences=1, first=36 (left=17, right=1), last=36.
+Courier first change at boundary 37, field=pending, left=3, right=0.
+Trace first change at boundary 37, field=input.jump, left=1, right=0.
+```
+
+The fifth new input moves forward and presses jump (17) on the left.
+On the right it only moves forward (1). The press enters the buffer
+for three ticks. No jump launches.
+
+Try `./yardcli --explain failed.gtry moved.gscn` to see a different
+kind of change. Deck 2 moves at 33. The courier's feet first differ at
+50. Only 91 inputs ran on both sides. The original stores another 1,195
+unused controls. The delivery runs those steps without a partner.
+
+The command accepts any two valid GTRY or GSCN recordings on this
+build. It compares [the shared interval](../SCENE.md#compare-two-attempts).
+To investigate an older build, save its [observations](../OBSERVATIONS.md)
+before changing the code.
+
 ## Using a stage in Blood
 
 - Use `gantry.Stage.new(run)` for the route and `stage.fork(next_run)`

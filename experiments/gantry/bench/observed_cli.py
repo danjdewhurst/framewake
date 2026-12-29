@@ -75,6 +75,16 @@ def check(directory, tmp):
                 expected = output if source == current else output + detail.encode()
                 assert run(explain, observed, current) == expected
 
+    # A changed edit list is legal only when both sides run on this build.
+    moved = save("moved.gscn", run("--edit", fall, "32", "shift-cm", "2", "-150", "-50", "0"))
+    reject_pair(tmp / "fall.gobs", moved)
+    run("--explain", tmp / "fall.gobs", moved, reject=True)
+    assert run("--explain", fall, moved) == run("--compare", fall, moved) + (
+        b"Shared inputs=91, unused controls on left=1195, right=0.\nControls matched.\n"
+        b"Courier first change at boundary 50, field=bounds.lo.y, left=-29340, right=-28800.\n"
+        b"Trace first change at boundary 50, field=motion.bounds.lo.y, left=-29340, right=-28800.\n"
+        b"Collider 2 first change at boundary 33, field=bounds.lo.x, left=194400, right=140400.\n")
+
     # Replace a word that is already present in the spawn delta. Use no
     # inputs so that no incoming trace refers to a changed collider ID.
     recipe = save("spawn.gscn", seal(held.read_bytes()[:16] + pack("<III", 0, 3, 0)))

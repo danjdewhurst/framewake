@@ -222,7 +222,9 @@ and choose new file names.
 
 On the web choose **Open** and select `catch.gscn`. The new landing
 lets the courier collect every cell and reach the exit at 1,286.
-See [how to compare the two recordings](headless/README.md#move-a-landing-deck).
+The [terminal comparison](headless/README.md#explain-two-recordings)
+shows which bounds changed and how two different control sequences
+can lead to the same landing.
 
 [Before at 50](samples/landing-before.png) · [After at 50](samples/landing-after.png)
 
