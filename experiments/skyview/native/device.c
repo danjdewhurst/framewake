@@ -5,7 +5,8 @@
 #include "sky_assets.h"
 
 // Additional SDL2 runtime ABI fields omitted by Gantry.
-enum { HIDDEN=8, WINDOW_MINIMIZED=7, CLOSE_REQUEST=14, TEXTEDITING_EXT=0x305,
+enum { HIDDEN=8, WINDOW_MINIMIZED=7, WINDOW_MAXIMIZED=8, WINDOW_RESTORED=9,
+       CLOSE_REQUEST=14, TEXTEDITING_EXT=0x305,
        DROPFILE=0x1000, DROPTEXT=0x1001 };
 void SDL_free(void *);
 typedef struct { U type, time, id; char *text; int start, length; } EditingExt;
@@ -15,6 +16,7 @@ _Static_assert(offsetof(EditingExt,text)==16 && offsetof(Key,mod)==24, "unexpect
 static void *window, *context;
 static SceneGL scene;
 static int initialized;
+static int points_w, points_h, pixels_w, pixels_h;
 
 void skydev_close(void) {
     if (!initialized) return;
@@ -48,6 +50,8 @@ int skydev_open(int hidden) {
     context=SDL_GL_CreateContext(window);
     if (!context || !supported() || !scene_start(&scene,sky_vert,sky_frag) || !create_hud()) goto fail;
     SDL_GL_SetSwapInterval(1);
+    SDL_GetWindowSize(window,&points_w,&points_h);
+    SDL_GL_GetDrawableSize(window,&pixels_w,&pixels_h);
     return 1;
 fail:
     fprintf(stderr,"Skyview device failed. SDL: %s\n",SDL_GetError());
@@ -71,12 +75,11 @@ int skydev_size(int *out) {
 }
 
 static int pointer_event(int *out, int x, int y) {
-    int w,h, pixels[2];
-    if (!skydev_size(pixels)) return 0;
-    SDL_GetWindowSize(window,&w,&h);
-    if (w<=0 || h<=0) return 0;
-    out[0]=(int64_t)x*pixels[0]/w;
-    out[1]=(int64_t)y*pixels[1]/h;
+    // Match the layout the user clicked even when a later event has
+    // already changed the window size or minimized the drawable.
+    if (points_w<=0 || points_h<=0 || pixels_w<=0 || pixels_h<=0) return 0;
+    out[0]=(int64_t)x*pixels_w/points_w;
+    out[1]=(int64_t)y*pixels_h/points_h;
     return 1;
 }
 
@@ -89,7 +92,9 @@ int skydev_event(int *out, uint32_t *stamp) {
         case QUIT: return 1;
         case WINDOW:
             if (e->window.event==CLOSE_REQUEST) return 1;
-            if (e->window.event==FOCUS_LOST || e->window.event==WINDOW_MINIMIZED) return 2;
+            if (e->window.event==FOCUS_LOST) return 2;
+            if (e->window.event==WINDOW_MINIMIZED) return 9;
+            if (e->window.event==WINDOW_MAXIMIZED || e->window.event==WINDOW_RESTORED) return 10;
             return 8;
         case KEYDOWN: case KEYUP:
             out[0]=e->key.scan;
@@ -140,6 +145,9 @@ int skydev_present(int scale) {
     if (scale<=0 || !skydev_size(size)) return 0;
     glViewport(0,0,size[0],size[1]);
     if (!draw_hud(size[0],size[1],scale)) return 0;
+    SDL_GetWindowSize(window,&points_w,&points_h);
+    pixels_w=size[0];
+    pixels_h=size[1];
     SDL_GL_SwapWindow(window);
     return 1;
 }

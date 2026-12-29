@@ -12,11 +12,11 @@ fn App.event(mut a: App, kind: i32, data: [i32], l: Layout, elapsed: u64) {
        ((kind == 3 && data[0] == 19) ||
         (kind == 5 && l.box(.Play).has(data[0]/l.scale,data[1]/l.scale))) { return }
     match kind {
-        2 => a.pause(),
+        2 | 9 => a.pause(),
         3 => a.key(data[0],if data[1] != 0 { .Repeat } else { .Down },data[2]),
         4 => a.key(data[0],.Up,data[2]),
         5 | 6 | 7 => a.pointer(l,kind,data[0],data[1]),
-        8 => { a.dirty = true; a.drag = 0 },
+        8 | 10 => { a.dirty = true; a.drag = 0 },
         _ => {}
     }
 }
@@ -36,6 +36,8 @@ priv fn interactive(mut a: App, mut frame: [f32]) -> bool needs { Device } {
     let data = [0i32;4]
     let stamp = [0u32;1]
     let pixels = [0i32;4]
+    let shown = layout(1280,800)
+    let minimized = false
     let previous = Device.now()
     let pending = 0u32
     loop {
@@ -44,26 +46,31 @@ priv fn interactive(mut a: App, mut frame: [f32]) -> bool needs { Device } {
         let elapsed = (now-previous)*1000000
         previous = now
         if kind == 1 { return true }
-        let visible = Device.size(mut pixels) != 0 && pixels[0] >= 400 && pixels[1] >= 260
-        if !visible {
-            a.advance(elapsed)
-            if a.player().running() || a.drag != 0 { a.pause() }
-            a.dirty = true
-            if kind == 0 { Device.sleep(16) }
-            continue
-        }
-        let l = layout(pixels[0],pixels[1])
-        a.event(kind,data,l,elapsed)
+        // A later minimize can already be visible in SDL's window flags.
+        // Apply earlier controls before pausing at the minimize timestamp.
+        if kind == 10 { minimized = false }
+        if !minimized { a.event(kind,data,shown,elapsed) }
+        if kind == 9 { minimized = true }
         // A continuous stream of pointer motion must not starve drawing.
         pending += 1
         if kind != 0 && pending < 64 { continue }
         pending = 0
+        if minimized || Device.size(mut pixels) == 0 || pixels[0] < 400 || pixels[1] < 260 {
+            a.dirty = true
+            if kind == 0 {
+                if a.player().running() || a.drag != 0 { a.pause() }
+                Device.sleep(16)
+            }
+            continue
+        }
         if a.dirty {
+            let l = layout(pixels[0],pixels[1])
             if !a.draw(l,mut frame) {
                 let changed = [0i32;4]
                 if Device.size(mut changed) == 0 || changed != pixels { continue }
                 return false
             }
+            shown = l
             a.dirty = false
         } else if kind == 0 { Device.sleep(if a.player().running() { 1 } else { 8 }) }
     }
