@@ -382,7 +382,7 @@ static int interactive(void) {
 int main(int argc, char **argv) {
     int test=argc==4 && !strcmp(argv[1],"--test");
     if (!test && (argc>3 || (argc>=2 && !strncmp(argv[1],"--",2)))) {
-        fprintf(stderr,"Usage: jumpview [ORIGINAL.pack [REVISION.pack]] | FILE.fjmp | --test trial.pack NEW_DIR\n");
+        fprintf(stderr,"Usage: jumpview [ORIGINAL.pack [REVISION.pack]] | FILE.fjmp | --test (trial.pack | FILE.fjmp) NEW_DIR\n");
         return 2;
     }
     int ok=0;
@@ -401,19 +401,25 @@ int main(int argc, char **argv) {
     glUniform1i(sampler,0);
     if (glGetError()) goto end;
     memcpy(camera,home,sizeof camera);
-    int opening=!test && argc==2 && is_study(argv[1]);
-    if (test || argc==1) {
+    const char *study_path=test?argv[2]:argc==2?argv[1]:NULL;
+    int opening=study_path && is_study(study_path);
+    if (opening) {
+        if (!load(study_path)) {
+            fprintf(stderr,"Cannot open or validate jump study\n");
+            goto end;
+        }
+    } else if (test || argc==1) {
         if (!install(original_words,LEN(original_words),"ORIGINAL") ||
             !install(trial_words,LEN(trial_words),"RAISED")) goto end;
     } else if ((argc==3 && (is_study(argv[1]) || is_study(argv[2]))) ||
                !load(argv[1]) || (argc==3 && !load(argv[2]))) {
-        fprintf(stderr,"Cannot open or validate jump pack or study\n");
+        fprintf(stderr,"Cannot open or validate jump pack\n");
         goto end;
     }
     if (!opening && first()>=0) seek(first());
     if (test) {
         char *path=realpath(argv[2],NULL);
-        ok=path && !mkdir(argv[3],0700) && !chdir(argv[3]) && probe(path);
+        ok=path && !mkdir(argv[3],0700) && !chdir(argv[3]) && (opening?probe_study():probe(path));
         free(path);
     } else ok=interactive();
 end:

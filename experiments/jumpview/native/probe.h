@@ -34,6 +34,18 @@ static int capture(const char *path, int w, int h) {
     return !fclose(file) && ok;
 }
 
+// Enter through the normal startup path before the first render. A misplaced
+// seek to the first difference would change the saved selection.
+static int probe_study(void) {
+    CHECK(!playing && capture("opened.ppm",WIDTH,HEIGHT));
+    CHECK(key(S) && notice && !strcmp(notice,"SAVED JUMP.FJMP"));
+    if (parked.id) {
+        int undo=parked_at;
+        CHECK(key(J) && !parked.id && at==undo && capture("undo.ppm",WIDTH,HEIGHT));
+    }
+    return 1;
+}
+
 static int timing_probe(const char *path) {
     Pane a=source,b=trial;
     CHECK(key(SPACE) && playing && key(J) && !playing && !notice && at==59);

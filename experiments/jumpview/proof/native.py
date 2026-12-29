@@ -31,7 +31,7 @@ def test(root, scratch):
                                 capture_output=True, text=True)
         assert result.returncode == (1 if reject else 0), (args, result.stderr)
         if reject and args[0] != "--test":
-            assert "Cannot open or validate jump pack" in result.stderr
+            assert "Cannot open or validate jump" in result.stderr
         return result.stdout
 
     probe = ("--test", root/"trial.pack", "proof")
@@ -58,6 +58,11 @@ def test(root, scratch):
                                          "trial.pack", "--later"], cwd=root, timeout=10)
     # The host chose its own undo boundary and view. All packs and histories must match.
     assert study.read_bytes()[36:-4] == reference[36:-4]
+    launch("--test", study, "reopened")
+    reopened = scratch/"reopened"
+    assert (reopened/"jump.fjmp").read_bytes() == study.read_bytes()
+    assert scene_colours(reopened/"opened.ppm")[0] == 2
+    assert min(scene_colours(reopened/"undo.ppm")) > 10
     for view in ("large", "small", "later", "small-later"):
         assert min(scene_colours(out/f"{view}.ppm")) > 100
     for view in ("trace", "small-trace"):
