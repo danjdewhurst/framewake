@@ -19,7 +19,10 @@ priv fn motion_words(m: Motion, mut out: [u32]) {
     for i in 0u64..4 { out[15+i] = m.triggers[i] }
 }
 
-priv fn write_trace(row: Trace, mut out: [u32]) {
+/// Write exactly 71 words in the controller's comparison order.
+/// An output of any other size stays untouched.
+pub fn Trace.save(row: Trace, mut out: [u32]) -> bool {
+    if out.len() != WIDTH { return false }
     let _ = row.before.save(mut out[..14])
     out[14] = row.input.x.to_u32()
     out[15] = row.input.z.to_u32()
@@ -41,6 +44,7 @@ priv fn write_trace(row: Trace, mut out: [u32]) {
     out[68] = row.rules.buffer
     out[69] = row.rules.filter.layer
     out[70] = row.rules.filter.mask
+    true
 }
 
 @export("gantry_trace")
@@ -88,7 +92,7 @@ pub fn run_trace(kind: i32, hz: u32, reverse: bool, mut out: [u32]) -> bool {
                 state = saved
             }
             let .Some(row) = tick(state, sample.rules, sample.input, scene) else { return false }
-            write_trace(row, mut out[t*WIDTH..(t+1)*WIDTH])
+            if !row.save(mut out[t*WIDTH..(t+1)*WIDTH]) { return false }
             state = row.next
             t += 1
         }

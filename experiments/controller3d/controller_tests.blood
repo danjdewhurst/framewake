@@ -235,3 +235,12 @@ test "zero grace records departure and an expired press cannot fire on landing" 
     }
     assert state == spawn(8)
 }
+
+test "saved trace requires a full row and leaves a rejected buffer untouched" {
+    let .Some(row) = tick(spawn(0), Rules { grace: 7 }, Input { jump: true }, [floor()]) else { assert false }
+    let words = [991u32; 72]
+    assert !row.save(mut words[..70]) && !row.save(mut words)
+    assert words == [991u32; 72]
+    assert row.save(mut words[..71])
+    assert words[16] == 1 && words[17] == 40 && words[67] == 7 && words[71] == 991
+}
