@@ -13,7 +13,7 @@ static Layout layout(int width, int height) {
 static const char *const result[] = {"PLAYABLE","FELL","VENT HIT","DELIVERED"};
 static const char *const jump[] = {"NONE","LAUNCHED","BUFFER USED","REJECTED"};
 
-static void inspector(int x, int y, const int *v, int can_hold) {
+static void inspector(int x, int y, const int *v, int can_hold, int comparing) {
     rect(x,y,172,181,NAVY);
     rect(x,y,2,181,TEAL);
     x+=9;
@@ -46,6 +46,12 @@ static void inspector(int x, int y, const int *v, int can_hold) {
     label(x,y+102,IVORY,"M/S  %6.2f %6.2f %5.2f",v[45]/36000.,v[46]/36000.,v[47]/36000.);
     label(x,y+113,SOFT,"HITS %02d/%02d  %02d/%02d %02d/%02d",v[53],v[54],v[55],v[56],v[57],v[58]);
     rect(x,y+125,154,1,LINE);
+    if (comparing) {
+        label(x,y+131,TEAL,"A ORIGINAL %-9s %05d",result[v[59]],v[49]);
+        label(x,y+142,LEMON,"B VISIBLE  %-9s %05d",result[v[60]],v[24]);
+        label(x,y+153,SOFT,"GRACE      A %d       B %d",v[50],v[26]);
+        return;
+    }
     label(x,y+131,TEAL,"BASE %d  %-9s %05d",v[50],result[v[59]],v[49]);
     if (v[27]) {
         label(x,y+142,LEMON,"TEST %d  %-9s %05d",v[26],result[v[60]],v[24]);
@@ -56,6 +62,55 @@ static void inspector(int x, int y, const int *v, int can_hold) {
         if (v[29]>=0) label(x,y+153,CORAL,"J REJECTED JUMP    %05d",v[29]);
         else label(x,y+153,IVORY,"NO REJECTED JUMP");
     }
+}
+
+static void pair_panel(const Pair *pair, const int *v) {
+    static const char *const groups[]={"INPUT","COURIER","TRACE","COLLIDER"};
+    const int32_t *r=pair->report;
+    rect(10,39,172,181,NAVY);
+    rect(10,39,2,181,LEMON);
+    label(19,45,LEMON,"SHARED INPUTS       %05d",r[0]);
+    rect(19,56,154,1,LINE);
+    label(19,61,SOFT,"FIRST CHANGE");
+    label(129,61,SOFT,"A > B");
+    for (int i=0;i<4;i++) {
+        int y=75+i*14, selected=pair->selected==i;
+        int at=i?pair_boundary(pair,i):r[3];
+        U ink=selected?DARK:at<0?SOFT:IVORY;
+        if (selected) rect(17,y-3,158,13,LEMON);
+        label(20,y,ink,"%d %s",i+1,groups[i]);
+        if (at<0) label(90,y,ink,"NONE");
+        else {
+            label(90,y,ink,"%05d",at);
+            if (!i) label(129,y,ink,"%02d > %02d",r[6],r[7]);
+            if (i==3) label(129,y,ink,"ID %02d",r[11]);
+        }
+    }
+    rect(19,131,154,1,LINE);
+    int group=pair->selected, at=pair_boundary(pair,group);
+    if (at<0) {
+        label(19,137,IVORY,"NO %s CHANGE",groups[group]);
+        label(19,148,SOFT,"IN THE SHARED INTERVAL");
+    } else if (!group) {
+        label(19,137,IVORY,"%05d CHANGED / LAST %05d",r[5],r[4]);
+        label(19,148,SOFT,"SEE BOUNDARY %05d",at);
+    } else {
+        const char *field=pair->detail[group-1];
+        const char *values=strchr(field,' ');
+        if (values) {
+            label(19,137,IVORY,"%.*s",(int)(values-field),field);
+            label(19,148,TEAL,"%s",values+1);
+        } else label(19,137,SOFT,"FIELD UNAVAILABLE");
+    }
+    rect(19,160,154,1,LINE);
+    label(19,166,SOFT,"TAILS");
+    label(90,166,TEAL,"A");
+    label(138,166,LEMON,"B");
+    label(19,178,IVORY,"UNMATCHED");
+    label(90,178,IVORY,"%05d   %05d",v[49]-r[0],v[24]-r[0]);
+    label(19,190,IVORY,"UNUSED");
+    label(90,190,IVORY,"%05d   %05d",r[1],r[2]);
+    label(19,206,SOFT,"1 INDEX / 2-4 BOUNDARIES");
 }
 
 static int mark(Layout s, int at, int end) {
@@ -88,7 +143,8 @@ static void move_panel(const DeckForm *form, int at) {
     label(147,160,SOFT,"ESC CANCEL");
 }
 
-static void transport(Layout s, const int *v, int playing, const char *job, int completed, int editing) {
+static void transport(Layout s, const int *v, int playing, const char *job, int completed, int editing,
+                      int comparing, const char *notice) {
     int y=s.base, end=v[24], at=mark(s,v[0],end);
     rect(0,y,s.w,s.h-y+1,DARK);
     rect(0,y,s.w,1,TEAL);
@@ -117,6 +173,12 @@ static void transport(Layout s, const int *v, int playing, const char *job, int 
         label(18,y+36,IVORY,"ESC CANCEL   SHOWING PREVIOUS SELECTION");
         return;
     }
+    if (comparing) {
+        label(18,y+24,TEAL,"P PLAY/PAUSE   {} STEP   1-4 FIRST CHANGE   I INSPECT   HOME/END SEEK");
+        label(18,y+36,IVORY,"F5 SAVE B VISIBLE   F6 SAVE A ORIGINAL   BACKSPACE RETURN TO A");
+        if (notice) label(18,y+47,LEMON,"%s",notice);
+        return;
+    }
     label(18,y+24,TEAL,"P PLAY/PAUSE   {} STEP   L SUPPORT   J MISS   F DIFF   I INSPECT");
     label(18,y+36,IVORY,v[27]?"K KEEP   BACKSPACE DISCARD   HOME/END SEEK   F5 SAVE":
         "R NEW RUN   C TAKE CONTROL   G DEMO   HOME/END SEEK   F5 SAVE   F9 OPEN");
@@ -125,14 +187,14 @@ static void transport(Layout s, const int *v, int playing, const char *job, int 
 static int hud(int width, int height, const int *v, int playing, int live,
                int inspect, const char *notice, const char *job, int completed,
                int can_hold, const uint32_t *hold, uint32_t targets, const uint32_t *moved,
-               int can_move, const DeckForm *form, const int32_t *shift) {
+               int can_move, const DeckForm *form, const int32_t *shift, const Pair *pair) {
     Layout s=layout(width,height);
     used=0;
     rect(10,10,205,25,NAVY);
     for (int i=0;i<3;i++) rect(17+i*4,17,3,11-i*3,LEMON);
     label(35,19,IVORY,"GANTRY");
     rect(78,16,1,13,LINE);
-    label(87,19,v[27]?LEMON:TEAL,"%s",v[27]?"TRIAL":live?"LIVE":"ORIGINAL");
+    label(87,19,v[27]?LEMON:TEAL,"%s",pair?"COMPARE":v[27]?"TRIAL":live?"LIVE":"ORIGINAL");
     label(144,19,v[2]==1||v[2]==2?CORAL:IVORY,"%s",
           v[2]?result[v[2]]:playing?live?"RECORDING":"REPLAY":"PAUSED");
     rect(s.w-154,10,144,25,NAVY);
@@ -145,8 +207,9 @@ static int hud(int width, int height, const int *v, int playing, int live,
         if (on) { rect(x+2,20,5,7,LEMON); cells++; }
     }
     label(s.w-75,19,LEMON,"CELLS %d/5",cells);
-    if (inspect) inspector(s.w-182,39,v,can_hold && !form->mask);
-    if (form->mask) {
+    if (inspect) inspector(s.w-182,39,v,can_hold && !form->mask,pair!=NULL);
+    if (pair) pair_panel(pair,v);
+    else if (form->mask) {
         move_panel(form,v[0]);
     } else {
         rect(10,39,205,18,NAVY);
@@ -184,17 +247,17 @@ static int hud(int width, int height, const int *v, int playing, int live,
             label(17,y+6,LEMON,"%s",notice);
         }
     }
-    if (v[62]) {
+    if (!pair && v[62]) {
         int y=s.base-(v[61]?50:28);
         rect(10,y,145,18,NAVY);
         label(17,y+6,TEAL,"GSCN SCENE / %02d BODIES",v[63]);
     }
-    if (!form->mask && !job && (!v[62] || v[61])) {
+    if (!pair && !form->mask && !job && (!v[62] || v[61])) {
         rect(10,s.base-28,s.w>=560?218:176,18,NAVY);
         label(17,s.base-22,IVORY,s.w>=560?"WASD MOVE   SHIFT RUN   SPACE JUMP":
           "WASD  SHIFT RUN  SPACE JUMP");
     }
-    transport(s,v,playing,job,completed,form->mask!=0);
+    transport(s,v,playing,job,completed,form->mask!=0,pair!=NULL,notice);
     if (!job && s.w>=560) {
         rect(s.w-99,s.base+23,1,21,LINE);
         label(s.w-85,s.base+24,SOFT,"DRAG ORBIT");
