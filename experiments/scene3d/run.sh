@@ -18,7 +18,7 @@ trap 'rm -rf "$work"' EXIT
 run() { timeout 120 "${queue[@]}" "$@"; }
 here=$PWD
 node --check wasm.mjs
-BLOOD_WASM_LD=$(command -v wasm-ld)
+BLOOD_WASM_LD="${BLOOD_WASM_LD:-$(command -v wasm-ld)}"
 export BLOOD_WASM_LD
 # Only this comparison build includes the visual hierarchy and host exports.
 mkdir "$work/src"

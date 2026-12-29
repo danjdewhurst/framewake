@@ -11,7 +11,7 @@ if command -v aiq >/dev/null; then queue=(aiq run --); fi
 mkdir -p "$HOME/.cache"
 work=$(mktemp -d "$HOME/.cache/controller3d.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-BLOOD_WASM_LD=$(command -v wasm-ld)
+BLOOD_WASM_LD="${BLOOD_WASM_LD:-$(command -v wasm-ld)}"
 export BLOOD_WASM_LD
 # Only the comparison build needs the probe exports and the test courses.
 mkdir "$work/src"

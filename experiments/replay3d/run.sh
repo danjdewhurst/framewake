@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 here=$PWD
 export BLOOD_OFFLINE=1 BLOOD_THREADS=2 BLOOD_JOBS=2
-BLOOD_WASM_LD=$(command -v wasm-ld)
+BLOOD_WASM_LD="${BLOOD_WASM_LD:-$(command -v wasm-ld)}"
 export BLOOD_WASM_LD
 [[ "$(blood --version)" == 'blood 0.0.25 '* ]]
 queue=()
