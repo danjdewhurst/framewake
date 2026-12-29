@@ -1,0 +1,131 @@
+namespace deckjump
+
+// Two maximum FWA1 packs and three dense 180-tick GOBS histories fit in 2 MiB.
+pub const STUDY_LIMIT: u64 = 2097152
+
+@derive(Copy)
+pub struct StudyPose {
+    pub at: u32
+    pub undo: u32 = 0
+    pub later: bool = false
+    pub flags: u32 = 0
+    pub yaw: f32 = 1.92
+    pub pitch: f32 = 0.18
+    pub zoom: f32 = 1.12
+}
+
+pub struct StudyRecord {
+    pub scene: Vec<u8>
+    pub observed: Vec<u8>
+    pub end: u32
+    pub status: u32
+}
+
+pub struct Study {
+    pub pose: StudyPose
+    pub original: Vec<i32>
+    pub revision: Vec<i32>
+    pub records: Vec<StudyRecord>
+}
+
+pub fn StudyPose.valid_view(p: StudyPose) -> bool {
+    p.flags <= 7 && p.yaw.is_finite() && p.pitch.is_finite() && p.zoom.is_finite() &&
+        p.yaw.abs() <= 6.284 && p.pitch.abs() <= 1.571 && p.zoom >= 0.25 && p.zoom <= 4.0
+}
+
+priv fn capture(play: gantry.SceneRun, mut ids: gantry.SceneIds) -> Option<StudyRecord> {
+    let scene = play.encode()?
+    let observed = play.observations(mut ids)?
+    .Some(StudyRecord { scene: move scene, observed: move observed, end: play.end().to_u32(),
+        status: play.actor().status })
+}
+
+// Rebuild only the experiments the player can create. No imported history
+// can supply new commands, native handles or a different course.
+priv fn replay_study(original: [i32], revision: [i32], pose: StudyPose) -> Option<Vec<StudyRecord>> {
+    if !pose.valid_view() || (!pose.later && pose.undo != 0) { return .None }
+    let ids = gantry.SceneIds.new()
+    let records: Vec<StudyRecord> = Vec.with_capacity(3)
+    let a = run(original, mut ids)?
+    let last = a.end()
+    records.push(capture(a, mut ids)?)
+    if revision.len() != 0 {
+        let b = revise(a, revision, mut ids)?
+        last = std.num.max(last, b.end())
+        records.push(capture(b, mut ids)?)
+        if pose.later {
+            if pose.undo.to_u64() > last { return .None }
+            let c = b.move_jump(0, 1, mut ids)?
+            last = std.num.max(b.end(), c.end())
+            records.push(capture(c, mut ids)?)
+        }
+    } else if pose.later { return .None }
+    // A fall can leave the other side visible for the rest of the recording.
+    if pose.at.to_u64() > last { return .None }
+    .Some(move records)
+}
+
+priv fn put_pack(mut out: Vec<u8>, pack: [i32]) {
+    out.push_u32_le((4*pack.len()).to_u32())
+    for word in pack { out.push_u32_le(word.to_u32()) }
+}
+
+/// An empty revision selects the original alone. Export is an offline operation.
+pub fn save_study(original: [i32], revision: [i32], pose: StudyPose) -> Option<Vec<u8>> {
+    let records = replay_study(original, revision, pose)?
+    let size = 40 + 4 + original.len()*4
+    if revision.len() != 0 { size += 4 + revision.len()*4 }
+    for r in records.view_of() { size += 4 + r.observed.len() }
+    if size > STUDY_LIMIT { return .None }
+    let out: Vec<u8> = Vec.with_capacity(size)
+    out.append_copy(b"FJMP")
+    out.push_u32_le(1)
+    out.push_u32_le(records.len().to_u32())
+    out.push_u32_le(pose.at)
+    out.push_u32_le(pose.undo)
+    out.push_u32_le(pose.flags)
+    out.push_u32_le(std.f32.to_bits(pose.yaw))
+    out.push_u32_le(std.f32.to_bits(pose.pitch))
+    out.push_u32_le(std.f32.to_bits(pose.zoom))
+    put_pack(mut out, original)
+    if revision.len() != 0 { put_pack(mut out, revision) }
+    for r in records.view_of() {
+        out.push_u32_le(r.observed.len().to_u32())
+        out.append_copy(r.observed)
+    }
+    let crc = std.hash.crc32(out.view_of())
+    out.push_u32_le(crc)
+    .Some(move out)
+}
+
+priv fn get_pack(mut src: std.bytes.Reader) -> Option<Vec<i32>> {
+    let n = src.u32_le()?.to_u64()
+    if n == 0 || n%4 != 0 || n > 4*assets3d.MAX_WORDS || n > src.remaining() { return .None }
+    let words: Vec<i32> = Vec.with_capacity(n/4)
+    for i in 0u64..n/4 { words.push(src.u32_le()?.to_i32()) }
+    .Some(move words)
+}
+
+/// Check every observation, including the hidden original, before returning
+/// any part of the study. GOBS includes the recipe and the entire input suffix.
+pub fn Study.decode(bytes: [u8]) -> Option<Study> {
+    if bytes.len() < 40 || bytes.len() > STUDY_LIMIT { return .None }
+    let end = bytes.len()-4
+    let src = std.bytes.Reader.new(bytes[..end])
+    if std.bytes.cmp(src.take(4)?, b"FJMP") != .Equal || src.u32_le()? != 1 ||
+        std.hash.crc32(bytes[..end]) != std.bytes.load_u32_le(bytes, end) { return .None }
+    let count = src.u32_le()?
+    if count < 1 || count > 3 { return .None }
+    let pose = StudyPose { at: src.u32_le()?, undo: src.u32_le()?, later: count == 3,
+        flags: src.u32_le()?, yaw: std.f32.from_bits(src.u32_le()?),
+        pitch: std.f32.from_bits(src.u32_le()?), zoom: std.f32.from_bits(src.u32_le()?) }
+    let original = get_pack(mut src)?
+    let revision: Vec<i32> = if count > 1 { get_pack(mut src)? } else { [] }
+    let records = replay_study(original, revision, pose)?
+    for r in records.view_of() {
+        let n = src.u32_le()?.to_u64()
+        if n != r.observed.len() || std.bytes.cmp(src.take(n)?, r.observed) != .Equal { return .None }
+    }
+    if src.remaining() != 0 { return .None }
+    .Some(Study { pose, original: move original, revision: move revision, records: move records })
+}
