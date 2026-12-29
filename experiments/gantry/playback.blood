@@ -8,11 +8,13 @@ struct Pose {
     cells: u32
     status: u32
     floor: u32 = 0
+    // A removal can change support between this pose and its next input.
+    stood: bool = false
 }
 
 priv fn pose(s: Sim) -> Pose { Pose { actor: s.actor, cells: s.cells, status: s.status } }
 
-priv fn Pose.matches(p: Pose, s: Sim) -> bool {
+fn Pose.matches(p: Pose, s: Sim) -> bool {
     p.actor == s.actor && p.cells == s.cells && p.status == s.status
 }
 
@@ -69,7 +71,7 @@ pub fn prepare(id: u64, data: [u8]) -> i32 {
 pub fn retry(id: u64, grace: u32) -> i32 {
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
-    if d.pending is .Some(_) || d.shift is .Some(_) { return 0 }
+    if d.pending is .Some(_) || d.shift is .Some(_) || d.manual { return 0 }
     if d.scenes.len() == 0 { return if d.edit(5, grace) { 1 } else { 0 } }
     // Reuse every edit in the visible recipe, including a new hold.
     // The comparison still uses the unchanged original.
@@ -167,6 +169,7 @@ fn Opening.step(mut p: Opening, d: Desk, budget: u64) -> SceneProgress {
         p.markers.observe(t, row)
         if !p.compare_step(d, t) { return .Rejected }
         if !edited { before.floor = row.support.id }
+        before.stood = row.support.id != 0
         p.track.push(move before)
     }
     state
@@ -233,6 +236,8 @@ fn Desk.scene_command(mut d: Desk, op: u32, value: u32) -> bool {
         if ok && d.script_source() && t <= d.active.end() { assert d.active.seek(t) }
         return ok
     }
+    if op == 7 && !d.trial { return d.branch_scene() }
+    if op == 2 && d.manual && value < 64 { return d.record_scene(value.to_u8()) }
     if (op == 6 || op == 8) && d.trial {
         if d.script_source() {
             if op == 6 {
@@ -241,13 +246,20 @@ fn Desk.scene_command(mut d: Desk, op: u32, value: u32) -> bool {
             }
         } else {
             let trial = d.scenes.pop() ?? return false
-            if op == 8 { d.scenes[0] = move trial }
+            if op == 8 {
+                // Keep the exact recording a save and reopen would restore.
+                if d.manual {
+                    trial.run.schedule = .None
+                    trial.run.marks.truncate(1+trial.run.end()/framewake.REPLAY_INTERVAL)
+                }
+                d.scenes[0] = move trial
+            }
         }
         d.trial = false
+        d.manual = false
         d.shift = .None
         d.change = .None
         return true
     }
-    // Edited scenes have no manual append or branch mode.
     false
 }

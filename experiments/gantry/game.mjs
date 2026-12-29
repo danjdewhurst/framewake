@@ -178,8 +178,8 @@ export async function startGantry(data) {
         $("play").disabled = !!pending || lost || (!v[24] && !canDrive())
         $("fresh").disabled = $("load").disabled = !!pending || lost || !!v[27]
         $("demo").hidden = !!v[27] || sample
-        $("branch").hidden = !!v[27] || !!v[62]
-        $("branch").disabled = !!pending || !!v[2] || v[0] >= 36000
+        $("branch").hidden = !!v[27]
+        $("branch").disabled = !!pending || lost || !!v[2] || v[0] >= 36000
         $("discard").hidden = $("keep").hidden = !v[27]
         $("touch").hidden = !touch || !clock.recording
         $("inspect").hidden = !inspector
@@ -235,10 +235,6 @@ export async function startGantry(data) {
     function edit(op, value=0, event) {
         if (pending || lost) return
         if (activeJump && (op===Op.edit || op===Op.branch)) return editingLocked()
-        if (op===Op.branch && v[62]) {
-            inform("Scenes are replay only. Use New run to play.")
-            return
-        }
         if (op===Op.edit) {
             if (v[61]) return inform("Keep or discard this branch before editing grace.",true)
             begin("retry")
@@ -263,6 +259,8 @@ export async function startGantry(data) {
         if (op===Op.discard) {
             live = wasLive
             sample = wasSample
+        } else if (op===Op.keep && v[62]) {
+            live = false
         } else if (op!==Op.keep) {
             live = op===Op.restart || op===Op.branch
             sample = op===Op.demo
