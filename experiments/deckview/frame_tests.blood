@@ -114,8 +114,8 @@ test "world append preserves instance and index order under a shared eye" {
     p[1066] = 1
     p[1081] = 2500
     p[1082] = 7500
-    let eye = gantryart.v(4.0,2.0,3.0)
-    let offset = gantryart.v(6.0,-1.0,4.0)
+    let eye = camera3d.vec(4.0,2.0,3.0)
+    let offset = camera3d.vec(6.0,-1.0,4.0)
     let out = Vec.filled(152,-7.0f32)
     assert append_world(p,offset,eye,62,mut out[..121]) == 0
     for value in out { assert value == -7.0 }
@@ -133,13 +133,13 @@ test "world append preserves instance and index order under a shared eye" {
 test "world append rejects invalid placement and packs before any write" {
     let p = mesh(768)
     let out = Vec.filled(WORDS+30,-7.0f32)
-    let zero = gantryart.v(0.0,0.0,0.0)
+    let zero = camera3d.vec(0.0,0.0,0.0)
     for at in [0u64,31,33,42,92,std.u64.MAX] {
         assert append_world(p,zero,zero,at,mut out) == 0
     }
-    assert append_world(p,gantryart.v(std.f64.NAN,0.0,0.0),zero,32,mut out) == 0
-    assert append_world(p,zero,gantryart.v(0.0,std.f64.INFINITY,0.0),32,mut out) == 0
-    assert append_world(p,gantryart.v(0.0,0.0,1e100),zero,32,mut out) == 0
+    assert append_world(p,camera3d.vec(std.f64.NAN,0.0,0.0),zero,32,mut out) == 0
+    assert append_world(p,zero,camera3d.vec(0.0,std.f64.INFINITY,0.0),32,mut out) == 0
+    assert append_world(p,camera3d.vec(0.0,0.0,1e100),zero,32,mut out) == 0
     p[1085+767] = 4
     assert append_world(p,zero,zero,32,mut out) == 0
     for value in out { assert value == -7.0 }
