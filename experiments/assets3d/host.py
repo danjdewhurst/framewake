@@ -35,7 +35,12 @@ def png(image):
 
 
 def load(out):
-    lib = c.CDLL(str((out / "view.so").resolve()))
+    # Keep the original directory components for OS lookup. A non-strict
+    # resolve can silently strip "missing/.." and select another library.
+    library = (out / "view.so").absolute()
+    if not library.is_file():
+        raise ValueError(f"expected the local Blood library at {library}")
+    lib = c.CDLL(str(library))
     words = [c.POINTER(c.c_int32), c.c_size_t]
     lib.asset_validate.argtypes = words
     lib.asset_replace.argtypes = lib.asset_step.argtypes = words*2

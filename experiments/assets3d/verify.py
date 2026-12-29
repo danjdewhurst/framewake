@@ -5,6 +5,7 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+from unittest.mock import patch
 import zlib
 
 from convert import LIMIT, build, chunks, collision_axis, compose, convert, local, texture
@@ -46,6 +47,16 @@ def check_beacon_export(out, beacon):
 
 
 def check_preview(out, pixels):
+    # Both invalid directories can normalize to the real library directory.
+    for name in ("missing-folder", "beacon.pack"):
+        with patch.object(c, "CDLL") as loader:
+            try:
+                load(out/name/"..")
+            except (ValueError, OSError):
+                pass
+            else:
+                raise AssertionError("preview accepted an invalid library directory")
+            loader.assert_not_called()
     with tempfile.TemporaryDirectory() as temp:
         source, target = Path(temp)/"quay.pack", Path(temp)/"quay.png"
         data = (out/"beacon.pack").read_bytes()
