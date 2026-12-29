@@ -113,7 +113,11 @@ other threads and driver work separately when measured.
   island. Each 0.38.0 project retains the game's changes and saved data
   after a library upgrade in a sibling directory. The test covers
   conflicts, rollback and native/Wasm comparisons on Linux x86-64.
-  Other game-specific imports and failed edits in live games remain open.
+- **G2, partial.** The [game file test](../release/README.md#reopen-historical-game-files)
+  checks the 0.38.0 Mote, Firefly and Ledge lab inputs against native and
+  WebAssembly readers. It checks Mote's unknown v1 settings and the
+  Firefly branch and saved future after failed imports. Crossing, Tidewatch,
+  Windpost and browser file interactions remain open.
 - **G3, partial.** The [movement test](../engine/cadence_tests.blood)
   compares the serial and parallel worlds at every boundary from 0 to 15,
   then branches at 7 and compares through 15 again. It starts with 32,771
