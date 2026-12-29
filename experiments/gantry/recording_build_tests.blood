@@ -1,0 +1,46 @@
+namespace gantry
+
+test "recording build accepts an empty GTRY at spawn" {
+    let ids = SceneIds.new()
+    let .Some(empty) = Run.new(8) else { assert false }
+    let .Some(b) = SceneBuild.from_recording(empty.encode(), mut ids) else { assert false }
+    assert b.pump(0) == .Ready && b.position() == 0
+    let .Some(r) = SceneBuild.finish(move b) else { assert false }
+    assert r.actor() == start() && r.length() == 0 && r.grace() == 8
+}
+
+test "recording build budgets GTRY playback and preserves the terminal suffix" {
+    let ids = SceneIds.new()
+    let .Some(source) = Run.example(3) else { assert false }
+    let bytes = source.encode()
+    let .Some(b) = SceneBuild.from_recording(bytes, mut ids) else { assert false }
+    assert b.pump(0) == .Pending && b.position() == 0
+    assert b.pump(90) == .Pending && b.position() == 90
+    assert b.pump(1) == .Ready && b.position() == 91
+    let .Some(r) = SceneBuild.finish(move b) else { assert false }
+    assert r.end() < r.length() && r.actor() == source.actor()
+    assert encode_tape(r.recipe.controls, r.grace()) == bytes
+}
+
+test "recording build budgets GSCN edits" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(bytes) = recipe.encode() else { assert false }
+    let .Some(b) = SceneBuild.from_recording(bytes, mut ids) else { assert false }
+    assert b.pump(12) == .Pending && b.position() == 12
+    assert b.pump(80) == .Ready && b.position() == 92
+    let .Some(r) = SceneBuild.finish(move b) else { assert false }
+    assert r.encode() == .Some(bytes)
+}
+
+test "recording build rejects malformed files including unreachable controls" {
+    let ids = SceneIds.new()
+    assert SceneBuild.from_recording(b"G", mut ids) is .None
+    assert SceneBuild.from_recording(b"GSCN", mut ids) is .None
+    let .Some(source) = Run.example(3) else { assert false }
+    let bytes = source.encode()
+    bytes[HEADER+DEMO_TICKS-1] = 64
+    seal(mut bytes)
+    assert SceneBuild.from_recording(bytes, mut ids) is .None
+    assert ids.last == 0
+}

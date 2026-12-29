@@ -1,18 +1,28 @@
 namespace gantry
 
-/// Load the validated inputs of a graphical recording or an edited scene.
+/// Validate the file now and leave playback to the caller's tick budget.
+pub fn SceneBuild.from_recording(bytes: [u8], mut ids: SceneIds) -> Option<SceneBuild> {
+    if bytes.len() < 4 { return .None }
+    if std.bytes.cmp(bytes[..4], b"GSCN") == .Equal { return SceneBuild.decode(bytes, mut ids) }
+    let grace = validate_tape(bytes)?
+    let recipe = unedited_recipe(tape_controls(bytes), grace, 0)
+    SceneBuild.begin(move recipe, mut ids)
+}
+
 /// Editing a GTRY creates a GSCN trial. The source format stays unchanged.
 pub fn SceneRun.from_recording(bytes: [u8], mut ids: SceneIds) -> Option<SceneRun> {
-    if bytes.len() < 4 { return .None }
-    if std.bytes.cmp(bytes[..4], b"GSCN") == .Equal { return SceneRun.decode(bytes, mut ids) }
-    let source = Run.decode(bytes)?
-    SceneRun.play(source.unedited(0), mut ids)
+    let build = SceneBuild.from_recording(bytes, mut ids)?
+    complete_scene(move build)
 }
 
 priv fn Run.unedited(source: Run, capacity: u64) -> Recipe {
-    let controls: Vec<u8> = Vec.with_capacity(source.length())
-    for bits in source.history.inputs() { controls.push(bits) }
-    Recipe { grace: source.grace(), controls: move controls, edits: Vec.with_capacity(capacity) }
+    unedited_recipe(source.history.inputs(), source.grace(), capacity)
+}
+
+priv fn unedited_recipe(inputs: [u8], grace: u32, capacity: u64) -> Recipe {
+    let controls: Vec<u8> = Vec.with_capacity(inputs.len())
+    for bits in inputs { controls.push(bits) }
+    Recipe { grace, controls: move controls, edits: Vec.with_capacity(capacity) }
 }
 
 priv fn SceneRun.with_changes(r: SceneRun, changes: [Change]) -> Option<Recipe> {
