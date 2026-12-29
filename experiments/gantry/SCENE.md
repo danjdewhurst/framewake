@@ -126,7 +126,7 @@ The count shows work completed. A fall can end the replay early.
 - `yard_prepare(id, bytes)` opens GTRY immediately or prepares GSCN.
   `yard_retry(id, grace)` changes grace to a value from 0 through 8 ticks.
   A scene retry keeps the complete control and edit lists, including a
-  trial hold. A later retry can reach inputs beyond an earlier fall.
+  trial hold or deck move. A later retry can reach inputs beyond an earlier fall.
 - `yard_moving_support(id)` returns the current moving deck ID or zero.
   Pass that ID and the displayed boundary to `yard_hold(id, boundary, deck)`.
   The player checks both again and prepares a GSCN trial. The source can
@@ -138,6 +138,20 @@ The count shows work completed. A fall can end the replay early.
   label in place. Keep, discard and import clear it. Without a trial
   hold or with an invalid buffer length, the call returns 0 and writes
   nothing. The label is local to the session.
+- `yard_fixed_decks(id)` gives a bit mask of fixed decks available to
+  move. Test bit `1 << deck` for a collision ID. The list takes account
+  of edits scheduled for this input. A pending operation, active trial,
+  full edit list or selection without a next input gives zero.
+  `yard_shift_deck(id, boundary, deck, x, y, z)` checks the selection
+  again. Supply signed whole centimetres. The offsets must fit in i32
+  after multiplication by 360. A nonzero move queues the same two
+  edits as [the terminal command](headless/README.md#move-a-landing-deck).
+  Pump the candidate to check all reachable contacts and later edits.
+- `yard_trial_deck(id, out)` writes the input, deck ID and X, Y and Z
+  offsets in centimetres to exactly five i32 words. It returns 1 for
+  a published interactive move. It returns 0 without writing otherwise.
+  A grace retry or a jump edit retains the label. Keep, discard and
+  import clear it. Saving records the new bounds, without a UI label.
 - `yard_jump_targets(id)` returns a mask for the press that produced the
   current boundary. Mask value 1 allows the previous input, 2 allows
   the next and 3 allows either direction.

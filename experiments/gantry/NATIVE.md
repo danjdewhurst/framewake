@@ -34,7 +34,7 @@ inputs even when the actor falls at 91.
   Press **Space** to jump. Collect all five cells and reach the exit.
 - **C** starts a manual trial at a playable boundary of the original GTRY
   or GSCN recording below tick 36,000. Keep or discard it before changing
-  grace, moving a jump or holding a deck. **[** and **]** rebuild rule
+  grace, moving a jump or editing a deck. **[** and **]** rebuild rule
   trials from the original controls. Grace ranges from zero to eight ticks.
 - **Q** moves the selected jump press one input earlier. **E** moves
   it one input later. Pause and press **I** to inspect a press. The
@@ -45,6 +45,12 @@ inputs even when the actor falls at 91.
   Pause and press **I** to see when a hold is available. Try the
   [demo at boundary 12](README.md#stop-the-lift-in-the-inspector).
   A grace retry retains the hold. **Backspace** undoes both changes.
+- **M** opens the [deck editor](README.md#move-the-landing-deck) on a
+  paused original with an input left to play. Use **← →** to select a
+  fixed deck. Use **Tab** or **↑ ↓** to select a field. Type a signed
+  whole number of centimetres. Y points up. The first digit or sign
+  replaces the current field. **Backspace** erases a character.
+  **Enter** tries the move. **Esc** closes the form without applying it.
 - **P** or the yellow button pauses and resumes. Focus loss pauses play.
   Drag the timeline or use **Left**, **Right**, **Home** and **End** to
   inspect. Seeking pauses capture. At the playable end of a manual branch,
@@ -53,7 +59,7 @@ inputs even when the actor falls at 91.
   original markers during a trial.
 - Drag the scene to orbit above or below the decks. Scroll to zoom.
   Double-click the scene to reset the camera. **Esc** cancels a pending
-  scene load, hold, press move or rule retry. Otherwise it exits.
+  scene load or edit. Outside the form and pending work it exits.
 
 ## Recordings
 
@@ -98,7 +104,7 @@ even when rewound. Saving omits pending edits from the file but keeps
 them available if you resume the trial. Use **R** or **G** to return to
 GTRY after keeping or discarding the trial.
 
-During a scene load, hold, press move or rule retry, the player pauses the previous selection.
+During a scene load or edit, the player pauses the previous selection.
 It processes up to 480 controls per update and shows the
 [completed count](samples/native-progress.png).
 **Esc** cancels. A cancelled or rejected build leaves the selection intact.
