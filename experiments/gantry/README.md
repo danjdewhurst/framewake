@@ -275,6 +275,12 @@ On the web, **F** then explains which boundary is missing beyond the end.
 Resume from the end of the branch to add more controls. Keep or discard
 the branch before changing grace or moving a jump.
 
+If you pause a live run and try a change, **Discard** restores the
+original boundary and the time already owed to that run. Press **P**
+to resume. A jump queued before the pause still runs at the same input.
+Playing or seeking the trial uses its own clock. Seeking the original
+starts a new clock at the selected boundary.
+
 Try the [held lift](samples/held.gscn). Select boundary 12 and take
 control. The lift [stops just before your first input](samples/scene-drive.png).
 Pause, step back

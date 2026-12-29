@@ -59,6 +59,10 @@ inputs even when the actor falls at 91.
   **P** resumes recording. At the end of a saved run or a completed trial,
   **P** replays from the beginning. **L** and **J** use the
   original markers during a trial.
+- **Backspace** returns to the paused original. If you started the
+  trial while recording, **P** resumes capture with the remaining
+  fraction of a tick and queued jump presses intact. Seeking the
+  original clears that queue.
 - Drag the scene to orbit above or below the decks. Scroll to zoom.
   Double-click the scene to reset the camera. **Esc** cancels a pending
   scene load or edit. Outside the form and pending work it exits.

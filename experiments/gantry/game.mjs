@@ -15,8 +15,8 @@ export async function startGantry(data) {
     const sky = $("sky"), app = $("app"), manual = $("manual")
     const course = await createCourse(data.simulation)
     const scene = await createScene(data.art)
-    const originalClock = timeline(course), comparisonClock = timeline(course), v = course.info
-    let clock = originalClock
+    const v = course.info
+    let clock = timeline(course), spare = timeline(course)
     const rendererFor = () => createRenderer(sky, data.vertex, data.fragment)
     let renderer = rendererFor()
     let live = false, wasLive = false, sample = true, wasSample = true
@@ -287,28 +287,39 @@ export async function startGantry(data) {
         set("resultB",label(v[60],v[24]))
         differences.show(report,v[49],v[24])
     }
+    function swapClocks() {
+        const previous = clock
+        clock = spare
+        spare = previous
+    }
     function applied(op,trial,event) {
-        clock.stop()
         inform("")
-        if ((op === Op.edit || op === Op.branch) && !trial) {
-            wasLive = live
-            wasSample = sample
-        }
         if (op===Op.discard) {
+            clock.stop()
+            swapClocks()
             // Touch input can keep dragging a range even after disabling it.
             // Detach that gesture before the restored recording takes over.
             const slider = $("seek"), focused = document.activeElement === slider
             slider.replaceWith(slider.cloneNode())
             if (focused) $("seek").focus({preventScroll:true})
-            if (paired) {
-                clock = originalClock
-                showComparison(null)
-            }
+            if (paired) showComparison(null)
             live = wasLive
             sample = wasSample
-        } else if (op===Op.keep && v[62]) {
-            live = false
-        } else if (op!==Op.keep) {
+        } else if (op===Op.keep) {
+            spare.stop()
+            // A kept scene becomes playback. A live GTRY branch can
+            // still resume with its own queued input.
+            if (v[62]) live = false
+            if (!live) clock.stop()
+        } else {
+            // Only the first successful edit takes ownership of a fresh
+            // clock. Seeks and subsequent edits may reset that clock.
+            if (!trial && (op===Op.edit || op===Op.branch)) {
+                wasLive = live
+                wasSample = sample
+                swapClocks()
+            }
+            clock.stop()
             live = op===Op.restart || op===Op.branch
             sample = op===Op.demo
         }
@@ -558,9 +569,6 @@ export async function startGantry(data) {
                 "Invalid or unsupported recording. Current run unchanged.",true)
         } else if (action!=="open") {
             if (action!=="retry") $("inspect").scrollTop = 0
-            // A paused live run can still own elapsed time and queued
-            // presses. Play or seek B without resetting that clock.
-            if (action==="compare") clock = comparisonClock
             return applied(Op.edit,trial)
         } else {
             clock.stop()
