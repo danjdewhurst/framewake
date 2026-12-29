@@ -1,0 +1,74 @@
+namespace glb
+
+// Check the entire document, including ignored names and min/max hints.
+// get_view alone would silently select the last copy of a duplicate key.
+fn unique(v: std.json.Value) -> bool {
+    match v {
+        .Object { keys, values } => {
+            let seen = Set.new<str>()
+            for i in 0u64..keys.len() {
+                if !seen.insert(keys.get(i).clone()) || !unique(values.get(i)) { return false }
+            }
+        },
+        .List { items } => {
+            for i in 0u64..items.len() { if !unique(items.get(i)) { return false } }
+        },
+        _ => {}
+    }
+    true
+}
+
+fn only(v: std.json.Value, allowed: [str]) -> bool {
+    let .Object { keys, .. } = v else { return false }
+    for i in 0u64..keys.len() {
+        let found = for expected in allowed {
+            if keys.get(i) == expected { break true }
+        } else { false }
+        if !found { return false }
+    }
+    true
+}
+
+fn array(v: std.json.Value, lo: u64, hi: u64) -> bool {
+    v.is_array() && v.len() >= lo && v.len() <= hi
+}
+
+fn index(v: std.json.Value, limit: u64) -> Option<u64> {
+    let number = v.as_i64()?
+    if number < 0 || number.to_u64() >= limit { return .None }
+    .Some(number.to_u64())
+}
+
+fn vector(v: std.json.Value, lo: f64, hi: f64, mut out: [f64]) -> bool {
+    if !array(v, out.len(), out.len()) { return false }
+    for i in 0u64..out.len() {
+        let .Some(item) = v.at_view(i) else { return false }
+        let .Some(x) = item.as_f64() else { return false }
+        if !x.is_finite() || x < lo || x > hi { return false }
+        out[i] = x
+    }
+    true
+}
+
+struct Document { root: std.json.Value, start: u64 }
+
+fn chunks(data: [u8]) -> Option<Document> {
+    if data.len() < 28 || data.len() > 524288 ||
+       std.bytes.load_u32_le(data, 0) != 0x46546c67 || std.bytes.load_u32_le(data, 4) != 2 ||
+       std.bytes.load_u32_le(data, 8).to_u64() != data.len() ||
+       std.bytes.load_u32_le(data, 16) != 0x4e4f534a { return .None }
+    let size = std.bytes.load_u32_le(data, 12).to_u64()
+    let end = 20+size
+    if size % 4 != 0 || size > 65536 || end+8 > data.len() ||
+       std.bytes.load_u32_le(data, end+4) != 0x004e4942 { return .None }
+    let n = std.bytes.load_u32_le(data, end).to_u64()
+    if n % 4 != 0 || end+8+n != data.len() { return .None }
+    let .Ok(doc) = try std.json.Value.parse_bytes(data[20..end]) else { return .None }
+    if !unique(doc) || !only(doc, ["asset", "scene", "scenes", "nodes", "materials", "meshes",
+        "textures", "images", "samplers", "accessors", "bufferViews", "buffers"]) { return .None }
+    let asset = doc.get_view("asset")?
+    if !only(asset, ["version", "generator"]) || asset.get_view("version")?.as_str_view()? != "2.0" {
+        return .None
+    }
+    .Some(Document { root: move doc, start: end+8 })
+}

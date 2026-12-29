@@ -1,0 +1,123 @@
+namespace glb
+
+priv const ZERO_T: [f64; 3] = [0.0,0.0,0.0]
+priv const UNIT_S: [f64; 3] = [1.0,1.0,1.0]
+priv const UNIT_R: [f64; 4] = [0.0,0.0,0.0,1.0]
+
+test "packed words use ties to even and collision ties round outwards" {
+    for sign in [-1i32,1] {
+        let k = sign.to_f64()
+        assert quantize(k*0.03125) == sign*312
+        assert quantize(k*0.09375) == sign*938
+        assert quantize(k*32.0) == sign*320000
+        assert collision_axis(k*0.015624999999999998) is .Some(a) && a == sign*562
+        assert collision_axis(k*0.015625) is .Some(b) && b == sign*563
+        assert collision_axis(k*0.015625000000000003) is .Some(c) && c == sign*563
+        assert collision_axis(k*50.0) is .Some(d) && d == sign*1800000
+        assert collision_axis(k*50.00000000000001) is .None
+    }
+}
+
+test "validate local components and the composed range before packing" {
+    let root = identity()
+    assert compose(root,[std.f64.NAN,0.0,0.0],UNIT_S,UNIT_R) is .None
+    assert compose(root,ZERO_T,[1.0,std.f64.INFINITY,1.0],UNIT_R) is .None
+    assert compose(root,ZERO_T,UNIT_S,[0.0,0.0,std.f64.NAN,1.0]) is .None
+    assert compose(root,ZERO_T,UNIT_S,[0.0,0.0,0.0,1.000001]) is .None
+    assert compose(root,ZERO_T,UNIT_S,[0.0,0.0,0.0,0.99]) is .None
+    assert compose(root,ZERO_T,[1.0,0.0,1.0],UNIT_R) is .None
+    assert compose(root,ZERO_T,[0.01,0.01,0.01],UNIT_R) is .Some(_)
+    assert compose(root,ZERO_T,[0.01,0.01,0.0099],UNIT_R) is .None
+    let .Some(p) = compose(root,[32.0,0.0,0.0],[2.0,0.5,1.0],UNIT_R) else { assert false }
+    assert compose(p,[0.000001,0.0,0.0],UNIT_S,UNIT_R) is .None
+    assert compose(p,[0.0,33.0,0.0],UNIT_S,UNIT_R) is .None
+    assert compose(p,ZERO_T,[1.0,-33.0,1.0],UNIT_R) is .None
+}
+
+test "rotate scaled columns and compose translations before rounding" {
+    let h = 0.5f64.sqrt()
+    let .Some(p) = compose(identity(),[1.00004,2.0,3.0],[-2.0,3.0,4.0],[0.0,0.0,h,h]) else { assert false }
+    let .Some(q) = compose(p,[0.5,-0.00001,1.0],[1.0,1.0,-1.0],UNIT_R) else { assert false }
+    assert q.words == [0,-30000,0,10001, -20000,0,0,10000, 0,0,-40000,70000]
+}
+
+priv fn nested_scale(y: f64) -> Option<Transform> {
+    let .Some(p) = compose(identity(),ZERO_T,[1.0,y,2.0],UNIT_R) else { assert false }
+    let .Some(q) = compose(p,ZERO_T,[1.0,0.01,1.0],
+        [0.0,0.0,0.3826834323650898,0.9238795325112867]) else { assert false }
+    compose(q,ZERO_T,UNIT_S,[0.0,0.0,-0.374606593415912,0.9271838545667874])
+}
+
+test "reject a packed orientation flip for either parent parity" {
+    for sign in [-1i32,1] {
+        assert nested_scale(sign.to_f64()*0.0001) is .None
+        let .Some(q) = nested_scale(sign.to_f64()*0.0002) else { assert false }
+        assert q.words == [5136,4861,0,0, sign,sign,0,0, 0,0,20000,0]
+    }
+}
+
+test "a large packed determinant cannot restore a cancelled orientation" {
+    let p = identity()
+    p.parity = -1
+    p.matrix[1] = 0.712345
+    p.matrix[4] = 0.34567
+    p.matrix[5] = 0.24623629614999995
+    assert compose(p,ZERO_T,UNIT_S,UNIT_R) is .None
+}
+
+priv const BOX_POINTS: [[f32; 3]; 9] = [
+    [-0.5,-0.5,-0.5], [0.5,-0.5,-0.5], [-0.5,0.5,-0.5], [0.5,0.5,-0.5],
+    [-0.5,-0.5,0.5], [0.5,-0.5,0.5], [-0.5,0.5,0.5], [0.5,0.5,0.5],
+    [-0.5,-0.5,-0.5]
+]
+priv const BOX_INDICES: [u16; 36] = [
+    0,1,3, 8,3,2, 4,5,7, 4,7,6,
+    0,1,5, 0,5,4, 2,3,7, 2,7,6,
+    0,2,6, 0,6,4, 1,3,7, 1,7,5
+]
+
+test "support uses unrounded world rows and permits split vertices" {
+    let .Some(p) = compose(identity(),ZERO_T,[0.03125; 3],UNIT_R) else { assert false }
+    let .Some(b) = collision_box(p,BOX_POINTS,BOX_INDICES) else { assert false }
+    assert b == [-563,-563,-563,563,563,563]
+    let .Some(q) = compose(identity(),[3.0,-4.0,0.0],[-2.0,1.0,0.5],[0.5; 4]) else { assert false }
+    let .Some(c) = collision_box(q,BOX_POINTS,BOX_INDICES) else { assert false }
+    assert c == [99000,-180000,-18000,117000,-108000,18000]
+}
+
+test "reject noncorners even if unused and reject collapsed or invalid axes" {
+    let points = BOX_POINTS
+    let tri = BOX_INDICES
+    tri[3] = 0
+    points[8][1] = 0.0
+    assert collision_box(identity(),points,tri) is .None
+    points[8][1] = std.f32.NAN
+    assert collision_box(identity(),points,tri) is .None
+    for i in 0u64..8 { points[i][0] = 0.0 }
+    assert collision_box(identity(),points[..8],tri) is .None
+    let .Some(p) = compose(identity(),ZERO_T,[32.0,1.0,1.0],UNIT_R) else { assert false }
+    points[0][0] = -2.0
+    assert collision_box(p,points[..8],tri) is .None
+}
+
+test "reject invalid index counts and require two triangles across each face diagonal" {
+    let tri = BOX_INDICES
+    assert collision_box(identity(),[],tri) is .None
+    assert collision_box(identity(),BOX_POINTS,tri[..35]) is .None
+    tri[0] = 65535
+    assert collision_box(identity(),BOX_POINTS,tri) is .None
+    tri[0] = 6
+    assert collision_box(identity(),BOX_POINTS,tri) is .None
+    tri[0] = 0
+    tri[3] = 1
+    assert collision_box(identity(),BOX_POINTS,tri) is .None
+    tri[3] = 8
+    tri[5] = 0
+    assert collision_box(identity(),BOX_POINTS,tri) is .None
+    tri[5] = 1
+    assert collision_box(identity(),BOX_POINTS,tri) is .None
+    tri[3] = 4
+    tri[4] = 5
+    tri[5] = 7
+    assert collision_box(identity(),BOX_POINTS,tri) is .None
+}

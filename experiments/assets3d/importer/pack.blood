@@ -1,0 +1,81 @@
+namespace glb
+
+struct Problem { message: str }
+
+struct Product {
+    bytes: Vec<u8>
+    node_ids: Vec<i32>
+    draw_ids: Vec<i32>
+    meshes: u64
+    vertices: u64
+    submitted_triangles: u64
+    textured_draws: u64
+    support: i32
+    bounds: [i32; 6]
+}
+
+// Reserve the draw table first. First use in sorted draw order determines
+// each geometry offset, independently of node and mesh order in the GLB.
+priv fn pack(scene: Scene, meshes: [Mesh], pixels: [i32]) -> Product {
+    let words = Vec.filled(1035+14*scene.draws.len(), 0i32)
+    words[0] = 0x31415746
+    words[2] = scene.support
+    for i in 0u64..6 { words[3+i] = scene.bounds[i] }
+    words[9] = scene.draws.len().to_i32()
+    for i in 0u64..1024 { words[11+i] = pixels[i] }
+    let offsets = [0i32; 16]
+    let draw_ids: Vec<i32> = Vec.with_capacity(scene.draws.len())
+    let vertices = 0u64
+    let textured = 0u64
+    for i in 0u64..scene.draws.len() {
+        let draw = scene.draws[i]
+        let m = draw.mesh
+        let mesh = meshes[m]
+        draw_ids.push(draw.id)
+        if mesh.material.textured { textured += 1 }
+        if offsets[m] == 0 {
+            words[10] += 1
+            offsets[m] = words.len().to_i32()
+            vertices += mesh.positions.len()
+            words.push(mesh.positions.len().to_i32())
+            words.push(mesh.indices.len().to_i32())
+            words.push(mesh.material.color)
+            words.push(if mesh.material.textured { 1 } else { 0 })
+            words.append_copy(mesh.vertices)
+            for k in mesh.indices { words.push(k.to_i32()) }
+        }
+        let at = 1035+14*i
+        words[at] = draw.id
+        words[at+1] = offsets[m]
+        for j in 0u64..12 { words[at+2+j] = draw.words[j] }
+    }
+    words[1] = words.len().to_i32()
+    let bytes: Vec<u8> = Vec.with_capacity(words.len()*4)
+    for word in words { bytes.push_u32_le(word.to_u32()) }
+    Product { bytes: move bytes, node_ids: scene.ids.clone(), draw_ids: move draw_ids,
+        meshes: words[10].to_u64(), vertices, submitted_triangles: scene.triangles,
+        textured_draws: textured, support: scene.support, bounds: scene.bounds }
+}
+
+fn convert(data: [u8]) -> Product fails { Problem } {
+    let .Some(doc) = chunks(data)
+        else { fail Problem { message: "invalid GLB header, chunk length or glTF 2.0 JSON" } }
+    let binary = data[doc.start..]
+    let .Some(spans) = read_views(doc.root, binary)
+        else { fail Problem { message: "expected one embedded buffer with aligned, bounded views" } }
+    let has_texture = doc.root.get_view("images") is .Some(_) ||
+                      doc.root.get_view("textures") is .Some(_) || doc.root.get_view("samplers") is .Some(_)
+    let pixels = if has_texture {
+        let .Some(rgb) = embedded_texture(doc.root, spans, binary)
+            else { fail Problem { message: "expected one RGB8 32x32 PNG with filter 0 and interpolation set to Closest" } }
+        move rgb
+    } else { Vec.filled(1024, 0xffffffi32) }
+    let .Some(materials) = read_materials(doc.root, has_texture)
+        else { fail Problem { message: "expected opaque colors or an untinted texture" } }
+    let table = Accessors { spans: move spans }
+    let .Some(meshes) = read_meshes(doc.root, materials, mut table, binary)
+        else { fail Problem { message: "invalid mesh, triangle, vertex attribute or accessor" } }
+    let .Some(scene) = read_scene(doc.root, meshes)
+        else { fail Problem { message: "invalid scene. Check node hierarchy, transforms, unique fw_id values, support box and 256 triangle limit" } }
+    pack(scene, meshes, pixels)
+}

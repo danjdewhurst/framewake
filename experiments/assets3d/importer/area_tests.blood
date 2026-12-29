@@ -1,0 +1,44 @@
+namespace glb
+
+test "source and packed triangles must each have area" {
+    let origin = [0.0f32; 3]
+    let step = 1.0f32/8192.0
+    assert !source_area(origin, [step,step/2.0,0.0], [2.0*step,step,0.0])
+    assert source_area(origin, [step,0.0,0.0], [0.0,step,0.0])
+    assert source_area(origin, [1.0,0.0,0.0], [0.0,1.0/32768.0,0.0])
+    assert !packed_area([0,0,0], [10000,0,0], [0,0,0])
+    // A product of 2^32 would wrap to zero in i32.
+    assert packed_area([0,0,0], [65536,0,0], [0,65536,0])
+}
+
+test "each projection detects one grid unit of doubled area" {
+    let s = std.f32.from_bits(1)
+    for i in 0u64..3 {
+        let j = (i+1)%3
+        let a = [16.0f32; 3]
+        let b = a
+        let c = a
+        b[i] = s
+        b[j] = 0.0
+        c[i] = 2.0*s
+        c[j] = s
+        // Only s*s survives cancellation of the two terms of size 16*s.
+        assert source_area(a,b,c) && source_area(c,b,a)
+        assert !source_area(a,b,b)
+        let p = [-160000i32; 3]
+        let q = p
+        let r = p
+        q[i] = 160000
+        q[j] = 159999
+        r[i] = 159999
+        r[j] = 159998
+        assert packed_area(p,q,r)
+        assert !packed_area(p,q,q)
+    }
+}
+
+test "exact lines survive cancellation across exponents" {
+    let s = std.f32.from_bits(1)
+    assert !source_area([16.0,-8.0,4.0], [4.0*s,-2.0*s,s], [-16.0,8.0,-4.0])
+    assert !packed_area([-160000,160000,0], [0,0,1], [160000,-160000,2])
+}

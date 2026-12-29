@@ -1,0 +1,91 @@
+namespace glb
+
+@derive(Copy)
+struct Material { color: i32 = 0xffffff, textured: bool = false }
+
+// Accept the single Blender texture profile. A general PNG decoder would
+// silently admit extra chunks, other filters, and alpha we cannot preserve.
+priv fn png(data: [u8]) -> Option<Vec<i32>> {
+    if data.len() < 8 || std.bytes.load_u64_be(data, 0) != 0x89504e470d0a1a0a { return .None }
+    let at = 8u64
+    let pixels: Vec<i32> = Vec.with_capacity(1024)
+    for kind in [0x49484452u32, 0x49444154, 0x49454e44] {
+        if at+12 > data.len() || std.bytes.load_u32_be(data, at+4) != kind { return .None }
+        let end = at+8+std.bytes.load_u32_be(data, at).to_u64()
+        if end+4 > data.len() ||
+           std.hash.crc32(data[at+4..end]) != std.bytes.load_u32_be(data, end) { return .None }
+        let payload = data[at+8..end]
+        if kind == 0x49484452 {
+            if payload.len() != 13 || std.bytes.load_u32_be(payload, 0) != 32 ||
+               std.bytes.load_u32_be(payload, 4) != 32 ||
+               std.bytes.load_u32_be(payload, 8) != 0x08020000 || payload[12] != 0 { return .None }
+        } else if kind == 0x49444154 {
+            let .Ok(raw) = try std.compress.deflate.inflate_zlib(payload,
+                std.compress.deflate.Options { max_out: 3104 }) else { return .None }
+            if raw.len() != 3104 { return .None }
+            for y in 0u64..32 {
+                if raw[y*97] != 0 { return .None }
+                for x in 0u64..32 {
+                    let i = y*97+1+x*3
+                    pixels.push(raw[i].to_i32()+raw[i+1].to_i32()*256+raw[i+2].to_i32()*65536)
+                }
+            }
+        } else if payload.len() != 0 || end+4 != data.len() { return .None }
+        at = end+4
+    }
+    .Some(move pixels)
+}
+
+fn single(doc: std.json.Value, field: str) -> Option<view std.json.Value> {
+    let list = doc.get_view(field)?
+    if !array(list, 1, 1) { return .None }
+    list.at_view(0)
+}
+
+fn embedded_texture(doc: std.json.Value, spans: [Span], binary: [u8]) -> Option<Vec<i32>> {
+    let image = single(doc, "images")?
+    let texture = single(doc, "textures")?
+    let sampler = single(doc, "samplers")?
+    if !only(image, ["bufferView", "name", "mimeType"]) ||
+       image.get_view("mimeType")?.as_str_view()? != "image/png" ||
+       !only(texture, ["sampler", "source"]) ||
+       index(texture.get_view("sampler")?, 1)? != 0 || index(texture.get_view("source")?, 1)? != 0 ||
+       !only(sampler, ["magFilter", "minFilter"]) ||
+       sampler.get_view("magFilter")?.as_f64()? != 9728.0 ||
+       sampler.get_view("minFilter")?.as_f64()? != 9984.0 { return .None }
+    let span = spans[index(image.get_view("bufferView")?, spans.len())?]
+    png(binary[span.start..span.end])
+}
+
+priv fn srgb(x: f64) -> i32 {
+    let encoded = if x <= 0.0031308 { 12.92*x } else { 1.055*x.pow(1.0/2.4)-0.055 }
+    (255.0*encoded).round_ties_even().to_i32()
+}
+
+fn read_materials(doc: std.json.Value, has_texture: bool) -> Option<Vec<Material>> {
+    let list = doc.get_view("materials")?
+    if !array(list, 1, 16) { return .None }
+    let materials: Vec<Material> = Vec.with_capacity(list.len())
+    for i in 0u64..list.len() {
+        let mat = list.at_view(i)?
+        if !only(mat, ["name", "pbrMetallicRoughness"]) { return .None }
+        let rgba = [1.0f64; 4]
+        let textured = false
+        if mat.get_view("pbrMetallicRoughness") is .Some(pbr) {
+            if !only(pbr, ["baseColorFactor", "baseColorTexture", "metallicFactor", "roughnessFactor"]) {
+                return .None
+            }
+            if pbr.get_view("baseColorFactor") is .Some(factor) {
+                if !vector(factor, 0.0, 1.0, mut rgba) || rgba[3] != 1.0 { return .None }
+            }
+            if pbr.get_view("baseColorTexture") is .Some(tex) {
+                if !has_texture || !only(tex, ["index"]) || index(tex.get_view("index")?, 1)? != 0 ||
+                   rgba[0] != 1.0 || rgba[1] != 1.0 || rgba[2] != 1.0 { return .None }
+                textured = true
+            }
+        }
+        let color = srgb(rgba[0])+srgb(rgba[1])*256+srgb(rgba[2])*65536
+        materials.push(Material { color, textured })
+    }
+    .Some(move materials)
+}

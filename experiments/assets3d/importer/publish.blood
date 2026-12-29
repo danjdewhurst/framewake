@@ -1,0 +1,27 @@
+namespace glb
+
+fn publish(source: str, target: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    if target == "" || target == "." || target == ".." ||
+       target.ends_with("/") || target.ends_with("/.") || target.ends_with("/..") { return false }
+
+    // Keep parent components intact so the kernel follows links before "..".
+    match try std.sys.Fs.lstat(target) {
+        .Ok(output) => {
+            if output.kind != .File { return false }
+            let input = std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(source)) ?? return false
+            let .Some(src) = input.file_id() else { return false }
+            let .Some(dst) = output.file_id() else { return false }
+            if src == dst { return false }
+        }
+        .Err(e) => if e.kind != .NotFound { return false }
+    }
+
+    // Create a private sibling (0600). A missing parent fails here.
+    let staged = std.sys.AtomicFile.create(target, 384u32) ?? return false
+    if (try staged.write_all(bytes)) is .Err(_) {
+        staged.abort()
+        return false
+    }
+    staged.commit() ?? return false
+    true
+}

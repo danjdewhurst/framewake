@@ -1,0 +1,157 @@
+namespace glb
+
+// Keep the affine rows at full precision for descendants and support geometry.
+struct Transform {
+    matrix: [f64; 12]
+    parity: i64
+    words: [i32; 12]
+}
+
+fn identity() -> Transform {
+    Transform {
+        matrix: [1.0,0.0,0.0,0.0, 0.0,1.0,0.0,0.0, 0.0,0.0,1.0,0.0],
+        parity: 1,
+        words: [10000,0,0,0, 0,10000,0,0, 0,0,10000,0]
+    }
+}
+
+// FWA1 uses nearest-even on the scaled binary64 value.
+fn quantize(x: f64) -> i32 {
+    (x*10000.0).round_ties_even().to_i32()
+}
+
+// Match Python's compensated sum when products nearly cancel.
+fn compensated(values: [f64]) -> f64 {
+    let total = 0.0f64
+    let correction = 0.0f64
+    for v in values {
+        let next = total+v
+        if total.abs() >= v.abs() {
+            correction += (total-next)+v
+        } else {
+            correction += (v-next)+total
+        }
+        total = next
+    }
+    total+correction
+}
+
+priv fn oriented(m: [f64; 12], q: [i32; 12], parity: i64) -> bool {
+    let terms = [m[0]*m[5]*m[10], m[1]*m[6]*m[8], m[2]*m[4]*m[9],
+                 -m[2]*m[5]*m[8], -m[1]*m[4]*m[10], -m[0]*m[6]*m[9]]
+    let magnitudes = [0.0f64; 6]
+    for i in 0u64..6 { magnitudes[i] = terms[i].abs() }
+    let error = 8.0*2.220446049250313e-16*compensated(magnitudes)
+    if parity.to_f64()*compensated(terms) <= error { return false }
+
+    // The six packed products fit i64 because each coefficient is at most 320000.
+    let det = q[0].to_i64()*(q[5].to_i64()*q[10].to_i64()-q[6].to_i64()*q[9].to_i64())
+            - q[1].to_i64()*(q[4].to_i64()*q[10].to_i64()-q[6].to_i64()*q[8].to_i64())
+            + q[2].to_i64()*(q[4].to_i64()*q[9].to_i64()-q[5].to_i64()*q[8].to_i64())
+    parity*det >= 1000000
+}
+
+fn compose(parent: Transform, t: [f64; 3], s: [f64; 3], r: [f64; 4]) -> Option<Transform> {
+    let parity = parent.parity
+    for i in 0u64..3 {
+        if !t[i].is_finite() || t[i].abs() > 32.0 ||
+           !s[i].is_finite() || s[i].abs() > 32.0 || s[i] == 0.0 { return .None }
+        if s[i] < 0.0 { parity = -parity }
+    }
+    for v in r { if !v.is_finite() || v.abs() > 1.0 { return .None } }
+    let x = r[0]
+    let y = r[1]
+    let z = r[2]
+    let w = r[3]
+    if (x*x+y*y+z*z+w*w-1.0).abs() >= 0.00001 { return .None }
+    let child = [
+        (1.0-2.0*(y*y+z*z))*s[0], 2.0*(x*y-w*z)*s[1], 2.0*(x*z+w*y)*s[2], t[0],
+        2.0*(x*y+w*z)*s[0], (1.0-2.0*(x*x+z*z))*s[1], 2.0*(y*z-w*x)*s[2], t[1],
+        2.0*(x*z-w*y)*s[0], 2.0*(y*z+w*x)*s[1], (1.0-2.0*(x*x+y*y))*s[2], t[2]
+    ]
+    let p = parent.matrix
+    let matrix = [0.0f64; 12]
+    let words = [0i32; 12]
+    for row in 0u64..3 {
+        let i = row*4
+        for j in 0u64..4 {
+            let offset = if j == 3 { p[i+3] } else { 0.0 }
+            let v = compensated([p[i]*child[j], p[i+1]*child[j+4], p[i+2]*child[j+8], offset])
+            if !v.is_finite() || v.abs() > 32.0 { return .None }
+            matrix[i+j] = v
+            words[i+j] = quantize(v)
+        }
+    }
+    if !oriented(matrix, words, parity) { return .None }
+    .Some(Transform { matrix, parity, words })
+}
+
+// Physics uses ties away from zero and checks the limit before rounding.
+fn collision_axis(metres: f64) -> Option<i32> {
+    if !metres.is_finite() || metres.abs() > 50.0 { return .None }
+    .Some((metres*36000.0).round().to_i32())
+}
+
+priv fn box_faces(corners: [u64], indices: [u16]) -> bool {
+    let missing = [8u64; 6]
+    for tri in 0u64..12 {
+        let i = tri*3
+        let a = corners[indices[i].to_u64()]
+        let b = corners[indices[i+1].to_u64()]
+        let c = corners[indices[i+2].to_u64()]
+        if a == b || a == c || b == c { return false }
+
+        // Each corner bit selects the high end of one axis. A triangle on
+        // a face varies on exactly two axes. The third selects the face.
+        let varying = (a ^ b) | (a ^ c)
+        let face = match varying {
+            6 => a & 1,
+            5 => 2 + ((a & 2) >> 1),
+            3 => 4 + ((a & 4) >> 2),
+            _ => return false,
+        }
+        // All four corners XOR to zero. Opposite omitted corners mean
+        // the two triangles meet along a diagonal, never a side.
+        let omitted = a ^ b ^ c
+        if missing[face] == 8 {
+            missing[face] = omitted
+        } else {
+            if (missing[face] ^ omitted) != varying { return false }
+            missing[face] = 9
+        }
+    }
+    for v in missing { if v != 9 { return false } }
+    true
+}
+
+fn collision_box(world: Transform, positions: [[f32; 3]], indices: [u16]) -> Option<[i32; 6]> {
+    if positions.len() < 8 || positions.len() > 256 || indices.len() != 36 { return .None }
+    for index in indices { if index.to_u64() >= positions.len() { return .None } }
+    let points = [[0i32; 3]; 256]
+    let bounds = [1800000i32,1800000,1800000,-1800000,-1800000,-1800000]
+    let m = world.matrix
+    for i in 0u64..positions.len() {
+        let p = positions[i]
+        for axis in 0u64..3 {
+            let j = axis*4
+            let metres = compensated([m[j]*p[0].to_f64(), m[j+1]*p[1].to_f64(),
+                                      m[j+2]*p[2].to_f64(), m[j+3]])
+            let .Some(v) = collision_axis(metres) else { return .None }
+            points[i][axis] = v
+            if v < bounds[axis] { bounds[axis] = v }
+            if v > bounds[axis+3] { bounds[axis+3] = v }
+        }
+    }
+    let corners = [0u64; 256]
+    let seen = 0u64
+    for i in 0u64..positions.len() {
+        for axis in 0u64..3 {
+            let v = points[i][axis]
+            if v == bounds[axis+3] { corners[i] |= 1u64 << axis }
+            else if v != bounds[axis] { return .None }
+        }
+        seen |= 1u64 << corners[i]
+    }
+    if seen != 255 || !box_faces(corners[..positions.len()], indices) { return .None }
+    .Some(bounds)
+}
