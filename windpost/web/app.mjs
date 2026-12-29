@@ -200,8 +200,7 @@ async function start() {
 
     // Committing a field on blur can replay the route between pointer-down
     // and click. Cancel that click if the action or destination changed.
-    for (const id of ["hint", "nextPress", "bEnd", "diff"]) {
-        const button = $(id)
+    for (const button of document.querySelectorAll("#hint, #nextPress, #bEnd, #diff, #jumpTimeline button")) {
         let label
         button.onpointerdown = () => { label = button.textContent }
         button.addEventListener("click", event => {
@@ -261,7 +260,43 @@ async function start() {
         $("hint").disabled = !live && running
     }
 
+    function jumpTimeline() {
+        const timeline = $("jumpTimeline")
+        timeline.hidden = live || running || tick >= state.end || !(keys[side][tick] & 4)
+        if (timeline.hidden) return
+        const jump = w.jump(side, tick)
+        function event(id, label, at, unit = "Tick") {
+            const el = $(id)
+            el.hidden = at === null
+            if (el.hidden) {
+                el.textContent = ""
+                el.onclick = null
+                return
+            }
+            const where = document.createElement("strong")
+            where.textContent = unit + " " + at
+            el.replaceChildren(label + " ", where)
+            if (el instanceof HTMLButtonElement) el.onclick = () => {
+                seek(at, side, true)
+                // Seeking usually hides this event. Keep keyboard navigation in the player.
+                $("scrub").focus()
+            }
+        }
+        event("walkOff", "Walked off", jump.walked_off_tick)
+        event("unsupported", "First unsupported", jump.first_unsupported_tick)
+        event("selectedPress", side ? "Trial press" : "Original press", tick)
+        const outcomes = {expired: "Press expired", replaced: "Press replaced", buffer: "Buffered launch"}
+        event("resolution", outcomes[jump.result], jump.result === "press" ? null : jump.resolved_tick)
+        event("landing", "Landed", jump.landing_boundary, "Boundary")
+        const note = $("jumpNote")
+        note.textContent = jump.result === "unknown" ? "Pending · Result and landing unknown" :
+            jump.landing === "unknown" ? "Landing unknown" :
+            jump.landing === "stayed_grounded" ? "Stayed grounded" : ""
+        note.hidden = !note.textContent
+    }
+
     function inspection() {
+        jumpTimeline()
         if (live) return
         let title, detail = "", result = ""
         if (running) title = "Pause to inspect a tick."
@@ -289,7 +324,10 @@ async function start() {
         }
         next.hidden = press < 0
         next.textContent = press < 0 ? "" : "Jump press · " + press
-        next.onclick = () => seek(press, side, true)
+        next.onclick = () => {
+            seek(press, side, true)
+            $("jumpTimeline").scrollIntoView({block: "nearest"})
+        }
     }
 
     function comparison() {
@@ -301,10 +339,14 @@ async function start() {
             $(id + "End").textContent = end
             $(id + "End").disabled = live
         }
+        const end = Math.max(originalEnd, trialEnd)
         $("diff").disabled = live || first < 0
-        $("diff").textContent = first < 0 ? "No pose differences" : "First difference · " + fields[field] + " at " + first
+        $("diff").textContent = first >= 0 ? "First difference · " + fields[field] + " at " + first :
+            through < end ? "Poses match through " + through : "No pose differences"
+        const unknown = through === end ? "" : through + 1 === end ? " · Unknown at boundary " + end :
+            " · Unknown for boundaries " + (through + 1) + "–" + end
         $("interval").textContent = live ? "Comparison excludes the live take." : "Compared 0–" + through +
-            (different ? " · " + different + " differ · Last at " + state.last : " · " + (through + 1) + " poses match")
+            (different ? " · " + different + " differ · Last at " + state.last : " · " + (through + 1) + " poses match") + unknown
     }
 
     function controls() {
