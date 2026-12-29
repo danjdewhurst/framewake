@@ -14,11 +14,10 @@ export async function createDeck(bytes) {
     let active = base
     let words = 0
     let closed = false
-    let buffer, pose, frame, texture
+    let buffer, pose, texture, frame = null
     function bind() {
         buffer = api.memory.buffer
         pose = new Float32Array(buffer,camera,4)
-        frame = new Float32Array(buffer,out,FLOATS)
         texture = new Uint8Array(buffer,rgba,4096)
     }
     bind()
@@ -33,16 +32,24 @@ export async function createDeck(bytes) {
             if (!ok) return false
             active = next
             words = data.length/4
+            frame = null
             return true
         },
         // Borrowed views expire on the next operation or close.
         get texture() { return !closed && words ? texture : null },
-        get frame() { return !closed && words ? frame : null },
+        get frame() { return closed ? null : frame },
         prepare(values) {
-            if (!words || closed || values.length !== 4) return 0
-            pose.set(values)
+            if (!words || closed || values?.length !== 4) return 0
+            for (let i=0; i<4; i++) {
+                const value = values[i]
+                if (!Number.isFinite(value)) return 0
+                pose[i] = value
+            }
             const count = api.deck_frame(active,words,camera,4,out,FLOATS)
             if (buffer !== api.memory.buffer) bind()
+            // Expose only this pack's vertices. Its count is fixed across poses.
+            if (count > 0 && frame?.buffer !== buffer)
+                frame = new Float32Array(buffer,out,32+count*10)
             return count
         },
         close() {

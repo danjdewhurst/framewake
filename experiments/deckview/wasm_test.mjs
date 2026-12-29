@@ -11,11 +11,15 @@ assert.equal(deck.texture,null)
 for (const name of ["original","visual","trial","beacon"]) {
     const pack = read(name+".pack")
     assert(deck.open(pack))
+    assert.equal(deck.frame,null)
+    assert.equal(deck.prepare([0,0,0,1]),0)
+    assert.equal(deck.frame,null)
     const texture = read(name+".rgba")
     assert(texture.equals(deck.texture))
     for (const [i,pose] of poses.entries()) {
         const n = deck.prepare(pose)
         assert(n > 0)
+        assert.equal(deck.frame.length,32+10*n)
         const expected = read(name+"."+i)
         assert(expected.equals(Buffer.from(deck.frame.buffer,deck.frame.byteOffset,4*(32+10*n))),
                name+" frame "+i)
@@ -32,9 +36,12 @@ for (const name of ["original","visual","trial","beacon"]) {
         assert(read(name+".0").equals(Buffer.from(deck.frame.buffer,deck.frame.byteOffset,4*(32+10*n))))
     }
     const before = deck.frame.slice()
-    assert.equal(deck.prepare([0,0,NaN,1]),0)
-    assert.equal(deck.prepare([0,1,2]),0)
-    assert.deepEqual(deck.frame,before)
+    for (const badPose of [null,undefined,[0,1,2],[null,0,1,1],[0,false,1,1],["0",0,1,1],
+                           [0,0,NaN,1],[0,0,1,Infinity],[0,0,1,1e100],[,0,1,1]]) {
+        assert.equal(deck.prepare(badPose),0)
+        assert.deepEqual(deck.frame,before)
+    }
+    assert(deck.prepare(new Float32Array(poses[0])))
 }
 deck.close()
 deck.close()
