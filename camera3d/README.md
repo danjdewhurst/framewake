@@ -44,7 +44,8 @@ view depth and `camera.right()` for the horizontal axis, even at vertical pitch.
 
 `orbit` rejects nonfinite inputs, nonpositive distances, aspects and scales,
 invalid clipping planes (require `0 < near < far`) and unrepresentable derived
-values. The camera computes in f64. A renderer using f32 must also check its
+values. It rejects an eye that rounds onto the raised pivot. The camera
+computes in f64. A renderer using f32 must also check its
 conversion. A failed frame can be discarded without changing a simulation or
 a recording.
 

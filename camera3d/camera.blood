@@ -71,6 +71,11 @@ pub fn orbit(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Camera> {
     let vertical = vec(0.0, 1.0, 0.0)
     let eye = target.add(vertical.mul(pose.height+distance*pose.pitch.sin())).sub(axis.mul(distance*pose.pitch.cos()))
     let forward = axis.mul(pose.pitch.cos()).sub(vertical.mul(pose.pitch.sin()))
+    // At a large origin the requested offset can round away in f64.
+    // Use the actual eye and raised pivot, not the requested radius.
+    let delta = target.add(vertical.mul(pose.height)).sub(eye)
+    let depth = forward.x*delta.x+forward.y*delta.y+forward.z*delta.z
+    if !depth.is_finite() || depth <= 0.0 { return .None }
     let x = right.mul(horizontal).sub(forward.mul(lens.lead))
     let y = right.cross(forward).mul(lens.scale).sub(forward.mul(lens.rise))
     let z = forward.mul((far+near)/(far-near))

@@ -49,6 +49,11 @@ priv fn fits(a: V) -> bool {
     a.x.to_f32().is_finite() && a.y.to_f32().is_finite() && a.z.to_f32().is_finite()
 }
 
+priv fn positive_f32(value: f64) -> bool {
+    let narrowed = value.to_f32()
+    narrowed.is_finite() && narrowed > 0.0
+}
+
 // Only this adapter knows the triangle stream's 32-word header. Validate the
 // whole conversion before touching it so failed experiments leave no partial view.
 pub fn Orbit.write(view: Orbit, mut out: [f32], target: V, time: f64, status: i32) -> Option<V> {
@@ -61,9 +66,10 @@ pub fn Orbit.write(view: Orbit, mut out: [f32], target: V, time: f64, status: i3
     let eye = vertex_axis(camera.eye())
     let contact = target.sub(eye)
     let clip = camera.matrix()
+    // Even if scale and aspect fit separately, their quotient can vanish.
     if !fits(eye) || !fits(contact) || !time.to_f32().is_finite() ||
-       !view.scale.to_f32().is_finite() || !view.aspect.to_f32().is_finite() ||
-       view.scale.to_f32() == 0.0 || view.aspect.to_f32() == 0.0 { return .None }
+       !positive_f32(view.scale) || !positive_f32(view.aspect) ||
+       !positive_f32(view.scale/view.aspect) { return .None }
     for value in clip { if !value.to_f32().is_finite() { return .None } }
     for i in 0u64..16 { out[i] = clip[i].to_f32() }
     vector(mut out,16,eye,time)
