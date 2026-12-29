@@ -114,6 +114,15 @@ other threads and driver work separately when measured.
   after a library upgrade in a sibling directory. The test covers
   conflicts, rollback and native/Wasm comparisons on Linux x86-64.
   Other game-specific imports and failed edits in live games remain open.
+- **G3, partial.** The [movement test](../engine/cadence_tests.blood)
+  compares the serial and parallel worlds at every boundary from 0 to 15,
+  then branches at 7 and compares through 15 again. It starts with 32,771
+  moving bodies. Three ordered changes per tick stop one body, set a second
+  body's velocity and override it. The test checks the clock after every
+  frame at 30, 60 and 144 Hz and after a stall.
+  On Linux x86-64 the test passed with two and four workers in development,
+  release and guarded release. This world uses no random stream or event
+  queue. Game state, random draws, event order and Wasm still need checks.
 - [Movement](movement.md), [replay](replay.md) and the
   [game generator tests](../scaffold/test.py) cover parts of the contract.
   The [engine benchmark](../bench/main.blood) measures movement. It excludes
@@ -127,3 +136,16 @@ other threads and driver work separately when measured.
   and public release candidate checks remain open.
 - The benchmark mode, physical frame results and independent game reports
   are still outstanding.
+
+To repeat the native movement check from the repository root, use Blood
+0.0.25. Run each configuration in a fresh process to set the pool width.
+
+```sh
+set -e
+for width in 2 4; do
+    for mode in '--dev' '--release' '--release --guard'; do
+        BLOOD_NO_VERDICT_CACHE=1 BLOOD_THREADS="$width" \
+            blood test framewake --engine native $mode -k 'parallel movement follows'
+    done
+done
+```
