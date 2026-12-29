@@ -2,7 +2,27 @@
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {join} from "node:path"
+import {mock} from "node:test"
 import {createFlight} from "../flight.mjs"
+
+// The high bit varies with the build. Exercise both signed i64 returns
+// even when this build's real handles happen to be positive.
+async function checkHandleBits() {
+    const api = {
+        __wasm_call_ctors() {}, memory: {buffer:new ArrayBuffer(32)}, blood_alloc:() => 16,
+        jump_load:() => -9223372036854775808n, jump_later:() => -1n
+    }
+    const instantiate = mock.method(WebAssembly,"instantiate",async () => ({instance:{exports:api}}))
+    try {
+        const host = await createFlight()
+        const id = host.load(new Uint8Array(4))
+        assert.equal(id,0x8000000000000000n)
+        assert.equal(host.later(id),0xffffffffffffffffn)
+    } finally {
+        instantiate.mock.restore()
+    }
+}
+await checkHandleBits()
 
 const read = file => readFileSync(join(process.argv[2],file))
 const flight = await createFlight(read("jump.wasm"))
