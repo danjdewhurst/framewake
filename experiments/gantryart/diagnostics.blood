@@ -1,6 +1,6 @@
 namespace gantryart
 
-pub fn Pen.bounds(mut p: Pen, mut out: [f32], lo: V, hi: V, tint: u32) {
+pub fn bounds(mut p: geometry3d.Writer, mut out: [f32], lo: camera3d.Vec3, hi: camera3d.Vec3, tint: u32) {
     p.reset(v(0.0,0.0,0.0))
     p.mat = 2
     for x in [lo.x,hi.x] {
@@ -17,7 +17,7 @@ pub fn Pen.bounds(mut p: Pen, mut out: [f32], lo: V, hi: V, tint: u32) {
         }
     }
 }
-pub fn Pen.arrow(mut p: Pen, mut out: [f32], delta: V, tint: u32) {
+pub fn arrow(mut p: geometry3d.Writer, mut out: [f32], delta: camera3d.Vec3, tint: u32) {
     if delta.dot(delta) < 0.01 { return }
     let wing = delta.unit().cross(v(1.0,0.0,0.0))
     if wing.dot(wing) < 0.1 { wing = v(0.0,1.0,0.0) }
@@ -26,9 +26,9 @@ pub fn Pen.arrow(mut p: Pen, mut out: [f32], delta: V, tint: u32) {
         p.beam(mut out,delta,delta.sub(delta.unit().mul(0.22)).add(wing.mul(s)),0.05,tint)
     }
 }
-pub fn Pen.vectors(mut p: Pen, mut out: [f32], state: [i32], centre: V) {
+pub fn vectors(mut p: geometry3d.Writer, mut out: [f32], state: [i32], centre: camera3d.Vec3) {
     p.reset(centre)
     p.mat = 2
-    p.arrow(mut out,point(state,16).mul(54000.0),0xff9532)
-    p.arrow(mut out,point(state,19).mul(19.0),0xdfff26)
+    arrow(mut p,mut out,point(state,16).mul(54000.0),0xff9532)
+    arrow(mut p,mut out,point(state,19).mul(19.0),0xdfff26)
 }

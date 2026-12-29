@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 packages=(../../engine ../../controller3d ../../scene3d ../../stage3d ../gantry ../gantry/headless ../assets3d ../deckjump cli)
 case "$2" in
     headless) ;;
-    jumpview) packages+=(../../camera3d ../gantryart ../deckview ../jumpview) ;;
+    jumpview) packages+=(../../camera3d ../../geometry3d ../gantryart ../deckview ../jumpview) ;;
     *) exit 2 ;;
 esac
 members=''

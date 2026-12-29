@@ -1,0 +1,6 @@
+Package {
+    name: "geometry3d"
+    version: "0.39.0"
+    deps: [Dep { name: "camera3d" }]
+    caps: []
+}

@@ -5,10 +5,10 @@ priv const ORANGE: u32 = 0xff6928
 priv const ICE: u32 = 0x79ffff
 
 // Bevel the helmet at the temples to keep a readable silhouette in profile.
-priv fn Pen.helmet(mut p: Pen, mut out: [f32], y: f64) {
+priv fn helmet(mut p: geometry3d.Writer, mut out: [f32], y: f64) {
     p.block(mut out,v(0.015,y,0.0),v(0.57,0.45,0.46),RED)
     p.block(mut out,v(0.015,y,0.0),v(0.41,0.45,0.62),RED)
-    let base = p.base.sub(p.eye)
+    let base = p.base().sub(p.eye())
     for a in [-1.0f64,1.0] {
         for b in [-1.0f64,1.0] {
             let x = 0.015+0.205*a
@@ -35,7 +35,7 @@ priv fn Pen.helmet(mut p: Pen, mut out: [f32], y: f64) {
     p.block(mut out,v(-0.18,y+0.27,0.21),v(0.038,0.29,0.038),INK)
     p.block(mut out,v(-0.18,y+0.415,0.21),v(0.081,0.083,0.081),YELLOW)
 }
-priv fn courier(mut p: Pen, mut out: [f32], feet: V, facing: i32, air: bool, time: f64, ghost: bool) {
+priv fn courier(mut p: geometry3d.Writer, mut out: [f32], feet: camera3d.Vec3, facing: i32, air: bool, time: f64, ghost: bool) {
     let dx = (facing&1)-((facing>>1)&1)
     let dz = ((facing>>3)&1)-((facing>>2)&1)
     let walking = dx != 0 || dz != 0
@@ -53,7 +53,7 @@ priv fn courier(mut p: Pen, mut out: [f32], feet: V, facing: i32, air: bool, tim
     for s in [-1.0f64,1.0] {
         p.beam(mut out,v(0.23,y+0.063,s*0.10),v(0.23,y-0.018,0.0),0.033,RED)
     }
-    p.helmet(mut out,y+0.47)
+    helmet(mut p,mut out,y+0.47)
     // Framed parcel pack with a bright up-chevron.
     p.block(mut out,v(-0.26,y,0.0),v(0.20,0.53,0.43),INK)
     p.block(mut out,v(-0.354,y,0.0),v(0.096,0.39,0.35),YELLOW)

@@ -1,0 +1,178 @@
+namespace geometry3d
+
+/// Encode the low 24 bits as three linear components in the range 0..1.
+pub fn rgb(c: u32) -> camera3d.Vec3 {
+    camera3d.vec(((c>>16)&255).to_f64(),((c>>8)&255).to_f64(),(c&255).to_f64()).mul(1.0/255.0)
+}
+
+pub const STRIDE: u64 = 10
+
+// The caller owns the buffer. Keep one cursor across the whole frame so
+// an overflow can never turn a complete draw into a successful partial one.
+pub struct Writer {
+    priv first: u64
+    priv at: u64
+    priv limit: u64
+    priv failed: bool = false
+    priv eye: camera3d.Vec3
+    priv forward: camera3d.Vec3
+    priv near: f64
+    priv base: camera3d.Vec3
+    priv axis: camera3d.Vec3
+    mat: i32 = 0
+}
+
+pub fn Writer.new(out: [f32], start: u64, eye: camera3d.Vec3,
+                  forward: camera3d.Vec3, near: f64) -> Option<Writer> {
+    if start > out.len() || !eye.finite() || !forward.finite() ||
+       !near.is_finite() || near <= 0.0 { return .None }
+    let direction = forward.unit()
+    if direction.dot(direction) == 0.0 { return .None }
+    .Some(Writer { first: start, at: start, limit: out.len(), eye, forward: direction, near,
+                   base: camera3d.vec(0.0,0.0,0.0), axis: camera3d.vec(1.0,0.0,0.0) })
+}
+
+pub fn Writer.count(p: Writer) -> Option<u64> {
+    if p.failed { return .None }
+    .Some((p.at-p.first)/STRIDE)
+}
+
+pub fn Writer.eye(p: Writer) -> camera3d.Vec3 { p.eye }
+pub fn Writer.base(p: Writer) -> camera3d.Vec3 { p.base }
+
+/// Local X is forward, local Z is right. Supply a horizontal unit direction.
+pub fn Writer.turn(mut p: Writer, centre: camera3d.Vec3, forward: camera3d.Vec3) {
+    if !centre.finite() || !forward.finite() || forward.y != 0.0 ||
+       (forward.dot(forward)-1.0).abs() > 1.0e-9 {
+        p.failed = true
+        return
+    }
+    p.base = centre
+    p.axis = forward
+}
+pub fn Writer.reset(mut p: Writer, centre: camera3d.Vec3) {
+    p.turn(centre,camera3d.vec(1.0,0.0,0.0))
+    p.mat = 0
+}
+pub fn Writer.rotate(p: Writer, a: camera3d.Vec3) -> camera3d.Vec3 {
+    camera3d.vec(p.axis.x*a.x-p.axis.z*a.z,a.y,p.axis.z*a.x+p.axis.x*a.z)
+}
+
+priv fn fits(a: camera3d.Vec3) -> bool {
+    a.x.to_f32().is_finite() && a.y.to_f32().is_finite() && a.z.to_f32().is_finite()
+}
+
+priv fn store(mut out: [f32], i: u64, a: camera3d.Vec3, n: camera3d.Vec3,
+              colour: camera3d.Vec3, mat: i32) {
+    out[i] = a.x.to_f32()
+    out[i+1] = a.y.to_f32()
+    out[i+2] = a.z.to_f32()
+    out[i+3] = n.x.to_f32()
+    out[i+4] = n.y.to_f32()
+    out[i+5] = n.z.to_f32()
+    out[i+6] = colour.x.to_f32()
+    out[i+7] = colour.y.to_f32()
+    out[i+8] = colour.z.to_f32()
+    out[i+9] = mat.to_f32()
+}
+
+/// Append one imported vertex at a word offset. Leave the buffer untouched on failure.
+pub fn write_vertex(mut out: [f32], i: u64, a: camera3d.Vec3, n: camera3d.Vec3,
+                    colour: camera3d.Vec3, mat: i32) -> bool {
+    if i > out.len() || out.len()-i < STRIDE || !fits(a) || !fits(n) || !fits(colour) { return false }
+    store(mut out,i,a,n,colour,mat)
+    true
+}
+
+/// Supply eye-relative corners. Keep ABC and ACD together, even at capacity.
+pub fn Writer.quad(mut p: Writer, mut out: [f32], a: camera3d.Vec3, b: camera3d.Vec3,
+                   c: camera3d.Vec3, d: camera3d.Vec3, n: camera3d.Vec3, colour: camera3d.Vec3) {
+    if p.failed { return }
+    if p.limit != out.len() ||
+       !fits(a) || !fits(b) || !fits(c) || !fits(d) || !fits(n) || !fits(colour) {
+        p.failed = true
+        return
+    }
+    p.face(mut out,a,b,c,d,n,colour)
+}
+
+// The callers validate the coordinates and buffer length once per shape.
+priv fn Writer.face(mut p: Writer, mut out: [f32], a: camera3d.Vec3, b: camera3d.Vec3,
+                    c: camera3d.Vec3, d: camera3d.Vec3, n: camera3d.Vec3, colour: camera3d.Vec3) {
+    if p.limit-p.at < 6*STRIDE {
+        p.failed = true
+        return
+    }
+    let i = p.at
+    p.at += 6*STRIDE
+    store(mut out,i,a,n,colour,p.mat)
+    store(mut out,i+10,b,n,colour,p.mat)
+    store(mut out,i+20,c,n,colour,p.mat)
+    store(mut out,i+30,a,n,colour,p.mat)
+    store(mut out,i+40,c,n,colour,p.mat)
+    store(mut out,i+50,d,n,colour,p.mat)
+}
+
+/// World-space centre and three orthogonal, right-handed full edge vectors.
+pub fn Writer.solid(mut p: Writer, mut out: [f32], centre: camera3d.Vec3, x: camera3d.Vec3,
+                    y: camera3d.Vec3, z: camera3d.Vec3, tint: u32) {
+    if p.failed { return }
+    let relative = centre.sub(p.eye)
+    // Bound each vector by 1e38. Even a corner with all three half-edges
+    // added then fits in f32 (at most 2.5e38). This also rejects NaN.
+    let square = relative.dot(relative)+x.dot(x)+y.dot(y)+z.dot(z)
+    if p.limit != out.len() || !(square <= 1.0e76) {
+        p.failed = true
+        return
+    }
+    // Project the half-extents on the view axis before writing any vertices.
+    let depth = p.forward.dot(relative)
+    let reach = (p.forward.dot(x).abs()+p.forward.dot(y).abs()+p.forward.dot(z).abs())*0.5
+    if depth+reach < p.near { return }
+    // Each axis joins two opposite faces of a closed, opaque box.
+    // The face farther from the eye is hidden unless clipping exposes
+    // the interior. Keep all six within a millimetre of the near plane.
+    let full = depth-reach <= p.near+0.001
+    let dx = relative.dot(x)
+    let dy = relative.dot(y)
+    let dz = relative.dot(z)
+    let col = rgb(tint)
+    let a = relative.sub(x.add(y).add(z).mul(0.5))
+    let b = a.add(x)
+    let c = b.add(z)
+    let d = a.add(z)
+    let e = a.add(y)
+    let f = b.add(y)
+    let g = c.add(y)
+    let h = d.add(y)
+    if full || dy <= 0.0 { p.face(mut out,e,h,g,f,y,col) }
+    if full || dy >= 0.0 { p.face(mut out,a,b,c,d,y.mul(-1.0),col) }
+    if full || dz >= 0.0 { p.face(mut out,a,e,f,b,z.mul(-1.0),col) }
+    if full || dz <= 0.0 { p.face(mut out,d,c,g,h,z,col) }
+    if full || dx <= 0.0 { p.face(mut out,b,f,g,c,x,col) }
+    if full || dx >= 0.0 { p.face(mut out,a,d,h,e,x.mul(-1.0),col) }
+}
+pub fn Writer.block(mut p: Writer, mut out: [f32], pos: camera3d.Vec3, size: camera3d.Vec3, tint: u32) {
+    if size.x <= 0.0 || size.y <= 0.0 || size.z <= 0.0 {
+        p.failed = true
+        return
+    }
+    let centre = p.base.add(p.rotate(pos))
+    let x = p.axis.mul(size.x)
+    let z = camera3d.vec(-p.axis.z,0.0,p.axis.x).mul(size.z)
+    p.solid(mut out,centre,x,camera3d.vec(0.0,size.y,0.0),z,tint)
+}
+pub fn Writer.beam(mut p: Writer, mut out: [f32], start: camera3d.Vec3, end: camera3d.Vec3,
+                   width: f64, tint: u32) {
+    let dir = p.rotate(end.sub(start))
+    if width <= 0.0 || !width.is_finite() || !dir.finite() {
+        p.failed = true
+        return
+    }
+    if dir.x == 0.0 && dir.y == 0.0 && dir.z == 0.0 { return }
+    let ref = if dir.x == 0.0 && dir.z == 0.0 { camera3d.vec(0.0,0.0,1.0) } else { camera3d.vec(0.0,1.0,0.0) }
+    let side = dir.cross(ref).unit().mul(width)
+    let up = side.cross(dir).unit().mul(width)
+    let centre = p.base.add(p.rotate(start.add(end).mul(0.5)))
+    p.solid(mut out,centre,dir,up,side,tint)
+}

@@ -9,13 +9,13 @@ pub const IVORY: u32 = 0xfff2d9
 
 // Flat deck UVs are relative to the collision rectangle. Nothing decorative
 // protrudes above the walking surface.
-priv fn deck(mut p: Pen, mut out: [f32], top: V, size: V, id: i32, kind: i32, heading: f64, distance2: f64) {
+priv fn deck(mut p: geometry3d.Writer, mut out: [f32], top: camera3d.Vec3, size: camera3d.Vec3, id: i32, kind: i32, heading: f64, distance2: f64) {
     let lift = kind == 1
     p.reset(top)
     let x = size.x*0.5
     let z = size.z*0.5
     p.mat = 3
-    let t = top.sub(p.eye)
+    let t = top.sub(p.eye())
     p.quad(mut out,t.add(v(-x,0.0,-z)),t.add(v(-x,0.0,z)),t.add(v(x,0.0,z)),
         t.add(v(x,0.0,-z)),v(t.x,heading,t.z),v(x,id.to_f64()*(if lift { -1.0 } else { 1.0 }),z))
     p.mat = 0
@@ -72,10 +72,10 @@ priv fn deck(mut p: Pen, mut out: [f32], top: V, size: V, id: i32, kind: i32, he
 
 // Spinning octagonal lanterns with an overbright core, insulated ends,
 // side rails and a slow rising spark. No alpha sorting needed.
-pub fn cell_centre(centre: V, time: f64) -> V {
+pub fn cell_centre(centre: camera3d.Vec3, time: f64) -> camera3d.Vec3 {
     centre.add(v(0.0,0.085*(time*3.6).sin(),0.0))
 }
-pub fn Pen.cell(mut p: Pen, mut out: [f32], centre: V, time: f64) {
+pub fn cell(mut p: geometry3d.Writer, mut out: [f32], centre: camera3d.Vec3, time: f64) {
     let c = cell_centre(centre,time)
     let yaw = time*2.2+0.4
     p.reset(c)
@@ -98,13 +98,13 @@ pub fn Pen.cell(mut p: Pen, mut out: [f32], centre: V, time: f64) {
         p.mat = 0
     }
 }
-pub fn Pen.glow(mut p: Pen, mut out: [f32], centre: V, r: f64, colour: u32) {
+pub fn glow(mut p: geometry3d.Writer, mut out: [f32], centre: camera3d.Vec3, r: f64, colour: u32) {
     p.mat = 5
-    let c = centre.sub(p.eye)
+    let c = centre.sub(p.eye())
     p.quad(mut out,c.add(v(-r,-r,0.0)),c.add(v(r,-r,0.0)),c.add(v(r,r,0.0)),
         c.add(v(-r,r,0.0)),c,rgb(colour))
 }
-pub fn Pen.vent(mut p: Pen, mut out: [f32], centre: V, size: V, time: f64) {
+pub fn vent(mut p: geometry3d.Writer, mut out: [f32], centre: camera3d.Vec3, size: camera3d.Vec3, time: f64) {
     p.reset(centre.sub(v(0.0,size.y*0.5,0.0)))
     p.mat = 6
     p.block(mut out,v(0.0,0.115,0.0),v(size.x,0.23,size.z),0xff4124)
@@ -120,7 +120,7 @@ pub fn Pen.vent(mut p: Pen, mut out: [f32], centre: V, size: V, time: f64) {
         p.block(mut out,v(x,0.45+h*0.45,(phase*2.0).sin()*0.39),v(0.064,0.19,0.064),0xff8926)
     }
 }
-pub fn Pen.gate(mut p: Pen, mut out: [f32], centre: V, size: V, bits: i32) {
+pub fn gate(mut p: geometry3d.Writer, mut out: [f32], centre: camera3d.Vec3, size: camera3d.Vec3, bits: i32) {
     p.reset(centre)
     let light: u32 = if bits == 31 { 0x44ffbf } else { 0xff7732 }
     for s in [-1.0f64,1.0] {

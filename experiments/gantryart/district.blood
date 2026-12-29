@@ -2,7 +2,7 @@ namespace gantryart
 
 // The roofs and crane jibs stay outside the route. Repeat the structural
 // rhythm, but stagger the heights so an orbit reveals several depth planes.
-priv fn Pen.tower(mut p: Pen, mut out: [f32], roof: V, width: f64, i: i32, near: bool) {
+priv fn tower(mut p: geometry3d.Writer, mut out: [f32], roof: camera3d.Vec3, width: f64, i: i32, near: bool) {
     p.reset(roof)
     p.mat = 9
     let tint: u32 = match i%4 {
@@ -30,7 +30,7 @@ priv fn Pen.tower(mut p: Pen, mut out: [f32], roof: V, width: f64, i: i32, near:
     }
 }
 
-priv fn Pen.crane(mut p: Pen, mut out: [f32], origin: V, axis: V) {
+priv fn crane(mut p: geometry3d.Writer, mut out: [f32], origin: camera3d.Vec3, axis: camera3d.Vec3) {
     p.reset(origin)
     p.turn(origin,axis)
     p.mat = 4
@@ -62,7 +62,7 @@ priv fn Pen.crane(mut p: Pen, mut out: [f32], origin: V, axis: V) {
 }
 
 // Sagging utility lines sit below walking height, between the towers.
-priv fn Pen.span(mut p: Pen, mut out: [f32], start: V, wires: bool) {
+priv fn span(mut p: geometry3d.Writer, mut out: [f32], start: camera3d.Vec3, wires: bool) {
     p.reset(start)
     p.block(mut out,v(0.0,-17.0,0.0),v(0.39,35.0,0.39),STEEL)
     p.block(mut out,v(0.0,0.0,0.0),v(0.52,0.35,2.6),YELLOW)
@@ -78,12 +78,12 @@ priv fn Pen.span(mut p: Pen, mut out: [f32], start: V, wires: bool) {
         }
     }
 }
-pub fn Pen.district(mut p: Pen, mut out: [f32], eye: V) {
+pub fn district(mut p: geometry3d.Writer, mut out: [f32], eye: camera3d.Vec3) {
     for side in [-1.0f64,1.0] {
         for i in 0i32..7 {
             let x = (i-1).to_f64()*32.0
             if x-eye.x < 92.0 && eye.x-x < 90.0 {
-                p.span(mut out,v(x,-2.4,4.5+side*16.5),i < 6 && x-eye.x < 60.0)
+                span(mut p,mut out,v(x,-2.4,4.5+side*16.5),i < 6 && x-eye.x < 60.0)
             }
         }
     }
@@ -97,18 +97,18 @@ pub fn Pen.district(mut p: Pen, mut out: [f32], eye: V) {
             let y = if far { (seed%29).to_f64()-3.0 } else { (seed%19).to_f64()-12.0 }
             let roof = v(x,y,z)
             let delta = roof.sub(eye)
-            if delta.dot(delta) < 12996.0 { p.tower(mut out,roof,6.6+(seed%5).to_f64(),seed,!far) }
+            if delta.dot(delta) < 12996.0 { tower(mut p,mut out,roof,6.6+(seed%5).to_f64(),seed,!far) }
         }
     }
     for x in [-25.0f64,164.0] {
         for i in 0i32..5 {
-            p.tower(mut out,v(x,(i*9%16).to_f64()-7.0,11.0*(i-2).to_f64()),8.0,i,false)
+            tower(mut p,mut out,v(x,(i*9%16).to_f64()-7.0,11.0*(i-2).to_f64()),8.0,i,false)
         }
     }
     for i in 0i32..6 {
         let s = if i%2 == 0 { -1.0 } else { 1.0 }
         let origin = v(16.0+i.to_f64()*25.0,5.8+(i%3).to_f64()*2.4,4.0+19.5*s)
         let delta = origin.sub(eye)
-        if delta.dot(delta) < 6400.0 { p.crane(mut out,origin,v(0.8,0.0,-0.6*s)) }
+        if delta.dot(delta) < 6400.0 { crane(mut p,mut out,origin,v(0.8,0.0,-0.6*s)) }
     }
 }

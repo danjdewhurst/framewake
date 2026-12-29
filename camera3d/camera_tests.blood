@@ -4,6 +4,17 @@ priv fn close(a: f64, b: f64) -> bool { (a-b).abs() < 0.000000001 }
 priv fn view() -> Orbit { Orbit { yaw: 0.0, pitch: 0.0, distance: 8.0 } }
 priv fn lens() -> Perspective { Perspective { aspect: 2.0, scale: 2.0, near: 1.0, far: 17.0 } }
 
+test "directions survive finite lengths whose squares overflow or vanish" {
+    for k in [1.0e-280f64,1.0,1.0e280] {
+        let n = vec(3.0*k,0.0,-4.0*k).unit()
+        assert close(n.x,0.6) && n.y == 0.0 && close(n.z,-0.8)
+        assert close(n.dot(n),1.0)
+        assert close(n.cross(vec(0.0,1.0,0.0)).x,0.8)
+    }
+    let zero = vec(0.0,0.0,0.0).unit()
+    assert zero.dot(zero) == 0.0
+}
+
 test "positive X depth and a raised pivot with an off-centre lens" {
     let pose = view()
     pose.height = 2.0

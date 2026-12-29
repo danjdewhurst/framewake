@@ -2,14 +2,14 @@ namespace gantryart
 
 // Only positions carry the course origin. Normals and velocity use the
 // same grid spacing but must not move with the course.
-priv fn position(data: [i32], i: u64, origin: [i32]) -> V {
+priv fn position(data: [i32], i: u64, origin: [i32]) -> camera3d.Vec3 {
     let x = data[i].to_i64()-origin[0].to_i64()
     let y = data[i+1].to_i64()-origin[1].to_i64()
     let z = data[i+2].to_i64()-origin[2].to_i64()
     v(x.to_f64(),y.to_f64(),z.to_f64()).mul(1.0/36000.0)
 }
 
-pub fn point(data: [i32], i: u64) -> V {
+pub fn point(data: [i32], i: u64) -> camera3d.Vec3 {
     position(data,i,[0i32;3])
 }
 
@@ -18,7 +18,7 @@ priv fn on_grid(values: [i32]) -> bool {
     true
 }
 
-priv fn camera_data(mut out: [f32], camera: [f32], feet: V, time: f64, status: i32) -> Option<V> {
+priv fn camera_data(mut out: [f32], camera: [f32], feet: camera3d.Vec3, time: f64, status: i32) -> Option<camera3d.Vec3> {
     let yaw = camera[0].to_f64()
     // Look down into the gap on a missed jump. Preserve underside orbits.
     let manual = camera[1].to_f64()
@@ -43,9 +43,7 @@ pub struct Orbit {
     rise: f64 = 0.0
 }
 
-priv fn vertex_axis(p: camera3d.Vec3) -> V { v(p.x,p.y,p.z) }
-
-priv fn fits(a: V) -> bool {
+priv fn fits(a: camera3d.Vec3) -> bool {
     a.x.to_f32().is_finite() && a.y.to_f32().is_finite() && a.z.to_f32().is_finite()
 }
 
@@ -56,14 +54,14 @@ priv fn positive_f32(value: f64) -> bool {
 
 // Only this adapter knows the triangle stream's 32-word header. Validate the
 // whole conversion before touching it so failed experiments leave no partial view.
-pub fn Orbit.write(view: Orbit, mut out: [f32], target: V, time: f64, status: i32) -> Option<V> {
+pub fn Orbit.write(view: Orbit, mut out: [f32], target: camera3d.Vec3, time: f64, status: i32) -> Option<camera3d.Vec3> {
     if out.len() < 32 { return .None }
     let pose = camera3d.Orbit { yaw: view.yaw, pitch: view.pitch,
         distance: view.distance, height: view.height }
     let lens = camera3d.Perspective { aspect: view.aspect, scale: view.scale,
         near: NEAR, far: 210.0, lead: view.lead, rise: view.rise }
-    let camera = camera3d.orbit(camera3d.vec(target.x,target.y,target.z),pose,lens)?
-    let eye = vertex_axis(camera.eye())
+    let camera = camera3d.orbit(target,pose,lens)?
+    let eye = camera.eye()
     let contact = target.sub(eye)
     let clip = camera.matrix_f32()?
     if !fits(eye) || !fits(contact) || !time.to_f32().is_finite() ||
@@ -71,14 +69,14 @@ pub fn Orbit.write(view: Orbit, mut out: [f32], target: V, time: f64, status: i3
     for i in 0u64..16 { out[i] = clip[i] }
     vector(mut out,16,eye,time)
     vector(mut out,20,contact,status.to_f64())
-    vector(mut out,24,vertex_axis(camera.forward()),view.scale)
-    vector(mut out,28,vertex_axis(camera.right()),view.aspect)
+    vector(mut out,24,camera.forward(),view.scale)
+    vector(mut out,28,camera.right(),view.aspect)
     .Some(eye)
 }
 
 // Additional meshes need the same eye before its conversion to f32.
 @derive(Copy)
-pub struct Drawing { pub vertices: i32, pub eye: V }
+pub struct Drawing { pub vertices: i32, pub eye: camera3d.Vec3 }
 
 priv fn count(frame: Option<Drawing>) -> i32 {
     match frame { .Some(d) => d.vertices, .None => 0 }
@@ -97,9 +95,9 @@ pub fn art_frame_at(state: [i32], tiles: [i32], camera: [f32], origin: [i32], mu
 // A comparison uses one camera for both courses. Keep each courier's
 // landing mark at its own feet even when the camera follows neither one.
 @derive(Copy)
-priv struct Focus { target: V, scale: f64 }
+priv struct Focus { target: camera3d.Vec3, scale: f64 }
 
-pub fn orbit_scene(state: [i32], tiles: [i32], camera: [f32], target: V, scale: f64, mut out: [f32]) -> Option<Drawing> {
+pub fn orbit_scene(state: [i32], tiles: [i32], camera: [f32], target: camera3d.Vec3, scale: f64, mut out: [f32]) -> Option<Drawing> {
     if !scale.is_finite() || scale <= 0.0 ||
        !target.x.is_finite() || !target.y.is_finite() || !target.z.is_finite() { return .None }
     build_frame(state,tiles,camera,[0i32;3],.Some(Focus {target,scale}),mut out)
@@ -130,8 +128,7 @@ priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], fo
         eye = camera_data(mut out,camera,feet,time,state[2])?
     }
     let zero = v(0.0,0.0,0.0)
-    let forward = centre.sub(eye).unit()
-    let p = Pen { base: zero, axis: v(1.0,0.0,0.0), eye, forward }
+    let p = geometry3d.Writer.new(out,32,eye,centre.sub(eye),NEAR)?
     courier(mut p,mut out,feet,state[3],state[15] == 0,time,false)
     if state[10] != 0 {
         let ghost = position(state,11,origin).add(v(0.3,0.0,0.3))
@@ -160,21 +157,21 @@ priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], fo
                 if index < 0 || index > 4 { continue }
                 // Collection changes the score and visuals. The trigger
                 // remains in the solver until a scene edit removes it.
-                if (state[1] & (1i32 << index)) == 0 { p.cell(mut out,centre,time) }
+                if (state[1] & (1i32 << index)) == 0 { cell(mut p,mut out,centre,time) }
             },
-            3 => p.vent(mut out,centre,size,time),
-            4 => p.gate(mut out,centre,size,state[1]),
+            3 => vent(mut p,mut out,centre,size,time),
+            4 => gate(mut p,mut out,centre,size,state[1]),
             _ => {}
         }
         if state[14] != 0 && delta.dot(delta) < 900.0 {
-            p.bounds(mut out,a,b,if tiles[j] == state[15] { 0x7eff60 } else { 0x20eafe })
+            bounds(mut p,mut out,a,b,if tiles[j] == state[15] { 0x7eff60 } else { 0x20eafe })
         }
     }
     if state[14] != 0 {
-        p.bounds(mut out,lo,hi,0xff54cd)
-        p.vectors(mut out,state,lo.add(hi).mul(0.5))
+        bounds(mut p,mut out,lo,hi,0xff54cd)
+        vectors(mut p,mut out,state,lo.add(hi).mul(0.5))
     }
-    p.district(mut out,eye)
+    district(mut p,mut out,eye)
     p.mat = 1
     p.quad(mut out,v(-1.0,-1.0,0.0),v(1.0,-1.0,0.0),v(1.0,1.0,0.0),v(-1.0,1.0,0.0),zero,zero)
     // Additive billboards need the final opaque depth buffer, including sky.
@@ -184,9 +181,10 @@ priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], fo
         let index = tiles[j+2]
         if tiles[j+1] == 2 && index >= 0 && index < 5 && (state[1] & (1i32 << index)) == 0 {
             let centre = position(tiles,j+3,origin).add(position(tiles,j+6,origin)).mul(0.5)
-            p.glow(mut out,cell_centre(centre,time),1.08,0xffaa0b)
+            glow(mut p,mut out,cell_centre(centre,time),1.08,0xffaa0b)
         }
     }
-    if p.at > WORDS { return .None }
-    .Some(Drawing { vertices: ((p.at-32)/10).to_i32(), eye })
+    let count = p.count()?
+    if count > MAX_VERTICES { return .None }
+    .Some(Drawing { vertices: count.to_i32(), eye })
 }

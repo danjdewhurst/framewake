@@ -229,9 +229,9 @@ test "closed boxes retain every facing surface on both sides of the origin" {
         let eye = v(37.0,13.0,-40.0)
         let relative = v(7.0,-6.0,2.0).mul(side)
         let centre = eye.add(relative)
-        let p = Pen { base: centre, axis: x.unit(), eye, forward: relative.unit() }
+        let .Some(p) = geometry3d.Writer.new(out,32,eye,relative,NEAR) else { assert false }
         p.solid(mut out,centre,x,y,z,0xffffff)
-        assert p.at == 32+3*60
+        assert p.count() is .Some(18)
         for i in 0u64..3 {
             let k = 32+i*60
             let normal = v(out[k+3].to_f64(),out[k+4].to_f64(),out[k+5].to_f64())
@@ -250,11 +250,11 @@ test "the near plane can reveal the inside of a box" {
     let x = v(1.0,0.0,0.0)
     let y = v(0.0,1.0,0.0)
     let z = v(0.0,0.0,1.0)
-    let p = Pen { base: eye, axis: x, eye, forward: x }
+    let .Some(p) = geometry3d.Writer.new(out,32,eye,x,NEAR) else { assert false }
     p.solid(mut out,v(-0.5,0.0,0.0),x,y,z,0xffffff)
-    assert p.at == 32
+    assert p.count() is .Some(0)
     p.solid(mut out,v(0.55,0.15,0.15),x,y,z,0xffffff)
-    assert p.at == 392
+    assert p.count() is .Some(36)
 }
 
 test "a moved static deck keeps its top and collision outline together in a dense frame" {
