@@ -1,7 +1,9 @@
 #!/bin/bash
 # Run only against trusted local output. This executes the packaged programs.
 set -euo pipefail
-[[ $# == 1 ]] || { echo "usage: $0 DIRECTORY" >&2; exit 1; }
+profile=()
+if [[ ${1-} == --2d ]]; then profile=(--2d); shift; fi
+[[ $# == 1 ]] || { echo "usage: $0 [--2d] DIRECTORY" >&2; exit 1; }
 out=$(realpath -e -- "$1")
 PATH=$(python3 -c 'import os; print(os.pathsep.join(os.path.join(os.getcwd(), p) for p in os.get_exec_path()))')
 TMPDIR=$(realpath -e -- "${TMPDIR:-/tmp}")
@@ -13,12 +15,14 @@ package=framewake-linux-x86_64
 
 # A second invocation must refuse even an empty existing directory.
 mkdir "$tmp/existing"
-if python3 release/build.py "$tmp/existing" 2>"$tmp/error"; then exit 1; fi
+if python3 release/build.py "${profile[@]}" "$tmp/existing" 2>"$tmp/error"; then exit 1; fi
 grep -q 'destination already exists' "$tmp/error"
 test -z "$(ls -A "$tmp/existing")"
 
 (
     cd "$out"
+    extra=()
+    if (( ! ${#profile[@]} )); then extra=("$package/skyhook"); fi
     printf '%s\n' SHA256SUMS crossing.html far-lantern.mote firefly-assist.json firefly.html "$package.tar.gz" \
         framewake.html ledges.html mote.html motion.html tidewatch.html windpost.html |
         diff - <(LC_ALL=C ls -A1)
@@ -29,7 +33,7 @@ test -z "$(ls -A "$tmp/existing")"
         "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,draw-tiles.md,dusk.wpap,edits.md,fall.fwmr,fall.json,firefly,firefly-player,framewake,glide.json} \
         "$package"/{grace.fwpr,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,ledges-contact.png,ledges-phone.png,ledges-retry.png} \
         "$package"/{logbook,motion,movement.md,original.fwpr,original.fwtm,paddle.wav} \
-        "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,sheets.md,skyhook,thorn.png} \
+        "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,sheets.md} "${extra[@]}" "$package/thorn.png" \
         "$package"/{tidewatch-player,tidewatch.png,tile-archive.md,tile-history.md,tiles.md,wake,windpost-player} |
         diff - <(tar -tzf "$package.tar.gz")
     tar -xzf "$package.tar.gz" -C "$tmp"
@@ -39,7 +43,12 @@ cmp LICENSE "$pkg/LICENSE"
 commit=$(git rev-parse HEAD)
 source_url=https://github.com/danjdewhurst/framewake/blob/$commit
 {
-    sed 's|](\.\./docs/|](|g' release/linux.md
+    if (( ${#profile[@]} )); then
+        # Omit the final experimental section and its preceding blank line.
+        sed '/^## Experimental 3D$/,$d' release/linux.md | sed '$d'
+    else
+        cat release/linux.md
+    fi | sed 's|](\.\./docs/|](|g'
     printf '\n[Source revision %s](%s/README.md)\n' "$commit" "$source_url"
 } | cmp - "$pkg/README.md"
 python3 release/check_guides.py "$pkg"
@@ -54,13 +63,36 @@ for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
     cmp "$blood/$file" "$pkg/blood/$file"
 done
 
-if ! timeout 15 env -i PATH= "$pkg/skyhook" --shift-lift 261 5 266 > "$tmp/lift.txt" ||
-   ! grep -Fxq 'Original (grace=3) fell at 304.' "$tmp/lift.txt" ||
-   ! grep -Fxq 'Trial (grace=3) docked at 351.' "$tmp/lift.txt" ||
-   ! grep -Fxq 'Trial left platform 11 on input 262.' "$tmp/lift.txt" ||
-   ! grep -Fxq 'Discarded trial. Original is paused at 266.' "$tmp/lift.txt"; then
-    echo "Skyhook did not reproduce the lift trial" >&2
-    exit 1
+if (( ${#profile[@]} )); then
+    # A full generator renamed to framewake passes the same 2D game checks.
+    if ! timeout 15 env -i PATH= "$pkg/framewake" --help > "$tmp/new-help" ||
+       ! grep -Fq '[--template firefly|windpost|minimal]' "$tmp/new-help" ||
+       ! timeout 15 env -i PATH= "$pkg/framewake" assets --help > "$tmp/asset-help" ||
+       grep -Eiq 'skyhook|glb' "$tmp/new-help" "$tmp/asset-help" "$pkg/README.md"; then
+        echo "Expected the 2D generator and guide" >&2
+        exit 1
+    fi
+    reject_experiment() {
+        if timeout 15 env -i PATH= "$pkg/framewake" "$@" > "$tmp/out" 2> "$tmp/error"; then
+            echo "The 2D generator accepted an experimental command" >&2
+            exit 1
+        else
+            [[ $? == 1 && ! -s "$tmp/out" && -s "$tmp/error" ]]
+        fi
+    }
+    reject_experiment new "$tmp/fresh lift" --template skyhook
+    reject_experiment assets glb --help
+    reject_experiment assets glb build "$pkg/fall.fwmr" "$tmp/out.pack"
+    [[ ! -e "$tmp/fresh lift" && ! -L "$tmp/fresh lift" && ! -e "$tmp/out.pack" && ! -L "$tmp/out.pack" ]]
+else
+    if ! timeout 15 env -i PATH= "$pkg/skyhook" --shift-lift 261 5 266 > "$tmp/lift.txt" ||
+       ! grep -Fxq 'Original (grace=3) fell at 304.' "$tmp/lift.txt" ||
+       ! grep -Fxq 'Trial (grace=3) docked at 351.' "$tmp/lift.txt" ||
+       ! grep -Fxq 'Trial left platform 11 on input 262.' "$tmp/lift.txt" ||
+       ! grep -Fxq 'Discarded trial. Original is paused at 266.' "$tmp/lift.txt"; then
+        echo "Skyhook did not reproduce the lift trial" >&2
+        exit 1
+    fi
 fi
 (cd "$pkg" && timeout 15 ./motion --record "$tmp/fall.fwmr")
 if ! cmp "$tmp/fall.fwmr" "$pkg/fall.fwmr"; then
@@ -71,9 +103,9 @@ fi
 timeout 60 python3 -E -B example/terrain_test.py "$pkg/motion"
 
 # Rebuild with the packaged modules. Check startup scripts, styles and notices too.
-mkdir -p "$tmp/site/target"
 # The ledge checks also build the native example from this revision.
-git archive "$commit" | tar -x -C "$tmp/site"
+bash release/source.sh "${profile[@]}" "$commit" "$tmp/site"
+mkdir "$tmp/site/target"
 node --input-type=module - "$out" "$pkg" "$tmp/site/target" <<'JS'
 import assert from "node:assert/strict"
 import {spawn, spawnSync} from "node:child_process"
@@ -400,15 +432,19 @@ JS
 tools/smoke.sh "$pkg/wake"
 logbook/smoke.sh "$pkg/logbook"
 python3 -IB scaffold/test_assets.py "$pkg/framewake" "$pkg/post" "$pkg/logbook"
-python3 -EB experiments/assets3d/test_importer.py --framewake "$pkg/framewake"
 cmp docs/firefly-boxes.png "$pkg/thorn.png"
 env -i PATH= "$pkg/framewake" new "$tmp/fresh project"
 env -i PATH= "$pkg/framewake" new "$tmp/fresh route" --template windpost
 env -i PATH= "$pkg/framewake" new "$tmp/fresh pond" --template minimal
-env -i PATH= "$pkg/framewake" new "$tmp/fresh lift" --template skyhook
+lift=()
+if (( ! ${#profile[@]} )); then
+    python3 -EB experiments/assets3d/test_importer.py --framewake "$pkg/framewake"
+    lift=("$tmp/fresh lift")
+    env -i PATH= "$pkg/framewake" new "${lift[0]}" --template skyhook
+fi
 if "$pkg/framewake" new "$tmp/fresh project" --template windpost 2>"$tmp/error"; then exit 1; fi
 grep -q 'already exists' "$tmp/error"
-python3 - "$tmp/fresh project" "$tmp/fresh route" "$tmp/fresh pond" "$tmp/fresh lift" <<'PY'
+python3 - "$tmp/fresh project" "$tmp/fresh route" "$tmp/fresh pond" "${lift[@]}" <<'PY'
 from pathlib import Path
 import sys
 
@@ -423,41 +459,45 @@ vendor = {path: data for path, data in firefly.items()
           if path.startswith(("vendor/engine/", "vendor/desktop/", "vendor/draw/", "vendor/sound/"))}
 windpost = vendor | inventory("scaffold/windpost.txt")
 minimal = vendor | inventory("scaffold/minimal.txt")
-engine = {path: data for path, data in vendor.items() if path.startswith("vendor/engine/")}
-skyhook = engine | inventory("scaffold/skyhook.txt")
-for root, expected in zip(sys.argv[1:], (firefly, windpost, minimal, skyhook)):
+projects = [firefly, windpost, minimal]
+if len(sys.argv) == 5:
+    engine = {path: data for path, data in vendor.items() if path.startswith("vendor/engine/")}
+    projects.append(engine | inventory("scaffold/skyhook.txt"))
+for root, expected in zip(sys.argv[1:], projects, strict=True):
     project = Path(root)
     actual = {path.relative_to(project).as_posix(): path.read_bytes()
               for path in project.rglob("*") if path.is_file()}
     if actual != expected:
         raise SystemExit(f"Generated project differs from the source inventory at {project}")
 PY
-(
-    cd "$tmp/fresh lift"
-    export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/lift-cache"
-    unset BLOOD_CPU
-    blood test skyhook --engine native --release
-    blood build skyhookcli.main --release -o "$tmp/skyhook"
-    compare_lift() {
-        timeout 15 "$pkg/skyhook" "$@" > "$tmp/packaged-lift"
-        timeout 15 "$tmp/skyhook" "$@" | cmp "$tmp/packaged-lift" -
-    }
-    compare_lift
-    compare_lift 265 4 347
-    compare_lift --shift-lift 261 5 266
-    compare_lift --shift-lift 261 3 262
-    compare_lift --shift-lift 0 -190 304
-    compare_lift --shift-lift 260 4 351
-    for tool in "$pkg/skyhook" "$tmp/skyhook"; do
-        if timeout 15 "$tool" --shift-lift 262 5 266 > "$tmp/out" 2> "$tmp/err"; then
-            echo "Skyhook accepted a lift overlapping the rider" >&2
-            exit 1
-        else
-            [[ $? == 1 && ! -s "$tmp/out" ]]
-            grep -q '^Usage: skyhook' "$tmp/err"
-        fi
-    done
-)
+if (( ! ${#profile[@]} )); then
+    (
+        cd "$tmp/fresh lift"
+        export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/lift-cache"
+        unset BLOOD_CPU
+        blood test skyhook --engine native --release
+        blood build skyhookcli.main --release -o "$tmp/skyhook"
+        compare_lift() {
+            timeout 15 "$pkg/skyhook" "$@" > "$tmp/packaged-lift"
+            timeout 15 "$tmp/skyhook" "$@" | cmp "$tmp/packaged-lift" -
+        }
+        compare_lift
+        compare_lift 265 4 347
+        compare_lift --shift-lift 261 5 266
+        compare_lift --shift-lift 261 3 262
+        compare_lift --shift-lift 0 -190 304
+        compare_lift --shift-lift 260 4 351
+        for tool in "$pkg/skyhook" "$tmp/skyhook"; do
+            if timeout 15 "$tool" --shift-lift 262 5 266 > "$tmp/out" 2> "$tmp/err"; then
+                echo "Skyhook accepted a lift overlapping the rider" >&2
+                exit 1
+            else
+                [[ $? == 1 && ! -s "$tmp/out" ]]
+                grep -q '^Usage: skyhook' "$tmp/err"
+            fi
+        done
+    )
+fi
 (
     cp -R "$tmp/fresh pond" "$tmp/far pond"
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/pond-cache"

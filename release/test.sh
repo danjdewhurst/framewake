@@ -1,6 +1,8 @@
 #!/bin/bash
 # Exercise the release commands from the repository root with relative paths.
 set -euo pipefail
+[[ $# == 0 || ( $# == 1 && $1 == --2d ) ]] || { echo "usage: $0 [--2d]" >&2; exit 1; }
+profile=("$@")
 cd "$(dirname "$0")/.."
 mkdir -p target
 scratch=$(mktemp -d target/release-test.XXXXXXXX)
@@ -39,10 +41,10 @@ grep -Fx 'tiles.md links outside the offline files: ../outside.md' "$scratch/log
     relative=$(python3 -c 'import os; print(os.pathsep.join(os.path.relpath(p or ".") for p in os.get_exec_path()))')
     export PATH="$scratch/shadow:$scratch/missing/../bin:$scratch/current/../bin:$relative"
     node studio/bundle.mjs
-    python3 release/build.py "$scratch/first"
-    BLOOD_CPU=generic release/verify.sh "$scratch/first"
+    python3 release/build.py "${profile[@]}" "$scratch/first"
+    BLOOD_CPU=generic release/verify.sh "${profile[@]}" "$scratch/first"
 )
-(umask 077; TMPDIR="$scratch" python3 release/build.py "$scratch/second")
+(umask 077; TMPDIR="$scratch" python3 release/build.py "${profile[@]}" "$scratch/second")
 diff -r "$scratch/first" "$scratch/second"
 
 update_checksums() {
@@ -62,7 +64,7 @@ update_checksums() {
     mv "$package" ../modified
     update_checksums
 )
-if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
+if release/verify.sh "${profile[@]}" "$scratch/second" >"$scratch/log" 2>&1; then
     echo "verification accepted a retry in place of the original fall" >&2
     exit 1
 fi
@@ -74,16 +76,24 @@ cp "$scratch/first/framewake-linux-x86_64.tar.gz" "$scratch/second/"
     cd "$scratch/second"
     package=framewake-linux-x86_64
     tar -xzf "$package.tar.gz"
-    cp "$package/motion" "$package/skyhook"
+    if (( ${#profile[@]} )); then
+        cp "$package/motion" "$package/framewake"
+    else
+        cp "$package/motion" "$package/skyhook"
+    fi
     tar --sort=name -czf "$package.tar.gz" "$package"
-    mv "$package" ../wrong-lift
+    mv "$package" ../wrong-program
     update_checksums
 )
-if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
-    echo "verification accepted a substituted Skyhook executable" >&2
+if release/verify.sh "${profile[@]}" "$scratch/second" >"$scratch/log" 2>&1; then
+    echo "verification accepted a substituted executable" >&2
     exit 1
 fi
-grep -Fx "Skyhook did not reproduce the lift trial" "$scratch/log"
+if (( ${#profile[@]} )); then
+    grep -Fx "Expected the 2D generator and guide" "$scratch/log"
+else
+    grep -Fx "Skyhook did not reproduce the lift trial" "$scratch/log"
+fi
 cp "$scratch/first/framewake-linux-x86_64.tar.gz" "$scratch/second/"
 
 # The page must carry the same fall, even if a replacement is a valid recording.
@@ -104,7 +114,7 @@ page.write_bytes(html)
 PY
     update_checksums
 )
-if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
+if release/verify.sh "${profile[@]}" "$scratch/second" >"$scratch/log" 2>&1; then
     echo "verification accepted a different fall in motion.html" >&2
     exit 1
 fi
@@ -122,7 +132,7 @@ for page in crossing.html firefly.html windpost.html mote.html ledges.html motio
         fi
         update_checksums
     )
-    if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
+    if release/verify.sh "${profile[@]}" "$scratch/second" >"$scratch/log" 2>&1; then
         echo "verification accepted a disabled startup script in $page" >&2
         exit 1
     fi
@@ -174,7 +184,7 @@ assert.deepEqual(JSON.parse(readFileSync(process.argv[3], "utf8")), {
 JS
     update_checksums
 )
-if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
+if release/verify.sh "${profile[@]}" "$scratch/second" >"$scratch/log" 2>&1; then
     echo "verification accepted a different Mote flight" >&2
     exit 1
 fi
@@ -186,7 +196,7 @@ cp "$scratch/first/far-lantern.mote" "$scratch/second/"
     echo >> firefly-assist.json
     update_checksums
 )
-if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
+if release/verify.sh "${profile[@]}" "$scratch/second" >"$scratch/log" 2>&1; then
     echo "verification accepted modified Firefly evidence" >&2
     exit 1
 fi
