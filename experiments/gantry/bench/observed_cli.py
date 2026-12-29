@@ -38,6 +38,13 @@ def last_mask(data, source, end):
     return pos, mask
 
 
+def corrupt_last_row(data, scene, end):
+    # Supply even the extra payload word. Only the out-of-range bit in the
+    # final mask is invalid, and the outer CRC still matches.
+    pos, mask = last_mask(data, scene, end)
+    return seal(data[:pos] + pack("<I", mask | (1 << 26)) + data[pos + 4:-4] + bytes(4))
+
+
 def check(directory, tmp):
     def run(*args, reject=False):
         inputs = {p: p.read_bytes() for p in args if isinstance(p, Path)}
@@ -134,10 +141,7 @@ def check(directory, tmp):
 
     scene = delivered.read_bytes()
     data = (tmp / "delivered.gobs").read_bytes()
-    pos, mask = last_mask(data, scene, 1286)
-    # Supply even the extra payload word. Only the out-of-range bit in the
-    # final unpaired row is invalid, well past the paired end at 92.
-    bad_mask = seal(data[:pos] + pack("<I", mask | (1 << 26)) + data[pos + 4:-4] + bytes(4))
+    bad_mask = corrupt_last_row(data, scene, 1286)
     revision = replace_word(scene, 8, 2)
     bad_scene = save("revision.gscn", revision)
     run("--observe", bad_scene, reject=True)

@@ -3,7 +3,7 @@ from struct import pack
 import re
 import subprocess
 
-from observed_cli import scene_bytes, seal
+from observed_cli import corrupt_last_row, scene_bytes, seal
 
 
 def cli(binary, *args, reject=False):
@@ -39,6 +39,9 @@ def changed_end(old, new, directory, tape):
         assert f"Compared boundaries 0 through {38-left}.".encode() in report
         assert report.endswith(f"Unpaired boundaries on left={left}, right={right}.\n".encode())
         if left:
+            # Boundary 38 has no partner. Its delta must still be valid.
+            capture.write_bytes(corrupt_last_row(capture.read_bytes(), recipe, 38))
+            cli(new, "--replay-observations", capture, reject=True)
             # The revised run stops before input 37. Never discard its edit.
             scene.write_bytes(recipe)
             scene.write_bytes(cli(old, "--edit", scene, "37", "remove", "16"))
