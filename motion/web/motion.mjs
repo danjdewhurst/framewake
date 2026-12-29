@@ -11,7 +11,7 @@ const fields = {
     grounded: "Ground contact", ceiling: "Ceiling contact", wall: "Wall contact",
     jumped: "Jump state", grace: "Grace", pending: "Buffered press"
 }
-let runs = [], names = [], active = 0, n = 0, last = 0, changes = []
+let runs = [], names = [], active = 0, n = 0, last = 0, changes = [], jumpChanges = []
 let timer = 0, revision = 0, worker, timeout
 
 function problem(message) {
@@ -77,8 +77,8 @@ async function request(kind, file, edit) {
             const b = data.b
             const trial = edit ? edit.rule + "-" + edit.ticks + ".fwmr" : file?.name
             const name = kind === "demo" ? "fall.fwmr" : data.a ? file.name : names[0]
-            const changed = b ? seekIndex(a, b, data.comparison) : []
-            if (!changed) return fail("The change index did not match the verified poses.")
+            const changed = b ? seekIndex(a, b, data.comparison, data.decisions) : {}
+            if (!changed) return fail("The change index did not match the verified recordings.")
             cancel()
             install([a, b], [name, trial], data.comparison, changed, edit)
             if (focus && document.activeElement === document.body) focus.focus({preventScroll: true})
@@ -97,11 +97,16 @@ async function request(kind, file, edit) {
 
 // FWMR v1 encodes a complete pose in 25 bytes with no padding. Walk only
 // the paired range and check the navigation index against Blood's summary.
-function seekIndex(a, b, report) {
+function seekIndex(a, b, report, decisions) {
+    const shared = Math.min(a.ticks, b.ticks)
+    if (report.common_through !== shared || decisions?.compared_ticks !== shared) return null
     const offset = run => run.bytes.length - 25 * (run.ticks + 1)
     let ia = offset(a), ib = offset(b)
-    const list = []
+    const list = [], jumps = []
     for (let t = 0; t <= report.common_through; t++, ia += 25, ib += 25) {
+        // Only the shared ticks have two outgoing decisions. A stored pose
+        // can be identical after a buffered jump and a new press.
+        if (t < shared && a.poses[t].next.jump !== b.poses[t].next.jump) jumps.push(t)
         for (let i = 0; i < 25; i++) {
             if (a.bytes[ia + i] !== b.bytes[ib + i]) {
                 list.push(t)
@@ -110,7 +115,12 @@ function seekIndex(a, b, report) {
         }
     }
     const d = report.differences
-    return list.length === (d?.count ?? 0) && list[0] === d?.first && list.at(-1) === d?.last ? list : null
+    if (list.length !== (d?.count ?? 0) || list[0] !== d?.first || list.at(-1) !== d?.last) return null
+    const first = decisions.first_difference
+    if (jumps.length !== decisions.different_ticks || jumps[0] !== first?.tick ||
+        (jumps.at(-1) ?? null) !== decisions.last_difference) return null
+    if (first && (a.poses[first.tick].next.jump !== first.a || b.poses[first.tick].next.jump !== first.b)) return null
+    return {list, jumps}
 }
 
 function rows(id, values, items) {
@@ -128,10 +138,31 @@ function rows(id, values, items) {
     }
 }
 
-function install(pairOfRuns, filenames, report, list, edit, start = 0) {
+function describeJumps(a, b) {
+    get("jumpSummary").hidden = !b
+    if (!b) return
+    const shared = Math.min(a.ticks, b.ticks)
+    const first = jumpChanges[0]
+    get("jumpChange").hidden = get("jumpSources").hidden = !jumpChanges.length
+    const ticks = count(shared, "shared tick", "shared ticks")
+    if (!jumpChanges.length) {
+        text("jumpResult", shared ? "Jump decisions match on " + ticks : "No shared ticks to compare jumps")
+        return
+    }
+    const multiple = jumpChanges.length > 1
+    const label = {none: "No jump", press: "New press", buffer: "Buffered press"}
+    text("jumpResult", count(jumpChanges.length, "jump change", "jump changes") + " in " + ticks)
+    text("jumpAt", (multiple ? "First at tick " : "Tick ") + first)
+    text("jumpA", label[a.poses[first].next.jump])
+    text("jumpB", label[b.poses[first].next.jump])
+    text("jumpChange", multiple ? "Next jump change" : "Go to tick " + first)
+}
+
+function install(pairOfRuns, filenames, report, index, edit, start = 0) {
     runs = pairOfRuns
     names = filenames
-    changes = list
+    changes = index.list ?? []
+    jumpChanges = index.jumps ?? []
     const [a, b] = runs
     active = b ? 1 : 0
     last = Math.max(a.ticks, b?.ticks ?? 0)
@@ -145,6 +176,7 @@ function install(pairOfRuns, filenames, report, list, edit, start = 0) {
     get("first").disabled = !changes.length
     get("different").disabled = changes.length < 2
     document.querySelector(".seek").hidden = !b
+    describeJumps(a, b)
     text("location", "Checked " + count(a.ticks, "tick", "ticks") + (b ? " in A and " + b.ticks + " in B" : " in A"))
     const diff = report?.differences
     if (!b) {
@@ -171,7 +203,7 @@ function install(pairOfRuns, filenames, report, list, edit, start = 0) {
     get("rule").value = edit?.rule ?? "grace"
     suggest()
     if (edit) get("ticks").value = edit.ticks
-    show(changes[0] ?? (b ? n : start), true)
+    show(changes[0] ?? jumpChanges[0] ?? (b ? n : start), true)
 }
 
 function suggest() {
@@ -281,6 +313,7 @@ get("prev").onclick = () => seek(n - 1)
 get("next").onclick = () => seek(n + 1)
 get("first").onclick = () => seek(changes[0])
 get("different").onclick = () => seek(changes.find(change => change > n) ?? changes[0])
+get("jumpChange").onclick = () => seek(jumpChanges.find(t => t > n) ?? jumpChanges[0])
 get("jump").onclick = () => {
     const list = runs[active].poses
     const jump = p => p.next?.input.jump
@@ -321,7 +354,7 @@ document.querySelector(".retry").onsubmit = event => {
 get("discard").onclick = () => {
     stop()
     problem("")
-    install([runs[0], null], [names[0], null], null, [], null, n)
+    install([runs[0], null], [names[0], null], null, {}, null, n)
     get("a").focus()
 }
 get("cancel").onclick = cancel

@@ -368,6 +368,8 @@ Run `blood run flight.ledges.main --release` to [jump through a ledge](docs/move
 
 [Download Motion](https://github.com/danjdewhurst/framewake/releases/download/v0.37.0/motion.html) or [build it from source](docs/movement.md#build-the-inspector). Open `motion.html` offline. At boundary 12 the two runners are in the same place. Only B has one tick of grace left. Step forward to see the jump separate from the fall.
 
+The source build also finds the first tick where the runners made different jump decisions. Choose **Go to tick 12** to see why only B jumped.
+
 ![Motion at boundary 13 with the original falling and the trial rising](docs/motion.png)
 
 [Open a recording from your game](docs/movement.md#inspect-a-jump-offline) or save either runner in Ledge lab. Compare two files or change a rule and replay the same inputs. Save the trial separately. [See the controls on a phone](docs/motion-phone.png).

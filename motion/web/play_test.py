@@ -28,6 +28,22 @@ def one_tick(fall, ceiling):
     return bytes(data)
 
 
+def two_hops(press_again):
+    # An 8×8 body lands on y=16. A buffered press and a second press
+    # produce the same hop, including the pending count at each boundary.
+    terrain = pack("<4sIIIiiiiH2xHB", b"FWTM", 1, 1, 1, 24, 8, 0, 16, 1, 1, 1)
+
+    def pose(y, vy=0, pending=0, flags=0):
+        return pack("<iiiiIIB", 8, y, 0, vy, 0, pending, flags)
+
+    landing = pose(8, 4, pending=1, flags=1)
+    hop = pose(4, -4, flags=8) + pose(4)
+    poses = pose(4) + (landing + hop) * 2 + pose(8, 4, flags=1)
+    inputs = bytes([4, 4 if press_again else 0, 0]) * 2 + bytes(1)
+    header = pack("<4sIII7iII", b"FWMR", 1, len(terrain), len(inputs), 8, 4, 8, 8, 1, 4, 4, 0, 1)
+    return header + terrain + inputs + poses
+
+
 def examples(root, native):
     def generate(*args):
         run([native, *args], cwd=root, check=True, timeout=10, capture_output=True)
@@ -100,12 +116,51 @@ def collisions(page, fall):
     assert start[0] < corner[0] == end[0] and start[1] == corner[1] < end[1]
 
 
+def jump_changes(page, bad, touch):
+    loc = page.locator
+    original, trial = two_hops(False), two_hops(True)
+    load(page, "open", original, "hops.fwmr")
+    expect(loc("#filename")).to_have_text("hops.fwmr")
+    expect(loc("#jumpSummary")).to_be_hidden()
+    load(page, "compare", trial)
+    expect(loc("#result")).to_have_text("All shared poses match")
+    expect(loc("#first")).to_be_disabled()
+    expect(loc("#different")).to_be_disabled()
+    expect(loc("#jumpResult")).to_have_text("2 jump changes in 7 shared ticks")
+    expect(loc("#jumpA")).to_have_text("Buffered press")
+    expect(loc("#jumpB")).to_have_text("New press")
+    expect(loc("#now")).to_have_text("1")
+    button = loc("#jumpChange")
+    for tick in ["4", "1"]:
+        if touch:
+            button.tap()
+        else:
+            button.press("Enter")
+        expect(loc("#now")).to_have_text(tick)
+        expect(loc("#decision tr").nth(2).locator("td")).to_have_text(["buffer", "press"])
+    load(page, "compare", bad)
+    expect(loc("#error")).to_contain_text("previous view is still open")
+    button.click()
+    expect(loc("#now")).to_have_text("4")
+    check_saved(page, "B", trial, touch)
+    load(page, "compare", original)
+    expect(loc("#jumpResult")).to_have_text("Jump decisions match on 7 shared ticks")
+    expect(button).to_be_hidden()
+    expect(loc("#jumpSources")).to_be_hidden()
+    loc("#discard").click()
+    expect(loc("#jumpSummary")).to_be_hidden()
+    check_saved(page, "A", original, touch)
+
+
 def inspect(page, files):
     fall, trial, buffered, spawn, bad = files
     loc = page.locator
     expect(loc("#now")).to_have_text("12")
     expect(loc("#result")).to_have_text("Grace changes at boundary 12")
     expect(loc("#detail")).to_contain_text("9 of 21 shared poses differ")
+    expect(loc("#jumpResult")).to_have_text("1 jump change in 20 shared ticks")
+    expect(loc("#jumpA")).to_have_text("No jump")
+    expect(loc("#jumpB")).to_have_text("New press")
     expect(loc("#decision tr.changed th")).to_have_text(["Support", "Jump", "Requested", "Resolved"])
     expect(loc("#cause")).to_contain_text("Grace lets")
     expect(loc("#pose tr.changed th")).to_have_text(["Grace left"])
@@ -123,6 +178,9 @@ def inspect(page, files):
     loc("#cursor").press("End")
     expect(loc("#decision tr")).to_have_count(0)
     expect(loc("#next")).to_be_disabled()
+    loc("#jumpChange").press("Enter")
+    expect(loc("#now")).to_have_text("12")
+    loc("#cursor").press("End")
     loc("#play").click()
     expect(loc("#play")).to_have_attribute("aria-label", "Pause")
     loc("#play").click()
@@ -201,6 +259,8 @@ def inspect(page, files):
         expect(loc("#" + control)).to_be_disabled()
     load(page, "compare", fall)
     expect(loc("#detail")).to_contain_text("B has 20 unpaired poses")
+    expect(loc("#jumpResult")).to_have_text("No shared ticks to compare jumps")
+    expect(loc("#jumpChange")).to_be_hidden()
     expect(loc("#first")).to_be_disabled()
     loc("#a").click()
     loc("#next").click()
@@ -263,6 +323,7 @@ def full_recording(page, fall):
     loc("#rule").select_option("buffer")
     loc("#retry").click()
     expect(loc("#detail")).to_contain_text("0 of 36001", timeout=30_000)
+    expect(loc("#jumpResult")).to_have_text("Jump decisions match on 36000 shared ticks")
     loc("#discard").click()
     expect(loc("#now")).to_have_text("36000")
     check_saved(page, "A", data)
@@ -312,6 +373,7 @@ def main():
             page.goto(source)
             expect(page.locator("main")).to_be_visible()
             check(page, files)
+            jump_changes(page, files[-1], mobile)
             if not mobile:
                 collisions(page, files[0])
                 full_recording(page, files[0])

@@ -78,6 +78,17 @@
                 <button id="first">First change</button>
                 <button id="different">Next change</button>
             </div>
+            <div id="jumpSummary" hidden>
+                <div role="status" aria-atomic="true">
+                    <strong id="jumpResult"></strong>
+                    <div id="jumpSources">
+                        <span id="jumpAt"></span>
+                        <span><b>A</b> <span id="jumpA"></span></span>
+                        <span><b>B</b> <span id="jumpB"></span></span>
+                    </div>
+                </div>
+                <button id="jumpChange"></button>
+            </div>
         </div>
         <form class="retry panel">
             <div><h2>Retry original</h2><p id="hint"></p></div>
