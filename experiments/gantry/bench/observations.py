@@ -133,5 +133,6 @@ if __name__ == "__main__":
         revised = chrome(directory / "bench-next.wasm", other)
         check_revisions(directory, Path(tmp), web, revised, "win.gtry", "--record", "4")
         check_revisions(directory, Path(tmp), web, revised, "delivered.gscn", "--record-scene", "12", "4")
+        print("GTRY and GSCN matched across original and revised Linux and Wasm builds")
         print("Linux and offline Chrome", browser.version, "matched historical observations")
         browser.close()

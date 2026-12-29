@@ -111,11 +111,13 @@ The ordinary GTRY and GSCN loaders still require their own exact revisions.
 The reader checks both checksums, bounds, lengths, canonical deltas, row
 order, state layout, trace continuity, input axes and press, grace,
 collider order and padding. Each resolved step must move both corners
-of the courier by the recorded displacement. The reader checks all old
-rows after a new fall before it returns a report. The new run must accept
-the complete edit list. These checks do not prove that the old physics
-or edits were correct. A CRC detects accidental damage. It cannot
+of the courier by the recorded displacement. Support and contact IDs must
+name solids in that row. Trigger IDs must name triggers. The reader checks
+all old rows after a new fall before it returns a report. The new run must
+accept the complete edit list. These checks do not prove that the old
+physics or edits were correct. A CRC detects accidental damage. It cannot
 authenticate a file.
+
 Keep the source revision with any capture you plan to investigate.
 
 The [verification runs](bench/README.md#historical-observations) check

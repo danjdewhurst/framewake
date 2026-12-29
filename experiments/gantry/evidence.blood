@@ -149,7 +149,18 @@ priv fn valid_observed_tiles(tiles: [u32]) -> bool {
     true
 }
 
-priv fn valid_incoming(trace: [u32], bits: u8, grace: u32) -> bool {
+// Edits run before the step. Stage.advance moves these same bodies into
+// the resulting boundary, even if a different ID occupied a slot earlier.
+priv fn has_body(tiles: [u32], id: u32, trigger: bool) -> bool {
+    for k in 0u64..32 {
+        let i = k*COLLIDER_WORDS
+        if tiles[i] == id { return tiles[i+3] == bit(trigger) }
+        if tiles[i] == 0 || tiles[i] > id { break }
+    }
+    false
+}
+
+priv fn valid_incoming(trace: [u32], tiles: [u32], bits: u8, grace: u32) -> bool {
     let x = (bits & 1).to_i32() - ((bits >> 1) & 1).to_i32()
     let z = ((bits >> 3) & 1).to_i32() - ((bits >> 2) & 1).to_i32()
     if trace[14].to_i32() != x || trace[15].to_i32() != z ||
@@ -161,9 +172,15 @@ priv fn valid_incoming(trace: [u32], bits: u8, grace: u32) -> bool {
         let step = trace[35+i%3].to_i32().to_i64()
         if trace[i].to_i32().to_i64() + step != trace[29+i].to_i32().to_i64() { return false }
     }
+    if trace[17] == 0 {
+        if !zeros(trace[18..21]) { return false }
+    } else if !has_body(tiles, trace[17], false) { return false }
+    for id in trace[38..44] {
+        if id != 0 && !has_body(tiles, id, false) { return false }
+    }
     for i in 44u64..48 {
         if trace[i] == 0 { return zeros(trace[i..48]) }
-        if i > 44 && trace[i-1] >= trace[i] { return false }
+        if (i > 44 && trace[i-1] >= trace[i]) || !has_body(tiles, trace[i], true) { return false }
     }
     true
 }
@@ -182,5 +199,6 @@ priv fn read_evidence(mut row: [u32], mut src: std.bytes.Reader, recipe: Recipe,
     if t == 0 { return row[17] == 0 && zeros(row[18..COLLIDER_START]) }
     let trace = row[19..COLLIDER_START]
     row[18] == 1 && before[0..14] == trace[..14] && trace[49..63] == row[..14] &&
-        trace[29..35] == row[..6] && valid_incoming(trace, recipe.controls[t-1], recipe.grace)
+        trace[29..35] == row[..6] &&
+        valid_incoming(trace, row[COLLIDER_START..], recipe.controls[t-1], recipe.grace)
 }
