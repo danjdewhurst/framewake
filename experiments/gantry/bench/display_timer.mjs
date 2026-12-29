@@ -1,5 +1,5 @@
 // The benchmark owns TIME_ELAPSED_EXT and polls once per frame.
-export function displayTimer(gl, capacity = 0) {
+export function displayTimer(gl, capacity = 0, now = () => performance.now()) {
     const samples = new Array(capacity), pool = []
     let count = 0
     const ext = gl.getExtension("EXT_disjoint_timer_query_webgl2")
@@ -8,7 +8,7 @@ export function displayTimer(gl, capacity = 0) {
         for (let i = 0; i < 8; i++) {
             const query = gl.createQuery()
             if (!query) break
-            pool.push({query, frame:null})
+            pool.push({query, frame:null, started:0})
         }
     }
 
@@ -18,6 +18,7 @@ export function displayTimer(gl, capacity = 0) {
         samples[frameIndex] = null
         const slot = pool.find(s => s.frame === null)
         if (!slot) return
+        slot.started = now()
         gl.beginQuery(target, slot.query)
         // A rejected begin must never attribute an old result to this frame.
         if (gl.getQuery(target, gl.CURRENT_QUERY) !== slot.query) return
@@ -35,7 +36,12 @@ export function displayTimer(gl, capacity = 0) {
             if (slot.frame === null || slot === active) continue
             if (!gl.getQueryParameter(slot.query, gl.QUERY_RESULT_AVAILABLE)) continue
             const ns = gl.getQueryParameter(slot.query, gl.QUERY_RESULT)
-            if (Number.isFinite(ns) && ns >= 0) samples[slot.frame] = ns / 1e6
+            // A timestamp mistaken for a duration can dwarf the whole run.
+            // Allow one millisecond for rounding on privacy-reduced clocks.
+            const age = now() - slot.started
+            if (Number.isFinite(ns) && ns >= 0 && ns / 1e6 <= age + 1) {
+                samples[slot.frame] = ns / 1e6
+            }
             slot.frame = null
         }
         // Check after reading so a disjoint during collection also counts.

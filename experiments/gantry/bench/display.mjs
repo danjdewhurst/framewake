@@ -113,7 +113,7 @@ export async function startDisplay(data, tape) {
     const pose = new Float32Array([.28,.4,7.5,1])
     // Build the JSON rows after playback, outside the measured loop.
     const samplesByFrame = new Float64Array(3*frameLimit)
-    let requested, deadline, expires, timer, count, ratio
+    let requested, deadline, expires, timer, count, ratio, cssWidth, cssHeight
     const measured = {
         draw(vertices,vertexCount) {
             timer.begin()
@@ -127,13 +127,15 @@ export async function startDisplay(data, tape) {
         const scale = Math.min(devicePixelRatio || 1,2,1920/w,1080/h)
         const width = Math.max(1, Math.round(w*scale)), height = Math.max(1, Math.round(h*scale))
         if (timer) {
-            if (canvas.width !== width || canvas.height !== height || devicePixelRatio !== ratio) {
+            if (canvas.width !== width || canvas.height !== height || cssWidth !== w || cssHeight !== h) {
                 fail(Error("The surface changed size. Keep the window still during playback."))
             }
             return
         }
         canvas.width = width
         canvas.height = height
+        cssWidth = w
+        cssHeight = h
         pose[3] = width/height
         if (node("probe").dataset.state !== "complete") {
             node("backend").textContent = `WebGL 2 · ${width} × ${height}`
@@ -162,9 +164,14 @@ export async function startDisplay(data, tape) {
         button.disabled = gl.isContextLost()
     }
 
+    function checkDensity() {
+        if (devicePixelRatio !== ratio) throw Error("The display pixel density changed. Run the test on one display.")
+    }
+
     function frame(now) {
         const start = performance.now()
         try {
+            checkDensity()
             if (count >= frameLimit) throw Error("The frame limit was reached.")
             if (!count) playback.clock.start(now,false)
             timer.poll()
@@ -189,6 +196,10 @@ export async function startDisplay(data, tape) {
             if (gpu.length !== count) throw Error("The draw count differs from the frame count.")
             if (gl.getError() !== gl.NO_ERROR) throw Error("A WebGL command failed during playback.")
             playback.finish()
+            checkDensity()
+            if (canvas.clientWidth !== cssWidth || canvas.clientHeight !== cssHeight) {
+                throw Error("The surface changed size during playback.")
+            }
             const rows = Array.from({length:count}, (_,i) => [
                 samplesByFrame[3*i], i ? samplesByFrame[3*i+1]-samplesByFrame[3*i-2] : null,
                 samplesByFrame[3*i+2], null, gpu[i]

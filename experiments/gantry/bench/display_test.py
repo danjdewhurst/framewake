@@ -32,6 +32,16 @@ def exercise(page, folder):
     start()
     page.set_viewport_size({"width": 852, "height": 648})
     stopped("changed size")
+    # A move to a second monitor can preserve both CSS dimensions.
+    start()
+    css = page.locator("#surface").bounding_box()
+    page.evaluate("""() => {
+        Object.defineProperty(window, 'devicePixelRatio', {value:2, configurable:true})
+    }""")
+    stopped("pixel density")
+    assert page.locator("#surface").bounding_box() == css
+    page.reload()
+    page.wait_for_selector("#probe[data-state=ready]")
     start()
     page.wait_for_selector("#probe:not([data-state=running])", timeout=105000)
     assert page.locator("#probe").get_attribute("data-state") == "complete", page.locator("#status").inner_text()

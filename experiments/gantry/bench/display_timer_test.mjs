@@ -57,6 +57,11 @@ function fakeGL() {
     }
 }
 
+function timed(gl) {
+    let time = 0
+    return displayTimer(gl, 0, () => time += 5)
+}
+
 function submit(timer, gl) {
     timer.poll()
     timer.begin()
@@ -65,10 +70,22 @@ function submit(timer, gl) {
     return query
 }
 
+test("ignore a duration longer than the available time, allowing for clock rounding", () => {
+    const gl = fakeGL()
+    let time = 0
+    const timer = displayTimer(gl, 8, () => time)
+    const first = submit(timer,gl)
+    const second = submit(timer,gl)
+    time = 2
+    Object.assign(first, {ready:true, ns:2500000})
+    Object.assign(second, {ready:true, ns:5500000})
+    assert.deepEqual(timer.finish(), [2.5, null])
+})
+
 test("unavailable timers preserve each frame", () => {
     for (const options of [{ext:null}, {bits:0}, {createQuery:() => null}]) {
         const gl = Object.assign(fakeGL(), options)
-        const timer = displayTimer(gl)
+        const timer = timed(gl)
         submit(timer, gl)
         submit(timer, gl)
         assert.deepEqual(timer.finish(), [null, null])
@@ -77,7 +94,7 @@ test("unavailable timers preserve each frame", () => {
 })
 
 test("delayed results retain frame order and finish leaves pending frames unknown", () => {
-    const gl = fakeGL(), timer = displayTimer(gl)
+    const gl = fakeGL(), timer = timed(gl)
     const first = submit(timer, gl)
     const second = submit(timer, gl)
     Object.assign(second, {ready:true, ns:0})
@@ -90,7 +107,7 @@ test("delayed results retain frame order and finish leaves pending frames unknow
 })
 
 test("saturation skips frames until a query becomes available", () => {
-    const gl = fakeGL(), timer = displayTimer(gl)
+    const gl = fakeGL(), timer = timed(gl)
     const first = submit(timer, gl)
     const pending = new Set([first])
     for (let i = 1; i < 100; i++) {
@@ -109,7 +126,7 @@ test("saturation skips frames until a query becomes available", () => {
 })
 
 test("disjoint invalidates prior and outstanding samples, including at finish", () => {
-    const gl = fakeGL(), timer = displayTimer(gl)
+    const gl = fakeGL(), timer = timed(gl)
     Object.assign(submit(timer, gl), {ready:true, ns:1000000})
     const pending = submit(timer, gl)
     assert.equal(gl.reads, 1)
@@ -119,14 +136,14 @@ test("disjoint invalidates prior and outstanding samples, including at finish", 
     Object.assign(submit(timer, gl), {ready:true, ns:3000000})
     assert.deepEqual(timer.finish(), [null, null, 3])
 
-    const next = displayTimer(gl)
+    const next = timed(gl)
     Object.assign(submit(next, gl), {ready:true, ns:1000000})
     gl.disjoint = true
     assert.deepEqual(next.finish(), [null])
 })
 
 test("invalid results and rejected submissions cannot supply a time", () => {
-    const gl = fakeGL(), timer = displayTimer(gl)
+    const gl = fakeGL(), timer = timed(gl)
     for (const ns of [null, NaN, -1, Infinity, 1000000]) {
         Object.assign(submit(timer, gl), {ready:true, ns})
     }
