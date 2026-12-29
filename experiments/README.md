@@ -21,7 +21,9 @@ and scene experiments use this model.
   and reject out-of-range results before committing a tick.
 - Use right-handed axes, +Y up, −Z forward and angles in radians.
   Subtract the camera position before converting to f32. Do not feed
-  rendering coordinates back into the simulation.
+  rendering coordinates back into the simulation. [Gantry's placement
+  test](gantryart/README.md#place-the-course) checks a compact course
+  near both grid limits.
 - Check drift separately from repeatability. Rounding diagonal speed
   once produced a 4.274 mm peak position error in 100,000 ticks, even
   though the recorded words matched on all four builds.

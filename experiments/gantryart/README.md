@@ -29,7 +29,8 @@ blood build gantryart --release --target wasm32-unknown-unknown --emit cdylib -o
 Call `art_frame(state,24,tiles,207,camera,4,out,655392)`. Pass a separate
 pointer and element count for each slice. Allocate the output once. The
 return value is the vertex count. Discard the output on zero, which indicates
-an invalid slice length, invalid camera or insufficient geometry capacity.
+an invalid slice length, invalid camera, out-of-range position or insufficient
+geometry capacity.
 
 All positions are signed integers at 36,000 units per metre. Y points up.
 The 24 signed 32-bit state words are as follows.
@@ -64,22 +65,50 @@ along +X. Positive yaw moves the eye toward +Z. Positive pitch looks down.
 The camera steepens its downward angle when the feet drop below −1 m.
 Try `[2.0, -0.46, 8, aspect]` to inspect the lift edge at tick 32.
 
+## Place the course
+
+`art_frame` places the course at the origin. To draw a translated course,
+call `art_frame_at(state,24,tiles,207,camera,4,origin,3,out,655392)`.
+Use three signed grid coordinates for the course origin. Add the same
+offset to the courier bounds, visible ghost minimum and all live tile
+bounds before calling. Leave vectors, angles, IDs and removed rows alone.
+Check additions in i64. Each origin and active position component must
+lie between −1,800,000,000 and 1,800,000,000 inclusive.
+
+Blood subtracts the origin in i64, builds the camera and scenery in
+course metres, then subtracts the eye in f64 before packing f32 geometry.
+The fall camera, windows and fog follow the course. The deck paint,
+landing mark and shadows use distances relative to the eye. Keep the
+offset out of the simulation and saved recordings.
+
+The [projection test](projection_tests.blood) moves a deck by one
+millimetre on each axis near both grid limits. It checks a top corner
+against an independent 1280 × 720 projection within 0.0001 pixel.
+The [host checks](../gantry/README.md#verify) draw the same snapshot
+at three placements. Each backend must preserve the vertex count and
+every pixel within that backend. This tests one compact course. It does
+not establish the accuracy of scenery spanning 100 km.
+
 ## Draw
 
-The first 32 floats are uniforms.
+Rebuild the geometry library and both shaders together. The buffer
+size and stride are unchanged, but earlier builds stored vertices in
+world space. The first 32 floats are uniforms.
 
 | Offset | Uniform | Value |
 | --- | --- | --- |
-| 0 | uVP | Column-major view-projection matrix |
-| 16 | uData[0] | Eye XYZ and animation time in seconds |
-| 20 | uData[1] | Feet XYZ and status |
+| 0 | uVP | Column-major view-projection matrix for eye-relative positions |
+| 16 | uData[0] | Eye XYZ in course metres and animation time in seconds |
+| 20 | uData[1] | Feet XYZ relative to the eye and status |
 | 24 | uData[2] | Forward XYZ and projection scale |
 | 28 | uData[3] | Right XYZ and aspect ratio |
 
 The remaining space holds up to 65,536 unindexed vertices. Use a 40-byte
 stride with attributes 0–3 at byte offsets 0, 12, 24 and 36. Read three
-floats each for position, normal and colour, then one for material. The
-vertex shader interprets these slots specially for sky, deck and glow quads.
+floats each for eye-relative position, normal and colour, then one for
+material. Sky corners use clip space. The normal slot carries the
+eye-relative XZ centre and heading for decks and the eye-relative XYZ
+centre for glow quads.
 
 For desktop OpenGL, prepend `#version 330 core` and a newline to each
 shader. Upload one matrix without transposing and four consecutive vec4s.

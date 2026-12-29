@@ -9,7 +9,8 @@ test "deck projection preserves millimetre moves at signed 50 km offsets" {
     let camera = [0.0f32,0.0,8.0,1280.0/720.0]
     let out = Vec.filled(WORDS,0.0f32)
     for sign in [-1i32,1] {
-        let base = sign*1800000000
+        // Leave space for the whole collider inside each grid edge.
+        let base = sign*1799900000
         let origin = [base+137,base-503,base+911]
         let state = [0i32;24]
         let tiles = [0i32;207]

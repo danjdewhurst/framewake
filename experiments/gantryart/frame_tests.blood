@@ -26,9 +26,64 @@ test "reject short slices and invalid projection before writing a frame" {
     assert art_frame(state,tiles[..206],camera,mut out) == 0
     assert art_frame(state,tiles,camera[..3],mut out) == 0
     assert art_frame(state,tiles,camera,mut out[..WORDS-1]) == 0
+    assert art_frame_at(state,tiles,camera,[0i32;2],mut out) == 0
+    assert art_frame_at(state,tiles,camera,[0i32,1800000001,0],mut out) == 0
+    state[10] = 1
+    state[12] = -1800000001
+    assert art_frame(state,tiles,camera,mut out) == 0
+    state[10] = 0
+    tiles[8] = 1800000001
+    assert art_frame(state,tiles,camera,mut out) == 0
+    tiles[8] = 90000
     camera[3] = 0.0
     assert art_frame(state,tiles,camera,mut out) == 0
     assert out[0] == 17.0 && out[32] == 17.0
+}
+
+test "a translated course produces the same geometry, effects and diagnostics" {
+    let local = [52i32,0,0,1,-10800,-3600,-10800,10800,61200,10800,1,-10800,-16200,-10800,1,1,0,1,0,2700,60,0,1,0]
+    let rows = sample()
+    rows[9] = 0
+    rows[12] = 1800000001 // stale coordinate in a removed body
+    let expected = Vec.filled(WORDS,0.0f32)
+    let out = Vec.filled(WORDS+1,17.0f32)
+    for pose in [[0.28f32,0.4,7.5,1.6],[2.0,-0.46,8.0,0.56]] {
+        let n = art_frame(local,rows,pose,mut expected)
+        assert n > 0
+        for sign in [-1i32,1] {
+            // A non-round offset at each limit. Leave room for every
+            // position, including the last deck 198 metres away.
+            let origin = [sign*1792012345,-sign*1799888801,sign*1799910000]
+            let actor = local
+            let stage = rows
+            for axis in 0u64..3 {
+                for j in [4u64,7,11] { actor[j+axis] += origin[axis] }
+                for row in 0u64..23 {
+                    let k = row*9
+                    if stage[k] == 0 { continue }
+                    stage[k+3+axis] += origin[axis]
+                    stage[k+6+axis] += origin[axis]
+                }
+            }
+            let allocations = std.perf.heap_allocs()
+            let copies = std.perf.buffer_copies()
+            assert art_frame_at(actor,stage,pose,origin,mut out) == n
+            assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+            for i in 0u64..32+n.to_u64()*10 { assert out[i] == expected[i] }
+            assert out[WORDS] == 17.0
+        }
+    }
+}
+
+test "coordinates at opposite grid limits subtract without i32 overflow" {
+    let actor = [0i32;24]
+    actor[4] = 1799978400
+    actor[7] = 1800000000
+    let pose = [0.0f32,0.0,8.0,1.6]
+    let out = Vec.filled(WORDS,0.0f32)
+    assert art_frame_at(actor,[0i32;207],pose,[-1800000000i32,0,0],mut out) > 0
+    assert (out[16]-99991.7).abs() < 0.01
+    assert out[20] == 8.0
 }
 
 test "orbit, collection, ghost and diagnostics use bounded scratch space" {
@@ -38,7 +93,7 @@ test "orbit, collection, ghost and diagnostics use bounded scratch space" {
     let out = Vec.filled(WORDS+1,17.0f32)
     let n = art_frame(state,tiles,camera,mut out)
     assert n > 0 && n%3 == 0 && n <= 65536
-    assert out[17] > 0.95 && out[20] == 0.0 && out[31] == camera[3]
+    assert out[17] > 0.95 && out[20] == -out[16] && out[31] == camera[3]
     assert out[32+n.to_u64()*10-1] == 5.0
     state[1] = 31
     let collected = art_frame(state,tiles,camera,mut out)
@@ -73,6 +128,29 @@ test "the same airborne courier and ghost have matching vertices" {
         assert out[j+9] == 8.0
         for axis in 0u64..3 { assert out[i+axis] == out[j+axis] }
         i += 10
+    }
+}
+
+test "moving the camera leaves every courier and ghost vertex fixed in the course" {
+    let state = [37i32,0,0,1,-10800,0,-10800,10800,64800,10800,1,-10800,0,25200,0,0,0,0,0,0,0,0,4,0]
+    let near = Vec.filled(WORDS,0.0f32)
+    let far = Vec.filled(WORDS,0.0f32)
+    let n = art_frame(state,sample(),[0.28f32,0.4,7.5,1.6],mut near)
+    let m = art_frame(state,sample(),[0.28f32,0.4,8.5,1.6],mut far)
+    assert n > 0 && m > 0
+    let i = 32u64
+    for mat in [7.0f32,8.0] {
+        let start = i
+        while i < 32+n.to_u64()*10 && near[i+9] == mat {
+            assert i < 32+m.to_u64()*10 && far[i+9] == mat
+            for axis in 0u64..3 {
+                let a = near[i+axis]+near[16+axis]
+                let b = far[i+axis]+far[16+axis]
+                assert (a-b).abs() < 0.00001
+            }
+            i += 10
+        }
+        assert i > start && far[i+9] != mat
     }
 }
 

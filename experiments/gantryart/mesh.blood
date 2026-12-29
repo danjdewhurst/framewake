@@ -52,6 +52,7 @@ pub fn vertex(mut out: [f32], i: u64, a: V, n: V, colour: V, mat: i32) {
     out[i+5] = n.z.to_f32()
     vector(mut out,i+6,colour,mat.to_f64())
 }
+// Pass eye-relative corners here. Only the sky uses clip coordinates.
 pub fn Pen.quad(mut p: Pen, mut out: [f32], a: V, b: V, c: V, d: V, n: V, colour: V) {
     let i = p.at
     p.at += 60
@@ -65,13 +66,14 @@ pub fn Pen.quad(mut p: Pen, mut out: [f32], a: V, b: V, c: V, d: V, n: V, colour
 }
 pub fn Pen.solid(mut p: Pen, mut out: [f32], centre: V, x: V, y: V, z: V, tint: u32) {
     // Project the half-extents on the view axis before writing 36 vertices.
-    let depth = p.forward.dot(centre.sub(p.eye))
+    let relative = centre.sub(p.eye)
+    let depth = p.forward.dot(relative)
     if depth < 0.08 {
         let reach = p.forward.dot(x).abs()+p.forward.dot(y).abs()+p.forward.dot(z).abs()
         if depth+reach*0.5 < 0.08 { return }
     }
     let col = rgb(tint)
-    let a = centre.sub(x.add(y).add(z).mul(0.5))
+    let a = relative.sub(x.add(y).add(z).mul(0.5))
     let b = a.add(x)
     let c = b.add(z)
     let d = a.add(z)

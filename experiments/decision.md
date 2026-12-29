@@ -60,10 +60,12 @@ landed one tick late in all 10,000 attempts. Both grid and f64 landed on
 time. The grid still accumulated 4.274 mm of diagonal error in 100,000
 steps. Repeating a result does not establish accuracy.
 
-**Revise rendering.** Keep generation, camera and picking in Blood.
-Subtract the camera origin before narrowing to f32. The
-[Gantry renderer](gantryart/mesh.blood) narrows world vertices directly.
-Its results cannot establish precision near the world limits. The
+**Keep the camera in Blood.** The [Gantry renderer](gantryart/README.md#place-the-course)
+subtracts the course origin in i64 and the eye in f64 before narrowing
+positions to f32. A deck moved by one millimetre near either grid limit
+matched the reference projection within 0.0001 pixel. Translating the
+whole course preserved each tested image on Linux and in offline Chrome.
+This covers a compact stage on two software renderers. The
 [optional math adapter](math-probe/README.md) remains a probe.
 
 [Kestrel](render3d/README.md) and the [instance test](instances/README.md)
@@ -190,8 +192,8 @@ Terrain undo and redo matched all 21 boundaries.
    changes. The interval test covers a full recording with a changing
    lift. Both players test cancellation before publication. Resolve
    observation retention before promising cross-build comparisons.
-4. **Measure a real display.** Test camera-relative rendering at the
-   world limit. Name the hardware and driver. Measure physical GPU work,
+4. **Measure a real display.** Repeat the course placement checks on
+   physical GPUs. Name the hardware and driver. Measure physical GPU work,
    input latency, pacing and presentation with a running display. Check
    a 3.3-only device, device recovery, real touch input and browser
    coverage. Require platform-specific build, input, graphics and replay

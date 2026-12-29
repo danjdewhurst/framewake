@@ -387,12 +387,48 @@ static int press(int k) {
            send((Event){.key={.type=KEYUP,.scan=k}});
 }
 
+// Translate only the presentation snapshot. The player must give the
+// same image near both grid limits, including the ghost and diagnostics.
+static int translated_frame(int sign, int count, const uint8_t *reference) {
+    int32_t origin[]={sign*1792012345,-sign*1799000431,sign*1794000997};
+    int32_t actor[24], course[207];
+    memcpy(actor,v,sizeof actor);
+    memcpy(course,tiles,sizeof course);
+    for (int axis=0;axis<3;axis++) {
+        actor[4+axis]+=origin[axis];
+        actor[7+axis]+=origin[axis];
+        if (actor[10]) actor[11+axis]+=origin[axis];
+        for (int j=0;j<207;j+=9) if (course[j]) {
+            course[j+3+axis]+=origin[axis];
+            course[j+6+axis]+=origin[axis];
+        }
+    }
+    CHECK(art_frame_at(actor,24,course,207,camera,4,origin,3,frame,655392)==count);
+    CHECK(draw(count));
+    size_t size=(size_t)width*height*4;
+    uint8_t *pixels=malloc(size);
+    CHECK(pixels);
+    glReadPixels(0,0,width,height,RGBA,UNSIGNED_BYTE,pixels);
+    int same=!glGetError() && !memcmp(reference,pixels,size);
+    free(pixels);
+    CHECK(same);
+    return 1;
+}
+
 static int capture(const char *prefix, const char *name) {
     static uint8_t pixels[1280*720*4];
     CHECK(drawable() && width>=920 && height>=560 && width<=1280 && height<=720);
-    CHECK(draw(prepare()));
+    int count=prepare();
+    CHECK(draw(count));
     glReadPixels(0,0,width,height,RGBA,UNSIGNED_BYTE,pixels);
     CHECK(!glGetError());
+    // Keep a transient HUD notice from expiring between readbacks.
+    uint64_t expiry=expires;
+    expires=UINT64_MAX;
+    int matched=translated_frame(1,count,pixels) && translated_frame(-1,count,pixels);
+    expires=expiry;
+    CHECK(matched);
+    printf("Matched both grid placements for %s (%d vertices)\n",name,count);
     // The first bar of the yellow Gantry mark must survive HUD composition.
     int scale=layout(width,height).scale;
     uint8_t *logo=pixels+4*((height-1-20*scale)*width+18*scale);
@@ -454,6 +490,7 @@ static int probe(const char *prefix) {
     CHECK(width==1280 && height==720 && v[24]==91 && v[25]==1286 && !playing);
     CHECK(!save(NULL) && !load(NULL));
     CHECK(capture(prefix,"start"));
+    CHECK(press(END) && v[0]==91 && capture(prefix,"fall"));
     CHECK(press(I) && inspect && press(J) && v[0]==37 && v[33]==3);
     CHECK(capture(prefix,"miss"));
     CHECK(press(L) && v[0]==32 && v[15]);

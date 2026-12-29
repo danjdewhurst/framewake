@@ -1,5 +1,5 @@
 uniform vec4 uData[4];
-in vec3 world;
+in vec3 fromEye;
 flat in vec3 tint;
 in vec3 axis;
 flat in int surface;
@@ -52,7 +52,7 @@ float numeral(vec2 p, int id) {
 }
 
 vec3 deck() {
-    vec2 p = world.xz-axis.xz;
+    vec2 p = fromEye.xz-axis.xz;
     vec2 extent = tint.xz;
     vec2 edge = extent-abs(p);
     float d = min(edge.x,edge.y);
@@ -86,7 +86,7 @@ vec3 deck() {
     if (length(edge-0.145)<0.057) paint = steel;
     // A vertical landing mark stays under the feet during flight. The
     // sun casts the body shadow away from this point, onto this deck only.
-    vec3 rel = world-uData[1].xyz;
+    vec3 rel = fromEye-uData[1].xyz;
     float height = -rel.y;
     if (height>=-0.02) {
         float contact = (1.0-smoothstep(0.22,0.60,length(rel.xz)))*0.36;
@@ -101,10 +101,13 @@ vec3 deck() {
 
 void main() {
     if (surface == 1) {
-        pixel = vec4(sky(normalize(world)),1.0);
+        pixel = vec4(sky(normalize(fromEye)),1.0);
         return;
     }
-    vec3 view = uData[0].xyz-world;
+    // Anchor the fog and procedural textures to the course. Positions
+    // in the camera and contact calculations stay relative to the eye.
+    vec3 world = fromEye+uData[0].xyz;
+    vec3 view = -fromEye;
     float distanceToEye = length(view);
     vec3 n = surface == 3 ? vec3(0.0,1.0,0.0) : axis;
     vec3 col = tint;
