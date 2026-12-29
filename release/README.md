@@ -277,7 +277,9 @@ both tools. Use it only with a trusted local build. It checks the manifest,
 member list, permissions, guide and notices against the checkout and
 installed compiler. It reproduces all eleven recordings and their captures
 with an empty search path and no display. It checks the deck move at
-33, the preserved input prefix and contact at 50. For each timing edit it checks
+33, the preserved input prefix and contact at 50. It removes the jump
+press and checks the temporary differences before the identical landing.
+For each timing edit it checks
 the two press bits and the checksum independently, then reverses the edit
 and compares the bytes with the original recording. It recreates the
 study, checks each pack, recipe and capture extracted from it, and

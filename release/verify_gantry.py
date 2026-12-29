@@ -194,6 +194,21 @@ def exercise(root, originals):
     require(b"Contacts low/high x=0/0 y=2/0 z=0/0" in touchdown
             and b"Final: grace=3 playing at boundary 50, cell mask=0, controls=50" in touchdown,
             "Expected touchdown on deck 2")
+    # The packaged controls repeat the original. Clear the press to prove
+    # that --drive actually replaces the suffix even if the landing matches.
+    (root / "walk.bin").write_bytes(b"\x01" * 18)
+    walking = cli("--drive", "catch.gscn", "32", "walk.bin")
+    expected = bytearray(originals["touchdown.gscn"])
+    expected[28 + 36] = 1
+    expected[-4:] = zlib.crc32(expected[:-4]).to_bytes(4, "little")
+    require(walking == expected, "Wrong replacement controls")
+    (root / "walk.gscn").write_bytes(walking)
+    require(cli("--compare", "touchdown.gscn", "walk.gscn") == (
+        b"Compared boundaries 0 through 50.\n"
+        b"Courier differences=3, first=37, last=39.\n"
+        b"Trace differences=4, first=37, last=40.\n"
+        b"Colliders matched.\nUnpaired boundaries on left=0, right=0.\n"),
+        "Expected a temporary difference before landing")
     (root / "invalid.bin").write_bytes(b"\x40")
     cli("--drive", "catch.gscn", "32", "invalid.bin", reject=True)
     cli("--drive", "touchdown.gscn", "51", "to-deck2.bin", reject=True)

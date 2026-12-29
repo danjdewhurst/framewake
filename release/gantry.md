@@ -184,6 +184,21 @@ Courier, trace and colliders match through boundary 50. Look for
 `y=2/0` in the contacts. The remaining 1,236 boundaries of the
 delivery have no counterpart in the short recording.
 
+Try the same 18 steps without pressing jump. Write three groups of
+six forward inputs.
+
+```sh
+set -C
+for i in 1 2 3; do printf '\001\001\001\001\001\001'; done > walk.bin
+./yardcli --drive catch.gscn 32 walk.bin > walk.gscn
+./yardcli --compare touchdown.gscn walk.gscn
+./yardcli --inspect walk.gscn 50
+```
+
+The courier differs only at 37–39. The trace differs through 40.
+Both attempts land on deck 2 at 50. Checking just the landing would
+miss the buffered jump.
+
 ## Jump earlier with the original rule
 
 Try the moving lift and the held lift. Keep the three grace ticks.
