@@ -1,0 +1,124 @@
+namespace gantry
+
+priv fn catch_offset() -> controller3d.V3 { controller3d.V3 { x: -54000, y: -18000 } }
+
+test "move a landing deck under the same rejected jump without touching the source" {
+    let ids = SceneIds.new()
+    let .Some(fall) = Run.example(3) else { assert false }
+    let .Some(source) = SceneRun.from_recording(fall.encode(), mut ids) else { assert false }
+    assert source.seek(32, mut ids)
+    let selected = source.actor()
+    let file = source.encode()
+    let .Some(h) = source.live.find(2) else { assert false }
+    let .Some(first) = source.live.recording(h) else { assert false }
+    let .Some(trial) = source.shift_deck(2, catch_offset(), mut ids) else { assert false }
+    assert trial.actor().status == 3 && trial.actor().cells == 31 && trial.end() == DEMO_TICKS
+    assert trial.grace() == 3 && trial.recipe.controls == source.recipe.controls
+    let .Some(report) = source.compare(trial, mut ids) else { assert false }
+    let .Some(box) = report.colliders.differences else { assert false }
+    assert box.field == 2 && box.first == 33
+    for track in [report.actor, report.trace] {
+        let .Some(diff) = track.differences else { assert false }
+        assert diff.first == 50 && diff.last == 91 && diff.count == 42
+        assert track.unmatched_a == 0 && track.unmatched_b == 1195
+    }
+    assert trial.seek(32, mut ids) && trial.live.resolve(first) is .Some(_)
+    assert trial.advance(mut ids) && trial.live.resolve(first) is .None
+    let .Some(deck) = trial.tile(2) else { assert false }
+    assert deck.body.bounds.lo.x == 140400 && deck.body.bounds.hi.y == -28800
+    assert trial.seek(37, mut ids)
+    let .Some(miss) = trial.trace() else { assert false }
+    assert miss.input.jump && !miss.eligible && miss.jump == .None
+    assert trial.seek(50, mut ids)
+    let .Some(land) = trial.trace() else { assert false }
+    assert land.motion.y.low == 2 && land.requested.y == -2100 && land.motion.resolved.y == -1560
+    assert source.actor() == selected && source.live.find(2) == .Some(h) && source.encode() == file
+}
+
+test "a one centimetre drop can change contact even when both deliveries match" {
+    let ids = SceneIds.new()
+    let .Some(win) = Run.example(4) else { assert false }
+    let .Some(source) = SceneRun.from_recording(win.encode(), mut ids) else { assert false }
+    let finish = source.actor()
+    assert source.seek(32, mut ids)
+    let .Some(trial) = source.shift_deck(2, controller3d.V3 { y: -360 }, mut ids) else { assert false }
+    assert trial.end() == DEMO_TICKS && trial.actor() == finish && finish.status == 3
+    let .Some(report) = source.compare(trial, mut ids) else { assert false }
+    let .Some(actor) = report.actor.differences else { assert false }
+    let .Some(trace) = report.trace.differences else { assert false }
+    assert actor.first == 96 && actor.last == 183 && actor.count == 88
+    assert trace.first == 96 && trace.last == 184 && trace.count == 89
+    assert source.seek(96, mut ids) && trial.seek(96, mut ids)
+    let .Some(before) = source.trace() else { assert false }
+    let .Some(after) = trial.trace() else { assert false }
+    assert before.motion.y.low == 2 && after.motion.y.low == 0
+    assert trial.advance(mut ids)
+    let .Some(contact) = trial.trace() else { assert false }
+    assert contact.motion.y.low == 2
+}
+
+test "translations at one input compose after earlier edits and restore the authored position" {
+    let ids = SceneIds.new()
+    let .Some(r) = Recipe.held_lift(12, 4) else { assert false }
+    let .Some(source) = SceneRun.play(move r, mut ids) else { assert false }
+    let a = controller3d.V3 { x: 360, z: -720 }
+    let b = controller3d.V3 { x: -360, z: 720 }
+    assert source.seek(120, mut ids)
+    let .Some(first) = source.shift_deck(10, a, mut ids) else { assert false }
+    assert first.seek(120, mut ids)
+    let .Some(second) = first.shift_deck(10, b, mut ids) else { assert false }
+    assert second.recipe.edits.len() == 6 && drawable(second.recipe)
+    let .Some(bytes) = second.encode() else { assert false }
+    let .Some(reopened) = SceneRun.decode(bytes, mut ids) else { assert false }
+    assert reopened.seek(121, mut ids) && reopened.tile(10) == source.tile(10)
+    assert reopened.seek(119, mut ids) && reopened.advance(mut ids)
+    assert reopened.advance(mut ids) && reopened.tile(10) == source.tile(10)
+    let .Some(deleted) = source.edit([Change.Remove(10)], mut ids) else { assert false }
+    assert deleted.seek(120, mut ids) && deleted.shift_deck(10, a, mut ids) is .None
+}
+
+test "reject invalid deck shifts, actor overlap and an alternate fall that strands an edit" {
+    let ids = SceneIds.new()
+    let .Some(r) = Recipe.held_lift(12, 4) else { assert false }
+    r.edits.push(Edit { at: 260, change: .Remove(16) })
+    let .Some(source) = SceneRun.play(move r, mut ids) else { assert false }
+    assert source.seek(0, mut ids)
+    let original = source.encode()
+    let handle = source.live.find(2)
+    for id in [0u32, 1, 4, 9, 16, 21, 23, 24, std.u32.MAX] {
+        assert source.shift_deck(id, catch_offset(), mut ids) is .None
+    }
+    for offset in [
+        controller3d.V3 {}, controller3d.V3 { x: std.i32.MAX },
+        controller3d.V3 { z: std.i32.MIN }, controller3d.V3 { x: -216000, y: 21600 },
+        controller3d.V3 { z: 288000 }
+    ] {
+        assert source.shift_deck(2, offset, mut ids) is .None
+        assert source.actor().tick == 0 && source.live.find(2) == handle && source.encode() == original
+    }
+    assert source.seek(13, mut ids) && source.shift_deck(1, catch_offset(), mut ids) is .None
+    assert source.seek(source.end(), mut ids) && source.shift_deck(2, catch_offset(), mut ids) is .None
+}
+
+test "drive a shifted recording through the landing and restore its collision rows" {
+    let ids = SceneIds.new()
+    let .Some(r) = SceneRun.play(comparison_recipe(DEMO_TICKS), mut ids) else { assert false }
+    assert r.seek(32, mut ids)
+    let .Some(scene) = r.shift_deck(2, catch_offset(), mut ids) else { assert false }
+    let .Some(bytes) = scene.encode() else { assert false }
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    assert prepare(id, bytes) == 2 && pump(id, 32) == 34 && pump(id, 1286) == 1
+    assert command(id, 1, 32) == 1
+    let source = inspect_desk(id, mut tiles)
+    let layout = tiles
+    assert tiles[12] == 194400 && tiles[16] == -10800 && source[29] == 37
+    assert command(id, 7, 0) == 1
+    for i in 32u64..50 { assert command(id, 2, demo(i).to_u32()) == 1 }
+    let caught = inspect_desk(id, mut tiles)
+    assert tiles[12] == 140400 && tiles[16] == -28800 && caught[5] == -28800
+    assert caught[15] == 2 && caught[55] == 2 && caught[23] == 2 && caught[28] == 51
+    assert command(id, 6, 0) == 1 && inspect_desk(id, mut tiles) == source && layout == tiles
+    expect_saved(id, 0, bytes)
+}

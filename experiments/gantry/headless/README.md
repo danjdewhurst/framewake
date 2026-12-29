@@ -235,6 +235,39 @@ with an error and writes no trial bytes. Use the original to discard the
 trial. See [scene comparison](../SCENE.md#compare-two-attempts) for the
 exact fields and limits.
 
+## Move a landing deck
+
+Use the source build for this example. The 0.5.0 terminal package
+predates `shift-cm`. Keep `failed.gtry` from the first example. Move
+deck 2 towards the lift by 150 cm and down by 50 cm before input 32.
+
+```sh
+set -C
+./yardcli --edit failed.gtry 32 shift-cm 2 -150 -50 0 > catch.gscn
+./yardcli --compare failed.gtry catch.gscn
+./yardcli --trace catch.gscn 49 50
+./yardcli --inspect catch.gscn 1286
+```
+
+The first changed collider appears at boundary 33. The same press
+still fails at 37. At 50 the courier lands on deck 2. The controller
+allows 1,560 of the requested 2,100 units of downward travel. The
+original falls at 91. The trial delivers all five cells at 1,286.
+Open the trial in [either player](../README.md#move-the-landing-deck)
+or discard it and use the original.
+
+The arguments after `shift-cm` are the collision ID and whole centimetres
+along X, Y and Z. Y points up. Write negative values with a minus sign
+and positive values without a sign. Use IDs 2, 3, 5–8 or 10–15. The
+translation moves only the named deck. Cells, vents and the exit keep
+their own positions. Moving a deck already shifted at this input adds
+to that change. A later scheduled spawn still uses its recorded position.
+
+The command rejects a zero displacement, an absent or incompatible
+deck, a position outside the controller grid or an overlap with the
+courier. Like a hold, a shift takes two edit slots. The whole trial
+must replay successfully before the tool writes any bytes.
+
 ## Using a stage in Blood
 
 - Use `gantry.Stage.new(run)` for the route and `stage.fork(next_run)`

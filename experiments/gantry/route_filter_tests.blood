@@ -61,7 +61,6 @@ priv fn rejected_replacement(tile: Tile) -> bool {
 }
 
 test "players require the exact held deck at the authored input" {
-    assert rejected_replacement(course(12)[1])
     assert rejected_replacement(course(12)[15])
     let .Some(r) = Recipe.held_lift(12, 4) else { assert false }
     let .Spawn(tile) = r.edits[1].change else { assert false }
@@ -83,4 +82,26 @@ test "players require the exact held deck at the authored input" {
     changed = tile
     changed.body.filter.layer = 2
     assert rejected_replacement(changed)
+}
+
+test "players accept translated static decks only with the authored extents and metadata" {
+    let deck = course(12)[1]
+    let .Some(bounds) = deck.body.bounds.shift(controller3d.V3 { y: -360 }) else { assert false }
+    deck.body.bounds = bounds
+    assert same_deck(course(0)[1], deck)
+    let changed = deck
+    changed.body.bounds.lo.x += 1
+    assert rejected_replacement(changed)
+    changed = deck
+    changed.body.bounds.hi.z = 1800000000
+    changed.body.bounds.lo.z = -1800000000
+    assert rejected_replacement(changed)
+    changed = deck
+    changed.body.filter.mask = 7
+    assert rejected_replacement(changed)
+    changed = deck
+    changed.body.delta.x = 1
+    assert rejected_replacement(changed)
+    assert rejected_replacement(Tile { kind: 1, ..deck })
+    assert rejected_replacement(Tile { index: 2, ..deck })
 }

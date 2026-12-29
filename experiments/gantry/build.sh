@@ -149,6 +149,7 @@ if [[ $mode == --check ]]; then
     run "$bin/yardcli" --edit "$bin/delivered.gscn" 120 remove 16 > "$bin/cut.gscn"
     run "$bin/yardcli" --edit "$bin/win.gtry" 0 remove 2 > "$bin/missing.gscn"
     run "$bin/yardcli" --edit "$bin/win.gtry" 0 remove 16 > "$bin/empty-cell.gscn"
+    run "$bin/yardcli" --edit "$bin/fall.gtry" 32 shift-cm 2 -150 -50 0 > "$bin/catch.gscn"
     run python3 -B bench/observed_cli.py "$bin"
     run python3 -B bench/drive.py "$bin/yardcli"
     run "$bin/gantry" --test-scene --open "$bin/held.gscn" --save "$bin/linux.gscn"
@@ -187,6 +188,8 @@ if [[ $mode == --check ]]; then
     browser play_test.py "$bin"
     run "$bin/gantry" --test --open "$bin/browser.gtry"
     run "$bin/gantry" --test --open "$bin/browser.gscn"
+    run "$bin/gantry" --test --open "$bin/browser-catch.gscn" > "$bin/catch.log"
+    grep -Fx 'Imported grace 3 controls 1286 end 1286 result DELIVERED cell mask 31' "$bin/catch.log"
 else
     run "$bin/gantry" --bench
     cp bench/measure.blood "$work/ws/gantry/"

@@ -32,8 +32,7 @@ priv fn Playback.append(mut p: Playback, bits: u8, mut ids: SceneIds) -> bool {
     let .Some(row) = p.run.trace() else { assert false }
     p.markers.observe(t, row)
     p.track[t-1].stood = row.support.id != 0
-    // Only the fixed course, removals and stationary holds pass drawable.
-    // The controller already validated the resulting pose against these bodies.
+    // The controller already validated the pose against the drawable bodies.
     let .Some(floor) = stage_floor(p.run.live) else { assert false }
     let last = pose(p.run.live.sim)
     last.floor = floor

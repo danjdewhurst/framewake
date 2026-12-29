@@ -48,18 +48,39 @@ pub fn SceneRun.edit(r: SceneRun, changes: [Change], mut ids: SceneIds) -> Optio
     complete_scene(move build)
 }
 
-/// Hold the deck as it would be just before this input, including any
-/// previously scheduled replacement at the same boundary.
-pub fn SceneRun.hold(r: SceneRun, id: u32, mut ids: SceneIds) -> Option<SceneRun> {
+// A new batch runs after all earlier edits at the selected input.
+priv fn SceneRun.before_input(r: SceneRun, id: u32) -> Option<Tile> {
     let pending = r.tile(id)
-    for edit in r.recipe.edits.view_of() {
-        if edit.at.to_u64() != r.live.sim.tick { continue }
+    for edit in r.recipe.edits[r.next_edit..] {
+        if edit.at.to_u64() != r.live.sim.tick { break }
         match edit.change {
             .Remove(target) => { if target == id { pending = .None } },
             .Spawn(tile) => { if tile.body.id == id { pending = .Some(tile) } }
         }
     }
-    r.edit(hold_changes(pending?)?, mut ids)
+    pending
+}
+
+/// Hold the deck as it would be just before this input, including any
+/// previously scheduled replacement at the same boundary.
+pub fn SceneRun.hold(r: SceneRun, id: u32, mut ids: SceneIds) -> Option<SceneRun> {
+    r.edit(hold_changes(r.before_input(id)?)?, mut ids)
+}
+
+/// Translate one of the course's stationary decks in controller units.
+/// The replacement has a new birth. Later scheduled spawns stay absolute.
+pub fn SceneRun.shift_deck(r: SceneRun, id: u32, offset: controller3d.V3, mut ids: SceneIds) -> Option<SceneRun> {
+    let tile = r.before_input(id)?
+    r.edit(shift_changes(tile, offset)?, mut ids)
+}
+
+priv fn shift_changes(tile: Tile, offset: controller3d.V3) -> Option<[Change; 2]> {
+    let id = tile.body.id
+    if id == 0 || id.to_u64() > TILE_COUNT || offset == (controller3d.V3 {}) { return .None }
+    if !same_deck(course(0)[id.to_u64()-1], tile) { return .None }
+    let moved = tile
+    moved.body.bounds = tile.body.bounds.shift(offset)?
+    .Some([Change.Remove(id), Change.Spawn(moved)])
 }
 
 priv fn hold_changes(deck_tile: Tile) -> Option<[Change; 2]> {

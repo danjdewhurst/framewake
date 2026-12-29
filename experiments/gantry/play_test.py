@@ -429,7 +429,30 @@ def scene_playback(page):
     key("q")
     expect(q("#movedPress")).to_have_text("Press 37 → 36")
     assert save(page) == fall
-    print("GSCN retry, jump timing, both hosts' saves, ghost, removal and import rollback passed")
+    key("Backspace")
+    landing = (root / "catch.gscn").read_bytes()
+    assert landing[28:28+1286] == fall[24:-4]
+    upload(page, landing)
+    expect(q("#baseResult")).to_have_text("Delivered · 1286")
+    seek(50)
+    expect(q("#support")).to_have_text("Air → Deck 2")
+    expect(q("#hits")).to_contain_text("+Y · 2")
+    page.evaluate("compareOrigins()")
+    key("c")
+    expect(q("#discard")).to_be_visible()
+    key("Backspace")
+    tick.to_have_text("50")
+    # Same ID and a valid checksum, but widening the spawn is not a translation.
+    lower_x = 28 + 1286 + 12 + 28
+    assert landing[lower_x:lower_x+4] == pack("<i", 140400)
+    upload(page, checked(landing[:lower_x] + pack("<i", 140399) + landing[lower_x+4:-4]))
+    expect(q("#notice")).to_contain_text("unchanged")
+    tick.to_have_text("50")
+    saved = save(page)
+    assert saved == landing
+    with (root / "browser-catch.gscn").open("xb") as file:
+        file.write(saved)
+    print("GSCN retry, jump timing, both hosts' saves, landing, ghost, removal and import rollback passed")
 
 
 def checked(payload):

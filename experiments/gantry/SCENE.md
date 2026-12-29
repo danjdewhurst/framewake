@@ -187,12 +187,12 @@ hold. In that case the entire candidate fails. The terminal command
 can also name a deck away from the courier and explicitly target a
 replacement scheduled for the selected input.
 
-A scene can remove any authored body. A replacement must follow a
-removal of the same ID at the same input. Only an exact stationary
-copy of the original moving deck at that input is drawable. This
-includes later replacements scheduled before an earlier edit.
-The [filter](route_filter.blood) protects the fixed geometry and number
-labels. Use the CLI for more general spawns.
+A scene can remove any authored body. A drawable replacement must
+immediately follow a removal of the same ID at the same input.
+For a moving deck, it must be the exact stationary copy at that
+input. For a fixed deck, only the position can change. The
+[filter](route_filter.blood) preserves the authored size, collision
+properties and number label. Use the headless API for other spawns.
 
 In `yard_view`, state word 62 is 1 for GSCN and word 63 then gives the
 number of live bodies. Indexes start at zero. A removed body has nine
@@ -238,6 +238,15 @@ reachable boundary. The source stays paused, even when the trial fails.
 after any existing edits at that input and uses two edit slots. It
 rejects a missing ID, a trigger or a stationary deck. Only the
 replacement loses its motion.
+
+`run.shift_deck(id, offset, mut ids)` translates an authored fixed deck.
+Supply a nonzero `controller3d.V3` in grid units (36,000 per metre).
+For example, `{ x: -54000, y: -18000, z: 0 }` matches the
+[terminal example](headless/README.md#move-a-landing-deck). The
+operation reads the position after earlier edits at this input.
+It removes the deck and spawns its translated copy under the same
+ID with a fresh birth. Both changes use the existing GSCN encoding.
+Later spawns record absolute bounds, so they can supersede this move.
 
 Each trial owns a copy of the earlier checkpoints and a fork of the
 paused stage. Bodies born before the input keep their recording keys.
