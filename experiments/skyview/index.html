@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Skyhook · Framewake</title>
+<style>@@CSS@@</style>
+<body>
+<header>
+    <div class="brand">
+        <svg viewBox="0 0 36 36" aria-hidden="true" class="mark">
+            <path fill="currentColor" d="M18 1 34 10 18 19 2 10ZM2 15l16 9 16-9v6l-16 9-16-9Z"/>
+            <path fill="currentColor" d="M2 26l11 6v4L2 30Z"/>
+        </svg>
+        <strong>Framewake</strong><b>/</b><h1>Skyhook</h1>
+    </div>
+    <div class="switch" aria-label="Recording" role="group">
+        <button id="sample" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5M11 8l6 4-6 4Z"/></svg>Sample</button>
+        <button id="practice" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 5h8c4 0 4.5 3 6 11 0 4-3 4-6 0H8c-3 4-6 4-6 0C3.5 8 4 5 8 5ZM6 10h4M8 8v4m7-1h.1M18 9h.1"/></svg>Practice</button>
+    </div>
+    <button id="help" class="plain" aria-label="Controls" title="Controls (?)">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 2.85c-1 .32-1 .92-1 2M12 17h.02"/></svg><span>Controls</span>
+    </button>
+</header>
+<main>
+    <section class="stage" aria-label="Skyhook course">
+        <canvas id="world" tabindex="0" aria-label="Skyhook. Ride the yellow lift, jump across the gap and stop in the illuminated ring. Drag to orbit."></canvas>
+        <div class="viewbar">
+            <div class="switch glass" role="group" aria-label="Camera">
+                <button id="wide" aria-pressed="true"><svg viewBox="0 0 24 24"><path d="m12 2 10 5.6V17l-10 5-10-5V7.6ZM2 7.6 12 13l10-5.4M12 13v9"/></svg>Course</button>
+                <button id="follow" aria-pressed="false"><svg viewBox="0 0 24 24"><path d="M8 4H4v4m12-4h4v4M4 16v4h4m8 0h4v-4"/><circle cx="12" cy="12" r="4"/></svg>Rider</button>
+            </div>
+            <button class="glass" id="homeView" title="Reset camera (C)" aria-label="Reset camera">
+                <svg viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8m0-5v5h5"/><circle cx="12" cy="12" r="2"/></svg>
+            </button>
+        </div>
+        <div class="stamp glass" id="state">Loading scene…</div>
+        <div id="pad" hidden>
+            <div class="arrows">
+                <button data-bit="4" aria-label="Forward">W</button>
+                <button data-bit="1" aria-label="Left">A</button>
+                <button data-bit="8" aria-label="Back">S</button>
+                <button data-bit="2" aria-label="Right">D</button>
+            </div>
+            <button class="jump" data-bit="16">Jump</button>
+        </div>
+        <div id="notice" role="alert" hidden></div>
+    </section>
+    <section class="transport" aria-label="Playback">
+        <div class="transportRow">
+            <div class="group">
+                <button id="previous" aria-label="Previous tick" title="Previous tick (Left)"><svg viewBox="0 0 24 24"><path d="M5 5v14M19 5 9 12l10 7Z"/></svg></button>
+                <button id="play" aria-label="Play" title="Play (P)"><svg viewBox="0 0 24 24"><path id="playIcon" d="M6 3 21 12 6 21Z"/></svg></button>
+                <button id="next" aria-label="Next tick" title="Next tick (Right)"><svg viewBox="0 0 24 24"><path d="M19 5v14M5 5l10 7-10 7Z"/></svg></button>
+                <button id="rate" aria-pressed="false" title="Quarter speed (Q)" aria-label="Quarter speed">1×</button>
+            </div>
+            <label for="scrub">Tick <strong id="tick">266</strong><span id="end"></span></label>
+        </div>
+        <div class="rail">
+            <div id="marks"></div>
+            <input type="range" aria-label="Selected boundary" id="scrub" min="0" max="304" value="266">
+        </div>
+        <div class="events" aria-label="Jump to the result of an input" role="group">
+            <button id="edge" title="First step off a platform (E)"></button>
+            <button id="press" title="First jump press (J)"></button>
+            <button id="contact" title="First pad contact (L)"></button>
+            <button id="last" title="End of recording (End)"></button>
+        </div>
+    </section>
+    <aside aria-label="Jump inspector">
+        <div class="inspect">
+            <div class="eyebrow"><span id="recording">Original</span><span id="input"></span></div>
+            <h2 id="headline">Jump missed</h2>
+            <p id="why"></p>
+            <dl>
+                <div><dt id="graceLabel">Grace left</dt><dd id="grace"></dd></div>
+                <div><dt>Buffered jump</dt><dd id="buffer"></dd></div>
+                <div><dt>Lift edge <small>· X</small></dt><dd id="distance"></dd></div>
+                <div><dt>Dock lights</dt><dd id="dwell"></dd></div>
+            </dl>
+        </div>
+        <section class="trials" aria-label="Trial">
+            <div class="eyebrow" id="branchLabel">Try a change</div>
+            <div id="edit">
+                <button id="moreGrace"><svg viewBox="0 0 24 24"><circle cx="11" cy="13" r="8"/><path d="M11 9v4l3 2M9 2h4M18 4l3 3"/></svg>Add one grace tick <span>G</span></button>
+                <button id="moveLift"><svg viewBox="0 0 24 24"><path d="M3 14h18v5H3ZM4 7h15m-4-4 4 4-4 4"/></svg>Move lift +5 cm <span>M</span></button>
+            </div>
+            <button id="discard" hidden><svg viewBox="0 0 24 24"><path d="M3 9h11a7 7 0 0 1 7 7v2M9 3 3 9l6 6"/></svg>Discard trial <span>Esc</span></button>
+            <p id="editHint"></p>
+            <button id="restart" hidden>New practice run</button>
+        </section>
+        <div class="outcome">
+            <div class="eyebrow">Recorded outcome</div>
+            <div id="result"></div>
+        </div>
+    </aside>
+</main>
+<dialog id="confirmReset" aria-labelledby="resetTitle">
+    <h2 id="resetTitle">Start a new run?</h2>
+    <p>This replaces the practice recording. The sample and its trial stay available.</p>
+    <form method="dialog">
+        <button value="cancel" autofocus>Keep recording</button>
+        <button value="reset">Start new run</button>
+    </form>
+</dialog>
+<dialog id="guide" aria-labelledby="guideTitle">
+    <form method="dialog"><button aria-label="Close">×</button></form>
+    <h2 id="guideTitle">Fly the gap</h2>
+    <p>Step off the lift. You can still jump for three ticks. The sample presses jump one tick too late. Try either repair, then discard it to get the original back.</p>
+    <p>In Practice, the lift is ready at tick 240. Start moving right with D, jump near the edge, then hold W toward the ring. Release to stop inside it for eight ticks. Practice starts at quarter speed.</p>
+    <dl>
+        <div><dt>Move · jump</dt><dd>W A S D · Space</dd></div>
+        <div><dt>Play or pause · slow</dt><dd>P · Q</dd></div>
+        <div><dt>Previous · next tick</dt><dd>← · →</dd></div>
+        <div><dt>Leave · press · land</dt><dd>E · J · L</dd></div>
+        <div><dt>Add grace · move lift</dt><dd>G · M</dd></div>
+        <div><dt>Discard trial</dt><dd>Esc</dd></div>
+        <div><dt>Switch view · reset angle</dt><dd>V · C</dd></div>
+    </dl>
+    <p>Drag the scene to orbit. The timeline counts completed ticks. Each input marker selects the tick just after that input.</p>
+    <details><summary>Offline credits and licences</summary><pre>@@LICENSE@@</pre></details>
+</dialog>
+<noscript>Enable JavaScript to run this offline game.</noscript>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>
