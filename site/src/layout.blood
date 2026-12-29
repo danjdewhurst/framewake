@@ -3,7 +3,7 @@ namespace sitegen
 priv fn page(mut site: redweft.StaticSite, tag: str, path: str, title: str, content: html.Html)
     fails { redweft.Diagnostic } {
     let origin = "https://framewake.ddewhurst.com"
-    let image_alt = "Framewake, a 2D game engine in Blood. A coral cube leaves a wireframe trail."
+    let image_alt = "Framewake, a game engine in Blood. A drone approaches in Blood Rush, an experimental 3D game."
     let label = if path == "/" { "Framewake · $title" } else { "$title · Framewake" }
     let description = match path {
         "/" => "A 2D game engine in Blood. Replay a jump, change the rules and compare both runs.",
