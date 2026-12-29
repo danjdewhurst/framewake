@@ -150,8 +150,15 @@ points for all three generated projects. It checks exit codes for
 success, bad requests and failed writes. It verifies that occupied
 destinations and pack inputs stay intact. It also compares Windpost and
 Tidewatch packs, PNG sheets, WAV clips, replacements and diagnostics.
-Only the optional Skyhook and GLB help text can differ. The
-[edited game test](#upgrade-an-edited-2d-game) exercises the builds.
+The comparison ignores the optional Skyhook and GLB help text.
+It inspects the project files without compiling them.
+
+Run `python3 -IB scaffold/test.py --2d` for the
+[fresh project builds](../scaffold/README.md). Install Node.js 24
+and `wasm-ld` first so that the web checks run. Use Linux x86-64 with
+SDL2 2.0.18 or later in the 2.x series for desktop tests.
+The [edited game test](#upgrade-an-edited-2d-game) builds the original
+0.38 games and copies with updated libraries.
 
 ## Test a 2D file upgrade
 

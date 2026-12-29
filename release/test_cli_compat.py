@@ -27,9 +27,12 @@ def projects(root, run):
     run("new", "game", "--template", "minimal", "extra", reject=True)
 
     default = run("new", "My game")
-    for template, headless, player in (("firefly", "headless", "play"),
-                                       ("minimal", "demo", "moteplay"),
-                                       ("windpost", "post", "postplay")):
+    entries = [
+        ("firefly", "headless", "play", "firefly_web", "player.html"),
+        ("minimal", "demo", "moteplay", "moteweb", "index.html"),
+        ("windpost", "post", "postplay", "postweb", "index.html"),
+    ]
+    for template, headless, player, wasm, html in entries:
         output = run("new", template, "--template", template)
         project = root / template
         assert project.stat().st_mode & 0o777 == 0o700
@@ -43,9 +46,13 @@ def projects(root, run):
             assert f"blood run {name}.main --release".encode() in output
             assert (base / folder / "main.blood").read_bytes()
             assert f'"{(base / folder).relative_to(project)}"' in workspace
-        assert f'"{(base / "web").relative_to(project)}"' in workspace
-        for file in ("package.blood", "bridge.blood", "build.mjs"):
-            assert (base / "web" / file).read_bytes()
+        web = base / "web"
+        assert f'"{web.relative_to(project)}"' in workspace
+        manifest = (web / "package.blood").read_text().splitlines()
+        assert [line.strip() for line in manifest if line.strip().startswith("name:")] == [f'name: "{wasm}"']
+        assert (web / "bridge.blood").read_bytes()
+        assert "@@WASM@@" in (web / html).read_text()
+        assert f'read("{html}")' in (web / "build.mjs").read_text()
 
 
 def assets(root, run, profile):
