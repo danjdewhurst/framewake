@@ -43,6 +43,28 @@ test "narrow tiles can omit inset decoration without losing the frame" {
     }
 }
 
+test "translation cannot change which insets fit at an exact width" {
+    let state = [0i32;24]
+    let tiles = [0i32;207]
+    let out = Vec.filled(WORDS,0.0f32)
+    let camera = [0.28f32,0.4,7.5,1.6]
+    tiles[0] = 1
+    tiles[4] = -18000
+    tiles[8] = 144000
+    for vent in [true,false] {
+        tiles[1] = if vent { 3 } else { 1 }
+        let extent = if vent { 16200i32 } else { 57600i32 }
+        let start = if vent { 1i32 } else { 14403i32 }
+        tiles[3] = start
+        tiles[6] = start+extent
+        let first = art_frame(state,tiles,camera,mut out)
+        tiles[3] += 1
+        tiles[6] += 1
+        let next = art_frame(state,tiles,camera,mut out)
+        assert first > 0 && first == next
+    }
+}
+
 test "reject short slices and invalid projection before writing a frame" {
     let state = [0i32;24]
     let tiles = sample()

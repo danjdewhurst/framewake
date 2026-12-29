@@ -140,7 +140,9 @@ priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], fo
         let a = position(tiles,j+3,origin)
         let b = position(tiles,j+6,origin)
         let centre = a.add(b).mul(0.5)
-        let size = b.sub(a)
+        // Subtract grid coordinates before conversion so moving a tile
+        // cannot change whether a decorative inset fits.
+        let size = position(tiles,j+6,tiles[j+3..j+6])
         let delta = centre.sub(eye)
         let kind = tiles[j+1]
         let index = tiles[j+2]
