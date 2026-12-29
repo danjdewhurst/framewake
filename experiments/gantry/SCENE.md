@@ -100,13 +100,21 @@ remains, or while waiting for a slow file read. Esc cancels earlier too.
 The count shows work completed. A fall can end the replay early.
 
 - `yard_prepare(id, bytes)` opens GTRY immediately or prepares GSCN.
-  `yard_retry(id, grace)` always starts from the source, even during a
-  second trial. Use a grace of 0 through 8 ticks.
-- Both calls and `yard_pump(id, budget)` return 0 for failure, 1 for
+  `yard_retry(id, grace)` changes grace to a value from 0 through 8 ticks.
+  A scene retry keeps the complete control and edit lists, including a
+  trial hold. A later retry can reach inputs beyond an earlier fall.
+- `yard_moving_support(id)` returns the current moving deck ID or zero.
+  Pass that ID and the displayed boundary to `yard_hold(id, boundary, deck)`.
+  The player checks both again and prepares a GSCN trial. The source can
+  be GTRY or GSCN. The deck stops at its current position before the next
+  input. The two edits follow any unrelated edits for that input.
+- These preparation calls and `yard_pump(id, budget)` return 0 for failure, 1 for
   success or the number of completed controls plus 2 while pending.
-  Pump at most once per update. A budget of 120 covers up to 120 complete
-  controls. On success there can be one more seek of at most 120 steps
-  to restore the selected boundary. Zero polls a pending replay. An empty
+  Pump at most once per update. The budget counts candidate controls.
+  With a GTRY original the player also steps the script for each paired
+  input until it finds a difference. Publication can also seek each
+  recording by up to 120 steps to restore the selected boundary.
+  Zero polls a pending replay. An empty
   recipe can publish immediately on the first pump.
 - While pending, read or save the previous run. Edits, seeks and a
   second load are refused. `yard_cancel(id)` returns 1 if it dropped a
@@ -115,7 +123,16 @@ The count shows work completed. A fall can end the replay early.
   a trial, New Run (3) or Demo (4) returns to GTRY. Manual recording and
   branching require GTRY. `yard_save(id, original, out)` writes the
   matching format. Reserve 68,800 bytes. Pass 1 for the source or 0 for
-  the selected run.
+  the selected run. A GTRY source stays GTRY while a held trial saves
+  as GSCN. Keep makes that scene the source. Discard returns to GTRY.
+
+The hold requires a reachable input, room for both edits and a moving
+deck under the courier. A pending operation, an existing trial or a
+scheduled replacement or removal of that deck at the selected input
+blocks the selection. A future edit may become unreachable after the
+hold. In that case the entire candidate fails. The terminal command
+can also name a deck away from the courier and explicitly target a
+replacement scheduled for the selected input.
 
 A scene can remove any authored body. A replacement must follow a
 removal of the same ID at the same input. Only an exact stationary
@@ -137,12 +154,15 @@ has been collected. Its cyan trigger still appears in the
 before input 120 clears that outline at boundary 121. It leaves the
 first bit in the cell mask set.
 
-Each prepared run reserves one courier state per possible boundary.
-The track lets a retry compare the complete courier state at every
-shared boundary without moving the source cursor. Word 28 gives the
+Each prepared scene reserves one courier pose per possible boundary.
+The track index gives the tick. A pose keeps the courier state, cell
+mask, outcome and support ID. When edits are due, support comes from
+the visible stage before those edits. The incoming step would describe
+the replacement. Word 28 gives the
 first difference, the first unpaired boundary if only the lengths
 differ, or −1. This comparison excludes traces and colliders. The
-ghost uses the same controls and edited stage during the shared interval.
+ghost follows the original course. Word 23 gives its original support
+even if the trial deck is now above or below the ghost.
 It disappears beyond the source end. Discard restores the exact source
 selection, even if the trial was shorter.
 

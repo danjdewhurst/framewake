@@ -143,10 +143,16 @@ fn Desk.open_script(mut d: Desk, data: [u8]) -> i32 {
 
 @export("yard_save")
 pub fn save_tape(id: u64, original: u32, mut out: [u8]) -> i32 {
+    write_recording(id, original, mut out)
+}
+
+priv fn write_recording(id: u64, original: u32, mut out: [u8]) -> i32 {
     if original > 1 { return 0 }
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
-    let data = if d.scenes.len() > 0 {
+    let data = if original == 1 && d.scenes.len() > 0 && d.script_source() {
+        d.active.encode()
+    } else if d.scenes.len() > 0 {
         let index = if original == 1 { 0u64 } else { d.scenes.len()-1 }
         let .Some(bytes) = d.scenes[index].run.encode() else { return 0 }
         move bytes

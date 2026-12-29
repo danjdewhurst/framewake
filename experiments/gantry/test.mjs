@@ -1,7 +1,7 @@
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {join} from "node:path"
-import {createCourse, Op} from "./engine.mjs"
+import {createCourse, MAX_BYTES, Op} from "./engine.mjs"
 import {timeline} from "./timeline.mjs"
 
 // Exercise the packaged Wasm bytes against the two native recordings.
@@ -216,3 +216,128 @@ assert.equal(view[62],0)
 assert.deepEqual(player.save(),win)
 player.close()
 console.log("Native GSCN import, sliced replay, retry, ghost, cancellation and sparse rows passed")
+
+// Exercise the public Wasm ABI directly, including stale host requests.
+async function testHold() {
+    const {instance:{exports:api}} = await WebAssembly.instantiate(wasm)
+    api.__wasm_call_ctors()
+    const ptr = api.blood_alloc(MAX_BYTES,16) >>> 0
+    const id = api.yard_new()
+    assert.ok(ptr && id)
+    function snapshot() {
+        assert.equal(api.yard_view(id,ptr,64,ptr+256,207),1)
+        return new Int32Array(api.memory.buffer,ptr,64+207).slice()
+    }
+    function seek(t) {
+        assert.equal(api.yard_command(id,Op.seek,t),1)
+        return snapshot()
+    }
+    function checkSave(active,source) {
+        for (const [original,file] of [[0,active],[1,source]]) {
+            assert.equal(api.yard_save(id,original,ptr,MAX_BYTES),file.length)
+            assert.deepEqual(new Uint8Array(api.memory.buffer,ptr,file.length),file)
+        }
+    }
+
+    const at = 12, lift = 1
+    const end = snapshot()[24]
+    assert.ok(end > at && end < bits.length)
+    const source = Array.from({length:end+1},(_,t) => seek(t))
+    function checkGhost() {
+        for (const [t,row] of source.entries()) {
+            const trial = seek(t)
+            assert.equal(trial[10],1)
+            assert.deepEqual(trial.slice(11,14),row.slice(4,7),`ghost position at ${t}`)
+            assert.equal(trial[22],row[3])
+            // The held deck no longer lies under the original courier.
+            assert.equal(trial[23],row[15],`ghost support at ${t}`)
+        }
+        assert.equal(seek(end+1)[10],0)
+    }
+
+    const paused = seek(at)
+    assert.equal(api.yard_moving_support(id),lift)
+    seek(at+1)
+    assert.equal(api.yard_moving_support(id),lift)
+    assert.equal(api.yard_hold(id,at,lift),0)
+    seek(at)
+    assert.equal(api.yard_hold(id,at,4),0) // Another moving deck, away from the feet.
+    assert.equal(api.yard_hold(id,at,lift),2)
+    assert.equal(api.yard_moving_support(id),0)
+    assert.equal(api.yard_hold(id,at,lift),0)
+    assert.equal(api.yard_command(id,Op.seek,0),0)
+    assert.equal(api.yard_retry(id,4),0)
+    assert.ok(api.yard_pump(id,at+1)>1)
+    assert.deepEqual(snapshot(),paused)
+    checkSave(fall,fall)
+    assert.equal(api.yard_cancel(id),1)
+    assert.equal(api.yard_pump(id,1),0)
+    assert.deepEqual(snapshot(),paused)
+
+    function publishHold() {
+        assert.equal(api.yard_hold(id,at,lift),2)
+        assert.equal(api.yard_pump(id,bits.length),1)
+        const trial = snapshot()
+        assert.equal(trial[0],at)
+        assert.equal(trial[27],1)
+        assert.equal(trial[28],at+1)
+        assert.equal(trial[49],end)
+        assert.equal(trial[62],1)
+        checkSave(held,fall)
+    }
+    publishHold()
+    seek(at-1) // Still moving here, but a second hold cannot nest.
+    assert.equal(api.yard_moving_support(id),0)
+    assert.equal(api.yard_hold(id,at-1,lift),0)
+    const changed = seek(at+1)
+    assert.notDeepEqual(changed.slice(4,7),source[at+1].slice(4,7))
+    assert.equal(changed[65],0)
+    assert.deepEqual(changed.slice(67,73),paused.slice(67,73))
+    checkGhost()
+
+    const selected = seek(37)
+    assert.equal(selected[33],3)
+    assert.equal(api.yard_retry(id,4),2)
+    assert.ok(api.yard_pump(id,120)>1)
+    assert.equal(api.yard_cancel(id),1)
+    assert.deepEqual(snapshot(),selected)
+    checkSave(held,fall)
+    assert.equal(api.yard_retry(id,4),2)
+    assert.equal(api.yard_pump(id,bits.length),1)
+    const retry = snapshot()
+    assert.equal(retry[0],selected[0])
+    assert.equal(retry[33],1)
+    assert.equal(retry[28],at+1)
+    checkSave(delivered,fall)
+    checkGhost()
+    assert.equal(api.yard_command(id,Op.discard,0),1)
+    assert.deepEqual(snapshot(),paused)
+    checkSave(fall,fall)
+
+    publishHold()
+    assert.equal(api.yard_command(id,Op.keep,0),1)
+    const kept = snapshot()
+    assert.equal(kept[27],0)
+    assert.equal(kept[62],1)
+    checkSave(held,held)
+    // The kept scene is now editable before its scheduled replacement.
+    const earlier = seek(at-1)
+    assert.equal(api.yard_moving_support(id),lift)
+    assert.equal(api.yard_hold(id,at-1,lift),2)
+    assert.equal(api.yard_pump(id,bits.length),1)
+    assert.equal(snapshot()[28],at)
+    assert.equal(api.yard_command(id,Op.discard,0),1)
+    assert.deepEqual(snapshot(),earlier)
+    checkSave(held,held)
+    seek(at+1)
+    assert.equal(api.yard_moving_support(id),0)
+    assert.equal(api.yard_hold(id,at+1,lift),0)
+    assert.equal(api.yard_command(id,Op.restart,3),1)
+    assert.equal(snapshot()[15],lift)
+    assert.equal(api.yard_moving_support(id),0) // No recorded input.
+    assert.equal(api.yard_hold(id,0,lift),0)
+    api.yard_drop(id)
+    api.blood_free(ptr,MAX_BYTES)
+}
+await testHold()
+console.log("Moving support, hold, cancellation, ghost, grace retry, discard and keep passed")
