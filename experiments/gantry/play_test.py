@@ -1160,26 +1160,39 @@ def delayed_input(browser):
     }""")
     expect(page.locator("#tick")).to_have_text("30")
     assert list(save(page)[24:-4]) == [0]*15+[17]+[1]*5+[0]*9
-    # Keep a live GTRY branch with its own unpaid time. The jump waiting
-    # at the empty source's first boundary must not leak into the branch.
-    page.evaluate("""() => {
-        keyAt("KeyR",7000)
-        keyAt("Space",7000)
-        keyAt("KeyP",7000)
-        keyAt("KeyC",7000)
-        stepTo(7500)
-        keyAt("Space",7250)
-        keyAt("KeyK",7500)
-    }""")
-    expect(page.locator("#tick")).to_have_text("12")
-    expect(page.locator("#mode")).to_have_text("Live")
-    page.evaluate("""() => {
-        keyAt("KeyP",7500)
-        stepTo(7500)
-        stepTo(7500)
-        keyAt("KeyP",7500)
-    }""")
-    assert list(save(page)[24:-4]) == [0]*15+[16]+[0]*14
+    # Pause and the edit keys arrive at 7500, but only 15 ticks had
+    # elapsed at the event time. Keep must preserve the branch's press,
+    # never the jump queued at the empty source's first boundary.
+    for action in ("KeyP", "KeyK", "KeyC", "BracketRight"):
+        page.evaluate("""action => {
+            keyAt("KeyR",7000)
+            if (action==="KeyK") {
+                keyAt("Space",7000)
+                keyAt("KeyP",7000)
+                keyAt("KeyC",7000)
+            }
+            stepTo(7500)
+            keyAt("KeyW",7200)
+            keyAt("Space",7210)
+            keyAt(action,7250)
+        }""", action)
+        if action in ("KeyC", "BracketRight"):
+            expect(page.locator("#discard")).to_be_visible()
+            page.evaluate("keyAt('Backspace',7500)")
+        expect(page.locator("#tick")).to_have_text("12")
+        expect(page.locator("#mode")).to_have_text("Live")
+        page.evaluate("""() => {
+            keyAt("KeyP",7500)
+            stepTo(7500)
+            stepTo(7500)
+            keyAt("KeyP",7500)
+        }""")
+        result = save(page)
+        if action == "KeyP":
+            assert list(result[24:-4]) == [0]*12+[17, 1, 1]
+            paused = result
+        else:
+            assert result == paused, (action, list(result[24:-4]))
     # The restart or branch can arrive in the same delayed event batch
     # as a whole key press. The dispatch clock is already at 7500 ms.
     for begin in ("KeyR", "KeyC"):
