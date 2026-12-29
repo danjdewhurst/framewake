@@ -189,8 +189,8 @@ against the current sources. Each build has its own workspace and cache.
   [Test each reader](compat/rejection.blood) with a one-byte truncation,
   a trailing byte, an unsupported version and inconsistent counts. Keep
   the decoded value and verify that it still encodes to the original bytes.
-- Exceed the host's timeline capacity and try a complete 65,537-cell
-  map, a 36,001-tick movement recording and an overlong effect. Keep
+- Exceed the host's world and input capacities independently. Try a complete
+  65,537-cell map, a 36,001-tick movement recording and an overlong effect. Keep
   the pack length and refresh the checksum for changed header fields.
   Check corrupted audio separately with the old checksum.
 - A changed X position after the first input must report divergence at

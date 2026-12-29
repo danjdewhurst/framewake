@@ -25,6 +25,9 @@ fn rejects_timeline(data: [u8]) -> bool {
     let capacity = data.to_vec()
     capacity.put_u64_le(8, 3) // Two issued slots fit, but the host permits only two slots.
     cases.push(move capacity)
+    let inputs = data.to_vec()
+    inputs.put_u64_le(32, 4) // Three changes fit, but reserving a fourth exceeds the host limit.
+    cases.push(move inputs)
     for bad in cases {
         if framewake.Timeline.deserialize(bad, limits) is .Some { return false }
     }
