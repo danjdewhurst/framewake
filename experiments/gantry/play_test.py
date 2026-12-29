@@ -1,7 +1,9 @@
 """Exercise the built HTML over file:// with native GTRY and GSCN recordings."""
 from pathlib import Path
 from struct import pack
+import subprocess
 import sys
+from tempfile import TemporaryDirectory
 from zlib import crc32
 
 from playwright.sync_api import expect, sync_playwright
@@ -322,8 +324,15 @@ def scene_playback(page):
     expect(q("#mode")).to_have_text("Scene")
     expect(q("#inspect")).to_be_visible()
     expect(q("#bodies")).to_have_text("23 bodies")
-    expect(q("#branch")).to_be_hidden()
+    expect(q("#branch")).to_be_visible()
+    expect(q("#branch")).to_be_enabled()
     expect(q("#baseResult")).to_have_text("Fell · 92")
+    seek(92)
+    expect(q("#branch")).to_be_visible()
+    expect(q("#branch")).to_be_disabled()
+    key("c")
+    expect(q("#keep")).to_be_hidden()
+    assert save(page) == held
     seek(12)
     expect(q("#hold")).to_be_hidden()  # An edit already targets this input.
     key("ArrowRight")
@@ -331,8 +340,6 @@ def scene_playback(page):
     key("h")
     expect(q("#notice")).to_contain_text("No moving deck")
     expect(q("#support")).to_have_text("Deck 1 → Deck 1")
-    key("c")
-    assert save(page) == held
     q("#jump").click()
     tick.to_have_text("37")
     expect(q("#verdict")).to_have_text("Jump rejected")
@@ -429,6 +436,131 @@ def checked(payload):
     return payload + pack("<I", crc32(payload))
 
 
+def drive_recording(original, at, controls):
+    with TemporaryDirectory() as tmp:
+        scene = Path(tmp) / "original"
+        scene.write_bytes(original)
+        raw = Path(tmp) / "inputs.bin"
+        raw.write_bytes(controls)
+        return subprocess.check_output([root / "yardcli", "--drive", scene, str(at), raw], timeout=10)
+
+
+def drive_scene(page, touch):
+    q = page.locator
+    key = page.keyboard.press
+    tick = expect(q("#tick"))
+    source = (root / "held.gscn").read_bytes()
+
+    def action(button, shortcut):
+        if touch:
+            q("#" + button).tap()
+        else:
+            key(shortcut)
+
+    # Clamp real event timestamps to the same instant in both frame harnesses.
+    # Each seek starts a fresh clock, so 50 ms always advances three ticks.
+    page.evaluate("() => { performance.now = () => 0 }")
+    frame = "step(50)" if touch else "stepTo(50)"
+    q("#seek").evaluate("el => { el.value = 11; el.dispatchEvent(new Event('input')) }")
+    tick.to_have_text("11")
+    action("branch", "c")
+    if touch:
+        expect(q("#touch")).to_be_visible()
+        fits(page)
+        q("#sprint").tap()
+        q("#leap").tap()
+    else:
+        page.keyboard.down("w")
+        key("Space")
+    page.evaluate(frame)
+    tick.to_have_text("14")
+    if not touch:
+        page.keyboard.up("w")
+    action("play", "p")
+    expect(q("#play")).to_have_attribute("aria-label", "Resume live run")
+    action("scan", "i")
+    expect(q("#more")).to_be_disabled()
+    expect(q("#less")).to_be_disabled()
+    expect(q("#branch")).to_be_hidden()
+    fits(page)
+    key("]")
+    expect(q("#notice")).to_contain_text("Keep or discard")
+    bits = 32 if touch else 1
+    controls = bytes([bits | 16, bits, bits])
+    assert save(page) == drive_recording(source, 11, controls)
+    action("prev", "ArrowLeft")
+    tick.to_have_text("13")
+    action("next", "End")
+    action("play", "p")
+    page.evaluate(frame)
+    action("play", "p")
+    tick.to_have_text("17")
+    assert save(page) == drive_recording(source, 11, controls + bytes(3))
+    action("discard", "Backspace")
+    tick.to_have_text("11")
+    assert save(page) == source
+
+    # Keep just before the scheduled hold. Driving through 12 again must
+    # neither apply the abandoned edit nor repeat the queued jump.
+    action("branch", "c")
+    page.evaluate("step(17)" if touch else "stepTo(17)")
+    tick.to_have_text("12")
+    action("leap", "Space")
+    action("keep", "k")
+    expect(q("#mode")).to_have_text("Scene")
+    expect(q("#play")).to_have_attribute("aria-label", "Replay")
+    expect(q("#branch")).to_be_enabled()
+    prefix = drive_recording(source, 11, bytes(1))
+    assert save(page) == prefix
+    action("branch", "c")
+    page.evaluate(frame)
+    tick.to_have_text("15")
+    assert save(page) == drive_recording(prefix, 12, bytes(3))
+    action("discard", "Backspace")
+
+
+def refused_step(page):
+    # Schedule the second hold first. At 100 it raises the held lift
+    # into a stationary courier. The original jumps clear at 95.
+    source = drive_recording(win, 0, bytes(95) + bytes([16]) + bytes(10))
+    with TemporaryDirectory() as tmp:
+        path = Path(tmp) / "course"
+        for at in ("100", "90"):
+            path.write_bytes(source)
+            source = subprocess.check_output([root / "yardcli", "--edit", path, at, "hold", "1"], timeout=10)
+    upload(page, source, wait=False)
+    page.wait_for_function("() => { stepTo(0); return !document.querySelector('#load').disabled }", polling=25)
+    page.locator("#seek").evaluate("e => { e.value = 89; e.dispatchEvent(new Event('input')) }")
+    page.keyboard.press("c")
+    # Inspect the actual GL output before the compositor clears the
+    # buffer. Compare the failed catch-up frame with a fresh redraw.
+    assert page.evaluate("""() => {
+        const gl = document.querySelector("#sky").getContext("webgl2")
+        function pixels() {
+            const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight
+            const result = new Uint32Array(w*h)
+            gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,new Uint8Array(result.buffer))
+            if (gl.getError() || !result.some(x => x !== result[0])) throw Error("Missing frame")
+            return result
+        }
+        stepTo(0)
+        const before = pixels()
+        stepTo(200)
+        const paused = pixels()
+        document.querySelector("#boxes").dispatchEvent(new Event("change"))
+        stepTo(200)
+        const fresh = pixels()
+        return fresh.some((x,i) => x !== before[i]) && fresh.every((x,i) => x === paused[i])
+    }""")
+    expect(page.locator("#tick")).to_have_text("100")
+    expect(page.locator("#notice")).to_contain_text("Cannot continue")
+    expect(page.locator("#play")).to_have_attribute("aria-label", "Resume live run")
+    assert save(page) == drive_recording(source, 89, bytes(11))
+    page.keyboard.press("Backspace")
+    expect(page.locator("#tick")).to_have_text("89")
+    assert save(page) == source
+
+
 def scene_progress(browser):
     # Drive the actual frame callback by hand so slow machines can still
     # cancel on a particular update. A stationary courier outlives 36,000 ticks.
@@ -482,6 +614,11 @@ def scene_progress(browser):
         expect(q("#load")).to_be_enabled()
         expect(q("#tick")).to_have_text("37" if cancel else "0")
         assert save(page) == (fall if cancel else long_run)
+    page.keyboard.press("End")
+    expect(q("#tick")).to_have_text("36000")
+    expect(q("#branch")).to_be_visible()
+    expect(q("#branch")).to_be_disabled()
+    page.keyboard.press("Home")
     q("#play").tap()
     page.keyboard.press("h")
     expect(q("#notice")).to_contain_text("Pause to hold")
@@ -566,6 +703,7 @@ def scene_progress(browser):
     expect(q("#tick")).to_have_text("37")
     expect(q("#earlier")).to_be_enabled()
     assert save(page) == held
+    drive_scene(page, touch=True)
     page.context.close()
     print("Scene progress, cancel by keyboard and touch, full import and retry rollback passed")
 
@@ -696,6 +834,10 @@ def delayed_input(browser):
         page.keyboard.press("End")
         action = "Replay" if end == 91 else "Resume live run"
         expect(page.locator("#play")).to_have_attribute("aria-label", action)
+    upload(page, (root / "held.gscn").read_bytes(), wait=False)
+    page.wait_for_function("() => { stepTo(9800); return !document.querySelector('#load').disabled }", polling=25)
+    drive_scene(page, touch=False)
+    refused_step(page)
     page.context.close()
     print("Delayed input, catch-up, unpaired branches and timing edits on new recordings passed")
 

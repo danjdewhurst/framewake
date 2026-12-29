@@ -116,10 +116,11 @@ priv fn scene_view(d: Desk, mut out: [i32], mut tiles: [i32]) -> bool {
     if d.trial && sim.tick <= original.end {
         if d.script_source() {
             let ghost = d.active.actor()
-            if ghost.tick != sim.tick || !ghost_view(ghost, bits, course(sim.tick), mut out) { return false }
+            if ghost.tick != sim.tick || !ghost_view(ghost, direction(d.active), course(sim.tick), mut out) { return false }
         } else {
             let track = d.scenes[0].track.view_of()
-            write_ghost(track[sim.tick].actor.bounds.lo, bits, track[sim.tick].floor, mut out)
+            let original_bits = if sim.tick == 0 { 0 } else { d.scenes[0].run.recipe.controls[sim.tick-1].to_i32() }
+            write_ghost(track[sim.tick].actor.bounds.lo, original_bits, track[sim.tick].floor, mut out)
         }
     }
     out[62] = 1

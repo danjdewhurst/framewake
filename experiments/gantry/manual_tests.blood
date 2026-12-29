@@ -1,0 +1,107 @@
+namespace gantry
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn drive_scene(mut d: Desk, controls: [u8]) {
+    for bits in controls { assert d.edit(2, bits.to_u32()) }
+}
+
+test "control a held scene through delivery, rewind and discard back to the exact selection" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let held = lift_bytes(3)
+    assert prepare(id, held) == 2 && pump(id, 2000) == 1
+    assert command(id, 1, 35) == 1
+    let original = inspect_desk(id, mut tiles)
+    let layout = tiles
+    assert command(id, 7, 0) == 1
+    let fork = inspect_desk(id, mut tiles)
+    assert fork[24] == 35 && fork[25] == 35 && fork[27] == 1 && fork[28] == 36
+    assert fork[29] == -1 && fork[30] == -1 && fork[51] == 37 && fork[52] == 32
+    assert fork[61] == 1 && fork[62] == 1
+    assert command(id, 7, 0) == 0 && command(id, 2, 64) == 0 && retry(id, 4) == 0
+    assert inspect_desk(id, mut tiles) == fork
+    let .Some(route) = Recipe.held_lift(12, 3) else { assert false }
+    route.controls[35] = 17
+    route.controls[36] = 1
+    assert command(id, 2, 17) == 1
+    let jump = inspect_desk(id, mut tiles)
+    assert jump[28] == 36 && jump[33] == 1 && jump[31] == 17 && jump[22] == 1
+    assert jump_targets(id) == 0 && move_jump(id, 36, 1) == 0
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { assert false }
+    drive_scene(mut d, route.controls[36..])
+    std.hot.box_put(id, move d)
+    let done = inspect_desk(id, mut tiles)
+    assert done[0] == 1286 && done[1] == 31 && done[2] == 3 && done[10] == 0
+    assert done[28] == 36 && done[59] == 1 && done[60] == 3 && command(id, 2, 1) == 0
+    assert command(id, 1, 92) == 1 && inspect_desk(id, mut tiles)[10] == 1
+    assert command(id, 1, 93) == 1 && inspect_desk(id, mut tiles)[10] == 0
+    assert command(id, 1, 36) == 1 && command(id, 2, 0) == 0
+    let .Some(bytes) = route.encode() else { assert false }
+    expect_saved(id, 0, bytes)
+    expect_saved(id, 1, held)
+    assert command(id, 6, 0) == 1
+    assert inspect_desk(id, mut tiles) == original && tiles == layout
+    expect_saved(id, 0, held)
+}
+
+test "keep drops an unreached hold and retains only the driven history" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let held = lift_bytes(3)
+    assert prepare(id, held) == 2 && pump(id, 2000) == 1
+    assert command(id, 1, 12) == 1 && command(id, 7, 0) == 1
+    assert moving_support(id) == 0 && hold(id, 12, 1) == 0
+    assert command(id, 8, 0) == 1
+    let kept = inspect_desk(id, mut tiles)
+    assert kept[0] == 12 && kept[24] == 12 && kept[27] == 0 && kept[61] == 0
+    // There is no following input left to edit at the new end.
+    assert moving_support(id) == 0 && tiles[1] == 1 && command(id, 2, 1) == 0
+    let .Some(prefix) = Recipe.held_lift(12, 3) else { assert false }
+    prefix.controls.truncate(12)
+    prefix.edits.clear()
+    let .Some(bytes) = prefix.encode() else { assert false }
+    expect_saved(id, 0, bytes)
+    assert command(id, 7, 0) == 1 && command(id, 2, 1) == 1
+    let next = inspect_desk(id, mut tiles)
+    assert next[0] == 13 && next[10] == 0 && next[28] == 13
+    assert tiles[1] == 1 && tiles[7] == -3900
+}
+
+test "a matching manual replay advances its unpaired boundary and preserves miss markers" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let held = lift_bytes(3)
+    assert prepare(id, held) == 2 && pump(id, 2000) == 1
+    assert command(id, 1, 12) == 1 && command(id, 7, 0) == 1
+    for t in 12u64..92 { assert command(id, 2, demo(t).to_u32()) == 1 }
+    let matched = inspect_desk(id, mut tiles)
+    assert matched[28] == -1 && matched[29] == 37 && matched[30] == 32
+    assert tiles[1] == 0 && tiles[7] == -3600
+    assert command(id, 1, 40) == 1 && command(id, 8, 0) == 1
+    assert command(id, 7, 0) == 1
+    let later = inspect_desk(id, mut tiles)
+    assert later[28] == 41 && later[29] == 37 && later[30] == 32
+    assert command(id, 6, 0) == 1 && command(id, 1, 92) == 1
+    assert command(id, 7, 0) == 0
+}
+
+test "rebuild last support from the post-edit input even when the deck was visible" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let r = Recipe {
+        grace: 0, controls: [0u8, 0, 16, 0],
+        edits: [Edit { at: 1, change: .Remove(1) }]
+    }
+    let .Some(bytes) = r.encode() else { assert false }
+    assert prepare(id, bytes) == 2 && pump(id, 4) == 1
+    assert command(id, 1, 1) == 1 && inspect_desk(id, mut tiles)[15] == 1
+    assert command(id, 1, 2) == 1 && command(id, 7, 0) == 1
+    assert command(id, 2, 16) == 1
+    let missed = inspect_desk(id, mut tiles)
+    assert missed[28] == 4 && missed[29] == 3 && missed[30] == 0
+    assert missed[51] == 3 && missed[52] == 0
+}

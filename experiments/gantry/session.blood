@@ -29,14 +29,19 @@ fn Desk.record(mut d: Desk, bits: u32) -> bool {
         let now = d.active.actor()
         let shared = now.tick <= d.original.end()
         if shared { assert d.original.seek(now.tick) }
-        // Appending replaces any old "first unpaired" at this boundary.
-        // Earlier differences are permanent within this branch.
-        if d.change is .Some(first) && first < now.tick { return true }
-        d.change = .None
-        if !shared || d.original.actor() != now { d.change = .Some(now.tick) }
-        else if now.tick < d.original.end() { d.change = .Some(now.tick + 1) }
+        let same = shared && d.original.actor() == now
+        d.compare_live(now.tick, d.original.end(), same)
     }
     true
+}
+
+// Appending replaces an old "first unpaired" at this boundary.
+// Earlier differences are permanent within the branch.
+fn Desk.compare_live(mut d: Desk, at: u64, original_end: u64, same: bool) {
+    if d.change is .Some(first) && first < at { return }
+    d.change = .None
+    if !same { d.change = .Some(at) }
+    else if at < original_end { d.change = .Some(at + 1) }
 }
 
 fn Desk.try_run(mut d: Desk, move candidate: Run, manual: bool, shift: Option<PressMove>) -> bool {

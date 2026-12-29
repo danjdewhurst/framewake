@@ -33,6 +33,51 @@ static int hold_probe(const char *prefix, uint8_t *recorded) {
     return size;
 }
 
+static int drive_probe(const char *prefix, const uint8_t *original, int size) {
+    uint8_t bytes[MAX_FILE], driven[MAX_FILE];
+    CHECK(press(END) && v[2] && press(C) && !playing && !live && !v[27]);
+    CHECK(change(SEEK,12) && press(C) && playing && live && v[61] && v[62]);
+    CHECK(v[24]==12 && v[25]==12 && tiles[1]==1);
+    CHECK(yard_save(yard,0,bytes,sizeof bytes)==32+12 && !bytes[24]);
+    CHECK(send((Event){.key={.type=KEYDOWN,.scan=W}}));
+    CHECK(press(SPACE) && send((Event){.key={.type=KEYDOWN,.scan=SPACE,.repeat=1}}));
+    CHECK(step() && v[0]==13 && v[31]==17 && !jumps && !tiles[1] && tiles[7]==-3600);
+    CHECK(v[10] && v[28]==13 && capture(prefix,"scene-drive"));
+    CHECK(press(P) && press(KEY_Q) && press(KEY_E) && press(RBRACKET) && press(H));
+    CHECK(!building && v[61] && v[26]==3 && !jump_targets());
+    CHECK(press(LEFT) && !live && tiles[1]==1 && v[0]==12);
+    // Force an append away from the tip to exercise a refused live tick.
+    live=playing=1;
+    int budget=8;
+    CHECK(press(SPACE) && advance(last+100,&budget) && budget==7);
+    CHECK(!playing && !jumps && !debt && view() && v[0]==12 && v[24]==13);
+    CHECK(press(END) && !tiles[1] && press(P) && live && step() && v[31]==1);
+    CHECK(send((Event){.key={.type=KEYUP,.scan=W}}));
+    CHECK(press(HOME) && !live && !v[0]);
+    // The saved path is equivalent to --drive held.gscn 12 with bytes
+    // 17, 1. Check the controls and both edits, even when rewound.
+    int n=yard_save(yard,0,driven,sizeof driven);
+    CHECK(n==32+14+76 && size==32+1286+76 && driven[16]==14);
+    CHECK(!memcmp(driven,original,16) && !memcmp(driven+20,original+20,8));
+    CHECK(!memcmp(driven+28,original+28,12) && driven[40]==17 && driven[41]==1);
+    CHECK(!memcmp(driven+28+14,original+28+1286,76));
+    CHECK(yard_save(yard,1,bytes,sizeof bytes)==size && !memcmp(bytes,original,size));
+    CHECK(press(END) && press(K) && !playing && !live && !v[27] && !v[61] && v[62]);
+    CHECK(v[0]==14 && v[24]==14 && yard_save(yard,0,bytes,sizeof bytes)==n && !memcmp(bytes,driven,n));
+    CHECK(replacement(OPENING,yard_prepare(yard,driven,n)) && update() && !building);
+    CHECK(press(END) && v[0]==14 && !tiles[1] && v[31]==1);
+
+    // Keep before the hold. A new branch must not inherit the pending edit.
+    CHECK(change(SEEK,12) && press(C) && press(K) && v[62] && !playing && v[24]==12);
+    CHECK(press(C) && step() && tiles[1]==1 && tiles[7]==-3900 && press(BACKSPACE));
+    CHECK(press(F9) && update() && !building && v[24]==92);
+    CHECK(change(SEEK,12) && press(C));
+    for (int t=13;t<=93;t++) CHECK(step() && v[0]==t && v[10]==(t<=92));
+    CHECK(press(BACKSPACE) && v[0]==12 && !v[27] && !playing && tiles[1]==1);
+    CHECK(yard_save(yard,0,bytes,sizeof bytes)==size && !memcmp(bytes,original,size));
+    return 1;
+}
+
 // Fixture: yardcli --record-scene 12 3. Exercise the real event and update
 // paths so a synchronous rebuild or a second pump in one frame fails here.
 static int scene_probe(const char *prefix) {
@@ -44,11 +89,10 @@ static int scene_probe(const char *prefix) {
     CHECK(!v[62] && update() && !building && v[62] && v[63]==23);
     CHECK(!v[0] && v[24]==92 && v[25]==1286 && v[26]==3);
     CHECK(yard_save(yard,0,imported,sizeof imported)==size && !memcmp(imported,recorded,size));
-    CHECK(press(I) && change(SEEK,12) && tiles[1]==1 && tiles[7]==-3600);
+    CHECK(press(I) && drive_probe(prefix,recorded,size) && tiles[1]==1 && tiles[7]==-3600);
     CHECK(press(RIGHT) && v[0]==13 && tiles[1]==0 && tiles[7]==-3600);
     CHECK(v[15]==1 && v[5]==-3600 && capture(prefix,"held"));
     CHECK(press(H) && !building && !v[27] && v[0]==13);
-    CHECK(press(C) && press(SPACE) && !live && !playing && !jumps && !v[61]);
     CHECK(press(J) && v[0]==37 && v[33]==3);
     SDL_SetWindowSize(window,920,560);
     CHECK(jump_probe(prefix) && width==920 && height==560);

@@ -1,0 +1,52 @@
+namespace gantry
+
+priv fn Playback.branch(p: Playback, mut ids: SceneIds) -> Option<Playback> {
+    let run = p.run.branch(mut ids)?
+    let at = run.end()
+    let track: Vec<Pose> = Vec.with_capacity(LIMIT+1)
+    let markers = JumpMarkers {}
+    for i in 0u64..at {
+        if p.track[i].stood { markers.standing = .Some(i) }
+        track.push(p.track[i].clone())
+    }
+    if p.markers.rejected is .Some(first) && first <= at { markers = p.markers }
+    let last = p.track[at].clone()
+    last.stood = false
+    track.push(move last)
+    .Some(Playback { run: move run, track: move track, markers, action: .Open })
+}
+
+fn Desk.branch_scene(mut d: Desk) -> bool {
+    let .Some(branch) = d.scenes[0].branch(mut d.ids) else { return false }
+    let at = branch.run.end()
+    d.scenes.push(move branch)
+    d.trial = true
+    d.manual = true
+    d.compare_live(at, d.scenes[0].run.end(), true)
+    true
+}
+
+priv fn Playback.append(mut p: Playback, bits: u8, mut ids: SceneIds) -> bool {
+    if !p.run.record(bits, mut ids) { return false }
+    let t = p.run.end()
+    let .Some(row) = p.run.trace() else { assert false }
+    p.markers.observe(t, row)
+    p.track[t-1].stood = row.support.id != 0
+    // Only the fixed course, removals and stationary holds pass drawable.
+    // The controller already validated the resulting pose against these bodies.
+    let .Some(floor) = stage_floor(p.run.live) else { assert false }
+    let last = pose(p.run.live.sim)
+    last.floor = floor
+    p.track.push(move last)
+    true
+}
+
+fn Desk.record_scene(mut d: Desk, bits: u8) -> bool {
+    if !d.scenes[1].append(bits, mut d.ids) { return false }
+    let now = d.scenes[1].run.actor()
+    let end = d.scenes[0].run.end()
+    let original = d.scenes[0].track.view_of()
+    let same = now.tick <= end && original[now.tick].matches(now)
+    d.compare_live(now.tick, end, same)
+    true
+}

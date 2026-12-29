@@ -163,9 +163,18 @@ The count shows work completed. A fall can end the replay early.
 - While pending, read or save the previous run. Edits, seeks and a
   second load are refused. `yard_cancel(id)` returns 1 if it dropped a
   candidate. Cancellation and failure keep both visible histories intact.
-- Use `yard_command` to seek (1), discard (6) or keep (8). After deciding
-  a trial, New Run (3) or Demo (4) returns to GTRY. Manual recording and
-  branching require GTRY. `yard_save(id, original, out)` writes the
+- Use `yard_command(id, 7, 0)` to [drive a branch](#drive-a-branch)
+  from a playable original in either format. Append one input at its
+  end with `yard_command(id, 2, bits)`. Use values from 0 through 63.
+  A zero return leaves the last good boundary intact. The original
+  stays selected at the fork. Its ghost follows the trial cursor through
+  the last shared boundary. The first change tracks courier state or the
+  first unpaired boundary. It moves forward while new inputs match.
+- Use `yard_command` to seek (1), discard (6) or keep (8). Keep makes
+  the full driven scene a paused original. It drops unexecuted edits.
+  Take control again to record more. Discard restores the source and
+  its selection. New Run (3) or Demo (4) returns to GTRY after a trial.
+- `yard_save(id, original, out)` writes the
   matching format. Reserve 68,800 bytes. Pass 1 for the source or 0 for
   the selected run. A GTRY source stays GTRY while a held trial saves
   as GSCN. Keep makes that scene the source. Discard returns to GTRY.
