@@ -141,8 +141,10 @@ cannot establish which rules executed.
   exporter reproduced all three parcel packs from 4.5.3. Changing a
   visual kept the landing at 27. Raising the collision surface moved it
   to 23. The [deck viewer](deckview/README.md) now draws both sets of
-  fixtures through Gantry’s OpenGL and WebGL paths. The packs still use
-  synthetic art. Test independent projects and a jump on revised geometry
+  fixtures through Gantry’s OpenGL and WebGL paths. In the
+  [jump replay](deckjump/README.md), the raised collider stops the
+  courier at boundary 59. The art-only change leaves every observation
+  unchanged. These are still synthetic decks. Test independent projects
   before choosing a supported export profile. Keep Blender and cgltf out
   of players.
 

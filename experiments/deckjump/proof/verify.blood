@@ -1,0 +1,52 @@
+namespace deckjump
+
+priv fn same_boundary(a: gantry.SceneRun, b: gantry.SceneRun, deck: u32) -> bool {
+    if a.actor() != b.actor() || a.trace() != b.trace() || a.tile(deck) != b.tile(deck) { return false }
+    // The only possible IDs are the starting course and the imported deck.
+    // Check removed tiles as well as the replacement launch platform.
+    for tile in gantry.course(0) {
+        if a.tile(tile.body.id) != b.tile(tile.body.id) { return false }
+    }
+    true
+}
+
+priv fn replay(mut r: gantry.SceneRun, scene: [u8], deck: u32, mut ids: gantry.SceneIds) -> bool {
+    let .Some(linear) = gantry.SceneRun.decode(scene, mut ids) else { return false }
+    if !linear.seek(0, mut ids) || linear.end() != r.end() { return false }
+    for t in 0u64..r.end()+1 {
+        // Force a restore even at zero, the exact checkpoint and the end.
+        let away = if t == r.end() { 0u64 } else { r.end() }
+        if !r.seek(away, mut ids) || !r.seek(t, mut ids) || linear.actor().tick != t ||
+            !same_boundary(r, linear, deck) { return false }
+        if r.seek(r.end()+1, mut ids) || !same_boundary(r, linear, deck) { return false }
+        if t < r.end() && !linear.advance(mut ids) { return false }
+    }
+    !linear.advance(mut ids)
+}
+
+priv fn verify(mut r: gantry.SceneRun, scene: [u8], evidence: [u8], deck: u32, mut ids: gantry.SceneIds) -> u32 {
+    let .Some(saved) = r.encode() else { return 0 }
+    if saved.view_of() != scene { return 0 }
+    let .Some(rows) = r.observations(mut ids) else { return 0 }
+    if rows.view_of() != evidence || !replay(mut r, scene, deck, mut ids) { return 0 }
+    r.end().to_u32()
+}
+
+// An empty replacement selects the original. The host supplies the two
+// unmodified native files and expects the last verified boundary.
+@export("jump_verify")
+pub fn jump_verify(pack: [i32], replacement: [i32], scene: [u8], evidence: [u8]) -> u32 {
+    let ids = gantry.SceneIds.new()
+    let .Some(original) = run(pack, mut ids) else { return 0 }
+    let deck = pack[2].to_u32()
+    if replacement.len() == 0 { return verify(mut original, scene, evidence, deck, mut ids) }
+    let .Some(saved) = original.encode() else { return 0 }
+    let .Some(paused) = gantry.SceneRun.decode(saved, mut ids) else { return 0 }
+    if !original.seek(59, mut ids) || !paused.seek(59, mut ids) { return 0 }
+    if revise(original, replacement[..replacement.len()-1], mut ids) is .Some(_) ||
+        !same_boundary(original, paused, deck) { return 0 }
+    let .Some(trial) = revise(original, replacement, mut ids) else { return 0 }
+    let end = verify(mut trial, scene, evidence, deck, mut ids)
+    if !same_boundary(original, paused, deck) || original.encode() != .Some(saved) { return 0 }
+    end
+}

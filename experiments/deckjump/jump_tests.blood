@@ -1,0 +1,168 @@
+namespace deckjump
+
+// One triangle and a separate collision box. Use a different ID from the
+// parcel so the tests catch a hard-coded support in either direction.
+priv fn fixture() -> Vec<i32> {
+    let p = Vec.filled(1080, 0i32)
+    p[0] = 0x31415746
+    p[1] = 1080
+    p[2] = 74
+    p[3] = -140400
+    p[4] = -18000
+    p[5] = -104400
+    p[6] = 140400
+    p[8] = 104400
+    p[9] = 1
+    p[10] = 1
+    p[1035] = 10
+    p[1036] = 1049
+    p[1049] = 3
+    p[1050] = 3
+    for i in 0u64..3 {
+        p[1037+5*i] = 10000
+        p[1053+8*i+4] = 10000
+        p[1077+i] = i.to_i32()
+    }
+    p[1061] = 10000
+    p[1071] = 10000
+    move p
+}
+
+test "translate both collision corners in controller units and reject invalid imports" {
+    let p = fixture()
+    let offset = controller3d.V3 { x: 304200, y: 7, z: -9 }
+    let .Some(deck) = tile(p, offset) else { assert false }
+    assert deck.body.id == 74 && deck.kind == 0 && !deck.body.trigger
+    assert deck.body.bounds.lo == (controller3d.V3 { x: 163800, y: -17993, z: -104409 })
+    assert deck.body.bounds.hi == (controller3d.V3 { x: 444600, y: 7, z: 104391 })
+    assert tile(p, controller3d.V3 { x: std.i32.MAX }) is .None
+    assert tile(p, controller3d.V3 { z: std.i32.MIN }) is .None
+    assert tile(p[..0], offset) is .None
+    p[2] = 1
+    assert tile(p, offset) is .None
+    p[2] = 74
+    p[1037] = 0
+    assert tile(p, offset) is .None
+}
+
+test "visual edits preserve the jump and a raised side stops it before landing" {
+    let ids = gantry.SceneIds.new()
+    let p = fixture()
+    let .Some(a) = run(p, mut ids) else { assert false }
+    assert a.end() == 180 && a.actor().status == 0 && a.grace() == 3
+    let .Some(last) = a.trace() else { assert false }
+    assert last.support.id == 74
+    assert a.seek(0, mut ids)
+    p[11] = 0xffffff
+    let .Some(b) = revise(a, p, mut ids) else { assert false }
+    let .Some(same) = a.compare(b, mut ids) else { assert false }
+    for report in [same.actor, same.trace, same.colliders] {
+        assert report.compared_through == 180 && report.differences is .None
+    }
+    assert a.seek(60, mut ids)
+    let .Some(landing) = a.trace() else { assert false }
+    assert landing.motion.y.low == 74 && landing.next.bounds.lo.y == 0
+    p[4] += 9000
+    p[7] += 9000
+    let .Some(c) = revise(a, p, mut ids) else { assert false }
+    assert c.end() == 98 && c.actor().status == 1 && c.length() == 180
+    for t in 0u64..180 { assert a.control(t) == c.control(t) }
+    let .Some(delta) = a.compare(c, mut ids) else { assert false }
+    let .Some(box) = delta.colliders.differences else { assert false }
+    assert box.first == 1 && box.field == 74
+    for report in [delta.actor, delta.trace] {
+        let .Some(d) = report.differences else { assert false }
+        assert d.first == 59 && d.last == 98 && d.count == 40
+        assert report.unmatched_a == 82 && report.unmatched_b == 0
+    }
+    assert c.seek(59, mut ids)
+    let .Some(hit) = c.trace() else { assert false }
+    assert hit.motion.x.high == 74 && hit.requested.x == 2700 && hit.motion.resolved.x == 1200
+    assert a.actor().tick == 60 && a.trace() == .Some(landing)
+}
+
+test "reject mismatched support, damaged mesh and invalid placements without moving the original" {
+    let ids = gantry.SceneIds.new()
+    let p = fixture()
+    let .Some(a) = run(p, mut ids) else { assert false }
+    assert a.seek(59, mut ids)
+    let actor = a.actor()
+    let trace = a.trace()
+    let bytes = a.encode()
+    p[2] = 75
+    assert revise(a, p, mut ids) is .None
+    p[2] = 74
+    p[1079] = 3
+    assert revise(a, p, mut ids) is .None
+    p[1079] = 2
+    p[3] = -250000
+    assert revise(a, p, mut ids) is .None
+    p[3] = -304200
+    p[4] = 100
+    p[7] = 9000
+    assert revise(a, p, mut ids) is .None
+    assert a.actor() == actor && a.trace() == trace && a.encode() == bytes
+}
+
+test "revising a fall replays recorded controls past the old end" {
+    let ids = gantry.SceneIds.new()
+    let p = fixture()
+    p[4] += 9000
+    p[7] += 9000
+    let .Some(edits) = layout(p) else { assert false }
+    let controls = Vec.filled(121, 0u8)
+    controls[0] = 17
+    for t in 1u64..60 { controls[t] = 1 }
+    controls[120] = 16
+    let recipe = gantry.Recipe { grace: 2, controls: move controls, edits: move edits }
+    let .Some(fall) = gantry.SceneRun.play(move recipe, mut ids) else { assert false }
+    assert fall.end() == 98
+    let .Some(retry) = revise(fall, fixture(), mut ids) else { assert false }
+    assert retry.grace() == 2 && retry.end() == 121
+    let .Some(last) = retry.trace() else { assert false }
+    assert last.support.id == 74 && last.jump == .Press
+}
+
+test "do not turn a different kind of scene body into a landing platform" {
+    let ids = gantry.SceneIds.new()
+    let p = fixture()
+    let .Some(pack) = tile(p, controller3d.V3 { x: PLACE_X }) else { assert false }
+    for i in 0..5 {
+        let .Some(edits) = layout(p) else { assert false }
+        let last = edits.len()-1
+        let body = pack
+        if i == 0 { body.kind = 3; body.body.trigger = true }
+        if i == 1 { body.body.delta.y = 1 }
+        if i == 2 { body.body.filter.mask = 0 }
+        if i == 3 { body.body.bounds.lo.x = 0 }
+        if i == 4 { body.body.bounds.hi.x = PLACE_X + assets3d.COLLISION_LIMIT + 1 }
+        edits[last].change = .Spawn(body)
+        let recipe = gantry.Recipe { grace: 3, controls: Vec.filled(2, 17u8), edits: move edits }
+        let .Some(other) = gantry.SceneRun.play(move recipe, mut ids) else { assert false }
+        let recording = other.encode()
+        assert revise(other, p, mut ids) is .None
+        assert other.encode() == recording
+    }
+}
+
+test "a face can touch without shortening a move or stop it at a new height with the same ID" {
+    let p = fixture()
+    let ids = gantry.SceneIds.new()
+    let .Some(a) = run(p, mut ids) else { assert false }
+    for height in [-1i32, 1] {
+        p[7] = height
+        let .Some(b) = revise(a, p, mut ids) else { assert false }
+        let changes = Impacts {}
+        for at in 59u64..63 {
+            assert a.seek(at, mut ids) && b.seek(at, mut ids)
+            let .Some(x) = a.trace() else { assert false }
+            let .Some(y) = b.trace() else { assert false }
+            changes.observe(at, x, y)
+        }
+        if height == -1 {
+            assert changes.contact == .Some(60) && changes.blocked == .Some(61)
+        } else {
+            assert changes.contact is .None && changes.blocked == .Some(60)
+        }
+    }
+}

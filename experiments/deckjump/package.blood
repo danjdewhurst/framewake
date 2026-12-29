@@ -1,0 +1,5 @@
+Package {
+    name: "deckjump"
+    deps: [Dep { name: "gantry" }, Dep { name: "assets3d" }, Dep { name: "controller3d" }]
+    caps: []
+}

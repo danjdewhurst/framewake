@@ -6,6 +6,9 @@ preview uses Blood. Both run offline. This is a build-time experiment for
 [#162](https://github.com/danjdewhurst/framewake/issues/162), independent of the
 2D engine. For an orbit camera and the same shaders as Gantry, open
 the resulting pack in the [3D deck viewer](../deckview/README.md).
+Use the [jump replay](../deckjump/README.md) to test the collision box
+against recorded controls. The [offline converter kit](https://github.com/danjdewhurst/framewake/releases/tag/assets3d-v0.1.0)
+includes the three parcel exports and the lighthouse.
 
 ![After · A red and ivory lighthouse on a quay with two mint arrows](after/beacon.png)
 

@@ -1,0 +1,54 @@
+namespace deckcli
+
+priv struct Problem { message: str }
+
+priv fn read_pack(path: str) -> Vec<i32> needs { std.sys.Fs } fails { Problem } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, assets3d.MAX_WORDS*4)
+        else { fail Problem { message: "expected a regular FWA1 file of at most ${assets3d.MAX_WORDS*4} bytes" } }
+    if bytes.len()%4 != 0 { fail Problem { message: "partial FWA1 word" } }
+    let words: Vec<i32> = Vec.with_capacity(bytes.len()/4)
+    for j in 0u64..bytes.len()/4 { words.push(std.bytes.load_u32_le(bytes.view_of(), 4*j).to_i32()) }
+    let error = assets3d.validate(words)
+    if error != 0 { fail Problem { message: "invalid FWA1 deck (code $error)" } }
+    move words
+}
+
+priv fn encode(r: gantry.SceneRun) -> Vec<u8> fails { Problem } {
+    let .Some(bytes) = r.encode() else { fail Problem { message: "cannot save GSCN" } }
+    move bytes
+}
+
+priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let ids = gantry.SceneIds.new()
+    if args.len() == 2 && args[0] == "--record" {
+        let pack = read_pack(args[1])?
+        let .Some(run) = deckjump.run(pack, mut ids)
+            else { fail Problem { message: "deck cannot be placed at the launch or uses reserved ID 1" } }
+        return encode(run)?
+    }
+    if args.len() == 3 && (args[0] == "--revise" || args[0] == "--explain") {
+        let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(args[1], gantry.RECIPE_LIMIT)
+            else { fail Problem { message: "expected a regular GSCN file of at most ${gantry.RECIPE_LIMIT} bytes" } }
+        let .Some(original) = gantry.SceneRun.decode(bytes, mut ids)
+            else { fail Problem { message: "invalid GSCN recording or scene edit" } }
+        let pack = read_pack(args[2])?
+        let .Some(trial) = deckjump.revise(original, pack, mut ids)
+            else { fail Problem { message: "expected a deck jump, the same support ID and a valid placement" } }
+        if args[0] == "--revise" { return encode(trial)? }
+        let .Some(out) = explain(mut original, mut trial, mut ids)
+            else { fail Problem { message: "cannot compare jump recordings" } }
+        return std.bytes.of_str(out)
+    }
+    fail Problem { message: "Usage: deckcli --record DECK.pack | --revise JUMP.gscn DECK.pack | --explain JUMP.gscn DECK.pack" }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let output = try { command(std.os.args())? } catch {
+        Problem { message } => { std.sys.Stdio.eprintln(message); return 1 }
+    }
+    if (try std.sys.Stdio.write_out(output)) is .Err(_) {
+        std.sys.Stdio.eprintln("stdout write failed")
+        return 2
+    }
+    0
+}

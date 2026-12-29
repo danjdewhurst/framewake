@@ -2,7 +2,8 @@ namespace assets3d
 
 // FWA1 words. IDs and offsets are positive signed integers on both hosts.
 priv const FIRST: u64 = 1035
-priv const MAX_WORDS: u64 = 47037
+pub const MAX_WORDS: u64 = 47037
+pub const COLLISION_LIMIT: i32 = 1800000
 
 priv fn valid_transform(m: [i32]) -> bool {
     for v in m { if v < -320000 || v > 320000 { return false } }
@@ -33,7 +34,7 @@ pub fn validate(p: [i32]) -> i32 {
        p[1] != p.len().to_i32() { return 1 }
     if p[2] <= 0 { return 2 }
     for j in 3u64..6 {
-        if p[j] < -1800000 || p[j+3] > 1800000 || p[j] >= p[j+3] { return 2 }
+        if p[j] < -COLLISION_LIMIT || p[j+3] > COLLISION_LIMIT || p[j] >= p[j+3] { return 2 }
     }
     if p[9] < 1 || p[9] > 63 || p[10] < 1 || p[10] > 16 ||
        p.len() < FIRST+14*p[9].to_u64() { return 3 }

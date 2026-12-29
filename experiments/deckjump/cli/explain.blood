@@ -1,0 +1,80 @@
+namespace deckcli
+
+priv fn xyz(p: controller3d.V3) -> str { "(${p.x},${p.y},${p.z})" }
+
+priv fn box(b: controller3d.Bounds) -> str { "${xyz(b.lo)} to ${xyz(b.hi)}" }
+
+priv fn outcome(r: gantry.SceneRun) -> str {
+    let s = r.actor()
+    let state = if s.status == 1 { "fell" } else { "playing" }
+    let floor = if r.trace() is .Some(t) { t.motion.y.low } else { 0u32 }
+    "$state at boundary ${r.end()}, floor=$floor"
+}
+
+priv fn stop(axis: str, want: i32, got: i32, sides: controller3d.Contacts) -> str {
+    if want == got { return "" }
+    let id = if want > got { sides.high } else { sides.low }
+    if id == 0 { return "" }
+    "  Collider $id limited $axis movement from $want to $got.\n"
+}
+
+priv fn sample(t: controller3d.Trace) -> str {
+    let m = t.motion
+    let out = "start support=${t.support.id}, eligible=${t.eligible}, feet y=${t.before.bounds.lo.y}\n"
+    out.push("  Requested=${xyz(t.requested)} resolved=${xyz(m.resolved)}\n")
+    out.push(stop("X", t.requested.x, m.resolved.x, m.x))
+    out.push(stop("Z", t.requested.z, m.resolved.z, m.z))
+    out.push(stop("Y", t.requested.y, m.resolved.y, m.y))
+    out.push("  Contacts low/high X=${m.x.low}/${m.x.high} Y=${m.y.low}/${m.y.high} Z=${m.z.low}/${m.z.high}\n")
+    out.push("  Courier ${box(m.bounds)} velocity=${xyz(t.next.velocity)}\n")
+    move out
+}
+
+priv fn changed(at: Option<u64>) -> str {
+    match at { .Some(n) => "first changed at boundary $n", .None => "matched" }
+}
+
+// Both cursors are local to this command. The comparison locates the span
+// to inspect. Its first trace difference need not be a blocked movement.
+fn explain(mut a: gantry.SceneRun, mut b: gantry.SceneRun, mut ids: gantry.SceneIds) -> Option<str> {
+    let diff = a.compare(b, mut ids)?
+    let out = "Same recording of ${a.length()} controls with grace ${a.grace()}.\n"
+    out.push("Original ${outcome(a)}. Revision ${outcome(b)}.\n")
+    out.push("Compared boundaries 0 through ${diff.actor.compared_through}.\n")
+    out.push("Unpaired boundaries original=${diff.actor.unmatched_a}, revision=${diff.actor.unmatched_b}.\n")
+    out.push("XYZ in controller units (36000 per metre). Contact ID 0 means none.\n")
+    if diff.colliders.differences is .Some(d) {
+        if !a.seek(d.first, mut ids) || !b.seek(d.first, mut ids) { return .None }
+        let x = a.tile(d.field)?
+        let y = b.tile(d.field)?
+        out.push("Collider ${d.field} first changed at boundary ${d.first}.\n")
+        out.push("  Original ${box(x.body.bounds)}\n  Revision ${box(y.body.bounds)}\n")
+    } else { out.push("Colliders matched.\n") }
+    let actor: Option<u64> = .None
+    if diff.actor.differences is .Some(d) { actor = .Some(d.first) }
+    let trace: Option<u64> = .None
+    let impacts = deckjump.Impacts {}
+    if diff.trace.differences is .Some(d) {
+        trace = .Some(d.first)
+        if !a.seek(d.first, mut ids) || !b.seek(d.first, mut ids) { return .None }
+        for n in d.first..d.last+1 {
+            if n > d.first && (!a.advance(mut ids) || !b.advance(mut ids)) { return .None }
+            impacts.observe(n, a.trace()?, b.trace()?)
+            if impacts.contact is .Some(_) && impacts.blocked is .Some(_) { break }
+        }
+    }
+    out.push("Courier ${changed(actor)}. Trace ${changed(trace)}.\n")
+    out.push("Contacts ${changed(impacts.contact)}. Blocked motion ${changed(impacts.blocked)}.\n")
+    let events = [trace, actor, impacts.contact, impacts.blocked]
+    for j in 0u64..events.len() {
+        let .Some(at) = events[j] else { continue }
+        let seen = for k in 0u64..j { if events[k] == .Some(at) { break true } } else { false }
+        if seen { continue }
+        if !a.seek(at, mut ids) || !b.seek(at, mut ids) { return .None }
+        let bits = a.control(at-1)?
+        out.push("Input ${at-1} (controls=$bits) led to boundary $at.\n")
+        out.push("Original ${sample(a.trace()?)}")
+        out.push("Revision ${sample(b.trace()?)}")
+    }
+    .Some(move out)
+}
