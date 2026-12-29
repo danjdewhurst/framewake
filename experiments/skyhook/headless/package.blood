@@ -1,6 +1,6 @@
 Package {
     name: "skyhookcli"
     entry: "skyhookcli.main"
-    deps: [Dep { name: "skyhook" }]
+    deps: [Dep { name: "skyhook" }, Dep { name: "controller3d" }]
     caps: [.Env, .Stdio]
 }

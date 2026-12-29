@@ -52,6 +52,24 @@ grep -Fq 'Actor states agree.' "$work/early"
 "$bin/skyhook" 265 4 347 > "$work/tail"
 grep -Fq 'Original has no boundary 347.' "$work/tail"
 grep -Fq 'dwell=4/8' "$work/tail"
+"$bin/skyhook" --shift-lift 261 5 266 > "$work/moved"
+for line in 'Original (grace=3) fell at 304.' 'Trial (grace=3) docked at 351.' \
+            'Shifted lift 11 by 5 cm on X before input 261.' 'Left platform 11 on input 261.' \
+            'First lift change at 262. First actor change at 262. First position change at 262.' \
+            'Trial left platform 11 on input 262.' 'jump=missed  buffer=3' \
+            'jump=launched  buffer=0' 'Original is paused at 266.'; do
+    grep -Fq "$line" "$work/moved"
+done
+"$bin/skyhook" --shift-lift 260 4 351 > "$work/dock"
+grep -Fq 'First lift change at 261. First actor change at 262.' "$work/dock"
+grep -Fq 'Original has no boundary 351.' "$work/dock"
+grep -Fq 'dwell=8/8' "$work/dock"
+grep -Fq 'Original is paused at 304.' "$work/dock"
+"$bin/skyhook" --shift-lift 261 3 262 > "$work/short"
+grep -Fq 'First lift change at 262. Actor states agree.' "$work/short"
+"$bin/skyhook" --shift-lift 0 -190 304 > "$work/away"
+grep -Fq 'First lift change at 1. First actor change at 241.' "$work/away"
+grep -Fq 'Trial has no boundary 304.' "$work/away"
 reject() {
     if "$bin/skyhook" "$@" > "$work/out" 2> "$work/err"; then exit 1; fi
     [[ ! -s "$work/out" ]]
@@ -62,6 +80,16 @@ reject 360 4 0
 reject 265 9 0
 reject 265 4
 reject oops 4 0
+reject --shift-lift 304 5 304
+reject --shift-lift 262 5 266  # The rider already intersects the shifted lift.
+reject --shift-lift 261 0 0
+reject --shift-lift 261 +5 0
+reject --shift-lift 261 1.5 0
+reject --shift-lift 261 -5965233 0
+reject --shift-lift 261 5965232 0  # Offset fits, but the far end leaves the grid.
+reject --shift-lift 261 5 352
+reject --shift-lift 261 5
+reject --shift-lift 261 5 0 extra
 
 cd "$work/skyhook"
 cp "$here/proof/capture.blood" .
