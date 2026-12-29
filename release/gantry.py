@@ -41,6 +41,11 @@ def examples(package):
     save("early.gtry", "--move-jump", "fall.gtry", "36", "35")
     save("held-early.gscn", "--move-jump", "held.gscn", "36", "35")
     save("landing.gscn", "--move-jump", "trial.gscn", "0", "1")
+    save("catch.gscn", "--edit", "fall.gtry", "32", "shift-cm", "2", "-150", "-50", "0")
+    # Walk in +X from input 32 through 49. Keep the late jump at input 36.
+    with (package / "to-deck2.bin").open("xb") as stream:
+        stream.write(b"\x01" * 4 + b"\x11" + b"\x01" * 13)
+    save("touchdown.gscn", "--drive", "catch.gscn", "32", "to-deck2.bin")
     save("edge.fjmp", "--study", "59", "original.pack", "trial.pack", "--later", tool="deckcli")
     for recording in sorted(package.iterdir()):
         if recording.suffix in (".gtry", ".gscn"):

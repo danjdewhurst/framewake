@@ -76,6 +76,21 @@ tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/held-early
 cp "$root/fall.gobs" "$root/held.gobs"
 reject_change 'Cannot reproduce held.gobs'
 tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/held.gobs"
+for extension in gscn gobs; do
+    cp "$root/catch.$extension" "$root/touchdown.$extension"
+    reject_change "Cannot reproduce touchdown.$extension"
+    tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/touchdown.$extension"
+done
+# Removing the press still lands on deck 2. Rebuild both files to match the altered controls.
+(
+    cd "$root"
+    printf '\001%.0s' {1..18} > to-deck2.bin
+    ./yardcli --drive catch.gscn 32 to-deck2.bin > touchdown.gscn
+    ./yardcli --observe touchdown.gscn > touchdown.gobs
+)
+reject_change 'Wrong controls: to-deck2.bin'
+tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" \
+    "$package/to-deck2.bin" "$package/touchdown.gscn" "$package/touchdown.gobs"
 # Keep the study valid but select the wrong boundary.
 (cd "$root" && ./deckcli --study 60 original.pack trial.pack --later > edge.fjmp)
 reject_change 'Cannot reproduce edge.fjmp'
