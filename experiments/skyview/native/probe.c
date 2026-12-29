@@ -1,0 +1,107 @@
+// Test-only translation unit. Keep the SDL event queue, the Blood main
+// loop and the GL draws intact. Set elapsed time and capture before swap.
+#define SDL_GL_SwapWindow capture
+#define skydev_now monotonic_now
+#define skydev_open device_open
+#include "device.c"
+#undef skydev_open
+#undef skydev_now
+#undef SDL_GL_SwapWindow
+#include <stdlib.h>
+
+void SDL_GL_SwapWindow(void *);
+static uint64_t ns;
+static int step;
+#define REQUIRE(test) do { if (!(test)) { fprintf(stderr,"Skyhook probe failed at %d\n",__LINE__); exit(1); } } while (0)
+
+int skydev_open(int hidden) {
+    REQUIRE(!hidden && device_open(1));
+    REQUIRE(!device_open(1));
+    uint64_t before=monotonic_now();
+    REQUIRE(monotonic_now()>=before);
+    fprintf(stderr,"Skyhook renderer %s\n",glGetString(RENDERER));
+    return 1;
+}
+
+uint64_t skydev_now(void) { return ns; }
+
+static void push(Event event) {
+    REQUIRE(SDL_PushEvent(&event)==1);
+}
+
+static void key(int scan) {
+    push((Event){.key={.type=KEYDOWN,.scan=scan}});
+    push((Event){.key={.type=KEYUP,.scan=scan}});
+}
+
+static void click(int x,int y) {
+    push((Event){.mouse={.type=MOUSEDOWN,.button=1,.x=x,.y=y}});
+    push((Event){.mouse={.type=MOUSEUP,.button=1,.x=x,.y=y}});
+}
+
+static void save(const char *name) {
+    int size[2];
+    REQUIRE(skydev_size(size));
+    int w=size[0], h=size[1];
+    REQUIRE(w>=800 && w<=1280 && h>=520 && h<=800);
+    uint8_t *rgba=malloc((size_t)w*h*4);
+    REQUIRE(rgba);
+    glReadPixels(0,0,w,h,RGBA,UNSIGNED_BYTE,rgba);
+    REQUIRE(!glGetError());
+    // A changing HUD alone must not pass the scene test. Look for the
+    // amber lift inside the game viewport, away from buttons and labels.
+    if (!strcmp(name,"miss.ppm") || !strcmp(name,"small.ppm") || !strcmp(name,"dock.ppm")) {
+        int amber=0;
+        for (int y=170;y<h-120;y+=3) for (int x=16;x<w-340;x+=3) {
+            const uint8_t *p=rgba+4*(y*w+x);
+            if (p[0]>195 && p[1]>110 && p[1]<210 && p[2]<110) amber++;
+        }
+        REQUIRE(amber>200);
+    }
+    FILE *out=fopen(name,"wbx");
+    REQUIRE(out && fprintf(out,"P6\n%d %d\n255\n",w,h)>0);
+    for (int row=h-1;row>=0;--row) {
+        uint8_t *p=rgba+(size_t)row*w*4;
+        for (int x=0;x<w;x++) memmove(p+3*x,p+4*x,3);
+        REQUIRE(fwrite(p,3,w,out)==(size_t)w);
+    }
+    free(rgba);
+    REQUIRE(!fclose(out));
+}
+
+void capture(void *w) {
+    REQUIRE(w==window);
+    switch (step++) {
+    case 0: save("miss.ppm"); key(G); break;
+    case 1: save("grace.ppm"); key(END); break;
+    case 2: save("dock.ppm"); key(ESC); break;
+    case 3: save("undo.ppm"); click(1060,356); break;
+    case 4: save("lift.ppm"); key(ESC); break;
+    case 5: save("restored.ppm"); key(25); break;
+    case 6: save("rider.ppm"); key(25); key(KEY_2); break;
+    case 7: save("practice.ppm"); push((Event){.key={.type=KEYDOWN,.scan=D}}); break;
+    case 8:
+        ns+=70000000;
+        push((Event){.window={.type=WINDOW,.event=FOCUS_LOST}});
+        break;
+    case 9: save("paused.ppm"); ns+=2000000000; key(KEY_1); break;
+    case 10: save("sample.ppm"); key(KEY_2); break;
+    case 11: save("resumed.ppm"); key(R); break;
+    case 12: save("reset.ppm"); key(ESC); break;
+    case 13:
+        save("cancel.ppm");
+        SDL_SetWindowSize(window,800,520);
+        key(KEY_1);
+        break;
+    case 14: {
+        int size[2];
+        REQUIRE(skydev_size(size) && size[0]==800 && size[1]==520);
+        save("small.ppm");
+        key(H);
+        break;
+    }
+    case 15: save("help.ppm"); push((Event){.type=QUIT}); break;
+    default: REQUIRE(0);
+    }
+    SDL_GL_SwapWindow(w);
+}

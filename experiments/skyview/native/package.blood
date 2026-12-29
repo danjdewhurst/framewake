@@ -1,0 +1,14 @@
+Package {
+    name: "skyport"
+    entry: "skyport.main"
+    deps: [Dep { name: "skyview", allow_ffi: true }, Dep { name: "skyhook" }]
+    caps: [.Env, .Stdio]
+    ffi: Ffi {
+        symbols: ["skydev_*"]
+        linux: Link {
+            c_sources: ["device.c"]
+            lib_dirs: ["native"]
+            libs: ["SDL2", "GL"]
+        }
+    }
+}

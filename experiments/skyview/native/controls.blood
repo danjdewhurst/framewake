@@ -1,0 +1,162 @@
+namespace skyport
+
+// The two independent recordings own their own cursors, clocks and trials.
+// Only the active player receives time and controls.
+@derive(Copy, Eq)
+enum Dialog { None, Keys, Reset }
+
+@derive(Copy, Eq)
+enum Key { Down, Repeat, Up }
+
+@derive(Copy, Eq)
+enum Button {
+    Sample, Practice, Help, Play, Rate, Back, Next, Edge, Press, Land, End,
+    Grace, Lift, Discard, Reset, Confirm, Cancel, Camera, Home, Seek(u64)
+}
+
+struct App {
+    players: Vec<skyhook.Player>
+    mode: u64 = 0
+    held: i32 = 0
+    dialog: Dialog = .None
+    follow: bool = false
+    yaw: f64 = 1.89
+    pitch: f64 = 0.48
+    drag: i32 = 0
+    x: i32 = 0
+    y: i32 = 0
+    dirty: bool = true
+    refused: bool = false
+}
+
+priv fn practice() -> Option<skyhook.Player> {
+    let p = skyview.flight(true)?
+    let rev = p.session().revision()
+    if !p.send(rev, .Slow(true)) { return .None }
+    .Some(move p)
+}
+
+fn App.new() -> Option<App> {
+    let players: Vec<skyhook.Player> = Vec.with_capacity(2)
+    players.push(skyview.flight(false)?)
+    players.push(practice()?)
+    .Some(App { players: move players })
+}
+
+fn App.player(a: App) -> view skyhook.Player { a.players[a.mode] }
+
+priv fn App.send(mut a: App, op: skyhook.Action) {
+    let rev = a.player().session().revision()
+    let ok = a.players[a.mode].send(rev, op)
+    a.dirty = true
+    a.refused = !ok
+}
+
+fn App.pause(mut a: App) {
+    a.held = 0
+    a.drag = 0
+    a.send(.Pause)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn App.advance(mut a: App, elapsed: u64) {
+    if !a.player().running() { return }
+    let result = a.players[a.mode].elapse(elapsed)
+    if !a.player().running() { a.held = 0 }
+    if result.refused { a.refused = true }
+    if result.ticks > 0 || result.refused { a.dirty = true }
+}
+
+priv fn App.seek(mut a: App, at: u64) {
+    a.pause()
+    a.send(.Seek(at))
+}
+
+fn App.click(mut a: App, button: Button) {
+    a.dirty = true
+    a.refused = false
+    if a.dialog != .None {
+        if button == .Confirm && a.dialog == .Reset {
+            let .Some(p) = practice() else { a.refused = true; return }
+            a.players[1] = move p
+        } else if button != .Cancel && button != .Help { return }
+        a.dialog = .None
+        return
+    }
+    let .Some(m) = a.player().session().moment() else { a.refused = true; return }
+    let events = a.player().session().events()
+    let playing = a.player().running()
+    match button {
+        .Sample | .Practice => {
+            let mode = if button == .Practice { 1u64 } else { 0u64 }
+            if mode != a.mode { a.pause(); a.mode = mode }
+        },
+        .Help => { a.pause(); a.dialog = .Keys },
+        .Reset => if a.mode == 1 && !m.trial { a.pause(); a.dialog = .Reset },
+        .Confirm | .Cancel => {},
+        .Play => {
+            if playing { a.pause(); return }
+            if m.boundary == m.end && !m.writable {
+                a.seek(if m.end > 240 { 240 } else { 0 })
+                if a.refused { return }
+            }
+            a.send(.Run)
+        },
+        .Rate => {
+            let slow = !a.player().slow()
+            a.send(.Slow(slow))
+        },
+        .Back => if m.boundary > 0 { a.seek(m.boundary-1) },
+        .Next => {
+            a.pause()
+            if m.boundary < m.end || m.writable { a.send(.Step) }
+        },
+        .End => a.seek(m.end),
+        .Seek(at) => a.seek(at),
+        .Edge => if events.departure is .Some(e) { a.seek(e.input+1) },
+        .Press => if events.press is .Some(t) { a.seek(t+1) },
+        .Land => if events.pad is .Some(t) { a.seek(t+1) },
+        .Grace => if !playing && !m.trial { a.send(.Compare(.Grace(4))) },
+        .Lift => if !playing && !m.trial {
+            if skyview.lift_trial(a.player().session()) is .Some(edit) { a.send(.Compare(edit)) }
+        },
+        .Discard => if !playing && m.trial { a.send(.Discard) },
+        .Camera | .Home => {
+            if button == .Camera { a.follow = !a.follow }
+            a.yaw = if a.follow { 1.71 } else { 1.89 }
+            a.pitch = if a.follow { 0.34 } else { 0.48 }
+        }
+    }
+}
+
+// SDL scancodes. Movement uses physical keys. Releasing Space cannot
+// cancel a press already queued by Blood between two ticks.
+fn App.key(mut a: App, scan: i32, key: Key, modifiers: i32) {
+    let down = key != .Up
+    if down && ((modifiers & 0xfc0) != 0 || (key == .Repeat && scan != 79 && scan != 80)) { return }
+    if a.dialog != .None {
+        if down && (scan == 41 || scan == 11) { a.click(.Cancel) }
+        if down && scan == 40 { a.click(.Confirm) }
+        return
+    }
+    let bit: i32 = match scan { 4 => 1, 7 => 2, 26 => 4, 22 => 8, 44 => 16, _ => 0 }
+    if bit != 0 {
+        if !a.player().session().writable() { return }
+        if down { a.held = a.held | bit }
+        else if (a.held & bit) != 0 { a.held = a.held ^ bit }
+        else { return }
+        let mask = (a.held & 15) | (if down && bit == 16 { 16 } else { 0 })
+        a.send(.Steer(skyview.steer(mask)))
+        if !a.refused && down && !a.player().running() { a.send(.Run) }
+        return
+    }
+    if !down { return }
+    let button: Button = match scan {
+        30 => .Sample, 31 => .Practice, 11 => .Help, 19 => .Play, 20 => .Rate,
+        80 => .Back, 79 => .Next, 8 => .Edge, 13 => .Press, 15 => .Land,
+        74 => .Seek(0), 77 => .End, 10 => .Grace, 16 => .Lift, 41 => .Discard,
+        21 => .Reset, 25 => .Camera, 6 => .Home,
+        _ => return
+    }
+    a.click(button)
+}

@@ -1,0 +1,115 @@
+namespace skyport
+
+@derive(Copy)
+struct Area { x: i32, y: i32, w: i32, h: i32 }
+
+fn area(x: i32, y: i32, w: i32, h: i32) -> Area { Area { x, y, w, h } }
+
+fn Area.has(r: Area, x: i32, y: i32) -> bool {
+    x >= r.x && x < r.x+r.w && y >= r.y && y < r.y+r.h
+}
+
+const TOP: i32 = 26
+const STRIP: i32 = 56
+
+// Share logical rectangles between drawing and hit tests. Integer scale
+// keeps each 5 by 7 glyph aligned with the pixels of the drawable.
+@derive(Copy)
+struct Layout { w: i32, h: i32, scale: i32, side: i32 }
+
+fn layout(width: i32, height: i32) -> Layout {
+    let scale = std.num.max(1, std.num.min(width/520, height/330))
+    if width >= 800 && height >= 520 { scale = std.num.max(2, scale) }
+    // Round up so an odd last row or column still has an opaque backing.
+    let w = (width+scale-1)/scale
+    let h = (height+scale-1)/scale
+    Layout { w, h, scale, side: w-std.num.min(164,std.num.max(140,w/4)) }
+}
+
+fn Layout.scene(l: Layout) -> Area {
+    let h = l.h-TOP-STRIP
+    let w = l.side
+    let shown_w = std.num.min(w,6*h)
+    let shown_h = std.num.min(h,4*w)
+    area((w-shown_w)/2,TOP+(h-shown_h)/2,shown_w,shown_h)
+}
+
+fn Layout.panel(l: Layout) -> Area { area((l.w-252)/2,(l.h-160)/2,252,160) }
+fn Layout.track(l: Layout) -> Area { area(12,l.h-32,l.side-24,13) }
+
+fn Layout.box(l: Layout, button: Button) -> Area {
+    let x = l.side+10
+    let w = l.w-l.side-20
+    let t = l.h-STRIP+5
+    let p = l.panel()
+    match button {
+        .Sample => area(l.w/2-65,4,60,18),
+        .Practice => area(l.w/2-3,4,72,18),
+        .Help => area(l.w-62,4,54,18),
+        .Camera => area(10,TOP+9,62,17),
+        .Home => area(74,TOP+9,48,17),
+        .Back => area(10,t,18,17),
+        .Play => area(30,t,64,17),
+        .Next => area(96,t,18,17),
+        .Rate => area(120,t,46,17),
+        .Edge => area(7,l.h-18,l.side/4,15),
+        .Press => area(l.side/4+5,l.h-18,l.side/4-1,15),
+        .Land => area(l.side/2+4,l.h-18,l.side/4-2,15),
+        .End => area(3*l.side/4+2,l.h-18,l.side/4-10,15),
+        .Grace | .Discard => area(x,151,w,18),
+        .Lift => area(x,172,w,18),
+        .Reset => area(x,193,w,18),
+        .Cancel => area(p.x+13,p.y+129,106,19),
+        .Confirm => area(p.x+130,p.y+129,109,19),
+        .Seek(_) => l.track()
+    }
+}
+
+priv fn Layout.hit(l: Layout, a: App, x: i32, y: i32) -> Option<Button> {
+    if a.dialog != .None {
+        if l.box(.Cancel).has(x,y) { return .Some(.Cancel) }
+        if a.dialog == .Reset && l.box(.Confirm).has(x,y) { return .Some(.Confirm) }
+        return .None
+    }
+    let buttons: [Button;16] = [.Sample,.Practice,.Help,.Play,.Rate,.Back,.Next,.Edge,
+        .Press,.Land,.End,.Camera,.Home,.Lift,.Reset,.Grace]
+    for b in buttons {
+        if !l.box(b).has(x,y) { continue }
+        if b == .Grace && a.player().session().moment()?.trial { return .Some(.Discard) }
+        return .Some(b)
+    }
+    .None
+}
+
+priv fn App.scrub(mut a: App, bar: Area, x: i32) {
+    let .Some(m) = a.player().session().moment() else { return }
+    let n = std.num.clamp(x-bar.x,0,bar.w-1).to_u64()
+    let span = (bar.w-1).to_u64()
+    a.click(.Seek((n*m.end+span/2)/span))
+}
+
+// SDL pointer coordinates have already been converted to drawable pixels.
+fn App.pointer(mut a: App, l: Layout, kind: i32, px: i32, py: i32) {
+    // The user can drag beyond the window edge before releasing.
+    let x = std.num.clamp(px/l.scale,-1,l.w)
+    let y = std.num.clamp(py/l.scale,-1,l.h)
+    if kind == 5 {
+        a.drag = 0
+        if l.hit(a,x,y) is .Some(button) { a.click(button); return }
+        if a.dialog != .None { return }
+        if l.track().has(x,y) {
+            a.scrub(l.track(),x)
+            a.drag = 1
+        } else if l.scene().has(x,y) { a.drag = 2 }
+    } else if a.drag == 1 {
+        a.scrub(l.track(),x)
+        a.drag = 1
+    } else if a.drag == 2 {
+        a.yaw += (x-a.x).to_f64()*0.016
+        a.pitch = std.num.clamp(a.pitch+(y-a.y).to_f64()*0.014,0.12,1.44)
+        a.dirty = true
+    }
+    if kind == 6 { a.drag = 0 }
+    a.x = x
+    a.y = y
+}
