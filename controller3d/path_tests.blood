@@ -1,0 +1,42 @@
+namespace controller3d
+
+test "travel stops at the endpoint and seeks without a running clock" {
+    let step = V3 { x: -3, y: 5, z: 1 }
+    let .Some(path) = PlatformPath.travel(step, 4) else { assert false }
+    let stopped = PlatformSample { offset: V3 { x: -12, y: 20, z: 4 }, delta: V3 {} }
+    assert path.sample(std.u64.MAX) == stopped && path.sample(4) == stopped
+    assert path.sample(3) == PlatformSample { offset: V3 { x: -9, y: 15, z: 3 }, delta: step }
+    assert path.sample(0) == PlatformSample { offset: V3 {}, delta: step }
+}
+
+test "an odd shuttle reverses at both endpoints even across the largest tick and phase" {
+    let step = V3 { x: 2, y: -3, z: 4 }
+    let back = V3 { x: -2, y: 3, z: -4 }
+    let .Some(path) = PlatformPath.shuttle(step, 3, std.u64.MAX) else { assert false }
+    let top = V3 { x: 4, y: -6, z: 8 }
+    let positions = [top, step, V3 {}, back, V3 {}, step]
+    for i in 0u64..12 {
+        let sample = path.sample(i)
+        assert sample.offset == positions[i%6]
+        assert sample.delta == if i%6 < 3 { back } else { step }
+    }
+    assert path.sample(std.u64.MAX) == PlatformSample { offset: back, delta: step }
+}
+
+test "platform paths reject unrepresentable offsets and reverse steps" {
+    let min = V3 { z: std.i32.MIN }
+    let max = V3 { x: std.i32.MAX }
+    assert PlatformPath.travel(V3 {}, 0) is .None
+    assert PlatformPath.shuttle(V3 {}, 0, 0) is .None
+    assert PlatformPath.travel(max, 2) is .None
+    assert PlatformPath.travel(min, std.u32.MAX) is .None
+    assert PlatformPath.shuttle(min, 1, 0) is .None
+    assert PlatformPath.shuttle(max, 3, 0) is .None
+    assert PlatformPath.shuttle(V3 { y: 1 }, std.u32.MAX, 0) is .None
+    let .Some(one) = PlatformPath.travel(min, 1) else { assert false }
+    assert one.sample(1).offset == min
+    let .Some(far) = PlatformPath.shuttle(V3 { y: -1 }, std.u32.MAX, 0) else { assert false }
+    assert far.sample(0).offset.y == std.i32.MAX
+    assert far.sample(std.u32.MAX.to_u64()).offset.y == std.i32.MIN
+    assert far.sample(2*std.u32.MAX.to_u64()) == far.sample(0)
+}

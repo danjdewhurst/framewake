@@ -19,38 +19,16 @@ priv fn deck(id: u32, x0: i32, x1: i32, z0: i32, z1: i32, y: i32) -> Tile {
     Tile { body: controller3d.Body { id, bounds }, kind: 0 }
 }
 
-// A triangular wave gives identical integer endpoints in either direction.
-// Use the same samples to place a deck and to carry its rider into the next tick.
-priv fn travel(phase: i32, half: i32) -> i32 {
-    std.num.min(phase, 2*half-phase) - half/2
-}
-
-priv fn scaled(axis: controller3d.V3, n: i32) -> controller3d.V3 {
-    controller3d.V3 { x: axis.x*n, y: axis.y*n, z: axis.z*n }
-}
-
-@derive(Copy)
-struct Ride { offset: controller3d.V3, delta: controller3d.V3 }
-
-priv fn travel_at(t: u64, axis: controller3d.V3, half: i32, phase: i32) -> Ride {
-    let p = (t % (2*half).to_u64()).to_i32()
-    let a = (p+phase) % (2*half)
-    let b = (a+1) % (2*half)
-    let here = travel(a, half)
-    let offset = scaled(axis, here)
-    let delta = scaled(axis, travel(b, half)-here)
-    Ride { offset, delta }
-}
-
 // Only the placed shuttles follow the route. Reusing a collision ID for a
 // spawned body must not give it the removed deck's motion.
-fn ride(id: u32, t: u64) -> Option<Ride> {
-    match id {
-        1 => .Some(travel_at(t, controller3d.V3 { y: -300 }, 180, 90)),
-        4 => .Some(travel_at(t, controller3d.V3 { z: 1200 }, 120, 5)),
-        9 => .Some(travel_at(t, controller3d.V3 { x: 720 }, 100, 50)),
-        _ => .None
+fn ride(id: u32, t: u64) -> Option<controller3d.PlatformSample> {
+    let path = match id {
+        1 => controller3d.PlatformPath.shuttle(controller3d.V3 { y: -300 }, 180, 90)?,
+        4 => controller3d.PlatformPath.shuttle(controller3d.V3 { z: 1200 }, 120, 5)?,
+        9 => controller3d.PlatformPath.shuttle(controller3d.V3 { x: 720 }, 100, 50)?,
+        _ => return .None
     }
+    .Some(path.sample(t))
 }
 
 priv fn shuttle(tile: Tile, t: u64) -> Tile {
