@@ -205,6 +205,8 @@ static int change(int op, int value) {
     jumps=debt=0;
     live=playing=op==CONTROL || op==NEW_RUN;
     if (op==DISCARD && pair.active) {
+        // Do not let motion from B's unfinished scrub seek the restored A.
+        drag=0;
         pair.active=0;
         live=pair.source_live;
         jumps=pair.source_jumps;
@@ -874,7 +876,7 @@ int main(int argc, char **argv) {
     int scene_test=argc>=2 && !strcmp(argv[1],"--test-scene");
     int pair_test=argc>=2 && !strcmp(argv[1],"--test-pair");
     int bench=argc==2 && !strcmp(argv[1],"--bench");
-    const char *prefix=NULL;
+    const char *prefix=NULL, *reject=NULL;
     int interactive=!test && !scene_test && !pair_test && !bench && !displaying;
     int i=interactive?1:2;
     if ((test || scene_test || pair_test) && i<argc && strncmp(argv[i],"--",2)) prefix=argv[i++];
@@ -883,13 +885,14 @@ int main(int argc, char **argv) {
         else if (i+1<argc && !strcmp(argv[i],"--save")) save_path=argv[i+1];
         else if ((interactive || pair_test) && i+1<argc && !strcmp(argv[i],"--compare")) compare_path=argv[i+1];
         else if ((interactive || pair_test) && i+1<argc && !strcmp(argv[i],"--save-source")) save_source_path=argv[i+1];
+        else if (pair_test && i+1<argc && !strcmp(argv[i],"--reject")) reject=argv[i+1];
         else break;
     }
     if (i<argc || (compare_path && !open_path) || ((pair_test || save_source_path) && !compare_path)) {
         fprintf(stderr,"usage: gantry [--open PATH [--compare PATH [--save-source PATH]]] [--save PATH]\n"
                        "       gantry --test [PREFIX] [--open PATH] [--save PATH] | --bench\n"
                        "       gantry --test-scene [PREFIX] --open PATH --save PATH\n"
-                       "       gantry --test-pair [PREFIX] --open PATH --compare PATH [--save PATH] [--save-source PATH]\n");
+                       "       gantry --test-pair [PREFIX] --open PATH --compare PATH [--save PATH] [--save-source PATH] [--reject PATH]\n");
         return 2;
     }
     void *context=NULL;
@@ -915,7 +918,7 @@ int main(int argc, char **argv) {
     if (setup() && (interactive || drawable())) {
         if (test) ok=probe(prefix) && file_test(save_path,open_path);
         else if (scene_test) ok=scene_probe(prefix);
-        else if (pair_test) ok=pair_probe(prefix);
+        else if (pair_test) ok=pair_probe(prefix,reject);
         else if (bench) ok=benchmark();
 #ifdef GANTRY_DISPLAY_PROBE
         else if (displaying) ok=display_probe(context);

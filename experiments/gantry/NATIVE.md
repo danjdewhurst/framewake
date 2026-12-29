@@ -187,6 +187,7 @@ window.
 
 `--test-pair` exercises comparison controls, both exclusive saves,
 cancellation, return to a paused recorder and the minimum window size.
+Add `--reject PATH` to check recovery from a malformed or unplayable file.
 The full check also compares the reported fields with `yardcli --explain`.
 
 The benchmark seeks to 120-tick boundaries and reads the view 600 times.

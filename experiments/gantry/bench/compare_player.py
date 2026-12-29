@@ -6,7 +6,9 @@ import re
 import subprocess
 import sys
 from pathlib import Path
+from struct import pack
 from tempfile import TemporaryDirectory
+from zlib import crc32
 
 if not __debug__:
     raise SystemExit("Verification requires assertions.")
@@ -115,7 +117,7 @@ def check(lib, session, source, candidate, report):
         assert output(lib.yard_comparison_change, group) == b""
 
 
-def check_host(directory, source, candidate, report, *, explicit=False):
+def check_host(directory, source, candidate, report, *, explicit=False, reject=None):
     words, fields, _, _ = oracle(report)
     with TemporaryDirectory() as tmp:
         command = [directory / "gantry", "--test-pair", "--open", source, "--compare", candidate]
@@ -123,6 +125,9 @@ def check_host(directory, source, candidate, report, *, explicit=False):
         if explicit:
             a, b = "source copy", "visible copy"
             command.extend(["--save", b, "--save-source", a])
+        if reject:
+            path, replayed = reject
+            command.extend(["--reject", path])
         lines = subprocess.check_output(command, cwd=tmp, timeout=20,
                                         env=dict(os.environ, SDL_VIDEODRIVER="offscreen",
                                                  LIBGL_ALWAYS_SOFTWARE="1")).splitlines()
@@ -130,6 +135,8 @@ def check_host(directory, source, candidate, report, *, explicit=False):
             b"REPORT " + b" ".join(str(n).encode() for n in words)]
         assert [line for line in lines if line.startswith(b"FIELD ")] == [
             b"FIELD " + field.upper().replace(b"_", b"-") for field in fields]
+        if reject:
+            assert f"REJECTED after {replayed} controls".encode() in lines
         assert (Path(tmp) / a).read_bytes() == source.read_bytes()
         assert (Path(tmp) / b).read_bytes() == candidate.read_bytes()
 
@@ -165,9 +172,17 @@ def main(directory):
         empty = Path(tmp) / "empty.gtry"
         cli = directory / "yardcli"
         empty.write_bytes(subprocess.check_output([cli, "--drive", source, "0", controls], timeout=10))
-        for a, b in ((source, empty), (empty, source)):
+        truncated = Path(tmp) / "short.gtry"
+        truncated.write_bytes(source.read_bytes()[:-1])
+        # Both removals are well formed. The second targets a missing cell
+        # during the second batch of replay, after 480 controls were accepted.
+        late = Path(tmp) / "late.gscn"
+        header = b"GSCN" + source.read_bytes()[4:16] + pack("<III", 482, 3, 2)
+        body = header + bytes(482) + pack("<6I", 0, 0, 16, 481, 0, 16)
+        late.write_bytes(body + pack("<I", crc32(body)))
+        for a, b, reject in ((source, empty, (truncated, 0)), (empty, source, (late, 480))):
             report = subprocess.check_output([cli, "--explain", a, b], text=True, timeout=10)
-            check_host(directory, a, b, report)
+            check_host(directory, a, b, report, reject=reject)
     print("SDL navigation, HUD values, exact saves and comparison rollback matched the CLI")
 
 

@@ -5,7 +5,7 @@ static int finish_import(int kind) {
     return building!=kind;
 }
 
-static int pair_probe(const char *prefix) {
+static int pair_probe(const char *prefix, const char *reject) {
     CHECK(replacement(STARTUP,load(open_path)) && finish_import(STARTUP));
     CHECK(building==COMPARING && !pair.active && !v[27]);
     int32_t before[64], course[207];
@@ -49,11 +49,6 @@ static int pair_probe(const char *prefix) {
     CHECK(press(END) && v[0]==v[24]);
     memcpy(before,v,sizeof before);
     memcpy(course,tiles,sizeof course);
-    const char *path=compare_path;
-    compare_path="";
-    CHECK(press(F10) && !pair.active && !building && view());
-    CHECK(!memcmp(before,v,sizeof before) && !memcmp(course,tiles,sizeof course));
-    compare_path=path;
     CHECK(press(F10) && building==COMPARING);
     if (pair.report[0]>BUILD_BUDGET) CHECK(update() && completed==BUILD_BUDGET);
     CHECK(press(ESC) && !building && view());
@@ -66,8 +61,26 @@ static int pair_probe(const char *prefix) {
     int budget=8;
     CHECK(press(R) && press(F10) && playing && live && !building);
     CHECK(advance(last+10,&budget) && press(SPACE) && press(P) && debt==600 && jumps==1);
+    if (reject) {
+        const char *path=compare_path;
+        compare_path=reject;
+        memcpy(before,v,sizeof before);
+        memcpy(course,tiles,sizeof course);
+        CHECK(press(F10));
+        int started=building==COMPARING;
+        CHECK(finish_import(COMPARING) && !pair.active && !building && view());
+        CHECK(notice && strstr(notice,"COMPARE FAILED") && live && !playing && debt==600 && jumps==1);
+        CHECK(!memcmp(before,v,sizeof before) && !memcmp(course,tiles,sizeof course));
+        printf("REJECTED after %d controls\n",started?completed:0);
+        compare_path=path;
+    }
     CHECK(press(F10) && finish_import(COMPARING) && pair.active && !jumps && !debt);
-    CHECK(press(END) && press(BACKSPACE) && live && !playing && jumps==1 && debt==600);
+    CHECK(press(END));
+    CHECK(send((Event){.mouse={.type=MOUSEDOWN,.button=1,.x=600,.y=465}}) && drag==SCRUB);
+    CHECK(press(BACKSPACE) && live && !playing && jumps==1 && debt==600);
+    CHECK(send((Event){.motion={.type=MOTION,.x=400,.y=465}}));
+    CHECK(send((Event){.mouse={.type=MOUSEUP,.button=1}}));
+    CHECK(live && !playing && jumps==1 && debt==600 && !v[0]);
     CHECK(press(P) && advance(last+7,&budget) && v[0]==1 && v[31]==16 && !jumps && debt==20);
     return 1;
 }
