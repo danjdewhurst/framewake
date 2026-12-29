@@ -89,7 +89,8 @@ you prepare a candidate. A [ten-minute lift replay](bench/README.md#checkpoint-s
 can take several frames to rebuild. Use the same `SceneIds` issuer as
 the source run.
 
-1. Start with `SceneBuild.decode(bytes, mut ids)` for GSCN,
+1. Start with `SceneBuild.from_recording(bytes, mut ids)` for GTRY or
+   GSCN, `SceneBuild.decode(bytes, mut ids)` for GSCN alone,
    `SceneBuild.begin(move recipe, mut ids)` for an owned recipe, or
    `source.prepare_retry(4, mut ids)` to change grace. These calls check
    the file or rule, reserve identities and set up storage. They return
@@ -169,8 +170,9 @@ The count shows work completed. A fall can end the replay early.
 - These preparation calls and `yard_pump(id, budget)` return 0 for failure, 1 for
   success or the number of completed controls plus 2 while pending.
   Pump at most once per update. The budget counts candidate controls.
-  With a GTRY original the player also steps the script for each paired
-  input until it finds a difference. Publication can also seek each
+  With a GTRY original an edit trial also steps the script for each paired
+  input until it finds a difference. A [saved pair](#inspect-a-saved-pair)
+  runs the source throughout the shared interval. Publication can also seek each
   recording by up to 120 steps to restore the selected boundary.
   Zero polls a pending replay. An empty
   recipe can publish immediately on the first pump.
@@ -208,8 +210,10 @@ input. For a fixed deck, only the position can change. The
 [filter](route_filter.blood) preserves the authored size, collision
 properties and number label. Use the headless API for other spawns.
 
-In `yard_view`, state word 62 is 1 for GSCN and word 63 then gives the
-number of live bodies. Indexes start at zero. A removed body has nine
+In `yard_view`, state word 62 is 1 for scene playback and word 63 then
+gives the number of live bodies. This includes a GTRY file loaded for
+comparison. Read the saved magic to identify its format. Indexes start
+at zero. A removed body has nine
 zero words at its [route position](../gantryart/README.md). The cell
 mask records collections independently of which bodies still exist.
 An edit before input 12 first appears at boundary 13.
@@ -225,13 +229,54 @@ Each prepared scene reserves one courier pose per possible boundary.
 The track index gives the tick. A pose keeps the courier state, cell
 mask, outcome and support ID. When edits are due, support comes from
 the visible stage before those edits. The incoming step would describe
-the replacement. Word 28 gives the
+the replacement. For an edit trial word 28 gives the
 first difference, the first unpaired boundary if only the lengths
 differ, or −1. This comparison excludes traces and colliders. The
 ghost follows the original course. Word 23 gives its original support
 even if the trial deck is now above or below the ghost.
 It disappears beyond the source end. Discard restores the exact source
 selection, even if the trial was shorter.
+
+## Inspect a saved pair
+
+Pause the source and call `yard_compare(id, bytes)` with a second
+drawable GTRY or GSCN file. An existing trial or pending operation
+blocks comparison. File validation is synchronous. A return of 2
+starts preparation. Pump it as above. The candidate's seek scratch
+replays the source from spawn, including its edits. Each candidate
+input costs at most one extra source step. The shared interval ends
+at the earlier terminal or final boundary. The candidate continues
+alone if it has more steps. Cancellation or rejection leaves the
+source and its selection intact.
+
+On success the candidate is visible at the source selection or its
+own end, whichever is earlier. Seek with command 1. Word 28 now gives
+the first shared courier difference or −1. The ghost stops at the
+source end. Save with selector 1 for the source or 0 for the candidate.
+Each keeps its original format and all its controls. Edits and Keep
+are disabled. Command 6 drops the comparison and restores the source.
+
+`yard_comparison(id, out)` returns 1 and writes exactly 12 i32 words
+for a published pair. Otherwise it returns 0 without writing.
+
+| Words | Meaning |
+| --- | --- |
+| 0 | Shared inputs and last shared boundary |
+| 1, 2 | Unused controls after a terminal result, source then candidate |
+| 3, 4, 5 | First and last differing input index, then count |
+| 6, 7 | First differing button bytes, source then candidate |
+| 8, 9, 10 | First changed courier, trace and collider boundaries |
+| 11 | Lowest changed collider ID at word 10, or zero |
+
+A missing index or boundary is −1. Input i produces boundary i+1.
+Unpaired step counts are view words 49 and 24 minus report word 0.
+They do not count as changes. Read a label once per changed group with
+`yard_comparison_change(id, group, out)`. Groups 1, 2 and 3 select
+courier, trace and collider. Reserve 64 bytes. A positive byte count
+gives ASCII such as `bounds.lo.y -29340 > -28800` without a terminator.
+A missing body reads `absent`. Zero means no change, an invalid query
+or too little space. The browser bridge exposes the same operations
+as `compare(bytes)` and `comparison()`.
 
 ## Edit from a pause
 

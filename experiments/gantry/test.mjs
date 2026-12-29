@@ -167,6 +167,58 @@ const held = new Uint8Array(read("held.gscn"))
 const delivered = new Uint8Array(read("delivered.gscn"))
 const cut = new Uint8Array(read("cut.gscn"))
 
+// A pair of independent recordings can differ before the first changed
+// input. Keep a stable report even when the ghost disappears or we save.
+{
+    const desk = await createCourse(wasm)
+    const early = new Uint8Array(read("early.gtry"))
+    assert.equal(desk.prepare(held),2)
+    assert.equal(desk.pump(1286),1)
+    assert.ok(desk.command(Op.seek,37))
+    const original = desk.info.slice()
+    for (const data of [null,{},early.subarray(1),new Uint8Array(MAX_BYTES+1)]) {
+        assert.equal(desk.compare(data),0)
+    }
+    assert.equal(desk.compare(early),2)
+    assert.equal(desk.pump(120),122)
+    assert.equal(desk.comparison(),null)
+    assert.ok(desk.cancel())
+    assert.deepEqual(desk.info,original)
+    assert.equal(desk.compare(early),2)
+    for (const result of [482,962,1]) assert.equal(desk.pump(480),result)
+    const report = desk.comparison()
+    assert.deepEqual(report,{
+        shared:92, unusedSource:1194, unusedCandidate:0,
+        input:{first:35,last:36,count:2,source:1,candidate:17},
+        courier:{at:13,detail:"bounds.lo.y -3600 > -3900"},
+        trace:{at:13,detail:"support.delta.y 0 > -300"},
+        collider:{at:13,detail:"kind 0 > 1",body:1},
+    })
+    assert.equal(desk.command(Op.keep),false)
+    assert.equal(desk.retry(5),0)
+    assert.ok(desk.command(Op.seek,93))
+    assert.equal(desk.info[10],0)
+    assert.deepEqual(desk.save(),early)
+    assert.deepEqual(desk.save(true),held)
+    assert.deepEqual(desk.comparison(),report)
+    assert.ok(desk.command(Op.discard))
+    assert.deepEqual(desk.info,original)
+    assert.equal(desk.comparison(),null)
+    assert.ok(desk.open(win))
+    assert.equal(desk.compare(new Uint8Array(read("missing.gscn"))),2)
+    assert.equal(desk.pump(480),1)
+    const missing = desk.comparison()
+    assert.equal(missing.input,null)
+    assert.equal(missing.courier.at,96)
+    assert.deepEqual(missing.collider,{at:1,detail:"present 1 > absent",body:2})
+    assert.ok(desk.command(Op.discard))
+    assert.equal(desk.compare(win),2)
+    desk.close()
+    assert.equal(desk.compare(win),0)
+    assert.equal(desk.comparison(),null)
+}
+console.log("Paired playback, first changed values, exact saves and undo passed")
+
 // Move the same press as the native CLI. The timing label describes
 // an active experiment, never a property inferred from a reopened file.
 for (const [file,source] of [["early.gtry",fall],["early.gscn",held]]) {
