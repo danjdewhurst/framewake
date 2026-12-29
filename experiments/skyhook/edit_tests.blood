@@ -1,0 +1,112 @@
+namespace skyhook
+
+priv fn missed(mut ids: Runs) -> Flight {
+    let plan = route(265)
+    let .Some(run) = Flight.record(mut ids, plan.view_of(), 3) else { assert false }
+    assert run.end() == 304 && run.current().status() == .Fell
+    assert run.seek(mut ids, 261)
+    move run
+}
+
+test "a five centimetre lift shift saves the late jump with unchanged controls" {
+    let ids = Runs.new()
+    let run = missed(mut ids)
+    let held = run.current().trace()
+    let .Some(saved) = run.current().lift_bounds() else { assert false }
+    let .Some(trial) = run.shift_lift(mut ids, controller3d.V3 { x: 1800 }) else { assert false }
+    assert trial.end() == 351 && trial.current().status() == .Docked
+    assert trial.current().actor().bounds.lo == controller3d.V3 { x: 139800, y: 84000, z: -180000 }
+    assert run.controls().len() == 360 && trial.controls().len() == 360
+    for t in 0u64..360 { assert trial.controls()[t] == run.controls()[t] }
+    assert trial.seek(mut ids, 261) && trial.current().trace() == held
+    assert trial.current().lift_bounds() == .Some(saved)
+    assert trial.advance()
+    let .Some(row) = trial.current().trace() else { assert false }
+    let .Some(shifted) = trial.current().lift_bounds() else { assert false }
+    assert shifted.lo.x == -52200 && shifted.hi.x == 55800
+    assert row.support.id == 11 && !row.walked_off && row.motion.y.low == 11
+    assert row.next.bounds.lo.y == 72000 && row.next.bounds.lo.x == 55200
+    assert row.rules.grace == 3 && row.motion.resolved.y == 0
+    assert trial.advance()
+    let .Some(off) = trial.current().trace() else { assert false }
+    assert off.walked_off && off.next.grace == 3
+    assert trial.seek(mut ids, 265) && trial.current().actor().grace == 1
+    assert trial.advance()
+    let .Some(launch) = trial.current().trace() else { assert false }
+    assert launch.jump == .Press && launch.next.bounds.lo.y == 75000 && launch.next.velocity.y == 208800
+    assert trial.seek(mut ids, 304) && trial.current().status() == .Flying
+    assert trial.current().actor().bounds.lo.y == 120600
+    assert trial.seek(mut ids, 322)
+    let .Some(landing) = trial.current().trace() else { assert false }
+    assert landing.motion.y.low == 22 && landing.next.bounds.lo.y == 84000
+    assert trial.seek(mut ids, 347) && trial.current().dwell() == 4
+    assert run.current().tick() == 261 && run.current().trace() == held
+    assert run.current().lift_bounds() == .Some(saved) && run.advance()
+    let .Some(miss) = run.current().trace() else { assert false }
+    assert miss.walked_off && miss.next.bounds.lo.y == 71940
+}
+
+test "one unit of overlap saves the rider, and replacing or clearing the edit never stacks it" {
+    let ids = Runs.new()
+    let run = missed(mut ids)
+    let .Some(edge) = run.shift_lift(mut ids, controller3d.V3 { x: 1200 }) else { assert false }
+    assert edge.end() == 304 && edge.current().status() == .Fell
+    assert edge.seek(mut ids, 261)
+    let .Some(hit) = edge.shift_lift(mut ids, controller3d.V3 { x: 1201 }) else { assert false }
+    assert hit.end() == 351 && hit.current().status() == .Docked
+    let .Some(box) = hit.current().lift_bounds() else { assert false }
+    assert box.hi.x == 55201
+    assert hit.shift_lift(mut ids, controller3d.V3 { x: 1 }) is .None
+    assert hit.seek(mut ids, 261)
+    assert hit.shift_lift(mut ids, controller3d.V3 { x: 1201 }) is .None
+    let .Some(reset) = hit.shift_lift(mut ids, controller3d.V3 {}) else { assert false }
+    assert reset.end() == 304 && reset.current().status() == .Fell
+    assert reset.seek(mut ids, 261) && hit.current().tick() == 261
+    assert reset.current().trace() == run.current().trace() && reset.current().lift_bounds() == run.current().lift_bounds()
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn seek_edits(mut ids: Runs, mut flight: Flight) {
+    for t in [241u64, 239, 119, 120, 121, 240, 0, 351, 261] {
+        assert flight.seek(mut ids, t)
+        let .Some(lift) = flight.current().lift_bounds() else { assert false }
+        let x = if t < 120 { -54000 } else if t < 240 { -53100 } else { -52200 }
+        assert lift.lo.x == x
+        if t == 351 { continue }
+        assert flight.advance()
+        let .Some(next) = flight.current().lift_bounds() else { assert false }
+        assert next.lo.x == if t == 119 || t == 239 { x+900 } else { x }
+    }
+}
+
+test "seeks and rule retries keep edits just before checkpoints and refuse unreachable edits" {
+    let ids = Runs.new()
+    let run = missed(mut ids)
+    assert run.seek(mut ids, 119)
+    let .Some(first) = run.shift_lift(mut ids, controller3d.V3 { x: 900 }) else { assert false }
+    assert first.seek(mut ids, 239)
+    let .Some(second) = first.shift_lift(mut ids, controller3d.V3 { x: 900 }) else { assert false }
+    seek_edits(mut ids, mut second)
+    let .Some(retry) = second.retry(mut ids, 4) else { assert false }
+    seek_edits(mut ids, mut retry)
+    assert second.seek(mut ids, 340)
+    let .Some(late) = second.shift_lift(mut ids, controller3d.V3 { z: -50 }) else { assert false }
+    assert late.retry(mut ids, 0) is .None && late.current().status() == .Docked
+    assert late.seek(mut ids, 119)
+    assert late.shift_lift(mut ids, controller3d.V3 {}) is .None && late.current().tick() == 119
+}
+
+test "a rejected shift or exhausted run number preserves selection and input" {
+    let ids = Runs.new()
+    let run = missed(mut ids)
+    let saved = run.current().lift_bounds()
+    let trace = run.current().trace()
+    for offset in [controller3d.V3 { x: std.i32.MAX }, controller3d.V3 { y: 1 }, controller3d.V3 {}] {
+        assert run.shift_lift(mut ids, offset) is .None
+    }
+    ids.last = std.u64.MAX
+    assert run.shift_lift(mut ids, controller3d.V3 { x: 1800 }) is .None
+    assert run.current().tick() == 261 && run.current().trace() == trace && run.end() == 304
+    assert run.current().lift_bounds() == saved && run.advance()
+    assert run.current().actor().bounds.lo.y == 71940
+}

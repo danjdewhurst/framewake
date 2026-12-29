@@ -47,6 +47,10 @@ pub fn Game.status(g: Game) -> Status { g.progress.status }
 pub fn Game.dwell(g: Game) -> u32 { g.progress.dwell }
 pub fn Game.trace(g: Game) -> Option<controller3d.Trace> { g.progress.incoming.clone() }
 
+pub fn Game.lift_bounds(g: Game) -> Option<controller3d.Bounds> {
+    .Some(g.stage.body(g.stage.find(LIFT)?)?.bounds)
+}
+
 fn Game.lift(g: Game) -> controller3d.V3 {
     g.route.sample(g.tick()).delta
 }
@@ -54,9 +58,15 @@ fn Game.lift(g: Game) -> controller3d.V3 {
 /// The pad must sense a stationary rider for eight consecutive ticks.
 /// Crossing the beacon while airborne or sliding through it does not count.
 pub fn Game.step(mut g: Game, input: controller3d.Input, grace: u32) -> bool {
+    g.step_with_lift(input, grace, controller3d.V3 {})
+}
+
+/// Reposition the lift before the pilot moves. Keep the scheduled rise.
+pub fn Game.step_with_lift(mut g: Game, input: controller3d.Input, grace: u32,
+                         reposition: controller3d.V3) -> bool {
     if g.status() != .Flying || grace > 8 || g.tick() >= LIMIT { return false }
     let .Some(handle) = g.stage.find(LIFT) else { return false }
-    let shift = stage3d.Move { handle, delta: g.lift() }
+    let shift = stage3d.Move { handle, delta: g.lift(), reposition }
     let rules = controller3d.Rules { grace }
     let .Some(row) = g.stage.advance(rules, input, [shift]) else { return false }
     // A landing can cancel vertical velocity after a nonzero descent.

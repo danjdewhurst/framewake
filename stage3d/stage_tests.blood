@@ -21,6 +21,69 @@ priv fn trigger(id: u32) -> controller3d.Body {
     controller3d.Body { id, bounds: start().bounds, trigger: true }
 }
 
+test "reposition changes the platform start and only the outgoing step carries the rider" {
+    let s = stage(1)
+    let lift = floor(9)
+    lift.delta.y = 10
+    let .Some(h) = s.place(lift) else { assert false }
+    let key = s.recording(h)
+    let saved = s.checkpoint()
+    let edit = Move { handle: h, reposition: controller3d.V3 { x: 1800 }, delta: controller3d.V3 { y: 300 } }
+    let rules = controller3d.Rules {}
+    let idle = controller3d.Input {}
+    let .Some(row) = s.advance(rules, idle, [edit]) else { assert false }
+    assert row.support.id == 9 && row.support.delta == edit.delta
+    assert row.motion.resolved == edit.delta && row.next.bounds.lo.y == 1150
+    assert s.recording(h) == key && s.tick() == 1
+    let .Some(body) = s.body(h) else { assert false }
+    assert body.bounds.lo.x == -48201 && body.bounds.hi.y == 1150 && body.delta.y == 10
+    let .Some(next) = s.advance(rules, idle, []) else { assert false }
+    assert next.motion.resolved.y == 10
+    let .Some(dst) = s.fork(2) else { assert false }
+    assert saved.restore(mut dst, 3)
+    assert dst.advance(rules, idle, [edit]) is .None && dst.tick() == 0
+    let .Some(local) = dst.find(9) else { assert false }
+    assert dst.body(local) == .Some(lift)
+    assert dst.advance(rules, idle, [Move { handle: local, ..edit }]) == .Some(move row)
+}
+
+test "overlap, bad input and out of world moves reject all repositioning" {
+    let s = stage(1)
+    let .Some(sensor) = s.place(trigger(1)) else { assert false }
+    let .Some(deck) = s.place(floor(2)) else { assert false }
+    let .Some(before) = s.fork(2) else { assert false }
+    let first = Move { handle: sensor, reposition: controller3d.V3 { z: 81000 }, delta: controller3d.V3 {} }
+    let second = Move { handle: deck, reposition: controller3d.V3 { y: 1 }, delta: controller3d.V3 {} }
+    let rules = controller3d.Rules {}
+    let idle = controller3d.Input {}
+    assert s.advance(rules, idle, [first, second]) is .None && s.equivalent(before)
+    assert s.advance(rules, idle, [first, first]) is .None && s.equivalent(before)
+    second.reposition = controller3d.V3 { x: 1799950000 }
+    second.delta.x = 1
+    assert s.advance(rules, idle, [first, second]) is .None && s.equivalent(before)
+    second.reposition.x += 1
+    second.delta.x = -1
+    assert s.advance(rules, idle, [first, second]) is .None && s.equivalent(before)
+    assert s.advance(rules, controller3d.Input { z: 2 }, [first]) is .None && s.equivalent(before)
+    assert s.body(sensor) == .Some(trigger(1)) && s.body(deck) == .Some(floor(2))
+    let .Some(row) = s.advance(rules, idle, [first]) else { assert false }
+    assert row.motion.triggers[0] == 0 && row.support.id == 2
+}
+
+test "a teleport can skip past the actor and still travel beyond a signed total displacement" {
+    let s = stage(1)
+    let sensor = trigger(1)
+    sensor.bounds.lo.x = -1600000000
+    sensor.bounds.hi.x = -1599999999
+    let .Some(h) = s.place(sensor) else { assert false }
+    let edit = Move { handle: h, reposition: controller3d.V3 { x: 1600010000 },
+                      delta: controller3d.V3 { x: 1599990000 } }
+    let .Some(row) = s.advance(controller3d.Rules {}, controller3d.Input {}, [edit]) else { assert false }
+    assert row.motion.triggers == [0u32; 4]
+    let .Some(moved) = s.body(h) else { assert false }
+    assert moved.bounds.lo.x == 1600000000 && moved.bounds.hi.x == 1600000001
+}
+
 test "reject invalid actors and validate insertion with the active collision filter" {
     let actor = start()
     let all = controller3d.Filter {}
