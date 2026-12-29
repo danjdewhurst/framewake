@@ -78,7 +78,8 @@ Scene controls are recorded. **C** and movement keys cannot branch or
 extend them. Use **R** or **G** to return to GTRY.
 
 During a scene load or retry, the player pauses the previous selection.
-It processes up to 480 controls per update and shows the completed count.
+It processes up to 480 controls per update and shows the
+[completed count](samples/native-progress.png).
 **Esc** cancels. A cancelled or rejected build leaves the selection intact.
 At startup the demo is the fallback for cancellation. An invalid startup
 file exits with an error.

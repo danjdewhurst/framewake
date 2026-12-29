@@ -94,7 +94,8 @@ fork. Use a fresh run number on restore. Keep visual parenting outside
 collision. [Gantry's editable stage](gantry/stage.blood) now uses live
 scene handles and resolves contacts by collision ID. Try the
 [headless lift comparison](gantry/headless/README.md#hold-the-lift).
-The players still use the scripted route. Keep 3D storage separate.
+Both players can [inspect removed bodies and stopped decks](gantry/README.md#inspect-a-stopped-lift).
+Keep 3D storage separate.
 Defer a shared component registry or 2D handle migration.
 
 ## C · Recording and optional dependencies
@@ -112,8 +113,9 @@ import requested about 2.25 MB on each host. The p95 seek took 169 µs
 on Linux and 200 µs in offline Chrome. Doubling the interval roughly
 halved the requested bytes and doubled mean seek time. Median retry
 time exceeded 16.67 ms at every interval. At 120 ticks it was
-52.74 ms and 65.80 ms respectively. Bound preparation work before adding
-edited recordings to a running player.
+52.74 ms and 65.80 ms respectively. Both players now process up to 480
+controls per update during scene preparation. This limit counts inputs.
+It does not bound the time for a large edit batch or a checkpoint.
 
 FW3R, GTRY and [GSCN](gantry/SCENE.md) are separate experimental
 formats. Each replays a recipe against compatible code and collision
@@ -186,7 +188,7 @@ Terrain undo and redo matched all 21 boundaries.
    across Linux and offline Chrome. The [paused edit](gantry/headless/README.md#edit-a-recording-and-compare-runs)
    comparison separates controller traces, courier state and collider
    changes. The interval test covers a full recording with a changing
-   lift. Bound candidate work and test cancellation in the players. Resolve
+   lift. Both players test cancellation before publication. Resolve
    observation retention before promising cross-build comparisons.
 4. **Measure a real display.** Test camera-relative rendering at the
    world limit. Name the hardware and driver. Measure physical GPU work,

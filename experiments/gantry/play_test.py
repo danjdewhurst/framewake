@@ -1,6 +1,8 @@
-"""Exercise the built HTML over file:// with native GTRY recordings."""
+"""Exercise the built HTML over file:// with native GTRY and GSCN recordings."""
 from pathlib import Path
+from struct import pack
 import sys
+from zlib import crc32
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -12,14 +14,18 @@ url = (root / "gantry.html").as_uri()
 def save(page):
     with page.expect_download() as pending:
         page.locator("#save").click()
-    return pending.value.path().read_bytes()
+    data = pending.value.path().read_bytes()
+    assert pending.value.suggested_filename.endswith(".gscn" if data.startswith(b"GSCN") else ".gtry")
+    return data
 
 
-def upload(page, data):
+def upload(page, data, wait=True):
+    name = "run.gscn" if data.startswith(b"GSCN") else "run.gtry"
     with page.expect_file_chooser() as chooser:
         page.locator("#load").click()
-    chooser.value.set_files({"name": "run.gtry", "mimeType": "application/octet-stream", "buffer": data})
-    expect(page.locator("#load")).to_be_enabled()
+    chooser.value.set_files({"name": name, "mimeType": "application/octet-stream", "buffer": data})
+    if wait:
+        expect(page.locator("#load")).to_be_enabled()
 
 
 def capture(page, label):
@@ -165,6 +171,189 @@ def desktop(page):
     assert save(page) == win
     expect(q("#discard")).to_be_hidden()
     print("Desktop replay, trace, orbit, input, branch, recovery and native interchange passed")
+
+
+def scene_playback(page):
+    q = page.locator
+    key = page.keyboard.press
+    tick = expect(q("#tick"))
+    held, delivered, cut, missing, cell = ((root / (name + ".gscn")).read_bytes()
+                                         for name in ("held", "linux", "cut", "missing", "empty-cell"))
+
+    def seek(boundary):
+        q("#seek").evaluate("(el,t) => { el.value = t; el.dispatchEvent(new Event('input')) }", boundary)
+        tick.to_have_text(str(boundary))
+
+    key("g")
+    upload(page, held)
+    expect(q("#mode")).to_have_text("Scene")
+    expect(q("#inspect")).to_be_visible()
+    expect(q("#bodies")).to_have_text("23 bodies")
+    expect(q("#branch")).to_be_hidden()
+    expect(q("#baseResult")).to_have_text("Fell · 92")
+    seek(12)
+    key("ArrowRight")
+    tick.to_have_text("13")
+    expect(q("#support")).to_have_text("Deck 1 → Deck 1")
+    key("c")
+    assert save(page) == held
+    q("#jump").click()
+    tick.to_have_text("37")
+    expect(q("#verdict")).to_have_text("Jump rejected")
+    q("#more").click()
+    expect(q("#trialResult")).to_have_text("Delivered · 1286")
+    expect(q("#verdict")).to_have_text("Jump accepted")
+    tick.to_have_text("37")
+    page.mouse.move(12, 10)
+    capture(page, "scene-trial")
+    q("#first").click()
+    tick.to_have_text("33")
+    seek(92)
+    expect(q("#ghost")).to_contain_text("Cyan ghost")
+    key("ArrowRight")
+    tick.to_have_text("93")
+    expect(q("#ghost")).to_contain_text("No ghost")
+    key("End")
+    tick.to_have_text("1286")
+    expect(q("#total")).to_have_text("5 / 5")
+    assert save(page) == delivered
+    key("Backspace")
+    tick.to_have_text("37")
+    assert save(page) == held
+    key("]")
+    expect(q("#keep")).to_be_visible()
+    key("k")
+    tick.to_have_text("37")
+    expect(q("#load")).to_be_enabled()
+    saved = save(page)
+    assert saved == delivered
+    with (root / "browser.gscn").open("xb") as file:
+        file.write(saved)
+    upload(page, delivered)
+    tick.to_have_text("0")
+    assert save(page) == delivered
+
+    for data in (missing, cell):
+        upload(page, data)
+        expect(q("#bodies")).to_have_text("23 bodies")
+        key("ArrowRight")
+        expect(q("#bodies")).to_have_text("22 bodies")
+        assert save(page) == data
+    upload(page, cut)
+    seek(120)
+    expect(q("#total")).to_have_text("1 / 5")
+    expect(q("#bodies")).to_have_text("23 bodies")
+    key("ArrowRight")
+    expect(q("#bodies")).to_have_text("22 bodies")
+    expect(q("#total")).to_have_text("1 / 5")
+    key("[")  # The earlier fall would strand the removal at input 120.
+    expect(q("#notice")).to_contain_text("unchanged")
+    assert save(page) == cut
+    # A valid static spawn with another ID is outside the players' drawing contract.
+    offset = 28 + 1286 + 12 + 8
+    other = checked(held[:offset] + pack("<I", 100) + held[offset+4:-4])
+    for data in (other, held[:-1], held[:-4] + bytes(4), bytes(68801)):
+        upload(page, data)
+        expect(q("#notice")).to_contain_text("unchanged")
+        tick.to_have_text("121")
+        assert save(page) == cut
+    upload(page, win)
+    expect(q("#branch")).to_be_visible()
+    expect(q("#bodies")).to_be_hidden()
+    assert save(page) == win
+    print("GSCN retry, both hosts' saves, ghost, removal and import rollback passed")
+
+
+def checked(payload):
+    return payload + pack("<I", crc32(payload))
+
+
+def scene_progress(browser):
+    # Drive the actual frame callback by hand so slow machines can still
+    # cancel on a particular update. A stationary courier outlives 36,000 ticks.
+    held = (root / "held.gscn").read_bytes()
+    long_run = checked(held[:16] + pack("<I", 36000) + held[20:28] + bytes(36000) + held[28+1286:-4])
+    page = browser.new_page(offline=True, has_touch=True, viewport={"width":390, "height":844})
+    page.add_init_script("""
+        let next
+        window.requestAnimationFrame = callback => { next = callback; return 1 }
+        window.step = () => next(performance.now())
+    """)
+    page.goto(url)
+    page.wait_for_selector("#app[data-ready=true]")
+    q = page.locator
+    q("#jump").tap()
+    for cancel in ("Escape", "button", None):
+        upload(page, long_run, wait=False)
+        page.wait_for_function("() => { step(); return document.querySelector('#progress').open }", polling=25)
+        expect(q("#replayed")).to_have_text("1440 controls replayed")
+        if cancel == "Escape" and len(sys.argv) > 2:
+            page.screenshot(path=Path(sys.argv[2]) / "progress.png")
+        page.keyboard.press("r")
+        page.keyboard.press("ArrowRight")
+        expect(q("#tick")).to_have_text("37")
+        if cancel == "button":
+            q("#cancelLoad").tap()
+        elif cancel:
+            page.keyboard.press(cancel)
+        else:
+            page.evaluate("() => { for (let i=3;i<75;i++) step() }")
+        expect(q("#progress")).to_be_hidden()
+        expect(q("#load")).to_be_enabled()
+        expect(q("#tick")).to_have_text("37" if cancel else "0")
+        assert save(page) == (fall if cancel else long_run)
+    q("#more").tap()
+    page.evaluate("() => { step(); step(); step() }")
+    expect(q("#job")).to_have_text("Trying a new rule")
+    q("#cancelLoad").tap()
+    assert save(page) == long_run
+    # Cancelling a file read invalidates its ticket. Let that read finish
+    # while a new candidate is pending and check that it cannot publish.
+    page.evaluate("""() => {
+        const read = File.prototype.arrayBuffer
+        File.prototype.arrayBuffer = async function() {
+            File.prototype.arrayBuffer = read
+            const result = await read.call(this)
+            await new Promise(resolve => window.release = resolve)
+            return result
+        }
+    }""")
+    upload(page, win, wait=False)
+    expect(q("#replayed")).to_have_text("Reading file…")
+    page.wait_for_function("typeof window.release === 'function'", polling=25)
+    q("#cancelLoad").tap()
+    q("#more").tap()
+    page.evaluate("() => release()")
+    page.evaluate("() => { step(); step(); step() }")
+    expect(q("#replayed")).to_have_text("1440 controls replayed")
+    q("#cancelLoad").tap()
+    assert save(page) == long_run
+    page.context.close()
+    print("Scene progress, cancel by keyboard and touch, full import and retry rollback passed")
+
+
+def scene_touch(page):
+    q = page.locator
+    q("#demo").tap()
+    upload(page, b"GSCN")
+    expect(q("#notice")).to_contain_text("unchanged")
+    assert q("#action").evaluate("""button => {
+        const r = button.getBoundingClientRect()
+        return document.elementFromPoint(r.x + r.width/2, r.y + r.height/2) === button
+    }""")
+    held = (root / "held.gscn").read_bytes()
+    upload(page, held)
+    fits(page)
+    assert q("#bodies").bounding_box()["x"] + q("#bodies").bounding_box()["width"] < q("#reset").bounding_box()["x"]
+    q("#jump").tap()
+    q("#more").tap()
+    expect(q("#keep")).to_be_visible()
+    fits(page)
+    q("#below").tap()
+    expect(q("#tick")).to_have_text("32")
+    q("#discard").tap()
+    expect(q("#tick")).to_have_text("37")
+    assert save(page) == held
 
 
 def delayed_input(browser):
@@ -322,11 +511,14 @@ with sync_playwright() as pw:
         page.wait_for_selector("#app[data-ready=true]")
         if touch:
             mobile(page, w, h)
+            scene_touch(page)
         else:
             desktop(page)
             context_recovery(page)
+            scene_playback(page)
         context.close()
         assert not errors, errors
     delayed_input(browser)
+    scene_progress(browser)
     print(f"Offline Gantry passed on Chrome {browser.version}")
     browser.close()

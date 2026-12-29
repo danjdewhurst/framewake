@@ -10,7 +10,8 @@ This is an [isolated engine experiment](https://github.com/danjdewhurst/framewak
 It uses the [Blood controller](../controller3d/), the engine's fixed-interval
 history and a [generated scene](../gantryart/). The Linux and web players
 use the same Blood simulation, recording reader and geometry generator.
-Both players use the scripted course. In the terminal you can
+Both players can [replay an edited course](#inspect-a-stopped-lift).
+In the terminal you can
 [edit a recording and find the first difference](headless/README.md#edit-a-recording-and-compare-runs)
 with the same movement rules. Gantry needs no external art, model,
 server or rigid-body solver.
@@ -70,6 +71,35 @@ edit always starts from the retained original. The first-change marker
 compares simulation states, including counters, and can also identify a
 boundary reached on one side only. See [recording semantics](TAPE.md).
 
+## Inspect a stopped lift
+
+Save your current run before opening another one. Use the
+[held lift](samples/held.gscn) or make it with the terminal tool.
+Choose a new file name to avoid overwriting a recording.
+
+```sh
+./gantry-out/yardcli --record-scene 12 3 > held.gscn
+./gantry-out/gantry --open held.gscn
+```
+
+On the web choose **Open** and select the same file. Both players
+show 23 bodies. Step from boundary 12 to 13. Deck 1 stays at its
+previous height. **J** still shows a rejected jump at 37, but the
+courier now falls at 92. Press **]** to give the jump one more tick
+of grace. **F** selects 33, the first difference in courier state.
+The ghost ends at 92. The trial delivers all five cells at 1,286.
+**Discard** returns to the original miss at 37.
+
+The players can open, retry and save [scene recordings](SCENE.md#player-session)
+with removed bodies or stopped moving decks. Use **Esc** or the web
+**Cancel** button to abandon a long load or retry. The previous run
+stays paused. **Take control** requires a scripted GTRY recording.
+Use **New run** to start on the standard course.
+
+[Web inspector](samples/scene-open.png) · [Phone](samples/scene-phone.png) ·
+[Web trial](samples/web-trial.png) · [Linux trial](samples/scene-trial.png) ·
+[Web controls](samples/guide.png)
+
 ## Drive the courier
 
 Start a fresh recording with **R** or **New run**. Use **W A S D**,
@@ -80,7 +110,7 @@ red vents. Find all five gold cells to power the exit.
 
 Pause with **P**, step with **← →**, drag the timeline or use **Home**
 and **End**. **I** opens the step inspector. At any playable boundary of
-the original, **C** or **Take control** copies the route up to that
+the GTRY original, **C** or **Take control** copies the route up to that
 boundary. A shorter run can agree everywhere the two histories overlap.
 On the web, **F** then explains which boundary is missing beyond the end.
 Resume from the end of the branch to add more controls.

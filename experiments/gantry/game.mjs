@@ -89,7 +89,8 @@ export async function startGantry(data) {
     const rendererFor = () => createRenderer(sky, data.vertex, data.fragment)
     let renderer = rendererFor()
     let live = false, wasLive = false, sample = true, wasSample = true
-    let inputLock = false, inspector = false, lost = false, closed = false
+    let pending = null, inspector = false, lost = false, closed = false
+    const progress = $("progress")
     let noticeHandle, nextFrame, dirty = true, priorEnd = -1
     const pose = new Float32Array([.28,.4,7.5,1])
     const held = new Set(), directions = {KeyW:1,KeyS:2,KeyA:4,KeyD:8,ShiftLeft:32,ShiftRight:32}
@@ -134,8 +135,8 @@ export async function startGantry(data) {
         set("reason",body)
         $("diagnosis").classList.toggle("miss",v[33]===3)
         set("rule",v[26])
-        $("less").disabled = inputLock || !!v[61] || v[26]===0
-        $("more").disabled = inputLock || !!v[61] || v[26]===8
+        $("less").disabled = !!pending || !!v[61] || v[26]===0
+        $("more").disabled = !!pending || !!v[61] || v[26]===8
         set("baseLine","Original · grace "+v[50])
         set("baseResult",label(v[59],v[49]))
         $("trialLine").hidden = $("ghost").hidden = !v[27]
@@ -190,7 +191,11 @@ export async function startGantry(data) {
     }
     function update() {
         app.classList.toggle("trial",!!v[27])
-        set("mode",v[27] ? v[61] ? "Branch" : "Trial" : live ? "Live" : "Original")
+        set("mode",v[62] ? v[27] ? "Scene trial" : "Scene" :
+            v[27] ? v[61] ? "Branch" : "Trial" : live ? "Live" : "Original")
+        set("inspectTitle",v[62] ? "Scene inspector" : "Step inspector")
+        $("bodies").hidden = !v[62]
+        if (v[62]) set("bodies",v[63]+" "+(v[63]===1?"body":"bodies"))
         let count = 0
         for (let i=0;i<5;i++) {
             const lit = !!(v[1] & (1<<i))
@@ -212,19 +217,19 @@ export async function startGantry(data) {
             mark("first","split",v[28])
             priorEnd = v[24]
         }
-        $("seek").disabled = inputLock || !v[24]
-        $("prev").disabled = inputLock || !v[0]
-        $("next").disabled = inputLock || atTail()
-        $("play").disabled = inputLock || lost || (!v[24] && !canDrive())
-        $("fresh").disabled = $("load").disabled = inputLock || !!v[27]
+        $("seek").disabled = !!pending || !v[24]
+        $("prev").disabled = !!pending || !v[0]
+        $("next").disabled = !!pending || atTail()
+        $("play").disabled = !!pending || lost || (!v[24] && !canDrive())
+        $("fresh").disabled = $("load").disabled = !!pending || lost || !!v[27]
         $("demo").hidden = !!v[27] || sample
-        $("branch").hidden = !!v[27]
-        $("branch").disabled = inputLock || !!v[2] || v[0] >= 36000
+        $("branch").hidden = !!v[27] || !!v[62]
+        $("branch").disabled = !!pending || !!v[2] || v[0] >= 36000
         $("discard").hidden = $("keep").hidden = !v[27]
         $("touch").hidden = !touch || !clock.recording
         $("inspect").hidden = !inspector
         $("scan").setAttribute("aria-expanded",inspector)
-        $("action").disabled = inputLock || lost
+        $("action").disabled = !!pending || lost
         if (inspector) trace()
         prompt()
         dirty = true
@@ -250,20 +255,20 @@ export async function startGantry(data) {
         update()
     }
     function seek(i) {
-        if (inputLock || i < 0 || i > v[24]) return
+        if (pending || i < 0 || i > v[24]) return
         pause()
         if (course.command(Op.seek,i)) clock.stop()
         else inform("Cannot seek to this boundary.",true)
         update()
     }
     function moveTo(i) {
-        if (inputLock || i < 0 || i > v[24]) return
+        if (pending || i < 0 || i > v[24]) return
         inspector = true
         seek(i)
         $("inspect").scrollTop = 0
     }
     function toggle(event) {
-        if (inputLock || lost) return
+        if (pending || lost) return
         if (clock.running) return pause(event)
         if (!canDrive() && atTail()) {
             if (!v[24]) return
@@ -273,13 +278,26 @@ export async function startGantry(data) {
         update()
     }
     function edit(op, value=0, event) {
-        if (inputLock || lost) return
+        if (pending || lost) return
+        if (op===Op.branch && v[62]) {
+            inform("Scenes are replay only. Use New run to play.")
+            return
+        }
+        if (op===Op.edit) {
+            if (v[61]) return inform("Keep or discard this branch before editing grace.",true)
+            begin(true)
+            finish(course.retry(value))
+            return
+        }
         pause()
         const trial = v[27]
         if (!course.command(op,value)) {
             inform(trial ? "Keep or discard the trial before that change." : "This change is unavailable here.",true)
             return
         }
+        applied(op,trial,event)
+    }
+    function applied(op,trial,event) {
         clock.stop()
         inform("")
         if ((op === Op.edit || op === Op.branch) && !trial) {
@@ -306,7 +324,7 @@ export async function startGantry(data) {
         if (value>=0 && value<=8) edit(Op.edit,value)
     }
     function openInspector() {
-        if (inputLock) return
+        if (pending) return
         inspector = !inspector
         pause()
         if (inspector) $("inspect").scrollTop = 0
@@ -340,39 +358,102 @@ export async function startGantry(data) {
     $("done").onclick = () => manual.close()
 
     $("save").onclick = () => {
-        if (inputLock) return
+        if (pending) return
         pause()
         try {
             const bytes = course.save()
             const url = URL.createObjectURL(new Blob([bytes],{type:"application/octet-stream"}))
             const a = document.createElement("a")
             a.href = url
-            a.download = "gantry-" + (v[27] ? "trial" : "run") + "-grace-" + v[26] + ".gtry"
+            a.download = "gantry-" + (v[27] ? "trial" : "run") + "-grace-" + v[26] + (v[62] ? ".gscn" : ".gtry")
             a.click()
             setTimeout(()=> URL.revokeObjectURL(url),60000)
         } catch { inform("The recording could not be saved.",true) }
     }
-    $("load").onclick = () => { if (!inputLock && !v[27]) { pause(); $("file").click() } }
-    $("file").onchange = async event => {
-        const file = event.target.files[0]
-        event.target.value = ""
-        if (!file || inputLock || v[27]) return
+    // Keep the previous clock paused until Blood publishes a replacement.
+    // Each file read owns one ticket. A cancelled read may resolve much later.
+    function begin(retry) {
+        const ticket = {retry, trial:v[27], started:false}
+        pending = ticket
+        app.inert = true
+        inform("")
         pause()
-        inputLock = true
+        if (!retry) {
+            // A file picker can return a slow, remote-backed file. Offer
+            // touch cancellation even before there are bytes to replay.
+            ticket.timer = setTimeout(() => {
+                set("job","Opening recording")
+                set("replayed","Reading file…")
+                progress.showModal()
+            },350)
+        }
+        return ticket
+    }
+    function unlock() {
+        clearTimeout(pending.timer)
+        pending = null
+        app.inert = false
+        if (progress.open) progress.close()
+    }
+    function cancel() {
+        if (!pending) return
+        if (pending.started) course.cancel()
+        unlock()
         update()
-        try {
-            if (file.size < 28 || file.size > MAX_BYTES || !course.open(new Uint8Array(await file.arrayBuffer()))) {
-                inform("Invalid or incompatible recording. The current run is unchanged.",true)
-                return
+        inform("Cancelled. Current run unchanged.")
+    }
+    function finish(status) {
+        const {retry,trial} = pending
+        if (status>1) {
+            pending.started = true
+            const done = status-2
+            // Avoid flashing a dialog for short recordings.
+            if (done>=1440 || progress.open) {
+                set("job",retry ? "Trying a new rule" : "Opening scene")
+                set("replayed",done+" controls replayed")
+                if (!progress.open) progress.showModal()
             }
+            return
+        }
+        unlock()
+        if (!status) {
+            inform(retry ? "Cannot apply this rule. Current run unchanged." :
+                "Invalid or unsupported recording. Current run unchanged.",true)
+        } else if (retry) {
+            return applied(Op.edit,trial)
+        } else {
             clock.stop()
             sample = live = false
             resetCamera()
+            if (v[62]) {
+                inspector = true
+                $("inspect").scrollTop = 0
+            }
             inform("Opened " + v[25] + " inputs · grace " + v[26])
-        } catch { inform("Cannot read this recording.",true) }
-        finally {
-            inputLock = false
-            update()
+        }
+        update()
+    }
+    $("cancelLoad").onclick = progress.oncancel = cancel
+    $("load").onclick = () => { if (!pending && !lost && !v[27]) { pause(); $("file").click() } }
+    $("file").onchange = async event => {
+        const file = event.target.files[0]
+        event.target.value = ""
+        if (!file || pending || lost || v[27]) return
+        const ticket = begin(false)
+        if (file.size < 28 || file.size > MAX_BYTES) return finish(0)
+        let data
+        try { data = await file.arrayBuffer() }
+        catch {
+            if (pending===ticket) {
+                unlock()
+                update()
+                inform("Cannot read this recording. Current run unchanged.",true)
+            }
+            return
+        }
+        if (pending===ticket) {
+            clearTimeout(ticket.timer)
+            finish(course.prepare(new Uint8Array(data)))
         }
     }
 
@@ -450,7 +531,12 @@ export async function startGantry(data) {
         BracketLeft:$("less").onclick, BracketRight:$("more").onclick,
     }
     document.addEventListener("keydown", e => {
-        if (manual.open || inputLock || e.metaKey || e.altKey || e.ctrlKey || e.isComposing) return
+        if (pending && e.code==="Escape") {
+            e.preventDefault()
+            cancel()
+            return
+        }
+        if (manual.open || pending || e.metaKey || e.altKey || e.ctrlKey || e.isComposing) return
         if (e.target===$("seek") && ["ArrowLeft","ArrowRight","Home","End"].includes(e.code)) return
         if (clock.recording && (e.code in directions || e.code==="Space")) {
             e.preventDefault()
@@ -480,6 +566,7 @@ export async function startGantry(data) {
     sky.addEventListener("webglcontextlost", event => {
         event.preventDefault()
         lost=true
+        cancel()
         pause()
         inform("The display was interrupted. Recording paused.",true)
     })
@@ -492,12 +579,14 @@ export async function startGantry(data) {
     function frame(now) {
         if (closed) return
         if (!lost && !document.hidden) try {
+            if (pending?.started) finish(course.pump(480))
             if (clock.advance(now)) {
                 if (!clock.running) clearInput()
                 update()
             }
             if (dirty) draw()
         } catch (e) {
+            cancel()
             pause()
             dirty=false
             inform(e.message,true)
@@ -507,6 +596,7 @@ export async function startGantry(data) {
     addEventListener("pagehide",event=>{
         pause()
         if (event.persisted) return
+        cancel()
         closed=true
         cancelAnimationFrame(nextFrame)
         observer.disconnect()

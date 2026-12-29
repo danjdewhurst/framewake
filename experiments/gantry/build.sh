@@ -106,13 +106,19 @@ if [[ $mode == --check ]]; then
     run "$bin/yardcli"
     run "$bin/yardcli" --hold-lift 12
     run "$bin/yardcli" --record-scene 12 3 > "$bin/held.gscn"
+    cmp "$bin/held.gscn" samples/held.gscn
     run "$bin/yardcli" --retry "$bin/held.gscn" 4 > "$bin/delivered.gscn"
     run "$bin/yardcli" --edit "$bin/delivered.gscn" 120 remove 16 > "$bin/cut.gscn"
+    run "$bin/yardcli" --edit "$bin/win.gtry" 0 remove 2 > "$bin/missing.gscn"
+    run "$bin/yardcli" --edit "$bin/win.gtry" 0 remove 16 > "$bin/empty-cell.gscn"
+    run "$bin/gantry" --test-scene --open "$bin/held.gscn" --save "$bin/linux.gscn"
+    cmp "$bin/linux.gscn" "$bin/delivered.gscn"
     run "$bin/gantry" --test --save "$bin/linux.gtry" --open "$bin/fall.gtry"
     cmp "$bin/linux.gtry" "$bin/win.gtry"
     run node test.mjs "$bin"
     browser play_test.py "$bin"
     run "$bin/gantry" --test --open "$bin/browser.gtry"
+    run "$bin/gantry" --test --open "$bin/browser.gscn"
 else
     run "$bin/gantry" --bench
     cp bench/measure.blood "$work/ws/gantry/"

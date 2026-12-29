@@ -144,10 +144,12 @@ static int replacement(int kind, int status) {
         building=kind;
         completed=status-2;
     } else {
-        live=0;
+        // Dispatch has already paid whole ticks up to this event. Preserve
+        // the fractional time and queued presses until the load commits.
+        live=jumps=debt=0;
         if (!view()) return 0;
     }
-    playing=jumps=debt=drag=0;
+    playing=drag=0;
     notice=NULL;
     if (status==1 && kind==OPENING) tell("OPENED RECORDING");
     return 1;
