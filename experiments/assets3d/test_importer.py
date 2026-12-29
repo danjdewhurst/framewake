@@ -1,4 +1,5 @@
 """Compare the native importer with the offline Python GLB converter."""
+import argparse
 from copy import deepcopy
 import hashlib
 import json
@@ -288,23 +289,33 @@ def snapshot(folder):
     return state
 
 
-def check(exe, folder):
+def check(exe, folder, framewake=False):
+    command = [exe, "assets", "glb"] if framewake else [exe]
+    env = dict(os.environ, PATH="") if framewake else None
+
+    def invoke(*args, preexec_fn=None):
+        return subprocess.run([*command, *args], cwd=folder, capture_output=True, timeout=10,
+                              env=env, preexec_fn=preexec_fn)
+
     def run(*args, reject=False, preexec_fn=None):
         unchanged = reject or args[0] in ("check", "-h", "--help")
         if unchanged:
             before = snapshot(folder)
-        result = subprocess.run([exe, *args], cwd=folder, capture_output=True, timeout=10,
-                                preexec_fn=preexec_fn)
+        result = invoke(*args, preexec_fn=preexec_fn)
         if reject:
-            assert result.returncode > 0 and result.stderr.strip() and not result.stdout, result
+            assert result.returncode == 1 and result.stderr.strip() and not result.stdout, result
         else:
             assert result.returncode == 0 and not result.stderr, result
         if unchanged:
             assert snapshot(folder) == before, args
         return result.stdout
 
+    name = "framewake assets glb" if framewake else "glb"
+    usage = f"Usage: {name} check SOURCE.glb | build SOURCE.glb OUTPUT.pack | pack SOURCE.glb"
+    if not framewake:
+        usage += " | SOURCE.glb OUTPUT.pack"
     for flag in ("-h", "--help"):
-        assert run(flag).strip(), flag
+        assert run(flag) == (usage+"\n").encode(), flag
 
     target = folder/"active asset.pack"
     source = folder/"test asset.glb"
@@ -320,7 +331,7 @@ def check(exe, folder):
             assert valid, f"{name}: reference accepted invalid input"
         source.write_bytes(data)
         before = snapshot(folder)
-        result = subprocess.run([exe, "pack", source], cwd=folder, capture_output=True, timeout=10)
+        result = invoke("pack", source)
         assert result.returncode == (0 if valid else 1), (name, result.returncode, result.stderr[:300])
         if result.stdout != expected:
             offset = next((i for i, (a, b) in enumerate(zip(expected, result.stdout)) if a != b),
@@ -343,8 +354,13 @@ def check(exe, folder):
     original = (FIXTURES/"original.glb").read_bytes()
     source.write_bytes(original)
     target.write_bytes(b"previous")
-    assert not run(source, target)
-    assert target.read_bytes() == convert(*chunks(original)) and source.read_bytes() == original
+    if framewake:
+        # A valid file in command position must never activate standalone publication.
+        run(source.name, target, reject=True)
+        run(source.name, "new.pack", reject=True)
+    else:
+        assert not run(source, target)
+        assert target.read_bytes() == convert(*chunks(original)) and source.read_bytes() == original
     assert set(folder.iterdir()) == {source, target}
 
     # Use different bytes so a failed build cannot silently republish the same pack.
@@ -358,7 +374,8 @@ def check(exe, folder):
                  ("check", bad), ("build", bad, target), (bad, target),
                  ("check", missing), ("check", folder), ("build", source, folder),
                  ("build", source, missing/target.name), (source, source/".."/target.name),
-                 ("build", source, source), (source, "")]:
+                 ("build", source, source), (source, ""), ("build", source, ""),
+                 ("build", source, source/".."/target.name)]:
         run(*args, reject=True)
     for suffix in ("/", "/.", "/.."):
         run("check", str(source)+suffix, reject=True)
@@ -381,6 +398,7 @@ def check(exe, folder):
         run("build", source, alias, reject=True)
         link = folder/"link.pack"
         link.symlink_to(target)
+        run("build", source, link, reject=True)
         run(source, link, reject=True)
         dangling = folder/"dangling.pack"
         dangling.symlink_to(missing)
@@ -413,7 +431,11 @@ def check(exe, folder):
 
 
 if __name__ == "__main__":
-    if not __debug__ or len(sys.argv) != 2:
-        sys.exit("Usage: python3 test_importer.py EXECUTABLE (assertions required)")
+    if not __debug__:
+        sys.exit("Assertions required")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--framewake", action="store_true", help="invoke EXECUTABLE assets glb")
+    parser.add_argument("executable", type=Path, metavar="EXECUTABLE")
+    args = parser.parse_args()
     with tempfile.TemporaryDirectory() as tmp:
-        check(Path(sys.argv[1]).resolve(strict=True), Path(tmp).resolve())
+        check(args.executable.resolve(strict=True), Path(tmp).resolve(), args.framewake)
