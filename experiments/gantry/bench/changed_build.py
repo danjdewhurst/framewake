@@ -1,7 +1,9 @@
 """Compare original Gantry observations with a private build of both revisions."""
-from pathlib import Path
+from struct import pack
 import re
 import subprocess
+
+from observed_cli import seal
 
 
 def cli(binary, *args, reject=False):
@@ -13,17 +15,44 @@ def cli(binary, *args, reject=False):
     return result.stdout
 
 
+def replay(new, evidence, original):
+    data = cli(new, "--replay-observations", evidence)
+    if original.startswith(b"GTRY"):
+        # A tape becomes a scene with no edits.
+        original = b"GSCN" + original[4:24] + bytes(4) + original[24:]
+    assert data == seal(original[:8] + pack("<II", 2, 2) + original[16:-4])
+    return data
+
+
 def check(folder, directory, web, revised_web, name, *record):
     old, new = folder / "yardcli", folder / "yardcli-next"
     source = folder / name
-    current = directory / source.name
-    data = cli(new, *record)
-    current.write_bytes(data)
+    current = directory / f"{source.stem}-replayed.gscn"
     original = source.read_bytes()
+    prior = directory / "1.gobs"
+    prior.write_bytes(cli(old, "--observe", source))
+    data = replay(new, prior, original)
+    current.write_bytes(data)
+
+    fresh = cli(new, *record)
     # Only the revision words and trailing CRC may change, including for GSCN edits.
-    assert data[:8] == original[:8] and data[16:-4] == original[16:-4]
+    assert fresh == seal(original[:8] + pack("<II", 2, 2) + original[16:-4])
     cli(new, "--inspect", source, "0", reject=True)
     cli(new, "--observe", source, reject=True)
+
+    if source.suffix == ".gscn":
+        # The held lift stops at 92. Change an unused control and discard
+        # the custom scene before recovering its ordered remove/spawn pair.
+        body = bytearray((folder / "held.gscn").read_bytes()[:-4])
+        body[28 + 1285] ^= 1
+        custom = directory / "custom.gscn"
+        edited = seal(body)
+        custom.write_bytes(edited)
+        saved = directory / "custom.gobs"
+        saved.write_bytes(cli(old, "--observe", custom))
+        custom.unlink()
+        custom.write_bytes(replay(new, saved, edited))
+        cli(new, "--compare-observations", saved, custom)
 
     # This change still reaches the exit, but launches with a new velocity.
     inspection = cli(new, "--inspect", current, "37")
@@ -31,10 +60,11 @@ def check(folder, directory, web, revised_web, name, *record):
     end = int(re.search(rb" at boundary (\d+),", inspection)[1])
     assert end == 1286, inspection
     current_capture = cli(new, "--observe", current)
-    for revision, observed in [(1, cli(old, "--observe", source)), (2, current_capture)]:
-        evidence = directory / f"{revision}.gobs"
+    latest = directory / "2.gobs"
+    latest.write_bytes(current_capture)
+    for revision, evidence in [(1, prior), (2, latest)]:
+        observed = evidence.read_bytes()
         assert observed.startswith(b"GOBS")
-        evidence.write_bytes(observed)
         cli(new, "--compare-observations", evidence, source, reject=True)
         cli(new, "--explain-observations", evidence, source, reject=True)
         lines = cli(new, "--compare-observations", evidence, current).decode().splitlines()
