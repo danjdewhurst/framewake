@@ -58,6 +58,7 @@ pub struct Flight {
     priv plan: Vec<controller3d.Input>
     priv history: framewake.Replay<Command, Mark>
     priv events: Events = Events {}
+    outcome: Status = .Flying
     priv grace: u32
     priv live: Game
     priv scratch: Game
@@ -95,6 +96,7 @@ fn Flight.append(mut r: Flight, input: controller3d.Input, reposition: controlle
     if t != r.end() || t != r.plan.len() || !r.history.can_record(t) || !input.valid() { return false }
     if !r.live.step_with_lift(input, r.grace, reposition) { return false }
     save_step(mut r.history, t, Command { input, reposition }, r.live)
+    r.outcome = r.live.status()
     if r.live.progress.incoming is .Some(row) { r.events.observe(t, row) }
     r.plan.push(input)
     true

@@ -145,6 +145,13 @@ selection. An edit cannot replace a trial. Discard the trial first.
   the edited input. `retry` applies a different grace rule from boundary zero.
   Each can allocate a new flight. Both leave the original paused in place.
   `discard` restores that exact selection and its controls.
+- `compare(revision, .Grace(4))` or
+  `compare(revision, .Lift(261, controller3d.V3 { x: 1800 }))` opens the
+  trial at the current boundary. If the new flight ends earlier, it selects
+  the trial's last boundary. A failed edit or seek leaves the original
+  selected. Use `outcome()` for the last recorded status. At boundary 266
+  the rider is still flying even though the original ends in a fall.
+  A live recording can run out of input while the rider is still flying.
 
 ## Drive a player from a clock
 
@@ -180,7 +187,7 @@ test "ride the lift and step to the edge" {
   Send it on focus loss. `Slow(true)` schedules 15 ticks per second.
   `Clock.advance_hz` keeps the same fractional tick across speed changes.
   The movement rules still use the same fixed step.
-- Pause before `Step`, `Seek`, `Retry`, `Shift` or `Discard`. A step
+- Pause before `Step`, `Seek`, `Retry`, `Shift`, `Compare` or `Discard`. A step
   consumes one recorded input or applies the current live controls.
   Each successful operation starts a fresh timing interval. A rejected
   command leaves the player unchanged. The session revision tracks
