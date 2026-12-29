@@ -106,12 +106,30 @@ def verify(page, path, shots):
     check(266, "Jump missed")
     assert get("world").screenshot() == original
 
-    # Drive the early jump from the live tip. Release Space between ticks.
     click("practice")
     check(240)
     assert get("rate").get_attribute("aria-pressed") == "true"
+    assert page.evaluate("document.activeElement.id") == "world"
+    # With no live input yet, replay the trial from its first tick.
+    click("moreGrace")
+    click("play")
+    check(0)
+    advance(16_000_000_000)
+    check(240)
+    click("discard")
+    check(240)
+    get("practice").focus()
+    press("Tab")
+    assert page.evaluate("document.activeElement.id") == "help"
+    press("Space")
+    assert get("guide").is_visible()
+    press("Escape")
+    assert get("play").get_attribute("aria-label") == "Play"
+
+    # Drive the early jump from the live tip. Release Space between ticks.
     press("q")
     page.keyboard.down("d")
+    assert page.evaluate("document.activeElement.id") == "world"
     advance(400_000_000)
     page.keyboard.down("Space")
     advance(100)

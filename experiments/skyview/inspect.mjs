@@ -225,7 +225,8 @@ export async function startSkyhook({wasm,vert,frag}) {
     }
     function play(wasRunning) {
         if (wasRunning) return pause()
-        if (!s.replay && !s.writable) seek(240)
+        // A practice trial can consist solely of the 240-tick lead-in.
+        if (!s.replay && !s.writable) seek(s.end > 240 ? 240 : 0)
         send(Op.run)
     }
     function select(practice,reset=false) {
@@ -256,11 +257,16 @@ export async function startSkyhook({wasm,vert,frag}) {
         help:()=>{pause(); $("guide").showModal()}
     }
     for (const [id] of markers) actions[id]=()=>seek(Number($(id).dataset.at))
-    for (const [id,action] of Object.entries(actions)) $(id).onclick = ()=>act(action)
+    for (const [id,action] of Object.entries(actions)) $(id).onclick = e=>{
+        act(action)
+        if (e.detail && s.writable && !$("guide").open && !$("confirmReset").open)
+            canvas.focus({preventScroll:true})
+    }
     $("confirmReset").onclose = e=>{
         if (e.target.returnValue !== "reset") return
         e.target.returnValue = ""
         act(()=>select(true,true))
+        canvas.focus({preventScroll:true})
         canvas.scrollIntoView({block:"nearest"})
     }
     $("scrub").oninput = e => {
@@ -304,10 +310,13 @@ export async function startSkyhook({wasm,vert,frag}) {
     window.addEventListener("keydown",e=>{
         if (e.altKey || e.ctrlKey || e.metaKey || $("guide").open || $("confirmReset").open) return
         if (e.target === $("scrub") && ["ArrowLeft","ArrowRight","Home","End"].includes(e.code)) return
-        if (e.code==="Space" && e.target instanceof HTMLButtonElement && !s.writable) return
+        if (e.code==="Space" && e.target instanceof HTMLButtonElement) return
         if (s.writable && movement[e.code]) {
             e.preventDefault()
-            if (!e.repeat) control(e.code,movement[e.code])
+            if (!e.repeat) {
+                canvas.focus({preventScroll:true})
+                control(e.code,movement[e.code])
+            }
             return
         }
         const id = e.key==="?" ? "help" : e.code==="KeyV" ? (follow ? "wide":"follow") : keys[e.code]
