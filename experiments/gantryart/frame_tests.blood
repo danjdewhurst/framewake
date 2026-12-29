@@ -65,6 +65,27 @@ test "translation cannot change which insets fit at an exact width" {
     }
 }
 
+test "an inset appears only above its exact grid width" {
+    let state = [0i32;24]
+    let tiles = [0i32;207]
+    let out = Vec.filled(WORDS,0.0f32)
+    let camera = [0.28f32,0.4,7.5,1.6]
+    tiles[0] = 1
+    tiles[4] = -18000
+    tiles[6] = 144000
+    for vent in [false,true] {
+        tiles[1] = if vent { 3 } else { 0 }
+        let cutoff = if vent { 8640i32 } else { 4320i32 }
+        tiles[8] = cutoff-1
+        let below = art_frame(state,tiles,camera,mut out)
+        tiles[8] = cutoff
+        let equal = art_frame(state,tiles,camera,mut out)
+        tiles[8] = cutoff+1
+        let above = art_frame(state,tiles,camera,mut out)
+        assert below > 0 && below == equal && above > equal
+    }
+}
+
 test "reject short slices and invalid projection before writing a frame" {
     let state = [0i32;24]
     let tiles = sample()

@@ -9,6 +9,12 @@ priv fn position(data: [i32], i: u64, origin: [i32]) -> camera3d.Vec3 {
     v(x.to_f64(),y.to_f64(),z.to_f64()).mul(1.0/36000.0)
 }
 
+// Compute the difference on the grid, then divide directly. Multiplying
+// by the rounded reciprocal puts 4320 units just above the 0.12 m inset.
+priv fn extent(lo: i32, hi: i32) -> f64 {
+    (hi.to_i64()-lo.to_i64()).to_f64()/36000.0
+}
+
 pub fn point(data: [i32], i: u64) -> camera3d.Vec3 {
     position(data,i,[0i32;3])
 }
@@ -140,9 +146,8 @@ priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], fo
         let a = position(tiles,j+3,origin)
         let b = position(tiles,j+6,origin)
         let centre = a.add(b).mul(0.5)
-        // Subtract grid coordinates before conversion so moving a tile
-        // cannot change whether a decorative inset fits.
-        let size = position(tiles,j+6,tiles[j+3..j+6])
+        let size = v(extent(tiles[j+3],tiles[j+6]), extent(tiles[j+4],tiles[j+7]),
+                     extent(tiles[j+5],tiles[j+8]))
         let delta = centre.sub(eye)
         let kind = tiles[j+1]
         let index = tiles[j+2]
