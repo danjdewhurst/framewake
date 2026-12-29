@@ -87,6 +87,35 @@ The courier lands at boundary 59 and stays on 90 through 180. The
 original fall still ends the comparison at 98. See the
 [press timing rules](../gantry/headless/README.md#move-a-jump-press).
 
+## Keep the investigation
+
+Use the tools built from source above. Save the original deck, the
+raised deck and the later jump together at boundary 59. Extract the
+landing and check it against the individual recording from the previous
+step.
+
+```sh
+set -C
+./deckcli --study 59 original.pack trial.pack --later > edge.fjmp
+./deckcli --inspect-study edge.fjmp
+./deckcli --extract edge.fjmp later gscn > reopened.gscn
+cmp later.gscn reopened.gscn
+./deckcli --extract edge.fjmp revision gobs > fall.gobs
+./deckcli --extract edge.fjmp original pack > start.pack
+cmp original.pack start.pack
+```
+
+Omit `--later` to keep the deck comparison only. Omit the second
+pack as well for one jump. The terminal uses the default camera and
+sets the timing trial's undo position to the selected boundary. Use
+a position that exists in both comparisons. Each role (`original`,
+`revision` or `later`) can supply a `pack`, `gscn` or `gobs` file.
+The later jump shares the revision pack.
+
+All reads validate the complete [FJMP study](STUDY.md) against a fresh
+replay before returning any part of it. Keep individual GOBS files for
+comparisons across changes to the simulation.
+
 ## Try another deck
 
 Use the [offline converter](../assets3d/README.md) for your local GLB.
@@ -129,3 +158,5 @@ WebAssembly. Each target seeks away and back at all 642 recorded
 boundaries across the four runs and checks the courier, incoming trace
 and every possible collider against sequential playback. It also tries
 to seek beyond each end. The test ABI is absent from the terminal build.
+An independent Python writer checks the complete study bytes, every
+extraction and rejection of changed observations with valid checksums.
