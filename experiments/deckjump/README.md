@@ -107,9 +107,17 @@ cmp original.pack start.pack
 
 Omit `--later` to keep the deck comparison only. Omit the second
 pack as well for one jump. The terminal uses the default camera and
-sets the timing trial's undo position to the selected boundary. Use
-a position that exists in both comparisons. Each role (`original`,
-`revision` or `later`) can supply a `pack`, `gscn` or `gobs` file.
+sets the timing trial's undo position to the selected boundary by
+default. Supply a separate undo position after `--later` if the
+original pair ends sooner. This example selects the landing run's
+last boundary and restores the two falls at 98 on undo.
+
+```sh
+./deckcli --study 180 trial.pack trial.pack --later 98 > tail.fjmp
+```
+
+Each role (`original`, `revision` or `later`) can supply a `pack`,
+`gscn` or `gobs` file.
 The later jump shares the revision pack.
 
 All reads validate the complete [FJMP study](STUDY.md) against a fresh

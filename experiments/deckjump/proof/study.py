@@ -128,6 +128,10 @@ def verify():
 
     # The active timing pair reaches 180. The saved pair only reaches 98.
     short = check(98, trial, trial, later=True)
+    tail = command("--study", "180", trial, trial, "--later", "98")
+    assert tail == encode(short, 3, 180, 98)
+    for undo in ("99", "181", "-1", "abc", ""):
+        command("--study", "180", trial, trial, "--later", undo, reject=True)
     saved = tmp / "tail.fjmp"
     saved.write_bytes(encode(short, 3, 180, 98, 7, (-1, .5, 2)))
     inspect(saved, "timing", 180, 98, 7)
