@@ -19,6 +19,8 @@ export async function startGantry(data) {
     let renderer = rendererFor()
     let live = false, wasLive = false, sample = true, wasSample = true
     let pending = null, inspector = false, lost = false, closed = false
+    let activeHold = null
+    let holdPointer = null, holdSpace = false
     const progress = $("progress")
     let noticeHandle, nextFrame, dirty = true, priorEnd = -1
     const pose = new Float32Array([.28,.4,7.5,1])
@@ -63,6 +65,14 @@ export async function startGantry(data) {
         set("verdict",title)
         set("reason",body)
         $("diagnosis").classList.toggle("miss",v[33]===3)
+        const support = !pending && !lost && !clock.running && !v[27] && course.movingSupport()
+        $("hold").hidden = !support
+        if (support) set("holdText","Hold deck "+support)
+        $("heldDeck").hidden = !activeHold
+        if (activeHold) {
+            set("heldName",deck(activeHold.deck))
+            set("heldAt","Hold at "+activeHold.at)
+        }
         set("rule",v[26])
         $("less").disabled = !!pending || !!v[61] || v[26]===0
         $("more").disabled = !!pending || !!v[61] || v[26]===8
@@ -119,6 +129,10 @@ export async function startGantry(data) {
         set("action",miss ? "Inspect jump" : first ? "Watch replay" : canDrive() ? "Resume" : "Replay")
     }
     function update() {
+        // Release must not target a new selection, even if a seek or
+        // replacement left the same deck under the courier.
+        holdPointer = null
+        holdSpace = false
         app.classList.toggle("trial",!!v[27])
         set("mode",v[62] ? v[27] ? "Scene trial" : "Scene" :
             v[27] ? v[61] ? "Branch" : "Trial" : live ? "Live" : "Original")
@@ -214,7 +228,7 @@ export async function startGantry(data) {
         }
         if (op===Op.edit) {
             if (v[61]) return inform("Keep or discard this branch before editing grace.",true)
-            begin(true)
+            begin("retry")
             prepare(() => course.retry(value))
             return
         }
@@ -240,7 +254,11 @@ export async function startGantry(data) {
             live = op===Op.restart || op===Op.branch
             sample = op===Op.demo
         }
-        if (op===Op.edit) inspector = true
+        if (!v[27]) activeHold = null
+        if (op===Op.edit) {
+            inspector = true
+            activeHold = course.trialHold()
+        }
         if (op===Op.branch || op===Op.restart || op===Op.demo) {
             inspector = false
             resetCamera()
@@ -251,6 +269,15 @@ export async function startGantry(data) {
     function changeRule(delta) {
         const value = v[26]+delta
         if (value>=0 && value<=8) edit(Op.edit,value)
+    }
+    function holdDeck() {
+        if (pending || lost || manual.open) return
+        if (clock.running) return inform("Pause to hold a moving deck.")
+        if (v[27]) return inform("Keep or discard the trial before holding a deck.")
+        const at = v[0], support = course.movingSupport()
+        if (!support) return inform("No moving deck can be held at this boundary.")
+        begin("hold")
+        prepare(() => course.hold(at,support))
     }
     function openInspector() {
         if (pending) return
@@ -281,6 +308,27 @@ export async function startGantry(data) {
     $("keep").onclick = () => edit(Op.keep)
     $("more").onclick = () => changeRule(1)
     $("less").onclick = () => changeRule(-1)
+    const selectionChanged = () => inform("Selection changed. Choose the deck again.")
+    $("hold").onpointerdown = event => { holdPointer = event.pointerId }
+    $("hold").onpointercancel = event => {
+        if (holdPointer === event.pointerId) holdPointer = null
+    }
+    $("hold").onkeydown = event => {
+        if (event.code==="Space" && !event.repeat) holdSpace = true
+    }
+    $("hold").onkeyup = event => {
+        if (event.code!=="Space") return
+        if (!holdSpace) {
+            event.preventDefault()
+            selectionChanged()
+        }
+        holdSpace = false
+    }
+    $("hold").onclick = event => {
+        if (event.detail && event.pointerId !== holdPointer) return selectionChanged()
+        holdPointer = null
+        holdDeck()
+    }
     $("scan").onclick = $("dismiss").onclick = openInspector
     $("boxes").onchange = () => { dirty = true }
     $("help").onclick = () => { pause(); manual.showModal() }
@@ -301,13 +349,13 @@ export async function startGantry(data) {
     }
     // Keep the previous clock paused until Blood publishes a replacement.
     // Each file read owns one ticket. A cancelled read may resolve much later.
-    function begin(retry) {
-        const ticket = {retry, trial:v[27], started:false}
+    function begin(action) {
+        const ticket = {action, trial:v[27], started:false}
         pending = ticket
         app.inert = true
         inform("")
         pause()
-        if (!retry) {
+        if (action==="open") {
             // A file picker can return a slow, remote-backed file. Offer
             // touch cancellation even before there are bytes to replay.
             ticket.timer = setTimeout(() => {
@@ -327,12 +375,15 @@ export async function startGantry(data) {
     function abandon(message, problem) {
         const started = pending.started
         unlock()
-        update()
         if (started) {
             // Do not let a second exception prevent rendering or teardown.
             try { course.cancel() }
-            catch { return inform("Replay interrupted. Save your run and reopen Gantry.",true) }
+            catch {
+                message = "Replay interrupted. Save your run and reopen Gantry."
+                problem = true
+            }
         }
+        update()
         inform(message,problem)
     }
     function cancel() {
@@ -346,12 +397,12 @@ export async function startGantry(data) {
         finish(status)
     }
     function finish(status) {
-        const {retry,trial} = pending
+        const {action,trial} = pending
         if (status>1) {
             const done = status-2
             // Avoid flashing a dialog for short recordings.
             if (done>=1440 || progress.open) {
-                set("job",retry ? "Trying a new rule" : "Opening scene")
+                set("job",action==="hold" ? "Holding deck" : action==="retry" ? "Trying a new rule" : "Opening scene")
                 set("replayed",done+" controls replayed")
                 if (!progress.open) progress.showModal()
             }
@@ -359,9 +410,11 @@ export async function startGantry(data) {
         }
         unlock()
         if (!status) {
-            inform(retry ? "Cannot apply this rule. Current run unchanged." :
+            inform(action==="hold" ? "Cannot hold this deck. Current run unchanged." :
+                action==="retry" ? "Cannot apply this rule. Current run unchanged." :
                 "Invalid or unsupported recording. Current run unchanged.",true)
-        } else if (retry) {
+        } else if (action!=="open") {
+            if (action==="hold") $("inspect").scrollTop = 0
             return applied(Op.edit,trial)
         } else {
             clock.stop()
@@ -381,7 +434,7 @@ export async function startGantry(data) {
         const file = event.target.files[0]
         event.target.value = ""
         if (!file || pending || lost || v[27]) return
-        const ticket = begin(false)
+        const ticket = begin("open")
         if (file.size < 28 || file.size > MAX_BYTES) return finish(0)
         let data
         try { data = await file.arrayBuffer() }
@@ -465,7 +518,7 @@ export async function startGantry(data) {
         KeyP:toggle, KeyL:$("last").onclick, KeyJ:$("jump").onclick, KeyF:$("first").onclick,
         ArrowLeft:$("prev").onclick, ArrowRight:$("next").onclick, Home:()=>seek(0), End:()=>seek(v[24]),
         KeyI:openInspector, KeyC:$("branch").onclick, KeyG:$("demo").onclick, KeyR:$("fresh").onclick,
-        KeyK:$("keep").onclick, Backspace:$("discard").onclick,
+        KeyK:$("keep").onclick, Backspace:$("discard").onclick, KeyH:holdDeck,
         BracketLeft:$("less").onclick, BracketRight:$("more").onclick,
     }
     document.addEventListener("keydown", e => {

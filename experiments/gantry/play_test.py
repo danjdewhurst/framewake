@@ -188,6 +188,58 @@ def scene_playback(page):
         tick.to_have_text(str(boundary))
 
     key("g")
+    seek(12)
+    key("i")
+    expect(q("#hold")).to_have_text("Hold deck 1")
+    q("#hold").hover()
+    page.mouse.down()
+    key("ArrowRight")
+    tick.to_have_text("13")
+    page.mouse.up()
+    expect(q("#notice")).to_contain_text("Selection changed")
+    assert save(page) == fall
+    seek(12)
+    q("#hold").focus()
+    page.keyboard.down("Space")
+    key("ArrowRight")
+    page.keyboard.up("Space")
+    tick.to_have_text("13")
+    expect(q("#keep")).to_be_hidden()
+    assert save(page) == fall
+    seek(12)
+    q("#help").click()
+    key("h")
+    key("Escape")
+    assert save(page) == fall
+    key("h")
+    expect(q("#heldAt")).to_have_text("Hold at 12")
+    expect(q("#heldName")).to_have_text("Deck 1")
+    expect(q("#first")).to_contain_text("13")
+    expect(q("#branch")).to_be_hidden()
+    assert save(page) == held
+    key("f")
+    tick.to_have_text("13")
+    expect(q("#ghost")).to_contain_text("Cyan ghost")
+    page.evaluate("compareOrigins()")
+    key("h")
+    expect(q("#notice")).to_contain_text("Keep or discard")
+    key("j")
+    tick.to_have_text("37")
+    key("]")
+    expect(q("#trialResult")).to_have_text("Delivered · 1286")
+    expect(q("#heldAt")).to_have_text("Hold at 12")
+    expect(q("#first")).to_contain_text("13")
+    assert save(page) == delivered
+    key("Backspace")
+    tick.to_have_text("12")
+    expect(q("#heldDeck")).to_be_hidden()
+    expect(q("#branch")).to_be_visible()
+    assert save(page) == fall
+    q("#hold").press("Space")
+    expect(q("#keep")).to_be_visible()
+    key("k")
+    expect(q("#heldDeck")).to_be_hidden()
+    assert save(page) == held
     upload(page, held)
     expect(q("#mode")).to_have_text("Scene")
     expect(q("#inspect")).to_be_visible()
@@ -195,8 +247,11 @@ def scene_playback(page):
     expect(q("#branch")).to_be_hidden()
     expect(q("#baseResult")).to_have_text("Fell · 92")
     seek(12)
+    expect(q("#hold")).to_be_hidden()  # An edit already targets this input.
     key("ArrowRight")
     tick.to_have_text("13")
+    key("h")
+    expect(q("#notice")).to_contain_text("No moving deck")
     expect(q("#support")).to_have_text("Deck 1 → Deck 1")
     key("c")
     assert save(page) == held
@@ -205,6 +260,7 @@ def scene_playback(page):
     expect(q("#verdict")).to_have_text("Jump rejected")
     q("#more").click()
     expect(q("#trialResult")).to_have_text("Delivered · 1286")
+    expect(q("#heldDeck")).to_be_hidden()
     expect(q("#verdict")).to_have_text("Jump accepted")
     tick.to_have_text("37")
     page.mouse.move(12, 10)
@@ -292,7 +348,7 @@ def scene_progress(browser):
             const api = built.instance.exports
             if (!api.yard_prepare) return built
             const exports = {...api}
-            for (const name of ["yard_prepare","yard_retry","yard_pump","yard_cancel"]) {
+            for (const name of ["yard_prepare","yard_hold","yard_retry","yard_pump","yard_cancel"]) {
                 exports[name] = (...args) => {
                     const result = api[name](...args)
                     if (window.faults?.[0] === name) throw Error(faults.shift())
@@ -325,6 +381,34 @@ def scene_progress(browser):
         expect(q("#load")).to_be_enabled()
         expect(q("#tick")).to_have_text("37" if cancel else "0")
         assert save(page) == (fall if cancel else long_run)
+    q("#play").tap()
+    page.keyboard.press("h")
+    expect(q("#notice")).to_contain_text("Pause to hold")
+    q("#play").tap()
+    q("#hold").tap()
+    page.evaluate("() => { step(); step(); step() }")
+    expect(q("#job")).to_have_text("Holding deck")
+    expect(q("#replayed")).to_have_text("1440 controls replayed")
+    page.keyboard.press("h")
+    q("#cancelLoad").tap()
+    expect(q("#heldDeck")).to_be_hidden()
+    expect(q("#hold")).to_be_visible()
+    assert save(page) == long_run
+    # A touch on the new selection must not rearm an old mouse click.
+    session = page.context.new_cdp_session(page)
+    q("#hold").hover()
+    page.mouse.down()
+    page.keyboard.press("ArrowRight")
+    box = q("#hold").bounding_box()
+    finger = {"id":1, "x":box["x"]+box["width"]/2, "y":box["y"]+box["height"]/2}
+    session.send("Input.dispatchTouchEvent", {"type":"touchStart", "touchPoints":[finger]})
+    page.mouse.up()
+    session.send("Input.dispatchTouchEvent", {"type":"touchCancel", "touchPoints":[]})
+    session.detach()
+    expect(q("#notice")).to_contain_text("Selection changed")
+    expect(q("#tick")).to_have_text("1")
+    assert save(page) == long_run
+    page.keyboard.press("Home")
     q("#more").tap()
     page.evaluate("() => { step(); step(); step() }")
     expect(q("#job")).to_have_text("Trying a new rule")
@@ -353,10 +437,12 @@ def scene_progress(browser):
     assert save(page) == long_run
     # Interrupt a real candidate after setup, then after one update.
     # Cancelling the last attempt also throws after it drops the candidate.
-    for fault in ("yard_prepare", "yard_retry", "yard_pump"):
+    for fault in ("yard_prepare", "yard_hold", "yard_retry", "yard_pump"):
         page.evaluate("method => window.faults = method === 'yard_pump' ? [method,'yard_cancel'] : [method]", fault)
         if fault == "yard_prepare":
             upload(page, held)
+        elif fault == "yard_hold":
+            q("#hold").tap()
         else:
             q("#more").tap()
         if fault == "yard_pump":
@@ -383,6 +469,19 @@ def scene_touch(page):
         return document.elementFromPoint(r.x + r.width/2, r.y + r.height/2) === button
     }""")
     held = (root / "held.gscn").read_bytes()
+    q("#seek").evaluate("el => { el.value = 12; el.dispatchEvent(new Event('input')) }")
+    q("#scan").tap()
+    fits(page)
+    expect(q("#hold")).to_be_in_viewport(ratio=1)
+    q("#hold").tap()
+    expect(q("#heldAt")).to_have_text("Hold at 12")
+    fits(page)
+    q("#first").tap()
+    expect(q("#tick")).to_have_text("13")
+    assert save(page) == held
+    q("#discard").tap()
+    expect(q("#tick")).to_have_text("12")
+    assert save(page) == fall
     upload(page, held)
     fits(page)
     assert q("#bodies").bounding_box()["x"] + q("#bodies").bounding_box()["width"] < q("#reset").bounding_box()["x"]

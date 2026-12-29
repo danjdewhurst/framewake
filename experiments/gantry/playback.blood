@@ -16,17 +16,23 @@ priv fn Pose.matches(p: Pose, s: Sim) -> bool {
     p.actor == s.actor && p.cells == s.cells && p.status == s.status
 }
 
+// Only a hold made in this trial gets an inspector label. An imported or
+// kept recipe can contain earlier holds that belong to the source.
+@derive(Copy, Eq)
+enum SceneAction { Open, Retry, Hold(u32, u32) }
+
 struct Playback {
     run: SceneRun
     track: Vec<Pose>
     markers: JumpMarkers
+    action: SceneAction
 }
 
 struct Opening {
     build: SceneBuild
     track: Vec<Pose>
     markers: JumpMarkers = JumpMarkers {}
-    retry: bool
+    action: SceneAction
     scripted: Sim = start()
     change: Option<u64> = .None
 }
@@ -37,9 +43,9 @@ fn Desk.script_source(d: Desk) -> bool {
     d.scenes.len() == 0 || (d.trial && d.scenes.len() == 1)
 }
 
-fn Desk.queue(mut d: Desk, move build: SceneBuild, retry: bool) -> i32 {
+fn Desk.queue(mut d: Desk, move build: SceneBuild, action: SceneAction) -> i32 {
     let track: Vec<Pose> = Vec.with_capacity(build.length()+1)
-    d.pending = .Some(Box.new(Opening { build: move build, track: move track, retry }))
+    d.pending = .Some(Box.new(Opening { build: move build, track: move track, action }))
     2
 }
 
@@ -55,7 +61,7 @@ pub fn prepare(id: u64, data: [u8]) -> i32 {
     if d.trial || d.pending is .Some(_) { return 0 }
     let .Some(build) = SceneBuild.decode(data, mut d.ids) else { return 0 }
     if !drawable(build.recipe) { return 0 }
-    d.queue(move build, false)
+    d.queue(move build, .Open)
 }
 
 @export("yard_retry")
@@ -66,8 +72,10 @@ pub fn retry(id: u64, grace: u32) -> i32 {
     if d.scenes.len() == 0 { return if d.edit(5, grace) { 1 } else { 0 } }
     // Reuse every edit in the visible recipe, including a new hold.
     // The comparison still uses the unchanged original.
-    let .Some(build) = d.scenes[d.scenes.len()-1].run.prepare_retry(grace, mut d.ids) else { return 0 }
-    d.queue(move build, true)
+    let index = d.scenes.len()-1
+    let action = if d.trial { d.scenes[index].action } else { SceneAction.Retry }
+    let .Some(build) = d.scenes[index].run.prepare_retry(grace, mut d.ids) else { return 0 }
+    d.queue(move build, action)
 }
 
 @export("yard_moving_support")
@@ -97,7 +105,20 @@ pub fn hold(id: u64, at: u32, deck: u32) -> i32 {
     let .Some(recipe) = candidate else { return 0 }
     if !drawable(recipe) { return 0 }
     let .Some(build) = SceneBuild.begin(move recipe, mut d.ids) else { return 0 }
-    d.queue(move build, true)
+    d.queue(move build, .Hold(at, deck))
+}
+
+@export("yard_trial_hold")
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn trial_hold(id: u64, mut out: [u32]) -> i32 {
+    if out.len() != 2 { return 0 }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    if !d.trial || d.scenes.len() == 0 { return 0 }
+    let .Hold(at, deck) = d.scenes[d.scenes.len()-1].action else { return 0 }
+    out[0] = at
+    out[1] = deck
+    1
 }
 
 priv fn stage_floor(stage: Stage) -> Option<u32> {
@@ -109,7 +130,7 @@ priv fn stage_floor(stage: Stage) -> Option<u32> {
 // A script already owns a seekable replay. Compare its inputs in lockstep
 // until the first difference without moving its cursor during preparation.
 priv fn Opening.compare_step(mut p: Opening, d: Desk, t: u64) -> bool {
-    if !p.retry || p.change is .Some(_) { return true }
+    if p.action == .Open || p.change is .Some(_) { return true }
     if d.script_source() {
         if t <= d.active.end() {
             let .Some(bits) = d.active.control(t-1) else { return false }
@@ -157,11 +178,12 @@ fn Desk.publish(mut d: Desk, move p: Opening) -> bool {
     last.floor = floor
     p.track.push(move last)
     let at = if d.scenes.len() == 0 { d.active.actor().tick } else { d.scenes[d.scenes.len()-1].run.actor().tick }
-    let cursor = if p.retry { std.num.min(at, run.end()) } else { 0u64 }
+    let trial = p.action != .Open
+    let cursor = if trial { std.num.min(at, run.end()) } else { 0u64 }
     // Finish both seeks before replacing any history. A suspended or
     // rejected edit leaves the selection, stage and source bytes intact.
     if !run.seek(cursor, mut d.ids) { return false }
-    if p.retry {
+    if trial {
         let end = if d.script_source() { d.active.end() } else { d.scenes[0].run.end() }
         if p.change is .None && run.end() < end { p.change = .Some(run.end()+1) }
         if d.script_source() {
@@ -170,8 +192,8 @@ fn Desk.publish(mut d: Desk, move p: Opening) -> bool {
             d.scenes.clear()
         } else { d.scenes.truncate(1) }
     } else { d.scenes.clear() }
-    d.scenes.push(Playback { run: move run, track: move p.track, markers: move p.markers })
-    d.trial = p.retry
+    d.scenes.push(Playback { run: move run, track: move p.track, markers: move p.markers, action: p.action })
+    d.trial = trial
     d.change = p.change
     true
 }

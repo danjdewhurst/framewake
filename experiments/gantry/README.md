@@ -21,7 +21,7 @@ server or rigid-body solver.
 ## Build and run
 
 To investigate a jump in a terminal, use the
-[Linux CLI preview](https://github.com/danjdewhurst/framewake/releases/tag/gantry-cli-v0.1.0)
+[Linux CLI preview](https://github.com/danjdewhurst/framewake/releases/tag/gantry-cli-v0.2.0)
 or the [headless build](headless/README.md). Both skip SDL, OpenGL
 and WebAssembly.
 
@@ -90,10 +90,34 @@ the panel requires external equipment.
 Each tick has one input. Both [the fall](samples/fall.gtry) and
 [the winning trial](samples/win.gtry) store the same 1,286 controls.
 The original demo contains a preplanned route beyond the fall. A live
-run ends at failure and cannot supply those later inputs. A new grace
-edit always starts from the retained original. The first-change marker
+run ends at failure and cannot supply those later inputs. A grace edit
+reuses the controls and any deck hold in the trial. The first-change marker
 compares simulation states, including counters, and can also identify a
 boundary reached on one side only. See [recording semantics](TAPE.md).
+
+## Stop the lift in the inspector
+
+1. Start from the three-tick demo without an active trial. Pause at
+   boundary 12. Press **I** to inspect it.
+2. Choose **Hold deck 1** on the web or press **H** in either player.
+   The trial stops the lift at its current height before input 12.
+   Save now to get the same [scene](samples/held.gscn) as the terminal edit.
+3. Press **F**. At boundary 13 the original courier has moved down
+   with the lift. The trial courier is still at the old height.
+   Stopping the lift delays the fall from 91 to 92.
+4. Press **J**, then **]**. This keeps the lift stopped and lets the
+   courier deliver all five cells. The first change remains at 13
+   because the comparison still uses the original moving lift.
+5. **Discard** undoes both changes and restores the demo at 12.
+   **Keep trial** replaces the demo with a scene. Save the original
+   separately if you need to return to it after keeping the trial.
+
+[Phone controls](samples/hold-phone.png) · [Linux controls](samples/hold-linux.png) ·
+[The first change](samples/hold-trial.png)
+
+Hold needs a moving deck under the courier and a recorded input to
+replay. A scheduled edit to that deck at the same input blocks the hold.
+You can also start from a [compatible scene](SCENE.md#player-session).
 
 ## Inspect a stopped lift
 
@@ -116,7 +140,7 @@ The ghost ends at 92. The trial delivers all five cells at 1,286.
 
 The players can open, retry and save [scene recordings](SCENE.md#player-session)
 with removed bodies or stopped moving decks. Use **Esc** or the web
-**Cancel** button to abandon a long load or retry. The previous run
+**Cancel** button to abandon a long load, hold or retry. The previous run
 stays paused. **Take control** requires a scripted GTRY recording.
 Use **New run** to start on the standard course.
 

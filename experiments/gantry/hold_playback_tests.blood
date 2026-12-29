@@ -44,6 +44,27 @@ test "a hold keeps the scripted source and survives retries past its end" {
     expect_saved(id, 0, tape)
 }
 
+test "the hold label describes only the published interactive trial" {
+    let id = create()
+    let pair = [99u32; 2]
+    assert command(id, 1, 12) == 1 && hold(id, 12, 1) == 2
+    assert pump(id, 13) == 15 && trial_hold(id, mut pair) == 0 && pair == [99u32; 2]
+    assert pump(id, 100) == 1
+    let wrong = [88u32; 3]
+    assert trial_hold(id, mut wrong) == 0 && trial_hold(id, mut wrong[..1]) == 0
+    assert wrong == [88u32; 3] && trial_hold(id, mut pair) == 1 && pair == [12u32, 1]
+    assert command(id, 1, 0) == 1 && retry(id, 4) == 2 && pump(id, 480) == 482
+    assert trial_hold(id, mut pair) == 1 && cancel(id) == 1 && trial_hold(id, mut pair) == 1
+    assert retry(id, 4) == 2 && pump(id, 1286) == 1
+    assert trial_hold(id, mut pair) == 1 && pair == [12u32, 1]
+    assert command(id, 8, 0) == 1 && trial_hold(id, mut pair) == 0
+    assert retry(id, 3) == 2 && pump(id, 1286) == 1 && trial_hold(id, mut pair) == 0
+    assert command(id, 6, 0) == 1 && prepare(id, lift_bytes(3)) == 2 && pump(id, 1286) == 1
+    assert trial_hold(id, mut pair) == 0
+    release(id)
+    assert trial_hold(id, mut pair) == 0 && pair == [12u32, 1]
+}
+
 test "ghost support belongs to the original even immediately before its scheduled removal" {
     let id = create()
     defer release(id)
@@ -95,6 +116,8 @@ test "a rejected grace retry leaves the held trial and its source intact" {
     let .Some(trial) = held.encode() else { assert false }
     // The shorter grace rule ends at 92 and strands the edit at 120.
     assert retry(id, 3) == 2 && pump(id, 91) == 93 && pump(id, 1) == 0
+    let pair = [0u32; 2]
+    assert trial_hold(id, mut pair) == 1 && pair == [12u32, 1]
     assert inspect_desk(id, mut tiles) == selected && tiles == layout && cancel(id) == 0
     expect_saved(id, 0, trial)
     expect_saved(id, 1, source)

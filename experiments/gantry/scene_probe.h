@@ -1,13 +1,47 @@
+// Start on the unedited demo. The short hold can finish in one update,
+// so cancel once before pumping and once during the longer grace retry.
+static int hold_probe(const char *prefix, uint8_t *recorded) {
+    uint32_t hold[2];
+    int32_t paused[64], layout_before[207];
+    CHECK(press(I) && change(SEEK,12) && yard_moving_support(yard)==1);
+    memcpy(paused,v,sizeof paused);
+    memcpy(layout_before,tiles,sizeof layout_before);
+    CHECK(capture(prefix,"hold-ready") && press(P) && press(H) && playing && !building);
+    CHECK(press(P) && press(H) && building==HOLDING && !completed);
+    CHECK(press(ESC) && !building && !quit && view() && !memcmp(paused,v,sizeof paused));
+    CHECK(press(H) && building==HOLDING && update() && !building);
+    CHECK(v[27] && v[62] && v[0]==12 && v[28]==13 && v[24]==92);
+    CHECK(yard_trial_hold(yard,hold,2) && hold[0]==12 && hold[1]==1);
+    int size=yard_save(yard,0,recorded,MAX_FILE);
+    CHECK(size>0 && size<=MAX_FILE);
+    CHECK(press(LEFT) && press(H) && !building && press(F) && v[0]==13);
+    CHECK(!tiles[1] && tiles[7]==-3600 && v[10] && v[5]!=v[12] && capture(prefix,"hold-trial"));
+    CHECK(press(RBRACKET) && update() && building==RETRYING && completed==480);
+    CHECK(yard_trial_hold(yard,hold,2) && hold[0]==12 && hold[1]==1);
+    CHECK(press(ESC) && !building && view() && v[26]==3 && v[0]==13 && v[27]);
+    CHECK(press(RBRACKET) && update() && update() && update() && !building);
+    CHECK(v[26]==4 && v[28]==13 && v[24]==1286 && yard_trial_hold(yard,hold,2));
+    CHECK(hold[0]==12 && hold[1]==1 && capture(prefix,"hold-grace"));
+    CHECK(press(BACKSPACE) && !memcmp(paused,v,sizeof paused) && !memcmp(layout_before,tiles,sizeof tiles));
+    CHECK(!yard_trial_hold(yard,hold,2) && press(I) && !inspect);
+    return size;
+}
+
 // Fixture: yardcli --record-scene 12 3. Exercise the real event and update
 // paths so a synchronous rebuild or a second pump in one frame fails here.
 static int scene_probe(const char *prefix) {
+    uint8_t recorded[MAX_FILE], imported[MAX_FILE];
+    int size=hold_probe(prefix,recorded);
+    CHECK(size>0);
     CHECK(open_path && save_path && destination()==save_path);
     CHECK(replacement(STARTUP,load(open_path)) && building==STARTUP);
     CHECK(!v[62] && update() && !building && v[62] && v[63]==23);
     CHECK(!v[0] && v[24]==92 && v[25]==1286 && v[26]==3);
+    CHECK(yard_save(yard,0,imported,sizeof imported)==size && !memcmp(imported,recorded,size));
     CHECK(press(I) && change(SEEK,12) && tiles[1]==1 && tiles[7]==-3600);
     CHECK(press(RIGHT) && v[0]==13 && tiles[1]==0 && tiles[7]==-3600);
     CHECK(v[15]==1 && v[5]==-3600 && capture(prefix,"held"));
+    CHECK(press(H) && !building && !v[27] && v[0]==13);
     CHECK(press(C) && press(SPACE) && !live && !playing && !jumps && !v[61]);
     CHECK(press(J) && v[0]==37 && v[33]==3);
     int32_t miss[64], before[207];
@@ -36,6 +70,7 @@ static int scene_probe(const char *prefix) {
     CHECK(press(RBRACKET) && update() && update() && update() && press(K));
     CHECK(!v[27] && v[0]==37 && v[26]==4 && press(F5) && open_path==save_path);
     CHECK(!save(save_path) && press(R) && !v[62] && press(SPACE) && jumps==1);
+    CHECK(press(P) && press(H) && !building && live && jumps==1 && press(P));
     debt=600;
     open_path="";
     int budget=8;
@@ -49,6 +84,16 @@ static int scene_probe(const char *prefix) {
     CHECK(!debt && !live && v[62] && v[26]==4 && !v[0] && press(END) && v[0]==1286 && v[2]==3);
     SDL_SetWindowSize(window,920,560);
     CHECK(capture(prefix,"small") && width==920 && height==560);
+    // A winning demo takes three updates. Cancel a partially replayed
+    // hold, then keep it and verify the recording can replace it again.
+    CHECK(press(G) && press(RBRACKET) && press(K) && change(SEEK,12));
+    CHECK(press(H) && update() && building==HOLDING && completed==480 && !v[62]);
+    CHECK(capture(prefix,"hold-progress") && press(ESC) && !building && !quit && view());
+    CHECK(v[0]==12 && !v[27] && !v[62] && yard_moving_support(yard)==1);
+    CHECK(press(H) && update() && update() && update() && !building && v[27]);
+    CHECK(press(F9) && !building && v[27] && press(K) && !v[27] && v[62]);
+    CHECK(press(F9) && building==OPENING && update() && update() && update() && !building);
+    CHECK(!v[0] && v[62] && v[26]==4);
     CHECK(press(R) && !v[62] && live && playing && step() && v[0]==1);
     puts("Held lift, cancellation, grace trial, ghost, discard, keep and reopen passed");
     return 1;

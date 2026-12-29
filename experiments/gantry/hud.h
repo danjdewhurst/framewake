@@ -113,7 +113,7 @@ static Layout layout(int width, int height) {
 static const char *const result[] = {"PLAYABLE","FELL","VENT HIT","DELIVERED"};
 static const char *const jump[] = {"NONE","LAUNCHED","BUFFER USED","REJECTED"};
 
-static void inspector(int x, int y, const int *v) {
+static void inspector(int x, int y, const int *v, int can_hold) {
     rect(x,y,172,181,NAVY);
     rect(x,y,2,181,TEAL);
     x+=9;
@@ -133,6 +133,10 @@ static void inspector(int x, int y, const int *v) {
     } else {
         label(x,y+16,SOFT,"SUPPORT NOW %02d",v[15]);
         label(x,y+36,SOFT,"SPAWN / NO INPUT YET");
+    }
+    if (can_hold) {
+        rect(x+113,y+14,41,11,LEMON);
+        label(x+116,y+16,DARK,"H HOLD");
     }
     y+=5;
     rect(x,y+63,154,1,LINE);
@@ -189,7 +193,8 @@ static void transport(Layout s, const int *v, int playing, const char *job, int 
 }
 
 static int hud(int width, int height, const int *v, int playing, int live,
-               int inspect, const char *notice, const char *job, int completed) {
+               int inspect, const char *notice, const char *job, int completed,
+               int can_hold, const uint32_t *hold) {
     Layout s=layout(width,height);
     used=0;
     rect(10,10,205,25,NAVY);
@@ -212,10 +217,15 @@ static int hud(int width, int height, const int *v, int playing, int live,
     rect(10,39,205,18,NAVY);
     label(17,45,LEMON,"GRACE %d",v[26]);
     label(72,45,IVORY,job?"PLEASE WAIT":v[61]?"MANUAL TRIAL":"[ ] TRY A NEW RULE");
-    if (inspect) inspector(s.w-182,39,v);
+    if (inspect) inspector(s.w-182,39,v,can_hold);
+    if (hold) {
+        rect(10,61,205,19,NAVY);
+        label(17,67,LEMON,"DECK %02u HELD / BOUNDARY %05u",hold[1],hold[0]);
+    }
     if (notice) {
-        rect(10,61,205,19,DARK);
-        label(17,67,LEMON,"%s",notice);
+        int y=hold?84:61;
+        rect(10,y,205,19,DARK);
+        label(17,y+6,LEMON,"%s",notice);
     }
     if (v[62]) {
         rect(10,s.base-28,145,18,NAVY);

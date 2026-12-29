@@ -96,7 +96,8 @@ fork. Use a fresh run number on restore. Keep visual parenting outside
 collision. [Gantry's editable stage](gantry/stage.blood) now uses live
 scene handles and resolves contacts by collision ID. Try the
 [headless lift comparison](gantry/headless/README.md#hold-the-lift).
-Both players can [inspect removed bodies and stopped decks](gantry/README.md#inspect-a-stopped-lift).
+Both players can [stop a moving deck in a paused trial](gantry/README.md#stop-the-lift-in-the-inspector)
+and [inspect a scene with removed bodies](gantry/README.md#inspect-a-stopped-lift).
 Keep 3D storage separate.
 Defer a shared component registry or 2D handle migration.
 
