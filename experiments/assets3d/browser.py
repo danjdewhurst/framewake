@@ -1,4 +1,4 @@
-"""Compare both Wasm images to native framebuffers. No requests except the HTML."""
+"""Compare Wasm images to native framebuffers. No requests except the HTML."""
 import base64
 from pathlib import Path
 import sys
@@ -8,13 +8,26 @@ from playwright.sync_api import sync_playwright
 from host import WORDS, c, load, pack, render, replace
 from verify import check_reimport, identity_edits
 
+
+def read_rgba(page, *, canvas):
+    encoded = page.evaluate("""canvas => {
+        const rgba = canvas ? context.getImageData(0,0,640,448).data
+                            : new Uint8Array(api.memory.buffer,image,count*4)
+        let raw = ''
+        for (let i=0;i<rgba.length;i+=8192) raw+=String.fromCharCode(...rgba.subarray(i,i+8192))
+        return btoa(raw)
+    }""", canvas)
+    return base64.b64decode(encoded)
+
+
 out = Path(sys.argv[1]).resolve()
 lib = load(out)
 live = (c.c_int32*WORDS)()
 expected = []
 original, visual, trial = [pack(out/(name+".pack")) for name in ("original", "visual", "trial")]
 edits = identity_edits(out)
-native = check_reimport(lib, original, visual, trial, edits)
+beacon = pack(out/"beacon.pack")
+native, beacon_image = check_reimport(lib, original, visual, trial, edits, beacon)
 for candidate in (original, visual):
     replace(lib, live, candidate)
     expected.append(render(lib, live))
@@ -41,16 +54,10 @@ with sync_playwright() as playwright:
         assert page.locator("output").inner_text() == ("Revised" if index%2 else "Original")+" pointer"
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert page.evaluate("document.documentElement.scrollHeight <= innerHeight")
-        actual = page.evaluate("""() => {
-          const rgba = context.getImageData(0,0,640,448).data
-          let raw = ''
-          for (let i=0;i<rgba.length;i+=8192) raw+=String.fromCharCode(...rgba.subarray(i,i+8192))
-          return btoa(raw)
-        }""")
-        assert base64.b64decode(actual) == expected[index%2], action
+        assert read_rgba(page, canvas=True) == expected[index%2], action
         if index in (0, 3):
             page.screenshot(path=out / ("chrome.png" if index == 0 else "mobile.png"))
-    fixtures = dict(original=original, visual=visual, trial=trial, **edits)
+    fixtures = dict(original=original, visual=visual, trial=trial, beacon=beacon, **edits)
     encoded = {name: base64.b64encode(data).decode() for name, data in fixtures.items()}
     actual = page.evaluate("""({encoded, size}) => {
         const words = (p,n) => new Int32Array(api.memory.buffer,p,n)
@@ -63,7 +70,7 @@ with sync_playwright() as playwright:
             new Uint8Array(api.memory.buffer,ptr,data.length).set(data)
             inputs[name] = [ptr,data.length/4]
         }
-        const {original,visual,trial} = inputs
+        const {original,visual,trial,beacon} = inputs
         check(equal(words(...packs[0]),words(...original)), "embedded original")
         check(equal(words(...packs[1]),words(...visual)), "embedded visual")
         const current = allocate(4*size), fresh = allocate(4*size)
@@ -83,6 +90,7 @@ with sync_playwright() as playwright:
         reject(original,13,"dirty tail with zero header")
         words(current,size).fill(0)
         accept(current,original)
+        reject(beacon,5,"unrelated beacon scene")
         words(current,size).fill(123,original[1])
         words(current,size)[original[1]-1] = -1
         reject(visual,13,"invalid live index")
@@ -118,11 +126,16 @@ with sync_playwright() as playwright:
         accept(fresh,trial)
         const approved = run(fresh)
         check(equal(words(current,size),before) && equal(words(...original),saved), "trial isolation")
-        return [baseline,revised,approved]
+        const beaconLive = allocate(4*size)
+        words(beaconLive,size).fill(0)
+        accept(beaconLive,beacon)
+        check(api.asset_view(beaconLive,beacon[1],image,count,depth,count), "beacon view")
+        return [baseline,revised,approved,run(beaconLive)]
     }""", {"encoded": encoded, "size": WORDS})
-    for name, wasm, reference in zip(("original","visual","trial"), actual, native, strict=True):
+    assert read_rgba(page, canvas=False) == beacon_image, "beacon"
+    for name, wasm, reference in zip(("original","visual","trial","beacon"), actual, native, strict=True):
         for tick, (got, want) in enumerate(zip(wasm, reference, strict=True), 1):
             assert got == want, (name, tick, got, want)
     assert not errors and requests == [url], (errors, requests)
     browser.close()
-print("Four offline canvas readbacks and all 600 ticks of each run match native")
+print("Four offline canvas readbacks, the beacon framebuffer and all 600 ticks of each run match native")

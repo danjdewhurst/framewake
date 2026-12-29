@@ -20,6 +20,31 @@ def by_id(doc):
     return {node["extras"]["fw_id"]: i for i, node in enumerate(doc["nodes"])}
 
 
+def draws_by_id(scene):
+    return {scene[i]: scene[i+1:i+14] for i in range(1035, 1035+14*scene[9], 14)}
+
+
+def check_beacon_export(out, beacon):
+    doc, binary = chunks((out/"beacon.glb").read_bytes())
+    assert not {"images", "textures", "samplers"}.intersection(doc)
+    for mesh in doc["meshes"]:
+        for primitive in mesh["primitives"]:
+            assert set(primitive["attributes"]) == {"POSITION", "NORMAL"}
+    assert convert(doc, binary) == bytes(beacon)
+    assert beacon[2:11] == [190, -126000, -20160, -90000, 126000, 0, 90000, 17, 11]
+    draws = draws_by_id(beacon)
+    assert draws[116][4::4] == [-14500,37800,-1500]
+    # Both guides and all four arrow arms share the same untextured mesh.
+    assert len({draws[i][0] for i in range(120, 126)}) == 1
+    assert draws[122][1:] == [5000,0,1992,10000, 0,400,0,200, -8660,0,1150,3800]
+    assert draws[123][1:] == [5000,0,-1992,10000, 0,400,0,200, 8660,0,1150,-3800]
+    for offset in {draw[0] for draw in draws.values()}:
+        assert beacon[offset+3] == 0
+        for vertex in range(beacon[offset]):
+            uv = offset+4+8*vertex+6
+            assert beacon[uv:uv+2] == [0, 0]
+
+
 def check_export(out, original, visual, trial):
     raw = (out/"original.glb").read_bytes()
     doc, binary = chunks(raw)
@@ -31,7 +56,7 @@ def check_export(out, original, visual, trial):
     assert trial[4] == -9000 and trial[7] == 9000
 
     # Blender (x,y,z) -> (x,z,-y). The pivot rotates both instances by 90 degrees.
-    draws = {original[i]: original[i+1:i+14] for i in range(1035, 1133, 14)}
+    draws = draws_by_id(original)
     assert list(draws) == [10, 21, 22, 31, 32, 33, 40]
     assert draws[10][1:] == [80000,0,0,0, 0,4000,0,-2000, 0,0,60000,0]
     assert draws[21][0] == draws[22][0]
@@ -244,13 +269,17 @@ def rejected(lib, live, candidate, code, case):
     assert not lib.blood_last_trap_code() and bytes(live) == before, case
 
 
-def check_reimport(lib, original, visual, trial, edits):
+def check_reimport(lib, original, visual, trial, edits, beacon):
     original_bytes = bytes(original)
     live = (c.c_int32*WORDS)()
     live[-1] = 123
     rejected(lib, live, original, 13, "dirty tail with zero header")
     live[-1] = 0
     replace(lib, live, original)
+    rejected(lib, live, beacon, 5, "unrelated beacon scene")
+    beacon_live = (c.c_int32*WORDS)()
+    replace(lib, beacon_live, beacon)
+    beacon_image = render(lib, beacon_live)
     live[len(original):] = [123]*(WORDS-len(original))
     live[len(original)-1] = -1
     rejected(lib, live, visual, 13, "invalid live index")
@@ -269,13 +298,16 @@ def check_reimport(lib, original, visual, trial, edits):
         rejected(lib, live, bad, code, i)
     first = render(lib, live)
 
-    def rgb(x, y):
+    def rgb(image, x, y):
         start = (640*y+x)*4
-        return first[start:start+3].hex()
+        return image[start:start+3].hex()
 
-    assert rgb(187,106) == "b09cfa" and rgb(430,354) == "ec6351"
+    assert rgb(first,187,106) == "b09cfa" and rgb(first,430,354) == "ec6351"
+    assert rgb(beacon_image,240,60) == "dc462e"  # roof
+    assert rgb(beacon_image,240,80) == "a38d31"  # lamp
+    assert rgb(beacon_image,380,240) == "76f1df"  # arrow
 
-    def run(scene, landing, top, swap=False):
+    def run(scene, landing, top, *, support=90, swap=False):
         state = (c.c_int32*4)(0,36000,0,0)
         history = []
         for tick in range(1,601):
@@ -283,7 +315,7 @@ def check_reimport(lib, original, visual, trial, edits):
                 replace(lib, scene, visual)
                 assert first != render(lib, scene)
             assert lib.asset_step(scene, scene[1], state, 4)
-            expected = ([tick,36000-50*tick*(tick+1),-100*tick,0] if tick < landing else [tick,top,0,90])
+            expected = ([tick,36000-50*tick*(tick+1),-100*tick,0] if tick < landing else [tick,top,0,support])
             assert state[:] == expected, tick
             history.append(state[:])
         return history
@@ -301,13 +333,16 @@ def check_reimport(lib, original, visual, trial, edits):
     assert fresh[:len(trial)] == trial[:]
     approved = run(fresh, 23, 9000)
     assert approved != baseline
+    landed = run(beacon_live, 27, 0, support=190)
     assert bytes(original) == original_bytes and bytes(live) == before
-    return [baseline, revised, approved]
+    return [baseline, revised, approved, landed], beacon_image
 
 
 if __name__ == "__main__":
     out = Path(sys.argv[1])
     original, visual, trial = [pack(out/(name+".pack")) for name in ("original", "visual", "trial")]
     check_export(out, original, visual, trial)
-    check_reimport(load(out), original, visual, trial, identity_edits(out))
-    print("Reimport, hostile GLB/pack, texture landmarks and all 600 ticks passed")
+    beacon = pack(out/"beacon.pack")
+    check_beacon_export(out, beacon)
+    check_reimport(load(out), original, visual, trial, identity_edits(out), beacon)
+    print("Reimport, hostile GLB/pack, parcel and beacon landmarks and all 600 ticks passed")
