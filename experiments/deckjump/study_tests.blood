@@ -1,0 +1,65 @@
+namespace deckjump
+
+test "reopen distinct artwork with identical inputs and observations" {
+    let first = fixture()
+    let second = fixture()
+    second[11] = 0xffffff
+    let pose = StudyPose { at: 180, flags: 3, yaw: -6.284, pitch: 1.571, zoom: 0.25 }
+    let .Some(data) = save_study(first, second, pose) else { assert false }
+    let .Some(study) = Study.decode(data) else { assert false }
+    assert study.original == first && study.revision == second
+    assert study.records.len() == 2 && study.records[0].observed == study.records[1].observed
+    assert study.pose.at == 180 && study.pose.flags == 3 && !study.pose.later
+    assert study.pose.yaw == pose.yaw && study.pose.pitch == pose.pitch && study.pose.zoom == pose.zoom
+    let .Some(saved) = save_study(study.original, study.revision, study.pose) else { assert false }
+    assert saved == data
+}
+
+test "a timing trial and its hidden comparison have independent ends" {
+    let raised = fixture()
+    raised[4] += 9000
+    raised[7] += 9000
+    let pose = StudyPose { at: 180, undo: 98, later: true, flags: 7, zoom: 4.0 }
+    let .Some(bytes) = save_study(raised, raised, pose) else { assert false }
+    let .Some(study) = Study.decode(bytes) else { assert false }
+    assert study.records.len() == 3 && study.pose.at == 180 && study.pose.undo == 98 && study.pose.later
+    for i in 0u64..2 {
+        assert study.records[i].end == 98 && study.records[i].status == 1
+    }
+    assert study.records[2].end == 180 && study.records[2].status == 0
+    let .Some(recipe) = gantry.Recipe.decode(study.records[2].scene) else { assert false }
+    assert recipe.controls[0] == 1 && recipe.controls[1] == 17
+    pose.undo = 99
+    assert save_study(raised, raised, pose) is .None
+    pose.undo = 0
+    assert save_study(raised, raised[..0], pose) is .None
+    pose.later = false
+    assert save_study(raised, raised, pose) is .None
+    pose.at = 98
+    assert save_study(raised, raised[..0], pose) is .Some
+}
+
+test "invalid views and mismatched decks fail on export" {
+    let p = fixture()
+    let pose = StudyPose { at: 0, flags: 8 }
+    assert save_study(p, p, pose) is .None
+    pose.flags = 0
+    pose.undo = 1
+    assert save_study(p, p, pose) is .None
+    pose.undo = 0
+    pose.yaw = std.f32.from_bits(0x7fc00000)
+    assert save_study(p, p, pose) is .None
+    pose.yaw = -6.285
+    assert !pose.valid_view()
+    pose.yaw = 1.0
+    pose.pitch = -1.572
+    assert !pose.valid_view()
+    pose.pitch = -1.571
+    pose.zoom = 0.24
+    assert !pose.valid_view()
+    pose.zoom = 1.0
+    let other = fixture()
+    other[2] += 1
+    assert save_study(p, other, pose) is .None
+    assert save_study(p[..0], p, pose) is .None
+}

@@ -18,7 +18,94 @@ priv fn encode(r: gantry.SceneRun) -> Vec<u8> fails { Problem } {
     move bytes
 }
 
+priv fn boundary(digits: [u8]) -> Option<u32> {
+    if digits.len() == 0 { return .None }
+    let at = 0u32
+    for c in digits {
+        if c < '0' || c > '9' { return .None }
+        at = at*10 + (c-'0').to_u32()
+        if at > 180 { return .None }
+    }
+    .Some(at)
+}
+
+priv fn create_study(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let later = args.len() >= 5
+    if (later && args[4] != "--later") || args[2] == "--later" ||
+        (args.len() >= 4 && args[3] == "--later") {
+        fail Problem { message: "expected --study BOUNDARY ORIGINAL.pack [REVISION.pack [--later [UNDO]]]" }
+    }
+    let .Some(at) = boundary(args[1])
+        else { fail Problem { message: "expected a decimal boundary from 0 through 180" } }
+    let undo = if later { at } else { 0 }
+    if args.len() == 6 {
+        let .Some(saved) = boundary(args[5])
+            else { fail Problem { message: "expected an undo boundary from 0 through 180" } }
+        undo = saved
+    }
+    let original = read_pack(args[2])?
+    let revision: Vec<i32> = if args.len() >= 4 { read_pack(args[3])? } else { [] }
+    let pose = deckjump.StudyPose { at, later, undo }
+    let .Some(bytes) = deckjump.save_study(original, revision, pose)
+        else { fail Problem { message: "cannot create a study from these decks and boundary" } }
+    move bytes
+}
+
+priv fn read_study(path: str) -> deckjump.Study needs { std.sys.Fs } fails { Problem } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, deckjump.STUDY_LIMIT)
+        else { fail Problem { message: "expected a regular FJMP file of at most ${deckjump.STUDY_LIMIT} bytes" } }
+    let .Some(study) = deckjump.Study.decode(bytes)
+        else { fail Problem { message: "invalid FJMP study" } }
+    move study
+}
+
+priv fn inspect_study(study: deckjump.Study) -> Vec<u8> {
+    let mode = match study.records.len() { 1 => "solo", 2 => "pair", _ => "timing" }
+    let p = study.pose
+    let undo = if p.later { p.undo } else { 0 }
+    let out = "FJMP 1, mode=$mode, boundary=${p.at}, undo=$undo, flags=${p.flags}.\n"
+    let names = ["original", "revision", "later"]
+    for i in 0u64..study.records.len() {
+        let record = study.records[i]
+        let state = if record.status == 1 { "fell" } else { "playing" }
+        out.push("${names[i]} end=${record.end}, outcome=$state.\n")
+    }
+    std.bytes.of_str(out)
+}
+
+priv fn pack_bytes(words: [i32]) -> Vec<u8> {
+    let bytes: Vec<u8> = Vec.with_capacity(words.len()*4)
+    for word in words { bytes.push_u32_le(word.to_u32()) }
+    move bytes
+}
+
+priv fn extract(study: deckjump.Study, name: str, kind: str) -> Vec<u8> fails { Problem } {
+    let i = match name {
+        "original" => 0u64, "revision" => 1u64, "later" => 2u64,
+        _ => fail Problem { message: "expected original, revision or later" }
+    }
+    if i >= study.records.len() { fail Problem { message: "study has no $name record" } }
+    let record = study.records[i]
+    match kind {
+        "pack" => if i == 0 { pack_bytes(study.original) } else { pack_bytes(study.revision) },
+        "gscn" => record.scene.clone(),
+        "gobs" => record.observed.clone(),
+        _ => fail Problem { message: "expected pack, gscn or gobs" }
+    }
+}
+
 priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if args.len() >= 3 && args.len() <= 6 && args[0] == "--study" {
+        return create_study(args)?
+    }
+    if args.len() == 2 && args[0] == "--inspect-study" {
+        let study = read_study(args[1])?
+        return inspect_study(study)
+    }
+    if args.len() == 4 && args[0] == "--extract" {
+        let study = read_study(args[1])?
+        return extract(study, args[2], args[3])?
+    }
     let ids = gantry.SceneIds.new()
     if args.len() == 2 && args[0] == "--record" {
         let pack = read_pack(args[1])?
@@ -39,7 +126,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
             else { fail Problem { message: "cannot compare jump recordings" } }
         return std.bytes.of_str(out)
     }
-    fail Problem { message: "Usage: deckcli --record DECK.pack | --revise JUMP.gscn DECK.pack | --explain JUMP.gscn DECK.pack" }
+    fail Problem { message: "Usage: deckcli --record DECK.pack | --revise JUMP.gscn DECK.pack | --explain JUMP.gscn DECK.pack | --study BOUNDARY ORIGINAL.pack [REVISION.pack [--later [UNDO]]] | --inspect-study FILE | --extract FILE original|revision|later pack|gscn|gobs" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

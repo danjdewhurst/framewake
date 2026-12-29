@@ -26,6 +26,9 @@ trap 'rm -rf "$work"' EXIT
 bin="$work/bin"
 bash stage.sh "$work" headless
 (cd "$work/headless" && run blood build yardcli.main --release -o "$bin/yardcli")
+if [[ $mode == check ]]; then
+    (cd "$work/cli" && run blood check && run blood lint)
+fi
 (cd "$work/cli" && run blood build deckcli.main --release -o "$bin/deckcli")
 if [[ $mode == build ]]; then
     mkdir -- "$out"
@@ -48,4 +51,5 @@ BLOOD_WASM_LD=$(command -v wasm-ld)
 run blood build deckjump --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/jump.wasm"
 cd "$here"
 run python3 -EB proof/check.py "$bin"
+run python3 -EB proof/study.py "$bin"
 run node proof/verify.mjs "$bin"
