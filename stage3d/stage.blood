@@ -5,7 +5,7 @@ pub const CAPACITY: u64 = 32
 // A single live position belongs to the scene store. Local, centre-relative
 // bounds can represent even a box spanning the full +/-50 km world.
 @derive(Eq)
-struct State {
+priv struct State {
     actor: controller3d.State
     filter: controller3d.Filter
     shapes: [controller3d.Body; 32]
@@ -65,11 +65,11 @@ pub fn Stage.collision_id(s: Stage, h: scene3d.Handle) -> Option<u32> {
 
 /// Read world-space bounds and the default displacement for the next tick.
 pub fn Stage.body(s: Stage, h: scene3d.Handle) -> Option<controller3d.Body> {
-    s.body_at(s.world.slot(h)?, h)
+    body_at(s, s.world.slot(h)?, h)
 }
 
 // The slot must come from this handle or the current at_slot iteration.
-fn Stage.body_at(s: Stage, slot: u64, h: scene3d.Handle) -> Option<controller3d.Body> {
+priv fn body_at(s: Stage, slot: u64, h: scene3d.Handle) -> Option<controller3d.Body> {
     let p = s.world.body(h)?.position
     let result = s.state.shapes[slot]
     result.bounds = result.bounds.shift(controller3d.V3 { x: p.x, y: p.y, z: p.z })?

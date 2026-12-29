@@ -19,13 +19,11 @@ cache=${XDG_CACHE_HOME:-$HOME/.cache}
 mkdir -p "$cache"
 work=$(mktemp -d "$cache/skyhook.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-mkdir "$work"/{scene3d,bin}
-for package in ../../engine ../../controller3d ../stage3d ../skyhook headless; do
+mkdir "$work/bin"
+for package in ../../engine ../../controller3d ../../scene3d ../../stage3d ../skyhook headless; do
     mkdir "$work/${package##*/}"
     cp "$package"/*.blood "$work/${package##*/}/"
 done
-cp ../scene3d/{world,world_tests}.blood "$work/scene3d/"
-echo 'Package { name: "scene3d", deps: [], caps: [] }' > "$work/scene3d/package.blood"
 echo 'Workspace { toolchain: "0.0.25", members: ["engine", "controller3d", "scene3d", "stage3d", "skyhook", "headless"] }' > "$work/workspace.blood"
 cp blood-lint.json "$work/"
 cd "$work/headless"

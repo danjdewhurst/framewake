@@ -5,9 +5,9 @@ can explain a missed jump, change a rule and test the same controls without
 losing the original. The remaining risks are a changing scene, replay across
 builds and frame time on real hardware. Keep 2D development independent.
 This [architecture review](https://github.com/danjdewhurst/framewake/issues/81)
-sets out the work below. Development has started on editable scenes.
-The [character controller](../controller3d/README.md) is available as an
-optional Blood package. Supported 3D platforms, a production release and
+sets out the work below. The [character controller](../controller3d/README.md),
+[scene store](../scene3d/README.md) and [collision stage](../stage3d/README.md)
+are available as optional Blood packages. Supported 3D platforms, a production release and
 minimum hardware requirements remain open.
 
 ## What the jump proves
@@ -96,7 +96,7 @@ The [scene prototype](scene3d/README.md) distinguishes authored IDs,
 live run/slot/generation handles and birth identities that survive a
 fork. Use a fresh run number on restore. Keep visual parenting outside
 collision. [Gantry's editable stage](gantry/stage.blood) and
-[Skyhook](skyhook/README.md) share the [collision stage](stage3d/README.md).
+[Skyhook](skyhook/README.md) share the [collision stage](../stage3d/README.md).
 They use live handles for edits and resolve contacts by collision ID.
 Skyhook supplies its own initial state, platform path, controls and docking
 rule. Its Linux and offline Chrome comparison checks 128 words per boundary

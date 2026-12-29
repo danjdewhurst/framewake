@@ -9,7 +9,8 @@ For a smaller game, try [Skyhook](skyhook/README.md). Ride a lift,
 miss a jump and compare a rule change with an earlier press. It runs
 in a terminal and uses the shared stage without Gantry's course.
 
-Both games use the [3D character controller](../controller3d/README.md)
+Both games use the [3D character controller](../controller3d/README.md),
+[scene store](../scene3d/README.md) and [collision stage](../stage3d/README.md)
 in the root workspace. The [research programme](https://github.com/danjdewhurst/framewake/issues/72)
 keeps the games and comparison builds separate. The 2D packages keep their
 own coordinates, recordings and dependencies.
@@ -57,7 +58,7 @@ the same birth when the world is restored. If two branches spawn a new
 object in the same slot, they get separate identities. The visual hierarchy
 can change without changing a collision body.
 
-The [collision stage](stage3d/README.md) lets a game supply its own
+The [collision stage](../stage3d/README.md) lets a game supply its own
 actor, platforms and triggers. It advances the actor and moving boxes
 together and can restore a checkpoint between edits on the same tick.
 

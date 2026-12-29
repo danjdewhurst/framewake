@@ -1,7 +1,7 @@
 # Scene storage and hierarchy
 
-For Gantry, try a **separate bounded 3D world with a flat support relationship**.
-Build an optional visual forest from its handles. The headless prototype
+Gantry and Skyhook use a separate bounded 3D world. This experiment
+builds a visual forest from its handles. The headless prototype
 exercises storage, edits and in-memory forks. It has no collision solver,
 renderer, file format or clock.
 
@@ -11,64 +11,14 @@ renderer, file format or clock.
 | Shared entities, separate spatial stores | Useful if one actor needs both representations. Each despawn and restore would have to coordinate membership and generations across both stores. Revisit with a mixed game. |
 | Generic component world | Useful with many changing component sets. Requires rules for component registration, traversal, migration and checkpoint compatibility before it helps this small fixed workload. |
 
-Only the first model was measured. No changes to the 2D workspace, handles,
+Only the first model was measured. No changes to the 2D engine's handles,
 axes, dependency graph or recordings are required. The two worlds cannot
 exchange handles or checkpoints. Keep any later conversion explicit.
 
-## Using the package
-
-[smoke.blood](smoke.blood) runs the public API on a lift and rider.
-[world.blood](world.blood) stores signed i32 positions at 36,000 units/m,
-within ±1,800,000,000 per axis. The caller supplies 60 Hz ticks. Use
-right-handed axes, +Y up, −Z forward, and radians. Positions are integral.
-A later controller must checkpoint its own tick, velocity, fractional
-remainders and random state alongside this data.
-
-1. Reserve `World.new(run, capacity)`. The owner must issue globally unique,
-   increasing nonzero u64 run numbers within a comparison session, including
-   for restores. The library checks the destination and checkpoint numbers
-   on restore. It has no registry for unrelated worlds.
-2. Call `spawn(Body)`. Use `Origin.Placed(Authored)` for a stable nonzero
-   u32 scene ID, unique among live placements. Use `Origin.Spawned` with a
-   nonzero authored source, tick and ordinal for dynamic provenance. The
-   source may have disappeared. The caller owns the scene ID namespace.
-3. Use opaque `Handle` values for operations within a run. Lookup checks run,
-   slot, occupancy and generation. Removal swaps the last packed row into
-   the gap and repairs its slot. Free slots are LIFO. Exhausted generations
-   retire. Enumerate `at_slot` from zero to capacity for stable simulation
-   order. Authored and recording searches are linear, so constructing many
-   unique authored placements is quadratic. The benchmark uses dynamic
-   births.
-4. Call `set_support(rider, .Some(lift))` or clear with `.None`. Only a
-   non-platform may ride a platform. `translate` validates each i64 sum
-   before committing any i32 position. A lift scans all rows twice to move
-   direct riders once. Removed support keys resolve to absence even after
-   slot reuse. There is no simulation transform hierarchy.
-5. Reserve `Checkpoint.new(capacity)`. Call `capture(world)`, then
-   `restore(mut destination, fresh_run)`. A different capacity, uncaptured
-   checkpoint or invalid run fails before replacement. Capacity is fixed.
-   Restore preserves rows, support keys, slot generations, free order and
-   spawn serial. `equivalent` compares these by slot, including birth IDs,
-   ignoring run labels and packed order. It compares a single state.
-   For a direct fork into existing storage, call
-   `source.fork_into(mut destination, fresh_run)`. The capacity must
-   match and the new run number must exceed both existing numbers.
-   A refusal leaves the destination and its handles intact. On success
-   resolve recording keys again to get handles for the new run.
-6. Resolve a saved `Recording` (birth run and serial) to a fresh handle.
-   `destination.inspect(source, handle)` reports `SameBirth` for a surviving
-   birth, `SamePlacement` for another birth at the same authored ID, or
-   `Missing`. Compare placements only within the same scene namespace.
-   Dynamic spawns after a fork can share slot, generation, serial and even
-   provenance while remaining distinct births. Never rebind a stale
-   attachment on placement evidence alone.
-7. For a seek between checkpoints, retain each `birth(handle)` when
-   recording. Use `replay_spawn` only for those same recorded events, in
-   order, after restoring into a fresh run. A different provenance or
-   serial fails before allocation. The caller must keep the event with
-   its own history. Matching IDs alone cannot prove ancestry or validate
-   the body's state. Never accept a birth from a file or an unrelated
-   world. New events after a fork use `spawn`.
+[Run the scene store](../../scene3d/README.md) on its own or use the
+[collision stage](../../stage3d/README.md) with a controller.
+[smoke.blood](smoke.blood) exercises the store with a lift and rider.
+Only this comparison build includes the visual hierarchy below.
 
 ## Visual edits
 
@@ -132,15 +82,15 @@ uses aiq when installed and deletes temporary builds on exit. It runs
 `blood build scene3d --emit cdylib --target wasm32-unknown-unknown`
 with the corresponding mode and a temporary output. Node instantiates
 each import-free module and calls the same smoke check as the native
-driver. The final command builds `blood build scene3d.main --release`
+driver. The script also runs the native tests with `--release --guard`.
+The final command builds `blood build scene3d.main --release`
 and runs it through [summarize.py](summarize.py). Each build, test or
 benchmark has a 120 s limit. Each Wasm invocation has a 30 s limit.
 
 On 2026-12-28, check and lint were clean. All 14 native tests passed in
 dev, release and guarded release. They cover a reverse-ID 10,000-deep
 chain, reordered packed rows, invalid edits and divergent forks. Both
-Wasm smoke checks passed. To repeat the extra guarded run, use
-`blood test --engine native --release --guard` from this package.
+Wasm smoke checks passed.
 Wasm did not run the full native test suite or timing harness.
 
 ## Measurements

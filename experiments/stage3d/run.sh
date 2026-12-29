@@ -12,12 +12,10 @@ cache=${XDG_CACHE_HOME:-$HOME/.cache}
 mkdir -p "$cache"
 work=$(mktemp -d "$cache/stage3d.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-mkdir "$work"/{controller3d,scene3d,stage3d}
-cp ../../controller3d/*.blood "$work/controller3d/"
-# Only the world store is needed from the standalone scene benchmark.
-cp ../scene3d/{world,world_tests}.blood "$work/scene3d/"
-echo 'Package { name: "scene3d", deps: [], caps: [] }' > "$work/scene3d/package.blood"
-cp ./*.blood "$work/stage3d/"
+for package in controller3d scene3d stage3d; do
+    mkdir "$work/$package"
+    cp "../../$package"/*.blood "$work/$package/"
+done
 echo 'Workspace { toolchain: "0.0.25", members: ["controller3d", "scene3d", "stage3d"] }' > "$work/workspace.blood"
 cd "$work/stage3d"
 run blood check
