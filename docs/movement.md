@@ -200,7 +200,7 @@ first horizontally and then vertically. Violet marks below the slider show jump
 presses. Orange marks show different poses. **Next change** wraps to the
 first difference. **Jump press** finds the next press in the selected run.
 
-The [source build](#build-the-inspector) also compares the jump decisions
+Motion also compares the jump decisions
 on each shared tick. A new press and a buffered press can produce
 identical poses. The jump summary shows
 the first different tick and both decisions. Choose **Go to tick** for a

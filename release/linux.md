@@ -1,8 +1,29 @@
 # Framewake for Linux
 
-Start in this folder on Linux x86-64 with glibc 2.34 or later. The four games
-also need SDL2 (2.0.18 or later in the 2.x series). All ten programs run
-offline. You can use the command-line tools without a display or SDL.
+Start in this folder on Linux x86-64 with glibc 2.34 or later. The four
+graphical players also need SDL2 (2.0.18 or later in the 2.x series).
+All eleven programs run offline. The command-line tools work without
+a display or SDL.
+
+## Try a 3D jump in Skyhook
+
+Run the same 360 planned controls with a change to the jump rule,
+then a change to the lift. Neither command writes files.
+
+```sh
+./skyhook
+./skyhook --shift-lift 261 5 266
+```
+
+The original rider steps off lift 11 on input 261. The jump press
+on 265 comes one tick too late. The first command tries one extra
+tick of jump grace. The second keeps the rule and moves the lift
+five centimetres along X before input 261. The rider steps off one
+tick later and docks at 351. Inspect the launch at boundary 266.
+
+Try `./skyhook --shift-lift 261 3 262`. The lift moves, but the rider's
+flight stays the same. A shift of five centimetres on input 262 would
+overlap the rider. The game rejects that edit. It discards every trial.
 
 ## Create your own game
 
@@ -13,12 +34,14 @@ Run one of the following commands.
 ./framewake new ../my-game
 ./framewake new ../my-platformer --template windpost
 ./framewake new ../my-pond --template minimal
+./framewake new ../my-lift --template skyhook
 ```
 
 The first command creates Firefly. The second creates Windpost with the
 terrain and recording workshop. The third creates Mote, a small game about
-lighting lanterns. Each includes rules, art, tests, a guide and engine
-packages. The generator refuses existing paths. If a
+lighting lanterns. The fourth creates Skyhook, the headless 3D game
+above. Each includes rules, tests, a guide and engine packages.
+The generator refuses existing paths. If a
 write fails, inspect the partial directory and use a fresh name.
 
 To build and change your copy, install Blood 0.0.25 and Clang. From inside
@@ -28,6 +51,10 @@ To build and change your copy, install Blood 0.0.25 and Clang. From inside
 with the arrow keys, run `blood run moteplay.main --release`. Open the new
 `README.md` to try changing the game. The programs in the download already
 work without a compiler.
+
+For Skyhook, run `blood run skyhookcli.main --release` inside `../my-lift`.
+The generated guide shows how to change the starting lift and test the
+new level with the same controls.
 
 To keep a Mote run before changing the game, use a fresh file in
 `../my-pond`. Run `blood run demo.main --release -- --record > original.mote`.
@@ -117,7 +144,8 @@ recording called `fall.json`.
 
 Open the separate `motion.html` download in an offline browser with
 WebAssembly and local workers. It includes the same `fall.fwmr` as this
-archive. Select **Original** and **Trial** at boundary 12. Step forward
+archive. Choose **Go to tick 12** in the jump summary. Select **Original**
+and **Trial** to compare the decisions at the same boundary. Step forward
 to see the effect of the extra tick of grace.
 
 Choose **Open recording** for a file from your game. **Compare** checks

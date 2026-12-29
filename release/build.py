@@ -20,6 +20,7 @@ PAGES = ("framewake.html", "crossing.html", "tidewatch.html", "firefly.html", "w
          "mote.html", "ledges.html", "motion.html")
 PROGRAMS = {
     "framewake": None,  # The generator embeds the source tree before compilation.
+    "skyhook": "skyhookcli.main",
     "firefly": "headless.main",
     "firefly-player": "play.main",
     "post": "post.main",
@@ -61,6 +62,11 @@ def build_linux(package, compiler, commit):
         binary = package.parent / name
         if entry is None:
             run("blood", "run", "scaffoldbuild.main", "--release", "--", binary.resolve(), env=env)
+        elif name == "skyhook":
+            # Build the same standalone workspace that a developer receives.
+            project = package.parent / "lift"
+            run(package / "framewake", "new", project, "--template", "skyhook", timeout=15)
+            run("blood", "build", entry, "--release", "-o", binary.resolve(), env=env, cwd=project)
         else:
             run("blood", "build", entry, "--release", "-o", binary, env=env)
         run("strip", binary)

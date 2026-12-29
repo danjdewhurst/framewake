@@ -29,7 +29,7 @@ test -z "$(ls -A "$tmp/existing")"
         "$package"/{climb.json,compare.md,crossing-player,default.twap,demo.keys,draw-tiles.md,dusk.wpap,edits.md,fall.fwmr,fall.json,firefly,firefly-player,framewake,glide.json} \
         "$package"/{grace.fwpr,gull-haven.json,gull-haven.png,harbour.json,jump.fw.json,jump.png,ledges-contact.png,ledges-phone.png,ledges-retry.png} \
         "$package"/{logbook,motion,movement.md,original.fwpr,original.fwtm,paddle.wav} \
-        "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,sheets.md,thorn.png} \
+        "$package"/{post,recordings.md,repaired.fwtm,resize-after.png,resize-before.png,sheets.md,skyhook,thorn.png} \
         "$package"/{tidewatch-player,tidewatch.png,tile-archive.md,tile-history.md,tiles.md,wake,windpost-player} |
         diff - <(tar -tzf "$package.tar.gz")
     tar -xzf "$package.tar.gz" -C "$tmp"
@@ -54,6 +54,14 @@ for file in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
     cmp "$blood/$file" "$pkg/blood/$file"
 done
 
+if ! timeout 15 env -i PATH= "$pkg/skyhook" --shift-lift 261 5 266 > "$tmp/lift.txt" ||
+   ! grep -Fxq 'Original (grace=3) fell at 304.' "$tmp/lift.txt" ||
+   ! grep -Fxq 'Trial (grace=3) docked at 351.' "$tmp/lift.txt" ||
+   ! grep -Fxq 'Trial left platform 11 on input 262.' "$tmp/lift.txt" ||
+   ! grep -Fxq 'Discarded trial. Original is paused at 266.' "$tmp/lift.txt"; then
+    echo "Skyhook did not reproduce the lift trial" >&2
+    exit 1
+fi
 (cd "$pkg" && timeout 15 ./motion --record "$tmp/fall.fwmr")
 if ! cmp "$tmp/fall.fwmr" "$pkg/fall.fwmr"; then
     echo "Motion recording differs from the original fall" >&2
@@ -424,6 +432,32 @@ for root, expected in zip(sys.argv[1:], (firefly, windpost, minimal, skyhook)):
     if actual != expected:
         raise SystemExit(f"Generated project differs from the source inventory at {project}")
 PY
+(
+    cd "$tmp/fresh lift"
+    export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/lift-cache"
+    unset BLOOD_CPU
+    blood test skyhook --engine native --release
+    blood build skyhookcli.main --release -o "$tmp/skyhook"
+    compare_lift() {
+        timeout 15 "$pkg/skyhook" "$@" > "$tmp/packaged-lift"
+        timeout 15 "$tmp/skyhook" "$@" | cmp "$tmp/packaged-lift" -
+    }
+    compare_lift
+    compare_lift 265 4 347
+    compare_lift --shift-lift 261 5 266
+    compare_lift --shift-lift 261 3 262
+    compare_lift --shift-lift 0 -190 304
+    compare_lift --shift-lift 260 4 351
+    for tool in "$pkg/skyhook" "$tmp/skyhook"; do
+        if timeout 15 "$tool" --shift-lift 262 5 266 > "$tmp/out" 2> "$tmp/err"; then
+            echo "Skyhook accepted a lift overlapping the rider" >&2
+            exit 1
+        else
+            [[ $? == 1 && ! -s "$tmp/out" ]]
+            grep -q '^Usage: skyhook' "$tmp/err"
+        fi
+    done
+)
 (
     cp -R "$tmp/fresh pond" "$tmp/far pond"
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/pond-cache"

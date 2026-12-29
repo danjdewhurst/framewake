@@ -22,7 +22,7 @@ python3 release/build.py target/downloads
 The builder prints the commit and unpacks a local Git archive in temporary
 storage. It sets `BLOOD_OFFLINE=1` and uses `BLOOD_CPU=generic` for Linux only.
 WebAssembly uses Blood's default target settings. All seven WebAssembly
-modules and all ten packaged programs use release mode. The native Clang
+modules and all eleven packaged programs use release mode. The native Clang
 wrapper disables packed relative relocations because they require a newer
 loader than glibc 2.34. The builder checks the stripped binaries' glibc
 version requirements with `readelf`. This check does not run an older loader.
@@ -223,9 +223,15 @@ tick. Each trial must match the native retry byte for byte. Discard must
 restore a separate live flight that moved left and preserve the imported
 file.
 
-The verifier compiles all three generated projects to WebAssembly and compares
-their modules and pages with the downloads.
+The verifier compiles the three generated 2D projects to WebAssembly and
+compares their modules and pages with the downloads.
 Use the same Blood and LLVM tools as the builder for this byte comparison.
+The builder compiles `skyhook` from a project created by the packaged
+generator. Verification creates another copy, checks every source byte,
+runs the game tests and compares the two executables' reports. It covers
+a rule retry, positive and negative lift shifts, recordings of different
+lengths and an invalid edit that would overlap the rider.
+
 The four packaged players and the generated Mote player run with dummy
 SDL video and audio.
 No display is needed.
