@@ -177,7 +177,9 @@ test "ride the lift and step to the edge" {
 - `Steer` holds the X and Z axes until changed. Send `jump: true` on
   a press. Multiple presses before one tick coalesce. Direction changes
   keep the pending press. `Pause` clears all input and keeps partial time.
-  Send it on focus loss. `Slow(true)` gives quarter speed.
+  Send it on focus loss. `Slow(true)` schedules 15 ticks per second.
+  `Clock.advance_hz` keeps the same fractional tick across speed changes.
+  The movement rules still use the same fixed step.
 - Pause before `Step`, `Seek`, `Retry`, `Shift` or `Discard`. A step
   consumes one recorded input or applies the current live controls.
   Each successful operation starts a fresh timing interval. A rejected

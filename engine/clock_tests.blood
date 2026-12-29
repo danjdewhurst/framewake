@@ -35,3 +35,20 @@ test "clock accepts the largest interval and saturates only pending debt" {
     assert full.advance(0, std.u64.MAX) == std.u64.MAX
     assert full.advance(0, 1) == 0
 }
+
+test "rate changes retain phase and zero speed drains only the requested debt" {
+    let c = Clock {}
+    assert c.advance_hz(66_666_666, 15, 10) == 0 && c.fraction == 999_999_990
+    assert c.advance_hz(1, 15, 10) == 1 && c.fraction == 5
+    assert c.advance_hz(1_010_000_000, 15, 8) == 8
+    assert c.advance_hz(std.u64.MAX, 0, 6) == 6 && c.fraction == 150_000_005
+    assert c.advance(14_166_666, 10) == 1 && c.fraction == 999_999_965
+    assert c.advance(1, 10) == 1 && c.fraction == 25
+}
+
+test "the highest playback rate retains the remainder of the longest interval" {
+    let c = Clock {}
+    assert c.advance_hz(std.u64.MAX, 65535, 0) == 0
+    assert c.fraction == 465_089_025
+    assert c.advance_hz(0, 0, std.u64.MAX) == 1_208_907_372_870_555
+}

@@ -57,7 +57,7 @@ test "pause retains fractional time but cancels input and seek starts a fresh in
     let p = live_player()
     assert p.session().events() == (Events {})
     assert send(mut p, .Run) && send(mut p, .Slow(true))
-    pump(mut p, 66666667, 0)
+    pump(mut p, 66666666, 0)
     assert send(mut p, .Steer(controller3d.Input { x: 1, jump: true }))
     assert send(mut p, .Pause)
     assert p.input() == (controller3d.Input {}) && p.slow()
@@ -96,6 +96,18 @@ test "an unsuccessful edit leaves pending controls intact and replay stops at th
     pump(mut p, 16666666, 0)
     pump(mut p, 1, 1)
     assert moment(p).end == 2
+}
+
+test "a press after one slow tick cannot change the first input" {
+    let p = live_player()
+    assert send(mut p, .Slow(true)) && send(mut p, .Run)
+    pump(mut p, 66666666, 0)
+    pump(mut p, 1, 1)
+    assert send(mut p, .Steer(controller3d.Input { jump: true }))
+    pump(mut p, 66666667, 1)
+    assert p.session().events().launch == .Some(1)
+    let .Some(first) = p.session().control(0) else { assert false }
+    assert !first.input.jump
 }
 
 test "a quarter speed clock accepts the largest elapsed time and stops at capacity" {

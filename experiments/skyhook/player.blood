@@ -11,7 +11,6 @@ pub enum Action {
 pub struct Player {
     priv session: Session
     priv clock: framewake.Clock = framewake.Clock {}
-    priv remainder: u64 = 0
     priv running: bool = false
     priv slow: bool = false
     priv input: controller3d.Input = controller3d.Input {}
@@ -30,7 +29,6 @@ priv fn Player.pause(mut p: Player) {
 
 priv fn Player.reset_time(mut p: Player) {
     p.clock = framewake.Clock {}
-    p.remainder = 0
 }
 
 priv fn Player.step(mut p: Player) -> bool {
@@ -91,15 +89,10 @@ pub struct Batch { pub ticks: u64 = 0, pub refused: bool = false }
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 pub fn Player.elapse(mut p: Player, elapsed_ns: u64) -> Batch {
     if !p.running { return Batch {} }
-    let ns = elapsed_ns
-    if p.slow {
-        let quarters = p.remainder + elapsed_ns%4
-        ns = elapsed_ns/4 + quarters/4
-        p.remainder = quarters%4
-    }
     // No run can consume more than LIMIT inputs. Even the largest elapsed
     // value must reach a stop before the work allowance can run out.
-    let due = p.clock.advance(ns, LIMIT)
+    let hz: u16 = if p.slow { 15 } else { 60 }
+    let due = p.clock.advance_hz(elapsed_ns, hz, LIMIT)
     for i in 0u64..due {
         if !p.step() {
             p.pause()
