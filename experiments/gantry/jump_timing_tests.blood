@@ -73,3 +73,23 @@ test "a fall before the new input or a scheduled edit rejects the candidate" {
     assert edited.move_jump(36, 37, mut ids) is .None
     assert edited.encode() == bytes && edited.actor().status == 3
 }
+
+test "moving a press rejects a reached spawn that now intersects the courier" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(path) = SceneRun.play(recipe.clone(), mut ids) else { assert false }
+    assert path.seek(36, mut ids)
+    // The original courier is falling. The earlier jump lifts its head
+    // through the new ceiling just before the edit at input 36.
+    let bounds = path.actor().actor.bounds
+    let ceiling = deck(90, 0, 1, 0, 1, 0)
+    ceiling.body.bounds = bounds
+    ceiling.body.bounds.lo.y = bounds.hi.y + 1
+    ceiling.body.bounds.hi.y = bounds.hi.y + 3600
+    recipe.edits.push(Edit { at: 36, change: .Spawn(ceiling) })
+    let .Some(source) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let original = source.encode()
+    let .Some(candidate) = source.prepare_jump(36, 35, mut ids) else { assert false }
+    assert candidate.pump(36) == .Pending && candidate.pump(1) == .Rejected
+    assert candidate.position() == 36 && source.encode() == original && source.end() == 92
+}

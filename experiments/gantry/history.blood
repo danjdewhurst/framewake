@@ -96,10 +96,12 @@ pub fn Run.revise(r: Run, grace: u32) -> Option<Run> {
 
 // Offsets refer to inputs, not the boundaries they produce. Never select
 // a press from the unused suffix, but preserve that suffix for the retry.
+fn can_move_press(bits: [u8], end: u64, source: u64, target: u64) -> bool {
+    source < end && target < end && bits[source] & 16 != 0 && bits[target] & 16 == 0
+}
+
 fn moved_press(bits: [u8], end: u64, source: u64, target: u64) -> Option<Vec<u8>> {
-    if source >= end || target >= end || bits[source] & 16 == 0 || bits[target] & 16 != 0 {
-        return .None
-    }
+    if !can_move_press(bits, end, source, target) { return .None }
     let next: Vec<u8> = Vec.with_capacity(bits.len())
     for mask in bits { next.push(mask) }
     next[source] = bits[source] ^ 16

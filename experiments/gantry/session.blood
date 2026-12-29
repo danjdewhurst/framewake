@@ -7,6 +7,7 @@ struct Desk {
     original: Run
     trial: bool = false
     manual: bool = false
+    shift: Option<PressMove> = .None
     selection: u64 = 0
     change: Option<u64> = .None
     ids: SceneIds = SceneIds.new()
@@ -38,15 +39,16 @@ fn Desk.record(mut d: Desk, bits: u32) -> bool {
     true
 }
 
-fn Desk.try_run(mut d: Desk, move candidate: Run, manual: bool) -> bool {
+fn Desk.try_run(mut d: Desk, move candidate: Run, manual: bool, shift: Option<PressMove>) -> bool {
     let at = d.active.actor().tick
-    if !candidate.seek(std.num.min(at, candidate.end())) { return false }
+    if !candidate.seek(trial_cursor(shift, at, candidate.end())) { return false }
     if !d.trial {
         d.selection = at
         std.mem.swap(mut d.active, mut d.original)
     }
     d.active = move candidate
     d.manual = manual
+    d.shift = shift
     d.trial = true
     if manual {
         // A live branch copied its prefix and rule from this exact run.
@@ -69,6 +71,7 @@ fn Desk.finish(mut d: Desk, keep: bool) -> bool {
     }
     d.trial = false
     d.manual = false
+    d.shift = .None
     d.change = .None
     true
 }
@@ -90,19 +93,19 @@ fn Desk.edit(mut d: Desk, op: u32, value: u32) -> bool {
         return true
     }
     if op == 5 {
-        if d.manual { return false }
+        if d.manual || d.shift is .Some(_) { return false }
         // Every grace edit starts from the source, even after an earlier
         // edit has shortened the visible timeline.
         let next = if d.trial { d.original.revise(value) } else { d.active.revise(value) }
         let .Some(revised) = next else { return false }
-        return d.try_run(move revised, false)
+        return d.try_run(move revised, false, .None)
     }
     if op == 6 || op == 8 { return d.finish(op == 8) }
     if op == 7 && !d.trial {
         let s = d.active.actor()
         if s.status != 0 || s.tick >= LIMIT { return false }
         let .Some(branch) = d.active.branch(s.tick) else { return false }
-        return d.try_run(move branch, true)
+        return d.try_run(move branch, true, .None)
     }
     false
 }

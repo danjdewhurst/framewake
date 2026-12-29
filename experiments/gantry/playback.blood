@@ -33,6 +33,7 @@ struct Opening {
     track: Vec<Pose>
     markers: JumpMarkers = JumpMarkers {}
     action: SceneAction
+    shift: Option<PressMove>
     scripted: Sim = start()
     change: Option<u64> = .None
 }
@@ -43,9 +44,9 @@ fn Desk.script_source(d: Desk) -> bool {
     d.scenes.len() == 0 || (d.trial && d.scenes.len() == 1)
 }
 
-fn Desk.queue(mut d: Desk, move build: SceneBuild, action: SceneAction) -> i32 {
+fn Desk.queue(mut d: Desk, move build: SceneBuild, action: SceneAction, shift: Option<PressMove>) -> i32 {
     let track: Vec<Pose> = Vec.with_capacity(build.length()+1)
-    d.pending = .Some(Box.new(Opening { build: move build, track: move track, action }))
+    d.pending = .Some(Box.new(Opening { build: move build, track: move track, action, shift }))
     2
 }
 
@@ -61,21 +62,21 @@ pub fn prepare(id: u64, data: [u8]) -> i32 {
     if d.trial || d.pending is .Some(_) { return 0 }
     let .Some(build) = SceneBuild.decode(data, mut d.ids) else { return 0 }
     if !drawable(build.recipe) { return 0 }
-    d.queue(move build, .Open)
+    d.queue(move build, .Open, .None)
 }
 
 @export("yard_retry")
 pub fn retry(id: u64, grace: u32) -> i32 {
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
-    if d.pending is .Some(_) { return 0 }
+    if d.pending is .Some(_) || d.shift is .Some(_) { return 0 }
     if d.scenes.len() == 0 { return if d.edit(5, grace) { 1 } else { 0 } }
     // Reuse every edit in the visible recipe, including a new hold.
     // The comparison still uses the unchanged original.
     let index = d.scenes.len()-1
     let action = if d.trial { d.scenes[index].action } else { SceneAction.Retry }
     let .Some(build) = d.scenes[index].run.prepare_retry(grace, mut d.ids) else { return 0 }
-    d.queue(move build, action)
+    d.queue(move build, action, .None)
 }
 
 @export("yard_moving_support")
@@ -105,7 +106,7 @@ pub fn hold(id: u64, at: u32, deck: u32) -> i32 {
     let .Some(recipe) = candidate else { return 0 }
     if !drawable(recipe) { return 0 }
     let .Some(build) = SceneBuild.begin(move recipe, mut d.ids) else { return 0 }
-    d.queue(move build, .Hold(at, deck))
+    d.queue(move build, .Hold(at, deck), .None)
 }
 
 @export("yard_trial_hold")
@@ -177,9 +178,9 @@ fn Desk.publish(mut d: Desk, move p: Opening) -> bool {
     let last = pose(run.live.sim)
     last.floor = floor
     p.track.push(move last)
-    let at = if d.scenes.len() == 0 { d.active.actor().tick } else { d.scenes[d.scenes.len()-1].run.actor().tick }
+    let at = d.boundary()
     let trial = p.action != .Open
-    let cursor = if trial { std.num.min(at, run.end()) } else { 0u64 }
+    let cursor = if trial { trial_cursor(p.shift, at, run.end()) } else { 0u64 }
     // Finish both seeks before replacing any history. A suspended or
     // rejected edit leaves the selection, stage and source bytes intact.
     if !run.seek(cursor, mut d.ids) { return false }
@@ -194,6 +195,7 @@ fn Desk.publish(mut d: Desk, move p: Opening) -> bool {
     } else { d.scenes.clear() }
     d.scenes.push(Playback { run: move run, track: move p.track, markers: move p.markers, action: p.action })
     d.trial = trial
+    d.shift = p.shift
     d.change = p.change
     true
 }
@@ -242,6 +244,7 @@ fn Desk.scene_command(mut d: Desk, op: u32, value: u32) -> bool {
             if op == 8 { d.scenes[0] = move trial }
         }
         d.trial = false
+        d.shift = .None
         d.change = .None
         return true
     }
