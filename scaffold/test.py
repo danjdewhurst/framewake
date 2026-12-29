@@ -136,6 +136,45 @@ class Scaffold(unittest.TestCase):
         (folder / "windpost.txt").write_text("file valid")
         invalid("minimal.txt", "file vendor/engine/game")
 
+    @unittest.skipUnless(os.name == "posix", "uses a POSIX compiler stub")
+    def test_failed_compiler_keeps_output(self):
+        folder = self.cwd / "scaffold"
+        folder.mkdir()
+        for name in ("main.blood", "main_tests.blood"):
+            shutil.copy(HERE / name, folder)
+        for name in ("files.txt", "windpost.txt", "minimal.txt"):
+            (folder / name).write_text("file game\n")
+        (self.cwd / "file").write_bytes(b"template")
+        sdk = self.cwd / "sdk"
+        (sdk / "v1").mkdir(parents=True)
+        (self.cwd / "current").symlink_to("sdk/v1")
+        compiler = sdk / "blood"
+        compiler.write_text("""#!/bin/sh
+set -eu
+test "$BLOOD_OFFLINE" = 1
+test -f cli/main.blood
+test "$XDG_CACHE_HOME" = "${PWD%/*}/cache"
+printf '%s\\n' "$1" >> "$MARKER"
+if [ "$1" = build ]; then
+    printf incomplete > "$5"
+    exit 1
+fi
+""")
+        compiler.chmod(0o700)
+        marker = self.cwd / "calls"
+        env = {**os.environ, "PATH": "current/..", "BLOOD_OFFLINE": "0", "MARKER": str(marker)}
+        dest = self.cwd / "my tools"
+        dest.mkdir()
+        output = dest / "framewake"
+        output.write_bytes(b"previous")
+        result = subprocess.run([self.builder, "my tools/framewake", "--verify"],
+                                cwd=self.cwd, env=env, capture_output=True, timeout=10)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn(b"blood build failed", result.stderr)
+        self.assertEqual(marker.read_text().splitlines(), ["check", "lint", "test", "test", "test", "build"])
+        self.assertEqual(output.read_bytes(), b"previous")
+        self.assertEqual(list(dest.iterdir()), [output])
+
     def test_cli(self):
         binary = self.cwd / ("framewake.exe" if os.name == "nt" else "framewake")
         subprocess.run([self.builder, "--verify", binary], cwd=HERE.parent,

@@ -4,36 +4,43 @@ priv const USAGE: str = "Usage: scaffoldbuild [--verify] OUTPUT | --source"
 
 // Blood runs in a new workspace. Resolve relative search paths against the
 // caller, without folding symlink/.. into a different directory.
-priv fn search_path(raw: str, cwd: str) -> str {
-    let flavor = std.path.host_flavor()
-    let paths: Vec<str> = []
-    for part in std.path.split_paths(raw) {
-        let path = std.path.join_in(flavor, cwd, part)
-        if flavor == .Windows && path.contains(";") {
-            paths.push("\"$path\"")
-        } else { paths.push(move path) }
-    }
-    std.text.join(paths, if flavor == .Windows { ";" } else { ":" })
-}
-
-priv fn environment(stage: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+priv fn compiler(stage: str, workspace: str) -> std.sys.Command
+    needs { std.sys.Env, std.sys.Fs } fails { Problem, std.sys.IoError } {
     let cwd = std.path.resolve(".")?
+    let flavor = std.path.host_flavor()
     let env: Vec<str> = ["BLOOD_OFFLINE=1", "XDG_CACHE_HOME=$stage/cache"]
+    let program = if flavor == .Windows { std.sys.which("blood", .BinaryOnly) ?? "" } else { "" }
     for (key, value) in std.sys.Env.vars() {
-        if key == "PATH" { env.push("PATH=${search_path(value, cwd)}") }
-        else if key != "BLOOD_OFFLINE" && key != "XDG_CACHE_HOME" { env.push("$key=$value") }
+        if key == "PATH" || (flavor == .Windows && std.text.ascii_lower_str(key) == "path") {
+            let paths: Vec<str> = []
+            for part in std.path.split_paths(value) {
+                let path = std.path.join_in(flavor, cwd, part)
+                if flavor == .Posix {
+                    if path.contains(":") { fail Problem { message: "cannot anchor PATH in this directory" } }
+                    // The host may search the parent PATH after changing cwd.
+                    // Select the executable here as well as passing an anchored PATH.
+                    if program == "" { program = std.sys.which("$path/blood", .BinaryOnly) ?? "" }
+                }
+                if flavor == .Windows && path.contains(";") { paths.push("\"$path\"") }
+                else { paths.push(move path) }
+            }
+            let search = std.text.join(paths, if flavor == .Windows { ";" } else { ":" })
+            env.push("PATH=$search")
+        } else if key != "BLOOD_OFFLINE" && key != "XDG_CACHE_HOME" { env.push("$key=$value") }
     }
-    env
-}
-
-priv fn compiler(workspace: str, env: Vec<str>, args: [str])
-    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
-    let cmd = std.sys.command("blood")
+    if program == "" { fail Problem { message: "cannot locate blood on PATH" } }
+    let cmd = std.sys.command(program)
     cmd.cwd = workspace.clone()
-    cmd.env = .Some(env.clone())
+    cmd.env = .Some(move env)
     cmd.stdout = .Inherit
     cmd.stderr = .Inherit
     cmd.timeout_ns = 180000000000
+    cmd
+}
+
+priv fn invoke(base: std.sys.Command, args: [str])
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = base.clone()
     for arg in args { cmd.args.push(arg.clone()) }
     if std.sys.Process.run_status(cmd)?.status != (.Code { code: 0 }) {
         fail Problem { message: "blood ${args[0]} failed" }
@@ -71,17 +78,17 @@ priv fn build(output: str, verify: bool)
     std.sys.Fs.write("$package/package.blood", std.bytes.of_str(
         "Package { name: \"scaffold\", entry: \"scaffold.main\", caps: [.Env, .Fs, .Stdio] }\n"))?
     std.sys.Fs.write("$package/main.blood", std.bytes.of_str(source))?
-    let env = environment(stage)?
+    let cmd = compiler(stage, workspace)?
     if verify {
         std.sys.Fs.write("$package/main_tests.blood", std.bytes.of_str(tests))?
-        compiler(workspace, env, ["check"])?
-        compiler(workspace, env, ["lint"])?
-        compiler(workspace, env, ["test", "--engine", "native"])?
-        compiler(workspace, env, ["test", "--engine", "native", "--release"])?
-        compiler(workspace, env, ["test", "--engine", "native", "--release", "--guard"])?
+        invoke(cmd, ["check"])?
+        invoke(cmd, ["lint"])?
+        invoke(cmd, ["test", "--engine", "native"])?
+        invoke(cmd, ["test", "--engine", "native", "--release"])?
+        invoke(cmd, ["test", "--engine", "native", "--release", "--guard"])?
     }
     let binary = if flavor == .Windows { "$stage/framewake.exe" } else { "$stage/framewake" }
-    compiler(workspace, env, ["build", "scaffold.main", "--release", "-o", binary.clone()])?
+    invoke(cmd, ["build", "scaffold.main", "--release", "-o", binary.clone()])?
     std.sys.Fs.rename(binary, output)?
 }
 
