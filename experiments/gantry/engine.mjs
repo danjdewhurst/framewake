@@ -85,7 +85,7 @@ export async function createCourse(bytes) {
         fixedDecks() { return closed ? 0 : api.yard_fixed_decks(id) },
         shiftDeck(at, deck, x, y, z) {
             if (closed || !Number.isInteger(at) || at < 0 || at >= 36000 ||
-                !Number.isInteger(deck) || deck < 2 || deck > 15 || deck === 4 || deck === 9 ||
+                !Number.isInteger(deck) || deck < 1 || deck > 23 ||
                 !centimetres(x) || !centimetres(y) || !centimetres(z) ||
                 (x === 0 && y === 0 && z === 0)) return 0
             return progress(api.yard_shift_deck(id,at,deck,x,y,z))

@@ -455,6 +455,94 @@ def scene_playback(page):
     print("GSCN retry, jump timing, both hosts' saves, landing, ghost, removal and import rollback passed")
 
 
+def move_deck(page, touch):
+    q = page.locator
+    key = page.keyboard.press
+    tick = expect(q("#tick"))
+    editor = expect(q("#deckEditor"))
+    landing = (root / "catch.gscn").read_bytes()
+
+    def choose(button):
+        target = q("#" + button)
+        if touch:
+            target.tap()
+        else:
+            target.click()
+
+    upload(page, fall)
+    choose("last")
+    tick.to_have_text("32")
+    expect(q("#moveDeck")).to_be_in_viewport(ratio=1)
+    choose("moveDeck")
+    editor.to_be_visible()
+    expect(q("#deckAt")).to_have_text("Before input 32")
+    assert q("#deckEditor").evaluate("""e => e.scrollWidth <= e.clientWidth &&
+        [...e.querySelectorAll('input,select,button')].every(b => {
+            const r = b.getBoundingClientRect()
+            return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight
+        })""")
+    assert q("#deckId option").evaluate_all("opts => opts.map(o => +o.value)") == [
+        2, 3, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15]
+    q("#deckId").select_option("10")
+    q("#deckX").fill("4.5")
+    choose("tryDeck")
+    expect(q("#deckError")).to_contain_text("whole centimetres")
+    # Editing a number must not seek the recording, start a branch or load the demo.
+    for shortcut in ("ArrowLeft", "Backspace", "c", "g", "r", "h", "j", "p"):
+        key(shortcut)
+    editor.to_be_visible()
+    tick.to_have_text("32")
+    if touch:
+        choose("cancelDeck")
+    else:
+        key("Escape")
+    editor.to_be_hidden()
+    assert save(page) == fall
+    if touch:
+        choose("moveDeck")
+    else:
+        key("m")
+    expect(q("#deckId")).to_have_value("2")
+    q("#deckX").fill("150")
+    choose_sign = q('[aria-label="Change X sign"]')
+    if touch:
+        choose_sign.tap()
+    else:
+        choose_sign.click()
+    expect(q("#deckX")).to_have_value("-150")
+    choose("tryDeck")
+    expect(q("#shiftedName")).to_have_text("Deck 2 moved at 32")
+    expect(q("#moveDeck")).to_be_hidden()
+    expect(q("#offsets")).to_have_text("X -150 Y -50 Z 0 cm")
+    assert save(page) == landing
+    choose("first")
+    tick.to_have_text("50")
+    expect(q("#support")).to_have_text("Air → Deck 2")
+    expect(q("#trialResult")).to_have_text("Delivered · 1286")
+    fits(page)
+    choose("discard")
+    tick.to_have_text("32")
+    expect(q("#deckChange")).to_be_hidden()
+    assert save(page) == fall
+    if touch:
+        return
+    key("m")
+    q("#deckZ").fill("0")
+    key("Enter")
+    expect(q("#keep")).to_be_visible()
+    key("k")
+    expect(q("#deckChange")).to_be_hidden()
+    assert save(page) == landing
+    key("Home")
+    key("m")
+    q("#deckX").fill("-600")
+    q("#deckY").fill("60")
+    choose("tryDeck")
+    expect(q("#notice")).to_contain_text("Cannot move this deck")
+    tick.to_have_text("0")
+    assert save(page) == landing
+
+
 def checked(payload):
     return payload + pack("<I", crc32(payload))
 
@@ -604,7 +692,7 @@ def scene_progress(browser):
             const api = built.instance.exports
             if (!api.yard_prepare) return built
             const exports = {...api}
-            for (const name of ["yard_prepare","yard_hold","yard_retry","yard_pump","yard_cancel"]) {
+            for (const name of ["yard_prepare","yard_hold","yard_shift_deck","yard_retry","yard_pump","yard_cancel"]) {
                 exports[name] = (...args) => {
                     const result = api[name](...args)
                     if (window.faults?.[0] === name) throw Error(faults.shift())
@@ -655,6 +743,13 @@ def scene_progress(browser):
     expect(q("#heldDeck")).to_be_hidden()
     expect(q("#hold")).to_be_visible()
     assert save(page) == long_run
+    q("#moveDeck").tap()
+    q("#tryDeck").tap()
+    page.evaluate("() => { step(); step(); step() }")
+    expect(q("#job")).to_have_text("Moving deck")
+    page.keyboard.press("Escape")
+    expect(q("#deckChange")).to_be_hidden()
+    assert save(page) == long_run
     # A touch on the new selection must not rearm an old mouse click.
     session = page.context.new_cdp_session(page)
     q("#hold").hover()
@@ -698,12 +793,15 @@ def scene_progress(browser):
     assert save(page) == long_run
     # Interrupt a real candidate after setup, then after one update.
     # Cancelling the last attempt also throws after it drops the candidate.
-    for fault in ("yard_prepare", "yard_hold", "yard_retry", "yard_pump"):
+    for fault in ("yard_prepare", "yard_hold", "yard_shift_deck", "yard_retry", "yard_pump"):
         page.evaluate("method => window.faults = method === 'yard_pump' ? [method,'yard_cancel'] : [method]", fault)
         if fault == "yard_prepare":
             upload(page, held)
         elif fault == "yard_hold":
             q("#hold").tap()
+        elif fault == "yard_shift_deck":
+            q("#moveDeck").tap()
+            q("#tryDeck").tap()
         else:
             q("#more").tap()
         if fault == "yard_pump":
@@ -767,6 +865,35 @@ def scene_touch(page):
     q("#discard").tap()
     expect(q("#tick")).to_have_text("37")
     assert save(page) == held
+
+
+def drive_landing(page):
+    source = (root / "catch.gscn").read_bytes()
+    q = page.locator
+    upload(page, source, wait=False)
+    page.wait_for_function("() => { stepTo(9800); return !document.querySelector('#load').disabled }", polling=25)
+    q("#seek").evaluate("e => { e.value = 32; e.dispatchEvent(new Event('input')) }")
+    # Hold W across the edit and press Space at input 36. The last
+    # two frames split the catch-up work without losing any steps.
+    page.evaluate("""() => {
+        keyAt("KeyC",9800)
+        keyAt("KeyW",9800)
+        stepTo(9867)
+        keyAt("Space",9867)
+        keyAt("Space",9872,false)
+        stepTo(9970)
+        stepTo(10100)
+        stepTo(10100)
+        keyAt("KeyW",10100,false)
+        keyAt("KeyP",10100)
+        keyAt("KeyI",10100)
+    }""")
+    expect(q("#tick")).to_have_text("50")
+    expect(q("#support")).to_have_text("Air → Deck 2")
+    assert save(page) == drive_recording(source, 32, source[28+32:28+50])
+    page.keyboard.press("Backspace")
+    expect(q("#tick")).to_have_text("32")
+    assert save(page) == source
 
 
 def delayed_input(browser):
@@ -857,8 +984,9 @@ def delayed_input(browser):
         page.keyboard.press("End")
         action = "Replay" if end == 91 else "Resume live run"
         expect(page.locator("#play")).to_have_attribute("aria-label", action)
+    drive_landing(page)
     upload(page, (root / "held.gscn").read_bytes(), wait=False)
-    page.wait_for_function("() => { stepTo(9800); return !document.querySelector('#load').disabled }", polling=25)
+    page.wait_for_function("() => { stepTo(10100); return !document.querySelector('#load').disabled }", polling=25)
     drive_scene(page, touch=False)
     refused_step(page)
     page.context.close()
@@ -963,6 +1091,7 @@ with sync_playwright() as pw:
             desktop(page)
             context_recovery(page)
             scene_playback(page)
+        move_deck(page, touch)
         context.close()
         assert not errors, errors
     delayed_input(browser)

@@ -35,7 +35,7 @@ static int deck_probe(const char *prefix) {
     CHECK(press(M) && press(ENTER) && update() && update() && update() && !building);
     CHECK(v[27] && v[0]==32 && v[28]==50 && v[24]==1286 && v[60]==3);
     CHECK(yard_trial_deck(yard,shift,5) && !memcmp(shift,expected,sizeof shift));
-    CHECK(press(F) && v[0]==50 && v[15]==2 && capture(prefix,"deck-trial"));
+    CHECK(press(F) && v[0]==50 && !v[34] && v[15]==2 && v[55]==2 && capture(prefix,"deck-trial"));
     CHECK(press(M) && !form.mask && press(RBRACKET) && update() && update() && update());
     CHECK(v[26]==4 && press(J) && v[0]==37 && press(KEY_Q) && building==MOVING_JUMP);
     CHECK(update() && update() && update() && !building && v[26]==4);
@@ -52,7 +52,7 @@ static int deck_probe(const char *prefix) {
         if (at==36) CHECK(press(SPACE));
         CHECK(step() && v[0]==at+1 && v[31]==(at==36?17:1));
     }
-    CHECK(send((Event){.key={.type=KEYUP,.scan=W}}) && v[15]==2);
+    CHECK(send((Event){.key={.type=KEYUP,.scan=W}}) && !v[34] && v[15]==2 && v[55]==2);
     CHECK(press(BACKSPACE) && v[0]==32 && press(G) && press(I) && !inspect);
     puts("Deck form, staged catch, grace, timing, discard, keep, reopen and drive passed");
     return 1;
