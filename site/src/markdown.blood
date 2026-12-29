@@ -30,7 +30,7 @@ priv fn resolve(mut links: Links, file: str, href: str) -> str fails { redweft.D
     let parent = std.path.parent("/$file") ?? "/"
     let absolute = if path.is_empty() { "/$file" } else { std.path.normalize(std.path.join(parent, path)) }
     let key = absolute[1..absolute.len()].clone()
-    let target = if links.docs.contains(key) { route(key) }
+    let target = if links.docs.contains(key) || (key == "README.md" && links.docs.contains("docs/README.md")) { route(key) }
         else if key.ends_with(".png") || key.ends_with(".svg") {
             if key.starts_with("experiments/") && key.ends_with(".png") { links.images.insert(key.clone()) }
             absolute.clone()

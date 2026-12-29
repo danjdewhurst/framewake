@@ -190,7 +190,7 @@ hardware run.
 
 The 0.29 regression run used Blood 0.0.25. Check and lint passed.
 Gantry passed 158 workspace and three art tests per mode. All 572
-[2D workspace tests](../README.md#tests-and-benchmarks) passed in
+[2D workspace tests](../docs/engine-guide.md#tests-and-benchmarks) passed in
 development, release and guarded release builds. The flight example
 reached (90, 225) at all three presentation rates in serial and parallel.
 Terrain undo and redo matched all 21 boundaries.

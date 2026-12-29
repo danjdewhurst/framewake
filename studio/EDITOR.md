@@ -1,6 +1,6 @@
 # Framewake Studio
 
-Open [the offline editor](../README.md#try-framewake-studio) in a browser or [build it locally](README.md#build). Studio edits Crossing levels and recordings. The file includes the Blood simulation, the renderer and a complete example. Nothing is uploaded. Save your work before closing or reloading the page.
+Open [the offline editor](../docs/play.md#try-framewake-studio) in a browser or [build it locally](README.md#build). Studio edits Crossing levels and recordings. The file includes the Blood simulation, the renderer and a complete example. Nothing is uploaded. Save your work before closing or reloading the page.
 
 ## Find the missed jump
 
