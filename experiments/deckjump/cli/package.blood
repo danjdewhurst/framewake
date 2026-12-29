@@ -1,0 +1,6 @@
+Package {
+    name: "deckcli"
+    entry: "deckcli.main"
+    deps: [Dep { name: "deckjump" }, Dep { name: "assets3d" }, Dep { name: "gantry" }, Dep { name: "controller3d" }]
+    caps: [.Env, .Fs, .Stdio]
+}
