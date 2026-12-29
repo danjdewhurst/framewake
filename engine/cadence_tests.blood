@@ -1,0 +1,86 @@
+namespace framewake
+
+priv fn check_movement_ticks(mut serial: Timeline, mut parallel: Timeline, count: u64) needs { std.tasks.Tasks } {
+    let first = serial.world().ticks()
+    for offset in 0..count {
+        assert serial.step() && parallel.step_parallel()
+        assert serial.world().ticks() == first + offset + 1
+        assert serial.world().difference(parallel.world()) is .None
+        // Catch a shared scheduling bug even if both integrators agree.
+        let tick = first + offset
+        let changes = serial.inputs()
+        assert serial.world().velocity(changes[3*tick].entity) is .None
+        assert serial.world().velocity(changes[3*tick+1].entity) == .Some(Vec2 { x: -3, y: tick.to_i32() })
+    }
+}
+
+priv fn check_movement_cadence(seed: Timeline, hz: u64) needs { std.tasks.Tasks } {
+    let serial = seed.fork()
+    let parallel = seed.fork()
+    let scheduled = seed.fork()
+    assert serial.world().ticks() == 0
+    assert serial.world().difference(parallel.world()) is .None
+
+    // Timeline.advance steps serially. Drive step_parallel with the host clock
+    // so every boundary in a multi-tick frame is observable.
+    let clock = Clock {}
+    let end_ns = 250_000_007u64
+    let last = 0u64
+    let frame = 1u64
+    let served = 0u64
+    while last < end_ns || served < 15 {
+        // Zero Hz represents one stalled frame. Repeat its final timestamp
+        // (or the last display timestamp) to pay down debt without adding time.
+        let now = end_ns
+        if hz > 0 { now = std.num.min(end_ns, frame * 1_000_000_000 / hz) }
+        let due = now * 60 / 1_000_000_000
+        let expected = std.num.min(3u64, due - served)
+        let count = clock.advance(now - last, 3)
+        assert count == expected
+        served += expected
+        assert clock.debt == due - served
+        assert clock.fraction == now * 60 % 1_000_000_000
+        check_movement_ticks(mut serial, mut parallel, count)
+        assert parallel.world().ticks() == served
+        assert scheduled.advance(now - last, 3) == expected
+        assert scheduled.world().difference(serial.world()) is .None
+        assert scheduled.clock.debt == clock.debt && scheduled.clock.fraction == clock.fraction
+        last = now
+        frame += 1
+    }
+    assert served == 15 && clock.debt == 0 && clock.fraction == 420
+
+    let .Some(replay) = parallel.branch(7) else { assert false; return }
+    let reference = seed.fork()
+    for _ in 0u64..7 { assert reference.step() }
+    assert replay.world().ticks() == 7
+    assert reference.world().difference(replay.world()) is .None
+    check_movement_ticks(mut reference, mut replay, 8)
+    assert replay.world().ticks() == 15
+    assert parallel.world().difference(replay.world()) is .None
+}
+
+test "parallel movement follows every headless tick across display rates, stalls and seeks" {
+    provide { std.tasks.PoolTasks } {
+        // Keep four full 8192-row chunks plus a tail even during migration.
+        let count = 32_771u64
+        let world = World.new(count)
+        let ids: Vec<Entity> = Vec.with_capacity(count)
+        for slot in 0..count {
+            let p = Vec2 { x: slot.to_i32(), y: -1 }
+            let v = Vec2 { x: 2, y: (slot % 7).to_i32() + 1 }
+            let .Some(id) = world.spawn(p, .Some(v)) else { assert false; return }
+            ids.push(id)
+        }
+        let seed = Timeline.start(move world, 45)
+        for tick in 0u64..15 {
+            let stop = ids[tick * 2237]
+            let start = ids[(tick + 14) % 15 * 2237]
+            assert seed.record(Change { tick, entity: stop, velocity: .None })
+            assert seed.record(Change { tick, entity: start, velocity: .Some(Vec2 { x: 1 }) })
+            let v = Vec2 { x: -3, y: tick.to_i32() }
+            assert seed.record(Change { tick, entity: start, velocity: .Some(v) })
+        }
+        for hz in [30u64, 60, 144, 0] { check_movement_cadence(seed, hz) }
+    }
+}
