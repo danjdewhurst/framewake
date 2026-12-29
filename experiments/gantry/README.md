@@ -233,7 +233,7 @@ can lead to the same landing.
 1. Start with the demo or open `failed.gtry` from the
    [landing example](#move-the-landing-deck). Choose **Jump 37**.
 2. Choose **Compare ⇄** and select `catch.gscn`. The original is A.
-   The scene, inspector and playhead now follow B. The cyan ghost follows
+   The scene, inspector, jump and support markers now follow B. The cyan ghost follows
    A through boundary 91. Drag the timeline or play to see B continue alone.
 3. Select **Collider 2** or press **4**. At boundary 33 the deck's
    left edge moves from 194400 to 140400 units. Press **2** or **F** for
@@ -246,7 +246,7 @@ can lead to the same landing.
 Both files can be GTRY or [drawable GSCN](SCENE.md#player-session).
 Comparing replays both recordings on this build. If an input differs,
 press **1** to see the boundary it produced. Input 35 leads to boundary
-36. The row shows the first two [button values](TAPE.md#gtry-version-1)
+36. The row shows the differing [button values](TAPE.md#gtry-version-1)
 in A → B order and the number of inputs that changed. **Matched** covers
 only the shared interval. Unused inputs come after a terminal result.
 They are saved, but are never replayed.

@@ -758,6 +758,11 @@ def compare_runs(page, touch):
     early = (root / "early.gtry").read_bytes()
     choose_file(page, "#compare", early)
     pair.to_be_visible()
+    # The visible run has no rejected jump. Its partner's markers stay in A.
+    expect(q("#jump")).to_be_hidden()
+    expect(q("#last")).to_be_hidden()
+    key("j")
+    tick.to_have_text("1286")
     expect(q("#diffInput")).to_contain_text("35")
     expect(q("#diffInput")).to_contain_text("1 → 17")
     q("#diffInput").click()
@@ -769,6 +774,17 @@ def compare_runs(page, touch):
     assert save(page, "#saveSource") == landing
     assert save(page) == early
     back(landing, 1286)
+    upload(page, early)
+    choose_file(page, "#compare", fall)
+    pair.to_be_visible()
+    key("l")
+    tick.to_have_text("32")
+    key("j")
+    tick.to_have_text("37")
+    expect(q("#verdict")).to_have_text("Jump rejected")
+    back(early, 0)
+    upload(page, landing)
+    key("End")
     choose_file(page, "#compare", landing)
     pair.to_be_visible()
     for group in ("Input", "Courier", "Trace", "Collider"):
@@ -1062,7 +1078,18 @@ def delayed_input(browser):
         keyAt("Space",1251)
         keyAt("KeyW",1350,false)
         keyAt("KeyP",1500)
+        stepTo(7400)
+    }""")
+    expect(page.locator("#tick")).to_have_text("12")
+    # The second run can play and seek without consuming the first run's
+    # unpaid ticks or queued jump. Resume at the original live tail.
+    choose_file(page, "#compare", win)
+    page.wait_for_function("() => { stepTo(7400); return !document.querySelector('#pair').hidden }", polling=25)
+    page.evaluate("""() => {
+        keyAt("KeyP",7400)
         stepTo(7500)
+        keyAt("End",7500)
+        keyAt("Backspace",7500)
     }""")
     expect(page.locator("#tick")).to_have_text("12")
     page.evaluate("""() => {

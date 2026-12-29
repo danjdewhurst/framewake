@@ -15,7 +15,8 @@ export async function startGantry(data) {
     const sky = $("sky"), app = $("app"), manual = $("manual")
     const course = await createCourse(data.simulation)
     const scene = await createScene(data.art)
-    const clock = timeline(course), v = course.info
+    const originalClock = timeline(course), comparisonClock = timeline(course), v = course.info
+    let clock = originalClock
     const rendererFor = () => createRenderer(sky, data.vertex, data.fragment)
     let renderer = rendererFor()
     let live = false, wasLive = false, sample = true, wasSample = true
@@ -35,7 +36,9 @@ export async function startGantry(data) {
     const touch = navigator.maxTouchPoints > 0
     const atTail = () => v[0] === v[24]
     const canDrive = () => live && atTail() && !v[2] && v[0] < 36000
-    const originalEvent = i => v[27] ? v[i+22] : v[i]
+    // An edit trial retains the baseline miss. An independent recording
+    // has its own route, so its controls must seek its own markers.
+    const eventAt = i => v[27] && !paired ? v[i+22] : v[i]
     const percentage = t => (v[24] ? t * 100 / v[24] : 0) + "%"
     const face = $("play").querySelector("use")
 
@@ -184,8 +187,8 @@ export async function startGantry(data) {
         $("seek").value = v[0]
         $("elapsed").style.width = percentage(v[0])
         if (priorEnd!==v[24] || !clock.running) {
-            mark("last","foot",originalEvent(30))
-            mark("jump","press",originalEvent(29))
+            mark("last","foot",eventAt(30))
+            mark("jump","press",eventAt(29))
             mark("first","split",v[28])
             priorEnd = v[24]
         }
@@ -292,7 +295,10 @@ export async function startGantry(data) {
             wasSample = sample
         }
         if (op===Op.discard) {
-            if (paired) showComparison(null)
+            if (paired) {
+                clock = originalClock
+                showComparison(null)
+            }
             live = wasLive
             sample = wasSample
         } else if (op===Op.keep && v[62]) {
@@ -402,8 +408,8 @@ export async function startGantry(data) {
     $("next").onclick = () => seek(v[0]+1)
     $("seek").oninput = event => seek(event.target.valueAsNumber)
     $("seek").onpointerdown = pause
-    $("last").onclick = () => moveTo(originalEvent(30))
-    $("jump").onclick = () => moveTo(originalEvent(29))
+    $("last").onclick = () => moveTo(eventAt(30))
+    $("jump").onclick = () => moveTo(eventAt(29))
     $("first").onclick = e => {
         if (v[28] <= v[24]) return moveTo(v[28])
         // A prefix can agree at every selectable boundary.
@@ -547,6 +553,9 @@ export async function startGantry(data) {
                 "Invalid or unsupported recording. Current run unchanged.",true)
         } else if (action!=="open") {
             if (action!=="retry") $("inspect").scrollTop = 0
+            // A paused live run can still own elapsed time and queued
+            // presses. Play or seek B without resetting that clock.
+            if (action==="compare") clock = comparisonClock
             return applied(Op.edit,trial)
         } else {
             clock.stop()
@@ -592,7 +601,7 @@ export async function startGantry(data) {
     }
     $("reset").onclick = sky.ondblclick = resetCamera
     $("below").onclick = () => {
-        const at = originalEvent(30)
+        const at = eventAt(30)
         if (at>=0) seek(at)
         pose.set([2,-.46,8])
         dirty = true
