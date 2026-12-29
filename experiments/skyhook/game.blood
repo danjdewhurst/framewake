@@ -15,7 +15,11 @@ struct Progress {
     incoming: Option<controller3d.Trace> = .None
 }
 
-pub struct Game { priv stage: stage3d.Stage, priv progress: Progress }
+pub struct Game {
+    priv stage: stage3d.Stage
+    priv progress: Progress
+    priv route: controller3d.PlatformPath
+}
 
 priv fn box(x: i32, y: i32, z: i32, right: i32, top: i32, back: i32) -> controller3d.Bounds {
     controller3d.Bounds {
@@ -33,7 +37,8 @@ pub fn Game.new(mut ids: Runs) -> Option<Game> {
         bounds: box(108000, 72000, -210000, 180000, 84000, -90000) })?
     let _ = stage.place(controller3d.Body { id: BEACON, trigger: true,
         bounds: box(132000, 84000, -185000, 160000, 96000, -170000) })?
-    .Some(Game { stage: move stage, progress: Progress {} })
+    let route = controller3d.PlatformPath.travel(controller3d.V3 { y: 300 }, 240)?
+    .Some(Game { stage: move stage, progress: Progress {}, route })
 }
 
 pub fn Game.tick(g: Game) -> u64 { g.stage.tick() }
@@ -43,7 +48,7 @@ pub fn Game.dwell(g: Game) -> u32 { g.progress.dwell }
 pub fn Game.trace(g: Game) -> Option<controller3d.Trace> { g.progress.incoming.clone() }
 
 fn Game.lift(g: Game) -> controller3d.V3 {
-    controller3d.V3 { y: if g.tick() < 240 { 300 } else { 0 } }
+    g.route.sample(g.tick()).delta
 }
 
 /// The pad must sense a stationary rider for eight consecutive ticks.

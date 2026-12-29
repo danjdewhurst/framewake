@@ -24,6 +24,8 @@ explains why the actor rises without jumping.
 namespace game
 
 test "the lift carries the rider" {
+    let .Some(path) = controller3d.PlatformPath.travel(controller3d.V3 { y: 300 }, 240)
+        else { assert false }
     let rider = controller3d.State { bounds: controller3d.Bounds {
         lo: controller3d.V3 {}
         hi: controller3d.V3 { x: 18000, y: 64800, z: 18000 }
@@ -34,7 +36,7 @@ test "the lift carries the rider" {
             lo: controller3d.V3 { y: -9000 }
             hi: controller3d.V3 { x: 36000, z: 36000 }
         }
-        delta: controller3d.V3 { y: 300 }
+        delta: path.sample(0).delta
     }
     let rules = controller3d.Rules {}
     let .Some(row) = controller3d.tick(rider, rules, controller3d.Input {}, [lift])
@@ -42,13 +44,37 @@ test "the lift carries the rider" {
     assert row.support.id == 11 && row.jump == .None
     assert row.next.bounds.lo.y == 300 && row.motion.y.low == 11
     let .Some(moved) = lift.bounds.shift(lift.delta) else { assert false }
-    assert row.next.valid_in(rules.filter, [controller3d.Body { bounds: moved, ..lift }])
+    let next = controller3d.Body { bounds: moved, delta: path.sample(1).delta, ..lift }
+    assert row.next.valid_in(rules.filter, [next])
+    assert path.sample(240).offset.y == 72000 && path.sample(240).delta.y == 0
 }
 ```
 
 Positions use 36,000 integer units per metre. Y points up and forward is
 negative Z. Use signed velocities in units per second. Pass a horizontal
 input of −1, 0 or 1 per axis. Set `jump` on the press tick only.
+
+## Choose a platform path
+
+Create a [`PlatformPath`](path.blood) from a displacement per tick.
+
+- `travel(step, ticks)` starts at zero offset. The lift above moves on
+  ticks 0 through 239 and stays at its destination from tick 240.
+- `shuttle(step, half_period, phase)` repeats every `2 * half_period`
+  ticks. The phase advances the starting point by that many ticks. With
+  phase zero and a half-period of three, offsets in steps are
+  −1, 0, 1, 2, 1, 0. An odd half-period puts the extra step on the
+  positive side.
+
+Call `path.sample(tick)` with the absolute simulation tick, including
+after a seek. Apply `offset` to the original bounds to place a platform
+at that boundary. Give `delta` to the controller for the outgoing tick.
+If the scene already holds the current bounds, use only `delta`.
+At a reversal the rider immediately inherits the new direction.
+
+Both constructors reject zero duration or an offset or displacement
+outside the signed 32-bit range. Check `Bounds.shift` as well. The
+starting location can take an otherwise valid path outside the world.
 
 ## Advance a tick
 

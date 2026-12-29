@@ -1,0 +1,65 @@
+namespace controller3d
+
+/// A displacement per tick on each axis. The game owns the clock and
+/// the reference position. Sampling never advances the path.
+@derive(Copy, Eq)
+pub struct PlatformPath {
+    priv step: V3
+    priv span: u64
+    priv phase: u64
+    priv repeats: bool
+}
+
+/// Offset at the start boundary and motion during the outgoing tick.
+@derive(Copy, Eq)
+pub struct PlatformSample { pub offset: V3, pub delta: V3 }
+
+// A signed i32 times an unsigned 32-bit duration fits i64. Check both
+// extrema at construction so every intermediate sample also fits i32.
+priv fn fits(step: V3, n: i64) -> bool {
+    narrow(step.x.to_i64()*n) is .Some(_) &&
+        narrow(step.y.to_i64()*n) is .Some(_) &&
+        narrow(step.z.to_i64()*n) is .Some(_)
+}
+
+/// Move from the reference position for exactly ticks, then stay there.
+pub fn PlatformPath.travel(step: V3, ticks: u32) -> Option<PlatformPath> {
+    if ticks == 0 || !fits(step, ticks.to_i64()) { return .None }
+    .Some(PlatformPath { step, span: ticks.to_u64(), phase: 0, repeats: false })
+}
+
+/// Move between two endpoints half_period ticks apart. At phase zero
+/// the offset is -floor(half_period/2) steps from the reference position.
+pub fn PlatformPath.shuttle(step: V3, half_period: u32, phase: u64) -> Option<PlatformPath> {
+    let span = half_period.to_u64()
+    let low = -(span/2).to_i64()
+    if span == 0 || !fits(step, low) || !fits(step, low+span.to_i64()) ||
+        !fits(step, -1) { return .None }
+    .Some(PlatformPath { step, span, phase: phase % (2*span), repeats: true })
+}
+
+priv fn offset(step: V3, n: i64) -> V3 {
+    V3 {
+        x: (step.x.to_i64()*n).to_i32()
+        y: (step.y.to_i64()*n).to_i32()
+        z: (step.z.to_i64()*n).to_i32()
+    }
+}
+
+pub fn PlatformPath.sample(path: PlatformPath, tick: u64) -> PlatformSample {
+    if !path.repeats {
+        return PlatformSample {
+            offset: offset(path.step, std.num.min(tick, path.span).to_i64())
+            delta: if tick < path.span { path.step } else { V3 {} }
+        }
+    }
+    // Reduce before adding the phase. Even the last u64 tick has a
+    // well-defined outgoing direction without computing tick + 1.
+    let period = path.span*2
+    let at = (tick % period + path.phase) % period
+    let n = std.num.min(at, period-at).to_i64() - (path.span/2).to_i64()
+    PlatformSample {
+        offset: offset(path.step, n)
+        delta: if at < path.span { path.step } else { offset(path.step, -1) }
+    }
+}

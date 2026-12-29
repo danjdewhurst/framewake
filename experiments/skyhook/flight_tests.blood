@@ -1,5 +1,23 @@
 namespace skyhook
 
+test "launch inherits the last moving tick but none of the stopped lift" {
+    let ids = Runs.new()
+    for t in [239u64, 240, 241] {
+        let .Some(game) = Game.new(mut ids) else { assert false }
+        for _ in 0u64..t { assert game.step(controller3d.Input {}, 3) }
+        let dy = if t == 239 { 300 } else { 0 }
+        let .Some(idle) = game.trace() else { assert false }
+        assert idle.motion.y.low == 11 && idle.next.velocity.y == 0
+        assert game.actor().bounds.lo.y == 72000-dy
+        assert game.step(controller3d.Input { jump: true }, 3)
+        let .Some(row) = game.trace() else { assert false }
+        assert row.support.id == 11 && row.support.delta == controller3d.V3 { y: dy }
+        assert row.jump == .Press && row.motion.y.low == 0
+        assert row.motion.resolved.y == 3540+dy && row.next.velocity.y == 208800
+        assert row.next.bounds.lo.y == 75540
+    }
+}
+
 // Keep an independent direct-controller course here. Verify the game
 // supplies the correct rising and stopped lift, including the turn at 240.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)

@@ -1,5 +1,35 @@
 namespace gantry
 
+test "the rider launches in the outgoing direction at both lift reversals" {
+    for t in [89u64, 90, 269, 270] {
+        let s = start()
+        while s.tick < t { assert step(mut s, 0, 3) is .Some(_) }
+        let dy = if t == 89 || t == 270 { -300 } else { 300 }
+        let y = match t { 89 => -26700, 90 => -27000, 269 => 26700, _ => 27000 }
+        assert s.actor.bounds.lo.y == y
+        let trial = s.clone()
+        let .Some(idle) = step(mut s, 0, 3) else { assert false }
+        assert idle.motion.y.low == 1 && idle.motion.resolved.y == dy
+        assert idle.next.bounds.lo.y == y+dy && idle.next.velocity.y == 0
+        let .Some(row) = step(mut trial, 16, 3) else { assert false }
+        assert row.support.id == 1 && row.support.delta == controller3d.V3 { y: dy }
+        assert row.jump == .Press && row.motion.y.low == 0
+        assert row.motion.resolved.y == 3540+dy && row.next.velocity.y == 208800
+    }
+}
+
+test "the other two shuttles reverse on their own axes and phases" {
+    for i in 0u64..4 {
+        let .Some(z) = ride(4, [114u64, 115, 234, 235][i]) else { assert false }
+        let .Some(x) = ride(9, [49u64, 50, 149, 150][i]) else { assert false }
+        let direction = if i == 0 || i == 3 { 1 } else { -1 }
+        assert z.offset == controller3d.V3 { z: [70800i32, 72000, -70800, -72000][i] }
+        assert z.delta == controller3d.V3 { z: 1200*direction }
+        assert x.offset == controller3d.V3 { x: [35280i32, 36000, -35280, -36000][i] }
+        assert x.delta == controller3d.V3 { x: 720*direction }
+    }
+}
+
 test "the descending lift supports boundary 32 and the press misses by one tick" {
     let original = start()
     let trial = start()
