@@ -253,7 +253,9 @@ stays the same. Verification must still detect the different input.
 
 This experimental Linux x86-64 download is independent of the stable
 downloads. It packages the [terminal investigations](gantry.md) for a
-moving lift and three local Blender decks. The build converts the
+moving lift and three local Blender decks. The included `edge.fjmp`
+study preserves the deck comparison and the delayed jump at boundary
+59. The build converts the
 checked GLB files with the offline importer and verifies their digests.
 Use a clean checkout on Linux x86-64 with Python 3.11+, Git, tar, Bash,
 GNU coreutils, Blood 0.0.25 and its notices, Clang with its native
@@ -275,11 +277,13 @@ member list, permissions, guide and notices against the checkout and
 installed compiler. It reproduces all nine recordings and their captures
 with an empty search path and no display. For each timing edit it checks
 the two press bits and the checksum independently, then reverses the edit
-and compares the bytes with the original recording.
+and compares the bytes with the original recording. It recreates the
+study, checks each pack, recipe and capture extracted from it, and
+rejects a damaged final capture before returning any earlier pack.
 The last command builds twice with different paths and permissions. It
 also checks that verification rejects an early archive end marker,
-truncated notices and guide, a substituted pack, and recordings and
-captures from a different run.
+truncated notices and guide, a substituted pack, recordings and
+captures from a different run, and a valid study at the wrong boundary.
 
 For a public preview, tag the tested commit under `gantry-cli-vX.Y.Z`.
 Publish `gantry-cli-experimental-linux-x86_64.tar.gz` and `SHA256SUMS`
