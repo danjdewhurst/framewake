@@ -59,14 +59,14 @@ priv fn collider_difference(a: Stage, b: Stage) -> Option<u32> {
     let first = 0u32
     for i in 0u64..32 {
         let .Some(h) = a.core.at_slot(i) else { continue }
-        let .Some(tile) = a.tile(h) else { assert false }
-        let id = tile.body.id
+        let .Some(id) = a.core.collision_id(h) else { assert false }
         if first != 0 && id >= first { continue }
         let .Some(other) = b.find(id) else { first = id; continue }
         let .Some(j) = b.core.slot(other) else { assert false }
-        if a.metadata[i].shuttle != b.metadata[j].shuttle || b.tile(other) != .Some(tile) {
-            first = id
-        }
+        // Rebuild boxes only if the ID can still change the result.
+        if a.metadata[i].shuttle != b.metadata[j].shuttle { first = id; continue }
+        let .Some(tile) = a.tile(h) else { assert false }
+        if b.tile(other) != .Some(tile) { first = id }
     }
     for i in 0u64..32 {
         let .Some(h) = b.core.at_slot(i) else { continue }
