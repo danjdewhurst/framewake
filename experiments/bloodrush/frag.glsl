@@ -9,6 +9,16 @@ out vec4 fragColor;
 
 const vec3 sun = normalize(vec3(1.0, 0.375, -0.24));
 
+// The optional floating-point capture keeps the steel radiance, converts
+// painted colours to linear and applies the display curve after both draws.
+#ifdef RUSH_LINEAR
+vec3 steelColour(vec3 light) { return clamp(light,vec3(0),vec3(65504)); }
+vec3 painted(vec3 srgb) { return linearRGB(max(srgb,vec3(0))); }
+#else
+vec3 steelColour(vec3 light) { return displayRGB(light); }
+vec3 painted(vec3 srgb) { return srgb; }
+#endif
+
 // Signed distance in the units of the feature being drawn.
 float ink(float d) {
     float w = max(0.00001, 0.55 * fwidth(d));
@@ -97,7 +107,7 @@ vec3 yard(vec2 p, vec3 ray) {
     c *= (1.0-0.70*joint) * (0.35+0.65*smoothstep(0.0,2.4,wall));
     vec2 offset = (p - uData[1].xz) * vec2(1.18,0.86);
     float shadow = 1.0 - smoothstep(0.07,1.32,dot(offset,offset));
-    return displayRGB(c * (1.0 - 0.80*uData[1].w*shadow));
+    return steelColour(c * (1.0 - 0.80*uData[1].w*shadow));
 }
 
 vec3 plate(vec3 p, vec3 ray) {
@@ -126,7 +136,7 @@ vec3 plate(vec3 p, vec3 ray) {
     c *= (1.0-0.86*joint)*(1.0-0.89*(socket-head+core));
     c *= 1.0-0.42*(1.0-smoothstep(0.0,0.14,d));
     c *= 0.28+0.72*smoothstep(0.0,1.0,p.y);
-    return displayRGB(c);
+    return steelColour(c);
 }
 
 vec3 metal(vec3 p, vec3 ray, bool gun) {
@@ -154,7 +164,7 @@ vec3 metal(vec3 p, vec3 ray, bool gun) {
     float rim = 1.0 - abs(dot(axis,ray));
     c += vec3(0.23,0.11,0.034) * rim*rim * (up + lit);
     if (!gun) c *= 0.61 + 0.39*smoothstep(0.0,0.95,p.y);
-    return c;
+    return painted(c);
 }
 
 void main() {
@@ -163,16 +173,16 @@ void main() {
     vec3 p = gun ? relative : relative + uData[0].xyz;
     vec3 c;
     if (surface == 1) {
-        c = sunset(ray);
+        c = painted(sunset(ray));
     } else if (surface == 2) {
-        c = tint * 1.24 + vec3(0.065,0.042,0.015);
+        c = painted(tint * 1.24 + vec3(0.065,0.042,0.015));
     } else {
         c = surface == 4 ? yard(p.xz,ray) : metal(p,ray,gun);
         if (!gun) {
             float haze = smoothstep(5.0,46.0,length(relative));
             vec3 copper = mix(vec3(0.50,0.195,0.15),vec3(1.0,0.45,0.14),
                               smoothstep(0.65,1.0,dot(ray,sun)));
-            c = mix(c,copper,0.38*haze);
+            c = mix(c,painted(copper),0.38*haze);
         }
     }
     fragColor = vec4(c,1.0);

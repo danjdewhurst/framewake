@@ -90,7 +90,7 @@ with the lamp disabled.
 Decode each normal byte as `(byte - 128) / 127`. Reconstruct positive Z
 from the unit sphere. The two tangents follow increasing U and V. The
 direct light uses GGX, Smith visibility and Schlick Fresnel. The shader
-rolls off bright values before sRGB encoding. Targets remain 8-bit.
+rolls off bright values before sRGB encoding. The player uses 8-bit output.
 A missing map uses its constant texel. A WebGL allocation or upload error
 stops renderer creation.
 
@@ -105,6 +105,42 @@ code of at least 220 with neutral maps. Reducing the roughness byte from
 153 to 66 raised that count to 7,579. Changing only the metallic byte
 from 188 to zero gave 4,676. These counts describe this view on the
 device below. Only the direction of the roughness change is tested.
+
+## Change exposure without replaying
+
+At boundary 43, the brightest channel reached 4.30 times reference white.
+The offline viewer keeps the scene and gun in one linear `RGBA16F` target.
+It converts painted colours from sRGB and blends the haze in linear light.
+It then changes exposure and applies the display curve to that same frame.
+The PNGs are 8-bit images. You can compare them on an ordinary screen.
+
+| Before, player colour path | After, linear capture at 1× |
+| --- | --- |
+| ![Before, drone in the searchlight](exposure-before.png) | ![After, linear haze and highlight roll-off](exposure-after.png) |
+| **Half exposure** | **Double exposure** |
+| ![Dimmer light reveals the sky](exposure-half.png) | ![Brighter light reveals the panels](exposure-double.png) |
+
+Use the current player built [above](#compare-the-same-shot). Both modes
+turn off antialiasing and dithering for this single-sample comparison.
+
+```sh
+probe=experiments/bloodrush/exposure.py
+python3 -EB "$probe" "$out/after/bloodrush.html" "$out/standard" --standard --measure
+python3 -EB "$probe" "$out/after/bloodrush.html" "$out/linear" --require-hdr --measure
+```
+
+Omit both mode flags to allow fallback. Without a working float target
+the viewer records one ordinary image per pose and sets `hdr` to false
+in `run.json`. With `--require-hdr` it fails before creating the output
+directory. The separate player still runs without float support.
+
+The viewer reads back 12 test patches from black to 64 times white. It
+checks the stored values and compares all three exposures against a
+scalar reference within one 8-bit step per channel. Each of the seven
+recorded poses must produce three distinct images. Returning to 1× must
+reproduce the first 1× image byte for byte. The viewer also checks the
+ordinary output after refusing the extension, a texture, a shader or a
+framebuffer. A shader compilation error still stops the capture.
 
 ## Measure the cost
 
@@ -151,3 +187,19 @@ The extra pass and lighting increased the median wait by 13.2 ms on
 SwiftShader. Session medians ranged from 39.55 to 50.00 ms without the
 lamp and 52.95 to 62.30 ms with it. Neither run returned a valid GPU
 timer sample.
+
+The exposure experiment used the same host, browser, 640 × 360 buffer,
+warmup and AB, BA, BA, AB order. Each mode used the same player and
+matched all 108 recorded states, with the searchlight on. Each row pools
+432 samples in milliseconds. Submission includes the final 1× display
+pass in B. The patch tests, float readback and extra exposures run
+outside the timed draws.
+
+| Capture | Submit median | p99 | Max | Readback median | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A. Ordinary | 0.30 | 1.40 | 5.20 | 57.95 | 129.80 | 155.00 |
+| B. Linear | 0.30 | 1.00 | 3.50 | 65.40 | 128.80 | 148.20 |
+
+Session medians overlapped at 47.35–74.05 ms for A and 57.35–85.30 ms
+for B. These waits include software rendering on a shared host. This
+probe does not measure GPU time or test a physical HDR display.
