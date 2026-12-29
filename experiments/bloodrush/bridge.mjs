@@ -35,6 +35,12 @@ export async function loadArena(encoded) {
         return read()
     }
     function draw(renderer, aspect, title=false) {
+        if (renderer.cast) {
+            const count = a.rush_frame(id,aspect,title ? 4 : 3,data,capacity)
+            if (!count) throw Error("Cannot project the searchlight")
+            bind()
+            renderer.cast(vertices,count)
+        }
         for (let layer=title ? 2 : 0;layer<(title ? 3 : 2);layer++) {
             const count = a.rush_frame(id,aspect,layer,data,capacity)
             if (!count) throw Error("Cannot project the current state")

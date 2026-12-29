@@ -12,6 +12,9 @@ The player shoots the drone on tick 43, turns left and stops near the wall
 at boundary 108. The captures use the same field of view, controls,
 exposure and 640 × 360 drawing buffer. They exclude the HTML overlays.
 
+These first two pairs show the change through `e26c70d`, before the
+moving light. The third pair below adds it to the same steel.
+
 | Before | After |
 | --- | --- |
 | ![Before, diffuse floor](floor-before.png) | ![After, sunset reflected on scratched steel](floor-after.png) |
@@ -46,6 +49,37 @@ recorded state. At every boundary it compares both 32-float camera
 headers and the fields returned by the game, excluding playback
 metadata. It cannot compare hidden state.
 
+## Follow the searchlight
+
+At boundary 43 the drone blocks the beam just before the scatter shot.
+The two captures below use the same camera and steel maps.
+
+| Before | After |
+| --- | --- |
+| ![Steel floor in sunlight](drone-before.png) | ![The drone casts a shadow in a pool of blue light](drone-after.png) |
+
+The lamp crosses the foundry and returns every 240 ticks. Its position
+comes from the displayed state, so pausing and seeking also move the light
+to the right place. The foundry and live drone cast into a 512 × 512
+depth texture. The drone keeps facing the player. The floor and wall
+panels use four filtered depth comparisons to shade only the lamp's
+contribution. A missing depth target leaves the sunlight and sky intact.
+
+To isolate the change, use the commands above in a fresh directory.
+Replace the archive revision with `e26c70d` and omit `--baseline` for
+that build. Add `--check-light` to the second run. It needs a device
+that can allocate the depth texture. The check runs after timing.
+
+At 640 × 360 and 1280 × 720 a lit floor point gained at least 12 blue
+levels. The point behind the drone kept the same RGB bytes. A separate
+visibility probe checked the floor, the gallery wall and points outside
+the map, including one inside the cone before its near plane.
+At boundary 120 the beam reached the wall beneath the gallery
+lip. Rewinding restored the first shadow. Killing the drone on tick 0
+lit its old shadow at boundary 1 on the retry. The original still showed
+the shadow. Refusing the depth attachment reproduced the entire frame
+with the lamp disabled.
+
 ## Read the maps
 
 | Map | Channels | Neutral texel |
@@ -66,7 +100,7 @@ for a visible response in fully covered pixels and rejects any RGB change
 fully outside both classes. Mixed edge samples count towards neither test.
 Absent maps and explicit neutral texels must give identical bytes.
 
-On the 640 × 360 floor view, 4,376 fully covered pixels reached a red
+In the 640 × 360 floor view at `e26c70d`, 4,376 fully covered pixels reached a red
 code of at least 220 with neutral maps. Reducing the roughness byte from
 153 to 66 raised that count to 7,579. Changing only the metallic byte
 from 188 to zero gave 4,676. These counts describe this view on the
@@ -76,13 +110,14 @@ device below. Only the direction of the roughness change is tested.
 
 The test warms up with two passes over the seven poses. It seeks each
 recorded state before starting the clock. Submission includes the Wasm
-scene build, vertex uploads and both WebGL draws. The separate one-pixel
+scene build, vertex uploads, optional shadow pass and both colour draws. The separate one-pixel
 readback waits for queued rendering. The test excludes input, ticking,
 DOM updates, PNG capture, material probes and display refresh. The
 readback serialises frames, so it cannot predict the live frame rate.
 
 Chrome 159.0.8154.112 used ANGLE over Vulkan SwiftShader on a shared
-Ryzen 7 3800X host. Blood 0.0.25 built release Wasm. Each of the six
+Ryzen 7 3800X host. Blood 0.0.25 built release Wasm. For the original
+steel experiment through `e26c70d`, each of the six
 orders of the three builds ran once at 640 × 360. Each row pools 648
 samples in milliseconds. The p99 uses nearest rank.
 
@@ -101,3 +136,18 @@ readback medians ranged from 24.60 to 42.25 ms for the original and
 were available. The probe reports missing samples as null and drops
 samples collected before a timer discontinuity. Physical GPU cost
 remains unknown.
+
+The lamp experiment used the same setup with four fresh Chrome sessions
+per build, ordered AB, BA, BA, AB. Each row pools 432 frames. All 108
+states and both camera headers per state matched between builds. Each
+build repeated its own seven PNGs byte for byte across sessions.
+
+| Build | Submit median | p99 | Max | Readback median | p99 | Max |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| A. Steel at `e26c70d` | 0.20 | 1.10 | 1.40 | 45.40 | 64.40 | 68.80 |
+| B. Steel with searchlight | 0.30 | 0.90 | 2.30 | 58.60 | 83.30 | 141.90 |
+
+The extra pass and lighting increased the median wait by 13.2 ms on
+SwiftShader. Session medians ranged from 39.55 to 50.00 ms without the
+lamp and 52.95 to 62.30 ms with it. Neither run returned a valid GPU
+timer sample.

@@ -1,3 +1,18 @@
+export function linkViewerProgram(gl, program, vertexSource, fragmentSource) {
+    for (const [stage, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
+        const shader = gl.createShader(stage)
+        if (!shader) throw new Error("Cannot allocate shader")
+        try {
+            gl.shaderSource(shader, "#version 300 es\nprecision highp float;\nprecision highp int;\n"+source)
+            gl.compileShader(shader)
+            if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader))
+            gl.attachShader(program, shader)
+        } finally { gl.deleteShader(shader) }
+    }
+    gl.linkProgram(program)
+    if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program))
+}
+
 // A dedicated WebGL2 context. The caller owns sizing, timing and context recovery.
 export function createRenderer(canvas, vertexSource, fragmentSource, maps = []) {
     const gl = canvas.getContext("webgl2", { alpha: false, antialias: true })
@@ -19,18 +34,7 @@ export function createRenderer(canvas, vertexSource, fragmentSource, maps = []) 
 
     try {
         if (!program || !vao || !vertices) throw new Error("Cannot allocate WebGL resources")
-        for (const [stage, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
-            const shader = gl.createShader(stage)
-            if (!shader) throw new Error("Cannot allocate shader")
-            try {
-                gl.shaderSource(shader, "#version 300 es\nprecision highp float;\nprecision highp int;\n"+source)
-                gl.compileShader(shader)
-                if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader))
-                gl.attachShader(program, shader)
-            } finally { gl.deleteShader(shader) }
-        }
-        gl.linkProgram(program)
-        if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program))
+        linkViewerProgram(gl, program, vertexSource, fragmentSource)
         const vp = gl.getUniformLocation(program, "uVP")
         const data = gl.getUniformLocation(program, "uData[0]")
         const backdrop = gl.getUniformLocation(program, "uBackdrop")
@@ -118,7 +122,7 @@ export function createRenderer(canvas, vertexSource, fragmentSource, maps = []) 
                 gl.uniform1i(backdrop,0)
             }
         }
-        return { draw, upload, stageTexture, destroy }
+        return { program, draw, upload, stageTexture, destroy }
     } catch (error) {
         destroy()
         throw error

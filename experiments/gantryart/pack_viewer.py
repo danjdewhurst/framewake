@@ -28,7 +28,7 @@ elif app == "skyview":
 elif app == "bloodrush":
     prefix, define, start = "rush", "RUSH_SCENE", "startRush"
     names = {}
-    scripts = ("bridge.mjs", "controls.mjs", "play.mjs")
+    scripts = ("../material3d/shadow.mjs", "bridge.mjs", "controls.mjs", "play.mjs")
 else:
     raise SystemExit("unknown viewer")
 here = art.parent/app
@@ -39,7 +39,9 @@ vertex_dir = here.parent/"skyview" if app == "bloodrush" else shader_dir
 shaders = {name: f"#define {define}\n"+(folder/f"{name}.glsl").read_text()
            for name, folder in (("vert",vertex_dir),("frag",shader_dir))}
 if app == "bloodrush":
-    shaders["frag"] = (here.parent/"material3d/steel.glsl").read_text()+"\n"+shaders["frag"]
+    lighting = here.parent/"material3d"
+    shaders["frag"] = "\n".join([(lighting/"steel.glsl").read_text(),
+                                 (lighting/"shadow.glsl").read_text(), shaders["frag"]])
 samples = {key: (out/f"{name}.pack").read_bytes() for key,name in names.items()}
 
 with (out/f"{prefix}_assets.h").open("x") as header:

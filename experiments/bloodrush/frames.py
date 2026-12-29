@@ -34,11 +34,13 @@ def summary(values):
             "p99": valid[math.ceil(0.99*len(valid))-1], "max": valid[-1]}
 
 
-def capture(player, width, measure):
+def capture(player, width, measure, check_light):
     raw = player.read_bytes()
     library, assets = unpack(raw.decode())
     timer = (HERE.parent/"gantry/bench/display_timer.mjs").read_text()
     test = (HERE/"frames.mjs").read_text()
+    if check_light:
+        test += "\n" + (HERE/"shadow_test.mjs").read_text()
     height = width * 9 // 16
     errors = []
     with sync_playwright() as playwright:
@@ -50,6 +52,8 @@ def capture(player, width, measure):
         page.add_script_tag(type="module", content="\n".join([library, timer, test]))
         page.wait_for_function("typeof window.captureFrames === 'function'", timeout=5000)
         result = page.evaluate("args => window.captureFrames(...args)", [assets, measure])
+        if check_light:
+            result["receivers"] = page.evaluate("a => window.checkSearchlight(a)", assets)
         result["player_sha256"] = hashlib.sha256(raw).hexdigest()
         result.update(chrome=browser.version, width=width, height=height, warmup=14)
         browser.close()
@@ -78,11 +82,12 @@ def main():
     parser.add_argument("--width", type=int, default=640, choices=[640, 1280])
     parser.add_argument("--measure", action="store_true", help="measure all 108 draws in order")
     parser.add_argument("--baseline", action="store_true", help="expect the original unmapped player")
+    parser.add_argument("--check-light", action="store_true", help="probe shadow receivers before and after a kill")
     parser.add_argument("--against", type=Path, help="check device, draw schedule and states against a run.json")
     args = parser.parse_args()
     if args.output.exists() or args.output.is_symlink():
         parser.error("Choose a new output directory")
-    run = capture(args.player, args.width, args.measure)
+    run = capture(args.player, args.width, args.measure, args.check_light)
     if (run["materials"] is None) != args.baseline:
         raise ValueError("Expected the unmapped player only with --baseline")
     if args.against:
@@ -108,6 +113,8 @@ def main():
               len(run["frames"]), "draws")
     if run["materials"]:
         print("Material probes", run["materials"])
+    if args.check_light:
+        print("Searchlight probes", run["receivers"])
 
 
 if __name__ == "__main__":

@@ -158,13 +158,22 @@ pub fn steel(mut detail: [u8], mut albedo: [u8]) -> bool {
 
 @export("rush_frame")
 pub fn frame(id: u64, aspect: f64, layer: i32, mut out: [f32]) -> i32 {
+    if !aspect.is_finite() || aspect < 0.25 || aspect > 6.0 { return 0 }
+    if layer == 4 {
+        let .Some(count) = casters(title_world(aspect),mut out) else { return 0 }
+        return count.to_i32()
+    }
     if layer == 2 {
         let .Some(count) = title_view(aspect,mut out) else { return 0 }
         return count.to_i32()
     }
-    if layer != 0 && layer != 1 { return 0 }
+    if layer != 0 && layer != 1 && layer != 3 { return 0 }
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
+    if layer == 3 {
+        let .Some(count) = casters(d.shown(),mut out) else { return 0 }
+        return count.to_i32()
+    }
     let .Some(count) = scene(d.shown(),aspect,layer == 1,mut out) else { return 0 }
     count.to_i32()
 }

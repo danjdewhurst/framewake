@@ -39,7 +39,7 @@ priv fn sight(mut w: geometry3d.Writer, mut out: [f32], camera: camera3d.Camera,
 }
 
 priv fn arena(g: World, mut w: geometry3d.Writer, mut out: [f32], camera: camera3d.Camera,
-              lens: camera3d.Perspective, time: f64) {
+              lens: camera3d.Perspective) {
     w.mat = 4
     w.block(mut out,camera3d.vec(0.0,-0.5,0.0),camera3d.vec(30.0,1.0,26.0),0xffffff)
     w.mat = 0
@@ -52,10 +52,7 @@ priv fn arena(g: World, mut w: geometry3d.Writer, mut out: [f32], camera: camera
         }
         return
     }
-    let facing = eye(g.actor).sub(pos)
-    facing.y = 0.0
-    if facing.dot(facing) < 1.0e-12 { facing.x = -1.0 }
-    drone(mut w,mut out,pos,facing.unit(),time,g.bot.flash > 0)
+    live_drone(g,mut w,mut out)
     // Boundary n+1 first exposes the lock acquired on tick n.
     if g.tick <= g.bot.next && g.bot.next-g.tick < 42 {
         let offset = eye(g.actor).sub(metres(g.actor.bounds.lo))
@@ -64,7 +61,7 @@ priv fn arena(g: World, mut w: geometry3d.Writer, mut out: [f32], camera: camera
 }
 
 // Menu art uses a separate eye. Drawing it never advances the player's run.
-fn title_view(aspect: f64, mut out: [f32]) -> Option<u64> {
+fn title_world(aspect: f64) -> World {
     let g = spawn()
     g.actor.bounds.lo.x += 9*M
     g.actor.bounds.hi.x += 9*M
@@ -76,7 +73,11 @@ fn title_view(aspect: f64, mut out: [f32]) -> Option<u64> {
         g.turn = -4700
         g.look = -1150
     }
-    scene(g,aspect,false,mut out)
+    g
+}
+
+fn title_view(aspect: f64, mut out: [f32]) -> Option<u64> {
+    scene(title_world(aspect),aspect,false,mut out)
 }
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
@@ -110,7 +111,7 @@ fn scene(g: World, aspect: f64, viewmodel: bool, mut out: [f32]) -> Option<u64> 
         let walk = std.num.min(1.0,(velocity.x*velocity.x+velocity.z*velocity.z).sqrt()/8.5)
         gun(mut w,mut out,g.weapon,g.fired.to_f64()/5.0,walk*(time*11.0).sin(),g.fired >= 4)
     } else {
-        arena(g,mut w,mut out,camera,lens,time)
+        arena(g,mut w,mut out,camera,lens)
         // Opaque geometry can reject covered sky samples before shading.
         w.mat = 1
         w.quad(mut out,camera3d.vec(-1.0,-1.0,0.0),camera3d.vec(1.0,-1.0,0.0),

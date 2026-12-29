@@ -93,6 +93,7 @@ vec3 yard(vec2 p, vec3 ray) {
 
     float light = smoothstep(-0.15,0.15,3.0 - p.x - 0.38*p.y);
     vec3 c = foundryLight(floorMat,ray,light);
+    c += spotlight(floorMat,vec3(p.x,0.0,p.y),ray);
     c *= (1.0-0.70*joint) * (0.35+0.65*smoothstep(0.0,2.4,wall));
     vec2 offset = (p - uData[1].xz) * vec2(1.18,0.86);
     float shadow = 1.0 - smoothstep(0.07,1.32,dot(offset,offset));
@@ -120,6 +121,7 @@ vec3 plate(vec3 p, vec3 ray) {
     steel.roughness = mix(steel.roughness,0.31,head);
     steel.base *= 1.0+0.70*lip+0.75*head;
     vec3 c = foundryLight(steel,ray,1.0);
+    c += spotlight(steel,p,ray);
     float core = ink(ring-0.008);
     c *= (1.0-0.86*joint)*(1.0-0.89*(socket-head+core));
     c *= 1.0-0.42*(1.0-smoothstep(0.0,0.14,d));

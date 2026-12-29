@@ -1,0 +1,45 @@
+namespace bloodrush
+
+// The inspection lamp rides a four-second track above the foundry. Replay
+// uses the displayed boundary, including when seeking backwards.
+fn lamp(tick: u64) -> Option<camera3d.Camera> {
+    let phase = (tick%240).to_f64()*(6.283185307179586/240.0)
+    let origin = camera3d.vec(-3.0,8.0,-2.0+5.0*phase.cos())
+    let axis = camera3d.vec(1.0,-2.0,-1.0).unit()
+    // yaw = pi/4 and pitch = atan(sqrt(2)) give this downward diagonal.
+    let pose = camera3d.Orbit { yaw: 0.7853981633974483, pitch: 0.9553166181245093, distance: 1.0 }
+    let lens = camera3d.Perspective { aspect: 1.0, scale: 1.0, near: 0.25, far: 24.0 }
+    camera3d.orbit(origin.add(axis),pose,lens)
+}
+
+// A drone faces the player, even when seen by the overhead camera.
+fn live_drone(g: World, mut w: geometry3d.Writer, mut out: [f32]) {
+    let pos = metres(g.bot.pos)
+    let facing = eye(g.actor).sub(pos)
+    facing.y = 0.0
+    if facing.dot(facing) < 1.0e-12 { facing.x = -1.0 }
+    drone(mut w,mut out,pos,facing.unit(),g.tick.to_f64()/60.0,g.bot.flash > 0)
+}
+
+// Shape writers drop faces hidden from their eye. Build the caster stream
+// from the lamp's eye, excluding the sky, receiver floor, particles and HUD.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn casters(g: World, mut out: [f32]) -> Option<u64> {
+    let camera = lamp(g.tick)?
+    let matrix = camera.matrix_f32()?
+    let origin = camera.eye()
+    let forward = camera.forward()
+    let w = geometry3d.Writer.new(out,32,origin,forward,0.25)?
+    for i in 0u64..16 { out[i] = matrix[i] }
+    out[16] = origin.x.to_f32()
+    out[17] = origin.y.to_f32()
+    out[18] = origin.z.to_f32()
+    out[19] = g.tick.to_f32()
+    out[20] = forward.x.to_f32()
+    out[21] = forward.y.to_f32()
+    out[22] = forward.z.to_f32()
+    for i in 23u64..32 { out[i] = 0.0 }
+    foundry(mut w,mut out)
+    if g.bot.hp > 0 { live_drone(g,mut w,mut out) }
+    w.count()
+}

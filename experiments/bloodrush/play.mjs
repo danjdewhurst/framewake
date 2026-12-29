@@ -1,4 +1,5 @@
 import {createRenderer} from "../gantryart/viewer.mjs"
+import {createShadowMap} from "../material3d/shadow.mjs"
 import {loadArena} from "./bridge.mjs"
 import {makeInputs, makeAudio} from "./controls.mjs"
 
@@ -16,12 +17,26 @@ function showFailure(error) {
     el("status").textContent = "The arena needs WebAssembly and WebGL 2. "+error.message
 }
 
-export function createRushRenderer(canvas, assets, arena) {
+export function createRushRenderer(canvas, assets, arena, shadowSize=512) {
     const steel = arena.steel()
-    return createRenderer(canvas, assets.vert, assets.frag, [
+    const maps = [
         {name:"uDetail", rgba:steel?.detail ?? Uint8Array.of(128,128,153,188)},
         {name:"uAlbedo", rgba:steel?.albedo ?? Uint8Array.of(116,125,131,255), srgb:true}
-    ])
+    ]
+    const gl = canvas.getContext("webgl2",{alpha:false,antialias:true})
+    if (!gl) throw Error("WebGL2 unavailable")
+    const light = createShadowMap(gl,shadowSize)
+    if (!light) return createRenderer(canvas,assets.vert,assets.frag,maps)
+    let view
+    try {
+        view = createRenderer(canvas,assets.vert,"#define LAMP\n"+assets.frag,maps)
+        const cast = light.bind(view.program,1+maps.length)
+        return {draw:view.draw,cast,destroy() { view.destroy(); light.destroy() }}
+    } catch (error) {
+        view?.destroy()
+        light.destroy()
+        throw error
+    }
 }
 
 export async function startRush(assets) {

@@ -121,8 +121,8 @@ The default 2D build must continue to work without this experiment.
   and verify that pixels entirely outside the steel surfaces stay unchanged.
 - [x] Supply linear normal, metallic and roughness data and sRGB colour.
   The material probe compares missing maps with explicit neutral texels.
-- [ ] Move a light and a caster. Check a lit pixel, an occluded pixel and
-  a receiver outside the shadow map. Verify the light follows recorded ticks.
+- [x] Move a light and a caster. The [searchlight check](../experiments/material3d/README.md#follow-the-searchlight)
+  tests lit, occluded and out-of-map receivers on replay and a retry.
 - [ ] Test high dynamic range colour and tone mapping against bright and
   dark reference patches. Fall back when float render targets are unavailable.
 - [ ] Measure GPU time when the device supports timer queries. Reject
