@@ -1,0 +1,270 @@
+import assert from "node:assert/strict"
+import {createEngine, BYTES} from "../studio/engine.mjs"
+import {createProject, PROJECT_BYTES} from "../studio/project.mjs"
+import {createGame, MAX_BYTES} from "../tidewatch-web/engine.mjs"
+import {createWorkshop, MAP_BYTES, LIMIT, ROUTE_LIMIT} from "../windpost/web/engine.mjs"
+
+// The Linux tools terminate canonical JSON with LF. The pages omit it.
+function pageBytes(saved, packaged) {
+    assert.deepEqual(Buffer.concat([saved, Buffer.from("\n")]), packaged)
+}
+
+// Pad a valid file with JSON whitespace so only the byte limit fails.
+function oversized(bytes, limit) {
+    return Buffer.concat([bytes, Buffer.alloc(limit + 1 - bytes.length, 32)])
+}
+
+export async function crossing({prior, tool, read, json, save, wasm, run}) {
+    assert.deepEqual([BYTES, PROJECT_BYTES], [262144, 526336])
+    const wake = tool("wake")
+    const fall = prior("fall.json"), harbour = prior("harbour.json"), jump = prior("jump.fw.json")
+    const player = await createEngine(wasm("crossing"))
+    const project = createProject(await createEngine(wasm("framewake", "wasm")))
+    const selection = project.open(read(jump))
+    assert.deepEqual(selection, {view: "trial", boundary: 38})
+    assert.equal(project.name, "Crossing")
+    const snapshot = () => project.save(selection.view, selection.boundary)
+    const saved = snapshot()
+    pageBytes(saved, read(jump))
+    assert.deepEqual(project.open(saved), selection)
+    const reopened = save("reopened.fw.json", saved)
+    assert.deepEqual(run(wake, ["pair", fall, harbour, "38"]), read(jump))
+
+    for (const [side, file, end, outcome, y] of [
+        ["original", fall, 39, "Outcome.Fell", 250],
+        ["trial", harbour, 341, "Outcome.Arrived", 133]
+    ]) {
+        const bytes = read(file), doc = player.open(bytes)
+        assert.deepEqual(run(wake, ["extract", jump, side]), bytes)
+        assert.deepEqual(run(wake, ["extract", reopened, side]), bytes)
+        pageBytes(player.save(doc), bytes)
+        const take = project[side], replay = player.run(doc)
+        assert.deepEqual(take.doc, JSON.parse(bytes))
+        assert.deepEqual([take.slip, take.end, replay.end], [27, end, end])
+        for (let i = 0; i <= end; i++) assert.deepEqual(take.at(i), replay.at(i))
+        assert.deepEqual([...take.at(38).slice(0, 2)], [162, y])
+        assert.partialDeepStrictEqual(JSON.parse(run(wake, ["inspect", file, "38"])), {
+            inputs: 341, through: end, unused_inputs: 341 - end, outcome, boundary: 38, x: 162, y
+        })
+        assert.deepEqual(player.explain(replay, 29), JSON.parse(run(wake, ["explain", file, "29"])))
+    }
+    const compare = command => JSON.parse(run(wake, [command, fall, harbour]))
+    assert.deepEqual(project.report, compare("compare"))
+    assert.deepEqual(project.samples, compare("compare-all"))
+    assert.partialDeepStrictEqual(project.report, {first_difference: {boundary: 30, field: "Field.PositionY"}})
+    assert.partialDeepStrictEqual(project.samples, {
+        first_difference: {boundary: 28, field: "SampleField.Grace"},
+        compared_through: 39, different_boundaries: 12, unmatched_b: 302
+    })
+    assert.deepEqual(compare("compare-jumps").first_difference, {tick: 29, a: "none", b: "press"})
+
+    // The published patch is a literal in the guide, not a separate kit file.
+    const [, literal] = read(prior("edits.md")).toString().match(/^echo '(.+)' > trial\.patch\.json$/m)
+    const patch = JSON.parse(literal)
+    const edited = run(wake, ["edit", harbour, save("trial.patch.json", Buffer.from(literal + "\n"))])
+    const expected = JSON.parse(read(fall))
+    expected.inputs[340] = 7
+    assert.deepEqual(edited, json(expected))
+    project.edit(patch.edits)
+    assert.deepEqual(project.trial.doc, expected)
+    assert.equal(project.trial.end, 39)
+    const active = snapshot()
+    const selected = project.trial.at(selection.boundary).slice()
+    assert.deepEqual(selected, project.original.at(selection.boundary))
+    const checkActive = () => {
+        assert.deepEqual(snapshot(), active)
+        assert.deepEqual(project.trial.at(selection.boundary), selected)
+        assert.equal(project.dirty, true)
+    }
+    const bad = structuredClone(expected)
+    bad.inputs[340] = 8
+    for (const [name, bytes, reject] of [
+        ["mask", json(bad), /invalid Crossing document/],
+        ["version", json({...expected, version: 2}), /invalid Crossing document/],
+        ["size", oversized(read(fall), BYTES), /maximum 262144 bytes/]
+    ]) {
+        run(wake, ["inspect", save("scene-" + name + ".json", bytes)], {reject})
+        const failure = name === "size" ? /at most 262,144 bytes/ : /Invalid scene/
+        assert.throws(() => player.open(bytes), failure)
+        assert.throws(() => project.open(bytes), failure)
+        checkActive()
+    }
+    const original = JSON.parse(read(jump))
+    for (const [name, bytes, reject] of [
+        ["trial", json({...original, trial: bad}), /invalid Studio project/],
+        ["version", json({...original, framewake_studio: 2}), /invalid Studio project/],
+        ["size", oversized(read(jump), PROJECT_BYTES), /maximum 526336 bytes/]
+    ]) {
+        run(wake, ["extract", save("project-" + name + ".json", bytes), "original"], {reject})
+        assert.throws(() => project.open(bytes), name === "size" ? /size limit/ : /Invalid scene/)
+        checkActive()
+    }
+    // Studio accepts edit arrays. Only wake accepts a versioned patch file.
+    const edits = [[7, 3, 1], [8, 340, 8]]
+    for (const [name, bytes, reject] of [
+        ["mask", json({...patch, edits}), /invalid edit batch/],
+        ["version", json({...patch, version: 2}), /invalid edit batch/],
+        ["size", oversized(json(patch), 65536), /maximum 65536 bytes/]
+    ]) {
+        run(wake, ["edit", harbour, save("patch-" + name + ".json", bytes)], {reject})
+    }
+    assert.throws(() => project.edit(edits), /Edit rejected/)
+    checkActive()
+    assert.equal(project.undo(), true)
+    assert.deepEqual(snapshot(), saved)
+}
+
+export async function tidewatch({prior, tool, read, json, save, wasm, run}) {
+    assert.equal(MAX_BYTES, 4096)
+    const game = await createGame(wasm("tidewatch"))
+    const logbook = tool("logbook"), file = prior("gull-haven.json")
+    const bytes = read(file), voyage = game.open(bytes)
+    assert.equal(game.title(voyage.district), "Gull Haven")
+    assert.equal(voyage.end, 22)
+    const saved = game.save(voyage)
+    pageBytes(saved, bytes)
+    const reopened = save("reopened-voyage.json", saved)
+    const report = JSON.parse(run(logbook, ["explain", file, "1"]))
+    assert.deepEqual(game.explain(saved, 1), report)
+    assert.partialDeepStrictEqual(report, {
+        order: "N", before: {x: 3, y: 8}, after: {x: 3, y: 7},
+        events: [{Pickup: {lanterns: 1}}, {Patrol: {before: {x: 2, y: 1}, after: {x: 2, y: 2}, capture: "none"}}]
+    })
+    assert.partialDeepStrictEqual(JSON.parse(run(logbook, ["inspect", reopened])), {
+        orders: voyage.orders, boundary: 22, state: "arrived", collected: 3
+    })
+    assert.deepEqual(run(logbook, ["branch", reopened, "2", voyage.orders.slice(2)]), bytes)
+    const branch = run(logbook, ["branch", file, "2", "."])
+    const trial = game.open(branch)
+    assert.equal(trial.orders, "NN.")
+    assert.deepEqual(JSON.parse(run(logbook, ["compare", file, save("wait.json", branch)])), {
+        common_through: 3, compared_through: 3, first_difference: 3, unmatched_a: 19, unmatched_b: 0
+    })
+    const selected = voyage.at(2).slice(), waiting = trial.at(3).slice()
+    assert.deepEqual(trial.at(2), selected)
+    assert.notDeepEqual(voyage.at(3), waiting)
+    const base = prior("default.twap"), atlas = prior("tidewatch.png"), clip = prior("paddle.wav")
+    game.usePack(read(base))
+    assert.deepEqual(Buffer.from(game.pack()), read(base))
+    game.replaceAtlas(read(atlas))
+    assert.deepEqual(Buffer.from(game.atlasPNG()), read(atlas))
+    const modified = run(logbook, ["set-effect", base, "5", clip])
+    assert.notDeepEqual(modified, read(base))
+    game.replaceEffect(5, read(clip))
+    assert.deepEqual(Buffer.from(game.effectWAV(5)), read(clip))
+    assert.deepEqual(Buffer.from(game.pack()), modified)
+    const trialPack = save("paddle.twap", modified)
+    assert.deepEqual(run(logbook, ["set-atlas", trialPack, atlas]), modified)
+    assert.throws(() => game.replaceAtlas(read(atlas).subarray(0, -1)), /Invalid Tidewatch asset/)
+    assert.throws(() => game.replaceEffect(5, read(clip).subarray(0, -1)), /Invalid Tidewatch asset/)
+    assert.throws(() => game.usePack(read(prior("dusk.wpap"))), /Invalid Tidewatch pack/)
+    assert.deepEqual(Buffer.from(game.pack()), modified)
+    const original = JSON.parse(bytes)
+    for (const [name, invalid, reject] of [
+        ["tail", json({...original, orders: voyage.orders.slice(0, -1) + "X"}), /invalid voyage/],
+        ["version", json({...original, tidewatch: 2}), /invalid voyage/],
+        ["size", oversized(bytes, MAX_BYTES), /maximum 4096 bytes/]
+    ]) {
+        run(logbook, ["explain", save("voyage-" + name + ".json", invalid), "1"], {reject})
+        const failure = name === "size" ? /Invalid file size/ : /Invalid Tidewatch voyage/
+        assert.throws(() => game.open(invalid), failure)
+        assert.throws(() => game.explain(invalid, 1), failure)
+        assert.deepEqual(voyage.at(2), selected)
+        assert.deepEqual(trial.at(3), waiting)
+        pageBytes(game.save(voyage), bytes)
+        pageBytes(game.save(trial), branch)
+    }
+}
+
+export async function windpost({prior, tool, read, save, wasm, run}) {
+    assert.deepEqual([MAP_BYTES, LIMIT, ROUTE_LIMIT], [3636, 1800, 5448])
+    const post = tool("post")
+    const w = await createWorkshop(wasm("windpost", "wasm"))
+    const map = prior("original.fwtm"), fixed = prior("repaired.fwtm"), keys = prior("demo.keys")
+    const original = prior("original.fwpr"), grace = prior("grace.fwpr")
+    const route = read(original), tuned = read(grace)
+    assert.deepEqual(run(post, ["route", map, keys]), route)
+    assert.deepEqual(run(post, ["tune", original, "grace", "5"]), tuned)
+    assert.ok(w.open(read(map), read(keys)))
+    assert.deepEqual(Buffer.from(w.route(0)), route)
+    assert.ok(w.loadMap(read(fixed)))
+    assert.deepEqual(Buffer.from(w.route(1)), run(post, ["route", fixed, keys]))
+    assert.equal(w.state(1, 583).collected, 63)
+    assert.ok(w.undo())
+    assert.deepEqual(Buffer.from(w.route(1)), route)
+    assert.ok(w.openRoute(route) && w.loadRoute(tuned))
+    // Replace the recording without replacing the rule change.
+    assert.ok(w.record(read(keys).subarray(0, 51)))
+    assert.equal(w.state(1, 51).end, 51)
+    assert.ok(w.record(read(keys)))
+    for (const [side, path, end] of [[0, original, 60], [1, grace, 583]]) {
+        assert.deepEqual(Buffer.from(w.route(side)), read(path))
+        assert.deepEqual(run(post, ["map", path]), read(map))
+        assert.deepEqual(run(post, ["keys", path]), read(keys))
+        assert.deepEqual(Buffer.from(w.map(side)), read(map))
+        assert.deepEqual(Buffer.from(w.keys(side)), read(keys).subarray(0, -1))
+        const at = w.state(side, end)
+        assert.deepEqual([at.end, at.status, at.first, at.through], [end, side ? 1 : 2, 47, 60])
+        assert.equal(w.state(side, 52).jumped, side === 1)
+        assert.deepEqual(w.explain(side, 51), JSON.parse(run(post, ["explain", path, "51"])))
+    }
+
+    // Leave a terrain edit on the redo stack during every failed import.
+    assert.ok(w.loadMap(read(fixed)) && w.undo())
+    const check = () => {
+        assert.deepEqual(Buffer.from(w.route(0)), route)
+        assert.deepEqual(Buffer.from(w.route(1)), tuned)
+        assert.ok(w.state(1, 583).canRedo)
+    }
+    check()
+    const version = Buffer.from(route), tail = Buffer.from(route)
+    version[4] = 2
+    tail[tail.length - 1] = 56 // Invalid '8' after the original fall.
+    const over = Buffer.concat([route.subarray(0, 12 + MAP_BYTES), Buffer.alloc(LIMIT + 1, 48)])
+    over.writeUInt16LE(LIMIT + 1, 10)
+    for (const [i, bad] of [tail, version, over].entries()) {
+        const file = save("bad-route-" + i, bad)
+        run(post, ["map", file], {reject: bad === over ? /maximum 5448 bytes/ : /invalid FWPR/})
+        assert.equal(w.openRoute(bad), false)
+        check()
+        assert.equal(w.loadRoute(bad), false)
+        check()
+    }
+    const invalid = read(map)
+    invalid.writeUInt32LE(3, 4)
+    run(post, ["route", save("bad.fwtm", invalid), keys], {reject: /invalid FWTM/})
+    assert.equal(w.loadMap(invalid), false)
+    check()
+    const long = Buffer.alloc(LIMIT + 1, 48)
+    for (const [i, bad] of [tail.subarray(12 + MAP_BYTES), long].entries()) {
+        run(post, ["route", map, save("bad-keys-" + i, bad)], {reject: /1800 digits/})
+        assert.equal(w.record(bad), false)
+        check()
+    }
+    assert.ok(w.redo())
+    assert.deepEqual(Buffer.from(w.map(1)), read(fixed))
+    assert.ok(w.undo())
+    check()
+
+    // The 0.38 download contains the pack. Export the historical PNG
+    // and WAV with the old program before handing them to the new one.
+    const dusk = prior("dusk.wpap")
+    const atlas = run(prior("post"), ["atlas", dusk])
+    const clip = run(prior("post"), ["effect", dusk, "fall"])
+    const day = run(prior("post"), ["pack"])
+    assert.ok(w.loadAssets(read(dusk)))
+    assert.deepEqual(Buffer.from(w.atlas()), atlas)
+    assert.deepEqual(Buffer.from(w.effect(2)), clip)
+    assert.ok(w.loadAssets(day))
+    const recolored = run(post, ["set-atlas", save("day.wpap", day), save("dusk.png", atlas)])
+    const modified = run(post, ["set-effect", save("recolored.wpap", recolored), "jump", save("fall.wav", clip)])
+    assert.notDeepEqual(recolored, day)
+    assert.notDeepEqual(modified, recolored)
+    assert.ok(w.loadAtlas(atlas) && w.loadEffect(0, clip))
+    assert.deepEqual(Buffer.from(w.assets()), modified)
+    assert.equal(w.loadAtlas(atlas.subarray(0, -1)), false)
+    assert.equal(w.loadEffect(0, clip.subarray(0, -1)), false)
+    assert.equal(w.loadAssets(read(prior("default.twap"))), false)
+    assert.deepEqual(Buffer.from(w.assets()), modified)
+    check()
+}

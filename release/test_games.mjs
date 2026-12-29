@@ -13,6 +13,7 @@ import {createMote, parseReport} from "../minimal/web/engine.mjs"
 import {createMotion} from "../motion/web/engine.mjs"
 import {createGame, MAX_BYTES} from "../starter/web/engine.mjs"
 import {openEvidence, EVIDENCE_LIMIT} from "../starter/web/evidence.mjs"
+import {crossing, tidewatch, windpost} from "./documents.mjs"
 
 if (process.argv.length !== 4) throw new Error("Expected 0.38.0 and trusted new download directories.")
 const [published, candidate] = process.argv.slice(2).map(path => resolve(path))
@@ -267,6 +268,11 @@ try {
     await mote()
     await firefly()
     await ledges()
+    const kit = {prior, tool, read, json, save, wasm, run}
+    await crossing(kit)
+    await tidewatch(kit)
+    await windpost(kit)
+    console.log("Crossing scenes, Studio projects, Tidewatch voyages and Windpost routes verified.")
 } finally {
     rmSync(root, {recursive: true, force: true})
 }
