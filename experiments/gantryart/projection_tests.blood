@@ -1,5 +1,20 @@
 namespace gantryart
 
+test "an invalid lens or short header leaves the output untouched" {
+    let out = [7.0f32; 32]
+    let target = v(0.0,0.0,0.0)
+    let view = Orbit { yaw: 0.0, pitch: 0.0, distance: 4.0, aspect: 1.0, scale: 2.0 }
+    assert view.write(mut out[..31],target,0.0,0) is .None
+    view.aspect = 0.0
+    assert view.write(mut out,target,0.0,0) is .None
+    view.aspect = 0.5
+    view.scale = std.f32.from_bits(0x7f7fffff).to_f64()
+    assert view.write(mut out,target,0.0,0) is .None
+    view.scale = 2.0
+    assert view.write(mut out,v(1.0e60,0.0,0.0),0.0,0) is .None
+    for k in out { assert k == 7.0 }
+}
+
 priv fn clip_row(frame: [f32], i: u64, row: u64) -> f32 {
     frame[row]*frame[i]+frame[row+4]*frame[i+1]+frame[row+8]*frame[i+2]+frame[row+12]
 }

@@ -126,7 +126,12 @@ priv fn shares_depth(a: controller3d.Bounds, b: controller3d.Bounds) -> bool {
 
 priv fn solids(clip: Clip, at: u64, target: gantryart.V, view: gantryart.Orbit, flat: bool, mut out: [f32]) -> i32 {
     let time = at.to_f64()/60.0
-    let eye = if flat { section(target,view,time,mut out) } else { view.write(mut out,target,time,-1) }
+    let eye = if flat {
+        section(target,view,time,mut out)
+    } else {
+        let .Some(position) = view.write(mut out,target,time,-1) else { return 0 }
+        position
+    }
     let actor = clip.frames[at].actor.actor.bounds
     let zero = gantryart.v(0.0,0.0,0.0)
     let p = gantryart.Pen { base: zero, axis: gantryart.v(1.0,0.0,0.0),

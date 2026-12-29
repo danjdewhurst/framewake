@@ -6,15 +6,17 @@ and animation come from Blood 0.0.25. Both hosts use the same shader sources.
 
 ## Build in isolation
 
-From this directory, copy the package outside the main Blood workspace.
+From this directory, copy the renderer and its camera into a small workspace.
 
 ```sh
 set -eu
 export BLOOD_OFFLINE=1 BLOOD_THREADS=2 BLOOD_JOBS=2
 export BLOOD_WASM_LD="$(command -v wasm-ld)"
 work=$(mktemp -d)
-mkdir "$work/gantryart"
+mkdir "$work/gantryart" "$work/camera3d"
+cp ../../camera3d/*.blood "$work/camera3d/"
 cp *.blood "$work/gantryart/"
+echo 'Workspace { toolchain: "0.0.25", members: ["camera3d", "gantryart"] }' > "$work/workspace.blood"
 cd "$work/gantryart"
 blood check
 blood lint

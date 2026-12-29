@@ -1,0 +1,102 @@
+namespace camera3d
+
+@derive(Copy)
+pub struct Vec3 { x: f64, y: f64, z: f64 }
+
+pub fn vec(x: f64, y: f64, z: f64) -> Vec3 { Vec3 { x, y, z } }
+
+priv fn Vec3.finite(v: Vec3) -> bool {
+    v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
+}
+priv fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { vec(a.x+b.x, a.y+b.y, a.z+b.z) }
+priv fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { vec(a.x-b.x, a.y-b.y, a.z-b.z) }
+priv fn Vec3.mul(a: Vec3, k: f64) -> Vec3 { vec(a.x*k, a.y*k, a.z*k) }
+priv fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+    vec(a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x)
+}
+
+/// Radians in a Y-up world. At zero angles the camera looks along +X
+/// with +Z to the right. Positive pitch looks down at the raised pivot.
+@derive(Copy)
+pub struct Orbit {
+    yaw: f64
+    pitch: f64
+    distance: f64
+    height: f64 = 0.0
+}
+
+/// Width over height and vertical focal scale (cotangent of half the field
+/// of view). The pivot appears at (-lead, -rise) in normalized coordinates.
+@derive(Copy)
+pub struct Perspective {
+    aspect: f64
+    scale: f64
+    near: f64
+    far: f64
+    lead: f64 = 0.0
+    rise: f64 = 0.0
+}
+
+pub struct Camera {
+    priv eye: Vec3
+    priv right: Vec3
+    priv forward: Vec3
+    priv clip: [f64; 16]
+}
+
+pub fn Camera.eye(c: Camera) -> Vec3 { c.eye }
+pub fn Camera.right(c: Camera) -> Vec3 { c.right }
+pub fn Camera.forward(c: Camera) -> Vec3 { c.forward }
+
+/// The column-major transform consumes (world - eye, 1). Subtract in f64
+/// before narrowing vertex data to keep small movements at large offsets.
+pub fn Camera.matrix(c: Camera) -> [f64; 16] { c.clip }
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn orbit(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Camera> {
+    let near = lens.near
+    let far = lens.far
+    let distance = pose.distance
+    if !target.finite() || !pose.yaw.is_finite() || !pose.pitch.is_finite() ||
+       !pose.height.is_finite() || !distance.is_finite() || distance <= 0.0 ||
+       !lens.aspect.is_finite() || lens.aspect <= 0.0 || !lens.scale.is_finite() || lens.scale <= 0.0 ||
+       !lens.lead.is_finite() || !lens.rise.is_finite() ||
+       !near.is_finite() || !far.is_finite() || near <= 0.0 || far <= near { return .None }
+    let horizontal = lens.scale/lens.aspect
+    if !horizontal.is_finite() || horizontal <= 0.0 { return .None }
+
+    // Deriving right from yaw keeps the basis defined at both poles.
+    let right = vec(pose.yaw.sin(), 0.0, pose.yaw.cos())
+    let axis = vec(pose.yaw.cos(), 0.0, -pose.yaw.sin())
+    let vertical = vec(0.0, 1.0, 0.0)
+    let eye = target.add(vertical.mul(pose.height+distance*pose.pitch.sin())).sub(axis.mul(distance*pose.pitch.cos()))
+    let forward = axis.mul(pose.pitch.cos()).sub(vertical.mul(pose.pitch.sin()))
+    let x = right.mul(horizontal).sub(forward.mul(lens.lead))
+    let y = right.cross(forward).mul(lens.scale).sub(forward.mul(lens.rise))
+    let z = forward.mul((far+near)/(far-near))
+    let bias = -2.0*near*far/(far-near)
+    if !eye.finite() || !x.finite() || !y.finite() || !z.finite() ||
+       !bias.is_finite() || bias >= 0.0 { return .None }
+    let clip = [x.x, y.x, z.x, forward.x,
+                x.y, y.y, z.y, forward.y,
+                x.z, y.z, z.z, forward.z,
+                0.0, 0.0, bias, 0.0]
+    .Some(Camera { eye, right, forward, clip })
+}
+
+priv fn row(m: [f64], i: u64, p: Vec3) -> f64 {
+    m[i]*p.x+m[i+4]*p.y+m[i+8]*p.z+m[i+12]
+}
+
+/// Return normalized coordinates before clipping, including points outside
+/// the viewport. Depth is -1 on the near plane and +1 on the far plane.
+/// Points on or behind the eye plane have no perspective projection.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Camera.project(c: Camera, world: Vec3) -> Option<Vec3> {
+    let p = world.sub(c.eye)
+    let depth = row(c.clip, 3, p)
+    if !depth.is_finite() || depth <= 0.0 { return .None }
+    let ndc = vec(row(c.clip, 0, p)/depth, row(c.clip, 1, p)/depth, row(c.clip, 2, p)/depth)
+    if !ndc.finite() { return .None }
+    .Some(ndc)
+}

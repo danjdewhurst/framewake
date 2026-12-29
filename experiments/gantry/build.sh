@@ -49,7 +49,10 @@ fi
 BLOOD_WASM_LD=$(command -v wasm-ld)
 export BLOOD_WASM_LD
 # The geometry library is a separate Wasm instance with no world access.
-cp ../gantryart/*.blood "$work/art/"
+mkdir "$work/art"/{camera3d,gantryart}
+cp ../../camera3d/*.blood "$work/art/camera3d/"
+cp ../gantryart/*.blood "$work/art/gantryart/"
+echo 'Workspace { toolchain: "0.0.25", members: ["camera3d", "gantryart"] }' > "$work/art/workspace.blood"
 build() {
     run blood build "$1" --release --emit cdylib --emit-header "$bin/$2.h" -o "$bin/$2.so"
     run blood build "$1" --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/$2.wasm"
@@ -86,7 +89,7 @@ if [[ $mode == --check ]]; then
     run blood check
     run blood lint
     # Blood discovers all six workspace members from the gantry directory.
-    for package in "$work/ws/gantry" "$work/art"; do
+    for package in "$work/ws/gantry" "$work/art/gantryart"; do
         cd "$package"
         run blood check
         run blood lint
@@ -98,7 +101,7 @@ fi
 cd "$work/ws/gantry"
 build gantry yard
 if [[ $mode != display-test ]]; then build_cli; fi
-cd "$work/art"
+cd "$work/art/gantryart"
 build gantryart art
 cd "$here"
 build_host() {
