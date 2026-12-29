@@ -1,0 +1,47 @@
+namespace stage3d
+
+/// Replace a body's displacement for this tick only. The handle must be live.
+@derive(Copy, Eq)
+pub struct Move { pub handle: scene3d.Handle, pub delta: controller3d.V3 }
+
+/// On success, publish the actor, translated bodies and the filter used for
+/// subsequent insertions together. Rejected input leaves the stage intact.
+pub fn Stage.advance(mut s: Stage, rules: controller3d.Rules, input: controller3d.Input,
+                     moves: [Move]) -> Option<controller3d.Trace> {
+    if s.state.tick == std.u64.MAX || moves.len() > s.len() { return .None }
+    let override = [0u64; 32]
+    for i in 0u64..moves.len() {
+        let slot = s.world.slot(moves[i].handle)?
+        if override[slot] != 0 { return .None }
+        override[slot] = i+1
+    }
+    let bodies = [vacant(); 32]
+    let slots = [0u64; 32]
+    let n = 0u64
+    for slot in 0u64..CAPACITY {
+        if s.world.at_slot(slot) is .Some(h) {
+            let b = s.body(h)?
+            let index = override[slot]
+            if index != 0 { b.delta = moves[index-1].delta }
+            bodies[n] = b
+            slots[n] = slot
+            n += 1
+        }
+    }
+    let trace = controller3d.tick(s.state.actor, rules, input, bodies[..n])?
+    // The solver checked both translated corners, so each centre fits too.
+    // No rider links can be installed here. The solver already carried the
+    // actor once. Nothing in this commit phase can reject an individual move.
+    for i in 0u64..n {
+        let d = bodies[i].delta
+        if (d == controller3d.V3 {}) { continue }
+        let .Some(h) = s.world.at_slot(slots[i]) else { assert false; return .None }
+        let ok = s.world.translate(h, scene3d.Point { x: d.x, y: d.y, z: d.z })
+        assert ok
+    }
+    s.state.actor = trace.next
+    s.state.filter = rules.filter
+    s.state.tick += 1
+    s.state.ordinal = 0
+    .Some(move trace)
+}

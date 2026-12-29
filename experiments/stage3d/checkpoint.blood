@@ -1,0 +1,43 @@
+namespace stage3d
+
+pub fn Stage.fork(s: Stage, run: u64) -> Option<Stage> {
+    let dst = Stage { world: scene3d.World.new(1, CAPACITY), state: s.state.clone() }
+    if !s.world.fork_into(mut dst.world, run) { return .None }
+    .Some(move dst)
+}
+
+/// Reuse reserved storage. A refused run number preserves the destination.
+pub fn Stage.fork_into(s: Stage, mut dst: Stage, run: u64) -> bool {
+    if !s.world.fork_into(mut dst.world, run) { return false }
+    dst.state = s.state.clone()
+    true
+}
+
+/// Include the edit ordinal even when captured between spawns at one tick.
+/// Pair this with the game's own state, input position and pending edits.
+pub struct Checkpoint { priv world: scene3d.Checkpoint, priv state: State }
+
+pub fn Stage.checkpoint(s: Stage) -> Checkpoint {
+    let world = scene3d.Checkpoint.new(CAPACITY)
+    let ok = world.capture(s.world)
+    assert ok
+    Checkpoint { world: move world, state: s.state.clone() }
+}
+
+pub fn Checkpoint.capture(mut c: Checkpoint, s: Stage) {
+    let ok = c.world.capture(s.world)
+    assert ok
+    c.state = s.state.clone()
+}
+
+pub fn Checkpoint.restore(c: Checkpoint, mut dst: Stage, run: u64) -> bool {
+    if !c.world.restore(mut dst.world, run) { return false }
+    dst.state = c.state.clone()
+    true
+}
+
+/// Compare actor, time, colliders and recording identities across branches.
+/// The branches have different live handles even when all these values match.
+pub fn Stage.equivalent(a: Stage, b: Stage) -> bool {
+    a.state == b.state && a.world.equivalent(b.world)
+}
