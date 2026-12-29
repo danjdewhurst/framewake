@@ -290,6 +290,20 @@ They say nothing about agreement. Matching reports do not imply identical
 input bytes or unreachable suffixes. The operation does not collect a
 history of snapshots. See the [terminal example](headless/README.md#edit-a-recording-and-compare-runs).
 
+`left.explain(right, mut ids)` returns a `SceneExplanation` with the same
+three reports in `comparison`. The `first` values use the [historical
+field order](OBSERVATIONS.md#read-the-first-change). Here `recorded` is
+the left value and `current` is the right value. Both recordings run on
+the current build. A missing collider has no value on that side.
+
+If the last shared boundary is N, both sides ran inputs 0 through N−1.
+For N = 0 the shared input range is empty. The optional `controls` field
+counts different button bytes in that range and gives the first and last
+input indices and both bytes at the first difference. A recording can
+retain buttons after a fall. `unused_left` and `unused_right` count those
+bytes separately for each recording. Neither side executes them.
+See [two runs with the same landing](headless/README.md#explain-two-recordings).
+
 ## GSCN version 1
 
 All words are little-endian u32 unless marked signed. There is no padding,

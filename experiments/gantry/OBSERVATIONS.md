@@ -29,8 +29,8 @@ If a revision changes, supply a recording that the new executable accepts.
 For the example, the new binary can regenerate the retry with
 `--record-scene 12 4`. The same controls and ordered edits must be present,
 including unused controls after a fall. Grace may differ. To compare two
-different edit lists on today's build, use
-[`--compare`](headless/README.md#edit-a-recording-and-compare-runs).
+different edit lists or controls on today's build, use
+[`--explain`](headless/README.md#explain-two-recordings) with two recordings.
 
 ## Read the first change
 
