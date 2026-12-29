@@ -201,14 +201,29 @@ export async function windpost({prior, tool, read, save, wasm, run}) {
     const route = read(original), tuned = read(grace)
     assert.deepEqual(run(post, ["route", map, keys]), route)
     assert.deepEqual(run(post, ["tune", original, "grace", "5"]), tuned)
+    function fresh(expected) {
+        for (const side of [0, 1]) assert.deepEqual(Buffer.from(w.route(side)), expected)
+        const state = w.state(1, 0)
+        assert.ok(!state.canUndo && !state.canRedo)
+    }
+    // Use different starting bytes to detect a successful no-op import.
+    assert.ok(w.open(read(fixed), read(keys).subarray(0, 51)))
+    assert.deepEqual(Buffer.from(w.map(0)), read(fixed))
+    assert.equal(w.state(0, 51).end, 51)
     assert.ok(w.open(read(map), read(keys)))
-    assert.deepEqual(Buffer.from(w.route(0)), route)
+    fresh(route)
     assert.ok(w.loadMap(read(fixed)))
     assert.deepEqual(Buffer.from(w.route(1)), run(post, ["route", fixed, keys]))
     assert.equal(w.state(1, 583).collected, 63)
     assert.ok(w.undo())
     assert.deepEqual(Buffer.from(w.route(1)), route)
-    assert.ok(w.openRoute(route) && w.loadRoute(tuned))
+    assert.ok(w.state(1, 0).canRedo)
+    assert.ok(w.openRoute(tuned))
+    fresh(tuned)
+    assert.ok(w.openRoute(route))
+    fresh(route)
+    assert.ok(w.loadRoute(tuned))
+    assert.deepEqual(Buffer.from(w.route(1)), tuned)
     // Replace the recording without replacing the rule change.
     assert.ok(w.record(read(keys).subarray(0, 51)))
     assert.equal(w.state(1, 51).end, 51)
@@ -223,6 +238,11 @@ export async function windpost({prior, tool, read, save, wasm, run}) {
         assert.deepEqual([at.end, at.status, at.first, at.through], [end, side ? 1 : 2, 47, 60])
         assert.equal(w.state(side, 52).jumped, side === 1)
         assert.deepEqual(w.explain(side, 51), JSON.parse(run(post, ["explain", path, "51"])))
+        const final = w.explain(side, end - 1)
+        assert.equal(final.outcome, side ? "Status.Delivered" : "Status.Fell")
+        assert.deepEqual(final, JSON.parse(run(post, ["explain", path, String(end - 1)])))
+        assert.throws(() => w.explain(side, end), /Tick unavailable/)
+        run(post, ["explain", path, String(end)], {reject: /tick/})
     }
 
     // Leave a terrain edit on the redo stack during every failed import.
