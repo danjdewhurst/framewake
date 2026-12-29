@@ -193,3 +193,39 @@ test "elapsed partitions agree through the first missed jump and the terminal fa
         assert !send(mut p, .Run) && !send(mut p, .Step)
     }
 }
+
+test "a trial compares the paused input and discard restores the original diagnosis" {
+    let p = study_player()
+    assert send(mut p, .Seek(266))
+    let rev = p.session().revision()
+    let original = moment(p)
+    assert p.session().outcome() == .Fell && original.status == .Flying
+    assert original.actor.pending == 3 && original.incoming is .Some(row) && !row.trace.eligible
+    assert !p.send(rev-1, .Compare(.Grace(4)))
+    assert !send(mut p, .Compare(.Grace(3)))
+    assert !send(mut p, .Compare(.Grace(9)))
+    assert !send(mut p, .Compare(.Lift(305, controller3d.V3 { x: 1800 })))
+    assert moment(p) == original
+    for edit in [Trial.Grace(4), Trial.Lift(261, controller3d.V3 { x: 1800 })] {
+        assert send(mut p, .Run) && !send(mut p, .Compare(edit))
+        assert send(mut p, .Pause) && send(mut p, .Compare(edit))
+        let selected = moment(p)
+        assert selected.trial && selected.boundary == 266 && selected.end == 351
+        assert selected.status == .Flying && p.session().outcome() == .Docked
+        assert selected.incoming is .Some(event) && event.trace.jump == .Press
+        assert !send(mut p, .Compare(edit)) && moment(p) == selected
+        assert send(mut p, .Seek(351)) && moment(p).status == .Docked
+        assert send(mut p, .Discard)
+        original.revision = p.session().revision()
+        assert moment(p) == original && p.session().outcome() == .Fell
+    }
+}
+
+test "a shorter trial stops at its last boundary and leaves a longer original intact" {
+    let plan = route(265)
+    let .Some(s) = Session.new(plan.view_of(), 4) else { assert false }
+    let p = Player.new(move s)
+    assert send(mut p, .Seek(350)) && send(mut p, .Compare(.Grace(3)))
+    assert moment(p).boundary == 304 && moment(p).status == .Fell && !p.running()
+    assert send(mut p, .Discard) && moment(p).boundary == 350 && p.session().outcome() == .Docked
+}

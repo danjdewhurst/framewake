@@ -5,7 +5,7 @@ namespace skyhook
 @derive(Copy)
 pub enum Action {
     Run, Pause, Slow(bool), Steer(controller3d.Input),
-    Step, Seek(u64), Retry(u32), Shift(u64, controller3d.V3), Discard
+    Step, Seek(u64), Retry(u32), Shift(u64, controller3d.V3), Compare(Trial), Discard
 }
 
 pub struct Player {
@@ -73,6 +73,7 @@ pub fn Player.send(mut p: Player, expected: u64, action: Action) -> bool {
         .Seek(at) => if p.running || !p.session.seek(expected, at) { return false },
         .Retry(grace) => if p.running || !p.session.retry(expected, grace) { return false },
         .Shift(at, delta) => if p.running || !p.session.shift_lift(expected, at, delta) { return false },
+        .Compare(edit) => if p.running || !p.session.compare(expected, edit) { return false },
         .Discard => if p.running || !p.session.discard(expected) { return false }
     }
     p.pause()

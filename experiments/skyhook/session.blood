@@ -84,6 +84,10 @@ pub fn Session.control(s: Session, index: u64) -> Option<Control> {
 
 pub fn Session.events(s: Session) -> Events { s.selected().events() }
 
+/// Status at the end of the recorded inputs, independent of the cursor.
+/// A live run can end while the rider is still in flight.
+pub fn Session.outcome(s: Session) -> Status { s.selected().outcome }
+
 pub fn Session.can_advance(s: Session) -> bool {
     let r = s.selected()
     r.current().tick() < r.end() && s.revision < std.u64.MAX
@@ -136,25 +140,42 @@ pub fn Session.seek(mut s: Session, expected: u64, boundary: u64) -> bool {
     true
 }
 
-/// Pause the new trial just before the edited input. Advance once to see
-/// its effect. The original stays at its own selection throughout.
-pub fn Session.shift_lift(mut s: Session, expected: u64, index: u64, offset: controller3d.V3) -> bool {
+@derive(Copy)
+pub enum Trial { Grace(u32), Lift(u64, controller3d.V3) }
+
+fn Session.branch(mut s: Session, expected: u64, edit: Trial, boundary: u64) -> bool {
     if !s.accepts(expected) || s.flights.len() != 1 { return false }
-    let .Some(trial) = s.flights[0].shift_at(mut s.ids, index, offset) else { return false }
-    if !trial.seek(mut s.ids, index) { return false }
+    let candidate = match edit {
+        .Grace(grace) => {
+            if grace == s.flights[0].grace { return false }
+            s.flights[0].retry(mut s.ids, grace)
+        },
+        .Lift(index, offset) => s.flights[0].shift_at(mut s.ids, index, offset)
+    }
+    let .Some(trial) = move candidate else { return false }
+    let at = std.num.min(boundary, trial.end())
+    if !trial.seek(mut s.ids, at) { return false }
     s.flights.push(move trial)
     s.revision += 1
     true
 }
 
+/// Pause the trial at the same boundary, or its last boundary if shorter.
+/// Publish only after both recording and selection succeed.
+pub fn Session.compare(mut s: Session, expected: u64, edit: Trial) -> bool {
+    let at = s.selected().current().tick()
+    s.branch(expected, edit, at)
+}
+
+/// Pause the new trial just before the edited input. Advance once to see
+/// its effect. The original stays at its own selection throughout.
+pub fn Session.shift_lift(mut s: Session, expected: u64, index: u64, offset: controller3d.V3) -> bool {
+    s.branch(expected, .Lift(index, offset), index)
+}
+
 /// A different movement rule applies from the first input.
 pub fn Session.retry(mut s: Session, expected: u64, grace: u32) -> bool {
-    if !s.accepts(expected) || s.flights.len() != 1 || grace == s.flights[0].grace { return false }
-    let .Some(trial) = s.flights[0].retry(mut s.ids, grace) else { return false }
-    if !trial.seek(mut s.ids, 0) { return false }
-    s.flights.push(move trial)
-    s.revision += 1
-    true
+    s.branch(expected, .Grace(grace), 0)
 }
 
 pub fn Session.discard(mut s: Session, expected: u64) -> bool {
