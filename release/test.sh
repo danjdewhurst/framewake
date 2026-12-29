@@ -69,6 +69,23 @@ fi
 grep -Fx "Motion recording differs from the original fall" "$scratch/log"
 cp "$scratch/first/framewake-linux-x86_64.tar.gz" "$scratch/second/"
 
+# A different program under the right name still has a valid file list.
+(
+    cd "$scratch/second"
+    package=framewake-linux-x86_64
+    tar -xzf "$package.tar.gz"
+    cp "$package/motion" "$package/skyhook"
+    tar --sort=name -czf "$package.tar.gz" "$package"
+    mv "$package" ../wrong-lift
+    update_checksums
+)
+if release/verify.sh "$scratch/second" >"$scratch/log" 2>&1; then
+    echo "verification accepted a substituted Skyhook executable" >&2
+    exit 1
+fi
+grep -Fx "Skyhook did not reproduce the lift trial" "$scratch/log"
+cp "$scratch/first/framewake-linux-x86_64.tar.gz" "$scratch/second/"
+
 # The page must carry the same fall, even if a replacement is a valid recording.
 (
     cd "$scratch/second"
