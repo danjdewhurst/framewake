@@ -1,0 +1,161 @@
+namespace bloodrush
+
+// The selected frame is a copy only during replay. Seeking cannot move
+// the last playable state, consume its clock or overwrite either future.
+struct Desk {
+    game: Session
+    clock: framewake.Clock = framewake.Clock {}
+    preview: Option<World> = .None
+    bank: Vec<Vec<i16>>
+}
+
+fn Desk.shown(d: Desk) -> view World {
+    if d.preview is .Some(pose) { return pose }
+    d.game.active().state
+}
+
+@export("rush_open")
+pub fn open() -> u64 {
+    let .Some(game) = Session.new() else { return 0 }
+    std.hot.box_new(Desk { game: move game, bank: effect_bank() })
+}
+
+@export("rush_drop")
+pub fn close(id: u64) { std.hot.box_drop<Desk>(id) }
+
+// On resume, the audio clock must include work that is due but has not
+// reached the screen yet. Preserve partial ticks across repeated pauses.
+@export("rush_audio_tick")
+pub fn audio_tick(id: u64) -> f64 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return -1.0 }
+    defer std.hot.box_put(id, move d)
+    d.game.active().end().to_f64() + d.clock.debt.to_f64() + d.clock.fraction.to_f64()/1_000_000_000.0
+}
+
+// Before accepting an input event, stamp it with the first tick that
+// has not already fallen due. A slow frame may owe many older ticks.
+@export("rush_elapsed")
+pub fn elapsed(id: u64, ns: u64) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return -1 }
+    defer std.hot.box_put(id, move d)
+    if d.preview.is_some() || d.game.active().state.finished() { return -1 }
+    let _ = d.clock.advance(ns,0)
+    let end = d.game.active().end()
+    (end+std.num.min(d.clock.debt,LIMIT-end)).to_i32()
+}
+
+// Input, tuning, shot and sound all refer to one tick. A rejected
+// request consumes neither a command slot nor a tick of debt.
+@export("rush_step")
+pub fn step(id: u64, buttons: i32, turn: i32, look: i32, weapon: i32, speed: i32, damage: i32) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return -1 }
+    defer std.hot.box_put(id, move d)
+    let c = Command { buttons, turn, look, weapon, rules: Tuning { speed, damage } }
+    if d.preview.is_some() || d.clock.debt == 0 || !d.game.append(c) { return -1 }
+    d.clock.debt -= 1
+    d.game.active().state.cues
+}
+
+@export("rush_branch")
+pub fn fork(id: u64, at: i32) -> bool {
+    if at < 0 { return false }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id, move d)
+    if d.preview.is_some() || !d.game.branch(at.to_u64()) { return false }
+    d.clock = framewake.Clock {}
+    true
+}
+
+// A negative selection has exactly one meaning. Return to the live
+// position without changing its controls or pending time.
+@export("rush_watch")
+pub fn watch(id: u64, at: i32) -> bool {
+    preview(id,at,false)
+}
+
+@export("rush_scrub")
+pub fn scrub(id: u64, at: i32) -> bool {
+    preview(id,at,true)
+}
+
+priv fn preview(id: u64, at: i32, active: bool) -> bool {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id, move d)
+    if at == -1 { d.preview = .None; return true }
+    if at < 0 { return false }
+    let pose = if active { d.game.active().at(at.to_u64()) } else { d.game.original.at(at.to_u64()) }
+    let .Some(state) = pose else { return false }
+    d.preview = .Some(move state)
+    true
+}
+
+const FIELDS: u64 = 30
+
+@export("rush_read")
+pub fn read(id: u64, mut out: [i32]) -> bool {
+    if out.len() != FIELDS { return false }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id, move d)
+    let g = d.shown()
+    out[0] = g.tick.to_i32()
+    out[1] = g.hp
+    out[2] = g.score
+    out[3] = g.kills
+    out[4] = g.weapon
+    out[5] = g.cooldown
+    out[6] = g.fired
+    out[7] = g.hit
+    out[8] = g.hurt
+    out[9] = g.rules.speed
+    out[10] = g.rules.damage
+    out[11] = g.actor.bounds.lo.x
+    out[12] = g.actor.bounds.lo.y
+    out[13] = g.actor.bounds.lo.z
+    out[14] = g.turn
+    out[15] = g.look
+    out[16] = g.bot.hp
+    out[17] = g.bot.pos.x
+    out[18] = g.bot.pos.y
+    out[19] = g.bot.pos.z
+    out[20] = if g.bot.hp > 0 && g.bot.next < g.tick+42 { (g.bot.next-g.tick).to_i32()+1 } else { 0 }
+    out[21] = g.cues
+    out[22] = if d.game.branched { 1 } else { 0 }
+    out[23] = d.game.original.end().to_i32()
+    out[24] = d.game.active().end().to_i32()
+    out[25] = if d.preview.is_some() { 1 } else { 0 }
+    out[26] = if g.finished() { 1 } else { 0 }
+    out[27] = LIMIT.to_i32()
+    out[28] = d.game.original.state.hp
+    out[29] = g.recovery
+    true
+}
+
+// Render each isolated clip once at load time with the same routing and
+// pan as the headless mixer. The browser owns the audio device timeline.
+@export("rush_clip")
+pub fn clip(id: u64, index: i32, mut out: [i16]) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    if index < 0 || index.to_u64() >= d.bank.len() { return 0 }
+    let size = d.bank[index.to_u64()].len()*2
+    if size > out.len() { return 0 }
+    let player = effects(d.bank)
+    for i in 0u64..(size/1600) {
+        let flags = if i == 0 { 1i32 << index } else { 0 }
+        if mix_effects(mut player,i,flags,mut out[i*1600..(i+1)*1600]) != 0 { return 0 }
+    }
+    size.to_i32()
+}
+
+@export("rush_frame")
+pub fn frame(id: u64, aspect: f64, layer: i32, mut out: [f32]) -> i32 {
+    if layer == 2 {
+        let .Some(count) = title_view(aspect,mut out) else { return 0 }
+        return count.to_i32()
+    }
+    if layer != 0 && layer != 1 { return 0 }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    let .Some(count) = scene(d.shown(),aspect,layer == 1,mut out) else { return 0 }
+    count.to_i32()
+}

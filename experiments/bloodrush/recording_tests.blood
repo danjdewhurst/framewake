@@ -1,0 +1,80 @@
+namespace bloodrush
+
+test "death, rewind and a different decision preserve every original tick" {
+    let .Some(s) = Session.new() else { assert false; return }
+    let poses = Vec.with_capacity(410)
+    poses.push(s.original.state.clone())
+    for _ in 0u64..409 {
+        assert s.append(Command {})
+        poses.push(s.original.state.clone())
+    }
+    let dead = s.original.state.clone()
+    assert dead.hp == 0 && dead.tick == 409
+    assert !s.append(Command {}) && !s.branch(410) && !s.branch(409) && !s.branched
+    assert s.branch(228)
+    assert s.active().state == poses[228] && s.original.state == dead
+    for _ in 228..409 { assert s.append(Command { buttons: 32 }) }
+    assert s.trial.state.hp > 0 && s.trial.state.kills > 0
+    assert s.original.end() == 409 && s.trial.end() == 409
+    for t in 0u64..410 { assert s.original.at(t) == .Some(poses[t].clone()) }
+    for c in s.original.tape.inputs() { assert c == (Command {}) }
+    let .Some(first) = s.trial.at(301) else { assert false; return }
+    assert !s.branch(410) && s.branch(301) && s.active().state == first
+    assert s.trial.at(302) is .None && !s.branch(302)
+    assert s.append(Command { turn: -7750, buttons: 17 })
+    assert s.trial.at(302) == .Some(s.trial.state.clone()) && s.original.at(409) == .Some(move dead)
+}
+
+test "aim and movement use the same axes and reject invalid settings atomically" {
+    let .Some(r) = Run.new() else { assert false; return }
+    assert !r.append(Command { buttons: 64 }) && !r.append(Command { turn: 32769 })
+    assert !r.append(Command { rules: Tuning { speed: 1401 } })
+    assert !r.append(Command { rules: Tuning { damage: -1 } })
+    assert r.tape.inputs().len == 0 && r.state == spawn()
+    assert r.append(Command { buttons: 17, turn: 16384 })
+    assert r.state.actor.bounds.lo.y > 0 && r.state.actor.bounds.lo.z > start().bounds.lo.z
+    assert r.state.actor.bounds.lo.x == start().bounds.lo.x
+    for _ in 0..240 { assert r.append(Command { buttons: 1 }) }
+    assert r.state.actor.bounds.hi.z == 13*M && r.state.actor.bounds.lo.y == 0
+    assert r.at(241) == .Some(r.state.clone())
+    assert r.append(Command { buttons: 4 })
+    assert r.state.actor.bounds.lo.x > start().bounds.lo.x
+}
+
+test "trial settings and aim persist on either side of a checkpoint" {
+    let .Some(r) = Run.new() else { assert false; return }
+    for t in 0u64..264 {
+        let rules = Tuning { speed: 400+(t%1000).to_i32(), damage: 10+(t%41).to_i32() }
+        let c = Command { buttons: if t%47 == 0 { 17 } else { 9 }, turn: -213, look: 311, rules }
+        assert r.append(c)
+        assert r.at(t+1) == .Some(r.state.clone()) && r.state.rules == rules
+    }
+    assert r.state.look == 15000
+}
+
+test "the 1.2 metre dodge threshold is inclusive in either direction" {
+    for distance in [43199i32,43200,43201] {
+        for forward in [true,false] {
+            let g = spawn()
+            g.bot.next = 0
+            g.bot.lock = g.actor.bounds.lo
+            if forward {
+                g.actor.bounds.lo.x += distance
+                g.actor.bounds.hi.x += distance
+            } else {
+                g.actor.bounds.lo.z += distance
+                g.actor.bounds.hi.z += distance
+            }
+            assert g.step(Command {})
+            assert (g.hp == 75) == (distance <= 43200)
+        }
+    }
+}
+
+test "changing guns stops the flash but keeps the original recovery" {
+    let s = spawn()
+    assert s.step(Command { buttons: 32, weapon: 2 })
+    assert s.fired == 5 && s.cooldown == 56
+    assert s.step(Command { buttons: 32, weapon: 0 })
+    assert s.fired == 0 && s.cooldown == 55 && s.recovery == 56 && s.cues == 0
+}

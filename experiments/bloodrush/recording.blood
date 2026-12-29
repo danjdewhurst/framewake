@@ -1,0 +1,75 @@
+namespace bloodrush
+
+// A run keeps a checkpoint every two seconds. The two buffers are
+// independent. Only an explicit new game replaces the original recording.
+struct Run {
+    tape: framewake.Replay<Command, World>
+    state: World
+}
+
+fn Run.new() -> Option<Run> {
+    let state = spawn()
+    let tape = framewake.Replay.new<Command, World>(LIMIT, Vec.filled(LIMIT/framewake.REPLAY_INTERVAL+1,state.clone()))?
+    .Some(Run { tape: move tape, state: move state })
+}
+
+// Replay.record replaces a rewound tail on the next append. Until then
+// the current boundary already limits every lookup.
+fn Run.end(r: Run) -> u64 { r.state.tick }
+
+priv fn keep(mut tape: framewake.Replay<Command, World>, t: u64, cmd: Command, g: World) {
+    let ok = tape.record(t,cmd) { slot => slot = g.clone() }
+    assert ok
+}
+
+fn Run.append(mut r: Run, cmd: Command) -> bool {
+    let t = r.state.tick
+    if !r.tape.can_record(t) || !r.state.step(cmd) { return false }
+    keep(mut r.tape,t,cmd,r.state)
+    true
+}
+
+fn Run.at(r: Run, boundary: u64) -> Option<World> {
+    if boundary > r.end() { return .None }
+    let window = r.tape.seek(boundary)?
+    let candidate = window.saved.to_owned()
+    for c in window.inputs {
+        if !candidate.step(c) { return .None }
+    }
+    .Some(move candidate)
+}
+
+struct Session {
+    original: Run
+    trial: Run
+    branched: bool = false
+}
+
+fn Session.new() -> Option<Session> {
+    let original = Run.new()?
+    let trial = Run.new()?
+    .Some(Session { original: move original, trial: move trial })
+}
+
+fn Session.active(s: Session) -> view Run {
+    if s.branched { return s.trial }
+    s.original
+}
+
+fn Session.append(mut s: Session, cmd: Command) -> bool {
+    if s.branched { return s.trial.append(cmd) }
+    s.original.append(cmd)
+}
+
+// Fork the current run at a playable boundary. On a second rewind,
+// replace only the trial's future. Read the candidate before truncating.
+fn Session.branch(mut s: Session, at: u64) -> bool {
+    let .Some(pose) = s.active().at(at) else { return false }
+    if pose.finished() { return false }
+    if !s.branched {
+        if !s.trial.tape.copy_prefix(s.original.tape,at,{ dst, src => dst = src.clone() }) { return false }
+    }
+    s.trial.state = move pose
+    s.branched = true
+    true
+}

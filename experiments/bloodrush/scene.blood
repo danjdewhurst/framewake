@@ -1,0 +1,120 @@
+namespace bloodrush
+
+priv const HEADER: u64 = 32
+
+priv fn record(mut out: [f32], at: u64, p: camera3d.Vec3, value: f64) {
+    out[at] = p.x.to_f32()
+    out[at+1] = p.y.to_f32()
+    out[at+2] = p.z.to_f32()
+    out[at+3] = value.to_f32()
+}
+
+// Project the locked eye position onto a sight just inside the near plane.
+// The player can stand exactly on the target, walk through it or turn away.
+// Keep the sight hollow at the eye and pin off-screen targets to the edge.
+priv fn sight(mut w: geometry3d.Writer, mut out: [f32], camera: camera3d.Camera,
+              lens: camera3d.Perspective, target: camera3d.Vec3) {
+    let forward = camera.forward()
+    let right = camera.right()
+    let up = right.cross(forward)
+    let delta = target.sub(camera.eye())
+    let depth = delta.dot(forward)
+    let x = delta.dot(right)
+    let y = delta.dot(up)
+    if depth < -0.001 && x.abs()+y.abs() < 0.001 { x = 1.0 }
+    let size = std.num.min(1.0,lens.aspect)
+    let divisor = std.num.max(std.num.max(depth/lens.scale,0.001),
+                              std.num.max(x.abs()/(lens.aspect-0.09*size),y.abs()/(1.0-0.09*size)))
+    let distance = lens.near*1.01
+    let unit = distance/lens.scale
+    let centre = forward.mul(distance).add(right.mul(x*unit/divisor)).add(up.mul(y*unit/divisor))
+    w.mat = 2
+    for axis in [right,up,right.mul(-1.0),up.mul(-1.0)] {
+        let side = axis.cross(forward).mul(0.009*size*unit)
+        let a = centre.add(axis.mul(0.034*size*unit))
+        let b = centre.add(axis.mul(0.078*size*unit))
+        w.quad(mut out,a.sub(side),b.sub(side),b.add(side),a.add(side),
+               forward.mul(-1.0),geometry3d.rgb(0xff0510))
+    }
+}
+
+priv fn arena(g: World, mut w: geometry3d.Writer, mut out: [f32], camera: camera3d.Camera,
+              lens: camera3d.Perspective, time: f64) {
+    w.mat = 1
+    w.quad(mut out,camera3d.vec(-1.0,-1.0,0.0),camera3d.vec(1.0,-1.0,0.0),
+           camera3d.vec(1.0,1.0,0.0),camera3d.vec(-1.0,1.0,0.0),
+           camera3d.vec(0.0,1.0,0.0),camera3d.vec(1.0,1.0,1.0))
+    w.mat = 4
+    w.block(mut out,camera3d.vec(0.0,-0.5,0.0),camera3d.vec(30.0,1.0,26.0),0xffffff)
+    w.mat = 0
+    foundry(mut w,mut out)
+    let pos = metres(g.bot.pos)
+    if g.bot.hp <= 0 {
+        // The first frame after a kill has already advanced one tick.
+        if g.tick <= g.bot.next && g.bot.next-g.tick < REBUILD {
+            burst(mut w,mut out,pos,REBUILD-1-(g.bot.next-g.tick))
+        }
+        return
+    }
+    let facing = eye(g.actor).sub(pos)
+    facing.y = 0.0
+    if facing.dot(facing) < 1.0e-12 { facing.x = -1.0 }
+    drone(mut w,mut out,pos,facing.unit(),time,g.bot.flash > 0)
+    // Boundary n+1 first exposes the lock acquired on tick n.
+    if g.tick <= g.bot.next && g.bot.next-g.tick < 42 {
+        let offset = eye(g.actor).sub(metres(g.actor.bounds.lo))
+        sight(mut w,mut out,camera,lens,metres(g.bot.lock).add(offset))
+    }
+}
+
+// Menu art uses a separate eye. Drawing it never advances the player's run.
+fn title_view(aspect: f64, mut out: [f32]) -> Option<u64> {
+    let g = spawn()
+    g.actor.bounds.lo.x += 9*M
+    g.actor.bounds.hi.x += 9*M
+    if aspect < 1.1 {
+        g.turn = -950
+        g.look = 2700
+        g.bot.pos.y += 10000
+    } else {
+        g.turn = -4700
+        g.look = -1150
+    }
+    scene(g,aspect,false,mut out)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn scene(g: World, aspect: f64, viewmodel: bool, mut out: [f32]) -> Option<u64> {
+    if !aspect.is_finite() || aspect < 0.25 || aspect > 6.0 { return .None }
+    let pose = camera3d.Orbit { yaw: -radians(g.turn), pitch: radians(g.look), distance: 1.0 }
+    let target = eye(g.actor).add(aim(g.turn,g.look))
+    let lens = camera3d.Perspective { aspect, scale: std.num.min(1.42,1.2*aspect.sqrt()),
+                                      near: 0.05, far: 100.0 }
+    if viewmodel {
+        pose.yaw = 0.0
+        pose.pitch = 0.0
+        target = camera3d.vec(1.0,0.0,0.0)
+        lens.near = 0.025
+        lens.far = 3.0
+        // Preserve horizontal coverage in portrait and keep the stock low.
+        lens.scale = std.num.min(1.6,1.5*aspect)
+        lens.rise = 0.55*(1.0-lens.scale/1.6)
+    }
+    let camera = camera3d.orbit(target,pose,lens)?
+    let matrix = camera.matrix_f32()?
+    let w = geometry3d.Writer.new(out,HEADER,camera.eye(),camera.forward(),lens.near)?
+    for i in 0u64..16 { out[i] = matrix[i] }
+    let time = g.tick.to_f64()/60.0
+    record(mut out,16,camera.eye(),time)
+    record(mut out,20,metres(g.bot.pos),if g.bot.hp > 0 { 1.0 } else { 0.0 })
+    record(mut out,24,camera.forward(),lens.scale)
+    record(mut out,28,camera.right(),aspect)
+    if viewmodel {
+        let velocity = metres(g.actor.velocity)
+        let walk = std.num.min(1.0,(velocity.x*velocity.x+velocity.z*velocity.z).sqrt()/8.5)
+        gun(mut w,mut out,g.weapon,g.fired.to_f64()/5.0,walk*(time*11.0).sin(),g.fired >= 4)
+    } else {
+        arena(g,mut w,mut out,camera,lens,time)
+    }
+    w.count()
+}

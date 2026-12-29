@@ -1,0 +1,279 @@
+namespace bloodrush
+
+priv const M_INK: u32 = 0x10161e
+priv const M_STEEL: u32 = 0x384752
+priv const M_EDGE: u32 = 0x82959b
+priv const M_PETROL: u32 = 0x105158
+priv const M_BONE: u32 = 0xf1dfb7
+priv const M_RED: u32 = 0xe63816
+priv const M_GOLD: u32 = 0xffce32
+priv const M_ICE: u32 = 0x39ffed
+
+// Drawings use millimetres. X runs along the bore and Z spans the shoulders.
+priv fn model_mm(x: f64, y: f64, z: f64) -> camera3d.Vec3 {
+    camera3d.vec(x,y,z).mul(0.001)
+}
+
+priv fn model_box(mut w: geometry3d.Writer, mut out: [f32], x: f64, y: f64, z: f64,
+                  length: f64, height: f64, width: f64, colour: u32) {
+    w.block(mut out,model_mm(x,y,z),model_mm(length,height,width),colour)
+}
+
+// Chamfered extrusion. Wind the front rim around +X. Each cap uses three
+// quads so even the wide double barrels have a continuous flat end face.
+priv fn model_shell(mut w: geometry3d.Writer, mut out: [f32], x: f64, y: f64, z: f64,
+                    length: f64, height: f64, width: f64, cut: f64, colour: u32) {
+    let h = height*0.5
+    let r = width*0.5
+    let rim = [model_mm(0.0,h,cut-r),model_mm(0.0,h,r-cut),
+               model_mm(0.0,h-cut,r),model_mm(0.0,cut-h,r),
+               model_mm(0.0,-h,r-cut),model_mm(0.0,-h,cut-r),
+               model_mm(0.0,cut-h,-r),model_mm(0.0,h-cut,-r)]
+    let axis = w.rotate(model_mm(length,0.0,0.0))
+    let back = w.base().sub(w.eye()).add(w.rotate(model_mm(x-length*0.5,y,z)))
+    let tint = geometry3d.rgb(colour)
+    for i in 0u64..8 { rim[i] = back.add(w.rotate(rim[i])) }
+    for i in 0u64..8 {
+        let a = rim[i]
+        let b = rim[(i+1)%8]
+        let n = b.sub(a).cross(axis)
+        if a.dot(n) <= 0.0 {
+            w.quad(mut out,a,b,b.add(axis),a.add(axis),n,tint)
+        }
+    }
+    for i in 0u64..3 {
+        let a = rim[0]
+        let b = rim[2*i+1]
+        let c = rim[2*i+2]
+        let d = rim[2*i+3]
+        if back.dot(axis) >= 0.0 {
+            w.quad(mut out,d,c,b,a,axis.mul(-1.0),tint)
+        } else {
+            w.quad(mut out,a.add(axis),b.add(axis),c.add(axis),d.add(axis),axis,tint)
+        }
+    }
+}
+
+fn drone(mut w: geometry3d.Writer, mut out: [f32], centre: camera3d.Vec3,
+         towards: camera3d.Vec3, time: f64, flash: bool) {
+    w.turn(centre,towards)
+    w.mat = 0
+    let paint = if flash { 0xfff4cf } else { M_RED }
+    let mask = if flash { 0xffffff } else { M_BONE }
+    model_shell(mut w,mut out,-50.0,0.0,0.0,510.0,570.0,600.0,130.0,M_INK)
+    model_shell(mut w,mut out,-220.0,20.0,0.0,210.0,450.0,640.0,110.0,M_STEEL)
+    model_shell(mut w,mut out,80.0,75.0,0.0,380.0,510.0,650.0,125.0,mask)
+    model_box(mut w,mut out,96.0,323.0,0.0,355.0,32.0,104.0,paint)
+    model_shell(mut w,mut out,270.0,54.0,0.0,105.0,313.0,592.0,78.0,M_INK)
+    model_shell(mut w,mut out,320.0,52.0,0.0,76.0,267.0,277.0,80.0,M_STEEL)
+    model_shell(mut w,mut out,358.0,52.0,0.0,30.0,224.0,234.0,65.0,0x650d12)
+    w.mat = 2
+    model_shell(mut w,mut out,376.0,52.0,0.0,20.0,168.0,178.0,50.0,0xff0905)
+    model_box(mut w,mut out,388.0,52.0,0.0,9.0,95.0,38.0,0xffecd0)
+    model_box(mut w,mut out,-332.0,12.0,0.0,20.0,55.0,356.0,M_ICE)
+    w.mat = 0
+    // Underslung cannon and two swept cheek guards.
+    model_shell(mut w,mut out,63.0,-305.0,0.0,407.0,209.0,317.0,57.0,paint)
+    model_shell(mut w,mut out,285.0,-305.0,0.0,169.0,154.0,176.0,45.0,M_STEEL)
+    model_shell(mut w,mut out,368.0,-305.0,0.0,23.0,99.0,116.0,31.0,M_INK)
+    w.mat = 2
+    model_box(mut w,mut out,383.0,-305.0,0.0,9.0,42.0,47.0,0xff3410)
+    w.mat = 0
+    for i in 0..2 {
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        let z = s*508.0
+        w.beam(mut out,model_mm(248.0,-114.0,s*261.0),model_mm(120.0,-351.0,s*205.0),0.112,mask)
+        w.beam(mut out,model_mm(321.0,214.0,s*290.0),model_mm(321.0,146.0,s*107.0),0.083,paint)
+        w.beam(mut out,model_mm(-41.0,-27.0,s*245.0),model_mm(-41.0,133.0,z),0.136,M_STEEL)
+        model_shell(mut w,mut out,-47.0,97.0,z,350.0,403.0,263.0,61.0,M_INK)
+        model_shell(mut w,mut out,20.0,134.0,z,281.0,288.0,282.0,71.0,paint)
+        model_box(mut w,mut out,162.0,148.0,z,18.0,104.0,67.0,mask)
+        model_box(mut w,mut out,175.0,148.0,z,12.0,27.0,79.0,M_INK)
+        model_box(mut w,mut out,-40.0,329.0,z,150.0,164.0,174.0,M_STEEL)
+        let angle = s*time*23.0
+        for j in 0..2 {
+            let a = angle+j.to_f64()*1.570796327
+            let blade = model_mm(232.0*a.cos(),0.0,232.0*a.sin())
+            let hub = model_mm(-40.0,424.0,z)
+            w.beam(mut out,hub.sub(blade),hub.add(blade),0.043,M_INK)
+        }
+        model_box(mut w,mut out,-40.0,452.0,z,97.0,58.0,97.0,mask)
+        w.mat = 2
+        model_box(mut w,mut out,-51.0,-122.0,z,180.0,54.0,171.0,M_ICE)
+        model_box(mut w,mut out,-51.0,-172.0,z,98.0,72.0+27.0*(time*31.0+s).sin(),93.0,0x11bdea)
+        w.mat = 0
+    }
+    w.reset(camera3d.vec(0.0,0.0,0.0))
+}
+
+// The rear plate remains visible at the bottom of the frame. The three
+// recessed lamps repeat the colour of the fitted weapon's power supply.
+priv fn model_stock(mut w: geometry3d.Writer, mut out: [f32], paint: u32, light: u32) {
+    model_shell(mut w,mut out,376.0,-43.0,0.0,220.0,175.0,130.0,26.0,M_INK)
+    model_shell(mut w,mut out,291.0,-24.0,0.0,61.0,154.0,149.0,28.0,paint)
+    model_shell(mut w,mut out,260.0,-26.0,0.0,14.0,134.0,133.0,25.0,M_STEEL)
+    model_box(mut w,mut out,251.0,24.0,0.0,7.0,24.0,82.0,M_INK)
+    w.mat = 3
+    model_box(mut w,mut out,294.0,54.0,0.0,33.0,5.0,76.0,0xc38a23)
+    w.mat = 2
+    for i in 0..3 {
+        model_box(mut w,mut out,247.0,24.0,(i.to_f64()-1.0)*26.0,4.0,12.0,19.0,light)
+    }
+    w.mat = 0
+    for i in 0..2 {
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        model_box(mut w,mut out,249.0,7.0,s*49.0,10.0,9.0,9.0,M_EDGE)
+    }
+}
+
+priv fn model_pulse(mut w: geometry3d.Writer, mut out: [f32]) {
+    model_stock(mut w,mut out,M_BONE,M_GOLD)
+    model_shell(mut w,mut out,495.0,-12.0,0.0,342.0,130.0,145.0,27.0,M_STEEL)
+    w.mat = 5
+    model_shell(mut w,mut out,439.0,0.0,0.0,211.0,124.0,156.0,32.0,M_RED)
+    w.mat = 0
+    model_shell(mut w,mut out,569.0,0.0,0.0,36.0,126.0,158.0,32.0,M_BONE)
+    model_shell(mut w,mut out,681.0,0.0,0.0,172.0,110.0,121.0,23.0,M_INK)
+    model_shell(mut w,mut out,802.0,0.0,0.0,164.0,66.0,66.0,19.0,M_EDGE)
+    model_shell(mut w,mut out,856.0,0.0,0.0,92.0,86.0,86.0,25.0,M_STEEL)
+    model_box(mut w,mut out,461.0,65.0,0.0,264.0,17.0,54.0,M_INK)
+    model_box(mut w,mut out,460.0,7.0,-79.0,170.0,34.0,10.0,M_INK)
+    w.mat = 2
+    model_box(mut w,mut out,460.0,8.0,-85.0,146.0,9.0,4.0,M_GOLD)
+    model_shell(mut w,mut out,789.0,0.0,0.0,13.0,71.0,71.0,21.0,M_GOLD)
+    w.mat = 0
+    for i in 0..5 {
+        let offset = i.to_f64()
+        model_box(mut w,mut out,425.0+offset*32.0,75.0,0.0,18.0,10.0,60.0,M_STEEL)
+        model_shell(mut w,mut out,614.0+offset*30.0,0.0,0.0,14.0,118.0,130.0,25.0,M_STEEL)
+    }
+    for i in 0..3 {
+        w.beam(mut out,model_mm(387.0+i.to_f64()*29.0,56.0,-54.0),
+               model_mm(387.0+i.to_f64()*29.0,36.0,-74.0),0.012,M_INK)
+    }
+    // Open ghost ring with a bright front post.
+    for i in 0..2 {
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        w.beam(mut out,model_mm(379.0,71.0,s*23.0),model_mm(379.0,106.0,s*34.0),0.016,M_INK)
+        w.beam(mut out,model_mm(379.0,106.0,s*34.0),model_mm(379.0,125.0,s*21.0),0.016,M_INK)
+        w.mat = 2
+        model_box(mut w,mut out,369.0,105.0,s*33.0,6.0,6.0,8.0,M_GOLD)
+        w.mat = 0
+    }
+    model_box(mut w,mut out,379.0,125.0,0.0,16.0,16.0,46.0,M_INK)
+    model_box(mut w,mut out,742.0,70.0,0.0,27.0,42.0,21.0,M_INK)
+    w.mat = 2
+    model_box(mut w,mut out,742.0,92.0,0.0,23.0,12.0,10.0,M_GOLD)
+    w.mat = 0
+}
+
+priv fn model_scatter(mut w: geometry3d.Writer, mut out: [f32]) {
+    model_stock(mut w,mut out,M_RED,0xff6a18)
+    model_shell(mut w,mut out,412.0,-15.0,0.0,174.0,142.0,203.0,36.0,M_INK)
+    model_shell(mut w,mut out,393.0,-6.0,0.0,112.0,146.0,211.0,36.0,M_BONE)
+    model_box(mut w,mut out,403.0,68.0,0.0,165.0,16.0,49.0,M_STEEL)
+    model_box(mut w,mut out,376.0,79.0,0.0,96.0,8.0,23.0,M_RED)
+    for i in 0..3 {
+        model_box(mut w,mut out,367.0+i.to_f64()*28.0,67.0,-46.0,12.0,5.0,33.0,M_STEEL)
+    }
+    model_box(mut w,mut out,629.0,-53.0,0.0,219.0,65.0,138.0,M_RED)
+    for i in 0..2 {
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        let z = 49.0*s
+        model_shell(mut w,mut out,648.0,11.0,z,368.0,88.0,88.0,26.0,M_STEEL)
+        model_shell(mut w,mut out,519.0,11.0,z,78.0,98.0,98.0,29.0,M_RED)
+        model_shell(mut w,mut out,798.0,11.0,z,95.0,97.0,97.0,28.0,M_INK)
+        model_shell(mut w,mut out,832.0,11.0,z,18.0,101.0,101.0,29.0,M_EDGE)
+        model_box(mut w,mut out,464.0,71.0,z,27.0,37.0,16.0,M_INK)
+        w.mat = 2
+        model_box(mut w,mut out,449.0,82.0,z,6.0,8.0,10.0,0xff7420)
+        model_shell(mut w,mut out,570.0,11.0,z,12.0,91.0,91.0,27.0,0xff6110)
+        w.mat = 0
+        for j in 0..3 {
+            let x = 610.0+j.to_f64()*52.0
+            model_shell(mut w,mut out,x,11.0,z,10.0,95.0,95.0,27.0,M_INK)
+        }
+    }
+    model_box(mut w,mut out,649.0,46.0,0.0,337.0,32.0,25.0,M_INK)
+    model_box(mut w,mut out,814.0,73.0,0.0,28.0,26.0,15.0,M_BONE)
+    model_box(mut w,mut out,397.0,-37.0,-121.0,123.0,19.0,40.0,M_INK)
+    // Brass-capped reserve shells on the exposed left side.
+    for i in 0..3 {
+        let x = 357.0+i.to_f64()*40.0
+        model_box(mut w,mut out,x,-37.0,-117.0,29.0,77.0,29.0,M_RED)
+        model_box(mut w,mut out,x,7.0,-117.0,31.0,19.0,31.0,0xd49a46)
+        model_box(mut w,mut out,x,17.0,-117.0,12.0,3.0,12.0,M_STEEL)
+    }
+}
+
+priv fn model_rail(mut w: geometry3d.Writer, mut out: [f32]) {
+    model_stock(mut w,mut out,M_PETROL,M_ICE)
+    model_shell(mut w,mut out,446.0,-13.0,0.0,239.0,133.0,161.0,33.0,M_PETROL)
+    model_shell(mut w,mut out,424.0,-19.0,0.0,141.0,139.0,170.0,33.0,M_BONE)
+    model_box(mut w,mut out,446.0,55.0,0.0,192.0,22.0,78.0,M_INK)
+    model_box(mut w,mut out,424.0,-6.0,-86.0,106.0,38.0,7.0,M_INK)
+    w.mat = 2
+    model_box(mut w,mut out,424.0,-6.0,-90.0,89.0,10.0,4.0,M_ICE)
+    w.mat = 0
+    // Short optical tube with an inset luminous reticle.
+    model_shell(mut w,mut out,456.0,95.0,0.0,174.0,66.0,80.0,21.0,M_STEEL)
+    model_shell(mut w,mut out,384.0,95.0,0.0,58.0,75.0,89.0,23.0,M_INK)
+    model_shell(mut w,mut out,354.0,95.0,0.0,6.0,56.0,70.0,17.0,M_PETROL)
+    model_shell(mut w,mut out,518.0,95.0,0.0,21.0,73.0,87.0,22.0,M_BONE)
+    w.mat = 2
+    model_box(mut w,mut out,350.0,95.0,0.0,4.0,4.0,35.0,M_ICE)
+    model_box(mut w,mut out,349.0,95.0,0.0,4.0,28.0,4.0,M_ICE)
+    model_shell(mut w,mut out,710.0,0.0,0.0,347.0,39.0,39.0,11.0,M_ICE)
+    w.mat = 0
+    model_box(mut w,mut out,710.0,-39.0,0.0,342.0,30.0,118.0,M_INK)
+    for i in 0..2 {
+        let s = if i == 0 { -1.0 } else { 1.0 }
+        let z = 58.0*s
+        model_shell(mut w,mut out,773.0,14.0,z,448.0,84.0,47.0,15.0,M_STEEL)
+        model_shell(mut w,mut out,945.0,20.0,z,115.0,106.0,59.0,19.0,M_PETROL)
+        model_shell(mut w,mut out,978.0,20.0,z,22.0,112.0,65.0,19.0,M_BONE)
+        w.mat = 2
+        model_box(mut w,mut out,769.0,57.0,z,257.0,8.0,11.0,M_ICE)
+        model_box(mut w,mut out,966.0,73.0,z,53.0,12.0,13.0,M_ICE)
+        w.mat = 0
+    }
+    for i in 0..4 {
+        let x = 550.0+i.to_f64()*44.0
+        model_shell(mut w,mut out,x,0.0,0.0,21.0,136.0,184.0,28.0,M_INK)
+        w.mat = 2
+        model_box(mut w,mut out,x,69.0,0.0,12.0,6.0,105.0,M_ICE)
+        model_box(mut w,mut out,x,0.0,-93.0,12.0,62.0,5.0,M_ICE)
+        w.mat = 0
+    }
+}
+
+priv fn model_burst(mut w: geometry3d.Writer, mut out: [f32], x: f64, y: f64, z: f64, glow: u32) {
+    w.mat = 2
+    let root = model_mm(x,y,z)
+    w.beam(mut out,root,model_mm(x+325.0,y,z),0.068,0xfff9ca)
+    for i in 0..4 {
+        let a = 0.44+i.to_f64()*1.570796327
+        w.beam(mut out,root,model_mm(x+149.0,y+125.0*a.cos(),z+125.0*a.sin()),0.039,glow)
+    }
+    w.mat = 0
+}
+
+fn gun(mut w: geometry3d.Writer, mut out: [f32], weapon: i32, kick: f64, sway: f64, flash: bool) {
+    let origin = model_mm(29.0-23.0*kick,-204.0+23.0*kick-5.0*sway.abs(),199.0+10.0*sway)
+    w.turn(origin,camera3d.vec(1.0,0.0,-0.043).unit())
+    w.mat = 0
+    if weapon == 1 {
+        model_scatter(mut w,mut out)
+        if flash {
+            model_burst(mut w,mut out,846.0,11.0,-49.0,0xff5410)
+            model_burst(mut w,mut out,846.0,11.0,49.0,M_GOLD)
+        }
+    } else if weapon == 2 {
+        model_rail(mut w,mut out)
+        if flash { model_burst(mut w,mut out,995.0,20.0,0.0,M_ICE) }
+    } else {
+        model_pulse(mut w,mut out)
+        if flash { model_burst(mut w,mut out,902.0,0.0,0.0,M_GOLD) }
+    }
+    w.reset(camera3d.vec(0.0,0.0,0.0))
+}

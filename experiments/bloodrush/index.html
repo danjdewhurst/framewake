@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<title>Blood Rush · Framewake</title>
+<style>@@CSS@@</style>
+<body data-mode="boot">
+<canvas id="arena" aria-label="First-person view of Foundry 07"></canvas>
+<div id="shade"></div>
+<header id="bar">
+    <div id="mark"><svg viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M18 1 34 10 18 19 2 10ZM2 15l16 9 16-9v6l-16 9-16-9ZM2 26l11 6v4L2 30Z"/></svg>Framewake</div>
+    <button id="audio" aria-label="Sound" aria-pressed="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M2 8h4l6-5v18l-6-5H2Z"/><path id="waves" d="M15 8q4 4 0 8m3-11q7 7 0 14"/><path id="silent" d="m16 9 6 6m0-6-6 6"/></svg><span>Sound on</span></button>
+</header>
+<main id="title" hidden>
+    <div class="label"><i></i> Survival &nbsp; / &nbsp; Foundry 07</div>
+    <h1 aria-label="Blood Rush">
+        <svg viewBox="0 0 430 200" fill="currentColor" fill-rule="evenodd" role="img" aria-label="Blood Rush">
+            <g transform="translate(36 2) skewX(-10)">
+                <path d="M0 0H64L75 11V37L66 45L75 53V80L64 91H0ZM26 19V36H49V19ZM26 54V72H49V54Z"/>
+                <path d="M81 0H109V69H146V91H81Z"/>
+                <path id="o" d="M163 0H215L228 13V78L215 91H163L150 78V13ZM178 21V70H200V21Z"/>
+                <use href="#o" x="84"/>
+                <path d="M318 0H379L394 15V76L379 91H318ZM345 21V70H366V21Z"/>
+                <g fill="#ff4326" transform="translate(0 97)">
+                    <path d="M0 0H80L92 12V49L80 61L96 96H61L48 64H31V96H0ZM31 21V43H60V21Z"/>
+                    <path d="M100 0H132V73H159V0H191V83L178 96H113L100 83Z"/>
+                    <path d="M211 0H292V22H231V35H279L292 48V83L279 96H198V73H260V60H211L198 47V13Z"/>
+                    <path d="M299 0H331V35H362V0H394V96H362V60H331V96H299Z"/>
+                </g>
+            </g>
+        </svg>
+    </h1>
+    <p>Survive five minutes. Rewind your death.<br>Take control and change the outcome.</p>
+    <div class="actions">
+        <button id="start" class="hot" disabled>Start run <b>»</b></button>
+        <button id="guide">Controls</button>
+    </div>
+</main>
+<aside id="corner" hidden><b>07</b><span>Foundry<br>Sector</span></aside>
+<section id="hud" hidden aria-label="Combat status">
+    <div id="flash"></div>
+    <div id="scoreboard"><small>Score</small><strong id="score">000000</strong></div>
+    <div id="time"><b id="clock">05:00</b><span id="lane">Original</span></div>
+    <button id="pause" aria-label="Pause"><svg viewBox="0 0 20 20" aria-hidden="true"><path fill="currentColor" d="M4 3h4v14H4zm8 0h4v14h-4z"/></svg></button>
+    <div id="aim"><div id="hit" hidden></div></div>
+    <output id="lock" hidden>Lock on &nbsp; / &nbsp; Move!</output>
+    <div id="points" hidden>+100</div>
+    <div id="vitals"><div><span>✚</span> <strong id="hp">100</strong></div><div id="meter"><i></i></div></div>
+    <div id="loadout"><small id="slot">01 / 03</small><strong id="gun">Pulse</strong><div id="charge"></div></div>
+    <div id="touch" hidden>
+        <div id="stick" aria-label="Move"><i></i></div>
+        <button id="cycle">Swap</button><button id="hop">Jump</button><button id="trigger">Fire</button>
+    </div>
+</section>
+<section id="panel" class="dialog" aria-labelledby="heading" hidden>
+    <div class="label" id="context"></div>
+    <h2 id="heading"></h2>
+    <p id="message"></p>
+    <div id="settings">
+        <label>Run speed <output id="speedText" for="speed"></output>
+            <input type="range" min="400" max="1400" value="850" step="50" id="speed">
+        </label>
+        <label>Shot damage <output id="damageText" for="damage"></output>
+            <input type="range" min="10" max="50" value="25" id="damage">
+        </label>
+    </div>
+    <div class="actions">
+        <button class="hot" id="resume">Resume</button>
+        <button class="hot" id="rewind">« Rewind</button>
+        <button id="watch">Watch original</button>
+        <button id="help">Controls</button>
+        <button id="restart">New run</button>
+    </div>
+</section>
+<section id="replay" hidden aria-label="Replay">
+    <div id="stamp"><b id="which"></b><output id="boundary" for="seek"></output></div>
+    <input type="range" id="seek" aria-label="Replay tick" min="0" step="1">
+    <div class="actions"><button class="hot" id="take">Take control</button><button id="review">Play</button><button id="back">Back</button></div>
+</section>
+<section id="helpPage" class="dialog" aria-label="Controls" hidden>
+    <h2>Controls</h2>
+    <dl>
+        <dt>Move / jump</dt><dd>W A S D &nbsp; / &nbsp; Space</dd>
+        <dt>Aim / fire</dt><dd>Mouse &nbsp; / &nbsp; Left click</dd>
+        <dt>Keyboard aim / fire</dt><dd>Arrows &nbsp; / &nbsp; F</dd>
+        <dt>Change weapon</dt><dd>1 &nbsp; 2 &nbsp; 3 &nbsp; / &nbsp; Wheel</dd>
+        <dt>Pause / tune</dt><dd>P &nbsp; / &nbsp; Esc</dd>
+    </dl>
+    <p>Drag to aim without mouse lock. On touch, move with the left stick and swipe to aim. Dodge when the sight turns red.</p>
+    <p>Rewind to start a new take. The original stays here until you start a new run or close the page.</p>
+    <button class="hot" id="close">Back</button>
+    <details><summary>Credits &amp; licences</summary><pre>@@LICENSE@@</pre></details>
+</section>
+<div id="status" role="status">Loading Foundry 07…</div>
+<noscript>Enable JavaScript to play the offline arena.</noscript>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

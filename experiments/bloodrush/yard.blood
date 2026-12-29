@@ -1,0 +1,63 @@
+namespace bloodrush
+
+// The solver works in 36,000 grid units per metre and 60 ticks per second.
+// Keep the collision bounds, aim positions and meshes in the same space.
+const M: i32 = 36000
+
+fn metres(p: controller3d.V3) -> camera3d.Vec3 {
+    camera3d.vec(p.x.to_f64(), p.y.to_f64(), p.z.to_f64()).mul(1.0/36000.0)
+}
+
+priv fn box(x: i32, y: i32, z: i32, a: i32, b: i32, c: i32) -> controller3d.Bounds {
+    controller3d.Bounds { lo: controller3d.V3 { x, y, z }, hi: controller3d.V3 { x: a, y: b, z: c } }
+}
+
+fn start() -> controller3d.State {
+    controller3d.State { bounds: box(-9*M-10800,0,-10800,-9*M+10800,64800,10800) }
+}
+
+fn yard() -> [controller3d.Body; 5] {
+    [
+        controller3d.Body { id: 1, bounds: box(-15*M,-M,-13*M,15*M,0,13*M) },
+        controller3d.Body { id: 2, bounds: box(-16*M,0,-13*M,-15*M,8*M,13*M) },
+        controller3d.Body { id: 3, bounds: box(15*M,0,-13*M,16*M,8*M,13*M) },
+        controller3d.Body { id: 4, bounds: box(-16*M,0,-14*M,16*M,8*M,-13*M) },
+        controller3d.Body { id: 5, bounds: box(-16*M,0,13*M,16*M,8*M,14*M) }
+    ]
+}
+
+fn eye(actor: controller3d.State) -> camera3d.Vec3 {
+    metres(actor.bounds.lo).add(camera3d.vec(0.3,1.6,0.3))
+}
+
+fn radians(units: i32) -> f64 { units.to_f64() * (6.283185307179586/65536.0) }
+
+fn aim(turn: i32, look: i32) -> camera3d.Vec3 {
+    let h = radians(turn)
+    let v = radians(look)
+    camera3d.vec(h.cos()*v.cos(),-v.sin(),h.sin()*v.cos())
+}
+
+priv fn approach(current: i32, target: i32, limit: i32) -> i32 {
+    current + std.num.min(limit,std.num.max(-limit,target-current))
+}
+
+// The stock controller accepts digital world axes. Apply acceleration in
+// camera space first, leaving vertical integration, jump buffering, moving
+// supports and the complete collision sweep to the same controller.
+fn walk(actor: controller3d.State, turn: i32, buttons: i32, speed: i32,
+        bodies: [controller3d.Body]) -> Option<controller3d.Trace> {
+    let ahead = (buttons&1) - ((buttons>>1)&1)
+    let right = ((buttons>>3)&1) - ((buttons>>2)&1)
+    let scale = if ahead != 0 && right != 0 { 0.7071067811865475 } else { 1.0 }
+    let dir = aim(turn,0)
+    let step = speed.to_f64()*360.0*scale
+    let x = (dir.x*ahead.to_f64()-dir.z*right.to_f64())*step
+    let z = (dir.z*ahead.to_f64()+dir.x*right.to_f64())*step
+    let a = actor
+    a.velocity.x = approach(a.velocity.x,x.to_i32(),72000)
+    a.velocity.z = approach(a.velocity.z,z.to_i32(),72000)
+    let rules = controller3d.Rules { acceleration: 0, jump_speed: 288000, gravity: 12000 }
+    let input = controller3d.Input { jump: (buttons&16) != 0 }
+    controller3d.tick(a,rules,input,bodies)
+}

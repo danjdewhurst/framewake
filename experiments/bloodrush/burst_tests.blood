@@ -1,0 +1,46 @@
+namespace bloodrush
+
+priv fn draw_burst(mut out: [f32], age: u64) -> Option<u64> {
+    let eye = camera3d.vec(-6.0,1.6,0.0)
+    let forward = camera3d.vec(1.0,0.0,0.0)
+    let .Some(w) = geometry3d.Writer.new(out,0,eye,forward,0.05) else { return .None }
+    burst(mut w,mut out,camera3d.vec(2.0,1.6,0.0),age)
+    w.count()
+}
+
+test "burst repeats without allocation through the full respawn window" {
+    let a = Vec.filled(2048*geometry3d.STRIDE,0.0f32)
+    let b = Vec.filled(a.len(),-1.0f32)
+    for age in 0u64..84 {
+        let .Some(n) = draw_burst(mut a,age) else { assert false; return }
+        let allocations = std.perf.heap_allocs()
+        let copies = std.perf.buffer_copies()
+        assert draw_burst(mut b,age) == .Some(n)
+        assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+        assert n%6 == 0
+        assert (n > 0) == (age < 67)
+        let hot = false
+        let metal = false
+        for i in 0u64..n*geometry3d.STRIDE {
+            assert a[i].is_finite() && a[i] == b[i]
+            if i%geometry3d.STRIDE == 9 {
+                if a[i] == 2.0 { hot = true }
+                if a[i] == 0.0 { metal = true }
+            }
+        }
+        if age < 16 { assert hot && metal }
+        if age >= 38 { assert !hot }
+    }
+}
+
+test "burst respects exact capacity and leaves expired buffers untouched" {
+    let out = Vec.filled(2048*geometry3d.STRIDE,0.0f32)
+    let .Some(n) = draw_burst(mut out,0) else { assert false; return }
+    assert n > 0
+    let end = n*geometry3d.STRIDE
+    assert draw_burst(mut out[0..end],0) == .Some(n)
+    out[end-1] = 88.0
+    assert draw_burst(mut out[0..end-1],0) is .None && out[end-1] == 88.0
+    assert draw_burst(mut out[0..0],67) == .Some(0)
+    assert draw_burst(mut out,83) == .Some(0) && out[end-1] == 88.0
+}

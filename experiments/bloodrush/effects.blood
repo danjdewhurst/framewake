@@ -1,0 +1,110 @@
+namespace bloodrush
+
+// Fold a 48 kHz phase ramp and round the corners of the triangle.
+// A step of one phase unit per sample is one Hz. Output is +/-1000.
+priv fn oscillator(phase: i32) -> i32 {
+    let ramp = (phase + 12000) % 48000
+    let x = (12000 - std.num.max(ramp - 24000, 24000 - ramp)) / 12
+    x * (2000 - std.num.max(x, -x)) / 1000
+}
+
+priv fn synth(id: i32, ticks: i32, peak: i32) -> Vec<i16> {
+    let length = ticks * 800
+    let clip = Vec.with_capacity<i16>(length.to_u64())
+    let seed = 113i64 + id.to_i64() * 599
+    let low = 0i32
+    let mid = 0i32
+    let phase = 0i32
+    let loudest = 1i32
+    for frame in 0..length.to_u64() {
+        let i = frame.to_i32()
+        seed = (seed * 1664525 + 1013904223) % 4294967296
+        let noise = (seed / 2097152).to_i32() - 1024
+        mid += (noise - mid) / 3
+        low += (mid - low) / 19
+
+        let tail = (length - 1 - i) * 1000 / length
+        let snap = std.num.max(0, 1000 - i * 2)
+        let bend = 100000 / (100 + i)
+        let voice = match id {
+            // Automatic. Bolt impact followed by a short chamber thump.
+            0 => {
+                phase += 94 + bend
+                oscillator(phase) * 5 + mid * 7 + noise * snap / 100
+            },
+            // Scatter. A second pressure wave follows the first blast.
+            1 => {
+                phase += 65 + bend / 2
+                let echo = std.num.max(0, 850 - std.num.max(i - 715, 715 - i))
+                -oscillator(phase) * 4 + low * 22 + mid * 9 + noise * echo / 110
+            },
+            // Rail. Two diverging resonances and an arc at ignition.
+            2 => {
+                phase += 312 + bend * 5
+                oscillator(phase) * 4 + oscillator(phase + i * 63) * 3 + noise * snap / 120
+            },
+            // Hit. A bright metal chip, short enough to hear between shots.
+            3 => oscillator(i * 2371) * 4 - oscillator(i * 3923) * 3 + noise * snap / 150,
+            // Drone burst. A sputtering motor winds down through debris.
+            4 => {
+                phase += 83 + tail * tail / 1900
+                (oscillator(phase) * 3 + mid * 6) * (1200 + oscillator(i * 29)) / 1000 + low * 10
+            },
+            // Hurt. Rough low beating under a blunt impact.
+            5 => {
+                phase += 48 + tail / 12
+                -oscillator(phase) * 4 - oscillator(phase * 2 + i * 17) * 3 + low * 15
+            },
+            // Jump. Pneumatic release with a rising whistle.
+            6 => {
+                phase += 650 - tail / 2
+                (mid - low) * 6 + oscillator(phase) * 2
+            },
+            // Drone warning. Two gated pulses of the same buzzer.
+            _ => {
+                let pulse = i % (length / 2)
+                let gate = std.num.clamp(std.num.min(pulse, length / 3 - pulse), 0, 160)
+                (oscillator(i * 857) * 4 + oscillator(i * 1714) * 2) * gate / 160
+            }
+        }
+        let attack = std.num.min(1000, i * 24)
+        let sample = voice / 2 * attack / 1000 * tail / 1000 * tail / 1000
+        loudest = std.num.max(loudest, std.num.max(sample, -sample))
+        clip.push(sample.to_i16())
+    }
+    for sample in mut clip {
+        sample = (sample.to_i32() * peak / loudest).to_i16()
+    }
+    move clip
+}
+
+/// Keep this bank alive while the mixer borrows it. Bit order is clip order.
+pub fn effect_bank() -> Vec<Vec<i16>> {
+    [
+        synth(0, 7, 5800), synth(1, 14, 7400), synth(2, 17, 5800),
+        synth(3, 4, 4000), synth(4, 18, 5200), synth(5, 12, 5300),
+        synth(6, 10, 3600), synth(7, 16, 3200)
+    ]
+}
+
+pub fn effects(bank: [Vec<i16>]) -> sound.Cues {
+    // Even if every bit fires every tick, each clip occupies at most
+    // one voice per tick of its duration. This also bounds rewind history.
+    let voices = 0u64
+    for clip in bank { voices += clip.len() / sound.FRAMES_PER_TICK }
+    sound.Cues.new(bank, voices.to_u16(), bank.len().to_u16(), 0)
+}
+
+/// Submit this tick's flags and overwrite 800 stereo frames. Count both
+/// rejected submissions and starts lost at render time.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn mix_effects(mut player: sound.Cues, tick: u64, flags: i32, mut out: [i16]) -> u64 {
+    let lost = 0u64
+    for bit in 0i32..8 {
+        if flags & (1i32 << bit) == 0 { continue }
+        let pan = match bit { 3 => 36i16, 4 => -48, 7 => 48, _ => 0 }
+        if !player.submit(tick, bit.to_u64(), 256, pan) { lost += 1 }
+    }
+    let .Some(dropped) = player.render(mut out) else { return lost }
+    lost + dropped
+}

@@ -1,0 +1,157 @@
+namespace bloodrush
+
+const LIMIT: u64 = 18000
+const REBUILD: u64 = 84
+
+// Speeds use centimetres per second. These are simulation inputs, even
+// when they come from the live controls beside the game.
+@derive(Copy, Eq)
+struct Tuning {
+    speed: i32 = 850
+    damage: i32 = 25
+}
+
+fn Tuning.valid(r: Tuning) -> bool {
+    r.speed >= 400 && r.speed <= 1400 && r.damage >= 10 && r.damage <= 50
+}
+
+@derive(Copy, Eq)
+struct Command {
+    buttons: i32 = 0
+    turn: i32 = 0
+    look: i32 = 0
+    weapon: i32 = 0
+    rules: Tuning = Tuning {}
+}
+
+fn Command.valid(c: Command) -> bool {
+    c.buttons >= 0 && c.buttons < 64 && c.turn >= -32768 && c.turn <= 32768 &&
+    c.look >= -32768 && c.look <= 32768 && c.weapon >= 0 && c.weapon <= 2 && c.rules.valid()
+}
+
+@derive(Copy, Eq)
+struct Drone {
+    pos: controller3d.V3
+    hp: i32 = 75
+    next: u64 = 120
+    lock: controller3d.V3 = controller3d.V3 {}
+    flash: i32 = 0
+}
+
+@derive(Eq)
+struct World {
+    tick: u64 = 0
+    actor: controller3d.State
+    turn: i32 = 0
+    look: i32 = 0
+    hp: i32 = 100
+    score: i32 = 0
+    kills: i32 = 0
+    weapon: i32 = 0
+    cooldown: i32 = 0
+    recovery: i32 = 0
+    fired: i32 = 0
+    hurt: i32 = 0
+    hit: i32 = 0
+    cues: i32 = 0
+    rules: Tuning = Tuning {}
+    bot: Drone
+}
+
+fn spawn() -> World {
+    World { actor: start(), bot: Drone { pos: controller3d.V3 { x: 2*M, y: 57600 } } }
+}
+
+fn World.finished(g: World) -> bool { g.hp == 0 || g.tick == LIMIT }
+
+fn delay(weapon: i32) -> i32 {
+    if weapon == 1 { return 36 }
+    if weapon == 2 { return 56 }
+    7
+}
+
+priv fn fire(mut g: World) {
+    g.recovery = delay(g.weapon)
+    g.cooldown = g.recovery
+    g.fired = 5
+    g.cues = g.cues | (1i32 << g.weapon)
+    if g.bot.hp <= 0 { return }
+    let offset = metres(g.bot.pos).sub(eye(g.actor))
+    let ray = aim(g.turn,g.look)
+    let along = offset.dot(ray)
+    let away = offset.sub(ray.mul(along))
+    let radius = if g.weapon == 1 { 0.65+along*0.12 } else { 0.65 }
+    if along < 0.0 || away.dot(away) > radius*radius { return }
+    let power = match g.weapon {
+        1 => if along < 8.0 { 5 } else { 2 },
+        2 => 6,
+        _ => 1
+    }
+    g.bot.hp = std.num.max(0,g.bot.hp-power*g.rules.damage)
+    g.bot.flash = 4
+    g.hit = 8
+    g.cues = g.cues | 8
+    if g.bot.hp == 0 {
+        g.cues = g.cues | 16
+        g.kills += 1
+        g.score += 100
+        g.bot.next = g.tick + REBUILD
+    }
+}
+
+priv fn attack(mut g: World) {
+    if g.bot.hp == 0 {
+        if g.tick == g.bot.next {
+            let side = if g.kills%2 == 0 { -1 } else { 1 }
+            g.bot = Drone { pos: controller3d.V3 { x: 5*M, y: 2*M, z: side*3*M }, next: g.tick+120 }
+        }
+        return
+    }
+    // A red sight warns of the locked strike. Moving after lock-on dodges it.
+    if g.tick+42 == g.bot.next {
+        g.bot.lock = g.actor.bounds.lo
+        g.cues = g.cues | 128
+    }
+    if g.tick == g.bot.next {
+        // Subtract grid coordinates before squaring. At exactly 1.2 m,
+        // rounding the world positions first can change the hit by direction.
+        let lo = g.actor.bounds.lo
+        let x = lo.x.to_i64()-g.bot.lock.x.to_i64()
+        let y = lo.y.to_i64()-g.bot.lock.y.to_i64()
+        let z = lo.z.to_i64()-g.bot.lock.z.to_i64()
+        let radius = 6*M.to_i64()/5
+        if x*x+y*y+z*z <= radius*radius {
+            g.hp = std.num.max(0,g.hp-25)
+            g.hurt = 16
+            g.cues = g.cues | 32
+        }
+        g.bot.next += 96
+    }
+}
+
+// Move first, fire second. Destroying a drone on its firing tick cancels
+// the attack. Tick n consumes command n and publishes boundary n+1.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn World.step(mut g: World, cmd: Command) -> bool {
+    if g.finished() || !cmd.valid() { return false }
+    let turn = (g.turn+cmd.turn+65536)%65536
+    let look = std.num.clamp(g.look+cmd.look,-15000,15000)
+    let .Some(trace) = walk(g.actor,turn,cmd.buttons,cmd.rules.speed,yard()) else { return false }
+    g.actor = trace.next
+    g.cues = if trace.jump is .None { 0 } else { 64 }
+    g.turn = turn
+    g.look = look
+    g.rules = cmd.rules
+    // Recovery is shared, but a new gun has no recoil from the last shot.
+    if g.weapon != cmd.weapon { g.fired = 0 }
+    g.weapon = cmd.weapon
+    g.cooldown = std.num.max(0,g.cooldown-1)
+    g.fired = std.num.max(0,g.fired-1)
+    g.hit = std.num.max(0,g.hit-1)
+    g.hurt = std.num.max(0,g.hurt-1)
+    g.bot.flash = std.num.max(0,g.bot.flash-1)
+    if cmd.buttons&32 != 0 && g.cooldown == 0 { fire(mut g) }
+    attack(mut g)
+    g.tick += 1
+    true
+}

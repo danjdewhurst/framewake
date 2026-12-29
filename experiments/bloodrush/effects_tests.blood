@@ -1,0 +1,83 @@
+namespace bloodrush
+
+priv fn block_peak(block: [i16]) -> i32 {
+    let high = 0i32
+    for sample in block {
+        let value = sample.to_i32()
+        high = std.num.max(high, std.num.max(value, -value))
+    }
+    high
+}
+
+test "every flag starts a distinct repeatable clip with quiet edges" {
+    let bank = effect_bank()
+    assert bank == effect_bank()
+    let player = effects(bank)
+    let block = Vec.filled<i16>(1600, 0)
+    assert bank.len() == 8
+    for id in 0..bank.len() {
+        let clip = bank[id]
+        let size = clip.len()
+        assert size <= 18 * 800 && size % 800 == 0
+        assert clip[0] == 0 && clip[size - 1] == 0
+        assert block_peak(clip[..8]) < 1600 && block_peak(clip[size-128..]) < 64
+        assert block_peak(clip[..800]) >= 1800
+        assert block_peak(clip[800..]) > 500
+        for other in 0..id { assert clip[..800] != bank[other][..800] }
+        player.reset(0)
+        for tick in 0..(size / 800) {
+            let flags = if tick == 0 { 1i32 << id.to_i32() } else { 0 }
+            assert mix_effects(mut player, tick, flags, mut block) == 0
+            let channel = if id == 3 || id == 7 { 1u64 } else { 0u64 }
+            for i in 0..800 { assert block[2*i+channel] == clip[tick*800+i] }
+        }
+        assert !player.pending()
+        assert mix_effects(mut player, size / 800, 0, mut block) == 0
+        assert block_peak(block) == 0
+    }
+}
+
+test "overlap and sustained fire keep headroom without allocation or lost starts" {
+    let bank = effect_bank()
+    let player = effects(bank)
+    let block = Vec.filled<i16>(1600, 0)
+    assert mix_effects(mut player, 0, 255, mut block) == 0
+    let peak = block_peak(block)
+    // All eight clips start together. Pin the mixed level as well as headroom.
+    assert peak == 13889
+    let heaps = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    for tick in 1u64..40 {
+        assert mix_effects(mut player, tick, 255, mut block) == 0
+        peak = std.num.max(peak, block_peak(block))
+    }
+    assert std.perf.heap_allocs() == heaps && std.perf.buffer_copies() == copies
+    assert peak > 10000 && peak < 32000
+}
+
+test "reset and replay of the last 18 ticks reconstruct both channels" {
+    let bank = effect_bank()
+    let player = effects(bank)
+    let original = Vec.filled<i16>(1600, 0)
+    let replay = Vec.filled<i16>(1600, 0)
+    for tick in 0u64..64 {
+        assert mix_effects(mut player, tick, (tick.to_i32() * 73) % 256, mut original) == 0
+    }
+    player.reset(46)
+    for tick in 46u64..64 {
+        assert mix_effects(mut player, tick, (tick.to_i32() * 73) % 256, mut replay) == 0
+    }
+    assert original == replay
+}
+
+test "count both queue rejection and voice exhaustion" {
+    let bank = effect_bank()
+    let player = sound.Cues.new(bank, 1, 2, 0)
+    let block = Vec.filled<i16>(1600, 0)
+    assert mix_effects(mut player, 0, 7, mut block) == 2
+    assert block_peak(block) == block_peak(bank[0][..800])
+    player.reset(17999)
+    assert !player.pending()
+    assert mix_effects(mut player, 17999, 0, mut block) == 0
+    assert block_peak(block) == 0
+}
