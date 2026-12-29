@@ -1,6 +1,7 @@
 // The two panes share one Wasm instance and a scratch frame. Consume a
 // frame before making another call. A load can grow and detach the memory.
 export const PACK_BYTES = 47037*4
+export const STUDY_BYTES = 2097152
 
 export async function createFlight(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
@@ -12,6 +13,10 @@ export async function createFlight(wasm) {
     const values = rgba+4096
     const pose = values+160
     const out = pose+16
+    // Offline studies fit in the unused vertex buffer between frames.
+    // The pack scratch area is 16-byte aligned for the three u64 handles.
+    const infoAt = scratch+24
+    if (floats*4 < STUDY_BYTES) throw new Error("Insufficient study buffer")
 
     let buffer, params, words, vertices
     function bind() {
@@ -31,6 +36,26 @@ export async function createFlight(wasm) {
         },
         later(id) { return api.jump_later(id) },
         drop(id) { if (id) api.jump_drop(id) },
+        saveStudy(ids,info,camera) {
+            if (ids.length !== 3 || info.length !== 3 || camera.length !== 3 ||
+                !ids.every(x => typeof x === "bigint" && x >= 0n && x <= 0xffffffffffffffffn) ||
+                !info.every(x => Number.isInteger(x) && x >= 0 && x <= 0xffffffff) ||
+                !camera.every(Number.isFinite)) return null
+            bind()
+            new BigUint64Array(buffer,scratch,3).set(ids)
+            new Uint32Array(buffer,infoAt,3).set(info)
+            params.set(camera)
+            const n = api.jump_study_save(scratch,3,infoAt,3,pose,3,out,STUDY_BYTES)
+            return n > 0 ? new Uint8Array(api.memory.buffer,out,n).slice() : null
+        },
+        openStudy(data) {
+            if (!(data instanceof Uint8Array) || !data.length || data.length > STUDY_BYTES) return null
+            new Uint8Array(api.memory.buffer,out,data.length).set(data)
+            if (!api.jump_study_open(out,data.length,scratch,3,infoAt,3,pose,3)) return null
+            bind()
+            return {ids:Array.from(new BigUint64Array(buffer,scratch,3)),
+                info:Array.from(new Uint32Array(buffer,infoAt,3)),camera:Array.from(params.subarray(0,3))}
+        },
         recording(id) {
             const n = api.jump_save(id,scratch,PACK_BYTES)
             if (!n) throw new Error("Cannot save this recording")

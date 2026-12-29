@@ -156,10 +156,9 @@ priv fn solids(clip: Clip, at: u64, target: gantryart.V, view: gantryart.Orbit, 
 /// Camera = yaw, pitch, zoom, aspect. A missing partner has handle zero.
 @export("jump_frame")
 pub fn frame(id: u64, partner: u64, boundary: u32, flags: u32, camera: [f32], mut out: [f32]) -> i32 {
-    if flags > 7 || camera.len() != 4 || out.len() < gantryart.WORDS || id == partner { return 0 }
-    for value in camera { if !value.is_finite() { return 0 } }
-    if camera[0].abs() > 6.284 || camera[1].abs() > 1.571 ||
-        camera[2] < 0.25 || camera[2] > 4.0 || camera[3] < 0.015625 || camera[3] > 64.0 { return 0 }
+    if camera.len() != 4 || out.len() < gantryart.WORDS || id == partner { return 0 }
+    let pose = deckjump.StudyPose { at: boundary, flags, yaw: camera[0], pitch: camera[1], zoom: camera[2] }
+    if !pose.valid_view() || !camera[3].is_finite() || camera[3] < 0.015625 || camera[3] > 64.0 { return 0 }
     let .Some(clip) = std.hot.try_box_take<Clip>(id) else { return 0 }
     defer std.hot.box_put(id, move clip)
     let at = boundary.to_u64()
