@@ -49,6 +49,7 @@ struct World {
     kills: i32 = 0
     weapon: i32 = 0
     cooldown: i32 = 0
+    recovery: i32 = 0
     fired: i32 = 0
     hurt: i32 = 0
     hit: i32 = 0
@@ -70,7 +71,8 @@ fn delay(weapon: i32) -> i32 {
 }
 
 priv fn fire(mut g: World) {
-    g.cooldown = delay(g.weapon)
+    g.recovery = delay(g.weapon)
+    g.cooldown = g.recovery
     g.fired = 5
     g.cues = g.cues | (1i32 << g.weapon)
     if g.bot.hp <= 0 { return }
@@ -111,8 +113,14 @@ priv fn attack(mut g: World) {
         g.cues = g.cues | 128
     }
     if g.tick == g.bot.next {
-        let drift = metres(g.actor.bounds.lo).sub(metres(g.bot.lock))
-        if drift.dot(drift) <= 1.44 {
+        // Subtract grid coordinates before squaring. At exactly 1.2 m,
+        // rounding the world positions first can change the hit by direction.
+        let lo = g.actor.bounds.lo
+        let x = lo.x.to_i64()-g.bot.lock.x.to_i64()
+        let y = lo.y.to_i64()-g.bot.lock.y.to_i64()
+        let z = lo.z.to_i64()-g.bot.lock.z.to_i64()
+        let radius = 6*M.to_i64()/5
+        if x*x+y*y+z*z <= radius*radius {
             g.hp = std.num.max(0,g.hp-25)
             g.hurt = 16
             g.cues = g.cues | 32
@@ -134,6 +142,8 @@ fn World.step(mut g: World, cmd: Command) -> bool {
     g.turn = turn
     g.look = look
     g.rules = cmd.rules
+    // Recovery is shared, but a new gun has no recoil from the last shot.
+    if g.weapon != cmd.weapon { g.fired = 0 }
     g.weapon = cmd.weapon
     g.cooldown = std.num.max(0,g.cooldown-1)
     g.fired = std.num.max(0,g.fired-1)

@@ -43,7 +43,22 @@ window.renderIdle = async function () {
     for (const [index, stop] of stops.entries()) {
         await stop
         const tick = index + 1
+        // Pause after a delayed first frame. Only eight of 21 ticks have
+        // run. Resume must keep the 13 owed ticks and the fractional tick.
+        if (tick < 21) {
+            await continueMix()
+            continue
+        }
         frame()
+        if (tick === 21) {
+            document.querySelector("#pause").click()
+            if (!document.querySelector("#context").textContent.includes("tick 8 /")) {
+                throw Error("Test did not retain debt")
+            }
+            document.querySelector("#resume").click()
+            frame()
+            frame()
+        }
         if (document.body.dataset.mode === "end") {
             events.push([tick, document.querySelector("#heading").textContent])
         } else {

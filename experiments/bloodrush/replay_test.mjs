@@ -10,7 +10,7 @@ const samples = 32 * 1600
 const ptr = api.blood_alloc(samples * 2, 16) >>> 0
 assert.ok(ptr)
 const fields = `tick hp score kills weapon cooldown fired hit hurt speed damage x y z turn look
-    botHp botX botY botZ warning cues branched originalEnd activeEnd preview finished limit originalHp`.split(/\s+/)
+    botHp botX botY botZ warning cues branched originalEnd activeEnd preview finished limit originalHp recovery`.split(/\s+/)
 
 function read(id) {
     assert.equal(api.rush_read(id, ptr, fields.length), 1)
@@ -90,10 +90,11 @@ function record(id, schedule) {
 
 function watchOriginal(id, poses) {
     const live = read(id)
+    const end = poses.at(-1)
     for (const pose of poses) {
         assert.equal(api.rush_watch(id, pose.tick), 1)
         assert.deepEqual(read(id), {...pose, preview: 1, branched: live.branched,
-            activeEnd: live.tick, originalEnd: 409, originalHp: 0})
+            activeEnd: live.tick, originalEnd: end.tick, originalHp: end.hp})
     }
     assert.equal(api.rush_watch(id, -1), 1)
     assert.deepEqual(read(id), live)
@@ -156,6 +157,31 @@ function retry(id, poses) {
     watchOriginal(id, poses)
 }
 
+function survive() {
+    const id = api.rush_open()
+    assert.ok(id)
+    // Running in a circle dodges each strike. Visit a checkpoint near
+    // capacity and try a different last shot without erasing the finish.
+    const circle = [1, 1024, 0, 0, 850, 25]
+    assert.equal(api.rush_elapsed(id, 301_000_000_000n), 18000)
+    const poses = []
+    for (let t = 1; t <= 18000; t++) {
+        assert.ok(api.rush_step(id, ...circle) >= 0)
+        if (Math.abs(17880 - t) <= 1 || t >= 17999) poses.push(read(id))
+    }
+    const end = poses.at(-1)
+    assert.deepEqual([end.tick, end.hp, end.finished, end.cues], [18000, 100, 1, 0])
+    assert.equal(api.rush_branch(id, 18000), 0)
+    assert.equal(api.rush_branch(id, 17999), 1)
+    assert.equal(api.rush_elapsed(id, 20_000_000n), 18000)
+    assert.equal(api.rush_step(id, 64, ...circle.slice(1)), -1)
+    const trial = step(id, [32, 0, 0, 2, 1400, 50])
+    assert.deepEqual([trial.tick, trial.finished, trial.cues], [18000, 1, 4])
+    assert.equal(api.rush_step(id, ...circle), -1)
+    watchOriginal(id, poses)
+    api.rush_drop(id)
+}
+
 const first = api.rush_open(), second = api.rush_open()
 assert.ok(first && second && first !== second)
 assert.equal(api.rush_read(first, ptr, fields.length - 1), 0)
@@ -175,5 +201,6 @@ assert.deepEqual(read(second), poses[409])
 retry(second, poses)
 assert.equal(api.memory.buffer.byteLength, warmed)
 api.rush_drop(second)
+survive()
 api.blood_free(ptr, samples * 2)
-console.log(`Bloodrush passed: 410 boundaries per run, death 409, fork 229, ${warmed} Wasm bytes`)
+console.log(`Blood Rush passed: death 409, fork 229, survival 18000, last shot 17999, ${warmed} Wasm bytes`)

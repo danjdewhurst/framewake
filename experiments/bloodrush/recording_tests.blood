@@ -51,3 +51,30 @@ test "trial settings and aim persist on either side of a checkpoint" {
     }
     assert r.state.look == 15000
 }
+
+test "the 1.2 metre dodge threshold is inclusive in either direction" {
+    for distance in [43199i32,43200,43201] {
+        for forward in [true,false] {
+            let g = spawn()
+            g.bot.next = 0
+            g.bot.lock = g.actor.bounds.lo
+            if forward {
+                g.actor.bounds.lo.x += distance
+                g.actor.bounds.hi.x += distance
+            } else {
+                g.actor.bounds.lo.z += distance
+                g.actor.bounds.hi.z += distance
+            }
+            assert g.step(Command {})
+            assert (g.hp == 75) == (distance <= 43200)
+        }
+    }
+}
+
+test "changing guns stops the flash but keeps the original recovery" {
+    let s = spawn()
+    assert s.step(Command { buttons: 32, weapon: 2 })
+    assert s.fired == 5 && s.cooldown == 56
+    assert s.step(Command { buttons: 32, weapon: 0 })
+    assert s.fired == 0 && s.cooldown == 55 && s.recovery == 56 && s.cues == 0
+}

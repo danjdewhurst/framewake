@@ -32,6 +32,18 @@ test("a 350 ms delay retains all 21 ticks and drains at most eight per pump", as
     }
 })
 
+test("resume includes overdue ticks and fractional time on the sound clock", async () => {
+    const {game, input} = await session()
+    assert.equal(input.pump(355), 8)
+    assert.equal(game.audioTick(), 21.3)
+    input.resume(2000)
+    assert.equal(input.pump(2000), 8)
+    assert.equal(input.pump(2000), 5)
+    assert.equal(game.audioTick(), 21.3)
+    assert.ok(game.branch(12))
+    assert.equal(game.audioTick(), 12)
+})
+
 test("new input cannot affect the 18 overdue ticks", async () => {
     const {input, commands, states, sounds} = await session()
     input.send(300, {buttons:fire, turn:200})

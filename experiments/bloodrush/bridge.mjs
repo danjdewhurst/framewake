@@ -3,7 +3,7 @@
 const fields = [
     "tick","hp","score","kills","weapon","cooldown","fired","hit","hurt",
     "speed","damage","x","y","z","yaw","pitch","botHp","botX","botY","botZ",
-    "warning","cues","branched","original","end","watching","finished","limit","originalHp"
+    "warning","cues","branched","original","end","watching","finished","limit","originalHp","recovery"
 ]
 export async function loadArena(encoded) {
     const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0))
@@ -53,9 +53,10 @@ export async function loadArena(encoded) {
         return read()
     }
     function elapsed(ns) { return a.rush_elapsed(id,BigInt(ns)) }
+    function audioTick() { return a.rush_audio_tick(id) }
     function watch(t) { return Number.isInteger(t) && t>=-1 && t<=info.original && a.rush_watch(id,t) ? read() : null }
     function scrub(t) { return Number.isInteger(t) && t>=-1 && t<=info.end && a.rush_scrub(id,t) ? read() : null }
     function branch(t) { return Number.isInteger(t) && t>=0 && t<=info.end && a.rush_branch(id,t) ? read() : null }
     reset()
-    return {info, read, reset, draw, clip, step, elapsed, watch, scrub, branch}
+    return {info, read, reset, draw, clip, step, elapsed, audioTick, watch, scrub, branch}
 }

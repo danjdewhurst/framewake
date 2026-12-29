@@ -95,7 +95,7 @@ export async function startRush(assets) {
         el("meter").style.setProperty("--life",s.hp<=25 ? "#ff452e" : "var(--paper)")
         el("gun").textContent = weapons[s.weapon]
         el("slot").textContent = pad(s.weapon+1)+" / 03"
-        el("charge").style.setProperty("--fill",Math.max(0,100-s.cooldown*100/[7,36,56][s.weapon])+"%")
+        el("charge").style.setProperty("--fill",(s.cooldown ? 100-s.cooldown*100/s.recovery : 100)+"%")
         el("hit").hidden = !s.hit
         el("points").hidden = !s.hit || !!s.botHp
         el("lock").hidden = !s.warning
@@ -122,7 +122,7 @@ export async function startRush(assets) {
             // Drag and arrow keys also work when the browser refuses mouse lock.
             try { canvas.requestPointerLock()?.catch(()=>{}) } catch {}
         }
-        if (enabled) audio.start(s.tick)
+        if (enabled) audio.start(game.audioTick())
         const now = performance.now()
         input.resume(now)
         input.send(now,{speed:Number(el("speed").value),damage:Number(el("damage").value)})

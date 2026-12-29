@@ -23,6 +23,15 @@ pub fn open() -> u64 {
 @export("rush_drop")
 pub fn close(id: u64) { std.hot.box_drop<Desk>(id) }
 
+// On resume, the audio clock must include work that is due but has not
+// reached the screen yet. Preserve partial ticks across repeated pauses.
+@export("rush_audio_tick")
+pub fn audio_tick(id: u64) -> f64 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return -1.0 }
+    defer std.hot.box_put(id, move d)
+    d.game.active().end().to_f64() + d.clock.debt.to_f64() + d.clock.fraction.to_f64()/1_000_000_000.0
+}
+
 // Before accepting an input event, stamp it with the first tick that
 // has not already fallen due. A slow frame may owe many older ticks.
 @export("rush_elapsed")
@@ -80,7 +89,7 @@ priv fn preview(id: u64, at: i32, active: bool) -> bool {
     true
 }
 
-const FIELDS: u64 = 29
+const FIELDS: u64 = 30
 
 @export("rush_read")
 pub fn read(id: u64, mut out: [i32]) -> bool {
@@ -117,6 +126,7 @@ pub fn read(id: u64, mut out: [i32]) -> bool {
     out[26] = if g.finished() { 1 } else { 0 }
     out[27] = LIMIT.to_i32()
     out[28] = d.game.original.state.hp
+    out[29] = g.recovery
     true
 }
 
