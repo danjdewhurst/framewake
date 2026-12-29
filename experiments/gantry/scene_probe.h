@@ -37,9 +37,13 @@ static int scene_probe(const char *prefix) {
     CHECK(!v[27] && v[0]==37 && v[26]==4 && press(F5) && open_path==save_path);
     CHECK(!save(save_path) && press(R) && !v[62] && press(SPACE) && jumps==1);
     debt=600;
+    open_path="";
+    int budget=8;
+    CHECK(press(F9) && !building && !playing && live && advance(last+100,&budget));
+    CHECK(v[0]==0 && debt==600 && jumps==1 && press(P));
+    open_path=save_path;
     CHECK(press(F9) && building==OPENING && update() && completed==480 && !v[62]);
     CHECK(press(ESC) && !v[62] && !playing && live && debt==600 && jumps==1);
-    int budget=8;
     CHECK(press(P) && advance(last+7,&budget) && v[0]==1 && (v[31]&16) && debt==20 && !jumps);
     CHECK(press(F9) && update() && update() && update() && !building);
     CHECK(!debt && !live && v[62] && v[26]==4 && !v[0] && press(END) && v[0]==1286 && v[2]==3);

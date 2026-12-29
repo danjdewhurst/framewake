@@ -286,7 +286,7 @@ export async function startGantry(data) {
         if (op===Op.edit) {
             if (v[61]) return inform("Keep or discard this branch before editing grace.",true)
             begin(true)
-            finish(course.retry(value))
+            prepare(() => course.retry(value))
             return
         }
         pause()
@@ -397,10 +397,25 @@ export async function startGantry(data) {
     }
     function cancel() {
         if (!pending) return
-        if (pending.started) course.cancel()
+        const started = pending.started
         unlock()
         update()
+        if (started) course.cancel()
         inform("Cancelled. Current run unchanged.")
+    }
+    function prepare(start) {
+        let status
+        try { status = start() }
+        catch {
+            // An exception can occur before or after candidate creation.
+            // Release the controls even if the Wasm instance is unusable.
+            unlock()
+            update()
+            inform("Cannot prepare this recording.",true)
+            course.cancel()
+            return
+        }
+        finish(status)
     }
     function finish(status) {
         const {retry,trial} = pending
@@ -453,7 +468,7 @@ export async function startGantry(data) {
         }
         if (pending===ticket) {
             clearTimeout(ticket.timer)
-            finish(course.prepare(new Uint8Array(data)))
+            prepare(() => course.prepare(new Uint8Array(data)))
         }
     }
 

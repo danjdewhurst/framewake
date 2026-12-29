@@ -131,7 +131,9 @@ static int view(void) {
 // Publication is the only point at which a candidate changes the view.
 // A cancelled build leaves the previous run paused, including a live tail.
 static int replacement(int kind, int status) {
-    building=0;
+    // A rejected file must leave the same paused selection whether it
+    // fails during the read, during validation or after several updates.
+    playing=drag=building=0;
     if (!status) {
         if (kind==STARTUP) {
             fprintf(stderr,"Unable to open recording: %s\n",open_path);
@@ -149,7 +151,6 @@ static int replacement(int kind, int status) {
         live=jumps=debt=0;
         if (!view()) return 0;
     }
-    playing=drag=0;
     notice=NULL;
     if (status==1 && kind==OPENING) tell("OPENED RECORDING");
     return 1;
