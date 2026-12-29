@@ -53,8 +53,10 @@ deck, moving deck, power cell, vent and gate. The numbered deck arrows use
 the next deck's centre. A removed body has ID zero. Keep its row in place.
 The frame skips its geometry, bounds and glow. The preceding arrow then
 points straight ahead. Supports below collision boxes and distant buildings
-are scenery. Collision diagnostics trace the supplied boxes and use depth
-testing, including for the normal and velocity arrows.
+are scenery. Collision diagnostics trace nearby boxes and use depth
+testing, including for the normal and velocity arrows. Collecting a cell
+hides its mesh and glow. Its trigger remains visible in the inspector
+until a scene edit removes it.
 
 Use four floats for yaw, pitch, distance and width divided by height.
 Start with `[0.28, 0.40, 7.5, aspect]`. Angles are radians. Zero yaw looks

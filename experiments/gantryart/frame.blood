@@ -62,7 +62,6 @@ pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i
         let delta = centre.sub(eye)
         let kind = tiles[j+1]
         let index = tiles[j+2]
-        if kind == 2 && (index < 0 || index > 4 || (state[1] & (1i32 << index)) != 0) { continue }
         match kind {
             0 | 1 => {
                 let heading = 0.0f64
@@ -72,7 +71,12 @@ pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i
                 }
                 deck(mut p,mut out,v(centre.x,b.y,centre.z),size,tiles[j],kind,heading,delta.dot(delta))
             },
-            2 => p.cell(mut out,centre,time),
+            2 => {
+                if index < 0 || index > 4 { continue }
+                // Collection changes the score and visuals. The trigger
+                // remains in the solver until a scene edit removes it.
+                if (state[1] & (1i32 << index)) == 0 { p.cell(mut out,centre,time) }
+            },
             3 => p.vent(mut out,centre,size,time),
             4 => p.gate(mut out,centre,size,state[1]),
             _ => {}

@@ -126,6 +126,13 @@ zero words at its [route position](../gantryart/README.md). The cell
 mask records collections independently of which bodies still exist.
 An edit before input 12 first appears at boundary 13.
 
+For example, pause the four-tick demo at boundary 120. The first cell
+has been collected. Its cyan trigger still appears in the
+[web inspector](samples/collected.png) and the
+[Linux inspector](samples/native-collected.png). Removing body 16
+before input 120 clears that outline at boundary 121. It leaves the
+first bit in the cell mask set.
+
 Each prepared run reserves one courier state per possible boundary.
 The track lets a retry compare the complete courier state at every
 shared boundary without moving the source cursor. Word 28 gives the
