@@ -4,8 +4,6 @@ set -euo pipefail
 work=$1
 bin="$work/bin"
 cd "$(dirname "$0")"
-here=$PWD
-mkdir "$bin"
 packages=(../../engine ../controller3d ../stage3d ../gantry ../gantry/headless ../assets3d ../deckjump cli)
 case "$2" in
     headless) ;;
@@ -30,8 +28,4 @@ fi
 cp ../gantry/blood-lint.json "$work/"
 printf 'Workspace { toolchain: "0.0.25", members: [%s] }\n' "$members" > "$work/workspace.blood"
 
-cp ../assets3d/fixtures/{*.glb,grid.png} "$bin/"
-for name in original visual trial beacon; do
-    python3 -B ../assets3d/convert.py "$bin/$name.glb" "$bin/$name.pack"
-done
-(cd "$bin" && sha256sum -c "$here/../assets3d/fixtures/SHA256SUMS")
+bash ../assets3d/stage.sh "$bin"

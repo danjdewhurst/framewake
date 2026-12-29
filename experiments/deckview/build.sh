@@ -29,7 +29,6 @@ mkdir -p "$HOME/.cache"
 work=$(mktemp -d "$HOME/.cache/deckview.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 bin="$work/bin"
-mkdir "$bin"
 for package in assets3d gantryart deckview; do
     mkdir "$work/$package"
     cp "../$package/"*.blood "$work/$package/"
@@ -37,11 +36,7 @@ done
 # The two standalone packages inherit the workspace pin when built together.
 sed -i '/^    toolchain: "0.0.25"$/d' "$work"/{assets3d,gantryart}/package.blood
 echo 'Workspace { toolchain: "0.0.25", members: ["assets3d", "gantryart", "deckview"] }' > "$work/workspace.blood"
-cp ../assets3d/fixtures/{*.glb,grid.png} "$bin/"
-for name in original visual trial beacon; do
-    python3 -B ../assets3d/convert.py "$bin/$name.glb" "$bin/$name.pack"
-done
-(cd "$bin" && sha256sum -c "$here/../assets3d/fixtures/SHA256SUMS")
+bash ../assets3d/stage.sh "$bin"
 cd "$work/deckview"
 if [[ $mode == --check ]]; then
     run blood check

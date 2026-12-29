@@ -16,8 +16,10 @@ It already contains `original.gscn` and `trial.gscn`.
 ### Build from source
 
 From the repository root on Linux x86-64, use Bash, Blood 0.0.25, its
-native compiler and linker, Python 3.11 or later and GNU coreutils.
-Choose a new output directory. No display, Blender or network is needed.
+native compiler and linker, and GNU coreutils. Choose a new output
+directory. The [Blood importer](../assets3d/README.md) builds all four
+packs and verifies their digests offline. The headless build needs no
+display, Blender or Python.
 
 ```bash
 bash experiments/deckjump/build.sh --headless ./jump-out
@@ -158,7 +160,7 @@ cmp original.gscn restored.gscn
 ## Reproduce the checks
 
 From the repository root, run `bash experiments/deckjump/build.sh --check`.
-This also needs `wasm-ld` and Node.js. The script verifies the exported
+This also needs Python 3.11 or later, `wasm-ld` and Node.js. The script verifies the exported
 fixtures, checks and lints the Blood workspace and runs its native tests
 in development, release and guarded release builds. It checks GSCN and
 GOBS bytes from the Linux tools against release Blood on Linux and

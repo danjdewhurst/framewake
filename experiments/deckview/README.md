@@ -58,7 +58,8 @@ bash experiments/deckview/build.sh --bench
 ```
 
 Both commands use a private directory in `~/.cache` and remove it on exit. They
-convert four local GLBs, check the source and pack digests, and build
+convert four local GLBs with the [Blood importer](../assets3d/README.md),
+check the source and pack digests, and build
 native and WebAssembly release libraries. The check also runs Blood
 check, lint and the development, release and guarded release tests.
 
