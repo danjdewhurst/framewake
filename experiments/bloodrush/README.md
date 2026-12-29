@@ -6,9 +6,9 @@ comes back from another angle. The clock runs for five minutes.
 
 ## Play offline
 
-[Download Blood Rush](https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.1.0/bloodrush.html)
-and open the HTML file in Chrome. The [0.1.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.1.0)
-includes the notices, checksums and a ten-second clip of a retry.
+Download `bloodrush.html` from the [0.1.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.1.0)
+and open it in Chrome. The release includes notices, checksums and a
+ten-second clip of a retry.
 
 ### Build from source
 

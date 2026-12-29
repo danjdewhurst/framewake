@@ -3,7 +3,7 @@
 <p align="center">A game engine in Blood. Rewind to a bug, try a fix and keep the original run.</p>
 
 <p align="center">
-  <a href="https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.1.0/bloodrush.html"><strong>Play Blood Rush</strong></a> ·
+  <a href="https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.1.0/bloodrush.html"><strong>Download Blood Rush</strong></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/README.md">Docs</a>
 </p>
@@ -13,7 +13,7 @@
   <img src=".github/blood-rush.webp" width="100%" alt="In Blood Rush, a drone ends the run. The player rewinds three seconds, takes control and shoots first.">
 </picture></a>
 
-**[Download Blood Rush](https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.1.0/bloodrush.html)** and open the HTML file offline in Chrome. When you lose, choose **Rewind**, then **Take control**. Press **3** for the rail gun and **F** to fire. [Full controls](experiments/bloodrush/README.md#controls)
+Open [the HTML file](https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.1.0/bloodrush.html) offline in Chrome. Start a run and stand still until you lose. Choose **Rewind**, then **Take control**. Without moving your aim, press **3** for the rail gun, then **F** to fire. Press **P** and choose **Watch original** to see your first run. [Full controls](experiments/bloodrush/README.md#controls)
 
 Blood Rush is an experimental 3D shooter. Framewake targets 2D for 1.0. The API can still change.
 
