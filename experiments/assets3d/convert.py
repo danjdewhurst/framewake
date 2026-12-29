@@ -145,6 +145,18 @@ def has_area(a, b, c):
     return any(u[i]*v[i-1] != u[i-1]*v[i] for i in range(3))
 
 
+def embedded_texture(doc, views):
+    image, = array(doc["images"], 1, 1, "image")
+    only(image, "bufferView name mimeType")
+    tex, = array(doc["textures"], 1, 1, "texture")
+    only(tex, "sampler source")
+    integer(tex["sampler"], 0, 0, "texture sampler")
+    integer(tex["source"], 0, 0, "texture source")
+    check(image["mimeType"] == "image/png" and doc["samplers"] == [{"magFilter": 9728, "minFilter": 9984}],
+          "need one embedded nearest PNG")
+    return texture(bytes(ref(views, image["bufferView"], "PNG view")))
+
+
 def convert(doc, binary):
     only(doc, "asset scene scenes nodes materials meshes textures images samplers accessors bufferViews buffers")
     only(doc["asset"], "version generator")
@@ -161,23 +173,17 @@ def convert(doc, binary):
         size = integer(view["byteLength"], 1, length-offset, "view length")
         check(offset % 4 == 0, "unaligned view")
         views.append(memoryview(binary)[offset:offset+size])
-    image, = array(doc["images"], 1, 1, "image")
-    only(image, "bufferView name mimeType")
-    tex, = array(doc["textures"], 1, 1, "texture")
-    only(tex, "sampler source")
-    integer(tex["sampler"], 0, 0, "texture sampler")
-    integer(tex["source"], 0, 0, "texture source")
-    check(image["mimeType"] == "image/png" and doc["samplers"] == [{"magFilter": 9728, "minFilter": 9984}],
-          "need one embedded nearest PNG")
-    pixels = texture(bytes(ref(views, image["bufferView"], "PNG view")))
+    has_texture = any(key in doc for key in ("images", "textures", "samplers"))
+    pixels = embedded_texture(doc, views) if has_texture else [0xffffff]*1024
     materials = []
     for mat in array(doc["materials"], 1, 16, "material"):
         only(mat, "name pbrMetallicRoughness")
-        pbr = mat["pbrMetallicRoughness"]
+        pbr = mat.get("pbrMetallicRoughness", {})
         only(pbr, "baseColorFactor baseColorTexture metallicFactor roughnessFactor")
         rgba = vector(pbr.get("baseColorFactor", [1]*4), 4, 0, 1)
         textured = "baseColorTexture" in pbr
         if textured:
+            check(has_texture, "missing embedded texture")
             only(pbr["baseColorTexture"], "index")
             integer(pbr["baseColorTexture"]["index"], 0, 0, "base colour texture")
         check(rgba[3] == 1 and (not textured or rgba == [1]*4), "need opaque colour or untinted texture")
@@ -209,8 +215,14 @@ def convert(doc, binary):
         attrs = prim["attributes"]
         only(attrs, "POSITION NORMAL TEXCOORD_0")
         check(prim.get("mode", 4) == 4, "expected triangles")
-        pos, normals, uv = [read(attrs[k], t) for k, t in
-                            [("POSITION", "VEC3"), ("NORMAL", "VEC3"), ("TEXCOORD_0", "VEC2")]]
+        material = ref(materials, prim["material"], "material")
+        pos = read(attrs["POSITION"], "VEC3")
+        normals = read(attrs["NORMAL"], "VEC3")
+        if "TEXCOORD_0" in attrs:
+            uv = read(attrs["TEXCOORD_0"], "VEC2")
+        else:
+            check(not material[1], "textured mesh needs TEXCOORD_0")
+            uv = [(0, 0)]*len(pos)
         indices = read(prim["indices"], "SCALAR")
         check(len(pos) == len(normals) == len(uv), "attribute count mismatch")
         for p, n, t in zip(pos, normals, uv):
@@ -223,7 +235,7 @@ def convert(doc, binary):
         for a,b,c in indices:
             check(has_area(source[a], source[b], source[c]), "degenerate source triangle")
             check(has_area(quantized[a], quantized[b], quantized[c]), "collapsed triangle")
-        meshes.append((pos, normals, uv, indices, ref(materials, prim["material"], "material")))
+        meshes.append((pos, normals, uv, indices, material))
     check(len(used) == len(accessors), "unused accessor")
 
     scene, = array(doc["scenes"], 1, 1, "scene")

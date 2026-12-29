@@ -53,6 +53,62 @@ def check_export(out, original, visual, trial):
             return
         raise AssertionError(f"unexpected acceptance by {fn.__name__}")
 
+    def drop_uv(scene, mesh):
+        # Remove the accessor too, so unused-accessor rejection cannot mask a missing UV.
+        index = scene["meshes"][mesh]["primitives"][0]["attributes"].pop("TEXCOORD_0")
+        scene["accessors"].pop(index)
+        for item in scene["meshes"]:
+            prim = item["primitives"][0]
+            if prim["indices"] > index:
+                prim["indices"] -= 1
+            for key, value in prim["attributes"].items():
+                if value > index:
+                    prim["attributes"][key] -= 1
+
+    def zero_uv(words, offset):
+        for vertex in range(words[offset]):
+            start = offset+4+8*vertex+6
+            words[start:start+2] = [0, 0]
+
+    tables = ("images", "textures", "samplers")
+    for key in tables:
+        partial = deepcopy(doc)
+        del partial[key]
+        reject(convert, partial, binary)
+    missing = deepcopy(doc)
+    drop_uv(missing, 0)
+    reject(convert, missing, binary)
+    mixed = deepcopy(doc)
+    drop_uv(mixed, 4)
+    expected = type(original).from_buffer_copy(original)
+    zero_uv(expected, draws[40][0])
+    assert convert(mixed, binary) == bytes(expected)
+
+    solid = deepcopy(doc)
+    for key in tables:
+        del solid[key]
+    reject(convert, solid, binary)
+    del solid["materials"][0]["pbrMetallicRoughness"]
+    expected = type(original).from_buffer_copy(original)
+    expected[11:1035] = [0xffffff]*1024
+    deck = draws[10][0]
+    expected[deck+2:deck+4] = [0xffffff, 0]
+    assert convert(solid, binary) == bytes(expected)
+    for key in tables:
+        reject(convert, {**solid, key: doc[key]}, binary)
+    for pbr in (None, {"baseColorFactor": [1, 1, 1, .5]}):
+        bad = deepcopy(solid)
+        bad["materials"][0]["pbrMetallicRoughness"] = pbr
+        reject(convert, bad, binary)
+    bad_uv = bytearray(binary)
+    struct.pack_into("<f", bad_uv, doc["bufferViews"][2]["byteOffset"], 1.5)
+    reject(convert, solid, bad_uv)
+    for mesh in range(len(solid["meshes"])):
+        drop_uv(solid, mesh)
+    for offset in {draw[0] for draw in draws.values()}:
+        zero_uv(expected, offset)
+    assert convert(solid, binary) == bytes(expected)
+
     def nested(y):
         scene = deepcopy(doc)
         def rotation(degrees):
