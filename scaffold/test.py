@@ -185,7 +185,11 @@ fi
 
         # Empty POSIX search entries select the caller's working directory.
         (self.cwd / "blood").symlink_to(compiler)
-        for search in (":missing", "missing::absent", "missing:", ""):
+        stale = self.cwd / "stale"
+        stale.mkdir()
+        (stale / "blood").write_text("#!/does-not-exist/framewake-test\n")
+        (stale / "blood").chmod(0o700)
+        for search in (":missing", "missing::absent", "missing:", "", "stale:.:current/.."):
             with self.subTest(search=search):
                 marker.unlink(missing_ok=True)
                 result = subprocess.run([self.builder, output], cwd=self.cwd,
@@ -198,6 +202,19 @@ fi
 
     def test_compatibility_launcher(self):
         output = Path("tools here") / ("framewake.exe" if os.name == "nt" else "framewake")
+        if os.name == "posix":
+            compiler = self.cwd / "blood"
+            compiler.write_text("""#!/bin/sh
+set -eu
+test "$BLOOD_OFFLINE" = 1
+printf '%s\\n' "$@"
+""")
+            compiler.chmod(0o700)
+            command = [sys.executable, "-IB", HERE / "build.py", output, "--verify"]
+            args = subprocess.check_output(command, cwd=self.cwd, timeout=10,
+                                           env={**os.environ, "PATH": ".", "BLOOD_OFFLINE": "0"})
+            self.assertEqual(args.decode().splitlines(), ["run", "scaffoldbuild.main", "--release",
+                                                          "--", "--verify", str(self.cwd / output)])
         subprocess.run([sys.executable, "-IB", HERE / "build.py", output], cwd=self.cwd,
                        env={**os.environ, "BLOOD_OFFLINE": "0"}, check=True, timeout=360)
         result = subprocess.check_output([self.cwd / output, "--help"], cwd=self.cwd,
