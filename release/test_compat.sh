@@ -55,6 +55,7 @@ BLOOD
 )
 consumer old "$PWD/route/vendor"
 consumer current "$root"
+python3 -IB "$root/release/check_api.py" --compare old current
 
 for name in timeline solid ledge ceiling landing; do
     old/consumer "$name" > "$name"

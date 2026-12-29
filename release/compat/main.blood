@@ -1,5 +1,14 @@
 namespace oldgame
 
+// Check resolved values too. A constant may depend on private limits.
+test "0.38 public constants keep their values" {
+    assert framewake.REPLAY_INTERVAL == 120
+    assert framewake.MOVEMENT_RECORDING_LIMIT == 1_132_721
+    assert sound.FRAMES_PER_TICK == 800
+    assert assets.MAX_EFFECT_SAMPLES == 24_000
+    assert assets.MAX_ASSET_BYTES == 1_048_576
+}
+
 // This consumer is compiled unchanged against the engine from the public
 // 0.38 Linux kit and the engine under test. It has no package-private access.
 priv fn produce(name: str) -> Option<Vec<u8>> {

@@ -101,12 +101,43 @@ blood build demo.main --release -o demo
 ./demo --record > far-lantern.mote
 ```
 
+## Inspect the 2D public API
+
+Use Blood 0.0.25 and Python 3.10 or later. Run the following command in
+the checkout to print the current inventory in name order.
+
+```sh
+python3 -IB release/check_api.py
+```
+
+The [inventory](check_api.py) uses the compiler's public visibility,
+including declarations without an explicit `pub`. It compares function,
+layer and implementation signatures. It also compares the declaration
+text for structs, enums, services, bundles and constants. This catches
+changes to defaults, variant order, method signatures and FFI bindings.
+The five manifests cover package capabilities, dependency permissions and
+linked libraries. The comparison ignores the package version number.
+
+The [upgrade test](#test-a-2d-file-upgrade) checks the same inventory
+against the published 0.38.0 packages. It expects all 290 declarations
+and 34 implementations, plus two new public methods.
+
+| New method | Effect on existing games |
+| --- | --- |
+| [Clock.advance_hz](../engine/clock.blood) | Chooses a tick rate explicitly. `Clock.advance` still uses 60 Hz. |
+| [Replay.can_record](../engine/replay.blood) | Checks the tick and available space without changing the replay. `Replay.record` still checks before saving. |
+
+Read every reported difference. A comment or private field inside a
+compared declaration can also change its text. An identical signature
+cannot prove identical behaviour. The consumer checks the resolved values
+of the five public constants and the file operations below.
+
 ## Test a 2D file upgrade
 
 Use a local copy of the Linux x86-64 archive from
 [Framewake 0.38.0](https://github.com/danjdewhurst/framewake/releases/tag/v0.38.0).
 Keep it separate from the candidate. On Linux x86-64 use Bash, GNU coreutils,
-tar, gzip, cmp, Blood 0.0.25 and Clang. Set `TMPDIR` to an executable
+tar, gzip, cmp, Python 3.10 or later, Blood 0.0.25 and Clang. Set `TMPDIR` to an executable
 filesystem. The test works offline without SDL, a display or a Git checkout.
 
 ```sh
