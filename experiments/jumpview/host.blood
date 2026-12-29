@@ -14,6 +14,14 @@ pub fn load(source: u64, pack: [i32]) -> u64 {
     std.hot.box_new(move trial)
 }
 
+@export("jump_later")
+pub fn later(source: u64) -> u64 {
+    let .Some(original) = std.hot.try_box_take<Clip>(source) else { return 0 }
+    defer std.hot.box_put(source, move original)
+    let .Some(trial) = original.later() else { return 0 }
+    std.hot.box_new(move trial)
+}
+
 @export("jump_drop")
 pub fn close(id: u64) { std.hot.box_drop<Clip>(id) }
 

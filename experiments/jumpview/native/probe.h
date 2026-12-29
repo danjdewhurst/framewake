@@ -34,6 +34,54 @@ static int capture(const char *path, int w, int h) {
     return !fclose(file) && ok;
 }
 
+static int timing_probe(const char *path) {
+    Pane a=source,b=trial;
+    CHECK(key(SPACE) && playing && key(J) && !playing && !notice && at==59);
+    CHECK(parked.id==a.id && parked.texture==a.texture &&
+          source.id==b.id && source.texture==b.texture && trial.id && trial.id!=b.id);
+    CHECK(source.row[1]==98 && trial.row[1]==180 && trial.row[4]==-1);
+    CHECK(capture("later.ppm",WIDTH,HEIGHT));
+    CHECK(source.row[15]==1200 && !source.row[11] && trial.row[15]==2700 && trial.row[11]==90);
+    SDL_SetWindowSize(window,SMALL_W,SMALL_H);
+    CHECK(capture("small-later.ppm",SMALL_W,SMALL_H));
+    SDL_SetWindowSize(window,WIDTH,HEIGHT);
+
+    uint64_t later=trial.id;
+    CHECK(key(KEY1) && notice && key(KEY2) && notice && key(KEY3) && notice);
+    CHECK(drop(path,1) && notice && trial.id==later && source.id==b.id && at==59);
+    CHECK(key(A) && key(B));
+    CHECK(key(A) && notice && !strcmp(notice,"FILE EXISTS"));
+    CHECK(key(B) && notice && !strcmp(notice,"FILE EXISTS"));
+    CHECK(key(KEY4) && notice && at==59 && key(KEY5) && at==1);
+    CHECK(key(T) && tracing && render(WIDTH,HEIGHT) && source.row[9]==17 && trial.row[9]==1);
+    CHECK(key(RIGHT) && render(WIDTH,HEIGHT) && source.row[9]==1 && trial.row[9]==17);
+    CHECK(key(ESC) && !tracing && trial.id==later);
+    seek(98);
+    CHECK(render(WIDTH,HEIGHT) && source.row[0]==98 && trial.row[0]==98);
+    CHECK(key(RIGHT) && render(WIDTH,HEIGHT) && source.row[0]==98 && trial.row[0]==99);
+    CHECK(key(END) && at==180 && render(WIDTH,HEIGHT) && trial.row[11]==90);
+    CHECK(key(ESC) && !parked.id && at==59 && first()==59 && render(WIDTH,HEIGHT));
+    CHECK(source.id==a.id && source.texture==a.texture && trial.id==b.id && trial.texture==b.texture);
+    CHECK(source.row[15]==2700 && trial.row[15]==1200 && trial.row[4]==1);
+    for (int i=0;i<3;i++) {
+        CHECK(key(END) && key(J) && parked.id==a.id && at==180);
+        CHECK(key(HOME) && key(J) && !parked.id && source.id==a.id && trial.id==b.id && at==180);
+    }
+    // A higher deck defeats both timings. Clamp only the temporary pair.
+    int32_t taller[LEN(trial_words)];
+    memcpy(taller,trial_words,sizeof taller);
+    taller[4]+=27000;
+    taller[7]+=27000;
+    CHECK(install(taller,LEN(taller),"TALL") && at==180);
+    uint64_t high=trial.id;
+    CHECK(key(J) && at==99 && last()==99 && render(WIDTH,HEIGHT));
+    CHECK(source.id==high && source.row[1]==98 && source.row[2]==1);
+    CHECK(trial.row[1]==99 && trial.row[2]==1);
+    CHECK(key(ESC) && !parked.id && source.id==a.id && trial.id==high && at==180);
+    CHECK(key(F) && at==59);
+    return 1;
+}
+
 static int probe(const char *path) {
     int w,h;
     SDL_GL_GetDrawableSize(window,&w,&h);
@@ -100,6 +148,7 @@ static int probe(const char *path) {
     glBindBuffer(UNPACK_BUFFER,empty);
     CHECK(empty && !glGetError());
     int installed=install(visual_words,LEN(visual_words),"FAILED UPLOAD");
+    CHECK(key(J) && notice && !strcmp(notice,"TIMING REJECTED") && !parked.id);
     glBindBuffer(UNPACK_BUFFER,0);
     glDeleteBuffers(1,&empty);
     CHECK(!installed);
@@ -109,11 +158,15 @@ static int probe(const char *path) {
     CHECK(render(w,h));
     glReadPixels(0,0,w,h,RGB,UNSIGNED_BYTE,after);
     CHECK(!glGetError() && !memcmp(before,after,sizeof before));
+    CHECK(key(J) && parked.id && !memcmp(camera,pose,sizeof pose));
+    CHECK(key(J) && !parked.id && !memcmp(camera,pose,sizeof pose));
     CHECK(key(R) && !memcmp(camera,home,sizeof home));
+    CHECK(timing_probe(path));
     CHECK(key(KEY1) && first()<0 && render(w,h) && key(KEY2) && first()<0 && render(w,h));
     CHECK(key(KEY8) && notice && at==59);
     CHECK(key(KEY3) && first()==59 && key(END) && at==180 && key(ESC) && !trial.id);
     CHECK(source.id==a.id && source.texture==a.texture && render(w,h));
+    CHECK(key(J) && notice && !strcmp(notice,"NO REVISION") && !parked.id && !trial.id);
     CHECK(drop(path,1) && !notice && trial.id && key(F) && at==59 && render(w,h));
     CHECK(key(ESC) && !save(&trial,"empty.gscn") && access("empty.gscn",F_OK));
     CHECK(!key(ESC) && !key(Q));
@@ -134,6 +187,6 @@ static int probe(const char *path) {
     uint64_t live=trial.id;
     CHECK(key(KEY3) && notice && trial.id==live && at==60);
     CHECK(key(END) && key(T) && render(w,h) && trial.row[11]==INT32_MAX);
-    puts("Native jump inspector playback, trace, seek, drop, rollback, reversal and saves passed");
+    puts("Native jump inspector playback, trace, seek, drop, rollback, reversal, timing and saves passed");
     return 1;
 }

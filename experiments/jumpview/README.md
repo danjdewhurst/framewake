@@ -1,7 +1,8 @@
 # Compare a jump on two Blender decks
 
 Open two decks, replay one set of controls and see where the courier
-first hits a different surface. This experiment uses the
+first hits a different surface. Delay the jump by one tick and compare
+the two attempts on the revised deck. This experiment uses the
 [headless jump](../deckjump/README.md) and Gantry's Blood renderer.
 
 ## Run offline
@@ -73,6 +74,34 @@ a new name before saving again.
 
 ![After · The gold box meets the raised red collision surface](after/side.png)
 
+## Try a later press
+
+Start with the raised deck at boundary 59. Press **J** or choose
+**Jump 1 tick later**. The inspector pauses. A now shows the previous
+revision. B uses the same pack with just the jump press moved from
+input 0 to input 1. The original pair stays available for undo.
+
+![The two press timings at the raised edge](after/later.png)
+
+1. Check **Support**. A hits the side after moving 1,200 units on X.
+   B moves all 2,700 and lands on deck 90. A still falls at 98.
+   Step past the fall. Only B has observations through 180.
+2. Press **F** to see the first change at boundary 1. A jumps on input
+   0. The launch platform stops B's downward movement for one tick.
+   Step right to see B jump. The boxes match throughout the paired
+   interval. In the browser, choose **Pinned 59** to return to the edge.
+3. Save either run with its download arrow or press **A** or **B** on
+   Linux. The filenames are `before.gscn` and `later.gscn`. The first
+   matches the raised revision. Check both in the
+   [terminal](../../release/gantry.md#land-on-the-same-raised-deck).
+4. Press **J** again or **Esc** outside a dialog to restore the previous
+   pair and selected boundary. Close the trace first with **Esc**.
+   Undo the delay before changing or discarding a deck.
+
+Try this with your own revision. A delay can still miss the deck.
+Watch the contacts and the range each attempt reached.
+[Linux example](after/linux-later.png) · [Phone example](after/phone-later.png)
+
 ## Try a local asset
 
 [Convert a GLB](../assets3d/README.md) to a local FWA1 pack. Drop it on
@@ -112,8 +141,8 @@ directory as the CLI.
   solids that overlap the courier in Z. A face touching the courier's
   Z range without overlapping it is outside the section.
 - **1**, **2** and **3** select the original sample, arrow edit and
-  raised sample as B. The sample ID is 90. The comparison always uses
-  A's controls. It ends at the shorter run's last observed boundary.
+  raised sample as B. The sample ID is 90. Deck comparisons repeat A's
+  controls. All comparisons end at the shorter run's last observation.
 - On Linux, **4** to **8** jump to the first changed box, actor,
   incoming trace, contact or support, and motion limit, in that order.
   A dash means no change in the paired interval. In the browser,
@@ -132,9 +161,9 @@ tools, SDL2 with the offscreen video driver, Mesa, Node.js, Chrome and
 a locally cached `uv` Playwright package.
 It runs check, lint, native development, release and guarded release
 tests. It builds both headless tools and compares GSCN bytes, reads all
-40 fields at 461 boundaries against GOBS and compares selected native
+40 fields at 642 boundaries against GOBS and compares selected native
 and Wasm camera and vertex streams. The offscreen desktop checks
-playback, seeking, saves, both fall orders, file drops and a failed
-texture upload. Offline Chrome exercises the actual
-downloads, timeline, replacements, rejected edits and WebGL recovery.
+playback, seeking, both pairs of saves, undo, both fall orders, file
+drops and a failed texture upload. Offline Chrome exercises the actual
+downloads, timeline, replacements, undo, rejected edits and WebGL recovery.
 These checks do not establish physical GPU or display timing.

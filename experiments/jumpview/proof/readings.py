@@ -32,11 +32,11 @@ def recording(path, limit):
     return data
 
 
-def recipe(path, raised):
+def recipe(path, raised, delayed):
     # Pin the complete proof input, including unused controls after the fall.
     data = recording(path, 616)
     header = pack("<4s6I", b"GSCN", 1, 1, 1, 180, 3, 25)
-    controls = bytes([17]) + bytes([1]) * 59 + bytes(120)
+    controls = bytes([1, 17] if delayed else [17, 1]) + bytes([1]) * 58 + bytes(120)
     removals = b"".join(pack("<3I", 0, 0, i) for i in range(1, 24))
     y = 9000 if raised else 0
     boxes = [(1, -115200, -18000, -79200, 72000, 0, 79200),
@@ -121,14 +121,18 @@ def differences(original, current):
 
 
 def check(root):
-    for name, end in (("original", 180), ("visual", 180), ("trial", 98)):
-        scene, tiles = recipe(root / f"{name}.gscn", name == "trial")
+    histories = {}
+    for name, source, end, markers in (
+        ("original", "original", 180, [-1] * 5),
+        ("visual", "original", 180, [-1] * 5),
+        ("trial", "original", 98, [1, 59, 59, 59, 59]),
+        ("later", "trial", 180, [-1, 1, 1, 1, 1]),
+    ):
+        scene, tiles = recipe(root / f"{name}.gscn", name in ("trial", "later"), name == "later")
         history = observations(root / f"{name}.gobs", scene, tiles, end)
-        if name == "original":
-            original = history
-        first = differences(original, history)
-        require(first == ([1, 59, 59, 59, 59] if name == "trial" else [-1] * 5),
-                f"{name} unexpected first differences {first}")
+        histories[name] = history
+        first = differences(histories[source], history)
+        require(first == markers, f"{name} unexpected first differences {first}")
         deck = history[1][106:122]  # The intended deck is absent at spawn.
         size = ROW.size * len(history)
         data = read(root / f"{name}.rows", size)
@@ -148,4 +152,4 @@ if __name__ == "__main__":
         check(Path(sys.argv[1]))
     except (OSError, ValueError) as error:
         raise SystemExit(str(error)) from None
-    print("Verified all 40 inspector fields at 461 recorded boundaries.")
+    print("Verified all 40 inspector fields at 642 recorded boundaries.")

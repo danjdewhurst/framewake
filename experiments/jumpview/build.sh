@@ -54,7 +54,8 @@ run ./deckcli --record original.pack > original.gscn
 for name in visual trial; do
     run ./deckcli --revise original.gscn "$name.pack" > "$name.gscn"
 done
-for name in original visual trial; do
+run ./yardcli --move-jump trial.gscn 0 1 > later.gscn
+for name in original visual trial later; do
     run ./yardcli --observe "$name.gscn" > "$name.gobs"
 done
 cd "$here"

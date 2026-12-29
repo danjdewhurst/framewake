@@ -36,6 +36,18 @@ fn Clip.revise(source: Clip, p: [i32]) -> Option<Clip> {
     let ids = gantry.SceneIds.new()
     let original = gantry.SceneRun.decode(source.recording, mut ids)?
     let trial = deckjump.revise(original, p, mut ids)?
+    compared(source, original, mut trial, p, mut ids)
+}
+
+fn Clip.later(source: Clip) -> Option<Clip> {
+    let ids = gantry.SceneIds.new()
+    let original = gantry.SceneRun.decode(source.recording, mut ids)?
+    let trial = original.move_jump(0, 1, mut ids)?
+    compared(source, original, mut trial, source.pack, mut ids)
+}
+
+priv fn compared(source: Clip, original: gantry.SceneRun, mut trial: gantry.SceneRun,
+                 p: [i32], mut ids: gantry.SceneIds) -> Option<Clip> {
     let diff = original.compare(trial, mut ids)?
     let next = capture(mut trial, p, mut ids)?
     let impacts = deckjump.Impacts {}
@@ -50,8 +62,8 @@ fn Clip.revise(source: Clip, p: [i32]) -> Option<Clip> {
     .Some(move next)
 }
 
-// Both deckjump entry points validate the pack and leave the cursor at
-// the end, after input zero replaced the course with two static tiles.
+// Capture a validated pack at the end of its run, after input zero
+// replaced the course with two static tiles.
 priv fn capture(mut run: gantry.SceneRun, p: [i32], mut ids: gantry.SceneIds) -> Option<Clip> {
     if run.end() == 0 || run.end() > 180 { return .None }
     let launch = run.tile(1)?

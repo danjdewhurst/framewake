@@ -58,7 +58,9 @@ static int pane(Pane *p, Pane *other, int x, int w, int h, int scale) {
     U accent=p==&source?TEAL:LEMON;
     rect(x+11,6,14,14,accent);
     label(x+15,10,DARK,p==&source?"A":"B");
-    label(x+32,10,IVORY,"%s",p->id?p->name:"NO REVISION");
+    const char *name=p->id?p->name:"NO REVISION";
+    if (parked.id && p==&source) name="BEFORE / JUMP INPUT 0";
+    label(x+32,10,IVORY,"%s",name);
     int y=h-FOOTER;
     if (p->id) label(x+w-64,10,SOFT,"%s %03d",v[2]==1?"FELL":"END",v[1]);
     if (!p->id || at>v[1]) {
@@ -142,7 +144,9 @@ static void controls(int w, int h) {
     } else label(side,y+20,SOFT,trial.id?"NO MARKERS":"DROP ONE PACK");
     rect(0,y+34,w,1,LINE);
     label(12,y+40,IVORY,"{} STEP  SPACE PLAY/PAUSE  HOME/END SEEK  DRAG ORBIT  WHEEL ZOOM  R RESET  T TRACE  F FIRST");
-    label(12,y+51,SOFT,"1-3 SAMPLES  4-8 MARKS  DROP .PACK  C VIEW  W RANGE  A/B SAVE  ESC BACK  Q QUIT");
+    label(12,y+51,SOFT,parked.id?
+          "J UNDO  4-8 MARKS  C VIEW  W RANGE  A/B SAVE BEFORE/LATER  ESC BACK  Q QUIT":
+          "J DELAY B  1-3 SAMPLES  4-8 MARKS  DROP .PACK  C VIEW  W RANGE  A/B SAVE  ESC BACK  Q QUIT");
 }
 
 static int render(int width, int height) {

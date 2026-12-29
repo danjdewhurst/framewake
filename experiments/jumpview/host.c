@@ -39,7 +39,8 @@ typedef struct {
 
 static void *window;
 static SceneGL scene;
-static Pane source, trial;
+static Pane source, trial, parked;
+static int parked_at;
 static float frame[32+65536*10];
 static const float home[4]={1.92f,.18f,1.12f,1};
 static float camera[4];
@@ -79,13 +80,13 @@ static int prepare(const Pane *p, uint64_t other, int boundary) {
     return jump_frame(p->id,other,boundary,modes[mode]|wide,camera,LEN(camera),frame,LEN(frame));
 }
 
-static int stage(Pane *p) {
+static int stage(Pane *p, uint64_t partner) {
     uint32_t rgba[1024];
     if (!p->id || !jump_view(p->id,0,p->row,LEN(p->row)) ||
         !jump_texture(p->id,rgba,LEN(rgba))) return 0;
     // Validate an actual imported mesh, even at spawn or past the end.
     int preview=at>0 && at<=p->row[1]?at:1;
-    if (!scene_fits(LEN(frame),jump_frame(p->id,source.id,preview,1,camera,
+    if (!scene_fits(LEN(frame),jump_frame(p->id,partner,preview,1,camera,
                                          LEN(camera),frame,LEN(frame)))) return 0;
     glGenTextures(1,&p->texture);
     if (p->texture) glBindTexture(TEX,p->texture);
@@ -102,8 +103,9 @@ static int stage(Pane *p) {
 // Only the first install can create A. Every later load revises A, even
 // when B is already present. No live handle changes before upload succeeds.
 static int install(const int32_t *words, size_t n, const char *name) {
+    if (parked.id) { notice="UNDO WITH J FIRST"; return 0; }
     Pane next={.id=jump_load(source.id,words,n),.name=name};
-    if (!stage(&next)) {
+    if (!stage(&next,source.id)) {
         release(&next);
         notice="PACK REJECTED";
         return 0;
@@ -114,6 +116,33 @@ static int install(const int32_t *words, size_t n, const char *name) {
     seek(at);
     notice=NULL;
     return 1;
+}
+
+// The old B moves into A with its own name, marks and texture intact.
+// Park the original A until undo so restoring the pair cannot fail.
+static void timing(void) {
+    if (parked.id) {
+        release(&trial);
+        trial=source;
+        source=parked;
+        parked=(Pane){0};
+        seek(parked_at);
+    } else {
+        if (!trial.id) { notice="NO REVISION"; return; }
+        Pane next={.id=jump_later(trial.id),.name="LATER / JUMP INPUT 1"};
+        if (!stage(&next,trial.id)) {
+            release(&next);
+            notice="TIMING REJECTED";
+            return;
+        }
+        parked=source;
+        parked_at=at;
+        source=trial;
+        trial=next;
+        seek(at);
+    }
+    scrubbing=0;
+    if (dropped) rejected=1;
 }
 
 static int load(const char *path) {
@@ -148,7 +177,10 @@ static int save(const Pane *pane, const char *path) {
         if (errno==EEXIST) notice="FILE EXISTS";
         ok=0;
     }
-    if (ok) notice=pane==&source?"SAVED ORIGINAL.GSCN":"SAVED REVISION.GSCN";
+    if (ok) {
+        if (parked.id) notice=pane==&source?"SAVED BEFORE.GSCN":"SAVED LATER.GSCN";
+        else notice=pane==&source?"SAVED ORIGINAL.GSCN":"SAVED REVISION.GSCN";
+    }
     if (unlink(temp)) perror("Cannot remove temporary recording");
     return ok;
 }
@@ -192,9 +224,9 @@ static int handle(const Event *e) {
     case WHEEL:
         camera[2]=fminf(4,fmaxf(.25f,camera[2]*powf(1.125f,(e->wheel.flipped?-1.f:1.f)*e->wheel.y)));
         break;
-    case DROPBEGIN: playing=0; clear_drop(); break;
+    case DROPBEGIN: playing=0; clear_drop(); rejected=parked.id!=0; break;
     case DROPFILE: case DROPTEXT:
-        if (e->type==DROPFILE && e->drop.file && !dropped && !rejected)
+        if (!parked.id && e->type==DROPFILE && e->drop.file && !dropped && !rejected)
             dropped=e->drop.file;
         else {
             rejected=1;
@@ -202,7 +234,8 @@ static int handle(const Event *e) {
         }
         break;
     case DROPCOMPLETE:
-        if (rejected || !dropped || !load(dropped)) notice="PACK REJECTED";
+        if (parked.id) notice="UNDO WITH J FIRST";
+        else if (rejected || !dropped || !load(dropped)) notice="PACK REJECTED";
         clear_drop();
         break;
     case KEYDOWN:
@@ -210,8 +243,10 @@ static int handle(const Event *e) {
         notice=NULL;
         switch (e->key.scan) {
         case Q: return 0;
+        case J: timing(); break;
         case ESC:
             if (tracing) { tracing=0; break; }
+            if (parked.id) { timing(); break; }
             if (!trial.id) return 0;
             release(&trial);
             seek(at);
@@ -226,8 +261,8 @@ static int handle(const Event *e) {
             else seek(marker);
             break;
         }
-        case A: playing=0; save(&source,"original.gscn"); break;
-        case B: playing=0; save(&trial,"revision.gscn"); break;
+        case A: playing=0; save(&source,parked.id?"before.gscn":"original.gscn"); break;
+        case B: playing=0; save(&trial,parked.id?"later.gscn":"revision.gscn"); break;
         case RIGHT: seek(at+1); break;
         case LEFT: seek(at-1); break;
         case HOME: seek(0); break;
@@ -318,6 +353,7 @@ end:
     if (context) {
         release(&trial);
         release(&source);
+        release(&parked);
         glDeleteBuffers(1,&hud_vbo);
         glDeleteVertexArrays(1,&hud_vao);
         glDeleteProgram(overlay);

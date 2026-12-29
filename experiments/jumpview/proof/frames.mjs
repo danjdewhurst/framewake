@@ -14,11 +14,27 @@ function reject(id,other,at,flags=0,pose=camera) {
     assert.equal(flight.paint(id,other,at,flags,pose,() => assert.fail("Unexpected draw")),false)
 }
 
-for (const [name,end] of [["original",180],["visual",180],["trial",98]]) {
+const packs = new Map()
+for (const name of ["original","visual","trial"]) {
     const pack = read(name+".pack")
+    packs.set(name,pack)
     const id = flight.load(pack,ids.get("original"))
     assert(id && ![...ids.values()].includes(id),name)
     ids.set(name,id)
+}
+packs.set("later",packs.get("trial"))
+const trial = ids.get("trial")
+const discarded = flight.later(trial)
+assert(discarded && ![...ids.values()].includes(discarded))
+flight.drop(discarded)
+const later = flight.later(trial)
+assert(later && later !== discarded && ![...ids.values()].includes(later))
+ids.set("later",later)
+for (const bad of [0n,discarded,later]) assert.equal(flight.later(bad),0n)
+assert(!flight.read(discarded,1,row))
+
+for (const [name,end] of [["original",180],["visual",180],["trial",98],["later",180]]) {
+    const id = ids.get(name), pack = packs.get(name)
     assert(read(name+".gscn").equals(flight.recording(id)),name)
     const rgba = Buffer.from(pack.subarray(44,44+4096))
     for (let i=3; i<rgba.length; i+=4) rgba[i] = 255
@@ -70,10 +86,13 @@ reject(original,stale,1)
 reject(original,original,1)
 reject(original,0n,1,8)
 reject(original,0n,1,0,[0,0,NaN,1])
-flight.drop(ids.get("trial"))
+flight.drop(trial)
+assert.equal(flight.later(trial),0n)
+assert(read("later.gscn").equals(flight.recording(later)))
+flight.drop(later)
 assert(read("original.gscn").equals(flight.recording(original)))
 assert(flight.read(original,1,row))
 assert(read("original.rows").subarray(160,320).equals(Buffer.from(row.buffer)))
 compare(cases.findIndex(([name,other,at]) => name === "original" && other === null && at === 1))
 flight.drop(original)
-console.log(`Wasm matches native at 461 boundaries and ${cases.length} frames. Rejected loads preserve the original.`)
+console.log(`Wasm matches native at 642 boundaries and ${cases.length} frames. Rejected loads preserve the original.`)

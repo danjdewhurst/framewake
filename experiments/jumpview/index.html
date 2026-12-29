@@ -47,6 +47,7 @@
             <b class="badge"></b>
             <strong></strong>
             <span class="filename"></span>
+            <span class="outcome" hidden></span>
             <select aria-label="Sample revision">
                 <option value="original">Base sample</option>
                 <option value="visual">Arrow only</option>
@@ -82,7 +83,12 @@
                 <button id="box" title="First changed collider"></button>
                 <button id="first" title="First blocked motion or first difference (F)"></button>
                 <button id="fell" title="First run to fall"></button>
+                <button id="return" title="Return to the boundary selected before the delay" hidden></button>
             </div>
+            <button id="later" disabled title="Delay B’s jump by one tick (J)">
+                <svg viewBox="0 0 24 24"><path/></svg>
+                <span>Jump 1 tick later</span>
+            </button>
             <button id="trace" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16m-10 0v9"/></svg>Trace</button>
         </div>
         <div class="timeline">
@@ -105,10 +111,11 @@
 </dialog>
 <dialog id="guide" aria-labelledby="guide-title">
     <form method="dialog"><h2 id="guide-title">Jump inspector</h2><button value="close">Close</button></form>
-    <p>One recorded jump, two decks. Input 0 installs the launch and landing boxes. The revision repeats the original controls. A striped track marks time without an observation.</p>
+    <p>Compare the same jump on two decks, then try a later jump on the revised deck. Input 0 installs the launch and landing boxes. A striped track marks time without an observation.</p>
     <dl>
+        <dt>J</dt><dd>Compare B’s jump with a one-tick delay. A shows the previous B. Both use the same deck. Press J again to restore the deck comparison and the selected boundary.</dd>
         <dt>Space · ← →</dt><dd>Play, pause or step one boundary. Use Home and End to reach either end.</dd>
-        <dt>F · Esc</dt><dd>Go to the first blocked move or first change. Discard the revision with Escape.</dd>
+        <dt>F · Esc</dt><dd>Go to the first blocked move or first change. Escape closes a dialog, undoes a delay or discards the revision.</dd>
         <dt>C · W · R</dt><dd>Cycle views, frame the route or reset the camera. Drag either scene to orbit. Scroll or use + and − to zoom.</dd>
         <dt>1 · 2 · 3</dt><dd>Compare with the original parcel, the arrow edit or the raised box. These samples use support 90.</dd>
     </dl>
