@@ -1,0 +1,141 @@
+namespace sitegen
+
+priv struct Game {
+    slug: str,
+    title: str,
+    file: str,
+    image: str,
+    source: str,
+    goal: str,
+    controls: str,
+    preview: bool = false,
+}
+
+priv fn games() -> Vec<Game> {
+    [
+        Game {
+            slug: "blood-rush", title: "Blood Rush", file: "bloodrush.html",
+            image: "/blood-rush.png", source: "experiments/bloodrush", preview: true,
+            goal: "Dodge a drone, rewind the shot and fire first.",
+            controls: "Move with WASD. Aim with the mouse or arrows. Press F to shoot and P to pause. On touch, drag the stick, swipe to aim and tap Fire. After a loss, choose Rewind. If you stood still, wait for tick 229 before choosing Take control. Press 3 and F.",
+        },
+        Game {
+            slug: "windpost", title: "Windpost", file: "windpost.html",
+            image: "/docs/windpost-web.png", source: "windpost",
+            goal: "Repair a broken ledge to deliver the mail.",
+            controls: "Choose Place grass or paint the marked square. Compare the two deliveries. Undo the change to replay the fall.",
+        },
+        Game {
+            slug: "firefly", title: "Firefly", file: "firefly.html",
+            image: "/docs/firefly-web.png", source: "starter",
+            goal: "Fly through the briars and collect the lights.",
+            controls: "Choose Play. Steer with Up and Down or the touch controls. Press Left after a hit to step back a tick. Right repeats the hit.",
+        },
+        Game {
+            slug: "tidewatch", title: "Tidewatch", file: "tidewatch.html",
+            image: "/docs/tidewatch.png", source: "tidewatch",
+            goal: "Sail between the islands and collect three lanterns.",
+            controls: "Tap a direction or use the arrow keys to sail. Space waits one turn. Z undoes a move and Y redoes it. Try moving north twice to collect a lantern.",
+        },
+        Game {
+            slug: "crossing", title: "Crossing", file: "crossing.html",
+            image: "/docs/web-player.png", source: "crossing",
+            goal: "Jump between platforms to reach the beacon.",
+            controls: "Move with A and D or the arrows. Press Space to jump. On small screens, use the touch controls. Watch the replay after a fall.",
+        },
+        Game {
+            slug: "mote", title: "Mote", file: "mote.html",
+            image: "/docs/mote-web.png", source: "minimal",
+            goal: "Guide a spirit across the pond to light three lanterns.",
+            controls: "Steer with the arrow keys or press and hold a lantern. Choose Runs to pause and inspect a flight. Restart to try a new path.",
+        },
+        Game {
+            slug: "ledges", title: "Ledges", file: "ledges.html",
+            image: "/docs/ledges.png", source: "ledges",
+            goal: "Find out when an early jump takes effect.",
+            controls: "Choose Tick 11, then Jump rules. Compare the buffered press with the original. Reset to try another tick.",
+        },
+        Game {
+            slug: "motion", title: "Motion", file: "motion.html",
+            image: "/docs/motion.png", source: "motion",
+            goal: "Find the first tick where two jumps differ.",
+            controls: "Choose First change to inspect jump grace. Choose Next change to compare the two positions one tick later.",
+        },
+        Game {
+            slug: "studio", title: "Framewake Studio", file: "framewake.html",
+            image: "/docs/studio.png", source: "studio",
+            goal: "Edit a movement rule and replay the same jump.",
+            controls: "Turn on Ghost and choose Position Y differs. Set Jump grace to 0 in Trial and press Enter. Both players now fall. Undo to restore the successful jump.",
+        },
+    ]
+}
+
+priv fn catalogue() -> html.Html {
+    let tiles: Vec<html.Html> = []
+    for game in games() {
+        let note = if game.preview { html"<em>Experimental 3D</em>" } else { html"" }
+        tiles.push(html"""
+        <a href="/play/${game.slug}/" class="${game.slug}">
+        <span><img src="${game.image}" alt=""></span>
+        ${game.title} → $note
+        <p>${game.goal}</p></a>
+        """)
+    }
+    html"""
+    <section class="catalogue"><h1>Games and demos</h1>
+    <div class="games">$tiles</div></section>
+    """
+}
+
+priv fn player(game: Game, tag: str, src: str, notices: str) -> html.Html {
+    let url = download(tag, game.file)
+    let details = if game.preview { html"<a href=\"$notices\">Notices</a>" }
+        else { html"<a href=\"$REPO/blob/$tag/LICENSE\">Licence</a>" }
+    let kind = if game.preview { html"<em>Experimental 3D</em>" } else { html"" }
+    html"""
+    <section class="player" id="game">
+      <div class="bar">
+        <a href="/play/">← Games</a><h1>${game.title}</h1>$kind
+        <a href="#controls">Help</a><a class="expand" href="#wide" title="Scroll up to exit">Fill window</a>
+        <a class="shrink" href="#game">Exit</a>
+      </div>
+      <div id="wide">
+        <iframe title="${game.title}" src="$src" sandbox="allow-scripts allow-downloads allow-modals allow-pointer-lock"
+                allow="fullscreen; gamepad" allowfullscreen></iframe>
+      </div>
+      <section id="controls">
+        <h2>How to play</h2>
+        <p>${game.controls}</p>
+        <p>Choose <a href="#wide">Fill window</a> to hide the site. Scroll up to Exit or use your browser’s Back button. Press F11 in desktop Chrome to enter or leave fullscreen.</p>
+        <div class="player-links"><a href="#game">Back to game ↑</a>
+        <a href="$REPO/tree/$tag/${game.source}">Source ↗</a>
+        <a href="$url">Offline HTML ↓</a>$details<a href="/docs/">Documentation</a></div>
+      </section>
+    </section>
+    """
+}
+
+// Serve the released bytes unchanged under a content-specific URL. Only
+// these exact files can contain scripts. The outer pages use normal checks.
+priv struct Program { path: str, digest: str }
+
+priv fn add_games(mut site: redweft.StaticSite, layout: Layout, input: Sources) -> Vec<Program>
+    needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError } {
+    let programs: Vec<Program> = []
+    let notes = checked_file(input.dir, input.preview, "NOTICES.txt")?
+    let stamp = asset_hash(input.preview, "NOTICES.txt")?
+    let notices = "/play/blood-rush/NOTICES-$stamp.txt"
+    site.asset(notices, move notes)?
+    page(mut site, layout, "/play/", "Games and demos", catalogue())?
+    for game in games() {
+        let release = if game.preview { input.preview } else { input.stable_release }
+        let route = "/play/${game.slug}/"
+        let digest = asset_hash(release, game.file)?
+        let src = "$route$digest/"
+        let file = "${src}index.html"
+        site.asset(file, checked_file(input.dir, release, game.file)?)?
+        programs.push(Program { path: file.clone(), digest: move digest })
+        page(mut site, layout, route, game.title, player(game, release.tag_name, src, notices))?
+    }
+    programs
+}

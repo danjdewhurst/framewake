@@ -3,7 +3,7 @@ namespace sitegen
 priv const REPO: str = "https://github.com/danjdewhurst/framewake"
 
 @derive(std.Json)
-priv struct Asset { name: str, state: str }
+priv struct Asset { name: str, state: str, digest: Option<str> = .None }
 
 @derive(std.Json)
 priv struct Release {
@@ -62,13 +62,4 @@ priv fn run(program: str, move args: Vec<str>) -> str
         std.sys.Nonzero { .. } => fail invalid("Failed to run $program ${std.text.join(cmd.args, " ")}"),
         _ => ?,
     }
-}
-
-priv fn latest(args: Vec<str>) -> Release needs { std.sys.Fs, std.sys.Process }
-    fails { std.sys.IoError, std.json.Bad, redweft.Diagnostic } {
-    if args.len() > 1 { fail invalid("Usage: ./build/sitegen [release.json]") }
-    let data = if args.is_empty() {
-        std.bytes.of_str(run("gh", ["api", "repos/danjdewhurst/framewake/releases/latest"])?)
-    } else { std.sys.Fs.read(args[0])? }
-    std.json.decode_bytes<Release>(data)?
 }

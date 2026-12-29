@@ -82,11 +82,22 @@ priv fn check_png(root: str, files: Set<str>, path: str, size: str)
     if "${width}x$height" != size { fail invalid("Expected $size at $path") }
 }
 
-priv fn validate(root: str, tag: str, downloads: Vec<str>)
+priv fn verified_program(path: str, data: Vec<u8>, programs: Vec<Program>) -> bool fails { redweft.Diagnostic } {
+    for program in programs {
+        if program.path != path { continue }
+        if std.enc.hex_32(std.crypto.sha256(data)) != program.digest {
+            fail invalid("Changed game file $path")
+        }
+        return true
+    }
+    false
+}
+
+priv fn validate(root: str, tag: str, downloads: Vec<str>, programs: Vec<Program>)
     needs { std.sys.Fs } fails { redweft.Diagnostic, std.sys.IoError, std.Malformed } {
     let files = Set.new<str>()
     collect_files(root, "", mut files)?
-    for required in ["/index.html", "/404.html", "/docs/index.html", "/releases/index.html"] {
+    for required in ["/index.html", "/404.html", "/docs/index.html", "/releases/index.html", "/play/index.html"] {
         if !files.contains(required) { fail invalid("Missing page $required") }
     }
     let release = std.sys.Fs.read_text("$root/releases/index.html")?
@@ -97,9 +108,18 @@ priv fn validate(root: str, tag: str, downloads: Vec<str>)
         urls.insert(url.clone())
     }
     let captures = Set.new<str>()
+    urls.insert(download(PREVIEW, "bloodrush.html"))
+    for game in games() {
+        if !files.contains("/play/${game.slug}/index.html") { fail invalid("Missing player for ${game.slug}") }
+    }
+    for program in programs {
+        if !files.contains(program.path) { fail invalid("Missing game ${program.path}") }
+    }
     for path in files.items_view() {
         if !path.ends_with(".html") { continue }
-        let page = std.sys.Fs.read_text("$root$path")?
+        let bytes = std.sys.Fs.read("$root$path")?
+        if verified_program(path, bytes, programs)? { continue }
+        let page = std.text.from_utf8(bytes) ?? fail invalid("Invalid UTF-8 in $path")
         check_page(path, page)?
         check_links(root, path, page, files, urls, mut captures)?
     }

@@ -1,0 +1,154 @@
+"""Play the built release from dist/ in Chrome, offline and without a server."""
+
+import mimetypes
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import expect, sync_playwright
+
+from play_checks import exercise
+
+ROOT = Path(__file__).resolve().parent / "dist"
+ORIGIN = "https://framewake.test"
+GAMES = ("blood-rush", "windpost", "firefly", "tidewatch", "crossing",
+         "ledges", "mote", "motion", "studio")
+
+
+def local(route):
+    url = urlsplit(route.request.url)
+    path = (ROOT / url.path.lstrip("/")).resolve()
+    if path.is_dir():
+        path /= "index.html"
+    if url.hostname != "framewake.test" or not path.is_relative_to(ROOT) or not path.is_file():
+        return route.abort()
+    route.fulfill(path=path, content_type=mimetypes.guess_type(path)[0] or "application/octet-stream")
+
+
+def rush(frame, touch):
+    def press(name):
+        button = frame.locator("#" + name)
+        if touch:
+            button.tap()
+        else:
+            button.click()
+
+    def advance(count):
+        frame.evaluate("n => advance(n)", count)
+
+    def check(name, text):
+        control = frame.locator("#" + name + ":visible")
+        expect(control).to_have_text(text)
+
+    press("audio")
+    press("start")
+    check("lane", "Original")
+    advance(69)
+    check("context", "Original / tick 409 / 0 pts")
+    press("rewind")
+    advance(10)
+    check("boundary", "Tick 229 / 409 · 50 HP")
+    press("take")
+    if touch:
+        press("cycle")
+        press("cycle")
+        press("trigger")
+    else:
+        frame.page.keyboard.press("3")
+        frame.page.keyboard.press("f")
+    advance(30)
+    check("score", "000100")
+    if touch:
+        press("pause")
+    else:
+        frame.page.keyboard.press("p")
+    check("context", "Take 02 / tick 409 / 100 pts")
+    press("watch")
+    advance(69)
+    check("boundary", "Tick 409 / 409 · 0 HP")
+    press("back")
+    check("context", "Take 02 / tick 409 / 100 pts")
+
+
+def open_player(page, slug):
+    page.locator(f'.games a[href="/play/{slug}/"]').click()
+    expect(page).to_have_url(f"{ORIGIN}/play/{slug}/")
+    expect(page.locator("script")).to_have_count(0)
+    iframe = page.locator("iframe")
+    expect(iframe).to_be_visible()
+    frame = iframe.element_handle().content_frame()
+    frame.wait_for_load_state()
+    assert frame.evaluate("self.origin") == "null", slug
+    assert frame.evaluate("document.fullscreenEnabled"), slug
+    assert page.evaluate("document.documentElement.scrollWidth <= innerWidth"), slug
+    assert page.locator(".bar").evaluate(
+        "bar => [...bar.children].every(e => e.offsetHeight <= bar.clientHeight)"), slug
+    frame.evaluate("window.persist = 42")
+    page.locator(".bar a[href='#controls']").click()
+    expect(page.locator("#controls")).to_be_in_viewport()
+    page.locator("a[href='#game']:visible").click()
+    page.locator(".expand").click()
+    assert iframe.evaluate("""i => i.clientWidth === innerWidth && i.clientHeight === innerHeight
+                              && Math.abs(i.getBoundingClientRect().top) < 1"""), slug
+    assert page.locator(".shrink").evaluate("a => a.getBoundingClientRect().bottom <= 0"), slug
+    page.evaluate("window.scrollTo(0, 0)")
+    page.locator(".shrink").click()
+    assert frame.evaluate("window.persist") == 42, slug
+    return frame
+
+
+def test_browser(browser, touch):
+    viewport = {"width": 390, "height": 844} if touch else {"width": 1360, "height": 880}
+    context = browser.new_context(viewport=viewport, is_mobile=touch, has_touch=touch,
+                                  offline=True, reduced_motion="no-preference")
+    context.route("**/*", local)
+    page = context.new_page()
+    page.set_default_timeout(12000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    page.on("requestfailed", lambda request: errors.append(request.url))
+    page.goto(ORIGIN + "/")
+    page.locator(".hero .buttons a").first.click()
+    expect(page).to_have_url(ORIGIN + "/play/blood-rush/")
+    page.locator(".bar a[href='/play/']").click()
+    expect(page.locator(".games a")).to_have_count(len(GAMES))
+    for slug in GAMES:
+        if slug == "blood-rush":
+            # Only drive the game clock. The outer page and Playwright use real time.
+            page.add_init_script("""
+                if (location.pathname.startsWith("/play/blood-rush/") && parent !== window) {
+                    let n = 0, frames = []
+                    performance.now = () => n
+                    window.requestAnimationFrame = fn => frames.push(fn)
+                    window.advance = count => {
+                        while (count-- > 0) {
+                            n += 100
+                            for (const fn of frames.splice(0)) fn(n)
+                        }
+                    }
+                }
+            """)
+        frame = open_player(page, slug)
+        if slug == "blood-rush":
+            rush(frame, touch)
+        elif not touch:
+            if slug == "crossing":
+                frame.locator("#full").click()
+                frame.wait_for_function("!!document.fullscreenElement")
+                frame.locator("#full").click()
+                frame.wait_for_function("!document.fullscreenElement")
+            exercise(frame, slug)
+        page.locator(".bar a[href='/play/']").click()
+        expect(page).to_have_url(ORIGIN + "/play/")
+        assert not errors, (slug, errors)
+        print(slug, viewport["width"], "passed", flush=True)
+    context.close()
+
+
+if __name__ == "__main__":
+    if not __debug__:
+        raise SystemExit("Enable Python assertions")
+    with sync_playwright() as p:
+        chrome = p.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        for touch in (False, True):
+            test_browser(chrome, touch)
+        chrome.close()

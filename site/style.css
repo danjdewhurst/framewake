@@ -131,7 +131,7 @@ h3 {
   padding: min(2.6vw, 40px) var(--pad) min(3vw, 45px);
 }
 #examples h2 {
-  margin: 0 0 0.46em;
+  margin: 0;
   font-size: clamp(32px, 3.4vw, 51px);
   font-weight: 800;
 }
@@ -154,15 +154,26 @@ h3 {
   width: 100%;
   height: 100%;
   object-fit: cover;
+}
+.games .blood-rush img {
+  transform: scale(1.24);
+}
+.games .crossing img {
+  transform: scale(1.19);
+}
+.games .mote img {
+  transform: scale(1.26);
+}
+.games .firefly img {
   transform: scale(1.32) translateY(1%);
 }
-.games a:first-child img {
+.games .windpost img {
   transform: scale(1.73) translate(11.8%, 8%);
 }
-.games a:last-child img {
+.games .tidewatch img {
   transform: scale(1.38) translateY(6%);
 }
-.games a:hover span {
+.games a:is(:hover, :focus-visible) span {
   outline: 2px solid var(--accent);
 }
 .guide {
@@ -303,5 +314,157 @@ blockquote {
   }
   aside strong {
     width: 100%;
+  }
+}
+
+.examples-title,
+.bar,
+.player-links {
+  display: flex;
+  align-items: center;
+  gap: 1em;
+  font-weight: 650;
+}
+.examples-title {
+  justify-content: space-between;
+  margin-bottom: 1.25em;
+}
+.examples-title a,
+#controls a {
+  color: var(--accent);
+}
+.examples-title a:hover,
+#controls a:hover {
+  text-decoration: underline;
+}
+.catalogue {
+  padding: clamp(25px, 3.5vw, 50px) var(--pad);
+}
+.catalogue h1 {
+  margin: 0 0 0.65em;
+  font-size: clamp(32px, 4.3vw, 64px);
+}
+.catalogue .games {
+  row-gap: 1.3em;
+}
+.catalogue p {
+  margin: 0.18em 0 0;
+  font-weight: 430;
+  color: #c9cfe1;
+  font-size: clamp(16px, 1.3vw, 19px);
+  line-height: 1.45;
+}
+.catalogue em,
+.bar em {
+  display: inline-block;
+  color: var(--accent);
+  font: 650 14px/1.4 Inter, sans-serif;
+}
+.catalogue em {
+  margin-left: 0.3em;
+}
+body:has(.player) {
+  width: 100%;
+  max-width: none;
+}
+body:has(.player) > :is(header, footer) {
+  display: none;
+}
+.bar {
+  padding: 0 clamp(12px, 2vw, 36px);
+  height: 60px;
+  font-size: 15px;
+}
+.bar a {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
+  white-space: nowrap;
+}
+.bar h1 {
+  font-size: 22px;
+  margin: 0;
+}
+.bar a:first-child {
+  color: #c9cfe1;
+}
+.bar a:first-child:hover {
+  color: var(--accent);
+}
+.bar a[href="#controls"] {
+  margin-left: auto;
+}
+.expand,
+.shrink {
+  color: var(--accent);
+}
+#wide {
+  background: #080b14;
+  height: calc(100vh - 60px);
+  height: calc(100dvh - 60px);
+}
+#wide iframe {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border: 0;
+}
+#wide:target {
+  height: 100vh;
+  height: 100dvh;
+}
+.bar .shrink,
+.player:has(#wide:target) .expand {
+  display: none;
+}
+.player:has(#wide:target) .shrink {
+  display: flex;
+}
+#controls {
+  max-width: 760px;
+  padding: 32px 22px 42px;
+  margin: auto;
+}
+#controls h2 {
+  margin: 0;
+}
+.player-links {
+  flex-wrap: wrap;
+  gap: 0.5em 1.6em;
+}
+@media (max-width: 800px) {
+  .catalogue {
+    padding-inline: 0;
+  }
+  .examples-title {
+    font-size: 14px;
+  }
+  .bar {
+    height: 48px;
+    gap: 0.8em;
+    font-size: clamp(12px, 3.45vw, 15px);
+  }
+  .bar h1 {
+    font-size: clamp(14px, 3.9vw, 19px);
+  }
+  .bar em {
+    display: none;
+  }
+  #wide {
+    height: calc(100vh - 48px);
+    height: calc(100dvh - 48px);
+  }
+}
+@media (max-width: 365px) {
+  .bar h1 {
+    font-size: 13px;
+  }
+  .bar {
+    gap: 6px;
+    padding-inline: 8px;
+  }
+  .examples-title a {
+    max-width: 10em;
+    text-align: right;
   }
 }

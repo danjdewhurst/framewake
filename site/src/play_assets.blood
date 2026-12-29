@@ -1,0 +1,107 @@
+namespace sitegen
+
+// The preview advances separately from the stable engine. These are the
+// only release files that can supply executable HTML to the site.
+priv const PREVIEW: str = "bloodrush-v0.1.0"
+
+priv struct Sources {
+    dir: str,
+    stable_release: Release,
+    preview: Release,
+}
+
+priv fn release_files(preview: bool) -> Vec<str> {
+    if preview { return ["bloodrush.html", "NOTICES.txt"] }
+    [game.file.clone() for game in games() if !game.preview]
+}
+
+priv fn fetch_release(dir: str, endpoint: str, file: str) -> Release
+    needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.json.Bad, redweft.Diagnostic } {
+    let data = run("gh", ["api", "repos/danjdewhurst/framewake/releases/$endpoint"])?
+    let release = std.json.decode_bytes<Release>(std.bytes.of_str(data))?
+    std.sys.write_text("$dir/$file", data)?
+    release
+}
+
+priv fn fetch_files(dir: str, tag: str, preview: bool)
+    needs { std.sys.Process } fails { std.sys.IoError, redweft.Diagnostic } {
+    let args: Vec<str> = ["release", "download", tag.clone(), "--repo", "danjdewhurst/framewake",
+                "--dir", "$dir/$tag", "--pattern", "SHA256SUMS"]
+    for name in release_files(preview) {
+        args.push("--pattern")
+        args.push(name.clone())
+    }
+    let _ = run("gh", move args)?
+}
+
+priv fn sources(args: Vec<str>, stage: str) -> Sources
+    needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.json.Bad, redweft.Diagnostic } {
+    if args.len() == 1 && args[0] != "--cache" {
+        let dir = std.path.parent(args[0]) ?? "."
+        return Sources {
+            stable_release: std.json.decode_bytes<Release>(std.sys.Fs.read(args[0])?)?,
+            preview: std.json.decode_bytes<Release>(std.sys.Fs.read("$dir/$PREVIEW.json")?)?,
+            dir: dir.clone(),
+        }
+    }
+    let dir = if args.is_empty() { "$stage/releases" }
+        else if args.len() == 2 && args[0] == "--cache" { args[1].clone() }
+        else { fail invalid("Usage: ./build/sitegen [release.json | --cache NEW_DIR]") }
+    std.sys.Fs.create_dir_mode(dir, 0o700)?
+    let release = fetch_release(dir, "latest", "latest.json")?
+    let preview = fetch_release(dir, "tags/$PREVIEW", "$PREVIEW.json")?
+    // Validate tags before using a release name in a path or command.
+    let _ = uploaded(release)?
+    check_preview(preview)?
+    fetch_files(dir, release.tag_name, false)?
+    fetch_files(dir, PREVIEW, true)?
+    Sources { dir: move dir, stable_release: move release, preview: move preview }
+}
+
+priv fn check_preview(preview: Release) fails { redweft.Diagnostic } {
+    if preview.draft || !preview.prerelease || preview.tag_name != PREVIEW {
+        fail invalid("Expected the published $PREVIEW preview")
+    }
+}
+
+priv fn asset_hash(release: Release, name: str) -> str fails { redweft.Diagnostic } {
+    let found = ""
+    for asset in release.assets {
+        if asset.name != name { continue }
+        if asset.state != "uploaded" || !found.is_empty() { fail invalid("Invalid release asset $name") }
+        let digest = asset.digest ?? fail invalid("Missing GitHub digest for $name")
+        if !digest.starts_with("sha256:") || digest.len() != 71 { fail invalid("Expected SHA-256 for $name") }
+        found = digest[7..].clone()
+    }
+    if found.is_empty() { fail invalid("Missing release asset $name") }
+    found
+}
+
+priv fn checked_file(dir: str, release: Release, name: str) -> Vec<u8>
+    needs { std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic } {
+    let digest = asset_hash(release, name)?
+    let data = std.sys.Fs.read("$dir/${release.tag_name}/$name")?
+    if data.is_empty() || std.enc.hex_32(std.crypto.sha256(data)) != digest {
+        fail invalid("GitHub digest mismatch for $name")
+    }
+    data
+}
+
+priv fn check_list(release: Release, text: str, preview: bool) fails { redweft.Diagnostic } {
+    for name in release_files(preview) {
+        let expected = "${asset_hash(release, name)?}  $name"
+        let found = false
+        for line in text.lines() {
+            if !line.ends_with(" $name") && !line.ends_with("*$name") { continue }
+            if found || line != expected { fail invalid("Invalid SHA256SUMS entry for $name") }
+            found = true
+        }
+        if !found { fail invalid("Missing SHA256SUMS entry for $name") }
+    }
+}
+
+priv fn check_manifest(dir: str, release: Release, preview: bool)
+    needs { std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic } {
+    let sums = checked_file(dir, release, "SHA256SUMS")?
+    check_list(release, std.text.from_utf8(sums) ?? fail invalid("Expected UTF-8 SHA256SUMS"), preview)?
+}
