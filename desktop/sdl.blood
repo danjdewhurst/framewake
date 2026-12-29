@@ -1,0 +1,64 @@
+namespace desktop
+
+// SDL 2.0.18+, little-endian Linux x86-64. Keep the pointer and union
+// layout at the ABI boundary. No SDL handles or function addresses are saved.
+@repr(C) @derive(Copy)
+struct AudioSpec {
+    frequency: i32 = 48000, format: u16 = 0x8010, channels: u8 = 2, silence: u8 = 0
+    samples: u16 = 512, padding: u16 = 0, size: u32 = 0
+    callback: u64 = 0, userdata: u64 = 0
+}
+
+// SDL_WindowEvent.event and SDL_KeyboardEvent.state both occupy byte 12.
+// The last 24 bytes keep the full 56-byte union and its 8-byte alignment.
+@repr(C) @derive(Copy)
+struct Event {
+    kind: u32 = 0, timestamp: u32 = 0, window: u32 = 0
+    state: u8 = 0, repeated: u8 = 0, padding: u16 = 0
+    scan: i32 = 0, symbol: i32 = 0, modifiers: u16 = 0
+    unused: u16 = 0, extra: u32 = 0, a: u64 = 0, b: u64 = 0, c: u64 = 0
+}
+
+// The first argument to each indirect operation is the resolved symbol.
+// SDL copies the two borrowed buffers synchronously. Only pass a flat
+// pointer after checking the slice length against the session format.
+extern service SDL {
+    fn load(path: std.ffi.CStr, flags: i32) -> u64 = "dlopen";
+    fn symbol(lib: u64, name: std.ffi.CStr) -> u64 = "dlsym";
+    fn unload(lib: u64) -> i32 = "dlclose";
+    fn load_error() -> Option<std.ffi.CStr> = "dlerror";
+    @indirect fn was_init(f: u64, flags: u32) -> u32;
+    @indirect fn init(f: u64, flags: u32) -> i32;
+    @indirect fn quit(f: u64);
+    @indirect fn error(f: u64) -> std.ffi.CStr;
+    @indirect fn ticks(f: u64) -> u64;
+    @indirect fn delay(f: u64, ms: u32);
+    @indirect fn window(f: u64, title: std.ffi.CStr, x: i32, y: i32, w: i32, h: i32, flags: u32) -> u64;
+    @indirect fn destroy(f: u64, handle: u64);
+    @indirect fn minimum(f: u64, window: u64, w: i32, h: i32);
+    @indirect fn title(f: u64, window: u64, text: std.ffi.CStr);
+    @indirect fn renderer(f: u64, window: u64, index: i32, flags: u32) -> u64;
+    @indirect fn logical(f: u64, renderer: u64, w: i32, h: i32) -> i32;
+    @indirect fn integer_scale(f: u64, renderer: u64, enabled: i32) -> i32;
+    @indirect fn texture(f: u64, renderer: u64, format: u32, access: i32, w: i32, h: i32) -> u64;
+    @indirect fn update(f: u64, texture: u64, area: u64, @ptr pixels: [u32], pitch: i32) -> i32;
+    @indirect fn clear(f: u64, renderer: u64) -> i32;
+    @indirect fn copy(f: u64, renderer: u64, texture: u64, src: u64, dst: u64) -> i32;
+    @indirect fn present(f: u64, renderer: u64);
+    @indirect fn event_state(f: u64, kind: u32, enabled: i32) -> u8;
+    @indirect fn event(f: u64, mut e: Event) -> i32;
+    @indirect fn audio(f: u64, name: u64, capture: i32, spec: AudioSpec, got: u64, changes: i32) -> u32;
+    @indirect fn queue(f: u64, device: u32, @ptr samples: [i16], bytes: u32) -> i32;
+    @indirect fn queued(f: u64, device: u32) -> u32;
+    @indirect fn device(f: u64, device: u32);
+    @indirect fn pause(f: u64, device: u32, paused: i32);
+}
+
+@derive(Copy)
+enum LoadError { Missing }
+
+priv fn address(lib: u64, name: std.ffi.CStr) -> u64 needs { SDL } fails { LoadError } {
+    let entry = SDL.symbol(lib, name)
+    if entry == 0 { fail LoadError.Missing }
+    entry
+}

@@ -19,11 +19,16 @@ def build(folder):
     (folder / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.25", members: ' + json.dumps(PACKAGES) + ' }\n'
     )
-    (folder / "desktop/host.c").write_text(
-        "#define fw_open real_open\n"
-        + (ROOT / "desktop/host.c").read_text()
-        + (ROOT / "player/failures.c").read_text()
-    )
+    # Link the fault injector to the absolute system SDL path. A normal
+    # dependency on SDL's soname would resolve back to the injector itself.
+    name = "libSDL2-2.0.so.0"
+    real = Path(subprocess.check_output(
+        ["clang", "-print-file-name=" + name], text=True, timeout=10).strip()).resolve(strict=True)
+    stub = folder / "real.so"
+    subprocess.run(["clang", "-shared", "-x", "c", "/dev/null", "-Wl,-soname," + str(real),
+                    "-o", stub], check=True, timeout=30)
+    subprocess.run(["clang", "-std=c11", "-shared", "-fPIC", ROOT / "player/failures.c",
+                    "-Wl,--no-as-needed", stub, "-ldl", "-o", folder / name], check=True, timeout=30)
     subprocess.run(
         ["blood", "build", "player.main", "--release", "-o", "game"],
         cwd=folder, check=True, timeout=120,
@@ -36,7 +41,7 @@ def check(folder):
         env.pop(key, None)
     for write in ("1", "2"):
         for video in (False, True):
-            flags = {"FAIL_WRITE": write}
+            flags = {"LD_LIBRARY_PATH": str(folder), "FAIL_WRITE": write}
             if video:
                 flags["FAIL_VIDEO"] = "1"
             run = subprocess.run(

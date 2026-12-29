@@ -25,12 +25,38 @@ def build(folder):
         dest.mkdir(parents=True)
         for path in (ROOT / package).glob("*.blood"):
             shutil.copyfile(path, dest / path.name)
-    shutil.copyfile(ROOT / "desktop/device.c", folder / "desktop/host.c")
+    subprocess.run(["clang", "-std=c11", "-shared", "-fPIC", ROOT / "desktop/device.c",
+                    "-o", folder / "libSDL2-2.0.so.0"], check=True, timeout=30)
     (folder / "workspace.blood").write_text(
         'Workspace { toolchain: "0.0.25", members: ' + json.dumps(PACKAGES) + ' }\n')
     for game in ("play", "postplay", "player", "wake", "headless", "post"):
         subprocess.run(["blood", "build", game + ".main", "--release", "-o", game + ".bin"],
                        cwd=folder, check=True, timeout=120)
+
+
+def check_startup(folder):
+    # The library must load and expose the complete ABI before SDL_Init
+    # creates device.pcm. A later failure must unwind partial video state.
+    broken = folder / "broken"
+    broken.mkdir()
+    library = broken / "libSDL2-2.0.so.0"
+
+    def refused(path, message, **flags):
+        env = {"LD_LIBRARY_PATH": str(path), "HZ": "60", "PHASE": "0",
+               "PULL": "0", "EVENTS": "", **flags}
+        proc = subprocess.run(["./player.bin", "--demo"], cwd=folder, env=env,
+                              capture_output=True, timeout=10)
+        assert proc.returncode == 1 and message in proc.stderr, proc
+        return proc.stderr
+
+    library.touch()
+    refused(broken, b"libSDL2-2.0.so.0")
+    subprocess.run(["clang", "-std=c11", "-shared", "-fPIC", "-DSDL_GetTicks64=old_clock",
+                    ROOT / "desktop/device.c", "-o", library], check=True, timeout=30)
+    refused(broken, b"SDL_GetTicks64")
+    assert not (folder / "device.pcm").exists()
+    errors = refused(folder, b"SDL video: simulated failure", FAIL_TEXTURE="1")
+    assert b"peak 0 gaps 0 remaining 0" in errors  # SDL_Quit ran after both destroys.
 
 
 def samples(data):
@@ -194,7 +220,8 @@ def changing_rate(folder, run):
 
 def check(folder, game):
     def run(hz, *args, events="", phase=0, pull=0, reports=b"", **flags):
-        env = {"HZ": str(hz), "EVENTS": events, "PHASE": str(phase), "PULL": str(pull), **flags}
+        env = {"LD_LIBRARY_PATH": str(folder), "HZ": str(hz), "EVENTS": events,
+               "PHASE": str(phase), "PULL": str(pull), **flags}
         proc = subprocess.run(["./" + game + ".bin", *args], cwd=folder, env=env,
                               capture_output=True, timeout=10, check=True)
         if "--break" in args:
@@ -305,5 +332,6 @@ if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp)
         build(folder)
+        check_startup(folder)
         for game in ("play", "postplay", "player"):
             check(folder, game)

@@ -77,19 +77,21 @@ test "resume validates future input and tick before opening a window" {
 }
 
 test "audio queue failure and early presentation failure leave the entire flight recordable" {
-    provide { std.sys.MemFs, desktop.Host, std.sys.Stdio.Capture } {
-        let original = r#"{"firefly":1,"inputs":".UD"}"#
-        std.sys.write_text("/a", original)?
-        let .Some(opt) = options(["--resume", "/a", "1", "--record"]) else { assert false; return }
-        let .Some(p) = prepare(opt) else { assert false; return }
-        assert p.paused && p.flight.current().ticks() == 1
-        let clips = scene.clips()
-        let track = desktop.Track.new(clips, 4)
-        track.advance(1)
-        assert !track.pump(false) && !track.pending()
-        assert p.event(19) && p.event(82) && p.tick() && !p.flight.has_spare()
-        assert finish(p, opt.output, 1) == 1
-        assert std.sys.Stdio.Capture.stdout_text()? == "$original\n"
+    provide { std.Unsafe } {
+        provide { std.sys.MemFs, desktop.Live, std.sys.Stdio.Capture } {
+            let original = r#"{"firefly":1,"inputs":".UD"}"#
+            std.sys.write_text("/a", original)?
+            let .Some(opt) = options(["--resume", "/a", "1", "--record"]) else { assert false; return }
+            let .Some(p) = prepare(opt) else { assert false; return }
+            assert p.paused && p.flight.current().ticks() == 1
+            let clips = scene.clips()
+            let track = desktop.Track.new(clips, 4)
+            track.advance(1)
+            assert !track.pump(false) && !track.pending()
+            assert p.event(19) && p.event(82) && p.tick() && !p.flight.has_spare()
+            assert finish(p, opt.output, 1) == 1
+            assert std.sys.Stdio.Capture.stdout_text()? == "$original\n"
+        }
     }
 }
 

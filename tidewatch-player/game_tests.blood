@@ -9,13 +9,15 @@ test "a device failure leaves a recordable voyage and preserves exit status" {
     let block = Vec.filled(1600, 0i16)
     audio.trigger(0)
     // The host has no open device. Queueing the real block must fail.
-    provide { desktop.Host, std.sys.Stdio.Capture } {
-        assert !audio.pump(mut block)
-        assert g.key(26) == .Sail(1)
-        assert record(g, 1) == 1
-        let .Some(v) = tidewatch.Voyage.decode(std.sys.Stdio.Capture.stdout_text()?)
-            else { assert false; return }
-        assert v.district == 0 && v.orders == "NN"
+    provide { std.Unsafe } {
+        provide { desktop.Live, std.sys.Stdio.Capture } {
+            assert !audio.pump(mut block)
+            assert g.key(26) == .Sail(1)
+            assert record(g, 1) == 1
+            let .Some(v) = tidewatch.Voyage.decode(std.sys.Stdio.Capture.stdout_text()?)
+                else { assert false; return }
+            assert v.district == 0 && v.orders == "NN"
+        }
     }
 }
 

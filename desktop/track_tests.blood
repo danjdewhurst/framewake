@@ -30,28 +30,30 @@ test "a missing clip and a busy voice do not displace a valid start" {
 }
 
 test "discard a partial batch, voices and device audio without allocating" {
-    provide { Host } {
-        let clips: Vec<Vec<i16>> = [Vec.filled<i16>(801, 42)]
-        let track = Track.new(clips, 1)
-        let block = Vec.filled<i16>(1600, 0)
-        track.reset()
-        track.buffered = true
-        assert track.pending()
-        track.reset()
-        assert !track.pending()
-        let heaps = std.perf.heap_allocs()
-        let copies = std.perf.buffer_copies()
-        for _ in 0..100 {
-            track.advance(1)
-            track.advance(1)
-            assert track.cues.render(mut block) == .Some(0) && block[0] == 42
+    provide { std.Unsafe } {
+        provide { std.sys.Stdio.Capture, Live } {
+            let clips: Vec<Vec<i16>> = [Vec.filled<i16>(801, 42)]
+            let track = Track.new(clips, 1)
+            let block = Vec.filled<i16>(1600, 0)
+            track.reset()
+            track.buffered = true
+            assert track.pending()
             track.reset()
             assert !track.pending()
-            track.advance(0)
-            assert track.cues.render(mut block) == .Some(0) && block[0] == 0
-            track.reset()
+            let heaps = std.perf.heap_allocs()
+            let copies = std.perf.buffer_copies()
+            for _ in 0..100 {
+                track.advance(1)
+                track.advance(1)
+                assert track.cues.render(mut block) == .Some(0) && block[0] == 42
+                track.reset()
+                assert !track.pending()
+                track.advance(0)
+                assert track.cues.render(mut block) == .Some(0) && block[0] == 0
+                track.reset()
+            }
+            assert std.perf.heap_allocs() == heaps && std.perf.buffer_copies() == copies
         }
-        assert std.perf.heap_allocs() == heaps && std.perf.buffer_copies() == copies
     }
 }
 

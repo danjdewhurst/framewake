@@ -3,7 +3,8 @@ Package {
     entry: "player.main"
     deps: [
         Dep { name: "framewake" }, Dep { name: "crossing", caps: [.Stdio] },
-        Dep { name: "desktop", allow_ffi: true }
+        Dep { name: "desktop", caps: [.Stdio], allow_ffi: true }
     ]
+    ffi: Ffi {}
     caps: [.Env, .Stdio, .Fs]
 }

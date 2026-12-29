@@ -3,7 +3,8 @@ Package {
     entry: "postplay.main"
     deps: [
         Dep { name: "framewake" }, Dep { name: "windpost" }, Dep { name: "postscene" },
-        Dep { name: "draw" }, Dep { name: "sound" }, Dep { name: "desktop", allow_ffi: true }
+        Dep { name: "draw" }, Dep { name: "sound" }, Dep { name: "desktop", caps: [.Stdio], allow_ffi: true }
     ]
+    ffi: Ffi {}
     caps: [.Env, .Fs, .Stdio]
 }

@@ -1,18 +1,23 @@
 # Desktop host
 
-Use Blood 0.0.25 on little-endian Linux x86-64 with Clang and libdl. Opening a window requires SDL2 2.0.18 or later in the 2.x series (`libSDL2-2.0.so.0`). The package loads the SDL2 ABI at runtime. Building needs no SDL headers.
+Use Blood 0.0.25 on little-endian Linux x86-64 with Clang and libdl. Opening a window requires SDL2 2.0.18 or later in the 2.x series (`libSDL2-2.0.so.0`). Blood resolves SDL2 functions when you call `open`. Building a player requires no SDL headers or C wrapper.
 
-Add `Dep { name: "desktop", allow_ffi: true }` to the caller's dependencies. Provide the service in `main`. Use `needs { desktop.Host }` on helpers that call it.
+When upgrading to desktop 0.12, use `Dep { name: "desktop", caps: [.Stdio], allow_ffi: true }`.
+Add `.Stdio` to the caller's capabilities for diagnostics and `ffi: Ffi {}` to its
+package for the outer `std.Unsafe` scope. Provide `desktop.Live` in the program's
+entry point. Helpers still use `needs { desktop.Host }`.
 
 ```blood
 pub fn main() -> u8 {
-    provide { desktop.Host } {
-        let audio = desktop.Host.open(c"Example", 456, 264)
-        if audio < 0 { return 1 }
-        defer desktop.Host.close()
-        let pixels = Vec.filled<u32>(456*264, 0xff000000)
-        if desktop.Host.present(pixels) != 0 { return 1 }
-        return 0
+    provide { std.Unsafe } {
+        provide { std.sys.SystemStdio, desktop.Live } {
+            let audio = desktop.Host.open(c"Example", 456, 264)
+            if audio < 0 { return 1 }
+            defer desktop.Host.close()
+            let pixels = Vec.filled<u32>(456*264, 0xff000000)
+            if desktop.Host.present(pixels) != 0 { return 1 }
+            return 0
+        }
     }
 }
 ```
@@ -22,7 +27,7 @@ pub fn main() -> u8 {
 Use one window on the main thread. Make every call on that thread. The host owns SDL initialization and shutdown for the process. Do not share it with another SDL user. The game owns its clock, controls, simulation and buffers. SDL copies the title, pixels and samples during each call.
 
 - `open(title, width, height)` takes a C string and two pixel dimensions in 1..4096 inclusive. It returns 1 with audio, 0 for silent playback or -1 on failure. A duplicate open fails and leaves the existing session intact. Only the successful opener should schedule a close.
-- `close()` releases the session. Repeated closes are safe. Before opening and after closing, reads return zero, void operations do nothing and `key`, `present` and `queue` return -1.
+- `close()` releases the session. Repeated closes are safe. Leaving the `desktop.Live` scope also closes any remaining session. Before opening and after closing, reads return zero, void operations do nothing and `key`, `present` and `queue` return -1.
 - `title(c"...")` changes the caption. `present(pixels)` requires exactly width × height row-major u32 pixels with RGBA bytes in memory. It returns 0 on success or -1 on error. The software window starts at 2×, resizes down to 1× and scales by whole numbers with black borders.
 - `now()` reads SDL monotonic milliseconds. `delay(ms)` waits in milliseconds.
 - Drain `poll()` until it returns 0. SDL scancodes 1–511 mean press and their negatives mean release. Repeated keydowns are ignored. Codes 512–515 mean focus gained, focus lost, quit or close, and redraw respectively. `key(scan)` injects a signed key edge and returns 1 if accepted, 0 if filtered or -1 on error.
@@ -58,19 +63,19 @@ A stall can cause a gap. The simulation clock and inputs are unchanged.
 
 Run `python3 desktop/playback.py` from the repository root to compare all
 three players with their WAV exports at 15, 30, 60 and 144 Hz. The test
-uses a simulated device that reads 512 frames at a time. It checks PCM,
-queue depth, controls, stalls, missing audio and write failures.
+loads a test SDL2 library that reads 512 frames at a time. It checks PCM,
+queue depth, controls, stalls, missing audio and write failures. It also
+tests a broken library, a missing symbol and cleanup after texture creation fails.
 For Windpost it also compares the first displayed frame and all queued
 samples at 60 Hz with the headless PNG and WAV for both Day and Dusk.
 
 ## Native smoke test
 
-Run from the workspace root with SDL2 installed. The test selects dummy drivers, simulates missing drivers and checks both window sizes, event delivery, buffer rejection and repeated sessions. It resizes the window to nonintegral multiples of each logical size and checks every RGB pixel and the black borders at 1×, 2× and 3×. Expect diagnostics for missing video and audio.
+Run from the workspace root with SDL2 installed. The script copies the host and test into a temporary offline workspace. It selects dummy drivers, simulates missing drivers and checks both window sizes, event delivery, buffer rejection and repeated sessions. It resizes the window to nonintegral multiples of each logical size and checks every RGB pixel and the black borders at 1×, 2× and 3×.
 
 ```sh
-mkdir -p target
-clang -std=c11 -Wall -Wextra -Wconversion -Werror desktop/smoke.c -ldl -o target/desktop-smoke
-env -u DISPLAY timeout 15 target/desktop-smoke
+desktop/smoke.sh --release
+desktop/smoke.sh --release --guard
 ```
 
 The [Crossing demo](../player/README.md#smoke-test) also exercises the Blood service through a package dependency.

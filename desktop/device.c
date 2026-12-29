@@ -1,6 +1,6 @@
-// Test replacement for host.c. One iteration of the player loop per frame.
+// Deterministic SDL2 test library. One iteration of the player loop per frame.
+#include "test_sdl.h"
 #include <assert.h>
-#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -8,23 +8,99 @@ static unsigned hz, frame, queued, peak, blocks, gaps, phase, pull;
 static int paused = 1, starved;
 static const char *events;
 static FILE *pcm;
+static int window, renderer, texture, width, height;
 
-int fw_open(const char *title, int w, int h) {
+static U initialized;
+
+U SDL_WasInit(U flags) { return flags ? initialized & flags : initialized; }
+
+int SDL_Init(U flags) {
+    assert(!initialized && flags == 0x21);
+    initialized = flags;
     hz = (unsigned)atoi(getenv("HZ"));
     phase = (unsigned)atoi(getenv("PHASE"));
     pull = (unsigned)atoi(getenv("PULL"));
     events = getenv("EVENTS");
     pcm = fopen("device.pcm", "wb");
-    assert(pcm && hz && phase < hz && pull < 512 && title && w && h);
-    return !getenv("SILENT");
+    assert(pcm && hz && phase < hz && pull < 512);
+    return 0;
 }
 
-void fw_close(void) {
+int SDL_InitSubSystem(U flags) {
+    assert(flags == 0x10);
+    initialized |= flags;
+    return 0;
+}
+const char *SDL_GetError(void) { return "simulated failure"; }
+uint8_t SDL_EventState(U type, int state) {
+    assert((type == 0x1000 || type == 0x1001) && !state);
+    return 0;
+}
+
+void *SDL_CreateWindow(const char *title, int x, int y, int w, int h, U flags) {
+    assert(title && x == 0x2fff0000 && y == x && flags == 0x20);
+    width = w / 2;
+    height = h / 2;
+    window = 1;
+    return &window;
+}
+void SDL_SetWindowMinimumSize(void *win, int w, int h) {
+    assert(win == &window && w == width && h == height);
+}
+void SDL_SetWindowTitle(void *win, const char *title) { assert(win == &window && title); }
+void SDL_DestroyWindow(void *win) {
+    assert(win == &window && window && !renderer);
+    window = 0;
+}
+void *SDL_CreateRenderer(void *win, int index, U flags) {
+    assert(win == &window && index == -1 && flags == 1);
+    renderer = 1;
+    return &renderer;
+}
+int SDL_RenderSetLogicalSize(void *r, int w, int h) {
+    assert(r == &renderer && w == width && h == height);
+    return 0;
+}
+int SDL_RenderSetIntegerScale(void *r, int enabled) {
+    assert(r == &renderer && enabled == 1);
+    return 0;
+}
+void SDL_DestroyRenderer(void *r) {
+    assert(r == &renderer && renderer && !texture);
+    renderer = 0;
+}
+void *SDL_CreateTexture(void *r, U format, int access, int w, int h) {
+    assert(r == &renderer && format == 0x16762004 && access == 1 && w > 0 && h > 0);
+    assert(w == width && h == height);
+    if (getenv("FAIL_TEXTURE")) return NULL;
+    texture = 1;
+    return &texture;
+}
+void SDL_DestroyTexture(void *tex) {
+    assert(tex == &texture && texture);
+    texture = 0;
+}
+int SDL_RenderClear(void *r) { assert(r == &renderer); return 0; }
+int SDL_RenderCopy(void *r, void *tex, const void *src, const void *dst) {
+    assert(r == &renderer && tex == &texture && !src && !dst);
+    return 0;
+}
+void SDL_RenderPresent(void *r) { assert(r == &renderer); }
+
+U SDL_OpenAudioDevice(const char *name, int capture, const Spec *spec, Spec *got, int changes) {
+    assert(!name && !got && !capture && !changes && spec->freq == 48000 && spec->format == 0x8010);
+    assert(spec->channels == 2 && spec->samples == 512 && !spec->callback);
+    return getenv("SILENT") ? 0 : 2;
+}
+
+void SDL_Quit(void) {
+    assert(initialized && !window && !renderer && !texture);
+    initialized = 0;
     assert(!fclose(pcm));
     fprintf(stderr, "peak %u gaps %u remaining %u\n", peak, gaps, queued);
 }
 
-uint64_t fw_now(void) {
+uint64_t SDL_GetTicks64(void) {
     // A long presentation followed by a short one, then the steady clock.
     if (getenv("BURST") && frame) {
         if (frame == 1) return 75;
@@ -33,9 +109,9 @@ uint64_t fw_now(void) {
     return (frame * 1000 + phase) / hz;
 }
 
-static unsigned callbacks(void) { return ((unsigned)fw_now() * 48 + pull) / 512; }
+static unsigned callbacks(void) { return ((unsigned)SDL_GetTicks64() * 48 + pull) / 512; }
 
-void fw_delay(unsigned ms) {
+void SDL_Delay(unsigned ms) {
     // Drain in whole SDL callbacks. Count a gap only if more writes follow.
     unsigned before = callbacks();
     ++frame;
@@ -46,22 +122,33 @@ void fw_delay(unsigned ms) {
     queued = frames >= queued ? 0 : queued - frames;
 }
 
-int fw_poll_game(void) {
+int SDL_PollEvent(Event *event) {
     int at, scan, n = 0;
     if (sscanf(events, "%d:%d,%n", &at, &scan, &n) != 2 || at != (int)frame) return 0;
     assert(n > 0);
     events += n;
-    return scan;
+    if (scan == 512 || scan == 513) {
+        *event = (Event){.win = {.type = 0x200, .event = scan == 512 ? 12 : 13}};
+    } else {
+        assert(scan && abs(scan) < 512);
+        *event = (Event){.key = {.type = scan > 0 ? 0x300 : 0x301, .state = scan > 0,
+                                .scancode = abs(scan)}};
+    }
+    return 1;
 }
 
-void fw_pause(int value) { paused = value; }
-void fw_clear(void) {
+int SDL_PushEvent(Event *event) { assert(event); return 1; }
+
+void SDL_CloseAudioDevice(U dev) { assert(dev == 2); }
+void SDL_PauseAudioDevice(U dev, int value) { assert(dev == 2); paused = value; }
+void SDL_ClearQueuedAudio(U dev) {
+    assert(dev == 2);
     fprintf(stderr, "clear %u %u\n", frame, blocks);
     queued = starved = 0;
 }
-unsigned fw_queued(void) { return queued * 4; }
-int fw_queue(const int16_t *samples, size_t n) {
-    assert(!getenv("SILENT") && n == 1600);
+U SDL_GetQueuedAudioSize(U dev) { assert(dev == 2); return queued * 4; }
+int SDL_QueueAudio(U dev, const void *samples, U n) {
+    assert(dev == 2 && !getenv("SILENT") && n == 3200);
     const char *fail = getenv("FAIL_WRITE");
     if (fail && blocks + 1 == (unsigned)atoi(fail)) return -1;
     if (starved) ++gaps;
@@ -69,18 +156,17 @@ int fw_queue(const int16_t *samples, size_t n) {
     queued += 800;
     if (queued > peak) peak = queued;
     ++blocks;
-    assert(fwrite(samples, sizeof(*samples), n, pcm) == n);
+    assert(fwrite(samples, 1, n, pcm) == n);
     return 0;
 }
 
-int fw_present(const uint32_t *pixels, size_t n) {
-    if (!pixels || !n) return -1;
+int SDL_UpdateTexture(void *tex, const void *area, const void *pixels, int pitch) {
+    assert(tex == &texture && !area && pixels && pitch == 4 * width);
     if (!frame && getenv("CAPTURE")) {
         FILE *first = fopen("device.rgba", "wb");
-        assert(first && fwrite(pixels, sizeof(*pixels), n, first) == n);
+        size_t n = (size_t)pitch * (size_t)height;
+        assert(first && fwrite(pixels, 1, n, first) == n);
         assert(!fclose(first));
     }
     return 0;
 }
-void fw_title(const char *title) { (void)title; }
-int fw_key(int scan) { return scan != 0; }

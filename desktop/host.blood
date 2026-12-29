@@ -1,17 +1,76 @@
 namespace desktop
 
-pub extern service Host {
-    fn open(title: std.ffi.CStr, width: i32, height: i32) -> i32 = "fw_open";
-    fn close() = "fw_close";
-    fn now() -> u64 = "fw_now";
-    fn delay(ms: u32) = "fw_delay";
-    fn title(text: std.ffi.CStr) = "fw_title";
-    fn present(pixels: [u32]) -> i32 = "fw_present";
-    fn poll() -> i32 = "fw_poll";
-    fn poll_game() -> i32 = "fw_poll_game";
-    fn key(scan: i32) -> i32 = "fw_key";
-    fn pause(paused: i32) = "fw_pause";
-    fn clear() = "fw_clear";
-    fn queued() -> u32 = "fw_queued";
-    fn queue(samples: [i16]) -> i32 = "fw_queue";
+pub service Host {
+    fn open(title: std.ffi.CStr, width: i32, height: i32) -> i32;
+    fn close();
+    fn now() -> u64;
+    fn delay(ms: u32);
+    fn title(text: std.ffi.CStr);
+    fn present(pixels: [u32]) -> i32;
+    fn poll() -> i32;
+    fn poll_game() -> i32;
+    fn key(scan: i32) -> i32;
+    fn pause(paused: i32);
+    fn clear();
+    fn queued() -> u32;
+    fn queue(samples: [i16]) -> i32;
+}
+
+// Opening the layer is cheap and needs no installed SDL. The first open
+// resolves the library. Explicit close and scope exit share a single owner.
+pub bundle Live = { SDL, Host.SDL2 }
+
+layer Host.SDL2: Host needs { SDL, std.sys.Stdio } {
+    let slot: Session = Session {}
+    defer shutdown(slot)
+
+    fn open(title: std.ffi.CStr, width: i32, height: i32) -> i32 {
+        slot.open(title, width, height)
+    }
+    fn close() { shutdown(slot) }
+    fn now() -> u64 {
+        let .Some(s) = slot.controls.get() else { return 0 }
+        SDL.ticks(s.ticks)
+    }
+    fn delay(ms: u32) {
+        if slot.controls.get() is .Some(s) { SDL.delay(s.delay, ms) }
+    }
+    fn title(text: std.ffi.CStr) {
+        if slot.controls.get() is .Some(s) { SDL.title(s.title, s.window, text) }
+    }
+    fn present(pixels: [u32]) -> i32 {
+        let .Some(s) = slot.stream.get() else { return -1 }
+        if !s.draw(pixels) { return -1 }
+        SDL.present(s.present, s.renderer)
+        0
+    }
+    fn poll() -> i32 {
+        let .Some(s) = slot.controls.get() else { return 0 }
+        s.poll(false)
+    }
+    fn poll_game() -> i32 {
+        let .Some(s) = slot.controls.get() else { return 0 }
+        s.poll(true)
+    }
+    fn key(scan: i32) -> i32 {
+        let .Some(s) = slot.controls.get() else { return -1 }
+        s.key(scan)
+    }
+    fn pause(paused: i32) {
+        let .Some(s) = slot.audio.get() else { return }
+        SDL.pause(s.pause, s.device, paused)
+    }
+    fn clear() {
+        let .Some(s) = slot.audio.get() else { return }
+        SDL.device(s.clear_audio, s.device)
+    }
+    fn queued() -> u32 {
+        let .Some(s) = slot.audio.get() else { return 0 }
+        SDL.queued(s.queued, s.device)
+    }
+    fn queue(samples: [i16]) -> i32 {
+        let .Some(s) = slot.audio.get() else { return -1 }
+        if samples.len() != 1600 { return -1 }
+        SDL.queue(s.queue, s.device, samples, 3200)
+    }
 }

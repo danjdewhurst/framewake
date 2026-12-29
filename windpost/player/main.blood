@@ -116,38 +116,40 @@ fn finish(p: Player, output: Output) -> u8 needs { std.sys.Stdio } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Host } {
-        let args = std.os.args()
-        if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-            std.sys.Stdio.write_out("$USAGE\n\n") ?? return 2
-            std.sys.Stdio.write_out(r#"Move with Left and Right. Press Space to jump. Press P to pause.
-Step with comma and period. Press T to try a different ending and V to swap.
-Press R to restart or Escape to quit.
+    provide { std.Unsafe } {
+        provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Live } {
+            let args = std.os.args()
+            if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
+                std.sys.Stdio.write_out("$USAGE\n\n") ?? return 2
+                std.sys.Stdio.write_out(r#"Move with Left and Right. Press Space to jump. Press P to pause.
+    Step with comma and period. Press T to try a different ending and V to swap.
+    Press R to restart or Escape to quit.
 
-Use --route FILE to replay a map, movement rules and inputs together.
-Use --assets PACK to load a WPAP courier sheet and effects.
-Use --at with --demo, --route or --replay to start paused. Add --png for a still.
-On exit, --record writes inputs only. --save-route writes the full route.
-Both use stdout.
-Redirect binary output and recordings to separate new files.
-"#) ?? return 2
-            return 0
+    Use --route FILE to replay a map, movement rules and inputs together.
+    Use --assets PACK to load a WPAP courier sheet and effects.
+    Use --at with --demo, --route or --replay to start paused. Add --png for a still.
+    On exit, --record writes inputs only. --save-route writes the full route.
+    Both use stdout.
+    Redirect binary output and recordings to separate new files.
+    "#) ?? return 2
+                return 0
+            }
+            let .Some(opt) = options(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }
+            let .Some(p) = prepare(opt) else {
+                std.sys.Stdio.eprintln("windpost-player: invalid route, map, recording or start boundary")
+                return 1
+            }
+            let .Some(bank) = load_assets(opt.assets) else {
+                std.sys.Stdio.eprintln("windpost-player: invalid WPAP asset pack")
+                return 1
+            }
+            if opt.output == .Png {
+                let .Some(png) = snapshot(p, bank.scene()) else { std.sys.Stdio.eprintln("windpost-player: cannot encode frame"); return 1 }
+                std.sys.Stdio.write_out(png) ?? return 2
+                return 0
+            }
+            if !window(mut p, bank) { std.sys.Stdio.eprintln("windpost-player: player failed"); return 1 }
+            return finish(p, opt.output)
         }
-        let .Some(opt) = options(args) else { std.sys.Stdio.eprintln(USAGE); return 2 }
-        let .Some(p) = prepare(opt) else {
-            std.sys.Stdio.eprintln("windpost-player: invalid route, map, recording or start boundary")
-            return 1
-        }
-        let .Some(bank) = load_assets(opt.assets) else {
-            std.sys.Stdio.eprintln("windpost-player: invalid WPAP asset pack")
-            return 1
-        }
-        if opt.output == .Png {
-            let .Some(png) = snapshot(p, bank.scene()) else { std.sys.Stdio.eprintln("windpost-player: cannot encode frame"); return 1 }
-            std.sys.Stdio.write_out(png) ?? return 2
-            return 0
-        }
-        if !window(mut p, bank) { std.sys.Stdio.eprintln("windpost-player: player failed"); return 1 }
-        return finish(p, opt.output)
     }
 }
