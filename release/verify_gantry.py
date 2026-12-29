@@ -202,10 +202,18 @@ def exercise(root, originals):
                 f"Expected a successful early jump: {name}")
     landing = cli("--inspect", "landing.gscn", "59").splitlines()
     require(b"XYZ requested=(2700,-3300,0) resolved=(2700,-1260,0)" in landing
-            and b"Contacts low/high x=0/0 y=90/0 z=0/0" in landing
-            and b"Start support=90 delta=(0,0,0) walked_off=false"
+            and b"Contacts low/high x=0/0 y=90/0 z=0/0" in landing,
+            "Expected the delayed jump to land on the raised deck")
+    trace = cli("--trace", "landing.gscn", "59", "180").decode("ascii")
+    rows = list(csv.DictReader(io.StringIO(trace), delimiter="\t"))
+    # Support describes the start of the step. The first one on deck 90
+    # follows the landing. Check the final contact too.
+    require([r["boundary"] for r in rows] == [str(i) for i in range(59, 181)]
+            and all(r["feet_y"] == "9000" and r["status"] == "0" and r["walked_off"] == "false"
+                    and r["support"] == ("0" if i == 0 else "90") for i, r in enumerate(rows))
+            and b"Contacts low/high x=0/0 y=90/0 z=0/0"
             in cli("--inspect", "landing.gscn", "180").splitlines(),
-            "Expected the delayed jump to land and stay on the raised deck")
+            "Expected continuous support on the raised deck")
 
     (root / "bad.gobs").write_bytes(originals["held.gobs"][:-1])
     for command in ("--compare-observations", "--explain-observations"):
