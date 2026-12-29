@@ -91,6 +91,7 @@ Keep the scene runnable without either host.
 - [Compare both decks in the jump inspector](jumpview/README.md)
   on Linux or in an offline browser.
   Switch from the artwork to a side view of the collision boxes.
+  [Save both decks and undo a delayed jump after reopening](jumpview/README.md#reopen-the-same-jump).
   Export either recording for the same terminal tools.
 
 These experiments have their own manifests. They add no graphics

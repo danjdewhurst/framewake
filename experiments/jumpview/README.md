@@ -2,7 +2,8 @@
 
 Open two decks, replay one set of controls and see where the courier
 first hits a different surface. Delay the jump by one tick and compare
-the two attempts on the revised deck. This experiment uses the
+the two attempts on the revised deck. Save the investigation and undo
+the delay after reopening it on another machine. This experiment uses the
 [headless jump](../deckjump/README.md) and Gantry's Blood renderer.
 
 ## Run offline
@@ -102,6 +103,35 @@ Try this with your own revision. A delay can still miss the deck.
 Watch the contacts and the range each attempt reached.
 [Linux example](after/linux-later.png) · [Phone example](after/phone-later.png)
 
+## Reopen the same jump
+
+1. Start with the sample pair at boundary 59. Press **J** for the later
+   jump and **End** to see it standing alone at boundary 180. Select
+   a view and adjust the camera.
+2. Press **S**. The browser downloads `jump.fjmp`. On Linux, the
+   inspector saves that name in the working directory. Move an earlier
+   file first. The desktop keeps existing files intact.
+3. Reopen the inspector. Drop the study on either pane or window.
+   In the browser you can also choose **Open study** (**O**).
+   On Linux you can start with `./jumpview jump.fjmp`.
+4. Check that playback is paused at 180 with your camera and view.
+   Press **J** to recover the original deck comparison at 59.
+
+The same controls work for a single deck or a comparison without
+a timing edit. **Save study** keeps the artwork, boxes, recipes,
+observations, view and both positions when applicable. The destination
+uses its own aspect ratio. Original file names, paths and open dialogs
+stay on the source machine.
+
+Opening a study replaces the entire session, including any previous
+undo pair. Save your current work first. The inspector checks the
+[complete file](../deckjump/STUDY.md) against a fresh replay and stages
+the graphics before replacing the live views. A failed check or upload
+keeps the existing recordings and undo available. A new build with
+different results can reject an old study. You can also
+[inspect and extract a study](../deckjump/README.md#keep-the-investigation)
+with the matching terminal build.
+
 ## Try a local asset
 
 [Convert a GLB](../assets3d/README.md) to a local FWA1 pack. Drop it on
@@ -166,4 +196,16 @@ and Wasm camera and vertex streams. The offscreen desktop checks
 playback, seeking, both pairs of saves, undo, both fall orders, file
 drops and a failed texture upload. Offline Chrome exercises the actual
 downloads, timeline, replacements, undo, rejected edits and WebGL recovery.
+The tests exchange single, paired and timing studies between the
+terminal, native library and WebAssembly. The Linux probe saves a study,
+reopens it through the startup path and checks undo. To inspect a local
+study offscreen, run the following from the desktop build directory.
+Use a new output directory. The command writes the reopened frame, a
+second frame after undo if applicable and a fresh copy of the study.
+
+```sh
+SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 ./jumpview --test jump.fjmp study-check
+cmp jump.fjmp study-check/jump.fjmp
+```
+
 These checks do not establish physical GPU or display timing.
