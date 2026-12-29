@@ -137,3 +137,66 @@ test "trace separates the incoming press from the resulting grace and buffer" {
         assert (try command(["--trace", "/held", "13", "12"])) is .Err(_)
     }
 }
+
+test "drive writes exactly the prefix and raw controls, including at a playable tail" {
+    provide { std.sys.MemFs } {
+        let source = command(["--record", "3"])?
+        std.sys.Fs.write("/game", source)?
+        std.sys.Fs.write("/empty", b"")?
+        let prefix = command(["--drive", "/game", "12", "/empty"])?
+        let .Some(original) = gantry.Run.decode(source) else { assert false }
+        let .Some(expected) = original.branch(12) else { assert false }
+        assert prefix == expected.encode()
+        std.sys.Fs.write("/prefix", prefix)?
+        let controls: Vec<u8> = b"\x00\x3f\x11"
+        std.sys.Fs.write("/inputs", controls)?
+        for bits in controls.view_of() { assert expected.record(bits) }
+        assert command(["--drive", "/prefix", "12", "/inputs"])? == expected.encode()
+        assert command(["--drive", "/game", "12", "/inputs"])? == expected.encode()
+        assert read_tape("/game")? == source
+    }
+}
+
+test "drive rejects terminal forks, unreachable boundaries and incomplete continuations" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/game", command(["--record", "3"])?)?
+        std.sys.Fs.write("/empty", b"")?
+        for at in ["91", "92", "-1", "36001"] {
+            assert (try command(["--drive", "/game", at.clone(), "/empty"])) is .Err(_)
+        }
+        std.sys.Fs.write("/bad", b"\x01\x40")?
+        assert (try command(["--drive", "/game", "0", "/bad"])) is .Err(_)
+        std.sys.Fs.write("/long", Vec.filled(gantry.LIMIT, 0u8))?
+        assert (try command(["--drive", "/game", "1", "/long"])) is .Err(_)
+        assert (try command(["--drive", "/game", "1", "/missing"])) is .Err(_)
+        std.sys.Fs.write("/fall", b"\x01")?
+        let final = command(["--drive", "/game", "90", "/fall"])?
+        let .Some(run) = gantry.Run.decode(final) else { assert false }
+        assert run.end() == 91 && run.actor().status == 1
+        std.sys.Fs.write("/extra", b"\x01\x01")?
+        assert (try command(["--drive", "/game", "90", "/extra"])) is .Err(_)
+    }
+}
+
+test "drive keeps scene edits only when the new run takes their input" {
+    provide { std.sys.MemFs } {
+        let held = command(["--record-scene", "12", "3"])?
+        std.sys.Fs.write("/held", held)?
+        std.sys.Fs.write("/empty", b"")?
+        std.sys.Fs.write("/one", b"\x01")?
+        std.sys.Fs.write("/two", b"\x01\x01")?
+        let .Some(expected) = gantry.Recipe.decode(held) else { assert false }
+        expected.controls.truncate(13)
+        let .Some(reached) = expected.encode() else { assert false }
+        assert command(["--drive", "/held", "11", "/two"])? == reached
+        assert command(["--drive", "/held", "12", "/one"])? == reached
+        assert command(["--drive", "/held", "13", "/empty"])? == reached
+        expected.controls.truncate(12)
+        expected.edits.truncate(0)
+        let .Some(before) = expected.encode() else { assert false }
+        assert command(["--drive", "/held", "12", "/empty"])? == before
+        assert (try command(["--drive", "/held", "92", "/empty"])) is .Err(_)
+        assert (try command(["--drive", "/held", "91", "/two"])) is .Err(_)
+        assert read_tape("/held")? == held
+    }
+}
