@@ -162,8 +162,8 @@ Run `./firefly-player`. Steer with Up and Down or W and S. Fly through
 eleven openings and collect up to twelve lights. Use P to pause or resume,
 H to show the collision boxes and Escape to quit.
 
-To [measure a flight](../starter/README.md#measure-a-flight), keep the
-window focused with audio on. Both commands warm up once, then verify
+To measure a flight, keep the window focused with audio on.
+Both commands warm up once, then verify
 three flights against a headless game. Allow about 90 seconds each.
 
 ```sh
@@ -172,8 +172,11 @@ three flights against a headless game. Allow about 90 seconds each.
 ```
 
 The first command checks the 16.67 ms p99 budget for work from input
-polling through presentation. The second counts ticks per presentation
-with the normal scheduler. Use the return code to check the whole run.
+polling through presentation. Read `present_intervals` separately. These
+gaps include the wait for the next frame and the headless checks. They
+cannot measure display scanout. The second command counts ticks per
+presentation with the normal scheduler. Use the return code to check
+the whole run.
 
 Try the two included flights. One hits a thorn and the other flies through.
 
