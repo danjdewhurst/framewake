@@ -12,16 +12,10 @@ root=$(cd "$(dirname "$0")/.." && pwd -P)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/framewake-compat.XXXXXXXX")
 tmp=$(cd -- "$tmp" && pwd -P)
 trap 'rm -rf -- "$tmp"' EXIT
-cp -- "$1" "$tmp/kit.tar.gz"
+bash "$root/release/extract_038.sh" "$1" "$tmp/kit"
 cd "$tmp"
 export TMPDIR=$tmp
-# Verify the copy we will extract and execute, irrespective of its filename.
-echo '4726b2022571fc17691143aaff73d3183f59a0f21bb353333cc39d113e57258e  kit.tar.gz' | sha256sum --check --status || {
-    echo 'Expected the published Framewake 0.38.0 Linux x86-64 archive' >&2
-    exit 1
-}
-tar -xzf kit.tar.gz
-kit=$PWD/framewake-linux-x86_64
+kit=$PWD/kit/framewake-linux-x86_64
 tool=$kit/framewake
 env -i PATH= "$tool" new route --template windpost
 cp "$kit/fall.fwmr" fall

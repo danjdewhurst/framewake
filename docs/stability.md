@@ -104,7 +104,13 @@ other threads and driver work separately when measured.
 - **G1 and G2, partial.** The [file upgrade test](../release/README.md#test-a-2d-file-upgrade)
   compiles a consumer of all five packages against the pinned Linux kit
   and current sources. It checks FWTL, both FWTM versions, FWMR and both
-  asset profiles. It does not upgrade an edited game.
+  asset profiles.
+- **G2, partial.** The [edited game upgrade](../release/README.md#upgrade-an-edited-2d-game)
+  checks a Mote detour, a wider Firefly gap and a deeper Windpost
+  island. Each 0.38.0 project retains the game's changes and saved data
+  after a library upgrade in a sibling directory. The test covers
+  conflicts, rollback and native/Wasm comparisons on Linux x86-64.
+  Other game-specific imports and the full rejection matrix remain open.
 - [Movement](movement.md), [replay](replay.md) and the
   [game generator tests](../scaffold/test.py) cover parts of the contract.
   The [engine benchmark](../bench/main.blood) measures movement. It excludes

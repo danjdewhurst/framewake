@@ -1,0 +1,11 @@
+namespace windpost
+
+test "upgrade fixture: the starting island has a deeper western support" {
+    for seed in [0u64, 42, std.u64.MAX] {
+        let .Some(map) = generate(seed) else { assert false; return }
+        let .Some(body) = map.get(framewake.Vec2 { x: 1, y: 12 }) else { assert false; return }
+        let .Some(base) = map.get(framewake.Vec2 { x: 1, y: 13 }) else { assert false; return }
+        assert body == framewake.Tile { frame: 3, solid: true }
+        assert base == framewake.Tile { frame: 4, solid: true }
+    }
+}

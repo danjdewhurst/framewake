@@ -1,0 +1,12 @@
+namespace mote
+
+test "upgrade fixture: the pond detour rejoins before the second lamp" {
+    let s = start()
+    for i in 0u64..63 { assert s.step(demo(i)) }
+    assert s.position == framewake.Vec2 { x: 150, y: 134 }
+    assert s.lit == 1
+    assert s.step(demo(63))
+    assert s.position == framewake.Vec2 { x: 152, y: 136 }
+    for i in 64u64..DEMO_TICKS { assert s.step(demo(i)) }
+    assert s.tick == 124 && s.won()
+}

@@ -166,6 +166,81 @@ The [1.0 gates](../docs/stability.md) also require migrations of edited
 projects and game-specific documents. These file tests cover a subset
 of the public API. They do not open a physical device.
 
+## Upgrade an edited 2D game
+
+Start with a trusted game created by the 0.38.0 Linux generator. Keep
+the [published archive](https://github.com/danjdewhurst/framewake/releases/tag/v0.38.0)
+and your original game. Use Linux x86-64, Bash, GNU coreutils, findutils,
+grep, diffutils, tar and gzip. Stop writers in the project and its parent.
+Both directories must be trusted. Use a writable parent on a filesystem
+that can run the extracted generator. Use a verified new generator or
+build it from this checkout. The helper executes both generators.
+
+Run from the repository root. This example prepares a copy of a Mote
+project at `../My pond`. Use `firefly` for the default game or
+`windpost` for the platformer. Give the copy a new name without a slash.
+
+```sh
+export BLOOD_OFFLINE=1
+blood run scaffoldbuild.main --release -- --2d --verify target/framewake-2d &&
+  bash release/upgrade_038.sh ../0.38.0/framewake-linux-x86_64.tar.gz \
+    target/framewake-2d minimal "../My pond" "Pond trial"
+```
+
+The [helper](upgrade_038.sh) checks the old archive digest. It generates
+clean old and new templates in private scratch space. It compares the
+original workspace and libraries with the old template before replacing
+`vendor` in the copy. For Windpost this also updates the top-level
+`studio` and `LICENSE`. It keeps game files, local tests, web sources,
+recordings and hidden files. It skips top-level `.git`, `.blood` and
+`target`. Save anything you want to bring over outside those paths.
+
+Use the actual project directory. The helper refuses a linked project
+root, an occupied destination, a changed or renamed workspace or library,
+or links and special files in the inputs to copy. Keep a plain
+source copy and review local library changes separately if it reports
+a conflict. It publishes the directory only after copying succeeds.
+It does not build your game or rewrite the original.
+
+Only after the helper reports success, check the copy at the absolute
+path it prints. Run its tests and replay a recording you saved before
+upgrading. For example, if your Mote project contains `original.mote`,
+run the following from the same checkout. Use the physical directory
+even if you reached the checkout through a symbolic link.
+
+```sh
+(
+  set -e
+  unset CDPATH
+  cd -P -- "../Pond trial"
+  export BLOOD_OFFLINE=1
+  blood check
+  blood lint
+  blood test --engine native --release
+  blood run demo.main --release -- --compare original.mote
+)
+```
+
+Inspect any differences before keeping the trial. To roll back, return
+to the original directory and use its existing sources and recordings.
+Discard only the trial after saving any further edits.
+
+To reproduce the [upgrade test](test_upgrade.py), also install Blood
+0.0.25, Clang, Python 3.10 or later, SDL2 2.0.18 or later in the 2.x
+series, Node.js 24 and `wasm-ld`. Use an executable temporary filesystem.
+
+```sh
+python3 -IB release/test_upgrade.py ../0.38.0/framewake-linux-x86_64.tar.gz target/framewake-2d
+```
+
+For each game the test first shows that a new test fails on the stock
+game. It edits the game, checks development, release and guarded release,
+then builds and plays the original and upgraded games with dummy SDL
+drivers. It compares recordings, headless reports and native/Wasm output.
+It also checks conflict handling and returns to the original after
+discarding a damaged trial. This does not test a physical display or
+interactive browser input.
+
 ## Verify the package
 
 Use Bash, GNU coreutils, sed, diffutils and SDL2 2.0.18 or newer in the
