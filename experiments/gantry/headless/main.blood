@@ -104,6 +104,12 @@ priv fn scene_command(args: [str], bytes: [u8]) -> Vec<u8> fails { Problem } {
     let ids = gantry.SceneIds.new()
     let .Some(r) = gantry.SceneRun.decode(bytes, mut ids)
         else { fail Problem { message: "invalid GSCN recording or scene edit" } }
+    if args[0] == "--move-jump" {
+        let .Some(trial) = r.move_jump(number(args[2], gantry.LIMIT)?, number(args[3], gantry.LIMIT)?, mut ids)
+            else { fail Problem { message: "cannot move jump or replay all scene edits" } }
+        let .Some(data) = trial.encode() else { fail Problem { message: "cannot save trial" } }
+        return move data
+    }
     if args[0] == "--retry" {
         let .Some(trial) = r.revise(number(args[2], 8)?.to_u32(), mut ids)
             else { fail Problem { message: "rule cannot replay all scene edits" } }
@@ -277,13 +283,19 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         return historical(args[1], args[2], args[0] == "--explain-observations")?
     }
     if args.len() == 3 && args[0] == "--compare" { return compare_files(args[1], args[2])? }
-    if args.len() == 3 && (args[0] == "--inspect" || args[0] == "--retry") {
+    if (args.len() == 3 && (args[0] == "--inspect" || args[0] == "--retry")) ||
+        (args.len() == 4 && args[0] == "--move-jump") {
         let bytes = read_tape(args[1])?
         let data = bytes.view_of()
         if data.len() >= 4 && std.bytes.cmp(data[..4], b"GSCN") == .Equal {
             return scene_command(args, bytes)?
         }
         let .Some(r) = gantry.Run.decode(bytes) else { fail Problem { message: "invalid GTRY recording" } }
+        if args[0] == "--move-jump" {
+            let .Some(trial) = r.move_jump(number(args[2], gantry.LIMIT)?, number(args[3], gantry.LIMIT)?)
+                else { fail Problem { message: "cannot move jump between those inputs" } }
+            return trial.encode()
+        }
         if args[0] == "--retry" {
             let .Some(trial) = r.revise(number(args[2], 8)?.to_u32())
                 else { fail Problem { message: "cannot replay recording" } }
@@ -293,7 +305,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(report) = inspect(mut r, boundary) else { fail Problem { message: "cannot restore boundary" } }
         return std.bytes.of_str(report)
     }
-    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --edit FILE BOUNDARY hold|remove ID | --compare LEFT RIGHT | --observe FILE | --compare-observations GOBS FILE | --explain-observations GOBS FILE | --trace FILE FIRST LAST]" }
+    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --move-jump FILE SOURCE TARGET | --edit FILE BOUNDARY hold|remove ID | --compare LEFT RIGHT | --observe FILE | --compare-observations GOBS FILE | --explain-observations GOBS FILE | --trace FILE FIRST LAST]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

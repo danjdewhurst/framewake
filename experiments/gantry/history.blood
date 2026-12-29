@@ -74,7 +74,7 @@ pub fn Run.record(mut r: Run, bits: u8) -> bool {
     true
 }
 
-// A recipe can outlive its result. Only a rule edit can make this suffix
+// A recipe can outlive its result. A rule or input edit can make this suffix
 // reachable. Never advance a terminal actor or expose a suffix checkpoint.
 fn Run.add_control(mut r: Run, bits: u8) -> bool {
     if r.tail.sim.status == 0 { return r.record(bits) }
@@ -92,6 +92,28 @@ pub fn Run.example(grace: u32) -> Option<Run> {
 
 pub fn Run.revise(r: Run, grace: u32) -> Option<Run> {
     replay_controls(r.history.inputs(), grace)
+}
+
+// Offsets refer to inputs, not the boundaries they produce. Never select
+// a press from the unused suffix, but preserve that suffix for the retry.
+fn moved_press(bits: [u8], end: u64, source: u64, target: u64) -> Option<Vec<u8>> {
+    if source >= end || target >= end || bits[source] & 16 == 0 || bits[target] & 16 != 0 {
+        return .None
+    }
+    let next: Vec<u8> = Vec.with_capacity(bits.len())
+    for mask in bits { next.push(mask) }
+    next[source] = bits[source] ^ 16
+    next[target] = bits[target] | 16
+    .Some(move next)
+}
+
+/// Replay a separate trial. If removing the original press causes a fall
+/// before its new input, no trial can demonstrate the requested change.
+pub fn Run.move_jump(r: Run, source: u64, target: u64) -> Option<Run> {
+    let next = moved_press(r.history.inputs(), r.end(), source, target)?
+    let trial = replay_controls(next, r.rule)?
+    if trial.end() <= target { return .None }
+    .Some(move trial)
 }
 
 fn replay_controls(controls: [u8], grace: u32) -> Option<Run> {

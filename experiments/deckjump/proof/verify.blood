@@ -32,10 +32,34 @@ priv fn verify(mut r: gantry.SceneRun, scene: [u8], evidence: [u8], deck: u32, m
     r.end().to_u32()
 }
 
+priv fn verify_moved(mut trial: gantry.SceneRun, scene: [u8], evidence: [u8], deck: u32, mut ids: gantry.SceneIds) -> u32 {
+    if trial.end() != 98 || trial.actor().status != 1 || !trial.seek(59, mut ids) { return 0 }
+    let actor = trial.actor()
+    let trace = trial.trace()
+    let bytes = trial.encode()
+    // Input 1 has no press to move. Keep the failed jump paused at impact.
+    if trial.move_jump(1, 2, mut ids) is .Some(_) || trial.actor() != actor ||
+        trial.trace() != trace || trial.encode() != bytes { return 0 }
+    let .Some(moved) = trial.move_jump(0, 1, mut ids) else { return 0 }
+    if moved.end() != 180 || !moved.seek(58, mut ids) { return 0 }
+    let .Some(before) = moved.trace() else { return 0 }
+    if before.motion.y.low == deck || !moved.advance(mut ids) { return 0 }
+    let .Some(landing) = moved.trace() else { return 0 }
+    if landing.motion.y.low != deck { return 0 }
+    for t in 60u64..181 {
+        if !moved.advance(mut ids) || moved.actor().tick != t { return 0 }
+        let .Some(row) = moved.trace() else { return 0 }
+        if row.support.id != deck || moved.actor().status != 0 { return 0 }
+    }
+    let end = verify(mut moved, scene, evidence, deck, mut ids)
+    if trial.actor() != actor || trial.trace() != trace || trial.encode() != bytes { return 0 }
+    end
+}
+
 // An empty replacement selects the original. The host supplies the two
 // unmodified native files and expects the last verified boundary.
 @export("jump_verify")
-pub fn jump_verify(pack: [i32], replacement: [i32], scene: [u8], evidence: [u8]) -> u32 {
+pub fn jump_verify(pack: [i32], replacement: [i32], scene: [u8], evidence: [u8], moved: u32) -> u32 {
     let ids = gantry.SceneIds.new()
     let .Some(original) = run(pack, mut ids) else { return 0 }
     let deck = pack[2].to_u32()
@@ -46,7 +70,11 @@ pub fn jump_verify(pack: [i32], replacement: [i32], scene: [u8], evidence: [u8])
     if revise(original, replacement[..replacement.len()-1], mut ids) is .Some(_) ||
         !same_boundary(original, paused, deck) { return 0 }
     let .Some(trial) = revise(original, replacement, mut ids) else { return 0 }
-    let end = verify(mut trial, scene, evidence, deck, mut ids)
+    let end = if moved == 1 {
+        verify_moved(mut trial, scene, evidence, deck, mut ids)
+    } else {
+        verify(mut trial, scene, evidence, deck, mut ids)
+    }
     if !same_boundary(original, paused, deck) || original.encode() != .Some(saved) { return 0 }
     end
 }

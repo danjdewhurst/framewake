@@ -36,19 +36,20 @@ def yard(*args, **kw):
 def verify_native():
     lib = ct.CDLL(str(root / "jump.so"))
     verify = lib.jump_verify
-    verify.argtypes = [ct.POINTER(ct.c_int32), ct.c_size_t] * 2 + [ct.c_char_p, ct.c_size_t] * 2
+    verify.argtypes = [ct.POINTER(ct.c_int32), ct.c_size_t] * 2 + [ct.c_char_p, ct.c_size_t] * 2 + [ct.c_uint32]
     verify.restype = ct.c_uint32
 
     def words(data):
         return (ct.c_int32 * (len(data) // 4)).from_buffer_copy(data)
 
     original = words(start.read_bytes())
-    for name, last in (("original", 180), ("visual", 180), ("trial", 98)):
-        revision = words(b"" if name == "original" else (root / f"{name}.pack").read_bytes())
+    for name, last in (("original", 180), ("visual", 180), ("trial", 98), ("moved", 180)):
+        pack_name = "trial" if name == "moved" else name
+        revision = words(b"" if name == "original" else (root / f"{pack_name}.pack").read_bytes())
         scene = (root / f"{name}.gscn").read_bytes()
         evidence = (root / f"{name}.gobs").read_bytes()
         assert verify(original, len(original), revision, len(revision),
-                      scene, len(scene), evidence, len(evidence)) == last, name
+                      scene, len(scene), evidence, len(evidence), name == "moved") == last, name
         assert not lib.blood_last_trap_code()
 
 
@@ -92,6 +93,20 @@ def record():
     assert b"y=90/0" in yard("--inspect", source, "60")
     assert b"x=0/90" in yard("--inspect", trial, "59")
     yard("--inspect", trial, "99", reject=True)
+
+    yard("--move-jump", trial, "1", "2", reject=True)
+    moved = root / "moved.gscn"
+    data = yard("--move-jump", trial, "0", "1")
+    # Only the two press bits and the CRC may change. Include the unused
+    # controls after the fall, the grace rule and every collider edit.
+    expected = bytearray(trial.read_bytes()[:-4])
+    expected[28] ^= 16
+    expected[29] ^= 16
+    assert data == expected + pack("<I", crc32(expected))
+    moved.write_bytes(data)
+    (root / "moved.gobs").write_bytes(yard("--observe", moved))
+    assert b"y=90/0" in yard("--inspect", moved, "59")
+    assert b"Start support=90 " in yard("--inspect", moved, "180")
 
 
 def cases(tmp):

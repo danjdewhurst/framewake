@@ -20,11 +20,11 @@ function input(name, limit, width = 1) {
 
 const pack = name => input(name + ".pack", 47037 * 4, 4)
 const original = pack("original")
-for (const [name, end] of [["original", 180], ["visual", 180], ["trial", 98]]) {
-    const replacement = name === "original" ? [0, 0] : pack(name)
+for (const [name, end] of [["original", 180], ["visual", 180], ["trial", 98], ["moved", 180]]) {
+    const replacement = name === "original" ? [0, 0] : pack(name === "moved" ? "trial" : name)
     const scene = input(name + ".gscn", 68800)
     // GOBS header, embedded scene, at most 19 masks and 602 words per row, CRC.
     const evidence = input(name + ".gobs", 20 + scene[1] + (end + 1) * 621 * 4)
-    assert.equal(api.jump_verify(...original, ...replacement, ...scene, ...evidence), end, name)
+    assert.equal(api.jump_verify(...original, ...replacement, ...scene, ...evidence, Number(name === "moved")), end, name)
     console.log(`${name}: native GSCN and GOBS match Wasm, replay verified at boundaries 0–${end}`)
 }
