@@ -314,6 +314,18 @@ def exercise(root, originals):
     cli("--inspect-observations", "held.gobs", "93", reject=True)
     cli("--trace-observations", "held.gobs", "0", "93", reject=True)
 
+    # Model an old build that stopped the lift in code. The unedited recipe
+    # runs to 91 now. The stored rows still describe the held lift through 92.
+    fall, held = originals["fall.gobs"], originals["held.gobs"]
+    recipe = fall[16:16 + int.from_bytes(fall[8:12], "little")]
+    body = fall[:12] + held[12:16] + recipe + held[16 + len(originals["held.gscn"]):-4]
+    (root / "previous.gobs").write_bytes(body + zlib.crc32(body).to_bytes(4, "little"))
+    require(cli("--replay-observations", "previous.gobs") == recipe, "Wrong recipe after rebuild")
+    require(cli("--trace-observations", "previous.gobs", "0", "92") ==
+            cli("--trace", "held.gscn", "0", "92"), "Lost the recorded lift trace")
+    require(cli("--inspect-observations", "previous.gobs", "37").splitlines() == jump,
+            "Lost the original jump fields")
+
     # Truncate the final delta and refresh the CRC. Even spawn must be rejected.
     body = originals["held.gobs"][:-5]
     (root / "late.gobs").write_bytes(body + zlib.crc32(body).to_bytes(4, "little"))

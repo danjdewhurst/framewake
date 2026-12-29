@@ -28,8 +28,8 @@ output names. Keep the capture for the recorded side of each comparison.
 ```sh
 set -C
 ./yardcli --replay-observations held.gobs > recovered.gscn &&
-    ./yardcli --explain-observations held.gobs recovered.gscn
-./yardcli --retry recovered.gscn 4 > recovered-trial.gscn &&
+    ./yardcli --explain-observations held.gobs recovered.gscn &&
+    ./yardcli --retry recovered.gscn 4 > recovered-trial.gscn &&
     ./yardcli --explain-observations held.gobs recovered-trial.gscn
 ```
 
