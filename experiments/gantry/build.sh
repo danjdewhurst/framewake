@@ -203,7 +203,8 @@ cd "$work/ws/gantry"
 run blood check
 run blood lint
 if [[ $mode == --check ]]; then
-    run blood test --engine native --release
+    # The full manual recording budget lives in the private interval fixture.
+    run blood test --engine native --release --guard
 fi
 run blood build gantry --release --emit cdylib -o "$bin/bench.so"
 run blood build gantry --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/bench.wasm"
