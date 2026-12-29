@@ -1,5 +1,19 @@
 namespace gantry
 
+// Only the position may differ. Compare extents in i64 because a valid
+// box can span more than half the controller grid.
+fn same_deck(authored: Tile, tile: Tile) -> bool {
+    if authored.kind != 0 { return false }
+    let a = authored.body.bounds
+    let b = tile.body.bounds
+    let expected = authored
+    expected.body.bounds = b
+    tile == expected &&
+        a.hi.x.to_i64()-a.lo.x.to_i64() == b.hi.x.to_i64()-b.lo.x.to_i64() &&
+        a.hi.y.to_i64()-a.lo.y.to_i64() == b.hi.y.to_i64()-b.lo.y.to_i64() &&
+        a.hi.z.to_i64()-a.lo.z.to_i64() == b.hi.z.to_i64()-b.lo.z.to_i64()
+}
+
 /// Check a decoded recipe against the graphical players' course geometry.
 /// SceneBuild still checks whether each removal can run in the live scene.
 fn drawable(r: Recipe) -> bool {
@@ -14,8 +28,9 @@ fn drawable(r: Recipe) -> bool {
                 let id = tile.body.id
                 let removal = Edit { at, change: .Remove(id) }
                 if i == 0 || r.edits[i-1] != removal { return false }
-                // A later hold may have been scheduled before an earlier one.
                 let expected = course(at.to_u64())[id.to_u64()-1]
+                if same_deck(expected, tile) { continue }
+                // A later hold may have been scheduled before an earlier one.
                 if expected.kind != 1 { return false }
                 expected.kind = 0
                 expected.body.delta = controller3d.V3 {}
