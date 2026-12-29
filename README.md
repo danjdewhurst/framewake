@@ -3,14 +3,19 @@
 <p align="center">A game engine in Blood. Rewind to a bug, try a fix and keep the original run.</p>
 
 <p align="center">
-  <a href="https://github.com/danjdewhurst/framewake/releases/download/v0.38.0/framewake.html"><strong>Download 2D replay demo</strong></a> ·
+  <a href="https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.1.0/bloodrush.html"><strong>Play Blood Rush</strong></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/README.md">Docs</a>
 </p>
 
-![A drone closes in across Foundry 07 in Blood Rush, an experimental Framewake shooter](.github/blood-rush.png)
+<a href="https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.1.0/bloodrush.html"><picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset=".github/blood-rush.png">
+  <img src=".github/blood-rush.webp" width="100%" alt="In Blood Rush, a drone ends the run. The player rewinds three seconds, takes control and shoots first.">
+</picture></a>
 
-*Blood Rush is an experimental 3D shooter in development. Framewake targets 2D for 1.0. The API can still change.*
+**[Download Blood Rush](https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.1.0/bloodrush.html)** and open the HTML file offline in Chrome. When you lose, choose **Rewind**, then **Take control**. Press **3** for the rail gun and **F** to fire. [Full controls](experiments/bloodrush/README.md#controls)
+
+Blood Rush is an experimental 3D shooter. Framewake targets 2D for 1.0. The API can still change.
 
 <!-- Keep older GitHub bookmarks beside the corresponding guides. -->
 <a name="try-framewake-studio"></a>
@@ -19,14 +24,9 @@
 
 ## Try a different jump
 
-Open the [Studio HTML file](https://github.com/danjdewhurst/framewake/releases/download/v0.38.0/framewake.html) in a browser. It runs offline. The player presses Jump two ticks after walking off a platform. With the same inputs, one run ends in a fall and the other clears the gap.
+Open [Framewake Studio](https://github.com/danjdewhurst/framewake/releases/download/v0.39.0/framewake.html) offline. The player presses Jump two ticks too late. Turn on **Ghost** and choose **Position Y differs** to see how a few extra ticks of jump grace change the landing.
 
-1. Turn on **Ghost** and choose **Left platform**. The two players are still in the same place.
-2. Choose **Jump pressed**. The trial allows a jump for a few extra ticks after leaving the edge.
-3. Choose **Position Y differs**. The trial player rises while the original falls.
-4. In **Trial**, set **Jump grace** to `0` and press Enter. The two players now fall together. Choose **Undo** to see them separate again.
-
-The recording lets you test the rule without having to repeat the timing by hand. To try a different input, choose **Jump pressed** again and **Take control**. **Discard** returns to the recording.
+Set **Jump grace** to `0` in **Trial**. Press Enter and both players fall. Choose **Undo** to restore the fix. [Follow the jump tick by tick](docs/play.md#try-framewake-studio).
 
 <a name="start-your-own-game"></a>
 

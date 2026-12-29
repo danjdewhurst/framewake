@@ -6,6 +6,12 @@ comes back from another angle. The clock runs for five minutes.
 
 ## Play offline
 
+[Download Blood Rush](https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.1.0/bloodrush.html)
+and open the HTML file in Chrome. The [0.1.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.1.0)
+includes the notices, checksums and a ten-second clip of a retry.
+
+### Build from source
+
 From the repository root on Linux, use Bash, Blood 0.0.25, Clang,
 `wasm-ld`, Python 3.10 or later and an executable cache directory.
 Choose a new output directory.
