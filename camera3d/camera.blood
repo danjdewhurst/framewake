@@ -68,6 +68,19 @@ priv fn preserves_axes(lens: Perspective, right: Vec3, up: Vec3, x: Vec3, y: Vec
     follows(y.add(w.mul(lens.rise)), up, lens.scale, tolerance)
 }
 
+// A finite depth row can still lose the difference between adjacent
+// clipping planes. Exercise the actual multiply and divide in f32.
+priv fn plane_f32(m: [f32], dir: Vec3, distance: f64, expected: f32) -> bool {
+    let p = dir.mul(distance)
+    let x = p.x.to_f32()
+    let y = p.y.to_f32()
+    let z = p.z.to_f32()
+    let w = m[3]*x+m[7]*y+m[11]*z
+    if !w.is_finite() || w <= 0.0 { return false }
+    let depth = (m[2]*x+m[6]*y+m[10]*z+m[14])/w
+    (depth-expected).abs() <= 1.0e-6
+}
+
 /// Return a complete f32 matrix only when the projection survives conversion.
 /// The world-space eye stays in f64.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
@@ -80,7 +93,7 @@ pub fn Camera.matrix_f32(c: Camera) -> Option<[f32; 16]> {
     let x = vec(m[0].to_f64(), m[4].to_f64(), m[8].to_f64())
     let y = vec(m[1].to_f64(), m[5].to_f64(), m[9].to_f64())
     let w = vec(m[3].to_f64(), m[7].to_f64(), m[11].to_f64())
-    if m[14] == 0.0 ||
+    if !plane_f32(m,c.forward,c.lens.near,-1.0) || !plane_f32(m,c.forward,c.lens.far,1.0) ||
        !preserves_axes(c.lens, c.right, c.right.cross(c.forward), x, y, w, 1.0e-6) { return .None }
     .Some(m)
 }
@@ -104,7 +117,9 @@ pub fn orbit(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Camera> {
     let vertical = vec(0.0, 1.0, 0.0)
     let eye = target.add(vertical.mul(pose.height+distance*pose.pitch.sin())).sub(axis.mul(distance*pose.pitch.cos()))
     let forward = axis.mul(pose.pitch.cos()).sub(vertical.mul(pose.pitch.sin()))
-    let delta = target.add(vertical.mul(pose.height)).sub(eye)
+    let pivot = target.add(vertical.mul(pose.height))
+    if pose.height != 0.0 && !follows(pivot.sub(target),vertical,pose.height,1.0e-9) { return .None }
+    let delta = pivot.sub(eye)
     if !follows(delta,forward,distance,1.0e-9) { return .None }
     let up = right.cross(forward)
     let x = right.mul(horizontal).sub(forward.mul(lens.lead))
@@ -118,7 +133,11 @@ pub fn orbit(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Camera> {
                 x.y, y.y, z.y, forward.y,
                 x.z, y.z, z.z, forward.z,
                 0.0, 0.0, bias, 0.0]
-    .Some(Camera { eye, right, forward, lens, clip })
+    let camera = Camera { eye, right, forward, lens, clip }
+    let front = camera.project(eye.add(forward.mul(near)))?
+    let back = camera.project(eye.add(forward.mul(far)))?
+    if (front.z+1.0).abs() > 1.0e-7 || (back.z-1.0).abs() > 1.0e-7 { return .None }
+    .Some(move camera)
 }
 
 priv fn row(m: [f64], i: u64, p: Vec3) -> f64 {

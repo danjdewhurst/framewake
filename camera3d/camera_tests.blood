@@ -47,6 +47,7 @@ test "the yaw axis survives vertical, underside and wide orbits" {
                 let frame = lens()
                 frame.aspect = aspect
                 let .Some(c) = orbit(pivot,Orbit { yaw, pitch, distance: 8.0 },frame) else { assert false }
+                assert c.matrix_f32() is .Some(_)
                 let .Some(p) = c.project(point) else { assert false }
                 assert close(p.x,2.0*across/(aspect*depth))
                 assert close(p.y,2.0*up/depth)
@@ -135,4 +136,25 @@ test "a shifted perspective must retain both focal directions" {
     frame.lead = 0.0
     frame.rise = 0.5
     assert orbit(target,pose,frame) is .None
+}
+
+test "a requested pivot height cannot round away from a distant target" {
+    let pose = view()
+    for amount in [8.0f64,-8.0] {
+        pose.height = amount
+        assert orbit(vec(0.0,1.0e20,0.0),pose,lens()) is .None
+    }
+}
+
+test "near and far must map to distinct clip planes at the requested precision" {
+    let target = vec(8.0,0.0,0.0)
+    let frame = lens()
+    frame.far = std.f64.from_bits(0x3ff0000000000001)
+    assert orbit(target,view(),frame) is .None
+    frame.far = 1.0+1.0/67108864.0
+    let .Some(c) = orbit(target,view(),frame) else { assert false }
+    let .Some(n) = c.project(vec(1.0,0.0,0.0)) else { assert false }
+    let .Some(f) = c.project(vec(frame.far,0.0,0.0)) else { assert false }
+    assert n.z == -1.0 && (f.z-1.0).abs() < 0.0000001
+    assert c.matrix_f32() is .None
 }
