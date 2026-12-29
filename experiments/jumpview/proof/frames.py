@@ -21,6 +21,8 @@ def library(root):
     floats = [c.POINTER(c.c_float), c.c_size_t]
     lib.jump_load.argtypes = [Handle] + words
     lib.jump_load.restype = Handle
+    lib.jump_later.argtypes = [Handle]
+    lib.jump_later.restype = Handle
     lib.jump_drop.argtypes = [Handle]
     lib.jump_drop.restype = None
     lib.jump_save.argtypes = [Handle, c.POINTER(c.c_uint8), c.c_size_t]
@@ -37,7 +39,8 @@ def library(root):
         assert not lib.blood_last_trap_code(), function.__name__
         return result
 
-    for fn in (lib.jump_load, lib.jump_drop, lib.jump_save, lib.jump_texture, lib.jump_view, lib.jump_frame):
+    for fn in (lib.jump_load, lib.jump_later, lib.jump_drop, lib.jump_save,
+               lib.jump_texture, lib.jump_view, lib.jump_frame):
         fn.errcheck = checked
     return lib
 
@@ -111,11 +114,24 @@ def verify(root):
         cases.append((name, other, at, flags, camera))
         return data
 
-    for name, end in (("original", 180), ("visual", 180), ("trial", 98)):
-        raw = (root / f"{name}.pack").read_bytes()
+    packs = {name: (root / f"{name}.pack").read_bytes() for name in ("original", "visual", "trial")}
+    for name, raw in packs.items():
         handle = load(ids.get("original", 0), raw)
         assert handle and handle not in ids.values(), name
         ids[name] = handle
+    packs["later"] = packs["trial"]
+    trial = ids["trial"]
+    discarded = lib.jump_later(trial)
+    assert discarded and discarded not in ids.values()
+    lib.jump_drop(discarded)
+    later = lib.jump_later(trial)
+    assert later and later != discarded and later not in ids.values()
+    ids["later"] = later
+    assert not lib.jump_later(0) and not lib.jump_later(discarded) and not lib.jump_later(later)
+    assert not lib.jump_view(discarded, 1, row, 40)
+
+    for name, end in (("original", 180), ("visual", 180), ("trial", 98), ("later", 180)):
+        handle, raw = ids[name], packs[name]
         n = lib.jump_save(handle, saved, len(saved))
         assert bytes(saved[:n]) == (root / f"{name}.gscn").read_bytes()
         assert lib.jump_texture(handle, rgba, len(rgba))
@@ -144,6 +160,9 @@ def verify(root):
     capture("original", "trial", 180, 2, (6.28, 1.57, 0.25, 1/64))
     capture("trial", None, 98, 4, (-6.28, -1.57, 4, 64))
 
+    capture("trial", "later", 59, 5)
+    capture("later", "trial", 59, 5)
+    capture("later", "trial", 180)
     lib.jump_drop(stale)
     raw = (root / "original.pack").read_bytes()
     assert not load(original, raw[:-4])
@@ -154,14 +173,18 @@ def verify(root):
     assert not paint(stale, 0, 1) and not paint(original, stale, 1)
     assert not paint(original, original, 1) and not paint(original, 0, 1, 8)
     assert not paint(original, 0, 1, 0, (0, 0, math.nan, 1))
-    lib.jump_drop(ids["trial"])
+    lib.jump_drop(trial)
+    assert not lib.jump_later(trial)
+    n = lib.jump_save(later, saved, len(saved))
+    assert bytes(saved[:n]) == (root / "later.gscn").read_bytes()
+    lib.jump_drop(later)
     n = lib.jump_save(original, saved, len(saved))
     assert bytes(saved[:n]) == (root / "original.gscn").read_bytes()
     n = paint(original, 0, 1)
     assert matches(frame[:32 + 10*n], base)
     lib.jump_drop(original)
     (root / "frames.json").write_text(json.dumps(cases))
-    print(f"Verified native recordings, textures, 461 boundaries and {len(cases)} frames.")
+    print(f"Verified native recordings, textures, 642 boundaries and {len(cases)} frames.")
 
 
 if __name__ == "__main__":

@@ -86,6 +86,24 @@ test "a fall stops capture but retains the unused GSCN controls for a retry" {
     assert retry.marks == fall.marks && fall.frames.len() == 99
 }
 
+test "delaying the press replays the same raised deck and preserves the fall" {
+    let p = clip_pack()
+    p[4] += 9000
+    p[7] += 9000
+    let .Some(fall) = Clip.open(p) else { assert false }
+    let .Some(saved) = Clip.open(p) else { assert false }
+    let .Some(delay) = fall.later() else { assert false }
+    assert delay.pack == p && delay.launch == fall.launch && delay.deck == fall.deck
+    assert delay.marks == (Marks { contact: .Some(1), blocked: .Some(1),
+        actor: .Some(1), trace: .Some(1) })
+    assert delay.frames[1].control == 1 && delay.frames[2].control == 17
+    assert delay.frames.len() == 181 && delay.frames[58].floor == 0
+    for at in 59u64..181 { assert delay.frames[at].floor == 74 }
+    assert delay.later() is .None
+    assert fall.frames == saved.frames && fall.recording == saved.recording
+    assert fall.marks == saved.marks && fall.pack == saved.pack
+}
+
 test "first changed contact can precede first constrained movement" {
     let p = clip_pack()
     let .Some(a) = Clip.open(p) else { assert false }
