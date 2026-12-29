@@ -19,7 +19,7 @@ for (const name of ["original","visual","trial"]) {
     const pack = read(name+".pack")
     packs.set(name,pack)
     const id = flight.load(pack,ids.get("original"))
-    assert(id && ![...ids.values()].includes(id),name)
+    assert(id > 0n && id <= 0xffffffffffffffffn && ![...ids.values()].includes(id),name)
     ids.set(name,id)
 }
 packs.set("later",packs.get("trial"))
@@ -28,7 +28,7 @@ const discarded = flight.later(trial)
 assert(discarded && ![...ids.values()].includes(discarded))
 flight.drop(discarded)
 const later = flight.later(trial)
-assert(later && later !== discarded && ![...ids.values()].includes(later))
+assert(later > 0n && later <= 0xffffffffffffffffn && later !== discarded && ![...ids.values()].includes(later))
 ids.set("later",later)
 for (const bad of [0n,discarded,later]) assert.equal(flight.later(bad),0n)
 assert(!flight.read(discarded,1,row))
@@ -55,6 +55,11 @@ function checkStudies(original,stale) {
     const live = [original,trial,later]
     const info = [180,58,5], pose = [-1.25,0.5,2]
     const native = read("native.fjmp")
+    function checkLiveSave() {
+        const data = flight.saveStudy(live,info,pose)
+        assert(data instanceof Uint8Array && native.equals(data))
+    }
+    checkLiveSave()
     const damaged = Buffer.from(native)
     damaged[damaged.length-1] ^= 1
     for (const bad of [damaged,native.subarray(0,-1),new Uint8Array(2097153)])
@@ -88,7 +93,7 @@ function checkStudies(original,stale) {
     for (const count of [3,2,1])
         roundTrip(read(`cli-${count}.fjmp`),count,[59,count === 3 ? 59 : 0,0],[1.92,0.18,1.12])
     roundTrip(native,3,info,pose)
-    assert(native.equals(flight.saveStudy(live,info,pose)))
+    checkLiveSave()
 }
 
 const cases = JSON.parse(read("frames.json"))

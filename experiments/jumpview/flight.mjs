@@ -32,9 +32,11 @@ export async function createFlight(wasm) {
             if (!(data instanceof Uint8Array) || !data.length || data.length > PACK_BYTES || data.length%4)
                 return 0n
             new Uint8Array(api.memory.buffer,scratch,data.length).set(data)
-            return api.jump_load(source,scratch,data.length/4)
+            // Wasm returns i64 as signed BigInt. Keep the same u64 handles
+            // as openStudy, including handles with bit 63 set.
+            return BigInt.asUintN(64,api.jump_load(source,scratch,data.length/4))
         },
-        later(id) { return api.jump_later(id) },
+        later(id) { return BigInt.asUintN(64,api.jump_later(id)) },
         drop(id) { if (id) api.jump_drop(id) },
         saveStudy(ids,info,camera) {
             if (ids.length !== 3 || info.length !== 3 || camera.length !== 3 ||
