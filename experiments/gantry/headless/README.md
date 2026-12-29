@@ -276,8 +276,10 @@ Use new filenames to try two 18-step approaches to the same deck.
 
 ```sh
 set -C
-printf '\001\001\001\001\021' > press.bin
-for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do printf '\001'; done >> press.bin
+{
+    printf '\001\001\001\001\021'
+    for i in 1 2 3 4 5 6 7 8 9 10 11 12 13; do printf '\001'; done
+} > press.bin
 for i in 1 2 3; do printf '\001\001\001\001\001\001'; done > walk.bin
 ./yardcli --drive moved.gscn 32 press.bin > jump-end.gscn
 ./yardcli --drive moved.gscn 32 walk.bin > walk-end.gscn
