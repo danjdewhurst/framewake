@@ -1,5 +1,11 @@
 namespace sitegen
 
+test "the public guide omits local agent instructions" {
+    assert guide_file("README.md") && guide_file("docs/authoring.md")
+    assert !guide_file(".agents/skills/framewake/SKILL.md")
+    assert !guide_file("site/README.md") && !guide_file("AGENTS.md")
+}
+
 test "only stable releases with complete uploads are publishable" {
     for tag in ["v1", "v1.2", "v1..3", "1.2.3", "v1.2.3-rc.1", "v1.2.3/other", "v1.2.3.4"] {
         assert !stable(tag)
