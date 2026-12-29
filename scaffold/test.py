@@ -185,11 +185,13 @@ fi
 
         # Empty POSIX search entries select the caller's working directory.
         (self.cwd / "blood").symlink_to(compiler)
-        stale = self.cwd / "stale"
-        stale.mkdir()
-        (stale / "blood").write_text("#!/does-not-exist/framewake-test\n")
-        (stale / "blood").chmod(0o700)
-        for search in (":missing", "missing::absent", "missing:", "", "stale:.:current/.."):
+        for directory, interpreter in (("stale", "/does-not-exist/framewake-test"),
+                                       ("notdir", "/dev/null/python")):
+            script = self.cwd / directory / "blood"
+            script.parent.mkdir()
+            script.write_text(f"#!{interpreter}\n")
+            script.chmod(0o700)
+        for search in (":missing", "missing::absent", "missing:", "", "stale:notdir:.:current/.."):
             with self.subTest(search=search):
                 marker.unlink(missing_ok=True)
                 result = subprocess.run([self.builder, output], cwd=self.cwd,

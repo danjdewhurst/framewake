@@ -55,7 +55,10 @@ priv fn invoke(base: Compiler, args: [str])
                 if output.status == (.Code { code: 0 }) { return }
                 fail Problem { message: "blood ${args[0]} failed" }
             }
-            .Err(e) => if e.kind != .NotFound && e.kind != .Denied { fail e }
+            .Err(e) => match e.kind {
+                .NotFound | .NotDir | .Denied | .NotPermitted => continue
+                _ => fail e
+            }
         }
     }
     fail Problem { message: "cannot launch blood from PATH" }
