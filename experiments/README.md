@@ -1,7 +1,8 @@
 # 3D experiments
 
-Try [Gantry](gantry/README.md) to inspect a failed jump, change one
-rule and replay the same controls. The [architecture review](decision.md)
+Try [Gantry](gantry/README.md) to inspect a failed jump. Change one
+rule and replay the same controls, or [move the press by one tick](gantry/README.md#move-a-jump-press)
+with the same rule. The [architecture review](decision.md)
 explains which parts worked and what still needs testing before production.
 
 The [research programme](https://github.com/danjdewhurst/framewake/issues/72)

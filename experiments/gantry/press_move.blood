@@ -1,0 +1,77 @@
+namespace gantry
+
+// The inspector selects a boundary. The press that led to it is the
+// preceding input. Keep that edit distinct from the first changed pose.
+@derive(Copy, Eq)
+struct PressMove {
+    source: u32
+    target: u32
+}
+
+fn trial_cursor(shift: Option<PressMove>, at: u64, end: u64) -> u64 {
+    if shift is .Some(edit) { return edit.target.to_u64()+1 }
+    std.num.min(at, end)
+}
+
+fn Desk.boundary(d: Desk) -> u64 {
+    if d.scenes.len() == 0 { return d.active.actor().tick }
+    d.scenes[d.scenes.len()-1].run.actor().tick
+}
+
+priv fn neighbors(bits: [u8], end: u64, at: u64) -> u32 {
+    if at == 0 { return 0 }
+    let mask = 0u32
+    if at > 1 && can_move_press(bits, end, at-1, at-2) { mask = 1 }
+    if can_move_press(bits, end, at-1, at) { mask = mask | 2 }
+    mask
+}
+
+priv fn Desk.targets(d: Desk, at: u64) -> u32 {
+    if d.manual || d.shift is .Some(_) || d.pending is .Some(_) { return 0 }
+    if d.scenes.len() == 0 { return neighbors(d.active.history.inputs(), d.active.end(), at) }
+    let index = d.scenes.len()-1
+    neighbors(d.scenes[index].run.recipe.controls, d.scenes[index].run.end(), at)
+}
+
+/// Bits 1 and 2 name the empty earlier and later inputs in the observed
+/// interval. A candidate must still reach its target and pass every edit.
+@export("yard_jump_targets")
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn jump_targets(id: u64) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    d.targets(d.boundary())
+}
+
+// Retiming can follow a hold or a rule change. Require Keep or Discard
+// before another edit so the named press always refers to this trial.
+@export("yard_move_jump")
+pub fn move_jump(id: u64, at: u32, direction: u32) -> i32 {
+    if direction != 1 && direction != 2 { return 0 }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    if at.to_u64() != d.boundary() || d.targets(at.to_u64()) & direction == 0 { return 0 }
+    let source = at-1
+    let target = if direction == 1 { at-2 } else { at }
+    let shift = PressMove { source, target }
+    if d.scenes.len() == 0 {
+        let .Some(trial) = d.active.move_jump(source.to_u64(), target.to_u64()) else { return 0 }
+        return if d.try_run(move trial, false, .Some(shift)) { 1 } else { 0 }
+    }
+    let index = d.scenes.len()-1
+    let action = if d.trial { d.scenes[index].action } else { SceneAction.Retry }
+    let .Some(build) = d.scenes[index].run.prepare_jump(source.to_u64(), target.to_u64(), mut d.ids) else { return 0 }
+    d.queue(move build, action, .Some(shift))
+}
+
+@export("yard_trial_jump")
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn trial_jump(id: u64, mut out: [u32]) -> i32 {
+    if out.len() != 2 { return 0 }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    let .Some(edit) = d.shift else { return 0 }
+    out[0] = edit.source
+    out[1] = edit.target
+    1
+}

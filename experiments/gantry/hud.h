@@ -94,7 +94,7 @@ static void transport(Layout s, const int *v, int playing, const char *job, int 
 
 static int hud(int width, int height, const int *v, int playing, int live,
                int inspect, const char *notice, const char *job, int completed,
-               int can_hold, const uint32_t *hold) {
+               int can_hold, const uint32_t *hold, uint32_t targets, const uint32_t *moved) {
     Layout s=layout(width,height);
     used=0;
     rect(10,10,205,25,NAVY);
@@ -116,14 +116,23 @@ static int hud(int width, int height, const int *v, int playing, int live,
     label(s.w-75,19,LEMON,"CELLS %d/5",cells);
     rect(10,39,205,18,NAVY);
     label(17,45,LEMON,"GRACE %d",v[26]);
-    label(72,45,IVORY,job?"PLEASE WAIT":v[61]?"MANUAL TRIAL":"[ ] TRY A NEW RULE");
+    label(72,45,IVORY,job?"PLEASE WAIT":moved?"KEEP OR DISCARD FIRST":
+          v[61]?"MANUAL TRIAL":"[ ] TRY A NEW RULE");
     if (inspect) inspector(s.w-182,39,v,can_hold);
+    int y=61;
     if (hold) {
-        rect(10,61,205,19,NAVY);
-        label(17,67,LEMON,"DECK %02u HELD / BOUNDARY %05u",hold[1],hold[0]);
+        rect(10,y,205,19,NAVY);
+        label(17,y+6,LEMON,"DECK %02u HELD / BOUNDARY %05u",hold[1],hold[0]);
+        y+=23;
+    }
+    if (moved || targets) {
+        rect(10,y,205,19,NAVY);
+        if (moved) label(17,y+6,LEMON,"PRESS %u > %u",moved[0],moved[1]);
+        else label(17,y+6,LEMON,"PRESS %d  %s%s",v[0]-1,
+                   targets&1?"Q EARLIER  ":"",targets&2?"E LATER":"");
+        y+=23;
     }
     if (notice) {
-        int y=hold?84:61;
         rect(10,y,205,19,DARK);
         label(17,y+6,LEMON,"%s",notice);
     }

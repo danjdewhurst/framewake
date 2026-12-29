@@ -143,6 +143,8 @@ if [[ $mode == --check ]]; then
     run "$bin/yardcli" --hold-lift 12
     run "$bin/yardcli" --record-scene 12 3 > "$bin/held.gscn"
     cmp "$bin/held.gscn" samples/held.gscn
+    run "$bin/yardcli" --move-jump "$bin/fall.gtry" 36 35 > "$bin/early.gtry"
+    run "$bin/yardcli" --move-jump "$bin/held.gscn" 36 35 > "$bin/early.gscn"
     run "$bin/yardcli" --retry "$bin/held.gscn" 4 > "$bin/delivered.gscn"
     run "$bin/yardcli" --edit "$bin/delivered.gscn" 120 remove 16 > "$bin/cut.gscn"
     run "$bin/yardcli" --edit "$bin/win.gtry" 0 remove 2 > "$bin/missing.gscn"

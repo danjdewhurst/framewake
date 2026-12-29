@@ -166,6 +166,47 @@ console.log("Inspection, ghost lifetime, rollback, branch and rejected edits pas
 const held = new Uint8Array(read("held.gscn"))
 const delivered = new Uint8Array(read("delivered.gscn"))
 const cut = new Uint8Array(read("cut.gscn"))
+
+// Move the same press as the native CLI. The timing label describes
+// an active experiment, never a property inferred from a reopened file.
+for (const [file,source] of [["early.gtry",fall],["early.gscn",held]]) {
+    const shifted = new Uint8Array(read(file))
+    const desk = await createCourse(wasm)
+    function finish(status) {
+        for (let i=0;i<3 && status>1;i++) status = desk.pump(480)
+        assert.equal(status,1)
+    }
+    finish(desk.prepare(source))
+    assert.ok(desk.command(Op.seek,37))
+    const miss = desk.info.slice()
+    assert.equal(desk.jumpTargets(),3)
+    for (const bad of [0,NaN,37.5,37+2**32,"37",36]) assert.equal(desk.moveJump(bad,1),0)
+    for (const bad of [0,NaN,1.5,1+2**32,"1",3]) assert.equal(desk.moveJump(37,bad),0)
+    finish(desk.moveJump(37,1))
+    const moved = desk.trialJump()
+    assert.equal(desk.info[0],36)
+    assert.equal(desk.info[28],36)
+    assert.equal(desk.info[33],1)
+    assert.equal(desk.jumpTargets(),0)
+    assert.deepEqual(desk.save(true),source)
+    assert.deepEqual(desk.save(),shifted)
+    assert.deepEqual(moved,{source:36,target:35})
+    assert.ok(desk.command(Op.discard))
+    assert.deepEqual(desk.info,miss)
+    finish(desk.prepare(shifted))
+    assert.equal(desk.trialJump(),null)
+    assert.ok(desk.command(Op.seek,1286))
+    assert.deepEqual([...desk.info.subarray(0,3)],[1286,31,3])
+    assert.ok(desk.command(Op.seek,36))
+    finish(desk.moveJump(36,2))
+    assert.deepEqual(desk.save(),source)
+    desk.close()
+    assert.equal(desk.jumpTargets(),0)
+    assert.equal(desk.moveJump(37,1),0)
+    assert.equal(desk.trialJump(),null)
+}
+console.log("Earlier and later jump trials matched the native CLI in both formats")
+
 const player = await createCourse(wasm)
 const view = player.info
 assert.equal(player.prepare(held),2)

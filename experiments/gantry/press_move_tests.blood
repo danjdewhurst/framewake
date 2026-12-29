@@ -1,0 +1,96 @@
+namespace gantry
+
+test "only an observed neighboring input can take the selected press" {
+    let id = create()
+    let pair = [77u32; 2]
+    let .Some(r) = Run.new(3) else { assert false }
+    for mask in [17u8, 1, 17, 17] { assert r.record(mask) }
+    assert prepare(id, r.encode()) == 1 && jump_targets(id) == 0
+    assert move_jump(id, 0, 1) == 0
+    assert command(id, 1, 4) == 1 && jump_targets(id) == 0
+    assert command(id, 1, 3) == 1 && jump_targets(id) == 1
+    assert move_jump(id, 3, 2) == 0 && move_jump(id, 1, 2) == 0
+    assert command(id, 1, 2) == 1 && jump_targets(id) == 0
+    assert command(id, 1, 1) == 1 && jump_targets(id) == 2
+    for bad in [0u32, 1, 3, std.u32.MAX] { assert move_jump(id, 1, bad) == 0 }
+    assert trial_jump(id, mut pair) == 0 && pair == [77u32; 2]
+    assert move_jump(id, 1, 2) == 1 && trial_jump(id, mut pair[..1]) == 0
+    assert pair == [77u32; 2] && trial_jump(id, mut pair) == 1 && pair == [0u32, 1]
+    let tiles = [0i32; 207]
+    assert inspect_desk(id, mut tiles)[0] == 2 && command(id, 8, 0) == 1
+    assert trial_jump(id, mut pair) == 0 && jump_targets(id) == 1
+    assert command(id, 7, 0) == 1 && jump_targets(id) == 0 && move_jump(id, 2, 1) == 0
+    release(id)
+    assert jump_targets(id) == 0 && trial_jump(id, mut pair) == 0 && move_jump(id, 1, 2) == 0
+}
+
+test "moving a scripted press preserves the saved run, visible grace and discard selection" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let .Some(source) = Run.example(3) else { assert false }
+    let .Some(early) = source.move_jump(36, 35) else { assert false }
+    assert command(id, 1, 37) == 1 && jump_targets(id) == 3
+    let miss = inspect_desk(id, mut tiles)
+    assert move_jump(id, 37, 1) == 1 && jump_targets(id) == 0
+    let v = inspect_desk(id, mut tiles)
+    assert v[0] == 36 && v[28] == 36 && v[51] == 37 && v[33] == 1
+    assert v[10] == 1 && v[5] > v[12] && v[26] == 3 && v[60] == 3
+    assert move_jump(id, 36, 2) == 0 && command(id, 5, 4) == 0 && retry(id, 4) == 0
+    assert command(id, 1, 1286) == 1 && inspect_desk(id, mut tiles)[10] == 0
+    expect_saved(id, 0, early.encode())
+    expect_saved(id, 1, source.encode())
+    assert command(id, 6, 0) == 1 && inspect_desk(id, mut tiles) == miss
+    assert retry(id, 4) == 1 && move_jump(id, 37, 1) == 1
+    let .Some(revised) = early.revise(4) else { assert false }
+    expect_saved(id, 0, revised.encode())
+    assert command(id, 6, 0) == 1 && inspect_desk(id, mut tiles) == miss
+}
+
+test "a scene timing trial keeps the source until replay and the destination seek succeed" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let pair = [0u32; 2]
+    let bytes = lift_bytes(3)
+    assert prepare(id, bytes) == 2 && pump(id, 92) == 1 && command(id, 1, 37) == 1
+    let miss = inspect_desk(id, mut tiles)
+    let layout = tiles
+    assert move_jump(id, 36, 1) == 0 && move_jump(id, 37, 1) == 2
+    assert pump(id, 480) == 482 && jump_targets(id) == 0 && trial_jump(id, mut pair) == 0
+    assert retry(id, 4) == 0 && move_jump(id, 37, 1) == 0
+    assert cancel(id) == 1 && inspect_desk(id, mut tiles) == miss && tiles == layout
+    expect_saved(id, 0, bytes)
+    assert move_jump(id, 37, 1) == 2 && pump(id, 1286) == 1
+    let active = inspect_desk(id, mut tiles)
+    assert active[0] == 36 && active[24] == 1286 && active[28] == 36 && active[33] == 1
+    assert trial_jump(id, mut pair) == 1 && pair == [36u32, 35] && retry(id, 4) == 0
+    expect_saved(id, 1, bytes)
+    assert command(id, 6, 0) == 1 && inspect_desk(id, mut tiles) == miss && tiles == layout
+    assert move_jump(id, 37, 1) == 2
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { assert false }
+    d.ids.last = std.u64.MAX
+    std.hot.box_put(id, move d)
+    assert pump(id, 1286) == 0 && trial_jump(id, mut pair) == 0
+    assert inspect_desk(id, mut tiles) == miss && tiles == layout
+    expect_saved(id, 0, bytes)
+}
+
+test "a press moved after a hold preserves both labels and discards both changes" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let pair = [0u32; 2]
+    assert command(id, 1, 12) == 1
+    let before = inspect_desk(id, mut tiles)
+    assert hold(id, 12, 1) == 2 && pump(id, 92) == 1 && command(id, 1, 37) == 1
+    assert move_jump(id, 37, 1) == 2 && pump(id, 1286) == 1
+    let trial = inspect_desk(id, mut tiles)
+    assert trial[0] == 36 && trial[28] == 13 && trial[60] == 3
+    assert trial_hold(id, mut pair) == 1 && pair == [12u32, 1]
+    assert trial_jump(id, mut pair) == 1 && pair == [36u32, 35]
+    let .Some(source) = Run.example(3) else { assert false }
+    expect_saved(id, 1, source.encode())
+    assert command(id, 6, 0) == 1 && inspect_desk(id, mut tiles) == before
+    assert trial_hold(id, mut pair) == 0 && trial_jump(id, mut pair) == 0
+}

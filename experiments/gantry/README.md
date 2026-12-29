@@ -96,6 +96,37 @@ reuses the controls and any deck hold in the trial. The first-change marker
 compares simulation states, including counters, and can also identify a
 boundary reached on one side only. See [recording semantics](TAPE.md).
 
+## Move a jump press
+
+Keep grace at three ticks. Use the demo or open [the held lift](samples/held.gscn).
+On Linux press **I** to show the inspector. Press **J** in either player.
+
+1. At boundary 37 the inspector shows the rejected press from input 36.
+   Select **Earlier** or press **Q**. The trial moves that press to input
+   35 and pauses at boundary 36. The courier uses its last tick of grace.
+   All other buttons, course edits and unused inputs stay the same.
+2. Press **F** for the first change in courier state. Here it is 36.
+   **J** still points to the original miss at 37. **End** shows all five
+   cells delivered at 1,286. The original ghost stops at 91 on the demo
+   or 92 on the held lift.
+3. **Save** or **F5** writes the trial. **Discard** or **Backspace** returns
+   to the original miss. Open the saved file and seek to 36. It is now
+   the source. Select **Later** or press **E** to put the press back.
+
+[Earlier press on the held lift](samples/earlier.png) ·
+[Linux timing trial](samples/earlier-linux.png) ·
+[Try the same change in the terminal](headless/README.md#move-a-jump-press)
+
+You can move a press once in an existing grace or hold trial. The first
+change can then precede the jump. For example, a hold at 12 changes the
+courier at 13. Discard undoes the whole trial and returns to 12. Keep
+accepts all changes. Decide before making another edit.
+
+Select an actual press in a paused recording. The control needs an
+adjacent recorded input without a press. A manual branch must be kept
+or discarded first. A rejected or cancelled replay leaves the selection
+and both histories intact.
+
 ## Stop the lift in the inspector
 
 1. Start from the three-tick demo without an active trial. Pause at
