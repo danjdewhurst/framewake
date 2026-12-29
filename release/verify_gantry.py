@@ -64,7 +64,8 @@ def unpack(output, root):
                 "Invalid archive end marker or trailing data")
     require(not remaining, f"Missing members: {sorted(remaining)}")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], timeout=10).strip()
-    require(head in originals["README.md"], "README missing HEAD commit")
+    guide = Path("release/gantry.md").read_bytes() + b"\nBuilt from `" + head + b"`.\n"
+    require(originals["README.md"] == guide, "Wrong Gantry guide or source revision")
     require(originals["LICENSE"] == Path("LICENSE").read_bytes(), "Wrong project license")
     for name in ("fall.gtry", "win.gtry", "held.gscn"):
         require(originals[name] == (SAMPLES / name).read_bytes(), f"Wrong sample: {name}")
