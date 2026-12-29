@@ -6,6 +6,46 @@ graphics driver. Use `deckcli` to try a different landing surface.
 Use `yardcli` to inspect a jump, change its timing, move a deck or take
 control at a recorded boundary.
 
+## Recover the jump from a capture
+
+Suppose the only file you kept from an old run is `held.gobs`. Read
+the incoming steps and the recorded values at the missed jump. These
+commands use the capture alone.
+
+```sh
+./yardcli --trace-observations held.gobs 32 37
+./yardcli --inspect-observations held.gobs 37 |
+    grep -E '^(Trace before.grace|Trace input.jump|Courier pending|Collider 1 delta.y)='
+```
+
+By boundary 36 the courier has no grace left. Input 36 presses jump.
+At 37 the buffer has three ticks left. The lift has stopped moving.
+Remove the pipe and the `grep` line to see all recorded fields.
+
+Now recover the complete scene with the current executable. Use fresh
+output names. Keep the capture for the recorded side of each comparison.
+
+```sh
+set -C
+./yardcli --replay-observations held.gobs > recovered.gscn &&
+    ./yardcli --explain-observations held.gobs recovered.gscn &&
+    ./yardcli --retry recovered.gscn 4 > recovered-trial.gscn &&
+    ./yardcli --explain-observations held.gobs recovered-trial.gscn
+```
+
+With this build all 93 recorded boundaries match the recovered scene.
+The four-tick trial changes the rule at boundary 1 and the courier at
+33. It uses the same controls, including those left after the fall at
+92. Only the trial reaches the powered exit at 1,286. Its last 1,194
+boundaries have no recorded partner.
+
+Replay writes a GSCN even when the capture came from a GTRY. It keeps
+the recorded grace, buttons and ordered edits. A changed build can finish
+earlier or later. If an edit fails or is no longer reachable, replay
+fails. A damaged tail also blocks inspection of earlier rows. Check the
+exit status before using redirected output. The shell can create an
+empty file on failure and a write error can leave a partial file.
+
 ## Find the jump that made no difference to the landing
 
 These two recordings end on deck 2 at boundary 50. Compare the inputs,
@@ -279,8 +319,11 @@ GTRY stores the controls and grace rule. GSCN also stores ordered edits.
 Each supplied recording has a matching GOBS file with the observed
 courier state, incoming step and colliders at every reached boundary.
 Use `--observe` with the original executable before replacing it.
-Use `--explain-observations` with the new executable and a recording
-it accepts. The command prints the first changed field and both values
+Use `--trace-observations` to read the original sequence after a rebuild.
+Use `--replay-observations` to run the captured recipe with the new code.
+Keep the original capture even when the new run ends at the same tick.
+Use `--explain-observations` with that capture and the recovered scene.
+The command prints the first changed field and both values
 for each group that differs. An absent collider has the value `absent`.
 Use `--compare-observations` for the shorter report.
 The controls and ordered edits must match exactly. A
