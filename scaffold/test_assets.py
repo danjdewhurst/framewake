@@ -17,9 +17,9 @@ def run(*args, reject=False):
         if not path.is_file() or path.read_bytes() != original:
             raise AssertionError(f"{args} modified {path}")
     if reject:
-        if result.returncode <= 0 or result.stdout:
+        if result.returncode != 1 or result.stdout or not result.stderr.strip():
             raise AssertionError(f"{args} returned {result.returncode}, {len(result.stdout)} bytes")
-    elif result.returncode or not result.stdout:
+    elif result.returncode or not result.stdout or result.stderr:
         raise AssertionError(f"{args} returned {result.returncode}: {result.stderr[:500]!r}")
     return result.stdout
 
@@ -109,7 +109,8 @@ def exercise(framewake, profile, oracle, other):
         os.mkfifo(pipe)
         bad_packs.append(pipe)
         bad_assets.append(pipe)
-        # The file exists and contains a valid pack. Only its path is invalid UTF-8.
+        # A lossy conversion would read the other valid pack.
+        compare("check", fixture("invalid-\ufffd", data))
         reject("check", fixture(os.fsdecode(b"invalid-\xff"), data))
     for bad in bad_packs:
         reject("check", bad)

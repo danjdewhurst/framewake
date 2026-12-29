@@ -2,8 +2,10 @@ namespace scaffold
 
 priv fn usage() -> str {
     r#"Usage: framewake new DEST [--template firefly|windpost|minimal]
+       framewake assets PROFILE COMMAND
 Create an offline Blood project in a new directory. The default is firefly.
 Choose an unused name under an existing, trusted directory.
+Run framewake assets --help for Windpost, Tidewatch and experimental GLB packs.
 "#
 }
 
@@ -23,6 +25,17 @@ priv fn help(arg: str) -> bool {
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args_bytes()
     let command = if args.len() > 0 { args[0].to_str() ?? "" } else { "" }
+    if command == "assets" {
+        let fields: Vec<str> = []
+        for raw in args[1..] {
+            let .Ok(field) = try raw.to_str() else {
+                std.sys.Stdio.eprintln("framewake assets: expected UTF-8 arguments and file paths")
+                return 1
+            }
+            fields.push(move field)
+        }
+        return assets_cli(fields)
+    }
     let dest = if args.len() >= 2 { args[1].to_str() ?? "" } else { "" }
     let new_help = args.len() == 2 && command == "new" && (dest == "--help" || dest == "-h")
     if new_help || (args.len() == 1 && help(command)) {

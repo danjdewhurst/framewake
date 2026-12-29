@@ -1,0 +1,6 @@
+Package {
+    name: "glb"
+    entry: "glb.main"
+    deps: []
+    caps: [.Env, .Fs, .Stdio]
+}
