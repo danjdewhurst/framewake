@@ -1,3 +1,63 @@
+// Apply the catch at input 32, first as a reversible experiment and
+// then as a saved scene. Driving from 32 must still execute the edit.
+static int deck_probe(const char *prefix) {
+    int32_t shift[5], before[64], bodies[207];
+    const int32_t expected[]={32,2,-150,-50,0};
+    uint8_t original[MAX_FILE], bytes[MAX_FILE];
+    CHECK(press(I) && press(L) && v[0]==32);
+    memcpy(before,v,sizeof before);
+    memcpy(bodies,tiles,sizeof bodies);
+    int size=yard_save(yard,0,original,sizeof original);
+    CHECK(size>0 && press(P) && press(M) && playing && !form.mask && press(P));
+    CHECK(send((Event){.key={.type=KEYDOWN,.scan=W}}) && held[W]);
+    CHECK(press(M) && form.mask && form.deck==2 && capture(prefix,"deck-form"));
+    CHECK(send((Event){.mouse={.type=MOUSEDOWN,.button=1,.x=600,.y=300}}) && drag==ORBIT);
+    CHECK(send((Event){.window={.type=WINDOW,.event=FOCUS_LOST}}) && !drag && !held[W]);
+    CHECK(press(RIGHT) && form.deck==3 && press(RIGHT) && form.deck==5);
+    CHECK(press(LEFT) && press(LEFT) && form.deck==2);
+    CHECK(press(P) && press(R) && press(F9) && press(SPACE) && !playing && !jumps);
+    CHECK(send((Event){.mouse={.type=MOUSEDOWN,.button=1,.x=700,.y=630}}));
+    CHECK(!drag && v[0]==32 && press(TAB) && press(MINUS) && press(ENTER));
+    CHECK(form.mask && form.error && !building && press(KEY_1));
+    for (int i=0;i<7;i++) CHECK(press(KEY_0));
+    CHECK(press(ENTER) && form.error && !building && press(KEY_0) && press(TAB) && press(KEY_0));
+    CHECK(press(ENTER) && form.mask && form.error && !building && press(ESC) && !form.mask && !quit);
+    SDL_SetWindowSize(window,920,560);
+    CHECK(press(M) && press(DOWN) && press(MINUS) && press(KEY_1) && press(KEY_5));
+    CHECK(press(KEY_0) && press(TAB) && press(KP_MINUS) && press(KP_5) && press(KP_0));
+    CHECK(press(TAB) && press(KP_PLUS) && press(KEY_1) && press(BACKSPACE) && press(KEY_0));
+    int32_t entered[3];
+    CHECK(offsets(&form,entered) && !memcmp(entered,expected+2,sizeof entered));
+    CHECK(capture(prefix,"deck-small") && press(ENTER) && building==MOVING_DECK);
+    CHECK(update() && completed==480 && press(M) && !form.mask && press(ESC));
+    CHECK(!building && view() && !memcmp(before,v,sizeof before) && !memcmp(bodies,tiles,sizeof bodies));
+    SDL_SetWindowSize(window,1280,720);
+    CHECK(press(M) && press(ENTER) && update() && update() && update() && !building);
+    CHECK(v[27] && v[0]==32 && v[28]==50 && v[24]==1286 && v[60]==3);
+    CHECK(yard_trial_deck(yard,shift,5) && !memcmp(shift,expected,sizeof shift));
+    CHECK(press(F) && v[0]==50 && v[15]==2 && capture(prefix,"deck-trial"));
+    CHECK(press(M) && !form.mask && press(RBRACKET) && update() && update() && update());
+    CHECK(v[26]==4 && press(J) && v[0]==37 && press(KEY_Q) && building==MOVING_JUMP);
+    CHECK(update() && update() && update() && !building && v[26]==4);
+    CHECK(yard_trial_deck(yard,shift,5) && !memcmp(shift,expected,sizeof shift));
+    CHECK(press(BACKSPACE) && !memcmp(before,v,sizeof before) && !memcmp(bodies,tiles,sizeof bodies));
+    CHECK(yard_save(yard,0,bytes,sizeof bytes)==size && !memcmp(bytes,original,size));
+    CHECK(press(M) && press(ENTER) && update() && update() && update() && press(K));
+    CHECK(!v[27] && v[62] && !yard_trial_deck(yard,shift,5));
+    int n=yard_save(yard,0,bytes,sizeof bytes);
+    CHECK(n>0 && press(G) && replacement(OPENING,yard_prepare(yard,bytes,n)));
+    CHECK(update() && update() && update() && !building && v[62] && change(SEEK,32));
+    CHECK(press(C) && live && send((Event){.key={.type=KEYDOWN,.scan=W}}));
+    for (int at=32;at<50;at++) {
+        if (at==36) CHECK(press(SPACE));
+        CHECK(step() && v[0]==at+1 && v[31]==(at==36?17:1));
+    }
+    CHECK(send((Event){.key={.type=KEYUP,.scan=W}}) && v[15]==2);
+    CHECK(press(BACKSPACE) && v[0]==32 && press(G) && press(I) && !inspect);
+    puts("Deck form, staged catch, grace, timing, discard, keep, reopen and drive passed");
+    return 1;
+}
+
 // Start on the unedited demo. The short hold can finish in one update,
 // so cancel once before pumping and once during the longer grace retry.
 static int hold_probe(const char *prefix, uint8_t *recorded) {
@@ -82,6 +142,7 @@ static int drive_probe(const char *prefix, const uint8_t *original, int size) {
 // paths so a synchronous rebuild or a second pump in one frame fails here.
 static int scene_probe(const char *prefix) {
     uint8_t recorded[MAX_FILE], imported[MAX_FILE];
+    CHECK(deck_probe(prefix));
     int size=hold_probe(prefix,recorded);
     CHECK(size>0);
     CHECK(open_path && save_path && destination()==save_path);
@@ -123,7 +184,7 @@ static int scene_probe(const char *prefix) {
     CHECK(press(RBRACKET) && update() && update() && update() && press(K));
     CHECK(!v[27] && v[0]==37 && v[26]==4 && press(F5) && open_path==save_path);
     CHECK(!save(save_path) && press(R) && !v[62] && press(SPACE) && jumps==1);
-    CHECK(press(P) && press(H) && !building && live && jumps==1 && press(P));
+    CHECK(press(P) && press(M) && !form.mask && press(H) && !building && live && jumps==1 && press(P));
     debt=600;
     open_path="";
     int budget=8;

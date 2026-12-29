@@ -62,7 +62,33 @@ static int mark(Layout s, int at, int end) {
     return s.left + (end ? ((int64_t)(s.right-s.left)*at+end/2)/end : 0);
 }
 
-static void transport(Layout s, const int *v, int playing, const char *job, int completed) {
+static void move_panel(const DeckForm *form, int at) {
+    rect(10,39,205,137,NAVY);
+    rect(10,39,2,137,LEMON);
+    label(19,46,LEMON,"MOVE DECK");
+    label(141,46,SOFT,"INPUT %05d",at);
+    rect(19,58,187,1,LINE);
+    for (int i=0;i<4;i++) {
+        int y=64+i*17, selected=i==form->field;
+        U ink=selected?DARK:IVORY;
+        rect(19,y,187,15,selected?LEMON:LINE);
+        if (!i) {
+            label(24,y+4,ink,"FIXED DECK");
+            label(165,y+4,ink,"< %02d >",form->deck);
+        } else {
+            label(24,y+4,ink,"%c OFFSET",'X'+i-1);
+            label(123,y+4,ink,"%9s CM",form->cm[i-1]);
+            if (selected && form->typing) rect(177,y+3,1,9,DARK);
+        }
+    }
+    label(19,138,form->error?CORAL:TEAL,"%s",form->error?form->error:
+          form->field?"+/- AND DIGITS   BKSP ERASE":"LEFT / RIGHT   CHANGE DECK");
+    rect(19,152,187,1,LINE);
+    label(19,160,IVORY,"ENTER APPLY");
+    label(147,160,SOFT,"ESC CANCEL");
+}
+
+static void transport(Layout s, const int *v, int playing, const char *job, int completed, int editing) {
     int y=s.base, end=v[24], at=mark(s,v[0],end);
     rect(0,y,s.w,s.h-y+1,DARK);
     rect(0,y,s.w,1,TEAL);
@@ -81,6 +107,11 @@ static void transport(Layout s, const int *v, int playing, const char *job, int 
     if (v[28]>=0 && v[28]<=end) rect(mark(s,v[28],end)-1,y+5,3,5,LEMON);
     rect(at-2,y+6,5,11,IVORY);
     rect(at-1,y+7,3,9,LEMON);
+    if (editing) {
+        label(18,y+24,TEAL,"TAB OR UP/DOWN   SELECT FIELD");
+        label(18,y+36,IVORY,"OFFSETS IN WHOLE CENTIMETRES   Y IS UP");
+        return;
+    }
     if (job) {
         label(18,y+24,LEMON,"%s / %05d CONTROLS REPLAYED",job,completed);
         label(18,y+36,IVORY,"ESC CANCEL   SHOWING PREVIOUS SELECTION");
@@ -93,7 +124,8 @@ static void transport(Layout s, const int *v, int playing, const char *job, int 
 
 static int hud(int width, int height, const int *v, int playing, int live,
                int inspect, const char *notice, const char *job, int completed,
-               int can_hold, const uint32_t *hold, uint32_t targets, const uint32_t *moved) {
+               int can_hold, const uint32_t *hold, uint32_t targets, const uint32_t *moved,
+               int can_move, const DeckForm *form, const int32_t *shift) {
     Layout s=layout(width,height);
     used=0;
     rect(10,10,205,25,NAVY);
@@ -113,39 +145,56 @@ static int hud(int width, int height, const int *v, int playing, int live,
         if (on) { rect(x+2,20,5,7,LEMON); cells++; }
     }
     label(s.w-75,19,LEMON,"CELLS %d/5",cells);
-    rect(10,39,205,18,NAVY);
-    label(17,45,LEMON,"GRACE %d",v[26]);
-    label(72,45,IVORY,job?"PLEASE WAIT":moved?"KEEP OR DISCARD FIRST":
-          v[61]?"MANUAL TRIAL":"[ ] TRY A NEW RULE");
-    if (inspect) inspector(s.w-182,39,v,can_hold);
-    int y=61;
-    if (hold) {
-        rect(10,y,205,19,NAVY);
-        label(17,y+6,LEMON,"DECK %02u HELD / BOUNDARY %05u",hold[1],hold[0]);
-        y+=23;
-    }
-    if (moved || targets) {
-        rect(10,y,205,19,NAVY);
-        if (moved) label(17,y+6,LEMON,"PRESS %u > %u",moved[0],moved[1]);
-        else label(17,y+6,LEMON,"PRESS %d  %s%s",v[0]-1,
-                   targets&1?"Q EARLIER  ":"",targets&2?"E LATER":"");
-        y+=23;
-    }
-    if (notice) {
-        rect(10,y,205,19,DARK);
-        label(17,y+6,LEMON,"%s",notice);
+    if (inspect) inspector(s.w-182,39,v,can_hold && !form->mask);
+    if (form->mask) {
+        move_panel(form,v[0]);
+    } else {
+        rect(10,39,205,18,NAVY);
+        label(17,45,LEMON,"GRACE %d",v[26]);
+        label(72,45,IVORY,job?"PLEASE WAIT":moved?"KEEP OR DISCARD FIRST":
+              v[61]?"MANUAL TRIAL":"[ ] TRY A NEW RULE");
+        int y=61;
+        if (shift) {
+            rect(10,y,205,32,NAVY);
+            label(17,y+6,LEMON,"DECK %02d MOVED / INPUT %05d",shift[1],shift[0]);
+            label(17,y+18,IVORY,"X%+d Y%+d Z%+d CM",shift[2],shift[3],shift[4]);
+            y+=36;
+        } else if (can_move) {
+            rect(10,y,205,19,NAVY);
+            rect(17,y+4,11,11,LEMON);
+            label(20,y+6,DARK,"M");
+            label(35,y+6,IVORY,"MOVE DECK");
+            label(141,y+6,SOFT,"INPUT %05d",v[0]);
+            y+=23;
+        }
+        if (hold) {
+            rect(10,y,205,19,NAVY);
+            label(17,y+6,LEMON,"DECK %02u HELD / BOUNDARY %05u",hold[1],hold[0]);
+            y+=23;
+        }
+        if (moved || targets) {
+            rect(10,y,205,19,NAVY);
+            if (moved) label(17,y+6,LEMON,"PRESS %u > %u",moved[0],moved[1]);
+            else label(17,y+6,LEMON,"PRESS %d  %s%s",v[0]-1,
+                       targets&1?"Q EARLIER  ":"",targets&2?"E LATER":"");
+            y+=23;
+        }
+        if (notice) {
+            rect(10,y,205,19,DARK);
+            label(17,y+6,LEMON,"%s",notice);
+        }
     }
     if (v[62]) {
         int y=s.base-(v[61]?50:28);
         rect(10,y,145,18,NAVY);
         label(17,y+6,TEAL,"GSCN SCENE / %02d BODIES",v[63]);
     }
-    if (!job && (!v[62] || v[61])) {
+    if (!form->mask && !job && (!v[62] || v[61])) {
         rect(10,s.base-28,s.w>=560?218:176,18,NAVY);
         label(17,s.base-22,IVORY,s.w>=560?"WASD MOVE   SHIFT RUN   SPACE JUMP":
           "WASD  SHIFT RUN  SPACE JUMP");
     }
-    transport(s,v,playing,job,completed);
+    transport(s,v,playing,job,completed,form->mask!=0);
     if (!job && s.w>=560) {
         rect(s.w-99,s.base+23,1,21,LINE);
         label(s.w-85,s.base+24,SOFT,"DRAG ORBIT");

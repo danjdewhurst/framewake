@@ -4,8 +4,10 @@
 #include "yard.h"
 #include "art.h"
 #include "shaders.h"
-#include "hud.h"
 #include <stdlib.h>
+#include <string.h>
+#include "deck_form.h"
+#include "hud.h"
 #include <time.h>
 #include <fcntl.h>
 #include <math.h>
@@ -21,7 +23,8 @@ static int width,height;
 static SceneGL scene;
 static float camera[4], frame[655392];
 static int playing, live, inspect, jumps, drag;
-enum { STARTUP=1, OPENING, RETRYING, HOLDING, MOVING_JUMP };
+enum { STARTUP=1, OPENING, RETRYING, HOLDING, MOVING_JUMP, MOVING_DECK };
+static DeckForm form;
 static int building, completed;
 static uint8_t held[230];
 static uint64_t last, debt;
@@ -70,13 +73,18 @@ static int draw(int count) {
     if (SDL_GetTicks64()>=expires) notice=NULL;
     const char *job=!building?NULL:building==HOLDING?"HOLDING DECK":
                     building==MOVING_JUMP?"MOVING PRESS":
+                    building==MOVING_DECK?"MOVING DECK":
                     building==RETRYING?"TRYING RULE":"OPENING SCENE";
     int can_hold=inspect && !playing && !building && !v[27] && yard_moving_support(yard);
     uint32_t hold[2], moved[2];
     int held_trial=v[27] && v[62] && yard_trial_hold(yard,hold,2);
     int moved_trial=v[27] && yard_trial_jump(yard,moved,2);
+    int32_t shift[5];
+    int shifted=v[27] && yard_trial_deck(yard,shift,5);
+    int can_move=inspect && !playing && !live && !building && !v[27] && yard_fixed_decks(yard);
     return hud(width,height,v,playing,live,inspect,notice,job,completed,can_hold,
-               held_trial?hold:NULL,jump_targets(),moved_trial?moved:NULL);
+               held_trial?hold:NULL,jump_targets(),moved_trial?moved:NULL,
+               can_move,&form,shifted?shift:NULL);
 }
 
 static void tell(const char *message) {
@@ -131,6 +139,7 @@ static int replacement(int kind, int status) {
             return 0;
         }
         tell(kind==OPENING?"OPEN FAILED / RUN UNCHANGED":
+             kind==MOVING_DECK?"DECK REFUSED / RUN UNCHANGED":
              kind==MOVING_JUMP?"MOVE FAILED / RUN UNCHANGED":
              kind==HOLDING?"HOLD FAILED / RUN UNCHANGED":"RETRY FAILED / RUN UNCHANGED");
         return 1;
@@ -181,11 +190,29 @@ static int toggle(void) {
     return 1;
 }
 
+static int form_key(int k) {
+    if (k==ESC) {
+        form.mask=0;
+        drag=0;
+    } else if (k==ENTER || k==KP_ENTER) {
+        int32_t cm[3];
+        if (!offsets(&form,cm)) return 1;
+        int status=yard_shift_deck(yard,v[0],form.deck,cm[0],cm[1],cm[2]);
+        if (!status) {
+            form.error="DECK REFUSED / TRY NEW OFFSET";
+            return 1;
+        }
+        form.mask=0;
+        return replacement(MOVING_DECK,status);
+    } else edit_field(&form,k);
+    return 1;
+}
+
 static int key(int k) {
     uint32_t moved[2];
     int timing=k==KEY_Q || k==KEY_E;
     int rule=k==LBRACKET || k==RBRACKET;
-    if (v[27] && (k==C || k==R || k==G || k==H || k==F9 ||
+    if (v[27] && (k==C || k==R || k==G || k==H || k==M || k==F9 ||
         ((timing || rule) && (v[61] || yard_trial_jump(yard,moved,2))))) {
         tell("KEEP OR DISCARD TRIAL FIRST");
         return 1;
@@ -220,6 +247,19 @@ static int key(int k) {
         else return replacement(MOVING_JUMP,yard_move_jump(yard,v[0],direction));
         break;
     }
+    case M:
+        if (live) tell("END RECORDING FIRST");
+        else if (playing) tell("PAUSE TO MOVE A DECK");
+        else {
+            form=deck_form(yard_fixed_decks(yard));
+            if (!form.mask) tell("NO FIXED DECK AT THIS INPUT");
+            else {
+                inspect=1;
+                drag=0;
+                notice=NULL;
+            }
+        }
+        break;
     case H: {
         if (playing) { tell("PAUSE TO HOLD A DECK"); break; }
         uint32_t deck=yard_moving_support(yard);
@@ -309,7 +349,7 @@ static int pointer(Event e) {
     if (e.type==MOUSEDOWN) {
         int y=hud_unit(e.mouse.y,h,height,s.scale);
         if (y>=s.base) {
-            if (y>=s.base+22) return 1;
+            if (form.mask || y>=s.base+22) return 1;
             if (x>=16 && x<32) return toggle();
             if (x<s.left-6 || x>s.right+6) return 1;
             drag=SCRUB;
@@ -335,8 +375,9 @@ static int dispatch(Event e) {
         memset(held,0,sizeof held);
         playing=drag=0;
     }
+    if (e.type==KEYUP && (unsigned)e.key.scan<sizeof held) held[e.key.scan]=0;
+    if (form.mask && down) return e.key.repeat ? 1 : form_key(e.key.scan);
     if (building) {
-        if (e.type==KEYUP && (unsigned)e.key.scan<sizeof held) held[e.key.scan]=0;
         if (down && e.key.scan==ESC && !e.key.repeat) {
             if (!yard_cancel(yard)) return 0;
             tell(building==HOLDING?"HOLD CANCELLED / RUN UNCHANGED":"CANCELLED / RUN UNCHANGED");
@@ -344,11 +385,11 @@ static int dispatch(Event e) {
         }
         return 1;
     }
-    if (down || e.type==KEYUP) {
+    if (down) {
         int k=e.key.scan;
-        if (k==ESC && down && !e.key.repeat) quit=1;
-        if ((unsigned)k<sizeof held) held[k]=down;
-        if (down && (!e.key.repeat || k==LEFT || k==RIGHT)) return key(k);
+        if (k==ESC && !e.key.repeat) quit=1;
+        if ((unsigned)k<sizeof held) held[k]=1;
+        if (!e.key.repeat || k==LEFT || k==RIGHT) return key(k);
     }
     if (e.type>=MOTION && e.type<=WHEEL) return pointer(e);
     return 1;
