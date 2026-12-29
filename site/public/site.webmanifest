@@ -1,7 +1,7 @@
 {
   "name": "Framewake",
   "short_name": "Framewake",
-  "description": "A 2D game engine in Blood. Replay a jump, change the rules and compare both runs.",
+  "description": "A game engine in Blood. Rewind gameplay, try a different move and keep the original run.",
   "lang": "en",
   "start_url": "/",
   "scope": "/",

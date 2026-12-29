@@ -1,12 +1,14 @@
 namespace sitegen
 
+priv const INTRO: str = "A game engine in Blood. Rewind gameplay, try a different move and keep the original run."
+
 priv fn page(mut site: redweft.StaticSite, tag: str, path: str, title: str, content: html.Html)
     fails { redweft.Diagnostic } {
     let origin = "https://framewake.ddewhurst.com"
     let image_alt = "Framewake, a game engine in Blood. A drone approaches in Blood Rush, an experimental 3D game."
     let label = if path == "/" { "Framewake · $title" } else { "$title · Framewake" }
     let description = match path {
-        "/" => "A 2D game engine in Blood. Replay a jump, change the rules and compare both runs.",
+        "/" => INTRO,
         "/releases/" => "Download Framewake $tag and read the release notes.",
         _ => "$title — Framewake $tag documentation and examples.",
     }
@@ -59,10 +61,13 @@ priv fn page(mut site: redweft.StaticSite, tag: str, path: str, title: str, cont
 priv fn home(tag: str) -> html.Html {
     let studio = download(tag, "framewake.html")
     html"""
-    <section class="hero"><h1>Framewake</h1>
-    <p>A 2D game engine in Blood. Replay a jump, change the rules and compare both runs.</p>
+    <section class="hero"><div><h1>Framewake</h1>
+    <p>$INTRO</p>
     <div class="buttons"><a href="/docs/#quick-start">Get started →</a>
-    <a href="$studio">↓ Studio $tag</a></div></section>
+    <a href="$studio">↓ 2D Studio $tag</a></div></div>
+    <a class="showcase" href="$REPO/tree/main/experiments/bloodrush#play-offline">
+    <img src="/blood-rush.png" alt="A drone closes in on the player in a sunlit foundry.">
+    Blood Rush · Experimental 3D shooter ↗</a></section>
     <section id="examples"><h2>Examples</h2><div class="games">
     <a href="/docs/#repair-a-route-in-windpost"><span><img src="/docs/windpost-web.png" alt=""></span>Windpost ↗</a>
     <a href="/docs/#retry-a-flight-in-firefly"><span><img src="/docs/firefly-web.png" alt=""></span>Firefly ↗</a>

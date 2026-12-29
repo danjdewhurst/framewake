@@ -75,7 +75,8 @@ priv fn build(release: Release)
     collect_files("public", "", mut assets)?
     for path in assets.items_view() { site.asset(path, std.sys.Fs.read("public$path")?)? }
     for name in ["style.css", "wake.svg", "cube.svg"] { site.asset("/$name", std.sys.Fs.read(name)?)? }
-    page(mut site, tag, "/", "2D game engine in Blood", home(tag))?
+    site.asset("/blood-rush.png", std.sys.Fs.read("../.github/blood-rush.png")?)?
+    page(mut site, tag, "/", "Game engine in Blood", home(tag))?
     page(mut site, tag, "/404.html", "Page not found", html"""
     <article class="release"><h1>Page not found</h1>
     <p><a href="/docs/">Browse the documentation for $tag</a></p></article>
