@@ -17,7 +17,8 @@ static int pair_probe(const char *prefix, const char *reject) {
     for (int i=0;i<12;i++) printf("%s%d",i?" ":"REPORT ",pair.report[i]);
     putchar('\n');
     for (int i=0;i<3;i++) printf("FIELD %s\n",pair.detail[i]);
-    CHECK(press(F5) && press(F6));
+    CHECK(press(F5) && notice && !strcmp(notice,"SAVED B VISIBLE"));
+    CHECK(press(F6) && notice && !strcmp(notice,"SAVED A ORIGINAL"));
     CHECK(press(F5) && notice && strstr(notice,"FAILED"));
     CHECK(press(F6) && notice && strstr(notice,"FAILED"));
     CHECK(press(I) && !inspect && press(F) && inspect && pair.selected==1);
