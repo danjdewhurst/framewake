@@ -24,11 +24,11 @@ def native(path):
     f.argtypes = [ct.c_void_p, ct.c_size_t] * 5
     f.restype = ct.c_uint32
     out = ct.create_string_buffer(CAPACITY)
-    report, cost = (ct.c_uint32 * 15)(), (ct.c_uint64 * 6)()
+    report, cost = (ct.c_uint32 * 27)(), (ct.c_uint64 * 6)()
 
     def run(data, prior=b""):
         start = perf_counter_ns()
-        n = f(data, len(data), prior, len(prior), out, CAPACITY, report, 15, cost, 6)
+        n = f(data, len(data), prior, len(prior), out, CAPACITY, report, 27, cost, 6)
         elapsed = (perf_counter_ns() - start) / 1e6
         if lib.blood_last_trap_code() or n > CAPACITY:
             raise RuntimeError("native observation failure")
@@ -45,7 +45,7 @@ CHROME = """({binary, capacity}) => {
     const data = api.blood_alloc(68800, 16) >>> 0
     const prior = api.blood_alloc(capacity, 16) >>> 0
     const out = api.blood_alloc(capacity, 16) >>> 0
-    const report = api.blood_alloc(60, 16) >>> 0
+    const report = api.blood_alloc(108, 16) >>> 0
     const cost = api.blood_alloc(48, 16) >>> 0
     if (!data || !prior || !out || !report || !cost) throw Error("scratch reservation")
     window.capture = ([input, original]) => {
@@ -54,11 +54,11 @@ CHROME = """({binary, capacity}) => {
         new Uint8Array(api.memory.buffer, prior, capacity).set(b)
         const start = performance.now()
         const n = api.yard_scene_observations(data, a.length, prior, b.length, out, capacity,
-                                             report, 15, cost, 6) >>> 0
+                                             report, 27, cost, 6) >>> 0
         const elapsed = performance.now() - start
         if (n > capacity) throw Error("Wasm observation failure")
         return [new Uint8Array(api.memory.buffer, out, n).toBase64(),
-                Array.from(new Uint32Array(api.memory.buffer, report, 15)),
+                Array.from(new Uint32Array(api.memory.buffer, report, 27)),
                 Array.from(new BigUint64Array(api.memory.buffer, cost, 6), Number), elapsed]
     }
 }"""
@@ -79,7 +79,7 @@ def chrome(path, page):
 
 
 def check(cli, tmp, linux, web):
-    matched = [1286] + [0] * 14
+    matched = [1286] + [0] * 26
     trial = subprocess.check_output([cli, "--record-scene", "12", "4"], timeout=15)
     held = subprocess.check_output([cli, "--record-scene", "12", "3"], timeout=15)
     source = tmp / "trial.gscn"
@@ -92,10 +92,15 @@ def check(cli, tmp, linux, web):
     copy, equal, *_ = web(trial, original)
     assert copy == expected and equal == matched
     recorded, equal, *_ = web(held)
-    assert equal == [92] + [0] * 14
+    assert equal == [92] + [0] * 26
     for run in (linux, web):
         data, report, *_ = run(trial, recorded)
-        assert data == expected and report == [92, 0, 1194, 33, 92, 60, 1, 1, 92, 92, 1, 0, 0, 0, 0]
+        assert data == expected and report == [
+            92, 0, 1194, 33, 92, 60, 1, 1, 92, 92, 1, 0, 0, 0, 0,
+            12, 3, 3, 4, 68, 3, 3, 4, 0, 0, 0, 0,
+        ], report
+        # Reusing the same memory for a match must clear earlier detail.
+        assert run(trial, original)[1] == matched
         assert not run(held, original[:-1])[0]
     # The long fixture replaces the same live shuttle 256 times.
     reference = b""
@@ -105,7 +110,7 @@ def check(cli, tmp, linux, web):
             data, report, cost, ms = run(b"", reference)
             assert data[:4] == b"GOBS" and unpack_from("<I", data, 12)[0] == 36000
             assert unpack_from("<I", data, 16 + 24)[0] == 512
-            assert report == [36000] + [0] * 14
+            assert report == [36000] + [0] * 26
             assert cost[2] == cost[5] == 0, cost
             if not reference:
                 reference = data
@@ -115,7 +120,7 @@ def check(cli, tmp, linux, web):
         print(label, "36001 boundaries, bytes", len(reference), "capture/compare allocs, bytes, copies",
               cost, "median import + capture + compare + copy ms", round(median(times), 2))
     regenerated, report, *_ = linux(b"", data)
-    assert regenerated == reference and report == [36000] + [0] * 14
+    assert regenerated == reference and report == [36000] + [0] * 26
 
 
 if __name__ == "__main__":

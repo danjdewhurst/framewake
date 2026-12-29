@@ -125,7 +125,9 @@ content. None preserves an old build's observations. Version inputs,
 rules, initial state and collision content. Keep selection, inspection camera and platform resources out of
 saved state. Gantry's separate [GOBS file](gantry/OBSERVATIONS.md) retains
 each reached boundary. A later compatible build can compare the original
-observations with its own run on the same inputs and edits. A checksum
+observations with its own run on the same inputs and edits. It can
+[name the first changed field](gantry/OBSERVATIONS.md#read-the-first-change)
+and show both values for each group. A checksum
 cannot establish which rules executed.
 
 - **Reject solver callbacks as jump authority.** In the

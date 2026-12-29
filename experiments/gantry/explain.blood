@@ -1,0 +1,87 @@
+namespace gantry
+
+/// A missing value means that the collider did not exist in that run.
+/// For a presence change the other side has value 1, even for ID u32.MAX.
+@derive(Copy, Eq)
+pub struct ObservationChange {
+    pub boundary: u64
+    pub field: ObservationField
+    pub collider: Option<u32> = .None
+    pub recorded: Option<i64>
+    pub current: Option<i64>
+}
+
+@derive(Eq)
+pub struct ObservationChanges {
+    pub courier: Option<ObservationChange> = .None
+    pub trace: Option<ObservationChange> = .None
+    pub collider: Option<ObservationChange> = .None
+}
+
+pub struct ObservationExplanation {
+    pub report: EvidenceReport
+    pub first: ObservationChanges
+}
+
+/// Read historical values from the capture. Only the right side runs
+/// current code. A failure anywhere in the capture discards every result.
+pub fn SceneRun.explain_observations(r: SceneRun, bytes: [u8], mut ids: SceneIds) ->
+    Option<ObservationExplanation> {
+    let first = ObservationChanges {}
+    let report = historical_report(r, bytes, mut ids, mut first)?
+    .Some(ObservationExplanation { report: move report, first: move first })
+}
+
+// Resolve ties in storage order. The collider group uses the lowest
+// differing collision ID before considering the offset within that body.
+priv fn mismatch(left: [u32], right: [u32]) -> u64 {
+    for i in 0u64..left.len() {
+        if left[i] != right[i] { return i }
+    }
+    assert false
+}
+
+priv fn observed_change(t: u64, field: ObservationField, left: u32, right: u32) -> ObservationChange {
+    ObservationChange {
+        boundary: t, field, recorded: .Some(field.value(left)), current: .Some(field.value(right))
+    }
+}
+
+priv fn body_change(t: u64, id: u32, a: [u32], b: [u32]) -> ObservationChange {
+    // All lower IDs matched. Both streams therefore reach this ID at
+    // the same index, unless one stream skips it or has already ended.
+    for k in 0u64..32 {
+        let i = COLLIDER_START + k*COLLIDER_WORDS
+        if a[i] != id && b[i] != id { continue }
+        if a[i] != b[i] {
+            return ObservationChange {
+                boundary: t, field: .Collider(0), collider: .Some(id)
+                recorded: if a[i] == id { .Some(1) } else { .None }
+                current: if b[i] == id { .Some(1) } else { .None }
+            }
+        }
+        let j = mismatch(a[i..i+COLLIDER_WORDS], b[i..i+COLLIDER_WORDS])
+        let change = observed_change(t, .Collider(j.to_u32()), a[i+j], b[i+j])
+        change.collider = .Some(id)
+        return change
+    }
+    assert false
+}
+
+// Resolve a detailed field at most once per group, even in a long run
+// with a change on every boundary. Never retain a view of the scratch rows.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn note_changes(mut first: ObservationChanges, t: u64, a: [u32], b: [u32],
+                     courier: bool, trace: bool, collider: Option<u32>) {
+    if courier && first.courier is .None {
+        let i = mismatch(a[..18], b[..18])
+        first.courier = .Some(observed_change(t, .Courier(i.to_u32()), a[i], b[i]))
+    }
+    if trace && first.trace is .None {
+        let i = mismatch(a[18..COLLIDER_START], b[18..COLLIDER_START])
+        first.trace = .Some(observed_change(t, .Trace(i.to_u32()), a[18+i], b[18+i]))
+    }
+    if first.collider is .None && collider is .Some(id) {
+        first.collider = .Some(body_change(t, id, a, b))
+    }
+}

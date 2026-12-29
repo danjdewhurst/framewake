@@ -77,11 +77,15 @@ fresh paths for both recordings and the observation file.
 ```sh
 ./yardcli --observe held.gscn > held.gobs
 ./yardcli --compare-observations held.gobs delivered.gscn
+./yardcli --explain-observations held.gobs delivered.gscn
 ```
 
 The comparison checks every shared boundary against the stored courier,
 incoming step and colliders. It requires identical controls and ordered
-edits. The old and new grace rules may differ.
+edits. The old and new grace rules may differ. The last command adds the
+first changed field and its two values for each group with a difference.
+Here the trace shows a change in `rules.grace` at boundary 1. The courier
+first shows the extra tick in `grace` at 33.
 [Historical observations](../OBSERVATIONS.md) explains revision checks,
 failure behaviour and the difference from `--compare`.
 

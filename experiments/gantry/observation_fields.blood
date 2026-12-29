@@ -1,0 +1,76 @@
+namespace gantry
+
+/// Local word offsets in a GOBS v1 row. Trace includes the incoming flag.
+/// Collider IDs identify records, so offset zero reports presence instead.
+@derive(Copy, Eq)
+pub enum ObservationField { Courier(u32), Trace(u32), Collider(u32) }
+
+pub fn ObservationField.name(field: ObservationField) -> str {
+    match field {
+        .Courier(i) => match i {
+            0 => "bounds.lo.x", 1 => "bounds.lo.y", 2 => "bounds.lo.z",
+            3 => "bounds.hi.x", 4 => "bounds.hi.y", 5 => "bounds.hi.z",
+            6 => "velocity.x", 7 => "velocity.y", 8 => "velocity.z",
+            9 => "carry.x", 10 => "carry.y", 11 => "carry.z",
+            12 => "grace", 13 => "pending",
+            14 => "tick.low", 15 => "tick.high",
+            16 => "cells", 17 => "status",
+            _ => "unknown"
+        },
+        .Trace(i) => match i {
+            0 => "incoming",
+            1 => "before.bounds.lo.x", 2 => "before.bounds.lo.y", 3 => "before.bounds.lo.z",
+            4 => "before.bounds.hi.x", 5 => "before.bounds.hi.y", 6 => "before.bounds.hi.z",
+            7 => "before.velocity.x", 8 => "before.velocity.y", 9 => "before.velocity.z",
+            10 => "before.carry.x", 11 => "before.carry.y", 12 => "before.carry.z",
+            13 => "before.grace", 14 => "before.pending",
+            15 => "input.x", 16 => "input.z", 17 => "input.jump",
+            18 => "support.id",
+            19 => "support.delta.x", 20 => "support.delta.y", 21 => "support.delta.z",
+            22 => "eligible", 23 => "jump",
+            24 => "acceleration.x", 25 => "acceleration.y", 26 => "acceleration.z",
+            27 => "requested.x", 28 => "requested.y", 29 => "requested.z",
+            30 => "motion.bounds.lo.x", 31 => "motion.bounds.lo.y", 32 => "motion.bounds.lo.z",
+            33 => "motion.bounds.hi.x", 34 => "motion.bounds.hi.y", 35 => "motion.bounds.hi.z",
+            36 => "motion.resolved.x", 37 => "motion.resolved.y", 38 => "motion.resolved.z",
+            39 => "motion.x.low", 40 => "motion.x.high",
+            41 => "motion.y.low", 42 => "motion.y.high",
+            43 => "motion.z.low", 44 => "motion.z.high",
+            45 => "motion.triggers[0]", 46 => "motion.triggers[1]",
+            47 => "motion.triggers[2]", 48 => "motion.triggers[3]",
+            49 => "walked_off",
+            50 => "next.bounds.lo.x", 51 => "next.bounds.lo.y", 52 => "next.bounds.lo.z",
+            53 => "next.bounds.hi.x", 54 => "next.bounds.hi.y", 55 => "next.bounds.hi.z",
+            56 => "next.velocity.x", 57 => "next.velocity.y", 58 => "next.velocity.z",
+            59 => "next.carry.x", 60 => "next.carry.y", 61 => "next.carry.z",
+            62 => "next.grace", 63 => "next.pending",
+            64 => "rules.speed", 65 => "rules.acceleration",
+            66 => "rules.jump_speed", 67 => "rules.gravity",
+            68 => "rules.grace", 69 => "rules.buffer",
+            70 => "rules.filter.layer", 71 => "rules.filter.mask",
+            _ => "unknown"
+        },
+        .Collider(i) => match i {
+            0 => "present", 1 => "kind", 2 => "index", 3 => "trigger",
+            4 => "filter.layer", 5 => "filter.mask",
+            6 => "bounds.lo.x", 7 => "bounds.lo.y", 8 => "bounds.lo.z",
+            9 => "bounds.hi.x", 10 => "bounds.hi.y", 11 => "bounds.hi.z",
+            12 => "delta.x", 13 => "delta.y", 14 => "delta.z",
+            15 => "shuttle",
+            _ => "unknown"
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn ObservationField.value(field: ObservationField, bits: u32) -> i64 {
+    // Only vectors, input axes and the four physical rule parameters are i32.
+    let signed = match field {
+        .Courier(i) => i < 12,
+        .Trace(i) => (i >= 1 && i <= 12) || i == 15 || i == 16 ||
+            (i >= 19 && i <= 21) || (i >= 24 && i <= 38) ||
+            (i >= 50 && i <= 61) || (i >= 64 && i <= 67),
+        .Collider(i) => i >= 6 && i <= 14
+    }
+    if signed { bits.to_i32().to_i64() } else { bits.to_i64() }
+}

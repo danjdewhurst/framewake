@@ -1,11 +1,30 @@
 namespace gantry
 
+// The comparison has already supplied the boundary and collider ID.
+// Include the local offset, presence bits and both 32-bit values.
+priv fn describe_change(change: Option<ObservationChange>, mut out: [u32]) {
+    for i in 0u64..4 { out[i] = 0 }
+    if change is .Some(c) {
+        out[0] = match c.field {
+            .Courier(i) => i, .Trace(i) => i, .Collider(i) => i
+        }
+        if c.recorded is .Some(left) {
+            out[1] = 1
+            out[2] = left.to_u32()
+        }
+        if c.current is .Some(right) {
+            out[1] += 2
+            out[3] = right.to_u32()
+        }
+    }
+}
+
 // Empty source selects the 36,000-input, 512-edit fixture. Return the full
 // capture so the other host can verify and compare exactly these bytes.
 @export("yard_scene_observations")
 pub fn exchange_observations(source: [u8], prior: [u8], mut out: [u8],
                              mut summary: [u32], mut cost: [u64]) -> u32 {
-    if summary.len() != 15 || cost.len() != 6 { return std.u32.MAX }
+    if summary.len() != 27 || cost.len() != 6 { return std.u32.MAX }
     let ids = SceneIds.new()
     let candidate = if source.len() == 0 { SceneRun.play(interval_recipe(), mut ids) }
                     else { SceneRun.from_recording(source, mut ids) }
@@ -22,13 +41,16 @@ pub fn exchange_observations(source: [u8], prior: [u8], mut out: [u8],
     cost[2] = std.perf.buffer_copies()-c
     if bytes.len() > out.len() { return std.u32.MAX }
     let evidence = if prior.len() == 0 { bytes.view_of() } else { prior }
-    let result = r.compare_observations(evidence, mut ids)
+    let result = r.explain_observations(evidence, mut ids)
     cost[3] = std.perf.heap_allocs()-a-cost[0]
     cost[4] = std.perf.heap_bytes()-b-cost[1]
     cost[5] = std.perf.buffer_copies()-c-cost[2]
     if r.actor() != cursor || r.trace() != trace { return std.u32.MAX }
-    let .Some(report) = result else { return 0 }
-    describe(report.comparison, mut summary)
+    let .Some(detail) = result else { return 0 }
+    describe(detail.report.comparison, mut summary[..15])
+    describe_change(detail.first.courier, mut summary[15..19])
+    describe_change(detail.first.trace, mut summary[19..23])
+    describe_change(detail.first.collider, mut summary[23..27])
     for i in 0u64..bytes.len() { out[i] = bytes[i] }
     bytes.len().to_u32()
 }

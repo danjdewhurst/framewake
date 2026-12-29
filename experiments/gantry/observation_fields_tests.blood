@@ -1,0 +1,83 @@
+namespace gantry
+
+// Give each expanded word a distinct high-bit value. Check sign extension
+// arithmetically, independent of the decoder's cast through i32.
+priv fn check_field(field: ObservationField, name: str, word: u32, signed: bool) {
+    let bits = 2147483648u32 + word
+    let expected = if signed { word.to_i64() - 2147483648i64 } else { bits.to_i64() }
+    assert field.name() == name
+    assert field.value(bits) == expected
+    assert field.value(word) == word.to_i64()
+}
+
+test "GOBS courier names and signed state vectors follow State.save" {
+    let names = [
+        "bounds.lo.x", "bounds.lo.y", "bounds.lo.z",
+        "bounds.hi.x", "bounds.hi.y", "bounds.hi.z",
+        "velocity.x", "velocity.y", "velocity.z",
+        "carry.x", "carry.y", "carry.z", "grace", "pending",
+        "tick.low", "tick.high", "cells", "status"
+    ]
+    for i in 0u64..18 {
+        check_field(.Courier(i.to_u32()), names[i], i.to_u32(), i < 12)
+    }
+}
+
+test "GOBS incoming flag precedes the trace and contact and trigger IDs stay unsigned" {
+    let names = [
+        "incoming",
+        "before.bounds.lo.x", "before.bounds.lo.y", "before.bounds.lo.z",
+        "before.bounds.hi.x", "before.bounds.hi.y", "before.bounds.hi.z",
+        "before.velocity.x", "before.velocity.y", "before.velocity.z",
+        "before.carry.x", "before.carry.y", "before.carry.z", "before.grace", "before.pending",
+        "input.x", "input.z", "input.jump",
+        "support.id", "support.delta.x", "support.delta.y", "support.delta.z",
+        "eligible", "jump",
+        "acceleration.x", "acceleration.y", "acceleration.z",
+        "requested.x", "requested.y", "requested.z",
+        "motion.bounds.lo.x", "motion.bounds.lo.y", "motion.bounds.lo.z",
+        "motion.bounds.hi.x", "motion.bounds.hi.y", "motion.bounds.hi.z",
+        "motion.resolved.x", "motion.resolved.y", "motion.resolved.z",
+        "motion.x.low", "motion.x.high", "motion.y.low", "motion.y.high",
+        "motion.z.low", "motion.z.high",
+        "motion.triggers[0]", "motion.triggers[1]", "motion.triggers[2]", "motion.triggers[3]",
+        "walked_off",
+        "next.bounds.lo.x", "next.bounds.lo.y", "next.bounds.lo.z",
+        "next.bounds.hi.x", "next.bounds.hi.y", "next.bounds.hi.z",
+        "next.velocity.x", "next.velocity.y", "next.velocity.z",
+        "next.carry.x", "next.carry.y", "next.carry.z", "next.grace", "next.pending",
+        "rules.speed", "rules.acceleration", "rules.jump_speed", "rules.gravity",
+        "rules.grace", "rules.buffer", "rules.filter.layer", "rules.filter.mask"
+    ]
+    for i in 0u64..72 {
+        // Use expanded row offsets, including the 18 courier words.
+        let word = 18 + i.to_u32()
+        let signed = (word >= 19 && word <= 30) || word == 33 || word == 34 ||
+            (word >= 37 && word <= 39) || (word >= 42 && word <= 56) ||
+            (word >= 68 && word <= 79) || (word >= 82 && word <= 85)
+        check_field(.Trace(i.to_u32()), names[i], word, signed)
+    }
+}
+
+test "GOBS collider reports presence by ID and signs only bounds and delta" {
+    let names = [
+        "present", "kind", "index", "trigger", "filter.layer", "filter.mask",
+        "bounds.lo.x", "bounds.lo.y", "bounds.lo.z",
+        "bounds.hi.x", "bounds.hi.y", "bounds.hi.z",
+        "delta.x", "delta.y", "delta.z", "shuttle"
+    ]
+    for i in 0u64..16 {
+        check_field(.Collider(i.to_u32()), names[i], 90 + i.to_u32(), i >= 6 && i < 15)
+    }
+    assert ObservationField.Collider(0).value(1) == 1
+    assert ObservationField.Collider(5).value(std.u32.MAX) == 4294967295
+}
+
+test "GOBS unknown offsets retain unsigned bits" {
+    for field in [ObservationField.Courier(18), ObservationField.Trace(72), ObservationField.Collider(16),
+                  ObservationField.Courier(std.u32.MAX), ObservationField.Trace(std.u32.MAX),
+                  ObservationField.Collider(std.u32.MAX)] {
+        assert field.name() == "unknown"
+        assert field.value(std.u32.MAX) == 4294967295
+    }
+}
