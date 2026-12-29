@@ -1,8 +1,8 @@
 namespace gantry
 
 priv fn same_stage(a: Stage, b: Stage) -> bool {
-    a.actor() == b.actor() && a.ordinal == b.ordinal && a.shapes == b.shapes &&
-        a.world.equivalent(b.world)
+    a.score == b.score && a.metadata == b.metadata &&
+        a.core.equivalent(b.core)
 }
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
@@ -85,7 +85,7 @@ test "failed edits and a fifth trigger keep the input cursor and every platform"
 }
 
 test "empty and full stages preserve future slot allocation and exact limits" {
-    let s = empty_stage(31)
+    let .Some(s) = empty_stage(31) else { assert false }
     let .Some(row) = s.advance(0, 3) else { assert false }
     assert row.support.id == 0 && row.motion.resolved.y < 0
     for i in 1u32..33 {
@@ -111,8 +111,32 @@ test "the last run can advance but cannot fork with a reused number" {
     let .Some(stage) = Stage.new(std.u64.MAX-1) else { assert false }
     let .Some(last) = stage.fork(std.u64.MAX) else { assert false }
     assert last.fork(std.u64.MAX) is .None && last.fork(0) is .None
-    last.ordinal = std.u32.MAX
     let extra = deck(401, 7, 14, 7, 14, 0)
-    assert last.spawn(extra) is .None && last.find(401) is .None
     assert last.advance(0, 3) is .Some(_) && last.spawn(extra) is .Some(_)
+}
+
+test "checkpoint restores spawned lift motion and scoring after all shuttles are removed" {
+    let .Some(s) = Stage.new(41) else { assert false }
+    for id in [1u32, 4, 9] {
+        let .Some(h) = s.find(id) else { assert false }
+        assert s.remove(h)
+    }
+    let lift = course(0)[0]
+    let .Some(h) = s.spawn(lift) else { assert false }
+    let .Some(key) = s.recording(h) else { assert false }
+    let reward = cell(4, 0, 0, 0)
+    reward.body.id = 301
+    assert s.spawn(reward) is .Some(_)
+    assert s.advance(0, 3) is .Some(_) && s.actor().cells == 16
+    let mark = save_stage(s, 5)
+    let .Some(dst) = Stage.new(42) else { assert false }
+    let .Some(before) = dst.fork(43) else { assert false }
+    assert !mark.restore(mut dst, 42) && same_stage(dst, before)
+    assert mark.restore(mut dst, 44) && same_stage(s, dst)
+    let .Some(other) = dst.resolve(key) else { assert false }
+    assert dst.tile(h) is .None
+    for _ in 1u64..91 { assert dst.advance(0, 3) is .Some(_) }
+    let .Some(tile) = dst.tile(other) else { assert false }
+    assert course(91)[0].body.delta.y == 300 && tile.body.delta.y == -300
+    assert dst.actor().actor.bounds.lo.y == -27300 && dst.actor().cells == 16
 }

@@ -76,12 +76,14 @@ test "reuse a middle slot without letting an old handle move its replacement" {
     assert s.at_slot(1) == .Some(fresh) && fresh != mid && s.resolve(old) is .None
     assert s.body(last) == .Some(floor(3)) && s.find(4) == .Some(fresh)
     assert s.body(mid) is .None && !s.remove(mid)
+    assert s.collision_id(mid) is .None && s.collision_id(fresh) == .Some(4)
     let .Some(saved) = s.fork(2) else { assert false }
     let rules = controller3d.Rules {}
     let idle = controller3d.Input {}
     let good = Move { handle: first, delta: controller3d.V3 { y: -11 } }
     let stale = Move { handle: mid, delta: controller3d.V3 { x: 17 } }
     let .Some(cross) = saved.find(4) else { assert false }
+    assert s.collision_id(cross) is .None
     let other = Move { handle: cross, delta: stale.delta }
     assert s.advance(rules, idle, [good, stale]) is .None
     assert s.advance(rules, idle, [other]) is .None

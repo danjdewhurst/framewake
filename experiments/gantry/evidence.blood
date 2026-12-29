@@ -46,7 +46,7 @@ priv fn capture_rows(r: SceneRun, mut stage: Stage, mut bytes: Vec<u8>) -> bool 
         }
         if !observed(stage, trace, mut row) || !write_delta(mut prior, row, mut bytes) { return false }
     }
-    edit == r.recipe.edits.len() && (stage.sim.status != 0 || r.end() == r.length())
+    edit == r.recipe.edits.len() && (stage.score.status != 0 || r.end() == r.length())
 }
 
 // Collider rows use strictly increasing IDs followed by zero padding.

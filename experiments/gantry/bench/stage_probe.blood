@@ -1,0 +1,8 @@
+namespace stage3d
+
+// Only compiled into Gantry's private comparison workspace.
+pub fn Stage.scene_body(s: Stage, h: scene3d.Handle) -> Option<scene3d.Body> {
+    s.world.body(h)
+}
+
+pub fn Stage.ordinal(s: Stage) -> u32 { s.state.ordinal }

@@ -61,7 +61,7 @@ priv fn start_scene(move recipe: Recipe, mut ids: SceneIds) -> Option<SceneBuild
 // identities up front so a suspended build never borrows the issuer.
 fn resume_scene(move recipe: Recipe, move live: Stage, move marks: Vec<Mark>,
                 move births: Vec<Option<scene3d.Birth>>, mut ids: SceneIds) -> Option<SceneBuild> {
-    let scratch = empty_stage(ids.issue()?)
+    let scratch = empty_stage(ids.issue()?)?
     let state = if recipe.controls.len() == 0 { SceneProgress.Ready } else { SceneProgress.Pending }
     .Some(SceneBuild {
         recipe: move recipe, marks: move marks, births: move births,
@@ -69,7 +69,7 @@ fn resume_scene(move recipe: Recipe, move live: Stage, move marks: Vec<Mark>,
     })
 }
 
-pub fn SceneBuild.position(b: SceneBuild) -> u64 { b.live.sim.tick }
+pub fn SceneBuild.position(b: SceneBuild) -> u64 { b.live.core.tick() }
 pub fn SceneBuild.length(b: SceneBuild) -> u64 { b.recipe.controls.len() }
 
 // Both a replay build and a newly driven path give future spawns fresh
@@ -77,11 +77,11 @@ pub fn SceneBuild.length(b: SceneBuild) -> u64 { b.recipe.controls.len() }
 fn apply_pending(mut stage: Stage, edits: [Edit], mut births: Vec<Option<scene3d.Birth>>) -> bool {
     while births.len() < edits.len() {
         let edit = edits[births.len()]
-        if edit.at.to_u64() != stage.sim.tick { break }
+        if edit.at.to_u64() != stage.core.tick() { break }
         if !apply_edit(mut stage, edit, .None) { return false }
         if edit.change is .Spawn(tile) {
             let .Some(h) = stage.find(tile.body.id) else { return false }
-            let .Some(key) = stage.world.birth(h) else { return false }
+            let .Some(key) = stage.core.birth(h) else { return false }
             births.push(.Some(key))
         } else { births.push(.None) }
     }
@@ -104,9 +104,9 @@ pub fn SceneBuild.pump(mut b: SceneBuild, max_ticks: u64) -> SceneProgress {
         if b.position() % framewake.REPLAY_INTERVAL == 0 {
             b.marks.push(save_stage(b.live, b.births.len()))
         }
-        if b.live.sim.status != 0 { break }
+        if b.live.score.status != 0 { break }
     }
-    if b.live.sim.status != 0 || b.position() == b.length() {
+    if b.live.score.status != 0 || b.position() == b.length() {
         // A retry may reach controls after this fall. It cannot explain
         // an edit or a moved press the current run never reached.
         b.state = if b.births.len() == b.recipe.edits.len() && b.position() >= b.required_end {

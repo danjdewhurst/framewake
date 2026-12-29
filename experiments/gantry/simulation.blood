@@ -58,27 +58,50 @@ pub fn step_in(mut s: Sim, bits: u8, grace: u32, tiles: [Tile]) -> Option<contro
 }
 
 priv fn advance(mut s: Sim, bits: u8, grace: u32, tiles: [Tile], scene: [controller3d.Body]) -> Option<controller3d.Trace> {
-    if bits >= 64 || s.status != 0 || s.tick == std.u64.MAX { return .None }
+    if s.tick == std.u64.MAX { return .None }
+    let input = controls(bits, s.status)?
+    let trace = controller3d.tick(s.actor, movement(bits, grace), input, scene)?
+    let next = score(s.cells, trace) { id =>
+        let meta = Metadata {}
+        for tile in tiles {
+            if tile.body.id == id {
+                meta = Metadata { kind: tile.kind, index: tile.index }
+                break
+            }
+        }
+        meta
+    }
+    s = Sim { tick: s.tick+1, actor: trace.next, cells: next.cells, status: next.status }
+    .Some(move trace)
+}
+
+fn controls(bits: u8, status: u32) -> Option<controller3d.Input> {
+    if bits >= 64 || status != 0 { return .None }
     let input = controller3d.Input {
         x: (bits & 1).to_i32() - ((bits >> 1) & 1).to_i32()
         z: ((bits >> 3) & 1).to_i32() - ((bits >> 2) & 1).to_i32()
         jump: bits & 16 != 0
     }
-    let rules = controller3d.Rules { grace, speed: if bits & 32 != 0 { 270000 } else { 162000 } }
-    let trace = controller3d.tick(s.actor, rules, input, scene)?
-    let cells = s.cells
-    let status: u32 = if trace.next.bounds.lo.y < -216000 { 1 } else { 0 }
-    // Apply the controller's ID order even when the scene is packed differently.
+    .Some(input)
+}
+
+fn movement(bits: u8, grace: u32) -> controller3d.Rules {
+    controller3d.Rules { grace, speed: if bits & 32 != 0 { 270000 } else { 162000 } }
+}
+
+@derive(Copy, Eq)
+struct Score { cells: u32 = 0, status: u32 = 0 }
+
+// Both paths have already validated the tiles. Scoring cannot reject a step
+// after the live stage has committed its motion.
+fn score(cells: u32, trace: controller3d.Trace, lookup: (u32) -> Metadata) -> Score {
+    let next = Score { cells, status: if trace.next.bounds.lo.y < -216000 { 1 } else { 0 } }
     for id in trace.motion.triggers {
         if id == 0 { break }
-        for tile in tiles {
-            if tile.body.id != id { continue }
-            if tile.kind == 2 { cells |= 1u32 << tile.index }
-            if tile.kind == 3 { status = 2 }
-            if tile.kind == 4 && cells == 31 { status = 3 }
-            break
-        }
+        let meta = lookup(id)
+        if meta.kind == 2 { next.cells |= 1u32 << meta.index }
+        if meta.kind == 3 { next.status = 2 }
+        if meta.kind == 4 && next.cells == 31 { next.status = 3 }
     }
-    s = Sim { tick: s.tick+1, actor: trace.next, cells, status }
-    .Some(move trace)
+    next
 }

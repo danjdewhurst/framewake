@@ -3,10 +3,10 @@ namespace gantry
 /// Start a manual trial at the current boundary. Preserve births through the
 /// cursor. Later edits belong to the plan until their input succeeds.
 pub fn SceneRun.branch(r: SceneRun, mut ids: SceneIds) -> Option<SceneRun> {
-    let at = r.live.sim.tick
-    if at >= LIMIT || r.live.sim.status != 0 { return .None }
+    let at = r.live.core.tick()
+    if at >= LIMIT || r.live.score.status != 0 { return .None }
     let live = r.live.fork(ids.issue()?)?
-    let scratch = empty_stage(ids.issue()?)
+    let scratch = empty_stage(ids.issue()?)?
     let controls: Vec<u8> = Vec.with_capacity(LIMIT)
     for i in 0u64..at { controls.push(r.recipe.controls[i]) }
     // A second fork can precede edits the first branch has yet to reach.
@@ -21,15 +21,13 @@ pub fn SceneRun.branch(r: SceneRun, mut ids: SceneIds) -> Option<SceneRun> {
         births.push(r.births[i])
     }
 
-    // Reserve each later checkpoint's scene storage once. Seek is bounded
-    // by end, so it never restores a mark before the recording fills it.
+    // Reserve from the empty scratch stage instead of copying the live
+    // colliders into every future slot. Seek cannot pass the recorded end.
     let count = 1 + LIMIT/framewake.REPLAY_INTERVAL
     let marks: Vec<Mark> = Vec.with_capacity(count)
     for i in 0u64..1+at/framewake.REPLAY_INTERVAL { marks.push(r.marks[i].clone()) }
     while marks.len() < count {
-        marks.push(Mark {
-            world: scene3d.Checkpoint.new(32), shapes: live.shapes, sim: live.actor(), edit: 0
-        })
+        marks.push(save_stage(scratch, 0))
     }
     let recipe = Recipe { grace: r.grace(), controls: move controls, edits: move edits }
     .Some(SceneRun {
@@ -43,8 +41,8 @@ pub fn SceneRun.branch(r: SceneRun, mut ids: SceneIds) -> Option<SceneRun> {
 /// includes the entire driven path and no unexecuted controls or edits.
 pub fn SceneRun.record(mut r: SceneRun, bits: u8, mut ids: SceneIds) -> bool {
     let .Some(plan) = r.schedule else { return false }
-    let t = r.live.sim.tick
-    if t != r.end || t >= LIMIT || bits >= 64 || r.live.sim.status != 0 { return false }
+    let t = r.live.core.tick()
+    if t != r.end || t >= LIMIT || bits >= 64 || r.live.score.status != 0 { return false }
     let start = r.next_edit
     let row = if start < plan.len() && plan[start].at.to_u64() == t {
         let .Some(run) = ids.issue() else { return false }
@@ -70,10 +68,9 @@ pub fn SceneRun.record(mut r: SceneRun, bits: u8, mut ids: SceneIds) -> bool {
     r.end = t+1
     if r.end % framewake.REPLAY_INTERVAL == 0 {
         let i = r.end/framewake.REPLAY_INTERVAL
-        let ok = r.marks[i].world.capture(r.live.world)
-        assert ok
-        r.marks[i].shapes = r.live.shapes
-        r.marks[i].sim = r.live.actor()
+        r.marks[i].core.capture(r.live.core)
+        r.marks[i].metadata = r.live.metadata
+        r.marks[i].score = r.live.score
         r.marks[i].edit = r.next_edit
     }
     true

@@ -18,56 +18,22 @@ priv fn observe_xyz(v: controller3d.V3, mut out: [u32]) {
     out[2] = v.z.to_u32()
 }
 
-// Keep the controller3d trace order so offsets agree with its host tests.
-priv fn observe_trace(row: controller3d.Trace, mut out: [u32]) -> bool {
-    if !row.before.save(mut out[..14]) || !row.next.save(mut out[49..63]) { return false }
-    out[14] = row.input.x.to_u32()
-    out[15] = row.input.z.to_u32()
-    out[16] = bit(row.input.jump)
-    out[17] = row.support.id
-    observe_xyz(row.support.delta, mut out[18..])
-    out[21] = bit(row.eligible)
-    out[22] = match row.jump { .None => 0, .Press => 1, .Buffer => 2 }
-    observe_xyz(row.acceleration, mut out[23..])
-    observe_xyz(row.requested, mut out[26..])
-    observe_xyz(row.motion.bounds.lo, mut out[29..])
-    observe_xyz(row.motion.bounds.hi, mut out[32..])
-    observe_xyz(row.motion.resolved, mut out[35..])
-    out[38] = row.motion.x.low
-    out[39] = row.motion.x.high
-    out[40] = row.motion.y.low
-    out[41] = row.motion.y.high
-    out[42] = row.motion.z.low
-    out[43] = row.motion.z.high
-    for i in 0u64..4 { out[44+i] = row.motion.triggers[i] }
-    out[48] = bit(row.walked_off)
-    out[63] = row.rules.speed.to_u32()
-    out[64] = row.rules.acceleration.to_u32()
-    out[65] = row.rules.jump_speed.to_u32()
-    out[66] = row.rules.gravity.to_u32()
-    out[67] = row.rules.grace
-    out[68] = row.rules.buffer
-    out[69] = row.rules.filter.layer
-    out[70] = row.rules.filter.mask
-    true
-}
-
 priv fn observe_actor(stage: Stage, mut words: [u32]) -> bool {
-    if stage.world.capacity() != 32 || stage.sim.cells > 31 || stage.sim.status > 3 { return false }
-    if !stage.sim.actor.save(mut words[..14]) { return false }
-    wide(stage.sim.tick, mut words[14..])
-    words[16] = stage.sim.cells
-    words[17] = stage.sim.status
+    if stage3d.CAPACITY != 32 || stage.score.cells > 31 || stage.score.status > 3 { return false }
+    if !stage.core.actor().save(mut words[..14]) { return false }
+    wide(stage.core.tick(), mut words[14..])
+    words[16] = stage.score.cells
+    words[17] = stage.score.status
     true
 }
 
 // Both layouts clear the trace area before calling this helper.
 priv fn observe_incoming(stage: Stage, incoming: Option<controller3d.Trace>, mut words: [u32]) -> bool {
     if incoming is .Some(row) {
-        if stage.sim.tick == 0 || row.next != stage.sim.actor || row.motion.bounds != row.next.bounds ||
-            !observe_trace(row, mut words[1..]) { return false }
+        if stage.core.tick() == 0 || row.next != stage.core.actor() || row.motion.bounds != row.next.bounds ||
+            !row.save(mut words[1..]) { return false }
         words[0] = 1
-    } else if stage.sim.tick != 0 { return false }
+    } else if stage.core.tick() != 0 { return false }
     true
 }
 
@@ -92,14 +58,17 @@ fn observed(stage: Stage, incoming: Option<controller3d.Trace>, mut out: [u32]) 
     // Sort slot indices only. A removed body leaves a hole and its replacement
     // may have any collision ID, independent of its slot or recording key.
     let slots = [0u64; 32]
+    let tiles = [empty_tile(); 32]
     let live = 0u64
     for slot in 0u64..32 {
-        let id = stage.shapes[slot].tile.body.id
-        if id == 0 { continue }
+        let .Some(h) = stage.core.at_slot(slot) else { continue }
+        let .Some(tile) = stage.tile(h) else { return false }
+        let id = tile.body.id
+        tiles[slot] = tile
         let pos = live
         while pos > 0 {
             let prev = slots[pos-1]
-            let other = stage.shapes[prev].tile.body.id
+            let other = tiles[prev].body.id
             if other == id { return false }
             if other < id { break }
             slots[pos] = prev
@@ -108,14 +77,12 @@ fn observed(stage: Stage, incoming: Option<controller3d.Trace>, mut out: [u32]) 
         slots[pos] = slot
         live += 1
     }
-    if live != stage.world.len() { return false }
+    if live != stage.core.len() { return false }
     let at = COLLIDER_START
     for i in 0u64..live {
         let slot = slots[i]
-        let .Some(h) = stage.world.at_slot(slot) else { return false }
-        let .Some(tile) = stage.tile(h) else { return false }
-        observe_tile(tile, mut out[at..at+15])
-        out[at+15] = bit(stage.shapes[slot].shuttle)
+        observe_tile(tiles[slot], mut out[at..at+15])
+        out[at+15] = bit(stage.metadata[slot].shuttle)
         at += COLLIDER_WORDS
     }
     for i in at..EVIDENCE_WORDS { out[i] = 0 }

@@ -8,7 +8,11 @@ and get back to the exact run you started with?
 
 This is an [isolated engine experiment](https://github.com/danjdewhurst/framewake/issues/80).
 It uses the [Blood controller](../controller3d/), the engine's fixed-interval
-history and a [generated scene](../gantryart/). The Linux and web players
+history and a [generated scene](../gantryart/). The editable course shares
+the [collision stage](../stage3d/README.md) with [Skyhook](../skyhook/README.md).
+Gantry owns the shuttle paths, cell collection, vents and exit rules.
+The stage owns collision boxes, live handles, actor movement and checkpoints.
+The Linux and web players
 use the same Blood simulation, recording reader and geometry generator.
 Both players can [move the landing deck](#move-the-landing-deck),
 [replay an edited course](#inspect-a-stopped-lift)
