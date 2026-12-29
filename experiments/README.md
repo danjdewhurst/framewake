@@ -77,8 +77,9 @@ Keep the scene runnable without either host.
 - [Backend alternatives](render3d/alternatives.md) records the shader
   targets, licensing and offline costs. Reconsider the backend when a
   second native API or a measured rendering bottleneck justifies it.
-- [Parcel deck](assets3d/README.md) imports a Blender scene into an
-  offline pack. Changing a visual mesh kept the landing at tick 27.
+- [Check a Blender deck](assets3d/README.md) and build an offline pack
+  with solid colours or an embedded texture. Changing the pointer on
+  the parcel deck kept the landing at tick 27.
   Raising the collision surface in a separate trial moved it to tick 23.
 
 These experiments have their own manifests. They add no graphics

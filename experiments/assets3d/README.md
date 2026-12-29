@@ -1,94 +1,169 @@
-# Parcel deck · Blender to offline assets
+# Check and build a Blender deck offline
 
-**Adopt build-time conversion for the next experiment. Revise before production.**
-Keep GLB, PNG decoding and authoring metadata outside the runtime. Ship
-validated local meshes, placements, texels and a separately versioned
-collision contract. Load them through one Blood API on both hosts. The
-fixture exercises #79 independently of the 2D workspace. It follows #76's
-axes, authored IDs and simulation units. It uses a small software inspection
-view in place of the #74 GL hosts to isolate import errors from GPU variation.
+Turn a small, static Blender export into a Framewake pack and check its
+collision box. The converter uses the Python standard library. The native
+preview uses Blood. Both run offline. This is a build-time experiment for
+[#162](https://github.com/danjdewhurst/framewake/issues/162), independent of the
+2D engine. Its fixed camera and software renderer are separate from Gantry.
+
+![After · A red and ivory lighthouse on a quay with two mint arrows](after/beacon.png)
+
+## Try a pack
+
+Run these commands in `experiments/assets3d` with Python 3.11 or later.
+The example uses Bash on Linux. Replace `fixtures/beacon.glb` with your
+export when you are ready.
+
+```sh
+export D=$(mktemp -d "$HOME/.cache/assets3d.XXXXXXXX")
+python3 convert.py check fixtures/beacon.glb
+python3 convert.py build fixtures/beacon.glb "$D/light.pack"
+python3 test_convert.py
+```
+
+**Check** runs the full conversion in memory. It writes no pack.
+**Build** also writes a temporary file beside the destination, closes
+it and renames it into place. Both print the same JSON for the same
+input. Compare the SHA-256 values and byte counts to confirm which
+source and pack you have. A successful build replaces an existing
+regular file. Keep the old pack separately to undo a change. The output
+directory must exist. The command rejects source aliases and symbolic
+link destinations. Invalid data or a failed write or rename leaves the
+previous pack intact. Use a private directory with one writer.
+
+The lighthouse has 18 nodes, 17 draws, 11 distinct visual meshes and
+336 stored vertices. Linked duplicates count toward the 250 submitted
+triangles. Support 190 spans `[-126000, -20160, -90000]` to
+`[126000, 0, 90000]` at 36,000 units per metre. The pack is 18,156 bytes.
+Its collision box and any parent-only nodes are absent from the draw list.
+
+The original command `python3 convert.py SOURCE.glb OUTPUT.pack` still
+builds silently. Prefix a source file named `check` or `build` with `./`.
+Errors go to standard error with a nonzero exit status.
+
+## Preview with Blood
+
+Conversion checks the export profile. Use a local Blood 0.0.25 release
+build on little-endian Linux x86-64 to validate the resulting pack and
+draw it. Use a library you built yourself. The first argument after
+`preview` is the directory containing that library.
+
+```sh
+blood build assets3d --release --emit cdylib -o "$D/view.so"
+python3 host.py preview "$D" "$D/light.pack" "$D/light.png"
+```
+
+The preview creates a new 640 × 448 PNG. It refuses to overwrite a file.
+It uses a fixed view of the origin, so a distant mesh can be off screen.
+The pack reader checks the layout and loads a fresh scene before drawing.
+A valid image alone cannot confirm where a character will land.
+
+## Make a first deck
+
+1. In a new Blender project, use metric metres. Keep one cube. Give it
+   dimensions 7 × 5 × 0.5 m and set its centre to (0, 0, −0.25).
+2. Give it an opaque Principled material. Set a base colour and enable
+   backface culling. Add the **object** custom property `fw_id` as an
+   integer with value 10.
+3. Make an independent duplicate with **Shift+D** and cancel the movement.
+   On the duplicate, set `fw_id` to 90 and add the Boolean custom property
+   `collision` set to true. Export both objects. Only the first is visible.
+4. Export binary glTF 2.0 with +Y up, custom properties and normals. Turn
+   off UVs for this example. Exclude lights, cameras, animation, skins,
+   mesh compression and extra attributes. Leave the transforms in TRS form.
+5. Run `check`. Expect one draw with ID 10, 12 submitted triangles and
+   support 90. The maximum Y of the box must be zero.
+
+Use stable, unique integer IDs in 1..2147483647 on all objects, including
+parents. Preserve IDs across renames and reordering. Never recycle them
+for unrelated objects. Keep one independent, axis-aligned support box.
+Use linked duplicates for repeated visuals. For textured surfaces see the
+[parcel example](#parcel-deck) and the exact profile below.
+
+## Reproduce the tests
+
+Use the same private `D` or create a fresh one. The full Linux checks need
+Blood 0.0.25, wasm-ld, Python 3.11+, Bash, coreutils, uv and Chrome.
+The first setup downloads the Python interpreter and hashed test wheels
+for CPython 3.13 on Linux x86-64. The tests use installed Chrome in a
+sandbox with networking disabled. They never import Blender.
+
+```sh
+export UV_PYTHON_INSTALL_DIR="$D/python" UV_CACHE_DIR="$D/uv"
+uv venv --python 3.13.18 "$D/venv"
+uv pip install --python "$D/venv/bin/python" --only-binary :all: \
+  --require-hashes --index-url https://pypi.org/simple -r wheels.txt
+uv pip check --python "$D/venv/bin/python"
+bash run.sh
+```
+
+The script uses `$D/out` for all test products. It checks source and pack
+digests against [the reference list](fixtures/SHA256SUMS), checks and lints
+both Blood packages, runs native tests in development, release and guarded
+release, compares the two hosts and runs the benchmarks. It uses aiq when
+installed. Use normal Python assertion settings. For an optional C11
+comparison, put [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15)
+`cgltf.h` in `$D` before running. The script checks its hash before compiling.
+
+### Optional Blender regeneration
+
+The [export script](export.py) creates only synthetic data. It resets the
+in-process scene twice. Use the separate Python environment below.
+Do not run it in an open Blender project. Set `CPUS` to two allowed logical
+CPUs if 0 and 1 are unavailable.
+
+```sh
+uv venv --python 3.13.18 "$D/author"
+uv pip install --python "$D/author/bin/python" --only-binary :all: \
+  --require-hashes --index-url https://pypi.org/simple -r author.txt
+uv pip check --python "$D/author/bin/python"
+bash run.sh --regenerate
+```
+
+This command exports to a fresh directory and compares all four GLBs and
+`grid.png` byte for byte. It leaves the reference files alone. The wheel
+can report missing Draco and MeshOptimizer bridges. These fixtures use
+neither compressor.
+
+[Blender bpy 5.2.6](https://pypi.org/project/bpy/5.2.6/) is the optional GPL
+authoring tool. Its Linux CPython 3.13 wheel passed `uv pip check`.
+It replaces the 4.5.3 wheel whose internal CPython 3.9 tag disagreed with
+the 3.11 filename. Playwright 1.56.0 (Apache-2.0) is a test dependency.
+cgltf is MIT and stays in scratch storage. Retain its licence if distributing
+it. Framewake owns the fixtures, converter, tests and pack reader. Review
+exporter changes before repinning.
+
+## Parcel deck
 
 ![After · offline Chrome](after/chrome.png)
 
 [After · Linux framebuffer](after/original.png) · [After · touch, revised mesh](after/mobile.png)
 
-## Reproduce on Linux x86-64
-
-Start here with Blood 0.0.25, wasm-ld, Python 3.11+, uv, Bash, coreutils,
-taskset and Chrome. Use a C11 compiler and curl for the optional cgltf
-comparison. The following setup needs network access once. Wheels are
-pinned by SHA-256 for CPython 3.11 on glibc x86-64. The private directory
-holds the interpreter, Blender module, Playwright and all build products.
-
-```sh
-export D=$(mktemp -d "$HOME/.cache/assets3d.XXXXXXXX")
-export UV_PYTHON_INSTALL_DIR="$D/python" UV_CACHE_DIR="$D/uv"
-uv venv --python 3.11.18 "$D/venv"
-uv pip install --python "$D/venv/bin/python" --only-binary :all: \
-  --require-hashes --index-url https://pypi.org/simple -r wheels.txt
-curl -fsSL https://raw.githubusercontent.com/jkuhlmann/cgltf/v1.15/cgltf.h -o "$D/cgltf.h"
-bash run.sh
-```
-
-Omit curl to skip cgltf. The runner checks its hash before compilation.
-Set CPUS to two allowed logical CPUs if 0,1 are unavailable. The script
-limits Blood to two workers, checks and lints both packages, runs native
-tests in development and release, builds native and Wasm libraries, and
-checks the generated assets and offline Chrome. It uses aiq when installed.
-Use normal Python assertion settings. Verification and timing stop early
-if Python optimization disables assertions.
-
-To replay offline, open `$D/out/deck.html` directly. It embeds both packs
-and Wasm. Click, tap or press Enter on **Swap pointer**. For Linux, copy
-`host.py`, `view.so`, `original.pack` and `visual.pack` together to a writable
-directory and run `python3 host.py offline .` there. This uses the standard
-library and writes two PNGs. No Blender, GLB, cgltf, display or server is
-needed. The host assumes little-endian Linux x86-64. No live services run.
-
-[Blender bpy 4.5.3 LTS](https://pypi.org/project/bpy/4.5.3/) is the official
-GPL Blender build used only by the fixture author. The wheel download was
-about 356 MiB. The pinned Linux wheel filename targets CPython 3.11.
-Its internal `WHEEL` tag says `cp39-cp39`, so `uv pip check` reports a
-platform mismatch. Import and all three exports ran with CPython 3.11.18.
-This discrepancy needs resolution before wider distribution.
-Playwright 1.56.0 (Apache-2.0) drives installed Chrome only
-in tests. [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15) is MIT
-and stays in scratch storage. Retain its licence if distributed. Framewake
-owns the converter, profile, tests, generated scene and pack reader. A
-future importer maintainer must review exporter changes before repinning.
-The existing draw PNG codec has a broader profile. This build-only reader
-accepts one tightly bounded encoding so no image library crosses into Wasm.
+After the full test, open `$D/out/deck.html` directly. It embeds the original
+and revised parcel packs and Wasm. Click, tap or press Enter on **Swap pointer**.
+To repeat the Linux rendering, run `python3 host.py offline "$D/out"`.
+These two examples use the parcel packs by name. The lighthouse runs
+separately in the offline browser test.
 
 ## Authoring and compatibility
-
-Run the exact exporter with `"$D/venv/bin/python" export.py "$D/out"`.
-It resets the in-process scene. Use a fresh process. The operator in
-[export.py](export.py) exports binary glTF 2.0 with +Y up, custom properties,
-normals and UVs. Use metric metres, linked duplicates and a unique integer
-`fw_id` in 1..2147483647 on every object, including parents. Preserve it
-across renames and reordering. Never recycle an ID for an unrelated object.
-Mark exactly one independent axis-aligned support box with Boolean
-`collision=true`. Keep it out of visual geometry. Use opaque Principled
-base colours or the generated nearest-filtered PNG with white tint.
-Convert with the standard library alone.
-
-```sh
-python3 convert.py "$D/out/original.glb" "$D/out/original.pack"
-```
 
 * One default scene, connected forest of up to 64 nodes, TRS only. Blender
   (x, y, z) becomes (x, z, −y). Compose full parent matrices before rounding.
   Preserve reflections. Parent-only nodes are baked out. Only drawable and
   collision IDs survive. Names and mesh array positions have no identity.
-* One embedded buffer, GLB ≤512 KiB and JSON ≤64 KiB. At most 16 meshes,
+* One embedded buffer, GLB ≤512 KiB and JSON ≤64 KiB. 2–16 meshes,
   64 accessors, 65 aligned tightly packed views and 16 materials. Each mesh
   has one primitive, ≤256 local vertices, float32 POSITION within ±16 m,
-  unit NORMAL, TEXCOORD_0 in [0,1] and unsigned 16-bit triangle indices.
+  unit NORMAL and unsigned 16-bit triangle indices. Textured primitives
+  require float32 TEXCOORD_0 in [0,1] and white tint. A solid primitive
+  may omit its UVs. Present UVs must pass the same checks.
   At most 256 triangles after instancing. No skins, animation, compression,
   extensions, external files, sparse data or interleaving. The converter
   checks consumed fields and ignores descriptive bounds and PBR lighting
   hints. It does not certify arbitrary glTF conformance.
-* Exactly one 32×32 RGB8 PNG with IHDR, one IDAT, filter 0, no interlace
+* With no texture, omit the image, sampler and texture arrays. The fixed
+  texel table stays white. Missing UVs become zero. Otherwise embed one
+  32×32 RGB8 PNG with IHDR, one IDAT, filter 0, no interlace
   and IEND. Enforce CRCs and limit decompression to one byte beyond the
   expected output. Sample top-down sRGB pixels at the nearest texel.
   Ordinary re-encoded PNGs can fall outside this narrow export profile.
@@ -106,8 +181,7 @@ python3 convert.py "$D/out/original.glb" "$D/out/original.pack"
   changes require rebuilding from source. This format has no authenticity
   check or protection against valid but unintended content changes.
 
-The converter writes a sibling temporary file and renames only after
-conversion. The host supplies disjoint candidate and live buffers, at most
+The host supplies disjoint candidate and live buffers, at most
 47,037 words each. On first load, every live word must be zero. A zero
 length with any nonzero data is a corrupt pack (13). Serialize loads
 between ticks. Blood validates the candidate and any live pack before
@@ -130,7 +204,16 @@ requires exclusive mutable storage and a valid pack for stepping.
 
 ## Evidence and limits
 
-On 28 December 2026, Blender I/O 4.5.48 exported three GLBs. The original
+Blender I/O 5.2.42 exported all four fixtures on 29 December 2026.
+The three parcel GLBs changed node order from Blender I/O 4.5.48.
+Their FWA1 packs matched the earlier exports byte for byte. The
+lighthouse uses only solid materials. Its six guide and arrow pieces
+share a single mesh. Its lamp, roof and arrow passed colour checks.
+Linux and Wasm matched every RGBA byte and all 600 states, including
+support 190 at tick 27. Neither host let the lighthouse replace a live
+parcel run.
+
+The original parcel scene
 had nine nodes, five meshes including the support, seven draws referencing
 four visual meshes, 84 submitted triangles and one grid texture. The 8×6 m
 deck has a violet back-left and coral front-right corner. Cubes I and II
@@ -171,7 +254,32 @@ cycling the starting index changed 60,096 pixels with the old first-corner
 rule and zero with interpolation. The flat faces of the deck retained
 their exact pixels. [Before](lighting-before.png) · [After](lighting-after.png)
 
-### Costs
+### Offline import cost
+
+On 29 December 2026, the same Linux x86-64 VM and Python 3.14.4
+compared the converter before and after this change. One process
+alternated versions on one logical CPU. The table shows median ms per
+call over 12 batches of 20 after two warmup batches. Inputs were the
+same 5.2.6 GLBs. The old converter required a texture.
+
+| Operation | Parcel before | Parcel now | Lighthouse now |
+| --- | ---: | ---: | ---: |
+| Convert resident GLB and compare pack bytes | 1.710 | 1.715 | 3.654 |
+| Read, convert, hash and compare the report | — | 2.385 | 3.966 |
+| Build from file through rename | 2.275 | 2.180 | 4.086 |
+
+The build includes temporary file creation. It excludes process startup,
+JSON printing and physical disk flush. Each batch produced the reference
+pack. The host was shared. Parcel build batches ranged from 2.06 to
+8.05 ms before and 1.90 to 4.67 ms after. Small timing differences are
+inconclusive. None of this conversion runs during a tick.
+
+In the separate release run of [bench.py](bench.py), validating and
+replacing a resident lighthouse pack took 3.64 and 7.28 µs respectively.
+Both reported zero counted Blood allocations or buffer copies on the
+calling thread. Replacement still explicitly wrote 18,156 bytes.
+
+### Earlier parser comparison
 
 Ubuntu 26.04.1 x86-64 VM, Ryzen 7 3800X, Python 3.14.4 harness, Blood
 0.0.25 release cdylibs, GCC 15.2 C11 -O2 -fPIC, wasm-ld 21.1.8. One
