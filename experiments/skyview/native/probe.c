@@ -1,16 +1,19 @@
 // Test-only translation unit. Keep the SDL event queue, the Blood main
 // loop and the GL draws intact. Set elapsed time and capture before swap.
 #define SDL_GL_SwapWindow capture
+#define SDL_PollEvent stamped_poll
 #define skydev_now monotonic_now
 #define skydev_open device_open
 #include "device.c"
 #undef skydev_open
 #undef skydev_now
+#undef SDL_PollEvent
 #undef SDL_GL_SwapWindow
 #include <stdlib.h>
 
 void SDL_GL_SwapWindow(void *);
-static uint64_t ns;
+static uint64_t ms;
+static U lag;
 static int step;
 #define REQUIRE(test) do { if (!(test)) { fprintf(stderr,"Skyhook probe failed at %d\n",__LINE__); exit(1); } } while (0)
 
@@ -23,7 +26,19 @@ int skydev_open(int hidden) {
     return 1;
 }
 
-uint64_t skydev_now(void) { return ns; }
+uint64_t skydev_now(void) { return ms; }
+
+// SDL stamps pushed events at enqueue. Substitute our test clock after
+// polling so the second focus loss can sit in the queue for 200 ms.
+int SDL_PollEvent(Event *);
+int stamped_poll(Event *e) {
+    int ok=SDL_PollEvent(e);
+    if (ok) {
+        e->key.time=(U)ms;
+        if (e->type==WINDOW && e->window.event==FOCUS_LOST) e->key.time-=lag;
+    }
+    return ok;
+}
 
 static void push(Event event) {
     REQUIRE(SDL_PushEvent(&event)==1);
@@ -81,26 +96,36 @@ void capture(void *w) {
     case 6: save("rider.ppm"); key(25); key(KEY_2); break;
     case 7: save("practice.ppm"); push((Event){.key={.type=KEYDOWN,.scan=D}}); break;
     case 8:
-        ns+=70000000;
+        ms+=70;
         push((Event){.window={.type=WINDOW,.event=FOCUS_LOST}});
         break;
-    case 9: save("paused.ppm"); ns+=2000000000; key(KEY_1); break;
+    case 9: save("paused.ppm"); ms+=2000; key(KEY_1); break;
     case 10: save("sample.ppm"); key(KEY_2); break;
     case 11: save("resumed.ppm"); key(R); break;
     case 12: save("reset.ppm"); key(ESC); break;
     case 13:
         save("cancel.ppm");
+        key(R); key(40);
+        push((Event){.key={.type=KEYDOWN,.scan=D}});
+        break;
+    case 14:
+        lag=200;
+        ms+=70+lag;
+        push((Event){.window={.type=WINDOW,.event=FOCUS_LOST}});
+        break;
+    case 15:
+        save("delayed.ppm");
         SDL_SetWindowSize(window,800,520);
         key(KEY_1);
         break;
-    case 14: {
+    case 16: {
         int size[2];
         REQUIRE(skydev_size(size) && size[0]==800 && size[1]==520);
         save("small.ppm");
         key(H);
         break;
     }
-    case 15: save("help.ppm"); push((Event){.type=QUIT}); break;
+    case 17: save("help.ppm"); push((Event){.type=QUIT}); break;
     default: REQUIRE(0);
     }
     SDL_GL_SwapWindow(w);

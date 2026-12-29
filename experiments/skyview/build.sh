@@ -79,7 +79,7 @@ run blood test --engine native --release --guard
     cd "$work/shots"
     timeout 30 "$bin/probe"
     for image in undo restored sample; do cmp miss.ppm "$image.ppm"; done
-    for image in resumed cancel; do cmp paused.ppm "$image.ppm"; done
+    for image in resumed cancel delayed; do cmp paused.ppm "$image.ppm"; done
     for image in grace lift dock rider practice; do
         test -s "$image.ppm"
         if cmp -s miss.ppm "$image.ppm"; then echo "Missing change in $image" >&2; exit 1; fi

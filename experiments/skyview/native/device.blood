@@ -1,14 +1,15 @@
 namespace skyport
 
 // SDL2 and GL use these borrowed buffers only during the call. Size and
-// event each require four writable words. All points use drawable pixels.
+// event each require four writable words. The extra stamp word holds the
+// low 32 bits of the SDL millisecond clock. All points use drawable pixels.
 extern service Device {
     fn open(hidden: i32) -> i32 = "skydev_open";
     fn close() = "skydev_close";
     fn now() -> u64 = "skydev_now";
     fn sleep(ms: i32) = "skydev_sleep";
     fn size(@ptr mut out: [i32]) -> i32 = "skydev_size";
-    fn event(@ptr mut out: [i32]) -> i32 = "skydev_event";
+    fn event(@ptr mut out: [i32], @ptr mut stamp: [u32]) -> i32 = "skydev_event";
     fn scene(data: [f32], count: i32, x: i32, y: i32, w: i32, h: i32) -> i32 = "skydev_scene";
     fn rect(x: i32, y: i32, w: i32, h: i32, rgba: u32) = "skydev_rect";
     fn text(x: i32, y: i32, rgba: u32, text: [u8]) = "skydev_text";

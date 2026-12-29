@@ -21,15 +21,27 @@ fn App.event(mut a: App, kind: i32, data: [i32], l: Layout, elapsed: u64) {
     }
 }
 
+// SDL timestamps wrap every 2^32 milliseconds. Recover the age in the
+// same clock domain, without replaying time already assigned to an input.
+// Only an empty queue advances through the remaining interval.
+fn event_time(previous: u64, now: u64, kind: i32, stamp: u32) -> u64 {
+    if now <= previous { return previous }
+    if kind == 0 { return now }
+    let wrap = 4294967296u64
+    let age = (now%wrap + wrap - stamp.to_u64())%wrap
+    if age >= now-previous { previous } else { now-age }
+}
+
 priv fn interactive(mut a: App, mut frame: [f32]) -> bool needs { Device } {
     let data = [0i32;4]
+    let stamp = [0u32;1]
     let pixels = [0i32;4]
     let previous = Device.now()
     let pending = 0u32
     loop {
-        let kind = Device.event(mut data)
-        let now = Device.now()
-        let elapsed = if now >= previous { now-previous } else { 0 }
+        let kind = Device.event(mut data,mut stamp)
+        let now = event_time(previous,Device.now(),kind,stamp[0])
+        let elapsed = (now-previous)*1000000
         previous = now
         if kind == 1 { return true }
         let visible = Device.size(mut pixels) != 0 && pixels[0] >= 400 && pixels[1] >= 260

@@ -132,3 +132,36 @@ test "pause delivered on the last tick cannot toggle replay back on" {
         assert cursor(a).boundary == 304 && !a.player().running() && !a.refused
     }
 }
+
+test "queued controls use the SDL clock even across wrap and a late presentation" {
+    assert event_time(100,130,4,90) == 100
+    assert event_time(100,130,0,90) == 130
+    assert event_time(100,90,3,80) == 100
+    assert event_time(4294967290,4294967300,3,4294967294) == 4294967294
+    assert event_time(4294967290,4294967300,3,2) == 4294967298
+
+    let .Some(a) = App.new() else { assert false }
+    let .Some(b) = App.new() else { assert false }
+    let l = layout(1280,800)
+    a.click(.Practice)
+    a.click(.Rate)
+    b.click(.Practice)
+    b.click(.Rate)
+    // The second host polls all four controls together at 100 ms.
+    let last = 0u64
+    for (kind,scan,at) in [(3i32,7i32,0u32),(4,7,27),(3,44,30),(4,44,31),(0,0,100)] {
+        let data = [scan,0,0,0]
+        let next = event_time(last,100,kind,at)
+        a.event(kind,data,l,(at.to_u64()-last)*1000000)
+        b.event(kind,data,l,(next-last)*1000000)
+        assert next == at.to_u64()
+        last = next
+    }
+    assert cursor(a) == cursor(b) && cursor(b).boundary == 246
+    for i in 240u64..246 {
+        let .Some(c) = b.player().session().control(i) else { assert false }
+        assert c.input.x == (if i == 240 { 1 } else { 0 })
+        assert c.input.jump == (i == 241)
+        assert a.player().session().control(i) == .Some(c)
+    }
+}

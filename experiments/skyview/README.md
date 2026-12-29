@@ -21,7 +21,7 @@ without a server or network. Keep `NOTICES.txt` with copies.
 ## Build the Linux player
 
 For Linux x86-64 use Bash, Python 3, Blood 0.0.25, a native C toolchain
-and the SDL2 and OpenGL runtime libraries. Run from the repository root.
+and the SDL2 (2.0.18 or later) and OpenGL runtime libraries. Run from the repository root.
 The output directory must be new. A desktop session needs a GL 3.3 core
 context with unsigned normalized RGB channels of at least 8 bits each
 and a depth buffer of at least 24 bits.
@@ -113,8 +113,10 @@ dock. Browser tests set elapsed time explicitly. They do not measure display
 performance or cover physical phones.
 
 The [Blood player](../skyhook/README.md#record-and-inspect-a-session) owns
-the simulation, edits and clock. The browser sends elapsed time before each
-input change. Losing focus pauses and clears held controls. The renderer
+the simulation, edits and clock. Linux applies each input at its SDL timestamp
+to millisecond precision, clamped to the interval still to simulate. The
+browser sends elapsed time before each input change. Losing focus pauses and
+clears held controls. The renderer
 reads a selected moment. The helmet, beams and lights illustrate the course.
 The collision stage uses boxes. **Lift edge · X** measures the signed gap
 from the trailing X face of the rider's box to the positive X edge of the lift.

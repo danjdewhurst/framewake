@@ -14,7 +14,6 @@ _Static_assert(offsetof(EditingExt,text)==16 && offsetof(Key,mod)==24, "unexpect
 
 static void *window, *context;
 static SceneGL scene;
-static uint64_t start_counter, frequency;
 static int initialized;
 
 void skydev_close(void) {
@@ -33,7 +32,6 @@ void skydev_close(void) {
     window=NULL;
     SDL_Quit();
     initialized=0;
-    frequency=0;
 }
 
 int skydev_open(int hidden) {
@@ -50,9 +48,6 @@ int skydev_open(int hidden) {
     context=SDL_GL_CreateContext(window);
     if (!context || !supported() || !scene_start(&scene,sky_vert,sky_frag) || !create_hud()) goto fail;
     SDL_GL_SetSwapInterval(1);
-    frequency=SDL_GetPerformanceFrequency();
-    if (!frequency) goto fail;
-    start_counter=SDL_GetPerformanceCounter();
     return 1;
 fail:
     fprintf(stderr,"Skyview device failed. SDL: %s\n",SDL_GetError());
@@ -61,9 +56,7 @@ fail:
 }
 
 uint64_t skydev_now(void) {
-    if (!frequency) return 0;
-    uint64_t ticks=SDL_GetPerformanceCounter()-start_counter;
-    return ticks/frequency*1000000000 + ticks%frequency*1000000000/frequency;
+    return SDL_GetTicks64();
 }
 
 void skydev_sleep(int ms) {
@@ -87,10 +80,11 @@ static int pointer_event(int *out, int x, int y) {
     return 1;
 }
 
-int skydev_event(int *out) {
+int skydev_event(int *out, uint32_t *stamp) {
     union { Event e; Key key; EditingExt edit; } event;
     while (window && SDL_PollEvent(&event.e)) {
         const Event *e=&event.e;
+        *stamp=e->key.time;
         switch (e->type) {
         case QUIT: return 1;
         case WINDOW:
