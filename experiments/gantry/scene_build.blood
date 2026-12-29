@@ -13,6 +13,7 @@ pub struct SceneBuild {
     priv scratch: Stage
     priv incoming: Option<controller3d.Trace> = .None
     priv state: SceneProgress
+    priv required_end: u64 = 0
 }
 
 pub fn SceneBuild.begin(move recipe: Recipe, mut ids: SceneIds) -> Option<SceneBuild> {
@@ -32,6 +33,20 @@ pub fn SceneRun.prepare_retry(r: SceneRun, grace: u32, mut ids: SceneIds) -> Opt
     let trial = r.recipe.clone()
     trial.grace = grace
     start_scene(move trial, mut ids)
+}
+
+/// Retain all original edits and validate them against the retimed path.
+pub fn SceneRun.prepare_jump(r: SceneRun, source: u64, target: u64, mut ids: SceneIds) -> Option<SceneBuild> {
+    let controls = moved_press(r.recipe.controls, r.end(), source, target)?
+    let recipe = Recipe { controls: move controls, grace: r.grace(), edits: r.recipe.edits.clone() }
+    let build = start_scene(move recipe, mut ids)?
+    build.required_end = target+1
+    .Some(move build)
+}
+
+pub fn SceneRun.move_jump(r: SceneRun, source: u64, target: u64, mut ids: SceneIds) -> Option<SceneRun> {
+    let build = r.prepare_jump(source, target, mut ids)?
+    complete_scene(move build)
 }
 
 priv fn start_scene(move recipe: Recipe, mut ids: SceneIds) -> Option<SceneBuild> {
@@ -88,8 +103,8 @@ pub fn SceneBuild.pump(mut b: SceneBuild, max_ticks: u64) -> SceneProgress {
     }
     if b.live.sim.status != 0 || b.position() == b.length() {
         // A retry may reach controls after this fall. It cannot explain
-        // an edit the current run never reached, so refuse that recipe.
-        b.state = if b.births.len() == b.recipe.edits.len() {
+        // an edit or a moved press the current run never reached.
+        b.state = if b.births.len() == b.recipe.edits.len() && b.position() >= b.required_end {
             SceneProgress.Ready
         } else { SceneProgress.Rejected }
     }

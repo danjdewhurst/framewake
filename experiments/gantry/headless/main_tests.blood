@@ -14,6 +14,28 @@ test "retry preserves every control beyond the fall and writes only GTRY bytes" 
     }
 }
 
+test "move one jump and restore the saved file in its original recording format" {
+    provide { std.sys.MemFs } {
+        for edited in [false, true] {
+            let bytes = if edited {
+                command(["--record-scene", "12", "3"])?
+            } else { command(["--record", "3"])? }
+            std.sys.Fs.write("/fall", bytes)?
+            let moved = command(["--move-jump", "/fall", "36", "35"])?
+            assert moved.len() == bytes.len() && moved != bytes
+            assert std.bytes.cmp(moved.view_of()[..4], bytes.view_of()[..4]) == .Equal
+            std.sys.Fs.write("/trial", moved)?
+            assert command(["--move-jump", "/trial", "35", "36"])? == bytes
+            for bad in ["36", "+35", "-1", "1286", "18446744073709551616"] {
+                assert (try command(["--move-jump", "/fall", "36", bad.clone()])) is .Err(_)
+            }
+            assert (try command(["--move-jump", "/fall", "35", "34"])) is .Err(_)
+            assert (try command(["--move-jump", "/fall", "36"])) is .Err(_)
+            assert std.sys.Fs.read_regular_bounded("/fall", gantry.RECIPE_LIMIT)? == bytes
+        }
+    }
+}
+
 test "hold the lift on a fork and compare the same input while still riding" {
     provide { std.sys.MemFs } {
         let expected = "Boundary 12. Lift 1 top y=-3600. Input 1.\n"

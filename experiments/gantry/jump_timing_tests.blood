@@ -1,0 +1,75 @@
+namespace gantry
+
+test "a timing trial keeps every button except the two jump edges and leaves the paused run intact" {
+    let .Some(r) = Run.example(3) else { assert false }
+    assert r.seek(37)
+    let original = r.encode()
+    let selection = r.actor()
+    let step = r.trace()
+    let .Some(new) = r.move_jump(36, 35) else { assert false }
+    assert new.grace() == 3 && new.length() == DEMO_TICKS && new.end() == DEMO_TICKS
+    assert new.actor().status == 3 && new.actor().cells == 31 && new.first(r) == .Some(36)
+    for i in 0u64..DEMO_TICKS {
+        let expected = if i == 35 || i == 36 { demo(i) ^ 16 } else { demo(i) }
+        assert new.control(i) == .Some(expected)
+    }
+    let .Some(undo) = new.move_jump(35, 36) else { assert false }
+    assert undo.encode() == original && undo.end() == 91
+    assert r.actor() == selection && r.trace() == step && r.encode() == original
+}
+
+test "jump edits use observed offsets and cannot overwrite a press" {
+    let .Some(r) = Run.new(3) else { assert false }
+    assert r.move_jump(0, 1) is .None
+    assert r.record(49) && r.record(16) && r.record(44)
+    assert r.move_jump(0, 0) is .None && r.move_jump(0, 1) is .None
+    assert r.move_jump(2, 0) is .None && r.move_jump(0, 3) is .None
+    assert r.move_jump(std.u64.MAX, 1) is .None && r.move_jump(0, std.u64.MAX) is .None
+    let .Some(last) = r.move_jump(0, 2) else { assert false }
+    assert last.control(0) == .Some(33) && last.control(1) == .Some(16) && last.control(2) == .Some(60)
+    let .Some(won) = Run.example(4) else { assert false }
+    assert won.control(150) is .Some(n) && n & 16 == 0
+    assert won.move_jump(36, 150) is .None && won.actor().status == 3
+}
+
+test "a sliced retry reaches the moved press and preserves edited lift history" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(r) = SceneRun.play(move recipe, mut ids) else { assert false }
+    assert r.seek(37, mut ids)
+    let original = r.encode()
+    let .Some(observed) = r.observations(mut ids) else { assert false }
+    let selection = r.actor()
+    let trace = r.trace()
+    assert r.move_jump(36, r.end(), mut ids) is .None
+    let .Some(build) = r.prepare_jump(36, 35, mut ids) else { assert false }
+    assert build.pump(0) == .Pending && build.pump(35) == .Pending
+    assert build.position() == 35 && r.actor() == selection
+    assert build.pump(1) == .Pending && build.pump(DEMO_TICKS) == .Ready
+    let .Some(trial) = SceneBuild.finish(move build) else { assert false }
+    assert trial.grace() == 3 && trial.end() == DEMO_TICKS && trial.actor().status == 3
+    let .Some(diff) = r.compare(trial, mut ids) else { assert false }
+    assert diff.colliders.differences is .None && diff.actor.compared_through == 92
+    assert diff.actor.differences is .Some(d) && d.first == 36
+    assert diff.trace.differences is .Some(t) && t.first == 36
+    assert trial.compare_observations(observed, mut ids) is .None
+    let .Some(undo) = trial.move_jump(35, 36, mut ids) else { assert false }
+    assert undo.encode() == original && undo.end() == 92
+    assert r.encode() == original && r.actor() == selection && r.trace() == trace
+}
+
+test "a fall before the new input or a scheduled edit rejects the candidate" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 4) else { assert false }
+    let .Some(r) = SceneRun.play(recipe.clone(), mut ids) else { assert false }
+    let .Some(build) = r.prepare_jump(36, 150, mut ids) else { assert false }
+    assert build.pump(90) == .Pending && build.pump(60) == .Rejected
+    assert build.position() == 92 && SceneBuild.finish(move build) is .None
+    let .Some(fall) = r.move_jump(36, 37, mut ids) else { assert false }
+    assert fall.end() == 92
+    recipe.edits.push(Edit { at: 150, change: .Remove(1) })
+    let .Some(edited) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let bytes = edited.encode()
+    assert edited.move_jump(36, 37, mut ids) is .None
+    assert edited.encode() == bytes && edited.actor().status == 3
+}
