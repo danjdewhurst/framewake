@@ -89,6 +89,59 @@ The immediate `play`, `decode`, `open` and `revise` paths complete the
 same work in a single call. File reads, decoding, recipe copies and
 disposal are outside the simulation budget.
 
+## Player session
+
+The offline players share the [session](playback.blood) and its
+[view](view.blood). The session can load and retry a scene. The graphical
+controls still open GTRY until both hosts handle pending work.
+
+- `yard_prepare(id, bytes)` opens GTRY immediately or prepares GSCN.
+  `yard_retry(id, grace)` always starts from the source, even during a
+  second trial. Use a grace of 0 through 8 ticks.
+- Both calls and `yard_pump(id, budget)` return 0 for failure, 1 for
+  success or the number of completed controls plus 2 while pending.
+  Pump at most once per update. A budget of 120 covers up to 120 complete
+  controls. On success there can be one more seek of at most 120 steps
+  to restore the selected boundary. Zero polls a pending replay. An empty
+  recipe can publish immediately on the first pump.
+- While pending, read or save the previous run. Edits, seeks and a
+  second load are refused. `yard_cancel(id)` returns 1 if it dropped a
+  candidate. Cancellation and failure keep both visible histories intact.
+- Use `yard_command` to seek (1), discard (6) or keep (8). After deciding
+  a trial, New Run (3) or Demo (4) returns to GTRY. Manual recording and
+  branching require GTRY. `yard_save(id, original, out)` writes the
+  matching format. Reserve 68,800 bytes. Pass 1 for the source or 0 for
+  the selected run.
+
+A scene can remove any authored body. A replacement must follow a
+removal of the same ID at the same input. Only an exact stationary
+copy of the original moving deck at that input is drawable. This
+includes later replacements scheduled before an earlier edit.
+The [filter](route_filter.blood) protects the fixed geometry and number
+labels. Use the CLI for more general spawns.
+
+In `yard_view`, state word 62 is 1 for GSCN and word 63 then gives the
+number of live bodies. Indexes start at zero. A removed body has nine
+zero words at its [route position](../gantryart/README.md). The cell
+mask records collections independently of which bodies still exist.
+An edit before input 12 first appears at boundary 13.
+
+For example, pause the four-tick demo at boundary 120. The first cell
+has been collected. Its cyan trigger still appears in the
+[web inspector](samples/collected.png) and the
+[Linux inspector](samples/native-collected.png). Removing body 16
+before input 120 clears that outline at boundary 121. It leaves the
+first bit in the cell mask set.
+
+Each prepared run reserves one courier state per possible boundary.
+The track lets a retry compare the complete courier state at every
+shared boundary without moving the source cursor. Word 28 gives the
+first difference, the first unpaired boundary if only the lengths
+differ, or −1. This comparison excludes traces and colliders. The
+ghost uses the same controls and edited stage during the shared interval.
+It disappears beyond the source end. Discard restores the exact source
+selection, even if the trial was shorter.
+
 ## Edit from a pause
 
 Use `SceneRun.from_recording(bytes, mut ids)` to start from either GTRY

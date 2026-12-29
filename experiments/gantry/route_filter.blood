@@ -1,0 +1,27 @@
+namespace gantry
+
+/// Check a decoded recipe against the graphical players' course geometry.
+/// SceneBuild still checks whether each removal can run in the live scene.
+fn drawable(r: Recipe) -> bool {
+    for i in 0u64..r.edits.len() {
+        let at = r.edits[i].at
+        match r.edits[i].change {
+            .Remove(id) => {
+                if id == 0 || id.to_u64() > TILE_COUNT { return false }
+            },
+            .Spawn(tile) => {
+                // The preceding removal also bounds the course index.
+                let id = tile.body.id
+                let removal = Edit { at, change: .Remove(id) }
+                if i == 0 || r.edits[i-1] != removal { return false }
+                // A later hold may have been scheduled before an earlier one.
+                let expected = course(at.to_u64())[id.to_u64()-1]
+                if expected.kind != 1 { return false }
+                expected.kind = 0
+                expected.body.delta = controller3d.V3 {}
+                if tile != expected { return false }
+            }
+        }
+    }
+    true
+}

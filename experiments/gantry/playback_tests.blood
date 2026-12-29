@@ -1,0 +1,168 @@
+namespace gantry
+
+priv fn inspect_desk(id: u64, mut tiles: [i32]) -> [i32; 64] {
+    let out = [19i32; 64]
+    assert read_view(id, mut out, mut tiles) == 1
+    out
+}
+
+priv fn lift_bytes(grace: u32) -> Vec<u8> {
+    let .Some(r) = Recipe.held_lift(12, grace) else { assert false }
+    let .Some(bytes) = r.encode() else { assert false }
+    bytes
+}
+
+test "prepare, inspect and retry a held lift without moving the original selection" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let baseline = inspect_desk(id, mut tiles)
+    let fall = lift_bytes(3)
+    assert prepare(id, fall) == 2 && pump(id, 0) == 2
+    assert pump(id, 12) == 14 && inspect_desk(id, mut tiles) == baseline
+    assert prepare(id, fall) == 0 && retry(id, 4) == 0 && command(id, 1, 37) == 0
+    assert pump(id, 80) == 1 && pump(id, 0) == 0
+    let begin = inspect_desk(id, mut tiles)
+    assert begin[0] == 0 && begin[24] == 92 && begin[25] == 1286
+    assert begin[29] == 37 && begin[30] == 32 && begin[62] == 1 && begin[63] == 23
+    for op in [2u32, 5, 7] { assert command(id, op, 4) == 0 }
+    for t in [12u32, 13, 38, 13, 12, 13] {
+        assert command(id, 1, t) == 1
+        let view = inspect_desk(id, mut tiles)
+        assert tiles[0] == 1 && tiles[7] == -3600
+        assert tiles[1] == (if t == 12 { 1 } else { 0 })
+        if t <= 13 { assert view[15] == 1 && view[5] == -3600 }
+    }
+    assert command(id, 1, 37) == 1
+    let miss = inspect_desk(id, mut tiles)
+    let before = tiles
+    assert miss[33] == 3 && miss[35] == 0
+    assert retry(id, 4) == 2 && pump(id, 120) == 122
+    assert inspect_desk(id, mut tiles) == miss && cancel(id) == 1 && cancel(id) == 0
+    assert inspect_desk(id, mut tiles) == miss && tiles == before
+    assert retry(id, 4) == 2 && pump(id, 120) == 122
+    assert pump(id, std.u32.MAX) == 1
+    let jump = inspect_desk(id, mut tiles)
+    assert jump[0] == 37 && jump[27] == 1 && jump[28] == 33 && jump[33] == 1
+    assert jump[10] == 1 && jump[12] == miss[5] && jump[5] > miss[5] && jump[35] == 1
+    assert jump[49] == 92 && jump[51] == 37 && jump[52] == 32 && jump[59] == 1 && jump[60] == 3
+    for op in [3u32, 4, 7] { assert command(id, op, 3) == 0 }
+    assert prepare(id, fall) == 0 && retry(id, 9) == 0 && command(id, 1, 1287) == 0
+    assert inspect_desk(id, mut tiles) == jump
+    assert command(id, 1, 92) == 1 && inspect_desk(id, mut tiles)[10] == 1
+    assert command(id, 1, 93) == 1 && inspect_desk(id, mut tiles)[10] == 0
+    assert command(id, 1, 1286) == 1
+    let end = inspect_desk(id, mut tiles)
+    assert end[1] == 31 && end[2] == 3
+    let copy = Vec.filled(fall.len(), 0u8)
+    assert save_tape(id, 1, mut copy) == fall.len().to_i32() && copy == fall
+    assert save_tape(id, 0, mut copy) == fall.len().to_i32() && copy == lift_bytes(4)
+    assert retry(id, 3) == 2 && pump(id, 93) == 1
+    let same = inspect_desk(id, mut tiles)
+    assert same[0] == 92 && same[28] == -1 && same[15] == same[23]
+    assert command(id, 6, 0) == 1
+    assert inspect_desk(id, mut tiles) == miss && tiles == before
+    assert save_tape(id, 0, mut copy) == fall.len().to_i32() && copy == fall
+    assert retry(id, 4) == 2 && pump(id, 1286) == 1 && command(id, 8, 0) == 1
+    let kept = inspect_desk(id, mut tiles)
+    assert kept[0] == 37 && kept[24] == 1286 && kept[27] == 0 && kept[28] == -1
+    assert save_tape(id, 1, mut copy) == fall.len().to_i32() && copy == lift_bytes(4)
+    assert command(id, 3, 4) == 1 && command(id, 2, 1) == 1
+    assert inspect_desk(id, mut tiles)[62] == 0
+}
+
+test "a removed body has no support or residual tile words even when a slot moves" {
+    let id = create()
+    defer release(id)
+    let tiles = [44i32; 207]
+    let r = Recipe { grace: 4, controls: [0u8], edits: Vec.with_capacity(23) }
+    for target in [1u32, 16, 23] { r.edits.push(Edit { at: 0, change: .Remove(target) }) }
+    let .Some(bytes) = r.encode() else { assert false }
+    assert prepare(id, bytes) == 2 && pump(id, 1) == 1
+    assert inspect_desk(id, mut tiles)[15] == 1 && tiles[15*9] == 16
+    assert command(id, 1, 1) == 1
+    let sparse = inspect_desk(id, mut tiles)
+    assert sparse[15] == 0 && sparse[34] == 0 && sparse[63] == 20
+    for j in [0u64, 15, 22] { for k in 0u64..9 { assert tiles[j*9+k] == 0 } }
+    assert tiles[9] == 2 && tiles[16*9] == 17 && tiles[21*9] == 22
+    assert command(id, 1, 0) == 1 && inspect_desk(id, mut tiles)[63] == 23
+    for target in 2u32..23 {
+        if target != 16 { r.edits.push(Edit { at: 0, change: .Remove(target) }) }
+    }
+    let .Some(empty) = r.encode() else { assert false }
+    assert prepare(id, empty) == 2 && pump(id, 1) == 1
+    assert command(id, 1, 1) == 1 && inspect_desk(id, mut tiles)[63] == 0
+    assert tiles == [0i32; 207]
+}
+
+test "an unreachable edit, unsupported body or cancelled retry preserves the active trial" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let .Some(r) = Recipe.held_lift(12, 4) else { assert false }
+    r.edits.push(Edit { at: 120, change: .Remove(16) })
+    let .Some(bytes) = r.encode() else { assert false }
+    assert prepare(id, bytes) == 2 && pump(id, 2000) == 1
+    assert command(id, 1, 120) == 1
+    let intact = inspect_desk(id, mut tiles)
+    assert intact[1] == 1 && tiles[15*9] == 16
+    assert command(id, 1, 121) == 1
+    let cut = inspect_desk(id, mut tiles)
+    assert cut[1] == 1 && tiles[15*9] == 0
+    let prior = tiles
+    r.edits[2].change = .Spawn(deck(100, -102, -100, -102, -100, 0))
+    let .Some(other) = r.encode() else { assert false }
+    assert prepare(id, other) == 0 && prepare(id, bytes[..bytes.len()-1]) == 0
+    assert inspect_desk(id, mut tiles) == cut && tiles == prior
+    assert retry(id, 5) == 2 && pump(id, 2000) == 1
+    let trial = inspect_desk(id, mut tiles)
+    assert trial[26] == 5 && trial[27] == 1 && trial[50] == 4
+    assert retry(id, 3) == 2 && pump(id, 91) == 93 && pump(id, 1) == 0
+    assert inspect_desk(id, mut tiles) == trial && tiles == prior
+    assert retry(id, 4) == 2 && pump(id, 120) == 122 && cancel(id) == 1
+    assert inspect_desk(id, mut tiles) == trial && tiles == prior
+    assert command(id, 6, 0) == 1 && inspect_desk(id, mut tiles) == cut
+    let copy = Vec.filled(bytes.len(), 0u8)
+    assert save_tape(id, 0, mut copy) == bytes.len().to_i32() && copy == bytes
+}
+
+test "empty scenes and a full length retry share the same publication rules" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let .Some(script) = Run.example(3) else { assert false }
+    let tape = script.encode()
+    let r = Recipe { grace: 4, controls: Vec.new(), edits: Vec.new() }
+    let .Some(empty) = r.encode() else { assert false }
+    assert prepare(id, empty) == 2 && pump(id, 0) == 1
+    assert inspect_desk(id, mut tiles)[24] == 0 && command(id, 1, 1) == 0
+    assert retry(id, 0) == 2 && pump(id, 1) == 1
+    let trial = inspect_desk(id, mut tiles)
+    assert trial[10] == 1 && trial[23] == 1 && trial[28] == -1
+    assert command(id, 8, 0) == 1 && prepare(id, tape) == 1
+    assert inspect_desk(id, mut tiles)[62] == 0
+    r.controls = Vec.filled(LIMIT, 0u8)
+    let .Some(long) = r.encode() else { assert false }
+    assert prepare(id, long) == 2 && pump(id, 35999) == 36001
+    assert open_tape(id, tape) == 0 && inspect_desk(id, mut tiles)[62] == 0
+    assert pump(id, 1) == 1 && command(id, 1, 36000) == 1
+    assert retry(id, 4) == 2 && pump(id, 36000) == 1
+    let end = inspect_desk(id, mut tiles)
+    assert end[0] == 36000 && end[10] == 1 && end[24] == 36000 && end[28] == -1
+    assert command(id, 6, 0) == 1 && command(id, 4, 3) == 1
+    assert inspect_desk(id, mut tiles)[62] == 0 && retry(id, 4) == 1
+}
+
+test "failure of the publication seek is atomic even after every control passed" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    assert command(id, 1, 37) == 1
+    let original = inspect_desk(id, mut tiles)
+    assert prepare(id, lift_bytes(3)) == 2
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { assert false }
+    d.ids.last = std.u64.MAX
+    std.hot.box_put(id, move d)
+    assert pump(id, 1286) == 0 && cancel(id) == 0
+    assert inspect_desk(id, mut tiles) == original && command(id, 1, 0) == 1
+}

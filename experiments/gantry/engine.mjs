@@ -1,7 +1,7 @@
 // The two Wasm instances share no memory. Keep a stable JS snapshot when
 // a successful open or trial expands the simulation's memory.
 export const Op = Object.freeze({seek:1, tick:2, restart:3, demo:4, edit:5, discard:6, branch:7, keep:8})
-export const MAX_BYTES = 36028
+export const MAX_BYTES = 68800
 export const statuses = ["On course", "Fell", "Vent hit", "Delivered"]
 
 async function instance(bytes) {
@@ -29,6 +29,17 @@ export async function createCourse(bytes) {
         if (closed || !api.yard_view(id, ptr, 64, ptr+256, 207)) throw Error("Cannot read this boundary.")
         words.set(new Int32Array(api.memory.buffer, ptr, words.length))
     }
+    // The session keeps its published state until a complete candidate
+    // succeeds. Results above one report completed controls plus two.
+    function progress(result) {
+        if (result === 1) read()
+        return result
+    }
+    function load(data, start) {
+        if (closed || !(data instanceof Uint8Array) || data.length > MAX_BYTES || data.length < 28) return 0
+        new Uint8Array(api.memory.buffer, ptr, data.length).set(data)
+        return progress(start(id, ptr, data.length))
+    }
     read()
     return {
         info, tiles,
@@ -39,13 +50,17 @@ export async function createCourse(bytes) {
             read()
             return true
         },
-        open(data) {
-            if (closed || !(data instanceof Uint8Array) || data.length > MAX_BYTES || data.length < 28) return false
-            new Uint8Array(api.memory.buffer, ptr, data.length).set(data)
-            if (!api.yard_open(id, ptr, data.length)) return false
-            read()
-            return true
+        open(data) { return load(data, api.yard_open) === 1 },
+        prepare(data) { return load(data, api.yard_prepare) },
+        retry(grace) {
+            if (closed || !Number.isInteger(grace) || grace < 0 || grace > 8) return 0
+            return progress(api.yard_retry(id,grace))
         },
+        pump(budget) {
+            if (closed || !Number.isInteger(budget) || budget < 0 || budget > 36000) return 0
+            return progress(api.yard_pump(id,budget))
+        },
+        cancel() { return !closed && !!api.yard_cancel(id) },
         save(original = false) {
             if (closed) throw Error("Course closed.")
             const count = api.yard_save(id, original ? 1 : 0, ptr, MAX_BYTES)

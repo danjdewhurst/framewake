@@ -1,0 +1,86 @@
+namespace gantry
+
+test "players accept CLI holds even when the later hold was recorded first" {
+    let ids = SceneIds.new()
+    let .Some(input) = Recipe.held_lift(24, 4) else { assert false }
+    let .Some(later) = SceneRun.play(move input, mut ids) else { assert false }
+    assert later.seek(12, mut ids)
+    let .Some(earlier) = later.hold(1, mut ids) else { assert false }
+    assert earlier.seek(12, mut ids)
+    let .Some(cross) = earlier.hold(4, mut ids) else { assert false }
+    assert cross.seek(12, mut ids)
+    let .Some(both) = cross.hold(9, mut ids) else { assert false }
+    let .Some(bytes) = both.encode() else { assert false }
+    let .Some(r) = Recipe.decode(bytes) else { assert false }
+    assert r.edits.len() == 8 && drawable(r)
+}
+
+test "players bound removal IDs and leave missing bodies to replay" {
+    let r = Recipe { grace: 4, controls: [0u8], edits: Vec.with_capacity(24) }
+    assert drawable(r)
+    for id in 1u32..24 { r.edits.push(Edit { at: 0, change: .Remove(id) }) }
+    assert drawable(r)
+    for id in [24u32, 100, std.u32.MAX] {
+        r.edits[0].change = .Remove(id)
+        assert r.valid() && !drawable(r)
+    }
+    r.edits[0].change = .Remove(2)
+    assert drawable(r)
+    let ids = SceneIds.new()
+    assert SceneRun.play(move r, mut ids) is .None
+}
+
+test "players require an adjacent matching removal at the same input" {
+    let .Some(r) = Recipe.held_lift(12, 4) else { assert false }
+    let .Spawn(tile) = r.edits[1].change else { assert false }
+    r.edits[1].at = 13
+    r.edits[0].at = 13
+    assert r.valid() && !drawable(r)
+    r.edits[1].at = 12
+    r.edits[0].at = 11
+    assert r.valid() && !drawable(r)
+    r.edits[0].at = 12
+    r.edits[1].change = .Remove(4)
+    r.edits.push(Edit { at: 12, change: .Spawn(tile) })
+    assert r.valid() && !drawable(r)
+    r.edits[0].change = .Spawn(tile)
+    r.edits.truncate(1)
+    assert r.valid() && !drawable(r)
+    tile.body.id = 100
+    r.edits[0].change = .Spawn(tile)
+    assert r.valid() && !drawable(r)
+    let ids = SceneIds.new()
+    assert SceneRun.play(move r, mut ids) is .Some(_)
+}
+
+priv fn rejected_replacement(tile: Tile) -> bool {
+    let .Some(r) = Recipe.held_lift(12, 4) else { return false }
+    r.edits[0].change = .Remove(tile.body.id)
+    r.edits[1].change = .Spawn(tile)
+    r.valid() && !drawable(r)
+}
+
+test "players require the exact held deck at the authored input" {
+    assert rejected_replacement(course(12)[1])
+    assert rejected_replacement(course(12)[15])
+    let .Some(r) = Recipe.held_lift(12, 4) else { assert false }
+    let .Spawn(tile) = r.edits[1].change else { assert false }
+    assert drawable(r)
+    assert rejected_replacement(Tile { index: 1, ..tile })
+    assert rejected_replacement(Tile { kind: 1, ..tile })
+    let changed = tile
+    changed.body.bounds.lo.x += 1
+    assert rejected_replacement(changed)
+    changed = tile
+    changed.body.bounds.hi.y -= 1
+    assert rejected_replacement(changed)
+    changed = tile
+    changed.body.delta.z = 1
+    assert rejected_replacement(changed)
+    changed = tile
+    changed.body.filter.mask = 0
+    assert rejected_replacement(changed)
+    changed = tile
+    changed.body.filter.layer = 2
+    assert rejected_replacement(changed)
+}

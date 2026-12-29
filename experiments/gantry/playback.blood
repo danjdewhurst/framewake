@@ -1,0 +1,130 @@
+namespace gantry
+
+// Keep the source parked at its original selection. The courier track lets
+// a retry compare each boundary as it is built and draw the ghost without
+// seeking a second world or issuing handles into the original.
+struct Playback {
+    run: SceneRun
+    track: Vec<Sim>
+    markers: JumpMarkers
+}
+
+struct Opening {
+    build: SceneBuild
+    track: Vec<Sim>
+    markers: JumpMarkers = JumpMarkers {}
+    retry: bool
+    change: Option<u64> = .None
+}
+
+fn Desk.queue(mut d: Desk, move build: SceneBuild, retry: bool) -> i32 {
+    let track: Vec<Sim> = Vec.with_capacity(build.length()+1)
+    track.push(start())
+    d.pending = .Some(Box.new(Opening { build: move build, track: move track, retry }))
+    2
+}
+
+// Prepare and pump return 0 on rejection, 1 after publication, or the
+// completed control count plus two while pending. A fall can finish early.
+@export("yard_prepare")
+pub fn prepare(id: u64, data: [u8]) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    if data.len() < 4 || std.bytes.cmp(data[..4], b"GSCN") != .Equal {
+        return d.open_script(data)
+    }
+    if d.trial || d.pending is .Some(_) { return 0 }
+    let .Some(build) = SceneBuild.decode(data, mut d.ids) else { return 0 }
+    if !drawable(build.recipe) { return 0 }
+    d.queue(move build, false)
+}
+
+@export("yard_retry")
+pub fn retry(id: u64, grace: u32) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    if d.pending is .Some(_) { return 0 }
+    if d.scenes.len() == 0 { return if d.edit(5, grace) { 1 } else { 0 } }
+    let .Some(build) = d.scenes[0].run.prepare_retry(grace, mut d.ids) else { return 0 }
+    d.queue(move build, true)
+}
+
+fn Opening.step(mut p: Opening, scenes: [Playback], budget: u64) -> SceneProgress {
+    let state = p.build.pump(0)
+    for _ in 0u64..budget {
+        if state != .Pending { break }
+        state = p.build.pump(1)
+        if state == .Rejected { return state }
+        let t = p.build.position()
+        let .Some(row) = p.build.incoming else { return .Rejected }
+        p.markers.observe(t, row)
+        let sim = p.build.live.actor()
+        if p.retry && p.change is .None {
+            let source = scenes[0].track.view_of()
+            if t >= source.len() || source[t] != sim { p.change = .Some(t) }
+        }
+        p.track.push(move sim)
+    }
+    state
+}
+
+fn Desk.publish(mut d: Desk, move p: Opening) -> bool {
+    let .Some(run) = SceneBuild.finish(move p.build) else { return false }
+    let at = if p.retry { d.scenes[d.scenes.len()-1].run.actor().tick } else { 0u64 }
+    // One final, checkpoint-bounded seek. It may exhaust the issuer, so
+    // it too must succeed before touching the visible histories.
+    if !run.seek(std.num.min(at, run.end()), mut d.ids) { return false }
+    if p.retry {
+        if p.change is .None && run.end() < d.scenes[0].run.end() {
+            p.change = .Some(run.end()+1)
+        }
+        d.scenes.truncate(1)
+    } else { d.scenes.clear() }
+    d.scenes.push(Playback { run: move run, track: move p.track, markers: move p.markers })
+    d.trial = p.retry
+    d.change = p.change
+    true
+}
+
+@export("yard_pump")
+pub fn pump(id: u64, budget: u32) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    let .Some(slot) = d.pending.take() else { return 0 }
+    let candidate = slot.view_of_mut()
+    let state = candidate[0].step(d.scenes, budget.to_u64())
+    if state == .Pending {
+        let position = slot.view().build.position()
+        d.pending = .Some(move slot)
+        return position.to_i32()+2
+    }
+    if state == .Ready && d.publish(slot.take()) { return 1 }
+    0
+}
+
+@export("yard_cancel")
+pub fn cancel(id: u64) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    if d.pending.take() is .Some(_) { 1 } else { 0 }
+}
+
+fn Desk.scene_command(mut d: Desk, op: u32, value: u32) -> bool {
+    if op == 1 {
+        let index = d.scenes.len()-1
+        let t = value.to_u64()
+        if t == d.scenes[index].run.live.sim.tick+1 {
+            return d.scenes[index].run.advance(mut d.ids)
+        }
+        return d.scenes[index].run.seek(t, mut d.ids)
+    }
+    if (op == 6 || op == 8) && d.trial {
+        let trial = d.scenes.pop() ?? return false
+        if op == 8 { d.scenes[0] = move trial }
+        d.trial = false
+        d.change = .None
+        return true
+    }
+    // Edited scenes have no manual append or branch mode.
+    false
+}
