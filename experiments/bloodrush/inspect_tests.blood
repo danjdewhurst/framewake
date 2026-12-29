@@ -64,6 +64,30 @@ test "inspection follows the shown drone, sparse burst and replacement without a
     assert audio_tick(id) == 180.0
 }
 
+test "removing the drone drops exactly its labelled vertices" {
+    let g = spawn()
+    let tagged = Vec.filled(HEADER+16384*geometry3d.STRIDE,0.0f32)
+    let empty = Vec.filled(tagged.len(),0.0f32)
+    let .Some(n) = scene(g,1.6,false,mut tagged,Owners { next: HEADER }) else { assert false; return }
+    // No burst or sight at spawn. Rebuild from the same eye without a
+    // target, independently of the IDs the fault injector relies on.
+    g.bot.hp = 0
+    let .Some(m) = scene(g,1.6,false,mut empty) else { assert false; return }
+    assert n > m
+    let kept = 0u64
+    for i in 0u64..n {
+        let a = HEADER+i*geometry3d.STRIDE
+        let packed = tagged[a+9].to_i32()
+        if packed/8 == 1000 { continue }
+        assert kept < m
+        let b = HEADER+kept*geometry3d.STRIDE
+        for j in 0u64..9 { assert tagged[a+j] == empty[b+j] }
+        assert (packed%8).to_f32() == empty[b+9]
+        kept += 1
+    }
+    assert kept == m
+}
+
 test "inspection rejects invalid handles, non-display layers and incomplete buffers" {
     let id = open()
     let out = Vec.filled(32+16384*geometry3d.STRIDE,0.0f32)

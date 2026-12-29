@@ -133,6 +133,21 @@ function comparePixels(t,plain,clean,fault,fixed,width,height) {
     let example,edge
     const owners = new Set()
     const coverage = new Uint8Array(width*height)
+    if (t===43) {
+        // Fixed landmarks from the recorded shot. Check the eye and a
+        // metal edge against the sky, independently of which pixels changed.
+        function tagsAt(x,y) {
+            const start = 8*(2*width*(height-1-y)+x)
+            return [8*width,8*width+4,0,4].map(offset=>{
+                const i = start+offset
+                return clean.tags[i]+256*clean.tags[i+1]+65536*clean.tags[i+2]
+            })
+        }
+        const eye = tagsAt(width/2,height/2)
+        const edge = width===320 ? tagsAt(112,57) : tagsAt(222,122)
+        if (eye.some(code=>code!==8002) || !edge.includes(9) || !edge.includes(8000))
+            throw Error("Incorrect eye or sky edge at "+t)
+    }
     for (let i=0;i<clean.rgba.length;i+=4) {
         const tag = clean.tags[i] + 256*clean.tags[i+1] + 65536*clean.tags[i+2]
         if (tag<8 || (tag&7)>5 || clean.tags[i+3]!==255 || clean.rgba[i+3]!==255)
