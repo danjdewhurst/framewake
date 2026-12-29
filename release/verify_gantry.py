@@ -11,14 +11,19 @@ import subprocess
 import tarfile
 import tempfile
 
+from gantry import check_binary
+
 PACKAGE = "gantry-cli-experimental-linux-x86_64"
 ARCHIVE = PACKAGE + ".tar.gz"
 SAMPLES = Path("experiments/gantry/samples")
+BINARIES = ("yardcli", "deckcli")
+PACKS = ("original.pack", "visual.pack", "trial.pack")
 FILES = (
-    "README.md", "LICENSE", "yardcli", "blood/LICENSE",
+    "README.md", "LICENSE", *BINARIES, "blood/LICENSE",
     "blood/THIRD-PARTY-NOTICES.md", "blood/UNICODE-LICENSE.txt",
     "fall.gtry", "win.gtry", "held.gscn", "delivered.gscn",
     "fall.gobs", "win.gobs", "held.gobs", "delivered.gobs",
+    *PACKS, "original.gscn", "trial.gscn", "original.gobs", "trial.gobs",
 )
 
 
@@ -51,7 +56,7 @@ def unpack(output, root):
                 require(member.isdir() and member.mode == 0o755, f"Invalid directory: {name}")
                 continue
             local = files[name]
-            mode = 0o755 if local == "yardcli" else 0o644
+            mode = 0o755 if local in BINARIES else 0o644
             require(member.isfile() and member.mode == mode and member.size > 0,
                     f"Invalid file: {name}")
             with archive.extractfile(member) as stream:
@@ -76,16 +81,27 @@ def unpack(output, root):
                 f"Wrong Blood notice: {name}")
     for name in ("fall.gtry", "win.gtry", "held.gscn"):
         require(originals[name] == (SAMPLES / name).read_bytes(), f"Wrong sample: {name}")
+    manifest = Path("experiments/assets3d/fixtures/SHA256SUMS").read_text().splitlines()
+    for name in PACKS:
+        digest = hashlib.sha256(originals[name]).hexdigest()
+        require(f"{digest}  {name}" in manifest, f"Wrong deck pack: {name}")
+    for binary in BINARIES:
+        check_binary(root / binary)
     return originals
 
 
 def exercise(root, originals):
-    def cli(*args, reject=False):
-        result = subprocess.run(["./yardcli", *args], cwd=root, env={"PATH": "/nonexistent"},
+    def cli(*args, tool="yardcli", reject=False):
+        inputs = {root / arg: (root / arg).read_bytes() for arg in args
+                  if reject and (root / arg).is_file()}
+        result = subprocess.run(["./" + tool, *args], cwd=root, env={"PATH": "/nonexistent"},
                                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                                stderr=subprocess.DEVNULL if reject else None, timeout=10)
+                                stderr=subprocess.PIPE if reject else None, timeout=10)
         if reject:
-            require(result.returncode > 0 and not result.stdout, f"Expected clean rejection: {args}")
+            require(result.returncode == 1 and result.stderr and not result.stdout,
+                    f"Expected clean rejection: {args}")
+            for path, data in inputs.items():
+                require(path.read_bytes() == data, f"Modified rejected input: {path.name}")
         else:
             result.check_returncode()
         return result.stdout
@@ -114,11 +130,10 @@ def exercise(root, originals):
                 and rows[-1]["press"] == "true" and rows[-1]["launch"] == launch
                 and rows[-1]["buffer"] == buffer, f"Unexpected jump trace: {name}")
 
-    def compare(left, right, end, changed=False):
+    def compare(left, right, end, before, changed=False):
         capture = Path(left).stem + ".gobs"
         report = cli("--compare", left, right)
         historical = cli("--compare-observations", capture, right)
-        before = 3 if left in ("fall.gtry", "held.gscn") else 4
         after = 4 if changed else before
         header = (f"Recorded simulation=1, course=1, grace={before}.\n"
                   f"Current simulation=1, course=1, grace={after}.\n")
@@ -142,8 +157,13 @@ def exercise(root, originals):
             final = f"Final: {outcome} at boundary {boundary}, cell mask={mask}, controls=1286"
             require(final.encode() in cli("--inspect", name, str(boundary)).splitlines(),
                     f"Wrong outcome: {name}")
-            compare(name, name, boundary)
-        compare(failed, retry, end, changed=True)
+            compare(name, name, boundary, 3 if name == failed else 4)
+        compare(failed, retry, end, 3, changed=True)
+
+    exercise_deck(root, originals, cli)
+    for name, end in (("original.gscn", 180), ("trial.gscn", 98)):
+        regenerate(Path(name).stem + ".gobs", "--observe", name)
+        compare(name, name, end, 3)
 
     (root / "bad.gobs").write_bytes(originals["held.gobs"][:-1])
     for command in ("--compare-observations", "--explain-observations"):
@@ -154,6 +174,61 @@ def exercise(root, originals):
     cli("--retry", "held.gscn", "9", reject=True)
     for name, data in originals.items():
         require((root / name).read_bytes() == data, f"Modified input: {name}")
+
+
+def exercise_deck(root, originals, cli):
+    def deck(*args, reject=False):
+        return cli(*args, tool="deckcli", reject=reject)
+
+    source, trial = "original.gscn", "trial.gscn"
+    require(deck("--record", "original.pack") == originals[source], "Cannot reproduce original.gscn")
+    arrow = deck("--revise", source, "visual.pack")
+    require(arrow == originals[source], "Arrow changed the recording")
+    (root / "arrow.gscn").write_bytes(arrow)
+    require(cli("--observe", "arrow.gscn") == originals["original.gobs"], "Cannot reproduce original.gobs")
+    visual = deck("--explain", source, "visual.pack").splitlines()
+    require(b"Compared boundaries 0 through 180." in visual
+            and b"Unpaired boundaries original=0, revision=0." in visual
+            and b"Colliders matched." in visual and b"Courier matched. Trace matched." in visual
+            and b"Contacts matched. Blocked motion matched." in visual, "Unexpected arrow comparison")
+
+    require(deck("--revise", "arrow.gscn", "trial.pack") == originals[trial], "Cannot reproduce trial.gscn")
+    report = deck("--explain", "arrow.gscn", "trial.pack").splitlines()
+    require(b"Original playing at boundary 180, floor=90. Revision fell at boundary 98, floor=0." in report
+            and b"Compared boundaries 0 through 98." in report
+            and b"Unpaired boundaries original=82, revision=0." in report
+            and b"Collider 90 first changed at boundary 1." in report
+            and b"Courier first changed at boundary 59. Trace first changed at boundary 59." in report
+            and b"Contacts first changed at boundary 59. Blocked motion first changed at boundary 59." in report
+            and b"Input 58 (controls=1) led to boundary 59." in report
+            and b"  Collider 90 limited X movement from 2700 to 1200." in report,
+            "Unexpected raised deck explanation")
+    require(cli("--compare", source, trial) == (
+        b"Compared boundaries 0 through 98.\n"
+        b"Courier differences=40, first=59, last=98.\n"
+        b"Trace differences=40, first=59, last=98.\n"
+        b"Colliders differences=98, first=1, last=98, first ID=90.\n"
+        b"Unpaired boundaries on left=82, right=0.\n"), "Unexpected raised deck comparison")
+    impact = cli("--inspect", trial, "59").splitlines()
+    require(b"Contacts low/high x=0/90 y=0/0 z=0/0" in impact
+            and b"Final: grace=3 fell at boundary 98, cell mask=0, controls=180" in impact,
+            "Unexpected raised deck impact")
+    cli("--inspect", trial, "99", reject=True)
+    require(deck("--revise", trial, "original.pack") == originals[source], "Cannot restore original.gscn")
+
+    # The third FWA1 word is the support ID. 91 is valid for a fresh jump only.
+    pack = originals["trial.pack"]
+    (root / "wrong.pack").write_bytes(pack[:8] + (91).to_bytes(4, "little") + pack[12:])
+    require(deck("--record", "wrong.pack"), "Expected a valid standalone deck")
+    (root / "short.pack").write_bytes(pack[:-1])
+    deck("--record", "short.pack", reject=True)
+    for command in ("--revise", "--explain"):
+        for name in ("short.pack", "wrong.pack"):
+            deck(command, source, name, reject=True)
+    (root / "short.gscn").write_bytes(originals[source][:-1])
+    deck("--revise", "short.gscn", "trial.pack", reject=True)
+    deck("--revise", "held.gscn", "trial.pack", reject=True)
+    cli("--retry", source, "9", reject=True)
 
 
 if __name__ == "__main__":
