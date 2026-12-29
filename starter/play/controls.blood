@@ -6,6 +6,7 @@ priv const DOWN: u64 = 2
 struct Player {
     flight: game.Session
     mode: Mode
+    digest: str = ""
     actions: framewake.Actions
     bindings: Vec<framewake.Binding>
     clock: framewake.Clock = framewake.Clock {}
@@ -31,7 +32,7 @@ fn Player.new(move flight: game.Session, mode: Mode) -> Player {
     }
 }
 
-fn Player.playback(p: Player) -> bool { p.mode == .Demo || p.mode == .Replay }
+fn Player.playback(p: Player) -> bool { p.mode == .Demo || p.mode == .Replay || p.mode.benchmark() }
 
 fn Player.stopped(p: Player) -> bool { p.paused || !p.focused }
 fn Player.overlay(p: Player) -> scene.Overlay {
@@ -109,7 +110,7 @@ fn Player.due(mut p: Player, elapsed_ms: u64) -> u64 {
     let elapsed = if p.rebase { 0u64 } else { elapsed_ms * 1_000_000 }
     p.rebase = false
     if p.stopped() || p.finished() { return 0 }
-    if p.mode == .Smoke { return 1 }
+    if p.mode == .Smoke || p.mode == .Paced { return 1 }
     p.clock.advance(elapsed, 4)
 }
 

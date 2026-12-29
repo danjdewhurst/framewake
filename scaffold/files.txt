@@ -59,6 +59,7 @@ starter/game/session_tests.blood game/session_tests.blood
 starter/headless/main.blood headless/main.blood
 starter/headless/main_tests.blood headless/main_tests.blood
 starter/headless/package.blood headless/package.blood
+starter/play/benchmark.blood play/benchmark.blood
 starter/play/controls.blood play/controls.blood
 starter/play/main.blood play/main.blood
 starter/play/package.blood play/package.blood

@@ -60,6 +60,10 @@ the next pump with space. A reset clears that block too. If more than
 one block would remain, discard the old device audio and queue the
 buffered block followed by the new batch.
 A stall can cause a gap. The simulation clock and inputs are unchanged.
+Use `track.pump_counted(stopped, mut overflows)` to detect this case.
+Start the counter at zero. Each forced queue discard increments it once,
+up to the maximum `u64`. A deliberate reset leaves it alone. As with
+`pump`, check the return value for device write failures.
 
 Run `python3 desktop/playback.py` from the repository root to compare all
 three players with their WAV exports at 15, 30, 60 and 144 Hz. The test

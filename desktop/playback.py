@@ -1,5 +1,6 @@
 """Test Linux player loops with deterministic 512-frame audio pulls."""
 
+import hashlib
 import io
 import json
 from pathlib import Path
@@ -218,6 +219,48 @@ def changing_rate(folder, run):
     assert pcm == expected[:6*BLOCK]
 
 
+def benchmarks(folder, offline, total):
+    # At 25 Hz each five delays advance 2, 2, 3, 2, 3 ticks. Each flight
+    # also presents the initial boundary before the first delay.
+    def invoke(mode, **flags):
+        env = {"LD_LIBRARY_PATH": str(folder), "HZ": "25", "PHASE": "0",
+               "PULL": "0", "EVENTS": "", **flags}
+        return subprocess.run(["./play.bin", mode, "demo.json"], cwd=folder, env=env,
+                              capture_output=True, timeout=10)
+
+    normal = "--benchmark-normal"
+    proc = invoke(normal, TRACE_FLIGHTS="1")
+    assert proc.returncode == 0, proc
+    digest = hashlib.sha256((folder / "demo.json").read_bytes()).hexdigest()
+    header = f"mode=normal sha256={digest} warmup=1 flights=3"
+    counts = ("ticks=1200 presentations=501 ticks_per_present=0:1,1:0,2:300,3:200,4:0 "
+              "boundaries=1201 dropped_ticks=0 audio_overflows=0 heap_allocs=0 "
+              "heap_bytes=0 buffer_copies=0 passed=true")
+    assert proc.stdout.decode().splitlines() == [
+        header, *(f"flight={i} {counts}" for i in range(1, 4))
+    ], proc.stdout
+
+    # Check SDL independently, including the unreported warmup and the
+    # entire win sound. Only the last partial audio block gets padding.
+    flights = re.findall(rb"presents (\d+) blocks (\d+) queued (\d+)", proc.stderr)
+    assert [tuple(map(int, row)) for row in flights] == [
+        (501, i * total, 0) for i in range(1, 5)
+    ], proc.stderr
+    assert b"gaps 0 remaining 0" in proc.stderr
+    assert (folder / "device.pcm").read_bytes() == offline.ljust(total * BLOCK, b"\0") * 4
+
+    # Fail paced mode before the first real-time wait.
+    for mode, flags, error in (
+        ("--benchmark", {"SILENT": "1"}, b"Benchmark requires audio"),
+        ("--benchmark", {"FAIL_WRITE": "1"}, b"Benchmark audio queue failed"),
+        (normal, {"EVENTS": "3:513,"}, b"Benchmark interrupted flight=0 tick=4"),
+        (normal, {"STALL": "1"}, b"Benchmark audio drain timed out"),
+    ):
+        proc = invoke(mode, **flags)
+        assert proc.returncode == 1 and error in proc.stderr, proc
+        assert b"flight=" not in proc.stdout, proc.stdout
+
+
 def check(folder, game):
     def run(hz, *args, events="", phase=0, pull=0, reports=b"", **flags):
         env = {"LD_LIBRARY_PATH": str(folder), "HZ": str(hz), "EVENTS": events,
@@ -304,6 +347,7 @@ def check(folder, game):
     assert clears == expected and pcm == reference[:55*BLOCK] + bytes(22*BLOCK)
 
     if game == "play":
+        benchmarks(folder, offline, total)
         breakpoints(folder, run)
         changing_rate(folder, run)
         # A pause or focus loss on the final frame must hold it until resume.
