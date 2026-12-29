@@ -451,6 +451,8 @@ The [controller benchmark](docs/movement.md#measure-the-controller) compares a n
 
 ## Roadmap
 
+The [1.0 release checklist](docs/stability.md) covers the 2D engine, offline game creation, compatibility and performance on real hardware. The 3D packages and Skyhook remain experimental.
+
 The goal is to make a bug in a running game easy to reproduce. If a character falls through a platform, rewind to the last good tick, try a fix on a separate timeline and replay the same jump. Keep the original run for comparison.
 
 [Mote](#compare-a-flight-in-mote) can replay a saved flight after a rebuild and show the first changed position or lantern. Step details shows the input, movement and lantern checks for that replay. New recordings also describe the movement and lantern settings. They cannot tell us what custom code ran in the old build.
