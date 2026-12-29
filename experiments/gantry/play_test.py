@@ -13,19 +13,26 @@ fall, win = ((root / name).read_bytes() for name in ("fall.gtry", "win.gtry"))
 url = (root / "gantry.html").as_uri()
 
 
-def save(page):
+def save(page, button="#save"):
     with page.expect_download() as pending:
-        page.locator("#save").click()
+        page.locator(button).click()
     data = pending.value.path().read_bytes()
     assert pending.value.suggested_filename.endswith(".gscn" if data.startswith(b"GSCN") else ".gtry")
     return data
 
 
-def upload(page, data, wait=True):
+def choose_file(page, button, data, touch=False):
     name = "run.gscn" if data.startswith(b"GSCN") else "run.gtry"
     with page.expect_file_chooser() as chooser:
-        page.locator("#load").click()
+        if touch:
+            page.locator(button).tap()
+        else:
+            page.locator(button).click()
     chooser.value.set_files({"name": name, "mimeType": "application/octet-stream", "buffer": data})
+
+
+def upload(page, data, wait=True):
+    choose_file(page, "#load", data)
     if wait:
         expect(page.locator("#load")).to_be_enabled()
 
@@ -672,6 +679,98 @@ def refused_step(page):
     assert save(page) == source
 
 
+def compare_runs(page, touch):
+    q = page.locator
+    key = page.keyboard.press
+    tick = expect(q("#tick"))
+    pair = expect(q("#pair"))
+    landing = (root / "catch.gscn").read_bytes()
+
+    def back(original, at):
+        if touch:
+            q("#discard").tap()
+        else:
+            key("Backspace")
+        pair.to_be_hidden()
+        tick.to_have_text(str(at))
+        expect(q("#compare")).to_be_enabled()
+        assert save(page) == original
+
+    upload(page, fall)
+    q("#jump").click()
+    tick.to_have_text("37")
+    if not touch:
+        choose_file(page, "#compare", landing[:-1] + bytes([landing[-1] ^ 1]))
+        expect(q("#notice")).to_contain_text("unchanged")
+        pair.to_be_hidden()
+        tick.to_have_text("37")
+        assert save(page) == fall
+
+    choose_file(page, "#compare", landing, touch)
+    pair.to_be_visible()
+    expect(q("#discard")).to_have_text("Back to A")
+    expect(q("#keep")).to_be_hidden()
+    for button in ("#less", "#more", "#branch"):
+        assert not q(button).is_visible() or q(button).is_disabled()
+    expect(q("#diffInput")).to_contain_text("Matched")
+    for group, details in [
+        ("Collider", ("Collider 2", "33", "bounds.lo.x", "194400 → 140400")),
+        ("Courier", ("50", "bounds.lo.y", "-29340 → -28800")),
+        ("Trace", ("50", "motion.bounds.lo.y", "-29340 → -28800")),
+    ]:
+        for detail in details:
+            expect(q("#pair button#diff" + group)).to_contain_text(detail)
+    fits(page)
+    for group, at in (("Collider", "33"), ("Courier", "50"), ("Trace", "50")):
+        if touch:
+            q("#diff" + group).tap()
+        else:
+            q("#diff" + group).click()
+        tick.to_have_text(at)
+        key("Home")
+        tick.to_have_text("0")
+    if not touch:
+        for shortcut, at in (("4", "33"), ("3", "50"), ("4", "33"), ("2", "50"),
+                             ("4", "33"), ("f", "50")):
+            key(shortcut)
+            tick.to_have_text(at)
+        for shortcut in ("k", "]", "[", "c"):
+            key(shortcut)
+            pair.to_be_visible()
+            tick.to_have_text("50")
+    key("End")
+    tick.to_have_text("1286")
+    fits(page)
+    assert save(page, "#saveSource") == fall
+    assert save(page) == landing
+    back(fall, 37)
+    if touch:
+        return
+
+    upload(page, landing)
+    key("End")
+    tick.to_have_text("1286")
+    early = (root / "early.gtry").read_bytes()
+    choose_file(page, "#compare", early)
+    pair.to_be_visible()
+    expect(q("#diffInput")).to_contain_text("35")
+    expect(q("#diffInput")).to_contain_text("1 → 17")
+    q("#diffInput").click()
+    tick.to_have_text("36")
+    key("Home")
+    tick.to_have_text("0")
+    key("1")
+    tick.to_have_text("36")
+    assert save(page, "#saveSource") == landing
+    assert save(page) == early
+    back(landing, 1286)
+    choose_file(page, "#compare", landing)
+    pair.to_be_visible()
+    for group in ("Input", "Courier", "Trace", "Collider"):
+        expect(q("#diff" + group)).to_contain_text("Matched")
+    back(landing, 1286)
+
+
 def scene_progress(browser):
     # Drive the actual frame callback by hand so slow machines can still
     # cancel on a particular update. A stationary courier outlives 36,000 ticks.
@@ -706,6 +805,14 @@ def scene_progress(browser):
     page.wait_for_selector("#app[data-ready=true]")
     q = page.locator
     q("#jump").tap()
+    choose_file(page, "#compare", long_run, touch=True)
+    page.wait_for_function("() => { step(); return document.querySelector('#progress').open }", polling=25)
+    q("#cancelLoad").tap()
+    expect(q("#progress")).to_be_hidden()
+    expect(q("#pair")).to_be_hidden()
+    expect(q("#compare")).to_be_enabled()
+    expect(q("#tick")).to_have_text("37")
+    assert save(page) == fall
     for cancel in ("Escape", "button", None):
         upload(page, long_run, wait=False)
         page.wait_for_function("() => { step(); return document.querySelector('#progress').open }", polling=25)
@@ -1092,6 +1199,8 @@ with sync_playwright() as pw:
             context_recovery(page)
             scene_playback(page)
         move_deck(page, touch)
+        if w in (1366, 390, 320):
+            compare_runs(page, touch)
         context.close()
         assert not errors, errors
     delayed_input(browser)
