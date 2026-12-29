@@ -692,6 +692,10 @@ generated="$tmp/fresh route/target/post"
 for tool in ./post "$generated"; do
     timeout 15 "$tool" route original.fwtm demo.keys | cmp original.fwpr -
     timeout 15 "$tool" tune original.fwpr grace 5 | cmp grace.fwpr -
+    timeout 15 "$tool" compare-jumps original.fwpr grace.fwpr > "$tmp/jumps"
+    cmp "$tmp/jumps" - <<'JSON'
+{"compared_ticks":60,"first_difference":{"tick":51,"a":"none","b":"press"},"last_difference":51,"different_ticks":1,"unmatched_a":0,"unmatched_b":523}
+JSON
 done
 for route in original.fwpr grace.fwpr; do
     timeout 15 ./post map "$route" | cmp original.fwtm -
