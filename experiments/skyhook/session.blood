@@ -1,0 +1,158 @@
+namespace skyhook
+
+/// One planned input. An executed input always has a shift, even if zero.
+/// None means the run ended before this input could be applied.
+@derive(Copy, Eq)
+pub struct Control {
+    pub input: controller3d.Input
+    pub shift: Option<controller3d.V3>
+}
+
+@derive(Eq)
+pub struct Arrival {
+    pub index: u64
+    pub shift: controller3d.V3
+    pub trace: controller3d.Trace
+}
+
+/// All fields describe the same selection. The lift carries its scheduled
+/// next translation, separate from any edit recorded in the controls.
+@derive(Eq)
+pub struct Moment {
+    pub revision: u64
+    pub trial: bool
+    pub writable: bool
+    pub boundary: u64
+    pub end: u64
+    pub planned: u64
+    pub grace: u32
+    pub status: Status
+    pub dwell: u32
+    pub actor: controller3d.State
+    pub lift: controller3d.Body
+    pub pad: controller3d.Body
+    pub beacon: controller3d.Body
+    pub incoming: Option<Arrival>
+}
+
+/// The first flight is always the original. At most one complete trial
+/// can sit above it. Each has its own selection and scratch game.
+pub struct Session {
+    priv ids: Runs
+    priv flights: Vec<Flight>
+    priv live: bool
+    priv revision: u64 = 1
+}
+
+priv fn session(move ids: Runs, move original: Flight, live: bool) -> Session {
+    let flights: Vec<Flight> = Vec.with_capacity(2)
+    flights.push(move original)
+    Session { ids: move ids, flights: move flights, live }
+}
+
+/// Replay a complete control plan starting at boundary zero.
+pub fn Session.new(controls: [controller3d.Input], grace: u32) -> Option<Session> {
+    let ids = Runs.new()
+    let original = Flight.record(mut ids, controls, grace)?
+    if !original.seek(mut ids, 0) { return .None }
+    .Some(session(move ids, move original, false))
+}
+
+/// Start a live recording with all input and checkpoint storage reserved.
+pub fn Session.live(grace: u32) -> Option<Session> {
+    let ids = Runs.new()
+    let original = prepare(mut ids, LIMIT, grace)?
+    .Some(session(move ids, move original, true))
+}
+
+pub fn Session.revision(s: Session) -> u64 { s.revision }
+
+priv fn Session.accepts(s: Session, expected: u64) -> bool {
+    expected == s.revision && expected < std.u64.MAX
+}
+
+priv fn Session.selected(s: Session) -> view Flight { s.flights[s.flights.len()-1] }
+
+pub fn Session.control(s: Session, index: u64) -> Option<Control> {
+    let r = s.selected()
+    if index >= r.controls().len() { return .None }
+    let shift: Option<controller3d.V3> = if index < r.end() {
+        .Some(r.history.inputs()[index].reposition)
+    } else { .None }
+    .Some(Control { input: r.controls()[index], shift })
+}
+
+priv fn Session.writable(s: Session) -> bool {
+    let r = s.selected()
+    s.live && s.flights.len() == 1 && r.current().tick() == r.end() &&
+        r.end() < LIMIT && r.current().status() == .Flying && s.revision < std.u64.MAX
+}
+
+pub fn Session.moment(s: Session) -> Option<Moment> {
+    let r = s.selected()
+    let g = r.current()
+    let boundary = g.tick()
+    let incoming: Option<Arrival> = .None
+    if boundary > 0 {
+        let index = boundary-1
+        incoming = .Some(Arrival { index, shift: r.history.inputs()[index].reposition, trace: g.trace()? })
+    }
+    let lift = g.stage.body(g.stage.find(LIFT)?)?
+    lift.delta = g.lift()
+    let pad = g.stage.body(g.stage.find(PAD)?)?
+    let beacon = g.stage.body(g.stage.find(BEACON)?)?
+    .Some(Moment { revision: s.revision, trial: s.flights.len() == 2, writable: s.writable(),
+                   boundary, end: r.end(), planned: r.controls().len(), grace: r.grace,
+                   status: g.status(), dwell: g.dwell(), actor: g.actor(),
+                   lift, pad, beacon, incoming: move incoming })
+}
+
+/// Accept a fresh live input only at the tip. Playback cannot erase a future.
+pub fn Session.play(mut s: Session, expected: u64, input: controller3d.Input) -> bool {
+    if !s.accepts(expected) || !s.writable() { return false }
+    if !s.flights[0].append(input, controller3d.V3 {}) { return false }
+    s.revision += 1
+    true
+}
+
+pub fn Session.advance(mut s: Session, expected: u64) -> bool {
+    let i = s.flights.len()-1
+    if !s.accepts(expected) || !s.flights[i].advance() { return false }
+    s.revision += 1
+    true
+}
+
+pub fn Session.seek(mut s: Session, expected: u64, boundary: u64) -> bool {
+    let i = s.flights.len()-1
+    if !s.accepts(expected) || !s.flights[i].seek(mut s.ids, boundary) { return false }
+    s.revision += 1
+    true
+}
+
+/// Pause the new trial just before the edited input. Advance once to see
+/// its effect. The original stays at its own selection throughout.
+pub fn Session.shift_lift(mut s: Session, expected: u64, index: u64, offset: controller3d.V3) -> bool {
+    if !s.accepts(expected) || s.flights.len() != 1 { return false }
+    let .Some(trial) = s.flights[0].shift_at(mut s.ids, index, offset) else { return false }
+    if !trial.seek(mut s.ids, index) { return false }
+    s.flights.push(move trial)
+    s.revision += 1
+    true
+}
+
+/// A different movement rule applies from the first input.
+pub fn Session.retry(mut s: Session, expected: u64, grace: u32) -> bool {
+    if !s.accepts(expected) || s.flights.len() != 1 || grace == s.flights[0].grace { return false }
+    let .Some(trial) = s.flights[0].retry(mut s.ids, grace) else { return false }
+    if !trial.seek(mut s.ids, 0) { return false }
+    s.flights.push(move trial)
+    s.revision += 1
+    true
+}
+
+pub fn Session.discard(mut s: Session, expected: u64) -> bool {
+    if !s.accepts(expected) || s.flights.len() != 2 { return false }
+    s.flights.truncate(1)
+    s.revision += 1
+    true
+}

@@ -52,14 +52,17 @@ test "replay rejects wrong storage, holes, overflow and invalid prefixes before 
     assert Replay.new<i32, Cart>(119, Vec.filled(2, Cart {})) is .None
     let .Some(empty) = Replay.new<i32, Cart>(0, Vec.filled(1, Cart {})) else { assert false; return }
     assert empty.seek(0) is .Some && empty.seek(1) is .None
+    assert !empty.can_record(0)
     assert !empty.record(0, 2) { _ => assert false }
     let .Some(short) = Replay.new<i32, Cart>(120, Vec.filled(2, Cart {})) else { assert false; return }
     assert !short.record(119, 2) { _ => assert false }
+    assert short.can_record(0) && !short.can_record(1) && !short.can_record(std.u64.MAX)
     let .Some(run) = route() else { assert false; return }
     assert !run.record(36000, 0) { _ => assert false }
     assert !run.record(std.u64.MAX, 0) { _ => assert false }
     assert run.seek(std.u64.MAX) is .None
     assert short.copy_prefix(run, 120) { dst, src => dst = src }
+    assert short.can_record(119) && !short.can_record(120) && short.inputs().len() == 120
     assert !short.copy_prefix(run, 121) { _, _ => assert false }
     assert !short.copy_prefix(empty, 1) { _, _ => assert false }
     assert drive_to(short, 120, true) == drive_to(run, 120, false)

@@ -76,6 +76,8 @@ the source before running the original level tests again.
   uses the full plan, including inputs beyond the first fall.
 - See `game/edit_tests.blood` for an example of keeping both flights,
   seeking backwards and removing an edit.
+- Use `Session.live(3)` in `game/session.blood` to record your own inputs.
+  See `game/session_tests.blood` for playback, retry and discard examples.
 - Change the report in `headless/main.blood`. The simulation has no
   terminal or display dependency.
 - Find the character controller, scene storage, collision stage and

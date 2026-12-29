@@ -19,10 +19,16 @@ pub fn Replay.new<I: Copy, S>(limit: u64, move slots: Vec<S>) -> Option<Replay<I
 
 pub fn Replay.inputs<I: Copy, S>(r: Replay<I, S>) -> [I] { r.inputs.view_of() }
 
+/// Check space and continuity before advancing a live simulation. A tick
+/// inside the recording is writable and would replace its future.
+pub fn Replay.can_record<I: Copy, S>(r: Replay<I, S>, tick: u64) -> bool {
+    tick <= r.inputs.len() && tick < r.limit
+}
+
 /// Record a successful step, replacing any future. Save into reserved
 /// storage only when the new boundary needs a checkpoint.
 pub fn Replay.record<I: Copy, S>(mut r: Replay<I, S>, tick: u64, input: I, save: (mut S) -> ()) -> bool {
-    if tick > r.inputs.len() || tick >= r.limit { return false }
+    if !r.can_record(tick) { return false }
     let after = tick + 1
     if after % REPLAY_INTERVAL == 0 { save(mut r.slots[after / REPLAY_INTERVAL]) }
     r.inputs.truncate(tick)

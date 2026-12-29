@@ -37,16 +37,77 @@ priv fn observe(g: Game, mut out: [u32]) -> bool {
     true
 }
 
+// Compare the public selection with a separate Flight before exposing
+// the same 128 words to either host. The scene owns the actual bounds.
+priv fn agrees(s: Session, r: Flight, live: bool, trial: bool) -> bool {
+    let .Some(m) = s.moment() else { return false }
+    let g = r.current()
+    let t = g.tick()
+    let end = if live { t } else { r.end() }
+    let planned = if live { t } else { r.controls().len() }
+    if m.revision != s.revision() || m.trial != trial || m.grace != r.grace ||
+       m.boundary != t || m.end != end || m.planned != planned ||
+       m.status != g.status() || m.dwell != g.dwell() || m.actor != g.actor() ||
+       m.writable != (live && t < LIMIT && g.status() == .Flying) { return false }
+    if t == 0 {
+        if m.incoming is .Some { return false }
+    } else {
+        let .Some(last) = m.incoming else { return false }
+        let .Some(cmd) = s.control(t-1) else { return false }
+        let .Some(trace) = g.trace() else { return false }
+        let executed = r.history.inputs()[t-1]
+        if last.index != t-1 || last.shift != executed.reposition || last.trace != trace ||
+           cmd.input != executed.input || cmd.shift != .Some(executed.reposition) { return false }
+    }
+    for body in [m.lift, m.pad, m.beacon] {
+        let .Some(h) = g.stage.find(body.id) else { return false }
+        let .Some(expected) = g.stage.body(h) else { return false }
+        if body.id == LIFT { expected.delta = g.lift() }
+        if body != expected { return false }
+    }
+    m.lift.id == LIFT && m.pad.id == PAD && m.beacon.id == BEACON
+}
+
 // One pass plays forward from spawn. The other restores every boundary
 // separately, from the terminal tick back to the origin.
-priv fn playback(mut ids: Runs, mut r: Flight, reverse: bool, mut out: [u32]) -> u32 {
+priv fn playback(mut ids: Runs, mut r: Flight, reverse: bool, shift_x: i32, mut out: [u32]) -> u32 {
+    let live = !reverse && shift_x == 0
+    // Test both ways to reach the grace-four run. Play it directly on
+    // the forward pass and retry the failed jump on the reverse pass.
+    let retry = reverse && shift_x == 0 && r.grace == 4
+    let trial = retry || shift_x != 0
+    let start = if retry { 3 } else { r.grace }
+    let prepared = if live { Session.live(start) } else { Session.new(r.controls(), start) }
+    let .Some(s) = prepared else { return 0 }
+    let first = s.revision()
+    if retry && !s.seek(first, 266) { return 0 }
+    let .Some(held) = s.moment() else { return 0 }
+    if retry && !s.retry(held.revision, r.grace) { return 0 }
+    if shift_x != 0 {
+        if !s.shift_lift(held.revision, 261, controller3d.V3 { x: shift_x }) { return 0 }
+    }
     let end = r.end()
     for i in 0u64..end+1 {
         let t = if reverse { end-i } else { i }
+        let rev = s.revision()
         if reverse || i == 0 {
-            if !r.seek(mut ids, t) { return 0 }
-        } else if !r.advance() { return 0 }
-        if r.current().tick() != t || !observe(r.current(), mut out[t*WORDS..(t+1)*WORDS]) { return 0 }
+            if !r.seek(mut ids, t) || !s.seek(rev, t) { return 0 }
+        } else {
+            if !r.advance() { return 0 }
+            if live {
+                if !s.play(rev, r.controls()[t-1]) { return 0 }
+            } else if !s.advance(rev) { return 0 }
+        }
+        if r.current().tick() != t || !agrees(s,r,live,trial) ||
+           !observe(r.current(), mut out[t*WORDS..(t+1)*WORDS]) { return 0 }
+    }
+    if trial {
+        let rev = s.revision()
+        if !s.discard(rev) { return 0 }
+        let .Some(back) = s.moment() else { return 0 }
+        if back.revision <= rev { return 0 }
+        held.revision = back.revision
+        if back != held { return 0 }
     }
     (end+1).to_u32()
 }
@@ -57,12 +118,12 @@ pub fn capture(grace: u32, shift_x: i32, reverse: bool, mut out: [u32]) -> u32 {
     let ids = Runs.new()
     let plan = route(265)
     let .Some(r) = Flight.record(mut ids, plan.view_of(), grace) else { return 0 }
-    if shift_x == 0 { return playback(mut ids, mut r, reverse, mut out) }
+    if shift_x == 0 { return playback(mut ids, mut r, reverse, 0, mut out) }
 
     let at = 261u64
     if !r.seek(mut ids, at) { return 0 }
     let .Some(trial) = r.shift_lift(mut ids, controller3d.V3 { x: shift_x }) else { return 0 }
-    let count = playback(mut ids, mut trial, reverse, mut out)
+    let count = playback(mut ids, mut trial, reverse, shift_x, mut out)
     // The original must still match the last shared boundary after trial playback.
     let held = [0u32; 128]
     if !observe(r.current(), mut held) { return 0 }
