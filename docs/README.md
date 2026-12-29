@@ -82,6 +82,10 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 
 [Rebuild a trusted local movement rule](engine-guide.md#try-a-code-change-without-restarting) in a paused flight on Linux.
 
+## Search the 2D API
+
+[Find a name or a working example](authoring.md#search-the-2d-api) in the checkout. Try a fixed clock, a replay branch, drawing or stale entity handles.
+
 ## Tests and benchmarks
 
 [Run the verification commands](engine-guide.md#tests-and-benchmarks), [measure a flight](flight-benchmark.md) or [build the release](../release/README.md).

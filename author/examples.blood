@@ -1,0 +1,53 @@
+namespace author
+
+test "clock | Limit 60 Hz catch-up and drain Clock debt without losing a partial tick" {
+    let clock = framewake.Clock {}
+    // 75 ms earns 4.5 ticks. The fraction counts billionths of a tick.
+    assert clock.advance(75_000_000, 2) == 2
+    assert clock.debt == 2 && clock.fraction == 500_000_000
+    assert clock.advance(0, 2) == 2
+    assert clock.debt == 0 && clock.fraction == 500_000_000
+    assert clock.advance(25_000_000, 2) == 2
+    assert clock.debt == 0 && clock.fraction == 0
+}
+
+test "branch | Branch a Replay and recover from a seek past the end" {
+    // Store the starting x coordinate and record horizontal movement per tick.
+    let .Some(run) = framewake.Replay.new<i32, i32>(2, Vec.filled(1, 10i32)) else { assert false; return }
+    let .Some(branch) = framewake.Replay.new<i32, i32>(2, Vec.filled(1, 0i32)) else { assert false; return }
+    // Neither tick reaches a checkpoint, so the save callbacks never run.
+    assert run.record(0, 3) { _ => assert false }
+    assert run.record(1, 4) { _ => assert false }
+    assert branch.copy_prefix(run, 1) { dst, src => dst = src }
+    assert branch.seek(2) is .None
+    assert branch.record(1, -2) { _ => assert false }
+    let .Some(window) = branch.seek(2) else { assert false; return }
+    let x = window.saved.to_owned()
+    for dx in window.inputs { x += dx }
+    assert x == 11
+    assert run.inputs().len() == 2 && run.inputs()[1] == 4
+}
+
+test "draw | Draw a platform clipped by the left edge of the camera" {
+    let view = draw.View { width: 4, height: 2, camera: framewake.Vec2 { x: 10, y: 5 } }
+    let sky = draw.rgba(80, 160, 240, 255)
+    let grass = draw.rgba(40, 180, 60, 255)
+    let buffer = Vec.filled(8, sky)
+    let pixels = buffer.view_of_mut()
+    // World columns 10 and 11 land in the first two pixels of the bottom row.
+    let platform = draw.Rect { x: 9, y: 6, width: 3, height: 1 }
+    assert view.fill(mut pixels, platform, grass)
+    assert pixels[4] == grass && pixels[5] == grass
+    assert pixels[0] == sky && pixels[6] == sky
+}
+
+test "handles | Reject a stale entity handle after reusing a World slot" {
+    let world = framewake.World.new(1)
+    let .Some(old) = world.spawn(framewake.Vec2 {}, .None) else { assert false; return }
+    assert world.despawn(old)
+    let start = framewake.Vec2 { x: 7, y: 3 }
+    let .Some(player) = world.spawn(start, .None) else { assert false; return }
+    assert player != old && world.position(old) is .None
+    assert !world.despawn(old)
+    assert world.position(player) == .Some(start)
+}

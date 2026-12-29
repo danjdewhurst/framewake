@@ -1,0 +1,90 @@
+namespace author
+
+priv const USAGE: str = "Usage: blood run author -- [--json] search [QUERY] | show QUALIFIED_NAME | recipe clock|branch|draw|handles"
+
+@derive(std.Json)
+priv struct Reply {
+    version: u64 = 1
+    ok: bool = true
+    code: str = "ok"
+    message: str = ""
+    symbols: Vec<Symbol> = []
+    recipes: Vec<Recipe> = []
+}
+
+priv fn error_reply(code: str, message: str) -> Reply {
+    Reply { ok: false, code: code.clone(), message: message.clone() }
+}
+
+priv fn select(command: str, query: str, symbols: [Symbol], recipes: [Recipe]) -> Reply {
+    let reply = Reply {}
+    let key = std.text.ascii_lower_str(query)
+    for row in symbols {
+        if row.name == query || (command == "search" && std.text.ascii_lower_str(row.name) == key) {
+            reply.symbols.push(row.clone())
+        }
+    }
+    if command == "search" {
+        for row in symbols {
+            let name = std.text.ascii_lower_str(row.name)
+            if name != key && (key.is_empty() || name.contains(key) ||
+                std.text.ascii_lower_str(row.sig).contains(key) || std.text.ascii_lower_str(row.doc).contains(key)) {
+                reply.symbols.push(row.clone())
+            }
+        }
+    }
+    for recipe in recipes {
+        if recipe.id == query || (command == "search" && (key.is_empty() || recipe.id.contains(key) ||
+            std.text.ascii_lower_str(recipe.source).contains(key))) {
+            reply.recipes.push(recipe.clone())
+        }
+    }
+    if reply.symbols.is_empty() && reply.recipes.is_empty() {
+        return error_reply("not_found", "No match for '$query'.")
+    }
+    reply
+}
+
+priv fn run(args: [str]) -> Reply needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if args.is_empty() || args.len() > 2 { return error_reply("usage", USAGE) }
+    let command = args[0]
+    let query = if args.len() == 2 { args[1].clone() } else { "" }
+    if command != "search" && ((command != "show" && command != "recipe") || query.is_empty()) {
+        return error_reply("usage", USAGE)
+    }
+    let recipes = Vec.new<Recipe>()
+    if command != "show" {
+        let .Some(rows) = read_recipes() else { return error_reply("recipes", "Cannot read recipes from author/examples.blood.") }
+        recipes = move rows
+    }
+    if command == "recipe" { return select(command, query, [], recipes) }
+    let .Some(symbols) = index() else { return error_reply("index", "Cannot index Framewake. Run from the repository root with Blood 0.0.25.") }
+    select(command, query, symbols, recipes)
+}
+
+priv fn human(reply: Reply, detail: bool) -> str {
+    if !reply.ok { return reply.message.clone() }
+    let lines = Vec.new<str>()
+    for row in reply.symbols {
+        lines.push("${row.name}  (${row.file})")
+        if detail {
+            lines.push(row.sig.clone())
+            if !row.doc.is_empty() { lines.push(row.doc.clone()) }
+        }
+    }
+    for recipe in reply.recipes {
+        lines.push("recipe ${recipe.id}  ${recipe.title}")
+        if detail { lines.push(recipe.source.clone()) }
+    }
+    std.text.join(lines, "\n")
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let raw = std.os.args()
+    let json = !raw.is_empty() && raw[0] == "--json"
+    let args = if json { raw[1..] } else { raw.view_of() }
+    let reply = run(args)
+    let text = if json { std.json.encode(reply) } else { human(reply, !args.is_empty() && args[0] != "search") }
+    std.sys.Stdio.write_out("$text\n") ?? return 2
+    if reply.ok { 0 } else { 1 }
+}

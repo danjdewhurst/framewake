@@ -1,0 +1,115 @@
+namespace author
+
+@derive(std.Json)
+struct Symbol { name: str, kind: str, file: str, sig: str, doc: str }
+
+@derive(std.Json)
+priv struct Signature { name: str, kind: str, file: str, sig: str, module: str, visibility: str }
+
+@derive(std.Json)
+priv struct Outline { sigs: Vec<Signature>, skipped: u64, truncated: bool = false }
+
+@derive(std.Json)
+priv struct Comment { name: str, kind: str, file: str, sig: str, doc: str = "" }
+
+priv fn compiler_map(docs: bool) -> Option<str> needs { std.sys.Process, std.sys.Env } {
+    let cmd = std.sys.command("blood")
+    let mode = if docs { "--docs" } else { "--sig" }
+    cmd.args = ["map", mode, "--json", "--limit", "10000", "--in", "engine",
+                "--in", "desktop", "--in", "assets", "--in", "sound", "--in", "draw"]
+    let path = std.sys.Env.var("PATH")?
+    let home = std.sys.Env.var("HOME")?
+    cmd.env = .Some(["BLOOD_OFFLINE=1", "PATH=$path", "HOME=$home"])
+    cmd.timeout_ns = 120000000000
+    let result: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let out = result?
+    .Some(out.stdout)
+}
+
+priv fn identifier(s: str) -> bool {
+    if s.is_empty() || std.text.is_ascii_digit(s.byte(0)) { return false }
+    for i in 0..s.len() {
+        if !std.text.is_ascii_alnum(s.byte(i)) && s.byte(i) != '_' { return false }
+    }
+    true
+}
+
+priv fn in_scope(module: str, name: str, file: str) -> bool {
+    let prefix = if module == "engine" { "framewake" } else { module.clone() }
+    let parts = name.split(".")
+    if parts.len() < 2 || parts.len() > 3 || parts[0] != prefix { return false }
+    for part in parts {
+        if !identifier(part) { return false }
+    }
+    let path = file.split("/")
+    if path.len() != 2 || path[0] != module || file.ends_with("_tests.blood") { return false }
+    let leaf = path[1].split(".")
+    leaf.len() == 2 && identifier(leaf[0]) && leaf[1] == "blood" && leaf[0] != "package"
+}
+
+// Check the declaration head without parsing parameter or return types.
+// Blood qualifies names on implicit exports and synthesises names for impls.
+priv fn matches_name(row: Signature) -> bool {
+    if row.kind == "impl" {
+        let words = row.sig.split(" ")
+        if words.len() != 4 || words[0] != "impl" || words[2] != "for" { return false }
+        let trait_name = words[1].split(".")
+        let target = words[3].split(".")
+        if target.len() != 2 { return false }
+        return row.name == "${target[0]}.${trait_name[trait_name.len() - 1]}_for_${target[1]}"
+    }
+    let prefix = row.name.split(".")[0].len() + 1
+    let head = if row.sig.starts_with("pub ") {
+        "pub ${row.kind} ${row.name[prefix..row.name.len()]}"
+    } else if row.kind == "service" && row.sig.starts_with("extern ") {
+        "extern service ${row.name}"
+    } else {
+        "${row.kind} ${row.name}"
+    }
+    if row.kind == "fn" {
+        return (row.sig.starts_with("$head(") || row.sig.starts_with("$head<")) && row.sig.contains(")")
+    }
+    if row.kind == "const" || row.kind == "layer" { return row.sig.starts_with("$head: ") }
+    row.sig == head || (row.sig.starts_with("$head<") && row.sig.ends_with(">"))
+}
+
+priv fn by_name(a: Symbol, b: Symbol) -> std.Ordering { a.name.cmp(b.name) }
+
+priv fn read_index(outline: str, docs: str) -> Option<Vec<Symbol>> {
+    let .Ok(api) = try std.json.decode<Outline>(outline) else { return .None }
+    let .Ok(entries) = try std.json.decode<Vec<Comment>>(docs) else { return .None }
+    if api.truncated || api.skipped != 0 || api.sigs.len() >= 10000 || entries.len() >= 10000 { return .None }
+
+    // The docs map also includes private definitions, tests and their helpers.
+    let comments = Map.new<str, u64>()
+    let names = Set.new<str>()
+    for i in 0..entries.len() {
+        let row = entries[i]
+        if !names.insert(row.name.clone()) { return .None }
+        if row.kind == "test" || row.file.ends_with("_tests.blood") || row.sig.starts_with("priv ") { continue }
+        comments.insert(row.name.clone(), i)
+    }
+    let modules: Vec<str> = ["engine", "desktop", "assets", "sound", "draw"]
+    let kinds: Vec<str> = ["struct", "enum", "service", "bundle", "const", "fn", "impl", "layer"]
+    let seen = Set.new<str>()
+    let symbols = Vec.new<Symbol>()
+    for row in api.sigs {
+        if row.visibility != "pub" || !modules.contains(row.module) || !kinds.contains(row.kind) ||
+            !in_scope(row.module, row.name, row.file) || !matches_name(row) { return .None }
+        let i = comments.remove(row.name)?
+        let entry = entries[i]
+        if entry.kind != row.kind || entry.file != row.file || entry.sig != row.sig { return .None }
+        seen.insert(row.module.clone())
+        symbols.push(Symbol { name: row.name.clone(), kind: row.kind.clone(), file: row.file.clone(),
+                              sig: row.sig.clone(), doc: entry.doc.clone() })
+    }
+    if seen.len() != modules.len() || comments.len() != 0 { return .None }
+    symbols.sort_by(by_name)
+    .Some(move symbols)
+}
+
+fn index() -> Option<Vec<Symbol>> needs { std.sys.Process, std.sys.Env } {
+    let outline = compiler_map(false)?
+    let docs = compiler_map(true)?
+    read_index(outline, docs)
+}

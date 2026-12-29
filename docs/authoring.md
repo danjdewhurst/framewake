@@ -4,6 +4,54 @@ Start with a saved input and one observation that failed. A tick consumes
 the state at its starting boundary. Tick 12 produces boundary 13. Record
 both numbers when reporting a movement error.
 
+## Search the 2D API
+
+Run these commands at the root of a source checkout with Blood 0.0.25
+and Clang. The catalogue reads your current source. It works offline.
+
+```sh
+export BLOOD_OFFLINE=1
+blood run author -- search "catch-up"
+blood run author -- show framewake.Clock.advance_hz
+blood run author -- recipe clock
+blood run author -- --json search Replay
+```
+
+Search matches names, signatures, compiler comment summaries and examples. It ignores
+ASCII case and lists exact symbol names first. Omit the query to list
+everything. Use `show` with an exact, qualified name. For the full declaration,
+run `blood show framewake.Clock`.
+
+The four recipes are executable Blood tests. Try `branch` to change a replay
+without losing its original input, `handles` to reject a recycled slot or
+`draw` to clip a platform at the edge of a camera. Run the examples with
+`blood test author --engine native`.
+
+For scripts, build the command once and check its exit status.
+
+```sh
+out=$(mktemp -d)
+blood build author --release -o "$out/author"
+"$out/author" --json recipe branch
+python3 -IB author/verify.py "$out/author"
+```
+
+With `--json`, the command writes one version 1 reply with `ok`, `code`,
+`message`, `symbols` and `recipes`. A symbol includes the compiler signature
+and file. A recipe includes the test source. Success returns 0. A bad request
+or failed lookup returns 1 with empty results and one of four codes.
+
+| Code | What to check |
+| --- | --- |
+| `usage` | Supply a command and quote a query that contains spaces. |
+| `not_found` | Check the spelling or try a shorter search. |
+| `index` | Check the compiler and run `blood check` at the repository root. The signature and documentation maps must agree. |
+| `recipes` | Check the four test blocks and their IDs in `author/examples.blood`. |
+
+The verifier requires Python 3.10 or newer. It compares each entry with
+the public API inventory, checks the recipe text against the tests and
+exercises failures. This source tool has no runtime role in a game.
+
 ## Try a different jump
 
 Use a checkout with Blood 0.0.25 and Clang. No package downloads, model
@@ -42,10 +90,10 @@ until a repeatable test and its result are available.
 - [x] Run the project skill's jump recipe offline. Verify the first changed
   field and the landing. Check package capabilities and both build targets
   before introducing a new runtime dependency.
-- [ ] Search the five public 2D packages by symbol and task. Compare the
-  results with the compiler's public declarations. Compile every example
-  and run it in native development and release tests. Return typed JSON
-  errors for missing symbols, invalid requests and incomplete catalogues.
+- [x] Search the five public 2D packages by symbol and task. The
+  [catalogue check](#search-the-2d-api) matched 337 declarations. The four
+  examples passed in native development, release and guarded release.
+  Invalid arguments, missing symbols and incomplete maps have JSON errors.
 - [ ] Play an offline Blood Rush encounter in Chrome. Keep the original
   death, change one recorded input on a branch and survive the same attack.
   Replay input and tuning changes with identical state at every boundary.

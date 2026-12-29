@@ -1,0 +1,60 @@
+namespace author
+
+test "search ranks exact names ahead of signature and comment matches" {
+    let rows: Vec<Symbol> = [
+        Symbol { name: "draw.A", kind: "fn", file: "draw/a.blood", sig: "fn A(c: framewake.Clock)", doc: "" },
+        Symbol { name: "draw.B", kind: "fn", file: "draw/b.blood", sig: "fn B()", doc: "Uses framewake.Clock" },
+        Symbol { name: "framewake.Clock", kind: "struct", file: "engine/clock.blood", sig: "struct Clock", doc: "" }
+    ]
+    let recipes: Vec<Recipe> = [Recipe { id: "clock", title: "Time", source: "test \"Time\" { framewake.Clock {} }" }]
+    let found = select("search", "FRAMEWAKE.clock", rows, recipes)
+    assert found.ok && found.symbols.len() == 3 && found.recipes.len() == 1
+    assert found.symbols[0].name == "framewake.Clock" && found.symbols[1].name == "draw.A"
+    let all = select("search", "", rows, recipes)
+    assert all.symbols.len() == 3 && all.recipes.len() == 1
+    assert select("show", "Clock", rows, []).code == "not_found"
+    let detail = select("show", "draw.B", rows, [])
+    assert detail.symbols.len() == 1 && human(detail, true).contains("fn B()\nUses framewake.Clock")
+}
+
+test "recipe IDs survive reordering and preserve source through JSON and text" {
+    let second = "test \"branch | Two\" {\r\n    // a comment\r\n    assert true\r\n}"
+    let source = "namespace author\n\ntest \"handles | One\" {\n}\n\n$second\ntest \"draw | Three\" {\n}\ntest \"clock | Four\" {\n}\n"
+    let .Some(rows) = parse_recipes(source) else { assert false; return }
+    assert rows[0].id == "handles" && rows[2].id == "draw" && rows[3].id == "clock"
+    let result = select("recipe", "branch", [], rows)
+    let decoded = std.json.decode<Reply>(std.json.encode(result))?
+    assert decoded.version == 1 && decoded.ok && decoded.recipes.len() == 1
+    assert decoded.recipes[0].title == "Two" && decoded.recipes[0].source == second
+    assert human(result, true).ends_with(second)
+    assert select("search", "BRANCH", [], rows).recipes.len() == 1
+    assert select("search", "COMMENT", [], rows).recipes.len() == 1
+    assert parse_recipes("$source\nfn extra() {\n}") is .None
+    assert parse_recipes(source.replace("test \"clock | Four\"", "fn extra()")) is .None
+    assert parse_recipes(source.replace("\"branch | Two\"", "invalid")) is .None
+    assert parse_recipes(source.replace("branch | ", "draw | ")) is .None
+    assert parse_recipes(source.replace("branch | ", "unknown | ")) is .None
+    assert parse_recipes(source.replace("branch | Two", "branch | ")) is .None
+}
+
+test "recipe loading rejects missing and oversized files" {
+    provide { std.sys.MemFs } {
+        assert read_recipes() is .None
+        std.sys.Fs.make_dir_all("author")?
+        let text = "namespace author\n"
+        for id in ["draw", "handles", "branch", "clock"] { text.push("test \"$id | Case\" {\n}\n") }
+        std.sys.write_text("author/examples.blood", text)?
+        assert read_recipes() is .Some(_)
+        while text.len() < 65537 { text.push("                                ") }
+        std.sys.write_text("author/examples.blood", text)?
+        assert read_recipes() is .None
+    }
+}
+
+test "a lookup failure has the same versioned envelope as a success" {
+    let reply = select("recipe", "missing", [], [])
+    let decoded = std.json.decode<Reply>(std.json.encode(reply))?
+    assert decoded.version == 1 && !decoded.ok && decoded.code == "not_found"
+    assert decoded.symbols.is_empty() && decoded.recipes.is_empty()
+    assert decoded.message.contains("missing")
+}
