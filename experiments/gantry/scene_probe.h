@@ -196,7 +196,7 @@ static int scene_probe(const char *prefix) {
     CHECK(change(SEEK,92) && v[10]);
     CHECK(press(P) && step() && !live && v[0]==93 && !v[10]);
     CHECK(press(END) && v[0]==1286 && v[2]==3 && v[1]==31);
-    CHECK(press(BACKSPACE) && !memcmp(miss,v,sizeof miss) && !memcmp(before,tiles,sizeof before));
+    CHECK(press(BACKSPACE) && debt==600 && !memcmp(miss,v,sizeof miss) && !memcmp(before,tiles,sizeof before));
     CHECK(press(RBRACKET) && update() && update() && update() && press(K));
     CHECK(!v[27] && v[0]==37 && v[26]==4 && press(F5) && open_path==save_path);
     CHECK(!save(save_path) && press(R) && !v[62] && press(SPACE) && jumps==1);

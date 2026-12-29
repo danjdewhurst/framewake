@@ -1131,6 +1131,27 @@ def delayed_input(browser):
         keyAt("Backspace",7500)
     }""")
     expect(page.locator("#tick")).to_have_text("12")
+    # A second rule change must retain the first source clock, even
+    # after seeking the trial. A manual branch gets its own jump queue.
+    page.evaluate("""() => {
+        keyAt("BracketRight",7500)
+        keyAt("Home",7500)
+        keyAt("BracketRight",7500)
+    }""")
+    expect(page.locator("#tick")).to_have_text("0")
+    expect(page.locator("#rule")).to_have_text("5")
+    expect(page.locator("#discard")).to_be_visible()
+    page.evaluate("""() => {
+        keyAt("Backspace",7500)
+        keyAt("KeyC",7400)
+        keyAt("Space",7401)
+        stepTo(7500)
+        keyAt("KeyP",7500)
+    }""")
+    assert list(save(page)[24:-4]) == [0]*12+[16]+[0]*5
+    page.evaluate("keyAt('Backspace',7500)")
+    expect(page.locator("#tick")).to_have_text("12")
+    expect(page.locator("#play")).to_have_attribute("aria-label", "Resume live run")
     page.evaluate("""() => {
         keyAt("KeyP",7500)
         stepTo(7500)
@@ -1139,6 +1160,26 @@ def delayed_input(browser):
     }""")
     expect(page.locator("#tick")).to_have_text("30")
     assert list(save(page)[24:-4]) == [0]*15+[17]+[1]*5+[0]*9
+    # Keep a live GTRY branch with its own unpaid time. The jump waiting
+    # at the empty source's first boundary must not leak into the branch.
+    page.evaluate("""() => {
+        keyAt("KeyR",7000)
+        keyAt("Space",7000)
+        keyAt("KeyP",7000)
+        keyAt("KeyC",7000)
+        stepTo(7500)
+        keyAt("Space",7250)
+        keyAt("KeyK",7500)
+    }""")
+    expect(page.locator("#tick")).to_have_text("12")
+    expect(page.locator("#mode")).to_have_text("Live")
+    page.evaluate("""() => {
+        keyAt("KeyP",7500)
+        stepTo(7500)
+        stepTo(7500)
+        keyAt("KeyP",7500)
+    }""")
+    assert list(save(page)[24:-4]) == [0]*15+[16]+[0]*14
     # The restart or branch can arrive in the same delayed event batch
     # as a whole key press. The dispatch clock is already at 7500 ms.
     for begin in ("KeyR", "KeyC"):
