@@ -148,7 +148,7 @@ The [benchmark](../bench/main.blood) compares the production step with a serial 
 
 The [Firefly benchmark](flight-benchmark.md) measures the same 1,200 ticks with simulation alone, recording enabled and one software frame per tick. It reports checkpoint ticks separately and checks both recordings at every boundary. It excludes audio, input polling and display time.
 
-The [sensor benchmark](sensors.md#measure-a-scan) checks ordered results in 13 layouts. It measures the scan separately from movement and game logic. The grid reduces work for separated actors. Overlapping crowds can still produce a pair for every two actors.
+The [sensor benchmark](sensors.md#measure-a-scan) checks ordered results in 14 layouts. It measures the scan separately from movement and game logic. The grid reduces work for separated actors. Overlapping crowds can still produce a pair for every two actors.
 
 The [tile benchmark](tiles.md#measure-a-sweep) compares a grid with a list of solids and ledges. It checks local motion, mixed terrain and movement across an entire row. A short list of solids can be faster for a small level.
 

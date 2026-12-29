@@ -92,7 +92,8 @@ pub fn SensorPairs.scan(mut q: SensorPairs, w: World, sensors: Components<Sensor
     // For small sets a contiguous scan costs less than building the grid.
     // The body count is the end marker for every list.
     let wide = if n < GRID_MIN { n } else { index_sensors(q.bodies, mut q.links.view_of_mut()) }
-    for i in 0..n {
+    let rows = if n < GRID_MIN { candidate_rows(q.bodies.view_of()) } else { n }
+    for i in 0..rows {
         let a = q.bodies[i]
         // A wide box has to compare with every later slot.
         if n < GRID_MIN || i == wide {
@@ -115,6 +116,23 @@ pub fn SensorPairs.scan(mut q: SensorPairs, w: World, sensors: Components<Sensor
     }
     std.mem.swap(mut q.result, mut q.scratch)
     true
+}
+
+// Pairs always use a later slot as their second member. Once the
+// remaining layers and masks are disjoint, no pair can start there.
+// This leaves one row in a game with a player followed by pickups.
+priv fn candidate_rows(bodies: [SensorBody]) -> u64 {
+    let end = bodies.len()
+    let layers = 0u32
+    let masks = 0u32
+    while end > 0 {
+        let b = bodies[end - 1]
+        layers |= b.layer
+        masks |= b.mask
+        if (layers & masks) != 0 { break }
+        end -= 1
+    }
+    end
 }
 
 @inline(always)

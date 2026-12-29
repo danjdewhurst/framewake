@@ -1,14 +1,14 @@
 namespace movement.sensors
 
 @derive(Copy, Eq, Show)
-priv enum Scene { Grid, Vertical, Outlier, Mixed, Dense, Staggered, Filtered, Disjoint, Layers }
+priv enum Scene { Grid, Vertical, Outlier, Mixed, Dense, Staggered, Filtered, Disjoint, Layers, Pickups }
 
 // Permute the crossing times and locations independently of slot order.
 // Each pair starts 2 * phase units apart and approaches at 2 units/tick.
 // Different cells stay separated for all 62 ticks.
 priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
     let filtered = scene == .Filtered || scene == .Disjoint
-    let dense = scene == .Dense || scene == .Staggered || filtered || scene == .Layers
+    let dense = scene == .Dense || scene == .Staggered || filtered || scene == .Layers || scene == .Pickups
     let w = framewake.World.new(n)
     let sensors: framewake.Components<framewake.Sensor> = framewake.Components.new(w)
     let ids: Vec<framewake.Entity> = []
@@ -47,10 +47,12 @@ priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
         let .Some(id) = w.spawn(p, .Some(v)) else { return 1 }
         ids.push(id)
         let layer = if scene == .Disjoint { 1u32 } else { 1u32 << (i % 32).to_u32() }
+        if scene == .Pickups { layer = if i == 0 { 1u32 } else { 2u32 } }
         let mask = match scene {
             .Disjoint => 0xfffffffeu32,
             .Filtered => 1u32 << ((i + 1) % 32).to_u32(),
             .Layers => layer,
+            .Pickups => if i == 0 { 2u32 } else { 1u32 },
             _ => std.u32.MAX
         }
         if !sensors.set(w, id, framewake.Sensor { size, layer, mask }) { return 2 }
@@ -58,6 +60,7 @@ priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
     let limit = match scene {
         .Dense | .Staggered => n * (n - 1) / 2,
         .Layers => n * (n / 32 - 1) / 2,
+        .Pickups => n - 1,
         .Filtered | .Disjoint | .Mixed => 0,
         _ => n * 2
     }
@@ -83,6 +86,7 @@ priv fn measure(n: u64, scene: Scene) -> u8 needs { std.sys.Stdio } {
         let k = 0u64
         for i in 0..n {
             if filtered || scene == .Mixed { break }
+            if scene == .Pickups && i > 0 { break }
             if dense {
                 let stride = if scene == .Layers { 32u64 } else { 1u64 }
                 let j = i + stride
@@ -124,6 +128,6 @@ pub fn main() -> u8 {
             let status = measure(n, .Grid)
             if status != 0 { return status }
         }
-        0
+        measure(34, .Pickups)
     }
 }
