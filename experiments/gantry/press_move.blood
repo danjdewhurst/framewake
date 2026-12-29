@@ -27,7 +27,7 @@ priv fn neighbors(bits: [u8], end: u64, at: u64) -> u32 {
 }
 
 priv fn Desk.targets(d: Desk, at: u64) -> u32 {
-    if d.manual || d.shift is .Some(_) || d.pending is .Some(_) { return 0 }
+    if d.manual || d.shift is .Some(_) || d.pending is .Some(_) || d.comparing() { return 0 }
     if d.scenes.len() == 0 { return neighbors(d.active.history.inputs(), d.active.end(), at) }
     let index = d.scenes.len()-1
     neighbors(d.scenes[index].run.recipe.controls, d.scenes[index].run.end(), at)

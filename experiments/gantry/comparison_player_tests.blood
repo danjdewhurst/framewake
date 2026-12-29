@@ -1,0 +1,91 @@
+namespace gantry
+
+test "paired playback separates unused and unpaired inputs and keeps the original selection" {
+    let id = create()
+    defer release(id)
+    assert command(id, 1, 37) == 1
+    let original = state_row(id)
+    let empty = encode_tape(b"", 3)
+    let report = [99i32; 12]
+    assert compare_recording(id, empty) == 2 && pump(id, 0) == 1
+    let start = state_row(id)
+    assert start[0] == 0 && start[10] == 1 && start[24] == 0 && start[28] == -1
+    assert comparison(id, mut report) == 1
+    assert report == [0, 1195, 0, -1, -1, 0, 0, 0, -1, -1, -1, 0]
+    assert command(id, 1, 1) == 0 && command(id, 6, 0) == 1
+    assert state_row(id) == original && comparison(id, mut report) == 0
+
+    let .Some(scene) = comparison_recipe(0).encode() else { assert false }
+    assert prepare(id, scene) == 2 && pump(id, 0) == 1
+    assert compare_recording(id, empty) == 2 && pump(id, 0) == 1
+    assert comparison(id, mut report) == 1 && report[0] == 0 && report[1] == 0
+    assert command(id, 6, 0) == 1
+    let longer = encode_tape([1u8], 3)
+    assert compare_recording(id, longer) == 2 && pump(id, 1) == 1
+    assert command(id, 1, 1) == 1 && state_row(id)[10] == 0
+    assert comparison(id, mut report) == 1 && report[3] == -1 && report[8] == -1
+    assert command(id, 1, 0) == 1 && state_row(id)[10] == 1
+}
+
+test "paired playback retains first button bytes even when both axes cancel" {
+    let id = create()
+    defer release(id)
+    let .Some(source) = comparison_recipe(3).encode() else { assert false }
+    assert prepare(id, source) == 2 && pump(id, 3) == 1
+    let tape = encode_tape([13u8, 1, 13, 0], 3)
+    assert compare_recording(id, tape) == 2 && pump(id, 0) == 2
+    let report = [7i32; 12]
+    for i in 1i32..4 {
+        assert pump(id, 1) == i+2 && comparison(id, mut report) == 0
+        assert report == [7i32; 12]
+    }
+    assert pump(id, 1) == 1 && comparison(id, mut report[..11]) == 0
+    assert report == [7i32; 12] && comparison(id, mut report) == 1
+    assert report == [3, 0, 0, 0, 2, 2, 1, 13, -1, -1, -1, 0]
+    assert command(id, 1, 4) == 1 && state_row(id)[28] == -1
+    let copy = Vec.filled(tape.len(), 0u8)
+    assert save_tape(id, 0, mut copy) == tape.len().to_i32() && copy == tape
+}
+
+test "paired playback is read only even on an editable press" {
+    let id = create()
+    defer release(id)
+    let tape = lift_bytes(4)
+    assert command(id, 1, 37) == 1
+    let original = state_row(id)
+    assert compare_recording(id, tape) == 2 && pump(id, 1286) == 1
+    let paired = state_row(id)
+    assert paired[0] == 37 && paired[27] == 1 && paired[61] == 0
+    assert jump_targets(id) == 0 && move_jump(id, 37, 1) == 0 && retry(id, 5) == 0
+    assert compare_recording(id, tape) == 0 && prepare(id, tape) == 0
+    assert fixed_decks(id) == 0 && shift_deck(id, 37, 2, 10, 0, 0) == 0
+    for op in [2u32, 3, 4, 5, 7, 8] { assert command(id, op, 1) == 0 }
+    assert state_row(id) == paired
+    assert command(id, 6, 0) == 1 && state_row(id) == original
+    assert jump_targets(id) != 0 && command(id, 7, 0) == 1
+    assert compare_recording(id, tape) == 0 && command(id, 6, 0) == 1
+}
+
+test "paired playback leaves the source intact on late rejection or cancel" {
+    let id = create()
+    defer release(id)
+    let source = lift_bytes(4)
+    assert prepare(id, source) == 2 && pump(id, 1286) == 1
+    assert command(id, 1, 124) == 1
+    let before = state_row(id)
+    let recipe = comparison_recipe(130)
+    recipe.grace = 4
+    for t in [1u32, 121] { recipe.edits.push(Edit { at: t, change: .Remove(16) }) }
+    let .Some(bad) = recipe.encode() else { assert false }
+    assert compare_recording(id, bad) == 2 && pump(id, 121) == 123
+    assert pump(id, 1) == 0 && state_row(id) == before
+    assert compare_recording(id, bad[..8]) == 0
+    recipe.edits[1].change = .Spawn(deck(100, -102, -100, -102, -100, 0))
+    let .Some(unsupported) = recipe.encode() else { assert false }
+    assert compare_recording(id, unsupported) == 0 && state_row(id) == before
+    assert compare_recording(id, source) == 2 && pump(id, 125) == 127
+    assert command(id, 1, 0) == 0 && compare_recording(id, source) == 0
+    assert cancel(id) == 1 && cancel(id) == 0 && state_row(id) == before
+    let copy = Vec.filled(source.len(), 0u8)
+    assert save_tape(id, 0, mut copy) == source.len().to_i32() && copy == source
+}
