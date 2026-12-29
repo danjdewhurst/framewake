@@ -120,8 +120,10 @@ other threads and driver work separately when measured.
   checks the 0.38.0 Mote, Firefly, Ledge lab, Crossing, Tidewatch and
   Windpost inputs with native and WebAssembly readers. It covers missing
   Mote settings, both Firefly histories, Studio undo, Windpost redo and
-  asset edits. Repeat with candidate downloads. Browser file selection
-  and downloads still need direct checks.
+  asset edits. The [offline Chrome check](../release/README.md#test-the-downloads-in-chrome)
+  also passes with 0.38.0 files and a local 2D build. It uses the pages'
+  open and save controls, checks displayed results and compares downloads
+  after rejected imports. Repeat both checks with the release candidate.
 - **G3, partial.** The [movement test](../engine/cadence_tests.blood)
   compares the serial and parallel worlds at every boundary from 0 to 15,
   then branches at 7 and compares through 15 again. It starts with 32,771

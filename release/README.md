@@ -261,7 +261,26 @@ pages' embedded modules. It runs offline without opening a browser.
 - Import old Windpost and Tidewatch packs, PNG sheets and WAV clips.
   Compare edited packs byte for byte and reject truncated replacements.
 
-This check does not exercise browser file selection or downloads.
+### Test the downloads in Chrome
+
+For a separate offline browser check, install Python 3.10 or later,
+Playwright for Python and Google Chrome on Linux. In **each** directory
+put the eight standalone HTML pages, `far-lantern.mote`,
+`firefly-assist.json` and `SHA256SUMS` from that build. Use a trusted
+candidate. The test pins the 0.38.0 checksum list and checks the files
+against each build's list before opening a page.
+
+```sh
+python3 -EB release/test_browser.py ../0.38.0 ../new-downloads
+```
+
+The [browser test](test_browser.py) saves runs, projects and assets from
+the old pages, then opens them in fresh candidate pages with networking
+disabled. It also tries the two published samples and a Mote v1 file
+derived from the v2 sample. It checks results on screen and downloads
+the work again after rejected replacements. Playwright supplies the
+bytes when the page opens a file chooser. This leaves the operating
+system's own dialog untested.
 
 ## Compare every Firefly tick
 
