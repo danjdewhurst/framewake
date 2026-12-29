@@ -156,10 +156,10 @@ Try changing the turn to tick 60. The pilot should finish at `(120, 180)`. The e
 
 Download the [Linux package](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/framewake-linux-x86_64.tar.gz), extract it and run `./framewake new ../my-game` from the extracted folder. Choose an unused name under an existing directory.
 
-To build the [project generator](scaffold/README.md) from source, use Python 3.9 or later and run these commands from the repository root.
+To build the [project generator](scaffold/README.md) from source, install Blood 0.0.25 and Clang. Run these commands from the repository root.
 
 ```sh
-python3 scaffold/build.py target/framewake
+BLOOD_OFFLINE=1 blood run scaffoldbuild.main --release -- target/framewake
 target/framewake new ../my-game
 cd ../my-game
 blood run headless.main --release
