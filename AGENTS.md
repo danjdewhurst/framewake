@@ -44,6 +44,16 @@ Start at the smallest failing case. Run `blood check`, `blood lint` and native t
 
 Keep tests that protect a contract or reproduce a surprising failure. Report the exact gaps when a platform or device was unavailable. For visible changes use synthetic data and inspect the actual result. Keep before and after captures for changed views and an after capture for new views.
 
+## Blood-first dependencies
+
+Write application, framework and engine logic in native Blood where practical. Prefer the standard library and official Blood packages. Share 3D simulation rules in Blood across games and hosts.
+
+Keep operating system, hardware and platform calls behind small interfaces. Keep SDL2 and graphics APIs for device access. When changing a host, move duplicated C logic into shared Blood code where practical. Review existing exceptions as you touch them. Preserve safety, correctness, compatibility and performance. Avoid wholesale rewrites.
+
+Keep independent test and comparison tools when they help verify results. Keep build and test dependencies out of shipped runtimes.
+
+For each new non-Blood runtime dependency, name it in the PR. Explain why the available Blood alternatives are insufficient. Identify the affected targets and describe how you tested the interface.
+
 ## How to grow the codebase
 
 Keep the simulation small enough to read end to end. Introduce a boundary when two real callers need it or when it keeps a platform effect out of the simulation. Prefer explicit data and typed operations. Avoid a general plugin system until there is a second implementation to support.
