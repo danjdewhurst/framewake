@@ -94,19 +94,19 @@ until a repeatable test and its result are available.
   [catalogue check](#search-the-2d-api) matched 337 declarations. The four
   examples passed in native development, release and guarded release.
   Invalid arguments, missing symbols and incomplete maps have JSON errors.
-- [ ] Play an offline Blood Rush encounter in Chrome. Keep the original
-  death, change one recorded input on a branch and survive the same attack.
-  Replay input and tuning changes with identical state at every boundary.
-  Measure the sound onset and the first visible response against the event tick.
-- [ ] Select a pixel in a saved frame. Report the visible object's stable
-  identity, tick and material. Inject a known rendering fault on a single
-  object. Find its first failing tick and produce a comparison sheet for
-  the preceding, failing and following frames. Replay the same inputs
-  after repair. Check the unaffected pixels as well as the repaired object.
-- [ ] Measure the normal renderer with inspection disabled and enabled.
-  Compare the same recorded frames, resolution, build, device and driver.
-  Report median, p99, maximum and readback costs separately. Keep offline
-  cinematic rendering optional.
+- [x] [Replay a Blood Rush encounter](../experiments/bloodrush/README.md#check-the-recording)
+  offline. The original dies at 409. A retry from 229 survives.
+  The tests check input and tuning changes across frame schedules.
+  In Chrome the first warning and hit appeared at boundaries 79 and 121.
+  At 48 kHz their sounds began 34 and 96 samples into the corresponding
+  intervals. All eight onsets repeated. Physical output latency is unknown.
+- [x] [Inspect a saved pixel](../experiments/bloodrush/README.md#inspect-a-saved-pixel).
+  Find the owner, material and producing tick. Locate the injected fault
+  on one drone, check the neighbouring frames and verify the repaired
+  and unaffected samples across all 108 recorded frames.
+- [x] [Measure inspection overhead](../experiments/bloodrush/README.md#measure-inspection-overhead)
+  with the same build, device and samples. Report submission and full
+  readback separately. Keep capture out of live play.
 
 ## Experimental rendering
 

@@ -1,0 +1,107 @@
+namespace bloodrush
+
+priv fn compare_draw(layer: i32, plain: [f32], tagged: [f32], end: u64) {
+    for i in 0u64..end {
+        if i >= 32 && (i-32)%geometry3d.STRIDE == 9 {
+            let packed = tagged[i].to_i32()
+            assert packed >= 8 && tagged[i] == packed.to_f32()
+            assert (packed%8).to_f32() == plain[i]
+            if layer == 1 { assert packed/8 == 102 }
+        } else {
+            assert std.f32.to_bits(tagged[i]) == std.f32.to_bits(plain[i])
+        }
+    }
+}
+
+priv fn has_owner(out: [f32], end: u64, owner: i32) -> bool {
+    let i = 41u64
+    while i < end {
+        if out[i].to_i32()/8 == owner { return true }
+        i += geometry3d.STRIDE
+    }
+    false
+}
+
+test "inspection follows the shown drone, sparse burst and replacement without advancing play" {
+    let id = open()
+    defer close(id)
+    let a = Vec.filled(32+16384*geometry3d.STRIDE,0.0f32)
+    let b = Vec.filled(a.len(),0.0f32)
+    assert elapsed(id,3000000000) == 180
+    for tick in 1i32..164 {
+        assert step(id,if tick == 1 { 32 } else { 0 },0,0,2,850,25) >= 0
+    }
+    for tick in [0i32,1,21,45,163,-1] {
+        assert watch(id,tick)
+        for layer in [0i32,1] {
+            if layer == 1 && tick != 1 { continue }
+            let n = frame(id,1.6,layer,mut a)
+            assert n > 0
+            let end = 32+n.to_u64()*geometry3d.STRIDE
+            let allocations = std.perf.heap_allocs()
+            let copies = std.perf.buffer_copies()
+            assert inspect(id,1.6,layer,mut b[0..end]) == n
+            assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+            compare_draw(layer,a,b,end)
+            if layer == 1 { continue }
+            assert b[41] == 20.0 && b[end-1] == 9.0
+            for owner in [10i32,11,12,19,25] { assert has_owner(b,end,owner) }
+            if tick == 0 {
+                assert has_owner(b,end,1000) && !has_owner(b,end,2001)
+            } else if tick == 1 {
+                for owner in 10000i32..10046 { assert has_owner(b,end,owner) }
+                assert !has_owner(b,end,1000)
+            } else if tick == 21 {
+                assert !has_owner(b,end,10008) && has_owner(b,end,10009)
+            } else if tick == 45 {
+                assert !has_owner(b,end,10036) && has_owner(b,end,10038)
+                assert !has_owner(b,end,10046) && has_owner(b,end,10050)
+            } else {
+                assert has_owner(b,end,1001) && has_owner(b,end,2001)
+            }
+        }
+    }
+    assert audio_tick(id) == 180.0
+}
+
+test "removing the drone drops exactly its labelled vertices" {
+    let g = spawn()
+    let tagged = Vec.filled(HEADER+16384*geometry3d.STRIDE,0.0f32)
+    let empty = Vec.filled(tagged.len(),0.0f32)
+    let .Some(n) = scene(g,1.6,false,mut tagged,Owners { next: HEADER }) else { assert false; return }
+    // No burst or sight at spawn. Rebuild from the same eye without a
+    // target, independently of the IDs the fault injector relies on.
+    g.bot.hp = 0
+    let .Some(m) = scene(g,1.6,false,mut empty) else { assert false; return }
+    assert n > m
+    let kept = 0u64
+    for i in 0u64..n {
+        let a = HEADER+i*geometry3d.STRIDE
+        let packed = tagged[a+9].to_i32()
+        if packed/8 == 1000 { continue }
+        assert kept < m
+        let b = HEADER+kept*geometry3d.STRIDE
+        for j in 0u64..9 { assert tagged[a+j] == empty[b+j] }
+        assert (packed%8).to_f32() == empty[b+9]
+        kept += 1
+    }
+    assert kept == m
+}
+
+test "inspection rejects invalid handles, non-display layers and incomplete buffers" {
+    let id = open()
+    let out = Vec.filled(32+16384*geometry3d.STRIDE,0.0f32)
+    for layer in [-1i32,2,3,4,5] { assert inspect(id,1.6,layer,mut out) == 0 }
+    for layer in [0i32,1] {
+        assert inspect(0,1.6,layer,mut out) == 0
+        assert inspect(id,0.2,layer,mut out) == 0
+        assert inspect(id,1.6,layer,mut out[0..31]) == 0
+        let n = frame(id,1.6,layer,mut out)
+        assert n > 0
+        let last = 31+n.to_u64()*geometry3d.STRIDE
+        out[last] = -1.0
+        assert inspect(id,1.6,layer,mut out[0..last]) == 0 && out[last] == -1.0
+    }
+    close(id)
+    assert inspect(id,1.6,0,mut out) == 0
+}

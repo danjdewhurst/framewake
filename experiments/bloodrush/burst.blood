@@ -6,7 +6,7 @@ priv fn spark_path(v: camera3d.Vec3, t: f64) -> camera3d.Vec3 {
     v.mul(t).sub(camera3d.vec(0.0,7.5*t*t,0.0))
 }
 
-priv fn sparks(mut w: geometry3d.Writer, mut out: [f32], age: u64) {
+priv fn sparks(mut w: geometry3d.Writer, mut out: [f32], age: u64, mut tags: Owners, base: i32) {
     w.mat = 2
     for i in 0u64..28 {
         let life = 16+(i*13)%23
@@ -22,12 +22,13 @@ priv fn sparks(mut w: geometry3d.Writer, mut out: [f32], age: u64) {
         let tail = spark_path(v,t-0.063*heat)
         w.beam(mut out,tail,joint,0.028*heat,0xff3905)
         w.beam(mut out,joint,tip,0.046*heat,if heat > 0.55 { 0xfff598 } else { 0xff8509 })
+        tags.mark(w,mut out,base+8+i.to_i32())
     }
 }
 
 // Spin torn strips of the drone's enamel around their short axes. A thin
 // exposed edge catches the light on the reverse side of each half turn.
-priv fn fragments(mut w: geometry3d.Writer, mut out: [f32], origin: camera3d.Vec3, t: f64) {
+priv fn fragments(mut w: geometry3d.Writer, mut out: [f32], origin: camera3d.Vec3, t: f64, mut tags: Owners, base: i32) {
     w.mat = 0
     for i in 0u64..10 {
         let angle = i.to_f64()*2.39996323+0.37
@@ -47,11 +48,12 @@ priv fn fragments(mut w: geometry3d.Writer, mut out: [f32], origin: camera3d.Vec
         let paint = if i%3 == 0 { 0xf1dfb7u32 } else { 0xe63816u32 }
         w.solid(mut out,centre,x,y,z,paint)
         w.solid(mut out,centre.sub(y.mul(0.75)),x,y.mul(0.5),z,0x384752)
+        tags.mark(w,mut out,base+36+i.to_i32())
     }
 }
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
-fn burst(mut w: geometry3d.Writer, mut out: [f32], origin: camera3d.Vec3, age: u64) {
+fn burst(mut w: geometry3d.Writer, mut out: [f32], origin: camera3d.Vec3, age: u64, mut tags: Owners, base: i32) {
     if age >= 67 { return }
     w.reset(origin)
     let t = age.to_f64()/60.0
@@ -60,14 +62,16 @@ fn burst(mut w: geometry3d.Writer, mut out: [f32], origin: camera3d.Vec3, age: u
         let size = 1.0-age.to_f64()/11.0
         let zero = camera3d.vec(0.0,0.0,0.0)
         w.block(mut out,zero,camera3d.vec(0.86,0.83,0.88).mul(size),0xfff8c2)
+        tags.mark(w,mut out,base)
         for i in 0u64..7 {
             let a = i.to_f64()*2.39996323
             let end = camera3d.vec(a.cos(),(i%3).to_f64()-1.0,a.sin()).mul(0.76*size)
             w.beam(mut out,end.mul(0.3),end,0.31*size,0xff7409)
+            tags.mark(w,mut out,base+1+i.to_i32())
         }
     }
-    if age < 38 { sparks(mut w,mut out,age) }
-    fragments(mut w,mut out,origin,t)
+    if age < 38 { sparks(mut w,mut out,age,mut tags,base) }
+    fragments(mut w,mut out,origin,t,mut tags,base)
     // Opaque smoke breaks into smaller drifting facets as it rises.
     for i in 0u64..5 {
         let start = 4+2*i
@@ -80,5 +84,6 @@ fn burst(mut w: geometry3d.Writer, mut out: [f32], origin: camera3d.Vec3, age: u
         let p = camera3d.vec(r*a.cos()+0.52*u,0.13+u*(1.0+0.25*i.to_f64()),r*a.sin())
         let axis = camera3d.vec(a.cos(),0.63,a.sin()).mul(size)
         w.beam(mut out,p.sub(axis.mul(0.5)),p.add(axis.mul(0.5)),size,0x47383e)
+        tags.mark(w,mut out,base+46+i.to_i32())
     }
 }

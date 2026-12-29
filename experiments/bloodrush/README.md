@@ -80,3 +80,84 @@ Follow the [steel material test](../material3d/README.md) to replay the
 same approach, shot and wall close-up with two renderers. The probe uses
 the packed player and replaces its menu and controls with recorded input.
 It captures the world and gun without the HTML overlays.
+
+## Inspect a saved pixel
+
+Use the local player you built above. The capture commands need Chrome
+and Playwright. Only run them on trusted players. The reader needs just
+Python 3.10 or later. Give each capture a new output directory.
+
+```sh
+tool=experiments/bloodrush/pixels.py
+game=../foundry/bloodrush.html
+python3 -EB "$tool" save "$game" ../close-up --boundary 43
+python3 -EB "$tool" pick ../close-up 160 90
+python3 -EB "$tool" pick ../close-up 112 57
+```
+
+Open `../close-up/frame.png`. Count pixels from zero at the top left.
+At boundary 43 the last completed tick is 42. On Chrome 159 with
+SwiftShader the centre pixel belonged to the glowing eye of `drone/0`.
+At (112, 57) the top two samples saw sky. The bottom two saw the metal
+of the drone. The samples appear in reading order. On boundary 44 the
+centre hit a beam of the explosion. A replacement drone gets its own
+number. Object names apply within this history.
+
+The command replays boundaries 1 to 108 of the recorded approach.
+The default image is 320 × 180. Use `--width 640` for 640 × 360.
+Each saved pixel averages four sRGB byte samples with equal weight.
+Colour and object ID come from the same fragment after depth testing.
+The gun clears depth before it draws. Keep `capture.json`, `frame.png`,
+`rgba.bin` and `tags.bin` together. The reader checks their recorded
+file digests. This sampling pattern belongs to the capture. A browser
+screenshot can use different antialiasing and include the HUD.
+
+### Locate a bad frame
+
+```sh
+python3 -EB "$tool" check "$game" ../inspection
+python3 -EB experiments/bloodrush/pixels_test.py
+```
+
+The test replays the same inputs in four arenas. It compares the ordinary
+shader, inspection, a faulty shader and a fresh copy with the fault
+removed. All 108 exposed states must agree. The test checks every colour
+sample against ordinary rendering. It also compares ownership across
+the three inspection runs. A single magenta drone at boundary 43 must
+be the only difference. No other object's samples may change. After
+repair every sample must match. The test writes `comparison.png` and
+reports the affected boundary, producing tick, owner IDs, full pixels
+and mixed edges in `capture.json`.
+
+![Before, test fault and repair at boundaries 42 to 44](inspection.png)
+
+### Measure inspection overhead
+
+```sh
+python3 -EB "$tool" measure "$game" ../plain plain
+python3 -EB "$tool" measure "$game" ../tagged inspect
+```
+
+Both modes draw to the same size of single-sample offscreen target.
+Inspection adds owner tags and a second RGBA8 attachment. The test
+times scene submission, full colour readback including queued work,
+then optional ID readback. It excludes seeking, image processing, file
+output and display refresh. The normal player skips both readbacks.
+
+Chrome 159.0.8154.112 used Vulkan SwiftShader on a shared Ryzen 7 3800X
+host. Blood 0.0.25 built the release Wasm. Each session drew 14 warmup
+frames and 108 recorded states at 640 × 360 for a 320 × 180 capture.
+Four sessions per mode ran in the order AB, BA, BA, AB. Each row shows
+432 samples in milliseconds. The p99 uses nearest rank.
+
+| Operation | Median | p99 | Max |
+| --- | ---: | ---: | ---: |
+| A. Submit colour | 0.30 | 0.60 | 1.10 |
+| B. Submit colour and IDs | 0.30 | 0.60 | 3.20 |
+| A. Read colour | 47.85 | 109.20 | 115.30 |
+| B. Read colour | 47.50 | 93.60 | 108.40 |
+| B. Read IDs after colour | 0.60 | 3.30 | 5.10 |
+
+Colour readback medians ranged from 40.35 to 60.45 ms across sessions.
+The difference between pooled colour medians is smaller than this
+variation. These timings cannot establish a speedup or physical GPU cost.

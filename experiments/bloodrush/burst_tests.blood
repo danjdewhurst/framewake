@@ -4,7 +4,8 @@ priv fn draw_burst(mut out: [f32], age: u64) -> Option<u64> {
     let eye = camera3d.vec(-6.0,1.6,0.0)
     let forward = camera3d.vec(1.0,0.0,0.0)
     let .Some(w) = geometry3d.Writer.new(out,0,eye,forward,0.05) else { return .None }
-    burst(mut w,mut out,camera3d.vec(2.0,1.6,0.0),age)
+    let tags = Owners {}
+    burst(mut w,mut out,camera3d.vec(2.0,1.6,0.0),age,mut tags,10000)
     w.count()
 }
 
