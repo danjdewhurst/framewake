@@ -16,13 +16,21 @@ function showFailure(error) {
     el("status").textContent = "The arena needs WebAssembly and WebGL 2. "+error.message
 }
 
+export function createRushRenderer(canvas, assets, arena) {
+    const steel = arena.steel()
+    return createRenderer(canvas, assets.vert, assets.frag, [
+        {name:"uDetail", rgba:steel?.detail ?? Uint8Array.of(128,128,153,188)},
+        {name:"uAlbedo", rgba:steel?.albedo ?? Uint8Array.of(116,125,131,255), srgb:true}
+    ])
+}
+
 export async function startRush(assets) {
     const canvas = el("arena")
     const game = await loadArena(assets.wasm)
     const s = game.info
     const audio = makeAudio(game)
     const input = makeInputs(game,audio.play)
-    let renderer = createRenderer(canvas,assets.vert,assets.frag)
+    let renderer = createRushRenderer(canvas,assets,game)
     let mode, previous, beforeHelp, startTick, until, playing, started, lost = false
     let enabled = true, touch = matchMedia("(pointer: coarse)").matches
     const down = new Set()
@@ -401,7 +409,7 @@ export async function startRush(assets) {
     })
     canvas.addEventListener("webglcontextrestored",() => {
         try {
-            renderer = createRenderer(canvas,assets.vert,assets.frag)
+            renderer = createRushRenderer(canvas,assets,game)
             lost = false
             el("status").hidden = true
             render()

@@ -47,6 +47,15 @@ export async function loadArena(encoded) {
         if (!n) throw Error("Audio clip unavailable")
         return new Int16Array(a.memory.buffer,data,n).slice()
     }
+    // The frame buffer is scratch space. Copy both maps before the first draw.
+    function steel() {
+        const bytes = a.rush_steel_bytes()
+        if (bytes <= 0 || 2*bytes > capacity*4) return null
+        if (!a.rush_steel(data,bytes,data+bytes,bytes)) return null
+        const detail = new Uint8Array(a.memory.buffer,data,bytes).slice()
+        const albedo = new Uint8Array(a.memory.buffer,data+bytes,bytes).slice()
+        return {detail, albedo}
+    }
     function step(c) {
         const flags = a.rush_step(id,c.buttons,c.turn,c.look,c.weapon,c.speed,c.damage)
         if (flags < 0) throw Error("Input refused")
@@ -58,5 +67,5 @@ export async function loadArena(encoded) {
     function scrub(t) { return Number.isInteger(t) && t>=-1 && t<=info.end && a.rush_scrub(id,t) ? read() : null }
     function branch(t) { return Number.isInteger(t) && t>=0 && t<=info.end && a.rush_branch(id,t) ? read() : null }
     reset()
-    return {info, read, reset, draw, clip, step, elapsed, audioTick, watch, scrub, branch}
+    return {info, read, reset, draw, clip, steel, step, elapsed, audioTick, watch, scrub, branch}
 }

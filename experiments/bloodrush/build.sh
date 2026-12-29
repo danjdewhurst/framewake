@@ -18,18 +18,20 @@ cache=${XDG_CACHE_HOME:-$HOME/.cache}
 mkdir -p "$cache"
 work=$(mktemp -d "$cache/bloodrush.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-for p in ../../engine ../../sound ../../controller3d ../../camera3d ../../geometry3d ../bloodrush; do
+for p in ../../engine ../../sound ../../controller3d ../../camera3d ../../geometry3d ../material3d ../bloodrush; do
     mkdir "$work/${p##*/}"
     cp "$p"/*.blood "$work/${p##*/}/"
 done
 cd "$work"
-echo 'Workspace { toolchain: "0.0.25", members: ["engine", "sound", "controller3d", "camera3d", "geometry3d", "bloodrush"] }' > workspace.blood
+echo 'Workspace { toolchain: "0.0.25", members: ["engine", "sound", "controller3d", "camera3d", "geometry3d", "material3d", "bloodrush"] }' > workspace.blood
 if [[ $1 == --check ]]; then
-    timeout 300 blood check bloodrush
-    timeout 300 blood lint bloodrush
-    timeout 300 blood test bloodrush --engine native
-    timeout 300 blood test bloodrush --engine native --release
-    timeout 300 blood test bloodrush --engine native --release --guard
+    for package in material3d bloodrush; do
+        timeout 300 blood check "$package"
+        timeout 300 blood lint "$package"
+        timeout 300 blood test "$package" --engine native
+        timeout 300 blood test "$package" --engine native --release
+        timeout 300 blood test "$package" --engine native --release --guard
+    done
 fi
 BLOOD_WASM_LD=$(command -v wasm-ld)
 export BLOOD_WASM_LD

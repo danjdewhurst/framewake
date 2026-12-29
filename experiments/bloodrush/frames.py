@@ -1,0 +1,109 @@
+"""Capture a trusted Blood Rush build offline. Requires Playwright and Chrome."""
+import argparse
+import base64
+import hashlib
+import json
+import math
+from pathlib import Path
+import statistics
+import struct
+
+from playwright.sync_api import sync_playwright
+
+HERE = Path(__file__).resolve().parent
+
+
+def unpack(html):
+    # Keep the real bridge, renderer, shaders and Wasm. Only replace UI startup.
+    _, sep, rest = html.partition('<script type="module">')
+    code, end, tail = rest.partition('</script>')
+    library, boot, args = code.rpartition("\nstartRush(")
+    suffix = ").catch(showFailure)\n"
+    if not (sep and end and boot and args.endswith(suffix)) or "<script" in tail:
+        raise ValueError("Expected a packed Blood Rush player")
+    return library, json.loads(args[:-len(suffix)])
+
+
+def summary(values):
+    valid = sorted(v for v in values if v is not None)
+    if not valid:
+        return {"count": 0}
+    if any(v < 0 or not math.isfinite(v) for v in valid):
+        raise ValueError("Invalid timing")
+    return {"count": len(valid), "median": statistics.median(valid),
+            "p99": valid[math.ceil(0.99*len(valid))-1], "max": valid[-1]}
+
+
+def capture(player, width, measure):
+    raw = player.read_bytes()
+    library, assets = unpack(raw.decode())
+    timer = (HERE.parent/"gantry/bench/display_timer.mjs").read_text()
+    test = (HERE/"frames.mjs").read_text()
+    height = width * 9 // 16
+    errors = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        page = browser.new_page(offline=True, viewport={"width": width, "height": height})
+        page.on("pageerror", lambda error: errors.append(str(error)))
+        page.on("request", lambda request: errors.append("Unexpected request "+request.url[:100]))
+        page.set_content(f'<canvas width="{width}" height="{height}"></canvas>')
+        page.add_script_tag(type="module", content="\n".join([library, timer, test]))
+        page.wait_for_function("typeof window.captureFrames === 'function'", timeout=5000)
+        result = page.evaluate("args => window.captureFrames(...args)", [assets, measure])
+        result["player_sha256"] = hashlib.sha256(raw).hexdigest()
+        result.update(chrome=browser.version, width=width, height=height, warmup=14)
+        browser.close()
+    if errors:
+        raise RuntimeError(errors)
+    return result
+
+
+def compare(run, reference):
+    for field in ("chrome", "device", "width", "height", "warmup", "frames"):
+        if run[field] != reference[field]:
+            raise ValueError(f"Cannot compare different {field}")
+    for tick, (current, previous) in enumerate(zip(run["states"], reference["states"], strict=True), 1):
+        if current != previous:
+            raise ValueError(f"State changed at tick {tick}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("player", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--width", type=int, default=640, choices=[640, 1280])
+    parser.add_argument("--measure", action="store_true", help="measure all 108 draws in order")
+    parser.add_argument("--baseline", action="store_true", help="expect the original unmapped player")
+    parser.add_argument("--against", type=Path, help="check device, draw schedule and states against a run.json")
+    args = parser.parse_args()
+    if args.output.exists() or args.output.is_symlink():
+        parser.error("Choose a new output directory")
+    run = capture(args.player, args.width, args.measure)
+    if (run["materials"] is None) != args.baseline:
+        raise ValueError("Expected the unmapped player only with --baseline")
+    if args.against:
+        compare(run, json.loads(args.against.read_bytes()))
+    images = run.pop("captures")
+    if sorted(map(int, images)) != [1, 2, 43, 44, 52, 53, 108]:
+        raise ValueError("Missing reference frames")
+    run["timing_ms"] = {}
+    for name in ["submit", "wait", "gpu"]:
+        if len(run[name]) != len(run["frames"]):
+            raise ValueError("Missing measurements")
+        run["timing_ms"][name] = summary(run[name])
+    args.output.mkdir()
+    for tick, data in images.items():
+        png = base64.b64decode(data, validate=True)
+        if png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack(">II", png[16:24]) != (run["width"], run["height"]):
+            raise ValueError("Invalid capture")
+        (args.output/f"{int(tick):03}.png").write_bytes(png)
+    (args.output/"run.json").write_text(json.dumps(run, indent=2)+"\n")
+    print(run["chrome"], run["device"], run["timing_ms"])
+    if args.against:
+        print("Matched", len(run["states"]), "recorded states and", len(run["frames"]), "draws")
+    if run["materials"]:
+        print("Material probes", run["materials"])
+
+
+if __name__ == "__main__":
+    main()

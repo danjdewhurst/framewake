@@ -115,11 +115,12 @@ each change. Save a close view of a steel panel, a glancing view across the
 floor and a moving target. Keep exposure, render size and the warmup fixed.
 The default 2D build must continue to work without this experiment.
 
-- [ ] Establish reference frames and costs. Show how roughness and metal
-  content change the highlight while keeping the silhouette and game
-  state intact.
-- [ ] Supply normal, metallic and roughness maps with known channels,
-  colour spaces and a constant fallback. Test missing data and a flat normal.
+- [x] Replay the [Foundry camera path](../experiments/material3d/README.md).
+  Compare all 108 recorded states and the cost of drawing each one.
+  Change roughness and metal content separately. Check the reflection
+  and verify that pixels entirely outside the steel surfaces stay unchanged.
+- [x] Supply linear normal, metallic and roughness data and sRGB colour.
+  The material probe compares missing maps with explicit neutral texels.
 - [ ] Move a light and a caster. Check a lit pixel, an occluded pixel and
   a receiver outside the shadow map. Verify the light follows recorded ticks.
 - [ ] Test high dynamic range colour and tone mapping against bright and

@@ -38,6 +38,8 @@ shader_dir = here if app in ("skyview", "bloodrush") else art
 vertex_dir = here.parent/"skyview" if app == "bloodrush" else shader_dir
 shaders = {name: f"#define {define}\n"+(folder/f"{name}.glsl").read_text()
            for name, folder in (("vert",vertex_dir),("frag",shader_dir))}
+if app == "bloodrush":
+    shaders["frag"] = (here.parent/"material3d/steel.glsl").read_text()+"\n"+shaders["frag"]
 samples = {key: (out/f"{name}.pack").read_bytes() for key,name in names.items()}
 
 with (out/f"{prefix}_assets.h").open("x") as header:

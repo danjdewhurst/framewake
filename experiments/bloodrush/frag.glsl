@@ -51,6 +51,24 @@ float grain(vec2 cell) {
     return fract((v.x + v.y) * v.z);
 }
 
+// The open roof reflects a cool sky above warm light from the smelters.
+// Blur the horizon and lose specular energy as the surface gets rougher.
+vec3 foundryLight(Finish m, vec3 ray, float visibility) {
+    vec3 r = reflect(ray,m.normal);
+    vec3 f0 = mix(vec3(0.04),m.base,m.metallic);
+    float nv = max(dot(-ray,m.normal),0.0);
+    float blur = 0.12 + 0.60*m.roughness;
+    float roof = smoothstep(-blur,blur,r.y);
+    vec3 sky = mix(vec3(0.10,0.13,0.17),vec3(0.61,0.85,1.20),roof);
+    float glint = 1.0 - smoothstep(0.0,0.06+blur,abs(r.y-0.18));
+    sky += vec3(0.50,0.18,0.042)*glint*(0.32+0.68*max(0.0,r.x));
+    // The factory walls occlude most of the sky at grazing angles.
+    sky *= mix(1.0,0.13+0.65*smoothstep(0.07,0.9,r.y),max(0.0,m.normal.y));
+    vec3 specular = sky * fresnel(f0,nv) * (1.0 - 0.78*m.roughness);
+    vec3 fill = m.base * (1.0 - m.metallic) * vec3(0.61,0.78,1.01);
+    return fill + specular + visibility * directLight(m,-ray,sun,vec3(3.4,1.45,0.48));
+}
+
 vec3 yard(vec2 p, vec3 ray) {
     vec2 edge = vec2(15.0,13.0) - abs(p);
     float wall = min(edge.x,edge.y);
@@ -60,29 +78,57 @@ vec3 yard(vec2 p, vec3 ray) {
     float joint = ink(min(seam.x,seam.y) - 0.015);
     float grit = grain(floor(p * vec2(13.0,29.0)));
     float detail = 1.0 - smoothstep(0.035,0.15,length(fwidth(p)));
-    vec3 slab = vec3(0.20,0.275,0.305);
-    slab *= 0.94 + 0.12 * grain(tile) + detail * (grit - 0.5) * 0.12;
-    slab *= 1.0 - 0.42 * joint;
+    vec3 slab = vec3(0.21,0.278,0.317)*(0.94+0.12*grain(tile));
+    Finish floorMat = brushedSteel(p*0.54,vec3(1,0,0),vec3(0,0,1),vec3(0,1,0),slab);
 
     float z = abs(p.y);
     float rail = ink(abs(z - 3.35) - 0.115);
     float dash = ink(abs(mod(p.x + 1.5,3.0) - 1.5) - 0.81);
     float line = max(rail, dash * ink(z - 0.085));
     float wear = mix(0.90, smoothstep(0.02,0.17,grit), detail);
-    slab = mix(slab, vec3(1.0,0.63,0.125), line * wear * (1.0 - 0.55 * joint));
+    float paint = line * wear;
+    floorMat.base = mix(floorMat.base,vec3(1.0,0.38,0.015),paint);
+    floorMat.metallic *= 0.81 * (1.0-paint);
+    floorMat.roughness = mix(floorMat.roughness,0.74,paint);
 
-    // A diagonal pool of sunlight stops short of the gate's shadow.
     float light = smoothstep(-0.15,0.15,3.0 - p.x - 0.38*p.y);
-    slab *= mix(vec3(0.68,0.79,0.89),vec3(1.30,1.06,0.94),light);
-    float shine = max(dot(reflect(ray,vec3(0,1,0)),sun),0.0);
-    slab += vec3(0.30,0.115,0.03) * pow(shine,32.0) * (0.35 + 0.65*light);
-    slab *= 0.53 + 0.47 * smoothstep(0.0,2.4,wall);
+    vec3 c = foundryLight(floorMat,ray,light);
+    c *= (1.0-0.70*joint) * (0.35+0.65*smoothstep(0.0,2.4,wall));
     vec2 offset = (p - uData[1].xz) * vec2(1.18,0.86);
     float shadow = 1.0 - smoothstep(0.07,1.32,dot(offset,offset));
-    return slab * (1.0 - 0.58 * uData[1].w * shadow);
+    return displayRGB(c * (1.0 - 0.80*uData[1].w*shadow));
+}
+
+vec3 plate(vec3 p, vec3 ray) {
+    vec3 t = abs(axis.x)>0.7 ? vec3(0,0,1) : vec3(1,0,0);
+    vec3 b = abs(axis.y)>0.7 ? vec3(0,0,1) : vec3(0,1,0);
+    vec2 plane = vec2(dot(t,p),dot(b,p));
+    vec2 size = vec2(2.5,1.35);
+    vec2 seam = (fract(plane/size+0.5)-0.5)*size;
+    float d = min(abs(seam.x),abs(seam.y));
+    float joint = ink(d-0.013);
+    float lip = ink(d-0.028)-joint;
+    vec2 bolt = vec2(mod(plane.x,0.625)-0.3125, seam.y-sign(seam.y)*0.090);
+    float ring = length(bolt);
+    float socket = ink(ring-0.032);
+    vec2 hex = abs(bolt);
+    float head = ink(max(hex.y,dot(hex,vec2(0.866,0.5)))-0.021);
+    Finish steel = brushedSteel(plane*0.86,t,b,axis,tint);
+    vec3 tilt = abs(seam.x)<abs(seam.y) ? -sign(seam.x)*t : -sign(seam.y)*b;
+    steel.normal = normalize(steel.normal + tilt*lip*0.54
+                           + head*(t*bolt.x+b*bolt.y)*25.0);
+    steel.roughness = mix(steel.roughness,0.31,head);
+    steel.base *= 1.0+0.70*lip+0.75*head;
+    vec3 c = foundryLight(steel,ray,1.0);
+    float core = ink(ring-0.008);
+    c *= (1.0-0.86*joint)*(1.0-0.89*(socket-head+core));
+    c *= 1.0-0.42*(1.0-smoothstep(0.0,0.14,d));
+    c *= 0.28+0.72*smoothstep(0.0,1.0,p.y);
+    return displayRGB(c);
 }
 
 vec3 metal(vec3 p, vec3 ray, bool gun) {
+    if (surface == 5 && !gun) return plate(p,ray);
     vec3 paint = tint;
     vec2 plane = abs(axis.y) > 0.7 ? p.xz : vec2(abs(axis.x) > 0.7 ? p.z : p.x,p.y);
     if (surface == 3) {
@@ -90,7 +136,7 @@ vec3 metal(vec3 p, vec3 ray, bool gun) {
         float stripe = ink(abs(fract(phase) - 0.5) - 0.235);
         paint = mix(vec3(0.055,0.073,0.083),vec3(1.0,0.69,0.115),stripe);
     } else if (surface == 5) {
-        vec2 panel = plane / (gun ? vec2(0.064,0.083) : vec2(2.5,1.35));
+        vec2 panel = plane / vec2(0.064,0.083);
         vec2 border = abs(fract(panel + 0.5) - 0.5);
         float d = min(border.x,border.y);
         paint *= 1.0 + 0.21 * ink(d - 0.031) - 0.66 * ink(d - 0.017);
