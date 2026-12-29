@@ -155,6 +155,12 @@ priv fn valid_incoming(trace: [u32], bits: u8, grace: u32) -> bool {
     if trace[14].to_i32() != x || trace[15].to_i32() != z ||
         trace[16] != bit(bits & 16 != 0) || trace[21] > 1 || trace[22] > 2 ||
         trace[48] > 1 || trace[67] != grace { return false }
+    // A resolved step translates both corners by the same signed vector.
+    // Widen before adding so a corrupt displacement cannot wrap into range.
+    for i in 0u64..6 {
+        let step = trace[35+i%3].to_i32().to_i64()
+        if trace[i].to_i32().to_i64() + step != trace[29+i].to_i32().to_i64() { return false }
+    }
     for i in 44u64..48 {
         if trace[i] == 0 { return zeros(trace[i..48]) }
         if i > 44 && trace[i-1] >= trace[i] { return false }

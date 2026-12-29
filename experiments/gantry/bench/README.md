@@ -399,8 +399,9 @@ the simulation and course revisions together. It raises jump speed from
 216,000 to 216,600 units per second and moves the far edge of deck 15.
 The revised tool rejects the old recordings as live runs. Against their
 saved observations it reports deck 15 at spawn, a changed rule in the
-first step and changed courier motion at boundary 37. Both deliveries
-still end at 1,286.
+first step and changed courier motion at boundary 37. The tests
+require the same comparison in a revised Wasm build for both GTRY and
+GSCN. Both deliveries still end at 1,286.
 
 On 29 December 2026 the Blood 0.0.25 release builds ran on the shared
 Ryzen 7 3800X Ubuntu x86-64 VM with Chrome 159.0.8154.112. The ten-minute

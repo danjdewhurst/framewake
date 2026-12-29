@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 from time import perf_counter_ns
 
 from playwright.sync_api import sync_playwright
+from changed_build import check as check_revisions
 
 
 # Scratch for the two concrete captures in this test. A length error is a failure.
@@ -125,7 +126,12 @@ if __name__ == "__main__":
         browser = tool.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         page = browser.new_page(offline=True)
         page.goto(blank.as_uri())
-        check(directory / "yardcli", Path(tmp), native(directory / "bench.so"),
-              chrome(directory / "bench.wasm", page))
+        web = chrome(directory / "bench.wasm", page)
+        check(directory / "yardcli", Path(tmp), native(directory / "bench.so"), web)
+        other = browser.new_page(offline=True)
+        other.goto(blank.as_uri())
+        revised = chrome(directory / "bench-next.wasm", other)
+        check_revisions(directory, Path(tmp), web, revised, "win.gtry", "--record", "4")
+        check_revisions(directory, Path(tmp), web, revised, "delivered.gscn", "--record-scene", "12", "4")
         print("Linux and offline Chrome", browser.version, "matched historical observations")
         browser.close()

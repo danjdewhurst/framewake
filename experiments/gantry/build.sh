@@ -46,6 +46,9 @@ build() {
 browser() {
     timeout 600 "${queue[@]}" uv run --offline --no-project --with playwright python -E -B "$@"
 }
+observation_checks() {
+    cp "$here"/bench/{observation,exchange,interval_fixture,observed_host}.blood "$1/"
+}
 if [[ $mode == --intervals ]]; then
     # Vary only the existing constant in private copies. The benchmark
     # checks the compiled value and checkpoint count before every pass.
@@ -132,9 +135,10 @@ if [[ $mode == --check ]]; then
     sed -i 's/deck(15, 1261, 1358, -17, 42, 12)/deck(15, 1261, 1359, -17, 42, 12)/' ../gantry/course.blood
     sed -i -E 's/^const (SIMULATION|COURSE): u32 = 1$/const \1: u32 = 2/' ../gantry/tape.blood
     run blood build yardcli.main --release -o "$bin/yardcli-next"
+    cd ../gantry
+    observation_checks .
+    run blood build gantry --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/bench-next.wasm"
     cd "$here"
-    run python3 -B bench/changed_build.py "$bin" "$bin/yardcli-next"
-
     browser play_test.py "$bin"
     run "$bin/gantry" --test --open "$bin/browser.gtry"
     run "$bin/gantry" --test --open "$bin/browser.gscn"
@@ -144,9 +148,11 @@ else
 fi
 
 # Keep measurement exports outside the two game builds.
-cp bench/{stages,observation,exchange}.blood "$work/ws/gantry/"
+cp bench/stages.blood "$work/ws/gantry/"
 if [[ $mode == --check ]]; then
-    cp bench/{observed_host,interval_fixture}.blood "$work/ws/gantry/"
+    observation_checks "$work/ws/gantry"
+else
+    cp bench/{observation,exchange}.blood "$work/ws/gantry/"
 fi
 cd "$work/ws/gantry"
 run blood check
