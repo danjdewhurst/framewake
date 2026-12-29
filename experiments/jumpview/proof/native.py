@@ -1,4 +1,4 @@
-"""Test the Linux host through offscreen SDL, then check both saved pairs."""
+"""Test the Linux host through offscreen SDL, then check saved recordings and the study."""
 import os
 from pathlib import Path
 import stat
@@ -50,6 +50,14 @@ def test(root, scratch):
     assert "Unpaired boundaries on left=82, right=0." in report
     observed = subprocess.check_output([root/"yardcli", "--observe", "later.gscn"], cwd=out, timeout=10)
     assert observed == (root/"later.gobs").read_bytes()
+    study = out/"jump.fjmp"
+    assert stat.S_IMODE(study.stat().st_mode) == 0o600
+    report = subprocess.check_output([root/"deckcli", "--inspect-study", study], cwd=out, timeout=10)
+    assert report.splitlines()[0] == b"FJMP 1, mode=timing, boundary=180, undo=59, flags=7."
+    reference = subprocess.check_output([root/"deckcli", "--study", "180", "original.pack",
+                                         "trial.pack", "--later"], cwd=root, timeout=10)
+    # The host chose its own undo boundary and view. All packs and histories must match.
+    assert study.read_bytes()[36:-4] == reference[36:-4]
     for view in ("large", "small", "later", "small-later"):
         assert min(scene_colours(out/f"{view}.ppm")) > 100
     for view in ("trace", "small-trace"):
@@ -60,6 +68,12 @@ def test(root, scratch):
     assert missing == 2 and live > 100
 
     # All bad inputs must fail before entering the interactive loop.
+    damaged = scratch/"bad.fjmp"
+    for data in (study.read_bytes()[:-1], bytes(2097153)):
+        damaged.write_bytes(data)
+        launch(damaged, reject=True)
+    launch(study, root/"trial.pack", reject=True)
+    launch(root/"original.pack", study, reject=True)
     bad = scratch/"bad.pack"
     raw = bytearray((root/"original.pack").read_bytes())
     for invalid in (b"", raw[:-1], raw[:-4], bytes(47038*4)):

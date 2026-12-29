@@ -132,6 +132,12 @@ static int probe(const char *path) {
     handle(&(Event){.motion={.type=MOTION,.buttons=1,.dx=12,.dy=10}});
     handle(&(Event){.wheel={.type=WHEEL,.y=1}});
     CHECK(camera[0]>home[0] && camera[1]>home[1] && camera[2]>home[2]);
+    // Save a timing tail with a different undo boundary and nondefault view.
+    CHECK(key(J) && key(END) && key(C) && key(C) && key(C) && key(W));
+    CHECK(key(S) && notice && !strcmp(notice,"SAVED JUMP.FJMP"));
+    CHECK(key(J) && at==59 && key(C) && key(W) && !wide && !mode);
+    CHECK(key(S) && notice && !strcmp(notice,"FILE EXISTS"));
+    notice=NULL;
     CHECK(render(w,h));
     static uint8_t before[WIDTH*HEIGHT*3],after[WIDTH*HEIGHT*3];
     glReadPixels(0,0,w,h,RGB,UNSIGNED_BYTE,before);
@@ -141,6 +147,9 @@ static int probe(const char *path) {
     memcpy(pose,camera,sizeof pose);
     CHECK(drop(path,2) && notice && drop("",1) && notice);
     CHECK(!install(original_words,LEN(original_words)-1,"TRUNCATED"));
+    CHECK(!link("original.gscn","bad.fjmp"));
+    CHECK(drop("bad.fjmp",1) && notice && !strcmp(notice,"STUDY REJECTED"));
+    CHECK(!unlink("bad.fjmp") && drop("jump.fjmp",2) && notice);
     // With an empty unpack buffer the texture transfer itself must fail.
     enum { UNPACK_BUFFER=0x88ec };
     U empty=0;
@@ -149,9 +158,10 @@ static int probe(const char *path) {
     CHECK(empty && !glGetError());
     int installed=install(visual_words,LEN(visual_words),"FAILED UPLOAD");
     CHECK(key(J) && notice && !strcmp(notice,"TIMING REJECTED") && !parked.id);
+    CHECK(drop("jump.fjmp",1) && notice && !strcmp(notice,"STUDY UPLOAD FAILED"));
     glBindBuffer(UNPACK_BUFFER,0);
     glDeleteBuffers(1,&empty);
-    CHECK(!installed);
+    CHECK(!installed && !parked.id && !mode && !wide);
     CHECK(source.id==a.id && source.texture==a.texture && trial.id==b.id &&
           trial.texture==b.texture && at==59 && !memcmp(camera,pose,sizeof pose));
     notice=NULL;
@@ -170,6 +180,16 @@ static int probe(const char *path) {
     CHECK(drop(path,1) && !notice && trial.id && key(F) && at==59 && render(w,h));
     CHECK(key(ESC) && !save(&trial,"empty.gscn") && access("empty.gscn",F_OK));
     CHECK(!key(ESC) && !key(Q));
+    // Replace an active timing trial. Undo must recover the saved pair,
+    // including the hidden original, even though the live trial started at 0.
+    CHECK(key(KEY3) && key(HOME) && key(J) && parked.id && !parked_at);
+    CHECK(key(T) && key(SPACE) && tracing && playing);
+    CHECK(drop("jump.fjmp",1) && parked.id && at==180 && parked_at==59);
+    CHECK(!tracing && !playing && mode==3 && wide==2 && !memcmp(camera,pose,3*sizeof(float)));
+    CHECK(render(w,h) && source.row[1]==98 && trial.row[0]==180 && trial.row[11]==90);
+    CHECK(key(J) && !parked.id && at==59 && key(C) && key(R) && render(w,h));
+    CHECK(source.row[15]==2700 && trial.row[15]==1200 && first()==59);
+    release(&trial);
     // A can also be the shorter run. Never reuse its last row past the fall.
     release(&source);
     CHECK(load(path) && source.row[1]==98 && key(KEY1) && trial.row[1]==180);

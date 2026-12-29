@@ -143,10 +143,10 @@ static void controls(int w, int h) {
               v[8]>=0?"BLOCK":v[4]>=0?"COLLIDER":v[5]>=0?"ACTOR":v[6]>=0?"TRACE":"CONTACT",first());
     } else label(side,y+20,SOFT,trial.id?"NO MARKERS":"DROP ONE PACK");
     rect(0,y+34,w,1,LINE);
-    label(12,y+40,IVORY,"{} STEP  SPACE PLAY/PAUSE  HOME/END SEEK  DRAG ORBIT  WHEEL ZOOM  R RESET  T TRACE  F FIRST");
+    label(12,y+40,IVORY,"{} STEP  SPACE PLAY HOME/END  DRAG ORBIT  WHEEL ZOOM  R RESET  T TRACE  F DIFF  S SAVE FJMP");
     label(12,y+51,SOFT,parked.id?
-          "J UNDO  4-8 MARKS  C VIEW  W RANGE  A/B SAVE BEFORE/LATER  ESC BACK  Q QUIT":
-          "J DELAY B  1-3 SAMPLES  4-8 MARKS  DROP .PACK  C VIEW  W RANGE  A/B SAVE  ESC BACK  Q QUIT");
+          "J UNDO  4-8 MARKS  DROP .FJMP  C VIEW  W RANGE  A/B SAVE BEFORE/LATER  ESC BACK  Q QUIT":
+          "J LATER  1-3 SAMPLES  4-8 MARKS  DROP .PACK/.FJMP  C VIEW  W RANGE  A/B SAVE  ESC  Q QUIT");
 }
 
 static int render(int width, int height) {
