@@ -25,7 +25,7 @@ The second allows one more tick to jump after leaving the platform.
 ```sh
 ./yardcli --inspect held.gscn 37
 ./yardcli --inspect delivered.gscn 37
-./yardcli --compare-observations held.gobs delivered.gscn
+./yardcli --explain-observations held.gobs delivered.gscn
 ```
 
 Input 36 produces boundary 37. The first attempt has run out of grace.
@@ -33,8 +33,9 @@ The courier buffers the press and falls. The retry has one tick left.
 The press launches the courier, who collects five cells and powers the
 exit at 1,286.
 
-The comparison reports the rule change in the trace at 1. The courier's
-grace counter first differs at 33. All colliders match through 92.
+The trace shows `rules.grace` changing from 3 to 4 at boundary 1.
+The courier's `grace` counter first changes from 3 to 4 at 33.
+All colliders match through 92.
 The remaining 1,194 boundaries have no matching observation from the
 fall. Their comparison is unknown.
 
@@ -60,8 +61,11 @@ GTRY stores the controls and grace rule. GSCN also stores ordered edits.
 Each supplied recording has a matching GOBS file with the observed
 courier state, incoming step and colliders at every reached boundary.
 Use `--observe` with the original executable before replacing it.
-Use `--compare-observations` with the new executable and a recording
-it accepts. The controls and ordered edits must match exactly. A
+Use `--explain-observations` with the new executable and a recording
+it accepts. The command prints the first changed field and both values
+for each group that differs. An absent collider has the value `absent`.
+Use `--compare-observations` for the shorter report.
+The controls and ordered edits must match exactly. A
 different grace rule is allowed. Use `--compare` to replay two different
 recipes in the current build.
 

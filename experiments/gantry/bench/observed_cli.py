@@ -51,6 +51,12 @@ def check(directory, tmp):
         return path
 
     compare = "--compare-observations"
+    explain = "--explain-observations"
+
+    def reject_pair(left, right):
+        for command in (compare, explain):
+            run(command, left, right, reject=True)
+
     held, delivered = directory / "held.gscn", directory / "delivered.gscn"
     fall, win = directory / "fall.gtry", directory / "win.gtry"
     for short, long, end in [(fall, win, 91), (held, delivered, 92)]:
@@ -63,18 +69,46 @@ def check(directory, tmp):
                 report = run("--compare", source, current)
                 output = run(compare, observed, current)
                 assert report and output.endswith(report) and output[:-len(report)].strip(), current
+                before, after = (3, 4) if source == short else (4, 3)
+                detail = (f"Courier first change at boundary 33, field=grace, recorded={before}, current={after}.\n"
+                          f"Trace first change at boundary 1, field=rules.grace, recorded={before}, current={after}.\n")
+                expected = output if source == current else output + detail.encode()
+                assert run(explain, observed, current) == expected
+
+    # Replace a word that is already present in the spawn delta. Use no
+    # inputs so that no incoming trace refers to a changed collider ID.
+    recipe = save("spawn.gscn", seal(held.read_bytes()[:16] + pack("<III", 0, 3, 0)))
+    data = run("--observe", recipe)
+
+    def spawn_word(word, original, value):
+        pos = 16 + len(recipe.read_bytes())
+        for _ in range(word // 32):
+            pos += 4 * (1 + unpack_from("<I", data, pos)[0].bit_count())
+        bit = 1 << (word % 32)
+        mask = unpack_from("<I", data, pos)[0]
+        assert mask & bit
+        pos += 4 * (1 + (mask & (bit - 1)).bit_count())
+        assert unpack_from("<I", data, pos)[0] == original
+        return save("changed.gobs", replace_word(data, pos, value))
+
+    changed = spawn_word(90 + 22 * 16, 23, 0xffffffff)
+    assert run(explain, changed, recipe).endswith(
+        b"Collider 23 first change at boundary 0, field=present, recorded=absent, current=1.\n")
+    changed = spawn_word(95, 0xffffffff, 0x80000000)
+    assert run(explain, changed, recipe).endswith(
+        b"Collider 1 first change at boundary 0, field=filter.mask, recorded=2147483648, current=4294967295.\n")
 
     # Both runs end before the changed input. The complete tape still matters.
     tape = bytearray(held.read_bytes()[:-4])
     tape[28 + 1285] ^= 1
     changed = save("changed.gscn", seal(tape))
     run("--observe", changed)
-    run(compare, tmp / "held.gobs", changed, reject=True)
+    reject_pair(tmp / "held.gobs", changed)
 
     # Same two removals at spawn, in opposite order.
     a = save("a.gscn", run("--edit", directory / "missing.gscn", "0", "remove", "16"))
     b = save("b.gscn", run("--edit", directory / "empty-cell.gscn", "0", "remove", "2"))
-    run(compare, save("a.gobs", run("--observe", a)), b, reject=True)
+    reject_pair(save("a.gobs", run("--observe", a)), b)
 
     scene = delivered.read_bytes()
     data = (tmp / "delivered.gobs").read_bytes()
@@ -85,7 +119,7 @@ def check(directory, tmp):
     revision = replace_word(scene, 8, 2)
     bad_scene = save("revision.gscn", revision)
     run("--observe", bad_scene, reject=True)
-    run(compare, tmp / "held.gobs", bad_scene, reject=True)
+    reject_pair(tmp / "held.gobs", bad_scene)
     rows = 16 + len(scene)
     # The first written spawn word must differ from the initial zero.
     assert unpack_from("<I", data, rows)[0]
@@ -99,7 +133,7 @@ def check(directory, tmp):
         "short-row": seal(data[:-8]),
         "trailing": seal(data[:-4] + bytes(4)),
     }.items():
-        run(compare, save(name + ".gobs", bad), held, reject=True)
+        reject_pair(save(name + ".gobs", bad), held)
 
 
 if __name__ == "__main__":

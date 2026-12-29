@@ -403,10 +403,16 @@ the file tool, native library and offline Chrome. A separate test changes
 the simulation and course revisions together. It raises jump speed from
 216,000 to 216,600 units per second and moves the far edge of deck 15.
 The revised tool rejects the old recordings as live runs. Against their
-saved observations it reports deck 15 at spawn, a changed rule in the
-first step and changed courier motion at boundary 37. The tests
-require the same comparison in a revised Wasm build for both GTRY and
-GSCN. Both deliveries still end at 1,286.
+saved observations it reports the following changes.
+
+| Boundary | First change | Recorded | Current |
+| ---: | --- | ---: | ---: |
+| 0 | Collider 15, `bounds.hi.x` | 4,888,800 | 4,892,400 |
+| 1 | Trace, `rules.jump_speed` | 216,000 | 216,600 |
+| 37 | Courier, `bounds.lo.y` | −1,020 | −1,010 |
+
+The tests require the same field offsets and values in the revised
+Wasm build for both GTRY and GSCN. Both deliveries still end at 1,286.
 
 On 29 December 2026 the Blood 0.0.25 release builds ran on the shared
 Ryzen 7 3800X Ubuntu x86-64 VM with Chrome 159.0.8154.112. The ten-minute

@@ -16,6 +16,7 @@ can read it.
 ./yardcli --observe held.gscn > held.gobs
 ./yardcli --retry held.gscn 4 > delivered.gscn
 ./yardcli --compare-observations held.gobs delivered.gscn
+./yardcli --explain-observations held.gobs delivered.gscn
 ```
 
 The stored run is on the left. The new run is on the right. The trace
@@ -31,8 +32,38 @@ including unused controls after a fall. Grace may differ. To compare two
 different edit lists on today's build, use
 [`--compare`](headless/README.md#edit-a-recording-and-compare-runs).
 
-In Blood, call `run.observations(mut ids)` and
-`current.compare_observations(bytes, mut ids)`. Each operation consumes a
+## Read the first change
+
+`--explain-observations` prints the same comparison and appends one line
+per changed group. For this jump it adds two lines.
+
+```text
+Courier first change at boundary 33, field=grace, recorded=3, current=4.
+Trace first change at boundary 1, field=rules.grace, recorded=3, current=4.
+```
+
+Read the boundary on each line. The groups always print in courier,
+trace, collider order. The first difference in each group is the earliest
+shared boundary where any of its fields differs. A match through the shared
+interval produces no extra line. This identifies a difference in the
+recorded data. It cannot establish the cause of a later change.
+
+For ties, take the lowest [word offset](#expanded-row) in that group.
+For colliders first take the lowest differing collision ID, then the
+lowest offset within its record. A missing ID reports `field=present`
+with `1` on the side that contains the body and `absent` on the other.
+Coordinates, velocities, carry, horizontal inputs, displacements and
+physical rule parameters use signed values. IDs and masks stay unsigned.
+
+In Blood, call `run.observations(mut ids)` and then either
+`current.compare_observations(bytes, mut ids)` for the summary or
+`current.explain_observations(bytes, mut ids)` for both. In the latter
+result, `report` contains the summary. Inspect `first.courier`,
+`first.trace` and `first.collider` for optional changes. Each change has
+a boundary, a field with a `name()`, an optional collider ID and two
+optional integer values. Only a missing body has a missing value.
+
+Each successful operation consumes a
 fresh stage ID and leaves the caller's paused selection, handles, incoming
 step and recipe intact. Capture plays the whole recipe in a private stage
 on the capture build. Comparison reads each historical row and runs only

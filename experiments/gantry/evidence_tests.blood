@@ -28,8 +28,17 @@ test "historical comparisons preserve the paused selection and include the unpai
     assert step.first == 1 && step.last == 92 && step.count == 92
     assert trial.comparison.colliders.differences is .None
     assert trial.comparison.actor.unmatched_a == 0 && trial.comparison.actor.unmatched_b == DEMO_TICKS-92
+    let .Some(info) = b.explain_observations(bytes.view_of(), mut ids) else { assert false }
+    assert info.first.courier == .Some(ObservationChange {
+        boundary: 33, field: .Courier(12), recorded: .Some(3), current: .Some(4)
+    })
+    assert info.first.trace == .Some(ObservationChange {
+        boundary: 1, field: .Trace(68), recorded: .Some(3), current: .Some(4)
+    })
+    assert info.first.collider is .None && info.report.comparison.actor.unmatched_b == DEMO_TICKS-92
     ids.last = std.u64.MAX
     assert a.observations(mut ids) is .None && b.compare_observations(bytes.view_of(), mut ids) is .None
+    assert b.explain_observations(bytes.view_of(), mut ids) is .None
     let .Some(saved) = a.encode() else { assert false }
     assert saved == original && bytes == again
     assert a.live.find(1) == handle && a.actor() == cursor && a.trace() == trace
@@ -42,6 +51,8 @@ test "empty history compares spawn and checks first differing ID on either side"
     let .Some(bytes) = r.observations(mut ids) else { assert false }
     let .Some(report) = r.compare_observations(bytes.view_of(), mut ids) else { assert false }
     assert report.comparison.actor.compared_through == 0 && report.comparison.actor.differences is .None
+    let .Some(empty) = r.explain_observations(bytes.view_of(), mut ids) else { assert false }
+    assert empty.first == ObservationChanges {}
     let a = [0u32; 602]
     let b = [0u32; 602]
     a[90] = 3
@@ -53,6 +64,48 @@ test "empty history compares spawn and checks first differing ID on either side"
     assert first_body(a,b) == .Some(std.u32.MAX)
     b[105] = 1
     assert first_body(a,b) == .Some(3)
+}
+
+test "first changes select the lowest offset and ID and preserve the original values" {
+    let a = [0u32; 602]
+    let b = [0u32; 602]
+    a[7] = (-42i32).to_u32()
+    b[8] = 17
+    a[18+15] = std.u32.MAX
+    b[18+16] = 1
+    a[90] = 15
+    b[90] = 15
+    a[95] = std.u32.MAX
+    b[96] = 5
+    a[106] = std.u32.MAX
+    let first = ObservationChanges {}
+    note_changes(mut first, 9, a, b, true, true, first_body(a,b))
+    a[95] = 0
+    b[96] = 0
+    note_changes(mut first, 10, b, a, true, true, first_body(b,a))
+    assert first.courier == .Some(ObservationChange {
+        boundary: 9, field: .Courier(7), recorded: .Some(-42), current: .Some(0)
+    })
+    assert first.trace == .Some(ObservationChange {
+        boundary: 9, field: .Trace(15), recorded: .Some(-1), current: .Some(0)
+    })
+    assert first.collider == .Some(ObservationChange {
+        boundary: 9, field: .Collider(5), collider: .Some(15)
+        recorded: .Some(4294967295), current: .Some(0)
+    })
+    // The common prefix is now identical. One side ended before the last ID.
+    let removed = ObservationChanges {}
+    let added = ObservationChanges {}
+    note_changes(mut removed, 0, a, b, true, true, first_body(a,b))
+    note_changes(mut added, 0, b, a, true, true, first_body(b,a))
+    assert removed.collider == .Some(ObservationChange {
+        boundary: 0, field: .Collider(0), collider: .Some(std.u32.MAX)
+        recorded: .Some(1), current: .None
+    })
+    assert added.collider == .Some(ObservationChange {
+        boundary: 0, field: .Collider(0), collider: .Some(std.u32.MAX)
+        recorded: .None, current: .Some(1)
+    })
 }
 
 // Replace one word in the last observation and seal it again. A valid
@@ -89,6 +142,7 @@ test "historical observations reject bad state, trace, collider order and flags 
     ] {
         let bytes = changed_row(run, word, value)
         assert run.compare_observations(bytes.view_of(), mut ids) is .None
+        assert run.explain_observations(bytes.view_of(), mut ids) is .None
     }
     // A legal change in the collider mask is evidence, even if it could not
     // be reconstructed by running the current course rules.
@@ -97,6 +151,12 @@ test "historical observations reject bad state, trace, collider order and flags 
     let .Some(d) = result.comparison.colliders.differences else { assert false }
     assert d.first == 1 && d.last == 1 && d.count == 1 && d.field == 1
     assert result.comparison.actor.differences is .None && result.comparison.trace.differences is .None
+    let .Some(info) = run.explain_observations(bytes.view_of(), mut ids) else { assert false }
+    assert info.first.courier is .None && info.first.trace is .None
+    assert info.first.collider == .Some(ObservationChange {
+        boundary: 1, field: .Collider(5), collider: .Some(1)
+        recorded: .Some(0), current: .Some(4294967295)
+    })
 }
 
 test "a crowded scene can exceed the initial estimate without dropping changes" {

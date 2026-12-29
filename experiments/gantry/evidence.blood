@@ -53,14 +53,14 @@ priv fn capture_rows(r: SceneRun, mut stage: Stage, mut bytes: Vec<u8>) -> bool 
 // At the first unequal record the lower nonzero ID is the first difference.
 priv fn first_body(a: [u32], b: [u32]) -> Option<u32> {
     for k in 0u64..32 {
-        let i = 90 + 16*k
+        let i = COLLIDER_START + COLLIDER_WORDS*k
         if a[i] != b[i] {
             if a[i] == 0 { return .Some(b[i]) }
             if b[i] == 0 { return .Some(a[i]) }
             return .Some(std.num.min(a[i], b[i]))
         }
         if a[i] == 0 { break }
-        if a[i..i+16] != b[i..i+16] { return .Some(a[i]) }
+        if a[i..i+COLLIDER_WORDS] != b[i..i+COLLIDER_WORDS] { return .Some(a[i]) }
     }
     .None
 }
@@ -68,6 +68,12 @@ priv fn first_body(a: [u32], b: [u32]) -> Option<u32> {
 /// The left side is evidence. Only the right side executes today's code.
 /// Require the same inputs and edits even beyond the last shared boundary.
 pub fn SceneRun.compare_observations(r: SceneRun, bytes: [u8], mut ids: SceneIds) -> Option<EvidenceReport> {
+    let first = ObservationChanges {}
+    historical_report(r, bytes, mut ids, mut first)
+}
+
+priv fn historical_report(r: SceneRun, bytes: [u8], mut ids: SceneIds, mut first: ObservationChanges) ->
+    Option<EvidenceReport> {
     if bytes.len() < EVIDENCE_HEADER+4 || bytes.len() > EVIDENCE_LIMIT { return .None }
     let at = bytes.len()-4
     let src = std.bytes.Reader.new(bytes[..at])
@@ -89,7 +95,7 @@ pub fn SceneRun.compare_observations(r: SceneRun, bytes: [u8], mut ids: SceneIds
         if edit.at.to_u64() >= end { return .None }
     }
     let stage = Stage.new(ids.issue()?)?
-    let comparison = compare_rows(r, mut stage, recorded, end, mut src)?
+    let comparison = compare_rows(r, mut stage, recorded, end, mut src, mut first)?
     if src.remaining() != 0 { return .None }
     .Some(EvidenceReport {
         recorded_simulation: sim, recorded_course: course, recorded_grace: recorded.grace
@@ -100,7 +106,7 @@ pub fn SceneRun.compare_observations(r: SceneRun, bytes: [u8], mut ids: SceneIds
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 priv fn compare_rows(r: SceneRun, mut stage: Stage, recorded: Recipe, end: u64,
-                     mut src: std.bytes.Reader) -> Option<SceneComparison> {
+                     mut src: std.bytes.Reader, mut first: ObservationChanges) -> Option<SceneComparison> {
     let actor = framewake.ReplayComparison.new<u32>(end, r.end())?
     let trace = actor
     let colliders = actor
@@ -113,10 +119,13 @@ priv fn compare_rows(r: SceneRun, mut stage: Stage, recorded: Recipe, end: u64,
         if t > actor.common_through() { continue }
         let incoming: Option<controller3d.Trace> = .None
         if t != 0 { incoming = .Some(replay_input(r, mut stage, mut edit)?) }
-        if !observed(stage, incoming, mut right) ||
-            !actor.observe(t, changed(left[..18] != right[..18])) ||
-            !trace.observe(t, changed(left[18..90] != right[18..90])) ||
-            !colliders.observe(t, first_body(left, right)) { return .None }
+        if !observed(stage, incoming, mut right) { return .None }
+        let actor_changed = left[..18] != right[..18]
+        let trace_changed = left[18..COLLIDER_START] != right[18..COLLIDER_START]
+        let body = first_body(left, right)
+        if !actor.observe(t, changed(actor_changed)) || !trace.observe(t, changed(trace_changed)) ||
+            !colliders.observe(t, body) { return .None }
+        note_changes(mut first, t, left, right, actor_changed, trace_changed, body)
     }
     .Some(SceneComparison { actor: actor.report()?, trace: trace.report()?, colliders: colliders.report()? })
 }

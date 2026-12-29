@@ -36,7 +36,10 @@ def check(folder, directory, web, revised_web, name, *record):
         assert observed.startswith(b"GOBS")
         evidence.write_bytes(observed)
         cli(new, "--compare-observations", evidence, source, reject=True)
+        cli(new, "--explain-observations", evidence, source, reject=True)
         lines = cli(new, "--compare-observations", evidence, current).decode().splitlines()
+        details = cli(new, "--explain-observations", evidence, current).decode().splitlines()
+        assert details[:7] == lines, details
         assert lines[:3] == [
             f"Recorded simulation={revision}, course={revision}, grace=4.",
             "Current simulation=2, course=2, grace=4.",
@@ -45,17 +48,25 @@ def check(folder, directory, web, revised_web, name, *record):
         assert lines[6:] == ["Unpaired boundaries on left=0, right=0."], lines
         captured, report, *_ = revised_web(data, observed)
         if revision == 2:
+            assert details == lines, details
             assert lines[3:6] == ["Courier matched.", "Trace matched.", "Colliders matched."], lines
-            assert captured == observed and report == [end] + [0] * 14
+            assert captured == observed and report == [end] + [0] * 26
             continue
 
         # Input 36 launches the courier. Every incoming trace contains Rules.
         count = 1180 if source.suffix == ".gscn" else 1179
         previous, equal, *_ = web(original)
-        assert previous == observed and equal == [end] + [0] * 14
+        assert previous == observed and equal == [end] + [0] * 26
         assert captured == current_capture and report == [
-            end, 0, 0, 37, end, count, 1, 1, end, end, 1, 0, end, end + 1, 15
+            end, 0, 0, 37, end, count, 1, 1, end, end, 1, 0, end, end + 1, 15,
+            1, 3, (-1020) & 0xffffffff, (-1010) & 0xffffffff,
+            66, 3, 216000, 216600, 9, 3, 4888800, 4892400,
         ], report
+        assert details[7:] == [
+            "Courier first change at boundary 37, field=bounds.lo.y, recorded=-1020, current=-1010.",
+            "Trace first change at boundary 1, field=rules.jump_speed, recorded=216000, current=216600.",
+            "Collider 15 first change at boundary 0, field=bounds.hi.x, recorded=4888800, current=4892400.",
+        ], details
         assert lines[3] == f"Courier differences={count}, first=37, last={end}.", lines
         assert lines[4] == f"Trace differences={end}, first=1, last={end}.", lines
         assert lines[5] == f"Colliders differences={end+1}, first=0, last={end}, first ID=15.", lines

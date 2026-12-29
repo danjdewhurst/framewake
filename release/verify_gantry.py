@@ -123,6 +123,10 @@ def exercise(root, originals):
         header = (f"Recorded simulation=1, course=1, grace={before}.\n"
                   f"Current simulation=1, course=1, grace={after}.\n")
         require(historical == header.encode() + report, f"Reports disagree: {left}, {right}")
+        details = (b"Courier first change at boundary 33, field=grace, recorded=3, current=4.\n"
+                   b"Trace first change at boundary 1, field=rules.grace, recorded=3, current=4.\n")
+        require(cli("--explain-observations", capture, right) == historical + (details if changed else b""),
+                f"Unexpected first change: {left}, {right}")
         differences = ("Courier matched.\nTrace matched.\n" if not changed else
                        f"Courier differences={end - 32}, first=33, last={end}.\n"
                        f"Trace differences={end}, first=1, last={end}.\n")
@@ -142,8 +146,9 @@ def exercise(root, originals):
         compare(failed, retry, end, changed=True)
 
     (root / "bad.gobs").write_bytes(originals["held.gobs"][:-1])
-    cli("--compare-observations", "bad.gobs", "held.gscn", reject=True)
-    cli("--compare-observations", "held.gobs", "fall.gtry", reject=True)
+    for command in ("--compare-observations", "--explain-observations"):
+        cli(command, "bad.gobs", "held.gscn", reject=True)
+        cli(command, "held.gobs", "fall.gtry", reject=True)
     (root / "bad.gscn").write_bytes(originals["held.gscn"][:-1])
     cli("--retry", "bad.gscn", "4", reject=True)
     cli("--retry", "held.gscn", "9", reject=True)
