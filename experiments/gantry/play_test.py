@@ -394,6 +394,21 @@ def scene_progress(browser):
     expect(q("#heldDeck")).to_be_hidden()
     expect(q("#hold")).to_be_visible()
     assert save(page) == long_run
+    # A touch on the new selection must not rearm an old mouse click.
+    session = page.context.new_cdp_session(page)
+    q("#hold").hover()
+    page.mouse.down()
+    page.keyboard.press("ArrowRight")
+    box = q("#hold").bounding_box()
+    finger = {"id":1, "x":box["x"]+box["width"]/2, "y":box["y"]+box["height"]/2}
+    session.send("Input.dispatchTouchEvent", {"type":"touchStart", "touchPoints":[finger]})
+    page.mouse.up()
+    session.send("Input.dispatchTouchEvent", {"type":"touchCancel", "touchPoints":[]})
+    session.detach()
+    expect(q("#notice")).to_contain_text("Selection changed")
+    expect(q("#tick")).to_have_text("1")
+    assert save(page) == long_run
+    page.keyboard.press("Home")
     q("#more").tap()
     page.evaluate("() => { step(); step(); step() }")
     expect(q("#job")).to_have_text("Trying a new rule")

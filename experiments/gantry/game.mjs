@@ -20,7 +20,7 @@ export async function startGantry(data) {
     let live = false, wasLive = false, sample = true, wasSample = true
     let pending = null, inspector = false, lost = false, closed = false
     let activeHold = null
-    let holdPointer = false, holdSpace = false
+    let holdPointer = null, holdSpace = false
     const progress = $("progress")
     let noticeHandle, nextFrame, dirty = true, priorEnd = -1
     const pose = new Float32Array([.28,.4,7.5,1])
@@ -131,7 +131,8 @@ export async function startGantry(data) {
     function update() {
         // Release must not target a new selection, even if a seek or
         // replacement left the same deck under the courier.
-        holdPointer = holdSpace = false
+        holdPointer = null
+        holdSpace = false
         app.classList.toggle("trial",!!v[27])
         set("mode",v[62] ? v[27] ? "Scene trial" : "Scene" :
             v[27] ? v[61] ? "Branch" : "Trial" : live ? "Live" : "Original")
@@ -308,8 +309,10 @@ export async function startGantry(data) {
     $("more").onclick = () => changeRule(1)
     $("less").onclick = () => changeRule(-1)
     const selectionChanged = () => inform("Selection changed. Choose the deck again.")
-    $("hold").onpointerdown = () => { holdPointer = true }
-    $("hold").onpointercancel = () => { holdPointer = false }
+    $("hold").onpointerdown = event => { holdPointer = event.pointerId }
+    $("hold").onpointercancel = event => {
+        if (holdPointer === event.pointerId) holdPointer = null
+    }
     $("hold").onkeydown = event => {
         if (event.code==="Space" && !event.repeat) holdSpace = true
     }
@@ -322,8 +325,8 @@ export async function startGantry(data) {
         holdSpace = false
     }
     $("hold").onclick = event => {
-        if (event.detail && !holdPointer) return selectionChanged()
-        holdPointer = false
+        if (event.detail && event.pointerId !== holdPointer) return selectionChanged()
+        holdPointer = null
         holdDeck()
     }
     $("scan").onclick = $("dismiss").onclick = openInspector
