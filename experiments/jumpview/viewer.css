@@ -73,6 +73,8 @@ article.over { outline: 3px solid var(--ink) }
 .badge { border-radius: 5px; background: color-mix(in srgb, var(--ink) 15%, transparent); width: 23px; line-height: 23px; flex-shrink: 0; margin-right: 3px }
 .caption strong { font-weight: 670; font-size: 15px }
 .filename { margin: 0 auto 0 4px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--dim); font-size: 13px }
+.outcome { font-size: 12px; font-weight: 650; white-space: nowrap; color: var(--dim) }
+.outcome.fell { color: var(--alert) }
 .caption button { padding: 0; width: 30px; flex-shrink: 0; height: 30px }
 .caption select { font-size: 13px; height: 30px; padding: 0 4px 0 8px; color: var(--gold); max-width: 43% }
 .stage { position: relative; height: clamp(260px,calc(100svh - 502px),min(640px,35vw)); background: #101926 }
@@ -100,12 +102,14 @@ canvas:focus-visible { outline-offset: -4px }
 .counter strong { font-size: 23px; font-weight: 660; min-width: 3ch; text-align: right; letter-spacing: -.5px }
 .counter small, #coverage, #changes { color: var(--dim); font-size: 13px }
 .markers { flex-wrap: wrap; gap: 6px }
-.markers button, #trace { font-size: 13px; height: 32px; padding: 0 10px }
+.markers button, #trace, #later { font-size: 13px; height: 32px; padding: 0 10px }
 .markers button { background: #192637; border-radius: 20px; color: #d8e3f4 }
 .markers button:hover { background: #293b53 }
 .markers button.current { border-color: currentColor }
 #first.current { background: #422a30 }
-#trace { margin-left: auto }
+#later { margin-left: auto; color: var(--gold); background: #352f21; border-color: #665533 }
+#later:hover:enabled { background: #4b4027 }
+#later[aria-pressed=true] { color: var(--mint); background: #203f47; border-color: #306363 }
 .timeline { display: flex; gap: 13px; margin: 21px 12px 0 4px }
 .keys, #rail { display: grid; grid-template-rows: 16px 16px; gap: 6px; align-items: center }
 .keys span:first-child { color: var(--mint) }
@@ -182,6 +186,8 @@ tr.changed td { color: var(--gold) }
     .counter span { width: 100%; font-size: 11px }
     .counter small { font-size: 12px }
     .markers { margin: 0; gap: 4px }
+    #trace { margin-left: auto }
+    #later { order: 4; margin: 0; flex: 1 0 auto }
     .markers button { font-size: 12px; padding: 0 7px; height: 30px }
     .metrics div { padding: 0 6px }
     #coverage { flex-shrink: 1 }

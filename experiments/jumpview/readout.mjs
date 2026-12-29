@@ -71,12 +71,26 @@ export function setTimeline(a, b) {
 export function explain(at, a, b) {
     if (!at) return "Spawn · Input 0 replaces the course with a launch and a landing deck."
     if (!b.clip) return "Original only. Choose a revision to repeat the same jump."
-    if (at > Math.min(a.clip.end,b.clip.end)) return "Only one run reached this boundary. No comparison is possible."
+    if (at > Math.min(a.clip.end,b.clip.end)) {
+        const remaining = at > a.clip.end ? b : a
+        if (at === remaining.clip.end && remaining.clip.meta[2] === 1)
+            return (remaining === a ? "A" : "B")+" fell here. The other run ended earlier."
+        return "Only one run reached this boundary. No comparison is possible."
+    }
     const marks = b.clip.meta
+    const x = a.row, y = b.row
+    if ((x[9]^y[9]) & 16) {
+        const press = x[9] & 16 ? "A" : "B"
+        return "Input "+(at-1)+" · "+press+" pressed jump. Both runs use the same deck."
+    }
+    if (x[12] > 0 && x[12] === y[12] && x[15] < x[12] && y[15] === y[12] &&
+        x[19] && x[19] === y[20] && y[11] === y[20] && !y[10]) {
+        return "Input "+(at-1)+" · A hit the side of deck "+x[19]+" after "+units(x[15])+
+            " units. B moved all "+units(y[15])+" and landed on top."
+    }
     if (marks[8] === at) {
         for (let i=0; i<3; ++i) {
             const want = 12+i, moved = 15+i
-            const x = a.row, y = b.row
             if ((x[want] !== x[moved] || y[want] !== y[moved]) &&
                 (x[want] !== y[want] || x[moved] !== y[moved])) {
                 const axis = "XYZ"[i]
@@ -92,7 +106,8 @@ export function explain(at, a, b) {
     if (marks[4] === at) return "The landing box first differs here. Input "+(at-1)+" installs the decks."
     if (marks[7] === at) return "Input "+(at-1)+" produced the first different contact or support."
     const fell = [a,b].filter(p => p.clip.end === at && p.clip.meta[2] === 1)
-    if (fell.length) return fell.length === 2 ? "Both couriers fell." : fell[0].name+" fell. This is the last paired boundary."
+    if (fell.length) return fell.length === 2 ? "Both couriers fell." :
+        (fell[0] === a ? "A" : "B")+" fell. This is the last paired boundary."
     if (marks[5] < 0 && marks[6] < 0)
         return "Courier and movement traces match throughout the compared interval."
     if (marks[5] < 0) return "Only the movement trace differs. Its first change is at boundary "+marks[6]+"."
@@ -104,6 +119,9 @@ export function showTrace(at, a, b) {
     const body = document.querySelector("#details tbody")
     body.replaceChildren()
     element("title").textContent = "Boundary "+at
+    const headers = document.querySelector("#details thead tr").cells
+    headers[1].textContent = a.name
+    headers[2].textContent = b.name
     function field(name, read, incoming = false) {
         const tr = body.insertRow()
         const th = document.createElement("th")

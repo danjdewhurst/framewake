@@ -18,18 +18,13 @@ function showFailure(error) {
     notice("Cannot draw the jump. Check that WebGL 2 is available and reopen this file.",true)
 }
 
-function makePane(key, name, letter) {
+function makePane(key, letter) {
     const root = element(key)
     root.append(element("pane").content.cloneNode(true))
     const get = css => root.querySelector(css)
     get(".badge").textContent = letter
-    get(".caption strong").textContent = name
-    const download = get(".download")
-    download.title = "Save "+name.toLowerCase()+" recording (.gscn)"
-    download.setAttribute("aria-label",download.title)
-    const canvas = get("canvas")
-    canvas.setAttribute("aria-label",name+" scene")
-    return {root, name, canvas, download, label:get(".filename"), select:get("select"),
+    return {root, title:get(".caption strong"), canvas:get("canvas"), download:get(".download"),
+        label:get(".filename"), outcome:get(".outcome"), select:get("select"),
         discard:get(".discard"), empty:get(".absent"), values:root.querySelectorAll(".metrics strong"),
         clip:null, row:new Int32Array(40), renderer:null}
 }
@@ -37,8 +32,8 @@ function makePane(key, name, letter) {
 export async function startInspector(assets) {
     const main = document.querySelector("main")
     const guide = element("guide"), details = element("details")
-    const original = makePane("original","Original","A")
-    const revision = makePane("revision","Revision","B")
+    const original = makePane("original","A")
+    const revision = makePane("revision","B")
     original.select.remove()
     original.discard.remove()
     const panes = [original,revision]
@@ -48,6 +43,7 @@ export async function startInspector(assets) {
     let at = 59, end = 180, mode = 0, wide = false
     let yaw = 1.92, pitch = 0.18, zoom = 1.12, drag = null
     let pending = 0, playing = false, start, from, sequence = 0
+    let previous = null
 
     function draw(pane, partner) {
         const {canvas,renderer,clip} = pane
@@ -133,44 +129,74 @@ export async function startInspector(assets) {
         camera()
     }
 
-    function present() {
-        for (const pane of panes) {
-            pane.label.textContent = pane.label.title = pane.clip?.name ?? ""
-            pane.download.disabled = !pane.clip
+    function caption(pane, name) {
+        pane.name = pane.title.textContent = name
+        pane.root.setAttribute("aria-label",name+" run")
+        pane.canvas.setAttribute("aria-label",name+" scene")
+        pane.label.textContent = pane.label.title = pane.clip?.name ?? ""
+        pane.outcome.hidden = !previous
+        if (previous) {
+            const fell = pane.clip.meta[2] === 1
+            pane.outcome.textContent = (fell ? "Fell at " : "End ")+pane.clip.end
+            pane.outcome.classList.toggle("fell",fell)
         }
+        pane.download.title = "Save "+name.toLowerCase()+" recording (.gscn)"
+        pane.download.setAttribute("aria-label",pane.download.title)
+        pane.download.disabled = !pane.clip
+    }
+    function present() {
+        caption(original, previous ? "Press on input 0" : "Original")
+        caption(revision, previous ? "Press on input 1" : "Revision")
+        revision.discard.hidden = revision.select.hidden = Boolean(previous)
         revision.discard.disabled = !revision.clip
         revision.select.value = revision.clip?.sample ?? "empty"
+        const button = element("later")
+        button.disabled = !revision.clip
+        button.setAttribute("aria-pressed",Boolean(previous))
+        button.title = previous ? "Restore both decks and the selected boundary (J or Esc)" :
+            "Delay B’s jump by one tick (J)"
+        button.querySelector("span").textContent = previous ? "Undo delay" : "Jump 1 tick later"
+        button.querySelector("path").setAttribute("d",previous ?
+            "M9 4 3 10l6 6M3 10h12a5 5 0 0 1 0 10h-4" :
+            "M3 18h4m10 0h4M5 14a7 7 0 0 1 14 0m-3-3 3 3 3-3")
+        availability()
         end = setTimeline(original.clip,revision.clip)
+        const anchor = element("return")
+        anchor.hidden = !previous || previous.at > end
+        if (!anchor.hidden) {
+            anchor.textContent = "Pinned "+previous.at
+            anchor.value = previous.at
+        }
         seek(at)
     }
-    // Both sample packs must pass the same validation as dropped files.
-    // Stage the CPU clips and GPU textures before retiring either old run.
-    function change(a, b) {
+    // Each canvas owns its WebGL context. Even a retained clip needs its
+    // texture staged when it crosses panes. Retire nothing until both fit.
+    function install(build) {
         ++sequence
         pause()
         drag = null
-        const prepared = []
-        function prepare(pane, file, source) {
-            if (!pane.renderer) throw new Error("Display unavailable. Wait for graphics recovery.")
-            const id = flight.load(file.data,source)
+        const created = [], uploads = []
+        function prepare(id, file) {
             if (!id) throw new Error("Invalid jump pack. Revisions need the same deck ID.")
-            const item = {id, pane, name:file.name, sample:file.sample, meta:new Int32Array(40)}
-            prepared.push(item)
+            created.push(id)
+            const item = {id, name:file.name, sample:file.sample, meta:new Int32Array(40)}
             if (!flight.read(id,0,item.meta) ||
                 !flight.paint(id,0n,1,1,[yaw,pitch,zoom,1],() => {}))
                 throw new Error("Cannot prepare the deck.")
             item.end = item.meta[1]
-            item.finish = pane.renderer.stageTexture(flight.texture(id))
-            return id
+            return item
         }
+        let next
         try {
-            const source = a ? prepare(original,a,0n) : original.clip.id
-            if (b) prepare(revision,b,source)
-        } catch (error) {
-            for (const item of prepared) {
-                item.finish?.(false)
-                flight.drop(item.id)
+            next = build(prepare)
+            for (const [pane,clip] of [[original,next.left],[revision,next.right]]) {
+                if (!pane.renderer) throw new Error("Display unavailable. Wait for graphics recovery.")
+                if (clip && clip !== pane.clip)
+                    uploads.push(pane.renderer.stageTexture(flight.texture(clip.id)))
             }
+        } catch (error) {
+            for (const finish of uploads) finish(false)
+            for (const id of created) flight.drop(id)
             if (!original.clip) throw error
             present()
             notice(error.message+" The current recordings are unchanged.")
@@ -179,18 +205,34 @@ export async function startInspector(assets) {
         // A file read may finish after the trace was opened. Never leave
         // the previous comparison visible over the new recordings.
         if (details.open) details.close()
-        for (const item of prepared) {
-            item.finish(true)
-            flight.drop(item.pane.clip?.id)
-            item.pane.clip = {id:item.id, name:item.name, sample:item.sample, meta:item.meta, end:item.end}
-        }
-        if (!b) {
-            flight.drop(revision.clip?.id)
-            revision.clip = null
-        }
+        for (const finish of uploads) finish(true)
+        for (const {clip} of panes)
+            if (clip && clip !== next.left && clip !== next.right && clip !== next.previous?.left)
+                flight.drop(clip.id)
+        original.clip = next.left
+        revision.clip = next.right
+        previous = next.previous ?? null
+        at = next.at ?? at
         present()
-        notice("")
         return true
+    }
+    function change(a, b) {
+        if (previous) return false
+        return install(prepare => {
+            const left = a ? prepare(flight.load(a.data),a) : original.clip
+            const right = b ? prepare(flight.load(b.data,left.id),b) : null
+            return {left,right}
+        })
+    }
+    function timing() {
+        if (previous) return install(() => previous)
+        if (!revision.clip) return
+        install(prepare => {
+            const left = revision.clip
+            const id = flight.later(left.id)
+            if (!id) throw new Error("Cannot delay this jump.")
+            return {left, right:prepare(id,left), previous:{left:original.clip,right:left,at}}
+        })
     }
     function samples() {
         if (change(sample("original"),sample("trial"))) {
@@ -202,6 +244,7 @@ export async function startInspector(assets) {
     const discard = () => change(null,null)
     const compare = name => change(null,sample(name))
     async function readFile(pane, files) {
+        if (previous) return notice("Undo the delay before opening a deck.")
         pause()
         const ticket = ++sequence
         const file = files[0]
@@ -219,11 +262,11 @@ export async function startInspector(assets) {
         else change(null,next)
     }
     function choose(pane) {
-        ++sequence
+        const ticket = ++sequence
         pause()
         const input = element("pack")
         input.value = ""
-        input.onchange = () => readFile(pane,input.files)
+        input.onchange = () => { if (ticket === sequence) readFile(pane,input.files) }
         input.click()
     }
     function save(pane) {
@@ -231,7 +274,8 @@ export async function startInspector(assets) {
         const data = flight.recording(pane.clip.id)
         const link = document.createElement("a")
         link.href = URL.createObjectURL(new Blob([data],{type:"application/octet-stream"}))
-        link.download = pane.root.id+".gscn"
+        const name = previous ? (pane === original ? "before" : "later") : pane.root.id
+        link.download = name+".gscn"
         link.click()
         setTimeout(() => URL.revokeObjectURL(link.href),30000)
     }
@@ -239,7 +283,8 @@ export async function startInspector(assets) {
     function availability() {
         const lost = panes.some(p => !p.renderer)
         main.inert = lost
-        element("open").disabled = element("replace").disabled = element("samples").disabled = lost
+        element("open").disabled = element("replace").disabled = element("samples").disabled =
+            lost || Boolean(previous)
         notice(lost ? "Graphics paused. Waiting for WebGL to recover." : "",true)
     }
     function connect(pane) {
@@ -285,7 +330,7 @@ export async function startInspector(assets) {
             event.preventDefault()
             magnify(Math.exp(-0.002*clamp(event.deltaY,-200,200)))
         }
-        root.ondragover = event => { event.preventDefault(); root.classList.add("over") }
+        root.ondragover = event => { event.preventDefault(); if (!previous) root.classList.add("over") }
         root.ondragleave = event => {
             if (!root.contains(event.relatedTarget)) root.classList.remove("over")
         }
@@ -318,6 +363,7 @@ export async function startInspector(assets) {
     element("in").onclick = () => magnify(1.15)
     element("open").onclick = () => choose(original)
     element("replace").onclick = () => choose(revision)
+    element("later").onclick = timing
     revision.select.onchange = () => compare(revision.select.value)
     revision.discard.onclick = discard
     element("help").onclick = () => { pause(); drag = null; guide.showModal() }
@@ -340,7 +386,8 @@ export async function startInspector(assets) {
         else if (key === "arrowright") seek(at+1)
         else if (key === "home") seek(0)
         else if (key === "end") seek(end)
-        else if (key === "escape") discard()
+        else if (key === "j") timing()
+        else if (key === "escape") previous ? timing() : discard()
         else if (key === "1") compare("original")
         else if (key === "2") compare("visual")
         else if (key === "3") compare("trial")
@@ -354,5 +401,4 @@ export async function startInspector(assets) {
         event.preventDefault()
     }
     samples()
-    availability()
 }

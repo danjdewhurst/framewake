@@ -29,6 +29,7 @@ export async function createFlight(wasm) {
             new Uint8Array(api.memory.buffer,scratch,data.length).set(data)
             return api.jump_load(source,scratch,data.length/4)
         },
+        later(id) { return api.jump_later(id) },
         drop(id) { if (id) api.jump_drop(id) },
         recording(id) {
             const n = api.jump_save(id,scratch,PACK_BYTES)

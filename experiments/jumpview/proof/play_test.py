@@ -1,5 +1,6 @@
 """Exercise the offline jump inspector with actual Blood recordings."""
 from pathlib import Path
+import struct
 import sys
 
 from playwright.sync_api import expect, sync_playwright
@@ -21,10 +22,10 @@ def exercise(page):
         expect(main).to_have_attribute("data-boundary", str(boundary))
         expect(seek).to_have_value(str(boundary))
 
-    def record(pane, name):
+    def record(pane, name, filename=None):
         with page.expect_download() as file:
             pane.locator(".download").click()
-        assert file.value.suggested_filename == pane.get_attribute("id") + ".gscn"
+        assert file.value.suggested_filename == (filename or pane.get_attribute("id")) + ".gscn"
         assert file.value.path().read_bytes() == (root/f"{name}.gscn").read_bytes()
 
     def open_file(name, original=False):
@@ -74,7 +75,7 @@ def exercise(page):
     expect(b.locator(".metrics strong").nth(2)).to_have_text("Air")
     find("#fell").click()
     at(98)
-    expect(find("#finding")).to_contain_text("Revision fell")
+    expect(find("#finding")).to_contain_text("B fell")
     expect(right).to_be_visible()
     find("#next").click()
     at(99)
@@ -192,16 +193,18 @@ def exercise(page):
     at(59)
     # Fail the second upload of a two-pack restore. Both previous runs
     # and both textures must survive. The dialog must still work afterwards.
-    page.evaluate("""() => {
-        const proto = WebGL2RenderingContext.prototype
-        const make = proto.createTexture
-        let count = 0
-        proto.createTexture = function() {
-            if (++count !== 2) return make.call(this)
-            proto.createTexture = make
-            return null
-        }
-    }""")
+    def fail_second_upload():
+        page.evaluate("""() => {
+            const proto = WebGL2RenderingContext.prototype
+            const make = proto.createTexture
+            let count = 0
+            proto.createTexture = function() {
+                if (++count !== 2) return make.call(this)
+                proto.createTexture = make
+                return null
+            }
+        }""")
+    fail_second_upload()
     old_left, old_right = left.screenshot(), right.screenshot()
     find("#help").click()
     find("#samples").click()
@@ -218,13 +221,15 @@ def exercise(page):
     assert left.screenshot() == base and right.screenshot() == raised
 
     # Recover a WebGL context without replacing either recorded jump.
-    right.evaluate("""canvas => {
-        window.loss = canvas.getContext('webgl2').getExtension('WEBGL_lose_context')
-        window.loss.loseContext()
-    }""")
-    expect(find("#notice")).to_contain_text("Graphics paused")
-    page.evaluate("window.loss.restoreContext()")
-    expect(find("#notice")).to_be_hidden()
+    def recover(canvas):
+        canvas.evaluate("""canvas => {
+            window.loss = canvas.getContext('webgl2').getExtension('WEBGL_lose_context')
+            window.loss.loseContext()
+        }""")
+        expect(find("#notice")).to_contain_text("Graphics paused")
+        page.evaluate("window.loss.restoreContext()")
+        expect(find("#notice")).to_be_hidden()
+    recover(right)
     assert left.screenshot() == base and right.screenshot() == raised
     record(b,"trial")
 
@@ -245,20 +250,128 @@ def exercise(page):
     at(59)
     expect(find("#notice")).to_be_hidden()
 
-    for width,height in [(1024,740),(811,700),(768,900),(568,320),(320,568),(390,844)]:
-        page.set_viewport_size(dict(width=width,height=height))
-        page.evaluate("window.scrollTo(0,0)")
+    # Changing the press must preserve both decks, including after an
+    # upload failure, an old file read and a reset of either context.
+    later = find("#later")
+    fail_second_upload()
+    key("j")
+    expect(find("#notice")).to_contain_text("unchanged")
+    expect(later).to_have_attribute("aria-pressed","false")
+    assert left.screenshot() == base and right.screenshot() == raised
+    delay_trial()
+    later.click()
+    page.evaluate("window.finish()")
+    expect(find("#finding")).to_contain_text("landed on top")
+    expect(find("#coverage")).to_have_text("Compared 0–98 · 82 unpaired")
+    at(59)
+    expect(find("#open")).to_be_disabled()
+    expect(find("#replace")).to_be_disabled()
+    expect(label).to_be_hidden()
+    expect(a.locator(".outcome")).to_have_text("Fell at 98")
+    expect(b.locator(".outcome")).to_have_text("End 180")
+    expect(find("#box")).to_be_hidden()
+    expect(find("#first")).to_have_text("First block 1")
+    assert a.locator(".metrics strong").all_text_contents() == ["2,700","1,200","Air","+X · 90"]
+    assert b.locator(".metrics strong").all_text_contents() == ["2,700","2,700","90","−Y · 90"]
+    capture("later")
+    old_left, old_right = left.screenshot(), right.screenshot()
+    fail_second_upload()
+    key("Escape")
+    expect(find("#notice")).to_contain_text("unchanged")
+    expect(later).to_have_attribute("aria-pressed","true")
+    recover(left)
+    recover(right)
+    assert left.screenshot() == old_left and right.screenshot() == old_right
+    drop((root/"original.pack").read_bytes())
+    expect(find("#notice")).to_contain_text("Undo the delay")
+    key("2")
+    record(a,"trial","before")
+    record(b,"later","later")
+    key("f")
+    at(1)
+    expect(find("#finding")).to_contain_text("A pressed jump")
+    find("#trace").click()
+    expect(find("#changes")).to_contain_text("box —, courier 1, trace 1, contact 1, limit 1")
+    assert find("#details thead th").all_text_contents() == ["Field","Press on input 0","Press on input 1"]
+    assert find("#details tbody tr").first.locator("td").all_text_contents() == ["0 · mask 17","0 · mask 1"]
+    key("Escape")
+    key("ArrowRight")
+    at(2)
+    expect(find("#finding")).to_contain_text("B pressed jump")
+    find("#return").click()
+    at(59)
+    find("#fell").click()
+    at(98)
+    expect(find("#finding")).to_contain_text("A fell")
+    key("ArrowRight")
+    at(99)
+    expect(left).to_be_hidden()
+    expect(right).to_be_visible()
+    expect(find("#finding")).to_contain_text("Only one run")
+    key("End")
+    at(180)
+    assert a.locator(".metrics strong").all_text_contents() == ["—"]*4
+    expect(b.locator(".metrics strong").nth(2)).to_have_text("90")
+    find("#trace").click()
+    assert all(v == "—" for v in find("#details tbody td:first-of-type").all_text_contents())
+    key("Escape")
+    key("Escape")
+    at(59)
+    expect(label).to_have_value("trial")
+    assert left.screenshot() == base and right.screenshot() == raised
+    record(a,"original")
+    record(b,"trial")
+
+    # Move the box another 75 cm up. Both jumps fail, one tick apart.
+    # The old selection lies past both falls and must survive undo.
+    taller = bytearray((root/"trial.pack").read_bytes())
+    for word in (4,7):
+        y, = struct.unpack_from("<i",taller,word*4)
+        struct.pack_into("<i",taller,word*4,y+27000)
+    drop(taller)
+    expect(b.locator(".filename")).to_have_text("parcel.pack")
+    key("End")
+    at(180)
+    key("j")
+    at(99)
+    expect(find("#coverage")).to_have_text("Compared 0–98 · 1 unpaired")
+    expect(find("#finding")).to_contain_text("B fell here")
+    expect(find("#return")).to_be_hidden()
+    expect(a.locator(".outcome")).to_have_text("Fell at 98")
+    expect(b.locator(".outcome")).to_have_text("Fell at 99")
+    key("j")
+    at(180)
+    expect(b.locator(".filename")).to_have_text("parcel.pack")
+    key("3")
+    key("f")
+    at(59)
+
+    def fits():
         assert page.evaluate("""() => {
             const d = document.documentElement
-            const items = document.querySelectorAll("button,.metrics span")
+            const items = document.querySelectorAll("button,.metrics span,.caption strong,.playbar")
             return d.scrollWidth <= innerWidth && [...items].every(el => {
                 if (!el.getClientRects().length) return true
                 const r = el.getBoundingClientRect()
                 return r.left >= 0 && r.right <= innerWidth && el.scrollWidth <= el.clientWidth+1
             })
         }"""), (width,height)
+
+    for width,height in [(1051,720),(1024,740),(811,700),(768,900),(568,320),(320,568),(390,844)]:
+        page.set_viewport_size(dict(width=width,height=height))
+        page.evaluate("window.scrollTo(0,0)")
+        fits()
         if width == 390:
             capture("phone")
+        later.click()
+        expect(find("#finding")).to_contain_text("landed on top")
+        fits()
+        if width == 390:
+            capture("phone-later")
+        key("Home")
+        at(0)
+        later.click()
+        at(59)
         find("#back").click()
         at(58)
         find("#next").click()
