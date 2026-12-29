@@ -148,19 +148,18 @@ priv fn compare_files(left: str, right: str, explain: bool) -> Vec<u8> needs { s
     let ids = gantry.SceneIds.new()
     let a = load_scene(left, mut ids)?
     let b = load_scene(right, mut ids)?
+    let .Some(detail) = a.explain(b, mut ids) else { fail Problem { message: "cannot compare scenes" } }
+    let out = comparison(detail.comparison)
     if explain {
-        let .Some(detail) = a.explain(b, mut ids) else { fail Problem { message: "cannot explain scenes" } }
-        let out = comparison(detail.comparison)
         let shared = detail.comparison.actor.compared_through
         out.push("Shared inputs=$shared, unused controls on left=${detail.unused_left}, right=${detail.unused_right}.\n")
         if detail.controls is .Some(d) {
-            out.push("Controls differences=${d.count}, first=${d.first}, last=${d.last}, left=${d.left}, right=${d.right}.\n")
-        } else { out.push("Controls matched.\n") }
+            out.push("Control differences=${d.count}, first=${d.first} (left=${d.left}, right=${d.right}), last=${d.last}.\n")
+        } else if shared == 0 { out.push("No controls ran on both sides.\n") }
+        else { out.push("Controls matched.\n") }
         append_changes(mut out, detail.first, "left", "right")
-        return std.bytes.of_str(out)
     }
-    let .Some(result) = a.compare(b, mut ids) else { fail Problem { message: "cannot compare scenes" } }
-    std.bytes.of_str(comparison(result))
+    std.bytes.of_str(out)
 }
 
 priv fn retain(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {

@@ -134,8 +134,13 @@ test "explain distinguishes raw controls even when opposing directions cancel" {
         let expected = "Compared boundaries 0 through 3.\nCourier matched.\nTrace matched.\nColliders matched.\n"
         expected.push("Unpaired boundaries on left=0, right=0.\n")
         expected.push("Shared inputs=3, unused controls on left=0, right=0.\n")
-        expected.push("Controls differences=2, first=0, last=2, left=1, right=13.\n")
+        expected.push("Control differences=2, first=0 (left=1, right=13), last=2.\n")
         assert command(["--explain", "/left", "/right"])? == std.bytes.of_str(expected)
+        std.sys.Fs.write("/empty", b"")?
+        std.sys.Fs.write("/zero", command(["--drive", "/game", "0", "/empty"])?)?
+        let none = command(["--compare", "/zero", "/right"])?
+        none.append_copy(b"Shared inputs=0, unused controls on left=0, right=0.\nNo controls ran on both sides.\n")
+        assert command(["--explain", "/zero", "/right"])? == none
         assert (try command(["--explain", "/left", "/plain"])) is .Err(_)
         assert (try command(["--explain", "/missing", "/right"])) is .Err(_)
         assert (try command(["--explain", "/left"])) is .Err(_)

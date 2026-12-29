@@ -1,5 +1,27 @@
 namespace gantry
 
+test "explain the buffered press even after both couriers reach the same deck" {
+    let ids = SceneIds.new()
+    let .Some(source) = SceneRun.play(comparison_recipe(50), mut ids) else { assert false }
+    assert source.seek(32, mut ids)
+    let .Some(landing) = source.shift_deck(2, catch_offset(), mut ids) else { assert false }
+    assert landing.seek(32, mut ids)
+    let .Some(walk) = landing.branch(mut ids) else { assert false }
+    for _ in 32u64..50 { assert walk.record(1, mut ids) }
+    assert landing.seek(50, mut ids) && landing.actor() == walk.actor()
+    let .Some(info) = landing.explain(walk, mut ids) else { assert false }
+    assert info.controls == .Some(ControlDifferences { first: 36, last: 36, count: 1, left: 17, right: 1 })
+    assert info.first.courier == .Some(ObservationChange {
+        boundary: 37, field: .Courier(13), recorded: .Some(3), current: .Some(0)
+    })
+    assert info.first.trace == .Some(ObservationChange {
+        boundary: 37, field: .Trace(17), recorded: .Some(1), current: .Some(0)
+    })
+    assert info.first.collider is .None
+    let .Some(d) = info.comparison.trace.differences else { assert false }
+    assert d.first == 37 && d.last == 40 && d.count == 4
+}
+
 test "scene explanation counts raw controls even when opposing buttons cancel" {
     let ids = SceneIds.new()
     let recipe = comparison_recipe(5)
