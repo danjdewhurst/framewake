@@ -6,9 +6,10 @@ comes back from another angle. The clock runs for five minutes.
 
 ## Play offline
 
-From the repository root on Linux, use Bash, Blood 0.0.25, Clang,
-`wasm-ld`, Python 3.10 or later and an executable cache directory.
-Choose a new output directory.
+Build on Linux with Bash, Blood 0.0.25, Clang, `wasm-ld` and an
+executable cache directory. The Blood packer bundles the shaders, code,
+font and notices offline. Choose a new output directory and run this
+command from the repository root.
 
 ```sh
 bash experiments/bloodrush/build.sh --web ../foundry
@@ -56,7 +57,7 @@ if the retry uses different ones.
 ## Check the recording
 
 Run the native and WebAssembly checks with Node.js 24. The browser
-checks also require Playwright for Python and Google Chrome.
+checks also require Python 3.10 or later, Playwright and Google Chrome.
 
 ```sh
 bash experiments/bloodrush/build.sh --check

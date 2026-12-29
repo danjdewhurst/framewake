@@ -10,7 +10,7 @@ elif [[ $# != 1 || $1 != --check ]]; then
     exit 2
 fi
 cd "$(dirname "$0")"
-here=$PWD
+here=$(pwd -P)
 [[ $(blood --version) == 'blood 0.0.25 '* ]]
 export BLOOD_OFFLINE=1 BLOOD_THREADS=2 BLOOD_JOBS=2
 cache=${XDG_CACHE_HOME:-$HOME/.cache}
@@ -22,10 +22,13 @@ for p in ../../engine ../../sound ../../controller3d ../../camera3d ../../geomet
     mkdir "$work/${p##*/}"
     cp "$p"/*.blood "$work/${p##*/}/"
 done
+mkdir "$work/rushpack"
+cp pack/*.blood "$work/rushpack/"
+compiler=$(dirname "$(readlink -f "$(command -v blood)")")
 cd "$work"
-echo 'Workspace { toolchain: "0.0.25", members: ["engine", "sound", "controller3d", "camera3d", "geometry3d", "material3d", "bloodrush"] }' > workspace.blood
+echo 'Workspace { toolchain: "0.0.25", members: ["engine", "sound", "controller3d", "camera3d", "geometry3d", "material3d", "bloodrush", "rushpack"] }' > workspace.blood
 if [[ $1 == --check ]]; then
-    for package in material3d bloodrush; do
+    for package in material3d bloodrush rushpack; do
         timeout 300 blood check "$package"
         timeout 300 blood lint "$package"
         timeout 300 blood test "$package" --engine native
@@ -36,7 +39,8 @@ fi
 BLOOD_WASM_LD=$(command -v wasm-ld)
 export BLOOD_WASM_LD
 timeout 300 blood build bloodrush --release --target wasm32-unknown-unknown --emit cdylib -o rush.wasm
-python3 -IB "$here/../gantryart/pack_viewer.py" bloodrush "$work"
+timeout 300 blood build rushpack.main --release -o "$work/rushpack-tool"
+timeout 30 "$work/rushpack-tool" "$here" "$work" "$compiler"
 if [[ $1 == --web ]]; then
     mkdir -- "$out"
     cp bloodrush.html NOTICES.txt "$out/"
