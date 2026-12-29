@@ -18,6 +18,38 @@ Open `jump-out/jumpview.html` in a browser with WebAssembly and WebGL 2.
 It includes the three samples, renderer, font and notices. You can move
 just this file to another machine. No server is needed.
 
+### Linux desktop
+
+To build both versions on Linux x86-64, also install a C11 compiler
+named `cc`, SDL2 2.0.18 or later and libGL. The desktop window requires
+OpenGL 3.3 core. Keep `jump.so` beside `jumpview`.
+
+```sh
+bash experiments/jumpview/build.sh --both ./jump-desktop
+cd jump-desktop
+./jumpview
+```
+
+The desktop opens at the same blocked step. Press **C** three times
+for the side view. Press **T** to read the full trace. Press **T**
+again to return. The short bar ends where a run stopped. The empty
+pane has no readings beyond that point.
+
+![After · Linux desktop at the first blocked step](after/linux.png)
+
+Start with `./jumpview first.pack` to record your own A, or pass a
+second pack to compare immediately. Drop one regular pack file on the
+window to replace B. The desktop rejects symbolic links. Press **Esc**
+to close the trace, discard B, then quit. **Q** quits directly.
+
+Press **A** or **B** to save `original.gscn` or `revision.gscn` in the
+working directory. The host writes a temporary file and links the
+completed file to its final name. Use a directory that supports hard
+links. Existing destinations stay intact. Move a previous export to
+a new name before saving again.
+
+[Trace at the minimum window size](after/linux-trace.png)
+
 ## Find the obstruction
 
 1. Choose **Side**. At boundary 59 the gold courier clears the original
@@ -72,8 +104,9 @@ directory as the CLI.
   first changed box if there was no such difference. A contact can
   allow the full requested step. **Trace** shows the first contact,
   collider, movement trace and courier changes separately.
-- Drag a scene to orbit both views. Scroll or use **+** and **−** to
-  zoom. **W** switches to the wide camera. **R** resets the camera.
+- Drag a scene to orbit both views. Scroll to zoom. The browser also
+  supports **+** and **−**. **W** switches to the wide camera. **R**
+  resets the camera.
 - **C** cycles through the artwork, artwork with bounding boxes,
   solid bodies, and an orthographic side view. The side view includes
   solids that overlap the courier in Z. A face touching the courier's
@@ -81,6 +114,12 @@ directory as the CLI.
 - **1**, **2** and **3** select the original sample, arrow edit and
   raised sample as B. The sample ID is 90. The comparison always uses
   A's controls. It ends at the shorter run's last observed boundary.
+- On Linux, **4** to **8** jump to the first changed box, actor,
+  incoming trace, contact or support, and motion limit, in that order.
+  A dash means no change in the paired interval. In the browser,
+  open **Trace** to read all five marks.
+- Movement uses 36,000 units per metre.
+  The trace uses the same units per second for velocity.
 
 [Small screen example](after/phone.png). The page stacks the two views
 and scrolls on narrow screens. Use the headers and controls to scroll
@@ -88,11 +127,14 @@ past the orbit surfaces.
 
 ## Verify
 
-`bash experiments/jumpview/build.sh --check` also needs a native Blood
-toolchain, Node.js, Chrome and a locally cached `uv` Playwright package.
+`bash experiments/jumpview/build.sh --check` needs the desktop build
+tools, SDL2 with the offscreen video driver, Mesa, Node.js, Chrome and
+a locally cached `uv` Playwright package.
 It runs check, lint, native development, release and guarded release
 tests. It builds both headless tools and compares GSCN bytes, reads all
 40 fields at 461 boundaries against GOBS and compares selected native
-and Wasm camera and vertex streams. Offline Chrome exercises the actual
+and Wasm camera and vertex streams. The offscreen desktop checks
+playback, seeking, saves, both fall orders, file drops and a failed
+texture upload. Offline Chrome exercises the actual
 downloads, timeline, replacements, rejected edits and WebGL recovery.
 These checks do not establish physical GPU or display timing.
