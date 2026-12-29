@@ -8,7 +8,7 @@ import tempfile
 import zlib
 
 from convert import LIMIT, build, chunks, collision_axis, compose, convert, local, texture
-from host import WORDS, c, load, pack, render, replace
+from host import WORDS, c, load, pack, png, preview, render, replace
 
 
 if not __debug__:
@@ -43,6 +43,30 @@ def check_beacon_export(out, beacon):
         for vertex in range(beacon[offset]):
             uv = offset+4+8*vertex+6
             assert beacon[uv:uv+2] == [0, 0]
+
+
+def check_preview(out, pixels):
+    with tempfile.TemporaryDirectory() as temp:
+        source, target = Path(temp)/"quay.pack", Path(temp)/"quay.png"
+        data = (out/"beacon.pack").read_bytes()
+        source.write_bytes(data[:-4])
+        try:
+            preview(out, source, target)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("preview accepted a truncated pack")
+        assert not target.exists()
+        source.write_bytes(data)
+        preview(out, source, target)
+        assert target.read_bytes() == png(pixels)
+        for used in (target, source):
+            try:
+                preview(out, source, used)
+            except FileExistsError:
+                continue
+            raise AssertionError("preview should refuse an existing file")
+        assert source.read_bytes() == data and target.read_bytes() == png(pixels)
 
 
 def check_export(out, original, visual, trial):
@@ -344,5 +368,6 @@ if __name__ == "__main__":
     check_export(out, original, visual, trial)
     beacon = pack(out/"beacon.pack")
     check_beacon_export(out, beacon)
-    check_reimport(load(out), original, visual, trial, identity_edits(out), beacon)
+    _, pixels = check_reimport(load(out), original, visual, trial, identity_edits(out), beacon)
+    check_preview(out, pixels)
     print("Reimport, hostile GLB/pack, parcel and beacon landmarks and all 600 ticks passed")
