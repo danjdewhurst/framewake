@@ -55,17 +55,20 @@ test "generation inherits only shared vendors and preserves manifest order and f
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("scaffold")?
         std.sys.write_text("scaffold/main.blood", "main\n")?
-        std.sys.write_text("scaffold/files.txt", "src vendor/studio/a\nsrc vendor/draw/b\n")?
+        std.sys.write_text("scaffold/files.txt", "src vendor/studio/a\nsrc vendor/draw/b\nsrc vendor/engine/c\n")?
         std.sys.write_text("scaffold/windpost.txt", "src w\n")?
         std.sys.write_text("scaffold/minimal.txt", "src m\n")?
+        std.sys.write_text("scaffold/skyhook.txt", "src s\n")?
         std.sys.write_text("src", "x")?
         let code = generate()?
         assert code.starts_with("main\n\npriv fn populate_firefly(")
         assert code.contains("}\n\npriv fn populate_windpost(")
         assert code.contains("}\n\npriv fn populate_minimal(")
+        assert code.contains("}\n\npriv fn populate_skyhook(")
         assert code.split("$$root/vendor/studio/a").len() == 2
         assert code.split("$$root/vendor/draw/b").len() == 4
-        assert code.ends_with("    write_new(\"$$root/vendor/draw/b\", \"x\")?\n    write_new(\"$$root/m\", \"x\")?\n}\n")
+        assert code.split("$$root/vendor/engine/c").len() == 5
+        assert code.ends_with("    write_new(\"$$root/vendor/engine/c\", \"x\")?\n    write_new(\"$$root/s\", \"x\")?\n}\n")
         std.sys.write_text("scaffold/minimal.txt", "src Vendor/draw/c\n")?
         std.sys.Fs.remove("scaffold/main.blood")?
         let .Err(problem) = try generate() else { assert false }

@@ -168,6 +168,17 @@ blood test --engine native
 
 The executable creates projects offline without Python or Blood. Each project includes the game, tests, guide and engine packages. Building the game needs Blood 0.0.25 and Clang.
 
+To try the experimental **Skyhook** 3D project, use the generator built from this checkout. From the repository root, run
+
+```sh
+target/framewake new ../my-lift --template skyhook
+cd ../my-lift
+blood run skyhookcli.main --release
+blood run skyhookcli.main --release -- --shift-lift 261 5 266
+```
+
+Move a lift five centimetres. The rider leaves one tick later and docks with the same jump press. The [Skyhook guide](scaffold/skyhook.md) shows how to change the level in Blood. The game runs in the terminal without a display.
+
 Run `./framewake assets --help` from the extracted Linux package to [edit game assets offline](scaffold/README.md#edit-game-assets-offline). The same tool can extract and replace Windpost and Tidewatch sprites and sounds, or convert a static GLB from the experimental Blender profile.
 
 [Download Mote](https://github.com/danjdewhurst/framewake/releases/download/v0.37.0/mote.html) and open it offline to try the smallest project. To make your own copy, run these commands from the extracted Linux package. From a source checkout use `target/framewake` in place of `./framewake`.

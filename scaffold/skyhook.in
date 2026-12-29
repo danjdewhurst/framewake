@@ -1,0 +1,7 @@
+Workspace {
+    toolchain: "0.0.25"
+    members: [
+        "vendor/engine", "vendor/controller3d", "vendor/scene3d", "vendor/stage3d",
+        "game", "headless"
+    ]
+}
