@@ -8,6 +8,7 @@ typedef struct {
 } DisplayFrame;
 static DisplayFrame frames[MAX_FRAMES];
 static int frame_count;
+static int back_buffer, sample_count;
 static double counter_ms;
 
 static void display_timeout(int sig) {
@@ -61,7 +62,7 @@ static int display_ready(void *context) {
     Event e;
     while (SDL_PollEvent(&e)) {
         if (e.type==QUIT || (e.type==KEYDOWN && e.key.scan==ESC) ||
-            (e.type==WINDOW && e.window.event==WINDOW_CLOSE)) {
+            (e.type==WINDOW && (e.window.event==WINDOW_CLOSE || e.window.event==FOCUS_LOST))) {
             fprintf(stderr,"Display probe cancelled\n");
             return 0;
         }
@@ -94,10 +95,14 @@ static U available_timer(int slot) {
 static int display_probe(void *context) {
     uint8_t demo[TAPE_SIZE], saved[TAPE_SIZE];
     CHECK(glGetString(RENDERER) && glGetString(VERSION));
+    glGetIntegerv(DOUBLEBUFFER,&back_buffer);
+    glGetIntegerv(GL_SAMPLES,&sample_count);
     CHECK(yard_command(yard,DEMO,4) && view());
     CHECK(v[24]==TICKS && v[25]==TICKS && v[26]==4);
     CHECK(yard_save(yard,0,demo,sizeof demo)==TAPE_SIZE);
-    CHECK(build_reference(demo) && verify_boundary());
+    _Static_assert(sizeof delivery == TAPE_SIZE, "incorrect win.gtry size");
+    CHECK(!memcmp(demo,delivery,TAPE_SIZE));
+    CHECK(build_reference(delivery) && verify_boundary());
     int bits=0;
     glGetQueryiv(TIME_ELAPSED,QUERY_COUNTER_BITS,&bits);
     if (bits>=32) glGenQueries(TIMER_COUNT,timers);
@@ -170,6 +175,7 @@ static void display_report(void) {
     json_string(glGetString(RENDERER));
     printf(",\"context\":");
     json_string(glGetString(VERSION));
+    printf(",\"double_buffer\":%s,\"samples\":%d",back_buffer?"true":"false",sample_count);
     printf(",\"width\":%d,\"height\":%d,\"swap_interval\":",width,height);
     SDL_ClearError();
     int interval=SDL_GL_GetSwapInterval();

@@ -15,6 +15,7 @@ def sample(host="web"):
               for i in range(1287)]
     return dict(version=1, host=host, renderer="Synthetic", context="GL test",
                 width=1280, height=720, swap_interval=1 if linux else None,
+                double_buffer=False if linux else None, samples=0,
                 verified_ticks=1286, cells=31, status=3, frames=frames)
 
 
@@ -30,7 +31,7 @@ class DisplayReportTest(unittest.TestCase):
         report = sample()
         report.update(width=1920, height=1080)
         frames = report["frames"]
-        frames[59][2:] = [999, None, 999]
+        frames[59][2:] = [15, None, 999]
         frames[60][1] = 17
         for i in range(20):
             frames[60+i][4] = 20-i
@@ -86,6 +87,18 @@ class DisplayReportTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 display.validate(report)
 
+    def test_surface(self):
+        for host, bad in (("web", True), ("linux", 0), ("linux", None)):
+            report = sample(host)
+            with self.assertRaises(ValueError):
+                display.validate(report | dict(double_buffer=bad))
+        with self.assertRaises(ValueError):
+            display.validate(sample() | dict(samples=-1))
+        report = sample("linux")
+        report["frames"][90][1] += 30000
+        # Even a long stall is valid when all owed ticks were paid in order.
+        display.validate(report)
+
     def test_frames(self):
         for host, index, column, value in (
             ("web", 0, 0, 1), ("linux", 0, 0, 9),
@@ -93,6 +106,7 @@ class DisplayReportTest(unittest.TestCase):
             ("web", -1, 0, 1287), ("web", 0, 1, 0), ("web", 1, 1, None),
             ("web", 2, 1, -1), ("web", 3, 2, None), ("web", 60, 2, False),
             ("linux", 1, 3, None), ("web", 1, 3, 0), ("linux", 1, 3, -1),
+            ("linux", 1, 3, 16), ("web", 3, 2, 18), ("linux", -1, 2, 89000),
             ("web", 4, 4, float("nan")), ("linux", 1, 2, float("inf")),
             ("linux", 2, 4, "0"), ("web", 1, 1, 1e6),
         ):
@@ -105,6 +119,7 @@ class DisplayReportTest(unittest.TestCase):
     def test_run_limits(self):
         report = sample()
         frames = report["frames"]
+        frames[0][2] = 0
         idle = [[0, 0, 0, None, None]] * (32768 - len(frames))
         full = frames[:1] + idle + frames[1:]
         display.validate(report | dict(frames=full))

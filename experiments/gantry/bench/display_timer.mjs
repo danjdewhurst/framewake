@@ -1,7 +1,7 @@
 // The benchmark owns TIME_ELAPSED_EXT and polls once per frame.
-// Only the returned sample array grows with the length of the run.
-export function displayTimer(gl) {
-    const samples = [], pool = []
+export function displayTimer(gl, capacity = 0) {
+    const samples = new Array(capacity), pool = []
+    let count = 0
     const ext = gl.getExtension("EXT_disjoint_timer_query_webgl2")
     const target = ext?.TIME_ELAPSED_EXT
     if (ext && gl.getQuery(target, ext.QUERY_COUNTER_BITS_EXT) > 0) {
@@ -13,7 +13,8 @@ export function displayTimer(gl) {
     }
 
     let active = null
-    function begin(frameIndex) {
+    function begin() {
+        const frameIndex = count++
         samples[frameIndex] = null
         const slot = pool.find(s => s.frame === null)
         if (!slot) return
@@ -40,7 +41,7 @@ export function displayTimer(gl) {
         // Check after reading so a disjoint during collection also counts.
         // We cannot locate the clock change within the run.
         if (gl.getParameter(ext.GPU_DISJOINT_EXT) !== false) {
-            samples.fill(null)
+            samples.fill(null,0,count)
             for (const slot of pool) slot.frame = null
         }
     }
@@ -49,7 +50,7 @@ export function displayTimer(gl) {
         poll()
         for (const slot of pool) gl.deleteQuery(slot.query)
         pool.length = 0
-        return samples
+        return samples.slice(0,count)
     }
     return {begin, end, poll, finish}
 }

@@ -57,9 +57,9 @@ function fakeGL() {
     }
 }
 
-function submit(timer, gl, frame) {
+function submit(timer, gl) {
     timer.poll()
-    timer.begin(frame)
+    timer.begin()
     const query = gl.current
     timer.end()
     return query
@@ -69,8 +69,8 @@ test("unavailable timers preserve each frame", () => {
     for (const options of [{ext:null}, {bits:0}, {createQuery:() => null}]) {
         const gl = Object.assign(fakeGL(), options)
         const timer = displayTimer(gl)
-        submit(timer, gl, 0)
-        submit(timer, gl, 1)
+        submit(timer, gl)
+        submit(timer, gl)
         assert.deepEqual(timer.finish(), [null, null])
         assert.equal(gl.queries.length, 0)
     }
@@ -78,10 +78,10 @@ test("unavailable timers preserve each frame", () => {
 
 test("delayed results retain frame order and finish leaves pending frames unknown", () => {
     const gl = fakeGL(), timer = displayTimer(gl)
-    const first = submit(timer, gl, 0)
-    const second = submit(timer, gl, 1)
+    const first = submit(timer, gl)
+    const second = submit(timer, gl)
     Object.assign(second, {ready:true, ns:0})
-    submit(timer, gl, 2)
+    submit(timer, gl)
     assert.equal(gl.reads, 1)
     Object.assign(first, {ready:true, ns:1250000})
     assert.deepEqual(timer.finish(), [1.25, 0, null])
@@ -91,10 +91,10 @@ test("delayed results retain frame order and finish leaves pending frames unknow
 
 test("saturation skips frames until a query becomes available", () => {
     const gl = fakeGL(), timer = displayTimer(gl)
-    const first = submit(timer, gl, 0)
+    const first = submit(timer, gl)
     const pending = new Set([first])
     for (let i = 1; i < 100; i++) {
-        const query = submit(timer, gl, i)
+        const query = submit(timer, gl)
         if (!query) continue
         assert.ok(!pending.has(query))
         pending.add(query)
@@ -102,7 +102,7 @@ test("saturation skips frames until a query becomes available", () => {
     assert.ok(gl.queries.length <= 8)
     assert.equal(gl.reads, 0)
     Object.assign(first, {ready:true, ns:2000000})
-    assert.equal(submit(timer, gl, 100), first)
+    assert.equal(submit(timer, gl), first)
     Object.assign(first, {ready:true, ns:3000000})
     assert.deepEqual(timer.finish(), [2, ...Array(99).fill(null), 3])
     assert.ok(gl.queries.every(q => q.deleted))
@@ -110,27 +110,27 @@ test("saturation skips frames until a query becomes available", () => {
 
 test("disjoint invalidates prior and outstanding samples, including at finish", () => {
     const gl = fakeGL(), timer = displayTimer(gl)
-    Object.assign(submit(timer, gl, 0), {ready:true, ns:1000000})
-    const pending = submit(timer, gl, 1)
+    Object.assign(submit(timer, gl), {ready:true, ns:1000000})
+    const pending = submit(timer, gl)
     assert.equal(gl.reads, 1)
     gl.disjoint = true
     timer.poll()
     Object.assign(pending, {ready:true, ns:2000000})
-    Object.assign(submit(timer, gl, 2), {ready:true, ns:3000000})
+    Object.assign(submit(timer, gl), {ready:true, ns:3000000})
     assert.deepEqual(timer.finish(), [null, null, 3])
 
     const next = displayTimer(gl)
-    Object.assign(submit(next, gl, 0), {ready:true, ns:1000000})
+    Object.assign(submit(next, gl), {ready:true, ns:1000000})
     gl.disjoint = true
     assert.deepEqual(next.finish(), [null])
 })
 
 test("invalid results and rejected submissions cannot supply a time", () => {
     const gl = fakeGL(), timer = displayTimer(gl)
-    for (const [i, ns] of [null, NaN, -1, Infinity, 1000000].entries()) {
-        Object.assign(submit(timer, gl, i), {ready:true, ns})
+    for (const ns of [null, NaN, -1, Infinity, 1000000]) {
+        Object.assign(submit(timer, gl), {ready:true, ns})
     }
     gl.beginQuery = () => {}
-    submit(timer, gl, 5)
+    submit(timer, gl)
     assert.deepEqual(timer.finish(), [null, null, null, null, 1, null])
 })

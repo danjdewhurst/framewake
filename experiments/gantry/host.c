@@ -693,10 +693,12 @@ int main(int argc, char **argv) {
     U flags=OPENGL|RESIZABLE|HIGHDPI;
 #ifdef GANTRY_DISPLAY_PROBE
     displaying=argc==2 && !strcmp(argv[1],"--display-probe");
-    if (displaying) {
-        if (!display_deadline()) return 1;
-        flags=OPENGL;
+    if (!displaying) {
+        fprintf(stderr,"usage: gantry-display --display-probe\n");
+        return 2;
     }
+    if (!display_deadline()) return 1;
+    flags=OPENGL;
 #else
     const int displaying=0;
 #endif
@@ -752,8 +754,8 @@ int main(int argc, char **argv) {
     if (glGetError()) ok=0;
 #ifdef GANTRY_DISPLAY_PROBE
     if (displaying && ok) {
-        alarm(0);
         display_report();
+        if (fflush(stdout) || ferror(stdout)) ok=0;
     }
 #endif
 end:

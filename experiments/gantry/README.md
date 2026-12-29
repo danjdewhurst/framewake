@@ -21,7 +21,9 @@ server or rigid-body solver.
 ## Build and run
 
 To investigate a jump in a terminal, use the
-[headless build](headless/README.md). It skips SDL, OpenGL and WebAssembly.
+[Linux CLI preview](https://github.com/danjdewhurst/framewake/releases/tag/gantry-cli-v0.1.0)
+or the [headless build](headless/README.md). Both skip SDL, OpenGL
+and WebAssembly.
 
 On Linux x86-64, use Blood 0.0.25, Clang, a C11 compiler, LLVM's
 `wasm-ld`, Python 3, GNU coreutils, Bash and the SDL2 and libGL runtimes.
@@ -42,6 +44,23 @@ bash experiments/gantry/build.sh ./gantry-out
   desktop with OpenGL 3.3 core or later. See the [controls](NATIVE.md).
 - **Terminal**. Run `yardcli` alone, without a display. See the
   [record, retry and inspect commands](headless/README.md).
+
+To measure playback on your own display, build the probes separately.
+Use a new directory.
+
+```sh
+bash experiments/gantry/build.sh --display-test ./display-out
+```
+
+Open `display-out/display.html` or follow the
+[Linux and browser test guide](bench/DISPLAY.md). The probes verify
+every tick of the same delivery and report missing GPU samples.
+They measure the host and graphics API. Measuring when an image reaches
+the panel requires external equipment.
+
+![The display test verified all 1,286 ticks and marked missing GPU time as unknown](samples/display.png)
+
+[Narrow window after the same delivery](samples/display-phone.png)
 
 ## Investigate the missed jump
 
@@ -147,6 +166,7 @@ speed and a deck. They also exercise file interchange,
 [edited scene replay](SCENE.md) on Linux and WebAssembly, failed
 edits, a real WebGL context loss when supported, touch input,
 timing and replay across presentation rates. The Linux and Chrome tests
+run the display probes on software drivers. They
 also compare the [same course](../gantryart/README.md#place-the-course)
 near both grid limits with the view at the origin. The [measurements and
 limitations](bench/README.md) distinguish simulation costs from renderer
