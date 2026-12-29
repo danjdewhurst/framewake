@@ -390,9 +390,11 @@ def exercise(page):
     assert left.screenshot() == base and right.screenshot() == raised
     # Reopen a custom deck after losing every live handle. The previous
     # comparison's cursor can lie beyond both currently visible runs.
-    page.reload()
-    expect(find("#open-study")).to_be_enabled()
+    # Arm file chooser interception across reload. On a fast local page Chrome
+    # can receive the shortcut before a new subscription has reached the tab.
     with page.expect_file_chooser() as picker:
+        page.reload()
+        expect(find("#open-study")).to_be_enabled()
         key("o")
     picker.value.set_files(dict(name="low.fjmp",mimeType="application/octet-stream",buffer=custom))
     at(99)
