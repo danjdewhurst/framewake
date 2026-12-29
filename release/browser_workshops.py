@@ -33,10 +33,13 @@ def crossing(load, upload, download, old, current):
     page = load(current, "framewake.html")
     upload(page, "#open", "fall.json", fall)
     expect(page.locator("#name:visible")).to_have_text("fall")
+    expect(page.locator("#aEnd:visible")).to_have_text("Fell · 39")
+    expect(page.locator("#bEnd:visible")).to_have_text("Fell · 39")
     pair = json.loads(download(page, "#save"))
     assert pair["original"] == pair["trial"] == json.loads(fall)
     page.locator("#projectMenu").click()
     upload(page, "#import", "arrival.json", arrival)
+    expect(page.locator("#aEnd:visible")).to_have_text("Fell · 39")
     expect(page.locator("#bEnd:visible")).to_have_text("Arrived · 341")
     assert recording(page) == arrival
     page.locator("#projectMenu").click()

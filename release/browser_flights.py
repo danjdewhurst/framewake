@@ -39,18 +39,23 @@ def check_flights(load, upload, download, old, current):
     assert json.loads(straight) == {"firefly": 1, "inputs": "." * 144}
 
     firefly = load(current, "firefly.html")
+
+    def label(selector, text):
+        # A clipped 1px screen-reader label still passes Playwright's :visible.
+        expect(firefly.locator(f"{selector}:visible:not(.sr, .sr *)")).to_have_text(text)
+
     upload(firefly, "#open", "straight.json", straight)
-    expect(firefly.locator("#time:visible")).to_have_text("Tick 144 / 144")
+    label("#time", "Tick 144 / 144")
     expect(firefly.locator("#status")).to_contain_text("lost")  # Screen reader
     firefly.locator("#events").click()
-    expect(firefly.locator("#outcome:visible")).to_have_text("Thorn hit")
+    label("#outcome", "Thorn hit")
     firefly.locator("#closeEvents").click()
     assist = (old / "firefly-assist.json").read_bytes()
     upload(firefly, "#open", "firefly-assist.json", assist)
     expect(firefly.locator("#pairCursor:visible")).to_have_value("138")
-    expect(firefly.locator("#pairStep:visible")).to_have_text("Tick 137 → 138")
-    expect(firefly.locator("#firstChange code:visible")).to_have_text("after.position.y")
-    expect(firefly.locator("#firstChange strong:visible")).to_have_text("104 → 102")
+    label("#pairStep", "Tick 137 → 138")
+    label("#firstChange code", "after.position.y")
+    label("#firstChange strong", "104 → 102")
     firefly.locator("#closePair").click()
     upload(firefly, "#open", "invalid.json", b'{"firefly":1,"inputs":"U?"}')
     firefly.locator("#replace").click()
