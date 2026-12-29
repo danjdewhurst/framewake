@@ -74,6 +74,13 @@ pub fn SceneRun.shift_deck(r: SceneRun, id: u32, offset: controller3d.V3, mut id
     r.edit(shift_changes(tile, offset)?, mut ids)
 }
 
+/// Convert a signed designer offset to the 36,000-unit controller grid.
+pub fn centimetres_to_grid(cm: i64) -> Option<i32> {
+    let limit = std.i32.MAX.to_i64() / 360
+    if cm < -limit || cm > limit { return .None }
+    .Some(cm.to_i32() * 360)
+}
+
 priv fn shift_changes(tile: Tile, offset: controller3d.V3) -> Option<[Change; 2]> {
     let id = tile.body.id
     if id == 0 || id.to_u64() > TILE_COUNT || offset == (controller3d.V3 {}) { return .None }
@@ -134,15 +141,55 @@ fn SceneRun.moving_support(r: SceneRun) -> Option<u32> { .Some(r.support_deck()?
 fn Run.hold_support(r: Run, id: u32) -> Option<Recipe> {
     let tile = r.support_deck()?
     if tile.body.id != id { return .None }
+    .Some(r.replace_deck(hold_changes(tile)?))
+}
+
+priv fn Run.replace_deck(r: Run, changes: [Change; 2]) -> Recipe {
     let recipe = r.unedited(2)
-    for change in hold_changes(tile)? {
+    for change in changes {
         recipe.edits.push(Edit { at: r.current.sim.tick.to_u32(), change })
     }
-    .Some(move recipe)
+    move recipe
 }
 
 fn SceneRun.hold_support(r: SceneRun, id: u32) -> Option<Recipe> {
     let tile = r.support_deck()?
     if tile.body.id != id { return .None }
     r.with_changes(hold_changes(tile)?)
+}
+
+// The inspector offers authored fixed decks only. A stopped lift may
+// also be stationary, but its route and number still belong to a lift.
+fn Desk.fixed_mask(d: Desk) -> u32 {
+    if d.trial || d.pending is .Some(_) { return 0 }
+    let scripted = d.scenes.len() == 0
+    if scripted {
+        if d.boundary() >= d.active.end() { return 0 }
+    } else if d.boundary() >= d.scenes[0].run.end() ||
+              d.scenes[0].run.recipe.edits.len() > EDIT_LIMIT-2 { return 0 }
+    let mask = 0u32
+    for tile in course(0) {
+        if tile.kind != 0 { continue }
+        let id = tile.body.id
+        if scripted || d.scenes[0].run.before_input(id) is .Some(_) {
+            mask = mask | (1u32 << id)
+        }
+    }
+    mask
+}
+
+fn Desk.deck_recipe(d: Desk, at: u32, deck: u32, cm: controller3d.V3) -> Option<Recipe> {
+    if d.boundary() != at.to_u64() || deck == 0 || deck.to_u64() > TILE_COUNT ||
+        (d.fixed_mask() & (1u32 << deck)) == 0 { return .None }
+    let offset = controller3d.V3 {
+        x: centimetres_to_grid(cm.x.to_i64())?,
+        y: centimetres_to_grid(cm.y.to_i64())?,
+        z: centimetres_to_grid(cm.z.to_i64())?
+    }
+    if d.scenes.len() == 0 {
+        let tile = course(at.to_u64())[deck.to_u64()-1]
+        return .Some(d.active.replace_deck(shift_changes(tile, offset)?))
+    }
+    let tile = d.scenes[0].run.before_input(deck)?
+    d.scenes[0].run.with_changes(shift_changes(tile, offset)?)
 }

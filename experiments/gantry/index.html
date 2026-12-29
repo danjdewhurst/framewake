@@ -51,7 +51,11 @@
             <div id="notice" hidden role="status"></div>
         </div>
         <aside id="inspect" hidden aria-label="Step inspector">
-            <div class="row"><h2 id="inspectTitle">Step inspector</h2><button id="dismiss" aria-label="Close inspector"><svg><use href="#i-close"/></svg></button></div>
+            <div class="row">
+                <h2 id="inspectTitle">Step inspector</h2>
+                <button id="moveDeck" hidden aria-keyshortcuts="M" aria-haspopup="dialog" title="Move a fixed deck (M)">Move deck <kbd>M</kbd></button>
+                <button id="dismiss" aria-label="Close inspector"><svg><use href="#i-close"/></svg></button>
+            </div>
             <div id="diagnosis">
                 <small id="incoming"></small>
                 <div class="row">
@@ -61,6 +65,7 @@
                     </button>
                     <div id="heldDeck" hidden><b id="heldName"></b><span id="heldAt"></span></div>
                 </div>
+                <div id="deckChange" hidden><b id="shiftedName"></b><span id="offsets"></span></div>
                 <div id="timing" role="group" aria-label="Move jump press by one input" hidden>
                     <button id="earlier" aria-keyshortcuts="Q" title="Move jump one input earlier (Q)">Earlier <kbd>Q</kbd></button>
                     <button id="later" aria-keyshortcuts="E" title="Move jump one input later (E)">Later <kbd>E</kbd></button>
@@ -131,6 +136,36 @@
     <p>Your current run stays paused until the replay succeeds.</p>
     <button id="cancelLoad" autofocus>Cancel</button>
 </dialog>
+<dialog id="deckEditor" aria-labelledby="deckTitle" aria-describedby="deckHint">
+    <form id="deckForm">
+        <small id="deckAt"></small>
+        <h2 id="deckTitle">Move a fixed deck</h2>
+        <p id="deckHint">Enter offsets in whole centimetres. Y points up. The other objects stay in place.</p>
+        <div class="deckGrid">
+            <label for="deckId">Fixed deck</label><select id="deckId" autofocus></select>
+            <label for="deckX">X offset</label>
+            <div class="offset">
+                <input id="deckX" inputmode="numeric" autocomplete="off" aria-label="X offset in centimetres">
+                <button type="button" aria-label="Change X sign">±</button>
+            </div>
+            <label for="deckY">Y offset</label>
+            <div class="offset">
+                <input id="deckY" inputmode="numeric" autocomplete="off" aria-label="Y offset in centimetres">
+                <button type="button" aria-label="Change Y sign">±</button>
+            </div>
+            <label for="deckZ">Z offset</label>
+            <div class="offset">
+                <input id="deckZ" inputmode="numeric" autocomplete="off" aria-label="Z offset in centimetres">
+                <button type="button" aria-label="Change Z sign">±</button>
+            </div>
+        </div>
+        <p id="deckError" role="alert" hidden></p>
+        <div class="deckActions">
+            <button id="cancelDeck" type="button">Cancel</button>
+            <button id="tryDeck" type="submit" class="primary">Try move</button>
+        </div>
+    </form>
+</dialog>
 <dialog id="manual" aria-labelledby="guide">
     <div class="row"><h2 id="guide">Cross the freight yard</h2><button id="done" aria-label="Close guide"><svg><use href="#i-close"/></svg></button></div>
     <p>Bring all five gold cells to the gate. Run across the long gaps. Watch the two red vents and the moving decks.</p>
@@ -143,6 +178,8 @@
     <p>You can move a press once in a grace or deck trial. Keep or discard the trial before making another edit.</p>
     <h3>Hold a moving deck</h3>
     <p>Pause the demo at boundary 12. Open <b>Inspect</b> and choose <b>Hold deck 1</b> or press <b>H</b>. The lift stops before input 12. Step to 13 to compare the courier with the original. Changing grace keeps the hold. Discard the trial to undo both changes.</p>
+    <h3>Move a fixed deck</h3>
+    <p>Choose <b>Last support 32</b> in the demo. Press <b>M</b> or choose <b>Move deck</b> in the inspector. Try the suggested offsets for deck 2. Choose <b>First change</b> to see the landing at 50. <b>Discard</b> returns to 32.</p>
     <h3>Open a recording</h3>
     <p>Save your run first. Files open at the start. In a <b>.gtry</b> run or a <b>.gscn</b> scene, choose <b>Take control</b> to drive from the selected step. Course edits still apply as you reach them. <b>Discard</b> returns to that step. <b>Keep trial</b> replaces the original with your route and drops any edits you did not reach.</p>
     <p>Press <b>Esc</b> or tap <b>Cancel</b> during a long replay to keep your previous run.</p>

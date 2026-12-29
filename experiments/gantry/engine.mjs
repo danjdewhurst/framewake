@@ -40,6 +40,10 @@ export async function createCourse(bytes) {
         new Uint8Array(api.memory.buffer, ptr, data.length).set(data)
         return progress(start(id, ptr, data.length))
     }
+    function centimetres(value) {
+        // Conversion to controller units multiplies by 360 in a signed i32.
+        return Number.isInteger(value) && Math.abs(value) <= 5965232
+    }
     read()
     return {
         info, tiles,
@@ -77,6 +81,19 @@ export async function createCourse(bytes) {
             if (closed || !api.yard_trial_hold(id,ptr,2)) return null
             const [at,deck] = new Uint32Array(api.memory.buffer,ptr,2)
             return {at,deck}
+        },
+        fixedDecks() { return closed ? 0 : api.yard_fixed_decks(id) },
+        shiftDeck(at, deck, x, y, z) {
+            if (closed || !Number.isInteger(at) || at < 0 || at >= 36000 ||
+                !Number.isInteger(deck) || deck < 1 || deck > 23 ||
+                !centimetres(x) || !centimetres(y) || !centimetres(z) ||
+                (x === 0 && y === 0 && z === 0)) return 0
+            return progress(api.yard_shift_deck(id,at,deck,x,y,z))
+        },
+        trialDeck() {
+            if (closed || !api.yard_trial_deck(id,ptr,5)) return null
+            const [at,deck,x,y,z] = new Int32Array(api.memory.buffer,ptr,5)
+            return {at,deck,x,y,z}
         },
         pump(budget) {
             if (closed || !Number.isInteger(budget) || budget < 0 || budget > 36000) return 0

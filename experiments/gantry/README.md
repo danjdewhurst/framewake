@@ -10,7 +10,8 @@ This is an [isolated engine experiment](https://github.com/danjdewhurst/framewak
 It uses the [Blood controller](../controller3d/), the engine's fixed-interval
 history and a [generated scene](../gantryart/). The Linux and web players
 use the same Blood simulation, recording reader and geometry generator.
-Both players can [replay an edited course](#inspect-a-stopped-lift)
+Both players can [move the landing deck](#move-the-landing-deck),
+[replay an edited course](#inspect-a-stopped-lift)
 and [take control at a chosen step](#drive-the-courier).
 In the terminal you can
 [edit a recording and find the first difference](headless/README.md#edit-a-recording-and-compare-runs)
@@ -93,7 +94,7 @@ Each tick has one input. Both [the fall](samples/fall.gtry) and
 [the winning trial](samples/win.gtry) store the same 1,286 controls.
 The original demo contains a preplanned route beyond the fall. A live
 run ends at failure and cannot supply those later inputs. A grace edit
-reuses the controls and any deck hold in the trial. The first-change marker
+reuses the controls and any deck edit in the trial. The first-change marker
 compares simulation states, including counters, and can also identify a
 boundary reached on one side only. See [recording semantics](TAPE.md).
 
@@ -118,7 +119,7 @@ On Linux press **I** to show the inspector. Press **J** in either player.
 [Linux timing trial](samples/earlier-linux.png) ·
 [Try the same change in the terminal](headless/README.md#move-a-jump-press)
 
-You can move a press once in an existing grace or hold trial. The first
+You can move a press once in an existing grace or deck trial. The first
 change can then precede the jump. For example, a hold at 12 changes the
 courier at 13. Discard undoes the whole trial and returns to 12. Keep
 accepts all changes. Decide before making another edit.
@@ -173,7 +174,7 @@ The ghost ends at 92. The trial delivers all five cells at 1,286.
 
 The players can open, retry and save [scene recordings](SCENE.md#player-session)
 with removed bodies, stopped lifts or translated fixed decks. Use **Esc** or the web
-**Cancel** button to abandon a long load, hold or retry. The previous run
+**Cancel** button to abandon a long load or edit. The previous run
 stays paused. To drive a trial yourself, keep it first or open its saved file.
 Use **New run** to start on the standard course.
 
@@ -184,8 +185,32 @@ Use **New run** to start on the standard course.
 
 ## Move the landing deck
 
-Keep the three ticks of grace and all 1,286 recorded inputs. Change the
-course instead. Use the current source build and choose new file names.
+Keep all 1,286 inputs and three ticks of grace. Try a shorter gap.
+
+1. Load the demo. Choose **Last support 32** or press **L**. If the
+   inspector is closed, open **Inspect** with **I**.
+2. Choose **Move deck** or press **M**. Use deck 2 and the suggested
+   offsets of −150 cm in X, −50 cm in Y and 0 in Z. On a phone tap
+   **±** to change a sign. On Linux [use the keyboard](NATIVE.md#controls).
+3. Choose **Try move** or press **Enter** on Linux. **J** still shows
+   a rejected jump at 37. Choose **First change** or press **F** to
+   see where the courier first moves differently. At 50 the courier
+   lands on the green deck. Its upward normal appears in orange.
+4. **Discard** returns to 32. **Keep trial** makes the edited route
+   your working scene. **Save** writes the whole trial as GSCN, even
+   before you keep it. The cyan ghost follows the old route through 91.
+
+A move affects only the fixed deck you select. The cells, vents and
+exit stay in place. The move applies after any earlier edits for this
+input. A later recorded replacement still uses its own position.
+The player rejects a move that would place a solid inside the courier
+or prevent a later edit from running. The source stays paused.
+
+[Phone inspector](samples/deck-phone.png) · [Move a deck](samples/deck-form.png) ·
+[Linux form](samples/deck-linux.png) · [Compare the landing](samples/deck-trial.png)
+
+To make the same trial from a terminal, use the current source build
+and choose new file names.
 
 ```sh
 ./gantry-out/yardcli --record 3 > failed.gtry
@@ -193,10 +218,8 @@ course instead. Use the current source build and choose new file names.
 ./gantry-out/gantry --open catch.gscn
 ```
 
-On the web choose **Open** and select `catch.gscn`. Inspect boundary
-50. The courier lands on deck 2 even though the jump at 37 still
-fails. The deck is 1.5 m closer to the lift and 0.5 m lower. The
-first cell stays where it was. The courier can now finish the route.
+On the web choose **Open** and select `catch.gscn`. The new landing
+lets the courier collect every cell and reach the exit at 1,286.
 See [how to compare the two recordings](headless/README.md#move-a-landing-deck).
 
 [Before at 50](samples/landing-before.png) · [After at 50](samples/landing-after.png)

@@ -18,10 +18,10 @@ fn Pose.matches(p: Pose, s: Sim) -> bool {
     p.actor == s.actor && p.cells == s.cells && p.status == s.status
 }
 
-// Only a hold made in this trial gets an inspector label. An imported or
-// kept recipe can contain earlier holds that belong to the source.
+// Label only the edit made in this trial. Imported or kept recipes can
+// contain earlier edits that belong to the source. Store offsets in cm.
 @derive(Copy, Eq)
-enum SceneAction { Open, Retry, Hold(u32, u32) }
+enum SceneAction { Open, Retry, Hold(u32, u32), MoveDeck(u32, u32, controller3d.V3) }
 
 struct Playback {
     run: SceneRun
@@ -105,10 +105,7 @@ pub fn hold(id: u64, at: u32, deck: u32) -> i32 {
         if d.scenes[0].run.actor().tick != at.to_u64() { return 0 }
         d.scenes[0].run.hold_support(deck)
     }
-    let .Some(recipe) = candidate else { return 0 }
-    if !drawable(recipe) { return 0 }
-    let .Some(build) = SceneBuild.begin(move recipe, mut d.ids) else { return 0 }
-    d.queue(move build, .Hold(at, deck), .None)
+    d.queue_edit(move candidate, .Hold(at, deck))
 }
 
 @export("yard_trial_hold")
@@ -121,6 +118,47 @@ pub fn trial_hold(id: u64, mut out: [u32]) -> i32 {
     let .Hold(at, deck) = d.scenes[d.scenes.len()-1].action else { return 0 }
     out[0] = at
     out[1] = deck
+    1
+}
+
+priv fn Desk.queue_edit(mut d: Desk, move candidate: Option<Recipe>, action: SceneAction) -> i32 {
+    let .Some(recipe) = candidate else { return 0 }
+    if !drawable(recipe) { return 0 }
+    let .Some(build) = SceneBuild.begin(move recipe, mut d.ids) else { return 0 }
+    d.queue(move build, action, .None)
+}
+
+/// Bit n selects collision ID n. A deck can still reject an offset.
+@export("yard_fixed_decks")
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn fixed_decks(id: u64) -> u32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    d.fixed_mask()
+}
+
+@export("yard_shift_deck")
+pub fn shift_deck(id: u64, at: u32, deck: u32, x: i32, y: i32, z: i32) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    let cm = controller3d.V3 { x, y, z }
+    let candidate = d.deck_recipe(at, deck, cm)
+    d.queue_edit(move candidate, .MoveDeck(at, deck, cm))
+}
+
+@export("yard_trial_deck")
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn trial_deck(id: u64, mut out: [i32]) -> i32 {
+    if out.len() != 5 { return 0 }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    if !d.trial || d.scenes.len() == 0 { return 0 }
+    let .MoveDeck(at, deck, cm) = d.scenes[d.scenes.len()-1].action else { return 0 }
+    out[0] = at.to_i32()
+    out[1] = deck.to_i32()
+    out[2] = cm.x
+    out[3] = cm.y
+    out[4] = cm.z
     1
 }
 

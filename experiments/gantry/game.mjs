@@ -19,7 +19,7 @@ export async function startGantry(data) {
     let renderer = rendererFor()
     let live = false, wasLive = false, sample = true, wasSample = true
     let pending = null, inspector = false, lost = false, closed = false
-    let activeHold = null, activeJump = null
+    let activeHold = null, activeJump = null, activeDeck = null
     let pressedButton = null, pressedPointer = null, spaceButton = null
     const progress = $("progress")
     let noticeHandle, nextFrame, dirty = true, priorEnd = -1
@@ -75,6 +75,13 @@ export async function startGantry(data) {
         const support = !pending && !lost && !clock.running && !v[27] && course.movingSupport()
         $("hold").hidden = !support
         if (support) set("holdText","Hold deck "+support)
+        $("moveDeck").hidden = !!pending || lost || clock.running || !!v[27] || !course.fixedDecks()
+        $("deckChange").hidden = !activeDeck
+        if (activeDeck) {
+            const {deck,at,x,y,z} = activeDeck
+            set("shiftedName","Deck "+deck+" moved at "+at)
+            set("offsets","X "+x+"  Y "+y+"  Z "+z+" cm")
+        }
         $("heldDeck").hidden = !activeHold
         if (activeHold) {
             set("heldName",deck(activeHold.deck))
@@ -265,11 +272,12 @@ export async function startGantry(data) {
             live = op===Op.restart || op===Op.branch
             sample = op===Op.demo
         }
-        if (!v[27]) activeHold = activeJump = null
+        if (!v[27]) activeHold = activeJump = activeDeck = null
         if (op===Op.edit) {
             inspector = true
             activeHold = course.trialHold()
             activeJump = course.trialJump()
+            activeDeck = course.trialDeck()
         }
         if (op===Op.branch || op===Op.restart || op===Op.demo) {
             inspector = false
@@ -300,6 +308,54 @@ export async function startGantry(data) {
         if (!support) return inform("No moving deck can be held at this boundary.")
         begin("hold")
         prepare(() => course.hold(at,support))
+    }
+    const editor = $("deckEditor"), selector = $("deckId")
+    const axes = [$("deckX"),$("deckY"),$("deckZ")]
+    let deckAt
+    function moveDeck() {
+        if (pending || lost || manual.open || editor.open) return
+        if (clock.running) return inform("Pause to move a deck.")
+        if (v[27]) return editingLocked()
+        const mask = course.fixedDecks()
+        if (!mask) return inform("No fixed deck can be moved at this boundary.")
+        deckAt = v[0]
+        set("deckAt","Before input "+deckAt)
+        selector.replaceChildren()
+        for (let n=1;n<=23;n++) if (mask & (1<<n)) selector.add(new Option(deck(n),n))
+        const suggested = [-150,-50,0]
+        axes.forEach((field,i) => { field.value = suggested[i] })
+        $("deckError").hidden = true
+        editor.showModal()
+    }
+    // Numeric phone keyboards do not always provide a minus key.
+    $("deckForm").oninput = () => { $("deckError").hidden = true }
+    for (const field of axes) field.nextElementSibling.onclick = () => {
+        const value = field.value.trim()
+        field.value = value.startsWith("-") ? value.slice(1) : "-" + value.replace(/^\+/,"")
+        $("deckError").hidden = true
+        field.focus()
+        field.setSelectionRange(field.value.startsWith("-") ? 1 : 0,field.value.length)
+    }
+    $("cancelDeck").onclick = () => editor.close()
+    $("deckForm").onsubmit = event => {
+        event.preventDefault()
+        if (!editor.open || lost || pending) return
+        function invalid(field,message) {
+            set("deckError",message)
+            $("deckError").hidden = false
+            field.focus()
+            field.select()
+        }
+        for (const field of axes) {
+            if (!/^[+-]?\d{1,7}$/.test(field.value.trim()) || Math.abs(Number(field.value))>5965232)
+                return invalid(field,"Use whole centimetres from −5965232 to 5965232.")
+        }
+        const offset = axes.map(field => Number(field.value))
+        if (!offset.some(Boolean)) return invalid(axes[0],"Move the deck by at least 1 cm.")
+        const id = Number(selector.value)
+        editor.close()
+        begin("deck")
+        prepare(() => course.shiftDeck(deckAt,id,...offset))
     }
     function openInspector() {
         if (pending) return
@@ -359,6 +415,7 @@ export async function startGantry(data) {
         }
     }
     bindSelection("hold",holdDeck)
+    bindSelection("moveDeck",moveDeck)
     bindSelection("earlier",() => moveJump(1))
     bindSelection("later",() => moveJump(2))
     $("scan").onclick = $("dismiss").onclick = openInspector
@@ -435,7 +492,7 @@ export async function startGantry(data) {
             const done = status-2
             // Avoid flashing a dialog for short recordings.
             if (done>=1440 || progress.open) {
-                set("job",action==="jump" ? "Moving jump press" :
+                set("job",action==="deck" ? "Moving deck" : action==="jump" ? "Moving jump press" :
                     action==="hold" ? "Holding deck" : action==="retry" ? "Trying a new rule" : "Opening scene")
                 set("replayed",done+" controls replayed")
                 if (!progress.open) progress.showModal()
@@ -444,12 +501,13 @@ export async function startGantry(data) {
         }
         unlock()
         if (!status) {
-            inform(action==="jump" ? "Cannot move this press. Current run unchanged." :
+            inform(action==="deck" ? "Cannot move this deck. Current run unchanged." :
+                action==="jump" ? "Cannot move this press. Current run unchanged." :
                 action==="hold" ? "Cannot hold this deck. Current run unchanged." :
                 action==="retry" ? "Cannot apply this rule. Current run unchanged." :
                 "Invalid or unsupported recording. Current run unchanged.",true)
         } else if (action!=="open") {
-            if (action==="hold" || action==="jump") $("inspect").scrollTop = 0
+            if (action!=="retry") $("inspect").scrollTop = 0
             return applied(Op.edit,trial)
         } else {
             clock.stop()
@@ -553,7 +611,7 @@ export async function startGantry(data) {
         KeyP:toggle, KeyL:$("last").onclick, KeyJ:$("jump").onclick, KeyF:$("first").onclick,
         ArrowLeft:$("prev").onclick, ArrowRight:$("next").onclick, Home:()=>seek(0), End:()=>seek(v[24]),
         KeyI:openInspector, KeyC:$("branch").onclick, KeyG:$("demo").onclick, KeyR:$("fresh").onclick,
-        KeyK:$("keep").onclick, Backspace:$("discard").onclick, KeyH:holdDeck,
+        KeyK:$("keep").onclick, Backspace:$("discard").onclick, KeyH:holdDeck, KeyM:moveDeck,
         KeyQ:() => moveJump(1), KeyE:() => moveJump(2),
         BracketLeft:$("less").onclick, BracketRight:$("more").onclick,
     }
@@ -563,7 +621,7 @@ export async function startGantry(data) {
             cancel()
             return
         }
-        if (manual.open || pending || e.metaKey || e.altKey || e.ctrlKey || e.isComposing) return
+        if (manual.open || editor.open || pending || e.metaKey || e.altKey || e.ctrlKey || e.isComposing) return
         if (e.target===$("seek") && ["ArrowLeft","ArrowRight","Home","End"].includes(e.code)) return
         if (clock.recording && (e.code in directions || e.code==="Space")) {
             e.preventDefault()
@@ -593,6 +651,7 @@ export async function startGantry(data) {
     sky.addEventListener("webglcontextlost", event => {
         event.preventDefault()
         lost=true
+        if (editor.open) editor.close()
         cancel()
         pause()
         inform("The display was interrupted. Recording paused.",true)
