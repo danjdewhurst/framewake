@@ -82,7 +82,14 @@ pub fn Session.control(s: Session, index: u64) -> Option<Control> {
     .Some(Control { input: r.controls()[index], shift })
 }
 
-priv fn Session.writable(s: Session) -> bool {
+pub fn Session.events(s: Session) -> Events { s.selected().events() }
+
+pub fn Session.can_advance(s: Session) -> bool {
+    let r = s.selected()
+    r.current().tick() < r.end() && s.revision < std.u64.MAX
+}
+
+pub fn Session.writable(s: Session) -> bool {
     let r = s.selected()
     s.live && s.flights.len() == 1 && r.current().tick() == r.end() &&
         r.end() < LIMIT && r.current().status() == .Flying && s.revision < std.u64.MAX

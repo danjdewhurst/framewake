@@ -146,6 +146,52 @@ selection. An edit cannot replace a trial. Discard the trial first.
   Each can allocate a new flight. Both leave the original paused in place.
   `discard` restores that exact selection and its controls.
 
+## Drive a player from a clock
+
+Use `Player` to run a session at normal or quarter speed. Feed it elapsed
+nanoseconds up to each input change before sending that change. Call
+`elapse` again before drawing. The number of calls does not set the tick
+rate. For example, the following test rides the lift and starts moving.
+
+```blood
+test "ride the lift and step to the edge" {
+    let .Some(s) = skyhook.Session.live(3) else { assert false }
+    let p = skyhook.Player.new(move s)
+    let start = p.session().revision()
+    assert p.send(start, .Run)
+    assert p.elapse(4000000000) == (skyhook.Batch { ticks: 240 })
+    let top = p.session().revision()
+    assert p.send(top, .Steer(controller3d.Input { x: 1 }))
+    assert p.elapse(400000000) == (skyhook.Batch { ticks: 24 })
+    let rev = p.session().revision()
+    assert p.send(rev, .Pause)
+    let .Some(edge) = p.session().events().departure else { assert false }
+    assert edge.input == 261 && edge.platform == 11
+    assert p.send(rev, .Seek(edge.input+1))
+}
+```
+
+- `Run` starts recorded playback when there is a future. Playback stops
+  at the recorded end, even on a long frame. Send `Run` again to extend
+  a writable live recording. A trial can only replay its own controls.
+- `Steer` holds the X and Z axes until changed. Send `jump: true` on
+  a press. Multiple presses before one tick coalesce. Direction changes
+  keep the pending press. `Pause` clears all input and keeps partial time.
+  Send it on focus loss. `Slow(true)` gives quarter speed.
+- Pause before `Step`, `Seek`, `Retry`, `Shift` or `Discard`. A step
+  consumes one recorded input or applies the current live controls.
+  Each successful operation starts a fresh timing interval. A rejected
+  command leaves the player unchanged. The session revision tracks
+  changes to the recording or selection. It stays the same for controls
+  and time that do not move the session.
+- `Batch.ticks` counts completed steps. If a tick fails, the player stops
+  on the last committed boundary and sets `refused`. No later ticks run.
+- `events()` on a flight or session returns the first walk-off, press,
+  launch and pad contact across executed inputs. These indices do not
+  move with the cursor. They can lie ahead of it on a recorded flight.
+  Seek to the index to inspect the scene before that input. Add one
+  to see the resulting trace. A press need not cause a launch.
+
 ## Verify offline
 
 `bash experiments/skyhook/run.sh --check` needs Blood 0.0.25, Bash,
@@ -156,6 +202,7 @@ boundary across Linux and offline Chrome for the original, the extra
 grace tick and the five-centimetre lift shift. It covers the actor,
 incoming controller trace, game progress and all three boxes.
 Playback from spawn must match restoring every boundary backwards.
-Each selection is also checked against a separate session, including
-live control capture, playback of a trial and its return to the original.
+Each selection is checked against a separate player. The forward pass
+uses elapsed time. The reverse pass seeks to each boundary and tries the
+grace edit from the original miss. Both edits must restore the original.
 The comparison rows are temporary test data.

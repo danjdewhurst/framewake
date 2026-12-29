@@ -27,14 +27,8 @@ priv fn report(jump: u64, change: Change, at: u64) -> Option<str> {
     let a = original.end()
     let text = "Skyhook   jump input $jump   ${plan.len()} planned controls\n"
     text.push("Original (grace=3) ${outcome(original.current())} at $a.\n")
-    if !original.seek(mut ids, 0) { return .None }
-    while original.current().tick() < a {
-        if !original.advance() { return .None }
-        let row = original.current().trace()?
-        if row.walked_off {
-            text.push("Left platform ${row.support.id} on input ${original.current().tick()-1}.\n")
-            break
-        }
+    if original.events().departure is .Some(edge) {
+        text.push("Left platform ${edge.platform} on input ${edge.input}.\n")
     }
     let grace = match change { .Grace(n) => n, .ShiftLift(_, _) => 3 }
     let trial = match change {
@@ -58,7 +52,6 @@ priv fn report(jump: u64, change: Change, at: u64) -> Option<str> {
     let check = skyhook.Game.new(mut ids)?
     let changed = false
     let moved = false
-    let departure = ""
     let shifted = false
     for t in 0u64..std.num.min(a, b) {
         if !check.step(plan[t], 3) || !trial.advance() { return .None }
@@ -66,10 +59,6 @@ priv fn report(jump: u64, change: Change, at: u64) -> Option<str> {
             if !shifted && check.lift_bounds()? != trial.current().lift_bounds()? {
                 text.push("First lift change at ${t+1}. ")
                 shifted = true
-            }
-            let row = trial.current().trace()?
-            if departure.len() == 0 && row.walked_off {
-                departure = "Trial left platform ${row.support.id} on input $t.\n"
             }
         }
         if !changed && check.actor() != trial.current().actor() {
@@ -83,7 +72,9 @@ priv fn report(jump: u64, change: Change, at: u64) -> Option<str> {
     }
     if !changed { text.push("Actor states agree.") }
     text.push("\n")
-    text.push(departure)
+    if change is .ShiftLift(_, _) && trial.events().departure is .Some(edge) && edge.input < std.num.min(a, b) {
+        text.push("Trial left platform ${edge.platform} on input ${edge.input}.\n")
+    }
     if at <= a { text.push("Original  $saved") }
     else { text.push("Original has no boundary $at.\n") }
     if at <= b {

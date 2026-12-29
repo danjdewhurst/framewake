@@ -72,6 +72,11 @@ the source before running the original level tests again.
 ## Build on the game
 
 - Change the lift path, controls and docking rule in `game/game.blood`.
+- Use `game/player.blood` for timed playback and live input.
+  The `approach` function in `game/player_tests.blood` rides the lift,
+  presses jump once and turns towards the beacon. Its inputs come from
+  elapsed time and control changes. The test checks each input against
+  the route that jumps on input 264.
 - See `game/flight.blood` for the replay and checkpoint code. A retry
   uses the full plan, including inputs beyond the first fall.
 - See `game/edit_tests.blood` for an example of keeping both flights,
