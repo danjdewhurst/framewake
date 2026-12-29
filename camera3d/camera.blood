@@ -177,6 +177,7 @@ pub fn fit(target: Vec3, pose: Orbit, lens: Perspective, points: [Vec3], fill: f
        lens.lead.abs() >= fill || lens.rise.abs() >= fill { return .None }
     let basis = orbit_basis(target,pose,lens)?
     let distance = pose.distance
+    let furthest = std.f64.INFINITY
     for point in points {
         let offset = point.sub(basis.pivot)
         let x = required_depth(offset.dot(basis.right),basis.horizontal,lens.lead,fill)?
@@ -185,11 +186,30 @@ pub fn fit(target: Vec3, pose: Orbit, lens: Perspective, points: [Vec3], fill: f
         if !along.is_finite() { return .None }
         let depth = std.num.max(lens.near,std.num.max(x,y))
         distance = std.num.max(distance,depth-along)
+        furthest = std.num.min(furthest,lens.far-along)
     }
     if !distance.is_finite() { return .None }
+    if checked_fit(target,pose,lens,basis,distance,points,fill) is .Some(camera) {
+        return .Some(move camera)
+    }
+    // At a translated pivot, rounding the eye to world coordinates can
+    // consume a sliver of the near plane or the limiting side margin.
+    // Allow one outward correction, bounded by the remaining far plane.
+    if distance >= furthest { return .None }
+    let p = basis.pivot
+    let magnitude = std.num.max(std.num.max(p.x.abs(),p.y.abs()),std.num.max(p.z.abs(),distance))
+    let lateral = std.num.max(basis.horizontal/(fill-lens.lead.abs()),lens.scale/(fill-lens.rise.abs()))
+    let padding = std.num.min(distance*1.0e-8,magnitude*4.44e-16*std.num.max(1.0,lateral))
+    let farther = std.num.min(furthest,distance+padding)
+    if !farther.is_finite() || farther <= distance { return .None }
+    checked_fit(target,pose,lens,basis,farther,points,fill)
+}
+
+priv fn checked_fit(target: Vec3, pose: Orbit, lens: Perspective, basis: Basis, distance: f64,
+                    points: [Vec3], fill: f64) -> Option<Camera> {
     let camera = build(target,pose,lens,basis,distance)?
-    // Check the rounded eye and actual projection. A farther eye can only
-    // make a far-plane violation worse. NDC z alone loses depth at long range.
+    // Check the rounded eye and actual projection. NDC depth alone loses
+    // precision near a distant far plane.
     let tolerance = 1.0e-10
     for point in points {
         let depth = point.sub(camera.eye).dot(camera.forward)

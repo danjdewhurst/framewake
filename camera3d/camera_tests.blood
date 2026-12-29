@@ -302,3 +302,25 @@ test "fit supports tiny worlds and rejects a vanished focal product" {
     frame.scale = 1.0e-250
     assert fit(zero,pose,frame,[point],1.0e-250) is .None
 }
+
+test "a rounded world-space eye can retreat to clear the near plane" {
+    let target = vec(50000.0,0.0,0.0)
+    let front = vec(49999.0,0.0,0.0)
+    let pose = Orbit { yaw: 0.0, pitch: 0.0, distance: 0.5 }
+    let frame = Perspective { aspect: 1.0, scale: 1.0, near: 0.02, far: 17.0 }
+    let .Some(c) = fit(target,pose,frame,[front],1.0) else { assert false }
+    let .Some(v) = c.project(front) else { assert false }
+    assert c.eye().x < 49998.98 && close(c.eye().x,49998.98)
+    assert v.z >= -1.0 && v.z < -0.99999999
+    assert fit(target,pose,frame,[front,vec(50016.0,0.0,0.0)],1.0) is .None
+}
+
+test "retreat also handles a rounded side edge with a shifted lens" {
+    let target = vec(50000.0,0.0,0.0)
+    let point = vec(49999.0,0.0,0.02)
+    let pose = Orbit { yaw: 0.0, pitch: 0.0, distance: 0.5 }
+    let frame = Perspective { aspect: 1.0, scale: 1.0, near: 0.01, far: 17.0, lead: 0.2 }
+    let .Some(c) = fit(target,pose,frame,[target,point],0.8) else { assert false }
+    let .Some(v) = c.project(point) else { assert false }
+    assert v.x <= 0.8 && v.x > 0.79999999
+}

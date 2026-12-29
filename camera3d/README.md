@@ -43,14 +43,16 @@ let ends = [camera3d.vec(7.0, 5.0, 2.0), camera3d.vec(7.0, 5.0, 16.0)]
 let .Some(framed) = camera3d.fit(target, pose, lens, ends, 0.8) else { return }
 ```
 
-`fit` keeps the raised pivot, angles and lens. It uses the smallest distance
+`fit` keeps the raised pivot, angles and lens. It computes the smallest distance
 at least `pose.distance` that puts every supplied point between the clipping
 planes and inside ±`fill` on both NDC axes. Include all corners for objects
 with extent. Use `0 < fill <= 1` with both absolute lens shifts below `fill`.
 Empty input, invalid values, an impossible far plane or an unrepresentable
 fit return `.None`. A second pass checks the actual f64 projection with
 1e−10 relative tolerance on fill and clipping distances and 1e−10 absolute
-tolerance on NDC depth. Neither pass allocates or copies the point buffer.
+tolerance on NDC depth. If rounding the eye clips a point, the camera can
+retreat once by up to 1e−8 of the computed distance. It checks the entire
+set again, including the far plane. No pass allocates or copies the buffer.
 
 ## Draw geometry
 
