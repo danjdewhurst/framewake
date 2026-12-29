@@ -97,8 +97,10 @@ other threads and driver work separately when measured.
   independent upgrade or a clean install at the minimum library versions.
 - **G1, partial.** The [API inventory](../release/README.md#inspect-the-2d-public-api)
   checks all 290 public declarations, 34 implementations and five package
-  manifests from 0.38.0. The two additions are `Clock.advance_hz` and
-  `Replay.can_record`. The external consumer checks the five public
+  manifests from 0.38.0. The [additions](../release/compat/additions.txt)
+  cover `Clock.advance_hz`, `Replay.can_record` and the
+  [jump press query](movement.md#follow-a-jump-press).
+  The external consumer checks the five public
   constant values. The [command comparison](../release/README.md#compare-the-2d-command-line)
   checks 69 requests per generator, including generated entry points,
   binary output and exit codes. Rerun both against the release candidate.
@@ -136,6 +138,12 @@ other threads and driver work separately when measured.
   full gameplay state, an engine random stream used for test inputs and
   ordered events. Firefly uses serial movement. The large native world
   above covers parallel movement. Repeat both on the release candidate.
+- **G4, partial.** The [Windpost test](../windpost/game/explain_tests.blood)
+  follows the press at tick 51 on seed 42. The courier walks off on tick
+  46. The original loses grace at tick 50 and the press expires at tick 55.
+  With five grace ticks the same press launches and the courier lands at
+  boundary 69. Selection recovery, failed edits and unknown intervals
+  still need an end-to-end check.
 - [Movement](movement.md), [replay](replay.md) and the
   [game generator tests](../scaffold/test.py) cover parts of the contract.
   The [engine benchmark](../bench/main.blood) measures movement. It excludes

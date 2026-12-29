@@ -1,5 +1,10 @@
 namespace windpost
 
+/// The tape may continue past a fall. Only played presses have a result.
+pub fn Run.jump_attempt(r: Run, tick: u64) -> Option<framewake.JumpAttempt> {
+    framewake.jump_attempt(r.played(), tick, { i => r.poses[i].control })
+}
+
 /// Use the actual input consumed on this tick. Different button masks
 /// can produce the same motion, including a fresh press and a buffered jump.
 pub fn Run.explain(r: Run, tick: u64) -> Option<str> {

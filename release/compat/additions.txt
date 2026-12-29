@@ -1,0 +1,48 @@
+[fn] framewake.Clock.advance_hz
+pub fn Clock.advance_hz(mut clock: Clock, elapsed_ns: u64, hz: u16, limit: u64) -> u64
+[impl] framewake.Eq_for_JumpAttempt
+impl Eq for framewake.JumpAttempt
+[impl] framewake.Eq_for_JumpLanding
+impl Eq for framewake.JumpLanding
+[impl] framewake.Eq_for_JumpResolution
+impl Eq for framewake.JumpResolution
+[impl] framewake.Json_for_AttemptReport
+impl std.Json for framewake.AttemptReport
+[struct] framewake.JumpAttempt
+pub struct JumpAttempt
+namespace framewake;
+@derive(Eq)
+pub struct JumpAttempt {
+    pub tick: u64
+    pub played_ticks: u64
+    pub support: JumpSupport
+    pub walked_off_tick: Option<u64>
+    pub first_unsupported_tick: Option<u64>
+    pub resolution: JumpResolution
+}
+[fn] framewake.JumpAttempt.report
+pub fn JumpAttempt.report(a: JumpAttempt) -> str
+[enum] framewake.JumpLanding
+pub enum JumpLanding
+namespace framewake;
+/// An accepted jump can stay grounded under a low ceiling. Unknown means
+/// the available poses end in the air.
+@derive(Copy, Eq)
+pub enum JumpLanding { Unknown, StayedGrounded, Landed { boundary: u64 } }
+[enum] framewake.JumpResolution
+pub enum JumpResolution
+namespace framewake;
+/// Follow one press only. A later press takes priority over a queued one.
+@derive(Copy, Eq)
+pub enum JumpResolution {
+    Pending
+    Expired { tick: u64 }
+    Replaced { tick: u64 }
+    Accepted { tick: u64, source: JumpSource, landing: JumpLanding }
+}
+[fn] framewake.MovementRun.jump_attempt
+pub fn MovementRun.jump_attempt(r: MovementRun, tick: u64) -> Option<JumpAttempt>
+[fn] framewake.Replay.can_record
+pub fn Replay.can_record<I: Copy, S>(r: Replay<I, S>, tick: u64) -> bool
+[fn] framewake.jump_attempt
+pub fn jump_attempt(played: [Buttons], tick: u64, control: u64 -> Controller from { control }) -> Option<JumpAttempt>

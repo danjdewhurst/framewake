@@ -1,5 +1,33 @@
 namespace windpost
 
+test "inspect the same late press before and after a grace edit without losing the original" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let tape = demo()
+    let .Some(w) = Workshop.new(move map, tape) else { assert false; return }
+    let .Some(before) = route_bytes(w.original(), w.original_inputs()) else { assert false; return }
+    let .Some(miss) = w.original().jump_attempt(51) else { assert false; return }
+    assert miss == framewake.JumpAttempt {
+        tick: 51, played_ticks: 60, support: .Unsupported
+        walked_off_tick: .Some(46), first_unsupported_tick: .Some(50)
+        resolution: .Expired { tick: 55 }
+    }
+    assert w.original().jump_attempt(50) is .None && w.original().jump_attempt(131) is .None
+    assert w.retune(framewake.Movement { grace: 5, ..default_rules() })
+    let .Some(fixed) = w.trial().jump_attempt(51) else { assert false; return }
+    assert fixed.support == .Grace && fixed.walked_off_tick == .Some(46)
+    assert fixed.first_unsupported_tick is .None && fixed.played_ticks == 583
+    assert fixed.resolution == framewake.JumpResolution.Accepted {
+        tick: 51, source: .Press, landing: .Landed { boundary: 69 }
+    }
+    let .Some(next) = w.trial().jump_attempt(131) else { assert false; return }
+    assert next.walked_off_tick is .None && next.first_unsupported_tick is .None
+    assert next.resolution == framewake.JumpResolution.Accepted {
+        tick: 131, source: .Press, landing: .Landed { boundary: 152 }
+    }
+    assert w.original().jump_attempt(51) == .Some(miss)
+    assert route_bytes(w.original(), w.original_inputs()) == .Some(before)
+}
+
 test "explain follows the recorded walk-off, missed jump and grace repair" {
     let .Some(map) = generate(42) else { assert false; return }
     let tape = demo()
