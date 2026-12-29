@@ -136,11 +136,13 @@ cannot establish which rules executed.
   retained four points across an 11.7–11.8 cm gap. Limit these adapters
   to isolated decorative work. Never persist raw solver handles or
   exchange snapshots across bindings.
-- **Revise the build-time importer.** [Parcel deck](assets3d/README.md)
-  kept the landing at tick 27 through a visual replacement. Raising
-  the collision surface in a separate trial moved the landing to 23. Keep Blender and cgltf out of
-  players. Resolve the wheel metadata mismatch and test real projects
-  with the same graphics path before choosing a supported export profile.
+- **Keep conversion offline.** [The Blender importer](assets3d/README.md)
+  checks solid and textured decks without Blender. The optional 5.2.6
+  exporter reproduced all three parcel packs from 4.5.3. Changing a
+  visual kept the landing at 27. Raising the collision surface moved it
+  to 23. Keep Blender and cgltf out of players. Test independent projects
+  through the same graphics path as Gantry before choosing a supported
+  export profile.
 
 ## D · Budget and regression checks
 

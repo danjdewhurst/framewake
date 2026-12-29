@@ -5,26 +5,101 @@ from pathlib import Path
 import struct
 import sys
 import tempfile
+from unittest.mock import patch
 import zlib
 
 from convert import LIMIT, build, chunks, collision_axis, compose, convert, local, texture
-from host import WORDS, c, load, pack, render, replace
+from host import WORDS, c, load, main as host_main, pack, png, preview, render, replace
 
 
 if not __debug__:
     raise SystemExit("Verification requires assertions. Disable Python optimization.")
 
 
+def by_id(doc):
+    # Blender 4.5 and 5.2 emit different object orders for this project.
+    return {node["extras"]["fw_id"]: i for i, node in enumerate(doc["nodes"])}
+
+
+def draws_by_id(scene):
+    return {scene[i]: scene[i+1:i+14] for i in range(1035, 1035+14*scene[9], 14)}
+
+
+def check_beacon_export(out, beacon):
+    doc, binary = chunks((out/"beacon.glb").read_bytes())
+    assert not {"images", "textures", "samplers"}.intersection(doc)
+    for mesh in doc["meshes"]:
+        for primitive in mesh["primitives"]:
+            assert set(primitive["attributes"]) == {"POSITION", "NORMAL"}
+    assert convert(doc, binary) == bytes(beacon)
+    assert beacon[2:11] == [190, -126000, -20160, -90000, 126000, 0, 90000, 17, 11]
+    draws = draws_by_id(beacon)
+    assert draws[116][4::4] == [-14500,37800,-1500]
+    # Both guides and all four arrow arms share the same untextured mesh.
+    assert len({draws[i][0] for i in range(120, 126)}) == 1
+    assert draws[122][1:] == [5000,0,1992,10000, 0,400,0,200, -8660,0,1150,3800]
+    assert draws[123][1:] == [5000,0,-1992,10000, 0,400,0,200, 8660,0,1150,-3800]
+    for offset in {draw[0] for draw in draws.values()}:
+        assert beacon[offset+3] == 0
+        for vertex in range(beacon[offset]):
+            uv = offset+4+8*vertex+6
+            assert beacon[uv:uv+2] == [0, 0]
+
+
+def check_preview(out, pixels):
+    # Both invalid directories can normalize to the real library directory.
+    for name in ("missing-folder", "beacon.pack"):
+        with patch.object(c, "CDLL") as loader:
+            try:
+                load(out/name/"..")
+            except (ValueError, OSError):
+                pass
+            else:
+                raise AssertionError("preview accepted an invalid library directory")
+            loader.assert_not_called()
+    with tempfile.TemporaryDirectory() as temp:
+        source, target = Path(temp)/"quay.pack", Path(temp)/"quay.png"
+        data = (out/"beacon.pack").read_bytes()
+        source.write_bytes(data[:-4])
+        try:
+            preview(out, source, target)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("preview accepted a truncated pack")
+        assert not target.exists()
+        source.write_bytes(data)
+        with patch.object(c, "CDLL") as loader:
+            try:
+                host_main(["preview", "", str(source), str(target)])
+            except ValueError as error:
+                assert "nonempty build directory" in str(error)
+            else:
+                raise AssertionError("preview accepted an empty directory argument")
+            loader.assert_not_called()
+        preview(out, source, target)
+        assert target.read_bytes() == png(pixels)
+        for used in (target, source):
+            try:
+                preview(out, source, used)
+            except FileExistsError:
+                continue
+            raise AssertionError("preview should refuse an existing file")
+        assert source.read_bytes() == data and target.read_bytes() == png(pixels)
+
+
 def check_export(out, original, visual, trial):
     raw = (out/"original.glb").read_bytes()
     doc, binary = chunks(raw)
     assert convert(doc, binary) == bytes(original)
+    ids = by_id(doc)
+    pointer = doc["nodes"][ids[40]]["mesh"]
     assert original[2:11] == [90, -140400, -18000, -104400, 140400, 0, 104400, 7, 4]
     assert visual[:1133] == original[:1133] and bytes(visual) != bytes(original)
     assert trial[4] == -9000 and trial[7] == 9000
 
     # Blender (x,y,z) -> (x,z,-y). The pivot rotates both instances by 90 degrees.
-    draws = {original[i]: original[i+1:i+14] for i in range(1035, 1133, 14)}
+    draws = draws_by_id(original)
     assert list(draws) == [10, 21, 22, 31, 32, 33, 40]
     assert draws[10][1:] == [80000,0,0,0, 0,4000,0,-2000, 0,0,60000,0]
     assert draws[21][0] == draws[22][0]
@@ -53,12 +128,68 @@ def check_export(out, original, visual, trial):
             return
         raise AssertionError(f"unexpected acceptance by {fn.__name__}")
 
+    def drop_uv(scene, mesh):
+        # Remove the accessor too, so unused-accessor rejection cannot mask a missing UV.
+        index = scene["meshes"][mesh]["primitives"][0]["attributes"].pop("TEXCOORD_0")
+        scene["accessors"].pop(index)
+        for item in scene["meshes"]:
+            prim = item["primitives"][0]
+            if prim["indices"] > index:
+                prim["indices"] -= 1
+            for key, value in prim["attributes"].items():
+                if value > index:
+                    prim["attributes"][key] -= 1
+
+    def zero_uv(words, offset):
+        for vertex in range(words[offset]):
+            start = offset+4+8*vertex+6
+            words[start:start+2] = [0, 0]
+
+    tables = ("images", "textures", "samplers")
+    for key in tables:
+        partial = deepcopy(doc)
+        del partial[key]
+        reject(convert, partial, binary)
+    missing = deepcopy(doc)
+    drop_uv(missing, 0)
+    reject(convert, missing, binary)
+    mixed = deepcopy(doc)
+    drop_uv(mixed, pointer)
+    expected = type(original).from_buffer_copy(original)
+    zero_uv(expected, draws[40][0])
+    assert convert(mixed, binary) == bytes(expected)
+
+    solid = deepcopy(doc)
+    for key in tables:
+        del solid[key]
+    reject(convert, solid, binary)
+    del solid["materials"][0]["pbrMetallicRoughness"]
+    expected = type(original).from_buffer_copy(original)
+    expected[11:1035] = [0xffffff]*1024
+    deck = draws[10][0]
+    expected[deck+2:deck+4] = [0xffffff, 0]
+    assert convert(solid, binary) == bytes(expected)
+    for key in tables:
+        reject(convert, {**solid, key: doc[key]}, binary)
+    for pbr in (None, {"baseColorFactor": [1, 1, 1, .5]}):
+        bad = deepcopy(solid)
+        bad["materials"][0]["pbrMetallicRoughness"] = pbr
+        reject(convert, bad, binary)
+    bad_uv = bytearray(binary)
+    struct.pack_into("<f", bad_uv, doc["bufferViews"][2]["byteOffset"], 1.5)
+    reject(convert, solid, bad_uv)
+    for mesh in range(len(solid["meshes"])):
+        drop_uv(solid, mesh)
+    for offset in {draw[0] for draw in draws.values()}:
+        zero_uv(expected, offset)
+    assert convert(solid, binary) == bytes(expected)
+
     def nested(y):
         scene = deepcopy(doc)
         def rotation(degrees):
             angle = radians(degrees)/2
             return [0, 0, sin(angle), cos(angle)]
-        scene["nodes"][0].update(scale=[1, y, 2], children=[9])
+        scene["nodes"][ids[10]].update(scale=[1, y, 2], children=[9])
         scene["nodes"].extend([
             {"extras": {"fw_id": 91}, "rotation": rotation(45), "scale": [1, .01, 1], "children": [10]},
             {"extras": {"fw_id": 92}, "rotation": rotation(-44), "mesh": 0},
@@ -91,7 +222,7 @@ def check_export(out, original, visual, trial):
     convert(doc, triangle((1/8192, 0, 0), (0, 1/8192, 0)))
 
     box = deepcopy(doc)
-    box["nodes"][1].update(scale=[1/32]*3, translation=[0]*3)
+    box["nodes"][ids[90]].update(scale=[1/32]*3, translation=[0]*3)
     assert struct.unpack_from("<6i", convert(box, binary), 12) == (-563,)*3 + (563,)*3
     for sign in (1, -1):
         assert collision_axis(sign*nextafter(1/64, 0)) == sign*562
@@ -124,15 +255,15 @@ def check_export(out, original, visual, trial):
         lambda d: d["buffers"][0].update(byteLength=0),
         lambda d: d["accessors"][0].update(count=257),
         lambda d: d["accessors"][3].update(count=35),
-        lambda d: d["nodes"][0].update(mesh=-1),
-        lambda d: d["nodes"][0].update(children=[0]),
-        lambda d: d["nodes"][7].update(children=[3, 3]),
-        lambda d: d["nodes"][7].update(rotation=[0]*4),
-        lambda d: d["nodes"][0].update(scale=[1,0,1]),
-        lambda d: d["nodes"][0].update(translation=[float("nan"),0,0]),
-        lambda d: d["nodes"][1].update(mesh=4),
-        lambda d: d["nodes"][0]["extras"].update(fw_id=90),
-        lambda d: d["nodes"][0].pop("mesh"),
+        lambda d: d["nodes"][ids[10]].update(mesh=-1),
+        lambda d: d["nodes"][ids[10]].update(children=[ids[10]]),
+        lambda d: d["nodes"][ids[20]].update(children=[ids[21], ids[21]]),
+        lambda d: d["nodes"][ids[20]].update(rotation=[0]*4),
+        lambda d: d["nodes"][ids[10]].update(scale=[1,0,1]),
+        lambda d: d["nodes"][ids[10]].update(translation=[float("nan"),0,0]),
+        lambda d: d["nodes"][ids[90]].update(mesh=pointer),
+        lambda d: d["nodes"][ids[10]]["extras"].update(fw_id=90),
+        lambda d: d["nodes"][ids[10]].pop("mesh"),
         lambda d: d["meshes"][0].update(primitives=[]),
         lambda d: d["meshes"][0]["primitives"][0]["attributes"].pop("NORMAL"),
         lambda d: d["scenes"][0].update(nodes=[]),
@@ -154,12 +285,16 @@ def check_export(out, original, visual, trial):
 def identity_edits(out):
     doc, binary = chunks((out/"original.glb").read_bytes())
     changed, added, removed = (deepcopy(doc) for _ in range(3))
-    assert doc["nodes"][-1]["extras"]["fw_id"] == 40
-    changed["nodes"][-1]["extras"]["fw_id"] = 41
+    pointer = by_id(doc)[40]
+    changed["nodes"][pointer]["extras"]["fw_id"] = 41
     added["scenes"][0]["nodes"].append(len(added["nodes"]))
-    added["nodes"].append(changed["nodes"][-1])
-    removed["scenes"][0]["nodes"].remove(len(removed["nodes"])-1)
-    removed["nodes"].pop()
+    added["nodes"].append(changed["nodes"][pointer])
+    roots = removed["scenes"][0]["nodes"]
+    roots.remove(pointer)
+    removed["nodes"].pop(pointer)
+    # The pointer is an independent leaf. Repair all indices after its removal.
+    for refs in [roots] + [node["children"] for node in removed["nodes"] if "children" in node]:
+        refs[:] = [i-1 if i > pointer else i for i in refs]
     edits = {}
     for name, scene in (("changed", changed), ("added", added), ("removed", removed)):
         data = convert(scene, binary)
@@ -177,13 +312,17 @@ def rejected(lib, live, candidate, code, case):
     assert not lib.blood_last_trap_code() and bytes(live) == before, case
 
 
-def check_reimport(lib, original, visual, trial, edits):
+def check_reimport(lib, original, visual, trial, edits, beacon):
     original_bytes = bytes(original)
     live = (c.c_int32*WORDS)()
     live[-1] = 123
     rejected(lib, live, original, 13, "dirty tail with zero header")
     live[-1] = 0
     replace(lib, live, original)
+    rejected(lib, live, beacon, 5, "unrelated beacon scene")
+    beacon_live = (c.c_int32*WORDS)()
+    replace(lib, beacon_live, beacon)
+    beacon_image = render(lib, beacon_live)
     live[len(original):] = [123]*(WORDS-len(original))
     live[len(original)-1] = -1
     rejected(lib, live, visual, 13, "invalid live index")
@@ -202,13 +341,16 @@ def check_reimport(lib, original, visual, trial, edits):
         rejected(lib, live, bad, code, i)
     first = render(lib, live)
 
-    def rgb(x, y):
+    def rgb(image, x, y):
         start = (640*y+x)*4
-        return first[start:start+3].hex()
+        return image[start:start+3].hex()
 
-    assert rgb(187,106) == "b09cfa" and rgb(430,354) == "ec6351"
+    assert rgb(first,187,106) == "b09cfa" and rgb(first,430,354) == "ec6351"
+    assert rgb(beacon_image,240,60) == "dc462e"  # roof
+    assert rgb(beacon_image,240,80) == "a38d31"  # lamp
+    assert rgb(beacon_image,380,240) == "76f1df"  # arrow
 
-    def run(scene, landing, top, swap=False):
+    def run(scene, landing, top, *, support=90, swap=False):
         state = (c.c_int32*4)(0,36000,0,0)
         history = []
         for tick in range(1,601):
@@ -216,7 +358,7 @@ def check_reimport(lib, original, visual, trial, edits):
                 replace(lib, scene, visual)
                 assert first != render(lib, scene)
             assert lib.asset_step(scene, scene[1], state, 4)
-            expected = ([tick,36000-50*tick*(tick+1),-100*tick,0] if tick < landing else [tick,top,0,90])
+            expected = ([tick,36000-50*tick*(tick+1),-100*tick,0] if tick < landing else [tick,top,0,support])
             assert state[:] == expected, tick
             history.append(state[:])
         return history
@@ -234,13 +376,17 @@ def check_reimport(lib, original, visual, trial, edits):
     assert fresh[:len(trial)] == trial[:]
     approved = run(fresh, 23, 9000)
     assert approved != baseline
+    landed = run(beacon_live, 27, 0, support=190)
     assert bytes(original) == original_bytes and bytes(live) == before
-    return [baseline, revised, approved]
+    return [baseline, revised, approved, landed], beacon_image
 
 
 if __name__ == "__main__":
     out = Path(sys.argv[1])
     original, visual, trial = [pack(out/(name+".pack")) for name in ("original", "visual", "trial")]
     check_export(out, original, visual, trial)
-    check_reimport(load(out), original, visual, trial, identity_edits(out))
-    print("Reimport, hostile GLB/pack, texture landmarks and all 600 ticks passed")
+    beacon = pack(out/"beacon.pack")
+    check_beacon_export(out, beacon)
+    _, pixels = check_reimport(load(out), original, visual, trial, identity_edits(out), beacon)
+    check_preview(out, pixels)
+    print("Reimport, hostile GLB/pack, parcel and beacon landmarks and all 600 ticks passed")
