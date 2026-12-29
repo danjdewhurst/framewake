@@ -14,16 +14,20 @@ pub fn position(m: [i32], p: [i32]) -> [f64; 3] {
     [axis(m,p),axis(m[4..],p),axis(m[8..],p)]
 }
 
-pub fn normal(m: [i32], p: [i32]) -> [f64; 3] {
+priv fn components(m: [i32], p: [i32]) -> [f64; 4] {
     let n = p[3..6]
     let a = cofactor(m[4..],m[8..],n)
     let b = cofactor(m[8..],m,n)
     let c = cofactor(m,m[4..],n)
+    [a,b,c,(a*a+b*b+c*c).sqrt()]
+}
+
+pub fn normal(m: [i32], p: [i32]) -> [f64; 3] {
+    let n = components(m,p)
     // Normalization cancels the determinant's magnitude but mirrors need its sign.
     let det = cofactor(m[4..],m[8..],m)
-    let length = (a*a+b*b+c*c).sqrt()
-    let divisor = if det < 0.0 { -length } else { length }
-    [a/divisor,b/divisor,c/divisor]
+    let divisor = if det < 0.0 { -n[3] } else { n[3] }
+    [n[0]/divisor,n[1]/divisor,n[2]/divisor]
 }
 
 priv fn project(m: [i32], p: [i32]) -> Vertex {
@@ -31,10 +35,11 @@ priv fn project(m: [i32], p: [i32]) -> Vertex {
     let x = point[0]
     let y = point[1]
     let z = point[2]
-    let n = normal(m,p)
+    // Absolute Y cancels the mirror sign. Keep the original rounding order.
+    let n = components(m,p)
     Vertex { x: 320.0+51.0*x-23.0*z, y: 235.0+13.8*x-44.8*y+30.6*z,
              z: 18.4*x+33.6*y+40.8*z, u: p[6].to_f64()/10000.0, v: p[7].to_f64()/10000.0,
-             light: 0.64+0.36*n[1].abs() }
+             light: 0.64+0.36*n[1].abs()/n[3] }
 }
 
 priv fn cofactor(a: [i32], b: [i32], n: [i32]) -> f64 {

@@ -24,17 +24,39 @@ priv fn camera_data(mut out: [f32], camera: [f32], feet: V, time: f64, status: i
     let manual = camera[1].to_f64()
     let fall = std.num.min(1.0,std.num.max(0.0,(-feet.y-1.0)/4.7))
     let pitch = manual+fall*std.num.min(1.0,std.num.max(0.0,manual*3.0))*std.num.max(0.0,0.98-manual)
-    let distance = camera[2].to_f64()
     let aspect = camera[3].to_f64()
+    // Raise the pivot and leave room ahead of the courier.
+    let view = Orbit { yaw, pitch, aspect, distance: camera[2].to_f64(),
+                       scale: std.num.min(2.0,1.68*aspect), height: 0.95, lead: 0.12, rise: 0.34 }
+    view.write(mut out,feet,time,status)
+}
+
+@derive(Copy)
+pub struct Orbit {
+    yaw: f64
+    pitch: f64
+    distance: f64
+    aspect: f64
+    scale: f64
+    height: f64 = 0.0
+    lead: f64 = 0.0
+    rise: f64 = 0.0
+}
+
+// Write the projection and view uniforms for an eye-relative triangle stream.
+pub fn Orbit.write(view: Orbit, mut out: [f32], target: V, time: f64, status: i32) -> V {
+    let yaw = view.yaw
+    let pitch = view.pitch
+    let distance = view.distance
+    let aspect = view.aspect
+    let scale = view.scale
     let right = v(yaw.sin(),0.0,yaw.cos())
     let orbit = v(yaw.cos(),0.0,-yaw.sin())
     let vertical = v(0.0,1.0,0.0)
-    let eye = feet.add(vertical.mul(0.95+distance*pitch.sin())).sub(orbit.mul(distance*pitch.cos()))
-    // Shift the principal point to leave room ahead of the courier.
+    let eye = target.add(vertical.mul(view.height+distance*pitch.sin())).sub(orbit.mul(distance*pitch.cos()))
     let forward = orbit.mul(pitch.cos()).sub(vertical.mul(pitch.sin()))
-    let scale = std.num.min(2.0,1.68*aspect)
-    let x = right.mul(scale/aspect).sub(forward.mul(0.12))
-    let y = right.cross(forward).mul(scale).sub(forward.mul(0.34))
+    let x = right.mul(scale/aspect).sub(forward.mul(view.lead))
+    let y = right.cross(forward).mul(scale).sub(forward.mul(view.rise))
     let near = NEAR
     let far = 210.0
     let z = forward.mul((far+near)/(far-near))
@@ -44,7 +66,7 @@ priv fn camera_data(mut out: [f32], camera: [f32], feet: V, time: f64, status: i
     // Geometry already contains the eye translation. Keep the depth term.
     vector(mut out,12,v(0.0,0.0,-2.0*near*far/(far-near)),0.0)
     vector(mut out,16,eye,time)
-    vector(mut out,20,feet.sub(eye),status.to_f64())
+    vector(mut out,20,target.sub(eye),status.to_f64())
     vector(mut out,24,forward,scale)
     vector(mut out,28,right,aspect)
     eye
@@ -52,11 +74,15 @@ priv fn camera_data(mut out: [f32], camera: [f32], feet: V, time: f64, status: i
 
 @export("art_frame")
 pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i32 {
-    art_frame_at(state,tiles,camera,[0i32;3],mut out)
+    build_frame(state,tiles,camera,[0i32;3],mut out)
 }
 
 @export("art_frame_at")
 pub fn art_frame_at(state: [i32], tiles: [i32], camera: [f32], origin: [i32], mut out: [f32]) -> i32 {
+    build_frame(state,tiles,camera,origin,mut out)
+}
+
+priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], mut out: [f32]) -> i32 {
     if state.len() != 24 || tiles.len() != 207 || camera.len() != 4 || out.len() < WORDS ||
        origin.len() != 3 || !(camera[2] > 0.0 && camera[3] > 0.0) { return 0 }
     for a in camera { if !a.is_finite() { return 0 } }

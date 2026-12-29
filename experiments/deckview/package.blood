@@ -1,0 +1,6 @@
+Package {
+    name: "deckview"
+    deps: [Dep { name: "assets3d" }, Dep { name: "gantryart" }]
+    caps: []
+    ffi: Ffi { symbols: ["deck_*"] }
+}
