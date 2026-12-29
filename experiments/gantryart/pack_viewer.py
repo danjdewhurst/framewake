@@ -40,7 +40,7 @@ shaders = {name: f"#define {define}\n"+(folder/f"{name}.glsl").read_text()
            for name, folder in (("vert",vertex_dir),("frag",shader_dir))}
 if app == "bloodrush":
     lighting = here.parent/"material3d"
-    shaders["frag"] = "\n".join([(lighting/"steel.glsl").read_text(),
+    shaders["frag"] = "\n".join([(lighting/"tonemap.glsl").read_text(), (lighting/"steel.glsl").read_text(),
                                  (lighting/"shadow.glsl").read_text(), shaders["frag"]])
 samples = {key: (out/f"{name}.pack").read_bytes() for key,name in names.items()}
 
