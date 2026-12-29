@@ -395,32 +395,30 @@ export async function startGantry(data) {
         app.inert = false
         if (progress.open) progress.close()
     }
-    function cancel() {
-        if (!pending) return
+    function abandon(message, problem) {
         const started = pending.started
         unlock()
         update()
-        if (started) course.cancel()
-        inform("Cancelled. Current run unchanged.")
+        if (started) {
+            // Do not let a second exception prevent rendering or teardown.
+            try { course.cancel() }
+            catch { return inform("Replay interrupted. Save your run and reopen Gantry.",true) }
+        }
+        inform(message,problem)
+    }
+    function cancel() {
+        if (pending) abandon("Cancelled. Current run unchanged.")
     }
     function prepare(start) {
+        pending.started = true
         let status
         try { status = start() }
-        catch {
-            // An exception can occur before or after candidate creation.
-            // Release the controls even if the Wasm instance is unusable.
-            unlock()
-            update()
-            inform("Cannot prepare this recording.",true)
-            course.cancel()
-            return
-        }
+        catch { return abandon("Cannot prepare this recording.",true) }
         finish(status)
     }
     function finish(status) {
         const {retry,trial} = pending
         if (status>1) {
-            pending.started = true
             const done = status-2
             // Avoid flashing a dialog for short recordings.
             if (done>=1440 || progress.open) {
@@ -459,11 +457,7 @@ export async function startGantry(data) {
         let data
         try { data = await file.arrayBuffer() }
         catch {
-            if (pending===ticket) {
-                unlock()
-                update()
-                inform("Cannot read this recording. Current run unchanged.",true)
-            }
+            if (pending===ticket) abandon("Cannot read this recording. Current run unchanged.",true)
             return
         }
         if (pending===ticket) {
@@ -601,10 +595,12 @@ export async function startGantry(data) {
             }
             if (dirty) draw()
         } catch (e) {
-            cancel()
-            pause()
+            if (pending) abandon("Replay interrupted.",true)
+            else {
+                pause()
+                inform(e.message,true)
+            }
             dirty=false
-            inform(e.message,true)
         }
         nextFrame=requestAnimationFrame(frame)
     }

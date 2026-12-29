@@ -277,7 +277,26 @@ def scene_progress(browser):
     page.add_init_script("""
         let next
         window.requestAnimationFrame = callback => { next = callback; return 1 }
-        window.step = () => next(performance.now())
+        window.step = (delay=0) => {
+            const frame = next
+            next = null
+            frame(performance.now()+delay)
+        }
+        const instantiate = WebAssembly.instantiate
+        WebAssembly.instantiate = async (...args) => {
+            const built = await instantiate(...args)
+            const api = built.instance.exports
+            if (!api.yard_prepare) return built
+            const exports = {...api}
+            for (const name of ["yard_prepare","yard_retry","yard_pump","yard_cancel"]) {
+                exports[name] = (...args) => {
+                    const result = api[name](...args)
+                    if (window.faults?.[0] === name) throw Error(faults.shift())
+                    return result
+                }
+            }
+            return {instance:{exports}}
+        }
     """)
     page.goto(url)
     page.wait_for_selector("#app[data-ready=true]")
@@ -327,6 +346,24 @@ def scene_progress(browser):
     page.evaluate("() => { step(); step(); step() }")
     expect(q("#replayed")).to_have_text("1440 controls replayed")
     q("#cancelLoad").tap()
+    assert save(page) == long_run
+    # Interrupt a real candidate after setup, then after one update.
+    # Cancelling the last attempt also throws after it drops the candidate.
+    for fault in ("yard_prepare", "yard_retry", "yard_pump"):
+        page.evaluate("method => window.faults = method === 'yard_pump' ? [method,'yard_cancel'] : [method]", fault)
+        if fault == "yard_prepare":
+            upload(page, held)
+        else:
+            q("#more").tap()
+        if fault == "yard_pump":
+            page.evaluate("step()")
+        assert page.evaluate("faults.length") == 0
+        expect(q("#tick")).to_have_text("0")
+        assert not q("#app").evaluate("el => el.inert")
+        assert save(page) == long_run
+    q("#play").tap()
+    page.evaluate("step(100)")
+    assert int(q("#tick").inner_text()) > 0
     assert save(page) == long_run
     page.context.close()
     print("Scene progress, cancel by keyboard and touch, full import and retry rollback passed")
