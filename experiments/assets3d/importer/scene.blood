@@ -1,0 +1,94 @@
+namespace glb
+
+struct Draw {
+    id: i32
+    mesh: u64
+    words: [i32; 12]
+}
+
+struct Scene {
+    visited: [bool; 64] = [false; 64]
+    ids: Vec<i32> = []
+    draws: Vec<Draw> = []
+    support: i32 = 0
+    bounds: [i32; 6] = [0; 6]
+    triangles: u64 = 0
+}
+
+priv fn transform(parent: Transform, node: std.json.Value) -> Option<Transform> {
+    let t = [0.0f64; 3]
+    let s = [1.0f64; 3]
+    let r = [0.0f64, 0.0, 0.0, 1.0]
+    if node.get_view("translation") is .Some(v) {
+        if !vector(v, -32.0, 32.0, mut t) { return .None }
+    }
+    if node.get_view("scale") is .Some(v) {
+        if !vector(v, -32.0, 32.0, mut s) { return .None }
+    }
+    if node.get_view("rotation") is .Some(v) {
+        if !vector(v, -1.0, 1.0, mut r) { return .None }
+    }
+    compose(parent, t, s, r)
+}
+
+// Count every descendant once. Checking visited before descending also
+// bounds the recursion depth by the 64 distinct nodes in the document.
+priv fn walk(mut scene: Scene, nodes: std.json.Value, key: std.json.Value,
+             meshes: [Mesh], parent: Transform) -> Option<u64> {
+    let i = index(key, nodes.len())?
+    if scene.visited[i] { return .None }
+    scene.visited[i] = true
+    let node = nodes.at_view(i)?
+    if !only(node, ["name", "extras", "children", "mesh", "translation", "scale", "rotation"]) {
+        return .None
+    }
+    let extras = node.get_view("extras")?
+    if !only(extras, ["fw_id", "collision"]) { return .None }
+    let id = index(extras.get_view("fw_id")?, 2147483648)?.to_i32()
+    if id == 0 { return .None }
+    scene.ids.push(id)
+    let world = transform(parent, node)?
+    if extras.get_view("collision") is .Some(flag) {
+        if scene.support != 0 || !flag.as_bool()? { return .None }
+        let mesh = meshes[index(node.get_view("mesh")?, meshes.len())?]
+        scene.bounds = collision_box(world, mesh.positions, mesh.indices)?
+        scene.support = id
+    } else if node.get_view("mesh") is .Some(ref) {
+        let m = index(ref, meshes.len())?
+        scene.triangles += meshes[m].indices.len()/3
+        if scene.triangles > 256 { return .None }
+        scene.draws.push(Draw { id, mesh: m, words: world.words })
+    }
+
+    let count = 1u64
+    if node.get_view("children") is .Some(children) {
+        if !array(children, 0, 64) { return .None }
+        for j in 0u64..children.len() {
+            count += walk(mut scene, nodes, children.at_view(j)?, meshes, world)?
+        }
+    }
+    if count == 1 && node.get_view("mesh") is .None { return .None }
+    .Some(count)
+}
+
+priv fn by_id(a: Draw, b: Draw) -> std.Ordering { a.id.cmp(b.id) }
+
+fn read_scene(doc: std.json.Value, meshes: [Mesh]) -> Option<Scene> {
+    let root = single(doc, "scenes")?
+    let roots = root.get_view("nodes")?
+    let nodes = doc.get_view("nodes")?
+    if !only(root, ["name", "nodes"]) || index(doc.get_view("scene")?, 1)? != 0 ||
+       !array(roots, 1, 64) || !array(nodes, 2, 64) { return .None }
+    let scene = Scene {}
+    let count = 0u64
+    for i in 0u64..roots.len() {
+        count += walk(mut scene, nodes, roots.at_view(i)?, meshes, identity())?
+    }
+    if count != nodes.len() || scene.support == 0 || scene.draws.len() == 0 { return .None }
+    scene.ids.sort()
+    for i in 1u64..scene.ids.len() {
+        if scene.ids[i-1] == scene.ids[i] { return .None }
+    }
+    scene.draws.sort_by(by_id)
+    .Some(move scene)
+}
