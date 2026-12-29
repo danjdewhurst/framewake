@@ -16,10 +16,15 @@ def replace_word(data, offset, value):
     return seal(data[:offset] + pack("<I", value) + data[offset + 4:-4])
 
 
-def last_mask(data, source, end):
+def scene_bytes(source):
     if source.startswith(b"GTRY"):
         # The same controls with an empty edit list.
-        source = seal(b"GSCN" + source[4:24] + bytes(4) + source[24:-4])
+        return seal(b"GSCN" + source[4:24] + bytes(4) + source[24:-4])
+    return source
+
+
+def last_mask(data, source, end):
+    source = scene_bytes(source)
     assert unpack_from("<4sIII", data) == (b"GOBS", 1, len(source), end)
     offset = 16 + len(source)
     assert data[16:offset] == source and data == seal(data[:-4])
@@ -33,6 +38,13 @@ def last_mask(data, source, end):
     return pos, mask
 
 
+def corrupt_last_row(data, scene, end):
+    # Supply even the extra payload word. Only the out-of-range bit in the
+    # final mask is invalid, and the outer CRC still matches.
+    pos, mask = last_mask(data, scene, end)
+    return seal(data[:pos] + pack("<I", mask | (1 << 26)) + data[pos + 4:-4] + bytes(4))
+
+
 def check(directory, tmp):
     def run(*args, reject=False):
         inputs = {p: p.read_bytes() for p in args if isinstance(p, Path)}
@@ -40,7 +52,7 @@ def check(directory, tmp):
         for path, original in inputs.items():
             assert path.read_bytes() == original, path
         if reject:
-            assert result.returncode > 0 and not result.stdout, args
+            assert result.returncode > 0 and result.stderr and not result.stdout, args
         else:
             result.check_returncode()
         return result.stdout
@@ -52,6 +64,7 @@ def check(directory, tmp):
 
     compare = "--compare-observations"
     explain = "--explain-observations"
+    replay = "--replay-observations"
 
     def reject_pair(left, right):
         for command in (compare, explain):
@@ -65,6 +78,7 @@ def check(directory, tmp):
             assert data == run("--observe", source), source
             last_mask(data, source.read_bytes(), last)
             observed = save(source.stem + ".gobs", data)
+            assert run(replay, observed) == scene_bytes(source.read_bytes())
             for current in (source, other):
                 report = run("--compare", source, current)
                 output = run(compare, observed, current)
@@ -77,6 +91,10 @@ def check(directory, tmp):
 
     # A changed edit list is legal only when both sides run on this build.
     moved = save("moved.gscn", run("--edit", fall, "32", "shift-cm", "2", "-150", "-50", "0"))
+    controls = save("controls", bytes([1, 17, 1, 5, 0]))
+    driven = run("--drive", moved, "32", controls)
+    custom = save("custom.gobs", run("--observe", save("driven.gscn", driven)))
+    assert run(replay, custom) == driven
     reject_pair(tmp / "fall.gobs", moved)
     run("--explain", tmp / "fall.gobs", moved, reject=True)
     assert run("--explain", fall, moved) == run("--compare", fall, moved) + (
@@ -89,6 +107,7 @@ def check(directory, tmp):
     # inputs so that no incoming trace refers to a changed collider ID.
     recipe = save("spawn.gscn", seal(held.read_bytes()[:16] + pack("<III", 0, 3, 0)))
     data = run("--observe", recipe)
+    assert run(replay, save("spawn.gobs", data)) == recipe.read_bytes()
 
     def spawn_word(word, original, value):
         pos = 16 + len(recipe.read_bytes())
@@ -122,15 +141,14 @@ def check(directory, tmp):
 
     scene = delivered.read_bytes()
     data = (tmp / "delivered.gobs").read_bytes()
-    pos, mask = last_mask(data, scene, 1286)
-    # Supply even the extra payload word. Only the out-of-range bit in the
-    # final unpaired row is invalid, well past the paired end at 92.
-    bad_mask = seal(data[:pos] + pack("<I", mask | (1 << 26)) + data[pos + 4:-4] + bytes(4))
+    bad_mask = corrupt_last_row(data, scene, 1286)
     revision = replace_word(scene, 8, 2)
     bad_scene = save("revision.gscn", revision)
     run("--observe", bad_scene, reject=True)
     reject_pair(tmp / "held.gobs", bad_scene)
     rows = 16 + len(scene)
+    # Even with a valid outer checksum, the embedded recording needs its own CRC.
+    broken_scene = scene[:-1] + bytes([scene[-1] ^ 1])
     # The first written spawn word must differ from the initial zero.
     assert unpack_from("<I", data, rows)[0]
     for name, bad in {
@@ -138,12 +156,26 @@ def check(directory, tmp):
         "redundant": replace_word(data, rows + 4, 0),
         "version": replace_word(data, 4, 2),
         "revision": seal(data[:16] + revision + data[rows:-4]),
+        "inner-crc": seal(data[:16] + broken_scene + data[rows:-4]),
         "crc": data[:-1] + bytes([data[-1] ^ 1]),
         "truncated": data[:-1],
         "short-row": seal(data[:-8]),
         "trailing": seal(data[:-4] + bytes(4)),
     }.items():
-        reject_pair(save(name + ".gobs", bad), held)
+        invalid = save(name + ".gobs", bad)
+        reject_pair(invalid, held)
+        run(replay, invalid, reject=True)
+
+    # An old course may have had a deck which this build cannot remove.
+    # Keep the stored rows intact and reseal both levels of the recipe.
+    missing = replace_word(scene, 28 + 1286 + 8, 500)
+    run(replay, save("no-deck.gobs", seal(data[:16] + missing + data[rows:-4])), reject=True)
+    run(replay, fall, reject=True)
+    run(replay, str(tmp), reject=True)
+    oversized = tmp / "oversized.gobs"
+    with oversized.open("wb") as f:
+        f.truncate(89_495_305)  # EVIDENCE_LIMIT + 1
+    run(replay, str(oversized), reject=True)
 
 
 if __name__ == "__main__":

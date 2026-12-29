@@ -416,6 +416,13 @@ For each route the tests require that the revised Wasm build and the
 Linux terminal tool agree on the fields and values. Both deliveries
 still end at 1,286.
 
+The new tool recovers both routes from their captures. The checks compare
+the resulting scene bytes, including the unused controls on a custom lift
+run. A narrow vent between the two jump heights makes the new run stop
+one tick earlier in one case and 1,248 ticks later in another. A pending
+edit after the earlier stop must cause replay to fail. The ten-minute
+capture below must also reproduce its complete embedded scene.
+
 On 29 December 2026 the Blood 0.0.25 release builds ran on the shared
 Ryzen 7 3800X Ubuntu x86-64 VM with Chrome 159.0.8154.112. The ten-minute
 fixture replaces the lift 256 times using 512 edits. Both hosts wrote

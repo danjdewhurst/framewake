@@ -183,9 +183,23 @@ priv fn append_changes(mut out: str, first: gantry.ObservationChanges, left: str
     }
 }
 
-priv fn historical(left: str, right: str, explain: bool) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
-    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(left, gantry.EVIDENCE_LIMIT)
+priv fn read_observations(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, gantry.EVIDENCE_LIMIT)
         else { fail Problem { message: "expected a regular file of at most ${gantry.EVIDENCE_LIMIT} bytes" } }
+    move bytes
+}
+
+priv fn replay_observations(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let bytes = read_observations(path)?
+    let ids = gantry.SceneIds.new()
+    let .Some(run) = gantry.SceneRun.replay_observations(bytes, mut ids)
+        else { fail Problem { message: "invalid observations or scene cannot run on this build" } }
+    let .Some(data) = run.encode() else { fail Problem { message: "cannot save scene" } }
+    move data
+}
+
+priv fn historical(left: str, right: str, explain: bool) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let bytes = read_observations(left)?
     let ids = gantry.SceneIds.new()
     let current = load_scene(right, mut ids)?
     let .Some(detail) = current.explain_observations(bytes, mut ids)
@@ -339,6 +353,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         fail Problem { message: "expected --edit FILE BOUNDARY hold|remove ID or --edit FILE BOUNDARY shift-cm ID DX DY DZ" }
     }
     if args.len() == 2 && args[0] == "--observe" { return retain(args[1])? }
+    if args.len() == 2 && args[0] == "--replay-observations" { return replay_observations(args[1])? }
     if args.len() == 3 && (args[0] == "--compare-observations" || args[0] == "--explain-observations") {
         return historical(args[1], args[2], args[0] == "--explain-observations")?
     }
@@ -367,7 +382,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(report) = inspect(mut r, boundary) else { fail Problem { message: "cannot restore boundary" } }
         return std.bytes.of_str(report)
     }
-    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --drive RECORDING BOUNDARY CONTROLS.bin | --move-jump FILE SOURCE TARGET | --edit FILE BOUNDARY hold|remove ID | --edit FILE BOUNDARY shift-cm ID DX DY DZ | --compare LEFT RIGHT | --explain LEFT RIGHT | --observe FILE | --compare-observations GOBS FILE | --explain-observations GOBS FILE | --trace FILE FIRST LAST]" }
+    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --drive RECORDING BOUNDARY CONTROLS.bin | --move-jump FILE SOURCE TARGET | --edit FILE BOUNDARY hold|remove ID | --edit FILE BOUNDARY shift-cm ID DX DY DZ | --compare LEFT RIGHT | --explain LEFT RIGHT | --observe FILE | --replay-observations GOBS | --compare-observations GOBS FILE | --explain-observations GOBS FILE | --trace FILE FIRST LAST]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
