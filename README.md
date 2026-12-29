@@ -464,7 +464,7 @@ Two saved flights can have different controls but identical movement. Mote can f
 
 ## Contributing
 
-Read [the contributor guide](AGENTS.md) for design principles, verification and commit conventions. Use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), for example `fix(clock): retain pending ticks after a pause`.
+See the [contribution guide](CONTRIBUTING.md) for setup, checks and pull requests. [Report security issues privately](SECURITY.md).
 
 ## Licence
 
