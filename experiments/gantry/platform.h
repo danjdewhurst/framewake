@@ -30,7 +30,7 @@ enum { A=4, C=6, D, KEY_E=8, F=9, G, H, I=12, J, K, L, M, P=19, KEY_Q=20, R=21, 
        HOME=74, END=77, RIGHT=79, LEFT, DOWN, UP, KP_ENTER=88, LSHIFT=225, RSHIFT=229 };
 int SDL_Init(U);
 void SDL_StartTextInput(void);
-void SDL_StopTextInput(void);
+int SDL_IsTextInputActive(void);
 const char *SDL_GetError(void);
 int SDL_GL_SetAttribute(int,int);
 void *SDL_CreateWindow(const char *,int,int,int,int,U);

@@ -17,6 +17,7 @@ static int deck_probe(const char *prefix) {
     int size=yard_save(yard,0,original,sizeof original);
     CHECK(size>0 && press(P) && press(M) && playing && !form.mask && press(P));
     CHECK(send((Event){.key={.type=KEYDOWN,.scan=W}}) && held[W]);
+    CHECK(SDL_IsTextInputActive());
     CHECK(press(M) && form.mask && form.deck==2 && capture(prefix,"deck-form"));
     CHECK(send((Event){.mouse={.type=MOUSEDOWN,.button=1,.x=600,.y=300}}) && drag==ORBIT);
     CHECK(send((Event){.window={.type=WINDOW,.event=FOCUS_LOST}}) && !drag && !held[W]);
@@ -29,7 +30,7 @@ static int deck_probe(const char *prefix) {
     CHECK(press(ENTER) && form.error && !building && type_text("0") && press(TAB) && type_text("0"));
     CHECK(press(ENTER) && form.mask && form.error && !building && press(ESC) && !form.mask && !quit);
     const char *invalid[]={"1.5","1,5","1/2","1-2"," 4","1e2","0000000000000001","−150"};
-    CHECK(press(M) && press(TAB));
+    CHECK(SDL_IsTextInputActive() && press(M) && press(TAB));
     for (size_t i=0;i<sizeof invalid/sizeof *invalid;i++) {
         CHECK(type_text(invalid[i]) && press(ENTER));
         CHECK(form.mask && form.field==1 && form.error && !building);
@@ -43,7 +44,7 @@ static int deck_probe(const char *prefix) {
     CHECK(press(BACKSPACE) && type_text("0"));
     int32_t entered[3];
     CHECK(offsets(&form,entered) && !memcmp(entered,expected+2,sizeof entered));
-    CHECK(capture(prefix,"deck-small") && press(ENTER) && building==MOVING_DECK);
+    CHECK(capture(prefix,"deck-small") && press(ENTER) && building==MOVING_DECK && SDL_IsTextInputActive());
     CHECK(update() && completed==480 && press(M) && !form.mask && press(ESC));
     CHECK(!building && view() && !memcmp(before,v,sizeof before) && !memcmp(bodies,tiles,sizeof bodies));
     SDL_SetWindowSize(window,1280,720);

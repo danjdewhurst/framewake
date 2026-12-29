@@ -192,7 +192,6 @@ static int toggle(void) {
 
 static int form_key(int k) {
     if (k==ESC) {
-        SDL_StopTextInput();
         form.mask=0;
         drag=0;
     } else if (k==ENTER || k==KP_ENTER) {
@@ -203,7 +202,6 @@ static int form_key(int k) {
             form.error="DECK REFUSED / TRY NEW OFFSET";
             return 1;
         }
-        SDL_StopTextInput();
         form.mask=0;
         return replacement(MOVING_DECK,status);
     } else edit_field(&form,k);
@@ -256,7 +254,6 @@ static int key(int k) {
             form=deck_form(yard_fixed_decks(yard));
             if (!form.mask) tell("NO FIXED DECK AT THIS INPUT");
             else {
-                SDL_StartTextInput();
                 inspect=1;
                 drag=0;
                 notice=NULL;
@@ -829,7 +826,9 @@ int main(int argc, char **argv) {
         SDL_GL_SetAttribute(GL_BLUE_SIZE,8) || SDL_GL_SetAttribute(GL_DEPTH_SIZE,24)) goto end;
     window=SDL_CreateWindow("Framewake | Gantry",CENTERED,CENTERED,1280,720,flags);
     if (!window || !(context=SDL_GL_CreateContext(window))) goto end;
-    SDL_StopTextInput();
+    // A single SDL pump can queue M, Tab and a minus before dispatch
+    // opens the form. Only the form consumes the resulting text.
+    SDL_StartTextInput();
     SDL_SetWindowMinimumSize(window,920,560);
     fprintf(stderr,"GL renderer: %s\n",glGetString(RENDERER));
     if (!supported()) {
