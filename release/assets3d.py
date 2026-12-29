@@ -45,11 +45,12 @@ def assemble(target, files, epoch):
 
 
 def verify(output, files, epoch, root):
-    expected = {ARCHIVE, "SHA256SUMS"}
-    require({p.name for p in output.iterdir()} == expected, "Unexpected download set")
-    for name in expected:
+    downloads = {ARCHIVE, "SHA256SUMS"}
+    require({p.name for p in output.iterdir()} == downloads, "Unexpected download set")
+    for name in downloads:
         path = output / name
         require(not path.is_symlink() and path.is_file(), f"Expected a regular file for {name}")
+    require((output / ARCHIVE).stat().st_size < 1024*1024, "Unexpected download size")
     data = (output / ARCHIVE).read_bytes()
     manifest = f"{hashlib.sha256(data).hexdigest()}  {ARCHIVE}\n".encode()
     require((output / "SHA256SUMS").read_bytes() == manifest, "Checksum mismatch")
@@ -69,7 +70,8 @@ def verify(output, files, epoch, root):
                 directories.remove(item.name)
                 continue
             expected = remaining.pop(item.name, None)
-            require(expected is not None and item.isfile() and item.mode == 0o644,
+            require(expected is not None and item.type == tarfile.REGTYPE and
+                    item.size == len(expected) and item.mode == 0o644,
                     f"Unexpected archive member {item.name}")
             with archive.extractfile(item) as stream:
                 contents = stream.read()
@@ -92,8 +94,10 @@ def exercise(package):
     report = run("convert.py", "check", source)
     require(report == run("convert.py", "build", source, "light.pack"), "Different build report")
     pack = (package / "light.pack").read_bytes()
-    require(json.loads(report)["pack"] == {"bytes": 18156, "sha256": hashlib.sha256(pack).hexdigest()}
-            and len(pack) == 18156, "Wrong lighthouse pack")
+    info = json.loads(report)
+    require(info["pack"] == {"bytes": len(pack), "sha256": hashlib.sha256(pack).hexdigest()}
+            and len(pack) == 18156 and info["collision"]["id"] == 190
+            and info["collision"]["max"][1] == 0, "Wrong lighthouse pack")
     require(not run("convert.py", source, "legacy.pack") and
             (package / "legacy.pack").read_bytes() == pack, "Legacy invocation changed")
     print(run("test_convert.py").decode().strip())
@@ -113,13 +117,14 @@ def main():
     commit, timestamp = build.output(*git, "log", "-1", "--format=%H %ct").split()
     print(f"{args.command} {PACKAGE} from {commit}", flush=True)
     files = sources(commit)
+    epoch = int(timestamp)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp).absolute()
         if args.command == "build":
-            assemble(root, files, int(timestamp))
+            assemble(root, files, epoch)
             build.publish(output, root, (ARCHIVE,))
         else:
-            verify(output, files, int(timestamp), root)
+            verify(output, files, epoch, root)
 
 
 if __name__ == "__main__":
