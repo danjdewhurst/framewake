@@ -1,5 +1,9 @@
 # 3D experiments
 
+In [Blood Rush](bloodrush/README.md), fight a drone in a first-person
+arena. Rewind a death, take control and watch the original run again.
+The experimental player runs offline in a browser.
+
 Try [Gantry](gantry/README.md) to inspect a failed jump. Change one
 rule and replay the same controls, or [move the press by one tick](gantry/README.md#move-a-jump-press)
 with the same rule. The [architecture review](decision.md)

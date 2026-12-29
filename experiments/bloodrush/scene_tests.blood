@@ -1,0 +1,127 @@
+namespace bloodrush
+
+priv const SCENE_WORDS: u64 = 32+16384*geometry3d.STRIDE
+
+priv fn finite_frame(out: [f32], n: u64) {
+    assert n > 0 && n%6 == 0
+    for i in 0u64..32+n*geometry3d.STRIDE { assert out[i].is_finite() }
+}
+
+test "both passes require complete buffers and reuse storage" {
+    let g = spawn()
+    let out = Vec.filled(SCENE_WORDS,0.0f32)
+    for model in [false,true] {
+        for aspect in [0.249f64,6.01,std.f64.INFINITY] {
+            assert scene(g,aspect,model,mut out) is .None
+        }
+        assert scene(g,1.6,model,mut out[0..31]) is .None
+        let .Some(n) = scene(g,1.6,model,mut out) else { assert false; return }
+        let end = 32+n*geometry3d.STRIDE
+        let allocations = std.perf.heap_allocs()
+        let copies = std.perf.buffer_copies()
+        assert scene(g,1.6,model,mut out[0..end]) == .Some(n)
+        assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+        out[end-1] = 88.0
+        assert scene(g,1.6,model,mut out[0..end-1]) is .None && out[end-1] == 88.0
+    }
+}
+
+test "camera follows aim at the walls and directly above the drone" {
+    let g = spawn()
+    g.tick = 60
+    let out = Vec.filled(SCENE_WORDS,0.0f32)
+    for x in [-529200i32,72000,529200] {
+        g.actor.bounds.lo.x = x-10800
+        for turn in [0i32,16384,32768,49152,65535] {
+            g.turn = turn
+            for look in [-15000i32,0,15000] {
+                g.look = look
+                let dir = aim(turn,look)
+                let .Some(n) = scene(g,16.0/9.0,false,mut out) else { assert false; return }
+                finite_frame(out,n)
+                assert out[16] == eye(g.actor).x.to_f32() && out[17] == 1.6 && out[19] == 1.0
+                assert out[20] == 2.0 && out[21] == 1.6 && out[22] == 0.0 && out[23] == 1.0
+                assert out[24] == dir.x.to_f32() && out[25] == dir.y.to_f32() && out[26] == dir.z.to_f32()
+                assert out[27] == 1.42 && out[41] == 1.0
+                if look >= 0 { assert out[101] == 4.0 }
+                for d in [0.05f32,1.0,100.0] {
+                    let w = d*(out[3]*out[24]+out[7]*out[25]+out[11]*out[26])
+                    let z = d*(out[2]*out[24]+out[6]*out[25]+out[10]*out[26])+out[14]
+                    assert (w-d).abs() < 0.0001 && (z/w).abs() <= 1.00001
+                }
+            }
+        }
+    }
+}
+
+test "lock sight survives standing still, turning away and the last tick" {
+    let g = spawn()
+    let out = Vec.filled(SCENE_WORDS,0.0f32)
+    g.tick = g.bot.next-42
+    let .Some(n) = scene(g,0.25,false,mut out) else { assert false; return }
+    assert g.step(Command {})
+    assert scene(g,0.25,false,mut out) == .Some(n+24)
+    g.tick = g.bot.next
+    g.bot.lock.x = -15*M
+    for aspect in [0.25f64,6.0] {
+        for turn in [0i32,16384,32768] {
+            g.turn = turn
+            let .Some(count) = scene(g,aspect,false,mut out) else { assert false; return }
+            finite_frame(out,count)
+            for i in count-24..count {
+                let at = 32+i*geometry3d.STRIDE
+                assert out[at+9] == 2.0 && out[at+6] == 1.0 && out[at+7] < 0.03
+                let w = out[3]*out[at]+out[7]*out[at+1]+out[11]*out[at+2]
+                let x = out[0]*out[at]+out[4]*out[at+1]+out[8]*out[at+2]
+                let y = out[1]*out[at]+out[5]*out[at+1]+out[9]*out[at+2]
+                assert w > 0.05 && x.abs() < w && y.abs() < w
+            }
+        }
+    }
+    g.bot.hp = 0
+    let .Some(dead) = scene(g,0.25,false,mut out) else { assert false; return }
+    assert out[23] == 0.0
+    g.tick = 0
+    assert scene(g,0.25,false,mut out) == .Some(dead)
+}
+
+test "the title and each frame of a kill fit the scene buffer" {
+    let out = Vec.filled(SCENE_WORDS,0.0f32)
+    for aspect in [0.25f64,0.6,1.77,6.0] {
+        let .Some(n) = title_view(aspect,mut out) else { assert false; return }
+        finite_frame(out,n)
+    }
+    let g = spawn()
+    assert g.step(Command { buttons: 32, weapon: 2 })
+    for age in 0u64..REBUILD {
+        assert g.bot.hp == 0 && g.tick == age+1
+        let .Some(n) = scene(g,1.77,false,mut out) else { assert false; return }
+        finite_frame(out,n)
+        assert g.step(Command {})
+    }
+    assert g.bot.hp == 75
+}
+
+test "all three weapons stay in shot in portrait through recoil" {
+    let g = spawn()
+    let out = Vec.filled(SCENE_WORDS,0.0f32)
+    assert g.step(Command { buttons: 1, turn: 16384, look: -15000 })
+    for weapon in 0i32..3 {
+        g.weapon = weapon
+        for fired in [0i32,5] {
+            g.fired = fired
+            let .Some(n) = scene(g,0.25,true,mut out) else { assert false; return }
+            finite_frame(out,n)
+            assert out[16] == 0.0 && out[17] == 0.0 && out[18] == 0.0 && out[24] == 1.0
+            let visible = 0u64
+            for i in 0u64..n {
+                let at = 32+i*geometry3d.STRIDE
+                let w = out[at]
+                let x = out[0]*w+out[8]*out[at+2]
+                let y = out[1]*w+out[5]*out[at+1]
+                if w > 0.025 && x.abs() < w && y.abs() < w { visible += 1 }
+            }
+            assert visible > 100
+        }
+    }
+}

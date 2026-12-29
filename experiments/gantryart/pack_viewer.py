@@ -25,13 +25,19 @@ elif app == "skyview":
     prefix, define, start = "sky", "SKY_SCENE", "startSkyhook"
     names = {}
     scripts = ("player.mjs", "inspect.mjs")
+elif app == "bloodrush":
+    prefix, define, start = "rush", "RUSH_SCENE", "startRush"
+    names = {}
+    scripts = ("bridge.mjs", "controls.mjs", "play.mjs")
 else:
     raise SystemExit("unknown viewer")
 here = art.parent/app
 fonts = here.parents[1]/"site/public"
 compiler = Path(shutil.which("blood")).resolve().parent
-shader_dir = here if app == "skyview" else art
-shaders = {name: f"#define {define}\n"+(shader_dir/f"{name}.glsl").read_text() for name in ("vert","frag")}
+shader_dir = here if app in ("skyview", "bloodrush") else art
+vertex_dir = here.parent/"skyview" if app == "bloodrush" else shader_dir
+shaders = {name: f"#define {define}\n"+(folder/f"{name}.glsl").read_text()
+           for name, folder in (("vert",vertex_dir),("frag",shader_dir))}
 samples = {key: (out/f"{name}.pack").read_bytes() for key,name in names.items()}
 
 with (out/f"{prefix}_assets.h").open("x") as header:

@@ -32,6 +32,7 @@ export function createRenderer(canvas, vertexSource, fragmentSource) {
         const vp = gl.getUniformLocation(program, "uVP")
         const data = gl.getUniformLocation(program, "uData[0]")
         const backdrop = gl.getUniformLocation(program, "uBackdrop")
+        const viewmodel = gl.getUniformLocation(program, "uGun")
         const sampler = gl.getUniformLocation(program, "uDeck")
         if (!vp || !data) throw new Error("Missing camera uniforms")
         gl.bindVertexArray(vao)
@@ -68,7 +69,8 @@ export function createRenderer(canvas, vertexSource, fragmentSource) {
             }
         }
         function upload(rgba) { stageTexture(rgba)(true) }
-        function draw(buffer, vertexCount) {
+        function draw(buffer, vertexCount, foreground=false) {
+            if (foreground && !viewmodel) throw new Error("Missing foreground pass")
             if (!Number.isInteger(vertexCount) || vertexCount <= 0 || vertexCount > 65536 ||
                 vertexCount%3 || buffer.length < 32+10*vertexCount) throw new RangeError("Invalid gantry frame")
             gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight)
@@ -76,8 +78,10 @@ export function createRenderer(canvas, vertexSource, fragmentSource) {
             gl.disable(gl.CULL_FACE)
             gl.enable(gl.BLEND)
             gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA)
-            gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
+            // A first-person viewmodel has a separate camera and depth range.
+            gl.clear(foreground ? gl.DEPTH_BUFFER_BIT : gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
             gl.useProgram(program)
+            if (viewmodel) gl.uniform1i(viewmodel, foreground ? 1 : 0)
             gl.uniformMatrix4fv(vp, false, buffer, 0, 16)
             gl.uniform4fv(data, buffer, 16, 16)
             gl.bindVertexArray(vao)
