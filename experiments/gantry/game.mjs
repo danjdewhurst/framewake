@@ -51,7 +51,9 @@ export async function startGantry(data) {
     const deck = id => id ? "Deck " + id : "Air"
     const label = (result, end) => (result ? statuses[result] : "Ends") + " · " + end
     function jumpTargets() {
-        if (!inspector || live || pending || lost || manual.open || clock.running ||
+        // A paused recorder can seek into its own history. Only its
+        // appendable tail still owns the next live input.
+        if (!inspector || canDrive() || pending || lost || manual.open || clock.running ||
             v[61] || activeJump || !(v[31]&16)) return 0
         return course.jumpTargets()
     }
@@ -608,7 +610,10 @@ export async function startGantry(data) {
         if (!lost && !document.hidden) try {
             if (pending?.started) finish(course.pump(480))
             if (clock.advance(now)) {
-                if (!clock.running) clearInput()
+                if (!clock.running) {
+                    if (v[2] || v[0]===36000) live = false
+                    clearInput()
+                }
                 update()
             }
             if (dirty) draw()

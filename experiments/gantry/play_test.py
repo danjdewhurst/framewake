@@ -668,8 +668,36 @@ def delayed_input(browser):
     expect(page.locator("#notice")).to_contain_text("ends at 32")
     expect(page.locator("#first")).to_be_hidden()
     assert save(page)[24:-4] == fall[24:56]
+    page.keyboard.press("Backspace")
+    # Record the miss ourselves. Inspect both a completed fall and the
+    # earlier history of a run that can still resume at its live tail.
+    for start, duration, end in [(7500, 1600, 91), (9100, 700, 42)]:
+        page.evaluate("""([start, duration, paused]) => {
+            keyAt("KeyR",start)
+            keyAt("KeyW",start)
+            stepTo(start+600)
+            keyAt("Space",start+600)
+            for (let n=0;n<8;n++) stepTo(start+duration)
+            if (paused) keyAt("KeyP",start+duration)
+        }""", [start, duration, end == 42])
+        expect(page.locator("#tick")).to_have_text(str(end))
+        expect(page.locator("#mode")).to_have_text("Original" if end == 91 else "Live")
+        entered = save(page)
+        assert entered[24:-4] == fall[24:24+end]
+        page.keyboard.press("j")
+        expect(page.locator("#tick")).to_have_text("37")
+        expect(page.locator("#earlier")).to_be_visible()
+        page.keyboard.press("q")
+        expect(page.locator("#tick")).to_have_text("36")
+        expect(page.locator("#movedPress")).to_have_text("Press 36 → 35")
+        page.keyboard.press("Backspace")
+        expect(page.locator("#tick")).to_have_text("37")
+        assert save(page) == entered
+        page.keyboard.press("End")
+        action = "Replay" if end == 91 else "Resume live run"
+        expect(page.locator("#play")).to_have_attribute("aria-label", action)
     page.context.close()
-    print("Delayed starts, controls, pause during catch-up and unpaired branch ends passed")
+    print("Delayed input, catch-up, unpaired branches and timing edits on new recordings passed")
 
 
 def context_recovery(page):
