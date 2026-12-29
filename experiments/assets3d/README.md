@@ -258,33 +258,38 @@ their exact pixels. [Before](lighting-before.png) · [After](lighting-after.png)
 
 ### Offline import cost
 
-On 29 December 2026, a shared Ryzen 7 3800X Linux x86-64 VM and Python 3.14.4
-compared the converter before and after this change. One process
-alternated versions on one logical CPU. The table shows median ms per
-call over 12 batches of 20 after two warmup batches. Inputs were the
-same 5.2.6 GLBs. The old converter required a texture.
+On 29 December 2026 a shared Ryzen 7 3800X Linux x86-64 VM ran Python
+3.14.4 on one logical CPU. Each process measured nine batches of 20 calls
+after 20 warmup calls. The table shows median milliseconds per call.
+Each operation used the same 5.2.6 exports. The two parcel runs used
+the order baseline, candidate, candidate, baseline. The lighthouse and
+check command each had one run. The older converter required a texture.
 
 | Operation | Parcel before | Parcel now | Lighthouse now |
 | --- | ---: | ---: | ---: |
-| Convert resident GLB and compare pack bytes | 2.074 | 2.049 | 4.104 |
-| Read, convert, hash and compare the report | — | 1.851 | 3.865 |
-| Build from file through rename | 2.262 | 2.313 | 4.105 |
+| Convert resident GLB and compare bytes | 1.812–1.867 | 1.766–2.387 | 3.530 |
+| Read, convert, hash and compare report | — | 2.026 | 3.797 |
+| Build from file through rename | 1.972–2.003 | 2.226–2.695 | 3.909 |
 
-The build includes temporary file creation. It excludes process startup,
-JSON printing and physical disk flush. Each batch produced the reference
-pack. The host was shared. Parcel build batches ranged from 1.80 to
-2.96 ms before and 2.07 to 4.63 ms after. The slowest lighthouse conversion
-batch averaged 35.55 ms per call. Treat small differences as inconclusive. None of this conversion runs during a tick.
+The build includes temporary file creation, excludes process startup,
+JSON printing and physical disk flush, and checks the published pack
+after each batch. Both measured parcel builds were slower. They now
+check aliases, resolve the destination and generate both digests and
+the report. Peak resident memory for the whole parcel build process
+rose from 21.4–21.5 to 25.9 MiB. The new lighthouse build used 26.7 MiB.
+Conversion without a report loads no digest library. None of this runs
+during a tick. The timings vary with other work on this host.
 
-To time each operation on this build with the standard nine batches,
-run the following after the full test. For a baseline, put this harness
-in a scratch copy of the package at `cfccdbd` and use the same `$D/out`.
-That version supports only the `original` conversion and build rows.
+To repeat after `bash run.sh`, use [bench.py](bench.py). For the
+baseline, copy this harness into a scratch copy of the package at
+`cfccdbd` and use the same `$D/out`. That version supports only
+the `original` conversion and build rows in this table. Replace CPU 2
+with another allowed CPU if necessary.
 
 ```sh
 for mode in convert check build; do
-    python3 bench.py "$D/out" "$mode" original
-    python3 bench.py "$D/out" "$mode" beacon
+    taskset -c 2 python3 bench.py "$D/out" "$mode" original
+    taskset -c 2 python3 bench.py "$D/out" "$mode" beacon
 done
 ```
 

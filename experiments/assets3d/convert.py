@@ -1,5 +1,4 @@
 """Strict, build-only Blender GLB profile. No URI resolution or runtime dependencies."""
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -297,6 +296,9 @@ def convert(doc, binary):
 
 
 def describe(source, doc, packed):
+    # The GLB reader and the runtime probes do not need the digest library.
+    import hashlib
+
     def stamp(data):
         return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
 
@@ -332,6 +334,9 @@ def publish(target, candidate):
 def build(source, target=None):
     check(source.is_file(), "expected a regular GLB file")
     if target is not None:
+        # Python 3.11 can resolve "regular-file/.." even though the OS
+        # rejects it. Check the unmodified path before resolving links.
+        check(target.parent.is_dir(), "output parent must be an existing directory")
         # tempfile normalizes ".." lexically. Follow parent links first so
         # staging and publication use the same directory and filesystem.
         target = target.parent.resolve(strict=True) / target.name

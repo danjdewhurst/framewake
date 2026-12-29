@@ -70,6 +70,10 @@ def check(folder):
     run("build", source, folder, fails="regular output")
     run("build", source, folder/"missing"/"out.pack", fails="Cannot convert")
     other = fixtures/"visual.glb"
+    invalid = source/".."/target.name
+    run("build", other, invalid, fails="output parent")
+    run(other, invalid, fails="output parent")
+    assert target.read_bytes() == data
     for suffix in ("/", "/.", "/.."):
         run("check", str(source)+suffix, fails="file path")
         run("build", other, str(target)+suffix, fails="file path")

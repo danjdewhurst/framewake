@@ -55,6 +55,9 @@ with sync_playwright() as playwright:
         assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
         assert page.evaluate("document.documentElement.scrollHeight <= innerHeight")
         assert read_rgba(page, canvas=True) == expected[index%2], action
+        if action == "touch":
+            # Capture the resting button after Chrome's native tap highlight fades.
+            page.wait_for_function("t => performance.now()-t >= 500", arg=page.evaluate("performance.now()"))
         if index in (0, 3):
             page.screenshot(path=out / ("chrome.png" if index == 0 else "mobile.png"))
     fixtures = dict(original=original, visual=visual, trial=trial, beacon=beacon, **edits)
