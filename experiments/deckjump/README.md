@@ -18,8 +18,9 @@ It already contains `original.gscn` and `trial.gscn`.
 From the repository root on Linux x86-64, use Bash, Blood 0.0.25, its
 native compiler and linker, and GNU coreutils. Choose a new output
 directory. The [Blood importer](../assets3d/README.md) builds all four
-packs and verifies their digests offline. The headless build needs no
-display, Blender or Python.
+packs and verifies their digests offline. Allow local executables under
+`~/.cache`, where the build runs the importer. The headless build needs
+no display, Blender or Python.
 
 ```bash
 bash experiments/deckjump/build.sh --headless ./jump-out

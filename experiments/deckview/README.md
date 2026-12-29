@@ -12,7 +12,8 @@ Blender installation is needed.
 
 Build on Linux x86-64 with Blood 0.0.25 and its notices, Clang, a C11
 compiler named `cc`, `wasm-ld`, Python 3.11+, GNU coreutils, SDL2 2.0.5+
-and the OpenGL runtime. Use a new directory in an existing parent. From
+and the OpenGL runtime. The build runs the importer under `~/.cache`.
+Use a new directory in an existing parent. From
 the repository root, run
 
 ```sh
