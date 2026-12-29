@@ -6,24 +6,22 @@ pub fn SceneRun.from_recording(bytes: [u8], mut ids: SceneIds) -> Option<SceneRu
     if bytes.len() < 4 { return .None }
     if std.bytes.cmp(bytes[..4], b"GSCN") == .Equal { return SceneRun.decode(bytes, mut ids) }
     let source = Run.decode(bytes)?
-    let controls: Vec<u8> = Vec.with_capacity(source.length())
-    for bits in source.history.inputs() { controls.push(bits) }
-    let scene = Recipe { grace: source.grace(), controls: move controls, edits: Vec.with_capacity(0) }
-    SceneRun.play(move scene, mut ids)
+    SceneRun.play(source.unedited(0), mut ids)
 }
 
-/// Keep inputs, existing edits and history through the cursor. At this
-/// input, append the batch after any edits already scheduled. Spawned
-/// bodies from this input onward get independent births in the trial.
-pub fn SceneRun.edit(r: SceneRun, changes: [Change], mut ids: SceneIds) -> Option<SceneRun> {
+priv fn Run.unedited(source: Run, capacity: u64) -> Recipe {
+    let controls: Vec<u8> = Vec.with_capacity(source.length())
+    for bits in source.history.inputs() { controls.push(bits) }
+    Recipe { grace: source.grace(), controls: move controls, edits: Vec.with_capacity(capacity) }
+}
+
+priv fn SceneRun.with_changes(r: SceneRun, changes: [Change]) -> Option<Recipe> {
     let at = r.live.sim.tick
     if at >= r.end || changes.len() == 0 ||
         changes.len() > EDIT_LIMIT-r.recipe.edits.len() { return .None }
-    let position = 0u64
     let edits: Vec<Edit> = Vec.with_capacity(changes.len()+r.recipe.edits.len())
     for edit in r.recipe.edits.view_of() {
         if edit.at.to_u64() > at { break }
-        if edit.at.to_u64() < at { position += 1 }
         edits.push(edit.clone())
     }
     let suffix = edits.len()
@@ -31,11 +29,19 @@ pub fn SceneRun.edit(r: SceneRun, changes: [Change], mut ids: SceneIds) -> Optio
     for i in suffix..r.recipe.edits.len() {
         edits.push(r.recipe.edits[i].clone())
     }
-    let recipe = Recipe { grace: r.grace(), controls: r.recipe.controls.clone(), edits: move edits }
+    .Some(Recipe { grace: r.grace(), controls: r.recipe.controls.clone(), edits: move edits })
+}
+
+/// Keep inputs, existing edits and history through the cursor. At this
+/// input, append the batch after any edits already scheduled. Spawned
+/// bodies from this input onward get independent births in the trial.
+pub fn SceneRun.edit(r: SceneRun, changes: [Change], mut ids: SceneIds) -> Option<SceneRun> {
+    let at = r.live.sim.tick
+    let recipe = r.with_changes(changes)?
     if !recipe.valid() { return .None }
     let live = r.live.fork(ids.issue()?)?
     let births: Vec<Option<scene3d.Birth>> = Vec.with_capacity(recipe.edits.len())
-    for i in 0u64..position { births.push(r.births[i]) }
+    for i in 0u64..r.next_edit { births.push(r.births[i]) }
     let marks: Vec<Mark> = Vec.with_capacity(1+r.length()/framewake.REPLAY_INTERVAL)
     for i in 0u64..1+at/framewake.REPLAY_INTERVAL { marks.push(r.marks[i].clone()) }
     let build = resume_scene(move recipe, move live, move marks, move births, mut ids)?
@@ -53,9 +59,69 @@ pub fn SceneRun.hold(r: SceneRun, id: u32, mut ids: SceneIds) -> Option<SceneRun
             .Spawn(tile) => { if tile.body.id == id { pending = .Some(tile) } }
         }
     }
-    let tile = pending?
+    r.edit(hold_changes(pending?)?, mut ids)
+}
+
+priv fn hold_changes(deck_tile: Tile) -> Option<[Change; 2]> {
+    let tile = deck_tile
     if tile.body.trigger || (tile.body.delta == controller3d.V3 {}) { return .None }
     tile.kind = 0
     tile.body.delta = controller3d.V3 {}
-    r.edit([Change.Remove(id), Change.Spawn(tile)], mut ids)
+    .Some([Change.Remove(tile.body.id), Change.Spawn(tile)])
+}
+
+// The incoming trace describes the previous input. Inspect the bodies at
+// this boundary, including any motion caused by that input.
+priv fn moving_deck(sim: Sim, tiles: [Tile]) -> Option<Tile> {
+    let floor = support_in(sim, tiles)?
+    if (floor.delta == controller3d.V3 {}) { return .None }
+    for tile in tiles {
+        if tile.body.id == floor.id { return .Some(tile) }
+    }
+    .None
+}
+
+priv fn Run.support_deck(r: Run) -> Option<Tile> {
+    let at = r.current.sim.tick
+    if at >= r.end() { return .None }
+    moving_deck(r.current.sim, course(at))
+}
+
+priv fn SceneRun.support_deck(r: SceneRun) -> Option<Tile> {
+    let at = r.live.sim.tick
+    if at >= r.end || r.recipe.edits.len() > EDIT_LIMIT-2 { return .None }
+    let layout = [vacant().tile; 32]
+    let count = r.live.layout(mut layout)?
+    let tile = moving_deck(r.live.sim, layout[..count])?
+    // The selection refers to the visible body. A replacement with the
+    // same collision ID would make the hold target a different body.
+    for i in r.next_edit..r.recipe.edits.len() {
+        let edit = r.recipe.edits[i]
+        if edit.at.to_u64() != at { break }
+        let target = match edit.change {
+            .Remove(id) => id,
+            .Spawn(spawned) => spawned.body.id
+        }
+        if target == tile.body.id { return .None }
+    }
+    .Some(tile)
+}
+
+fn Run.moving_support(r: Run) -> Option<u32> { .Some(r.support_deck()?.body.id) }
+fn SceneRun.moving_support(r: SceneRun) -> Option<u32> { .Some(r.support_deck()?.body.id) }
+
+fn Run.hold_support(r: Run, id: u32) -> Option<Recipe> {
+    let tile = r.support_deck()?
+    if tile.body.id != id { return .None }
+    let recipe = r.unedited(2)
+    for change in hold_changes(tile)? {
+        recipe.edits.push(Edit { at: r.current.sim.tick.to_u32(), change })
+    }
+    .Some(move recipe)
+}
+
+fn SceneRun.hold_support(r: SceneRun, id: u32) -> Option<Recipe> {
+    let tile = r.support_deck()?
+    if tile.body.id != id { return .None }
+    r.with_changes(hold_changes(tile)?)
 }

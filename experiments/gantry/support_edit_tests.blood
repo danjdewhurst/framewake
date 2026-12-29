@@ -1,0 +1,122 @@
+namespace gantry
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_selection(source: Run, scene: SceneRun, expected: Option<u32>) {
+    assert source.moving_support() == expected && scene.moving_support() == expected
+}
+
+test "support selection inspects this boundary and keeps the controls after a fall" {
+    let ids = SceneIds.new()
+    let .Some(source) = Run.example(3) else { assert false }
+    let saved = source.encode()
+    let .Some(scene) = SceneRun.from_recording(saved, mut ids) else { assert false }
+    assert source.end() == 91 && source.length() == DEMO_TICKS
+    check_selection(source, scene, .None)
+    for at in [0u64, 32, 33, 12] {
+        assert source.seek(at) && scene.seek(at, mut ids)
+        if at == 33 {
+            check_selection(source, scene, .None)
+            assert source.hold_support(1) is .None && scene.hold_support(1) is .None
+        } else { check_selection(source, scene, .Some(1)) }
+    }
+    assert source.hold_support(4) is .None && scene.hold_support(4) is .None
+    let .Some(a) = source.hold_support(1) else { assert false }
+    let .Some(b) = scene.hold_support(1) else { assert false }
+    let .Some(expected) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(bytes) = expected.encode() else { assert false }
+    assert a.encode() == .Some(bytes.clone()) && b.encode() == .Some(bytes)
+    assert source.actor().tick == 12 && scene.actor() == source.actor()
+    assert source.encode() == saved && scene.trace() == source.trace()
+}
+
+test "support selection follows a spawned deck and inserts after unrelated edits" {
+    let ids = SceneIds.new()
+    let lift = deck(77, -32, 20, -22, 22, 0)
+    lift.body.delta.z = 50
+    lift.body.filter.layer = 4
+    // Both lower IDs touch the actor, but neither can carry it.
+    let trigger = deck(30, -32, 20, -22, 22, 0)
+    trigger.kind = 2
+    trigger.body.trigger = true
+    trigger.body.delta.x = 100
+    let filtered = deck(31, -32, 20, -22, 22, 0)
+    filtered.body.filter.mask = 0
+    filtered.body.delta.x = 100
+    let controls: Vec<u8> = [0u8, 0, 0, 0]
+    let edits: Vec<Edit> = [
+        Edit { at: 0, change: .Remove(1) },
+        Edit { at: 0, change: .Spawn(trigger) },
+        Edit { at: 0, change: .Spawn(filtered) },
+        Edit { at: 0, change: .Spawn(lift) },
+        Edit { at: 1, change: .Remove(2) },
+        Edit { at: 2, change: .Remove(3) }
+    ]
+    let recipe = Recipe { grace: 7, controls: move controls, edits: move edits }
+    let .Some(scene) = SceneRun.play(move recipe, mut ids) else { assert false }
+    assert scene.moving_support() is .None && scene.hold_support(77) is .None
+    assert scene.seek(1, mut ids) && scene.moving_support() == .Some(77)
+    let saved = scene.encode()
+    let handle = scene.live.find(77)
+    let .Some(current) = scene.tile(77) else { assert false }
+    assert current.body.bounds.lo.z == lift.body.bounds.lo.z+50
+    assert scene.hold_support(1) is .None && scene.hold_support(30) is .None
+    let .Some(candidate) = scene.hold_support(77) else { assert false }
+    let .Some(cli) = scene.hold(77, mut ids) else { assert false }
+    assert candidate.encode() == cli.encode() && candidate.grace == 7
+    assert candidate.edits[4] == scene.recipe.edits[4] && candidate.edits[7] == scene.recipe.edits[5]
+    assert candidate.edits[5].change == .Remove(77)
+    current.body.delta.z = 0
+    assert candidate.edits[6].change == .Spawn(current)
+    assert cli.seek(2, mut ids) && cli.tile(77) == .Some(current)
+    assert cli.moving_support() is .None && cli.hold_support(77) is .None
+    assert scene.actor().tick == 1 && scene.live.find(77) == handle && scene.encode() == saved
+}
+
+test "support selection rejects a pending removal or replacement while CLI holds in order" {
+    let ids = SceneIds.new()
+    for replace in [false, true] {
+        let controls: Vec<u8> = [0u8, 0]
+        let edits: Vec<Edit> = [Edit { at: 0, change: .Remove(1) }]
+        let lift = course(0)[0]
+        lift.body.delta.y = -20
+        lift.body.filter.layer = 4
+        if replace { edits.push(Edit { at: 0, change: .Spawn(lift) }) }
+        let recipe = Recipe { grace: 3, controls: move controls, edits: move edits }
+        let .Some(scene) = SceneRun.play(move recipe, mut ids) else { assert false }
+        assert scene.seek(0, mut ids) && scene.moving_support() is .None
+        assert scene.hold_support(1) is .None
+        if replace {
+            let .Some(cli) = scene.hold(1, mut ids) else { assert false }
+            assert cli.recipe.edits.len() == 4 && cli.seek(1, mut ids)
+            let .Some(held) = cli.tile(1) else { assert false }
+            assert held.body.delta.y == 0 && held.body.filter.layer == 4
+        } else { assert scene.hold(1, mut ids) is .None }
+        assert scene.actor().tick == 0 && scene.tile(1) == .Some(course(0)[0])
+    }
+}
+
+test "support selection needs a next input and two available edits" {
+    let ids = SceneIds.new()
+    let .Some(source) = Run.new(4) else { assert false }
+    assert source.record(0) && source.moving_support() is .None && source.hold_support(1) is .None
+    for extra in [false, true] {
+        let edits: Vec<Edit> = Vec.with_capacity(511)
+        let far = deck(90, 400, 405, -20, -10, 0)
+        for _ in 0..255 {
+            edits.push(Edit { at: 0, change: .Spawn(far) })
+            edits.push(Edit { at: 0, change: .Remove(90) })
+        }
+        if extra { edits.push(Edit { at: 0, change: .Spawn(far) }) }
+        let controls: Vec<u8> = [0u8]
+        let recipe = Recipe { grace: 4, controls: move controls, edits: move edits }
+        let .Some(scene) = SceneRun.play(move recipe, mut ids) else { assert false }
+        assert scene.seek(0, mut ids)
+        if extra {
+            assert scene.moving_support() is .None && scene.hold_support(1) is .None
+        } else {
+            assert scene.moving_support() == .Some(1)
+            let .Some(candidate) = scene.hold_support(1) else { assert false }
+            assert candidate.edits.len() == EDIT_LIMIT && candidate.valid()
+        }
+    }
+}
