@@ -202,14 +202,17 @@ source copy and review local library changes separately if it reports
 a conflict. It publishes the directory only after copying succeeds.
 It does not build your game or rewrite the original.
 
-Check your copy from a new shell. Run its tests and replay a recording
-you saved before upgrading. For example, if your Mote project contains
-`original.mote`, run the following from the repository root.
+Only after the helper reports success, check the copy at the absolute
+path it prints. Run its tests and replay a recording you saved before
+upgrading. For example, if your Mote project contains `original.mote`,
+run the following from the same checkout. Use the physical directory
+even if you reached the checkout through a symbolic link.
 
 ```sh
 (
   set -e
-  cd "../Pond trial"
+  unset CDPATH
+  cd -P -- "../Pond trial"
   export BLOOD_OFFLINE=1
   blood check
   blood lint
