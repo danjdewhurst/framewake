@@ -29,6 +29,7 @@ FILES = (
     "early.gtry", "held-early.gscn", "landing.gscn",
     "early.gobs", "held-early.gobs", "landing.gobs", "edge.fjmp",
     "catch.gscn", "catch.gobs", "to-deck2.bin", "touchdown.gscn", "touchdown.gobs",
+    "forward.bin", "no-jump.gscn", "no-jump.gobs",
 )
 
 
@@ -135,6 +136,10 @@ def exercise(root, originals):
                 and rows[-1]["press"] == "true" and rows[-1]["launch"] == launch
                 and rows[-1]["buffer"] == buffer, f"Unexpected jump trace: {name}")
 
+    def explain(left, right, summary, details):
+        require(cli("--explain", left, right) == summary + details,
+                f"Unexpected explanation: {left}, {right}")
+
     def compare(left, right, end, before, changed=False):
         capture = Path(left).stem + ".gobs"
         report = cli("--compare", left, right)
@@ -153,6 +158,9 @@ def exercise(root, originals):
         expected = (f"Compared boundaries 0 through {end}.\n{differences}Colliders matched.\n"
                     f"Unpaired boundaries on left=0, right={1286 - end if changed else 0}.\n")
         require(report == expected.encode(), f"Unexpected comparison: {left}, {right}")
+        if left == right == "fall.gtry":
+            explain(left, right, expected.encode(),
+                    b"Shared inputs=91, unused controls on left=1195, right=1195.\nControls matched.\n")
 
     for failed, retry, end in (("fall.gtry", "win.gtry", 91), ("held.gscn", "delivered.gscn", 92)):
         for name, boundary in ((failed, end), (retry, 1286)):
@@ -167,10 +175,13 @@ def exercise(root, originals):
 
     controls = originals["to-deck2.bin"]
     require(controls == bytes([1] * 4 + [17] + [1] * 13), "Wrong controls: to-deck2.bin")
+    require(originals["forward.bin"] == b"\x01" * 18, "Wrong controls: forward.bin")
     regenerate("catch.gscn", "--edit", "fall.gtry", "32", "shift-cm", "2", "-150", "-50", "0")
     regenerate("touchdown.gscn", "--drive", "catch.gscn", "32", "to-deck2.bin")
+    regenerate("no-jump.gscn", "--drive", "catch.gscn", "32", "forward.bin")
     fall = originals["fall.gtry"][24:-4]
-    for name, inputs in (("catch.gscn", fall), ("touchdown.gscn", fall[:32] + controls)):
+    for name, inputs in (("catch.gscn", fall), ("touchdown.gscn", fall[:32] + controls),
+                         ("no-jump.gscn", fall[:32] + originals["forward.bin"])):
         scene = originals[name]
         end = len(inputs)
         require(int.from_bytes(scene[16:20], "little") == end and scene[28:28 + end] == inputs,
@@ -179,36 +190,48 @@ def exercise(root, originals):
         regenerate(capture, "--observe", name)
         require(originals[capture][16:16 + len(scene)] == scene, f"Wrong embedded scene: {capture}")
         compare(name, name, end, 3)
-    require(cli("--compare", "fall.gtry", "catch.gscn") == (
+    shift = (
         b"Compared boundaries 0 through 91.\n"
         b"Courier differences=42, first=50, last=91.\n"
         b"Trace differences=42, first=50, last=91.\n"
         b"Colliders differences=59, first=33, last=91, first ID=2.\n"
-        b"Unpaired boundaries on left=0, right=1195.\n"), "Unexpected deck shift")
-    require(cli("--compare", "catch.gscn", "touchdown.gscn") == (
+        b"Unpaired boundaries on left=0, right=1195.\n")
+    require(cli("--compare", "fall.gtry", "catch.gscn") == shift, "Unexpected deck shift")
+    explain("fall.gtry", "catch.gscn", shift,
+            b"Shared inputs=91, unused controls on left=1195, right=0.\nControls matched.\n"
+            b"Courier first change at boundary 50, field=bounds.lo.y, left=-29340, right=-28800.\n"
+            b"Trace first change at boundary 50, field=motion.bounds.lo.y, left=-29340, right=-28800.\n"
+            b"Collider 2 first change at boundary 33, field=bounds.lo.x, left=194400, right=140400.\n")
+    drive = (
         b"Compared boundaries 0 through 50.\nCourier matched.\nTrace matched.\nColliders matched.\n"
-        b"Unpaired boundaries on left=1236, right=0.\n"), "Drive changed the first 50 steps")
+        b"Unpaired boundaries on left=1236, right=0.\n")
+    require(cli("--compare", "catch.gscn", "touchdown.gscn") == drive, "Drive changed the first 50 steps")
+    explain("catch.gscn", "touchdown.gscn", drive,
+            b"Shared inputs=50, unused controls on left=0, right=0.\nControls matched.\n")
     require(b"Final: grace=3 powered the exit at boundary 1286, cell mask=31, controls=1286"
             in cli("--inspect", "catch.gscn", "1286").splitlines(), "Expected catch to reach the exit")
     touchdown = cli("--inspect", "touchdown.gscn", "50").splitlines()
     require(b"Contacts low/high x=0/0 y=2/0 z=0/0" in touchdown
             and b"Final: grace=3 playing at boundary 50, cell mask=0, controls=50" in touchdown,
             "Expected touchdown on deck 2")
-    # The packaged controls repeat the original. Clear the press to prove
-    # that --drive actually replaces the suffix even if the landing matches.
-    (root / "walk.bin").write_bytes(b"\x01" * 18)
-    walking = cli("--drive", "catch.gscn", "32", "walk.bin")
+    # Only input 36 and the checksum may change. The landing still matches.
     expected = bytearray(originals["touchdown.gscn"])
     expected[28 + 36] = 1
     expected[-4:] = zlib.crc32(expected[:-4]).to_bytes(4, "little")
-    require(walking == expected, "Wrong replacement controls")
-    (root / "walk.gscn").write_bytes(walking)
-    require(cli("--compare", "touchdown.gscn", "walk.gscn") == (
+    require(originals["no-jump.gscn"] == expected, "Wrong replacement controls")
+    require(cli("--inspect", "no-jump.gscn", "50").splitlines() == touchdown, "Different landing")
+    walk = (
         b"Compared boundaries 0 through 50.\n"
         b"Courier differences=3, first=37, last=39.\n"
         b"Trace differences=4, first=37, last=40.\n"
-        b"Colliders matched.\nUnpaired boundaries on left=0, right=0.\n"),
-        "Expected a temporary difference before landing")
+        b"Colliders matched.\nUnpaired boundaries on left=0, right=0.\n")
+    require(cli("--compare", "touchdown.gscn", "no-jump.gscn") == walk,
+            "Expected a temporary difference before landing")
+    explain("touchdown.gscn", "no-jump.gscn", walk,
+            b"Shared inputs=50, unused controls on left=0, right=0.\n"
+            b"Control differences=1, first=36 (left=17, right=1), last=36.\n"
+            b"Courier first change at boundary 37, field=pending, left=3, right=0.\n"
+            b"Trace first change at boundary 37, field=input.jump, left=1, right=0.\n")
     (root / "invalid.bin").write_bytes(b"\x40")
     cli("--drive", "catch.gscn", "32", "invalid.bin", reject=True)
     cli("--drive", "touchdown.gscn", "51", "to-deck2.bin", reject=True)
@@ -272,6 +295,7 @@ def exercise(root, originals):
         cli(command, "bad.gobs", "held.gscn", reject=True)
         cli(command, "held.gobs", "fall.gtry", reject=True)
     (root / "bad.gscn").write_bytes(originals["held.gscn"][:-1])
+    cli("--explain", "fall.gtry", "bad.gscn", reject=True)
     cli("--move-jump", "bad.gscn", "36", "35", reject=True)
     cli("--move-jump", "held.gscn", "35", "34", reject=True)
     cli("--move-jump", "held.gscn", "36", "92", reject=True)

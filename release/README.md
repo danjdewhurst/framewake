@@ -253,8 +253,11 @@ stays the same. Verification must still detect the different input.
 
 This experimental Linux x86-64 download is independent of the stable
 downloads. It packages the [terminal investigations](gantry.md) for a
-moving lift and three local Blender decks. Move a landing deck at
-input 32, then supply 18 control bytes to stop at contact. The `edge.fjmp`
+moving lift and three local Blender decks. Start with
+`./yardcli --explain touchdown.gscn no-jump.gscn` in the extracted
+directory. Find the press at input 36 that expires before both couriers
+land at 50. Move a landing deck at input 32, then supply 18 control
+bytes to stop at contact. The `edge.fjmp`
 study preserves the deck comparison and the delayed jump at boundary
 59. The build converts the
 checked GLB files with the offline importer and verifies their digests.
@@ -275,10 +278,11 @@ shared libraries and glibc symbol requirements after stripping. Test the
 runtime on the oldest target system separately. The verifier executes
 both tools. Use it only with a trusted local build. It checks the manifest,
 member list, permissions, guide and notices against the checkout and
-installed compiler. It reproduces all eleven recordings and their captures
+installed compiler. It reproduces all twelve recordings and their captures
 with an empty search path and no display. It checks the deck move at
-33, the preserved input prefix and contact at 50. It removes the jump
-press and checks the temporary differences before the identical landing.
+33, the preserved input prefix and contact at 50. It checks the first
+changed values and the control counts, including unused controls after
+a fall. It also compares both contact reports after the buffer expires.
 For each timing edit it checks
 the two press bits and the checksum independently, then reverses the edit
 and compares the bytes with the original recording. It recreates the
