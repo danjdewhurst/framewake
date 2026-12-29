@@ -105,6 +105,9 @@ cmp "$bin/win.gtry" samples/win.gtry
 if [[ $mode == --check ]]; then
     run "$bin/yardcli"
     run "$bin/yardcli" --hold-lift 12
+    run "$bin/yardcli" --record-scene 12 3 > "$bin/held.gscn"
+    run "$bin/yardcli" --retry "$bin/held.gscn" 4 > "$bin/delivered.gscn"
+    run "$bin/yardcli" --edit "$bin/delivered.gscn" 120 remove 16 > "$bin/cut.gscn"
     run "$bin/gantry" --test --save "$bin/linux.gtry" --open "$bin/fall.gtry"
     cmp "$bin/linux.gtry" "$bin/win.gtry"
     run node test.mjs "$bin"

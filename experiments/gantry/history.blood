@@ -2,20 +2,32 @@ namespace gantry
 
 pub const LIMIT: u64 = 36000
 
-// Keep the two event markers with the state so a branch can resume tracking
-// them from its own prefix without scanning or borrowing the original tail.
-struct Checkpoint {
-    sim: Sim
+@derive(Copy)
+struct JumpMarkers {
     standing: Option<u64> = .None
     rejected: Option<u64> = .None
 }
 
+fn JumpMarkers.observe(mut m: JumpMarkers, tick: u64, row: controller3d.Trace) {
+    if m.rejected is .Some(_) { return }
+    if row.support.id != 0 { m.standing = .Some(tick-1) }
+    if row.input.jump && !row.eligible { m.rejected = .Some(tick) }
+}
+
+fn JumpMarkers.last_support(m: JumpMarkers) -> Option<u64> {
+    if m.rejected is .None { return .None }
+    m.standing
+}
+
+// A branch resumes tracking the two events from its own prefix.
+struct Checkpoint {
+    sim: Sim
+    markers: JumpMarkers = JumpMarkers {}
+}
+
 fn Checkpoint.advance(mut c: Checkpoint, bits: u8, grace: u32) -> Option<controller3d.Trace> {
     let row = step(mut c.sim, bits, grace)?
-    if c.rejected is .None {
-        if row.support.id != 0 { c.standing = .Some(c.sim.tick-1) }
-        if row.input.jump && !row.eligible { c.rejected = .Some(c.sim.tick) }
-    }
+    c.markers.observe(c.sim.tick, row)
     .Some(move row)
 }
 
@@ -42,11 +54,8 @@ pub fn Run.end(r: Run) -> u64 { r.tail.sim.tick }
 pub fn Run.length(r: Run) -> u64 { r.history.inputs().len() }
 pub fn Run.grace(r: Run) -> u32 { r.rule }
 pub fn Run.trace(r: Run) -> Option<controller3d.Trace> { r.incoming.clone() }
-pub fn Run.rejected(r: Run) -> Option<u64> { r.tail.rejected }
-pub fn Run.last_support(r: Run) -> Option<u64> {
-    if r.rejected() is .None { return .None }
-    r.tail.standing
-}
+pub fn Run.rejected(r: Run) -> Option<u64> { r.tail.markers.rejected }
+pub fn Run.last_support(r: Run) -> Option<u64> { r.tail.markers.last_support() }
 
 pub fn Run.control(r: Run, tick: u64) -> Option<u8> {
     if tick >= r.length() { return .None }

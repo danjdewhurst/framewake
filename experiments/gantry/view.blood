@@ -20,12 +20,22 @@ fn direction(r: Run) -> i32 {
     bits.to_i32()
 }
 
-fn source(r: Run, mut out: [i32]) {
-    out[49] = r.end().to_i32()
-    out[50] = r.grace().to_i32()
-    out[51] = stamp(r.rejected())
-    out[52] = stamp(r.last_support())
-    out[59] = r.result().to_i32()
+@derive(Copy)
+struct Summary {
+    end: u64
+    length: u64
+    grace: u32
+    result: u32
+    markers: JumpMarkers
+}
+
+fn Run.summary(r: Run) -> Summary {
+    Summary { end: r.end(), length: r.length(), grace: r.grace(), result: r.result(), markers: r.tail.markers }
+}
+
+fn Playback.summary(p: Playback) -> Summary {
+    let end = p.run.end()
+    Summary { end, length: p.run.length(), grace: p.run.grace(), result: p.track[end].status, markers: p.markers }
 }
 
 fn normal(c: controller3d.Contacts) -> i32 {
@@ -69,52 +79,99 @@ fn read_view(id: u64, mut out: [i32], mut tiles: [i32]) -> i32 {
     if out.len() != 64 || tiles.len() != TILE_COUNT * 9 { return 0 }
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
-    let sim = d.active.actor()
-    let .Some(floor) = support(sim) else { return 0 }
     for i in 0u64..out.len() { out[i] = 0 }
+    if d.scenes.len() > 0 {
+        if !scene_view(d, mut out, mut tiles) { return 0 }
+    } else {
+        let sim = d.active.actor()
+        let layout = course(sim.tick)
+        let original = if d.trial { d.original.summary() } else { d.active.summary() }
+        if !actor_view(sim, direction(d.active), d.active.summary(), original, layout, mut out) { return 0 }
+        if d.active.trace() is .Some(row) { incoming(row, mut out) }
+        if d.trial && sim.tick <= original.end {
+            let ghost = d.original.actor()
+            assert ghost.tick == sim.tick
+            if !ghost_view(ghost, direction(d.original), layout, mut out) { return 0 }
+        }
+        write_tiles(layout, mut tiles)
+    }
+    out[27] = if d.trial { 1 } else { 0 }
+    out[28] = stamp(d.change)
+    out[61] = if d.manual { 1 } else { 0 }
+    1
+}
+
+priv fn scene_view(d: Desk, mut out: [i32], mut tiles: [i32]) -> bool {
+    let i = d.scenes.len()-1
+    let sim = d.scenes[i].run.actor()
+    let layout = [vacant().tile; 23]
+    let .Some(count) = d.scenes[i].run.live.layout(mut layout) else { return false }
+    for tile in layout[..count] {
+        if tile.body.id == 0 || tile.body.id.to_u64() > TILE_COUNT { return false }
+    }
+    let bits = if sim.tick == 0 { 0 } else { d.scenes[i].run.recipe.controls[sim.tick-1].to_i32() }
+    let original = d.scenes[0].summary()
+    if !actor_view(sim, bits, d.scenes[i].summary(), original, layout[..count], mut out) { return false }
+    if d.scenes[i].run.trace() is .Some(row) { incoming(row, mut out) }
+    // A grace retry shares the inputs and all collider edits. Only the
+    // courier differs, so inspect each set of feet against the same tiles.
+    if d.trial && sim.tick <= original.end {
+        if !ghost_view(d.scenes[0].track[sim.tick], bits, layout[..count], mut out) { return false }
+    }
+    out[62] = 1
+    out[63] = count.to_i32()
+    write_tiles(layout[..count], mut tiles)
+    true
+}
+
+priv fn actor_view(sim: Sim, bits: i32, active: Summary, original: Summary,
+                   layout: [Tile], mut out: [i32]) -> bool {
+    let .Some(floor) = support_in(sim, layout) else { return false }
     out[0] = sim.tick.to_i32()
     out[1] = sim.cells.to_i32()
     out[2] = sim.status.to_i32()
-    out[3] = direction(d.active)
+    out[3] = bits
     xyz(sim.actor.bounds.lo, mut out[4..7])
     xyz(sim.actor.bounds.hi, mut out[7..10])
-    if d.trial {
-        source(d.original, mut out)
-        if sim.tick <= d.original.end() {
-            let ghost = d.original.actor()
-            assert ghost.tick == sim.tick
-            out[10] = 1
-            xyz(ghost.actor.bounds.lo, mut out[11..14])
-            out[22] = direction(d.original)
-            let .Some(ground) = support(ghost) else { assert false }
-            out[23] = ground.id.to_i32()
-        }
-    } else { source(d.active, mut out) }
     out[15] = floor.id.to_i32()
     out[19] = sim.actor.velocity.x / 60
     out[20] = sim.actor.velocity.y / 60
     out[21] = sim.actor.velocity.z / 60
-    out[24] = d.active.end().to_i32()
-    out[25] = d.active.length().to_i32()
-    out[26] = d.active.grace().to_i32()
-    out[27] = if d.trial { 1 } else { 0 }
-    out[28] = stamp(d.change)
-    out[29] = stamp(d.active.rejected())
-    out[30] = stamp(d.active.last_support())
-    out[31] = out[3]
-    if d.active.trace() is .Some(trace) { incoming(trace, mut out) }
+    out[24] = active.end.to_i32()
+    out[25] = active.length.to_i32()
+    out[26] = active.grace.to_i32()
+    out[29] = stamp(active.markers.rejected)
+    out[30] = stamp(active.markers.last_support())
+    out[31] = bits
     xyz(sim.actor.velocity, mut out[45..48])
-    out[60] = d.active.result().to_i32()
-    out[61] = if d.manual { 1 } else { 0 }
-    let layout = course(sim.tick)
-    for i in 0u64..TILE_COUNT {
-        let at = i * 9
-        let tile = layout[i]
+    out[49] = original.end.to_i32()
+    out[50] = original.grace.to_i32()
+    out[51] = stamp(original.markers.rejected)
+    out[52] = stamp(original.markers.last_support())
+    out[59] = original.result.to_i32()
+    out[60] = active.result.to_i32()
+    true
+}
+
+priv fn ghost_view(ghost: Sim, bits: i32, layout: [Tile], mut out: [i32]) -> bool {
+    let .Some(ground) = support_in(ghost, layout) else { return false }
+    out[10] = 1
+    xyz(ghost.actor.bounds.lo, mut out[11..14])
+    out[22] = bits
+    out[23] = ground.id.to_i32()
+    true
+}
+
+priv fn write_tiles(layout: [Tile], mut tiles: [i32]) {
+    if layout.len() < TILE_COUNT {
+        for j in 0u64..tiles.len() { tiles[j] = 0 }
+    }
+    for tile in layout {
+        let at = (tile.body.id.to_u64()-1)*9
         tiles[at] = tile.body.id.to_i32()
         tiles[at+1] = tile.kind.to_i32()
         tiles[at+2] = tile.index.to_i32()
         xyz(tile.body.bounds.lo, mut tiles[at+3..at+6])
         xyz(tile.body.bounds.hi, mut tiles[at+6..at+9])
     }
-    1
 }

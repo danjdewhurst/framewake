@@ -67,6 +67,20 @@ pub fn Stage.tile(s: Stage, h: scene3d.Handle) -> Option<Tile> {
     s.tile_at(s.world.slot(h)?, h)
 }
 
+// Draw and inspect the same live bodies in solver order. The caller may
+// have fewer rows than a general stage, so never silently drop an object.
+fn Stage.layout(s: Stage, mut tiles: [Tile]) -> Option<u64> {
+    let count = 0u64
+    for slot in 0u64..32 {
+        if s.world.at_slot(slot) is .Some(h) {
+            if count == tiles.len() { return .None }
+            tiles[count] = s.tile_at(slot, h)?
+            count += 1
+        }
+    }
+    .Some(count)
+}
+
 priv fn Stage.tile_at(s: Stage, slot: u64, h: scene3d.Handle) -> Option<Tile> {
     let body = s.world.body(h)?
     let p = body.position

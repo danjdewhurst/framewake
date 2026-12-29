@@ -50,7 +50,9 @@ the running cadence. With no direction the courier stands facing +X.
 Supply 23 records of nine signed 32-bit words in route order. Each record
 holds ID, kind, cell index, minimum XYZ and maximum XYZ. Kinds 0–4 are fixed
 deck, moving deck, power cell, vent and gate. The numbered deck arrows use
-the next deck's centre. Supports below collision boxes and distant buildings
+the next deck's centre. A removed body has ID zero. Keep its row in place.
+The frame skips its geometry, bounds and glow. The preceding arrow then
+points straight ahead. Supports below collision boxes and distant buildings
 are scenery. Collision diagnostics trace the supplied boxes and use depth
 testing, including for the normal and velocity arrows.
 
