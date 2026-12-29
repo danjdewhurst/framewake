@@ -22,6 +22,15 @@ static int deck_probe(const char *prefix) {
     for (int i=0;i<7;i++) CHECK(press(KEY_0));
     CHECK(press(ENTER) && form.error && !building && press(KEY_0) && press(TAB) && press(KEY_0));
     CHECK(press(ENTER) && form.mask && form.error && !building && press(ESC) && !form.mask && !quit);
+    // Ignoring a separator would silently apply 15 cm instead of rejecting 1.5.
+    const int separators[]={PERIOD,COMMA,KP_PERIOD,KP_COMMA,THOUSANDS,DECIMAL,KP_DECIMAL};
+    CHECK(press(M) && press(TAB));
+    for (size_t i=0;i<sizeof separators/sizeof *separators;i++) {
+        CHECK(press(KEY_1) && press(separators[i]) && press(KP_5) && press(ENTER));
+        CHECK(form.mask && form.field==1 && form.error && !building && !strcmp(form.cm[0],"1.5"));
+    }
+    CHECK(press(ESC) && view() && !memcmp(before,v,sizeof before) && !memcmp(bodies,tiles,sizeof bodies));
+    CHECK(yard_save(yard,0,bytes,sizeof bytes)==size && !memcmp(bytes,original,size));
     SDL_SetWindowSize(window,920,560);
     CHECK(press(M) && press(DOWN) && press(MINUS) && press(KEY_1) && press(KEY_5));
     CHECK(press(KEY_0) && press(TAB) && press(KP_MINUS) && press(KP_5) && press(KP_0));

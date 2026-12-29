@@ -33,6 +33,9 @@ static void edit_field(DeckForm *form, int k) {
             char c;
             if (k>=KEY_1 && k<=KEY_0) c=k==KEY_0?'0':'1'+k-KEY_1;
             else if (k>=KP_1 && k<=KP_0) c=k==KP_0?'0':'1'+k-KP_1;
+            // Preserve a separator so offsets() rejects fractional input.
+            else if (k==PERIOD || k==COMMA || k==KP_PERIOD || k==KP_COMMA ||
+                     k==THOUSANDS || k==DECIMAL || k==KP_DECIMAL) c='.';
             else if (k==MINUS || k==KP_MINUS) c='-';
             else if (k==EQUALS || k==KP_PLUS) c='+';
             else return;
