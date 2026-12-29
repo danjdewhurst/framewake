@@ -1,6 +1,6 @@
 // Start on the unedited demo. The short hold can finish in one update,
 // so cancel once before pumping and once during the longer grace retry.
-static int hold_probe(const char *prefix) {
+static int hold_probe(const char *prefix, uint8_t *recorded) {
     uint32_t hold[2];
     int32_t paused[64], layout_before[207];
     CHECK(press(I) && change(SEEK,12) && yard_moving_support(yard)==1);
@@ -12,6 +12,8 @@ static int hold_probe(const char *prefix) {
     CHECK(press(H) && building==HOLDING && update() && !building);
     CHECK(v[27] && v[62] && v[0]==12 && v[28]==13 && v[24]==92);
     CHECK(yard_trial_hold(yard,hold,2) && hold[0]==12 && hold[1]==1);
+    int size=yard_save(yard,0,recorded,MAX_FILE);
+    CHECK(size>0 && size<=MAX_FILE);
     CHECK(press(LEFT) && press(H) && !building && press(F) && v[0]==13);
     CHECK(!tiles[1] && tiles[7]==-3600 && v[10] && v[5]!=v[12] && capture(prefix,"hold-trial"));
     CHECK(press(RBRACKET) && update() && building==RETRYING && completed==480);
@@ -22,17 +24,20 @@ static int hold_probe(const char *prefix) {
     CHECK(hold[0]==12 && hold[1]==1 && capture(prefix,"hold-grace"));
     CHECK(press(BACKSPACE) && !memcmp(paused,v,sizeof paused) && !memcmp(layout_before,tiles,sizeof tiles));
     CHECK(!yard_trial_hold(yard,hold,2) && press(I) && !inspect);
-    return 1;
+    return size;
 }
 
 // Fixture: yardcli --record-scene 12 3. Exercise the real event and update
 // paths so a synchronous rebuild or a second pump in one frame fails here.
 static int scene_probe(const char *prefix) {
-    CHECK(hold_probe(prefix));
+    uint8_t recorded[MAX_FILE], imported[MAX_FILE];
+    int size=hold_probe(prefix,recorded);
+    CHECK(size>0);
     CHECK(open_path && save_path && destination()==save_path);
     CHECK(replacement(STARTUP,load(open_path)) && building==STARTUP);
     CHECK(!v[62] && update() && !building && v[62] && v[63]==23);
     CHECK(!v[0] && v[24]==92 && v[25]==1286 && v[26]==3);
+    CHECK(yard_save(yard,0,imported,sizeof imported)==size && !memcmp(imported,recorded,size));
     CHECK(press(I) && change(SEEK,12) && tiles[1]==1 && tiles[7]==-3600);
     CHECK(press(RIGHT) && v[0]==13 && tiles[1]==0 && tiles[7]==-3600);
     CHECK(v[15]==1 && v[5]==-3600 && capture(prefix,"held"));
