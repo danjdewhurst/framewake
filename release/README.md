@@ -202,6 +202,37 @@ game-specific documents. This test checks the public decoders in isolation.
 Keeping an active selection or undo history on a failed import requires
 separate checks in the application.
 
+## Reopen historical game files
+
+Use Linux x86-64, Blood 0.0.25, Clang, Node.js 24, Python 3, Bash,
+GNU tar and an executable temporary directory. Get the Linux archive,
+`far-lantern.mote`, `firefly-assist.json` and `ledges.html` from the
+[0.38.0 downloads](https://github.com/danjdewhurst/framewake/releases/tag/v0.38.0).
+Keep them in one directory. In the candidate checkout, pass a **trusted**
+new download directory from [the release build](#build-just-the-2d-downloads)
+as the second argument. This runs its native programs and WebAssembly.
+
+```sh
+node release/test_games.mjs ../0.38.0 ../new-downloads
+```
+
+The [test](test_games.mjs) pins the four old downloads by SHA-256. It
+uses the candidate checkout's JavaScript bridges with the candidate
+pages' embedded modules. It runs offline without opening a browser.
+
+- Load Mote v1 from the old generated project and the v2 lamp recording.
+  Keep missing settings unknown. Compare the generated native reader,
+  WebAssembly replay and original bytes after failed imports.
+- Reopen both Firefly flights. Change the losing run at tick 137.
+  Check the cursor, both branches and the recorded future after rejected
+  replacements. Check the assist evidence in Python and replay its two
+  event traces with the game module.
+- Use the old Ledge lab module to produce a terrain comparison and
+  a rule change. Reopen both. Verify each runner's movement bytes
+  against the old writer, the current module and native `motion`.
+
+This check does not exercise browser file selection or downloads.
+
 ## Upgrade an edited 2D game
 
 Start with a trusted game created by the 0.38.0 Linux generator. Keep
