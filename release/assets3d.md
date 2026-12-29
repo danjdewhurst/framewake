@@ -63,7 +63,9 @@ triangle primitive with at most 256 vertices and 16-bit unsigned indices.
 Repeated visuals count each time toward the 256 submitted triangles.
 
 For a textured deck, use one untinted embedded 32 × 32 RGB8 PNG and
-UVs in [0, 1]. The PNG must be non-interlaced with filter 0 on every row
+UVs in [0, 1]. Set **Interpolation** on Blender’s **Image Texture** node
+to **Closest**. The required sampler uses `magFilter` 9728 and
+`minFilter` 9984. The PNG must be non-interlaced with filter 0 on every row
 and only IHDR, one IDAT and IEND. Re-encoding can break these constraints.
 External files and glTF extensions are unsupported.
 

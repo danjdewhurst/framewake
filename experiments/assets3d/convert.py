@@ -151,10 +151,11 @@ def embedded_texture(doc, views):
     only(image, "bufferView name mimeType")
     tex, = array(doc["textures"], 1, 1, "texture")
     only(tex, "sampler source")
+    check(doc.get("samplers") == [{"magFilter": 9728, "minFilter": 9984}],
+          "set Image Texture interpolation to Closest in Blender (magFilter 9728, minFilter 9984)")
     integer(tex["sampler"], 0, 0, "texture sampler")
     integer(tex["source"], 0, 0, "texture source")
-    check(image["mimeType"] == "image/png" and doc["samplers"] == [{"magFilter": 9728, "minFilter": 9984}],
-          "need one embedded nearest PNG")
+    check(image["mimeType"] == "image/png", "need one embedded PNG")
     return texture(bytes(ref(views, image["bufferView"], "PNG view")))
 
 

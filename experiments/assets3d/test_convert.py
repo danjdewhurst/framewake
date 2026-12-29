@@ -55,6 +55,13 @@ def check(folder):
     assert report["collision"] == {"id": 90, "units_per_metre": 36000,
                                    "min": [-140400, -18000, -104400], "max": [140400, 0, 104400]}
     assert not run(source, target) and target.read_bytes() == data
+    # The Blender 5.2.6 Linear export differs only in these two filters.
+    linear = folder/"linear.glb"
+    linear.write_bytes(original.replace(b'"magFilter":9728', b'"magFilter":9729')
+                               .replace(b'"minFilter":9984', b'"minFilter":9987'))
+    run("check", linear, fails="interpolation to Closest")
+    run("build", linear, target, fails="interpolation to Closest")
+    assert target.read_bytes() == data
     beacon = json.loads(run("check", fixtures/"beacon.glb"))
     assert beacon["meshes"] == 11 and beacon["vertices"] == 336
     assert beacon["submitted_triangles"] == 250 and beacon["textured_draws"] == 0
