@@ -16,8 +16,9 @@ if (WebAssembly.Module.imports(new WebAssembly.Module(wasm)).length)
 const engine = await createMotion(wasm)
 const original = engine.open(sample)
 const trial = engine.retry(sample, "grace", 1)
-const diff = engine.compare(sample, trial.bytes).differences
+const {comparison: {differences: diff}, decisions} = engine.comparePair(sample, trial.bytes)
 if (original.ticks !== 20 || original.poses[20].position.y !== 55 ||
+    decisions.different_ticks !== 1 || decisions.first_difference?.tick !== 12 ||
     trial.poses[20].position.y !== 10 || trial.poses[12].next.jump !== "press" ||
     diff?.first !== 12 || diff.field !== "grace" || diff.count !== 9)
     throw new Error("Unexpected example. Rebuild motion.wasm and save a fresh fall.")

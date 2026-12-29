@@ -200,6 +200,15 @@ first horizontally and then vertically. Violet marks below the slider show jump
 presses. Orange marks show different poses. **Next change** wraps to the
 first difference. **Jump press** finds the next press in the selected run.
 
+The [source build](#build-the-inspector) also compares the jump decisions
+on each shared tick. A new press and a buffered press can produce
+identical poses. The jump summary shows
+the first different tick and both decisions. Choose **Go to tick** for a
+single difference. **Next jump change** cycles through multiple differences.
+When all shared poses match, Motion opens at the first different jump if
+there is one. These decisions come from this build verifying both files.
+The last boundary has no outgoing tick.
+
 Compare counts only shared boundaries, including spawn. Matching poses
 can come from different inputs, terrain or rules. An em dash means there
 is no pose or decision on that side. On an unpaired tail the view follows

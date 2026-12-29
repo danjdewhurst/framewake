@@ -8,7 +8,7 @@ import {createMotion} from "./engine.mjs"
 
 const target = fileURLToPath(new URL("../../target/", import.meta.url))
 const binary = resolve(process.argv[2] ?? join(target, "motion"))
-const {open, retry, compare} = await createMotion(readFileSync(join(target, "motion.wasm")))
+const {open, retry, compare, comparePair} = await createMotion(readFileSync(join(target, "motion.wasm")))
 const root = mkdtempSync(join(tmpdir(), "motion-"))
 
 function run(...args) {
@@ -56,7 +56,10 @@ try {
     inspect("spawn", open(spawn))
     for (const [a, b] of [["original", "trial"], ["trial", "trial"], ["buffered", "original"],
         ["original", "spawn"], ["spawn", "trial"]]) {
-        assert.deepEqual(compare(load(a), load(b)), JSON.parse(run("--compare", a, b)))
+        const comparison = JSON.parse(run("--compare", a, b))
+        const decisions = JSON.parse(run("--compare-jumps", a, b))
+        assert.deepEqual(compare(load(a), load(b)), comparison)
+        assert.deepEqual(comparePair(load(a), load(b)), {comparison, decisions})
     }
 
     // A truncated view cannot inherit a valid suffix left by an earlier upload.
@@ -110,6 +113,7 @@ try {
     assert.equal(open(full).poses.length, 36_001)
     assert.deepEqual(retry(full, "buffer", 0).bytes, new Uint8Array(full))
     assert.deepEqual(compare(full, full), JSON.parse(run("--compare", "full", "full")))
+    assert.deepEqual(comparePair(full, full).decisions, JSON.parse(run("--compare-jumps", "full", "full")))
     full[full.length - 25] ^= 1
     assert.throws(() => open(full), /boundary 36000 in position.x/)
     assert.deepEqual(original, saved)

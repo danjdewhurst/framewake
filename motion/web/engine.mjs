@@ -107,23 +107,32 @@ export async function createMotion(wasm) {
         return read(right, written)
     }
 
-    function compare(leftBytes, rightBytes) {
+    function comparePair(leftBytes, rightBytes) {
         if (arguments.length !== 2) throw new RangeError("Compare two movement recordings.")
         const a = upload(left, leftBytes)
         const b = upload(right, rightBytes)
-        if (api.motion_compare(left, a, right, b, output, 7) !== 1) {
+        if (api.motion_compare(left, a, right, b, output, 12) !== 1) {
             check(left, a)
             check(right, b)
             throw new Error("Cannot compare movement recordings.")
         }
-        const data = new DataView(api.memory.buffer, output, 28)
+        const data = new DataView(api.memory.buffer, output, 48)
         const word = index => data.getInt32(4 * index, true)
-        return {
+        const comparison = {
             common_through: word(0), unmatched_a: word(1), unmatched_b: word(2),
             differences: word(3) === 0 ? null : {
                 first: word(4), last: word(5), field: fields[word(6)], count: word(3)
             }
         }
+        const decisions = {
+            compared_ticks: word(0), unmatched_a: word(1), unmatched_b: word(2),
+            different_ticks: word(7), last_difference: word(7) === 0 ? null : word(9),
+            first_difference: word(7) === 0 ? null : {
+                tick: word(8), a: jumps[word(10)], b: jumps[word(11)]
+            }
+        }
+        return {comparison, decisions}
     }
-    return {open, retry, compare}
+    const compare = (...args) => comparePair(...args).comparison
+    return {open, retry, compare, comparePair}
 }

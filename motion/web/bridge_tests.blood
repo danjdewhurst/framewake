@@ -45,6 +45,12 @@ test "a press on landing is consumed from the buffer next tick" {
     assert out == [2, 0, 0, 0, 0, 2, 0, 1, 2, 0, -3, 0]
     assert compare(data, next, mut out[..7]) == 1
     assert out[..7] == [2i32, 0, 0, 2, 1, 2, 9]
+    assert compare(data, next, mut out[..11]) == 1
+    assert out[7..] == [1i32, 2, 0, -3, 0]
+    assert compare(data, next, mut out) == 1
+    assert out == [2, 0, 0, 2, 1, 2, 9, 1, 1, 1, 0, 2]
+    assert compare(next, next, mut out) == 1
+    assert out == [2, 0, 0, 0, -1, -1, -1, 0, -1, -1, -1, -1]
     assert data == run.serialize()
 }
 
@@ -60,6 +66,9 @@ test "spawn alone and equal prefixes keep unmatched ticks separate" {
     assert out == [0, 1, 0, 0, -1, -1, -1]
     assert compare(one, one, mut out) == 1
     assert out == [1, 0, 0, 0, -1, -1, -1]
+    let extended = Vec.filled(12, 99i32)
+    assert compare(empty, one, mut extended) == 1
+    assert extended == [0, 0, 1, 0, -1, -1, -1, 0, -1, -1, -1, -1]
 }
 
 test "malformed, divergent or short calls never publish a partial result" {

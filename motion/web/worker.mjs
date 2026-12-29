@@ -6,8 +6,8 @@ self.onmessage = async ({data: {wasm, sample, original, other, edit}}) => {
         const a = sample ? engine.open(sample) : null
         const base = a?.bytes ?? original
         const b = edit ? engine.retry(base, edit.rule, edit.ticks) : other ? engine.open(other) : null
-        const comparison = b ? engine.compare(base, b.bytes) : null
-        self.postMessage({a, b, comparison}, [a, b].filter(Boolean).map(run => run.bytes.buffer))
+        const reports = b ? engine.comparePair(base, b.bytes) : null
+        self.postMessage({a, b, ...reports}, [a, b].filter(Boolean).map(run => run.bytes.buffer))
     } catch (error) {
         self.postMessage({error: error.message})
     }

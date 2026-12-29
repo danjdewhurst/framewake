@@ -8,6 +8,10 @@ priv fn field_id(field: framewake.MovementField) -> i32 {
     }
 }
 
+priv fn jump_id(source: framewake.JumpSource) -> i32 {
+    match source { .None => 0, .Press => 1, .Buffer => 2 }
+}
+
 // Check capacity for the entire result before publishing even the header.
 @export("motion_check")
 pub fn check(bytes: [u8], mut out: [i32]) -> i32 {
@@ -30,9 +34,7 @@ pub fn check(bytes: [u8], mut out: [i32]) -> i32 {
                 out[at] = match trace.support {
                     .Unsupported => 0, .Ground => 1, .Grace => 2
                 }
-                out[at + 1] = match trace.jump {
-                    .None => 0, .Press => 1, .Buffer => 2
-                }
+                out[at + 1] = jump_id(trace.jump)
                 out[at + 2] = trace.requested.x
                 out[at + 3] = trace.requested.y
                 out[at + 4] = if trace.walked_off { 1 } else { 0 }
@@ -82,6 +84,22 @@ pub fn compare(left: [u8], right: [u8], mut out: [i32]) -> i32 {
         out[4] = -1
         out[5] = -1
         out[6] = -1
+    }
+    // Keep the seven-word pose report for existing callers. The extended
+    // report uses the same verified runs and excludes the final boundary.
+    if out.len >= 12 {
+        let jumps = a.run().compare_jumps(b.run())
+        out[7] = jumps.different_ticks.to_i32()
+        out[8] = -1
+        out[9] = -1
+        out[10] = -1
+        out[11] = -1
+        if jumps.first_difference is .Some(first) {
+            out[8] = first.tick.to_i32()
+            out[10] = jump_id(first.a)
+            out[11] = jump_id(first.b)
+        }
+        if jumps.last_difference is .Some(last) { out[9] = last.to_i32() }
     }
     1
 }
