@@ -1,0 +1,77 @@
+namespace author
+
+priv fn sample_map() -> Outline {
+    let rows = Vec.new<Signature>()
+    for module in ["sound", "draw", "assets", "desktop", "engine"] {
+        let prefix = if module == "engine" { "framewake" } else { module.clone() }
+        rows.push(Signature { module: module.clone(), name: "$prefix.Item", file: "$module/lib.blood",
+                              kind: "struct", visibility: "pub", sig: "pub struct Item" })
+    }
+    Outline { sigs: move rows, skipped: 0 }
+}
+
+test "catalogue pairs public declarations by name and sorts the result" {
+    let api = sample_map()
+    let docs = std.json.encode(api.sigs)
+    let .Some(rows) = read_index(std.json.encode(api), docs) else { assert false; return }
+    assert rows.len() == 5 && rows[0].name == "assets.Item" && rows[4].name == "sound.Item"
+    assert rows[0].doc.is_empty()
+    assert read_index(std.json.encode(api), docs.replace("sound.Item", "sound.Other")) is .None
+    assert read_index(std.json.encode(api), docs.replace("pub struct", "priv struct")) is .None
+    assert read_index(std.json.encode(api), docs.replace("lib.blood", "other.blood")) is .None
+}
+
+test "catalogue rejects incomplete maps and duplicate records" {
+    let api = sample_map()
+    let outline = std.json.encode(api)
+    let docs = std.json.encode(api.sigs)
+    assert read_index("{", docs) is .None
+    assert read_index(outline, "[") is .None
+    assert read_index(outline, "[]") is .None
+    assert read_index(r#"{"sigs":[],"skipped":0}"#, "[]") is .None
+    api.skipped = 1
+    assert read_index(std.json.encode(api), docs) is .None
+    api.skipped = 0
+    api.truncated = true
+    assert read_index(std.json.encode(api), docs) is .None
+    api.truncated = false
+    let copy = api.sigs[0].clone()
+    api.sigs.push(move copy)
+    assert read_index(outline, std.json.encode(api.sigs)) is .None
+    assert read_index(std.json.encode(api), docs) is .None
+    let short = api.sigs.slice(0, 4)
+    let partial = Outline { sigs: move short, skipped: 0 }
+    assert read_index(std.json.encode(partial), std.json.encode(partial.sigs)) is .None
+}
+
+test "catalogue rejects changes outside the supported scope even if both maps agree" {
+    let api = sample_map()
+    let outline = std.json.encode(api)
+    let docs = std.json.encode(api.sigs)
+    for name in ["engine.Item", "framewake.", "framewake.Bad Item", "framewake.Other"] {
+        assert read_index(outline.replace("framewake.Item", name), docs.replace("framewake.Item", name)) is .None
+    }
+    for file in ["draw/lib.blood", "engine/../lib.blood", "engine/lib_tests.blood", "/engine/lib.blood"] {
+        assert read_index(outline.replace("engine/lib.blood", file), docs.replace("engine/lib.blood", file)) is .None
+    }
+    assert read_index(outline.replace("pub", "priv"), docs) is .None
+    assert read_index(outline.replace("struct", "trait"), docs.replace("struct", "trait")) is .None
+}
+
+test "catalogue includes generated implementations and ignores private comments" {
+    let api = sample_map()
+    api.sigs.push(Signature { name: "framewake.Json_for_Item", kind: "impl", module: "engine",
+                              visibility: "pub", file: "engine/lib.blood", sig: "impl std.Json for framewake.Item" })
+    let outline = std.json.encode(api)
+    let docs = Vec.new<Comment>()
+    for row in api.sigs {
+        docs.push(Comment { name: row.name.clone(), file: row.file.clone(), kind: row.kind.clone(),
+                            sig: row.sig.clone(), doc: "About ${row.name}" })
+    }
+    docs.push(Comment { name: "sound.hidden", file: "sound/lib.blood", kind: "fn",
+                        sig: "priv fn sound.hidden()", doc: "Private" })
+    let .Some(rows) = read_index(outline, std.json.encode(docs)) else { assert false; return }
+    assert rows.len() == 6 && rows[4].name == "framewake.Json_for_Item"
+    assert rows[4].doc == "About framewake.Json_for_Item"
+    assert read_index(outline.replace("Json_for", "Eq_for"), std.json.encode(docs).replace("Json_for", "Eq_for")) is .None
+}

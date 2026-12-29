@@ -12,9 +12,13 @@ directory. Leave a supplied recording untouched.
 
 ## Find a small example
 
-Check `docs/authoring.md` and the relevant package source. For the
-scheduler, use `blood show framewake.Clock.advance_hz`. Use
-`blood map --sig --in engine --limit 10000` for related public names.
+Read `docs/authoring.md` and the affected source. Use
+`blood run author -- --json search Replay` to find matching public names,
+signatures, comments and examples. Use `blood run author -- recipe branch`
+to read the tested example. Run `blood test author --engine native` to
+check the examples. Inspect the full declaration with `blood show`.
+Treat a missing or incomplete index as unknown. Check the error code
+and fix the local checkout before relying on the results.
 Use the package's existing types, capabilities and failure conventions.
 Keep device handles in the host. Pass the clock, ordered inputs and
 random state into the simulation.

@@ -1,0 +1,6 @@
+Package {
+    name: "author"
+    entry: "author.main"
+    deps: [Dep { name: "framewake" }, Dep { name: "draw" }]
+    caps: [.Env, .Fs, .Process, .Stdio]
+}
