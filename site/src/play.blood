@@ -94,12 +94,12 @@ priv fn player(game: Game, tag: str, src: str, notices: str) -> html.Html {
     let kind = if game.preview { html"<em>Experimental 3D</em>" } else { html"" }
     html"""
     <section class="player" id="game">
-      <div class="bar">
-        <a href="/play/">← Games</a><h1>${game.title}</h1>$kind
-        <a href="#controls">Help</a><a class="expand" href="#wide">Fill window</a>
-      </div>
       <div id="wide">
-        <a class="shrink" href="#game">Exit</a>
+        <div class="bar">
+          <a href="/play/">← Games</a><h1>${game.title} $kind</h1>
+          <a href="#controls">Help</a><a class="expand" href="#wide">Fill window</a>
+          <a class="shrink" href="#game">Exit</a>
+        </div>
         <iframe title="${game.title}" src="$src" sandbox="allow-scripts allow-downloads allow-modals allow-pointer-lock"
                 allow="fullscreen; gamepad" allowfullscreen></iframe>
       </div>

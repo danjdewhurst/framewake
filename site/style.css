@@ -383,6 +383,7 @@ body:has(.player) > :is(header, footer) {
 }
 .bar h1 {
   font-size: 22px;
+  line-height: 1.2;
   margin: 0;
 }
 .bar a:first-child {
@@ -400,8 +401,10 @@ body:has(.player) > :is(header, footer) {
 }
 #wide {
   background: #080b14;
-  height: calc(100vh - 60px);
-  height: calc(100dvh - 60px);
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  height: 100vh;
+  height: 100dvh;
 }
 #wide iframe {
   display: block;
@@ -409,23 +412,23 @@ body:has(.player) > :is(header, footer) {
   height: 100%;
   border: 0;
 }
-#wide:target {
-  display: grid;
-  grid-template-rows: 32px minmax(0, 1fr);
-  height: 100vh;
-  height: 100dvh;
+#wide:target .bar {
+  height: 32px;
 }
-.shrink,
-.player:has(#wide:target) > :is(.bar, #controls) {
+#wide:target h1 {
+  font-size: 14px;
+}
+.bar .shrink,
+#wide:target .bar a:not(.shrink),
+#wide:target + #controls {
   display: none;
 }
 #wide:target .shrink {
   display: flex;
-  align-items: center;
-  justify-self: end;
-  padding: 0 20px;
+  margin-left: auto;
+  min-height: 32px;
+  padding-inline: 12px;
   font-size: 15px;
-  font-weight: 650;
 }
 #controls {
   max-width: 760px;
@@ -454,12 +457,12 @@ body:has(.player) > :is(header, footer) {
   .bar h1 {
     font-size: clamp(14px, 3.9vw, 19px);
   }
-  .bar em {
-    display: none;
+  #wide:not(:target) .bar em {
+    display: block;
+    font-size: 11px;
   }
-  #wide {
-    height: calc(100vh - 48px);
-    height: calc(100dvh - 48px);
+  #wide:target .bar em {
+    font-size: 12px;
   }
 }
 @media (max-width: 365px) {

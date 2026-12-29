@@ -24,6 +24,11 @@ def local(route):
     route.fulfill(path=path, content_type=mimetypes.guess_type(path)[0] or "application/octet-stream")
 
 
+def loaded(page):
+    page.wait_for_load_state()
+    page.evaluate("Promise.all([...document.images].map(i => i.decode()))")
+
+
 def leave_wide(frame, touch):
     page = frame.page
     exit_link = page.locator(".shrink")
@@ -38,7 +43,7 @@ def leave_wide(frame, touch):
         exit_link.tap()
     else:
         exit_link.click()
-    expect(page.locator(".bar")).to_be_in_viewport()
+    expect(page.locator(".expand")).to_be_in_viewport()
     assert frame.evaluate("window.persist") == 42
 
 
@@ -92,6 +97,7 @@ def rush(frame, touch):
 
 def open_player(page, slug, touch):
     page.locator(f'.games a[href="/play/{slug}/"]').click()
+    loaded(page)
     expect(page).to_have_url(f"{ORIGIN}/play/{slug}/")
     expect(page.locator("script")).to_have_count(0)
     iframe = page.locator("iframe")
@@ -104,6 +110,8 @@ def open_player(page, slug, touch):
     assert page.locator(".bar").evaluate(
         "bar => [...bar.children].every(e => e.offsetHeight <= bar.clientHeight)"), slug
     frame.evaluate("window.persist = 42")
+    if slug == "blood-rush":
+        expect(page.get_by_text("Experimental 3D", exact=True)).to_be_in_viewport()
     page.locator(".bar a[href='#controls']").click()
     expect(page.locator("#controls")).to_be_in_viewport()
     page.locator("a[href='#game']:visible").click()
@@ -121,11 +129,13 @@ def test_browser(browser, touch):
     page.set_default_timeout(12000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    page.on("requestfailed", lambda request: errors.append(request.url))
+    page.on("requestfailed", lambda r: errors.append((r.url, r.failure)))
     page.goto(ORIGIN + "/")
     page.locator(".hero .buttons a").first.click()
     expect(page).to_have_url(ORIGIN + "/play/blood-rush/")
+    loaded(page)
     page.locator(".bar a[href='/play/']").click()
+    loaded(page)
     expect(page.locator(".games a")).to_have_count(len(GAMES))
     for slug in GAMES:
         if slug == "blood-rush":
@@ -155,9 +165,11 @@ def test_browser(browser, touch):
             exercise(frame, slug)
         page.locator(".bar a[href='/play/']").click()
         expect(page).to_have_url(ORIGIN + "/play/")
+        loaded(page)
         assert not errors, (slug, errors)
         print(slug, viewport["width"], "passed", flush=True)
     page.goto(ORIGIN + "/play/blood-rush/#wide")
+    expect(page.get_by_text("Experimental 3D", exact=True)).to_be_in_viewport()
     frame = page.locator("iframe").element_handle().content_frame()
     frame.evaluate("window.persist = 42")
     leave_wide(frame, touch)
