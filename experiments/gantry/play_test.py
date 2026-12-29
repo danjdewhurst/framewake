@@ -749,6 +749,45 @@ def compare_runs(page, touch):
     assert save(page, "#saveSource") == fall
     assert save(page) == landing
     back(fall, 37)
+    # A drag started on the longer timeline must not seek the restored source.
+    choose_file(page, "#compare", landing, touch)
+    pair.to_be_visible()
+    bar = q("#seek").bounding_box()
+    y = bar["y"] + bar["height"] / 2
+    x = bar["x"] + bar["width"] * .25
+    moved = bar["x"] + bar["width"] * .75
+    if touch:
+        session = page.context.new_cdp_session(page)
+        def drag(kind, point):
+            session.send("Input.dispatchTouchEvent", {"type": kind, "touchPoints": point})
+        drag("touchStart", [{"x": x, "y": y}])
+        drag("touchMove", [{"x": x+20, "y": y}])
+    else:
+        page.mouse.move(x, y)
+        page.mouse.down()
+        page.mouse.move(x+20, y)
+    assert int(q("#tick").text_content()) > 91
+    key("Backspace")
+    tick.to_have_text("37")
+    if touch:
+        drag("touchMove", [{"x": moved, "y": y}])
+        drag("touchEnd", [])
+        session.detach()
+    else:
+        page.mouse.move(moved, y)
+        page.mouse.up()
+    tick.to_have_text("37")
+    expect(q("#seek")).to_be_enabled()
+    assert save(page) == fall
+    # A new gesture still operates on the restored recording.
+    bar = q("#seek").bounding_box()
+    if touch:
+        page.touchscreen.tap(bar["x"] + bar["width"] * .8, bar["y"] + bar["height"] / 2)
+    else:
+        page.mouse.click(bar["x"] + bar["width"] * .8, bar["y"] + bar["height"] / 2)
+    assert 65 <= int(q("#tick").text_content()) <= 85
+    key("j")
+    tick.to_have_text("37")
     if touch:
         return
 
