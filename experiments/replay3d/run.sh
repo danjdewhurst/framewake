@@ -18,7 +18,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/replay3d"
 cp blood-lint.json "$work/"
 cp *.blood "$work/replay3d/"
-for package in ../../engine ../controller3d ../scene3d; do
+for package in ../../engine ../../controller3d ../scene3d; do
     mkdir "$work/${package##*/}"
     cp "$package"/*.blood "$work/${package##*/}/"
 done

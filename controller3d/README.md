@@ -1,0 +1,86 @@
+# 3D character controller
+
+`controller3d` moves one axis-aligned box through a scene of solids and
+triggers at 60 ticks per second. [Gantry](../experiments/gantry/README.md)
+uses it for the courier on a descending lift. [Skyhook](../experiments/skyhook/README.md)
+uses it for a rider who must come to rest in a docking beacon.
+
+The package needs Blood 0.0.25. It has no dependencies, device calls or
+display requirements. The 2D engine does not depend on it. It handles
+translation only. The game supplies each body's motion and decides what a
+trigger means. There is no rotation, friction or rigid body simulation.
+
+## Ride a lift
+
+From the repository root, run `blood test controller3d --engine native`.
+To use the package in another Blood workspace, copy this directory,
+add `"controller3d"` to the workspace members and add
+`Dep { name: "controller3d" }` to the game's dependencies.
+
+This test starts the actor on a lift that moves up 300 units. The trace
+explains why the actor rises without jumping.
+
+```blood
+namespace game
+
+test "the lift carries the rider" {
+    let rider = controller3d.State { bounds: controller3d.Bounds {
+        lo: controller3d.V3 {}
+        hi: controller3d.V3 { x: 18000, y: 64800, z: 18000 }
+    } }
+    let lift = controller3d.Body {
+        id: 11
+        bounds: controller3d.Bounds {
+            lo: controller3d.V3 { y: -9000 }
+            hi: controller3d.V3 { x: 36000, z: 36000 }
+        }
+        delta: controller3d.V3 { y: 300 }
+    }
+    let rules = controller3d.Rules {}
+    let .Some(row) = controller3d.tick(rider, rules, controller3d.Input {}, [lift])
+        else { assert false }
+    assert row.support.id == 11 && row.jump == .None
+    assert row.next.bounds.lo.y == 300 && row.motion.y.low == 11
+    let .Some(moved) = lift.bounds.shift(lift.delta) else { assert false }
+    assert row.next.valid_in(rules.filter, [controller3d.Body { bounds: moved, ..lift }])
+}
+```
+
+Positions use 36,000 integer units per metre. Y points up and forward is
+negative Z. Use signed velocities in units per second. Pass a horizontal
+input of −1, 0 or 1 per axis. Set `jump` on the press tick only.
+
+## Advance a tick
+
+Give each body a unique nonzero ID. Supply its start bounds and this
+tick's displacement in `delta`. Static bodies use the default zero delta.
+Both collision masks must accept the other body's layer.
+
+- [`inspect`](solver.blood) validates the scene and finds initial support.
+  The actor's feet must touch the top with positive overlap on X and Z.
+  The lowest matching ID wins a tie.
+- [`tick`](controller.blood) chooses a new press, a buffered press or no
+  jump. It adds the platform displacement once, including on launch.
+  It sweeps X, Z and Y in order. Check `row.motion.triggers` for crossed
+  triggers in ascending ID order. Zero entries are unused.
+- Use [`solve`](solver.blood) for a game that already computes the full
+  displacement. Include any platform carry in that request yourself.
+
+Commit the actor, translated bodies and input cursor together on success.
+On `.None`, leave all three unchanged. A step can fail if the actor
+starts inside a solid, moving solids crush it or the inputs exceed a
+limit. The limits are 32 bodies, four distinct trigger hits per tick and
+coordinates between −1,800,000,000 and 1,800,000,000 inclusive.
+
+## Replay a decision
+
+`State.save` writes exactly 14 u32 words. Keep the tick, scene, rules
+and inputs alongside them. Restore the scene at that boundary first.
+`State.restore` checks the actor against that scene and filter. Install
+the result only on success. To test a longer grace window, resume before
+the actor leaves the platform.
+
+[`Trace.save`](trace.blood) writes 71 u32 words, including the input,
+support, jump source, requested movement, contacts and resulting state.
+The [comparison harness](../experiments/controller3d/README.md) checks
+those fields across native and Wasm builds.

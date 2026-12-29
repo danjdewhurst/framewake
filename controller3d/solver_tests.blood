@@ -1,7 +1,7 @@
 namespace controller3d
 
 test "geometry, IDs, capacity, overflow and crush reject atomically" {
-    assert limits()
+    assert check_limits()
     let s = spawn(8)
     let wall = block(3, point(18000, 0, 0), point(18001, 1, 1))
     let push = Body { delta: V3 { x: -1 }, ..wall }
@@ -82,14 +82,4 @@ test "sweep compares the full world span in i64 and preserves exact limits" {
     }
     let .Some(fall) = sample_tick(17, 0, spawn(17)) else { assert false; return }
     assert fall.motion.resolved.y == -60 && !fall.eligible
-}
-
-test "malformed scratch requests leave all output alone" {
-    let out = [42u32; 71]
-    assert !run_trace(0, 0, false, mut out[..70])
-    assert !run_trace(0, 0, false, mut out[..0])
-    assert !run_trace(-1, 60, false, mut out)
-    assert !run_trace(0, 59, false, mut out)
-    assert !bench(false, [0i32], mut out)
-    assert out == [42u32; 71]
 }

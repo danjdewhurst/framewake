@@ -7,7 +7,7 @@ and get back to the exact run you started with?
 ![A trial clears the gap while the original courier falls in cyan](samples/trial.png)
 
 This is an [isolated engine experiment](https://github.com/danjdewhurst/framewake/issues/80).
-It uses the [Blood controller](../controller3d/), the engine's fixed-interval
+It uses the [Blood controller](../../controller3d/), the engine's fixed-interval
 history and a [generated scene](../gantryart/). The editable course shares
 the [collision stage](../stage3d/README.md) with [Skyhook](../skyhook/README.md).
 Gantry owns the shuttle paths, cell collection, vents and exit rules.

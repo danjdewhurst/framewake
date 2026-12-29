@@ -1,6 +1,9 @@
-# Gantry controller experiment
+# Character controller comparison
 
-Use this axis-aligned controller for the next headless Gantry replay experiment. The actor rides a lift, leaves its edge on tick 6 and presses jump on tick 10. Three grace ticks produce a miss. Four make the same press eligible. The isolated package has no engine dependencies or root workspace entry.
+This harness checks the [engine controller](../../controller3d/README.md) used by
+Gantry and Skyhook. The actor rides a lift, leaves its edge on tick 6 and
+presses jump on tick 10. Three grace ticks produce a miss. Four make the
+same press eligible.
 
 ## Reproduce offline
 
@@ -10,19 +13,11 @@ From the repository root on little-endian Linux with Blood 0.0.25, wasm-ld, Node
 timeout 240 experiments/controller3d/run.sh
 ```
 
-The script sets `BLOOD_THREADS=2 BLOOD_JOBS=2 BLOOD_OFFLINE=1`. It uses a fresh scratch directory under the user's cache and removes it on exit. Where available, `aiq run --` wraps each Blood command and the Python driver once. The commands inside this package are
-
-```sh
-blood check
-blood lint
-node --check wasm.mjs
-for mode in dev release; do
-    blood test --engine native "--$mode"
-    blood build controller3d "--$mode" --emit cdylib -o "$work/$mode.so"
-    blood build controller3d "--$mode" --emit cdylib --target wasm32-unknown-unknown -o "$work/$mode.wasm"
-done
-python3 -B compare.py "$work"
-```
+The script copies the workspace controller into a temporary directory
+and adds the comparison exports from [probe.blood](probe.blood). Only
+this private build exposes the test courses and counters. It checks and
+lints the package, runs native tests and compares development and release
+builds of the native library and Wasm module. It removes the copy on exit.
 
 ## Replay boundary
 
@@ -45,7 +40,7 @@ The trace contains the initial and resulting states, rules, input, initial suppo
 
 ## Workloads and checks
 
-[Blood fixtures](fixtures.blood) use a 0.5 × 1.8 × 0.5 m actor. Each case runs for 120 ticks except the two specified below.
+[Blood fixtures](../../controller3d/fixtures_tests.blood) use a 0.5 × 1.8 × 0.5 m actor. Each case runs for 120 ticks except the two specified below.
 
 | Case | Workload |
 | --- | --- |
