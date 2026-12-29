@@ -172,7 +172,7 @@ The ghost ends at 92. The trial delivers all five cells at 1,286.
 **Discard** returns to the original miss at 37.
 
 The players can open, retry and save [scene recordings](SCENE.md#player-session)
-with removed bodies or stopped moving decks. Use **Esc** or the web
+with removed bodies, stopped lifts or translated fixed decks. Use **Esc** or the web
 **Cancel** button to abandon a long load, hold or retry. The previous run
 stays paused. To drive a trial yourself, keep it first or open its saved file.
 Use **New run** to start on the standard course.
@@ -181,6 +181,25 @@ Use **New run** to start on the standard course.
 [Linux inspector](samples/scene-linux.png) ·
 [Web trial](samples/web-trial.png) · [Linux trial](samples/scene-trial.png) ·
 [Web controls](samples/guide.png)
+
+## Move the landing deck
+
+Keep the three ticks of grace and all 1,286 recorded inputs. Change the
+course instead. Use the current source build and choose new file names.
+
+```sh
+./gantry-out/yardcli --record 3 > failed.gtry
+./gantry-out/yardcli --edit failed.gtry 32 shift-cm 2 -150 -50 0 > catch.gscn
+./gantry-out/gantry --open catch.gscn
+```
+
+On the web choose **Open** and select `catch.gscn`. Inspect boundary
+50. The courier lands on deck 2 even though the jump at 37 still
+fails. The deck is 1.5 m closer to the lift and 0.5 m lower. The
+first cell stays where it was. The courier can now finish the route.
+See [how to compare the two recordings](headless/README.md#move-a-landing-deck).
+
+[Before at 50](samples/landing-before.png) · [After at 50](samples/landing-after.png)
 
 ## Drive the courier
 

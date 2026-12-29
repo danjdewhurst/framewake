@@ -35,6 +35,28 @@ test "move a landing deck under the same rejected jump without touching the sour
     assert source.actor() == selected && source.live.find(2) == .Some(h) && source.encode() == file
 }
 
+test "a one centimetre drop can change contact even when both deliveries match" {
+    let ids = SceneIds.new()
+    let .Some(win) = Run.example(4) else { assert false }
+    let .Some(source) = SceneRun.from_recording(win.encode(), mut ids) else { assert false }
+    let finish = source.actor()
+    assert source.seek(32, mut ids)
+    let .Some(trial) = source.shift_deck(2, controller3d.V3 { y: -360 }, mut ids) else { assert false }
+    assert trial.end() == DEMO_TICKS && trial.actor() == finish && finish.status == 3
+    let .Some(report) = source.compare(trial, mut ids) else { assert false }
+    let .Some(actor) = report.actor.differences else { assert false }
+    let .Some(trace) = report.trace.differences else { assert false }
+    assert actor.first == 96 && actor.last == 183 && actor.count == 88
+    assert trace.first == 96 && trace.last == 184 && trace.count == 89
+    assert source.seek(96, mut ids) && trial.seek(96, mut ids)
+    let .Some(before) = source.trace() else { assert false }
+    let .Some(after) = trial.trace() else { assert false }
+    assert before.motion.y.low == 2 && after.motion.y.low == 0
+    assert trial.advance(mut ids)
+    let .Some(contact) = trial.trace() else { assert false }
+    assert contact.motion.y.low == 2
+}
+
 test "translations at one input compose after earlier edits and restore the authored position" {
     let ids = SceneIds.new()
     let .Some(r) = Recipe.held_lift(12, 4) else { assert false }
