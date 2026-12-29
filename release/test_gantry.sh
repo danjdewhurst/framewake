@@ -37,23 +37,28 @@ if python3 -B release/verify_gantry.py "$work/short" 2>"$work/marker"; then
 fi
 grep -q 'Invalid archive end marker' "$work/marker"
 
-tar -xzpf "$work/second/$package.tar.gz" -C "$work/unpacked"
-compiler=$(realpath "$(command -v blood)")
-for name in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
-    cmp "${compiler%/*}/$name" "$work/unpacked/$package/blood/$name"
-done
+# Refresh the manifest too. Each failure must come from the file contents.
+reject_change() {
+    (
+        cd "$work/second"
+        tar -czf "$package.tar.gz" -C ../unpacked "$package"
+        sha256sum "$package.tar.gz" > SHA256SUMS
+    )
+    if python3 -B release/verify_gantry.py "$work/second" 2>"$work/replaced"; then
+        echo "Missed a changed file. Expected $1" >&2
+        exit 1
+    fi
+    grep -Fq "$1" "$work/replaced"
+}
 
-# Substitute a valid capture of a different course. Refresh the manifest
-# too, so the verifier must notice the wrong run inside the archive.
-cp "$work/unpacked/$package/fall.gobs" "$work/unpacked/$package/held.gobs"
-(
-    cd "$work/second"
-    tar -czf "$package.tar.gz" -C ../unpacked "$package"
-    sha256sum "$package.tar.gz" > SHA256SUMS
-)
-if python3 -B release/verify_gantry.py "$work/second" 2>"$work/replaced"; then
-    echo 'Accepted a different run as the held lift' >&2
-    exit 1
-fi
-grep -q 'Cannot reproduce held.gobs' "$work/replaced"
-echo 'Gantry downloads reproduced and a substituted history was rejected'
+tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked"
+root=$work/unpacked/$package
+printf . > "$root/blood/LICENSE"
+reject_change 'Wrong Blood notice: LICENSE'
+tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/blood/LICENSE"
+git rev-parse HEAD > "$root/README.md"
+reject_change 'Wrong Gantry guide'
+tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/README.md"
+cp "$root/fall.gobs" "$root/held.gobs"
+reject_change 'Cannot reproduce held.gobs'
+echo 'Gantry downloads reproduced. Verification rejected modified notices, guide and history.'

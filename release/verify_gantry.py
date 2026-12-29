@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import io
 from pathlib import Path
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -67,6 +68,12 @@ def unpack(output, root):
     guide = Path("release/gantry.md").read_bytes() + b"\nBuilt from `" + head + b"`.\n"
     require(originals["README.md"] == guide, "Wrong Gantry guide or source revision")
     require(originals["LICENSE"] == Path("LICENSE").read_bytes(), "Wrong project license")
+    compiler = shutil.which("blood")
+    require(compiler, "Install Blood 0.0.25 to verify its notices")
+    notices = Path(compiler).resolve().parent
+    for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
+        require(originals["blood/" + name] == (notices / name).read_bytes(),
+                f"Wrong Blood notice: {name}")
     for name in ("fall.gtry", "win.gtry", "held.gscn"):
         require(originals[name] == (SAMPLES / name).read_bytes(), f"Wrong sample: {name}")
     return originals

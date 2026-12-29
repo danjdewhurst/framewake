@@ -269,11 +269,12 @@ The builder uses a generic CPU target. It checks the executable format,
 shared libraries and glibc symbol requirements after stripping. Test the
 runtime on the oldest target system separately. The verifier executes
 the tool. Use it only with a trusted local build. It checks the manifest,
-member list and permissions, reproduces each recording and capture and
+member list, permissions, guide and notices against the checkout and
+installed compiler. It reproduces each recording and capture and
 runs the jump investigation with an empty search path and no display.
 The last command builds twice with different paths and permissions. It
-also checks that verification rejects an early archive end marker
-and a valid capture substituted for a different run.
+also checks that verification rejects an early archive end marker,
+truncated notices and guide, and a capture from a different run.
 
 For a public preview, tag the tested commit under `gantry-cli-vX.Y.Z`.
 Publish `gantry-cli-experimental-linux-x86_64.tar.gz` and `SHA256SUMS`
