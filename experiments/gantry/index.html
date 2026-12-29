@@ -9,6 +9,7 @@
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
     <symbol id="i-open" viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z"/></symbol>
+    <symbol id="i-pair" viewBox="0 0 24 24"><path d="M3 7h17l-4-4m4 4-4 4m5 6H4l4-4m-4 4 4 4"/></symbol>
     <symbol id="i-save" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></symbol>
     <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10"/></symbol>
     <symbol id="i-trace" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5m4-3h3l2-4 2 8 2-4h2"/></symbol>
@@ -27,7 +28,10 @@
         <div class="tools">
             <button id="load" title="Open a .gtry or .gscn file" aria-label="Open recording"><svg><use href="#i-open"/></svg><span>Open</span></button>
             <input type="file" id="file" hidden accept=".gtry,.gscn">
-            <button id="save" title="Save active recording" aria-label="Save recording"><svg><use href="#i-save"/></svg><span>Save</span></button>
+            <button id="compare" title="Compare with another recording" aria-label="Compare with another recording"><svg><use href="#i-pair"/></svg><span>Compare</span></button>
+            <input type="file" id="pairFile" hidden accept=".gtry,.gscn">
+            <button id="saveSource" title="Save original recording A" hidden><svg><use href="#i-save"/></svg><span>Save A</span></button>
+            <button id="save" title="Save active recording" aria-label="Save recording"><svg><use href="#i-save"/></svg><span id="saveLabel">Save</span></button>
             <button id="help" aria-label="How to play" title="How to play">?</button>
             <button id="fresh" class="primary" title="Start a new live run (R)">New run</button>
         </div>
@@ -56,6 +60,15 @@
                 <button id="moveDeck" hidden aria-keyshortcuts="M" aria-haspopup="dialog" title="Move a fixed deck (M)">Move deck <kbd>M</kbd></button>
                 <button id="dismiss" aria-label="Close inspector"><svg><use href="#i-close"/></svg></button>
             </div>
+            <section id="pair" aria-label="Recording comparison" hidden>
+                <div class="row"><span><b>A</b> Original · grace <span id="graceA"></span></span><strong id="resultA"></strong></div>
+                <div class="row"><span><b>B</b> Visible · grace <span id="graceB"></span></span><strong id="resultB"></strong></div>
+                <div class="row scope"><small>First differences</small><span id="shared"></span></div>
+                <div id="changes"></div>
+                <p id="extra" hidden></p>
+                <p id="unused" hidden></p>
+                <p id="pairGhost"></p>
+            </section>
             <div id="diagnosis">
                 <small id="incoming"></small>
                 <div class="row">
@@ -121,7 +134,7 @@
         <div id="controls">
             <button id="last"><i></i>Last support <span></span></button>
             <button id="jump"><i></i>Jump <span></span></button>
-            <button id="first"><i></i>First change <span></span></button>
+            <button id="first"><i></i><span id="firstLabel">First change</span> <span id="firstAt"></span></button>
             <div class="space"></div>
             <button id="demo">Load demo</button>
             <button id="branch" title="Drive from this boundary (C)">Take control</button>
@@ -173,6 +186,9 @@
     <p>Use <b>New run</b> or <b>R</b> to start. Use <b>W A S D</b> to move, <b>Shift</b> to run and <b>Space</b> to jump. W always heads along the first platforms. On touch screens use the stick, tap Run to toggle it and press Jump.</p>
     <h3>Inspect a jump</h3>
     <p>Choose <b>Load demo</b>. Go to <b>Jump 37</b> and raise grace from three to four ticks. The trial reuses the same 1,286 inputs. Jump to <b>First change</b>, then play to follow the original ghost. <b>Discard</b> restores the selection you left. <b>Keep trial</b> replaces the original.</p>
+    <h3>Compare recordings</h3>
+    <p>Choose <b>Compare ⇄</b> to keep this run as A and open a second file as B. Follow B alongside A’s cyan ghost. Select a difference or press <b>1–4</b> to see the first change in input, courier, trace or collider. An input leads to the next boundary.</p>
+    <p><b>Save A</b> and <b>Save B</b> keep the two recordings separate. Choose <b>Back to A</b> or press <b>Backspace</b> to restore your selection and edit again.</p>
     <h3>Move a jump press</h3>
     <p>Pause on a jump press in <b>Inspect</b>. Choose <b>Earlier (Q)</b> or <b>Later (E)</b> to move it by one input. At Jump 37, Earlier moves input 36 to 35. The jump arrives at boundary 36. <b>J</b> still selects the original miss. <b>F</b> selects the first change in movement.</p>
     <p>You can move a press once in a grace or deck trial. Keep or discard the trial before making another edit.</p>

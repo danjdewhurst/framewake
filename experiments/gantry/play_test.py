@@ -710,6 +710,10 @@ def compare_runs(page, touch):
     pair.to_be_visible()
     expect(q("#discard")).to_have_text("Back to A")
     expect(q("#keep")).to_be_hidden()
+    expect(q("#shared")).to_have_text("Boundaries 0–91")
+    expect(q("#extra")).to_have_text("B only · 92–1286")
+    expect(q("#unused")).to_have_text("Unused inputs · A 1195 / B 0")
+    expect(q("#pairGhost")).to_contain_text("Cyan ghost")
     for button in ("#less", "#more", "#branch"):
         assert not q(button).is_visible() or q(button).is_disabled()
     expect(q("#diffInput")).to_contain_text("Matched")
@@ -734,12 +738,13 @@ def compare_runs(page, touch):
                              ("4", "33"), ("f", "50")):
             key(shortcut)
             tick.to_have_text(at)
-        for shortcut in ("k", "]", "[", "c"):
+        for shortcut in ("k", "]", "[", "c", "r", "g", "m", "h", "q", "e"):
             key(shortcut)
             pair.to_be_visible()
             tick.to_have_text("50")
     key("End")
     tick.to_have_text("1286")
+    expect(q("#pairGhost")).to_contain_text("No ghost")
     fits(page)
     assert save(page, "#saveSource") == fall
     assert save(page) == landing
@@ -769,6 +774,33 @@ def compare_runs(page, touch):
     for group in ("Input", "Courier", "Trace", "Collider"):
         expect(q("#diff" + group)).to_contain_text("Matched")
     back(landing, 1286)
+
+    empty = checked(fall[:16] + pack("<I", 0) + fall[20:24])
+    choose_file(page, "#compare", empty)
+    pair.to_be_visible()
+    tick.to_have_text("0")
+    expect(q("#shared")).to_have_text("Boundary 0 only")
+    expect(q("#extra")).to_have_text("A only · 1–1286")
+    expect(q("#diffInput")).to_contain_text("No steps")
+    expect(q("#diffTrace")).to_contain_text("No steps")
+    expect(q("#first")).to_be_hidden()
+    assert save(page) == empty
+    back(landing, 1286)
+
+    # Left and right together cancel. The input differs but the motion does not.
+    one = fall[:16] + pack("<I", 1) + fall[20:24]
+    idle = checked(one + bytes([0]))
+    upload(page, idle)
+    choose_file(page, "#compare", checked(one + bytes([12])))
+    pair.to_be_visible()
+    expect(q("#diffInput")).to_contain_text("0 → 12")
+    expect(q("#extra")).to_be_hidden()
+    expect(q("#unused")).to_be_hidden()
+    for group in ("Courier", "Trace", "Collider"):
+        expect(q("#diff" + group)).to_contain_text("Matched")
+    key("1")
+    tick.to_have_text("1")
+    back(idle, 0)
 
 
 def scene_progress(browser):
@@ -807,6 +839,9 @@ def scene_progress(browser):
     q("#jump").tap()
     choose_file(page, "#compare", long_run, touch=True)
     page.wait_for_function("() => { step(); return document.querySelector('#progress').open }", polling=25)
+    expect(q("#job")).to_have_text("Comparing recordings")
+    page.evaluate("() => { for (let i=3;i<74;i++) step() }")
+    expect(q("#replayed")).to_have_text("35520 controls replayed")
     q("#cancelLoad").tap()
     expect(q("#progress")).to_be_hidden()
     expect(q("#pair")).to_be_hidden()

@@ -1,4 +1,5 @@
 import {timeline} from "./timeline.mjs"
+import {comparisonPanel} from "./comparison.mjs"
 import {createRenderer} from "../gantryart/viewer.mjs"
 import {createCourse, createScene, Op, MAX_BYTES, statuses} from "./engine.mjs"
 
@@ -20,6 +21,11 @@ export async function startGantry(data) {
     let live = false, wasLive = false, sample = true, wasSample = true
     let pending = null, inspector = false, lost = false, closed = false
     let activeHold = null, activeJump = null, activeDeck = null
+    let paired = false
+    const differences = comparisonPanel($, at => {
+        inspector = true
+        seek(at)
+    })
     let pressedButton = null, pressedPointer = null, spaceButton = null
     const progress = $("progress")
     let noticeHandle, nextFrame, dirty = true, priorEnd = -1
@@ -54,7 +60,7 @@ export async function startGantry(data) {
         // A paused recorder can seek into its own history. Only its
         // appendable tail still owns the next live input.
         if (!inspector || canDrive() || pending || lost || manual.open || clock.running ||
-            v[61] || activeJump || !(v[31]&16)) return 0
+            paired || v[61] || activeJump || !(v[31]&16)) return 0
         return course.jumpTargets()
     }
     function trace() {
@@ -94,7 +100,7 @@ export async function startGantry(data) {
         $("movedJump").hidden = !activeJump
         if (activeJump) set("movedPress","Press "+activeJump.source+" → "+activeJump.target)
         set("rule",v[26])
-        const locked = !!pending || !!v[61] || !!activeJump
+        const locked = paired || !!pending || !!v[61] || !!activeJump
         $("less").disabled = locked || v[26]===0
         $("more").disabled = locked || v[26]===8
         set("baseLine","Original · grace "+v[50])
@@ -104,6 +110,10 @@ export async function startGantry(data) {
         set("trialResult",label(v[60],v[24]))
         set("ghost",v[28] > v[24] ? unpaired() : v[61] ? "Keep or discard this branch before editing grace." :
             v[10] ? "Cyan ghost · original" : "Original ends at " + v[49] + ". No ghost here.")
+        if (paired) {
+            differences.highlight(v[0])
+            set("pairGhost",v[10] ? "A · Cyan ghost" : "A ended at "+v[49]+" · No ghost here")
+        }
         const path = (a,b) => step ? a + " → " + b : b
         set("support",path(deck(v[34]),deck(v[15])))
         set("grace",path(v[35],v[36]))
@@ -126,7 +136,7 @@ export async function startGantry(data) {
         const show = tick >= 0 && tick <= v[24]
         button.hidden = $(dot).hidden = !show
         if (show) {
-            button.querySelector("span").textContent = tick
+            button.lastElementChild.textContent = tick
             $(dot).style.left = percentage(tick)
         }
     }
@@ -153,9 +163,9 @@ export async function startGantry(data) {
         // A seek or replacement can leave the same button under the pointer.
         pressedButton = pressedPointer = spaceButton = null
         app.classList.toggle("trial",!!v[27])
-        set("mode",v[62] ? v[27] ? "Scene trial" : "Scene" :
+        set("mode",paired ? "Comparing" : v[62] ? v[27] ? "Scene trial" : "Scene" :
             v[27] ? v[61] ? "Branch" : "Trial" : live ? "Live" : "Original")
-        set("inspectTitle",v[62] ? "Scene inspector" : "Step inspector")
+        set("inspectTitle",paired ? "Compare runs" : v[62] ? "Scene inspector" : "Step inspector")
         $("bodies").hidden = !v[62]
         if (v[62]) set("bodies",v[63]+" "+(v[63]===1?"body":"bodies"))
         let count = 0
@@ -183,11 +193,12 @@ export async function startGantry(data) {
         $("prev").disabled = !!pending || !v[0]
         $("next").disabled = !!pending || atTail()
         $("play").disabled = !!pending || lost || (!v[24] && !canDrive())
-        $("fresh").disabled = $("load").disabled = !!pending || lost || !!v[27]
+        $("fresh").disabled = $("load").disabled = $("compare").disabled = !!pending || lost || !!v[27]
         $("demo").hidden = !!v[27] || sample
         $("branch").hidden = !!v[27]
         $("branch").disabled = !!pending || lost || !!v[2] || v[0] >= 36000
-        $("discard").hidden = $("keep").hidden = !v[27]
+        $("discard").hidden = !v[27]
+        $("keep").hidden = paired || !v[27]
         $("touch").hidden = !touch || !clock.recording
         $("inspect").hidden = !inspector
         $("scan").setAttribute("aria-expanded",inspector)
@@ -241,6 +252,7 @@ export async function startGantry(data) {
     }
     function edit(op, value=0, event) {
         if (pending || lost) return
+        if (paired && op!==Op.discard) return editingLocked()
         if (activeJump && (op===Op.edit || op===Op.branch)) return editingLocked()
         if (op===Op.edit) {
             if (v[61]) return inform("Keep or discard this branch before editing grace.",true)
@@ -256,6 +268,22 @@ export async function startGantry(data) {
         }
         applied(op,trial,event)
     }
+    function showComparison(report) {
+        paired = !!report
+        app.classList.toggle("paired",paired)
+        $("fresh").hidden = $("load").hidden = $("compare").hidden = paired
+        $("saveSource").hidden = $("pair").hidden = !paired
+        $("save").setAttribute("aria-label",paired ? "Save B" : "Save recording")
+        set("saveLabel",paired ? "Save B" : "Save")
+        set("discard",paired ? "Back to A" : "Discard")
+        set("firstLabel",paired ? "Courier" : "First change")
+        if (!paired) return
+        set("graceA",v[50])
+        set("graceB",v[26])
+        set("resultA",label(v[59],v[49]))
+        set("resultB",label(v[60],v[24]))
+        differences.show(report,v[49],v[24])
+    }
     function applied(op,trial,event) {
         clock.stop()
         inform("")
@@ -264,6 +292,7 @@ export async function startGantry(data) {
             wasSample = sample
         }
         if (op===Op.discard) {
+            if (paired) showComparison(null)
             live = wasLive
             sample = wasSample
         } else if (op===Op.keep && v[62]) {
@@ -275,6 +304,8 @@ export async function startGantry(data) {
         if (!v[27]) activeHold = activeJump = activeDeck = null
         if (op===Op.edit) {
             inspector = true
+            const report = course.comparison()
+            if (report) showComparison(report)
             activeHold = course.trialHold()
             activeJump = course.trialJump()
             activeDeck = course.trialDeck()
@@ -291,7 +322,7 @@ export async function startGantry(data) {
         if (value>=0 && value<=8) edit(Op.edit,value)
     }
     function editingLocked() {
-        inform("Keep or discard this trial before editing again.")
+        inform(paired ? "Go back to A before editing." : "Keep or discard this trial before editing again.")
     }
     function moveJump(direction) {
         if (activeJump) return editingLocked()
@@ -302,6 +333,7 @@ export async function startGantry(data) {
     }
     function holdDeck() {
         if (pending || lost || manual.open) return
+        if (paired) return editingLocked()
         if (clock.running) return inform("Pause to hold a moving deck.")
         if (v[27]) return inform("Keep or discard the trial before holding a deck.")
         const at = v[0], support = course.movingSupport()
@@ -313,6 +345,7 @@ export async function startGantry(data) {
     const axes = [$("deckX"),$("deckY"),$("deckZ")]
     let deckAt
     function moveDeck() {
+        if (paired) return editingLocked()
         if (pending || lost || manual.open || editor.open) return
         if (clock.running) return inform("Pause to move a deck.")
         if (v[27]) return editingLocked()
@@ -424,15 +457,20 @@ export async function startGantry(data) {
     manual.onclose = update
     $("done").onclick = () => manual.close()
 
-    $("save").onclick = () => {
+    $("save").onclick = () => save(false)
+    $("saveSource").onclick = () => save(true)
+    function save(original) {
         if (pending) return
         pause()
         try {
-            const bytes = course.save()
+            const bytes = course.save(original)
             const url = URL.createObjectURL(new Blob([bytes],{type:"application/octet-stream"}))
             const a = document.createElement("a")
             a.href = url
-            a.download = "gantry-" + (v[27] ? "trial" : "run") + "-grace-" + v[26] + (v[62] ? ".gscn" : ".gtry")
+            // Pair playback uses scenes for both formats. Name each file by its own magic.
+            const format = String.fromCharCode(...bytes.subarray(0,4)).toLowerCase()
+            const name = paired ? original ? "a" : "b" : v[27] ? "trial" : "run"
+            a.download = "gantry-" + name + "-grace-" + (original ? v[50] : v[26]) + "." + format
             a.click()
             setTimeout(()=> URL.revokeObjectURL(url),60000)
         } catch { inform("The recording could not be saved.",true) }
@@ -445,11 +483,11 @@ export async function startGantry(data) {
         app.inert = true
         inform("")
         pause()
-        if (action==="open") {
+        if (action==="open" || action==="compare") {
             // A file picker can return a slow, remote-backed file. Offer
             // touch cancellation even before there are bytes to replay.
             ticket.timer = setTimeout(() => {
-                set("job","Opening recording")
+                set("job",action==="compare" ? "Comparing recordings" : "Opening recording")
                 set("replayed","Reading file…")
                 progress.showModal()
             },350)
@@ -492,7 +530,8 @@ export async function startGantry(data) {
             const done = status-2
             // Avoid flashing a dialog for short recordings.
             if (done>=1440 || progress.open) {
-                set("job",action==="deck" ? "Moving deck" : action==="jump" ? "Moving jump press" :
+                set("job",action==="compare" ? "Comparing recordings" :
+                    action==="deck" ? "Moving deck" : action==="jump" ? "Moving jump press" :
                     action==="hold" ? "Holding deck" : action==="retry" ? "Trying a new rule" : "Opening scene")
                 set("replayed",done+" controls replayed")
                 if (!progress.open) progress.showModal()
@@ -522,12 +561,17 @@ export async function startGantry(data) {
         update()
     }
     $("cancelLoad").onclick = progress.oncancel = cancel
-    $("load").onclick = () => { if (!pending && !lost && !v[27]) { pause(); $("file").click() } }
-    $("file").onchange = async event => {
+    function picker(button,id,action) {
+        $(button).onclick = () => { if (!pending && !lost && !v[27]) { pause(); $(id).click() } }
+        $(id).onchange = event => readFile(event,action)
+    }
+    picker("load","file","open")
+    picker("compare","pairFile","compare")
+    async function readFile(event,action) {
         const file = event.target.files[0]
         event.target.value = ""
         if (!file || pending || lost || v[27]) return
-        const ticket = begin("open")
+        const ticket = begin(action)
         if (file.size < 28 || file.size > MAX_BYTES) return finish(0)
         let data
         try { data = await file.arrayBuffer() }
@@ -537,7 +581,8 @@ export async function startGantry(data) {
         }
         if (pending===ticket) {
             clearTimeout(ticket.timer)
-            prepare(() => course.prepare(new Uint8Array(data)))
+            const bytes = new Uint8Array(data)
+            prepare(() => action==="compare" ? course.compare(bytes) : course.prepare(bytes))
         }
     }
 
@@ -623,7 +668,10 @@ export async function startGantry(data) {
         }
         if (manual.open || editor.open || pending || e.metaKey || e.altKey || e.ctrlKey || e.isComposing) return
         if (e.target===$("seek") && ["ArrowLeft","ArrowRight","Home","End"].includes(e.code)) return
-        if (clock.recording && (e.code in directions || e.code==="Space")) {
+        if (paired && /^Digit[1-4]$/.test(e.code)) {
+            e.preventDefault()
+            if (!e.repeat) differences.select(Number(e.code.at(-1)))
+        } else if (clock.recording && (e.code in directions || e.code==="Space")) {
             e.preventDefault()
             if (e.repeat) return
             if (e.code!=="Space") held.add(e.code)

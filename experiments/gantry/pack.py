@@ -53,7 +53,7 @@ def page(name, html, modules, start):
 
 if mode != "display":
     template = (here / "index.html").read_text().replace("@@CSS@@", (here / "game.css").read_text())
-    page("gantry.html", template, (here / "game.mjs",), f"""
+    page("gantry.html", template, (here / "comparison.mjs", here / "game.mjs"), f"""
 startGantry({{{assets}}}).catch(error => {{
     document.getElementById("headline").textContent = "Cannot start Gantry"
     document.getElementById("subhead").textContent = error.message

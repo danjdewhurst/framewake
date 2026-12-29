@@ -228,6 +228,32 @@ can lead to the same landing.
 
 [Before at 50](samples/landing-before.png) · [After at 50](samples/landing-after.png)
 
+## Compare two recordings on the web
+
+1. Start with the demo or open `failed.gtry` from the
+   [landing example](#move-the-landing-deck). Choose **Jump 37**.
+2. Choose **Compare ⇄** and select `catch.gscn`. The original is A.
+   The scene, inspector and playhead now follow B. The cyan ghost follows
+   A through boundary 91. Drag the timeline or play to see B continue alone.
+3. Select **Collider 2** or press **4**. At boundary 33 the deck's
+   left edge moves from 194400 to 140400 units. Press **2** or **F** for
+   the first courier change at 50. Press **3** for the first trace change.
+   Both point to the landing. The inputs match through the last shared step.
+4. **Save A** and **Save B** download the original files separately.
+   Choose **Back to A** or press **Backspace** to return to 37 and edit
+   again. Cancelling a long comparison also leaves A in place.
+
+Both files can be GTRY or [drawable GSCN](SCENE.md#player-session).
+Comparing replays both recordings on this build. If an input differs,
+press **1** to see the boundary it produced. Input 35 leads to boundary
+36. The row shows the first two [button values](TAPE.md#gtry-version-1)
+in A → B order and the number of inputs that changed. **Matched** covers
+only the shared interval. Unused inputs come after a terminal result.
+They are saved, but are never replayed.
+
+[Desktop](samples/compare-start.png) · [Phone](samples/compare-small.png) ·
+[Changed landing](samples/compare-landing.png) · [Changed input](samples/compare-input.png)
+
 ## Drive the courier
 
 Start a fresh recording with **R** or **New run**. Use **W A S D**,
