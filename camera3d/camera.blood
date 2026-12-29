@@ -126,6 +126,19 @@ pub fn Camera.matrix_f32(c: Camera) -> Option<[f32; 16]> {
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 pub fn orbit(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Camera> {
+    let basis = orbit_basis(target,pose,lens)?
+    build(target,pose,lens,basis,pose.distance)
+}
+
+priv struct Basis {
+    pivot: Vec3
+    right: Vec3
+    forward: Vec3
+    up: Vec3
+    horizontal: f64
+}
+
+priv fn orbit_basis(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Basis> {
     let near = lens.near
     let far = lens.far
     let distance = pose.distance
@@ -139,16 +152,91 @@ pub fn orbit(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Camera> {
 
     // Deriving right from yaw keeps the basis defined at both poles.
     let right = vec(pose.yaw.sin(), 0.0, pose.yaw.cos())
-    let axis = vec(pose.yaw.cos(), 0.0, -pose.yaw.sin())
+    let axis = vec(right.z, 0.0, -right.x)
     let vertical = vec(0.0, 1.0, 0.0)
-    let eye = target.add(vertical.mul(pose.height+distance*pose.pitch.sin())).sub(axis.mul(distance*pose.pitch.cos()))
     let forward = axis.mul(pose.pitch.cos()).sub(vertical.mul(pose.pitch.sin()))
     let pivot = target.add(vertical.mul(pose.height))
     if pose.height != 0.0 && !follows(pivot.sub(target),vertical,pose.height,1.0e-9) { return .None }
+    .Some(Basis { pivot, right, forward, up: right.cross(forward), horizontal })
+}
+
+// At depth d the shifted coordinate is lateral/d - shift. The sign
+// selects which edge limits the point, with a strictly positive margin.
+priv fn required_depth(offset: f64, scale: f64, shift: f64, fill: f64) -> Option<f64> {
+    let lateral = offset*scale
+    if !lateral.is_finite() || (offset != 0.0 && lateral == 0.0) { return .None }
+    let margin = if lateral < 0.0 { fill-shift } else { fill+shift }
+    .Some(lateral.abs()/margin)
+}
+
+/// Increase the orbit distance just enough to frame all world points.
+/// The shifted pivot must lie strictly inside the requested NDC half-span.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn fit(target: Vec3, pose: Orbit, lens: Perspective, points: [Vec3], fill: f64) -> Option<Camera> {
+    if points.len() == 0 || !fill.is_finite() || fill <= 0.0 || fill > 1.0 ||
+       lens.lead.abs() >= fill || lens.rise.abs() >= fill { return .None }
+    let basis = orbit_basis(target,pose,lens)?
+    let distance = pose.distance
+    let furthest = std.f64.INFINITY
+    for point in points {
+        let offset = point.sub(basis.pivot)
+        let x = required_depth(offset.dot(basis.right),basis.horizontal,lens.lead,fill)?
+        let y = required_depth(offset.dot(basis.up),lens.scale,lens.rise,fill)?
+        let along = offset.dot(basis.forward)
+        if !along.is_finite() { return .None }
+        let depth = std.num.max(lens.near,std.num.max(x,y))
+        distance = std.num.max(distance,depth-along)
+        furthest = std.num.min(furthest,lens.far-along)
+    }
+    if !distance.is_finite() { return .None }
+    if checked_fit(target,pose,lens,basis,distance,points,fill) is .Some(camera) {
+        return .Some(move camera)
+    }
+    // At a translated pivot, rounding the eye to world coordinates can
+    // consume a sliver of the near plane or the limiting side margin.
+    // Allow one outward correction, bounded by the remaining far plane.
+    if distance >= furthest { return .None }
+    let p = basis.pivot
+    // The eye combines height and distance before adding target.y. Their
+    // large terms can cancel even when the raised pivot is at the origin.
+    let vertical = std.num.max(p.y.abs(),std.num.max(target.y.abs(),pose.height.abs()))
+    let magnitude = std.num.max(std.num.max(p.x.abs(),vertical),std.num.max(p.z.abs(),distance))
+    let lateral = std.num.max(basis.horizontal/(fill-lens.lead.abs()),lens.scale/(fill-lens.rise.abs()))
+    let padding = std.num.min(distance*1.0e-8,magnitude*4.44e-16*std.num.max(1.0,lateral))
+    let farther = std.num.min(furthest,distance+padding)
+    if !farther.is_finite() || farther <= distance { return .None }
+    checked_fit(target,pose,lens,basis,farther,points,fill)
+}
+
+priv fn checked_fit(target: Vec3, pose: Orbit, lens: Perspective, basis: Basis, distance: f64,
+                    points: [Vec3], fill: f64) -> Option<Camera> {
+    let camera = build(target,pose,lens,basis,distance)?
+    // Check the rounded eye and actual projection. NDC depth alone loses
+    // precision near a distant far plane.
+    let tolerance = 1.0e-10
+    for point in points {
+        let depth = point.sub(camera.eye).dot(camera.forward)
+        let p = camera.project(point)?
+        if depth < lens.near*(1.0-tolerance) || depth > lens.far*(1.0+tolerance) ||
+           p.x.abs() > fill*(1.0+tolerance) || p.y.abs() > fill*(1.0+tolerance) ||
+           p.z.abs() > 1.0+tolerance { return .None }
+    }
+    .Some(move camera)
+}
+
+priv fn build(target: Vec3, pose: Orbit, lens: Perspective, basis: Basis, distance: f64) -> Option<Camera> {
+    let near = lens.near
+    let far = lens.far
+    let pivot = basis.pivot
+    let right = basis.right
+    let forward = basis.forward
+    let up = basis.up
+    let axis = vec(right.z,0.0,-right.x)
+    let vertical = vec(0.0,1.0,0.0)
+    let eye = target.add(vertical.mul(pose.height+distance*pose.pitch.sin())).sub(axis.mul(distance*pose.pitch.cos()))
     let delta = pivot.sub(eye)
     if !follows(delta,forward,distance,1.0e-9) { return .None }
-    let up = right.cross(forward)
-    let x = right.mul(horizontal).sub(forward.mul(lens.lead))
+    let x = right.mul(basis.horizontal).sub(forward.mul(lens.lead))
     let y = up.mul(lens.scale).sub(forward.mul(lens.rise))
     if !preserves_axes(lens,right,up,x,y,forward,1.0e-9) { return .None }
     let z = forward.mul((far+near)/(far-near))

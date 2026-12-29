@@ -196,3 +196,142 @@ test "finite coefficients can overflow when projecting the pivot in f32" {
     for k in c.matrix() { assert k.to_f32().is_finite() }
     assert c.matrix_f32() is .None
 }
+
+test "fit uses each shifted edge and the point's own depth" {
+    let target = vec(0.0,0.0,0.0)
+    let frame = lens()
+    frame.lead = 0.25
+    frame.rise = -0.125
+    // All four points need depth 10 at fill 0.75. Each lies two units
+    // behind the pivot towards the eye, so the tight distance is 12.
+    for point in [vec(-2.0,0.0,-5.0), vec(-2.0,0.0,10.0),
+                  vec(-2.0,3.125,0.0), vec(-2.0,-4.375,0.0)] {
+        let .Some(c) = fit(target,view(),frame,[point,target],0.75) else { assert false }
+        assert c.eye().x == -12.0
+        let .Some(p) = c.project(point) else { assert false }
+        assert std.num.max(p.x.abs(),p.y.abs()) == 0.75
+    }
+}
+
+test "fit preserves a translated raised orbit and rotated asymmetric lens" {
+    let pose = Orbit { yaw: 0.7, pitch: -0.42, height: 2.5, distance: 1.0 }
+    let frame = lens()
+    frame.lead = -0.2
+    frame.rise = 0.1
+    let target = vec(-50000.0,50000.0,123.0)
+    let pivot = target.add(vec(0.0,pose.height,0.0))
+    let .Some(base) = orbit(target,pose,frame) else { assert false }
+    let right = base.right()
+    let forward = base.forward()
+    let up = right.cross(forward)
+    let a = pivot.add(right.mul(6.0)).sub(forward.mul(2.0))
+    let b = pivot.sub(up.mul(3.5)).add(forward)
+    let .Some(c) = fit(target,pose,frame,[b,a,pivot],0.8) else { assert false }
+    assert close(pivot.sub(c.eye()).dot(forward),12.0)
+    assert close(right.dot(c.right()),1.0) && close(forward.dot(c.forward()),1.0)
+    let .Some(origin) = c.project(pivot) else { assert false }
+    assert close(origin.x,0.2) && close(origin.y,-0.1)
+    let .Some(edge) = c.project(a) else { assert false }
+    assert close(edge.x,0.8)
+    let .Some(low) = c.project(b) else { assert false }
+    assert close(low.y,-7.0/13.0-0.1)
+}
+
+test "fit respects minimum distance and both clipping planes" {
+    let zero = vec(0.0,0.0,0.0)
+    let .Some(c) = fit(zero,view(),lens(),[zero],1.0) else { assert false }
+    assert c.eye().x == -8.0
+    let front = vec(-10.0,0.0,0.0)
+    let back = vec(6.0,0.0,0.0)
+    let .Some(tight) = fit(zero,view(),lens(),[front,back],1.0) else { assert false }
+    assert tight.eye().x == -11.0
+    assert fit(zero,view(),lens(),[back,vec(-10.01,0.0,0.0)],1.0) is .None
+    assert fit(zero,view(),lens(),[vec(10.0,0.0,0.0)],1.0) is .None
+    let frame = lens()
+    frame.far = 1.0e15
+    assert fit(zero,view(),frame,[vec(1.1e15,0.0,0.0)],1.0) is .None
+}
+
+test "fit rejects invalid, empty and unrepresentable requests" {
+    let zero = vec(0.0,0.0,0.0)
+    let empty: [Vec3] = []
+    assert fit(zero,view(),lens(),empty,1.0) is .None
+    let nan = std.f64.from_bits(0x7ff8000000000000)
+    let inf = std.f64.from_bits(0x7ff0000000000000)
+    for bad in [nan,inf,-inf,0.0,-0.5,1.001] {
+        assert fit(zero,view(),lens(),[zero],bad) is .None
+    }
+    for bad in [nan,inf,-inf] {
+        assert fit(zero,view(),lens(),[zero,vec(0.0,bad,0.0)],1.0) is .None
+    }
+    for shift in [-0.9f64,-0.8,0.8,0.9] {
+        let frame = lens()
+        frame.lead = shift
+        assert fit(zero,view(),frame,[zero],0.8) is .None
+        frame = lens()
+        frame.rise = shift
+        assert fit(zero,view(),frame,[zero],0.8) is .None
+    }
+    let pose = view()
+    pose.distance = -1.0
+    assert fit(zero,pose,lens(),[vec(0.0,0.0,10.0)],1.0) is .None
+    let huge = vec(1.0e20,0.0,0.0)
+    assert fit(huge,view(),lens(),[huge],1.0) is .None
+    assert fit(zero,view(),lens(),[vec(0.0,1.0e308,0.0)],0.5) is .None
+}
+
+test "fit keeps tiny spans relative and scans the full input without allocation" {
+    let zero = vec(0.0,0.0,0.0)
+    let points = Vec.filled(4096u64,zero)
+    points[4095] = vec(0.0,0.0,1.2e-99)
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    let .Some(c) = fit(zero,view(),lens(),points,1.0e-100) else { assert false }
+    assert close(c.eye().x,-12.0)
+    assert std.perf.heap_allocs() == allocations
+    assert std.perf.buffer_copies() == copies
+}
+
+test "fit supports tiny worlds and rejects a vanished focal product" {
+    let zero = vec(0.0,0.0,0.0)
+    let pose = Orbit { yaw: 0.0, pitch: 0.0, distance: 1.0e-100 }
+    let frame = Perspective { aspect: 1.0, scale: 1.0, near: 1.0e-101, far: 1.0e-98 }
+    let point = vec(0.0,2.0e-100,0.0)
+    let .Some(c) = fit(zero,pose,frame,[point],0.5) else { assert false }
+    assert close(c.eye().x/1.0e-100,-4.0)
+    frame.scale = 1.0e-250
+    assert fit(zero,pose,frame,[point],1.0e-250) is .None
+}
+
+test "a rounded world-space eye can retreat to clear the near plane" {
+    let target = vec(50000.0,0.0,0.0)
+    let front = vec(49999.0,0.0,0.0)
+    let pose = Orbit { yaw: 0.0, pitch: 0.0, distance: 0.5 }
+    let frame = Perspective { aspect: 1.0, scale: 1.0, near: 0.02, far: 17.0 }
+    let .Some(c) = fit(target,pose,frame,[front],1.0) else { assert false }
+    let .Some(v) = c.project(front) else { assert false }
+    assert c.eye().x < 49998.98 && close(c.eye().x,49998.98)
+    assert v.z >= -1.0 && v.z < -0.99999999
+    assert fit(target,pose,frame,[front,vec(50016.0,0.0,0.0)],1.0) is .None
+}
+
+test "retreat also handles a rounded side edge with a shifted lens" {
+    let target = vec(50000.0,0.0,0.0)
+    let point = vec(49999.0,0.0,0.02)
+    let pose = Orbit { yaw: 0.0, pitch: 0.0, distance: 0.5 }
+    let frame = Perspective { aspect: 1.0, scale: 1.0, near: 0.01, far: 17.0, lead: 0.2 }
+    let .Some(c) = fit(target,pose,frame,[target,point],0.8) else { assert false }
+    let .Some(v) = c.project(point) else { assert false }
+    assert v.x <= 0.8 && v.x > 0.79999999
+}
+
+test "raising the pivot across the origin still permits an outward correction" {
+    let target = vec(0.0,-50000.0,0.0)
+    let front = vec(0.0,1.0,0.0)
+    let pose = Orbit { yaw: 0.0, pitch: 1.5707963267948966, height: 50000.0, distance: 0.5 }
+    let frame = Perspective { aspect: 1.0, scale: 1.0, near: 0.02, far: 17.0 }
+    let .Some(c) = fit(target,pose,frame,[front],1.0) else { assert false }
+    let .Some(v) = c.project(front) else { assert false }
+    assert c.eye().y > 1.02 && close(c.eye().y,1.02)
+    assert v.z >= -1.0 && v.z < -0.99999999
+}
