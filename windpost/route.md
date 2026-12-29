@@ -24,6 +24,8 @@ target/post compare "$dir/original" "$dir/trial"
 target/post compare-jumps "$dir/original" "$dir/trial"
 target/post explain "$dir/original" 51
 target/post explain "$dir/trial" 51
+target/post jump "$dir/original" 51
+target/post jump "$dir/trial" 51
 target/post inspect "$dir/trial" 52
 target/post frame "$dir/trial" 583 > "${dir:?}/delivery.png"
 target/post map "$dir/trial" > "${dir:?}/trial-map"
@@ -36,7 +38,15 @@ The original gives the courier three ticks to jump after leaving the ledge.
 The trial gives five. The first difference is `Field.Grace` at boundary 47.
 The jump at tick 51 succeeds in the trial, as shown at boundary 52.
 The original falls at boundary 60, where the comparison stops. The trial
-delivers all six stamps at boundary 583.
+delivers all six stamps at boundary 583. The comparison is unknown at
+boundaries 61 through 583.
+
+`jump ROUTE TICK` follows a [press](../docs/movement.md#follow-a-jump-press)
+through its outcome. The courier walks off at tick 46. The original loses
+support at tick 50 and the press expires at tick 55. The trial lands at
+boundary 69. A press with no observed decision reports `unknown`. An
+unplayed input or a tick without a jump press fails. You can also use
+`jump MAP TICK [INPUTS]`.
 
 `compare-jumps` checks which press started a jump on each shared tick.
 Here it finds one difference in 60 ticks. At tick 51 the original

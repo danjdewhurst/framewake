@@ -57,6 +57,14 @@ export async function createWorkshop(wasm) {
         return bytes(size).slice()
     }
 
+    function report(side, tick, fn) {
+        if (!valid(side, 2) || !valid(tick, LIMIT - 1)) throw new RangeError("Invalid side or tick.")
+        if (!fn) throw new Error("Rebuild Windpost WebAssembly for jump reports.")
+        const size = fn(id, side, tick, scratch, area * 4)
+        if (!valid(size, area * 4) || !size) throw new RangeError("Report unavailable for this tick.")
+        return JSON.parse(new TextDecoder().decode(bytes(size)))
+    }
+
     return {
         get memoryBytes() { return api.memory.buffer.byteLength },
         resetClock,
@@ -79,12 +87,8 @@ export async function createWorkshop(wasm) {
         },
         map(side) { return read(side, api.post_map, MAP_BYTES) },
         keys(side) { return read(side, api.post_keys, LIMIT) },
-        explain(side, tick) {
-            if (!valid(side, 2) || !valid(tick, LIMIT - 1)) throw new RangeError("Invalid side or tick.")
-            const size = api.post_explain(id, side, tick, scratch, area * 4)
-            if (!valid(size, area * 4) || !size) throw new RangeError("Tick unavailable.")
-            return JSON.parse(new TextDecoder().decode(bytes(size)))
-        },
+        explain(side, tick) { return report(side, tick, api.post_explain) },
+        jump(side, tick) { return report(side, tick, api.post_jump) },
         rules(side) {
             const [speed, gravity, jump_speed, grace, buffer] = read(side, api.post_rules, 5)
             return {speed, gravity, jump_speed, grace, buffer}

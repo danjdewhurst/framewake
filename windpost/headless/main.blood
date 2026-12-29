@@ -223,6 +223,11 @@ priv fn compare(a: windpost.Run, b: windpost.Run) -> str {
             move result
         }
     }
+    if a.end() != b.end() {
+        let first = std.num.min(a.end(), b.end()) + 1
+        let last = std.num.max(a.end(), b.end())
+        text.push("\nComparison unknown for boundaries $first through $last.")
+    }
     text.push("\nOriginal: ${outcome(a)}\nTrial: ${outcome(b)}")
     move text
 }
@@ -351,9 +356,11 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
   post take ROUTE BOUNDARY HELD
   post inspect MAP BOUNDARY [INPUTS]
   post explain MAP TICK [INPUTS]
+  post jump MAP TICK [INPUTS]
   post frame MAP BOUNDARY [INPUTS]
   post inspect ROUTE BOUNDARY
   post explain ROUTE TICK
+  post jump ROUTE TICK
   post frame ROUTE BOUNDARY
   post audio MAP [INPUTS]
   post audio ROUTE
@@ -377,6 +384,7 @@ Tune each rule at most once: speed 1-16, gravity 1-16, jump_speed 1-32,
 grace 0-120, buffer 0-120. Routes contain their own inputs and rules.
 Paint, input and take write a complete route when given one.
 Explain reports one played tick as JSON, from boundary TICK to TICK+1.
+Jump traces a played jump press and its outcome as JSON.
 Compare-jumps reports accepted jump sources on shared ticks as JSON.
 Audio writes a stereo WAV of all played ticks and their effect tails.
 Pack and set commands write a complete WPAP. Redirect to a new file.
@@ -432,17 +440,22 @@ PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
         return std.bytes.of_str("${compare(a.run, b.run)}\n")
     }
     if (args.len() == 3 || args.len() == 4) &&
-       (args[0] == "inspect" || args[0] == "explain") {
+       (args[0] == "inspect" || args[0] == "explain" || args[0] == "jump") {
         let tape = optional_inputs(args[3..])?
         let a = source(args[1], tape)?
-        if args[0] == "explain" {
-            let tick = number(args[2], "tick")?
-            let .Some(report) = a.run.explain(tick)
-                else { fail Problem { message: "no played tick $tick" } }
-            return std.bytes.of_str("$report\n")
+        if args[0] == "inspect" {
+            let boundary = number(args[2], "boundary")?
+            return std.bytes.of_str("${inspect(a.run, boundary)?}\n")
         }
-        let boundary = number(args[2], "boundary")?
-        return std.bytes.of_str("${inspect(a.run, boundary)?}\n")
+        let tick = number(args[2], "tick")?
+        if args[0] == "jump" {
+            let .Some(attempt) = a.run.jump_attempt(tick)
+                else { fail Problem { message: "no played jump press at tick $tick" } }
+            return std.bytes.of_str("${attempt.report()}\n")
+        }
+        let .Some(report) = a.run.explain(tick)
+            else { fail Problem { message: "no played tick $tick" } }
+        return std.bytes.of_str("$report\n")
     }
     asset_command(args)?
 }

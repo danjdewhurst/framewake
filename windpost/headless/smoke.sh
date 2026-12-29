@@ -34,6 +34,8 @@ for flag in --help -h; do
     grep -Fq 'post audio ROUTE' "$tmp/help"
     grep -Fq 'post audio MAP [INPUTS]' "$tmp/help"
     grep -Fq 'post compare ORIGINAL TRIAL' "$tmp/help"
+    grep -Fq 'post jump MAP TICK [INPUTS]' "$tmp/help"
+    grep -Fq 'post jump ROUTE TICK' "$tmp/help"
 done
 reject --help demo
 a=$tmp/original
@@ -101,8 +103,14 @@ reject audio "$a" "$keys" extra
 reject audio
 success compare "$original" "$trial" >"$report"
 grep -Fq 'Compared boundaries 0 through 60. First difference at boundary 47: Field.Grace.' "$report"
+grep -Fxq 'Comparison unknown for boundaries 61 through 583.' "$report"
 grep -Fq 'Original: Status.Fell at boundary 60, stamps 0/6' "$report"
 grep -Fq 'Trial: Status.Delivered at boundary 583, stamps 6/6' "$report"
+success compare "$a" "$a" "$keys" "$tmp/empty" >"$report"
+grep -Fxq 'Compared boundaries 0 through 0. Courier and stamps match.' "$report"
+grep -Fxq 'Comparison unknown for boundaries 1 through 60.' "$report"
+success compare "$original" "$original" >"$report"
+if grep -q 'unknown' "$report"; then exit 1; fi
 success compare-jumps "$original" "$trial" >"$report"
 cmp "$report" - <<'JSON'
 {"compared_ticks":60,"first_difference":{"tick":51,"a":"none","b":"press"},"last_difference":51,"different_ticks":1,"unmatched_a":0,"unmatched_b":523}
@@ -135,6 +143,26 @@ reject explain "$trial" 583
 reject explain "$a" 18446744073709551615
 reject explain "$a" -1
 reject explain "$a"
+success jump "$original" 51 >"$report"
+cmp "$report" - <<'JSON'
+{"tick":51,"played_ticks":60,"support":"unsupported","walked_off_tick":46,"first_unsupported_tick":50,"result":"expired","resolved_tick":55,"landing":"not_applicable","landing_boundary":null}
+JSON
+matches "$report" jump "$a" 51 "$keys"
+matches "$report" jump "$a" 51
+success jump "$trial" 51 >"$report"
+cmp "$report" - <<'JSON'
+{"tick":51,"played_ticks":583,"support":"grace","walked_off_tick":46,"first_unsupported_tick":null,"result":"press","resolved_tick":51,"landing":"landed","landing_boundary":69}
+JSON
+reject jump "$original" 50
+reject jump "$original" 131
+reject jump "$original" 51 "$keys"
+reject jump "$a" 51 "$tmp/empty"
+reject jump "$a" 18446744073709551615
+reject jump "$a" 18446744073709551616
+reject jump "$a" -1
+reject jump "$a" NaN
+reject jump "$a"
+reject jump "$a" 51 "$keys" extra
 success frame "$trial" 583 >"$tmp/delivery"
 dd if="$tmp/delivery" bs=1 count=26 2>/dev/null | cmp - "$tmp/png-header"
 success map "$trial" >"$tmp/extracted-map"
@@ -184,6 +212,7 @@ reject compare "$original" "$bad"
 cp "$original" "$bad"
 printf '8' | dd of="$bad" bs=1 seek=$((3648 + 582)) conv=notrunc 2>/dev/null
 reject audio "$bad"
+reject jump "$bad" 51
 reject keys "$bad"
 reject map "$bad"
 reject frame "$bad" 0
@@ -201,6 +230,8 @@ dd if=/dev/zero bs=3200 count=1800 2>/dev/null | cmp - "$tmp/pcm"
 success inspect "$bad" 1800 >"$report"
 grep -Fq 'Status.Late' "$report"
 printf '0' >>"$bad"
+reject jump "$bad" 0
+grep -q '5448 bytes' "$tmp/err"
 reject inspect "$bad" 0
 reject rules "$bad"
 grep -q '5448 bytes' "$tmp/err"
@@ -295,6 +326,8 @@ printf '%01800d\r\n' 0 >"$keys"
 success inspect "$a" 1800 "$keys" >"$report"
 grep -Fq 'Status.Late' "$report"
 printf x >>"$keys"
+reject jump "$a" 51 "$keys"
+grep -q '1802 bytes' "$tmp/err"
 reject inspect "$a" 0 "$keys"
 grep -q '1802 bytes' "$tmp/err"
 success generate 42 >"$tmp/fresh"

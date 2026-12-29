@@ -101,6 +101,61 @@ function rejected(...args) {
     assert.match(result.stderr.toString(), /^post: /)
 }
 
+// Exercise the same failed press and future after rejecting or discarding
+// an edit. Keep the original input tail even after a terminal observation.
+function retry(original, trial, fall, repaired) {
+    assert.ok(w.openRoute(fall))
+    const tape = w.keys(0)
+    const future = side => Array.from({length: 10}, (_, i) => w.state(side, 51 + i))
+    const saved = future(0)
+    const miss = w.jump(0, 51)
+    assert.deepEqual(miss, JSON.parse(native("jump", original, 51)))
+    assert.deepEqual(miss, {
+        tick: 51, played_ticks: 60, support: "unsupported", walked_off_tick: 46,
+        first_unsupported_tick: 50, result: "expired", resolved_tick: 55,
+        landing: "not_applicable", landing_boundary: null
+    })
+    assert.equal(tape.length - miss.played_ticks, 523)
+    const restore = () => {
+        for (const side of [0, 1]) {
+            assert.deepEqual(Buffer.from(w.route(side)), fall)
+            assert.deepEqual(w.keys(side), tape)
+            assert.deepEqual(future(side), saved)
+            assert.deepEqual(w.jump(side, 51), miss)
+        }
+    }
+    assert.equal(w.retune({...w.rules(1), grace: 121}), false)
+    restore()
+    assert.ok(w.retune({...w.rules(1), grace: 5}))
+    assert.deepEqual(Buffer.from(w.route(0)), fall)
+    assert.deepEqual(Buffer.from(w.route(1)), repaired)
+    assert.deepEqual(w.keys(1), tape)
+    const changed = w.state(1, 47)
+    assert.deepEqual([changed.first, changed.field, w.state(0, 47).grace, changed.grace], [47, 8, 3, 5])
+    const accepted = w.jump(1, 51)
+    assert.deepEqual(accepted, JSON.parse(native("jump", trial, 51)))
+    assert.deepEqual(accepted, {...miss, played_ticks: 583, support: "grace", first_unsupported_tick: null,
+        result: "press", resolved_tick: 51, landing: "landed", landing_boundary: 69})
+    assert.ok(w.state(1, 52).jumped && !w.state(1, 68).grounded && w.state(1, 69).grounded)
+    assert.equal(w.state(1, 583).collected, 63)
+    assert.ok(w.loadRoute(fall))
+    restore()
+
+    assert.ok(w.record(tape.subarray(0, 51)))
+    const shorter = save("short.fwpr", w.route(1))
+    const end = w.state(1, 51)
+    assert.deepEqual([end.first, end.through, end.originalEnd, end.trialEnd], [-1, 51, 60, 51])
+    assert.match(native("compare", original, shorter).toString(), /Comparison unknown for boundaries 52 through 60\./)
+    rejected("jump", shorter, 51)
+    assert.throws(() => w.jump(1, 51), RangeError)
+    assert.ok(w.record(tape.subarray(0, 52)))
+    assert.deepEqual(w.jump(1, 51), {...miss, played_ticks: 52, result: "unknown", resolved_tick: null, landing: "unknown"})
+    assert.ok(w.retune({...w.rules(1), grace: 5}))
+    assert.deepEqual(w.jump(1, 51), {...accepted, played_ticks: 52, landing: "unknown", landing_boundary: null})
+    assert.ok(w.loadRoute(fall))
+    restore()
+}
+
 function routes(map, keys, held) {
     const fall = native("route", map, keys)
     assert.ok(w.openRoute(fall))
@@ -115,6 +170,8 @@ function routes(map, keys, held) {
     assert.deepEqual(Buffer.from(w.route(1)), repaired)
     const trial = save("trial.fwpr", w.route(1))
     assert.deepEqual(native("keys", trial), readFileSync(keys))
+    retry(original, trial, fall, repaired)
+    assert.ok(w.loadRoute(repaired))
 
     // Corrupt only the last input, long after the original fall.
     const bad = Buffer.from(fall)

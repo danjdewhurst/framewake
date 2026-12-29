@@ -28,6 +28,7 @@ def exercise(binary, root):
         "Undo and redo matched all 21 boundaries\n"
     )
     usage = run("--help")
+    assert "--jump FILE TICK" in usage
     assert "--compare A B" in usage and "--compare-jumps A B" in usage
     original = root / "original.fwmr"
     trial = root / "trial.fwmr"
@@ -55,6 +56,16 @@ def exercise(binary, root):
     assert press["input"] == {"left": False, "right": True, "jump": True}
     assert press["support"] == "unsupported" and press["jump"] == "none"
     assert inspect(original, 13)["jumped"] is False
+    assert json.loads(run("--jump", original, 12)) == {
+        "tick": 12, "played_ticks": 20, "support": "unsupported",
+        "walked_off_tick": 11, "first_unsupported_tick": 12,
+        "result": "expired", "resolved_tick": 12,
+        "landing": "not_applicable", "landing_boundary": None,
+    }
+    for invalid in (11, 20, -1, "NaN", 2**64 - 1, 2**64):
+        run("--jump", original, invalid, reject=True)
+    run("--jump", original, reject=True)
+    run("--jump", original, 12, "extra", reject=True)
 
     run("--retry", original, "grace", 1, trial)
     saved = inspect(trial, 12)
@@ -65,6 +76,12 @@ def exercise(binary, root):
     assert inspect(trial, 13)["jumped"] is True
     assert saved["next"]["resolved"] == {"x": 2, "y": -3}
     assert inspect(trial)["position"]["y"] == 10 and inspect(trial)["grounded"]
+    assert json.loads(run("--jump", trial, 12)) == {
+        "tick": 12, "played_ticks": 20, "support": "grace",
+        "walked_off_tick": 11, "first_unsupported_tick": None,
+        "result": "press", "resolved_tick": 12,
+        "landing": "landed", "landing_boundary": 19,
+    }
     report = compare(original, trial)
     assert report["common_through"] == 20 and report["unmatched_a"] == report["unmatched_b"] == 0
     assert report["differences"] == {"first": 12, "last": 20, "field": "grace", "count": 9}
@@ -84,6 +101,9 @@ def exercise(binary, root):
     waiting = inspect(buffered, 13)
     assert waiting["rules"]["buffer"] == waiting["pending"] == 4294967295
     assert waiting["jumped"] is False
+    pending = json.loads(run("--jump", buffered, 12))
+    assert pending["result"] == pending["landing"] == "unknown"
+    assert pending["resolved_tick"] is pending["landing_boundary"] is None
     shorter = root / "short.fwmr"
     prefix = bytearray(data[:poses - 1] + data[poses:-25])
     struct.pack_into("<I", prefix, 12, ticks - 1)
@@ -111,6 +131,7 @@ def exercise(binary, root):
     bad.write_bytes(altered)
     error = run("--inspect", bad, 0, reject=True)
     assert "boundary 12" in error and "position.x" in error, error
+    assert "boundary 12" in run("--jump", bad, 12, reject=True)
     run("--compare", original, bad, reject=True)
     run("--compare-jumps", original, bad, reject=True)
     run("--compare-jumps", bad, trial, reject=True)
@@ -119,6 +140,9 @@ def exercise(binary, root):
     altered[poses + ticks * 25 + 24] = 16
     bad.write_bytes(altered)
     assert "Invalid" in run("--inspect", bad, reject=True)
+    with bad.open("wb") as oversized:
+        oversized.truncate(1_132_722)
+    assert "1132721 bytes" in run("--jump", bad, 12, reject=True)
     bad.write_bytes(data[:-1])
     run("--inspect", bad, reject=True)
     for invalid in ("NaN", -1, 21):

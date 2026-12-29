@@ -287,6 +287,8 @@ target/motion --inspect fall.fwmr 12
 target/motion --retry fall.fwmr grace 1 grace.fwmr
 target/motion --compare fall.fwmr grace.fwmr
 target/motion --compare-jumps fall.fwmr grace.fwmr
+target/motion --jump fall.fwmr 12
+target/motion --jump grace.fwmr 12
 ```
 
 The runner steps off the floor during tick 11. At boundary 12 both bodies
@@ -312,6 +314,9 @@ before and after collision handling.
   boundary and the count. It is `null` if all shared poses match.
   `unmatched_a` and `unmatched_b` count boundaries beyond that range.
   Different controls, rules or maps can still produce matching poses.
+- `--jump FILE TICK` follows a [played press](#follow-a-jump-press).
+  The original press expires on tick 12. The trial lands at boundary
+  19. If the input is missing or is not a new press, the command fails.
 - `--compare-jumps` checks accepted jump sources on every shared tick.
   Here only tick 12 differs, from `none` to `press`. The scan checks all
   20 ticks. Both files must pass pose verification. The jump sources
