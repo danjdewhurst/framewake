@@ -1,22 +1,26 @@
 #!/usr/bin/env bash
 # Build a self-contained browser game, a Linux SDL host and a headless tool.
 set -euo pipefail
-if [[ $# != 1 ]]; then
-    echo "usage: bash build.sh NEW_OUTPUT_DIRECTORY | --check | --bench | --intervals" >&2
+if [[ $# == 2 && $1 == --headless ]]; then
+    mode=headless
+    shift
+elif [[ $# == 1 && $1 != --headless ]]; then
+    mode=build
+    case $1 in
+        --check|--bench|--intervals) mode=$1 ;;
+    esac
+else
+    echo "usage: bash build.sh [--headless] NEW_OUTPUT_DIRECTORY | --check | --bench | --intervals" >&2
     exit 2
 fi
-mode=build
-case $1 in
-    --check|--bench|--intervals) mode=$1 ;;
-    *) [[ ! -e "$1" && ! -L "$1" ]] || { echo "Output already exists" >&2; exit 2; }
-       out=$(realpath -m -- "$1") ;;
-esac
+if [[ $mode == build || $mode == headless ]]; then
+    [[ ! -e "$1" && ! -L "$1" ]] || { echo "Output already exists" >&2; exit 2; }
+    out=$(realpath -m -- "$1")
+fi
 cd "$(dirname "$0")"
 here=$PWD
 [[ "$(blood --version)" == 'blood 0.0.25 '* ]]
 export BLOOD_OFFLINE=1 BLOOD_THREADS=2 BLOOD_JOBS=2
-BLOOD_WASM_LD=$(command -v wasm-ld)
-export BLOOD_WASM_LD
 queue=()
 if [[ -x "$HOME/.local/bin/aiq" ]]; then
     queue=("$HOME/.local/bin/aiq" run --)
@@ -37,6 +41,17 @@ mkdir "$work/ws/scene3d"
 cp ../scene3d/{world,world_tests}.blood "$work/ws/scene3d/"
 echo 'Package { name: "scene3d", deps: [], caps: [] }' > "$work/ws/scene3d/package.blood"
 echo 'Workspace { toolchain: "0.0.25", members: ["engine", "controller3d", "scene3d", "gantry", "headless"] }' > "$work/ws/workspace.blood"
+build_cli() {
+    (cd "$work/ws/headless" && run blood build yardcli.main --release -o "$bin/yardcli")
+}
+if [[ $mode == headless ]]; then
+    build_cli
+    mkdir -- "$out"
+    cp "$bin/yardcli" "$out/"
+    exit 0
+fi
+BLOOD_WASM_LD=$(command -v wasm-ld)
+export BLOOD_WASM_LD
 # The geometry library is a separate Wasm instance with no world access.
 cp ../gantryart/*.blood "$work/art/"
 build() {
@@ -83,8 +98,7 @@ if [[ $mode == --check ]]; then
 fi
 cd "$work/ws/gantry"
 build gantry yard
-cd ../headless
-run blood build yardcli.main --release -o "$bin/yardcli"
+build_cli
 cd "$work/art"
 build gantryart art
 cd "$here"
