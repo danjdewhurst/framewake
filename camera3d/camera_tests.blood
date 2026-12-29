@@ -324,3 +324,14 @@ test "retreat also handles a rounded side edge with a shifted lens" {
     let .Some(v) = c.project(point) else { assert false }
     assert v.x <= 0.8 && v.x > 0.79999999
 }
+
+test "raising the pivot across the origin still permits an outward correction" {
+    let target = vec(0.0,-50000.0,0.0)
+    let front = vec(0.0,1.0,0.0)
+    let pose = Orbit { yaw: 0.0, pitch: 1.5707963267948966, height: 50000.0, distance: 0.5 }
+    let frame = Perspective { aspect: 1.0, scale: 1.0, near: 0.02, far: 17.0 }
+    let .Some(c) = fit(target,pose,frame,[front],1.0) else { assert false }
+    let .Some(v) = c.project(front) else { assert false }
+    assert c.eye().y > 1.02 && close(c.eye().y,1.02)
+    assert v.z >= -1.0 && v.z < -0.99999999
+}

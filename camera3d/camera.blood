@@ -197,7 +197,10 @@ pub fn fit(target: Vec3, pose: Orbit, lens: Perspective, points: [Vec3], fill: f
     // Allow one outward correction, bounded by the remaining far plane.
     if distance >= furthest { return .None }
     let p = basis.pivot
-    let magnitude = std.num.max(std.num.max(p.x.abs(),p.y.abs()),std.num.max(p.z.abs(),distance))
+    // The eye combines height and distance before adding target.y. Their
+    // large terms can cancel even when the raised pivot is at the origin.
+    let vertical = std.num.max(p.y.abs(),std.num.max(target.y.abs(),pose.height.abs()))
+    let magnitude = std.num.max(std.num.max(p.x.abs(),vertical),std.num.max(p.z.abs(),distance))
     let lateral = std.num.max(basis.horizontal/(fill-lens.lead.abs()),lens.scale/(fill-lens.rise.abs()))
     let padding = std.num.min(distance*1.0e-8,magnitude*4.44e-16*std.num.max(1.0,lateral))
     let farther = std.num.min(furthest,distance+padding)
