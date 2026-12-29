@@ -102,8 +102,11 @@ pub fn Camera.matrix_f32(c: Camera) -> Option<[f32; 16]> {
     let y = vec(m[1].to_f64(), m[5].to_f64(), m[9].to_f64())
     let w = vec(m[3].to_f64(), m[7].to_f64(), m[11].to_f64())
     let _ = axis_depth(m,c.pivot_offset,c.lens)?
-    let front = axis_depth(m,c.forward.mul(c.lens.near),c.lens)?
-    let back = axis_depth(m,c.forward.mul(c.lens.far),c.lens)?
+    // Match the renderer. Round each world point before subtracting the eye.
+    let near = c.eye.add(c.forward.mul(c.lens.near)).sub(c.eye)
+    let far = c.eye.add(c.forward.mul(c.lens.far)).sub(c.eye)
+    let front = axis_depth(m,near,c.lens)?
+    let back = axis_depth(m,far,c.lens)?
     if (front+1.0).abs() > 1.0e-6 || (back-1.0).abs() > 1.0e-6 ||
        !preserves_axes(c.lens, c.right, c.right.cross(c.forward), x, y, w, 1.0e-6) { return .None }
     .Some(m)

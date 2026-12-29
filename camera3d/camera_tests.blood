@@ -159,6 +159,19 @@ test "near and far must map to distinct clip planes at the requested precision" 
     assert c.matrix_f32() is .None
 }
 
+test "clip planes use the world point represented before subtracting the eye" {
+    let pose = view()
+    pose.distance = 1.0625
+    let frame = lens()
+    frame.aspect = 1.0
+    frame.scale = 1.0
+    frame.near = 1.0+1.0/16777216.0+1.0/1099511627776.0
+    frame.far = frame.near*1.125
+    let .Some(c) = orbit(vec(32768.0+pose.distance,0.0,0.0),pose,frame) else { assert false }
+    assert (c.eye().x+frame.near-c.eye().x).to_f32() != frame.near.to_f32()
+    assert c.matrix_f32() is .None
+}
+
 test "finite coefficients can overflow when projecting the pivot in f32" {
     let pose = view()
     pose.yaw = 0.7853981633974483
