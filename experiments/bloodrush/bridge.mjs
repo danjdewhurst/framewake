@@ -41,8 +41,9 @@ export async function loadArena(encoded) {
             bind()
             renderer.cast(vertices,count)
         }
+        const project = renderer.inspect && !title ? a.rush_inspect : a.rush_frame
         for (let layer=title ? 2 : 0;layer<(title ? 3 : 2);layer++) {
-            const count = a.rush_frame(id,aspect,layer,data,capacity)
+            const count = project(id,aspect,layer,data,capacity)
             if (!count) throw Error("Cannot project the current state")
             bind()
             renderer.draw(vertices,count,layer===1)

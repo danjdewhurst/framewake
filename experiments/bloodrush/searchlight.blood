@@ -39,7 +39,8 @@ fn casters(g: World, mut out: [f32]) -> Option<u64> {
     out[21] = forward.y.to_f32()
     out[22] = forward.z.to_f32()
     for i in 23u64..32 { out[i] = 0.0 }
-    foundry(mut w,mut out)
+    let tags = Owners {}
+    foundry(mut w,mut out,mut tags)
     if g.bot.hp > 0 { live_drone(g,mut w,mut out) }
     w.count()
 }

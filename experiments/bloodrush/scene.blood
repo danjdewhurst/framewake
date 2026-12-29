@@ -1,6 +1,24 @@
 namespace bloodrush
 
-priv const HEADER: u64 = 32
+const HEADER: u64 = 32
+
+// The cursor points to the first untagged vertex. Zero disables inspection.
+// Tag after emission so mixed materials and culled faces need no special cases.
+@derive(Copy)
+struct Owners {
+    next: u64 = 0
+}
+
+fn Owners.mark(mut tags: Owners, w: geometry3d.Writer, mut out: [f32], owner: i32) {
+    if tags.next == 0 { return }
+    let .Some(n) = w.count() else { return }
+    let end = HEADER+n*geometry3d.STRIDE
+    let code = (owner*8).to_f32()
+    while tags.next < end {
+        out[tags.next+9] += code
+        tags.next += geometry3d.STRIDE
+    }
+}
 
 priv fn record(mut out: [f32], at: u64, p: camera3d.Vec3, value: f64) {
     out[at] = p.x.to_f32()
@@ -39,24 +57,27 @@ priv fn sight(mut w: geometry3d.Writer, mut out: [f32], camera: camera3d.Camera,
 }
 
 priv fn arena(g: World, mut w: geometry3d.Writer, mut out: [f32], camera: camera3d.Camera,
-              lens: camera3d.Perspective) {
+              lens: camera3d.Perspective, mut tags: Owners) {
     w.mat = 4
     w.block(mut out,camera3d.vec(0.0,-0.5,0.0),camera3d.vec(30.0,1.0,26.0),0xffffff)
+    tags.mark(w,mut out,2)
     w.mat = 0
-    foundry(mut w,mut out)
+    foundry(mut w,mut out,mut tags)
     let pos = metres(g.bot.pos)
     if g.bot.hp <= 0 {
         // The first frame after a kill has already advanced one tick.
         if g.tick <= g.bot.next && g.bot.next-g.tick < REBUILD {
-            burst(mut w,mut out,pos,REBUILD-1-(g.bot.next-g.tick))
+            burst(mut w,mut out,pos,REBUILD-1-(g.bot.next-g.tick),mut tags,10000+64*(g.kills-1))
         }
         return
     }
     live_drone(g,mut w,mut out)
+    tags.mark(w,mut out,1000+g.kills)
     // Boundary n+1 first exposes the lock acquired on tick n.
     if g.tick <= g.bot.next && g.bot.next-g.tick < 42 {
         let offset = eye(g.actor).sub(metres(g.actor.bounds.lo))
         sight(mut w,mut out,camera,lens,metres(g.bot.lock).add(offset))
+        tags.mark(w,mut out,2000+g.kills)
     }
 }
 
@@ -81,7 +102,8 @@ fn title_view(aspect: f64, mut out: [f32]) -> Option<u64> {
 }
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
-fn scene(g: World, aspect: f64, viewmodel: bool, mut out: [f32]) -> Option<u64> {
+fn scene(g: World, aspect: f64, viewmodel: bool, mut out: [f32],
+         owners: Owners = Owners {}) -> Option<u64> {
     if !aspect.is_finite() || aspect < 0.25 || aspect > 6.0 { return .None }
     let pose = camera3d.Orbit { yaw: -radians(g.turn), pitch: radians(g.look), distance: 1.0 }
     let target = eye(g.actor).add(aim(g.turn,g.look))
@@ -106,17 +128,20 @@ fn scene(g: World, aspect: f64, viewmodel: bool, mut out: [f32]) -> Option<u64> 
     record(mut out,20,metres(g.bot.pos),if g.bot.hp > 0 { 1.0 } else { 0.0 })
     record(mut out,24,camera.forward(),lens.scale)
     record(mut out,28,camera.right(),aspect)
+    let tags = owners
     if viewmodel {
         let velocity = metres(g.actor.velocity)
         let walk = std.num.min(1.0,(velocity.x*velocity.x+velocity.z*velocity.z).sqrt()/8.5)
         gun(mut w,mut out,g.weapon,g.fired.to_f64()/5.0,walk*(time*11.0).sin(),g.fired >= 4)
+        tags.mark(w,mut out,100+g.weapon)
     } else {
-        arena(g,mut w,mut out,camera,lens)
+        arena(g,mut w,mut out,camera,lens,mut tags)
         // Opaque geometry can reject covered sky samples before shading.
         w.mat = 1
         w.quad(mut out,camera3d.vec(-1.0,-1.0,0.0),camera3d.vec(1.0,-1.0,0.0),
                camera3d.vec(1.0,1.0,0.0),camera3d.vec(-1.0,1.0,0.0),
                camera3d.vec(0.0,1.0,0.0),camera3d.vec(1.0,1.0,1.0))
+        tags.mark(w,mut out,1)
     }
     w.count()
 }
