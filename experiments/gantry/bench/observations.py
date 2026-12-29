@@ -121,6 +121,10 @@ def check(cli, tmp, linux, web):
               cost, "median import + capture + compare + copy ms", round(median(times), 2))
     regenerated, report, *_ = linux(b"", data)
     assert regenerated == reference and report == [36000] + [0] * 26
+    capture = tmp / "maximum.gobs"
+    capture.write_bytes(reference)
+    scene = subprocess.check_output([cli, "--replay-observations", capture], timeout=30)
+    assert scene == reference[16:16 + unpack_from("<I", reference, 8)[0]]
 
 
 if __name__ == "__main__":

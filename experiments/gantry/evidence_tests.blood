@@ -15,6 +15,12 @@ test "historical comparisons preserve the paused selection and include the unpai
     let other_trace = b.trace()
     let .Some(again) = a.observations(mut ids) else { assert false }
     assert bytes == again
+    let .Some(replay) = SceneRun.replay_observations(bytes.view_of(), mut ids) else { assert false }
+    assert replay.end() == 92 && replay.actor().tick == 92 && replay.length() == DEMO_TICKS
+    let .Some(rebuilt) = replay.encode() else { assert false }
+    assert rebuilt == original
+    let .Some(selected) = handle else { assert false }
+    assert replay.live.tile(selected) is .None
     let .Some(same) = a.compare_observations(bytes.view_of(), mut ids) else { assert false }
     for r in [same.comparison.actor, same.comparison.trace, same.comparison.colliders] {
         assert r.compared_through == 92 && r.differences is .None
@@ -37,6 +43,7 @@ test "historical comparisons preserve the paused selection and include the unpai
     })
     assert info.first.collider is .None && info.report.comparison.actor.unmatched_b == DEMO_TICKS-92
     ids.last = std.u64.MAX
+    assert SceneRun.replay_observations(bytes.view_of(), mut ids) is .None
     assert a.observations(mut ids) is .None && b.compare_observations(bytes.view_of(), mut ids) is .None
     assert b.explain_observations(bytes.view_of(), mut ids) is .None
     let .Some(saved) = a.encode() else { assert false }
@@ -49,6 +56,8 @@ test "empty history compares spawn and checks first differing ID on either side"
     let ids = SceneIds.new()
     let .Some(r) = SceneRun.play(comparison_recipe(0), mut ids) else { assert false }
     let .Some(bytes) = r.observations(mut ids) else { assert false }
+    let .Some(spawn) = SceneRun.replay_observations(bytes.view_of(), mut ids) else { assert false }
+    assert spawn.end() == 0 && spawn.actor() == r.actor() && spawn.trace() is .None
     let .Some(report) = r.compare_observations(bytes.view_of(), mut ids) else { assert false }
     assert report.comparison.actor.compared_through == 0 && report.comparison.actor.differences is .None
     let .Some(empty) = r.explain_observations(bytes.view_of(), mut ids) else { assert false }
@@ -141,12 +150,15 @@ test "historical observations reject bad state, trace, collider order and flags 
         (96,1800000001), (105,2), (106,1), (90+23*16+5,1)
     ] {
         let bytes = changed_row(run, word, value)
+        assert SceneRun.replay_observations(bytes.view_of(), mut ids) is .None
         assert run.compare_observations(bytes.view_of(), mut ids) is .None
         assert run.explain_observations(bytes.view_of(), mut ids) is .None
     }
     // A legal change in the collider mask is evidence, even if it could not
     // be reconstructed by running the current course rules.
     let bytes = changed_row(run, 95, 0)
+    let .Some(replay) = SceneRun.replay_observations(bytes.view_of(), mut ids) else { assert false }
+    assert replay.tile(1) == run.tile(1) && replay.actor() == run.actor()
     let .Some(result) = run.compare_observations(bytes.view_of(), mut ids) else { assert false }
     let .Some(d) = result.comparison.colliders.differences else { assert false }
     assert d.first == 1 && d.last == 1 && d.count == 1 && d.field == 1

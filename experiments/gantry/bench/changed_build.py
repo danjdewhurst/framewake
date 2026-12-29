@@ -3,7 +3,7 @@ from struct import pack
 import re
 import subprocess
 
-from observed_cli import seal
+from observed_cli import scene_bytes, seal
 
 
 def cli(binary, *args, reject=False):
@@ -17,11 +17,33 @@ def cli(binary, *args, reject=False):
 
 def replay(new, evidence, original):
     data = cli(new, "--replay-observations", evidence)
-    if original.startswith(b"GTRY"):
-        # A tape becomes a scene with no edits.
-        original = b"GSCN" + original[4:24] + bytes(4) + original[24:]
+    original = scene_bytes(original)
     assert data == seal(original[:8] + pack("<II", 2, 2) + original[16:-4])
     return data
+
+
+def changed_end(old, new, directory, tape):
+    # At boundary 37 the revised jump has raised both corners by ten units.
+    # Place a vent between the two head heights during takeoff, or between
+    # the two foot heights just after it. The old route ends at 38 in both.
+    scene = directory / "vent.gscn"
+    capture = directory / "vent.gobs"
+    for at, y, left, right in [(36, 57485, 1, 0), (37, -7316, 0, 1248)]:
+        vent = pack("<7I9i", at, 1, 24, 3, 0, 1, 0xffffffff,
+                    80000, y, -10000, 120000, y+1, 10000, 0, 0, 0)
+        recipe = seal(b"GSCN" + tape[4:24] + pack("<I", 1) + tape[24:-4] + vent)
+        scene.write_bytes(recipe)
+        capture.write_bytes(cli(old, "--observe", scene))
+        scene.write_bytes(replay(new, capture, recipe))
+        report = cli(new, "--compare-observations", capture, scene)
+        assert f"Compared boundaries 0 through {38-left}.".encode() in report
+        assert report.endswith(f"Unpaired boundaries on left={left}, right={right}.\n".encode())
+        if left:
+            # The revised run stops before input 37. Never discard its edit.
+            scene.write_bytes(recipe)
+            scene.write_bytes(cli(old, "--edit", scene, "37", "remove", "16"))
+            capture.write_bytes(cli(old, "--observe", scene))
+            cli(new, "--replay-observations", capture, reject=True)
 
 
 def check(folder, directory, web, revised_web, name, *record):
@@ -53,6 +75,8 @@ def check(folder, directory, web, revised_web, name, *record):
         custom.unlink()
         custom.write_bytes(replay(new, saved, edited))
         cli(new, "--compare-observations", saved, custom)
+    else:
+        changed_end(old, new, directory, original)
 
     # This change still reaches the exit, but launches with a new velocity.
     inspection = cli(new, "--inspect", current, "37")
@@ -76,7 +100,7 @@ def check(folder, directory, web, revised_web, name, *record):
             f"Compared boundaries 0 through {end}.",
         ], lines
         assert lines[6:] == ["Unpaired boundaries on left=0, right=0."], lines
-        captured, report, *_ = revised_web(data, observed)
+        captured, report, *_ = revised_web(fresh, observed)
         if revision == 2:
             assert details == lines, details
             assert lines[3:6] == ["Courier matched.", "Trace matched.", "Colliders matched."], lines

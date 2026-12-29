@@ -17,6 +17,8 @@ In the terminal you can
 [edit a recording and find the first difference](headless/README.md#edit-a-recording-and-compare-runs)
 with the same movement rules. To compare results after changing the code,
 [save the old observations](OBSERVATIONS.md) before the change.
+You can [replay the captured route](OBSERVATIONS.md#replay-after-a-rebuild)
+on the new build even if the original recording is gone.
 Gantry needs no external art, model,
 server or rigid-body solver.
 

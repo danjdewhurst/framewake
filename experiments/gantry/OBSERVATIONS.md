@@ -2,8 +2,9 @@
 
 A GTRY or [GSCN](SCENE.md) file records how to run a trial. Save a GOBS
 file **before** changing the code if you want to know what the old build
-actually saw. Keep the recording too. GOBS is an offline comparison input.
-Neither player loads it as a game.
+actually saw. The capture includes the whole recording. Keep the original
+if you want to open it directly in a compatible player. The terminal tool
+can recover a recording from the capture.
 
 ## Compare builds
 
@@ -24,11 +25,38 @@ first differs at boundary 1 because it includes the grace rule. The
 courier first differs at 33. All colliders match through 92. The 1,194
 remaining boundaries of the delivery have no partner. They are unknown.
 
-Use the old binary for `--observe` and the new binary for the comparison.
-If a revision changes, supply a recording that the new executable accepts.
-For the example, the new binary can regenerate the retry with
-`--record-scene 12 4`. The same controls and ordered edits must be present,
-including unused controls after a fall. Grace may differ. To compare two
+## Replay after a rebuild
+
+Use the old binary for `--observe`. After the rebuild, the capture alone
+is enough to try the same route. Run the new binary in the directory
+containing `held.gobs`. Choose unused output names.
+
+```sh
+set -C
+./yardcli --replay-observations held.gobs > rebuilt.gscn
+./yardcli --explain-observations held.gobs rebuilt.gscn
+./yardcli --retry rebuilt.gscn 4 > retry.gscn
+./yardcli --explain-observations held.gobs retry.gscn
+```
+
+The first command validates every stored row and runs the embedded recipe
+on the current build. It writes a current GSCN even for a capture made
+from a GTRY. The original grace, controls and ordered edits survive,
+including unused controls after a fall. The new run may stop earlier or
+later. Only the old capture describes what happened on the old build.
+Keep it for both comparisons.
+
+If the capture is damaged or incompatible, an edit fails or the new run
+ends before an edit, the command exits with an error and writes no scene.
+Shell redirection can still create an empty file. A write error can leave
+a partial file. Check the exit status before opening the result.
+
+In Blood, `SceneRun.replay_observations(bytes, mut ids)` returns an
+independent run at its final reachable boundary or `.None`. Supply the
+same identity source you use for other scenes. The operation keeps only
+one expanded observation row while validating the capture.
+
+Historical comparisons require equal controls and edits. Grace may differ. To compare two
 different edit lists or controls on today's build, use
 [`--explain`](headless/README.md#explain-two-recordings) with two recordings.
 

@@ -87,6 +87,17 @@ edits. The old and new grace rules may differ. The last command adds the
 first changed field and its two values for each group with a difference.
 Here the trace shows a change in `rules.grace` at boundary 1. The courier
 first shows the extra tick in `grace` at 33.
+
+If only the capture remains, use the new executable to recover the route.
+Choose a new output path. Check for success before reading the result.
+
+```sh
+./yardcli --replay-observations held.gobs > rebuilt.gscn &&
+    ./yardcli --explain-observations held.gobs rebuilt.gscn
+```
+
+The new GSCN runs the captured controls, edits and grace on this build.
+Keep `held.gobs` for the actual old values.
 [Historical observations](../OBSERVATIONS.md) explains revision checks,
 failure behaviour and the difference from `--compare`.
 

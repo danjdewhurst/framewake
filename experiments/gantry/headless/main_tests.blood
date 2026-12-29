@@ -97,6 +97,9 @@ test "edit either recording and distinguish controller differences from unmatche
         let history = "Recorded simulation=1, course=1, grace=3.\nCurrent simulation=1, course=1, grace=4.\n"
         history.push(expected)
         std.sys.Fs.write("/observed", command(["--observe", "/held"])?)?
+        assert command(["--replay-observations", "/observed"])? == held
+        assert (try command(["--replay-observations", "/held"])) is .Err(_)
+        assert (try command(["--replay-observations", "/observed", "/trial"])) is .Err(_)
         assert command(["--compare-observations", "/observed", "/trial"])? == std.bytes.of_str(history)
         history.push("Courier first change at boundary 33, field=grace, recorded=3, current=4.\n")
         history.push("Trace first change at boundary 1, field=rules.grace, recorded=3, current=4.\n")

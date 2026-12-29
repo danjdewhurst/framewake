@@ -72,8 +72,16 @@ pub fn SceneRun.compare_observations(r: SceneRun, bytes: [u8], mut ids: SceneIds
     historical_report(r, bytes, mut ids, mut first)
 }
 
-priv fn historical_report(r: SceneRun, bytes: [u8], mut ids: SceneIds, mut first: ObservationChanges) ->
-    Option<EvidenceReport> {
+priv struct Capture {
+    simulation: u32
+    course: u32
+    end: u64
+    recipe: Recipe
+    rows: std.bytes.Reader
+}
+
+// Both consumers must also validate the rows and require exact EOF.
+priv fn read_capture(bytes: [u8]) -> Option<Capture> {
     if bytes.len() < EVIDENCE_HEADER+4 || bytes.len() > EVIDENCE_LIMIT { return .None }
     let at = bytes.len()-4
     let src = std.bytes.Reader.new(bytes[..at])
@@ -85,20 +93,45 @@ priv fn historical_report(r: SceneRun, bytes: [u8], mut ids: SceneIds, mut first
     let recipe = src.take(size)?
     let sim = std.bytes.load_u32_le(recipe, 8)
     let course = std.bytes.load_u32_le(recipe, 12)
-    // Revision 1 uses the same control bits and edit fields. Never replay its
-    // bytes using new rules or relax the revision check for normal imports.
+    // Revision 1 uses the same control bits and edit fields. Keep this
+    // compatibility list separate from the ordinary recording loaders.
     if (sim != SIMULATION || course != COURSE) && (sim != 1 || course != 1) { return .None }
     let recorded = read_recipe(recipe, sim, course)?
-    if recorded.controls != r.recipe.controls || recorded.edits != r.recipe.edits ||
-        end > recorded.controls.len() { return .None }
+    if end > recorded.controls.len() { return .None }
     for edit in recorded.edits.view_of() {
         if edit.at.to_u64() >= end { return .None }
     }
+    .Some(Capture { simulation: sim, course, end, recipe: move recorded, rows: src })
+}
+
+/// Run the recorded instructions on this build. Historical observations
+/// remain evidence only. Never load an old stage or use its terminal tick
+/// as a limit on the new run.
+pub fn SceneRun.replay_observations(bytes: [u8], mut ids: SceneIds) -> Option<SceneRun> {
+    let capture = read_capture(bytes)?
+    if !valid_history(capture) { return .None }
+    SceneRun.play(move capture.recipe, mut ids)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn valid_history(capture: Capture) -> bool {
+    let src = capture.rows
+    let row = [0u32; 602]
+    for t in 0u64..capture.end+1 {
+        if !read_evidence(mut row, mut src, capture.recipe, t, capture.end) { return false }
+    }
+    src.remaining() == 0
+}
+
+priv fn historical_report(r: SceneRun, bytes: [u8], mut ids: SceneIds, mut first: ObservationChanges) ->
+    Option<EvidenceReport> {
+    let capture = read_capture(bytes)?
+    if capture.recipe.controls != r.recipe.controls || capture.recipe.edits != r.recipe.edits { return .None }
     let stage = Stage.new(ids.issue()?)?
-    let comparison = compare_rows(r, mut stage, recorded, end, mut src, mut first)?
-    if src.remaining() != 0 { return .None }
+    let comparison = compare_rows(r, mut stage, capture.recipe, capture.end, mut capture.rows, mut first)?
+    if capture.rows.remaining() != 0 { return .None }
     .Some(EvidenceReport {
-        recorded_simulation: sim, recorded_course: course, recorded_grace: recorded.grace
+        recorded_simulation: capture.simulation, recorded_course: capture.course, recorded_grace: capture.recipe.grace
         current_simulation: SIMULATION, current_course: COURSE, current_grace: r.grace()
         comparison: move comparison
     })
