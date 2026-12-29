@@ -5,6 +5,7 @@ import csv
 import gzip
 import hashlib
 import io
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -213,6 +214,10 @@ def exercise_deck(root, originals, cli):
     require(b"Contacts low/high x=0/90 y=0/0 z=0/0" in impact
             and b"Final: grace=3 fell at boundary 98, cell mask=0, controls=180" in impact,
             "Unexpected raised deck impact")
+    landing = cli("--inspect", source, "60").splitlines()
+    require(b"Start support=0 delta=(0,0,0) walked_off=false" in landing
+            and b"Contacts low/high x=0/0 y=90/0 z=0/0" in landing,
+            "Expected a landing on deck 90 at boundary 60")
     cli("--inspect", trial, "99", reject=True)
     require(deck("--revise", trial, "original.pack") == originals[source], "Cannot restore original.gscn")
 
@@ -235,6 +240,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output_dir", type=Path)
     output = parser.parse_args().output_dir
+    # check_binary reads the same English binutils labels as the builder.
+    os.environ["LC_ALL"] = "C"
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         originals = unpack(output, root)
