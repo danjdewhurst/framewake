@@ -145,13 +145,17 @@ other threads and driver work separately when measured.
   [game generator tests](../scaffold/test.py) cover parts of the contract.
   The [engine benchmark](../bench/main.blood) measures movement. It excludes
   the window, frame presentation and audio.
-- **G7, partial.** The [2D generator](../scaffold/README.md) builds with
+- **G7, partial.** Run `python3 -IB release/test_workspace.py` on a clean
+  checkout. At `24030f1` all 677 tests from the 36-package 2D workspace
+  passed in development, release and guarded release on Linux x86-64
+  with Blood 0.0.25 and SDL dummy drivers. Each run covered the same test
+  IDs and cases without reusing verdicts. The [2D generator](../scaffold/README.md) builds with
   `--2d --verify`. Run `python3 -IB scaffold/test.py --2d` to check the three
   project templates, both asset commands and refusal of experimental
   requests. Run [`release/test.sh --2d`](../release/README.md#build-just-the-2d-downloads)
   for two clean builds, byte comparison, verification and rejection of
-  modified downloads without the 3D packages. The whole 2D test matrix
-  and public release candidate checks remain open.
+  modified downloads without the 3D packages. Repeat these checks on the
+  release candidate and verify its public downloads before promotion.
 - **G6, partial.** With the 0.38 `climb.json` and SDL dummy drivers,
   all three paced flights and three normal flights matched 1,201 boundaries
   each with zero dropped ticks, queue overflows, Blood heap allocations

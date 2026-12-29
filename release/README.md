@@ -66,6 +66,22 @@ programs. The default build also includes Skyhook and the GLB importer.
 Use a separate destination for each profile. The download names are the
 same. Keep `--2d` on the verifier so it expects the corresponding contents.
 
+First run the native checks on a clean checkout. Install the SDL2 runtime
+for the desktop test. Its dummy drivers work without a display or speakers.
+
+```sh
+python3 -IB release/test_workspace.py
+```
+
+This command checks and lints a fresh 2D source archive offline. It compares
+the compiler's package map with the tracked package manifests. Then it lists
+the tests and requires every case to run in development, release and guarded
+release with no cached verdicts. A missing package, a skipped test or a
+changed test selection fails the check. The site, reload example and
+compatibility fixtures use separate workspaces. Run their checks separately.
+
+Build and verify the downloads from the same commit.
+
 ```sh
 python3 release/build.py --2d target/downloads-2d
 release/verify.sh --2d target/downloads-2d
