@@ -1,6 +1,28 @@
 // Test the real exports, event handlers and GL path without wall-clock input.
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr,"Probe failed at %d: %s\n",__LINE__,#expr); return 0; } } while (0)
 char *SDL_strdup(const char *);
+unsigned char glIsTexture(U);
+
+enum { UNPACK_BUFFER=0x88ec };
+static Pane staged[3];
+static int uploads;
+
+static int fail_last_upload(Pane *p, uint64_t partner) {
+    CHECK(uploads<3);
+    U empty=0;
+    if (uploads==2) {
+        glGenBuffers(1,&empty);
+        glBindBuffer(UNPACK_BUFFER,empty);
+        CHECK(empty && !glGetError());
+    }
+    int ok=stage(p,partner);
+    staged[uploads++]=*p;
+    if (empty) {
+        glBindBuffer(UNPACK_BUFFER,0);
+        glDeleteBuffers(1,&empty);
+    }
+    return ok;
+}
 
 static int key(int scan) {
     return handle(&(Event){.key={.type=KEYDOWN,.scan=scan}});
@@ -163,7 +185,6 @@ static int probe(const char *path) {
     CHECK(drop("bad.fjmp",1) && notice && !strcmp(notice,"STUDY REJECTED"));
     CHECK(!unlink("bad.fjmp") && drop("jump.fjmp",2) && notice);
     // With an empty unpack buffer the texture transfer itself must fail.
-    enum { UNPACK_BUFFER=0x88ec };
     U empty=0;
     glGenBuffers(1,&empty);
     glBindBuffer(UNPACK_BUFFER,empty);
@@ -181,7 +202,26 @@ static int probe(const char *path) {
     glReadPixels(0,0,w,h,RGB,UNSIGNED_BYTE,after);
     CHECK(!glGetError() && !memcmp(before,after,sizeof before));
     CHECK(key(J) && parked.id && !memcmp(camera,pose,sizeof pose));
-    CHECK(key(J) && !parked.id && !memcmp(camera,pose,sizeof pose));
+    // The failed drop left the study bytes in the file buffer. Retry with
+    // two successful uploads, a live timing pair and distinct cursors.
+    struct stat file;
+    CHECK(!stat("jump.fjmp",&file) && file.st_size>0 && (size_t)file.st_size<=sizeof study);
+    Pane c=trial;
+    CHECK(key(LEFT) && at==58 && !restore((size_t)file.st_size,fail_last_upload));
+    CHECK(uploads==3 && notice && !strcmp(notice,"STUDY UPLOAD FAILED"));
+    int32_t row[40];
+    for (int i=0;i<3;i++) {
+        CHECK(staged[i].texture && !glIsTexture(staged[i].texture));
+        CHECK(staged[i].id && !jump_view(staged[i].id,0,row,LEN(row)));
+    }
+    CHECK(parked.id==a.id && parked.texture==a.texture && glIsTexture(a.texture));
+    CHECK(source.id==b.id && source.texture==b.texture && glIsTexture(b.texture));
+    CHECK(trial.id==c.id && trial.texture==c.texture && glIsTexture(c.texture));
+    CHECK(at==58 && parked_at==59 && !mode && !wide && !memcmp(camera,pose,sizeof pose));
+    CHECK(render(w,h) && key(J) && !parked.id && at==59 && !memcmp(camera,pose,sizeof pose));
+    CHECK(render(w,h));
+    glReadPixels(0,0,w,h,RGB,UNSIGNED_BYTE,after);
+    CHECK(!glGetError() && !memcmp(before,after,sizeof before));
     CHECK(key(R) && !memcmp(camera,home,sizeof home));
     CHECK(timing_probe(path));
     CHECK(key(KEY1) && first()<0 && render(w,h) && key(KEY2) && first()<0 && render(w,h));

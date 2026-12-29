@@ -364,11 +364,34 @@ def exercise(page):
     key("f")
     at(59)
 
+    assert save_study() == (root/"cli-2.fjmp").read_bytes()
+    # Keep both poses and the collision box identical. Only the uploaded
+    # deck texels differ, so either pane exposing a partial swap is visible.
+    vivid = bytearray((root/"trial.pack").read_bytes())
+    vivid[11*4:1035*4] = struct.pack("<I",0xff00ff)*1024
+    drop(vivid)
+    expect(b.locator(".filename")).to_have_text("parcel.pack")
+    key("j")
+    tinted = save_study()
+    coloured = left.screenshot(), right.screenshot()
+    key("j")
+    key("3")
+    key("j")
+    at(59)
+    live = left.screenshot(), right.screenshot()
+    assert all(x != y for x,y in zip(coloured,live))
+    fail_upload(3)
+    drop(tinted,"texture.fjmp")
+    expect(find("#notice")).to_contain_text("Cannot allocate")
+    assert (left.screenshot(),right.screenshot()) == live
+    assert save_study() == (root/"cli-3.fjmp").read_bytes()
+    key("j")
+    at(59)
+    assert left.screenshot() == base and right.screenshot() == raised
     # Reopen a custom deck after losing every live handle. The previous
     # comparison's cursor can lie beyond both currently visible runs.
     page.reload()
-    expect(find("#save-study")).to_be_enabled()
-    assert save_study() == (root/"cli-2.fjmp").read_bytes()
+    expect(find("#open-study")).to_be_enabled()
     with page.expect_file_chooser() as picker:
         key("o")
     picker.value.set_files(dict(name="low.fjmp",mimeType="application/octet-stream",buffer=custom))

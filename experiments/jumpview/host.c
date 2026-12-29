@@ -146,7 +146,7 @@ static void timing(void) {
     if (dropped) rejected=1;
 }
 
-static int restore(size_t n) {
+static int restore(size_t n, int (*upload)(Pane *,uint64_t)) {
     uint64_t ids[3]={0};
     uint32_t info[3];
     float pose[3];
@@ -157,7 +157,7 @@ static int restore(size_t n) {
     // the hidden original needed for undo.
     Pane a={.id=ids[0],.name="ORIGINAL"}, b={.id=ids[1],.name="REVISION"};
     Pane later={.id=ids[2],.name="LATER / JUMP INPUT 1"};
-    if (!stage(&a,0) || (count>=2 && !stage(&b,a.id)) || (count==3 && !stage(&later,b.id))) {
+    if (!upload(&a,0) || (count>=2 && !upload(&b,a.id)) || (count==3 && !upload(&later,b.id))) {
         release(&later);
         release(&b);
         release(&a);
@@ -206,7 +206,7 @@ static int load(const char *path) {
             n=(size_t)st.st_size;
     }
     if (close(fd) || !n) return 0;
-    if (opening) return restore(n);
+    if (opening) return restore(n,stage);
     return install(words,n/4,source.id?"LOCAL REVISION":"LOCAL ORIGINAL");
 }
 
