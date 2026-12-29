@@ -34,6 +34,24 @@ test. Near maps to −1 and far to +1. For a top-left pixel origin use
 `(point.x + 1) * width / 2` and `(1 - point.y) * height / 2`. Points on or
 behind the eye plane and nonfinite results return `.None`.
 
+## Fit a set of points
+
+With the target, pose and lens above, frame both ends of a movement.
+
+```blood
+let ends = [camera3d.vec(7.0, 5.0, 2.0), camera3d.vec(7.0, 5.0, 16.0)]
+let .Some(framed) = camera3d.fit(target, pose, lens, ends, 0.8) else { return }
+```
+
+`fit` keeps the raised pivot, angles and lens. It uses the smallest distance
+at least `pose.distance` that puts every supplied point between the clipping
+planes and inside ±`fill` on both NDC axes. Include all corners for objects
+with extent. Use `0 < fill <= 1` with both absolute lens shifts below `fill`.
+Empty input, invalid values, an impossible far plane or an unrepresentable
+fit return `.None`. A second pass checks the actual f64 projection with
+1e−10 relative tolerance on fill and clipping distances and 1e−10 absolute
+tolerance on NDC depth. Neither pass allocates or copies the point buffer.
+
 ## Draw geometry
 
 The 16 values in `camera.matrix()` are column-major. Multiply the matrix by
