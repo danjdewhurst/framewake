@@ -43,7 +43,9 @@ Here it finds one difference in 60 ticks. At tick 51 the original
 reports `none` and the trial reports `press`. The other possible source
 is `buffer` for a press saved from an earlier tick. The trial's final
 523 ticks have no counterpart. Use two routes or the same map and input
-arguments as `compare`. See the [JSON fields](../docs/recordings.md#find-the-first-different-jump).
+arguments as `compare`. Read `first_difference.tick` to pick a tick to
+explain. A null `first_difference` means no difference in the shared
+ticks. Check `compared_ticks` first. It can be zero.
 
 `explain ROUTE TICK` reports the input and movement between two adjacent
 boundaries. Read `support` and `jump` in the JSON. At tick 51 the original
