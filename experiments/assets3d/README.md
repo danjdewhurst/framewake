@@ -46,7 +46,7 @@ Its collision box and any parent-only nodes are absent from the draw list.
 Use `"$D/glb" SOURCE.glb OUTPUT.pack` to build silently. Use
 `"$D/glb" pack SOURCE.glb` to send the raw FWA1 bytes to standard output.
 Use `build` when replacing a file. Shell redirection can truncate an
-existing file before validation. Prefix a source file named `check`,
+existing file before validation. Use UTF-8 file paths. Prefix a source file named `check`,
 `build` or `pack` with `./`. Errors go to standard error with a nonzero
 exit status. An error writing the report after a rename leaves the new
 pack in place. The rename does not guarantee durability on power loss.
@@ -167,6 +167,8 @@ separately in the offline browser test.
 
 * One default scene, connected forest of up to 64 nodes, TRS only. Blender
   (x, y, z) becomes (x, z, −y). Compose full parent matrices before rounding.
+  Use compensated binary64 sums for dot products and determinant checks.
+  This keeps cancellation at a rounding boundary independent of Python version.
   Preserve reflections. Parent-only nodes are baked out. Only drawable and
   collision IDs survive. Names and mesh array positions have no identity.
 * One embedded buffer, GLB ≤512 KiB and JSON ≤64 KiB. 2–16 meshes,

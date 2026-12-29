@@ -96,14 +96,25 @@ def local(node):
     return [[a*b for a, b in zip(row, s)] + [offset] for row, offset in zip(r, t)] + [[0, 0, 0, 1]]
 
 
+def compensated(values):
+    # Python 3.11 and 3.12 sum floats differently. Define Neumaier summation
+    # here so the same export packs identically at a half-unit boundary.
+    total = correction = 0.0
+    for value in values:
+        larger, smaller = (total, value) if abs(total) >= abs(value) else (value, total)
+        total += value
+        correction += (larger - total) + smaller
+    return total + correction
+
+
 def compose(parent, child, handedness):
-    world = [[sum(a*b for a, b in zip(row, col)) for col in zip(*child)] for row in parent]
+    world = [[compensated(a*b for a, b in zip(row, col)) for col in zip(*child)] for row in parent]
     q = [round(x*UNIT) for row in world[:3] for x in vector(row, 4)]
     # Reject cancellation in the composed matrix before trusting the packing grid.
     (a,b,c,_), (d,e,f,_), (g,h,i,_), _ = world
     terms = (a*e*i, b*f*g, c*d*h, -c*e*g, -b*d*i, -a*f*h)
-    error = 8*sys.float_info.epsilon*sum(map(abs, terms))
-    check(handedness*sum(terms) > error, "indeterminate world transform")
+    error = 8*sys.float_info.epsilon*compensated(map(abs, terms))
+    check(handedness*compensated(terms) > error, "indeterminate world transform")
     a,b,c,_,d,e,f,_,g,h,i,_ = q
     det = a*(e*i-f*h)-b*(d*i-f*g)+c*(d*h-e*g)
     check(handedness*det >= 1000000, "singular or reversed quantized transform")
@@ -122,7 +133,7 @@ def collision_axis(metres):
 
 def collision_box(world, mesh):
     pos, _, _, indices, _ = mesh
-    points = [tuple(collision_axis(sum(x*y for x, y in zip(row, (*p, 1)))) for row in world[:3]) for p in pos]
+    points = [tuple(collision_axis(compensated(x*y for x, y in zip(row, (*p, 1)))) for row in world[:3]) for p in pos]
     lo, hi = tuple(map(min, zip(*points))), tuple(map(max, zip(*points)))
     check(len(set(points)) == 8 and len(indices) == 12 and
           all(all(x in edge for x, edge in zip(p, zip(lo, hi))) for p in points), "collision needs box corners")
@@ -229,7 +240,7 @@ def convert(doc, binary):
         check(len(pos) == len(normals) == len(uv), "attribute count mismatch")
         for p, n, t in zip(pos, normals, uv):
             check(all(-16 <= x <= 16 for x in p) and all(0 <= x <= 1 for x in t)
-                  and all(-1 <= x <= 1 for x in n) and abs(sum(x*x for x in n)-1) < .001, "invalid position, UV or normal")
+                  and all(-1 <= x <= 1 for x in n) and abs(compensated(x*x for x in n)-1) < .001, "invalid position, UV or normal")
         check(all(max(tri) < len(pos) and len(set(tri)) == 3 for tri in indices), "invalid triangle index")
         # Every finite float32 is a multiple of 2^-149. Use that grid for exact cross products.
         source = [tuple(int(x*(1 << 149)) for x in p) for p in pos]

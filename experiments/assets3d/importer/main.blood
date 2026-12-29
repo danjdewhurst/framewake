@@ -70,7 +70,16 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
-    let output = try { command(std.os.args())? } catch {
+    // Lossy decoding could redirect a write to another user's U+FFFD filename.
+    let args: Vec<str> = []
+    for raw in std.os.args_bytes() {
+        let .Ok(arg) = try raw.to_str() else {
+            std.sys.Stdio.eprintln("expected UTF-8 arguments and file paths")
+            return 1
+        }
+        args.push(move arg)
+    }
+    let output = try { command(args)? } catch {
         Problem { message } => { std.sys.Stdio.eprintln(message); return 1 }
     }
     if (try std.sys.Stdio.write_out(output)) is .Err(_) {

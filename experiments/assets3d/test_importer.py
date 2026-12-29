@@ -255,6 +255,13 @@ def cases():
         yield stem, data, True
 
     doc, binary = chunks((FIXTURES/"original.glb").read_bytes())
+    # A child X translation of 1 + 0.00005 - 1 must land exactly on
+    # the half-unit tie. Sequential addition changes the packed word.
+    cancellation = deepcopy(doc)
+    cancellation["nodes"][6].update(translation=[0, 0, 0], rotation=[.5, .5, 0, .7071067811865476])
+    cancellation["nodes"][2]["translation"] = [2, .0001, -1.414213562373095]
+    assert struct.unpack_from("<i", convert(cancellation, binary), 4*(1035+14+5)) == (0,)
+    yield "parent cancellation", glb(cancellation, binary), True
     yield from containers(doc, binary)
     yield from fields(doc, binary)
     yield from limits(doc, binary)
@@ -359,6 +366,16 @@ def check(exe, folder):
         run(source, str(target)+suffix, reject=True)
 
     if os.name == "posix":
+        # A lossy UTF-8 conversion would operate on the other file.
+        raw = os.fsencode(folder)+b"/deck-\xff"
+        replacement = folder/os.fsdecode(b"deck-\xef\xbf\xbd")
+        replacement.write_bytes(original)
+        Path(os.fsdecode(raw)).write_bytes(b"raw")
+        run("build", source, raw, reject=True)
+        run(source, raw, reject=True)
+        run("check", raw, reject=True)
+        assert json.loads(run("check", replacement)) == expected_report(replacement)
+
         alias = folder/"alias.pack"
         alias.hardlink_to(source)
         run("build", source, alias, reject=True)
