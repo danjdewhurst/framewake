@@ -111,18 +111,24 @@ fn Stage.fork_into(s: Stage, mut dst: Stage, run: u64) -> bool {
     true
 }
 
+priv fn Stage.shuttle_move(s: Stage, slot: u64) -> Option<stage3d.Move> {
+    let handle = s.core.at_slot(slot)?
+    let delta = ride(s.core.collision_id(handle)?, s.core.tick())?.delta
+    .Some(stage3d.Move { handle, delta })
+}
+
 priv fn Stage.motion(mut s: Stage, rules: controller3d.Rules, input: controller3d.Input) -> Option<controller3d.Trace> {
     // Seed the fixed buffer with a real handle. All three original shuttles
     // may have been removed, even from an otherwise populated course.
     for first in 0u64..stage3d.CAPACITY {
         if !s.metadata[first].shuttle { continue }
-        let handle = s.core.at_slot(first)?
-        let moves = [stage3d.Move { handle, delta: s.tile(handle)?.body.delta }; 3]
+        let first_move = s.shuttle_move(first)?
+        let moves = [first_move; 3]
         let count = 1u64
         for slot in first+1..stage3d.CAPACITY {
             if !s.metadata[slot].shuttle { continue }
-            let h = s.core.at_slot(slot)?
-            moves[count] = stage3d.Move { handle: h, delta: s.tile(h)?.body.delta }
+            if count == moves.len() { return .None }
+            moves[count] = s.shuttle_move(slot)?
             count += 1
         }
         return s.core.advance(rules, input, moves[..count])

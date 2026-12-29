@@ -70,8 +70,7 @@ priv fn collider_difference(a: Stage, b: Stage) -> Option<u32> {
     }
     for i in 0u64..32 {
         let .Some(h) = b.core.at_slot(i) else { continue }
-        let .Some(body) = b.core.body(h) else { assert false }
-        let id = body.id
+        let .Some(id) = b.core.collision_id(h) else { assert false }
         if (first == 0 || id < first) && a.find(id) is .None { first = id }
     }
     if first == 0 { return .None }
