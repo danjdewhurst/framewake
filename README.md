@@ -321,7 +321,7 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 
 | Part | What it does |
 | --- | --- |
-| [Clock](engine/clock.blood) | Converts elapsed nanoseconds to whole ticks. Caps catch-up work and keeps the remaining time for the next call. |
+| [Clock](engine/clock.blood) | Convert nanoseconds to ticks at 60 Hz with `advance` or an integer rate with `advance_hz`. Keep pending ticks and fractional progress across rate changes and catch-up limits. |
 | [Random streams](docs/random.md) | Reproduce a level from a seed. Save a stream's state alongside the world and resume it independently on each branch. |
 | [Digital actions](docs/actions.md) | Bind several keys to one action. Keep short taps until the next tick and track held keys across frames. |
 | [Recorded buttons](docs/buttons.md) | Move a jump, append a tick or trim a recording. Replay the edited copy and keep the original intact. |

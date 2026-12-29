@@ -30,11 +30,34 @@ priv struct Command { input: controller3d.Input, reposition: controller3d.V3 }
 @derive(Copy)
 priv struct LiftEdit { at: u64, offset: controller3d.V3 }
 
+@derive(Copy, Eq)
+pub struct Departure { pub input: u64, pub platform: u32 }
+
+/// First occurrences in the executed recording, independent of the
+/// playback cursor. Each index names the input, before its resulting step.
+@derive(Eq)
+pub struct Events {
+    pub departure: Option<Departure> = .None
+    pub press: Option<u64> = .None
+    pub launch: Option<u64> = .None
+    pub pad: Option<u64> = .None
+}
+
+priv fn Events.observe(mut e: Events, t: u64, row: controller3d.Trace) {
+    if e.departure is .None && row.walked_off {
+        e.departure = .Some(Departure { input: t, platform: row.support.id })
+    }
+    if e.press is .None && row.input.jump { e.press = .Some(t) }
+    if e.launch is .None && row.jump != .None { e.launch = .Some(t) }
+    if e.pad is .None && row.motion.y.low == PAD { e.pad = .Some(t) }
+}
+
 /// The replay contains only executed steps. The plan also keeps the
 /// unused controls needed when a trial survives longer than the original.
 pub struct Flight {
     priv plan: Vec<controller3d.Input>
     priv history: framewake.Replay<Command, Mark>
+    priv events: Events = Events {}
     priv grace: u32
     priv live: Game
     priv scratch: Game
@@ -72,6 +95,7 @@ fn Flight.append(mut r: Flight, input: controller3d.Input, reposition: controlle
     if t != r.end() || t != r.plan.len() || !r.history.can_record(t) || !input.valid() { return false }
     if !r.live.step_with_lift(input, r.grace, reposition) { return false }
     save_step(mut r.history, t, Command { input, reposition }, r.live)
+    if r.live.progress.incoming is .Some(row) { r.events.observe(t, row) }
     r.plan.push(input)
     true
 }
@@ -100,6 +124,7 @@ priv fn build(mut ids: Runs, controls: [controller3d.Input], grace: u32,
 
 pub fn Flight.current(r: Flight) -> view Game { r.live }
 pub fn Flight.end(r: Flight) -> u64 { r.history.inputs().len() }
+pub fn Flight.events(r: Flight) -> Events { r.events.clone() }
 pub fn Flight.controls(r: Flight) -> [controller3d.Input] { r.plan.view_of() }
 
 /// Changing a rule invalidates every old checkpoint. Build from the

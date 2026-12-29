@@ -1,0 +1,195 @@
+namespace skyhook
+
+priv fn live_player() -> Player {
+    let .Some(s) = Session.live(3) else { assert false }
+    Player.new(move s)
+}
+
+priv fn study_player() -> Player {
+    let plan = route(265)
+    let .Some(s) = Session.new(plan.view_of(), 3) else { assert false }
+    Player.new(move s)
+}
+
+priv fn moment(p: Player) -> Moment {
+    let .Some(m) = p.session().moment() else { assert false }
+    move m
+}
+
+priv fn send(mut p: Player, a: Action) -> bool {
+    let rev = p.session().revision()
+    p.send(rev, a)
+}
+
+priv fn pump(mut p: Player, ns: u64, ticks: u64) {
+    assert p.elapse(ns) == (Batch { ticks })
+}
+
+test "flight events follow executed inputs rather than the selection or unused plan" {
+    let p = study_player()
+    let fall = Events { departure: .Some(Departure { input: 261, platform: 11 }), press: .Some(265) }
+    assert p.session().events() == fall && moment(p).boundary == 0
+    assert send(mut p, .Seek(266))
+    let held = moment(p)
+    assert !send(mut p, .Shift(262, controller3d.V3 { x: 1800 }))
+    assert p.session().events() == fall && moment(p) == held
+    assert send(mut p, .Shift(261, controller3d.V3 { x: 1800 }))
+    let shifted = Events { departure: .Some(Departure { input: 262, platform: 11 }),
+                          press: .Some(265), launch: .Some(265), pad: .Some(321) }
+    assert p.session().events() == shifted && moment(p).boundary == 261
+    assert send(mut p, .Run)
+    pump(mut p, std.u64.MAX, 90)
+    assert !p.running() && moment(p).status == .Docked && p.session().events() == shifted
+    assert send(mut p, .Discard)
+    held.revision = p.session().revision()
+    assert moment(p) == held && p.session().events() == fall
+    assert send(mut p, .Retry(4)) && moment(p).boundary == 0
+    shifted.departure = fall.departure
+    assert p.session().events() == shifted
+    assert !send(mut p, .Retry(5))
+    assert send(mut p, .Discard)
+    let idle = route(359)
+    let .Some(unused) = Session.new(idle.view_of(), 3) else { assert false }
+    assert unused.events().press is .None && unused.events().launch is .None
+}
+
+test "pause retains fractional time but cancels input and seek starts a fresh interval" {
+    let p = live_player()
+    assert p.session().events() == (Events {})
+    assert send(mut p, .Run) && send(mut p, .Slow(true))
+    pump(mut p, 66666666, 0)
+    assert send(mut p, .Steer(controller3d.Input { x: 1, jump: true }))
+    assert send(mut p, .Pause)
+    assert p.input() == (controller3d.Input {}) && p.slow()
+    pump(mut p, std.u64.MAX, 0)
+    assert send(mut p, .Run)
+    pump(mut p, 1, 1)
+    assert p.session().events() == (Events {})
+    assert send(mut p, .Slow(false))
+    pump(mut p, 16000000, 0)
+    assert send(mut p, .Pause) && send(mut p, .Seek(0)) && send(mut p, .Run)
+    pump(mut p, 1000000, 0)
+    pump(mut p, 15666667, 1)
+    assert !p.running() && moment(p).writable
+    assert send(mut p, .Run)
+    pump(mut p, 16000000, 0)
+    assert send(mut p, .Pause) && send(mut p, .Step) && send(mut p, .Run)
+    pump(mut p, 1000000, 0)
+}
+
+test "an unsuccessful edit leaves pending controls intact and replay stops at the live tip" {
+    let p = live_player()
+    let rev = p.session().revision()
+    assert send(mut p, .Steer(controller3d.Input { jump: true }))
+    assert !send(mut p, .Seek(1)) && !send(mut p, .Retry(9))
+    assert !send(mut p, .Steer(controller3d.Input { x: 2 }))
+    assert p.input().jump && send(mut p, .Step)
+    assert p.session().events().launch == .Some(0) && !p.input().jump
+    assert !p.send(rev, .Run) && !p.running()
+    assert send(mut p, .Seek(0)) && send(mut p, .Run)
+    assert !send(mut p, .Step) && !send(mut p, .Seek(1))
+    assert !send(mut p, .Retry(4)) && !send(mut p, .Steer(controller3d.Input {}))
+    pump(mut p, std.u64.MAX, 1)
+    assert !p.running() && moment(p).end == 1 && p.session().writable()
+    pump(mut p, std.u64.MAX, 0)
+    assert send(mut p, .Run)
+    pump(mut p, 16666666, 0)
+    pump(mut p, 1, 1)
+    assert moment(p).end == 2
+}
+
+test "a press after one slow tick cannot change the first input" {
+    let p = live_player()
+    assert send(mut p, .Slow(true)) && send(mut p, .Run)
+    pump(mut p, 66666666, 0)
+    pump(mut p, 1, 1)
+    assert send(mut p, .Steer(controller3d.Input { jump: true }))
+    pump(mut p, 66666667, 1)
+    assert p.session().events().launch == .Some(1)
+    let .Some(first) = p.session().control(0) else { assert false }
+    assert !first.input.jump
+}
+
+test "a rising lift stops at the last safe tick and clears controls after a crush" {
+    let p = live_player()
+    // Two 300-unit steps fit below this ceiling. The third would leave
+    // less vertical room than the rider needs.
+    let ceiling = controller3d.Body { id: 44, bounds: controller3d.Bounds {
+        lo: controller3d.V3 { x: -54000, y: 24700, z: -42000 },
+        hi: controller3d.V3 { x: 54000, y: 27000, z: 42000 }
+    } }
+    let .Some(h) = p.session.flights[0].live.stage.place(ceiling) else { assert false }
+    assert send(mut p, .Steer(controller3d.Input { x: 1 })) && send(mut p, .Run)
+    assert p.elapse(95000000) == (Batch { ticks: 2, refused: true })
+    let held = moment(p)
+    assert held.boundary == 2 && held.end == 2 && held.lift.bounds.hi.y == 600
+    assert held.actor.bounds.lo.y == 600 && p.session().control(2) is .None
+    assert !p.running() && p.input() == (controller3d.Input {})
+    assert !send(mut p, .Step) && moment(p) == held
+    assert p.session.flights[0].live.stage.remove(h)
+    assert send(mut p, .Run)
+    pump(mut p, 10000000, 0)
+    pump(mut p, 6666667, 1)
+    let .Some(last) = p.session().control(2) else { assert false }
+    assert last.input == (controller3d.Input {}) && moment(p).boundary == 3
+}
+
+test "a quarter speed clock accepts the largest elapsed time and stops at capacity" {
+    let p = live_player()
+    assert send(mut p, .Slow(true)) && send(mut p, .Run)
+    pump(mut p, 3, 0)
+    pump(mut p, std.u64.MAX, LIMIT)
+    let end = moment(p)
+    assert !p.running() && !end.writable && end.status == .Flying && end.boundary == LIMIT
+    assert !send(mut p, .Step) && !send(mut p, .Run)
+    assert end == moment(p)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn approach(mut p: Player) {
+    assert send(mut p, .Run)
+    pump(mut p, 4000000000, 240)
+    assert p.session().events().departure is .None
+    assert send(mut p, .Steer(controller3d.Input { x: 1 }))
+    pump(mut p, 400000000, 24)
+    assert p.session().events().departure == .Some(Departure { input: 261, platform: 11 })
+    assert send(mut p, .Steer(controller3d.Input { x: 1, jump: true }))
+    pump(mut p, 100, 0)
+    assert send(mut p, .Steer(controller3d.Input { x: 1 }))
+    pump(mut p, 316666567, 19)
+    assert send(mut p, .Steer(controller3d.Input { z: -1 }))
+    pump(mut p, 916666667, 55)
+    assert send(mut p, .Steer(controller3d.Input {}))
+    let last = p.elapse(1000000000)
+    assert !last.refused && !p.running() && moment(p).status == .Docked
+}
+
+test "a live jump edge survives direction refresh and is consumed only once" {
+    let p = live_player()
+    approach(mut p)
+    let route = route(264)
+    let end = moment(p).end
+    assert p.session().events().launch == .Some(264)
+    for t in 0u64..end {
+        let .Some(cmd) = p.session().control(t) else { assert false }
+        assert cmd.input == route[t]
+    }
+}
+
+test "elapsed partitions agree through the first missed jump and the terminal fall" {
+    for hz in [30u64, 60, 144] {
+        let p = study_player()
+        assert send(mut p, .Run)
+        let elapsed = 0u64
+        for frame in 1u64..(hz*6+1) {
+            let now = frame*1000000000/hz
+            let first = std.num.min(304u64, elapsed*60/1000000000)
+            let end = std.num.min(304u64, now*60/1000000000)
+            pump(mut p, now-elapsed, end-first)
+            assert moment(p).boundary == end
+            elapsed = now
+        }
+        assert !p.running() && moment(p).status == .Fell
+        assert !send(mut p, .Run) && !send(mut p, .Step)
+    }
+}

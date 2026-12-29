@@ -79,32 +79,37 @@ priv fn playback(mut ids: Runs, mut r: Flight, reverse: bool, shift_x: i32, mut 
     let start = if retry { 3 } else { r.grace }
     let prepared = if live { Session.live(start) } else { Session.new(r.controls(), start) }
     let .Some(s) = prepared else { return 0 }
-    let first = s.revision()
-    if retry && !s.seek(first, 266) { return 0 }
-    let .Some(held) = s.moment() else { return 0 }
-    if retry && !s.retry(held.revision, r.grace) { return 0 }
+    let p = Player.new(move s)
+    let first = p.session().revision()
+    if retry && !p.send(first, .Seek(266)) { return 0 }
+    let .Some(held) = p.session().moment() else { return 0 }
+    if retry && !p.send(held.revision, .Retry(r.grace)) { return 0 }
     if shift_x != 0 {
-        if !s.shift_lift(held.revision, 261, controller3d.V3 { x: shift_x }) { return 0 }
+        if !p.send(held.revision, .Shift(261, controller3d.V3 { x: shift_x })) { return 0 }
     }
     let end = r.end()
+    let elapsed = 0u64
     for i in 0u64..end+1 {
         let t = if reverse { end-i } else { i }
-        let rev = s.revision()
+        let rev = p.session().revision()
         if reverse || i == 0 {
-            if !r.seek(mut ids, t) || !s.seek(rev, t) { return 0 }
+            if !r.seek(mut ids, t) || !p.send(rev, .Seek(t)) { return 0 }
         } else {
             if !r.advance() { return 0 }
-            if live {
-                if !s.play(rev, r.controls()[t-1]) { return 0 }
-            } else if !s.advance(rev) { return 0 }
+            if i == 1 && !p.send(rev, .Run) { return 0 }
+            if live && !p.send(rev, .Steer(r.controls()[t-1])) { return 0 }
+            let now = (t*1000000000+59)/60
+            if p.elapse(now-elapsed) != (Batch { ticks: 1 }) { return 0 }
+            elapsed = now
         }
-        if r.current().tick() != t || !agrees(s,r,live,trial) ||
+        if r.current().tick() != t || !agrees(p.session(),r,live,trial) ||
            !observe(r.current(), mut out[t*WORDS..(t+1)*WORDS]) { return 0 }
     }
+    if p.running() || p.session().events() != r.events() { return 0 }
     if trial {
-        let rev = s.revision()
-        if !s.discard(rev) { return 0 }
-        let .Some(back) = s.moment() else { return 0 }
+        let rev = p.session().revision()
+        if !p.send(rev, .Discard) { return 0 }
+        let .Some(back) = p.session().moment() else { return 0 }
         if back.revision <= rev { return 0 }
         held.revision = back.revision
         if back != held { return 0 }

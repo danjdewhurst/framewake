@@ -9,12 +9,19 @@ namespace framewake
 /// Return at most limit ticks. Pass zero elapsed time to drain pending work.
 /// Only an unserved backlog beyond u64.MAX whole ticks saturates.
 pub fn Clock.advance(mut clock: Clock, elapsed_ns: u64, limit: u64) -> u64 {
-    // Count billionths of a tick so a second is exactly 60 ticks. Split before
-    // multiplying to support even the largest representable elapsed time.
+    clock.advance_hz(elapsed_ns, 60, limit)
+}
+
+/// Schedule whole ticks at the given rate. Pending ticks and fractional
+/// progress survive rate changes. A zero rate only drains existing debt.
+pub fn Clock.advance_hz(mut clock: Clock, elapsed_ns: u64, hz: u16, limit: u64) -> u64 {
+    // Count billionths of a tick. Split before multiplying so even u64.MAX
+    // nanoseconds at u16.MAX Hz fits without rounding or overflow.
     let second = 1_000_000_000u64
-    let scaled = (elapsed_ns % second) * 60 + clock.fraction % second
+    let rate = hz.to_u64()
+    let scaled = (elapsed_ns % second) * rate + clock.fraction % second
     clock.fraction = scaled % second
-    let arrived = (elapsed_ns / second) * 60 + scaled / second
+    let arrived = (elapsed_ns / second) * rate + scaled / second
 
     // Spend the allowance before adding to the backlog to avoid overflow.
     let old = std.num.min(clock.debt, limit)

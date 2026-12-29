@@ -1,0 +1,108 @@
+namespace skyhook
+
+/// Commands address the selected session revision. Timing and pending
+/// controls are local to the player and never enter the recording.
+@derive(Copy)
+pub enum Action {
+    Run, Pause, Slow(bool), Steer(controller3d.Input),
+    Step, Seek(u64), Retry(u32), Shift(u64, controller3d.V3), Discard
+}
+
+pub struct Player {
+    priv session: Session
+    priv clock: framewake.Clock = framewake.Clock {}
+    priv running: bool = false
+    priv slow: bool = false
+    priv input: controller3d.Input = controller3d.Input {}
+}
+
+pub fn Player.new(move session: Session) -> Player { Player { session: move session } }
+pub fn Player.session(p: Player) -> view Session { p.session }
+pub fn Player.running(p: Player) -> bool { p.running }
+pub fn Player.slow(p: Player) -> bool { p.slow }
+pub fn Player.input(p: Player) -> controller3d.Input { p.input }
+
+priv fn Player.pause(mut p: Player) {
+    p.running = false
+    p.input = controller3d.Input {}
+}
+
+priv fn Player.reset_time(mut p: Player) {
+    p.clock = framewake.Clock {}
+}
+
+priv fn Player.step(mut p: Player) -> bool {
+    let rev = p.session.revision()
+    let replay = p.session.can_advance()
+    if replay {
+        if !p.session.advance(rev) { return false }
+    } else {
+        if !p.session.play(rev, p.input) { return false }
+        p.input.jump = false
+    }
+    // Reaching the recorded tip is a stop even if live input could
+    // extend the run. Never spend leftover replay time playing new ticks.
+    if (replay && !p.session.can_advance()) || (!replay && !p.session.writable()) {
+        p.pause()
+    }
+    true
+}
+
+/// A press stays queued across sub-tick direction changes. Pause cancels
+/// all controls, including when the player is already paused.
+pub fn Player.send(mut p: Player, expected: u64, action: Action) -> bool {
+    if expected != p.session.revision() { return false }
+    match action {
+        .Run => {
+            if !p.session.can_advance() && !p.session.writable() { return false }
+            p.running = true
+            return true
+        },
+        .Pause => { p.pause(); return true },
+        .Slow(on) => { p.slow = on; return true },
+        .Steer(input) => {
+            if !p.session.writable() || !input.valid() { return false }
+            p.input = controller3d.Input { x: input.x, z: input.z, jump: input.jump || p.input.jump }
+            return true
+        },
+        .Step => {
+            if p.running || !p.step() { return false }
+            p.reset_time()
+            return true
+        },
+        .Seek(at) => if p.running || !p.session.seek(expected, at) { return false },
+        .Retry(grace) => if p.running || !p.session.retry(expected, grace) { return false },
+        .Shift(at, delta) => if p.running || !p.session.shift_lift(expected, at, delta) { return false },
+        .Discard => if p.running || !p.session.discard(expected) { return false }
+    }
+    p.pause()
+    p.reset_time()
+    true
+}
+
+@derive(Copy, Eq)
+pub struct Batch { pub ticks: u64 = 0, pub refused: bool = false }
+
+/// Advance elapsed time before applying a new input. A pause keeps any
+/// fractional tick. A seek, edit, manual step or automatic stop starts
+/// a fresh interval. If a step fails, keep the committed prefix and stop.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Player.elapse(mut p: Player, elapsed_ns: u64) -> Batch {
+    if !p.running { return Batch {} }
+    // No run can consume more than LIMIT inputs. Even the largest elapsed
+    // value must reach a stop before the work allowance can run out.
+    let hz: u16 = if p.slow { 15 } else { 60 }
+    let due = p.clock.advance_hz(elapsed_ns, hz, LIMIT)
+    for i in 0u64..due {
+        if !p.step() {
+            p.pause()
+            p.reset_time()
+            return Batch { ticks: i, refused: true }
+        }
+        if !p.running {
+            p.reset_time()
+            return Batch { ticks: i+1 }
+        }
+    }
+    Batch { ticks: due }
+}
