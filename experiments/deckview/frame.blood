@@ -116,6 +116,10 @@ priv fn emit(p: [i32], centre: gantryart.V, scale: f64, eye: gantryart.V, start:
 @export("deck_texture")
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 pub fn texture(p: [i32], mut rgba: [u32]) -> bool {
+    texels(p, mut rgba)
+}
+
+pub fn texels(p: [i32], mut rgba: [u32]) -> bool {
     if rgba.len() < 1024 || assets3d.validate(p) != 0 { return false }
     for i in 0u64..1024 { rgba[i] = 0xff000000 | p[11+i].to_u32() }
     true

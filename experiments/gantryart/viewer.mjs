@@ -41,7 +41,7 @@ export function createRenderer(canvas, vertexSource, fragmentSource) {
             gl.vertexAttribPointer(i, i === 3 ? 1 : 3, gl.FLOAT, false, 40, i*12)
         }
         function upload(rgba) {
-            if (!sampler || !backdrop || !(rgba instanceof Uint8Array) || rgba.length !== 4096)
+            if (!sampler || !(rgba instanceof Uint8Array) || rgba.length !== 4096)
                 throw new Error("Expected a 32 × 32 RGBA deck texture")
             const next = gl.createTexture()
             if (!next) throw new Error("Cannot allocate deck texture")

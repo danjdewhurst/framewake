@@ -72,32 +72,61 @@ pub fn Orbit.write(view: Orbit, mut out: [f32], target: V, time: f64, status: i3
     eye
 }
 
+// Additional meshes need the same eye before its conversion to f32.
+@derive(Copy)
+pub struct Drawing { pub vertices: i32, pub eye: V }
+
+priv fn count(frame: Option<Drawing>) -> i32 {
+    match frame { .Some(d) => d.vertices, .None => 0 }
+}
+
 @export("art_frame")
 pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i32 {
-    build_frame(state,tiles,camera,[0i32;3],mut out)
+    count(build_frame(state,tiles,camera,[0i32;3],.None,mut out))
 }
 
 @export("art_frame_at")
 pub fn art_frame_at(state: [i32], tiles: [i32], camera: [f32], origin: [i32], mut out: [f32]) -> i32 {
-    build_frame(state,tiles,camera,origin,mut out)
+    count(build_frame(state,tiles,camera,origin,.None,mut out))
 }
 
-priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], mut out: [f32]) -> i32 {
+// A comparison uses one camera for both courses. Keep each courier's
+// landing mark at its own feet even when the camera follows neither one.
+@derive(Copy)
+priv struct Focus { target: V, scale: f64 }
+
+pub fn orbit_scene(state: [i32], tiles: [i32], camera: [f32], target: V, scale: f64, mut out: [f32]) -> Option<Drawing> {
+    if !scale.is_finite() || scale <= 0.0 ||
+       !target.x.is_finite() || !target.y.is_finite() || !target.z.is_finite() { return .None }
+    build_frame(state,tiles,camera,[0i32;3],.Some(Focus {target,scale}),mut out)
+}
+
+priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], focus: Option<Focus>, mut out: [f32]) -> Option<Drawing> {
     if state.len() != 24 || tiles.len() != 207 || camera.len() != 4 || out.len() < WORDS ||
-       origin.len() != 3 || !(camera[2] > 0.0 && camera[3] > 0.0) { return 0 }
-    for a in camera { if !a.is_finite() { return 0 } }
-    if !on_grid(origin) || !on_grid(state[4..10]) || (state[10] != 0 && !on_grid(state[11..14])) { return 0 }
+       origin.len() != 3 || !(camera[2] > 0.0 && camera[3] > 0.0) { return .None }
+    for a in camera { if !a.is_finite() { return .None } }
+    if !on_grid(origin) || !on_grid(state[4..10]) || (state[10] != 0 && !on_grid(state[11..14])) { return .None }
     for row in 0u64..23 {
         let j = row*9
-        if tiles[j] != 0 && !on_grid(tiles[j+3..j+9]) { return 0 }
+        if tiles[j] != 0 && !on_grid(tiles[j+3..j+9]) { return .None }
     }
     let time = (state[0]%216000).to_f64()/60.0
     let lo = position(state,4,origin)
     let hi = position(state,7,origin)
     let feet = v((lo.x+hi.x)*0.5,lo.y,(lo.z+hi.z)*0.5)
-    let eye = camera_data(mut out,camera,feet,time,state[2])
+    let eye = v(0.0,0.0,0.0)
+    let centre = feet.add(v(0.0,0.95,0.0))
+    if focus is .Some(f) {
+        centre = f.target
+        let orbit = Orbit { yaw: camera[0].to_f64(), pitch: camera[1].to_f64(),
+            distance: camera[2].to_f64(), aspect: camera[3].to_f64(), scale: f.scale }
+        eye = orbit.write(mut out,centre,time,state[2])
+        vector(mut out,20,feet.sub(eye),state[2].to_f64())
+    } else {
+        eye = camera_data(mut out,camera,feet,time,state[2])
+    }
     let zero = v(0.0,0.0,0.0)
-    let forward = feet.add(v(0.0,0.95,0.0)).sub(eye).unit()
+    let forward = centre.sub(eye).unit()
     let p = Pen { base: zero, axis: v(1.0,0.0,0.0), eye, forward }
     courier(mut p,mut out,feet,state[3],state[15] == 0,time,false)
     if state[10] != 0 {
@@ -154,6 +183,6 @@ priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], mu
             p.glow(mut out,cell_centre(centre,time),1.08,0xffaa0b)
         }
     }
-    if p.at > WORDS { return 0 }
-    ((p.at-32)/10).to_i32()
+    if p.at > WORDS { return .None }
+    .Some(Drawing { vertices: ((p.at-32)/10).to_i32(), eye })
 }
