@@ -95,6 +95,10 @@ other threads and driver work separately when measured.
   The [release verifier](../release/verify.sh)
   rebuilds examples with the matching checkout. This does not establish an
   independent upgrade or a clean install at the minimum library versions.
+- **G1 and G2, partial.** The [file upgrade test](../release/README.md#test-a-2d-file-upgrade)
+  compiles a consumer of all five packages against the pinned Linux kit
+  and current sources. It checks FWTL, both FWTM versions, FWMR and both
+  asset profiles. It does not upgrade an edited game.
 - [Movement](movement.md), [replay](replay.md) and the
   [game generator tests](../scaffold/test.py) cover parts of the contract.
   The [engine benchmark](../bench/main.blood) measures movement. It excludes
