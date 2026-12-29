@@ -318,6 +318,8 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 | [Movement recordings](docs/movement.md#keep-a-tile-movement-recording) | Verify every saved pose on a tile map. Retry the same controls with different rules and keep the original recording. |
 | [Movement traces](docs/movement.md) | Inspect one controller decision. Check the jump source, ground contact and motion before and after collisions. |
 | [3D character controller](controller3d/README.md) | Ride a moving box, jump, sweep against solids and inspect crossed triggers. Gantry and Skyhook use this optional Blood package. |
+| [3D scenes](scene3d/README.md) | Reserve a scene, keep identities across seeks and reject stale handles. |
+| [3D collision stage](stage3d/README.md) | Move a character and its platforms together. Try an edit on a fork and restore the original. |
 | [World](engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |
 | [Game components](docs/components.md) | Attach values to entities. Visit live owners in slot order, validate a store and compare it with a branch. |
 | [Sensors](docs/sensors.md) | Find moving actors that overlap during a tick. Filter by layer and read pairs in slot order. |

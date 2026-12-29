@@ -1,5 +1,6 @@
 Package {
     name: "stage3d"
+    version: "0.38.0"
     deps: [Dep { name: "controller3d" }, Dep { name: "scene3d" }]
     caps: []
 }

@@ -16,14 +16,23 @@ mkdir -p "$cache"
 work=$(mktemp -d "$cache/scene3d.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 run() { timeout 120 "${queue[@]}" "$@"; }
+here=$PWD
+node --check wasm.mjs
+BLOOD_WASM_LD=$(command -v wasm-ld)
+export BLOOD_WASM_LD
+# Only this comparison build includes the visual hierarchy and host exports.
+mkdir "$work/src"
+cp ../../scene3d/*.blood "$work/src/"
+cp ./*.blood "$work/src/"
+cd "$work/src"
 run blood check
 run blood lint
-node --check wasm.mjs
 for mode in dev release; do
     run blood test --engine native "--$mode"
     run blood build scene3d "--$mode" --emit cdylib --target wasm32-unknown-unknown -o "$work/$mode.wasm"
-    timeout 30 node wasm.mjs "$work/$mode.wasm"
+    timeout 30 node "$here/wasm.mjs" "$work/$mode.wasm"
 done
+run blood test --engine native --release --guard
 run blood build scene3d.main --release -o "$work/bench"
 run "$work/bench" > "$work/samples"
-python3 -B summarize.py < "$work/samples"
+python3 -B "$here/summarize.py" < "$work/samples"

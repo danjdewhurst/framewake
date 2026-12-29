@@ -39,7 +39,7 @@ pub struct Recording { pub birth_run: u64, pub serial: u64 }
 pub struct Birth { priv id: Recording, priv origin: Origin }
 
 @derive(Copy, Eq)
-struct Key { slot: u64, generation: u64 }
+priv struct Key { slot: u64, generation: u64 }
 
 @derive(Copy, Eq)
 pub struct Handle { priv run: u64, priv key: Key }
@@ -52,10 +52,10 @@ pub struct Body {
 }
 
 @derive(Eq)
-struct Row { key: Key, recording: Recording, body: Body, support: Option<Key> = .None }
+priv struct Row { key: Key, recording: Recording, body: Body, support: Option<Key> = .None }
 
 @derive(Copy)
-struct Slot { generation: u64, row: u64 }
+priv struct Slot { generation: u64, row: u64 }
 
 pub struct World {
     priv run: u64
@@ -86,7 +86,7 @@ pub fn World.at_slot(w: World, slot: u64) -> Option<Handle> {
     .Some(Handle { run: w.run, key: Key { slot, generation: w.slots[slot].generation } })
 }
 
-fn World.locate(w: World, h: Handle) -> Option<u64> {
+priv fn World.locate(w: World, h: Handle) -> Option<u64> {
     let slot = w.slot(h)?
     .Some(w.slots[slot].row)
 }
@@ -218,7 +218,7 @@ pub fn Checkpoint.new(capacity: u64) -> Checkpoint {
     Checkpoint { state: World.new(1, capacity) }
 }
 
-fn World.copy_from(mut dst: World, src: World) {
+priv fn World.copy_from(mut dst: World, src: World) {
     dst.serial = src.serial
     dst.slots.clear()
     dst.rows.clear()

@@ -31,15 +31,11 @@ work=$(mktemp -d "$HOME/.cache/gantry.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work"/{ws,art,bin}
 bin="$work/bin"
-for package in ../../engine ../../controller3d ../stage3d ../gantry headless; do
+for package in ../../engine ../../controller3d ../../scene3d ../../stage3d ../gantry headless; do
     mkdir "$work/ws/${package##*/}"
     cp "$package"/*.blood "$work/ws/${package##*/}/"
 done
 cp blood-lint.json "$work/ws/"
-# Use the scene store without the standalone benchmark's entry point or stdio.
-mkdir "$work/ws/scene3d"
-cp ../scene3d/{world,world_tests}.blood "$work/ws/scene3d/"
-echo 'Package { name: "scene3d", deps: [], caps: [] }' > "$work/ws/scene3d/package.blood"
 echo 'Workspace { toolchain: "0.0.25", members: ["engine", "controller3d", "scene3d", "stage3d", "gantry", "headless"] }' > "$work/ws/workspace.blood"
 build_cli() {
     (cd "$work/ws/headless" && run blood build yardcli.main --release -o "$bin/yardcli")

@@ -20,7 +20,7 @@ pub fn Stage.advance(mut s: Stage, rules: controller3d.Rules, input: controller3
     let n = 0u64
     for slot in 0u64..CAPACITY {
         if s.world.at_slot(slot) is .Some(h) {
-            let b = s.body_at(slot, h)?
+            let b = body_at(s, slot, h)?
             let index = override[slot]
             if index != 0 { b.delta = moves[index-1].delta }
             bodies[n] = b

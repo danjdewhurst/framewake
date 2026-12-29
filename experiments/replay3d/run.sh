@@ -18,12 +18,10 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/replay3d"
 cp blood-lint.json "$work/"
 cp *.blood "$work/replay3d/"
-for package in ../../engine ../../controller3d ../scene3d; do
+for package in ../../engine ../../controller3d ../../scene3d; do
     mkdir "$work/${package##*/}"
     cp "$package"/*.blood "$work/${package##*/}/"
 done
-# Workspace members inherit the pinned toolchain.
-sed -i "/toolchain:/d" "$work/scene3d/package.blood"
 echo 'Workspace { toolchain: "0.0.25", members: ["engine", "controller3d", "scene3d", "replay3d"] }' > "$work/workspace.blood"
 cd "$work/replay3d"
 bash -n "$here/run.sh"
