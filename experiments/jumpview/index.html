@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; font-src data:; img-src data:">
+<title>Jump inspector · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<header>
+    <div class="brand">
+        <svg viewBox="0 0 36 36" aria-hidden="true"><path fill="#ffdb62" d="M2 25 15 5h18l-4 6H18L9 25Zm6 6 11-17h11l-4 6h-4l-7 11Z"/><path fill="#7df5e3" d="m21 31 5-8h7l-5 8Z"/></svg>
+        <strong>Framewake</strong><span>Jump inspector</span>
+    </div>
+    <button id="help" aria-haspopup="dialog" title="Controls and notices">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 2.8c-1 .4-1 1-1 2M12 17h.01"/></svg>
+        <span>Controls</span>
+    </button>
+    <button id="open" disabled><svg viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z"/></svg>Open original</button>
+    <button id="replace" class="primary" disabled><svg viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></svg>Try revision</button>
+    <input type="file" id="pack" accept=".pack" hidden>
+</header>
+<p id="notice" role="status" hidden></p>
+<main inert>
+    <div class="tools">
+        <div class="switch" role="group" aria-label="View">
+            <button aria-pressed="true" data-mode="0">Scene</button>
+            <button aria-pressed="false" data-mode="1">Bounds</button>
+            <button aria-pressed="false" data-mode="4">Solids</button>
+            <button aria-pressed="false" data-mode="5">Side</button>
+        </div>
+        <span id="hint">Drag to orbit · Scroll to zoom</span>
+        <div class="camera">
+            <button id="wide" aria-pressed="false" title="Frame the full jump (W)"><svg viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5"/></svg>Wide</button>
+            <button id="out" aria-label="Zoom out" title="Zoom out"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+            <button id="reset" title="Reset camera (R)" aria-label="Reset camera">112%</button>
+            <button id="in" aria-label="Zoom in" title="Zoom in"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+        </div>
+    </div>
+    <div class="panes">
+        <article id="original" aria-label="Original run"></article>
+        <article id="revision" aria-label="Revision"></article>
+    </div>
+    <template id="pane">
+        <div class="caption">
+            <b class="badge"></b>
+            <strong></strong>
+            <span class="filename"></span>
+            <select aria-label="Sample revision">
+                <option value="original">Same deck</option>
+                <option value="visual">Arrow only</option>
+                <option value="trial" selected>Raised deck</option>
+                <option value="local" disabled hidden>Custom</option>
+            </select>
+            <button class="download"><svg viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg></button>
+            <button class="discard" aria-label="Discard revision" title="Discard revision (Esc)"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+        </div>
+        <div class="stage">
+            <canvas tabindex="0"></canvas>
+            <div class="absent" hidden><strong></strong><span></span></div>
+        </div>
+        <div class="metrics">
+            <div><span>Requested X</span><strong></strong></div>
+            <div><span>Moved X</span><strong></strong></div>
+            <div><span>Support</span><strong></strong></div>
+            <div><span>Contact</span><strong></strong></div>
+        </div>
+    </template>
+    <section class="transport" aria-label="Playback">
+        <div class="playbar">
+            <div class="controls">
+                <button id="back" title="Step back (←)" aria-label="Step back"><svg viewBox="0 0 24 24"><path d="M5 5v14M18 5 8 12l10 7Z"/></svg></button>
+                <button id="play" aria-label="Play" title="Play or pause (Space)">
+                    <svg viewBox="0 0 24 24"><path d="M7 4v16l13-8Z"/></svg>
+                </button>
+                <button id="next" title="Step forward (→)" aria-label="Step forward"><svg viewBox="0 0 24 24"><path d="M19 5v14M6 5l10 7-10 7Z"/></svg></button>
+            </div>
+            <div class="counter"><span>Boundary</span><strong id="current"></strong><small id="total"></small></div>
+            <div class="markers">
+                <button id="box" title="First changed collider"></button>
+                <button id="first" title="First blocked motion or first difference (F)"></button>
+                <button id="fell" title="First run to fall"></button>
+            </div>
+            <button id="trace" aria-haspopup="dialog"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 10h16m-10 0v9"/></svg>Trace</button>
+        </div>
+        <div class="timeline">
+            <div class="keys"><span>A</span><span>B</span></div>
+            <div id="rail">
+                <div class="track"><i></i></div><div class="track"><i></i></div>
+                <div class="ticks" aria-hidden="true"></div>
+                <div id="cursor"></div>
+                <input id="seek" type="range" min="0" max="180" step="1" aria-label="Boundary">
+            </div>
+        </div>
+        <div class="explanation"><span id="finding"></span><span id="coverage"></span></div>
+    </section>
+</main>
+<dialog id="details" aria-labelledby="title">
+    <form method="dialog"><h2 id="title">Trace</h2><button value="close">Close</button></form>
+    <div class="scroll"><table><thead><tr><th scope="col">Field</th><th scope="col">Original</th><th scope="col">Revision</th></tr></thead><tbody></tbody></table></div>
+    <p id="changes"></p>
+    <p>XYZ in controller units. One metre is 36,000 units. Contact 0 means no collider. The two deck corners describe the planned edit at spawn.</p>
+</dialog>
+<dialog id="guide" aria-labelledby="guide-title">
+    <form method="dialog"><h2 id="guide-title">Jump inspector</h2><button value="close">Close</button></form>
+    <p>One recorded jump, two decks. Input 0 installs the launch and landing boxes. The revision repeats the original controls. A striped track marks time without an observation.</p>
+    <dl>
+        <dt>Space · ← →</dt><dd>Play, pause or step one boundary. Use Home and End to reach either end.</dd>
+        <dt>F · Esc</dt><dd>Go to the first blocked move or first change. Discard the revision with Escape.</dd>
+        <dt>C · W · R</dt><dd>Cycle views, frame the route or reset the camera. Drag either scene to orbit. Scroll or use + and − to zoom.</dd>
+        <dt>1 · 2 · 3</dt><dd>Compare with the original parcel, the arrow edit or the raised box. These samples use support 90.</dd>
+    </dl>
+    <p><b>Bounds</b> overlays the courier and landing boxes. <b>Solids</b> hides decorative meshes. <b>Side</b> shows solids that overlap the courier in Z. Each square is 25 cm. A red box limits movement towards +X.</p>
+    <p>Drop one local FWA1 .pack file on a pane or use the file buttons. Opening an original replaces both runs. A revision needs the same support ID. The download buttons save GSCN recordings. Keep the packs for the artwork.</p>
+    <button id="samples">Restore sample pair</button>
+    <details><summary>Licences and notices</summary><pre>@@LICENSE@@</pre></details>
+</dialog>
+<noscript>Enable JavaScript to open this offline inspector.</noscript>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>
