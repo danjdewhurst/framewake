@@ -253,7 +253,8 @@ stays the same. Verification must still detect the different input.
 
 This experimental Linux x86-64 download is independent of the stable
 downloads. It packages the [terminal investigations](gantry.md) for a
-moving lift and three local Blender decks. The included `edge.fjmp`
+moving lift and three local Blender decks. Move a landing deck at
+input 32, then supply 18 control bytes to stop at contact. The `edge.fjmp`
 study preserves the deck comparison and the delayed jump at boundary
 59. The build converts the
 checked GLB files with the offline importer and verifies their digests.
@@ -274,8 +275,9 @@ shared libraries and glibc symbol requirements after stripping. Test the
 runtime on the oldest target system separately. The verifier executes
 both tools. Use it only with a trusted local build. It checks the manifest,
 member list, permissions, guide and notices against the checkout and
-installed compiler. It reproduces all nine recordings and their captures
-with an empty search path and no display. For each timing edit it checks
+installed compiler. It reproduces all eleven recordings and their captures
+with an empty search path and no display. It checks the deck move at
+33, the preserved input prefix and contact at 50. For each timing edit it checks
 the two press bits and the checksum independently, then reverses the edit
 and compares the bytes with the original recording. It recreates the
 study, checks each pack, recipe and capture extracted from it, and
@@ -283,7 +285,8 @@ rejects a damaged final capture before returning any earlier pack.
 The last command builds twice with different paths and permissions. It
 also checks that verification rejects an early archive end marker,
 truncated notices and guide, a substituted pack, recordings and
-captures from a different run, and a valid study at the wrong boundary.
+captures from a different run, altered controls even with matching
+recordings and captures, and a valid study at the wrong boundary.
 
 For a public preview, tag the tested commit under `gantry-cli-vX.Y.Z`.
 Publish `gantry-cli-experimental-linux-x86_64.tar.gz` and `SHA256SUMS`

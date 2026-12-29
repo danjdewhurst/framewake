@@ -3,7 +3,8 @@
 Run these experimental Framewake tools offline from this directory on
 Linux x86-64 with glibc 2.34 or later. You need no compiler, display or
 graphics driver. Use `deckcli` to try a different landing surface.
-Use `yardcli` to inspect a jump, move a press or retry a movement rule.
+Use `yardcli` to inspect a jump, change its timing, move a deck or take
+control at a recorded boundary.
 
 ## Find the blocked step
 
@@ -140,6 +141,48 @@ The courier's `grace` counter first changes from 3 to 4 at 33.
 All colliders match through 92.
 The remaining 1,194 boundaries have no matching observation from the
 fall. Their comparison is unknown.
+
+## Move the deck under the falling courier
+
+Leave the late jump and all three grace ticks alone. At the last
+supported boundary, move fixed deck 2 towards the lift by 150 cm and
+down by 50 cm. The three offsets are whole centimetres in X, Y and Z.
+Use a fresh output name for each trial.
+
+```sh
+set -C
+./yardcli --edit fall.gtry 32 shift-cm 2 -150 -50 0 > moved.gscn
+cmp moved.gscn catch.gscn
+./yardcli --compare fall.gtry moved.gscn
+./yardcli --inspect moved.gscn 37
+./yardcli --inspect moved.gscn 50
+./yardcli --inspect moved.gscn 1286
+```
+
+Deck 2 moves before input 32. Its new position first appears at 33.
+The jump still fails at 37. The first change to the courier occurs at
+50, when the deck stops the fall. The original ends at 91. The new
+route delivers all five cells at 1,286.
+
+## Take control up to the landing
+
+Keep the first 32 inputs. Replace the rest with the 18 bytes in
+`to-deck2.bin`. Each byte moves the courier forward (1). The fifth
+also presses jump (1 + 16 = 17). The first new input applies the deck
+move at 32. The new recording ends at 50, still in play.
+
+```sh
+set -C
+./yardcli --drive catch.gscn 32 to-deck2.bin > short.gscn
+cmp short.gscn touchdown.gscn
+./yardcli --compare catch.gscn short.gscn
+./yardcli --inspect short.gscn 50
+./yardcli --compare-observations touchdown.gobs short.gscn
+```
+
+Courier, trace and colliders match through boundary 50. Look for
+`y=2/0` in the contacts. The remaining 1,236 boundaries of the
+delivery have no counterpart in the short recording.
 
 ## Jump earlier with the original rule
 

@@ -5,7 +5,7 @@ Bash and the native Linux compiler and linker. The terminal build skips
 the graphics, WebAssembly and browser tools. The [experimental Linux
 package](../../../release/README.md#gantry-terminal-preview) includes
 `yardcli`, the [deck jump tool](../../deckjump/README.md), three decks
-and nine recording and observation pairs.
+and eleven recording and observation pairs.
 
 ```sh
 bash experiments/gantry/build.sh --headless ./gantry-out
@@ -96,8 +96,8 @@ Use `--drive RECORDING BOUNDARY CONTROLS.bin` to keep all inputs before
 a playable boundary and replace the rest. The first new byte drives the
 step from that boundary. The command writes the complete GTRY or GSCN
 recording in the source format with the same grace rule. Use fresh paths.
-Use the [source build](#gantry-in-a-terminal) and the recordings above.
-The 0.5.0 terminal download predates this command.
+Use the recordings above. The [terminal preview](../../../release/gantry.md#take-control-up-to-the-landing)
+also includes a ready-to-use control file.
 
 ```sh
 set -C
@@ -237,16 +237,15 @@ exact fields and limits.
 
 ## Move a landing deck
 
-Use the source build for this example. The 0.5.0 terminal package
-predates `shift-cm`. Keep `failed.gtry` from the first example. Move
+Keep `failed.gtry` from the first example. Move
 deck 2 towards the lift by 150 cm and down by 50 cm before input 32.
 
 ```sh
 set -C
-./yardcli --edit failed.gtry 32 shift-cm 2 -150 -50 0 > catch.gscn
-./yardcli --compare failed.gtry catch.gscn
-./yardcli --trace catch.gscn 49 50
-./yardcli --inspect catch.gscn 1286
+./yardcli --edit failed.gtry 32 shift-cm 2 -150 -50 0 > moved.gscn
+./yardcli --compare failed.gtry moved.gscn
+./yardcli --trace moved.gscn 49 50
+./yardcli --inspect moved.gscn 1286
 ```
 
 The first changed collider appears at boundary 33. The same press
