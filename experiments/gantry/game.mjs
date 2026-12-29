@@ -603,25 +603,33 @@ export async function startGantry(data) {
         inform("")
         update()
     })
+    function interrupt(error) {
+        if (pending) abandon("Replay interrupted.",true)
+        else {
+            pause()
+            inform(error.message,true)
+        }
+    }
     function frame(now) {
         if (closed) return
-        if (!lost && !document.hidden) try {
-            if (pending?.started) finish(course.pump(480))
-            if (clock.advance(now)) {
-                if (!clock.running) {
-                    if (v[2] || v[0]===36000) live = false
-                    clearInput()
+        if (!lost && !document.hidden) {
+            try {
+                if (pending?.started) finish(course.pump(480))
+                if (clock.advance(now)) {
+                    if (!clock.running) {
+                        if (v[2] || v[0]===36000) live = false
+                        clearInput()
+                    }
+                    update()
                 }
-                update()
+            } catch (e) { interrupt(e) }
+            // A later input can fail after several good ticks in this frame.
+            // Draw the last accepted boundary, but never loop on a GL error.
+            if (dirty) try { draw() }
+            catch (e) {
+                interrupt(e)
+                dirty = false
             }
-            if (dirty) draw()
-        } catch (e) {
-            if (pending) abandon("Replay interrupted.",true)
-            else {
-                pause()
-                inform(e.message,true)
-            }
-            dirty=false
         }
         nextFrame=requestAnimationFrame(frame)
     }
