@@ -67,6 +67,17 @@ static int timing_probe(const char *path) {
         CHECK(key(END) && key(J) && parked.id==a.id && at==180);
         CHECK(key(HOME) && key(J) && !parked.id && source.id==a.id && trial.id==b.id && at==180);
     }
+    // A higher deck defeats both timings. Clamp only the temporary pair.
+    int32_t taller[LEN(trial_words)];
+    memcpy(taller,trial_words,sizeof taller);
+    taller[4]+=27000;
+    taller[7]+=27000;
+    CHECK(install(taller,LEN(taller),"TALL") && at==180);
+    uint64_t high=trial.id;
+    CHECK(key(J) && at==99 && last()==99 && render(WIDTH,HEIGHT));
+    CHECK(source.id==high && source.row[1]==98 && source.row[2]==1);
+    CHECK(trial.row[1]==99 && trial.row[2]==1);
+    CHECK(key(ESC) && !parked.id && source.id==a.id && trial.id==high && at==180);
     CHECK(key(F) && at==59);
     return 1;
 }
