@@ -206,10 +206,13 @@ export async function windpost({prior, tool, read, save, wasm, run}) {
         const state = w.state(1, 0)
         assert.ok(!state.canUndo && !state.canRedo)
     }
-    // Use different starting bytes to detect a successful no-op import.
-    assert.ok(w.open(read(fixed), read(keys).subarray(0, 51)))
-    assert.deepEqual(Buffer.from(w.map(0)), read(fixed))
-    assert.equal(w.state(0, 51).end, 51)
+    // Both historical routes share the same map and keys. Vary all three
+    // parts so a reader cannot silently retain terrain, controls or rules.
+    const prefix = read(keys).subarray(0, 51)
+    const short = run(post, ["route", fixed, save("prefix.keys", prefix)])
+    const shortTuned = run(post, ["tune", save("prefix.fwpr", short), "grace", "5"])
+    assert.ok(w.open(read(fixed), prefix))
+    fresh(short)
     assert.ok(w.open(read(map), read(keys)))
     fresh(route)
     assert.ok(w.loadMap(read(fixed)))
@@ -218,15 +221,21 @@ export async function windpost({prior, tool, read, save, wasm, run}) {
     assert.ok(w.undo())
     assert.deepEqual(Buffer.from(w.route(1)), route)
     assert.ok(w.state(1, 0).canRedo)
-    assert.ok(w.openRoute(tuned))
-    fresh(tuned)
-    assert.ok(w.openRoute(route))
-    fresh(route)
+    for (const bytes of [short, tuned, shortTuned, route]) {
+        assert.ok(w.openRoute(bytes))
+        fresh(bytes)
+    }
+    assert.ok(w.loadMap(read(fixed)) && w.record(prefix))
+    assert.deepEqual(Buffer.from(w.route(1)), short)
     assert.ok(w.loadRoute(tuned))
+    assert.deepEqual(Buffer.from(w.route(0)), route)
     assert.deepEqual(Buffer.from(w.route(1)), tuned)
     // Replace the recording without replacing the rule change.
-    assert.ok(w.record(read(keys).subarray(0, 51)))
+    assert.ok(w.record(prefix))
     assert.equal(w.state(1, 51).end, 51)
+    assert.deepEqual(Buffer.from(w.map(1)), read(map))
+    assert.deepEqual(Buffer.from(w.keys(1)), prefix)
+    assert.deepEqual(w.rules(1), {...w.rules(0), grace: 5})
     assert.ok(w.record(read(keys)))
     for (const [side, path, end] of [[0, original, 60], [1, grace, 583]]) {
         assert.deepEqual(Buffer.from(w.route(side)), read(path))
