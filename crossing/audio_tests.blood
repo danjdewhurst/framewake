@@ -28,6 +28,36 @@ priv fn track(grace: u32) -> Option<Vec<u8>> {
     }
 }
 
+test "stepping down to a lower pier lands once even with both endpoints grounded" {
+    for gravity in [5i32, 10] {
+        let right = framewake.Buttons { right: true }
+        let doc = crossing.Document {
+            course: crossing.Course.harbour(), rules: crossing.movement(3)
+            inputs: [right, right, framewake.Buttons {}]
+        }
+        doc.course.solids[1].position.y = 205
+        doc.rules.speed = 64
+        doc.rules.gravity = gravity
+        let .Some(run) = doc.play() else { assert false; return }
+        let poses = run.history()
+        assert poses[1].controller.motion.grounded && poses[2].controller.motion.grounded
+        assert poses[2].position.y == 189 && poses[2].controller.motion.velocity.y == 5
+        assert poses[0].effect(poses[1]) is .None && poses[2].effect(poses[3]) is .None
+        provide { std.sys.Stdio.Capture } {
+            assert write(run)?
+            let pcm = std.sys.Stdio.Capture.stdout_bytes()[44..]
+            for b in pcm[..3200] { assert b == 0 }
+            check_clip(pcm, 1, .Land)
+        }
+
+        // A terminal landing plays the goal cue instead of the thud.
+        doc.course.beacon = doc.course.solids[1].position
+        let .Some(win) = doc.play() else { assert false; return }
+        assert win.ticks() == 2 && win.current().outcome == .Arrived
+        assert win.history()[1].effect(win.current()) is .Some(.Beacon)
+    }
+}
+
 test "the first jump and beacon start on their ticks and the beacon rings out" {
     let .Some(pcm) = track(3) else { assert false; return }
     assert pcm.len() == 296_800 * 4

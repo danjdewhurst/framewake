@@ -147,6 +147,10 @@ target/wake audio target/fall.json > target/fall.wav
 
 The WAV contains 48 kHz signed 16-bit PCM with interleaved left and right samples. A jump, landing, splash or beacon on tick `t` starts at stereo frame `800 * t`. Overlapping effects use the demonstration's mixer and clipping rules.
 
+Stepping down to a lower pier in one tick plays the landing sound once.
+An arrival or fall takes priority. Replaying an older recording can add
+this sound without changing the recorded inputs or the resulting positions.
+
 Only played ticks count. The fall above plays 39 ticks and skips 302 unused inputs. Each export includes another 24,000 frames (half a second) so the final effect can finish. Empty inputs produce half a second of silence.
 
 The command validates the recording and runs the simulation before writing any bytes. It streams the WAV one tick at a time. Discard an incomplete file if the write fails.
@@ -168,6 +172,7 @@ On tick 27 the character walks off the pier. On tick 29 both recordings have inp
 - `tick` selects the raw `input` mask. `before` and `after` give the boundary number, position (`x`, `y`), contact flags (`grounded`, `wall`, `ceiling`) and remaining `grace` and `buffer` ticks.
 - `support` is `ground`, `grace` or `unsupported` at the start of the tick. `jump` identifies the accepted source (`press` or `buffer`) or `none` if no jump fired. A fresh press takes priority.
 - `requested` and `resolved` give the X and Y displacement in pixels before and after collision handling. `walked_off` means ground contact ended without a jump. `outcome` is the result at the new boundary, using the same names as `inspect`.
+- `landed` means the tick ended on the ground after starting in the air or moving down. A positive gravity request against a flat floor resolves to zero and does not count.
 
 Contacts describe the pose at each boundary. A wall can be on either side. For example, tick 27 ends beside the pier with `wall` true even though the character moved the full requested distance.
 

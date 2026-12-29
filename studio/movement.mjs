@@ -17,8 +17,7 @@ export function describeMovement(step) {
         details.push(support === "grace" ? footing : "Airborne")
         if (resolved.y) details.push(resolved.y < 0 ? "Rising" : "Falling")
     }
-    // A fast step can reach a lower platform with both endpoints grounded.
-    if (after.grounded && (!before.grounded || resolved.y > 0)) details.push("Landed")
+    if (step.landed) details.push("Landed")
     for (const axis of ["x", "y"]) {
         // The floor cancels gravity on every ordinary walking tick.
         if (axis === "y" && before.grounded && after.grounded && requested.y > 0 && !resolved.y) continue

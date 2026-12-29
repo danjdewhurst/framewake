@@ -38,7 +38,7 @@ pub fn Sample.effect(previous: Sample, next: Sample) -> Option<Effect> {
     if next.outcome == .Fell { return .Some(.Splash) }
     if next.outcome == .Arrived { return .Some(.Beacon) }
     if next.controller.jumped { return .Some(.Jump) }
-    if next.controller.motion.grounded && !previous.controller.motion.grounded { return .Some(.Land) }
+    if next.controller.motion.landed_from(previous.controller.motion) { return .Some(.Land) }
     .None
 }
 

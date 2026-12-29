@@ -40,6 +40,7 @@ delivers all six stamps at boundary 583.
 `explain ROUTE TICK` reports the input and movement between two adjacent
 boundaries. Read `support` and `jump` in the JSON. At tick 51 the original
 reports `unsupported` and `none`. The trial reports `grace` and `press`.
+Check `landed` for a return to the ground or a step down to a lower tile in the same tick.
 You can explain the last tick of play, including a fall or delivery.
 The command rejects unused inputs and writes no report on failure.
 

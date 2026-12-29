@@ -19,6 +19,13 @@ pub struct PlatformMotion {
     pub wall: bool = false
 }
 
+/// Compare consecutive motions from the same terrain. A tick can leave
+/// one floor and reach a lower one before an airborne boundary is sampled.
+/// Resting on a floor resolves gravity to zero displacement.
+pub fn PlatformMotion.landed_from(next: PlatformMotion, before: PlatformMotion) -> bool {
+    next.grounded && (!before.grounded || next.velocity.y > 0)
+}
+
 // Only the origin is constrained to the i32 grid. Widen before computing
 // exclusive ends and gaps, which can exceed either coordinate limit.
 @derive(Copy)
