@@ -82,13 +82,15 @@ fn finish(p: Player, output: Output, status: u8) -> u8 needs { std.sys.Stdio } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Host } {
-        let .Some(opt) = options(std.os.args()) else { std.sys.Stdio.eprintln(USAGE); return 2 }
-        let .Some(p) = prepare(opt) else {
-            std.sys.Stdio.eprintln("Cannot load that flight or tick")
-            return 1
+    provide { std.Unsafe } {
+        provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Live } {
+            let .Some(opt) = options(std.os.args()) else { std.sys.Stdio.eprintln(USAGE); return 2 }
+            let .Some(p) = prepare(opt) else {
+                std.sys.Stdio.eprintln("Cannot load that flight or tick")
+                return 1
+            }
+            let status = if opt.output == .Png && opt.mode != .Smoke { 0u8 } else { window(mut p) }
+            return finish(p, opt.output, status)
         }
-        let status = if opt.output == .Png && opt.mode != .Smoke { 0u8 } else { window(mut p) }
-        return finish(p, opt.output, status)
     }
 }

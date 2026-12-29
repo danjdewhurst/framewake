@@ -121,16 +121,18 @@ priv fn mode(args: [str]) -> Option<(bool, Output)> {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Host } {
-        let args = std.os.args()
-        let branch = args.len() >= 3 && args[0] == "--resume"
-        let index = if branch { 3u64 } else { 0u64 }
-        let .Some((smoke, output)) = mode(args[index..]) else {
-            std.sys.Stdio.eprintln("usage: moteplay [--resume RUN.mote BOUNDARY] [--record | --smoke [--png | --record]]")
-            return 2
+    provide { std.Unsafe } {
+        provide { std.sys.SystemEnv, std.sys.SystemFs, std.sys.SystemStdio, desktop.Live } {
+            let args = std.os.args()
+            let branch = args.len() >= 3 && args[0] == "--resume"
+            let index = if branch { 3u64 } else { 0u64 }
+            let .Some((smoke, output)) = mode(args[index..]) else {
+                std.sys.Stdio.eprintln("usage: moteplay [--resume RUN.mote BOUNDARY] [--record | --smoke [--png | --record]]")
+                return 2
+            }
+            if !branch { return window(motecontrols.Player.new(), smoke, output) }
+            let .Some(p) = resume(args[1], args[2]) else { return 1 }
+            window(move p, smoke, output)
         }
-        if !branch { return window(motecontrols.Player.new(), smoke, output) }
-        let .Some(p) = resume(args[1], args[2]) else { return 1 }
-        window(move p, smoke, output)
     }
 }

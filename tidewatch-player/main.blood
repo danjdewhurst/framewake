@@ -191,33 +191,35 @@ priv fn prepare(opt: Options) -> Option<Attempt> needs { std.sys.Fs } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs, desktop.Host } {
-        let args = std.os.args()
-        if args.len() == 1 && args[0] == "--help" {
-            std.sys.Stdio.write_out("$USAGE\n") ?? return 2
-            return 0
+    provide { std.Unsafe } {
+        provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs, desktop.Live } {
+            let args = std.os.args()
+            if args.len() == 1 && args[0] == "--help" {
+                std.sys.Stdio.write_out("$USAGE\n") ?? return 2
+                return 0
+            }
+            let .Some(opt) = options(args) else {
+                std.sys.Stdio.eprintln(USAGE)
+                return 2
+            }
+            let .Some(active) = prepare(opt) else {
+                std.sys.Stdio.eprintln("Cannot load that voyage or turn")
+                return 1
+            }
+            let selected = if opt.pack is .Some(path) { pack(path) } else { tidewatch.Assets.defaults() }
+            let .Some(assets) = selected else {
+                std.sys.Stdio.eprintln("Cannot load Tidewatch assets")
+                return 1
+            }
+            let audio = desktop.Host.open(c"Tidewatch", tidewatch.WIDTH, HEIGHT)
+            if audio < 0 { return 1 }
+            defer desktop.Host.close()
+            let game = Game { active: move active, spare: .None }
+            let status = play(mut game, assets, opt.mode, opt.output, audio == 1)
+            if opt.output == .Record && (status == 0 || opt.mode != .Smoke) {
+                return record(game, status)
+            }
+            status
         }
-        let .Some(opt) = options(args) else {
-            std.sys.Stdio.eprintln(USAGE)
-            return 2
-        }
-        let .Some(active) = prepare(opt) else {
-            std.sys.Stdio.eprintln("Cannot load that voyage or turn")
-            return 1
-        }
-        let selected = if opt.pack is .Some(path) { pack(path) } else { tidewatch.Assets.defaults() }
-        let .Some(assets) = selected else {
-            std.sys.Stdio.eprintln("Cannot load Tidewatch assets")
-            return 1
-        }
-        let audio = desktop.Host.open(c"Tidewatch", tidewatch.WIDTH, HEIGHT)
-        if audio < 0 { return 1 }
-        defer desktop.Host.close()
-        let game = Game { active: move active, spare: .None }
-        let status = play(mut game, assets, opt.mode, opt.output, audio == 1)
-        if opt.output == .Record && (status == 0 || opt.mode != .Smoke) {
-            return record(game, status)
-        }
-        status
     }
 }

@@ -142,28 +142,30 @@ priv fn load(path: str) -> Option<crossing.Document> needs { std.sys.Fs } {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs, desktop.Host } {
-        let args = std.os.args()
-        let demo = args.len() == 1 && args[0] == "--demo"
-        let replay = args.len() == 2 && args[0] == "--replay"
-        let scene = args.len() == 2 && args[0] == "--scene"
-        let record = (args.len() == 1 || args.len() == 2) && args[0] == "--record"
-        if !demo && !replay && !scene && !record && !args.is_empty() {
-            std.sys.Stdio.write_err_bytes("usage: player [--demo | --scene FILE | --replay FILE | --record [FILE]]\n") ?? return 2
-            return 2
-        }
-        let doc = if args.len() == 2 {
-            let .Some(loaded) = load(args[1]) else {
-                std.sys.Stdio.eprintln("Cannot read a valid Crossing document")
-                return 1
+    provide { std.Unsafe } {
+        provide { std.sys.SystemEnv, std.sys.SystemStdio, std.sys.SystemFs, desktop.Live } {
+            let args = std.os.args()
+            let demo = args.len() == 1 && args[0] == "--demo"
+            let replay = args.len() == 2 && args[0] == "--replay"
+            let scene = args.len() == 2 && args[0] == "--scene"
+            let record = (args.len() == 1 || args.len() == 2) && args[0] == "--record"
+            if !demo && !replay && !scene && !record && !args.is_empty() {
+                std.sys.Stdio.write_err_bytes("usage: player [--demo | --scene FILE | --replay FILE | --record [FILE]]\n") ?? return 2
+                return 2
             }
-            move loaded
-        } else {
-            crossing.Document { course: crossing.Course.harbour(), rules: crossing.movement(3), inputs: [] }
+            let doc = if args.len() == 2 {
+                let .Some(loaded) = load(args[1]) else {
+                    std.sys.Stdio.eprintln("Cannot read a valid Crossing document")
+                    return 1
+                }
+                move loaded
+            } else {
+                crossing.Document { course: crossing.Course.harbour(), rules: crossing.movement(3), inputs: [] }
+            }
+            let audio = desktop.Host.open(c"Crossing", 480, 270)
+            if audio < 0 { return 1 }
+            defer desktop.Host.close()
+            return play(doc, demo, replay, record, audio == 1)
         }
-        let audio = desktop.Host.open(c"Crossing", 480, 270)
-        if audio < 0 { return 1 }
-        defer desktop.Host.close()
-        return play(doc, demo, replay, record, audio == 1)
     }
 }

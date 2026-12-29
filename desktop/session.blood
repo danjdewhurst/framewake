@@ -1,0 +1,221 @@
+namespace desktop
+
+// The layer keeps the entries used together in small cells. Polling input
+// never has to copy a renderer, queued audio or the startup table.
+struct Session {
+    owner: std.cell.Cell<Option<Owner>> = std.cell.Cell.new<Option<Owner>>(.None)
+    controls: std.cell.Cell<Option<Controls>> = std.cell.Cell.new<Option<Controls>>(.None)
+    stream: std.cell.Cell<Option<Stream>> = std.cell.Cell.new<Option<Stream>>(.None)
+    audio: std.cell.Cell<Option<Output>> = std.cell.Cell.new<Option<Output>>(.None)
+}
+
+@derive(Copy)
+struct Owner {
+    lib: u64, quit: u64, destroy_texture: u64, destroy_renderer: u64, destroy_window: u64
+    window: u64 = 0, renderer: u64 = 0, texture: u64 = 0
+}
+
+@derive(Copy)
+struct Controls {
+    window: u64 = 0, ticks: u64, delay: u64, title: u64, poll_event: u64, push: u64
+}
+
+@derive(Copy)
+struct Stream {
+    width: i32, height: i32, renderer: u64 = 0, texture: u64 = 0
+    error: u64, update: u64, clear: u64, copy: u64, present: u64
+}
+
+@derive(Copy)
+struct Output {
+    device: u32 = 0, queue: u64, queued: u64, clear_audio: u64, pause: u64, close_audio: u64
+}
+
+@derive(Copy)
+struct VideoSetup {
+    init: u64, create_window: u64, minimum: u64, create_renderer: u64
+    logical: u64, integer_scale: u64, create_texture: u64, event_state: u64
+}
+
+fn Owner.close(s: Owner) needs { SDL } {
+    if s.texture != 0 { SDL.destroy(s.destroy_texture, s.texture) }
+    if s.renderer != 0 { SDL.destroy(s.destroy_renderer, s.renderer) }
+    if s.window != 0 { SDL.destroy(s.destroy_window, s.window) }
+    SDL.quit(s.quit)
+    let _ = SDL.unload(s.lib)
+}
+
+fn shutdown(slot: Session) needs { SDL } {
+    if slot.audio.replace(.None) is .Some(a) { SDL.device(a.close_audio, a.device) }
+    slot.stream.set(.None)
+    slot.controls.set(.None)
+    if slot.owner.replace(.None) is .Some(s) { s.close() }
+}
+
+priv fn report_load_error() needs { SDL, std.sys.Stdio } {
+    let .Some(message) = SDL.load_error() else {
+        std.sys.Stdio.eprintln("Failed to load SDL2")
+        return
+    }
+    std.sys.Stdio.eprintln(message.to_str() ?? "Failed to load SDL2")
+}
+
+fn Stream.report(s: Stream, context: str) needs { SDL, std.sys.Stdio } {
+    let message = SDL.error(s.error).to_str() ?? "unknown SDL error"
+    std.sys.Stdio.eprintln("$context: $message")
+}
+
+priv fn video(mut s: Owner, create: VideoSetup, title: std.ffi.CStr, w: i32, h: i32) -> bool
+    needs { SDL } {
+    if SDL.init(create.init, 0x21) != 0 { return false } // video and timer
+    // Do not let SDL queue drop events with owned strings.
+    let _ = SDL.event_state(create.event_state, 0x1000, 0)
+    let _ = SDL.event_state(create.event_state, 0x1001, 0)
+    let centered = 0x2fff0000i32
+    s.window = SDL.window(create.create_window, title, centered, centered, 2*w, 2*h, 0x20)
+    if s.window == 0 { return false }
+    SDL.minimum(create.minimum, s.window, w, h)
+    s.renderer = SDL.renderer(create.create_renderer, s.window, -1, 1) // software
+    if s.renderer == 0 || SDL.logical(create.logical, s.renderer, w, h) != 0 ||
+            SDL.integer_scale(create.integer_scale, s.renderer, 1) != 0 { return false }
+    // Streaming ABGR8888 gives RGBA bytes on the supported target.
+    s.texture = SDL.texture(create.create_texture, s.renderer, 0x16762004, 1, w, h)
+    s.texture != 0
+}
+
+// Resolve every symbol before initialization. Nothing escapes to the
+// layer on failure. An opened audio device is optional.
+priv fn connect(slot: Session, lib: u64, title: std.ffi.CStr, width: i32, height: i32) -> i32
+    needs { SDL, std.sys.Stdio } fails { LoadError } {
+    let s = Owner {
+        lib,
+        quit: address(lib, c"SDL_Quit")?,
+        destroy_window: address(lib, c"SDL_DestroyWindow")?,
+        destroy_renderer: address(lib, c"SDL_DestroyRenderer")?,
+        destroy_texture: address(lib, c"SDL_DestroyTexture")?,
+    }
+    let controls = Controls {
+        ticks: address(lib, c"SDL_GetTicks64")?,
+        delay: address(lib, c"SDL_Delay")?,
+        title: address(lib, c"SDL_SetWindowTitle")?,
+        poll_event: address(lib, c"SDL_PollEvent")?,
+        push: address(lib, c"SDL_PushEvent")?,
+    }
+    let stream = Stream {
+        width, height,
+        error: address(lib, c"SDL_GetError")?,
+        update: address(lib, c"SDL_UpdateTexture")?,
+        clear: address(lib, c"SDL_RenderClear")?,
+        copy: address(lib, c"SDL_RenderCopy")?,
+        present: address(lib, c"SDL_RenderPresent")?,
+    }
+    let audio = Output {
+        queue: address(lib, c"SDL_QueueAudio")?,
+        queued: address(lib, c"SDL_GetQueuedAudioSize")?,
+        clear_audio: address(lib, c"SDL_ClearQueuedAudio")?,
+        pause: address(lib, c"SDL_PauseAudioDevice")?,
+        close_audio: address(lib, c"SDL_CloseAudioDevice")?,
+    }
+    let create = VideoSetup {
+        init: address(lib, c"SDL_Init")?,
+        create_window: address(lib, c"SDL_CreateWindow")?,
+        minimum: address(lib, c"SDL_SetWindowMinimumSize")?,
+        create_renderer: address(lib, c"SDL_CreateRenderer")?,
+        logical: address(lib, c"SDL_RenderSetLogicalSize")?,
+        integer_scale: address(lib, c"SDL_RenderSetIntegerScale")?,
+        create_texture: address(lib, c"SDL_CreateTexture")?,
+        event_state: address(lib, c"SDL_EventState")?,
+    }
+    let was_init = address(lib, c"SDL_WasInit")?
+    let init_audio = address(lib, c"SDL_InitSubSystem")?
+    let open_audio = address(lib, c"SDL_OpenAudioDevice")?
+
+    // SDL_Quit tears down every subsystem. A nested provider must never
+    // acquire the first provider's session or close it on failure.
+    if SDL.was_init(was_init, 0) != 0 {
+        let _ = SDL.unload(lib)
+        return -1
+    }
+    if !video(mut s, create, title, width, height) {
+        stream.report("SDL video")
+        s.close()
+        return -1
+    }
+    controls.window = s.window
+    stream.renderer = s.renderer
+    stream.texture = s.texture
+    if SDL.init(init_audio, 0x10) == 0 {
+        audio.device = SDL.audio(open_audio, 0, 0, AudioSpec {}, 0, 0)
+    }
+    slot.owner.set(.Some(s))
+    slot.controls.set(.Some(controls))
+    slot.stream.set(.Some(stream))
+    if audio.device == 0 {
+        stream.report("Playing without sound")
+        return 0
+    }
+    slot.audio.set(.Some(audio))
+    1
+}
+
+fn Session.open(slot: Session, title: std.ffi.CStr, width: i32, height: i32) -> i32
+    needs { SDL, std.sys.Stdio } {
+    if slot.owner.get() is .Some(_) || width < 1 || height < 1 || width > 4096 || height > 4096 {
+        return -1
+    }
+    let lib = SDL.load(c"libSDL2-2.0.so.0", 2) // RTLD_NOW, local visibility
+    if lib == 0 { report_load_error(); return -1 }
+    let .Ok(status) = try connect(slot, lib, title, width, height) else {
+        report_load_error()
+        let _ = SDL.unload(lib)
+        return -1
+    }
+    status
+}
+
+fn Stream.draw(s: Stream, pixels: [u32]) -> bool needs { SDL, std.sys.Stdio } {
+    if pixels.len() != (s.width * s.height).to_u64() { return false }
+    if SDL.update(s.update, s.texture, 0, pixels, 4*s.width) != 0 ||
+            SDL.clear(s.clear, s.renderer) != 0 ||
+            SDL.copy(s.copy, s.renderer, s.texture, 0, 0) != 0 {
+        s.report("SDL render")
+        return false
+    }
+    true
+}
+
+// Read modifiers at press time. A release must still arrive if a shortcut
+// modifier went down while the game key was held.
+fn Event.edge(e: Event, plain: bool) -> i32 {
+    if e.kind == 0x100 { return 514 }
+    if e.kind == 0x200 {
+        return match e.state {
+            12 => 512, 13 => 513, 14 => 514,
+            3 | 6 => 515,
+            _ => 0
+        }
+    }
+    if e.repeated != 0 || e.scan < 1 || e.scan >= 512 { return 0 }
+    if e.kind == 0x301 { return -e.scan }
+    if e.kind == 0x300 && (!plain || (e.modifiers & 0x0fc0) == 0) { return e.scan }
+    0
+}
+
+fn Controls.poll(s: Controls, plain: bool) -> i32 needs { SDL } {
+    let e = Event {}
+    while SDL.event(s.poll_event, mut e) != 0 {
+        let edge = e.edge(plain)
+        if edge != 0 { return edge }
+    }
+    0
+}
+
+fn Controls.key(s: Controls, scan: i32) -> i32 needs { SDL } {
+    if scan == 0 || scan <= -512 || scan >= 512 { return -1 }
+    let e = Event {
+        kind: if scan > 0 { 0x300 } else { 0x301 },
+        state: if scan > 0 { 1 } else { 0 },
+        scan: if scan > 0 { scan } else { -scan },
+    }
+    SDL.event(s.push, mut e)
+}

@@ -315,14 +315,16 @@ printf '%s\\n' "$@"
                                     preexec_fn=limit_file_size)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertFalse(result.stdout)
-            self.assertIn(b"failed to write partial/vendor/desktop/host.c", result.stderr)
+            self.assertIn(b"failed to write partial/vendor/desktop/session.blood", result.stderr)
             self.assertIn(b"Inspect the incomplete project", result.stderr)
             partial = run_dir / "partial"
             files = {p: p.read_bytes() for p in partial.rglob("*") if p.is_file()}
             desktop = HERE.parent / "desktop"
             self.assertEqual(files, {
                 partial / "vendor/desktop/host.blood": (desktop / "host.blood").read_bytes(),
-                partial / "vendor/desktop/host.c": (desktop / "host.c").read_bytes()[:4096],
+                partial / "vendor/desktop/package.blood": (desktop / "package.blood").read_bytes(),
+                partial / "vendor/desktop/sdl.blood": (desktop / "sdl.blood").read_bytes(),
+                partial / "vendor/desktop/session.blood": (desktop / "session.blood").read_bytes()[:4096],
             })
             cli("new", "partial", "--template", "windpost")
             self.assertEqual(files, {p: p.read_bytes() for p in partial.rglob("*") if p.is_file()})

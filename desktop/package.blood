@@ -1,9 +1,10 @@
 Package {
     name: "desktop"
-    version: "0.11.0"
+    version: "0.12.0"
     deps: [Dep { name: "sound" }]
+    caps: [.Stdio]
     ffi: Ffi {
-        symbols: ["fw_*"]
-        linux: Link { c_sources: ["host.c"], libs: ["dl"] }
+        symbols: ["dlopen", "dlsym", "dlclose", "dlerror", "@indirect"]
+        linux: Link { libs: ["dl"] }
     }
 }

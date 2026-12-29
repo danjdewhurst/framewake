@@ -1,0 +1,208 @@
+namespace desktop
+
+// Inspect the real SDL2 software renderer using dummy drivers without
+// adding test operations to the public service.
+@repr(C) @derive(Copy)
+struct Area { x: i32 = 0, y: i32 = 0, w: i32, h: i32 }
+
+extern service Inspect {
+    @indirect fn set(f: u64, name: std.ffi.CStr, value: std.ffi.CStr, replace: i32) -> i32;
+    @indirect fn caption(f: u64, window: u64) -> std.ffi.CStr;
+    @indirect fn dimensions(f: u64, object: u64, mut w: i32, mut h: i32);
+    @indirect fn output(f: u64, renderer: u64, mut w: i32, mut h: i32) -> i32;
+    @indirect fn integer(f: u64, renderer: u64) -> i32;
+    @indirect fn scale(f: u64, renderer: u64, mut x: f32, mut y: f32);
+    @indirect fn size(f: u64, window: u64, w: i32, h: i32);
+    @indirect fn read(f: u64, renderer: u64, area: Area, format: u32,
+                      @ptr mut pixels: [u8], pitch: i32) -> i32;
+}
+
+priv fn symbol(lib: u64, name: std.ffi.CStr) -> u64 needs { SDL } {
+    let f = SDL.symbol(lib, name)
+    assert f != 0
+    f
+}
+
+priv fn check_pixels(lib: u64, stream: Stream, pixels: [u32], scale: i32)
+    needs { SDL, Inspect, std.sys.Stdio } {
+    let w = stream.width * scale + 24
+    let h = stream.height * scale + 12
+    let renderer = stream.renderer
+    let x = 0i32
+    let y = 0i32
+    assert Inspect.output(symbol(lib, c"SDL_GetRendererOutputSize"), renderer, mut x, mut y) == 0
+    assert x == w && y == h
+    let sx = 0.0f32
+    let sy = 0.0f32
+    Inspect.scale(symbol(lib, c"SDL_RenderGetScale"), renderer, mut sx, mut sy)
+    assert sx == scale.to_f32() && sy == scale.to_f32()
+
+    // Read RGB24 before presenting. This format is independent of the
+    // streaming texture, and checks the black border on all four sides.
+    assert stream.draw(pixels)
+    let rgb = Vec.filled<u8>((w*h*3).to_u64(), 0)
+    assert Inspect.read(symbol(lib, c"SDL_RenderReadPixels"), renderer, Area { w, h },
+                        0x17101803, mut rgb, w*3) == 0
+    for row in 0..h {
+        for column in 0..w {
+            let i = (3 * (row*w + column)).to_u64()
+            let expected = if column >= 12 && column < w-12 && row >= 6 && row < h-6 {
+                pixels[((row-6)/scale*stream.width + (column-12)/scale).to_u64()]
+            } else { 0u32 }
+            assert rgb[i] == (expected & 255).to_u8()
+            assert rgb[i+1] == ((expected >> 8) & 255).to_u8()
+            assert rgb[i+2] == ((expected >> 16) & 255).to_u8()
+        }
+    }
+    SDL.present(stream.present, renderer)
+}
+
+priv fn resize(lib: u64, w: i32, h: i32, audio: i32) needs { SDL, Inspect, std.sys.Stdio } {
+    let slot = Session {}
+    defer shutdown(slot)
+    assert slot.open(c"Smoke", w, h) == audio
+    let .Some(s) = slot.controls.get() else { assert false; return }
+    let .Some(stream) = slot.stream.get() else { assert false; return }
+    let caption = symbol(lib, c"SDL_GetWindowTitle")
+    assert (Inspect.caption(caption, s.window).to_str() ?? "") == "Smoke"
+    SDL.title(s.title, s.window, c"Updated")
+    assert slot.open(c"Duplicate", 10, 10) == -1
+    assert (Inspect.caption(caption, s.window).to_str() ?? "") == "Updated"
+    let x = 0i32
+    let y = 0i32
+    Inspect.dimensions(symbol(lib, c"SDL_GetWindowSize"), s.window, mut x, mut y)
+    assert x == 2*w && y == 2*h
+    Inspect.dimensions(symbol(lib, c"SDL_GetWindowMinimumSize"), s.window, mut x, mut y)
+    assert x == w && y == h
+    Inspect.dimensions(symbol(lib, c"SDL_RenderGetLogicalSize"), stream.renderer, mut x, mut y)
+    assert x == w && y == h
+    assert Inspect.integer(symbol(lib, c"SDL_RenderGetIntegerScale"), stream.renderer) == 1
+
+    let pixels = Vec.filled<u32>((w*h).to_u64(), 0)
+    for i in 0u64..pixels.len() { pixels[i] = 0xff000000 | (i+1).to_u32() }
+    while s.poll(false) != 0 {}
+    for scale in 1i32..4 {
+        Inspect.size(symbol(lib, c"SDL_SetWindowSize"), s.window, scale*w+24, scale*h+12)
+        let redraw = false
+        loop {
+            let code = s.poll(false)
+            if code == 0 { break }
+            if code == 515 { redraw = true }
+        }
+        assert redraw
+        check_pixels(lib, stream, pixels, scale)
+    }
+}
+
+priv fn push(f: u64, e: Event) needs { SDL } {
+    let data = e
+    assert SDL.event(f, mut data) == 1
+}
+
+priv fn events(lib: u64) needs { SDL, Host } {
+    while Host.poll() != 0 {}
+    assert Host.key(0) == -1 && Host.key(512) == -1 && Host.key(-512) == -1
+    let f = symbol(lib, c"SDL_PushEvent")
+    push(f, Event { kind: 0x300, repeated: 1, scan: 44 })
+    for scan in [1i32, -511, 44, -44] { assert Host.key(scan) == 1 }
+    for state in [13u8, 12, 6, 3, 14] { push(f, Event { kind: 0x200, state }) }
+    push(f, Event { kind: 0x100 })
+    for code in [1i32, -511, 44, -44, 513, 512, 515, 515, 514, 514, 0] {
+        assert Host.poll() == code
+    }
+    for modifiers in [0x40u16, 0x80, 0x100, 0x200, 0x400, 0x800] {
+        let chord = Event { kind: 0x300, scan: 21, modifiers }
+        push(f, chord)
+        assert Host.poll() == 21
+        while Host.poll() != 0 {}
+        push(f, chord)
+        push(f, Event { kind: 0x301, scan: 21, modifiers })
+        assert Host.poll_game() == -21 && Host.poll_game() == 0
+    }
+    push(f, Event { kind: 0x200, state: 13 })
+    push(f, Event { kind: 0x200, state: 12 })
+    push(f, Event { kind: 0x300, scan: 26, modifiers: 1 })
+    assert Host.key(21) == 1
+    for code in [513i32, 512, 26, 21, 0] { assert Host.poll_game() == code }
+}
+
+priv fn closed() needs { Host } {
+    Host.close()
+    Host.title(c"Closed")
+    Host.delay(1)
+    Host.pause(0)
+    Host.clear()
+    assert Host.queued() == 0 && Host.now() == 0 && Host.poll() == 0 && Host.poll_game() == 0
+    assert Host.key(44) == -1 && Host.present([]) == -1 && Host.queue([]) == -1
+}
+
+priv fn exercise(lib: u64, w: i32, h: i32, audio: i32) needs { SDL, Inspect, std.sys.Stdio, Host } {
+    assert Host.open(c"Window", w, h) == audio
+    assert Host.open(c"Duplicate", w, h) == -1
+    let n = (w*h).to_u64()
+    let pixels = Vec.filled<u32>(n+1, 0xff000000)
+    assert Host.present([]) == -1 && Host.present(pixels[..n-1]) == -1
+    assert Host.present(pixels) == -1 && Host.present(pixels[..n]) == 0
+    events(lib)
+    let samples = Vec.filled<i16>(1601, 0)
+    Host.pause(1)
+    assert Host.queue([]) == -1 && Host.queue(samples[..1599]) == -1 && Host.queue(samples) == -1
+    assert Host.queued() == 0
+    assert Host.queue(samples[..1600]) == audio-1
+    assert Host.queued() == audio.to_u32()*3200
+    Host.clear()
+    assert Host.queued() == 0
+    // Blood counters on the calling thread only. SDL and its mixer own
+    // their allocations outside the Blood runtime.
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    for _ in 0..64 {
+        let _ = Host.now()
+        let _ = Host.poll_game()
+        assert Host.present(pixels[..n]) == 0
+        assert Host.queue(samples[..1600]) == audio-1
+        assert Host.queued() == audio.to_u32()*3200
+        Host.clear()
+    }
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+    Host.pause(0)
+    Host.close()
+    closed()
+    resize(lib, w, h, audio)
+}
+
+@timeout(ms: 30000)
+test "SDL2 lifetimes, events, software scaling and buffered audio" {
+    assert std.mem.size_of<Event>() == 56 && std.mem.align_of<Event>() == 8
+    assert std.mem.size_of<AudioSpec>() == 32 && std.mem.align_of<AudioSpec>() == 8
+    provide { std.Unsafe } {
+        provide { std.sys.SystemStdio, SDL, Inspect } {
+            let lib = SDL.load(c"libSDL2-2.0.so.0", 2)
+            assert lib != 0
+            defer { let _ = SDL.unload(lib) }
+            let set = symbol(lib, c"SDL_setenv")
+            provide { Host.SDL2 } {
+                closed()
+                assert Host.open(c"Invalid", 0, 270) == -1
+                assert Host.open(c"Invalid", 480, -1) == -1
+                assert Host.open(c"Invalid", 4097, 1) == -1
+                assert Host.open(c"Invalid", 1, 2147483647) == -1
+                assert Inspect.set(set, c"SDL_VIDEODRIVER", c"missing", 1) == 0
+                assert Host.open(c"Missing video", 480, 270) == -1
+                assert Inspect.set(set, c"SDL_VIDEODRIVER", c"dummy", 1) == 0
+                assert Inspect.set(set, c"SDL_AUDIODRIVER", c"dummy", 1) == 0
+                exercise(lib, 480, 270, 1)
+                assert Inspect.set(set, c"SDL_AUDIODRIVER", c"missing", 1) == 0
+                exercise(lib, 456, 264, 0)
+                assert Inspect.set(set, c"SDL_AUDIODRIVER", c"dummy", 1) == 0
+                exercise(lib, 456, 264, 1)
+                assert Host.open(c"Scope exit", 64, 64) == 1
+                provide { Host.SDL2 } {
+                    assert Host.open(c"Nested", 64, 64) == -1
+                }
+                assert Host.key(1) == 1
+            }
+            assert SDL.was_init(symbol(lib, c"SDL_WasInit"), 0) == 0
+        }
+    }
+}

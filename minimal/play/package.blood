@@ -3,7 +3,8 @@ Package {
     entry: "moteplay.main"
     deps: [
         Dep { name: "motecontrols" }, Dep { name: "mote" }, Dep { name: "motetape" }, Dep { name: "motescene" },
-        Dep { name: "draw" }, Dep { name: "desktop", allow_ffi: true }
+        Dep { name: "draw" }, Dep { name: "desktop", caps: [.Stdio], allow_ffi: true }
     ]
+    ffi: Ffi {}
     caps: [.Env, .Fs, .Stdio]
 }
