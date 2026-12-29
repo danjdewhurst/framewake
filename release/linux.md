@@ -93,15 +93,20 @@ give the jumper one tick of grace. Choose a new filename for the trial.
 ./motion --inspect fall.fwmr
 ./motion --retry fall.fwmr grace 1 trial.fwmr
 ./motion --compare fall.fwmr trial.fwmr
+./motion --compare-jumps fall.fwmr trial.fwmr
 ./motion --inspect fall.fwmr 12
 ./motion --inspect trial.fwmr 12
 ./motion --inspect trial.fwmr
 ```
 
-The JSON comparison covers both runs through boundary 20. The first
+`--compare` covers both runs through boundary 20. The first
 difference is `grace` at boundary 12. All nine boundaries from 12 through
 20 differ. Without a boundary, `--inspect` shows the final state. The
 original falls to y = 55. The trial lands at y = 10.
+
+`--compare-jumps` checks the 20 shared ticks. Only tick 12 differs.
+The trial accepts a new press. This command shows the jump sources
+reconstructed by the current build when verifying both recordings.
 
 To recreate the original, run `./motion --record fresh.fwmr`. Both
 `--record` and `--retry` refuse to overwrite an existing file.
@@ -268,13 +273,15 @@ jump succeeds. Compare the two poses at boundary 52. Press P to resume.
 ./windpost-player --route original.fwpr --at 52
 ./windpost-player --route grace.fwpr --at 52
 ./post compare original.fwpr grace.fwpr
+./post compare-jumps original.fwpr grace.fwpr
 ./post explain original.fwpr 46
 ./post explain original.fwpr 51
 ./post explain grace.fwpr 51
 ```
 
 Add `--png` to either player command and redirect the output to a new file
-for a still without a display. In each JSON report, read `support` and
+for a still without a display. The jump comparison finds one difference
+in the 60 shared ticks. In each `explain` report, read `support` and
 `jump`. At tick 51 they change from `unsupported` and `none` to `grace`
 and `press`. The original falls at boundary 60. Its remaining inputs are
 still in the file, but only ticks 0 through 59 have reports.
@@ -379,6 +386,7 @@ The second can still jump for three ticks after leaving a ledge.
 ./wake inspect fall.json 38
 ./wake compare fall.json harbour.json
 ./wake compare-all fall.json harbour.json
+./wake compare-jumps fall.json harbour.json
 ```
 
 The courier walks off at tick 27. At boundary 28 the positions still
@@ -389,6 +397,10 @@ and `jump` at tick 29 to see why only the second jump succeeds.
 `compare-all` includes the controller. It finds the change in grace at 28
 and counts 12 differences across all 40 shared boundaries. The first
 run ends at 39. The remaining 302 boundaries belong to the second run.
+
+`compare-jumps` finds the first different jump at tick 29. It distinguishes
+a fresh press (`press`), an earlier press (`buffer`) and no accepted jump
+(`none`). It checks all shared ticks, including the tick that ends play.
 
 Open `jump.fw.json` in the separate Framewake Studio download to see the two
 runs at boundary 38. Choose **Grace differs** to visit boundary 28.
