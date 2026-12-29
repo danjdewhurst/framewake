@@ -69,7 +69,19 @@ boundary can also change the time of the fall.
 
 Open either file in the [Linux or web player](../README.md#inspect-a-stopped-lift).
 The [scene history](../SCENE.md) recomputes results on compatible code.
-The file does not store historical traces.
+To keep historical traces, capture the run with the old executable. Use
+fresh paths for both recordings and the observation file.
+
+```sh
+./yardcli --observe held.gscn > held.gobs
+./yardcli --compare-observations held.gobs delivered.gscn
+```
+
+The comparison checks every shared boundary against the stored courier,
+incoming step and colliders. It requires identical controls and ordered
+edits. The old and new grace rules may differ.
+[Historical observations](../OBSERVATIONS.md) explains revision checks,
+failure behaviour and the difference from `--compare`.
 
 ## Trace a jump
 

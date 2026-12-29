@@ -143,6 +143,30 @@ priv fn compare_files(left: str, right: str) -> Vec<u8> needs { std.sys.Fs } fai
     let a = load_scene(left, mut ids)?
     let b = load_scene(right, mut ids)?
     let .Some(result) = a.compare(b, mut ids) else { fail Problem { message: "cannot compare scenes" } }
+    std.bytes.of_str(comparison(result))
+}
+
+priv fn retain(path: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let ids = gantry.SceneIds.new()
+    let run = load_scene(path, mut ids)?
+    let .Some(bytes) = run.observations(mut ids) else { fail Problem { message: "cannot record observations" } }
+    move bytes
+}
+
+priv fn historical(left: str, right: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(left, gantry.EVIDENCE_LIMIT)
+        else { fail Problem { message: "expected a regular file of at most ${gantry.EVIDENCE_LIMIT} bytes" } }
+    let ids = gantry.SceneIds.new()
+    let current = load_scene(right, mut ids)?
+    let .Some(r) = current.compare_observations(bytes, mut ids)
+        else { fail Problem { message: "invalid observations or incompatible inputs or edits" } }
+    let out = "Recorded simulation=${r.recorded_simulation}, course=${r.recorded_course}, grace=${r.recorded_grace}.\n"
+    out.push("Current simulation=${r.current_simulation}, course=${r.current_course}, grace=${r.current_grace}.\n")
+    out.push(comparison(r.comparison))
+    std.bytes.of_str(out)
+}
+
+priv fn comparison(result: gantry.SceneComparison) -> str {
     let out = "Compared boundaries 0 through ${result.actor.compared_through}.\n"
     for (label, report) in [("Courier", result.actor), ("Trace", result.trace), ("Colliders", result.colliders)] {
         if report.differences is .Some(d) {
@@ -152,7 +176,7 @@ priv fn compare_files(left: str, right: str) -> Vec<u8> needs { std.sys.Fs } fai
         } else { out.push("$label matched.\n") }
     }
     out.push("Unpaired boundaries on left=${result.actor.unmatched_a}, right=${result.actor.unmatched_b}.\n")
-    std.bytes.of_str(out)
+    move out
 }
 
 priv fn edit_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
@@ -227,6 +251,8 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     }
     if args.len() == 4 && args[0] == "--trace" { return trace_file(args)? }
     if args.len() == 5 && args[0] == "--edit" { return edit_file(args)? }
+    if args.len() == 2 && args[0] == "--observe" { return retain(args[1])? }
+    if args.len() == 3 && args[0] == "--compare-observations" { return historical(args[1], args[2])? }
     if args.len() == 3 && args[0] == "--compare" { return compare_files(args[1], args[2])? }
     if args.len() == 3 && (args[0] == "--inspect" || args[0] == "--retry") {
         let bytes = read_tape(args[1])?
@@ -244,7 +270,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(report) = inspect(mut r, boundary) else { fail Problem { message: "cannot restore boundary" } }
         return std.bytes.of_str(report)
     }
-    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --edit FILE BOUNDARY hold|remove ID | --compare LEFT RIGHT | --trace FILE FIRST LAST]" }
+    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --edit FILE BOUNDARY hold|remove ID | --compare LEFT RIGHT | --observe FILE | --compare-observations GOBS FILE | --trace FILE FIRST LAST]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

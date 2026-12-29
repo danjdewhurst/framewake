@@ -1,0 +1,34 @@
+namespace gantry
+
+// Empty source selects the 36,000-input, 512-edit fixture. Return the full
+// capture so the other host can verify and compare exactly these bytes.
+@export("yard_scene_observations")
+pub fn exchange_observations(source: [u8], prior: [u8], mut out: [u8],
+                             mut summary: [u32], mut cost: [u64]) -> u32 {
+    if summary.len() != 15 || cost.len() != 6 { return std.u32.MAX }
+    let ids = SceneIds.new()
+    let candidate = if source.len() == 0 { SceneRun.play(interval_recipe(), mut ids) }
+                    else { SceneRun.from_recording(source, mut ids) }
+    let .Some(r) = candidate else { return std.u32.MAX }
+    if !r.seek(r.end()/2, mut ids) { return std.u32.MAX }
+    let cursor = r.actor()
+    let trace = r.trace()
+    let a = std.perf.heap_allocs()
+    let b = std.perf.heap_bytes()
+    let c = std.perf.buffer_copies()
+    let .Some(bytes) = r.observations(mut ids) else { return std.u32.MAX }
+    cost[0] = std.perf.heap_allocs()-a
+    cost[1] = std.perf.heap_bytes()-b
+    cost[2] = std.perf.buffer_copies()-c
+    if bytes.len() > out.len() { return std.u32.MAX }
+    let evidence = if prior.len() == 0 { bytes.view_of() } else { prior }
+    let result = r.compare_observations(evidence, mut ids)
+    cost[3] = std.perf.heap_allocs()-a-cost[0]
+    cost[4] = std.perf.heap_bytes()-b-cost[1]
+    cost[5] = std.perf.buffer_copies()-c-cost[2]
+    if r.actor() != cursor || r.trace() != trace { return std.u32.MAX }
+    let .Some(report) = result else { return 0 }
+    describe(report.comparison, mut summary)
+    for i in 0u64..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_u32()
+}

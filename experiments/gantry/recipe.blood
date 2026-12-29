@@ -99,12 +99,16 @@ priv fn read_spawn(mut src: std.bytes.Reader, id: u32) -> Option<Tile> {
 }
 
 pub fn Recipe.decode(bytes: [u8]) -> Option<Recipe> {
+    read_recipe(bytes, SIMULATION, COURSE)
+}
+
+fn read_recipe(bytes: [u8], simulation: u32, course_revision: u32) -> Option<Recipe> {
     if bytes.len() < SCENE_HEADER + 4 || bytes.len() > RECIPE_LIMIT { return .None }
     let end = bytes.len()-4
     let src = std.bytes.Reader.new(bytes[..end])
     if std.bytes.cmp(src.take(4)?, b"GSCN") != .Equal ||
-        src.u32_le()? != SCENE_FORMAT || src.u32_le()? != SIMULATION ||
-        src.u32_le()? != COURSE { return .None }
+        src.u32_le()? != SCENE_FORMAT || src.u32_le()? != simulation ||
+        src.u32_le()? != course_revision { return .None }
     let count = src.u32_le()?.to_u64()
     let grace = src.u32_le()?
     let size = src.u32_le()?.to_u64()

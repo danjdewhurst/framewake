@@ -111,11 +111,30 @@ if [[ $mode == --check ]]; then
     run "$bin/yardcli" --edit "$bin/delivered.gscn" 120 remove 16 > "$bin/cut.gscn"
     run "$bin/yardcli" --edit "$bin/win.gtry" 0 remove 2 > "$bin/missing.gscn"
     run "$bin/yardcli" --edit "$bin/win.gtry" 0 remove 16 > "$bin/empty-cell.gscn"
+    run python3 -B bench/observed_cli.py "$bin"
     run "$bin/gantry" --test-scene --open "$bin/held.gscn" --save "$bin/linux.gscn"
     cmp "$bin/linux.gscn" "$bin/delivered.gscn"
     run "$bin/gantry" --test --save "$bin/linux.gtry" --open "$bin/fall.gtry"
     cmp "$bin/linux.gtry" "$bin/win.gtry"
     run node test.mjs "$bin"
+
+    # Change both revision numbers in a private release build. An old
+    # recording must fail to load while its captured observations still
+    # explain what changed. Keep every original input and tool intact.
+    mkdir "$work/revised"
+    for package in engine controller3d scene3d gantry headless; do
+        mkdir "$work/revised/$package"
+        cp "$work/ws/$package"/*.blood "$work/revised/$package/"
+    done
+    cp "$work/ws"/{workspace.blood,blood-lint.json} "$work/revised/"
+    cd "$work/revised/headless"
+    sed -i 's/pub jump_speed: i32 = 216000/pub jump_speed: i32 = 216600/' ../controller3d/controller.blood
+    sed -i 's/deck(15, 1261, 1358, -17, 42, 12)/deck(15, 1261, 1359, -17, 42, 12)/' ../gantry/course.blood
+    sed -i -E 's/^const (SIMULATION|COURSE): u32 = 1$/const \1: u32 = 2/' ../gantry/tape.blood
+    run blood build yardcli.main --release -o "$bin/yardcli-next"
+    cd "$here"
+    run python3 -B bench/changed_build.py "$bin" "$bin/yardcli-next"
+
     browser play_test.py "$bin"
     run "$bin/gantry" --test --open "$bin/browser.gtry"
     run "$bin/gantry" --test --open "$bin/browser.gscn"
@@ -126,6 +145,9 @@ fi
 
 # Keep measurement exports outside the two game builds.
 cp bench/{stages,observation,exchange}.blood "$work/ws/gantry/"
+if [[ $mode == --check ]]; then
+    cp bench/{observed_host,interval_fixture}.blood "$work/ws/gantry/"
+fi
 cd "$work/ws/gantry"
 run blood check
 run blood lint
@@ -137,6 +159,9 @@ run blood build gantry --release --target wasm32-unknown-unknown --emit cdylib -
 cd "$here"
 browser bench/stages.py "$bin/bench.so" "$bin/bench.wasm"
 browser bench/exchange.py "$bin"
+if [[ $mode == --check ]]; then
+    browser bench/observations.py "$bin"
+fi
 if [[ $mode == --bench ]]; then
     browser bench/measure.py "$bin/bench.so" "$bin/bench.wasm"
     browser bench/frames.py "$bin"

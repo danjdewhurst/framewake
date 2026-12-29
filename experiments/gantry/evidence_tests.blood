@@ -1,0 +1,115 @@
+namespace gantry
+
+test "historical comparisons preserve the paused selection and include the unpaired tail" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(a) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let .Some(b) = a.revise(4, mut ids) else { assert false }
+    let .Some(original) = a.encode() else { assert false }
+    let .Some(bytes) = a.observations(mut ids) else { assert false }
+    assert a.seek(13, mut ids) && b.seek(120, mut ids)
+    let cursor = a.actor()
+    let handle = a.live.find(1)
+    let trace = a.trace()
+    let other = b.live.find(1)
+    let other_trace = b.trace()
+    let .Some(again) = a.observations(mut ids) else { assert false }
+    assert bytes == again
+    let .Some(same) = a.compare_observations(bytes.view_of(), mut ids) else { assert false }
+    for r in [same.comparison.actor, same.comparison.trace, same.comparison.colliders] {
+        assert r.compared_through == 92 && r.differences is .None
+        assert r.unmatched_a == 0 && r.unmatched_b == 0
+    }
+    let .Some(trial) = b.compare_observations(bytes.view_of(), mut ids) else { assert false }
+    assert trial.recorded_grace == 3 && trial.current_grace == 4
+    let .Some(actor) = trial.comparison.actor.differences else { assert false }
+    let .Some(step) = trial.comparison.trace.differences else { assert false }
+    assert actor.first == 33 && actor.last == 92 && actor.count == 60
+    assert step.first == 1 && step.last == 92 && step.count == 92
+    assert trial.comparison.colliders.differences is .None
+    assert trial.comparison.actor.unmatched_a == 0 && trial.comparison.actor.unmatched_b == DEMO_TICKS-92
+    ids.last = std.u64.MAX
+    assert a.observations(mut ids) is .None && b.compare_observations(bytes.view_of(), mut ids) is .None
+    let .Some(saved) = a.encode() else { assert false }
+    assert saved == original && bytes == again
+    assert a.live.find(1) == handle && a.actor() == cursor && a.trace() == trace
+    assert b.live.find(1) == other && b.actor().tick == 120 && b.trace() == other_trace
+}
+
+test "empty history compares spawn and checks first differing ID on either side" {
+    let ids = SceneIds.new()
+    let .Some(r) = SceneRun.play(comparison_recipe(0), mut ids) else { assert false }
+    let .Some(bytes) = r.observations(mut ids) else { assert false }
+    let .Some(report) = r.compare_observations(bytes.view_of(), mut ids) else { assert false }
+    assert report.comparison.actor.compared_through == 0 && report.comparison.actor.differences is .None
+    let a = [0u32; 602]
+    let b = [0u32; 602]
+    a[90] = 3
+    assert first_body(a,b) == .Some(3) && first_body(b,a) == .Some(3)
+    b[90] = 1
+    assert first_body(a,b) == .Some(1) && first_body(b,a) == .Some(1)
+    b[90] = 3
+    a[106] = std.u32.MAX
+    assert first_body(a,b) == .Some(std.u32.MAX)
+    b[105] = 1
+    assert first_body(a,b) == .Some(3)
+}
+
+// Replace one word in the last observation and seal it again. A valid
+// checksum alone must not allow a broken step to reach the report.
+priv fn changed_row(run: SceneRun, at: u64, value: u32) -> Vec<u8> {
+    let .Some(recipe) = run.encode() else { assert false }
+    let bytes: Vec<u8> = Vec.with_capacity(6000)
+    bytes.append_copy(b"GOBS")
+    for n in [1u32, recipe.len().to_u32(), 1] { bytes.push_u32_le(n) }
+    bytes.append_copy(recipe)
+    let .Some(stage) = Stage.new(1) else { assert false }
+    let previous = [0u32; 602]
+    let row = [0u32; 602]
+    assert observed(stage, .None, mut row) && write_delta(mut previous, row, mut bytes)
+    assert observed(run.live, run.incoming, mut row)
+    assert row[at] != value
+    row[at] = value
+    assert write_delta(mut previous, row, mut bytes)
+    let crc = std.hash.crc32(bytes.view_of())
+    bytes.push_u32_le(crc)
+    move bytes
+}
+
+test "historical observations reject bad state, trace, collider order and flags before reporting" {
+    let ids = SceneIds.new()
+    let .Some(run) = SceneRun.play(comparison_recipe(1), mut ids) else { assert false }
+    for (word, value) in [
+        (9u64,60u32), (14,0), (15,1), (16,32), (17,4), (18,0), (19,3), (33,2), (35,2),
+        (40,2), (41,3), (48,3), (64,5), (67,2), (68,2), (86,1), (91,5), (93,1),
+        (96,1800000001), (105,2), (106,1), (90+23*16+5,1)
+    ] {
+        let bytes = changed_row(run, word, value)
+        assert run.compare_observations(bytes.view_of(), mut ids) is .None
+    }
+    // A legal change in the collider mask is evidence, even if it could not
+    // be reconstructed by running the current course rules.
+    let bytes = changed_row(run, 95, 0)
+    let .Some(result) = run.compare_observations(bytes.view_of(), mut ids) else { assert false }
+    let .Some(d) = result.comparison.colliders.differences else { assert false }
+    assert d.first == 1 && d.last == 1 && d.count == 1 && d.field == 1
+    assert result.comparison.actor.differences is .None && result.comparison.trace.differences is .None
+}
+
+test "a crowded scene can exceed the initial estimate without dropping changes" {
+    let ids = SceneIds.new()
+    let controls = Vec.filled(120, 0u8)
+    let recipe = Recipe { grace: 3, controls: move controls, edits: Vec.with_capacity(55) }
+    for id in 2u32..24 { recipe.edits.push(Edit { at: 0, change: .Remove(id) }) }
+    for id in 2u32..33 {
+        let tile = deck(id, 330, 350, 330, 350, 100)
+        tile.body.delta = controller3d.V3 { x: 1, y: -2, z: 3 }
+        recipe.edits.push(Edit { at: 0, change: .Spawn(tile) })
+    }
+    let .Some(r) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let .Some(history) = r.observations(mut ids) else { assert false }
+    assert r.end() == 120 && history.len() > 80000
+    let .Some(record) = r.compare_observations(history.view_of(), mut ids) else { assert false }
+    assert record.comparison.colliders.compared_through == 120
+    assert record.comparison.colliders.differences is .None
+}

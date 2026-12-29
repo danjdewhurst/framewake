@@ -13,7 +13,9 @@ use the same Blood simulation, recording reader and geometry generator.
 Both players can [replay an edited course](#inspect-a-stopped-lift).
 In the terminal you can
 [edit a recording and find the first difference](headless/README.md#edit-a-recording-and-compare-runs)
-with the same movement rules. Gantry needs no external art, model,
+with the same movement rules. To compare results after changing the code,
+[save the old observations](OBSERVATIONS.md) before the change.
+Gantry needs no external art, model,
 server or rigid-body solver.
 
 ## Build and run
@@ -136,7 +138,9 @@ bash experiments/gantry/build.sh --bench
 bash experiments/gantry/build.sh --intervals
 ```
 
-The checks rebuild from local files. They exercise file interchange,
+The checks need Python 3.10 or later. They rebuild from local files and
+compare a saved history with a second executable that changes the jump
+speed and a deck. They also exercise file interchange,
 [edited scene replay](SCENE.md) on Linux and WebAssembly, failed
 edits, a real WebGL context loss when supported, touch input,
 timing and replay across presentation rates. The Linux and Chrome tests

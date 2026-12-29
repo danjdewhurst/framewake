@@ -1,0 +1,70 @@
+namespace gantry
+
+test "observed sorts live IDs across holes and ignores spawn order and reused slots" {
+    let a = empty_stage(1)
+    let b = empty_stage(2)
+    let high = deck(std.u32.MAX, 300, 310, 300, 310, 0)
+    let low = deck(41, 320, 330, 300, 310, 0)
+    let .Some(h) = a.spawn(high) else { assert false }
+    assert a.spawn(low) is .Some(_) && a.remove(h)
+    let x = [std.u32.MAX; 602]
+    let y = [0u32; 602]
+    assert observed(a, .None, mut x) && x[90] == 41
+    for i in 106u64..EVIDENCE_WORDS { assert x[i] == 0 }
+    assert a.spawn(high) is .Some(_) && a.tile(h) is .None
+    assert b.spawn(low) is .Some(_) && b.spawn(high) is .Some(_)
+    assert observed(a, .None, mut x) && observed(b, .None, mut y)
+    assert x == y && x[90] == 41 && x[106] == std.u32.MAX
+}
+
+test "observed distinguishes a scripted lift from its identical spawned replacement" {
+    let .Some(stage) = Stage.new(3) else { assert false }
+    let x = [0u32; 602]
+    let y = [0u32; 602]
+    assert observed(stage, .None, mut x)
+    let .Some(h) = stage.find(1) else { assert false }
+    let .Some(lift) = stage.tile(h) else { assert false }
+    assert stage.remove(h) && stage.spawn(lift) is .Some(_)
+    assert observed(stage, .None, mut y)
+    assert x[105] == 1 && y[105] == 0
+    x[105] = 0
+    assert x == y
+}
+
+test "observed requires the matching incoming trace and writes the moving world bounds" {
+    let .Some(stage) = Stage.new(4) else { assert false }
+    let out = [std.u32.MAX; 602]
+    assert !observed(stage, .None, mut out[1..])
+    assert observed(stage, .None, mut out)
+    for i in 18u64..90 { assert out[i] == 0 }
+    let row = stage.advance(2, 4)
+    assert !observed(stage, .None, mut out)
+    assert observed(stage, row, mut out)
+    assert out[14] == 1 && out[15] == 0 && out[18] == 1
+    assert out[33] == std.u32.MAX && out[38] == (-300i32).to_u32()
+    assert out[86] == 4 && out[89] == std.u32.MAX
+    assert out[90] == 1 && out[91] == 1 && out[93] == 0
+    assert out[94] == 1 && out[95] == std.u32.MAX
+    assert out[96] == (-115200i32).to_u32() && out[97] == (-18300i32).to_u32()
+    assert out[100] == (-300i32).to_u32() && out[103] == (-300i32).to_u32()
+    let cell = 90u64 + 16*16
+    assert out[cell] == 17 && out[cell+1] == 2 && out[cell+2] == 1 && out[cell+3] == 1
+    assert stage.advance(2, 4) is .Some(_) && !observed(stage, row, mut out)
+    let empty = empty_stage(5)
+    assert !observed(empty, row, mut out) && observed(empty, .None, mut out)
+    for i in 18u64..EVIDENCE_WORDS { assert out[i] == 0 }
+}
+
+test "observed fills all 32 records without allocations or buffer copies" {
+    let stage = empty_stage(6)
+    for i in 0u32..32 {
+        assert stage.spawn(deck(32-i, 300, 310, 300, 310, 0)) is .Some(_)
+    }
+    let out = [0u32; 602]
+    let row = stage.advance(0, 4)
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    assert observed(stage, row, mut out)
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+    for i in 0u64..32 { assert out[90+16*i] == i.to_u32()+1 }
+}

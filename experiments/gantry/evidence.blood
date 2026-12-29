@@ -1,0 +1,180 @@
+namespace gantry
+
+priv const EVIDENCE_HEADER: u64 = 16
+pub const EVIDENCE_LIMIT: u64 = EVIDENCE_HEADER + RECIPE_LIMIT + (LIMIT+1)*DELTA_LIMIT + 4
+
+pub struct EvidenceReport {
+    pub recorded_simulation: u32
+    pub recorded_course: u32
+    pub recorded_grace: u32
+    pub current_simulation: u32
+    pub current_course: u32
+    pub current_grace: u32
+    pub comparison: SceneComparison
+}
+
+// A private stage keeps the paused run and its live handles intact. The
+// stored values describe the actual historical pass, not a later re-simulation.
+pub fn SceneRun.observations(r: SceneRun, mut ids: SceneIds) -> Option<Vec<u8>> {
+    let recipe = r.encode()?
+    let stage = Stage.new(ids.issue()?)?
+    // A full first row and 256 bytes per input cover the measured course
+    // and lift trials. Denser edits can grow the output during this offline
+    // export. The decoder still accepts a full replacement at every row.
+    let size = EVIDENCE_HEADER + recipe.len() + DELTA_LIMIT + r.end()*256 + 4
+    let bytes: Vec<u8> = Vec.with_capacity(size)
+    bytes.append_copy(b"GOBS")
+    bytes.push_u32_le(1)
+    bytes.push_u32_le(recipe.len().to_u32())
+    bytes.push_u32_le(r.end().to_u32())
+    bytes.append_copy(recipe)
+    if !capture_rows(r, mut stage, mut bytes) { return .None }
+    let crc = std.hash.crc32(bytes.view_of())
+    bytes.push_u32_le(crc)
+    .Some(move bytes)
+}
+
+priv fn capture_rows(r: SceneRun, mut stage: Stage, mut bytes: Vec<u8>) -> bool {
+    let prior = [0u32; 602]
+    let row = [0u32; 602]
+    let edit = 0u64
+    for t in 0u64..r.end()+1 {
+        let trace: Option<controller3d.Trace> = .None
+        if t != 0 {
+            trace = replay_input(r, mut stage, mut edit)
+            if trace is .None { return false }
+        }
+        if !observed(stage, trace, mut row) || !write_delta(mut prior, row, mut bytes) { return false }
+    }
+    edit == r.recipe.edits.len() && (stage.sim.status != 0 || r.end() == r.length())
+}
+
+// Collider rows use strictly increasing IDs followed by zero padding.
+// At the first unequal record the lower nonzero ID is the first difference.
+priv fn first_body(a: [u32], b: [u32]) -> Option<u32> {
+    for k in 0u64..32 {
+        let i = 90 + 16*k
+        if a[i] != b[i] {
+            if a[i] == 0 { return .Some(b[i]) }
+            if b[i] == 0 { return .Some(a[i]) }
+            return .Some(std.num.min(a[i], b[i]))
+        }
+        if a[i] == 0 { break }
+        if a[i..i+16] != b[i..i+16] { return .Some(a[i]) }
+    }
+    .None
+}
+
+/// The left side is evidence. Only the right side executes today's code.
+/// Require the same inputs and edits even beyond the last shared boundary.
+pub fn SceneRun.compare_observations(r: SceneRun, bytes: [u8], mut ids: SceneIds) -> Option<EvidenceReport> {
+    if bytes.len() < EVIDENCE_HEADER+4 || bytes.len() > EVIDENCE_LIMIT { return .None }
+    let at = bytes.len()-4
+    let src = std.bytes.Reader.new(bytes[..at])
+    if std.bytes.cmp(src.take(4)?, b"GOBS") != .Equal || src.u32_le()? != 1 ||
+        std.hash.crc32(bytes[..at]) != std.bytes.load_u32_le(bytes, at) { return .None }
+    let size = src.u32_le()?.to_u64()
+    let end = src.u32_le()?.to_u64()
+    if size < 32 || size > RECIPE_LIMIT || end > LIMIT { return .None }
+    let recipe = src.take(size)?
+    let sim = std.bytes.load_u32_le(recipe, 8)
+    let course = std.bytes.load_u32_le(recipe, 12)
+    // Revision 1 uses the same control bits and edit fields. Never replay its
+    // bytes using new rules or relax the revision check for normal imports.
+    if (sim != SIMULATION || course != COURSE) && (sim != 1 || course != 1) { return .None }
+    let recorded = read_recipe(recipe, sim, course)?
+    if recorded.controls != r.recipe.controls || recorded.edits != r.recipe.edits ||
+        end > recorded.controls.len() { return .None }
+    for edit in recorded.edits.view_of() {
+        if edit.at.to_u64() >= end { return .None }
+    }
+    let stage = Stage.new(ids.issue()?)?
+    let comparison = compare_rows(r, mut stage, recorded, end, mut src)?
+    if src.remaining() != 0 { return .None }
+    .Some(EvidenceReport {
+        recorded_simulation: sim, recorded_course: course, recorded_grace: recorded.grace
+        current_simulation: SIMULATION, current_course: COURSE, current_grace: r.grace()
+        comparison: move comparison
+    })
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn compare_rows(r: SceneRun, mut stage: Stage, recorded: Recipe, end: u64,
+                     mut src: std.bytes.Reader) -> Option<SceneComparison> {
+    let actor = framewake.ReplayComparison.new<u32>(end, r.end())?
+    let trace = actor
+    let colliders = actor
+    let left = [0u32; 602]
+    let right = [0u32; 602]
+    let edit = 0u64
+    for t in 0u64..end+1 {
+        // Validate every old row, including ones past the end of this build.
+        if !read_evidence(mut left, mut src, recorded, t, end) { return .None }
+        if t > actor.common_through() { continue }
+        let incoming: Option<controller3d.Trace> = .None
+        if t != 0 { incoming = .Some(replay_input(r, mut stage, mut edit)?) }
+        if !observed(stage, incoming, mut right) ||
+            !actor.observe(t, changed(left[..18] != right[..18])) ||
+            !trace.observe(t, changed(left[18..90] != right[18..90])) ||
+            !colliders.observe(t, first_body(left, right)) { return .None }
+    }
+    .Some(SceneComparison { actor: actor.report()?, trace: trace.report()?, colliders: colliders.report()? })
+}
+
+priv fn zeros(words: [u32]) -> bool {
+    for word in words {
+        if word != 0 { return false }
+    }
+    true
+}
+
+// Validate the published shape, not its next translation. The recording
+// may end or remove this body before another movement can take place.
+priv fn valid_observed_tiles(tiles: [u32]) -> bool {
+    let last = 0u32
+    for k in 0u64..32 {
+        let i = k*COLLIDER_WORDS
+        if tiles[i] == 0 { return zeros(tiles[i..]) }
+        let tile = tiles[i..i+COLLIDER_WORDS]
+        let kind = tile[1]
+        if tile[0] <= last || kind > 4 || (kind == 2 && tile[2] >= 5) ||
+            tile[3] != bit(kind >= 2) || tile[15] > 1 || (tile[15] == 1 && kind != 1) { return false }
+        for axis in 0u64..3 {
+            let lo = tile[6+axis].to_i32()
+            let hi = tile[9+axis].to_i32()
+            if lo < -1800000000 || hi > 1800000000 || lo >= hi { return false }
+        }
+        last = tile[0]
+    }
+    true
+}
+
+priv fn valid_incoming(trace: [u32], bits: u8, grace: u32) -> bool {
+    let x = (bits & 1).to_i32() - ((bits >> 1) & 1).to_i32()
+    let z = ((bits >> 3) & 1).to_i32() - ((bits >> 2) & 1).to_i32()
+    if trace[14].to_i32() != x || trace[15].to_i32() != z ||
+        trace[16] != bit(bits & 16 != 0) || trace[21] > 1 || trace[22] > 2 ||
+        trace[48] > 1 || trace[67] != grace { return false }
+    for i in 44u64..48 {
+        if trace[i] == 0 { return zeros(trace[i..48]) }
+        if i > 44 && trace[i-1] >= trace[i] { return false }
+    }
+    true
+}
+
+// Shape and cross-row checks detect broken captures without using today's
+// jump rules, shuttle routes or collision solver to recreate the old run.
+priv fn read_evidence(mut row: [u32], mut src: std.bytes.Reader, recipe: Recipe,
+                      t: u64, end: u64) -> bool {
+    let before = [0u32; 14]
+    for i in 0u64..14 { before[i] = row[i] }
+    if !read_delta(mut row, mut src) || row[14] != t.to_u32() || row[15] != 0 ||
+        row[16] > 31 || row[17] > 3 || (t < end && row[17] != 0) ||
+        (t == end && end < recipe.controls.len() && row[17] == 0) ||
+        controller3d.State.restore(row[..14], controller3d.Filter {}, []) is .None ||
+        !valid_observed_tiles(row[COLLIDER_START..]) { return false }
+    if t == 0 { return row[17] == 0 && zeros(row[18..COLLIDER_START]) }
+    let trace = row[19..COLLIDER_START]
+    row[18] == 1 && before[0..14] == trace[..14] && trace[49..63] == row[..14] &&
+        trace[29..35] == row[..6] && valid_incoming(trace, recipe.controls[t-1], recipe.grace)
+}

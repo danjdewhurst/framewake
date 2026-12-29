@@ -1,0 +1,43 @@
+namespace gantry
+
+priv const DELTA_GROUPS: u64 = (EVIDENCE_WORDS + 31) / 32
+const DELTA_LIMIT: u64 = 4 * (DELTA_GROUPS + EVIDENCE_WORDS)
+
+// Backfill each mask so we only visit the source words once.
+fn write_delta(mut prior: [u32], next: [u32], mut out: Vec<u8>) -> bool {
+    if prior.len() != EVIDENCE_WORDS || next.len() != EVIDENCE_WORDS { return false }
+    for group in 0u64..DELTA_GROUPS {
+        let start = group * 32
+        let at = out.len()
+        out.push_u32_le(0)
+        let mask = 0u32
+        for i in start..std.num.min(start + 32, EVIDENCE_WORDS) {
+            if prior[i] == next[i] { continue }
+            mask |= 1u32 << (i - start).to_u32()
+            out.push_u32_le(next[i])
+            prior[i] = next[i]
+        }
+        out.put_u32_le(at, mask)
+    }
+    true
+}
+
+// The caller discards the partially updated scratch row and reader on failure.
+fn read_delta(mut prior: [u32], mut src: std.bytes.Reader) -> bool {
+    if prior.len() != EVIDENCE_WORDS { return false }
+    for group in 0u64..DELTA_GROUPS {
+        let .Some(mask) = src.u32_le() else { return false }
+        let i = group * 32
+        while mask != 0 {
+            if i >= EVIDENCE_WORDS { return false } // Nonzero padding in the last mask.
+            if mask & 1 != 0 {
+                let .Some(word) = src.u32_le() else { return false }
+                if word == prior[i] { return false }
+                prior[i] = word
+            }
+            mask = mask >> 1
+            i += 1
+        }
+    }
+    true
+}
