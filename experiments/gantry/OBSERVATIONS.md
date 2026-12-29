@@ -1,0 +1,125 @@
+# Historical observations
+
+A GTRY or [GSCN](SCENE.md) file records how to run a trial. Save a GOBS
+file **before** changing the code if you want to know what the old build
+actually saw. Keep the recording too. GOBS is an offline comparison input.
+Neither player loads it as a game.
+
+## Compare builds
+
+Run these commands in a [Gantry build](README.md#build-and-run). Use new output
+paths. Redirecting into the input path would truncate it before the CLI
+can read it.
+
+```sh
+./yardcli --record-scene 12 3 > held.gscn
+./yardcli --observe held.gscn > held.gobs
+./yardcli --retry held.gscn 4 > delivered.gscn
+./yardcli --compare-observations held.gobs delivered.gscn
+```
+
+The stored run is on the left. The new run is on the right. The trace
+first differs at boundary 1 because it includes the grace rule. The
+courier first differs at 33. All colliders match through 92. The 1,194
+remaining boundaries of the delivery have no partner. They are unknown.
+
+Use the old binary for `--observe` and the new binary for the comparison.
+If a revision changes, supply a recording that the new executable accepts.
+For the example, the new binary can regenerate the retry with
+`--record-scene 12 4`. The same controls and ordered edits must be present,
+including unused controls after a fall. Grace may differ. To compare two
+different edit lists on today's build, use
+[`--compare`](headless/README.md#edit-a-recording-and-compare-runs).
+
+In Blood, call `run.observations(mut ids)` and
+`current.compare_observations(bytes, mut ids)`. Each operation consumes a
+fresh stage ID and leaves the caller's paused selection, handles, incoming
+step and recipe intact. Capture plays the whole recipe in a private stage
+on the capture build. Comparison reads each historical row and runs only
+the current side. It never executes the old rules. Neither operation
+runs in the gameplay tick. A failed validation returns no report. The CLI
+exits nonzero and writes no result on input errors. Discard a partial file
+after a write failure.
+
+## GOBS version 1
+
+All integers are little-endian. The maximum length is 89,495,304 bytes.
+The final CRC-32 is the IEEE checksum used by GSCN.
+
+| Offset | Bytes | Field |
+| --- | ---: | --- |
+| 0 | 4 | ASCII `GOBS` |
+| 4 | 4 | Format version, 1 |
+| 8 | 4 | Embedded recipe byte length, N |
+| 12 | 4 | Last reached boundary, E |
+| 16 | N | Complete GSCN with its own CRC, including all controls, grace, revisions and edits |
+| 16 + N | variable | E + 1 delta rows in order, starting with spawn |
+| Last 4 | 4 | CRC-32 over all preceding bytes |
+
+A scripted GTRY becomes a GSCN with zero edits. E is at most 36,000 and
+cannot exceed the control count. Edits for input t appear at boundary
+t + 1. No edit can follow the last reached input.
+
+Each row has 602 unsigned 32-bit words after expansion. Signed fields
+use their two's-complement bits. The first row starts from zeros. Each
+subsequent row starts from the previous row. For each group of up to 32
+consecutive words, write one u32 mask, then the replacement u32 values
+for set bits from low to high. Bit 0 addresses the group's first word.
+The last of 19 groups has 26 words. Its upper six bits must be zero.
+A replacement must differ from the previous value. A row takes 76 to
+2,484 bytes. There is no alignment padding.
+
+### Expanded row
+
+Ranges below include both endpoints. Each vector is XYZ and each box
+is its low corner followed by its high corner. World distances use 36,000
+grid units per metre. Velocities use units per second. A boolean is 0 or 1.
+
+| Words | Contents |
+| --- | --- |
+| 0–13 | Controller state. Bounds, velocity, signed integration carry, grace left, buffered press ticks left |
+| 14–17 | Tick as low and high u32, collected cell mask, status |
+| 18 | Incoming step present. Zero at spawn, one everywhere else |
+| 19–89 | Incoming step. All zeros at spawn |
+| 90–601 | 32 records of 16 words in ascending collision ID order, then zero records for empty space |
+
+The incoming step uses offsets from word 19.
+
+| Offsets | Contents |
+| --- | --- |
+| 0–13 | Previous controller state |
+| 14–16 | Horizontal input X, Z and jump press |
+| 17–22 | Support ID, support delta, eligible, launch (0 none, 1 press, 2 buffer) |
+| 23–28 | Acceleration vector and requested displacement |
+| 29–37 | Resolved bounds and displacement |
+| 38–43 | Low and high contact IDs on X, Y and Z |
+| 44–48 | Up to four trigger IDs in increasing order with zero padding, then walked off |
+| 49–62 | Resulting controller state |
+| 63–70 | Speed, acceleration limit, jump speed, gravity, grace, buffer, filter layer and mask |
+
+Each collider record holds its ID, kind, index, trigger flag, layer,
+mask, world bounds, delta and scripted shuttle flag. See the
+[scene format](SCENE.md) for tile kinds and edit order. Storage slots,
+live handles, recording keys and the camera do not enter the comparison.
+
+### Compatibility and validation
+
+The reader accepts the current simulation and course revisions and the
+original 1/1 pair. Both must use the layout and input semantics above.
+The ordinary GTRY and GSCN loaders still require their own exact revisions.
+
+The reader checks both checksums, bounds, lengths, canonical deltas, row
+order, state layout, trace continuity, input axes and press, grace,
+collider order and padding. Each resolved step must move both corners
+of the courier by the recorded displacement. Support and contact IDs must
+name solids in that row. Trigger IDs must name triggers. The reader checks
+all old rows after a new fall before it returns a report. The new run must
+accept the complete edit list. These checks do not prove that the old
+physics or edits were correct. A CRC detects accidental damage. It cannot
+authenticate a file.
+
+Keep the source revision with any capture you plan to investigate.
+
+The [verification runs](bench/README.md#historical-observations) check
+revised code, malformed files, cross-host equality and a ten-minute
+recording with 512 edits.

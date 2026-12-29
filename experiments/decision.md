@@ -123,8 +123,10 @@ FW3R, GTRY and [GSCN](gantry/SCENE.md) are separate experimental
 formats. Each replays a recipe against compatible code and collision
 content. None preserves an old build's observations. Version inputs,
 rules, initial state and collision content. Keep selection, inspection camera and platform resources out of
-saved state. For historical comparisons retain observations or rerun the
-old build. A checksum cannot establish which rules executed.
+saved state. Gantry's separate [GOBS file](gantry/OBSERVATIONS.md) retains
+each reached boundary. A later compatible build can compare the original
+observations with its own run on the same inputs and edits. A checksum
+cannot establish which rules executed.
 
 - **Reject solver callbacks as jump authority.** In the
   [lift trial](physics3d/README.md) Jolt and both Rapier bindings
@@ -190,8 +192,10 @@ Terrain undo and redo matched all 21 boundaries.
    across Linux and offline Chrome. The [paused edit](gantry/headless/README.md#edit-a-recording-and-compare-runs)
    comparison separates controller traces, courier state and collider
    changes. The interval test covers a full recording with a changing
-   lift. Both players test cancellation before publication. Resolve
-   observation retention before promising cross-build comparisons.
+   lift. Both players test cancellation before publication. A second
+   private build changes a deck and the jump speed. Its comparison
+   finds the first collider, rule and courier differences at boundaries
+   0, 1 and 37 respectively.
 4. **Measure a real display.** Repeat the course placement checks on
    physical GPUs. Name the hardware and driver. Measure physical GPU work,
    input latency, pacing and presentation with a running display. Check

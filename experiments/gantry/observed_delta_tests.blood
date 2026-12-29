@@ -1,0 +1,83 @@
+namespace gantry
+
+test "observed delta interleaves little endian masks and values across rows" {
+    let prior = [0u32; 602]
+    let row = [0u32; 602]
+    row[0] = 0x12345678
+    row[31] = 9
+    row[32] = 10
+    row[601] = 11
+    let out: Vec<u8> = Vec.with_capacity(3 * DELTA_LIMIT)
+    assert write_delta(mut prior, row, mut out) && prior == row
+    assert out.len() == 92
+    assert out[..20] == [1u8, 0, 0, 128, 120, 86, 52, 18, 9, 0, 0, 0, 1, 0, 0, 0, 10, 0, 0, 0]
+    assert out[20..84] == [0u8; 64]
+    assert out[84..] == [0u8, 0, 0, 2, 11, 0, 0, 0]
+    assert write_delta(mut prior, row, mut out)
+    assert out[92..] == [0u8; 76]
+    row[32] = 0
+    assert write_delta(mut prior, row, mut out) && prior == row
+    assert out.len() == 248
+    let src = std.bytes.Reader.new(out.view_of())
+    let decoded = [0u32; 602]
+    row[32] = 10
+    assert read_delta(mut decoded, mut src) && decoded == row
+    assert read_delta(mut decoded, mut src) && decoded == row
+    assert read_delta(mut decoded, mut src) && decoded == prior
+    assert src.remaining() == 0
+}
+
+test "observed delta fits every changed word without allocations or copies after reservation" {
+    let prior = [0u32; 602]
+    let decoded = [0u32; 602]
+    let row = [0u32; 602]
+    for i in 0u64..EVIDENCE_WORDS { row[i] = i.to_u32() + 1 }
+    let out: Vec<u8> = Vec.with_capacity(DELTA_LIMIT)
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    assert write_delta(mut prior, row, mut out)
+    assert out.len() == DELTA_LIMIT && DELTA_LIMIT == 2484
+    let src = std.bytes.Reader.new(out.view_of())
+    assert read_delta(mut decoded, mut src)
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+    assert src.remaining() == 0 && decoded == row && prior == row
+}
+
+test "observed delta rejects truncation padding and redundant writes in later groups" {
+    let bytes = Vec.filled(80, 0u8)
+    bytes.put_u32_le(0, 1)
+    let zero = [0u32; 602]
+    let unchanged = std.bytes.Reader.new(bytes.view_of())
+    assert !read_delta(mut zero, mut unchanged)
+    bytes.put_u32_le(0, 0)
+    bytes.put_u32_le(72, 1u32 << 25)
+    bytes.put_u32_le(76, 42)
+    for n in 0u64..bytes.len() {
+        let prior = [0u32; 602]
+        let src = std.bytes.Reader.new(bytes[..n])
+        assert !read_delta(mut prior, mut src)
+    }
+    let prior = [0u32; 602]
+    prior[601] = 42
+    let redundant = std.bytes.Reader.new(bytes.view_of())
+    assert !read_delta(mut prior, mut redundant)
+    for bit in 26u32..32 {
+        let scratch = [0u32; 602]
+        bytes.put_u32_le(72, 1u32 << bit)
+        let src = std.bytes.Reader.new(bytes.view_of())
+        assert !read_delta(mut scratch, mut src)
+    }
+}
+
+test "observed delta rejects short and long rows" {
+    let row = [0u32; 602]
+    let wrong = [0u32; 603]
+    let out: Vec<u8> = Vec.with_capacity(DELTA_LIMIT)
+    let empty = [0u8; 76]
+    for n in [601u64, 603] {
+        assert !write_delta(mut wrong[..n], row, mut out)
+        assert !write_delta(mut row, wrong[..n], mut out)
+        let src = std.bytes.Reader.new(empty)
+        assert !read_delta(mut wrong[..n], mut src)
+    }
+}

@@ -389,3 +389,41 @@ seek cost was about half that of 240. Keep that compromise with the 2D
 engine's existing interval. Median retry time exceeded the 16.67 ms
 frame budget at every spacing on both hosts. Plan for multiple frames
 when preparing a ten-minute recording.
+
+## Historical observations
+
+Run `bash experiments/gantry/build.sh --check` from the repository root.
+The [GOBS checks](../OBSERVATIONS.md) compare the same grace trial through
+the file tool, native library and offline Chrome. A separate test changes
+the simulation and course revisions together. It raises jump speed from
+216,000 to 216,600 units per second and moves the far edge of deck 15.
+The revised tool rejects the old recordings as live runs. Against their
+saved observations it reports deck 15 at spawn, a changed rule in the
+first step and changed courier motion at boundary 37. The tests
+require the same comparison in a revised Wasm build for both GTRY and
+GSCN. Both deliveries still end at 1,286.
+
+On 29 December 2026 the Blood 0.0.25 release builds ran on the shared
+Ryzen 7 3800X Ubuntu x86-64 VM with Chrome 159.0.8154.112. The ten-minute
+fixture replaces the lift 256 times using 512 edits. Both hosts wrote
+the same 6,615,372 bytes and matched every field at all 36,001 boundaries.
+
+| Host | Capture allocations | Capture bytes | Comparison allocations | Comparison bytes | Whole call, median ms |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux | 7 | 9,347,760 | 5 | 75,720 | 260.33 |
+| Offline Chrome | 7 | 9,347,720 | 5 | 75,680 | 398.20 |
+
+The median uses three calls after one warmup. Each call constructs the
+fixture, plays it, seeks to the middle, captures the full run, compares
+the supplied history, checks the cursor and copies the output to host
+scratch. It includes the native or Wasm call overhead and excludes
+file access, browser transport, host comparisons and rendering.
+These operations belong outside the gameplay tick.
+
+Counters cover Blood heap requests on the calling thread during capture
+and comparison only. Both recorded zero Blood buffer copies. The final
+transfer to host scratch is outside the counters. These bytes measure
+cumulative requests. Peak memory is unknown. Reserving the entire format
+limit requested 89,555,760 bytes on Linux and 89,555,720 in Chrome
+for the same capture. The exporter now estimates 256 bytes per input
+after the first row. Dense changes can grow the buffer.

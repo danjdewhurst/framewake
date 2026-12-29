@@ -52,7 +52,8 @@ more than four distinct trigger hits. A failure anywhere in a batch
 discards its candidate. The published stage sees none of the batch.
 
 This format replays against compatible code and collision content. To
-compare historical results, keep the old build or its observations.
+compare historical results, keep the old build or
+[capture its observations](OBSERVATIONS.md) before replacing it.
 The [private exchange test](bench/README.md#edited-scene-exchange) checks
 the current Linux and WebAssembly builds. Try the
 [stopped lift](README.md#inspect-a-stopped-lift) in either player.
