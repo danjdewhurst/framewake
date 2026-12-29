@@ -68,6 +68,20 @@ assert.equal(fall.append(2), false)
 
 const clipped = engine.explain(success, 0)
 assert.deepEqual([clipped.requested.y, clipped.resolved.y], [1, 0])
+assert.equal(clipped.landed, false)
+for (const gravity of [5, 10]) {
+    const lower = structuredClone(trial)
+    lower.solids[1].y = 205
+    lower.rules.speed = 64
+    lower.rules.gravity = gravity
+    lower.inputs = [2, 2, 0]
+    const run = engine.run(lower)
+    const down = engine.explain(run, 1)
+    assert.ok(down.before.grounded && down.after.grounded && down.landed && !down.walked_off)
+    assert.deepEqual([down.requested.y, down.resolved.y], [gravity, 5])
+    assert.deepEqual([run.at(1)[12], run.at(2)[12], run.at(3)[12]], [-1, 1, -1])
+    assert.equal(engine.explain(run, 2).landed, false)
+}
 const roof = {x: 48, y: 178, width: 12, height: 3}
 const low = engine.run({...trial, solids: [...trial.solids, roof], inputs: [4]})
 const hit = engine.explain(low, 0)
@@ -84,6 +98,7 @@ assert.equal(engine.explain(success, 340).outcome, "Outcome.Arrived")
 const buffered = engine.live({...original, rules: {...original.rules, jump_speed: 1}})
 for (const mask of [4, 0, 7, 0]) assert.ok(buffered.append(mask))
 const landing = engine.explain(buffered, 2)
+assert.equal(landing.landed, true)
 assert.deepEqual([landing.input, landing.jump, landing.after.buffer], [7, "none", 3])
 const launch = engine.explain(buffered, 3)
 assert.deepEqual(launch.before, landing.after)

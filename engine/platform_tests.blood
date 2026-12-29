@@ -50,6 +50,32 @@ fn walk_grid(start: Vec2, size: Vec2, v: Vec2, solids: [Solid], ledges: [Ledge])
     })
 }
 
+test "a grounded departure lands only when it reaches the lower surface" {
+    let start = xy(0, 0)
+    let size = xy(1, 1)
+    let upper = block(0, 1, 1, 1)
+    let lower = block(1, 3, 2, 1)
+    let ledge = Ledge { position: lower.position, width: lower.size.x }
+    let .Some(before) = platform_motion(start, size, Vec2 {}, [upper]) else { assert false; return }
+    assert before.grounded
+    // The second floor is two pixels down. Test a short fall, exact
+    // contact and longer requests that must stop at the surface.
+    for dy in 0i32..5 {
+        let request = xy(1, dy)
+        let .Some(reference) = walk_grid(start, size, request, [upper, lower], [])
+            else { assert false; return }
+        let .Some(solid) = platform_motion(start, size, request, [upper, lower])
+            else { assert false; return }
+        let .Some(one_way) = platform_motion_with_ledges(start, size, request, [upper], [ledge])
+            else { assert false; return }
+        assert solid == reference && one_way == reference
+        assert solid.landed_from(before) == (dy >= 2)
+        let .Some(rest) = platform_motion(start.plus(solid.velocity), size, xy(0, 1), [upper, lower])
+            else { assert false; return }
+        assert rest.landed_from(solid) == (dy == 1)
+    }
+}
+
 test "platform sweep matches unit steps and final contacts in both obstacle orders" {
     let a = block(-3, -2, 1, 5)
     let b = block(2, -1, 1, 4)

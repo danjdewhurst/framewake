@@ -16,6 +16,7 @@ test "movement report preserves raw input and a buffered landing through a clipp
     assert a.tick == 0 && a.input == 7 && a.support == "unsupported" && a.jump == "none"
     assert a.before.boundary == 0 && !a.before.grounded && a.before.buffer == 0
     assert a.after.boundary == 1 && a.after.grounded && a.after.buffer == 3
+    assert a.landed && !a.walked_off
     assert a.before.y == 2 && a.requested.y == 2 && a.resolved.y == 1 && a.after.y == 3
     let floor = xy(1, 3)
     let idle = Buttons {}
@@ -23,6 +24,7 @@ test "movement report preserves raw input and a buffered landing through a clipp
     let .Some(second) = up.report(1, floor, land.next, idle, "playing") else { assert false; return }
     let b = std.json.decode<TickReport>(second)?
     assert b.input == 0 && b.support == "ground" && b.jump == "buffer" && !b.walked_off
+    assert !b.landed
     assert b.before.buffer == 3 && b.after.buffer == 0 && !b.after.grounded
     assert !b.before.ceiling && !b.before.wall && b.after.ceiling && b.after.wall
     assert b.requested.y == -5 && b.resolved.y == -2 && b.after.y == 1

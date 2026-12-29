@@ -12,6 +12,7 @@ the original recording.
 | Observation | What to check |
 | --- | --- |
 | The character leaves a ledge | `walked_off` is true. Read `after.grace` for the extra ticks available. |
+| The character lands | `landed` is true. Both boundaries can be grounded when the character steps down to a lower floor in one tick. |
 | Jump was pressed, but the character fell | Check `(input & 4) != 0`, then `support`. An unsupported press can start a buffer. |
 | The character jumps with no new press | `jump` is `buffer`. A previous press survived until a supported tick. |
 | The character hardly moves after a jump | Compare `requested.y` with `resolved.y` and check `after.ceiling`. Negative Y is up. |

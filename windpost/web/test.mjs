@@ -45,6 +45,7 @@ for (const read of [w.map, w.keys, w.rules, w.route, w.state, w.paint, w.explain
 assert.throws(() => w.explain(3, 0), RangeError)
 for (const tick of [60, 582, LIMIT]) assert.throws(() => w.explain(0, tick), RangeError)
 assert.equal(w.explain(0, 46).walked_off, true)
+assert.equal(w.explain(0, 46).landed, false)
 assert.equal(w.explain(0, 59).outcome, "Status.Fell")
 assert.deepEqual(w.explain(0, 0).requested, {x: 2, y: 1})
 assert.deepEqual(w.explain(0, 0).resolved, {x: 2, y: 0})
@@ -191,7 +192,7 @@ for (const side of [0, 1]) {
     assert.deepEqual(w.explain(side, 51), {
         tick: 51, input: 6, before: motion(side, 51), after: motion(side, 52),
         support: side ? "grace" : "unsupported", jump: side ? "press" : "none",
-        requested: delta, resolved: delta, walked_off: false, outcome: "Status.Running"
+        requested: delta, resolved: delta, walked_off: false, landed: false, outcome: "Status.Running"
     })
 }
 assert.equal(w.explain(1, 582).outcome, "Status.Delivered")

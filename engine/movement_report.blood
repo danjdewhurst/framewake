@@ -34,6 +34,7 @@ priv struct TickReport {
     requested: Displacement
     resolved: Displacement
     walked_off: bool
+    landed: bool
     after: MotionBoundary
     outcome: str
 }
@@ -57,6 +58,7 @@ pub fn MovementTrace.report(trace: MovementTrace, tick: u64, at: Vec2, before: C
         tick, input: buttons.mask(), before: motion_boundary(tick, at, before)
         support, jump, requested: Displacement { x: requested.x, y: requested.y }
         resolved: Displacement { x: resolved.x, y: resolved.y }, walked_off: trace.walked_off
+        landed: trace.next.motion.landed_from(before.motion)
         after: motion_boundary(tick + 1, at.plus(resolved), trace.next), outcome: outcome.clone()
     }))
 }
