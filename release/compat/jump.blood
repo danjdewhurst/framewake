@@ -35,7 +35,7 @@ priv fn matches_map(map: framewake.TileMap, ledge: bool) -> bool {
 
 fn check_map(data: [u8], ledge: bool) -> bool {
     let .Some(map) = framewake.TileMap.deserialize(data) else { return false }
-    data == expected_map(ledge).view_of() && matches_map(map, ledge)
+    data == expected_map(ledge).view_of() && rejects_map(data) && matches_map(map, ledge)
 }
 
 fn jump_bytes(ledge: bool) -> Option<Vec<u8>> {
@@ -79,7 +79,8 @@ fn check_jump(data: [u8], ledge: bool) -> bool {
     let poses = run.poses()
     let apex = if ledge { -2 } else { 2 }
     let landing = if ledge { -1 } else { 3 }
-    data == expected_jump(ledge).view_of() && recording.serialize().view_of() == data &&
+    data == expected_jump(ledge).view_of() && rejects_recording(data) &&
+    recording.serialize().view_of() == data &&
     matches_map(recording.map(), ledge) && recording.size() == point(1, 1) &&
     recording.rules() == framewake.Movement { speed: 1, gravity: 5, jump_speed: 5 } &&
     run.inputs().len == 3 && run.inputs()[0] == framewake.Buttons { right: true, jump: true } &&
@@ -96,13 +97,5 @@ test "a solid ceiling clips the jump while a ledge catches the descent" {
         let .Some(map) = map_bytes(ledge) else { assert false; return }
         let .Some(jump) = jump_bytes(ledge) else { assert false; return }
         assert check_map(map, ledge) && check_jump(jump, ledge)
-        map[4] = 3
-        assert framewake.TileMap.deserialize(map) is .None
-        jump[125] = 1 // First post-input X differs, but the final pose still matches.
-        let .Diverged { boundary, field } = framewake.MovementRecording.verify(jump)
-            else { assert false; return }
-        assert boundary == 1 && field == .PositionX
-        jump[199] = 128
-        assert framewake.MovementRecording.verify(jump) is .Invalid
     }
 }

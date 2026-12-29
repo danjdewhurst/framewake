@@ -63,4 +63,4 @@ for name in timeline solid ledge ceiling landing fall windpost tidewatch; do
     current/consumer "$name" "$name"
     cmp "$name" original
 done
-echo 'Both consumers accepted all eight files and rejected all truncations.'
+echo 'Both consumers accepted all eight files and rejected invalid versions, lengths and limits.'
