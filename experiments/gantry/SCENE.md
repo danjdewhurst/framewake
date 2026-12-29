@@ -68,7 +68,8 @@ fresh handles. It reserves later checkpoints before the first input.
 Call `branch.record(bits, mut ids)` at the end of the branch. A successful
 call advances one tick. The next scheduled edits still run before their
 input, even when that input is the first one you supply. New spawns get
-independent births. A rejected edit or step leaves the previous boundary
+independent births. Branching again in memory carries the remaining
+schedule forward. A rejected edit or step leaves the previous boundary
 and recording intact. Try another input or discard the branch. Seeking
 back for inspection pauses recording until you return to the end.
 

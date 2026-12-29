@@ -9,8 +9,13 @@ pub fn SceneRun.branch(r: SceneRun, mut ids: SceneIds) -> Option<SceneRun> {
     let scratch = empty_stage(ids.issue()?)
     let controls: Vec<u8> = Vec.with_capacity(LIMIT)
     for i in 0u64..at { controls.push(r.recipe.controls[i]) }
-    let edits: Vec<Edit> = Vec.with_capacity(r.recipe.edits.len())
-    let births: Vec<Option<scene3d.Birth>> = Vec.with_capacity(r.recipe.edits.len())
+    // A second fork can precede edits the first branch has yet to reach.
+    let plan = match r.schedule {
+        .Some(pending) => pending.clone(),
+        .None => r.recipe.edits.clone()
+    }
+    let edits: Vec<Edit> = Vec.with_capacity(plan.len())
+    let births: Vec<Option<scene3d.Birth>> = Vec.with_capacity(plan.len())
     for i in 0u64..r.next_edit {
         edits.push(r.recipe.edits[i].clone())
         births.push(r.births[i])
@@ -30,7 +35,7 @@ pub fn SceneRun.branch(r: SceneRun, mut ids: SceneIds) -> Option<SceneRun> {
     .Some(SceneRun {
         recipe: move recipe, marks: move marks, births: move births,
         live: move live, scratch: move scratch, incoming: r.trace(),
-        end: at, next_edit: r.next_edit, schedule: .Some(r.recipe.edits.clone())
+        end: at, next_edit: r.next_edit, schedule: .Some(move plan)
     })
 }
 

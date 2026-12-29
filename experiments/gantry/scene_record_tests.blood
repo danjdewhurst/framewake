@@ -65,7 +65,29 @@ test "a scheduled solid in the new path rolls back the whole input and every bir
         assert trial.next_edit == 0 && trial.births.len() == 0 && trial.end() == 10
         assert trial.actor() == pose && trial.trace() == row && trial.encode() == data
     }
+    let .Some(nested) = trial.branch(mut ids) else { assert false }
+    assert !nested.record(1, mut ids) && nested.encode() == data
     assert source.seek(12, mut ids) && source.tile(82) is .Some(_)
+}
+
+test "forking a manual trial preserves its unexecuted hold and gives each deck its own birth" {
+    let ids = SceneIds.new()
+    let .Some(input) = Recipe.held_lift(12, 3) else { assert false }
+    let .Some(source) = SceneRun.play(move input, mut ids) else { assert false }
+    assert source.seek(12, mut ids)
+    let .Some(first) = source.branch(mut ids) else { assert false }
+    let .Some(second) = first.branch(mut ids) else { assert false }
+    let prefix = first.encode()
+    assert prefix == second.encode() && second.recipe.edits.len() == 0
+    drive_demo(mut second, mut ids, 13)
+    let .Some(held) = second.tile(1) else { assert false }
+    assert held.body.delta.y == 0 && held.body.bounds.hi.y == -3600
+    assert second.recipe.edits.len() == 2 && first.encode() == prefix
+    assert first.tile(1) == source.tile(1) && first.end() == 12
+    let .Some(h) = second.live.find(1) else { assert false }
+    let .Some(key) = second.live.recording(h) else { assert false }
+    drive_demo(mut first, mut ids, 13)
+    assert first.encode() == second.encode() && first.live.resolve(key) is .None
 }
 
 test "a manual branch can extend past the original fall or stop before its next edit" {
