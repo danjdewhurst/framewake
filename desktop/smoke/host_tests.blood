@@ -171,6 +171,7 @@ priv fn exercise(lib: u64, w: i32, h: i32, audio: i32) needs { SDL, Inspect, std
     resize(lib, w, h, audio)
 }
 
+@tag("sdl2")
 @timeout(ms: 30000)
 test "SDL2 lifetimes, events, software scaling and buffered audio" {
     assert std.mem.size_of<Event>() == 56 && std.mem.align_of<Event>() == 8
