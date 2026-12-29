@@ -1,4 +1,4 @@
-"""Package the experimental Gantry terminal tool and its example runs."""
+"""Package the experimental Gantry terminal tools and their example runs."""
 
 from pathlib import Path
 import re
@@ -9,6 +9,7 @@ sys.dont_write_bytecode = True
 import build
 
 PACKAGE = "gantry-cli-experimental-linux-x86_64"
+TOOLS = ("yardcli", "deckcli")
 
 
 def check_binary(binary):
@@ -24,9 +25,9 @@ def check_binary(binary):
 
 
 def examples(package):
-    def save(name, *args):
+    def save(name, *args, tool="yardcli"):
         with (package / name).open("xb") as stream:
-            build.run("./yardcli", *args, cwd=package, stdout=stream, timeout=15)
+            build.run("./" + tool, *args, cwd=package, stdout=stream, timeout=15)
 
     save("fall.gtry", "--record", "3")
     save("held.gscn", "--record-scene", "12", "3")
@@ -35,23 +36,30 @@ def examples(package):
     for name in ("fall.gtry", "held.gscn", "win.gtry"):
         if (package / name).read_bytes() != (Path("experiments/gantry/samples") / name).read_bytes():
             raise SystemExit(f"Recording differs from the checked sample: {name}")
-    for name in ("fall.gtry", "win.gtry", "held.gscn", "delivered.gscn"):
+    save("original.gscn", "--record", "original.pack", tool="deckcli")
+    save("trial.gscn", "--revise", "original.gscn", "trial.pack", tool="deckcli")
+    for name in ("fall.gtry", "win.gtry", "held.gscn", "delivered.gscn", "original.gscn", "trial.gscn"):
         save(Path(name).with_suffix(".gobs"), "--observe", name)
 
 
 def main():
-    with build.release_tree(__doc__, ("bash",)) as (dest, compiler, commit, epoch, target):
+    with build.release_tree(__doc__, ("bash", "sha256sum")) as (dest, compiler, commit, epoch, target):
+        output = target / "tools"
+        build.run("bash", "experiments/deckjump/build.sh", "--headless", output, env=build.native_env())
         package = target / PACKAGE
-        build.run("bash", "experiments/gantry/build.sh", "--headless", package, env=build.native_env())
-        binary = package / "yardcli"
-        build.run("strip", binary)
-        check_binary(binary)
+        package.mkdir()
+        for name in (*TOOLS, "original.pack", "visual.pack", "trial.pack"):
+            (output / name).rename(package / name)
+        for name in TOOLS:
+            binary = package / name
+            build.run("strip", binary)
+            check_binary(binary)
         examples(package)
         build.copy_notices(package, compiler)
         text = Path("release/gantry.md").read_text()
         (package / "README.md").write_text(f"{text}\nBuilt from `{commit}`.\n")
         bundle = PACKAGE + ".tar.gz"
-        build.archive(package, target / bundle, epoch, executables={"yardcli"})
+        build.archive(package, target / bundle, epoch, executables=TOOLS)
         build.publish(dest, target, (bundle,))
 
 

@@ -3,8 +3,9 @@
 From the repository root, choose a new output path. Use Blood 0.0.25,
 Bash and the native Linux compiler and linker. The terminal build skips
 the graphics, WebAssembly and browser tools. The [experimental Linux
-package](../../../release/README.md#gantry-terminal-preview) includes a
-standalone binary and example recordings.
+package](../../../release/README.md#gantry-terminal-preview) includes
+`yardcli`, the [deck jump tool](../../deckjump/README.md), three decks
+and six recording and observation pairs.
 
 ```sh
 bash experiments/gantry/build.sh --headless ./gantry-out
