@@ -54,8 +54,10 @@ pub fn Game.step(mut g: Game, input: controller3d.Input, grace: u32) -> bool {
     let shift = stage3d.Move { handle, delta: g.lift() }
     let rules = controller3d.Rules { grace }
     let .Some(row) = g.stage.advance(rules, input, [shift]) else { return false }
+    // A landing can cancel vertical velocity after a nonzero descent.
+    let still = controller3d.V3 {}
     if row.motion.y.low == PAD && row.motion.triggers[0] == BEACON &&
-        row.next.velocity == (controller3d.V3 {}) {
+        row.motion.resolved == still && row.next.velocity == still {
         g.progress.dwell += 1
     } else { g.progress.dwell = 0 }
     if row.next.bounds.lo.y < -36000 { g.progress.status = .Fell }

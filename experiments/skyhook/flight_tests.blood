@@ -87,3 +87,31 @@ test "validate unused inputs and leave a live game untouched after rejection" {
     let .Some(r) = Flight.record(mut ids, [], 3) else { assert false }
     assert r.end() == 0 && !r.advance() && r.seek(mut ids, 0)
 }
+
+test "a vertical landing inside the beacon needs eight more stationary ticks" {
+    let ids = Runs.new()
+    let .Some(g) = Game.new(mut ids) else { assert false }
+    let idle = controller3d.Input {}
+    let landed = false
+    for t in 0u64..330 {
+        let input = controller3d.Input {
+            x: if t < 18 || (t >= 240 && t < 272) { 1 } else { 0 }
+            z: if (t >= 215 && t < 235) || (t >= 240 && t < 283) { -1 } else { 0 }
+            jump: t == 240
+        }
+        assert g.step(input, 3)
+        let .Some(row) = g.trace() else { assert false }
+        if row.motion.y.low == 22 {
+            assert row.motion.triggers[0] == 33 && row.motion.resolved.y < 0
+            assert row.next.velocity == (controller3d.V3 {})
+            assert g.dwell() == 0
+            landed = true
+            break
+        }
+    }
+    assert landed
+    for n in 1u32..9 {
+        assert g.status() == .Flying && g.step(idle, 3) && g.dwell() == n
+    }
+    assert g.status() == .Docked && !g.step(idle, 3)
+}
