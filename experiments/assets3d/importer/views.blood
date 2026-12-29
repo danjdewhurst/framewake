@@ -1,0 +1,53 @@
+namespace glb
+
+@derive(Copy)
+struct Span { start: u64, end: u64 }
+
+fn read_views(doc: std.json.Value, binary: [u8]) -> Option<Vec<Span>> {
+    let buffers = doc.get_view("buffers")?
+    if !array(buffers, 1, 1) { return .None }
+    let buffer = buffers.at_view(0)?
+    if !only(buffer, ["byteLength"]) { return .None }
+    let n = index(buffer.get_view("byteLength")?, binary.len()+1)?
+    if binary.len()-n > 3 { return .None }
+    for b in binary[n..] { if b != 0 { return .None } }
+
+    let views = doc.get_view("bufferViews")?
+    if !array(views, 1, 65) { return .None }
+    let spans: Vec<Span> = Vec.with_capacity(views.len())
+    for i in 0u64..views.len() {
+        let v = views.at_view(i)?
+        if !only(v, ["buffer", "byteOffset", "byteLength", "target"]) ||
+           index(v.get_view("buffer")?, 1)? != 0 { return .None }
+        let start = 0u64
+        if v.get_view("byteOffset") is .Some(offset) { start = index(offset, n+1)? }
+        let size = index(v.get_view("byteLength")?, n-start+1)?
+        if start%4 != 0 || size == 0 { return .None }
+        spans.push(Span { start, end: start+size })
+    }
+    .Some(move spans)
+}
+
+// Accessors always occupy their entire view. There is no stride,
+// accessor offset, external buffer or sparse data in this profile.
+struct Accessors {
+    spans: Vec<Span>
+    used: [bool; 64] = [false; 64]
+}
+
+fn Accessors.read(mut table: Accessors, list: std.json.Value, key: std.json.Value,
+                  kind: str) -> Option<Span> {
+    let id = index(key, list.len())?
+    let acc = list.at_view(id)?
+    if !only(acc, ["bufferView", "type", "componentType", "count", "min", "max"]) ||
+       acc.get_view("type")?.as_str_view()? != kind { return .None }
+    let scalar = kind == "SCALAR"
+    let component = if scalar { 5123.0f64 } else { 5126.0 }
+    if acc.get_view("componentType")?.as_f64()? != component { return .None }
+    let count = index(acc.get_view("count")?, if scalar { 769 } else { 257 })?
+    let span = table.spans[index(acc.get_view("bufferView")?, table.spans.len())?]
+    let stride = if scalar { 2u64 } else if kind == "VEC2" { 8 } else { 12 }
+    if count == 0 || span.end-span.start != count*stride || (scalar && count%3 != 0) { return .None }
+    table.used[id] = true
+    .Some(span)
+}
