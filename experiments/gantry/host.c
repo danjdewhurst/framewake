@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "platform.h"
+#include "scene_gl.h"
 #include "yard.h"
 #include "art.h"
 #include "shaders.h"
@@ -17,8 +18,7 @@ static uint64_t yard;
 static int32_t v[64], tiles[207];
 static void *window;
 static int width,height;
-static U scene, vao, buffer;
-static int vp, data;
+static SceneGL scene;
 static float camera[4], frame[655392];
 static int playing, live, inspect, jumps, drag;
 enum { STARTUP=1, OPENING, RETRYING, HOLDING };
@@ -41,22 +41,7 @@ static void reset_camera(void) {
 
 static int setup(void) {
     reset_camera();
-    scene=compile(yard_vert,yard_frag);
-    if (!scene) return 0;
-    vp=glGetUniformLocation(scene,"uVP");
-    data=glGetUniformLocation(scene,"uData[0]");
-    if (vp<0 || data<0) return 0;
-    glGenVertexArrays(1,&vao);
-    glBindVertexArray(vao);
-    glGenBuffers(1,&buffer);
-    glBindBuffer(ARRAY,buffer);
-    for (uintptr_t i=0; i<4; i++) {
-        glEnableVertexAttribArray(i);
-        glVertexAttribPointer(i,i==3?1:3,FLOAT,0,40,(void *)(12*i));
-    }
-    glEnable(BLEND);
-    glBlendFunc(ONE,ONE_MINUS_SRC_ALPHA);
-    return create_hud();
+    return scene_start(&scene,yard_vert,yard_frag) && create_hud();
 }
 
 static int prepare(void) {
@@ -67,21 +52,15 @@ static int prepare(void) {
 }
 
 static int draw(int count) {
-    if (count<=0 || count>65536 || count%3) return 0;
+    size_t words=sizeof frame/sizeof *frame;
+    if (!scene_fits(words,count)) return 0;
     // Reserve the transport strip so it never hides the ghost or the feet.
     Layout s=layout(width,height);
     int scene_height=s.base*s.scale;
     glViewport(0,height-scene_height,width,scene_height);
     glClearColor(.78f,.91f,.98f,1);
     glClear(COLOR|DEPTH);
-    glEnable(DEPTH_TEST);
-    glUseProgram(scene);
-    glUniformMatrix4fv(vp,1,0,frame);
-    glUniform4fv(data,4,frame+16);
-    glBindVertexArray(vao);
-    glBindBuffer(ARRAY,buffer);
-    glBufferData(ARRAY,count*40,frame+32,STREAM_DRAW);
-    glDrawArrays(TRIANGLES,0,count);
+    if (!scene_draw(&scene,frame,words,count)) return 0;
     glViewport(0,0,width,height);
     if (SDL_GetTicks64()>=expires) notice=NULL;
     const char *job=!building?NULL:building==HOLDING?"HOLDING DECK":
@@ -754,13 +733,9 @@ int main(int argc, char **argv) {
 #endif
         else if (!open_path || replacement(STARTUP,load(open_path))) ok=run();
     }
-    glUseProgram(0);
-    glBindVertexArray(0);
-    glDeleteBuffers(1,&buffer);
+    scene_end(&scene);
     glDeleteBuffers(1,&hud_vbo);
-    glDeleteVertexArrays(1,&vao);
     glDeleteVertexArrays(1,&hud_vao);
-    glDeleteProgram(scene);
     glDeleteProgram(overlay);
     if (glGetError()) ok=0;
 #ifdef GANTRY_DISPLAY_PROBE
