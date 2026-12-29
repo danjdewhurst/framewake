@@ -4,7 +4,8 @@ Turn a small, static Blender export into a Framewake pack and check its
 collision box. The converter uses the Python standard library. The native
 preview uses Blood. Both run offline. This is a build-time experiment for
 [#162](https://github.com/danjdewhurst/framewake/issues/162), independent of the
-2D engine. Its fixed camera and software renderer are separate from Gantry.
+2D engine. For an orbit camera and the same shaders as Gantry, open
+the resulting pack in the [3D deck viewer](../deckview/README.md).
 
 ![After · A red and ivory lighthouse on a quay with two mint arrows](after/beacon.png)
 

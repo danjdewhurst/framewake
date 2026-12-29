@@ -140,9 +140,11 @@ cannot establish which rules executed.
   checks solid and textured decks without Blender. The optional 5.2.6
   exporter reproduced all three parcel packs from 4.5.3. Changing a
   visual kept the landing at 27. Raising the collision surface moved it
-  to 23. Keep Blender and cgltf out of players. Test independent projects
-  through the same graphics path as Gantry before choosing a supported
-  export profile.
+  to 23. The [deck viewer](deckview/README.md) now draws both sets of
+  fixtures through Gantry’s OpenGL and WebGL paths. The packs still use
+  synthetic art. Test independent projects and a jump on revised geometry
+  before choosing a supported export profile. Keep Blender and cgltf out
+  of players.
 
 ## D · Budget and regression checks
 
