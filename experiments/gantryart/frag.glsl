@@ -8,10 +8,12 @@ out vec4 pixel;
 const vec3 haze = vec3(0.80,0.905,0.94);
 const vec3 sun = vec3(-0.48,0.80,0.36);
 
-#ifdef DECK_PACK
+#if defined(DECK_PACK) || defined(JUMP_SCENE)
 uniform sampler2D uDeck;
 in vec2 uv;
+#endif
 
+#ifdef DECK_PACK
 // A visual reference plane. It has no depth or collision relationship
 // to the support. Fade it out below the model and at grazing angles.
 vec3 backdrop() {
@@ -127,6 +129,13 @@ vec3 deck() {
 
 void main() {
     if (surface == 1) {
+#ifdef JUMP_SCENE
+        if (uData[1].w < 0.0) {
+            float fade = clamp(length(fromEye)-1.0,0.0,1.0);
+            pixel = vec4(mix(vec3(0.12,0.18,0.245),vec3(0.06,0.092,0.146),fade),1.0);
+            return;
+        }
+#endif
 #ifdef DECK_PACK
         pixel = vec4(backdrop(),1.0);
 #else
@@ -141,7 +150,21 @@ void main() {
     float distanceToEye = length(view);
     vec3 n = surface == 3 ? vec3(0.0,1.0,0.0) : axis;
     vec3 col = tint;
-#ifdef DECK_PACK
+#ifdef JUMP_SCENE
+    if (surface == 11) {
+        // Quarter-metre grid on the two varying axes of a solid face.
+        vec3 a = abs(n);
+        vec2 p = 4.0*(a.x>0.5 ? world.zy : a.y>0.5 ? world.xz : world.xy);
+        vec2 footprint = max(fwidth(p),vec2(0.0001));
+        vec2 d = abs(fract(p+0.5)-0.5)/footprint;
+        float stripe = (1.0-smoothstep(0.2,0.9,min(d.x,d.y)))*
+                       (1.0-smoothstep(0.18,0.50,max(footprint.x,footprint.y)));
+        vec3 face = col*(0.66+0.36*n.y-0.18*n.x);
+        pixel = vec4(mix(face,vec3(1.0),0.16*stripe),1.0);
+        return;
+    }
+#endif
+#if defined(DECK_PACK) || defined(JUMP_SCENE)
     if (surface == 10) col = texture(uDeck,uv).rgb;
 #endif
     if (surface == 3) col = deck();

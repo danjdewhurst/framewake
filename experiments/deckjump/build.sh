@@ -24,24 +24,7 @@ mkdir -p "$HOME/.cache"
 work=$(mktemp -d "$HOME/.cache/deckjump.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 bin="$work/bin"
-mkdir "$bin"
-for package in ../../engine ../controller3d ../gantry ../gantry/headless ../assets3d ../deckjump cli; do
-    mkdir "$work/${package##*/}"
-    cp "$package"/*.blood "$work/${package##*/}/"
-done
-# As in Gantry, import the scene store without its standalone benchmark.
-mkdir "$work/scene3d"
-cp ../scene3d/{world,world_tests}.blood "$work/scene3d/"
-echo 'Package { name: "scene3d", deps: [], caps: [] }' > "$work/scene3d/package.blood"
-sed -i '/^    toolchain: "0.0.25"$/d' "$work/assets3d/package.blood"
-cp ../gantry/blood-lint.json "$work/"
-echo 'Workspace { toolchain: "0.0.25", members: ["engine", "controller3d", "scene3d", "gantry", "headless", "assets3d", "deckjump", "cli"] }' > "$work/workspace.blood"
-
-cp ../assets3d/fixtures/{*.glb,grid.png} "$bin/"
-for name in original visual trial beacon; do
-    python3 -B ../assets3d/convert.py "$bin/$name.glb" "$bin/$name.pack"
-done
-(cd "$bin" && sha256sum -c "$here/../assets3d/fixtures/SHA256SUMS")
+bash stage.sh "$work" headless
 (cd "$work/headless" && run blood build yardcli.main --release -o "$bin/yardcli")
 (cd "$work/cli" && run blood build deckcli.main --release -o "$bin/deckcli")
 if [[ $mode == build ]]; then

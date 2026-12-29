@@ -11,6 +11,8 @@ out vec3 axis;
 flat out int surface;
 #ifdef DECK_PACK
 uniform bool uBackdrop;
+#endif
+#if defined(DECK_PACK) || defined(JUMP_SCENE)
 out vec2 uv;
 #endif
 
@@ -29,6 +31,8 @@ void main() {
         tint = axis = vec3(0.0);
         return;
     }
+#endif
+#if defined(DECK_PACK) || defined(JUMP_SCENE)
     uv = colour.xy;
 #endif
     surface = int(material);
@@ -36,8 +40,14 @@ void main() {
     tint = colour;
     axis = normal;
     if (surface == 1) {
+#ifdef JUMP_SCENE
+        // The paired cameras have no horizontal or vertical lens shift.
+        fromEye = uData[2].xyz + (position.x*uData[3].w*right + position.y*up)/uData[2].w;
+        gl_Position = vec4(position.xy,0.99998,1.0);
+#else
         fromEye = uData[2].xyz + ((position.x+0.12)*uData[3].w*right + (position.y+0.34)*up)/uData[2].w;
         gl_Position = vec4(position.xy,0.999999,1.0);
+#endif
     } else {
         if (surface == 5) {
             axis = position-normal;

@@ -1,0 +1,132 @@
+namespace jumpview
+
+// One triangle and a separate collision box. Use a different ID from the
+// parcel so the tests catch a hard-coded support in either direction.
+priv fn clip_pack() -> Vec<i32> {
+    let p = Vec.filled(1080, 0i32)
+    p[0] = 0x31415746
+    p[1] = 1080
+    p[2] = 74
+    p[3] = -140400
+    p[4] = -18000
+    p[5] = -104400
+    p[6] = 140400
+    p[8] = 104400
+    p[9] = 1
+    p[10] = 1
+    p[1035] = 10
+    p[1036] = 1049
+    p[1049] = 3
+    p[1050] = 3
+    for i in 0u64..3 {
+        p[1037+5*i] = 10000
+        p[1053+8*i+4] = 10000
+        p[1077+i] = i.to_i32()
+    }
+    p[1061] = 10000
+    p[1071] = 10000
+    move p
+}
+
+test "frames pair incoming input and trace with support after movement" {
+    let p = clip_pack()
+    let .Some(a) = Clip.open(p) else { assert false }
+    assert a.frames.len() == 181 && a.marks == (Marks {})
+    assert a.launch.body.id == 1 && a.launch.kind == 0 && a.deck.body.id == 74
+    assert a.deck.body.bounds.lo.x == 163800
+    assert a.frames[0].actor == gantry.start() && a.frames[0].trace is .None
+    assert a.frames[0].control == 0 && a.frames[0].floor == 1
+    let .Some(jump) = a.frames[1].trace else { assert false }
+    assert a.frames[1].control == 17 && jump.support.id == 1 && a.frames[1].floor == 0
+    let .Some(landing) = a.frames[60].trace else { assert false }
+    assert a.frames[60].control == 1 && landing.support.id == 0 && a.frames[60].floor == 74
+    assert a.frames[61].control == 0 && a.frames[180].floor == 74
+    for at in 0u64..181 { assert a.frames[at].actor.tick == at }
+}
+
+test "visual and collider edits can leave every frame unchanged" {
+    let p = clip_pack()
+    let .Some(a) = Clip.open(p) else { assert false }
+    p[11] = 0xffffff
+    let .Some(b) = a.revise(p) else { assert false }
+    assert b.pack[11] == 0xffffff && a.pack[11] == 0
+    assert a.recording == b.recording && a.frames == b.frames && b.marks == (Marks {})
+    p[4] -= 1
+    let .Some(c) = a.revise(p) else { assert false }
+    assert c.deck != a.deck && c.recording != a.recording && c.frames == a.frames
+    assert c.marks == (Marks { collider: .Some(1) })
+}
+
+test "rejected replacements preserve both the recording and the prepared view" {
+    let p = clip_pack()
+    assert Clip.open(p[..0]) is .None
+    let .Some(a) = Clip.open(p) else { assert false }
+    let .Some(saved) = Clip.open(p) else { assert false }
+    assert a.revise(p[..0]) is .None
+    p[2] = 75
+    assert a.revise(p) is .None
+    p[2] = 74
+    p[1079] = 3
+    assert Clip.open(p) is .None && a.revise(p) is .None
+    assert a.pack == saved.pack && a.recording == saved.recording && a.frames == saved.frames
+    assert a.launch == saved.launch && a.deck == saved.deck && a.marks == saved.marks
+}
+
+test "a fall stops capture but retains the unused GSCN controls for a retry" {
+    let p = clip_pack()
+    let .Some(a) = Clip.open(p) else { assert false }
+    p[4] += 9000
+    p[7] += 9000
+    let .Some(fall) = a.revise(p) else { assert false }
+    assert fall.frames.len() == 99 && fall.frames[98].actor.status == 1
+    assert fall.marks == (Marks { collider: .Some(1), contact: .Some(59),
+        blocked: .Some(59), actor: .Some(59), trace: .Some(59) })
+    let .Some(retry) = fall.revise(a.pack) else { assert false }
+    assert retry.frames == a.frames && retry.recording == a.recording
+    assert retry.marks == fall.marks && fall.frames.len() == 99
+}
+
+test "first changed contact can precede first constrained movement" {
+    let p = clip_pack()
+    let .Some(a) = Clip.open(p) else { assert false }
+    p[7] = -1
+    let .Some(b) = a.revise(p) else { assert false }
+    assert b.marks.contact == .Some(60) && b.marks.blocked == .Some(61)
+}
+
+test "every view uses the same camera for both decks without writing past the frame" {
+    let pack = clip_pack()
+    let a = load(0, pack)
+    assert a != 0
+    defer close(a)
+    pack[4] += 9000
+    pack[7] += 9000
+    let b = load(a, pack)
+    assert b != 0 && b != a
+    defer close(b)
+    let camera = [1.92f32, 0.18, 1.12, 1.6]
+    let out = Vec.filled(gantryart.WORDS+1, 17.0f32)
+    assert frame(a,b,59,0,camera,mut out[..gantryart.WORDS-1]) == 0
+    assert frame(a,b,59,0,camera[..3],mut out) == 0
+    assert frame(b,a,99,0,camera,mut out) == 0 && out[0] == 17.0
+    let spawn = frame(a,b,0,0,camera,mut out)
+    let outlined = frame(a,b,0,1,camera,mut out)
+    assert spawn > 0 && outlined > spawn
+    // Neither imported box is present before the first input.
+    let other = Vec.filled(gantryart.WORDS,0.0f32)
+    assert frame(b,a,0,1,camera,mut other) == outlined
+    for i in 0u64..32+10*outlined.to_u64() { assert other[i] == out[i] }
+    for flags in 0u32..8 {
+        for at in [0u32,59,98] {
+            let n = frame(a,b,at,flags,camera,mut out)
+            assert n > 0 && n % 3 == 0
+            let projection = [0.0f32; 20]
+            for i in 0u64..20 { projection[i] = out[i] }
+            assert frame(b,a,at,flags,camera,mut out) > 0
+            for i in 0u64..20 { assert projection[i] == out[i] }
+            assert out[gantryart.WORDS] == 17.0
+        }
+    }
+    // The longer recording remains visible after the fall.
+    assert frame(a,b,99,0,camera,mut out) > 0
+}

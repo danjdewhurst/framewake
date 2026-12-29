@@ -40,8 +40,10 @@ export function createRenderer(canvas, vertexSource, fragmentSource) {
             gl.enableVertexAttribArray(i)
             gl.vertexAttribPointer(i, i === 3 ? 1 : 3, gl.FLOAT, false, 40, i*12)
         }
-        function upload(rgba) {
-            if (!sampler || !backdrop || !(rgba instanceof Uint8Array) || rgba.length !== 4096)
+        // Keep the bound texture live until every pane in a comparison
+        // has a replacement. The caller must accept or discard the upload.
+        function stageTexture(rgba) {
+            if (!sampler || !(rgba instanceof Uint8Array) || rgba.length !== 4096)
                 throw new Error("Expected a 32 × 32 RGBA deck texture")
             const next = gl.createTexture()
             if (!next) throw new Error("Cannot allocate deck texture")
@@ -53,14 +55,19 @@ export function createRenderer(canvas, vertexSource, fragmentSource) {
             gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
             gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
             gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,32,32,0,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
-            if (gl.getError() !== gl.NO_ERROR) {
+            gl.bindTexture(gl.TEXTURE_2D,texture)
+            if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) {
                 gl.deleteTexture(next)
-                gl.bindTexture(gl.TEXTURE_2D,texture)
                 throw new Error("Cannot upload deck texture")
             }
-            if (texture) gl.deleteTexture(texture)
-            texture = next
+            return accept => {
+                if (!accept) return gl.deleteTexture(next)
+                gl.bindTexture(gl.TEXTURE_2D,next)
+                if (texture) gl.deleteTexture(texture)
+                texture = next
+            }
         }
+        function upload(rgba) { stageTexture(rgba)(true) }
         function draw(buffer, vertexCount) {
             if (!Number.isInteger(vertexCount) || vertexCount <= 0 || vertexCount > 65536 ||
                 vertexCount%3 || buffer.length < 32+10*vertexCount) throw new RangeError("Invalid gantry frame")
@@ -83,7 +90,7 @@ export function createRenderer(canvas, vertexSource, fragmentSource) {
                 gl.uniform1i(backdrop,0)
             }
         }
-        return { draw, upload, destroy }
+        return { draw, upload, stageTexture, destroy }
     } catch (error) {
         destroy()
         throw error

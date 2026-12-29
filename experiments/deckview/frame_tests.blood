@@ -93,3 +93,57 @@ test "bad input leaves both submitted buffers intact" {
     for value in out { assert value == -7.0 }
     for value in rgba { assert value == 19 }
 }
+
+test "world append preserves instance and index order under a shared eye" {
+    // Two instances share one textured triangle. Rotate and stretch the
+    // first so its local +X becomes -2Z and its normal becomes +X.
+    let source = mesh(3)
+    let p = Vec.filled(source.len()+14,0i32)
+    for i in 0u64..1049 { p[i] = source[i] }
+    for i in 1035u64..source.len() { p[i+14] = source[i] }
+    p[1] = p.len().to_i32()
+    p[9] = 2
+    p[1036] = 1063
+    p[1037] = 0
+    p[1039] = 10000
+    p[1040] = 5000
+    p[1045] = -20000
+    p[1047] = 0
+    p[1049] = 11
+    p[1050] = 1063
+    p[1066] = 1
+    p[1081] = 2500
+    p[1082] = 7500
+    let eye = gantryart.v(4.0,2.0,3.0)
+    let offset = gantryart.v(6.0,-1.0,4.0)
+    let out = Vec.filled(152,-7.0f32)
+    assert append_world(p,offset,eye,62,mut out[..121]) == 0
+    for value in out { assert value == -7.0 }
+    assert append_world(p,offset,eye,62,mut out) == 6
+    for value in out[..62] { assert value == -7.0 }
+    for value in out[122..] { assert value == -7.0 }
+    assert out[62..65] == [2.5f32,-3.0,1.0]
+    assert out[72..82] == [2.5f32,-3.0,-1.0,1.0,0.0,0.0,0.25,0.75,0.0,10.0]
+    assert out[82..85] == [2.5f32,-2.0,1.0]
+    assert out[92..98] == [2.0f32,-3.0,1.0,0.0,0.0,1.0]
+    assert out[102..105] == [3.0f32,-3.0,1.0]
+    assert out[112..115] == [2.0f32,-2.0,1.0]
+}
+
+test "world append rejects invalid placement and packs before any write" {
+    let p = mesh(768)
+    let out = Vec.filled(WORDS+30,-7.0f32)
+    let zero = gantryart.v(0.0,0.0,0.0)
+    for at in [0u64,31,33,42,92,std.u64.MAX] {
+        assert append_world(p,zero,zero,at,mut out) == 0
+    }
+    assert append_world(p,gantryart.v(std.f64.NAN,0.0,0.0),zero,32,mut out) == 0
+    assert append_world(p,zero,gantryart.v(0.0,std.f64.INFINITY,0.0),32,mut out) == 0
+    assert append_world(p,gantryart.v(0.0,0.0,1e100),zero,32,mut out) == 0
+    p[1085+767] = 4
+    assert append_world(p,zero,zero,32,mut out) == 0
+    for value in out { assert value == -7.0 }
+    p[1085+767] = 2
+    assert append_world(p,zero,zero,62,mut out) == 768
+    assert out[WORDS+26..] == [17.0f32/255.0,1.0,0.0,0.0]
+}

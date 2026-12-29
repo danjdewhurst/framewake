@@ -1,0 +1,84 @@
+namespace jumpview
+
+@derive(Eq)
+struct Shot {
+    actor: gantry.Sim
+    trace: Option<controller3d.Trace>
+    control: u8
+    floor: u32
+}
+
+@derive(Eq)
+struct Marks {
+    collider: Option<u64> = .None
+    contact: Option<u64> = .None
+    blocked: Option<u64> = .None
+    actor: Option<u64> = .None
+    trace: Option<u64> = .None
+}
+
+struct Clip {
+    pack: Vec<i32>
+    recording: Vec<u8>
+    launch: gantry.Tile
+    deck: gantry.Tile
+    frames: Vec<Shot>
+    marks: Marks
+}
+
+fn Clip.open(p: [i32]) -> Option<Clip> {
+    let ids = gantry.SceneIds.new()
+    let run = deckjump.run(p, mut ids)?
+    capture(mut run, p, mut ids)
+}
+
+fn Clip.revise(source: Clip, p: [i32]) -> Option<Clip> {
+    let ids = gantry.SceneIds.new()
+    let original = gantry.SceneRun.decode(source.recording, mut ids)?
+    let trial = deckjump.revise(original, p, mut ids)?
+    let diff = original.compare(trial, mut ids)?
+    let next = capture(mut trial, p, mut ids)?
+    let impacts = deckjump.Impacts {}
+    for at in 1u64..diff.trace.compared_through+1 {
+        impacts.observe(at, source.frames[at].trace.clone()?, next.frames[at].trace.clone()?)
+    }
+    next.marks.contact = impacts.contact
+    next.marks.blocked = impacts.blocked
+    if diff.colliders.differences is .Some(d) { next.marks.collider = .Some(d.first) }
+    if diff.actor.differences is .Some(d) { next.marks.actor = .Some(d.first) }
+    if diff.trace.differences is .Some(d) { next.marks.trace = .Some(d.first) }
+    .Some(move next)
+}
+
+// Both deckjump entry points validate the pack and leave the cursor at
+// the end, after input zero replaced the course with two static tiles.
+priv fn capture(mut run: gantry.SceneRun, p: [i32], mut ids: gantry.SceneIds) -> Option<Clip> {
+    if run.end() == 0 || run.end() > 180 { return .None }
+    let launch = run.tile(1)?
+    let deck = run.tile(p[2].to_u32())?
+    let recording = run.encode()?
+    if !run.seek(0, mut ids) { return .None }
+    let frames: Vec<Shot> = Vec.with_capacity(run.end()+1)
+    let actor = run.actor()
+    let floor = gantry.support(actor)?
+    frames.push(Shot { actor: move actor, trace: .None, control: 0, floor: floor.id })
+    if !advance_frames(mut run, mut ids, [launch, deck], mut frames) { return .None }
+    let pack: Vec<i32> = Vec.with_capacity(p.len())
+    for word in p { pack.push(word) }
+    .Some(Clip { pack: move pack, recording: move recording, launch, deck,
+        frames: move frames, marks: Marks {} })
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn advance_frames(mut run: gantry.SceneRun, mut ids: gantry.SceneIds,
+                       tiles: [gantry.Tile], mut frames: Vec<Shot>) -> bool {
+    for t in 0u64..run.end() {
+        if !run.advance(mut ids) { return false }
+        let actor = run.actor()
+        // The incoming trace reports support before movement, even on landing.
+        let .Some(floor) = gantry.support_in(actor, tiles) else { return false }
+        let .Some(control) = run.control(t) else { return false }
+        frames.push(Shot { actor: move actor, trace: run.trace(), control, floor: floor.id })
+    }
+    true
+}

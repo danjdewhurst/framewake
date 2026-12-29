@@ -79,7 +79,8 @@ controls and grace, including inputs past an earlier fall. General
 Gantry scenes and changes to the launch, motion or collision filter
 are rejected.
 
-GSCN saves the box and recipe. Keep the packs to see the two meshes.
+GSCN saves the box and recipe. Keep the packs to see the two meshes
+in the [offline jump inspector](../jumpview/README.md).
 Store [GOBS observations](../gantry/headless/README.md) for each build
 if you need the actual run. Compare a capture to its own recipe across
 builds. Use `--compare` for two recipes with different edits.

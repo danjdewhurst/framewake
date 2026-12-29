@@ -1,0 +1,172 @@
+namespace jumpview
+
+priv fn metres(v: controller3d.V3) -> gantryart.V {
+    gantryart.v(v.x.to_f64(), v.y.to_f64(), v.z.to_f64()).mul(1.0/36000.0)
+}
+
+priv fn centre(shot: Shot) -> gantryart.V {
+    let b = shot.actor.actor.bounds
+    metres(b.lo).add(metres(b.hi)).mul(0.5)
+}
+
+// Use exactly the same eye for both shots. Pull back as the actors
+// separate, including when one has fallen below the platform.
+@derive(Copy)
+priv struct Rig { target: gantryart.V, distance: f32 }
+
+priv fn follow(current: gantryart.V, other: u64, at: u64) -> Option<Rig> {
+    let target = current.add(gantryart.v(0.48, -0.03, 0.0))
+    let single = Rig { target, distance: 5.8 }
+    if other == 0 { return .Some(single) }
+    let c = std.hot.try_box_take<Clip>(other)?
+    defer std.hot.box_put(other, move c)
+    if at >= c.frames.len() { return .Some(single) }
+    let pair = centre(c.frames[at])
+    let delta = pair.sub(current)
+    let distance = 5.8+1.40*delta.dot(delta).sqrt()
+    .Some(Rig { target: current.add(pair).mul(0.5).add(gantryart.v(0.48,-0.03,0.0)),
+                distance: distance.to_f32() })
+}
+
+priv fn write_tile(tile: gantry.Tile, mut tiles: [i32]) {
+    let i = (tile.body.id.to_u64()-1)*9
+    tiles[i] = tile.body.id.to_i32()
+    tiles[i+1] = tile.kind.to_i32()
+    tiles[i+2] = tile.index.to_i32()
+    xyz(mut tiles, i+3, tile.body.bounds.lo)
+    xyz(mut tiles, i+6, tile.body.bounds.hi)
+}
+
+// Only the initial stage and launch belong in the fixed 23-slot course.
+// The imported ID need not be a course ID. Its mesh is appended separately.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn compose(clip: Clip, at: u64, rig: Rig, camera: [f32], flags: u32, mut out: [f32]) -> i32 {
+    let frames = clip.frames.view_of()
+    let actor = frames[at].actor.actor
+    let scale = std.num.min(2.26,1.86*camera[3].to_f64())*camera[2].to_f64()
+    if flags & 4 != 0 {
+        let view = gantryart.Orbit { yaw: camera[0].to_f64(), pitch: camera[1].to_f64(),
+            distance: rig.distance.to_f64(), aspect: camera[3].to_f64(), scale }
+        return solids(clip, at, rig.target, view, flags & 1 != 0, mut out)
+    }
+    let state = [0i32; 24]
+    state[0] = at.to_i32()
+    state[2] = frames[at].actor.status.to_i32()
+    state[3] = frames[at].control.to_i32()
+    xyz(mut state, 4, actor.bounds.lo)
+    xyz(mut state, 7, actor.bounds.hi)
+    state[15] = frames[at].floor.to_i32()
+    let tiles = [0i32; 207]
+    if at == 0 {
+        for tile in gantry.course(0) { write_tile(tile, mut tiles) }
+    } else {
+        write_tile(clip.launch, mut tiles)
+    }
+    let lens = [camera[0], camera[1], rig.distance, camera[3]]
+    let .Some(scene) = gantryart.orbit_scene(state, tiles, lens, rig.target, scale, mut out)
+        else { return 0 }
+    let count = scene.vertices
+    let eye = scene.eye
+    let mesh = 0i32
+    if at > 0 {
+        let origin = metres(controller3d.V3 { x: deckjump.PLACE_X })
+        mesh = deckview.append_world(clip.pack, origin, eye, 32+count.to_u64()*10, mut out)
+        if mesh <= 0 { return 0 }
+    }
+    if flags & 1 == 0 { return count+mesh }
+    let pen = gantryart.Pen {
+        at: 32+(count+mesh).to_u64()*10, eye, forward: rig.target.sub(eye).unit(),
+        base: gantryart.v(0.0,0.0,0.0), axis: gantryart.v(1.0,0.0,0.0)
+    }
+    // Input zero installs the deck. Only the courier is live at spawn.
+    if at > 0 {
+        let box = clip.deck.body.bounds
+        pen.bounds(mut out, metres(box.lo), metres(box.hi), if blocked(clip, at) { 0xff3c31 } else { 0x00765d })
+    }
+    pen.bounds(mut out, metres(actor.bounds.lo), metres(actor.bounds.hi), 0x3049db)
+    if pen.at > gantryart.WORDS { return 0 }
+    ((pen.at-32)/10).to_i32()
+}
+
+priv fn blocked(clip: Clip, at: u64) -> bool {
+    let .Some(step) = clip.frames[at].trace else { return false }
+    step.motion.x.high == clip.deck.body.id && step.requested.x != step.motion.resolved.x
+}
+
+priv fn volume(mut pen: gantryart.Pen, bounds: controller3d.Bounds, colour: u32, mut out: [f32]) {
+    let lo = metres(bounds.lo)
+    let hi = metres(bounds.hi)
+    pen.reset(gantryart.v(0.0,0.0,0.0))
+    pen.mat = 11
+    pen.block(mut out, lo.add(hi).mul(0.5), hi.sub(lo), colour)
+}
+
+// In a perspective side view a wide deck's near edge can hide the gap.
+// Keep X and Y at one scale regardless of Z. All decks fit between the
+// projection's near and far planes (authored Z is within +/-50 m).
+priv fn section(target: gantryart.V, view: gantryart.Orbit, time: f64, mut out: [f32]) -> gantryart.V {
+    let eye = gantryart.v(target.x,target.y,96.0)
+    let k = 1.40*view.scale/view.distance
+    for i in 0u64..16 { out[i] = 0.0 }
+    out[0] = (k/view.aspect).to_f32()
+    out[5] = k.to_f32()
+    out[10] = -2.0f32/210.0
+    out[14] = -1.0
+    out[15] = 1.0
+    gantryart.vector(mut out,16,eye,time)
+    gantryart.vector(mut out,20,target.sub(eye),-1.0)
+    gantryart.vector(mut out,24,gantryart.v(0.0,0.0,-1.0),view.scale)
+    gantryart.vector(mut out,28,gantryart.v(1.0,0.0,0.0),view.aspect)
+    eye
+}
+
+priv fn shares_depth(a: controller3d.Bounds, b: controller3d.Bounds) -> bool {
+    a.lo.z < b.hi.z && b.lo.z < a.hi.z
+}
+
+priv fn solids(clip: Clip, at: u64, target: gantryart.V, view: gantryart.Orbit, flat: bool, mut out: [f32]) -> i32 {
+    let time = at.to_f64()/60.0
+    let eye = if flat { section(target,view,time,mut out) } else { view.write(mut out,target,time,-1) }
+    let actor = clip.frames[at].actor.actor.bounds
+    let zero = gantryart.v(0.0,0.0,0.0)
+    let p = gantryart.Pen { base: zero, axis: gantryart.v(1.0,0.0,0.0),
+                            eye, forward: target.sub(eye).unit() }
+    if at == 0 {
+        for tile in gantry.course(0) {
+            if !tile.body.trigger && (!flat || shares_depth(actor,tile.body.bounds)) {
+                volume(mut p,tile.body.bounds,0x34b5ad,mut out)
+            }
+        }
+    } else {
+        volume(mut p,clip.launch.body.bounds,0x688fba,mut out)
+        if !flat || shares_depth(actor,clip.deck.body.bounds) {
+            volume(mut p,clip.deck.body.bounds,if blocked(clip,at) { 0xff6554 } else { 0x34b5ad },mut out)
+        }
+    }
+    volume(mut p,actor,0xffbd4d,mut out)
+    p.mat = 1
+    p.quad(mut out,gantryart.v(-1.0,-1.0,0.0),gantryart.v(1.0,-1.0,0.0),
+        gantryart.v(1.0,1.0,0.0),gantryart.v(-1.0,1.0,0.0),zero,zero)
+    if p.at > gantryart.WORDS { return 0 }
+    ((p.at-32)/10).to_i32()
+}
+
+/// Bit 1 frames the route. Bit 2 swaps art for solid bodies.
+/// Bit 0 adds outlines to art or selects the flat section of the solids.
+/// Camera = yaw, pitch, zoom, aspect. A missing partner has handle zero.
+@export("jump_frame")
+pub fn frame(id: u64, partner: u64, boundary: u32, flags: u32, camera: [f32], mut out: [f32]) -> i32 {
+    if flags > 7 || camera.len() != 4 || out.len() < gantryart.WORDS || id == partner { return 0 }
+    for value in camera { if !value.is_finite() { return 0 } }
+    if camera[0].abs() > 6.284 || camera[1].abs() > 1.571 ||
+        camera[2] < 0.25 || camera[2] > 4.0 || camera[3] < 0.015625 || camera[3] > 64.0 { return 0 }
+    let .Some(clip) = std.hot.try_box_take<Clip>(id) else { return 0 }
+    defer std.hot.box_put(id, move clip)
+    let at = boundary.to_u64()
+    if at >= clip.frames.len() { return 0 }
+    let .Some(rig) = follow(centre(clip.frames[at]), partner, at) else { return 0 }
+    if flags & 2 != 0 {
+        rig = Rig { target: gantryart.v(4.55,0.50,0.0), distance: 13.8 }
+    }
+    compose(clip, at, rig, camera, flags, mut out)
+}
