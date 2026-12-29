@@ -65,6 +65,8 @@ def check(directory, tmp):
     compare = "--compare-observations"
     explain = "--explain-observations"
     replay = "--replay-observations"
+    inspect = "--inspect-observations"
+    trace = "--trace-observations"
 
     def reject_pair(left, right):
         for command in (compare, explain):
@@ -79,6 +81,9 @@ def check(directory, tmp):
             last_mask(data, source.read_bytes(), last)
             observed = save(source.stem + ".gobs", data)
             assert run(replay, observed) == scene_bytes(source.read_bytes())
+            assert run(trace, observed, "0", str(last)) == run("--trace", source, "0", str(last))
+            run(trace, observed, "0", str(last+1), reject=True)
+            run(inspect, observed, str(last+1), reject=True)
             for current in (source, other):
                 report = run("--compare", source, current)
                 output = run(compare, observed, current)
@@ -107,7 +112,16 @@ def check(directory, tmp):
     # inputs so that no incoming trace refers to a changed collider ID.
     recipe = save("spawn.gscn", seal(held.read_bytes()[:16] + pack("<III", 0, 3, 0)))
     data = run("--observe", recipe)
-    assert run(replay, save("spawn.gobs", data)) == recipe.read_bytes()
+    spawn = save("spawn.gobs", data)
+    assert run(replay, spawn) == recipe.read_bytes()
+    fields = run(inspect, spawn, "0").splitlines()
+    assert fields[:3] == [b"Recorded simulation=1, course=1, grace=3.",
+                          b"Boundary 0 of 0, controls=0.", b"Spawn. No incoming input or trace."]
+    assert [f for f in fields if f.startswith(b"Trace ")] == [b"Trace incoming=0"]
+    assert b"Courier bounds.lo.x=-10800" in fields
+    assert b"Collider 1 filter.mask=4294967295" in fields
+    assert sum(f.startswith(b"Collider ") for f in fields) == 23*16
+    assert run(trace, spawn, "0", "0") == run("--trace", recipe, "0", "0")
 
     def spawn_word(word, original, value):
         pos = 16 + len(recipe.read_bytes())
@@ -121,9 +135,13 @@ def check(directory, tmp):
         return save("changed.gobs", replace_word(data, pos, value))
 
     changed = spawn_word(90 + 22 * 16, 23, 0xffffffff)
+    fields = run(inspect, changed, "0").splitlines()
+    assert b"Collider 4294967295 present=1" in fields
+    assert not any(f.startswith(b"Collider 23 ") for f in fields)
     assert run(explain, changed, recipe).endswith(
         b"Collider 23 first change at boundary 0, field=present, recorded=absent, current=1.\n")
     changed = spawn_word(95, 0xffffffff, 0x80000000)
+    assert b"Collider 1 filter.mask=2147483648" in run(inspect, changed, "0").splitlines()
     assert run(explain, changed, recipe).endswith(
         b"Collider 1 first change at boundary 0, field=filter.mask, recorded=2147483648, current=4294967295.\n")
 
@@ -165,6 +183,8 @@ def check(directory, tmp):
         invalid = save(name + ".gobs", bad)
         reject_pair(invalid, held)
         run(replay, invalid, reject=True)
+        run(trace, invalid, "0", "0", reject=True)
+        run(inspect, invalid, "0", reject=True)
 
     # An old course may have had a deck which this build cannot remove.
     # Keep the stored rows intact and reseal both levels of the recipe.
@@ -176,6 +196,9 @@ def check(directory, tmp):
     with oversized.open("wb") as f:
         f.truncate(89_495_305)  # EVIDENCE_LIMIT + 1
     run(replay, str(oversized), reject=True)
+    for args in [(trace, "2", "1"), (trace, "0"), (inspect, "0", "0"),
+                 (inspect, "-1"), (inspect, "+1"), (inspect, "18446744073709551616")]:
+        run(args[0], tmp / "held.gobs", *args[1:], reject=True)
 
 
 if __name__ == "__main__":

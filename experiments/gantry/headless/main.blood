@@ -291,7 +291,26 @@ priv fn edit_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem }
     move data
 }
 
-// One row per reached boundary. A dash means the spawn has no incoming step.
+// Live and historical rows share one text format. At spawn there is no
+// incoming input. Do not substitute a press of zero for an absent step.
+priv fn trace_header() -> str {
+    "boundary\tinput\tbits\tsupport\tcarry_y\twalked_off\tpress\teligible\tlaunch\tfeet_y\tvy\tgrace\tbuffer\tcells\tstatus\n"
+}
+
+priv fn trace_line(mut out: str, s: gantry.Sim, incoming: Option<controller3d.Trace>,
+                   input: Option<u8>) fails { Problem } {
+    let t = s.tick
+    if t == 0 { out.push("0\t-\t-\t-\t-\t-\t-\t-\t-") }
+    else {
+        let .Some(row) = incoming else { fail Problem { message: "missing incoming trace" } }
+        let .Some(bits) = input else { fail Problem { message: "missing incoming input" } }
+        let jump = match row.jump { .None => "none", .Press => "press", .Buffer => "buffer" }
+        out.push("$t\t${t-1}\t$bits\t${row.support.id}\t${row.support.delta.y}\t${row.walked_off}")
+        out.push("\t${row.input.jump}\t${row.eligible}\t$jump")
+    }
+    out.push("\t${s.actor.bounds.lo.y}\t${s.actor.velocity.y}\t${s.actor.grace}\t${s.actor.pending}\t${s.cells}\t${s.status}\n")
+}
+
 priv fn trace_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     let ids = gantry.SceneIds.new()
     let r = load_scene(args[1], mut ids)?
@@ -300,19 +319,54 @@ priv fn trace_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem 
     if first > last || !r.seek(first, mut ids) {
         fail Problem { message: "expected an ordered range of reachable boundaries" }
     }
-    let out = "boundary\tinput\tbits\tsupport\tcarry_y\twalked_off\tpress\teligible\tlaunch\tfeet_y\tvy\tgrace\tbuffer\tcells\tstatus\n"
+    let out = trace_header()
     for t in first..last+1 {
         if t != first && !r.advance(mut ids) { fail Problem { message: "cannot advance scene" } }
-        let s = r.actor()
-        if t == 0 { out.push("0\t-\t-\t-\t-\t-\t-\t-\t-") }
-        else {
-            let .Some(row) = r.trace() else { fail Problem { message: "missing incoming trace" } }
-            let .Some(bits) = r.control(t-1) else { fail Problem { message: "missing incoming input" } }
-            let jump = match row.jump { .None => "none", .Press => "press", .Buffer => "buffer" }
-            out.push("$t\t${t-1}\t$bits\t${row.support.id}\t${row.support.delta.y}\t${row.walked_off}")
-            out.push("\t${row.input.jump}\t${row.eligible}\t$jump")
+        let bits: Option<u8> = if t == 0 { .None } else { r.control(t-1) }
+        trace_line(mut out, r.actor(), r.trace(), bits)?
+    }
+    std.bytes.of_str(out)
+}
+
+priv fn inspect_observations(r: gantry.ObservationReader) -> Vec<u8> {
+    let out = "Recorded simulation=${r.simulation()}, course=${r.course()}, grace=${r.grace()}.\n"
+    out.push("Boundary ${r.boundary()} of ${r.end()}, controls=${r.length()}.\n")
+    if r.control() is .Some(bits) { out.push("Input ${r.boundary()-1}: controls=$bits\n") }
+    else { out.push("Spawn. No incoming input or trace.\n") }
+    for i in 0u32..18 {
+        let field = gantry.ObservationField.Courier(i)
+        let .Some(v) = r.value(field, .None) else { assert false }
+        out.push("Courier ${field.name()}=$v\n")
+    }
+    for i in 0u32..72 {
+        let field = gantry.ObservationField.Trace(i)
+        let .Some(v) = r.value(field, .None) else { break }
+        out.push("Trace ${field.name()}=$v\n")
+    }
+    for k in 0u64..32 {
+        let .Some(id) = r.collider_id(k) else { break }
+        for i in 0u32..16 {
+            let field = gantry.ObservationField.Collider(i)
+            let .Some(v) = r.value(field, .Some(id)) else { assert false }
+            out.push("Collider $id ${field.name()}=$v\n")
         }
-        out.push("\t${s.actor.bounds.lo.y}\t${s.actor.velocity.y}\t${s.actor.grace}\t${s.actor.pending}\t${s.cells}\t${s.status}\n")
+    }
+    std.bytes.of_str(out)
+}
+
+priv fn read_history(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let bytes = read_observations(args[1])?
+    let .Some(r) = gantry.ObservationReader.open(bytes)
+        else { fail Problem { message: "invalid historical observations" } }
+    let first = number(args[2], r.end())?
+    if !r.seek(first) { fail Problem { message: "cannot read recorded boundary" } }
+    if args.len() == 3 { return inspect_observations(r) }
+    let last = number(args[3], r.end())?
+    if first > last { fail Problem { message: "expected an ordered range of recorded boundaries" } }
+    let out = trace_header()
+    for t in first..last+1 {
+        if t != first && !r.seek(t) { fail Problem { message: "cannot advance observations" } }
+        trace_line(mut out, r.actor(), r.trace(), r.control())?
     }
     std.bytes.of_str(out)
 }
@@ -354,6 +408,10 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     }
     if args.len() == 2 && args[0] == "--observe" { return retain(args[1])? }
     if args.len() == 2 && args[0] == "--replay-observations" { return replay_observations(args[1])? }
+    if (args.len() == 3 && args[0] == "--inspect-observations") ||
+        (args.len() == 4 && args[0] == "--trace-observations") {
+        return read_history(args)?
+    }
     if args.len() == 3 && (args[0] == "--compare-observations" || args[0] == "--explain-observations") {
         return historical(args[1], args[2], args[0] == "--explain-observations")?
     }
@@ -382,7 +440,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(report) = inspect(mut r, boundary) else { fail Problem { message: "cannot restore boundary" } }
         return std.bytes.of_str(report)
     }
-    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --drive RECORDING BOUNDARY CONTROLS.bin | --move-jump FILE SOURCE TARGET | --edit FILE BOUNDARY hold|remove ID | --edit FILE BOUNDARY shift-cm ID DX DY DZ | --compare LEFT RIGHT | --explain LEFT RIGHT | --observe FILE | --replay-observations GOBS | --compare-observations GOBS FILE | --explain-observations GOBS FILE | --trace FILE FIRST LAST]" }
+    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --drive RECORDING BOUNDARY CONTROLS.bin | --move-jump FILE SOURCE TARGET | --edit FILE BOUNDARY hold|remove ID | --edit FILE BOUNDARY shift-cm ID DX DY DZ | --compare LEFT RIGHT | --explain LEFT RIGHT | --observe FILE | --replay-observations GOBS | --inspect-observations GOBS BOUNDARY | --trace-observations GOBS FIRST LAST | --compare-observations GOBS FILE | --explain-observations GOBS FILE | --trace FILE FIRST LAST]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

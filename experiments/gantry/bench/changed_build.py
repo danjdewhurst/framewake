@@ -34,6 +34,12 @@ def changed_end(old, new, directory, tape):
         recipe = seal(b"GSCN" + tape[4:24] + pack("<I", 1) + tape[24:-4] + vent)
         scene.write_bytes(recipe)
         capture.write_bytes(cli(old, "--observe", scene))
+        if left:
+            # Only the old run reaches the vent at boundary 38.
+            expected = cli(old, "--trace", scene, "37", "38")
+            assert cli(new, "--trace-observations", capture, "37", "38") == expected
+            fields = cli(new, "--inspect-observations", capture, "38").splitlines()
+            assert b"Courier tick.low=38" in fields and b"Courier status=2" in fields, fields
         scene.write_bytes(replay(new, capture, recipe))
         report = cli(new, "--compare-observations", capture, scene)
         assert f"Compared boundaries 0 through {38-left}.".encode() in report
@@ -41,6 +47,8 @@ def changed_end(old, new, directory, tape):
         if left:
             # Boundary 38 has no partner. Its delta must still be valid.
             capture.write_bytes(corrupt_last_row(capture.read_bytes(), recipe, 38))
+            cli(new, "--trace-observations", capture, "0", "0", reject=True)
+            cli(new, "--inspect-observations", capture, "0", reject=True)
             cli(new, "--replay-observations", capture, reject=True)
             # The revised run stops before input 37. Never discard its edit.
             scene.write_bytes(recipe)
@@ -113,6 +121,14 @@ def check(folder, directory, web, revised_web, name, *record):
         # Input 36 launches the courier. Every incoming trace contains Rules.
         # The moving lift carries the courier lower before launch.
         count, old_y = (1180, -1020) if source.suffix == ".gscn" else (1179, -7320)
+        expected = cli(old, "--trace", source, "31", "38")
+        assert cli(new, "--trace-observations", prior, "31", "38") == expected
+        fields = cli(new, "--inspect-observations", prior, "37").splitlines()
+        assert {
+            f"Courier bounds.lo.y={old_y}".encode(), b"Courier velocity.y=208800",
+            b"Trace input.x=1", b"Trace input.z=0", b"Trace input.jump=1",
+            b"Trace rules.jump_speed=216000", b"Collider 15 bounds.hi.x=4888800",
+        }.issubset(fields), fields
         new_y = old_y + 10  # 600 extra units per second, integrated for one tick.
         previous, equal, *_ = web(original)
         assert previous == observed and equal == [end] + [0] * 26
