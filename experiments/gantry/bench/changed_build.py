@@ -54,16 +54,18 @@ def check(folder, directory, web, revised_web, name, *record):
             continue
 
         # Input 36 launches the courier. Every incoming trace contains Rules.
-        count = 1180 if source.suffix == ".gscn" else 1179
+        # The moving lift carries the courier lower before launch.
+        count, old_y = (1180, -1020) if source.suffix == ".gscn" else (1179, -7320)
+        new_y = old_y + 10  # 600 extra units per second, integrated for one tick.
         previous, equal, *_ = web(original)
         assert previous == observed and equal == [end] + [0] * 26
         assert captured == current_capture and report == [
             end, 0, 0, 37, end, count, 1, 1, end, end, 1, 0, end, end + 1, 15,
-            1, 3, (-1020) & 0xffffffff, (-1010) & 0xffffffff,
+            1, 3, old_y & 0xffffffff, new_y & 0xffffffff,
             66, 3, 216000, 216600, 9, 3, 4888800, 4892400,
         ], report
         assert details[7:] == [
-            "Courier first change at boundary 37, field=bounds.lo.y, recorded=-1020, current=-1010.",
+            f"Courier first change at boundary 37, field=bounds.lo.y, recorded={old_y}, current={new_y}.",
             "Trace first change at boundary 1, field=rules.jump_speed, recorded=216000, current=216600.",
             "Collider 15 first change at boundary 0, field=bounds.hi.x, recorded=4888800, current=4892400.",
         ], details

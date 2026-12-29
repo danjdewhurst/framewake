@@ -409,10 +409,12 @@ saved observations it reports the following changes.
 | ---: | --- | ---: | ---: |
 | 0 | Collider 15, `bounds.hi.x` | 4,888,800 | 4,892,400 |
 | 1 | Trace, `rules.jump_speed` | 216,000 | 216,600 |
-| 37 | Courier, `bounds.lo.y` | −1,020 | −1,010 |
+| 37 | Courier on the moving lift route, `bounds.lo.y` | −7,320 | −7,310 |
+| 37 | Courier on the held lift route, `bounds.lo.y` | −1,020 | −1,010 |
 
-The tests require the same field offsets and values in the revised
-Wasm build for both GTRY and GSCN. Both deliveries still end at 1,286.
+For each route the tests require that the revised Wasm build and the
+Linux terminal tool agree on the fields and values. Both deliveries
+still end at 1,286.
 
 On 29 December 2026 the Blood 0.0.25 release builds ran on the shared
 Ryzen 7 3800X Ubuntu x86-64 VM with Chrome 159.0.8154.112. The ten-minute
