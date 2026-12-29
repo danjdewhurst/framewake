@@ -8,9 +8,9 @@ from playwright.sync_api import expect
 
 def crossing(load, upload, download, old, current):
     player = load(old, "crossing.html")
-    expect(player.locator("#primary")).to_have_text("Start run")
+    expect(player.locator("#primary:visible")).to_have_text("Start run")
     player.keyboard.down("ArrowRight")
-    expect(player.locator("#result")).to_have_text("Overboard!")
+    expect(player.locator("#result:visible")).to_have_text("Overboard!")
     player.keyboard.up("ArrowRight")
     fall = download(player, "#saveRun")
     assert json.loads(fall)["inputs"] == [2] * 39
@@ -32,27 +32,27 @@ def crossing(load, upload, download, old, current):
 
     page = load(current, "framewake.html")
     upload(page, "#open", "fall.json", fall)
-    expect(page.locator("#name")).to_have_text("fall")
+    expect(page.locator("#name:visible")).to_have_text("fall")
     pair = json.loads(download(page, "#save"))
     assert pair["original"] == pair["trial"] == json.loads(fall)
     page.locator("#projectMenu").click()
     upload(page, "#import", "arrival.json", arrival)
-    expect(page.locator("#bEnd")).to_have_text("Arrived · 341")
+    expect(page.locator("#bEnd:visible")).to_have_text("Arrived · 341")
     assert recording(page) == arrival
     page.locator("#projectMenu").click()
     upload(page, "#import", "broken.json", arrival[:-1])
-    expect(page.locator("#notice")).to_have_class("error")
+    expect(page.locator("#notice:visible")).to_have_class("error")
     assert recording(page) == arrival
     page.locator("#original").click()
     assert recording(page) == fall
 
     upload(page, "#open", "jump.fw.json", project)
-    expect(page.locator("#tick")).to_have_value("29")
-    expect(page.locator("#trial")).to_have_attribute("aria-pressed", "true")
-    expect(page.locator("#rule-grace")).to_have_value("4")
+    expect(page.locator("#tick:visible")).to_have_value("29")
+    expect(page.locator("#trial:visible")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#rule-grace:visible")).to_have_value("4")
     assert download(page, "#save") == project
     upload(page, "#open", "broken.fw.json", project[:-1])
-    expect(page.locator("#notice")).to_have_class("error")
+    expect(page.locator("#notice:visible")).to_have_class("error")
     assert download(page, "#save") == project
     page.close()
 
@@ -65,17 +65,17 @@ def tidewatch(load, upload, download, old, current):
     def workshop(page):
         page.locator("#log").click()
         page.locator("#art").click()
-        expect(page.locator("#sceneLabel")).to_have_text("Gull Haven · Turn 03")
+        expect(page.locator("#sceneLabel:visible")).to_have_text("Gull Haven · Turn 03")
 
     def asset(page, button, name, data):
         upload(page, button, name, data)
-        expect(page.locator("#savePack")).to_be_enabled()
-        expect(page.locator("#notice")).to_contain_text("Changes applied")
+        expect(page.locator("#savePack:visible")).to_be_enabled()
+        expect(page.locator("#notice:visible")).to_contain_text("Changes applied")
 
     source = load(old, "tidewatch.html")
     for order in "NN.":
         source.locator(f'[data-order="{order}"]').click()
-    expect(source.locator("#count")).to_have_text("03")
+    expect(source.locator("#count:visible")).to_have_text("03")
     voyage = save(source)
     assert json.loads(voyage)["orders"] == "NN."
     workshop(source)
@@ -100,12 +100,12 @@ def tidewatch(load, upload, download, old, current):
     page = load(current, "tidewatch.html")
     page.locator("#log").click()
     upload(page, "#open", "voyage.json", voyage)
-    expect(page.locator("#count")).to_have_text("03")
-    expect(page.locator("#score")).to_have_text("1 / 3")
+    expect(page.locator("#count:visible")).to_have_text("03")
+    expect(page.locator("#score:visible")).to_have_text("1 / 3")
     assert save(page) == voyage
     page.locator("#log").click()
     upload(page, "#open", "broken.json", voyage[:-1])
-    expect(page.locator("#flash")).to_contain_text("Invalid Tidewatch voyage")
+    expect(page.locator("#flash:visible")).to_contain_text("Invalid Tidewatch voyage")
     assert save(page) == voyage
 
     workshop(page)
@@ -115,7 +115,7 @@ def tidewatch(load, upload, download, old, current):
     page.locator("#resetAsset").click()
     asset(page, "#openPack", "edited.twap", pack)
     upload(page, "#openPack", "broken.twap", pack[:-1])
-    expect(page.locator("#notice")).to_have_class("error")
+    expect(page.locator("#notice:visible")).to_have_class("error")
     assert download(page, "#savePng") == sheet
     assert download(page, "#saveWav") == bell
     assert download(page, "#savePack") == pack
@@ -132,7 +132,7 @@ def windpost(load, upload, download, old, current):
     def art(page):
         page.locator("#open").click()
         page.locator("#openAssets").click()
-        expect(page.locator("#day")).to_be_enabled()
+        expect(page.locator("#day:visible")).to_be_enabled()
 
     source = load(old, "windpost.html")
     fall = save(source, "Route")
@@ -161,28 +161,28 @@ def windpost(load, upload, download, old, current):
         page.locator("#open").click()
         upload(page, "#open" + kind, name, data)
         if not valid:
-            expect(page.locator("#importError")).not_to_be_empty()
+            expect(page.locator("#importError:visible")).not_to_be_empty()
             page.keyboard.press("Escape")
         expect(page.locator("#importer")).to_be_hidden()
 
     open_file("Map", "fixed.fwtm", fixed)
-    expect(page.locator("#bEnd")).to_have_text("583")
+    expect(page.locator("#bEnd:visible")).to_have_text("583")
     open_file("Map", "broken.fwtm", fixed[:-1], valid=False)
     assert save(page, "Map") == fixed
     page.locator("#undo").click()
-    expect(page.locator("#bEnd")).to_have_text("60")
+    expect(page.locator("#bEnd:visible")).to_have_text("60")
     open_file("Keys", "early.keys", early)
-    expect(page.locator("#bEnd")).to_have_text("583")
+    expect(page.locator("#bEnd:visible")).to_have_text("583")
     open_file("Keys", "long.keys", b"0" * 1801, valid=False)
     assert save(page, "Keys") == early
 
     # Open both sides, then replace Trial alone and check each side survives
     # a failed attempt to replace the entire workshop.
     open_file("Both", "grace.fwpr", grace)
-    expect(page.locator("#aEnd")).to_have_text("583")
+    expect(page.locator("#aEnd:visible")).to_have_text("583")
     assert save(page, "Route") == grace
     open_file("Route", "fall.fwpr", fall)
-    expect(page.locator("#bEnd")).to_have_text("60")
+    expect(page.locator("#bEnd:visible")).to_have_text("60")
     open_file("Route", "unsupported.fwpr", grace[:4] + b"\x02" + grace[5:], valid=False)
     open_file("Both", "broken.fwpr", grace[:-1], valid=False)
     assert save(page, "Route") == fall
@@ -191,16 +191,16 @@ def windpost(load, upload, download, old, current):
 
     art(page)
     upload(page, "#loadSheet", "courier.png", sheet)
-    expect(page.locator("#artStatus")).to_contain_text("Loaded the courier")
+    expect(page.locator("#artStatus:visible")).to_contain_text("Loaded the courier")
     upload(page, "#loadClip", "jump.wav", clip)
-    expect(page.locator("#artStatus")).to_contain_text("Loaded the jump")
+    expect(page.locator("#artStatus:visible")).to_contain_text("Loaded the jump")
     assert download(page, "#getSheet") == sheet
     assert download(page, "#getClip") == clip
     page.locator("#day").click()
     upload(page, "#loadPack", "dusk.wpap", dusk)
-    expect(page.locator("#artStatus")).to_contain_text("Loaded the sheet")
+    expect(page.locator("#artStatus:visible")).to_contain_text("Loaded the sheet")
     upload(page, "#loadPack", "broken.wpap", dusk[:-1])
-    expect(page.locator("#artStatus")).to_have_class("error")
+    expect(page.locator("#artStatus:visible")).to_have_class("error")
     page.locator("#applyArt").click()
     assert save(page, "Assets") == dusk
     assert save(page, "Route") == grace
