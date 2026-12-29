@@ -12,7 +12,7 @@
 #include <unistd.h>
 
 enum { SEEK=1, APPEND, NEW_RUN, DEMO, EDIT, DISCARD, CONTROL, KEEP };
-enum { LIMIT=36000, MAX_FILE=LIMIT+28 };
+enum { LIMIT=36000, MAX_FILE=68800, BUILD_BUDGET=480 };
 static uint64_t yard;
 static int32_t v[64], tiles[207];
 static void *window;
@@ -20,7 +20,9 @@ static int width,height;
 static U scene, vao, buffer;
 static int vp, data;
 static float camera[4], frame[655392];
-static int playing, live, inspect, jumps;
+static int playing, live, inspect, jumps, drag;
+enum { STARTUP=1, OPENING, RETRYING };
+static int building, completed;
 static uint8_t held[230];
 static uint64_t last, debt;
 static const char *save_path, *open_path, *notice;
@@ -82,7 +84,8 @@ static int draw(int count) {
     glDrawArrays(TRIANGLES,0,count);
     glViewport(0,0,width,height);
     if (SDL_GetTicks64()>=expires) notice=NULL;
-    return hud(width,height,v,playing,live,inspect,notice);
+    const char *job=!building?NULL:building==RETRYING?"TRYING RULE":"OPENING SCENE";
+    return hud(width,height,v,playing,live,inspect,notice,job,completed);
 }
 
 static void tell(const char *message) {
@@ -103,7 +106,11 @@ static int load(const char *path) {
     if (!in) { close(fd); return 0; }
     size_t n=fread(bytes,1,sizeof bytes,in);
     int ok=n<=MAX_FILE && !ferror(in) && feof(in);
-    return !fclose(in) && ok && yard_open(yard,bytes,n);
+    return !fclose(in) && ok ? yard_prepare(yard,bytes,n) : 0;
+}
+
+static const char *destination(void) {
+    return save_path ? save_path : v[62] ? "gantry.gscn" : "gantry.gtry";
 }
 
 static int save(const char *path) {
@@ -119,6 +126,34 @@ static int save(const char *path) {
 
 static int view(void) {
     return yard_view(yard,v,64,tiles,207);
+}
+
+// Publication is the only point at which a candidate changes the view.
+// A cancelled build leaves the previous run paused, including a live tail.
+static int replacement(int kind, int status) {
+    // A rejected file must leave the same paused selection whether it
+    // fails during the read, during validation or after several updates.
+    playing=drag=building=0;
+    if (!status) {
+        if (kind==STARTUP) {
+            fprintf(stderr,"Unable to open recording: %s\n",open_path);
+            return 0;
+        }
+        tell(kind==OPENING?"OPEN FAILED / RUN UNCHANGED":"RETRY FAILED / RUN UNCHANGED");
+        return 1;
+    }
+    if (status>1) {
+        building=kind;
+        completed=status-2;
+    } else {
+        // Dispatch has already paid whole ticks up to this event. Preserve
+        // the fractional time and queued presses until the load commits.
+        live=jumps=debt=0;
+        if (!view()) return 0;
+    }
+    notice=NULL;
+    if (status==1 && kind==OPENING) tell("OPENED RECORDING");
+    return 1;
 }
 
 // A manual trial may continue from its playable tail after inspection.
@@ -137,10 +172,14 @@ static int change(int op, int value) {
     return view();
 }
 
+static void play_hint(void) {
+    tell(v[62]?"SCENE REPLAY ONLY / R NEW RUN":"R NEW RUN OR C TAKE CONTROL");
+}
+
 static int toggle(void) {
     if (!playing && manual_tail()) live=1;
     if (!playing && !live && v[0]==v[24]) {
-        if (!v[24]) { tell("R NEW RUN OR C TAKE CONTROL"); return 1; }
+        if (!v[24]) { play_hint(); return 1; }
         if (!change(SEEK,0)) return 0;
     }
     playing=!playing;
@@ -155,7 +194,7 @@ static int key(int k) {
     }
     switch (k) {
     case SPACE:
-        if (!playing || !live) tell("R NEW RUN OR C TAKE CONTROL");
+        if (!playing || !live) play_hint();
         else if (jumps<LIMIT-v[0]) jumps++;
         else tell("RECORDING FULL");
         break;
@@ -170,31 +209,27 @@ static int key(int k) {
         if (v[28]>v[24]) tell("DIFFERENCE PAST TRIAL END");
         else return change(SEEK,v[28]);
         break;
-    case C: return change(CONTROL,0);
+    case C:
+        if (v[62]) { play_hint(); break; }
+        return change(CONTROL,0);
     case R: return change(NEW_RUN,v[26]);
     case G: return change(DEMO,3);
     case I: inspect=!inspect; break;
     case RBRACKET:
     case LBRACKET:
         if (v[26]==(k==RBRACKET?8:0)) tell("GRACE RANGE 0-8");
-        else return change(EDIT,v[26]+(k==RBRACKET?1:-1));
+        else return replacement(RETRYING,yard_retry(yard,v[26]+(k==RBRACKET?1:-1)));
         break;
     case BACKSPACE: return change(DISCARD,0);
     case K: return change(KEEP,0);
     case F5:
-        if (save(save_path)) {
-            open_path=save_path;
+        if (save(destination())) {
+            open_path=destination();
             tell("SAVED ACTIVE RUN");
         } else tell("SAVE FAILED / USE A NEW PATH");
         break;
     case F9:
-        if (!load(open_path)) tell("OPEN FAILED / RUN UNCHANGED");
-        else {
-            jumps=live=playing=debt=0;
-            tell("OPENED RECORDING");
-            return view();
-        }
-        break;
+        return replacement(OPENING,load(open_path?open_path:destination()));
     }
     return 1;
 }
@@ -224,7 +259,6 @@ static int advance(uint64_t now, int *budget) {
     return 1;
 }
 
-static int drag;
 enum { ORBIT=1, SCRUB };
 
 static int hud_unit(int position, int logical, int pixels, int scale) {
@@ -274,9 +308,18 @@ static int dispatch(Event e) {
         memset(held,0,sizeof held);
         playing=drag=0;
     }
+    if (building) {
+        if (e.type==KEYUP && (unsigned)e.key.scan<sizeof held) held[e.key.scan]=0;
+        if (down && e.key.scan==ESC && !e.key.repeat) {
+            if (!yard_cancel(yard)) return 0;
+            building=0;
+            tell("CANCELLED / RUN UNCHANGED");
+        }
+        return 1;
+    }
     if (down || e.type==KEYUP) {
         int k=e.key.scan;
-        if (k==ESC && down) quit=1;
+        if (k==ESC && down && !e.key.repeat) quit=1;
         if ((unsigned)k<sizeof held) held[k]=down;
         if (down && (!e.key.repeat || k==LEFT || k==RIGHT)) return key(k);
     }
@@ -301,10 +344,16 @@ static int pump(void) {
     return 1;
 }
 
+static int update(void) {
+    if (!pump()) return 0;
+    if (!building || quit) return 1;
+    return replacement(building,yard_pump(yard,BUILD_BUDGET));
+}
+
 static int run(void) {
     last=SDL_GetTicks64();
     while (!quit) {
-        if (!pump()) return 0;
+        if (!update()) return 0;
         if (drawable()) {
             if (!draw(prepare())) return 0;
             SDL_GL_SwapWindow(window);
@@ -479,13 +528,18 @@ static int file_test(const char *export_path, const char *import_path) {
         puts("Exported grace 4 demo, 1286 controls");
     }
     if (import_path) {
-        CHECK(load(import_path) && view() && v[0]==0);
+        int status=load(import_path);
+        for (int i=0;status>1 && i<LIMIT/BUILD_BUDGET;i++)
+            status=yard_pump(yard,BUILD_BUDGET);
+        CHECK(status==1 && view() && v[0]==0);
         CHECK(yard_command(yard,SEEK,v[24]) && view());
         printf("Imported grace %d controls %d end %d result %s cell mask %d\n",
                v[26],v[25],v[0],result[v[2]],v[1]);
     }
     return 1;
 }
+
+#include "scene_probe.h"
 
 static double cpu_ms(void) {
     struct timespec ts;
@@ -588,15 +642,17 @@ static int benchmark(void) {
 
 int main(int argc, char **argv) {
     int test=argc>=2 && !strcmp(argv[1],"--test");
+    int scene_test=argc>=2 && !strcmp(argv[1],"--test-scene");
     int bench=argc==2 && !strcmp(argv[1],"--bench");
     const char *prefix=NULL;
-    int i=test || bench?2:1;
-    if (test && i<argc && strncmp(argv[i],"--",2)) prefix=argv[i++];
+    int interactive=!test && !scene_test && !bench;
+    int i=interactive?1:2;
+    if ((test || scene_test) && i<argc && strncmp(argv[i],"--",2)) prefix=argv[i++];
     for (;i<argc;i+=2) {
         if (i+1<argc && !strcmp(argv[i],"--open")) open_path=argv[i+1];
         else if (i+1<argc && !strcmp(argv[i],"--save")) save_path=argv[i+1];
         else {
-            fprintf(stderr,"usage: gantry [--test [PREFIX]] [--open PATH] [--save PATH] | --bench\n");
+            fprintf(stderr,"usage: gantry [--test [PREFIX]] [--open PATH] [--save PATH] | --bench\n       gantry --test-scene [PREFIX] --open PATH --save PATH\n");
             return 2;
         }
     }
@@ -604,14 +660,6 @@ int main(int argc, char **argv) {
     int ok=0;
     yard=yard_new();
     if (!yard) goto end;
-    if (!test && open_path && !load(open_path)) {
-        fprintf(stderr,"Unable to open recording: %s\n",open_path);
-        goto end;
-    }
-    if (!test) {
-        if (!save_path) save_path="gantry.gtry";
-        if (!open_path) open_path=save_path;
-    }
     if (!view() || SDL_Init(SDL_VIDEO) || SDL_GL_SetAttribute(GL_PROFILE,CORE) ||
         SDL_GL_SetAttribute(GL_MAJOR,3) || SDL_GL_SetAttribute(GL_MINOR,3) ||
         SDL_GL_SetAttribute(GL_RED_SIZE,8) || SDL_GL_SetAttribute(GL_GREEN_SIZE,8) ||
@@ -624,11 +672,12 @@ int main(int argc, char **argv) {
         fprintf(stderr,"Requires OpenGL 3.3+ core, normalized RGB8+ and 24+ depth bits.\n");
         goto end;
     }
-    SDL_GL_SetSwapInterval(!test && !bench);
-    if (setup() && ((!test && !bench) || drawable())) {
+    SDL_GL_SetSwapInterval(interactive);
+    if (setup() && (interactive || drawable())) {
         if (test) ok=probe(prefix) && file_test(save_path,open_path);
+        else if (scene_test) ok=scene_probe(prefix);
         else if (bench) ok=benchmark();
-        else ok=run();
+        else if (!open_path || replacement(STARTUP,load(open_path))) ok=run();
     }
     glUseProgram(0);
     glBindVertexArray(0);

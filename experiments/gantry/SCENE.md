@@ -54,8 +54,8 @@ discards its candidate. The published stage sees none of the batch.
 This format replays against compatible code and collision content. To
 compare historical results, keep the old build or its observations.
 The [private exchange test](bench/README.md#edited-scene-exchange) checks
-the current Linux and WebAssembly builds. The graphical GTRY players
-cannot load a GSCN recipe.
+the current Linux and WebAssembly builds. Try the
+[stopped lift](README.md#inspect-a-stopped-lift) in either player.
 
 ## Prepare a replacement over several updates
 
@@ -92,8 +92,11 @@ disposal are outside the simulation budget.
 ## Player session
 
 The offline players share the [session](playback.blood) and its
-[view](view.blood). The session can load and retry a scene. The graphical
-controls still open GTRY until both hosts handle pending work.
+[view](view.blood). The players replay up to 480 controls per update
+when loading a scene or trying a different grace rule. The browser shows
+a [Cancel button](samples/progress.png) after 1,440 controls if work
+remains, or while waiting for a slow file read. Esc cancels earlier too.
+The count shows work completed. A fall can end the replay early.
 
 - `yard_prepare(id, bytes)` opens GTRY immediately or prepares GSCN.
   `yard_retry(id, grace)` always starts from the source, even during a

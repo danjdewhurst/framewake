@@ -67,9 +67,9 @@ falls at boundary 92. The four-tick trial reaches the powered exit with
 all five cells. Remove the trial file to discard it. Changing the hold
 boundary can also change the time of the fall.
 
-The graphical players open GTRY only. The [scene history](../SCENE.md)
-runs in the terminal and in the private WebAssembly test build. A file
-recomputes results on compatible code. It does not store historical traces.
+Open either file in the [Linux or web player](../README.md#inspect-a-stopped-lift).
+The [scene history](../SCENE.md) recomputes results on compatible code.
+The file does not store historical traces.
 
 ## Trace a jump
 
@@ -159,8 +159,8 @@ exact fields and limits.
 - `advance(bits, grace)` returns the incoming controller trace. A rejected
   tick leaves the input cursor, actor and colliders at the same boundary.
   The stage accepts up to 32 colliders and four distinct trigger hits
-  per tick. The [GTRY player](../TAPE.md) still replays only the scripted
-  course. It cannot save scene edits.
+  per tick. Use [GSCN](../SCENE.md) to save scene edits. The
+  [GTRY format](../TAPE.md) describes a run on the scripted course.
 
 Trigger effects run once each in increasing collision ID order. Give the
 last cell a lower ID than the exit to power it on the same tick. An exit

@@ -32,7 +32,7 @@ inputs even when the actor falls at 91.
   **G** replaces it with the three-tick demo. Save first to retain a copy.
 - **W/S** move along +X/−X. **A/D** move along −Z/+Z. Hold **Shift** to run.
   Press **Space** to jump. Collect all five cells and reach the exit.
-- **C** starts a manual trial at a playable original boundary. Keep or
+- **C** starts a manual trial at a playable GTRY original boundary. Keep or
   discard it before changing the rule. **[** and **]** rebuild rule trials
   from the original controls. Grace ranges from zero to eight ticks.
 - **P** or the yellow button pauses and resumes. Focus loss pauses play.
@@ -42,7 +42,8 @@ inputs even when the actor falls at 91.
   **P** replays from the beginning. **L** and **J** use the
   original markers during a trial.
 - Drag the scene to orbit above or below the decks. Scroll to zoom.
-  Double-click the scene to reset the camera. **Esc** exits.
+  Double-click the scene to reset the camera. **Esc** cancels a pending
+  scene load or retry. Otherwise it exits.
 
 ## Recordings
 
@@ -50,30 +51,65 @@ inputs even when the actor falls at 91.
 ./gantry --open original.gtry --save trial.gtry
 ```
 
-**F5** writes the active run to a new file. The default path is
-`gantry.gtry` in the working directory. Choose a fresh path for each
-save. A failed write can leave an incomplete file. Existing files are
-never overwritten. **F9** opens the latest successful save, otherwise
-the startup path or the configured save path. Loading replaces the
-original only after validation. Finish any trial first. Files contain
-the rule and controls, without the cursor or camera.
+**F5** writes the active run to a new file. The default is `gantry.gtry`
+for an ordinary run or `gantry.gscn` for a scene in the working directory.
+An explicit `--save` path stays the same even if you switch formats.
+Choose a fresh path for each save. A failed write can leave an incomplete
+file. Existing files are never overwritten. **F9** opens the latest
+successful save, otherwise the startup path or the configured save path.
+Finish any trial first. Files preserve the rule, inputs and any scene
+edits. The cursor and camera stay local.
+
+### Replay an edited scene
+
+```sh
+./yardcli --record-scene 12 3 > held.gscn
+./gantry --open held.gscn --save delivered.gscn
+```
+
+The GSCN label shows the live body count. In this recording the lift
+stops moving between boundaries 12 and 13. Press **J** to see the miss
+at 37. Press **]** to try four grace ticks. **F** shows the first change
+at 33. The original falls at 92. The trial reaches delivery at 1,286.
+Press **K** to keep it and **F5** to save it.
+
+The player accepts [scene removals and held decks](SCENE.md#player-session).
+Scene controls are recorded. **C** and movement keys cannot branch or
+extend them. Use **R** or **G** to return to GTRY.
+
+During a scene load or retry, the player pauses the previous selection.
+It processes up to 480 controls per update and shows the
+[completed count](samples/native-progress.png).
+**Esc** cancels. A cancelled or rejected build leaves the selection intact.
+At startup the demo is the fallback for cancellation. An invalid startup
+file exits with an error.
 
 ## Offscreen checks
 
 ```sh
+unset DISPLAY
 export SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1
 out=$(mktemp -d)
 ./gantry --test "$out/frame" --save "$out/win.gtry"
 ./gantry --test --open "$out/win.gtry"
+./yardcli --record-scene 12 3 > "$out/held.gscn"
+./gantry --test-scene "$out/scene" --open "$out/held.gscn" --save "$out/kept.gscn"
+./yardcli --retry "$out/held.gscn" 4 > "$out/expected.gscn"
+cmp "$out/kept.gscn" "$out/expected.gscn"
 ./gantry --bench
 ```
 
-The optional prefix creates five PPM readbacks. Use a fresh prefix.
-The test exports the winning four-tick demo when given `--save`.
-With `--open` it validates a supplied recording and prints the result
+Each test accepts an optional prefix for PPM readbacks. Use a fresh prefix.
+`--test` exports the winning four-tick demo when given `--save`.
+With `--open` it validates a supplied GTRY or GSCN recording and prints the result
 at its reachable end. It also checks exclusive creation, corrupt-file
 rollback, SDL events, resize, pause debt, jump edges, branching, replay
 and the GL framebuffer. Pointer scaling at 2× is checked arithmetically.
+
+`--test-scene` uses the held lift above and exports the kept four-tick
+trial. It checks bounded updates, cancellation, replay, ghost visibility,
+discard and reopen. It captures the held deck, progress, launch, ghost
+and minimum-size window.
 
 The benchmark seeks to 120-tick boundaries and reads the view 600 times.
 It then records the four-tick demo inputs live at 1280×720, with 60 warmup

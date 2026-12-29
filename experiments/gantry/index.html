@@ -25,8 +25,8 @@
         <h1><svg viewBox="0 0 40 32" aria-hidden="true"><path d="M1 1h38v8H10v22H1zm13 12h9v12h-9zm13 0h9v7h-9z" fill="currentColor" stroke="none"/></svg>GANTRY</h1>
         <span id="mode">Original</span>
         <div class="tools">
-            <button id="load" title="Open a .gtry file" aria-label="Open recording"><svg><use href="#i-open"/></svg><span>Open</span></button>
-            <input type="file" id="file" hidden accept=".gtry">
+            <button id="load" title="Open a .gtry or .gscn file" aria-label="Open recording"><svg><use href="#i-open"/></svg><span>Open</span></button>
+            <input type="file" id="file" hidden accept=".gtry,.gscn">
             <button id="save" title="Save active recording" aria-label="Save recording"><svg><use href="#i-save"/></svg><span>Save</span></button>
             <button id="help" aria-label="How to play" title="How to play">?</button>
             <button id="fresh" class="primary" title="Start a new live run (R)">New run</button>
@@ -35,7 +35,7 @@
     <div id="desk">
         <div id="stage">
             <canvas id="sky" tabindex="0" aria-label="Gantry course. Drag to orbit, scroll to zoom. Open How to play for controls."></canvas>
-            <div id="cells"><span aria-hidden="true" id="power"><svg><use href="#i-cell"/></svg><svg><use href="#i-cell"/></svg><svg><use href="#i-cell"/></svg><svg><use href="#i-cell"/></svg><svg><use href="#i-cell"/></svg></span><span id="total">0 / 5</span><span class="sr">power cells</span></div>
+            <div id="cells"><span aria-hidden="true" id="power"><svg><use href="#i-cell"/></svg><svg><use href="#i-cell"/></svg><svg><use href="#i-cell"/></svg><svg><use href="#i-cell"/></svg><svg><use href="#i-cell"/></svg></span><span id="total">0 / 5</span><span class="sr">power cells</span><span id="bodies" hidden></span></div>
             <button id="reset" aria-label="Reset orbit camera" title="Reset camera"><svg><use href="#i-camera"/></svg></button>
             <div id="callout" hidden>
                 <small id="eyebrow"></small>
@@ -51,7 +51,7 @@
             <div id="notice" hidden role="status"></div>
         </div>
         <aside id="inspect" hidden aria-label="Step inspector">
-            <div class="row"><h2>Step inspector</h2><button id="dismiss" aria-label="Close inspector"><svg><use href="#i-close"/></svg></button></div>
+            <div class="row"><h2 id="inspectTitle">Step inspector</h2><button id="dismiss" aria-label="Close inspector"><svg><use href="#i-close"/></svg></button></div>
             <div id="diagnosis">
                 <small id="incoming"></small>
                 <strong id="verdict"></strong>
@@ -112,6 +112,12 @@
         </div>
     </footer>
 </main>
+<dialog id="progress" aria-labelledby="job" aria-describedby="replayed">
+    <h2 id="job"></h2>
+    <p id="replayed"></p>
+    <p>Your current run stays paused until the replay succeeds.</p>
+    <button id="cancelLoad" autofocus>Cancel</button>
+</dialog>
 <dialog id="manual" aria-labelledby="guide">
     <div class="row"><h2 id="guide">Cross the freight yard</h2><button id="done" aria-label="Close guide"><svg><use href="#i-close"/></svg></button></div>
     <p>Bring all five gold cells to the gate. Run across the long gaps. Watch the two red vents and the moving decks.</p>
@@ -119,7 +125,9 @@
     <p>Use <b>New run</b> or <b>R</b> to start. Use <b>W A S D</b> to move, <b>Shift</b> to run and <b>Space</b> to jump. W always heads along the first platforms. On touch screens use the stick, tap Run to toggle it and press Jump.</p>
     <h3>Inspect a jump</h3>
     <p>Choose <b>Load demo</b>. Go to <b>Jump 37</b> and raise grace from three to four ticks. The trial reuses the same 1,286 inputs. Jump to <b>First change</b>, then play to follow the original ghost. <b>Discard</b> restores the selection you left. <b>Keep trial</b> replaces the original.</p>
-    <p>Choose <b>Take control</b> on the original to try a different route. Save a run before loading another one. Files contain the controls and grace rule. They open at the start.</p>
+    <h3>Open a recording</h3>
+    <p>Save your run first. Files open at the start. In a <b>.gtry</b> run, choose <b>Take control</b> to try a different route. A <b>.gscn</b> scene includes changes to the course. Step through it, try another grace rule and save the result. Use <b>New run</b> to play on the original course.</p>
+    <p>Press <b>Esc</b> or tap <b>Cancel</b> during a long replay to keep your previous run.</p>
     <h3>Shortcuts</h3>
     <p>Drag to orbit. Scroll over the sky to zoom. <b>P</b> pauses or resumes. <b>← →</b> step. <b>Home / End</b> seek. <b>L / J / F</b> go to last support, jump and first change.</p>
     <p><b>I</b> opens the inspector. <b>[ ]</b> change grace. <b>C</b> takes control. <b>K</b> keeps the trial. <b>Backspace</b> discards it. <b>G</b> loads the demo.</p>
