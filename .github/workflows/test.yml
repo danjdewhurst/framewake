@@ -16,24 +16,41 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - name: Install SDL2 for the headless desktop tests
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libsdl2-2.0-0
-      - name: Install Blood 0.0.25
-        run: |
-          mkdir "$RUNNER_TEMP/blood"
-          cd "$RUNNER_TEMP/blood"
-          curl --fail --location --silent --show-error --retry 3 \
-            https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o blood.tar.gz
-          echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz" | sha256sum -c -
-          tar -xzf blood.tar.gz
-          echo "$PWD" >> "$GITHUB_PATH"
-      - name: Check, lint and test the native workspace
+      - name: Prepare SDL2 and check the workspace with Blood 0.0.25
+        shell: bash
         env:
           BLOOD_OFFLINE: "1"
           BLOOD_THREADS: "4"
         run: |
+          # Only native tests open SDL. Check and lint while apt prepares it.
+          (
+            install=(sudo apt-get install -y --no-install-recommends libsdl2-2.0-0)
+            if ! "${install[@]}"; then
+              sudo apt-get update
+              "${install[@]}"
+            fi
+            echo "SDL2 ready"
+          ) &
+          sdl=$!
+          trap 'wait "$sdl" || true' EXIT
+
+          (
+            mkdir "$RUNNER_TEMP/blood"
+            cd "$RUNNER_TEMP/blood"
+            curl --fail --location --silent --show-error --retry 3 \
+              https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o blood.tar.gz
+            echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz" | sha256sum -c -
+            tar -xzf blood.tar.gz
+          )
+          export PATH="$RUNNER_TEMP/blood:$PATH"
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
           blood check
           blood lint
-          blood test --engine native
+          wait "$sdl"
+          trap - EXIT
+      - name: Run all native tests including the SDL2 device checks
+        env:
+          BLOOD_OFFLINE: "1"
+          BLOOD_THREADS: "4"
+          BLOOD_NO_VERDICT_CACHE: "1"
+        run: blood test --engine native
