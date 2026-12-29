@@ -11,17 +11,28 @@ static int key(int scan) {
     return handle(&(Event){.key={.type=KEYDOWN,.scan=scan}});
 }
 
-static int controls(void) {
-    if (!key(KEY1) || words!=LEN(beacon_words) || !key(KEY2) || words!=LEN(parcel_words)) return 0;
+char *SDL_strdup(const char *);
+
+static int drop(const char *path) {
+    char *owned=SDL_strdup(path);
+    if (!owned) return 0;
+    Event event={.type=DROPFILE};
+    memcpy(event.bytes+8,&owned,sizeof owned);
+    return handle(&event);
+}
+
+static int controls(const char *path) {
+    if (!key(KEY1) || words!=LEN(beacon_words) || !key(KEY2) || words!=LEN(parcel_words) ||
+        !prepare(390,844) || camera[3]!=390.f/844) return 0;
     key(RIGHT);
     key(UP);
     key(PLUS);
-    if (camera[0]<=1.1f || camera[1]<=.56f || camera[2]<=1) return 0;
+    if (camera[0]<=2.1f || camera[1]<=.56f || camera[2]<=1) return 0;
     key(R);
-    if (camera[0]!=1.1f || camera[1]!=.56f || camera[2]!=1) return 0;
+    if (camera[0]!=2.1f || camera[1]!=.56f || camera[2]!=1) return 0;
     handle(&(Event){.motion={.type=MOTION,.buttons=1,.dx=10,.dy=10}});
     handle(&(Event){.wheel={.type=WHEEL,.y=1}});
-    if (camera[0]<=1.1f || camera[1]<=.56f || camera[2]<=1) return 0;
+    if (camera[0]<=2.1f || camera[1]<=.56f || camera[2]<=1) return 0;
     move(3,2,20);
     if (camera[0]>=0 || camera[1]!=1.52f || camera[2]!=4) return 0;
     move(0,-4,-40);
@@ -30,15 +41,16 @@ static int controls(void) {
     key(LEFT);
     key(DOWN);
     key(MINUS);
-    if (camera[0]>=1.1f || camera[1]>=.56f || camera[2]>=1 ||
+    if (camera[0]>=2.1f || camera[1]>=.56f || camera[2]>=1 ||
         !submit(WIDTH,HEIGHT,prepare(WIDTH,HEIGHT)) || !capture(reference)) return 0;
     U saved=texture;
     float pose[4];
     memcpy(pose,camera,sizeof pose);
-    return !install(beacon_words,LEN(beacon_words)-1,"Truncated") &&
+    return drop("") && !install(beacon_words,LEN(beacon_words)-1,"Truncated") &&
            texture==saved && !memcmp(camera,pose,sizeof pose) &&
            submit(WIDTH,HEIGHT,prepare(WIDTH,HEIGHT)) && capture(pixels) &&
-           !memcmp(pixels,reference,sizeof pixels) && !key(ESC);
+           !memcmp(pixels,reference,sizeof pixels) && drop(path) && texture!=saved &&
+           camera[2]==1 && !key(ESC);
 }
 
 static int save(const char *path) {

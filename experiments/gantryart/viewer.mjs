@@ -43,20 +43,23 @@ export function createRenderer(canvas, vertexSource, fragmentSource) {
         function upload(rgba) {
             if (!sampler || !backdrop || !(rgba instanceof Uint8Array) || rgba.length !== 4096)
                 throw new Error("Expected a 32 × 32 RGBA deck texture")
-            if (!texture) {
-                texture = gl.createTexture()
-                if (!texture) throw new Error("Cannot allocate deck texture")
-                gl.useProgram(program)
-                gl.uniform1i(sampler,0)
+            const next = gl.createTexture()
+            if (!next) throw new Error("Cannot allocate deck texture")
+            gl.useProgram(program)
+            gl.uniform1i(sampler,0)
+            gl.bindTexture(gl.TEXTURE_2D,next)
+            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
+            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
+            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
+            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
+            gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,32,32,0,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
+            if (gl.getError() !== gl.NO_ERROR) {
+                gl.deleteTexture(next)
                 gl.bindTexture(gl.TEXTURE_2D,texture)
-                gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
-                gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
-                gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
-                gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
-                gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,32,32)
+                throw new Error("Cannot upload deck texture")
             }
-            gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,32,32,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
-            if (gl.getError() !== gl.NO_ERROR) throw new Error("Cannot upload deck texture")
+            if (texture) gl.deleteTexture(texture)
+            texture = next
         }
         function draw(buffer, vertexCount) {
             if (!Number.isInteger(vertexCount) || vertexCount <= 0 || vertexCount > 65536 ||

@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; font-src data:; img-src data:">
+<title>Deck viewer · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<header>
+    <svg class="brand" aria-hidden="true" viewBox="0 0 36 36">
+        <path fill="#ffdb62" d="M2 25 15 5h18l-4 6H18L9 25Zm6 6 11-17h11l-4 6h-4l-7 11Z"/>
+        <path fill="#7df5e3" d="m21 31 5-8h7l-5 8Z"/>
+    </svg>
+    <strong>Framewake</strong><span class="product">Deck viewer</span>
+    <button id="help" aria-label="Viewer controls" aria-haspopup="dialog" title="Viewer controls">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 2.8c-1 .4-1 1-1 2M12 17h.01"/></svg>
+        <span>Controls</span>
+    </button>
+    <button id="open" disabled>
+        <svg viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z"/></svg>
+        Open pack
+    </button>
+    <input type="file" id="file" accept=".pack" hidden>
+</header>
+<main id="stage">
+    <canvas id="scene" tabindex="0" aria-label="Deck. Drag or use the arrow keys to orbit. Use plus and minus to zoom."></canvas>
+    <div class="identity">
+        <div class="eyebrow" id="support">Preparing deck</div>
+        <h1 id="title"></h1>
+        <p id="details"></p>
+    </div>
+    <svg id="axes" aria-hidden="true" viewBox="-55 -55 110 110">
+        <g id="axisX"><line/><circle r="11"/><text>X</text></g>
+        <g id="axisY"><line/><circle r="11"/><text>Y</text></g>
+        <g id="axisZ"><line/><circle r="11"/><text>Z</text></g>
+    </svg>
+    <div id="tips" aria-hidden="true">
+        <svg viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></svg>
+        Drag to orbit <i></i> Scroll to zoom
+    </div>
+    <p id="notice" role="status" hidden></p>
+    <p id="problem" role="alert" hidden></p>
+</main>
+<footer>
+    <div class="samples" role="group" aria-label="Sample decks">
+        <span class="label">Samples</span>
+        <button id="beacon" aria-pressed="false" title="Breakwater light (1)" disabled>
+            <svg viewBox="0 0 24 24"><path d="M4 21h16M7 21l2-11h6l2 11M7 10h10M9 10V6h6v4M12 2l5 4H7zM9 14l7 2M2 7l3 1m14 0 3-1"/></svg>
+            Lighthouse
+        </button>
+        <button id="parcel" aria-pressed="false" title="Parcel deck (2)" disabled>
+            <svg viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10M7.5 4.5l9 5V13"/></svg>
+            Parcel deck
+        </button>
+    </div>
+    <div class="camera" role="group" aria-label="Camera">
+        <div class="zoom">
+            <button id="out" aria-label="Zoom out" title="Zoom out (−)" disabled><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+            <output id="zoom" aria-label="Zoom">100%</output>
+            <button id="in" aria-label="Zoom in" title="Zoom in (+)" disabled><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+        </div>
+        <button id="reset" title="Reset view (R)" disabled>
+            <svg viewBox="0 0 24 24"><path d="M4 4v6h6M4 10a8.3 8.3 0 1 1 .5 6"/></svg>
+            Reset view
+        </button>
+    </div>
+</footer>
+<dialog id="guide" aria-labelledby="guide-title">
+    <form method="dialog"><h2 id="guide-title">Viewer controls</h2>
+        <button aria-label="Close controls" autofocus><svg viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></svg></button>
+    </form>
+    <p>Open or drop a local FWA1 <code>.pack</code> file. It stays on this device. An invalid file leaves your current view in place.</p>
+    <dl>
+        <dt>Orbit</dt><dd>Drag or use the arrow keys</dd>
+        <dt>Zoom</dt><dd>Scroll, pinch or press + and −</dd>
+        <dt>Reset view</dt><dd>R</dd>
+        <dt>Samples</dt><dd>1 for lighthouse, 2 for parcels</dd>
+    </dl>
+    <p>The grid follows the visible model. It does not show the collision box. The support number comes from the pack.</p>
+    <details><summary>Inter font licence</summary><pre>@@LICENSE@@</pre></details>
+</dialog>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

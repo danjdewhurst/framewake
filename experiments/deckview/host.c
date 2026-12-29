@@ -35,7 +35,7 @@ static float frame[32+768*10];
 static float camera[4];
 
 static void reset(void) {
-    camera[0]=1.1f;
+    camera[0]=2.1f;
     camera[1]=.56f;
     camera[2]=1;
 }
@@ -189,12 +189,12 @@ int main(int argc, char **argv) {
     glUseProgram(scene.program);
     glUniform1i(sampler,0);
     if (glGetError()) goto end;
-    if (test && !controls()) goto end;
     const char *path=test || bench ? argv[2] : argv[1];
     if (!(path ? load(path) : embedded(KEY1))) {
         fprintf(stderr,"Cannot open or validate deck\n");
         goto end;
     }
+    if (test && !controls(path)) goto end;
     ok=test || bench ? probe(test?argv[3]:NULL) : interactive();
 end:
     if (context) {
