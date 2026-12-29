@@ -1,0 +1,58 @@
+namespace tidewatch_player.png
+
+// Alternate entry for smoke.py. Keep the expected viewport and crop
+// independent of the player's layout so a misplaced board fails the test.
+priv fn smoke_pixels(kind: str, png: [u8]) -> Option<Vec<u8>> {
+    let image = draw.decode_png(png, 456*312)?
+    if kind == "atlas" {
+        if image.width != 96 || image.height != 96 { return .None }
+        for i in 0u64..96*24 { image.pixels[i] = draw.rgba(240, 100, 255, 255) }
+        return draw.encode_png(96, 96, image.pixels)
+    }
+    let start = 0u64
+    if kind == "player" {
+        if image.width != 456 || image.height != 312 { return .None }
+        start = 28*456
+    } else if kind != "frame" || image.width != 456 || image.height != 264 { return .None }
+    let bytes = std.bytes.Bytes.with_capacity(456*264*4)
+    for pixel in image.pixels[start..start+456*264] { bytes.push_u32_le(pixel) }
+    .Some(bytes.into_vec())
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 1 { return 1 }
+    let .Ok(png) = try std.sys.Stdio.read_all_bytes(1048576) else { return 1 }
+    let .Some(bytes) = smoke_pixels(args[0], png.view_of()) else { return 1 }
+    if (try std.sys.Stdio.write_out(bytes)) is .Err(_) { return 2 }
+    0
+}
+
+test "compare the complete board without either strip of player UI" {
+    let pixels = Vec.filled(456*312, 0x00112233u32)
+    pixels[28*456] = 0x04030201
+    pixels[292*456-1] = 0x80706050
+    let .Some(full) = draw.encode_png(456, 312, pixels) else { assert false; return }
+    let .Some(board) = draw.encode_png(456, 264, pixels[28*456..292*456]) else { assert false; return }
+    let .Some(rows) = smoke_pixels("player", full) else { assert false; return }
+    assert rows.len() == 456*264*4
+    assert rows[0] == 1 && rows[1] == 2 && rows[2] == 3 && rows[3] == 4
+    assert std.bytes.load_u32_le(rows, 4) == 0x00112233
+    assert std.bytes.load_u32_le(rows, rows.len()-4) == 0x80706050
+    assert smoke_pixels("frame", board) == .Some(rows)
+    assert smoke_pixels("player", board) is .None && smoke_pixels("frame", full) is .None
+}
+
+test "the atlas edit replaces only the first 24 rows" {
+    let pixels = Vec.filled(96*96, 0x00224466u32)
+    let .Some(png) = draw.encode_png(96, 96, pixels) else { assert false; return }
+    let .Some(edited) = smoke_pixels("atlas", png) else { assert false; return }
+    let .Some(image) = draw.decode_png(edited, 96*96) else { assert false; return }
+    assert image.width == 96 && image.height == 96
+    for i in 0u64..96*96 {
+        let pixel = image.pixels[i]
+        if i < 96*24 { assert pixel == 0xffff64f0 }
+        else { assert pixel == pixels[i] }
+    }
+    assert smoke_pixels("atlas", png[..png.len()-1]) is .None
+}

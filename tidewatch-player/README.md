@@ -105,10 +105,11 @@ from the recorded orders.
 ## Offline checks
 
 The smoke run injects SDL key presses and releases, including a branch and
-swap in Salt Lock. It checks the final board and exits. The Python checks
-need Python 3.9+ and Pillow. They compare the board with Logbook, change
-the atlas, exercise recording, resume and replay, and test invalid inputs
-and missing drivers.
+swap in Salt Lock. It checks the final board and exits. The script uses
+Python 3.9+ with the standard library. It builds a temporary helper with
+Blood 0.0.25 to decode the player and Logbook PNGs, compare every RGBA
+pixel on the board and repaint the top 24 rows of the atlas. It also
+checks recording, resume, replay, invalid inputs and missing drivers.
 
 ```sh
 blood check tidewatch_player
@@ -118,5 +119,5 @@ blood test tidewatch_player --engine native --release --guard
 blood build logbook.main --release -o target/logbook
 env -u DISPLAY SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \
   timeout 10 target/tidewatch-player --smoke --png > target/After.png
-env -u DISPLAY python3 -B tidewatch-player/smoke.py target/tidewatch-player target/logbook
+env -u DISPLAY python3 -I -S -B tidewatch-player/smoke.py target/tidewatch-player target/logbook
 ```

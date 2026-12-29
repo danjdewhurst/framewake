@@ -1,14 +1,10 @@
 """Exercise the native SDL event queue and compare the board with Logbook."""
-import io
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
-
-from PIL import Image
-
 
 if not __debug__:
     sys.exit("Run without -O to enable smoke assertions")
@@ -18,21 +14,25 @@ dummy = dict(os.environ, SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy")
 dummy.pop("DISPLAY", None)
 
 
-def run(*args, status=0, **drivers):
-    proc = subprocess.run(args, env=dummy | drivers, timeout=20, capture_output=True)
+def run(*args, status=0, data=None, **drivers):
+    proc = subprocess.run(args, env=dummy | drivers, input=data, timeout=20, capture_output=True)
     if proc.returncode != status or (status and (proc.stdout or not proc.stderr)):
         raise AssertionError((args, proc.returncode, proc.stderr))
     return proc.stdout
 
 
-def board(png):
-    image = Image.open(io.BytesIO(png))
-    assert image.size == (456, 312)
-    return image.crop((0, 28, 456, 292)).tobytes()
+def board(png, source="player"):
+    pixels = run(probe, source, data=png)
+    assert len(pixels) == 456 * 264 * 4
+    return pixels
 
 
 with tempfile.TemporaryDirectory() as directory:
     root = Path(directory)
+    probe = root / "png-probe"
+    subprocess.run(["blood", "build", "tidewatch_player.png.main", "--release", "-o", probe],
+                   cwd=Path(__file__).resolve().parents[1], env=dummy | {"BLOOD_OFFLINE": "1"},
+                   check=True, timeout=180)
     trace = root / "trace.json"
     trace.write_bytes(run(logbook, "demo", "1"))
     expected = json.loads(run(logbook, "inspect", trace, "7"))
@@ -46,7 +46,7 @@ with tempfile.TemporaryDirectory() as directory:
     assert run(player, "--smoke", SDL_AUDIODRIVER="missing").endswith(b"audio false\n")
     run(player, "--smoke", SDL_VIDEODRIVER="missing", status=1)
     default = board(run(player, "--smoke", "--png"))
-    assert default == Image.open(io.BytesIO(run(logbook, "frame", trace, "7"))).tobytes()
+    assert default == board(run(logbook, "frame", trace, "7"), "frame")
     assert board(run(player, "--resume", recorded, "--png")) == default
     assert board(run(player, "--resume", trace, "7", "--png")) == default
     assert recorded.read_bytes() == run(logbook, "branch", trace, "7", "")
@@ -57,23 +57,21 @@ with tempfile.TemporaryDirectory() as directory:
         end = len(json.loads(original_bytes)["orders"])
         for turn in (0, 1, end - 1, end):
             image = run(player, "--resume", voyage, str(turn), "--png")
-            assert board(image) == Image.open(io.BytesIO(run(logbook, "frame", voyage, str(turn)))).tobytes()
+            assert board(image) == board(run(logbook, "frame", voyage, str(turn)), "frame")
         run(player, "--resume", voyage, str(end + 1), "--png", status=1)
         assert voyage.read_bytes() == original_bytes
 
     # A visibly different player tests actual pack selection, including replay.
     original = root / "original.twap"
     original.write_bytes(run(logbook, "pack"))
-    atlas = Image.open(io.BytesIO(run(logbook, "atlas", original)))
-    atlas.paste((240, 100, 255, 255), (0, 0, 96, 24))
     art = root / "art.png"
-    atlas.save(art)
+    art.write_bytes(run(probe, "atlas", data=run(logbook, "atlas", original)))
     pack = root / "custom.twap"
     pack.write_bytes(run(logbook, "set-atlas", original, art))
     before = pack.read_bytes()
     custom = board(run(player, "--smoke", "--pack", pack, "--png"))
     assert custom != default
-    assert custom == Image.open(io.BytesIO(run(logbook, "frame", trace, "7", pack))).tobytes()
+    assert custom == board(run(logbook, "frame", trace, "7", pack), "frame")
     short = run(logbook, "branch", trace, "7", "")
     trace.write_bytes(short)
     assert board(run(player, "--replay", trace, "--pack", pack, "--png")) == custom
