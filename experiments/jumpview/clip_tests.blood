@@ -93,3 +93,33 @@ test "first changed contact can precede first constrained movement" {
     let .Some(b) = a.revise(p) else { assert false }
     assert b.marks.contact == .Some(60) && b.marks.blocked == .Some(61)
 }
+
+test "every view uses the same camera for both decks without writing past the frame" {
+    let pack = clip_pack()
+    let a = load(0, pack)
+    assert a != 0
+    defer close(a)
+    pack[4] += 9000
+    pack[7] += 9000
+    let b = load(a, pack)
+    assert b != 0 && b != a
+    defer close(b)
+    let camera = [1.92f32, 0.18, 1.12, 1.6]
+    let out = Vec.filled(gantryart.WORDS+1, 17.0f32)
+    assert frame(a,b,59,0,camera,mut out[..gantryart.WORDS-1]) == 0
+    assert frame(a,b,59,0,camera[..3],mut out) == 0
+    assert frame(b,a,99,0,camera,mut out) == 0 && out[0] == 17.0
+    for flags in 0u32..8 {
+        for at in [0u32,59,98] {
+            let n = frame(a,b,at,flags,camera,mut out)
+            assert n > 0 && n % 3 == 0
+            let projection = [0.0f32; 20]
+            for i in 0u64..20 { projection[i] = out[i] }
+            assert frame(b,a,at,flags,camera,mut out) > 0
+            for i in 0u64..20 { assert projection[i] == out[i] }
+            assert out[gantryart.WORDS] == 17.0
+        }
+    }
+    // The longer recording remains visible after the fall.
+    assert frame(a,b,99,0,camera,mut out) > 0
+}
