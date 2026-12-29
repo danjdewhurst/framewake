@@ -1,4 +1,5 @@
 """Strict, build-only Blender GLB profile. No URI resolution or runtime dependencies."""
+import hashlib
 import json
 from pathlib import Path
 import struct
@@ -19,7 +20,7 @@ def check(ok, message):
 def only(obj, names):
     check(type(obj) is dict, "expected object")
     extra = obj.keys() - set(names.split())
-    check(not extra, f"unsupported fields {extra}")
+    check(not extra, f"unsupported fields {sorted(extra)}")
 
 
 def integer(n, low, high, what):
@@ -249,10 +250,11 @@ def convert(doc, binary):
         check(index not in visited, "cycle or repeated parent")
         visited.add(index)
         only(node, "name extras children mesh translation scale rotation")
+        check("extras" in node, f"node {index} needs a custom fw_id. Export custom properties")
         extras = node["extras"]
         only(extras, "fw_id collision")
-        identity = integer(extras["fw_id"], 1, 2147483647, "fw_id")
-        check(identity not in ids, "duplicate fw_id")
+        identity = integer(extras.get("fw_id"), 1, 2147483647, f"node {index} fw_id")
+        check(identity not in ids, f"node {index} repeats fw_id {identity}")
         ids.add(identity)
         child_matrix = local(node)
         # Rotations preserve orientation. Each negative scale axis reverses it.
@@ -273,7 +275,9 @@ def convert(doc, binary):
 
     for root in array(scene["nodes"], 1, 64, "root"):
         walk(root, local({}))
-    check(len(visited) == len(nodes) and len(boxes) == 1 and draws, "need connected scene, one box and visuals")
+    check(len(visited) == len(nodes), "every node must belong to the scene")
+    check(len(boxes) == 1, "mark one support box with collision=true")
+    check(draws, "expected at least one visible mesh")
     check(sum(len(meshes[index][3]) for _, index, _ in draws) <= 256, "over 256 submitted triangles")
     words = [MAGIC, 0, *boxes[0], len(draws), len({d[1] for d in draws}), *pixels]
     offsets, geometry = {}, []
@@ -291,17 +295,78 @@ def convert(doc, binary):
     return struct.pack(f"<{len(words)}i", *words)
 
 
-def build(source, target):
-    with source.open("rb") as stream:
-        candidate = convert(*chunks(stream.read(LIMIT+1)))
-    with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
-        path = Path(tmp) / "candidate"
-        path.write_bytes(candidate)
+def describe(source, doc, packed):
+    def stamp(data):
+        return {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()}
+
+    # Report what survived quantization and instancing, including repeated draws.
+    words = struct.unpack(f"<{len(packed)//4}i", packed)
+    draws = range(1035, 1035+14*words[9], 14)
+    offsets = [words[i+1] for i in draws]
+    return {
+        "source": stamp(source), "pack": stamp(packed), "format": "FWA1",
+        "node_ids": sorted(n["extras"]["fw_id"] for n in doc["nodes"]),
+        "draw_ids": [words[i] for i in draws],
+        "meshes": words[10], "vertices": sum(words[i] for i in set(offsets)),
+        "submitted_triangles": sum(words[i+1]//3 for i in offsets),
+        "textured_draws": sum(words[i+3] for i in offsets),
+        "collision": {"id": words[2], "units_per_metre": 36000,
+                      "min": words[3:6], "max": words[6:9]},
+    }
+
+
+def publish(target, candidate):
+    # Close the complete sibling before replacing the old file, even on a short write.
+    stream = tempfile.NamedTemporaryFile(dir=target.parent, delete=False)
+    path = Path(stream.name)
+    try:
+        with stream:
+            check(stream.write(candidate) == len(candidate), "short write")
         path.replace(target)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def build(source, target=None):
+    check(source.is_file(), "expected a regular GLB file")
+    if target is not None:
+        check(not target.is_symlink(), "output cannot be a symbolic link")
+        if target.exists():
+            check(target.is_file(), "expected a regular output file")
+            check(not source.samefile(target), "output aliases the input GLB")
+    with source.open("rb") as stream:
+        raw = stream.read(LIMIT+1)
+    doc, binary = chunks(raw)
+    candidate = convert(doc, binary)
+    report = describe(raw, doc, candidate)
+    if target is not None:
+        publish(target, candidate)
+    return report
+
+
+def main(args):
+    usage = "Usage: convert.py check SOURCE.glb | build SOURCE.glb OUTPUT.pack | SOURCE.glb OUTPUT.pack"
+    if args in (["-h"], ["--help"]):
+        print(usage)
+        return
+    if len(args) == 2 and args[0] == "check":
+        paths = [Path(args[1])]
+    elif len(args) == 3 and args[0] == "build":
+        paths = [Path(args[1]), Path(args[2])]
+    elif len(args) == 2 and args[0] != "build":
+        paths = [Path(arg) for arg in args]
+    else:
+        sys.exit(usage)
+    try:
+        report = build(*paths)
+    except KeyError as error:
+        sys.exit(f"Cannot convert {paths[0]}: missing field {error}")
+    except (ValueError, TypeError, RecursionError, zlib.error, OSError) as error:
+        sys.exit(f"Cannot convert {paths[0]}: {error}")
+    if args[0] in ("check", "build"):
+        print(json.dumps(report, indent=2))
 
 
 if __name__ == "__main__":
-    try:
-        build(Path(sys.argv[1]), Path(sys.argv[2]))
-    except (ValueError, TypeError, KeyError, RecursionError, zlib.error, OSError) as error:
-        sys.exit(f"Cannot convert {sys.argv[1]}: {error}")
+    main(sys.argv[1:])

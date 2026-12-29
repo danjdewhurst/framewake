@@ -15,10 +15,17 @@ if not __debug__:
     raise SystemExit("Verification requires assertions. Disable Python optimization.")
 
 
+def by_id(doc):
+    # Blender 4.5 and 5.2 emit different object orders for this project.
+    return {node["extras"]["fw_id"]: i for i, node in enumerate(doc["nodes"])}
+
+
 def check_export(out, original, visual, trial):
     raw = (out/"original.glb").read_bytes()
     doc, binary = chunks(raw)
     assert convert(doc, binary) == bytes(original)
+    ids = by_id(doc)
+    pointer = doc["nodes"][ids[40]]["mesh"]
     assert original[2:11] == [90, -140400, -18000, -104400, 140400, 0, 104400, 7, 4]
     assert visual[:1133] == original[:1133] and bytes(visual) != bytes(original)
     assert trial[4] == -9000 and trial[7] == 9000
@@ -79,7 +86,7 @@ def check_export(out, original, visual, trial):
     drop_uv(missing, 0)
     reject(convert, missing, binary)
     mixed = deepcopy(doc)
-    drop_uv(mixed, 4)
+    drop_uv(mixed, pointer)
     expected = type(original).from_buffer_copy(original)
     zero_uv(expected, draws[40][0])
     assert convert(mixed, binary) == bytes(expected)
@@ -114,7 +121,7 @@ def check_export(out, original, visual, trial):
         def rotation(degrees):
             angle = radians(degrees)/2
             return [0, 0, sin(angle), cos(angle)]
-        scene["nodes"][0].update(scale=[1, y, 2], children=[9])
+        scene["nodes"][ids[10]].update(scale=[1, y, 2], children=[9])
         scene["nodes"].extend([
             {"extras": {"fw_id": 91}, "rotation": rotation(45), "scale": [1, .01, 1], "children": [10]},
             {"extras": {"fw_id": 92}, "rotation": rotation(-44), "mesh": 0},
@@ -147,7 +154,7 @@ def check_export(out, original, visual, trial):
     convert(doc, triangle((1/8192, 0, 0), (0, 1/8192, 0)))
 
     box = deepcopy(doc)
-    box["nodes"][1].update(scale=[1/32]*3, translation=[0]*3)
+    box["nodes"][ids[90]].update(scale=[1/32]*3, translation=[0]*3)
     assert struct.unpack_from("<6i", convert(box, binary), 12) == (-563,)*3 + (563,)*3
     for sign in (1, -1):
         assert collision_axis(sign*nextafter(1/64, 0)) == sign*562
@@ -180,15 +187,15 @@ def check_export(out, original, visual, trial):
         lambda d: d["buffers"][0].update(byteLength=0),
         lambda d: d["accessors"][0].update(count=257),
         lambda d: d["accessors"][3].update(count=35),
-        lambda d: d["nodes"][0].update(mesh=-1),
-        lambda d: d["nodes"][0].update(children=[0]),
-        lambda d: d["nodes"][7].update(children=[3, 3]),
-        lambda d: d["nodes"][7].update(rotation=[0]*4),
-        lambda d: d["nodes"][0].update(scale=[1,0,1]),
-        lambda d: d["nodes"][0].update(translation=[float("nan"),0,0]),
-        lambda d: d["nodes"][1].update(mesh=4),
-        lambda d: d["nodes"][0]["extras"].update(fw_id=90),
-        lambda d: d["nodes"][0].pop("mesh"),
+        lambda d: d["nodes"][ids[10]].update(mesh=-1),
+        lambda d: d["nodes"][ids[10]].update(children=[ids[10]]),
+        lambda d: d["nodes"][ids[20]].update(children=[ids[21], ids[21]]),
+        lambda d: d["nodes"][ids[20]].update(rotation=[0]*4),
+        lambda d: d["nodes"][ids[10]].update(scale=[1,0,1]),
+        lambda d: d["nodes"][ids[10]].update(translation=[float("nan"),0,0]),
+        lambda d: d["nodes"][ids[90]].update(mesh=pointer),
+        lambda d: d["nodes"][ids[10]]["extras"].update(fw_id=90),
+        lambda d: d["nodes"][ids[10]].pop("mesh"),
         lambda d: d["meshes"][0].update(primitives=[]),
         lambda d: d["meshes"][0]["primitives"][0]["attributes"].pop("NORMAL"),
         lambda d: d["scenes"][0].update(nodes=[]),
@@ -210,12 +217,16 @@ def check_export(out, original, visual, trial):
 def identity_edits(out):
     doc, binary = chunks((out/"original.glb").read_bytes())
     changed, added, removed = (deepcopy(doc) for _ in range(3))
-    assert doc["nodes"][-1]["extras"]["fw_id"] == 40
-    changed["nodes"][-1]["extras"]["fw_id"] = 41
+    pointer = by_id(doc)[40]
+    changed["nodes"][pointer]["extras"]["fw_id"] = 41
     added["scenes"][0]["nodes"].append(len(added["nodes"]))
-    added["nodes"].append(changed["nodes"][-1])
-    removed["scenes"][0]["nodes"].remove(len(removed["nodes"])-1)
-    removed["nodes"].pop()
+    added["nodes"].append(changed["nodes"][pointer])
+    roots = removed["scenes"][0]["nodes"]
+    roots.remove(pointer)
+    removed["nodes"].pop(pointer)
+    # The pointer is an independent leaf. Repair all indices after its removal.
+    for refs in [roots] + [node["children"] for node in removed["nodes"] if "children" in node]:
+        refs[:] = [i-1 if i > pointer else i for i in refs]
     edits = {}
     for name, scene in (("changed", changed), ("added", added), ("removed", removed)):
         data = convert(scene, binary)

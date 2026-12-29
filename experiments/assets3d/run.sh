@@ -3,23 +3,39 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 : "${D:?Set D to your absolute scratch directory}"
-[[ "$D" == /* && -x "$D/venv/bin/python" ]]
-[[ $(blood --version) == 'blood 0.0.25 '* ]]
-export BLOOD_THREADS=2 BLOOD_JOBS=2 BLOOD_OFFLINE=1 BLOOD_WASM_LD="$(command -v wasm-ld)"
+[[ "$D" == /* && -d "$D" ]]
 export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=2 PYTHONDONTWRITEBYTECODE=1
-out="$D/out"
-mkdir -p "$out"
 queue=()
 if [[ -x "$HOME/.local/bin/aiq" ]]; then
     "$HOME/.local/bin/aiq" status
     queue=("$HOME/.local/bin/aiq" run --)
 fi
 run() { timeout 120 "${queue[@]}" "$@"; }
-run env HOME="$D" XDG_CONFIG_HOME="$D/config" XDG_CACHE_HOME="$D/cache" \
-    taskset -c "${CPUS:-0,1}" "$D/venv/bin/python" export.py "$out"
-for stem in original visual trial; do
+if [[ $# == 1 && $1 == --regenerate ]]; then
+    work=$(mktemp -d "$D/authoring.XXXXXXXX")
+    run env -u DISPLAY HOME="$work" XDG_CONFIG_HOME="$work/config" XDG_CACHE_HOME="$work/cache" \
+        taskset -c "${CPUS:-0,1}" "$D/author/bin/python" -I -B export.py "$work/generated"
+    for file in fixtures/*.glb fixtures/grid.png; do
+        cmp "$file" "$work/generated/${file##*/}"
+    done
+    echo "All four GLBs and grid.png match. Generated copies are in $work/generated"
+    exit
+elif [[ $# != 0 ]]; then
+    echo "usage: bash run.sh [--regenerate]" >&2
+    exit 2
+fi
+[[ -x "$D/venv/bin/python" ]]
+[[ $(blood --version) == 'blood 0.0.25 '* ]]
+export BLOOD_THREADS=2 BLOOD_JOBS=2 BLOOD_OFFLINE=1 BLOOD_WASM_LD="$(command -v wasm-ld)"
+out="$D/out"
+mkdir -p "$out"
+run python3 test_convert.py
+cp fixtures/*.glb fixtures/grid.png "$out/"
+for stem in original visual trial beacon; do
     python3 convert.py "$out/$stem.glb" "$out/$stem.pack"
 done
+sums="$PWD/fixtures/SHA256SUMS"
+(cd "$out" && sha256sum -c "$sums")
 for dir in . probe; do
     (cd "$dir"
      run blood check
