@@ -66,18 +66,23 @@ priv fn compose(clip: Clip, at: u64, rig: Rig, camera: [f32], flags: u32, mut ou
     let .Some(scene) = gantryart.orbit_scene(state, tiles, lens, rig.target, scale, mut out)
         else { return 0 }
     let count = scene.vertices
-    if at == 0 { return count }
     let eye = scene.eye
-    let origin = metres(controller3d.V3 { x: deckjump.PLACE_X })
-    let mesh = deckview.append_world(clip.pack, origin, eye, 32+count.to_u64()*10, mut out)
-    if mesh <= 0 { return 0 }
+    let mesh = 0i32
+    if at > 0 {
+        let origin = metres(controller3d.V3 { x: deckjump.PLACE_X })
+        mesh = deckview.append_world(clip.pack, origin, eye, 32+count.to_u64()*10, mut out)
+        if mesh <= 0 { return 0 }
+    }
     if flags & 1 == 0 { return count+mesh }
     let pen = gantryart.Pen {
         at: 32+(count+mesh).to_u64()*10, eye, forward: rig.target.sub(eye).unit(),
         base: gantryart.v(0.0,0.0,0.0), axis: gantryart.v(1.0,0.0,0.0)
     }
-    let box = clip.deck.body.bounds
-    pen.bounds(mut out, metres(box.lo), metres(box.hi), if blocked(clip, at) { 0xff3c31 } else { 0x00765d })
+    // Input zero installs the deck. Only the courier is live at spawn.
+    if at > 0 {
+        let box = clip.deck.body.bounds
+        pen.bounds(mut out, metres(box.lo), metres(box.hi), if blocked(clip, at) { 0xff3c31 } else { 0x00765d })
+    }
     pen.bounds(mut out, metres(actor.bounds.lo), metres(actor.bounds.hi), 0x3049db)
     if pen.at > gantryart.WORDS { return 0 }
     ((pen.at-32)/10).to_i32()

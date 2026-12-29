@@ -62,6 +62,10 @@ def exercise(page):
     key("Home")
     at(0)
     expect(a.locator(".metrics strong").first).to_have_text("—")
+    spawn = left.screenshot()
+    key("c")
+    assert left.screenshot() != spawn
+    find("[data-mode='0']").click()
     key("f")
     at(59)
     key("ArrowRight")
@@ -144,27 +148,40 @@ def exercise(page):
     expect(find("#coverage")).to_have_text("Original 0–180")
     record(a,"original")
 
+    def delay_trial():
+        page.evaluate("""() => {
+            delete document.body.dataset.reading
+            const read = File.prototype.arrayBuffer
+            File.prototype.arrayBuffer = function() {
+                File.prototype.arrayBuffer = read
+                document.body.dataset.reading = "yes"
+                return new Promise(resolve => window.finish = () => resolve(read.call(this)))
+            }
+        }""")
+        open_file("trial.pack")
+        expect(find("body")).to_have_attribute("data-reading","yes")
+
     # A late file read must not supersede an explicit selection.
-    page.evaluate("""() => {
-        const read = File.prototype.arrayBuffer
-        File.prototype.arrayBuffer = function() {
-            File.prototype.arrayBuffer = read
-            document.body.dataset.reading = "yes"
-            return new Promise(resolve => window.finish = () => resolve(read.call(this)))
-        }
-    }""")
-    open_file("trial.pack")
-    expect(find("body")).to_have_attribute("data-reading","yes")
+    delay_trial()
     key("2")
     page.evaluate("window.finish()")
     record(b,"visual")
     expect(label).to_have_value("visual")
+    # A trace opened mid-import cannot describe the new comparison.
+    delay_trial()
+    find("#trace").click()
+    expect(find("#details")).to_be_visible()
+    page.evaluate("window.finish()")
+    expect(b.locator(".filename")).to_have_text("trial.pack")
+    expect(find("#details")).to_be_hidden()
+    expect(find("#coverage")).to_have_text("Compared 0–98 · 82 unpaired")
     open_file("trial.pack", original=True)
     expect(a.locator(".filename")).to_have_text("trial.pack")
     expect(right).to_be_hidden()
     expect(seek).to_have_attribute("max","98")
     record(a,"trial")
-    open_file("original.pack")
+    label.select_option(label="Base sample")
+    expect(b.locator(".filename")).to_have_text("original.pack")
     expect(find("#coverage")).to_have_text("Compared 0–98 · 82 unpaired")
     record(b,"original")
     key("End")

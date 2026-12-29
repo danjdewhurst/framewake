@@ -139,8 +139,7 @@ export async function startInspector(assets) {
             pane.download.disabled = !pane.clip
         }
         revision.discard.disabled = !revision.clip
-        revision.select.selectedIndex = -1
-        if (revision.clip) revision.select.value = revision.clip.sample
+        revision.select.value = revision.clip?.sample ?? "empty"
         end = setTimeline(original.clip,revision.clip)
         seek(at)
     }
@@ -177,6 +176,9 @@ export async function startInspector(assets) {
             notice(error.message+" The current recordings are unchanged.")
             return false
         }
+        // A file read may finish after the trace was opened. Never leave
+        // the previous comparison visible over the new recordings.
+        if (details.open) details.close()
         for (const item of prepared) {
             item.finish(true)
             flight.drop(item.pane.clip?.id)

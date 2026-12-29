@@ -109,6 +109,13 @@ test "every view uses the same camera for both decks without writing past the fr
     assert frame(a,b,59,0,camera,mut out[..gantryart.WORDS-1]) == 0
     assert frame(a,b,59,0,camera[..3],mut out) == 0
     assert frame(b,a,99,0,camera,mut out) == 0 && out[0] == 17.0
+    let spawn = frame(a,b,0,0,camera,mut out)
+    let outlined = frame(a,b,0,1,camera,mut out)
+    assert spawn > 0 && outlined > spawn
+    // Neither imported box is present before the first input.
+    let other = Vec.filled(gantryart.WORDS,0.0f32)
+    assert frame(b,a,0,1,camera,mut other) == outlined
+    for i in 0u64..32+10*outlined.to_u64() { assert other[i] == out[i] }
     for flags in 0u32..8 {
         for at in [0u32,59,98] {
             let n = frame(a,b,at,flags,camera,mut out)
