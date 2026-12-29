@@ -88,7 +88,6 @@ static void transport(Layout s, const int *v, int playing, const char *job, int 
     }
     label(18,y+24,TEAL,"P PLAY/PAUSE   {} STEP   L SUPPORT   J MISS   F DIFF   I INSPECT");
     label(18,y+36,IVORY,v[27]?"K KEEP   BACKSPACE DISCARD   HOME/END SEEK   F5 SAVE":
-        v[62]?"R NEW RUN   G DEMO   HOME/END SEEK   F5 SAVE   F9 OPEN":
         "R NEW RUN   C TAKE CONTROL   G DEMO   HOME/END SEEK   F5 SAVE   F9 OPEN");
 }
 
@@ -137,9 +136,11 @@ static int hud(int width, int height, const int *v, int playing, int live,
         label(17,y+6,LEMON,"%s",notice);
     }
     if (v[62]) {
-        rect(10,s.base-28,145,18,NAVY);
-        label(17,s.base-22,TEAL,"GSCN SCENE / %02d BODIES",v[63]);
-    } else if (!job) {
+        int y=s.base-(v[61]?50:28);
+        rect(10,y,145,18,NAVY);
+        label(17,y+6,TEAL,"GSCN SCENE / %02d BODIES",v[63]);
+    }
+    if (!job && (!v[62] || v[61])) {
         rect(10,s.base-28,s.w>=560?218:176,18,NAVY);
         label(17,s.base-22,IVORY,s.w>=560?"WASD MOVE   SHIFT RUN   SPACE JUMP":
           "WASD  SHIFT RUN  SPACE JUMP");

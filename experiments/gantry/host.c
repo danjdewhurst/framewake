@@ -166,7 +166,9 @@ static int change(int op, int value) {
 }
 
 static void play_hint(void) {
-    tell(v[62]?"SCENE REPLAY ONLY / R NEW RUN":"R NEW RUN OR C TAKE CONTROL");
+    if (v[61] && !v[60] && v[24]<LIMIT) tell("END THEN P TO RESUME");
+    else if (v[27]) tell("KEEP OR DISCARD TRIAL FIRST");
+    else tell("R NEW RUN OR C TAKE CONTROL");
 }
 
 static int toggle(void) {
@@ -205,9 +207,7 @@ static int key(int k) {
         if (v[28]>v[24]) tell("DIFFERENCE PAST TRIAL END");
         else return change(SEEK,v[28]);
         break;
-    case C:
-        if (v[62]) { play_hint(); break; }
-        return change(CONTROL,0);
+    case C: return change(CONTROL,0);
     case R: return change(NEW_RUN,v[26]);
     case G: return change(DEMO,3);
     case I: inspect=!inspect; break;
@@ -253,7 +253,15 @@ static int verify_boundary(void);
 static int step(void) {
     U bits=held[W] | (held[S]<<1) | (held[A]<<2) | (held[D]<<3) |
            ((jumps>0)<<4) | ((held[LSHIFT] || held[RSHIFT])<<5);
-    if (!yard_command(yard,live?APPEND:SEEK,live?bits:(U)v[0]+1) || !view()) return 0;
+    if (!yard_command(yard,live?APPEND:SEEK,live?bits:(U)v[0]+1)) {
+        if (!live) return 0;
+        // A refused input leaves the last good boundary available for
+        // inspection. Do not retry the same press or drain more ticks.
+        playing=live=jumps=debt=0;
+        tell("INPUT REFUSED / RUN PAUSED");
+        return 1;
+    }
+    if (!view()) return 0;
 #ifdef GANTRY_DISPLAY_PROBE
     if (displaying && !verify_boundary()) return 0;
 #endif
