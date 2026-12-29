@@ -38,8 +38,12 @@ def examples(package):
             raise SystemExit(f"Recording differs from the checked sample: {name}")
     save("original.gscn", "--record", "original.pack", tool="deckcli")
     save("trial.gscn", "--revise", "original.gscn", "trial.pack", tool="deckcli")
-    for name in ("fall.gtry", "win.gtry", "held.gscn", "delivered.gscn", "original.gscn", "trial.gscn"):
-        save(Path(name).with_suffix(".gobs"), "--observe", name)
+    save("early.gtry", "--move-jump", "fall.gtry", "36", "35")
+    save("held-early.gscn", "--move-jump", "held.gscn", "36", "35")
+    save("landing.gscn", "--move-jump", "trial.gscn", "0", "1")
+    for recording in sorted(package.iterdir()):
+        if recording.suffix in (".gtry", ".gscn"):
+            save(recording.with_suffix(".gobs").name, "--observe", recording.name)
 
 
 def main():

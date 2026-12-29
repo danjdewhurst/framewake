@@ -272,8 +272,10 @@ shared libraries and glibc symbol requirements after stripping. Test the
 runtime on the oldest target system separately. The verifier executes
 both tools. Use it only with a trusted local build. It checks the manifest,
 member list, permissions, guide and notices against the checkout and
-installed compiler. It reproduces each recording and capture and
-runs both investigations with an empty search path and no display.
+installed compiler. It reproduces all nine recordings and their captures
+with an empty search path and no display. For each timing edit it checks
+the two press bits and the checksum independently, then reverses the edit
+and compares the bytes with the original recording.
 The last command builds twice with different paths and permissions. It
 also checks that verification rejects an early archive end marker,
 truncated notices and guide, a substituted pack, and recordings and

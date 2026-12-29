@@ -3,7 +3,7 @@
 Run these experimental Framewake tools offline from this directory on
 Linux x86-64 with glibc 2.34 or later. You need no compiler, display or
 graphics driver. Use `deckcli` to try a different landing surface.
-Use `yardcli` to inspect either jump or retry a movement rule.
+Use `yardcli` to inspect a jump, move a press or retry a movement rule.
 
 ## Find the blocked step
 
@@ -50,6 +50,26 @@ the deck 8.45 m along X. Its box must clear the launch and the courier
 at spawn. Keep the pack for the artwork. GSCN saves the collision box
 and controls. Delete a trial file to discard it.
 
+## Land on the same raised deck
+
+Keep the raised collision box and delay just the jump press from input
+0 to input 1. Inputs start at zero. Each input produces the next boundary.
+
+```sh
+set -C
+./yardcli --move-jump trial.gscn 0 1 > later.gscn
+cmp later.gscn landing.gscn
+./yardcli --compare trial.gscn later.gscn
+./yardcli --inspect later.gscn 59
+./yardcli --inspect later.gscn 180
+```
+
+The two jumps differ from boundary 1. The boxes match through the fall
+at 98. At boundary 59 the courier now moves the full 2,700 units on X.
+Deck 90 stops the descent after 1,260 units. The courier lands and
+stays on the deck through 180. Only the delayed run has observations
+for the last 82 boundaries.
+
 ## Find the missed press
 
 Run `./yardcli` for a summary. Then compare a moving lift with a lift
@@ -84,6 +104,37 @@ The courier's `grace` counter first changes from 3 to 4 at 33.
 All colliders match through 92.
 The remaining 1,194 boundaries have no matching observation from the
 fall. Their comparison is unknown.
+
+## Jump earlier with the original rule
+
+Try the moving lift and the held lift. Keep the three grace ticks.
+Move input 36's jump press one tick earlier in each recording.
+
+```sh
+set -C
+./yardcli --move-jump fall.gtry 36 35 > moving.gtry
+./yardcli --move-jump held.gscn 36 35 > earlier.gscn
+cmp moving.gtry early.gtry
+cmp earlier.gscn held-early.gscn
+./yardcli --compare fall.gtry moving.gtry
+./yardcli --compare held.gscn earlier.gscn
+./yardcli --inspect earlier.gscn 36
+./yardcli --move-jump earlier.gscn 35 36 > restored.gscn
+cmp restored.gscn held.gscn
+```
+
+Both couriers launch at boundary 36 with one grace tick left. Each
+collects all five cells and powers the exit at 1,286. Each comparison
+ends at the original fall. The last command verifies that moving the
+press back restores the original recording byte for byte.
+
+Both inputs must have been reached. The source must have a press and
+the target must have none. The edit keeps the other buttons, unused
+controls after a fall, scene edits and grace rule. If the new run cannot
+reach the press or apply all scene edits, the command fails. The shell
+can still create an empty file. Keep the original to discard a trial.
+Use `--compare` for different inputs. Historical comparisons require
+identical inputs.
 
 ## Try your own rule
 

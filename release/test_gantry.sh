@@ -67,6 +67,12 @@ for extension in gscn gobs; do
     reject_change "Cannot reproduce trial.$extension"
     tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/trial.$extension"
 done
+cp "$root/trial.gscn" "$root/landing.gscn"
+reject_change 'Wrong press edit: landing.gscn'
+tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/landing.gscn"
+cp "$root/delivered.gobs" "$root/held-early.gobs"
+reject_change 'Cannot reproduce held-early.gobs'
+tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/held-early.gobs"
 cp "$root/fall.gobs" "$root/held.gobs"
 reject_change 'Cannot reproduce held.gobs'
 echo 'Gantry downloads reproduced. Verification rejected modified notices, guide, pack and history.'
