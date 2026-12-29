@@ -58,6 +58,29 @@ selection intact. `Flight.retry` rebuilds the flight under the new
 rule from the start, even if the original is paused in the air.
 Keep the original and drop the trial to discard an experiment.
 
+## Move the lift
+
+Try a level change with the original late press and three ticks of grace.
+Record `route(265)` with `Flight.record` and seek to boundary 261.
+Call `flight.shift_lift(mut ids, controller3d.V3 { x: 1800 })` to create
+a trial. The five-centimetre shift happens before input 261. Only the
+lift moves. All 360 planned controls stay the same.
+
+The original leaves the lift on input 261 and falls at boundary 304.
+The trial leaves on input 262, accepts the jump on input 265 and docks
+at boundary 351. At the edge, 1,200 units still miss. With 1,201 units,
+the rider overlaps the lift by one grid unit and catches the jump.
+
+The offset replaces the edit at the selected input. Zero removes it.
+Other edits stay with their inputs during seeks and rule retries.
+A repeated value, a terminal selection, an invalid step or an edit
+that the new flight cannot reach returns `.None`. Drop the trial to
+undo it. The original flight stays at the selected boundary.
+
+For a live step use `Game.step_with_lift`. Inspect the current platform
+with `Game.lift_bounds`. The [collision stage](../../stage3d/README.md#reposition-a-body-before-an-input)
+applies the offset and the tick together.
+
 ## Verify offline
 
 `bash experiments/skyhook/run.sh --check` needs Blood 0.0.25, Bash,

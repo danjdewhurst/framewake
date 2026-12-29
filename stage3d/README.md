@@ -76,6 +76,27 @@ Use `at_slot` over `0..CAPACITY` for enumeration. A vacant slot inside
 that range is normal. Keep the handle for edits. Reusing a collision
 ID or slot after removal never revives its old handle.
 
+## Reposition a body before an input
+
+Set `Move.reposition` to a signed offset in controller units. Leave it
+at zero for ordinary movement. The edit moves the starting bounds once
+and keeps the body's identity. It skips any objects along the way.
+Only `delta` sweeps for contacts and carries the rider. A lift moved
+five centimetres sideways before a jump can give the actor more time
+on the platform. Adding that displacement to the lift's velocity would
+move the rider too.
+
+Supply at most one move per live handle. The stage validates the edited
+scene and the tick before it publishes either. A solid moved into the
+actor, an invalid input or a box outside the world rejects the whole
+step. The next tick starts at the new location and uses the body's
+default displacement unless you override it again.
+
+Record the offset with its input. A checkpoint at that input precedes
+the edit. Restoring a later checkpoint already includes the shift.
+See [Skyhook](../experiments/skyhook/README.md#move-the-lift) for a trial
+that preserves the original.
+
 ## Branch and restore
 
 Issue a new increasing run number for each construction, fork and

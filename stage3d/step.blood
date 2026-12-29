@@ -1,8 +1,13 @@
 namespace stage3d
 
-/// Replace a body's displacement for this tick only. The handle must be live.
+/// Edit a live body's starting position, then use delta for this tick only.
+/// Repositioning is instantaneous. Only delta sweeps or carries a rider.
 @derive(Copy, Eq)
-pub struct Move { pub handle: scene3d.Handle, pub delta: controller3d.V3 }
+pub struct Move {
+    pub handle: scene3d.Handle
+    pub delta: controller3d.V3
+    pub reposition: controller3d.V3 = controller3d.V3 {}
+}
 
 /// On success, publish the actor, translated bodies and the filter used for
 /// subsequent insertions together. Rejected input leaves the stage intact.
@@ -22,16 +27,28 @@ pub fn Stage.advance(mut s: Stage, rules: controller3d.Rules, input: controller3
         if s.world.at_slot(slot) is .Some(h) {
             let b = body_at(s, slot, h)?
             let index = override[slot]
-            if index != 0 { b.delta = moves[index-1].delta }
+            if index != 0 {
+                let edit = moves[index-1]
+                if edit.reposition != (controller3d.V3 {}) {
+                    b.bounds = b.bounds.shift(edit.reposition)?
+                }
+                b.delta = edit.delta
+            }
             bodies[n] = b
             slots[n] = slot
             n += 1
         }
     }
     let trace = controller3d.tick(s.state.actor, rules, input, bodies[..n])?
-    // The solver checked both translated corners, so each centre fits too.
-    // No rider links can be installed here. The solver already carried the
-    // actor once. Nothing in this commit phase can reject an individual move.
+    // Both the edited start and swept end fit. Keep the translations
+    // separate because the sum of two legal displacements can exceed i32.
+    // The world has no rider links here. The solver handled carry once.
+    for edit in moves {
+        let d = edit.reposition
+        if d == (controller3d.V3 {}) { continue }
+        let ok = s.world.translate(edit.handle, scene3d.Point { x: d.x, y: d.y, z: d.z })
+        assert ok
+    }
     for i in 0u64..n {
         let d = bodies[i].delta
         if (d == controller3d.V3 {}) { continue }

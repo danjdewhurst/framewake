@@ -24,17 +24,28 @@ priv fn Mark.restore(m: Mark, mut g: Game, run: u64) -> bool {
     true
 }
 
+@derive(Copy)
+priv struct Command { input: controller3d.Input, reposition: controller3d.V3 }
+
+@derive(Copy)
+priv struct LiftEdit { at: u64, offset: controller3d.V3 }
+
 /// The replay contains only executed steps. The plan also keeps the
 /// unused controls needed when a trial survives longer than the original.
 pub struct Flight {
     priv plan: Vec<controller3d.Input>
-    priv history: framewake.Replay<controller3d.Input, Mark>
+    priv history: framewake.Replay<Command, Mark>
     priv grace: u32
     priv live: Game
     priv scratch: Game
 }
 
 pub fn Flight.record(mut ids: Runs, controls: [controller3d.Input], grace: u32) -> Option<Flight> {
+    build(mut ids, controls, grace, [], .None)
+}
+
+priv fn build(mut ids: Runs, controls: [controller3d.Input], grace: u32,
+              previous: [Command], edit: Option<LiftEdit>) -> Option<Flight> {
     if grace > 8 || controls.len() > LIMIT { return .None }
     for input in controls {
         if !input.valid() { return .None }
@@ -46,14 +57,20 @@ pub fn Flight.record(mut ids: Runs, controls: [controller3d.Input], grace: u32) 
     for _ in 0u64..count {
         marks.push(Mark { stage: live.stage.checkpoint(), progress: live.progress.clone() })
     }
-    let history = framewake.Replay.new<controller3d.Input, Mark>(controls.len(), move marks)?
+    let history = framewake.Replay.new<Command, Mark>(controls.len(), move marks)?
     let plan: Vec<controller3d.Input> = Vec.with_capacity(controls.len())
-    for input in controls {
+    for t in 0u64..controls.len() {
+        let input = controls[t]
         plan.push(input)
-        if live.status() != .Flying { continue }
-        let t = live.tick()
-        if !live.step(input, grace) { return .None }
-        let ok = history.record(t, input) { slot => slot.capture(live) }
+        let reposition = if t < previous.len() { previous[t].reposition } else { controller3d.V3 {} }
+        if edit is .Some(change) && change.at == t { reposition = change.offset }
+        if live.status() != .Flying {
+            // A shorter flight can leave controls unused, never a level edit.
+            if reposition != (controller3d.V3 {}) { return .None }
+            continue
+        }
+        if !live.step_with_lift(input, grace, reposition) { return .None }
+        let ok = history.record(t, Command { input, reposition }) { slot => slot.capture(live) }
         if !ok { return .None }
     }
     .Some(Flight { plan: move plan, history: move history, grace, live: move live, scratch: move scratch })
@@ -66,12 +83,22 @@ pub fn Flight.controls(r: Flight) -> [controller3d.Input] { r.plan.view_of() }
 /// Changing a rule invalidates every old checkpoint. Build from the
 /// initial level even when the original is paused in mid-flight.
 pub fn Flight.retry(r: Flight, mut ids: Runs, grace: u32) -> Option<Flight> {
-    Flight.record(mut ids, r.controls(), grace)
+    build(mut ids, r.controls(), grace, r.history.inputs(), .None)
+}
+
+/// Set the shift just before the selected input. Zero removes that edit.
+/// Return a complete trial or nothing. The original stays at its selection.
+pub fn Flight.shift_lift(r: Flight, mut ids: Runs, offset: controller3d.V3) -> Option<Flight> {
+    let at = r.live.tick()
+    if at >= r.end() || r.history.inputs()[at].reposition == offset { return .None }
+    build(mut ids, r.controls(), r.grace, r.history.inputs(), .Some(LiftEdit { at, offset }))
 }
 
 pub fn Flight.advance(mut r: Flight) -> bool {
     let t = r.live.tick()
-    t < r.end() && r.live.step(r.history.inputs()[t], r.grace)
+    if t >= r.end() { return false }
+    let cmd = r.history.inputs()[t]
+    r.live.step_with_lift(cmd.input, r.grace, cmd.reposition)
 }
 
 /// Restore into scratch. Publish the selection only after the suffix succeeds.
@@ -79,8 +106,8 @@ pub fn Flight.seek(mut r: Flight, mut ids: Runs, boundary: u64) -> bool {
     let .Some(window) = r.history.seek(boundary) else { return false }
     let .Some(run) = ids.issue() else { return false }
     if !window.saved.restore(mut r.scratch, run) { return false }
-    for input in window.inputs {
-        if !r.scratch.step(input, r.grace) { return false }
+    for cmd in window.inputs {
+        if !r.scratch.step_with_lift(cmd.input, r.grace, cmd.reposition) { return false }
     }
     std.mem.swap(mut r.live, mut r.scratch)
     true
