@@ -2,6 +2,7 @@
 from pathlib import Path
 import struct
 import sys
+from zlib import crc32
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -149,7 +150,7 @@ def exercise(page):
     expect(find("#coverage")).to_have_text("Original 0–180")
     record(a,"original")
 
-    def delay_trial():
+    def delay_trial(study=False):
         page.evaluate("""() => {
             delete document.body.dataset.reading
             const read = File.prototype.arrayBuffer
@@ -159,7 +160,12 @@ def exercise(page):
                 return new Promise(resolve => window.finish = () => resolve(read.call(this)))
             }
         }""")
-        open_file("trial.pack")
+        if study:
+            with page.expect_file_chooser() as picker:
+                find("#open-study").click()
+            picker.value.set_files(root/"cli-3.fjmp")
+        else:
+            open_file("trial.pack")
         expect(find("body")).to_have_attribute("data-reading","yes")
 
     # A late file read must not supersede an explicit selection.
@@ -193,18 +199,18 @@ def exercise(page):
     at(59)
     # Fail the second upload of a two-pack restore. Both previous runs
     # and both textures must survive. The dialog must still work afterwards.
-    def fail_second_upload():
-        page.evaluate("""() => {
+    def fail_upload(index=2):
+        page.evaluate("""index => {
             const proto = WebGL2RenderingContext.prototype
             const make = proto.createTexture
             let count = 0
             proto.createTexture = function() {
-                if (++count !== 2) return make.call(this)
+                if (++count !== index) return make.call(this)
                 proto.createTexture = make
                 return null
             }
-        }""")
-    fail_second_upload()
+        }""",index)
+    fail_upload()
     old_left, old_right = left.screenshot(), right.screenshot()
     find("#help").click()
     find("#samples").click()
@@ -234,12 +240,12 @@ def exercise(page):
     record(b,"trial")
 
     # Drop a single real pack. A second invalid drop cannot clear it.
-    def drop(data):
-        b.evaluate("""(pane, bytes) => {
+    def drop(data, name="parcel.pack"):
+        b.evaluate("""(pane, [bytes,name]) => {
             const transfer = new DataTransfer()
-            transfer.items.add(new File([new Uint8Array(bytes)], 'parcel.pack'))
+            transfer.items.add(new File([new Uint8Array(bytes)], name))
             pane.dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:transfer}))
-        }""",list(data))
+        }""",[list(data),name])
     drop((root/"original.pack").read_bytes())
     expect(b.locator(".filename")).to_have_text("parcel.pack")
     expect(find("#first")).to_be_hidden()
@@ -253,7 +259,7 @@ def exercise(page):
     # Changing the press must preserve both decks, including after an
     # upload failure, an old file read and a reset of either context.
     later = find("#later")
-    fail_second_upload()
+    fail_upload()
     key("j")
     expect(find("#notice")).to_contain_text("unchanged")
     expect(later).to_have_attribute("aria-pressed","false")
@@ -275,7 +281,7 @@ def exercise(page):
     assert b.locator(".metrics strong").all_text_contents() == ["2,700","2,700","90","−Y · 90"]
     capture("later")
     old_left, old_right = left.screenshot(), right.screenshot()
-    fail_second_upload()
+    fail_upload()
     key("Escape")
     expect(find("#notice")).to_contain_text("unchanged")
     expect(later).to_have_attribute("aria-pressed","true")
@@ -339,11 +345,78 @@ def exercise(page):
     expect(find("#return")).to_be_hidden()
     expect(a.locator(".outcome")).to_have_text("Fell at 98")
     expect(b.locator(".outcome")).to_have_text("Fell at 99")
+
+    def save_study(shortcut=False):
+        with page.expect_download() as file:
+            if shortcut:
+                key("s")
+            else:
+                find("#save-study").click()
+        assert file.value.suggested_filename == "jump.fjmp"
+        return file.value.path().read_bytes()
+
+    custom = save_study()
+    assert struct.unpack_from("<3I", custom, 8) == (3,99,180)
     key("j")
     at(180)
     expect(b.locator(".filename")).to_have_text("parcel.pack")
     key("3")
     key("f")
+    at(59)
+
+    # Reopen a custom deck after losing every live handle. The previous
+    # comparison's cursor can lie beyond both currently visible runs.
+    page.reload()
+    expect(find("#save-study")).to_be_enabled()
+    assert save_study() == (root/"cli-2.fjmp").read_bytes()
+    with page.expect_file_chooser() as picker:
+        key("o")
+    picker.value.set_files(dict(name="low.fjmp",mimeType="application/octet-stream",buffer=custom))
+    at(99)
+    expect(find("#return")).to_be_hidden()
+    assert save_study(True) == custom
+    key("j")
+    at(180)
+    expect(b.locator(".filename")).to_have_text("Saved deck B")
+    record(a,"original")
+
+    # Import a native save with a different camera and an unpaired tail.
+    native = (root/"native.fjmp").read_bytes()
+    drop(native,"view.fjmp")
+    expect(later).to_have_attribute("aria-pressed","true")
+    at(180)
+    expect(find("#reset")).to_have_text("200%")
+    expect(find("[data-mode='5']")).to_have_attribute("aria-pressed","true")
+    assert save_study() == native
+    active = right.screenshot()
+    # The last upload fails after validating the parked original and
+    # staging its replacement on the left. Preserve the live texture and undo.
+    fail_upload(3)
+    drop(custom,"custom.fjmp")
+    expect(find("#notice")).to_contain_text("Cannot allocate")
+    assert save_study() == native and right.screenshot() == active
+    bad = bytearray(custom)
+    bad[-10] ^= 1
+    struct.pack_into("<I",bad,len(bad)-4,crc32(bad[:-4]))
+    drop(bad,"bad.fjmp")
+    expect(find("#notice")).to_contain_text("Cannot verify")
+    recover(right)
+    assert save_study() == native and right.screenshot() == active
+    delay_trial(study=True)
+    key("j")
+    page.evaluate("window.finish()")
+    at(58)
+    expect(later).to_have_attribute("aria-pressed","false")
+    record(a,"original")
+    record(b,"trial")
+    for count in (3,1,2):
+        saved = (root/f"cli-{count}.fjmp").read_bytes()
+        drop(saved,"deck.fjmp")
+        expect(later).to_have_attribute("aria-pressed","true" if count == 3 else "false")
+        at(59)
+        assert save_study() == saved
+    find("#help").click()
+    find("#samples").click()
     at(59)
 
     def fits():

@@ -1,4 +1,4 @@
-import {createFlight, PACK_BYTES} from "./flight.mjs"
+import {createFlight, PACK_BYTES, STUDY_BYTES} from "./flight.mjs"
 import {createRenderer} from "../gantryart/viewer.mjs"
 import {element, metrics, setTimeline, explain, showTrace} from "./readout.mjs"
 
@@ -171,14 +171,16 @@ export async function startInspector(assets) {
     }
     // Each canvas owns its WebGL context. Even a retained clip needs its
     // texture staged when it crosses panes. Retire nothing until both fit.
-    function install(build) {
+    function install(build, study = null) {
         ++sequence
         pause()
         drag = null
-        const created = [], uploads = []
+        // A study transfers every handle together, even if the first
+        // preview fails before we have visited the remaining clips.
+        const created = new Set(study?.ids), uploads = []
         function prepare(id, file) {
             if (!id) throw new Error("Invalid jump pack. Revisions need the same deck ID.")
-            created.push(id)
+            created.add(id)
             const item = {id, name:file.name, sample:file.sample, meta:new Int32Array(40)}
             if (!flight.read(id,0,item.meta) ||
                 !flight.paint(id,0n,1,1,[yaw,pitch,zoom,1],() => {}))
@@ -189,6 +191,8 @@ export async function startInspector(assets) {
         let next
         try {
             next = build(prepare)
+            if (study && next.previous && original.renderer)
+                original.renderer.stageTexture(flight.texture(next.previous.left.id))(false)
             for (const [pane,clip] of [[original,next.left],[revision,next.right]]) {
                 if (!pane.renderer) throw new Error("Display unavailable. Wait for graphics recovery.")
                 if (clip && clip !== pane.clip)
@@ -206,13 +210,20 @@ export async function startInspector(assets) {
         // the previous comparison visible over the new recordings.
         if (details.open) details.close()
         for (const finish of uploads) finish(true)
-        for (const {clip} of panes)
+        for (const clip of [original.clip,revision.clip,previous?.left])
             if (clip && clip !== next.left && clip !== next.right && clip !== next.previous?.left)
                 flight.drop(clip.id)
         original.clip = next.left
         revision.clip = next.right
         previous = next.previous ?? null
         at = next.at ?? at
+        if (study) {
+            const flags = study.info[2]
+            wide = Boolean(flags & 2)
+            mode = flags & 5
+            ;[yaw,pitch,zoom] = study.camera
+            camera()
+        }
         present()
         return true
     }
@@ -243,12 +254,27 @@ export async function startInspector(assets) {
     }
     const discard = () => change(null,null)
     const compare = name => change(null,sample(name))
+    function restore(data) {
+        const study = flight.openStudy(data)
+        if (!study) return notice("Cannot verify this study. The current recordings are unchanged.")
+        install(prepare => {
+            const [a,b,c] = study.ids
+            const first = prepare(a,{name:"Saved deck A",sample:"local"})
+            const second = b ? prepare(b,{name:"Saved deck B",sample:"local"}) : null
+            if (!c) return {left:first,right:second,at:study.info[0]}
+            return {left:second,right:prepare(c,second),at:study.info[0],
+                previous:{left:first,right:second,at:study.info[1]}}
+        },study)
+    }
     async function readFile(pane, files) {
-        if (previous) return notice("Undo the delay before opening a deck.")
         pause()
         const ticket = ++sequence
         const file = files[0]
-        if (files.length !== 1 || !file.size || file.size > PACK_BYTES || file.size%4)
+        const study = !pane || file?.name.toLowerCase().endsWith(".fjmp")
+        if (previous && !study) return notice("Undo the delay before opening a deck.")
+        if (study && (files.length !== 1 || !file.size || file.size > STUDY_BYTES))
+            return notice("Choose one study up to 2 MiB. The current recordings are unchanged.")
+        if (!study && (files.length !== 1 || !file.size || file.size > PACK_BYTES || file.size%4))
             return notice("Choose one complete FWA1 pack. The current recordings are unchanged.")
         let bytes
         try { bytes = await file.arrayBuffer() }
@@ -257,6 +283,7 @@ export async function startInspector(assets) {
             return
         }
         if (ticket !== sequence) return
+        if (study) return restore(new Uint8Array(bytes))
         const next = {name:file.name, sample:"local", data:new Uint8Array(bytes)}
         if (pane === original) change(next,null)
         else change(null,next)
@@ -265,24 +292,36 @@ export async function startInspector(assets) {
         const ticket = ++sequence
         pause()
         const input = element("pack")
+        input.accept = pane ? ".pack" : ".fjmp"
         input.value = ""
         input.onchange = () => { if (ticket === sequence) readFile(pane,input.files) }
         input.click()
     }
-    function save(pane) {
-        pause()
-        const data = flight.recording(pane.clip.id)
+    function download(data,filename) {
         const link = document.createElement("a")
         link.href = URL.createObjectURL(new Blob([data],{type:"application/octet-stream"}))
-        const name = previous ? (pane === original ? "before" : "later") : pane.root.id
-        link.download = name+".gscn"
+        link.download = filename
         link.click()
         setTimeout(() => URL.revokeObjectURL(link.href),30000)
+    }
+    function save(pane) {
+        pause()
+        const name = previous ? (pane === original ? "before" : "later") : pane.root.id
+        download(flight.recording(pane.clip.id),name+".gscn")
+    }
+    function saveStudy() {
+        pause()
+        const ids = previous ? [previous.left.id,original.clip.id,revision.clip.id] :
+            [original.clip.id,revision.clip?.id ?? 0n,0n]
+        const data = flight.saveStudy(ids,[at,previous?.at ?? 0,mode+(wide ? 2 : 0)],[yaw,pitch,zoom])
+        if (!data) return notice("Cannot save this study. The current recordings are unchanged.")
+        download(data,"jump.fjmp")
     }
 
     function availability() {
         const lost = panes.some(p => !p.renderer)
         main.inert = lost
+        element("open-study").disabled = element("save-study").disabled = lost
         element("open").disabled = element("replace").disabled = element("samples").disabled =
             lost || Boolean(previous)
         notice(lost ? "Graphics paused. Waiting for WebGL to recover." : "",true)
@@ -363,6 +402,8 @@ export async function startInspector(assets) {
     element("in").onclick = () => magnify(1.15)
     element("open").onclick = () => choose(original)
     element("replace").onclick = () => choose(revision)
+    element("open-study").onclick = () => choose(null)
+    element("save-study").onclick = saveStudy
     element("later").onclick = timing
     revision.select.onchange = () => compare(revision.select.value)
     revision.discard.onclick = discard
@@ -387,6 +428,8 @@ export async function startInspector(assets) {
         else if (key === "home") seek(0)
         else if (key === "end") seek(end)
         else if (key === "j") timing()
+        else if (key === "o") choose(null)
+        else if (key === "s") saveStudy()
         else if (key === "escape") previous ? timing() : discard()
         else if (key === "1") compare("original")
         else if (key === "2") compare("visual")
