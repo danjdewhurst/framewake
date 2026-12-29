@@ -94,7 +94,7 @@ disposal are outside the simulation budget.
 
 The offline players share the [session](playback.blood) and its
 [view](view.blood). The players replay up to 480 controls per update
-when loading a scene, holding a deck or trying a different grace rule. The browser shows
+when loading or editing a scene. The browser shows
 a [Cancel button](samples/progress.png) after 1,440 controls if work
 remains, or while waiting for a slow file read. Esc cancels earlier too.
 The count shows work completed. A fall can end the replay early.
@@ -114,6 +114,20 @@ The count shows work completed. A fall can end the replay early.
   label in place. Keep, discard and import clear it. Without a trial
   hold or with an invalid buffer length, the call returns 0 and writes
   nothing. The label is local to the session.
+- `yard_jump_targets(id)` returns a mask for the press that produced the
+  current boundary. Mask value 1 allows the previous input, 2 allows
+  the next and 3 allows either direction.
+  Both inputs must have run and the destination must have no press.
+  Call `yard_move_jump(id, boundary, direction)` with the displayed
+  boundary and either 1 or 2. GTRY replays immediately. GSCN uses the
+  same pump as a rule retry. The trial must reach the new press and
+  apply all scheduled edits. It selects the boundary after the press.
+- `yard_trial_jump(id, out)` returns 1 and writes the source and target
+  **input offsets** to exactly two u32 words. It returns 0 without
+  writing on any other length or without a published timing trial.
+  Moving a press retains a trial hold or rule. Finish the trial before
+  making another edit. The file stores the resulting controls, rule and
+  scene edits. The timing label belongs to the session.
 - These preparation calls and `yard_pump(id, budget)` return 0 for failure, 1 for
   success or the number of completed controls plus 2 while pending.
   Pump at most once per update. The budget counts candidate controls.
