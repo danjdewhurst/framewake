@@ -230,6 +230,16 @@ pages' embedded modules. It runs offline without opening a browser.
 - Use the old Ledge lab module to produce a terrain comparison and
   a rule change. Reopen both. Verify each runner's movement bytes
   against the old writer, the current module and native `motion`.
+- Open the [Crossing scenes and Studio project](documents.mjs).
+  Compare both runs, apply the patch from the old guide and preserve
+  the inputs after the fall. Reject a bad edit and undo the good one.
+- Follow the Gull Haven voyage to arrival and branch at turn two.
+  Keep the original and the new orders when a replacement fails.
+- Load the Windpost maps, keys and both routes. The original falls
+  after 60 ticks. Five ticks of grace let the same 583 inputs reach the
+  mailbox. Reject bad routes without clearing the pending map redo.
+- Import old Windpost and Tidewatch packs, PNG sheets and WAV clips.
+  Compare edited packs byte for byte and reject truncated replacements.
 
 This check does not exercise browser file selection or downloads.
 

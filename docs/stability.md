@@ -114,10 +114,11 @@ other threads and driver work separately when measured.
   after a library upgrade in a sibling directory. The test covers
   conflicts, rollback and native/Wasm comparisons on Linux x86-64.
 - **G2, partial.** The [game file test](../release/README.md#reopen-historical-game-files)
-  checks the 0.38.0 Mote, Firefly and Ledge lab inputs against native and
-  WebAssembly readers. It checks Mote's unknown v1 settings and the
-  Firefly branch and saved future after failed imports. Crossing, Tidewatch,
-  Windpost and browser file interactions remain open.
+  checks the 0.38.0 Mote, Firefly, Ledge lab, Crossing, Tidewatch and
+  Windpost inputs with native and WebAssembly readers. It covers missing
+  Mote settings, both Firefly histories, Studio undo, Windpost redo and
+  asset edits. Repeat with candidate downloads. Browser file selection
+  and downloads still need direct checks.
 - **G3, partial.** The [movement test](../engine/cadence_tests.blood)
   compares the serial and parallel worlds at every boundary from 0 to 15,
   then branches at 7 and compares through 15 again. It starts with 32,771
