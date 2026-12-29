@@ -1,0 +1,137 @@
+namespace game
+
+// Even records hold the state at a boundary. Odd records hold the draws
+// and the ordered trace of the tick starting there. Lengths include IDs.
+priv fn boundary(g: Game, stream: framewake.Random, mut out: Vec<u8>) {
+    let start = out.len()
+    out.push_u32_le(0)
+    out.push_u32_le(2 * g.ticks().to_u32())
+    out.push_u64_le(stream.state)
+    observe_state(g, mut out)
+    out.put_u32_le(start, (out.len() - start - 4).to_u32())
+}
+
+// Firefly does not use random numbers. Exercise a test-owned input stream.
+// Both buttons cancel, so this varies the tape without changing the course.
+priv fn sample(tick: u64, win: bool, mut stream: framewake.Random) -> (Input, u32, u32) {
+    let .Some(a) = stream.below(10) else { assert false; return (Input {}, 0, 0) }
+    let .Some(b) = stream.below(0x80000001u32) else { assert false; return (Input {}, 0, 0) }
+    if tick == 0 {
+        assert a == 3 && b == 2_022_422_695 && stream.state == 0x78dde6e5fd29f054u64
+    }
+    let input = if win { demo(tick) } else { Input {} }
+    if !input.up && !input.down && a % 2 == 1 { input = Input { up: true, down: true } }
+    (input, a, b)
+}
+
+priv fn transition(trace: Trace, g: Game, stream: framewake.Random,
+                   a: u32, b: u32, mut out: Vec<u8>) {
+    let .Some(t) = trace.tick() else { assert false; return }
+    assert t.tick + 1 == g.ticks()
+    let start = out.len()
+    out.push_u32_le(0)
+    out.push_u32_le(2 * t.tick.to_u32() + 1)
+    out.push_u32_le(a)
+    out.push_u32_le(b)
+    observe_trace(trace, mut out)
+    out.put_u32_le(start, (out.len() - start - 4).to_u32())
+    boundary(g, stream, mut out)
+}
+
+priv fn finish(g: Game, win: bool) {
+    if win {
+        assert g.ticks() == 1200 && g.status() == .Won && g.score() == 12
+    } else {
+        assert g.ticks() == 144 && g.status() == .Lost && g.score() == 1
+    }
+}
+
+priv fn headless(win: bool, ticks: u64, mut out: Vec<u8>) {
+    let .Some(g) = Game.new() else { assert false; return }
+    let stream = framewake.Random.new(0)
+    let trace = Trace.new(EVENT_LIMIT)
+    boundary(g, stream, mut out)
+    for tick in 0..ticks {
+        let (input, a, b) = sample(tick, win, mut stream)
+        assert g.step_traced(input, mut trace) == .Ready
+        transition(trace, g, stream, a, b, mut out)
+    }
+    finish(g, win)
+}
+
+priv fn scheduled(win: bool, ticks: u64, hz: u64, mut out: Vec<u8>) {
+    let .Some(s) = Session.new() else { assert false; return }
+    let stream = framewake.Random.new(0)
+    let saved = 0u64
+    let trace = Trace.new(EVENT_LIMIT)
+    boundary(s.current(), stream, mut out)
+    let clock = framewake.Clock {}
+    let second = 1_000_000_000u64
+    let end = ticks * second / 60 + 7
+    let last = 0u64
+    let frame = 1u64
+    let served = 0u64
+    let stalled = false
+    while last < end || served < ticks {
+        let now = end
+        if hz == 1 {
+            // Combine the final second into one frame, then only drain.
+            if last < end - second - 7 { now = frame * second / 60 }
+        } else {
+            now = std.num.min(end, frame * second / hz)
+        }
+        let due = now * 60 / second
+        let count = clock.advance(now - last, 8)
+        assert count == std.num.min(8u64, due - served)
+        assert clock.debt == due - served - count
+        assert clock.fraction == now * 60 % second
+        if now - last >= second {
+            assert now == end && count == 8 && clock.debt == 52
+            stalled = true
+        }
+        for tick in served..(served + count) {
+            if tick == framewake.REPLAY_INTERVAL { saved = stream.state }
+            let (input, a, b) = sample(tick, win, mut stream)
+            assert s.step_traced(input, mut trace) == .Ready
+            transition(trace, s.current(), stream, a, b, mut out)
+        }
+        served += count
+        assert s.current().ticks() == served
+        last = now
+        frame += 1
+    }
+    assert stalled == (hz == 1)
+    assert served == ticks && clock.debt == 0 && clock.fraction == 420
+    finish(s.current(), win)
+
+    // Restore the stream from the checkpoint preceding the seek. Regenerate
+    // the intervening controls while the session restores its own state.
+    let seek = 137u64
+    assert framewake.REPLAY_INTERVAL == 120 && s.seek(seek)
+    stream = framewake.Random.new(saved)
+    for tick in framewake.REPLAY_INTERVAL..seek {
+        let (input, _, _) = sample(tick, win, mut stream)
+        assert s.input(tick) == .Some(input)
+    }
+    boundary(s.current(), stream, mut out)
+    for tick in seek..ticks {
+        let (input, a, b) = sample(tick, win, mut stream)
+        assert s.input(tick) == .Some(input)
+        assert s.step_traced(input, mut trace) == .Ready
+        transition(trace, s.current(), stream, a, b, mut out)
+    }
+    assert !s.has_spare() && s.end() == ticks
+    finish(s.current(), win)
+}
+
+pub fn exercise(win: bool, hz: u64) -> Vec<u8> {
+    let out = Vec.with_capacity<u8>(6 * 1024 * 1024)
+    let ticks = if win { FINISH } else { 144u64 }
+    if hz == 0 {
+        headless(win, ticks, mut out)
+    } else {
+        assert hz == 1 || hz == 30 || hz == 60 || hz == 144
+        scheduled(win, ticks, hz, mut out)
+    }
+    move out
+}

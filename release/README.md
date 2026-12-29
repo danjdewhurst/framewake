@@ -243,6 +243,38 @@ pages' embedded modules. It runs offline without opening a browser.
 
 This check does not exercise browser file selection or downloads.
 
+## Compare every Firefly tick
+
+From the repository root on Linux x86-64, use Blood 0.0.25, Clang,
+`wasm-ld`, Node.js 24, Bash, GNU coreutils and an executable temporary
+directory. No display or network connection is needed.
+
+```sh
+bash release/test_replay.sh
+```
+
+The [test](test_replay.sh) builds temporary copies of the engine and
+Firefly game with [state observers](replay/observe.blood). It adds no
+exports to shipped builds. A development build of `Game.step_traced`
+supplies a native headless reference for two flights. One collects all
+12 lights in 1,200 ticks. The other hits a thorn at tick 143.
+
+Run each flight headless and through `Session.step_traced` in native and
+Wasm development and release builds. The [scheduled runs](replay/exercise.blood)
+use 30, 60 and 144 Hz and a 60 Hz schedule with a one-second stall.
+Each finishes seven nanoseconds beyond the last tick. Check the clock
+after every frame. The stall serves eight ticks and leaves 52 to drain
+without advancing time. Seek to boundary 137 and repeat the suffix.
+
+The test drives neutral inputs with a seeded engine random stream.
+Firefly itself needs no random state. Save the stream at boundary 120
+and regenerate the draws up to the seek. The [comparison](replay/compare.mjs)
+checks the stream word, world archive, actor identities, sensors, score
+and status at every boundary. It checks both draws, controls, movement,
+poses and ordered event records for every tick. Missing, repeated and
+extra records fail. This covers simulation state and excludes presentation,
+audio, device input and temporary collision buffers.
+
 ## Upgrade an edited 2D game
 
 Start with a trusted game created by the 0.38.0 Linux generator. Keep

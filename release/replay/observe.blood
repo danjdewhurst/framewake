@@ -1,0 +1,70 @@
+namespace game
+
+priv fn kind_byte(kind: Kind) -> u8 {
+    match kind { .Firefly => 0, .Light => 1, .Thorn => 2 }
+}
+
+priv fn status_byte(status: Status) -> u8 {
+    match status { .Playing => 0, .Won => 1, .Lost => 2 }
+}
+
+priv fn event_byte(kind: EventKind) -> u8 {
+    match kind { .Contact => 0, .Pickup => 1, .Loss => 2, .Win => 3 }
+}
+
+priv fn observe_pair(v: framewake.Vec2, mut out: Vec<u8>) {
+    out.push_u32_le(v.x.to_u32())
+    out.push_u32_le(v.y.to_u32())
+}
+
+priv fn observe_actor(actor: Actor, mut out: Vec<u8>) {
+    out.push(kind_byte(actor.kind))
+    observe_pair(actor.position, mut out)
+    observe_pair(actor.size, mut out)
+}
+
+priv fn observe_state(g: Game, mut out: Vec<u8>) {
+    let world = framewake.Timeline.start(g.world.fork(), 0).serialize()
+    out.push_u64_le(world.len())
+    out.append_copy(world)
+    out.push_u64_le(g.actors.len())
+    for (id, kind) in g.actors {
+        id.observe_identity(mut out)
+        out.push(kind_byte(kind))
+    }
+
+    // The world supplies each live owner's slot and generation in slot order.
+    assert g.sensors.valid(g.world)
+    for slot in 0u64..g.world.capacity() {
+        let .Some(id) = g.world.live_entity(slot) else { continue }
+        let .Some(sensor) = g.sensors.get(g.world, id) else { out.push(0); continue }
+        out.push(1)
+        observe_pair(sensor.size, mut out)
+        out.push_u32_le(sensor.layer)
+        out.push_u32_le(sensor.mask)
+    }
+    out.push_u64_le(g.score)
+    out.push(status_byte(g.status))
+}
+
+// Only Ready traces have a tick.
+priv fn observe_trace(trace: Trace, mut out: Vec<u8>) {
+    let .Some(t) = trace.tick() else { assert false; return }
+    out.push_u64_le(t.tick)
+    out.push(if t.input.up { 1 } else { 0 })
+    out.push(if t.input.down { 1 } else { 0 })
+    observe_pair(t.requested, mut out)
+    observe_actor(t.before, mut out)
+    observe_actor(t.after, mut out)
+    out.push_u64_le(t.score)
+    out.push(status_byte(t.status))
+    out.push_u64_le(trace.events().len())
+    for event in trace.events() {
+        out.push(event_byte(event.kind))
+        let .Some(target) = event.target else { out.push(0); continue }
+        out.push(1)
+        out.push_u64_le(target.index)
+        observe_actor(target.actor, mut out)
+        observe_pair(target.motion, mut out)
+    }
+}
