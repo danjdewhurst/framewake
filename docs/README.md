@@ -1,6 +1,6 @@
 # Documentation
 
-Use the same Blood simulation in a browser, an SDL window or a test without a display. The [2D release checklist](stability.md) tracks compatibility, offline use and performance. [3D work](../experiments/decision.md) is experimental.
+Use the same Blood simulation in a browser, an SDL window or a test without a display. The API can change before 1.0. The [2D release checklist](stability.md) tracks compatibility, offline use and performance. [3D work](../experiments/decision.md) is experimental.
 
 ## Quick start
 
@@ -26,6 +26,10 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 
 [Change one movement rule](play.md#retry-a-flight-in-firefly) and replay the same controls. Save the original and the trial separately.
 
+### Try a Blood rule on the same flight
+
+[Inspect the saved Firefly comparison](play.md#try-a-blood-rule-on-the-same-flight) to see the trial rise two pixels at boundary 138.
+
 ## Play Tidewatch
 
 [Step through a turn](play.md#play-tidewatch) and inspect the board before choosing a different move.
@@ -42,6 +46,14 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 
 [Change a jump in Crossing](crossing-tour.md#fix-a-jump). Inspect and edit a recording, capture a frame and check sound effects.
 
+### Inspect and edit recordings from the command line
+
+[Replay a Crossing file](crossing-tour.md#inspect-and-edit-recordings-from-the-command-line) and check the state before and after a press.
+
+### Capture a frame and sound effects
+
+[Export an image and audio](crossing-tour.md#capture-a-frame-and-sound-effects) without a display or speakers.
+
 ## Rewind a flight
 
 [Branch the flight example](engine-guide.md#rewind-a-flight) in Blood. Replace future input on a copy and compare each shared world state.
@@ -50,6 +62,10 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 
 [Browse the engine by task](engine-guide.md#engine-guide). Start with the [clock](../engine/clock.blood), [input](actions.md), [replay](replay.md), [pathfinding](grid.md) or [sound](cues.md).
 
+### Find a collision between snapshots
+
+[Check the path during a tick](engine-guide.md#find-a-collision-between-snapshots) when two aircraft pass through each other.
+
 ### Test a one-pixel landing
 
 [Open Ledge lab](engine-guide.md#test-a-one-pixel-landing) to see how moving a platform by one pixel changes a landing.
@@ -57,6 +73,14 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 ### Inspect a saved jump
 
 [Use Motion](engine-guide.md#inspect-a-saved-jump) to check a character's position and support one tick at a time.
+
+### Repair a missed jump
+
+[Replay a failed press](engine-guide.md#repair-a-missed-jump) with one extra tick of jump grace.
+
+### Try a code change without restarting
+
+[Rebuild a trusted local movement rule](engine-guide.md#try-a-code-change-without-restarting) in a paused flight on Linux.
 
 ## Tests and benchmarks
 

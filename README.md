@@ -3,24 +3,25 @@
 <p align="center">A game engine in Blood. Rewind to a bug, try a fix and keep the original run.</p>
 
 <p align="center">
-  <a href="https://github.com/danjdewhurst/framewake/releases/download/v0.38.0/framewake.html"><strong>Play Studio (2D)</strong></a> ·
+  <a href="https://github.com/danjdewhurst/framewake/releases/download/v0.38.0/framewake.html"><strong>Download 2D replay demo</strong></a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="docs/README.md">Docs</a>
 </p>
 
 ![A drone closes in across Foundry 07 in Blood Rush, an experimental Framewake shooter](.github/blood-rush.png)
 
-*Blood Rush, an experimental 3D shooter in development. Framewake targets 2D for 1.0.*
+*Blood Rush is an experimental 3D shooter in development. Framewake targets 2D for 1.0. The API can still change.*
 
 ## Try a different jump
 
-Open the [Studio download](https://github.com/danjdewhurst/framewake/releases/download/v0.38.0/framewake.html) in a browser. It runs offline. The player presses Jump two ticks after walking off a platform. With the same inputs, one run ends in a fall and the other clears the gap.
+Open the [Studio HTML file](https://github.com/danjdewhurst/framewake/releases/download/v0.38.0/framewake.html) in a browser. It runs offline. The player presses Jump two ticks after walking off a platform. With the same inputs, one run ends in a fall and the other clears the gap.
 
 1. Turn on **Ghost** and choose **Left platform**. The two players are still in the same place.
 2. Choose **Jump pressed**. The trial allows a jump for a few extra ticks after leaving the edge.
-3. Set **Jump grace** to `0` in **Trial**. Both players fall. Undo the change to see the successful jump again.
+3. Choose **Position Y differs**. The trial player rises while the original falls.
+4. In **Trial**, set **Jump grace** to `0` and press Enter. The two players now fall together. Choose **Undo** to see them separate again.
 
-The recording lets you test the rule without having to repeat the timing by hand. You can also **Take control** at the missed jump and try a different input. **Discard** returns to the recording.
+The recording lets you test the rule without having to repeat the timing by hand. To try a different input, choose **Jump pressed** again and **Take control**. **Discard** returns to the recording.
 
 ## Build with Framewake
 
