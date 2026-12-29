@@ -30,8 +30,9 @@ usage_error() {
 for flag in --help -h; do
     SDL_VIDEODRIVER=missing play "$flag"
     grep -q '^usage: windpost-player ' "$tmp/out"
-    grep -q -- '--route FILE' "$tmp/out"
+    grep -q '^Use --route FILE ' "$tmp/out"
     grep -q -- '--save-route' "$tmp/out"
+    tail -n 1 "$tmp/out" | grep -Fxq 'Redirect binary output and recordings to separate new files.'
     test ! -s "$tmp/err"
 done
 play --smoke
