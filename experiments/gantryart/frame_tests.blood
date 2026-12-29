@@ -17,6 +17,32 @@ priv fn sample() -> [i32; 207] {
     tiles
 }
 
+test "narrow tiles can omit inset decoration without losing the frame" {
+    let state = [0i32;24]
+    let tiles = [0i32;207]
+    let out = Vec.filled(WORDS,0.0f32)
+    let camera = [0.28f32,0.4,7.5,1.6]
+    state[6] = -10800
+    state[7] = 21600
+    state[8] = 61200
+    state[9] = 10800
+    let empty = art_frame(state,tiles,camera,mut out)
+    assert empty > 0
+    tiles[0] = 1
+    tiles[4] = -18000
+    for kind in [0i32,1,3] {
+        tiles[1] = kind
+        for extent in [1i32,9360,57600,108000,111600] {
+            for narrow_x in [false,true] {
+                tiles[6] = if narrow_x { extent } else { 144000 }
+                tiles[8] = if narrow_x { 144000 } else { extent }
+                let count = art_frame(state,tiles,camera,mut out)
+                assert count > empty
+            }
+        }
+    }
+}
+
 test "reject short slices and invalid projection before writing a frame" {
     let state = [0i32;24]
     let tiles = sample()

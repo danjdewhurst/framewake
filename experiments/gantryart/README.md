@@ -62,6 +62,13 @@ testing, including for the normal and velocity arrows. Collecting a cell
 hides its mesh and glow. Its trigger remains visible in the inspector
 until a scene edit removes it.
 
+Use positive extents for decks and vents. The drawing keeps the surface
+when its supports or inset strips would have zero or negative width.
+Here the deck is 3 m wide and the 26 cm vent behind the courier emits a
+single plume. These decorations have no effect on collision.
+
+![Three-metre deck with a narrow striped vent behind the courier](narrow.png)
+
 Use four floats for yaw, pitch, distance and width divided by height.
 Start with `[0.28, 0.40, 7.5, aspect]`. Angles are radians. Zero yaw looks
 along +X. Positive yaw moves the eye toward +Z. Positive pitch looks down.

@@ -21,8 +21,14 @@ priv fn deck(mut p: geometry3d.Writer, mut out: [f32], top: camera3d.Vec3, size:
     p.mat = 0
     let rail = if lift { YELLOW } else { JADE }
     p.block(mut out,v(0.0,-0.093,0.0),v(size.x,0.18,size.z),rail)
+    // The walking surface can be narrower than any of the decorative
+    // layers below it. Stop at the last inset with positive dimensions.
+    let width = std.num.min(size.x,size.z)
+    if width <= 0.12 { return }
     p.block(mut out,v(0.0,-0.34,0.0),v(size.x-0.12,0.32,size.z-0.12),ENAMEL)
+    if width <= 0.56 { return }
     p.block(mut out,v(0.0,-0.65,0.0),v(size.x-0.56,0.30,size.z-0.56),STEEL)
+    if width <= 1.6 { return }
     p.block(mut out,v(0.0,-1.32,0.0),v(size.x-1.6,1.1,size.z-1.6),ENAMEL)
     if lift {
         p.block(mut out,v(0.0,-13.0,0.0),v(1.35,23.0,1.35),0x9fc3c6)
@@ -31,7 +37,7 @@ priv fn deck(mut p: geometry3d.Writer, mut out: [f32], top: camera3d.Vec3, size:
         p.block(mut out,v(0.0,base-19.0,0.0),v(2.4,29.0,2.4),YELLOW)
         p.block(mut out,v(0.0,base-4.68,0.0),v(2.52,0.47,2.52),STEEL)
         p.block(mut out,v(0.0,base-5.24,0.0),v(2.52,0.22,2.52),IVORY)
-    } else {
+    } else if width > 3.1 {
         p.mat = 4
         p.block(mut out,v(0.0,-15.0,0.0),v(size.x-3.1,27.0,size.z-3.1),STEEL)
     }
@@ -109,11 +115,16 @@ pub fn vent(mut p: geometry3d.Writer, mut out: [f32], centre: camera3d.Vec3, siz
     p.mat = 6
     p.block(mut out,v(0.0,0.115,0.0),v(size.x,0.23,size.z),0xff4124)
     p.mat = 2
-    p.block(mut out,v(0.0,0.245,0.0),v(size.x-0.26,0.04,size.z-0.26),0xff470e)
+    if size.x > 0.26 && size.z > 0.26 {
+        p.block(mut out,v(0.0,0.245,0.0),v(size.x-0.26,0.04,size.z-0.26),0xff470e)
+    }
     for i in 0i32..7 {
+        if size.x <= 0.45 && i != 3 { continue }
         let x = (i-3).to_f64()*(size.x-0.45)/6.0
         p.mat = 0
-        p.block(mut out,v(x,0.28,0.0),v(0.12,0.065,size.z-0.24),INK)
+        if size.x >= 0.12 && size.z > 0.24 {
+            p.block(mut out,v(x,0.28,0.0),v(0.12,0.065,size.z-0.24),INK)
+        }
         let phase = time*2.4+i.to_f64()*0.39
         let h = phase-phase.floor()
         p.mat = 2
