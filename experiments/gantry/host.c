@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "deck_form.h"
+#include "pair.h"
 #include "hud.h"
 #include <time.h>
 #include <fcntl.h>
@@ -23,12 +24,14 @@ static int width,height;
 static SceneGL scene;
 static float camera[4], frame[655392];
 static int playing, live, inspect, jumps, drag;
-enum { STARTUP=1, OPENING, RETRYING, HOLDING, MOVING_JUMP, MOVING_DECK };
+enum { STARTUP=1, OPENING, COMPARING, RETRYING, HOLDING, MOVING_JUMP, MOVING_DECK };
 static DeckForm form;
+static Pair pair;
 static int building, completed;
 static uint8_t held[230];
 static uint64_t last, debt;
 static const char *save_path, *open_path, *notice;
+static const char *compare_path, *save_source_path;
 static uint64_t expires;
 
 static int drawable(void) {
@@ -55,7 +58,7 @@ static int prepare(void) {
 }
 
 static uint32_t jump_targets(void) {
-    if (!inspect || playing || live || building || v[61] || !(v[31]&16)) return 0;
+    if (pair.active || !inspect || playing || live || building || v[61] || !(v[31]&16)) return 0;
     return yard_jump_targets(yard);
 }
 
@@ -74,17 +77,19 @@ static int draw(int count) {
     const char *job=!building?NULL:building==HOLDING?"HOLDING DECK":
                     building==MOVING_JUMP?"MOVING PRESS":
                     building==MOVING_DECK?"MOVING DECK":
+                    building==COMPARING?"COMPARING RECORDINGS":
                     building==RETRYING?"TRYING RULE":"OPENING SCENE";
     int can_hold=inspect && !playing && !building && !v[27] && yard_moving_support(yard);
     uint32_t hold[2], moved[2];
-    int held_trial=v[27] && v[62] && yard_trial_hold(yard,hold,2);
-    int moved_trial=v[27] && yard_trial_jump(yard,moved,2);
+    int edit_trial=v[27] && !pair.active;
+    int held_trial=edit_trial && v[62] && yard_trial_hold(yard,hold,2);
+    int moved_trial=edit_trial && yard_trial_jump(yard,moved,2);
     int32_t shift[5];
-    int shifted=v[27] && yard_trial_deck(yard,shift,5);
+    int shifted=edit_trial && yard_trial_deck(yard,shift,5);
     int can_move=inspect && !playing && !live && !building && !v[27] && yard_fixed_decks(yard);
     return hud(width,height,v,playing,live,inspect,notice,job,completed,can_hold,
                held_trial?hold:NULL,jump_targets(),moved_trial?moved:NULL,
-               can_move,&form,shifted?shift:NULL);
+               can_move,&form,shifted?shift:NULL,pair.active?&pair:NULL);
 }
 
 static void tell(const char *message) {
@@ -94,7 +99,7 @@ static void tell(const char *message) {
 
 // Read through EOF, including one extra byte to reject oversized tapes.
 // Restrict the dialog-free path to ordinary files. Never truncate a save.
-static int load(const char *path) {
+static int read_recording(const char *path, int compare) {
     if (!path || !*path) return 0;
     uint8_t bytes[MAX_FILE+1];
     int fd=open(path,O_RDONLY|O_NONBLOCK|O_NOFOLLOW);
@@ -105,22 +110,39 @@ static int load(const char *path) {
     if (!in) { close(fd); return 0; }
     size_t n=fread(bytes,1,sizeof bytes,in);
     int ok=n<=MAX_FILE && !ferror(in) && feof(in);
-    return !fclose(in) && ok ? yard_prepare(yard,bytes,n) : 0;
+    if (fclose(in) || !ok) return 0;
+    return compare ? yard_compare(yard,bytes,n) : yard_prepare(yard,bytes,n);
+}
+
+static int load(const char *path) {
+    return read_recording(path,0);
 }
 
 static const char *destination(void) {
     return save_path ? save_path : v[62] ? "gantry.gscn" : "gantry.gtry";
 }
 
-static int save(const char *path) {
-    if (!path || !*path) return 0;
+static int save_recording(const char *path, int original) {
     uint8_t bytes[MAX_FILE];
-    int n=yard_save(yard,0,bytes,sizeof bytes);
-    if (n<=0 || n>MAX_FILE) return 0;
+    int n=yard_save(yard,original,bytes,sizeof bytes);
+    if (n<4 || n>MAX_FILE) return 0;
+    // Both comparison formats use scene playback. Only the saved magic
+    // identifies the format, independently for each side.
+    if (!path) {
+        int scene_file=!memcmp(bytes,"GSCN",4);
+        if (!scene_file && memcmp(bytes,"GTRY",4)) return 0;
+        if (original) path=scene_file?"gantry-source.gscn":"gantry-source.gtry";
+        else path=scene_file?"gantry.gscn":"gantry.gtry";
+    }
+    if (!*path) return 0;
     int fd=open(path,O_WRONLY|O_CREAT|O_EXCL,0600);
     if (fd<0) return 0;
     int ok=write(fd,bytes,n)==n && !fsync(fd);
     return !close(fd) && ok;
+}
+
+static int save(const char *path) {
+    return path && save_recording(path,0);
 }
 
 static int view(void) {
@@ -138,7 +160,8 @@ static int replacement(int kind, int status) {
             fprintf(stderr,"Unable to open recording: %s\n",open_path);
             return 0;
         }
-        tell(kind==OPENING?"OPEN FAILED / RUN UNCHANGED":
+        tell(kind==COMPARING?"COMPARE FAILED / RUN UNCHANGED":
+             kind==OPENING?"OPEN FAILED / RUN UNCHANGED":
              kind==MOVING_DECK?"DECK REFUSED / RUN UNCHANGED":
              kind==MOVING_JUMP?"MOVE FAILED / RUN UNCHANGED":
              kind==HOLDING?"HOLD FAILED / RUN UNCHANGED":"RETRY FAILED / RUN UNCHANGED");
@@ -150,8 +173,19 @@ static int replacement(int kind, int status) {
     } else {
         // Dispatch has already paid whole ticks up to this event. Preserve
         // the fractional time and queued presses until the load commits.
+        if (kind==COMPARING) {
+            if (!read_pair(yard,&pair)) return 0;
+            pair.source_live=live;
+            pair.source_jumps=jumps;
+            pair.source_debt=debt;
+            inspect=1;
+        }
         live=jumps=debt=0;
         if (!view()) return 0;
+        // GTRY can publish immediately. A GSCN source must finish its
+        // own pump before we even read the second recording.
+        if (kind==STARTUP && compare_path)
+            return replacement(COMPARING,read_recording(compare_path,1));
     }
     notice=NULL;
     if (status==1 && kind==OPENING) tell("OPENED RECORDING");
@@ -164,18 +198,27 @@ static int manual_tail(void) {
 }
 
 static int change(int op, int value) {
-    if (value<0 || !yard_command(yard,op,value)) {
+    if (value<0 || (op==SEEK && value>v[24]) || !yard_command(yard,op,value)) {
         tell("UNAVAILABLE AT THIS TICK");
         return 1;
     }
     jumps=debt=0;
     live=playing=op==CONTROL || op==NEW_RUN;
+    if (op==DISCARD && pair.active) {
+        // Do not let motion from B's unfinished scrub seek the restored A.
+        drag=0;
+        pair.active=0;
+        live=pair.source_live;
+        jumps=pair.source_jumps;
+        debt=pair.source_debt;
+    }
     notice=NULL;
     return view();
 }
 
 static void play_hint(void) {
-    if (v[61] && !v[60] && v[24]<LIMIT) tell("END THEN P TO RESUME");
+    if (pair.active) tell("BACKSPACE TO RETURN TO A");
+    else if (v[61] && !v[60] && v[24]<LIMIT) tell("END THEN P TO RESUME");
     else if (v[27]) tell("KEEP OR DISCARD TRIAL FIRST");
     else tell("R NEW RUN OR C TAKE CONTROL");
 }
@@ -212,7 +255,34 @@ static int key(int k) {
     uint32_t moved[2];
     int timing=k==KEY_Q || k==KEY_E;
     int rule=k==LBRACKET || k==RBRACKET;
-    if (v[27] && (k==C || k==R || k==G || k==H || k==M || k==F9 ||
+    int replace=k==C || k==R || k==G || k==H || k==M || k==F9;
+    if (pair.active) {
+        if ((k>=KEY_1 && k<=KEY_4) || k==F) {
+            inspect=1;
+            pair.selected=k==F?1:k-KEY_1;
+            int at=pair_boundary(&pair,pair.selected);
+            if (at>=0) return change(SEEK,at);
+            notice=NULL;
+            return 1;
+        }
+        if (k==F5 || k==F6) {
+            if (!save_recording(k==F6?save_source_path:save_path,k==F6))
+                tell("SAVE FAILED / USE A NEW PATH");
+            else tell(k==F6?"SAVED A ORIGINAL":"SAVED B VISIBLE");
+            return 1;
+        }
+        if (replace || timing || rule || k==K || k==F10) {
+            tell("READ ONLY / BACKSPACE TO EXIT");
+            return 1;
+        }
+    }
+    if (k==F10 && compare_path) {
+        if (v[27]) tell("KEEP OR DISCARD TRIAL FIRST");
+        else if (playing) tell("PAUSE TO COMPARE");
+        else return replacement(COMPARING,read_recording(compare_path,1));
+        return 1;
+    }
+    if (v[27] && (replace ||
         ((timing || rule) && (v[61] || yard_trial_jump(yard,moved,2))))) {
         tell("KEEP OR DISCARD TRIAL FIRST");
         return 1;
@@ -228,8 +298,8 @@ static int key(int k) {
     case RIGHT: return change(SEEK,v[0]<v[24]?v[0]+1:v[24]);
     case HOME: return change(SEEK,0);
     case END: return change(SEEK,v[24]);
-    case L: return change(SEEK,v[27]?v[52]:v[30]);
-    case J: return change(SEEK,v[27]?v[51]:v[29]);
+    case L: return change(SEEK,v[27] && !pair.active?v[52]:v[30]);
+    case J: return change(SEEK,v[27] && !pair.active?v[51]:v[29]);
     case F:
         if (v[28]>v[24]) tell("DIFFERENCE PAST TRIAL END");
         else return change(SEEK,v[28]);
@@ -684,6 +754,7 @@ static int file_test(const char *export_path, const char *import_path) {
 }
 
 #include "scene_probe.h"
+#include "pair_probe.h"
 
 static double cpu_ms(void) {
     struct timespec ts;
@@ -803,18 +874,26 @@ int main(int argc, char **argv) {
 #endif
     int test=argc>=2 && !strcmp(argv[1],"--test");
     int scene_test=argc>=2 && !strcmp(argv[1],"--test-scene");
+    int pair_test=argc>=2 && !strcmp(argv[1],"--test-pair");
     int bench=argc==2 && !strcmp(argv[1],"--bench");
-    const char *prefix=NULL;
-    int interactive=!test && !scene_test && !bench && !displaying;
+    const char *prefix=NULL, *reject=NULL;
+    int interactive=!test && !scene_test && !pair_test && !bench && !displaying;
     int i=interactive?1:2;
-    if ((test || scene_test) && i<argc && strncmp(argv[i],"--",2)) prefix=argv[i++];
+    if ((test || scene_test || pair_test) && i<argc && strncmp(argv[i],"--",2)) prefix=argv[i++];
     for (;i<argc;i+=2) {
         if (i+1<argc && !strcmp(argv[i],"--open")) open_path=argv[i+1];
         else if (i+1<argc && !strcmp(argv[i],"--save")) save_path=argv[i+1];
-        else {
-            fprintf(stderr,"usage: gantry [--test [PREFIX]] [--open PATH] [--save PATH] | --bench\n       gantry --test-scene [PREFIX] --open PATH --save PATH\n");
-            return 2;
-        }
+        else if ((interactive || pair_test) && i+1<argc && !strcmp(argv[i],"--compare")) compare_path=argv[i+1];
+        else if ((interactive || pair_test) && i+1<argc && !strcmp(argv[i],"--save-source")) save_source_path=argv[i+1];
+        else if (pair_test && i+1<argc && !strcmp(argv[i],"--reject")) reject=argv[i+1];
+        else break;
+    }
+    if (i<argc || (compare_path && !open_path) || ((pair_test || save_source_path) && !compare_path)) {
+        fprintf(stderr,"usage: gantry [--open PATH [--compare PATH [--save-source PATH]]] [--save PATH]\n"
+                       "       gantry --test [PREFIX] [--open PATH] [--save PATH] | --bench\n"
+                       "       gantry --test-scene [PREFIX] --open PATH --save PATH\n"
+                       "       gantry --test-pair [PREFIX] --open PATH --compare PATH [--save PATH] [--save-source PATH] [--reject PATH]\n");
+        return 2;
     }
     void *context=NULL;
     int ok=0;
@@ -839,6 +918,7 @@ int main(int argc, char **argv) {
     if (setup() && (interactive || drawable())) {
         if (test) ok=probe(prefix) && file_test(save_path,open_path);
         else if (scene_test) ok=scene_probe(prefix);
+        else if (pair_test) ok=pair_probe(prefix,reject);
         else if (bench) ok=benchmark();
 #ifdef GANTRY_DISPLAY_PROBE
         else if (displaying) ok=display_probe(context);

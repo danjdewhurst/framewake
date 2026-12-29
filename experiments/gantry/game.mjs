@@ -295,6 +295,11 @@ export async function startGantry(data) {
             wasSample = sample
         }
         if (op===Op.discard) {
+            // Touch input can keep dragging a range even after disabling it.
+            // Detach that gesture before the restored recording takes over.
+            const slider = $("seek"), focused = document.activeElement === slider
+            slider.replaceWith(slider.cloneNode())
+            if (focused) $("seek").focus({preventScroll:true})
             if (paired) {
                 clock = originalClock
                 showComparison(null)
@@ -406,8 +411,8 @@ export async function startGantry(data) {
     $("action").onclick = e => v[2]===1 && v[29]>=0 ? moveTo(v[29]) : toggle(e)
     $("prev").onclick = () => seek(v[0]-1)
     $("next").onclick = () => seek(v[0]+1)
-    $("seek").oninput = event => seek(event.target.valueAsNumber)
-    $("seek").onpointerdown = pause
+    $("rail").addEventListener("input", event => seek(event.target.valueAsNumber), true)
+    $("rail").onpointerdown = pause
     $("last").onclick = () => moveTo(eventAt(30))
     $("jump").onclick = () => moveTo(eventAt(29))
     $("first").onclick = e => {
