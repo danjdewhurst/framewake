@@ -115,6 +115,22 @@ def exercise(root, originals):
     def regenerate(name, *args):
         require(cli(*args) == originals[name], f"Cannot reproduce {name}")
 
+    def check_capture(name, end):
+        capture = Path(name).stem + ".gobs"
+        regenerate(capture, "--observe", name)
+        scene = originals[name]
+        if name.endswith(".gtry"):
+            # Keep even unused controls. GSCN adds a zero edit count before them.
+            body = b"GSCN" + scene[4:24] + bytes(4) + scene[24:-4]
+            scene = body + zlib.crc32(body).to_bytes(4, "little")
+        require(cli("--replay-observations", capture) == scene, f"Wrong recovered scene: {capture}")
+        trace = cli("--trace", name, "0", str(end))
+        rows = csv.DictReader(io.StringIO(trace.decode("ascii")), delimiter="\t")
+        require([r["boundary"] for r in rows] == [str(i) for i in range(end + 1)],
+                f"Incomplete trace: {name}")
+        require(cli("--trace-observations", capture, "0", str(end)) == trace,
+                f"Wrong recorded trace: {capture}")
+
     require(b"Original: grace=3 fell at boundary 91," in cli(), "Unexpected default run")
     regenerate("fall.gtry", "--record", "3")
     regenerate("held.gscn", "--record-scene", "12", "3")
@@ -164,7 +180,7 @@ def exercise(root, originals):
 
     for failed, retry, end in (("fall.gtry", "win.gtry", 91), ("held.gscn", "delivered.gscn", 92)):
         for name, boundary in ((failed, end), (retry, 1286)):
-            regenerate(Path(name).stem + ".gobs", "--observe", name)
+            check_capture(name, boundary)
             outcome = "grace=3 fell" if name == failed else "grace=4 powered the exit"
             mask = 0 if name == failed else 31
             final = f"Final: {outcome} at boundary {boundary}, cell mask={mask}, controls=1286"
@@ -187,7 +203,7 @@ def exercise(root, originals):
         require(int.from_bytes(scene[16:20], "little") == end and scene[28:28 + end] == inputs,
                 f"Wrong controls: {name}")
         capture = Path(name).stem + ".gobs"
-        regenerate(capture, "--observe", name)
+        check_capture(name, end)
         require(originals[capture][16:16 + len(scene)] == scene, f"Wrong embedded scene: {capture}")
         compare(name, name, end, 3)
     shift = (
@@ -240,7 +256,7 @@ def exercise(root, originals):
 
     exercise_deck(root, originals, cli)
     for name, end in (("original.gscn", 180), ("trial.gscn", 98)):
-        regenerate(Path(name).stem + ".gobs", "--observe", name)
+        check_capture(name, end)
         compare(name, name, end, 3)
 
     for source, moved, old, new, end, finish in (
@@ -259,7 +275,7 @@ def exercise(root, originals):
         require(originals[moved] == expected, f"Wrong press edit: {moved}")
         regenerate(moved, "--move-jump", source, str(old), str(new))
         regenerate(source, "--move-jump", moved, str(new), str(old))
-        regenerate(Path(moved).stem + ".gobs", "--observe", moved)
+        check_capture(moved, finish)
         compare(moved, moved, finish, 3)
         first = min(old, new) + 1
         changes = f"differences={end - first + 1}, first={first}, last={end}."
@@ -290,6 +306,20 @@ def exercise(root, originals):
             "Expected continuous support on the raised deck")
 
     exercise_study(root, originals, cli)
+    jump = cli("--inspect-observations", "held.gobs", "37").splitlines()
+    require(b"Boundary 37 of 92, controls=1286." in jump and b"Input 36: controls=17" in jump
+            and b"Trace before.grace=0" in jump and b"Trace input.jump=1" in jump
+            and b"Courier pending=3" in jump and b"Collider 1 delta.y=0" in jump,
+            "Unexpected recorded lift jump")
+    cli("--inspect-observations", "held.gobs", "93", reject=True)
+    cli("--trace-observations", "held.gobs", "0", "93", reject=True)
+
+    # Truncate the final delta and refresh the CRC. Even spawn must be rejected.
+    body = originals["held.gobs"][:-5]
+    (root / "late.gobs").write_bytes(body + zlib.crc32(body).to_bytes(4, "little"))
+    cli("--replay-observations", "late.gobs", reject=True)
+    cli("--inspect-observations", "late.gobs", "0", reject=True)
+    cli("--trace-observations", "late.gobs", "0", "0", reject=True)
     (root / "bad.gobs").write_bytes(originals["held.gobs"][:-1])
     for command in ("--compare-observations", "--explain-observations"):
         cli(command, "bad.gobs", "held.gscn", reject=True)
