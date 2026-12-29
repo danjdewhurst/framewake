@@ -17,6 +17,75 @@ priv fn sample() -> [i32; 207] {
     tiles
 }
 
+test "narrow tiles can omit inset decoration without losing the frame" {
+    let state = [0i32;24]
+    let tiles = [0i32;207]
+    let out = Vec.filled(WORDS,0.0f32)
+    let camera = [0.28f32,0.4,7.5,1.6]
+    state[6] = -10800
+    state[7] = 21600
+    state[8] = 61200
+    state[9] = 10800
+    let empty = art_frame(state,tiles,camera,mut out)
+    assert empty > 0
+    tiles[0] = 1
+    tiles[4] = -18000
+    for kind in [0i32,1,3] {
+        tiles[1] = kind
+        for extent in [1i32,9360,57600,108000,111600] {
+            for narrow_x in [false,true] {
+                tiles[6] = if narrow_x { extent } else { 144000 }
+                tiles[8] = if narrow_x { 144000 } else { extent }
+                let count = art_frame(state,tiles,camera,mut out)
+                assert count > empty
+            }
+        }
+    }
+}
+
+test "translation cannot change which insets fit at an exact width" {
+    let state = [0i32;24]
+    let tiles = [0i32;207]
+    let out = Vec.filled(WORDS,0.0f32)
+    let camera = [0.28f32,0.4,7.5,1.6]
+    tiles[0] = 1
+    tiles[4] = -18000
+    tiles[8] = 144000
+    for vent in [true,false] {
+        tiles[1] = if vent { 3 } else { 1 }
+        let extent = if vent { 16200i32 } else { 57600i32 }
+        let start = if vent { 1i32 } else { 14403i32 }
+        tiles[3] = start
+        tiles[6] = start+extent
+        let first = art_frame(state,tiles,camera,mut out)
+        tiles[3] += 1
+        tiles[6] += 1
+        let next = art_frame(state,tiles,camera,mut out)
+        assert first > 0 && first == next
+    }
+}
+
+test "an inset appears only above its exact grid width" {
+    let state = [0i32;24]
+    let tiles = [0i32;207]
+    let out = Vec.filled(WORDS,0.0f32)
+    let camera = [0.28f32,0.4,7.5,1.6]
+    tiles[0] = 1
+    tiles[4] = -18000
+    tiles[6] = 144000
+    for vent in [false,true] {
+        tiles[1] = if vent { 3 } else { 0 }
+        let cutoff = if vent { 8640i32 } else { 4320i32 }
+        tiles[8] = cutoff-1
+        let below = art_frame(state,tiles,camera,mut out)
+        tiles[8] = cutoff
+        let equal = art_frame(state,tiles,camera,mut out)
+        tiles[8] = cutoff+1
+        let above = art_frame(state,tiles,camera,mut out)
+        assert below > 0 && below == equal && above > equal
+    }
+}
+
 test "reject short slices and invalid projection before writing a frame" {
     let state = [0i32;24]
     let tiles = sample()
@@ -229,9 +298,9 @@ test "closed boxes retain every facing surface on both sides of the origin" {
         let eye = v(37.0,13.0,-40.0)
         let relative = v(7.0,-6.0,2.0).mul(side)
         let centre = eye.add(relative)
-        let p = Pen { base: centre, axis: x.unit(), eye, forward: relative.unit() }
+        let .Some(p) = geometry3d.Writer.new(out,32,eye,relative,NEAR) else { assert false }
         p.solid(mut out,centre,x,y,z,0xffffff)
-        assert p.at == 32+3*60
+        assert p.count() is .Some(18)
         for i in 0u64..3 {
             let k = 32+i*60
             let normal = v(out[k+3].to_f64(),out[k+4].to_f64(),out[k+5].to_f64())
@@ -250,11 +319,11 @@ test "the near plane can reveal the inside of a box" {
     let x = v(1.0,0.0,0.0)
     let y = v(0.0,1.0,0.0)
     let z = v(0.0,0.0,1.0)
-    let p = Pen { base: eye, axis: x, eye, forward: x }
+    let .Some(p) = geometry3d.Writer.new(out,32,eye,x,NEAR) else { assert false }
     p.solid(mut out,v(-0.5,0.0,0.0),x,y,z,0xffffff)
-    assert p.at == 32
+    assert p.count() is .Some(0)
     p.solid(mut out,v(0.55,0.15,0.15),x,y,z,0xffffff)
-    assert p.at == 392
+    assert p.count() is .Some(36)
 }
 
 test "a moved static deck keeps its top and collision outline together in a dense frame" {

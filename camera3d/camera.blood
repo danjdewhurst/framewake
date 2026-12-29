@@ -5,14 +5,26 @@ pub struct Vec3 { x: f64, y: f64, z: f64 }
 
 pub fn vec(x: f64, y: f64, z: f64) -> Vec3 { Vec3 { x, y, z } }
 
-priv fn Vec3.finite(v: Vec3) -> bool {
+pub fn Vec3.finite(v: Vec3) -> bool {
     v.x.is_finite() && v.y.is_finite() && v.z.is_finite()
 }
-priv fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { vec(a.x+b.x, a.y+b.y, a.z+b.z) }
-priv fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { vec(a.x-b.x, a.y-b.y, a.z-b.z) }
-priv fn Vec3.mul(a: Vec3, k: f64) -> Vec3 { vec(a.x*k, a.y*k, a.z*k) }
-priv fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
+pub fn Vec3.add(a: Vec3, b: Vec3) -> Vec3 { vec(a.x+b.x, a.y+b.y, a.z+b.z) }
+pub fn Vec3.sub(a: Vec3, b: Vec3) -> Vec3 { vec(a.x-b.x, a.y-b.y, a.z-b.z) }
+pub fn Vec3.mul(a: Vec3, k: f64) -> Vec3 { vec(a.x*k, a.y*k, a.z*k) }
+pub fn Vec3.dot(a: Vec3, b: Vec3) -> f64 { a.x*b.x+a.y*b.y+a.z*b.z }
+pub fn Vec3.cross(a: Vec3, b: Vec3) -> Vec3 {
     vec(a.y*b.z-a.z*b.y, a.z*b.x-a.x*b.z, a.x*b.y-a.y*b.x)
+}
+
+/// The zero vector stays zero. Rescale extreme finite vectors before
+/// squaring so a short beam and a distant point retain their direction.
+pub fn Vec3.unit(a: Vec3) -> Vec3 {
+    let square = a.dot(a)
+    if square >= 1.0e-300 && square.is_finite() { return a.mul(1.0/square.sqrt()) }
+    let k = std.num.max(a.x.abs(),std.num.max(a.y.abs(),a.z.abs()))
+    if k == 0.0 { return a }
+    let relative = vec(a.x/k,a.y/k,a.z/k)
+    relative.mul(1.0/relative.dot(relative).sqrt())
 }
 
 /// Radians in a Y-up world. At zero angles the camera looks along +X

@@ -29,13 +29,13 @@ mkdir -p "$HOME/.cache"
 work=$(mktemp -d "$HOME/.cache/deckview.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 bin="$work/bin"
-for package in ../../camera3d ../assets3d ../gantryart ../deckview; do
+for package in ../../camera3d ../../geometry3d ../assets3d ../gantryart ../deckview; do
     mkdir "$work/${package##*/}"
     cp "$package/"*.blood "$work/${package##*/}/"
 done
 # The standalone asset package inherits the workspace pin.
 sed -i '/^    toolchain: "0.0.25"$/d' "$work/assets3d/package.blood"
-echo 'Workspace { toolchain: "0.0.25", members: ["camera3d", "assets3d", "gantryart", "deckview"] }' > "$work/workspace.blood"
+echo 'Workspace { toolchain: "0.0.25", members: ["camera3d", "geometry3d", "assets3d", "gantryart", "deckview"] }' > "$work/workspace.blood"
 bash ../assets3d/stage.sh "$bin"
 cd "$work/deckview"
 if [[ $mode == --check ]]; then

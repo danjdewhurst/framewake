@@ -4,12 +4,12 @@ namespace deckview
 pub const WORDS: u64 = 32+256*3*10
 priv const FIRST: u64 = 1035
 
-priv fn vector(p: [f64; 3]) -> gantryart.V {
-    gantryart.v(p[0],p[1],p[2])
+priv fn vector(p: [f64; 3]) -> camera3d.Vec3 {
+    camera3d.vec(p[0],p[1],p[2])
 }
 
 @derive(Copy)
-priv struct Fit { centre: gantryart.V, scale: f64, half: gantryart.V }
+priv struct Fit { centre: camera3d.Vec3, scale: f64, half: camera3d.Vec3 }
 
 // Fit the referenced positions, not unused vertices or the collision box.
 // Work in f64 until the whole deck is centred, even for sub-grid triangles.
@@ -35,7 +35,7 @@ priv fn bounds(p: [i32]) -> Fit {
     Fit { centre: vector(high).add(vector(low)).mul(0.5), scale, half: span.mul(scale*0.5) }
 }
 
-priv fn camera_data(mut out: [f32], camera: [f32]) -> Option<gantryart.V> {
+priv fn camera_data(mut out: [f32], camera: [f32]) -> Option<camera3d.Vec3> {
     let aspect = camera[3].to_f64()
     let scale = std.num.min(2.0,1.68*aspect)
     // The unit sphere projects to radius focal/sqrt(distance²-1).
@@ -45,7 +45,7 @@ priv fn camera_data(mut out: [f32], camera: [f32]) -> Option<gantryart.V> {
         yaw: camera[0].to_f64(), pitch: camera[1].to_f64(), aspect,
         distance: (1.0+focal*focal).sqrt(), scale: scale*camera[2].to_f64()
     }
-    view.write(mut out,gantryart.v(0.0,0.0,0.0),0.0,0)
+    view.write(mut out,camera3d.vec(0.0,0.0,0.0),0.0,0)
 }
 
 @export("deck_frame")
@@ -70,7 +70,7 @@ pub fn frame(p: [i32], camera: [f32], mut out: [f32]) -> i32 {
 /// Validate the entire pack and capacity before writing. Return the number of
 /// vertices added, or zero with the output unchanged.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
-pub fn append_world(p: [i32], offset: gantryart.V, eye: gantryart.V, at: u64, mut out: [f32]) -> i32 {
+pub fn append_world(p: [i32], offset: camera3d.Vec3, eye: camera3d.Vec3, at: u64, mut out: [f32]) -> i32 {
     if at < 32 || at > out.len() || (at-32)%30 != 0 || assets3d.validate(p) != 0 { return 0 }
     // Subtract in f64 before introducing local detail. FWA1 coordinates are
     // bounded to 1568 metres per axis, well below one ulp at the f32 limit.
@@ -84,11 +84,11 @@ pub fn append_world(p: [i32], offset: gantryart.V, eye: gantryart.V, at: u64, mu
         count += p[mesh+1].to_u64()
     }
     if count > (out.len()-at)/10 { return 0 }
-    emit(p,gantryart.v(0.0,0.0,0.0),1.0,relative,at,mut out)
+    emit(p,camera3d.vec(0.0,0.0,0.0),1.0,relative,at,mut out)
 }
 
 // Both callers validate FWA1 and reserve the entire expanded stream first.
-priv fn emit(p: [i32], centre: gantryart.V, scale: f64, eye: gantryart.V, start: u64, mut out: [f32]) -> i32 {
+priv fn emit(p: [i32], centre: camera3d.Vec3, scale: f64, eye: camera3d.Vec3, start: u64, mut out: [f32]) -> i32 {
     let cursor = start
     for j in 0u64..p[9].to_u64() {
         let at = FIRST+14*j
@@ -96,16 +96,16 @@ priv fn emit(p: [i32], centre: gantryart.V, scale: f64, eye: gantryart.V, start:
         let mesh = p[at+1].to_u64()
         let indices = mesh+4+8*p[mesh].to_u64()
         let rgb = p[mesh+2]
-        let tint = gantryart.v((rgb%256).to_f64(),(rgb/256%256).to_f64(),(rgb/65536).to_f64()).mul(1.0/255.0)
+        let tint = camera3d.vec((rgb%256).to_f64(),(rgb/256%256).to_f64(),(rgb/65536).to_f64()).mul(1.0/255.0)
         let material = if p[mesh+3] == 1 { 10i32 } else { 0i32 }
         for index in p[indices..indices+p[mesh+1].to_u64()] {
             let local = p[mesh+4+8*index.to_u64()..]
             let point = vector(assets3d.position(m,local)).sub(centre).mul(scale)
             let normal = vector(assets3d.normal(m,local))
             let colour = if material == 10 {
-                gantryart.v(local[6].to_f64()/10000.0,local[7].to_f64()/10000.0,0.0)
+                camera3d.vec(local[6].to_f64()/10000.0,local[7].to_f64()/10000.0,0.0)
             } else { tint }
-            gantryart.vertex(mut out,cursor,point.sub(eye),normal,colour,material)
+            if !geometry3d.write_vertex(mut out,cursor,point.sub(eye),normal,colour,material) { return 0 }
             cursor += 10
         }
     }

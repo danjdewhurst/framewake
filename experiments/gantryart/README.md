@@ -6,17 +6,18 @@ and animation come from Blood 0.0.25. Both hosts use the same shader sources.
 
 ## Build in isolation
 
-From this directory, copy the renderer and its camera into a small workspace.
+From this directory, copy the renderer, camera and geometry packages into a small workspace.
 
 ```sh
 set -eu
 export BLOOD_OFFLINE=1 BLOOD_THREADS=2 BLOOD_JOBS=2
 export BLOOD_WASM_LD="$(command -v wasm-ld)"
 work=$(mktemp -d)
-mkdir "$work/gantryart" "$work/camera3d"
+mkdir "$work/gantryart" "$work/camera3d" "$work/geometry3d"
 cp ../../camera3d/*.blood "$work/camera3d/"
+cp ../../geometry3d/*.blood "$work/geometry3d/"
 cp *.blood "$work/gantryart/"
-echo 'Workspace { toolchain: "0.0.25", members: ["camera3d", "gantryart"] }' > "$work/workspace.blood"
+echo 'Workspace { toolchain: "0.0.25", members: ["camera3d", "geometry3d", "gantryart"] }' > "$work/workspace.blood"
 cd "$work/gantryart"
 blood check
 blood lint
@@ -60,6 +61,13 @@ are scenery. Collision diagnostics trace nearby boxes and use depth
 testing, including for the normal and velocity arrows. Collecting a cell
 hides its mesh and glow. Its trigger remains visible in the inspector
 until a scene edit removes it.
+
+Use positive extents for decks and vents. The drawing keeps the surface
+when its supports or inset strips would have zero or negative width.
+Here the deck is 3 m wide and the 26 cm vent behind the courier emits a
+single plume. These decorations have no effect on collision.
+
+![Three-metre deck with a narrow striped vent behind the courier](narrow.png)
 
 Use four floats for yaw, pitch, distance and width divided by height.
 Start with `[0.28, 0.40, 7.5, aspect]`. Angles are radians. Zero yaw looks

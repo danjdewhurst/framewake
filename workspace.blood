@@ -1,7 +1,7 @@
 Workspace {
     toolchain: "0.0.25"
     members: [
-        "engine", "controller3d", "scene3d", "stage3d", "camera3d",
+        "engine", "controller3d", "scene3d", "stage3d", "camera3d", "geometry3d",
         "example", "ledges/model", "ledges/web", "motion/web", "bench", "crossing", "draw", "sound", "assets", "tools",
         "desktop", "player", "studio", "tidewatch", "logbook", "tidewatch-web",
         "tidewatch-player", "starter/game", "starter/headless", "starter/scene",
