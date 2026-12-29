@@ -340,15 +340,15 @@ are separate files. The same pack applies to both sides of a comparison.
 
 ```sh
 ./windpost-player --assets dusk.wpap --route grace.fwpr --at 52
-./post check-assets dusk.wpap
+./framewake assets windpost check dusk.wpap
 art=$(mktemp -d) || exit 1
 ./post --assets dusk.wpap frame grace.fwpr 52 > "${art:?}/jump.png"
 ./post --assets dusk.wpap audio grace.fwpr > "${art:?}/delivery.wav"
-./post pack > "${art:?}/day.wpap"
-./post atlas dusk.wpap > "${art:?}/sheet.png"
-./post effect dusk.wpap jump > "${art:?}/leap.wav"
-./post set-atlas "$art/day.wpap" "$art/sheet.png" > "${art:?}/plum.wpap"
-./post set-effect "$art/plum.wpap" jump "$art/leap.wav" > "${art:?}/mine.wpap"
+./framewake assets windpost pack > "${art:?}/day.wpap"
+./framewake assets windpost atlas dusk.wpap > "${art:?}/sheet.png"
+./framewake assets windpost effect dusk.wpap jump > "${art:?}/leap.wav"
+./framewake assets windpost set-atlas "$art/day.wpap" "$art/sheet.png" > "${art:?}/plum.wpap"
+./framewake assets windpost set-effect "$art/plum.wpap" jump "$art/leap.wav" > "${art:?}/mine.wpap"
 ./windpost-player --assets "$art/mine.wpap" --route grace.fwpr
 ```
 
@@ -460,11 +460,22 @@ the paddle sound in `paddle.wav`. Give the wait action the paddle sound.
 Press Space in the game to hear it.
 
 ```sh
-./logbook set-effect default.twap 5 paddle.wav > trial.twap
+./framewake assets tidewatch check default.twap
+./framewake assets tidewatch set-effect default.twap 5 paddle.wav > trial.twap
 ./tidewatch-player --pack trial.twap
 ```
 
 To change a sprite, edit a copy of `tidewatch.png`. Keep its dimensions
 and use 8-bit RGB or RGBA without interlacing. Run
-`./logbook set-atlas trial.twap edited.png > new-art.twap`. You can open
+`./framewake assets tidewatch set-atlas trial.twap edited.png > new-art.twap`. You can open
 the pack in the offline browser game under **Logbook → Art & sound**.
+
+## Check an experimental 3D asset
+
+Use `./framewake assets glb check SOURCE.glb` with an export from Framewake's
+experimental static Blender profile. Give each node a stable integer
+`fw_id` and mark one independent axis-aligned box with `collision` set
+to true. The importer accepts GLB files up to 524,288 bytes.
+Run `./framewake assets glb build SOURCE.glb OUTPUT.pack` to write FWA1 to a
+separate file and print the JSON report. A successful build replaces an
+existing regular output file. Keep the original pack if you want to compare.

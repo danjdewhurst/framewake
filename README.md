@@ -168,6 +168,8 @@ blood test --engine native
 
 The executable creates projects offline without Python or Blood. Each project includes the game, tests, guide and engine packages. Building the game needs Blood 0.0.25 and Clang.
 
+In a source build, run `target/framewake assets --help` to [edit game assets offline](scaffold/README.md#edit-game-assets-offline). The same tool can extract and replace Windpost and Tidewatch sprites and sounds, or convert a static GLB from the experimental Blender profile.
+
 [Download Mote](https://github.com/danjdewhurst/framewake/releases/download/v0.35.0/mote.html) and open it offline to try the smallest project. To make your own copy, run these commands from the extracted Linux package. From a source checkout use `target/framewake` in place of `./framewake`.
 
 ```sh

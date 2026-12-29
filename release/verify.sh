@@ -391,6 +391,8 @@ JS
 
 tools/smoke.sh "$pkg/wake"
 logbook/smoke.sh "$pkg/logbook"
+python3 -IB scaffold/test_assets.py "$pkg/framewake" "$pkg/post" "$pkg/logbook"
+python3 -EB experiments/assets3d/test_importer.py --framewake "$pkg/framewake"
 cmp docs/firefly-boxes.png "$pkg/thorn.png"
 env -i PATH= "$pkg/framewake" new "$tmp/fresh project"
 env -i PATH= "$pkg/framewake" new "$tmp/fresh route" --template windpost
