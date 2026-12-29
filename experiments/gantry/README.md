@@ -10,7 +10,8 @@ This is an [isolated engine experiment](https://github.com/danjdewhurst/framewak
 It uses the [Blood controller](../controller3d/), the engine's fixed-interval
 history and a [generated scene](../gantryart/). The Linux and web players
 use the same Blood simulation, recording reader and geometry generator.
-Both players can [replay an edited course](#inspect-a-stopped-lift).
+Both players can [replay an edited course](#inspect-a-stopped-lift)
+and [take control at a chosen step](#drive-the-courier).
 In the terminal you can
 [edit a recording and find the first difference](headless/README.md#edit-a-recording-and-compare-runs)
 with the same movement rules. To compare results after changing the code,
@@ -21,7 +22,7 @@ server or rigid-body solver.
 ## Build and run
 
 To investigate a jump in a terminal, use the
-[Linux CLI preview](https://github.com/danjdewhurst/framewake/releases/tag/gantry-cli-v0.4.0)
+[Linux CLI preview](https://github.com/danjdewhurst/framewake/releases/tag/gantry-cli-v0.5.0)
 or the [headless build](headless/README.md). Both skip SDL, OpenGL
 and WebAssembly. Both can
 [move a recorded press](headless/README.md#move-a-jump-press).
@@ -173,7 +174,7 @@ The ghost ends at 92. The trial delivers all five cells at 1,286.
 The players can open, retry and save [scene recordings](SCENE.md#player-session)
 with removed bodies or stopped moving decks. Use **Esc** or the web
 **Cancel** button to abandon a long load, hold or retry. The previous run
-stays paused. **Take control** requires a scripted GTRY recording.
+stays paused. To drive a trial yourself, keep it first or open its saved file.
 Use **New run** to start on the standard course.
 
 [Web inspector](samples/scene-open.png) · [Phone](samples/scene-phone.png) ·
@@ -189,12 +190,31 @@ the stick, tap **Run** to toggle sprint and press **Jump**. Avoid the
 red vents. Find all five gold cells to power the exit.
 
 Pause with **P**, step with **← →**, drag the timeline or use **Home**
-and **End**. **I** opens the step inspector. At any playable boundary of
-the GTRY original, **C** or **Take control** copies the route up to that
-boundary. A shorter run can agree everywhere the two histories overlap.
+and **End**. **I** opens the step inspector. At a playable boundary
+before 36,000 in a GTRY or GSCN original, **C** or **Take control**
+copies the route up to that boundary and starts recording immediately.
+A shorter run can agree everywhere the two histories overlap.
 On the web, **F** then explains which boundary is missing beyond the end.
-Resume from the end of the branch to add more controls.
-Keep or discard the branch before changing grace. **G** brings back
+Resume from the end of the branch to add more controls. Keep or discard
+the branch before changing grace or moving a jump.
+
+Try the [held lift](samples/held.gscn). Select boundary 12 and take
+control. The lift stops just before your first input. Pause, step back
+to 12 and step forward to 13 to inspect the change. **Discard** returns
+to 12 on the untouched source. To try a different landing, take control
+at 35 and jump while moving forward. The ghost follows the source
+through its fall at 92. You can keep driving after it disappears.
+
+**Keep trial** makes the entire driven path the new original, even
+when rewound. It drops all scheduled edits you have yet to reach.
+For example, if you keep the scene before driving input 12, the lift
+will keep moving next time. Saving a trial writes the same path and
+edits as Keep. You can still resume the trial with its pending edits
+until you keep or discard it. The
+[terminal example](headless/README.md#drive-from-a-boundary) uses
+the same controls one byte at a time.
+
+**G** brings back
 the sample. Save first because a new run, a successful open or reloading
 the sample replaces the current original.
 
