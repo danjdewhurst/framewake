@@ -38,6 +38,10 @@ for (const name of ["original","visual","trial","beacon"]) {
         assert(read(name+".0").equals(Buffer.from(deck.frame.buffer,deck.frame.byteOffset,4*(32+10*n))))
     }
     const before = deck.frame.slice()
+    const other = read(name === "beacon" ? "original.pack" : "beacon.pack")
+    assert.throws(() => deck.open(other,() => { throw Error("GPU failure") }),/GPU failure/)
+    assert(texture.equals(deck.texture))
+    assert.deepEqual(deck.frame,before)
     for (const badPose of [null,undefined,[0,1,2],[null,0,1,1],[0,false,1,1],["0",0,1,1],
                            [0,0,NaN,1],[0,0,1,Infinity],[0,0,1,1e100],[,0,1,1]]) {
         assert.equal(deck.prepare(badPose),0)

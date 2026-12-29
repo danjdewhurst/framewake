@@ -1,11 +1,21 @@
 #!/usr/bin/env bash
 # Assemble the experiment outside the 2D Blood workspace. No downloads.
 set -euo pipefail
-if [[ $# != 1 || ( $1 != --check && $1 != --bench ) ]]; then
-    echo 'usage: bash build.sh --check | --bench' >&2
+usage() {
+    echo 'usage: bash build.sh NEW_OUTPUT_DIRECTORY | --check | --bench' >&2
     exit 2
-fi
-mode=$1
+}
+[[ $# == 1 ]] || usage
+case $1 in
+    --check|--bench) mode=$1 ;;
+    -*|'') usage ;;
+    *)
+        mode=build
+        out=$1
+        [[ $out == /* ]] || out="$(pwd -P)/$out"
+        [[ ! -e "$out" && ! -L "$out" ]] || { echo 'Output already exists' >&2; exit 2; }
+        ;;
+esac
 cd "$(dirname "$0")"
 here=$PWD
 [[ $(blood --version) == 'blood 0.0.25 '* ]]
@@ -42,7 +52,23 @@ if [[ $mode == --check ]]; then
 fi
 run blood build deckview --release --emit cdylib --emit-header "$bin/deck.h" -o "$bin/deck.so"
 run blood build deckview --release --emit cdylib --target wasm32-unknown-unknown -o "$bin/deck.wasm"
-run python3 -B "$here/verify.py" "$bin"
-if [[ $mode == --bench ]]; then
-    run python3 -B "$here/bench.py" "$bin"
+python3 -B "$here/pack.py" "$bin"
+run cc -std=c11 -O2 -Wall -Wextra -Werror -I"$bin" "$here/host.c" -L"$bin" \
+    -l:deck.so -l:libSDL2-2.0.so.0 -l:libGL.so.1 -Wl,-rpath,'$ORIGIN' -lm -o "$bin/deckview"
+if [[ $mode == build ]]; then
+    mkdir -- "$out"
+    cp "$bin"/{deckview,deck.so,deckview.html,beacon.pack,original.pack,NOTICES.txt} "$out/"
+    exit
 fi
+run python3 -E -B "$here/verify.py" "$bin"
+export SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1
+if [[ $mode == --bench ]]; then
+    run python3 -E -B "$here/bench.py" "$bin"
+    for name in original beacon; do
+        run "$bin/deckview" --bench "$bin/$name.pack"
+    done
+    script=browser_bench.py
+else
+    script=play_test.py
+fi
+timeout 560 "${queue[@]}" uv run --offline --no-project --with playwright python -E -B "$here/$script" "$bin"

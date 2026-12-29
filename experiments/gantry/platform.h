@@ -13,9 +13,10 @@ typedef union {
     struct { U type, time, id; uint8_t event; } window;
     struct { U type, time, id, which, buttons; int x, y, dx, dy; } motion;
     struct { U type, time, id, which; int x, y; U flipped; } wheel;
+    struct { U type, time; char *file; U id; } drop;
     uint8_t bytes[56];
 } Event;
-_Static_assert(sizeof(Event) == 56 && offsetof(Event,key.scan) == 16 &&
+_Static_assert(sizeof(Event) == 56 && offsetof(Event,key.scan) == 16 && offsetof(Event,drop.file) == 8 &&
                offsetof(Event,mouse.x) == 20 && offsetof(Event,motion.dx) == 28 &&
                offsetof(Event,wheel.y) == 20 && offsetof(Event,window.event) == 12, "unexpected SDL2 ABI");
 enum { SDL_VIDEO=32, OPENGL=2, RESIZABLE=32, MINIMIZED=64, HIGHDPI=8192, CENTERED=0x2fff0000,
@@ -93,6 +94,7 @@ void glViewport(int,int,int,int);
 void glClearColor(float,float,float,float);
 void glClear(U);
 void glUniformMatrix4fv(int,int,uint8_t,const float *);
+void glUniform1i(int,int);
 void glUniform4fv(int,int,const float *);
 void glUniform4f(int,float,float,float,float);
 void glReadPixels(int,int,int,int,U,U,void *);
