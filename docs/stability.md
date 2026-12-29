@@ -1,0 +1,104 @@
+# Framewake 2D release checklist
+
+**1.0 is not ready.** This is the acceptance plan for the first stable
+2D release. Use [the latest published release](https://github.com/danjdewhurst/framewake/releases/latest)
+for the current downloads. The upgrade baseline is
+[0.38.0](https://github.com/danjdewhurst/framewake/releases/tag/v0.38.0)
+at `754784abc1c0d6696b9130349e9e6884239ceee4`.
+
+## What 1.0 will support
+
+| Surface | Commitment for the 1.x series |
+| --- | --- |
+| [framewake](../engine/package.blood), [draw](../draw/package.blood), [sound](../sound/package.blood), [assets](../assets/package.blood) | Public Blood declarations, their documented behaviour and the capabilities required to use them. Build from source with the pinned compiler. |
+| [desktop](../desktop/README.md) | The public Blood host API on little-endian Linux x86-64. Keep the documented FFI and capability requirements explicit. |
+| [Game creation](../scaffold/README.md) | `framewake new DEST` defaults to Firefly. Keep the `firefly`, `minimal` and `windpost` templates and their documented native, headless and web entry points. Support `framewake assets` for Windpost and Tidewatch. |
+| [Engine files](#files-and-upgrades) | Keep reading the listed versions. Preserve the writer's format by default. Document opt-in upgrades before writing newer data. |
+
+Target Blood 0.0.25 with Clang. Target Linux x86-64 with glibc 2.34 or later
+for the downloadable tools. Opening a desktop window requires SDL2
+2.0.18 or later in the 2.x series. The supported web target is offline
+WebAssembly in stable desktop Chrome on Linux x86-64. Record the tested
+browser build. Headless operation needs no display, audio device or account.
+
+Keep existing source calls, public constants, exhaustive matches, success
+and failure semantics compatible across 1.x. Document additions and fixes.
+Keep a deprecated interface working until the next major release. Publish
+migration steps and an example before a breaking change. Record compiler
+changes and retest consumers before changing the pin. No binary ABI promise
+applies to a compiled Blood library, browser bridge or memory image.
+
+Examples are playable references. Their internal namespaces, command text,
+art, layouts and game rules can change. Historical inputs alone cannot
+prove the original game's behaviour. **All 3D work is experimental**,
+including Skyhook, the 3D packages and their viewers. Its progress does
+not count towards any gate below.
+
+## Files and upgrades
+
+| Data | Read and verify |
+| --- | --- |
+| [FWTL v1](../engine/archive.blood) | A timeline with bounded allocation and replay. Check identities, slots, clock and scheduled changes after loading and continuing. |
+| [FWTM v1 and v2](tile-archive.md) | Check origin, dimensions, cells and ledge semantics. Cover maps both with and without ledges. |
+| [FWMR v1](movement.md) | Verify the map, controls and each recorded pose with both map versions. A pose does not establish historical decision traces. |
+| [2D asset packs](../assets/pack.blood) | Check the Windpost WPAP and Tidewatch TWAP profiles, including decoded pixels and effect samples. |
+
+These are separate from game-specific documents. Keep a 0.38 example
+for each documented game import and test its advertised reader. Check
+old and current Mote settings explicitly. Missing settings stay unknown.
+Keep the original files and edited game sources on a failed upgrade.
+
+## Pass or fail
+
+Mark a row complete only with a link to reproducible evidence. Include the
+commit or archive digest, test command, environment, result and omissions.
+An unchecked row blocks 1.0. Reopen it when a relevant change invalidates
+the evidence. Rerun the suite on the exact release candidate.
+
+- [ ] **G1. Public API.** Inventory public declarations and capabilities in the five packages. Compile external consumers against 0.38 and the candidate. Check generated entry points, command exit codes, binary output and refusal of occupied paths. Account for every difference.
+- [ ] **G2. Migration.** Generate all three 2D games with the published 0.38 tool. Add a game change and a test to each. Apply the published upgrade steps to copies. Keep the changes, build and play the copies, exercise a vendor conflict and verify rollback. Load original files from the table, compare decoded data, round-trip canonical bytes and reject unsupported versions, malformed files and over-limit inputs without changing live state.
+- [ ] **G3. Determinism.** Use identical initial state and inputs. Run 30, 60 and 144 Hz display schedules and a stalled frame over equal elapsed time. Check debt and fractional time against each schedule's expected values. Drain debt without adding elapsed time. Require the exact expected tick count and final boundary. Compare state, random streams and ordered events with a headless reference at every boundary from start to finish, including after a seek. Cover serial and 2- and 4-worker movement, development and release, native and Wasm where supported. A missing tick fails even if the remaining observations agree.
+- [ ] **G4. Reversible debugging.** Record a failed 2D jump. Identify the first unsupported tick, change one rule, replay the same controls and show the first changed field and landing. Discard and restore the original bytes, selected state and future. Test a rejected edit and a shorter recording. Label an unobserved interval unknown.
+- [ ] **G5. Independent games.** Two independent testers start in separate clean Linux environments with empty caches. Give them only the downloads, documented tools and instructions. Disable network access after provisioning. Each builds, changes, tests and plays a different 2D game, saves and reopens a recording and confirms the change. Cover SDL and Chrome between them. Exercise the minimum runtime versions as well as a current system. Report missing steps and retest fixes from scratch.
+- [ ] **G6. Hardware.** Meet the [frame budget](#frame-budget) below. Confirm real keyboard input, focus loss, resize, presentation and audio on the physical system. Test the same game offline in Chrome. An emulator or a dummy device cannot close this row.
+- [ ] **G7. Release.** Check, lint and run native development, release and guarded release tests for 2D. Require independently runnable 2D [scaffold](../scaffold/README.md) and [download](../release/README.md) checks and a build that can omit all 3D components. Build twice from the clean candidate, compare bytes and verify checksums, notices, links and documented launches. Resolve every reproducible blocker for the supported paths, including shared tooling failures that affect 2D. Verify public candidate downloads before promoting the same bytes.
+
+## Frame budget
+
+Use the [Firefly demo](../starter/README.md) on a named physical Linux
+x86-64 system with a 60 Hz or faster display. Run the release player
+at the original 384 × 216 game resolution with audio. Record CPU, GPU,
+driver, display mode, window size, OS, SDL, compiler and build flags.
+Log the input file digest and verify every tick against the headless run.
+
+Require a paced benchmark mode that uses the production tick, audio and
+presentation paths. Warm up for one 1,200-tick flight. In the same process
+reset the game and measure three complete flights. Pace at 60 Hz with
+one tick and one presentation per frame, even when late. Require 1,200
+samples per measured flight. Time the main thread from input processing
+through simulation, drawing, sound submission and return from presentation.
+Exclude deliberate pacing sleeps. Report display cadence separately.
+Also run the normal player and report ticks per presentation. Its
+[scheduler](../starter/play/window.blood) can batch ticks after a stall.
+Keep stalls in the samples. Report median, nearest-rank p99, maximum,
+missed frames and dropped ticks for each flight. Each p99 must be at most
+16.67 ms with no missing work or dropped ticks. Check the simulation
+thread for zero steady-state heap allocations and buffer copies. Report
+other threads and driver work separately when measured.
+
+## Evidence so far
+
+- [0.38 downloads](https://github.com/danjdewhurst/framewake/releases/tag/v0.38.0)
+  provide a published baseline. The Linux archive has SHA-256
+  `4726b2022571fc17691143aaff73d3183f59a0f21bb353333cc39d113e57258e`.
+  Check `sha256sum -c SHA256SUMS` in the full download directory.
+  The [release verifier](../release/verify.sh)
+  rebuilds examples with the matching checkout. This does not establish an
+  independent upgrade or a clean install at the minimum library versions.
+- [Movement](movement.md), [replay](replay.md) and the
+  [game generator tests](../scaffold/test.py) cover parts of the contract.
+  The [engine benchmark](../bench/main.blood) measures movement. It excludes
+  the window, frame presentation and audio.
+- The current scaffold and release scripts include Skyhook. A 2D-only
+  build and verification path is still needed. The benchmark mode, physical
+  frame results and independent game reports are also outstanding.
