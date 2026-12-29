@@ -1,0 +1,91 @@
+namespace jumpview
+
+/// Zero selects a fresh jump. A revision is a separate candidate. The host
+/// can discard it if either the CPU preview or the GPU upload fails.
+@export("jump_load")
+pub fn load(source: u64, pack: [i32]) -> u64 {
+    if source == 0 {
+        let .Some(first) = Clip.open(pack) else { return 0 }
+        return std.hot.box_new(move first)
+    }
+    let .Some(original) = std.hot.try_box_take<Clip>(source) else { return 0 }
+    defer std.hot.box_put(source, move original)
+    let .Some(trial) = original.revise(pack) else { return 0 }
+    std.hot.box_new(move trial)
+}
+
+@export("jump_drop")
+pub fn close(id: u64) { std.hot.box_drop<Clip>(id) }
+
+@export("jump_save")
+pub fn save(id: u64, mut out: [u8]) -> i32 {
+    let .Some(c) = std.hot.try_box_take<Clip>(id) else { return 0 }
+    defer std.hot.box_put(id, move c)
+    let n = c.recording.len()
+    if out.len() < n { return 0 }
+    for i in 0u64..n { out[i] = c.recording[i] }
+    n.to_i32()
+}
+
+@export("jump_texture")
+pub fn texture(id: u64, mut out: [u32]) -> bool {
+    let .Some(c) = std.hot.try_box_take<Clip>(id) else { return false }
+    defer std.hot.box_put(id, move c)
+    deckview.texels(c.pack, mut out)
+}
+
+priv fn stamp(at: Option<u64>) -> i32 {
+    match at { .Some(n) => n.to_i32(), .None => -1 }
+}
+
+priv fn xyz(mut out: [i32], at: u64, p: controller3d.V3) {
+    out[at] = p.x
+    out[at+1] = p.y
+    out[at+2] = p.z
+}
+
+/// Report the selected boundary only. At spawn the planned deck box is
+/// metadata, not a live collider. Missing markers and input use -1.
+@export("jump_view")
+pub fn view(id: u64, boundary: u32, mut out: [i32]) -> bool {
+    if out.len() != 40 { return false }
+    let .Some(c) = std.hot.try_box_take<Clip>(id) else { return false }
+    defer std.hot.box_put(id, move c)
+    let at = boundary.to_u64()
+    let end = c.frames.len()-1
+    if at > end { return false }
+    let s = c.frames.view_of()
+    out[0] = boundary.to_i32()
+    out[1] = end.to_i32()
+    out[2] = s[end].actor.status.to_i32()
+    out[3] = c.deck.body.id.to_i32()
+    out[4] = stamp(c.marks.collider)
+    out[5] = stamp(c.marks.actor)
+    out[6] = stamp(c.marks.trace)
+    out[7] = stamp(c.marks.contact)
+    out[8] = stamp(c.marks.blocked)
+    out[9] = if at == 0 { -1 } else { s[at].control.to_i32() }
+    out[11] = s[at].floor.to_i32()
+    xyz(mut out, 24, s[at].actor.actor.bounds.lo)
+    xyz(mut out, 27, s[at].actor.actor.bounds.hi)
+    xyz(mut out, 30, s[at].actor.actor.velocity)
+    xyz(mut out, 33, c.deck.body.bounds.lo)
+    xyz(mut out, 36, c.deck.body.bounds.hi)
+    if s[at].trace is .Some(t) {
+        out[10] = t.support.id.to_i32()
+        xyz(mut out, 12, t.requested)
+        xyz(mut out, 15, t.motion.resolved)
+        out[18] = t.motion.x.low.to_i32()
+        out[19] = t.motion.x.high.to_i32()
+        out[20] = t.motion.y.low.to_i32()
+        out[21] = t.motion.y.high.to_i32()
+        out[22] = t.motion.z.low.to_i32()
+        out[23] = t.motion.z.high.to_i32()
+        out[39] = if t.eligible { 1 } else { 0 }
+    } else {
+        out[10] = 0
+        for i in 12u64..24 { out[i] = 0 }
+        out[39] = 0
+    }
+    true
+}
