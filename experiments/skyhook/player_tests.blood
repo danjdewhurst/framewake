@@ -229,3 +229,22 @@ test "a shorter trial stops at its last boundary and leaves a longer original in
     assert moment(p).boundary == 304 && moment(p).status == .Fell && !p.running()
     assert send(mut p, .Discard) && moment(p).boundary == 350 && p.session().outcome() == .Docked
 }
+
+test "a trial without an identity for its final seek leaves live controls and timing intact" {
+    let p = live_player()
+    assert send(mut p, .Step)
+    let held = controller3d.Input { x: 1, jump: true }
+    assert send(mut p, .Run)
+    pump(mut p, 16666666, 0)
+    assert send(mut p, .Pause) && send(mut p, .Steer(held))
+    let original = moment(p)
+    // Building the trial takes two scene identities. No third identity
+    // remains to restore the selected checkpoint into its scratch game.
+    p.session.ids.last = std.u64.MAX - 2
+    assert !send(mut p, .Compare(.Grace(4))) && p.session.ids.last == std.u64.MAX
+    assert !p.running() && p.input() == held && moment(p) == original
+    assert p.session().outcome() == .Flying && p.session().writable()
+    assert send(mut p, .Run)
+    pump(mut p, 1, 1)
+    assert p.session().control(1) is .Some(cmd) && cmd.input == held
+}
