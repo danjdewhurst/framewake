@@ -1,4 +1,4 @@
-import {linkViewerProgram} from "../gantryart/viewer.mjs"
+import {linkViewerProgram, ShaderAllocationError} from "../gantryart/viewer.mjs"
 
 // Fixed-size capture in the viewer's dedicated context. Unit 4 stays bound
 // across scene draws so the same linear frame can be exposed repeatedly.
@@ -81,6 +81,12 @@ export function createHdrTarget(gl, displaySource) {
         return {bind,present,destroy}
     } catch (error) {
         destroy()
+        // Lack of storage can disable this pass. A shader source error
+        // must still stop the probe and report the compiler diagnostic.
+        if (error instanceof ShaderAllocationError) {
+            gl.getError()
+            return null
+        }
         throw error
     } finally {
         gl.activeTexture(gl.TEXTURE0)

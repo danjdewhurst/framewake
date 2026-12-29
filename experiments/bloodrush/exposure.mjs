@@ -71,12 +71,12 @@ window.exposeFrames = async (assets,tone,measure,disable) => {
         } finally { regular.destroy() }
     }
     const before = ordinary(select(true))
-    for (const [method,reply] of [["getExtension",null],["createTexture",null],
+    for (const [method,reply] of [["getExtension",null],["createTexture",null],["createShader",null],
                                  ["checkFramebufferStatus",gl.FRAMEBUFFER_UNSUPPORTED]]) {
         let refused
         gl[method] = () => {
             // Exercise a pending GL error without exhausting device memory.
-            if (method==="createTexture") gl.bindBuffer(0,null)
+            if (method==="createTexture" || method==="createShader") gl.bindBuffer(0,null)
             return reply
         }
         try { refused = select(false) }

@@ -139,7 +139,8 @@ checks the stored values and compares all three exposures against a
 scalar reference within one 8-bit step per channel. Each of the seven
 recorded poses must produce three distinct images. Returning to 1× must
 reproduce the first 1× image byte for byte. The viewer also checks the
-ordinary output after refusing the extension, a texture or a framebuffer.
+ordinary output after refusing the extension, a texture, a shader or a
+framebuffer. A shader compilation error still stops the capture.
 
 ## Measure the cost
 

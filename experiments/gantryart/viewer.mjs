@@ -1,7 +1,9 @@
+export class ShaderAllocationError extends Error {}
+
 export function linkViewerProgram(gl, program, vertexSource, fragmentSource) {
     for (const [stage, source] of [[gl.VERTEX_SHADER, vertexSource], [gl.FRAGMENT_SHADER, fragmentSource]]) {
         const shader = gl.createShader(stage)
-        if (!shader) throw new Error("Cannot allocate shader")
+        if (!shader) throw new ShaderAllocationError("Cannot allocate shader")
         try {
             gl.shaderSource(shader, "#version 300 es\nprecision highp float;\nprecision highp int;\n"+source)
             gl.compileShader(shader)
