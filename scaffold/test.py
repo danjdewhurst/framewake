@@ -127,10 +127,19 @@ class Scaffold(unittest.TestCase):
         (folder / "files.txt").write_text("file vendor/engine/game")
         (folder / "windpost.txt").write_text("file valid")
         (folder / "minimal.txt").write_text("file valid")
+        (folder / "commands.txt").write_text("file workspace.blood\nfile cli/package.blood\n")
         subprocess.run([self.builder, "--source"], cwd=self.cwd, env=env,
                        stdout=subprocess.DEVNULL, check=True, timeout=10)
         self.assertFalse(marker.exists())
         if os.name == "posix":
+            # Prove that valid inventories reach the compiler. A missing
+            # dependency must not make every rejection appear to pass.
+            result = subprocess.run([self.builder, output], cwd=self.cwd, env=env,
+                                    capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b"blood build failed", result.stderr)
+            self.assertTrue(marker.exists())
+            marker.unlink()
             reject(b"bad\xff")
             reject(b"--verify\xff", output)
             dangling = self.cwd / "dangling"

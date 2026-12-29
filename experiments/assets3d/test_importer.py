@@ -394,7 +394,7 @@ def check(exe, folder, framewake=False):
         assert json.loads(run("check", replacement)) == expected_report(replacement)
 
         alias = folder/"alias.pack"
-        alias.hardlink_to(source)
+        os.link(source, alias)
         run("build", source, alias, reject=True)
         link = folder/"link.pack"
         link.symlink_to(target)
