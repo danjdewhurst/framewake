@@ -9,6 +9,7 @@ typedef union {
     uint64_t alignment;
     U type;
     struct { U type, time, id; uint8_t state, repeat, pad[2]; int scan; } key;
+    struct { U type, time, id; char value[32]; } text;
     struct { U type, time, id, which; uint8_t button, state, clicks, pad; int x, y; } mouse;
     struct { U type, time, id; uint8_t event; } window;
     struct { U type, time, id, which, buttons; int x, y, dx, dy; } motion;
@@ -17,20 +18,19 @@ typedef union {
     uint8_t bytes[56];
 } Event;
 _Static_assert(sizeof(Event) == 56 && offsetof(Event,key.scan) == 16 && offsetof(Event,drop.file) == 8 &&
-               offsetof(Event,mouse.x) == 20 && offsetof(Event,motion.dx) == 28 &&
+               offsetof(Event,text.value) == 12 && offsetof(Event,mouse.x) == 20 && offsetof(Event,motion.dx) == 28 &&
                offsetof(Event,wheel.y) == 20 && offsetof(Event,window.event) == 12, "unexpected SDL2 ABI");
 enum { SDL_VIDEO=32, OPENGL=2, RESIZABLE=32, MINIMIZED=64, HIGHDPI=8192, CENTERED=0x2fff0000,
        GL_RED_SIZE=0, GL_GREEN_SIZE=1, GL_BLUE_SIZE=2, GL_DEPTH_SIZE=6,
        GL_MAJOR=17, GL_MINOR=18, GL_PROFILE=21, CORE=1,
-       QUIT=256, WINDOW=512, FOCUS_LOST=13, KEYDOWN=768, KEYUP, MOTION=1024,
+       QUIT=256, WINDOW=512, FOCUS_LOST=13, KEYDOWN=768, KEYUP, TEXTINPUT=771, MOTION=1024,
        MOUSEDOWN, MOUSEUP, WHEEL };
 enum { A=4, C=6, D, KEY_E=8, F=9, G, H, I=12, J, K, L, M, P=19, KEY_Q=20, R=21, S, W=26,
-       KEY_1=30, KEY_5=34, KEY_0=39, ENTER, ESC, BACKSPACE, TAB, SPACE, MINUS, EQUALS,
-       LBRACKET=47, RBRACKET, COMMA=54, PERIOD, F5=62, F9=66,
-       HOME=74, END=77, RIGHT=79, LEFT, DOWN, UP, KP_MINUS=86, KP_PLUS, KP_ENTER,
-       KP_1, KP_5=93, KP_0=98, KP_PERIOD, KP_COMMA=133, THOUSANDS=178,
-       DECIMAL, KP_DECIMAL=220, LSHIFT=225, RSHIFT=229 };
+       ENTER=40, ESC, BACKSPACE, TAB, SPACE, LBRACKET=47, RBRACKET, F5=62, F9=66,
+       HOME=74, END=77, RIGHT=79, LEFT, DOWN, UP, KP_ENTER=88, LSHIFT=225, RSHIFT=229 };
 int SDL_Init(U);
+void SDL_StartTextInput(void);
+void SDL_StopTextInput(void);
 const char *SDL_GetError(void);
 int SDL_GL_SetAttribute(int,int);
 void *SDL_CreateWindow(const char *,int,int,int,int,U);

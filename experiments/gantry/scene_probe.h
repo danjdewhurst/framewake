@@ -1,3 +1,10 @@
+static int type_text(const char *s) {
+    Event e={.type=TEXTINPUT};
+    CHECK(strlen(s)<sizeof e.text.value);
+    strcpy(e.text.value,s);
+    return send(e);
+}
+
 // Apply the catch at input 32, first as a reversible experiment and
 // then as a saved scene. Driving from 32 must still execute the edit.
 static int deck_probe(const char *prefix) {
@@ -17,24 +24,23 @@ static int deck_probe(const char *prefix) {
     CHECK(press(LEFT) && press(LEFT) && form.deck==2);
     CHECK(press(P) && press(R) && press(F9) && press(SPACE) && !playing && !jumps);
     CHECK(send((Event){.mouse={.type=MOUSEDOWN,.button=1,.x=700,.y=630}}));
-    CHECK(!drag && v[0]==32 && press(TAB) && press(MINUS) && press(ENTER));
-    CHECK(form.mask && form.error && !building && press(KEY_1));
-    for (int i=0;i<7;i++) CHECK(press(KEY_0));
-    CHECK(press(ENTER) && form.error && !building && press(KEY_0) && press(TAB) && press(KEY_0));
+    CHECK(!drag && v[0]==32 && press(TAB) && type_text("-") && press(ENTER));
+    CHECK(form.mask && form.error && !building && type_text("10000000"));
+    CHECK(press(ENTER) && form.error && !building && type_text("0") && press(TAB) && type_text("0"));
     CHECK(press(ENTER) && form.mask && form.error && !building && press(ESC) && !form.mask && !quit);
-    // Ignoring a separator would silently apply 15 cm instead of rejecting 1.5.
-    const int separators[]={PERIOD,COMMA,KP_PERIOD,KP_COMMA,THOUSANDS,DECIMAL,KP_DECIMAL};
+    const char *invalid[]={"1.5","1,5","1/2","1-2"," 4","1e2","0000000000000001","−150"};
     CHECK(press(M) && press(TAB));
-    for (size_t i=0;i<sizeof separators/sizeof *separators;i++) {
-        CHECK(press(KEY_1) && press(separators[i]) && press(KP_5) && press(ENTER));
-        CHECK(form.mask && form.field==1 && form.error && !building && !strcmp(form.cm[0],"1.5"));
+    for (size_t i=0;i<sizeof invalid/sizeof *invalid;i++) {
+        CHECK(type_text(invalid[i]) && press(ENTER));
+        CHECK(form.mask && form.field==1 && form.error && !building);
     }
     CHECK(press(ESC) && view() && !memcmp(before,v,sizeof before) && !memcmp(bodies,tiles,sizeof bodies));
     CHECK(yard_save(yard,0,bytes,sizeof bytes)==size && !memcmp(bytes,original,size));
     SDL_SetWindowSize(window,920,560);
-    CHECK(press(M) && press(DOWN) && press(MINUS) && press(KEY_1) && press(KEY_5));
-    CHECK(press(KEY_0) && press(TAB) && press(KP_MINUS) && press(KP_5) && press(KP_0));
-    CHECK(press(TAB) && press(KP_PLUS) && press(KEY_1) && press(BACKSPACE) && press(KEY_0));
+    // Scancode 56 produces a minus on the German layout. Only text edits the field.
+    CHECK(press(M) && press(DOWN) && press(56) && !form.typing && type_text("-") && type_text("150"));
+    CHECK(press(TAB) && type_text("-50") && press(TAB) && type_text("+1"));
+    CHECK(press(BACKSPACE) && type_text("0"));
     int32_t entered[3];
     CHECK(offsets(&form,entered) && !memcmp(entered,expected+2,sizeof entered));
     CHECK(capture(prefix,"deck-small") && press(ENTER) && building==MOVING_DECK);

@@ -48,8 +48,10 @@ inputs even when the actor falls at 91.
 - **M** opens the [deck editor](README.md#move-the-landing-deck) on a
   paused original with an input left to play. Use **← →** to select a
   fixed deck. Use **Tab** or **↑ ↓** to select a field. Type a signed
-  whole number of centimetres. Y points up. The first digit or sign
-  replaces the current field. **Backspace** erases a character.
+  whole number of centimetres with digits 0–9 and an optional leading
+  `+` or `-`. Y points up. Typing replaces the selected field.
+  **Backspace** erases a character. A dot, slash or `X` marks invalid
+  input. Correct the value before applying the move.
   **Enter** tries the move. **Esc** closes the form without applying it.
 - **P** or the yellow button pauses and resumes. Focus loss pauses play.
   Drag the timeline or use **Left**, **Right**, **Home** and **End** to

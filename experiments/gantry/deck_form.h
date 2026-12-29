@@ -24,31 +24,30 @@ static void edit_field(DeckForm *form, int k) {
         form->typing=0;
     } else if (!form->field) {
         if (k==LEFT || k==RIGHT) cycle_deck(form,k==LEFT?-1:1);
-    } else {
+    } else if (k==BACKSPACE) {
         char *value=form->cm[form->field-1];
         size_t n=strlen(value);
-        if (k==BACKSPACE) {
-            if (n) value[n-1]=0;
-        } else {
-            char c;
-            if (k>=KEY_1 && k<=KEY_0) c=k==KEY_0?'0':'1'+k-KEY_1;
-            else if (k>=KP_1 && k<=KP_0) c=k==KP_0?'0':'1'+k-KP_1;
-            // Preserve a separator so offsets() rejects fractional input.
-            else if (k==PERIOD || k==COMMA || k==KP_PERIOD || k==KP_COMMA ||
-                     k==THOUSANDS || k==DECIMAL || k==KP_DECIMAL) c='.';
-            else if (k==MINUS || k==KP_MINUS) c='-';
-            else if (k==EQUALS || k==KP_PLUS) c='+';
-            else return;
-            if (!form->typing || c=='-' || c=='+') n=0;
-            // Keep an extra digit visible. Enter rejects overlong values
-            // even with leading zeros, so it never applies a truncated edit.
-            if (n==sizeof form->cm[0]-1) return;
-            value[n]=c;
-            value[n+1]=0;
-        }
+        if (n) value[n-1]=0;
         form->typing=1;
         form->error=NULL;
     }
+}
+
+// SDL resolves layout and modifiers. A physical key position can mean
+// minus on one keyboard and slash on another. Never drop invalid input.
+static void edit_text(DeckForm *form, const char *text) {
+    if (!form->field || !*text) return;
+    char *value=form->cm[form->field-1];
+    size_t n=form->typing?strlen(value):0;
+    // Keep one extra character so a truncated value always fails offsets().
+    while (*text && n<sizeof form->cm[0]-1) {
+        char c=*text++;
+        if (c==',') c='.';
+        value[n++]=strchr("0123456789+-./",c)?c:'X';
+    }
+    value[n]=0;
+    form->typing=1;
+    form->error=NULL;
 }
 
 static int offsets(DeckForm *form, int32_t out[3]) {
