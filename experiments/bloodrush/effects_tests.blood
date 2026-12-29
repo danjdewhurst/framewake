@@ -14,11 +14,11 @@ test "every flag starts a distinct repeatable clip with quiet edges" {
     assert bank == effect_bank()
     let player = effects(bank)
     let block = Vec.filled<i16>(1600, 0)
-    assert bank.len() == 10
+    assert bank.len() == 8
     for id in 0..bank.len() {
         let clip = bank[id]
         let size = clip.len()
-        assert size <= 36 * 800 && size % 800 == 0
+        assert size <= 18 * 800 && size % 800 == 0
         assert clip[0] == 0 && clip[size - 1] == 0
         assert block_peak(clip[..8]) < 1600 && block_peak(clip[size-128..]) < 64
         assert block_peak(clip[..800]) >= 1800
@@ -41,30 +41,31 @@ test "overlap and sustained fire keep headroom without allocation or lost starts
     let bank = effect_bank()
     let player = effects(bank)
     let block = Vec.filled<i16>(1600, 0)
-    assert mix_effects(mut player, 0, 1023, mut block) == 0
+    assert mix_effects(mut player, 0, 255, mut block) == 0
     let peak = block_peak(block)
-    assert peak > 16000 && peak < 26000
+    // All eight clips start together. Pin the mixed level as well as headroom.
+    assert peak == 13889
     let heaps = std.perf.heap_allocs()
     let copies = std.perf.buffer_copies()
     for tick in 1u64..40 {
-        assert mix_effects(mut player, tick, 1023, mut block) == 0
+        assert mix_effects(mut player, tick, 255, mut block) == 0
         peak = std.num.max(peak, block_peak(block))
     }
     assert std.perf.heap_allocs() == heaps && std.perf.buffer_copies() == copies
     assert peak > 10000 && peak < 32000
 }
 
-test "reset and replay of the last 36 ticks reconstruct both channels" {
+test "reset and replay of the last 18 ticks reconstruct both channels" {
     let bank = effect_bank()
     let player = effects(bank)
     let original = Vec.filled<i16>(1600, 0)
     let replay = Vec.filled<i16>(1600, 0)
     for tick in 0u64..64 {
-        assert mix_effects(mut player, tick, (tick.to_i32() * 73) % 1024, mut original) == 0
+        assert mix_effects(mut player, tick, (tick.to_i32() * 73) % 256, mut original) == 0
     }
-    player.reset(28)
-    for tick in 28u64..64 {
-        assert mix_effects(mut player, tick, (tick.to_i32() * 73) % 1024, mut replay) == 0
+    player.reset(46)
+    for tick in 46u64..64 {
+        assert mix_effects(mut player, tick, (tick.to_i32() * 73) % 256, mut replay) == 0
     }
     assert original == replay
 }

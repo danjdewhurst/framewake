@@ -85,7 +85,7 @@ export function makeAudio(game) {
         try {
             if (!context) {
                 context = new AudioContext()
-                clips = Array.from({length:10}, (_,i) => {
+                clips = Array.from({length:8}, (_,i) => {
                     const pcm = game.clip(i)
                     const clip = context.createBuffer(2,pcm.length/2,48000)
                     for (let ch=0;ch<2;ch++) {

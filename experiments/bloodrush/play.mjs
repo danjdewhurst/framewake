@@ -150,6 +150,7 @@ export async function startRush(assets) {
     }
     function pause() { if (mode === "play") panel("pause") }
     function newRun() {
+        if (lost) return
         game.reset()
         input.reset()
         weapon = s.weapon
@@ -384,6 +385,7 @@ export async function startRush(assets) {
     canvas.addEventListener("webglcontextlost",e => {
         e.preventDefault()
         lost = true
+        el("restart").disabled = true
         pause()
         stopPreview()
         el("status").hidden = false
@@ -395,7 +397,11 @@ export async function startRush(assets) {
             lost = false
             el("status").hidden = true
             render()
-        } catch (error) { showFailure(error) }
+            el("restart").disabled = false
+        } catch (error) {
+            lost = true
+            showFailure(error)
+        }
     })
     clearDevices()
     change("title")

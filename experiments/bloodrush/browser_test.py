@@ -124,6 +124,29 @@ def recover(page):
     expect(page.locator("#boundary")).to_have_text("Tick 6 / 6 · 100 HP")
     expect(page.locator("#score")).to_have_text("000100")
 
+    # Take a different route, then lose the context with the destructive
+    # restart button focused. Enter must not discard either recording.
+    page.locator("#seek").press("Home")
+    page.locator("#take").click()
+    page.evaluate("advance(1)")
+    page.keyboard.press("p")
+    expect(page.locator("#context")).to_have_text("Take 02 / tick 6 / 0 pts")
+    page.locator("#restart").click()
+    page.locator("#restart").focus()
+    page.evaluate("document.querySelector('#arena').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()")
+    expect(page.locator("#status")).to_be_visible()
+    expect(page.locator("#restart")).to_be_disabled()
+    page.keyboard.press("Enter")
+    page.evaluate("device.restoreContext()")
+    expect(page.locator("#status")).to_be_hidden()
+    expect(page.locator("#restart")).to_be_enabled()
+    page.keyboard.press("Escape")
+    expect(page.locator("#context")).to_have_text("Take 02 / tick 6 / 0 pts")
+    page.locator("#watch").click()
+    page.evaluate("advance(1)")
+    expect(page.locator("#boundary")).to_have_text("Tick 6 / 6 · 100 HP")
+    expect(page.locator("#score")).to_have_text("000100")
+
 
 if not __debug__:
     raise SystemExit("Assertions must be enabled")

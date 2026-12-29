@@ -6,7 +6,7 @@ const module = new WebAssembly.Module(readFileSync(process.argv[2]))
 assert.deepEqual(WebAssembly.Module.imports(module), [])
 const api = new WebAssembly.Instance(module).exports
 api.__wasm_call_ctors()
-const samples = 32 * 1600
+const samples = 18 * 1600
 const ptr = api.blood_alloc(samples * 2, 16) >>> 0
 assert.ok(ptr)
 const fields = `tick hp score kills weapon cooldown fired hit hurt speed damage x y z turn look
@@ -19,9 +19,9 @@ function read(id) {
 }
 
 function clips(id) {
-    for (const index of [-1, 10]) assert.equal(api.rush_clip(id, index, ptr, samples), 0)
+    for (const index of [-1, 8]) assert.equal(api.rush_clip(id, index, ptr, samples), 0)
     const starts = new Set()
-    for (const [index, ticks] of [7, 14, 17, 4, 18, 12, 10, 16, 13, 32].entries()) {
+    for (const [index, ticks] of [7, 14, 17, 4, 18, 12, 10, 16].entries()) {
         const size = ticks * 1600
         assert.equal(api.rush_clip(id, index, ptr, size - 1), 0)
         assert.equal(api.rush_clip(id, index, ptr, samples), size)
@@ -34,7 +34,7 @@ function clips(id) {
         assert.equal(Math.sign(peak[1] - peak[0]), [3, 7].includes(index) ? 1 : index === 4 ? -1 : 0)
         starts.add(pcm.slice(0, 1600).join())
     }
-    assert.equal(starts.size, 10)
+    assert.equal(starts.size, 8)
 }
 
 const idle = [0, 0, 0, 0, 850, 25]
