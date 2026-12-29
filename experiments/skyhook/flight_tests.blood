@@ -1,0 +1,89 @@
+namespace skyhook
+
+// Keep an independent direct-controller course here. Verify the game
+// supplies the correct rising and stopped lift, including the turn at 240.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn compare_route(mut r: Flight, mut ids: Runs, grace: u32) {
+    assert r.seek(mut ids, 0)
+    let start = box(-15000, 0, 18000, -3000, 24000, 30000)
+    let actor = controller3d.State { bounds: start }
+    let dock = 0u32
+    for t in 0u64..r.end() {
+        let h = std.num.min(t, 240).to_i32()*300
+        let lift = controller3d.Body { id: 11, bounds: box(-54000, h-9000, -42000, 54000, h, 42000),
+            delta: controller3d.V3 { y: if t < 240 { 300 } else { 0 } } }
+        let pad = controller3d.Body { id: 22, bounds: box(108000, 72000, -210000, 180000, 84000, -90000) }
+        let goal = controller3d.Body { id: 33, bounds: box(132000, 84000, -185000, 160000, 96000, -170000), trigger: true }
+        let input = r.controls()[t]
+        let .Some(row) = controller3d.tick(actor, controller3d.Rules { grace }, input, [goal, pad, lift]) else { assert false; return }
+        assert r.current().status() == .Flying && r.current().actor() == actor
+        assert r.advance()
+        assert r.current().trace() == .Some(row.clone())
+        assert row.walked_off == (t == 261)
+        if t == 265 {
+            assert input.jump && row.before.grace == grace-3
+            assert (row.jump == .Press) == (grace == 4)
+            assert row.next.pending == (4-grace)*3
+        }
+        if t >= 343 { dock += 1 }
+        assert r.current().dwell() == dock
+        actor = row.next
+    }
+    assert r.current().actor() == actor && !r.advance()
+}
+
+test "retry from a paused fall, dock and discard without changing the original" {
+    let ids = Runs.new()
+    let plan = route(265)
+    let .Some(r) = Flight.record(mut ids, plan.view_of(), 3) else { assert false }
+    assert r.end() == 304 && r.current().status() == .Fell
+    assert r.current().actor().bounds.lo == (controller3d.V3 { x: 139800, y: -38940, z: -48600 })
+    assert r.seek(mut ids, 262)
+    let .Some(left) = r.current().trace() else { assert false }
+    assert left.walked_off && left.support.id == 11 && left.next.grace == 3
+    assert r.seek(mut ids, 266)
+    let held = r.current().trace()
+    let .Some(trial) = r.retry(mut ids, 4) else { assert false }
+    assert trial.end() == 351 && trial.current().status() == .Docked
+    assert trial.current().actor().bounds.lo == (controller3d.V3 { x: 139800, y: 84000, z: -180000 })
+    assert r.controls().len() == 360 && trial.controls().len() == 360
+    for t in 0u64..360 { assert r.controls()[t] == trial.controls()[t] }
+    compare_route(mut trial, mut ids, 4)
+    assert r.current().tick() == 266 && r.current().trace() == held
+    compare_route(mut r, mut ids, 3)
+}
+
+test "restore exact checkpoints, reject invalid seeks and retain a partial docking count" {
+    let ids = Runs.new()
+    let plan = route(265)
+    let .Some(r) = Flight.record(mut ids, plan.view_of(), 4) else { assert false }
+    let .Some(live) = Game.new(mut ids) else { assert false }
+    for t in 0u64..351 {
+        if t == 119 || t == 120 || t == 121 || t == 239 || t == 240 || t == 241 || t == 347 {
+            assert r.seek(mut ids, t) && r.current().actor() == live.actor()
+            assert r.current().trace() == live.trace() && r.current().dwell() == live.dwell()
+        }
+        assert live.step(plan[t], 4)
+    }
+    assert r.current().dwell() == 4 && r.current().tick() == 347
+    assert !r.seek(mut ids, 352) && r.retry(mut ids, 9) is .None
+    assert r.current().dwell() == 4 && r.current().tick() == 347
+    for _ in 0u64..4 { assert r.advance() }
+    assert !r.advance() && r.current().status() == .Docked && r.current().trace() == live.trace()
+    assert r.seek(mut ids, 0) && r.current().trace() is .None && r.current().dwell() == 0
+}
+
+test "validate unused inputs and leave a live game untouched after rejection" {
+    let ids = Runs.new()
+    let plan = route(265)
+    plan[359].z = 2
+    assert Flight.record(mut ids, plan.view_of(), 3) is .None
+    let .Some(g) = Game.new(mut ids) else { assert false }
+    assert !g.step(plan[359], 3) && !g.step(plan[0], 9) && g.tick() == 0
+    assert g.step(plan[0], 3) && g.actor().bounds.lo.y == 300
+    plan[359].z = 0
+    plan.push(controller3d.Input {})
+    assert Flight.record(mut ids, plan.view_of(), 3) is .None
+    let .Some(r) = Flight.record(mut ids, [], 3) else { assert false }
+    assert r.end() == 0 && !r.advance() && r.seek(mut ids, 0)
+}

@@ -1,0 +1,87 @@
+namespace skyhook
+
+/// Keep one source of scene identities outside all games and trials.
+pub struct Runs { priv last: u64 = 0 }
+
+pub fn Runs.new() -> Runs { Runs {} }
+
+fn Runs.issue(mut ids: Runs) -> Option<u64> {
+    if ids.last == std.u64.MAX { return .None }
+    ids.last += 1
+    .Some(ids.last)
+}
+
+struct Mark { stage: stage3d.Checkpoint, progress: Progress }
+
+priv fn Mark.capture(mut m: Mark, g: Game) {
+    m.stage.capture(g.stage)
+    m.progress = g.progress.clone()
+}
+
+priv fn Mark.restore(m: Mark, mut g: Game, run: u64) -> bool {
+    if !m.stage.restore(mut g.stage, run) { return false }
+    g.progress = m.progress.clone()
+    true
+}
+
+/// The replay contains only executed steps. The plan also keeps the
+/// unused controls needed when a trial survives longer than the original.
+pub struct Flight {
+    priv plan: Vec<controller3d.Input>
+    priv history: framewake.Replay<controller3d.Input, Mark>
+    priv grace: u32
+    priv live: Game
+    priv scratch: Game
+}
+
+pub fn Flight.record(mut ids: Runs, controls: [controller3d.Input], grace: u32) -> Option<Flight> {
+    if grace > 8 || controls.len() > LIMIT { return .None }
+    for input in controls {
+        if !input.valid() { return .None }
+    }
+    let live = Game.new(mut ids)?
+    let scratch = Game.new(mut ids)?
+    let count = 1 + controls.len()/framewake.REPLAY_INTERVAL
+    let marks: Vec<Mark> = Vec.with_capacity(count)
+    for _ in 0u64..count {
+        marks.push(Mark { stage: live.stage.checkpoint(), progress: live.progress.clone() })
+    }
+    let history = framewake.Replay.new<controller3d.Input, Mark>(controls.len(), move marks)?
+    let plan: Vec<controller3d.Input> = Vec.with_capacity(controls.len())
+    for input in controls {
+        plan.push(input)
+        if live.status() != .Flying { continue }
+        let t = live.tick()
+        if !live.step(input, grace) { return .None }
+        let ok = history.record(t, input) { slot => slot.capture(live) }
+        if !ok { return .None }
+    }
+    .Some(Flight { plan: move plan, history: move history, grace, live: move live, scratch: move scratch })
+}
+
+pub fn Flight.current(r: Flight) -> view Game { r.live }
+pub fn Flight.end(r: Flight) -> u64 { r.history.inputs().len() }
+pub fn Flight.controls(r: Flight) -> [controller3d.Input] { r.plan.view_of() }
+
+/// Changing a rule invalidates every old checkpoint. Build from the
+/// initial level even when the original is paused in mid-flight.
+pub fn Flight.retry(r: Flight, mut ids: Runs, grace: u32) -> Option<Flight> {
+    Flight.record(mut ids, r.controls(), grace)
+}
+
+pub fn Flight.advance(mut r: Flight) -> bool {
+    let t = r.live.tick()
+    t < r.end() && r.live.step(r.history.inputs()[t], r.grace)
+}
+
+/// Restore into scratch. Publish the selection only after the suffix succeeds.
+pub fn Flight.seek(mut r: Flight, mut ids: Runs, boundary: u64) -> bool {
+    let .Some(window) = r.history.seek(boundary) else { return false }
+    let .Some(run) = ids.issue() else { return false }
+    if !window.saved.restore(mut r.scratch, run) { return false }
+    for input in window.inputs {
+        if !r.scratch.step(input, r.grace) { return false }
+    }
+    std.mem.swap(mut r.live, mut r.scratch)
+    true
+}

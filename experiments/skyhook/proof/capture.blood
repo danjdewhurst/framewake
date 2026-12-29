@@ -1,0 +1,57 @@
+namespace skyhook
+
+// Comparison rows for the host test only. No game memory crosses the ABI.
+priv const WORDS: u64 = 128
+
+priv fn xyz(v: controller3d.V3, mut out: [u32]) {
+    out[0] = v.x.to_u32()
+    out[1] = v.y.to_u32()
+    out[2] = v.z.to_u32()
+}
+
+priv fn observe(g: Game, mut out: [u32]) -> bool {
+    out[0] = g.tick().to_u32()
+    out[1] = match g.status() { .Flying => 0, .Fell => 1, .Docked => 2 }
+    out[2] = g.dwell()
+    if !g.actor().save(mut out[4..18]) { return false }
+    if g.progress.incoming is .Some(row) {
+        out[3] = 1
+        if !row.save(mut out[18..89]) { return false }
+    } else {
+        out[3] = 0
+        for i in 18u64..89 { out[i] = 0 }
+    }
+    let at = 89u64
+    for id in [LIFT, PAD, BEACON] {
+        let .Some(h) = g.stage.find(id) else { return false }
+        let .Some(b) = g.stage.body(h) else { return false }
+        out[at] = b.id
+        xyz(b.bounds.lo, mut out[at+1..])
+        xyz(b.bounds.hi, mut out[at+4..])
+        xyz(if id == LIFT { g.lift() } else { b.delta }, mut out[at+7..])
+        out[at+10] = b.filter.layer
+        out[at+11] = b.filter.mask
+        out[at+12] = if b.trigger { 1 } else { 0 }
+        at += 13
+    }
+    true
+}
+
+// One pass plays forward from spawn. The other restores every boundary
+// separately, from the terminal tick back to the origin.
+@export("skyhook_capture")
+pub fn capture(grace: u32, reverse: bool, mut out: [u32]) -> u32 {
+    if out.len() != (LIMIT+1)*WORDS || grace > 8 { return 0 }
+    let ids = Runs.new()
+    let plan = route(265)
+    let .Some(r) = Flight.record(mut ids, plan.view_of(), grace) else { return 0 }
+    let end = r.end()
+    for i in 0u64..end+1 {
+        let t = if reverse { end-i } else { i }
+        if reverse || i == 0 {
+            if !r.seek(mut ids, t) { return 0 }
+        } else if !r.advance() { return 0 }
+        if r.current().tick() != t || !observe(r.current(), mut out[t*WORDS..(t+1)*WORDS]) { return 0 }
+    }
+    (end+1).to_u32()
+}

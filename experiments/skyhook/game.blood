@@ -1,0 +1,79 @@
+namespace skyhook
+
+pub const LIMIT: u64 = 360
+priv const LIFT: u32 = 11
+priv const PAD: u32 = 22
+priv const BEACON: u32 = 33
+
+@derive(Copy, Eq)
+pub enum Status { Flying, Fell, Docked }
+
+@derive(Eq)
+struct Progress {
+    status: Status = .Flying
+    dwell: u32 = 0
+    incoming: Option<controller3d.Trace> = .None
+}
+
+pub struct Game { priv stage: stage3d.Stage, priv progress: Progress }
+
+priv fn box(x: i32, y: i32, z: i32, right: i32, top: i32, back: i32) -> controller3d.Bounds {
+    controller3d.Bounds {
+        lo: controller3d.V3 { x, y, z }
+        hi: controller3d.V3 { x: right, y: top, z: back }
+    }
+}
+
+pub fn Game.new(mut ids: Runs) -> Option<Game> {
+    let actor = controller3d.State { bounds: box(-15000, 0, 18000, -3000, 24000, 30000) }
+    let stage = stage3d.Stage.new(ids.issue()?, actor, controller3d.Filter {})?
+    let _ = stage.place(controller3d.Body { id: LIFT,
+        bounds: box(-54000, -9000, -42000, 54000, 0, 42000) })?
+    let _ = stage.place(controller3d.Body { id: PAD,
+        bounds: box(108000, 72000, -210000, 180000, 84000, -90000) })?
+    let _ = stage.place(controller3d.Body { id: BEACON, trigger: true,
+        bounds: box(132000, 84000, -185000, 160000, 96000, -170000) })?
+    .Some(Game { stage: move stage, progress: Progress {} })
+}
+
+pub fn Game.tick(g: Game) -> u64 { g.stage.tick() }
+pub fn Game.actor(g: Game) -> controller3d.State { g.stage.actor() }
+pub fn Game.status(g: Game) -> Status { g.progress.status }
+pub fn Game.dwell(g: Game) -> u32 { g.progress.dwell }
+pub fn Game.trace(g: Game) -> Option<controller3d.Trace> { g.progress.incoming.clone() }
+
+fn Game.lift(g: Game) -> controller3d.V3 {
+    controller3d.V3 { y: if g.tick() < 240 { 300 } else { 0 } }
+}
+
+/// The pad must sense a stationary rider for eight consecutive ticks.
+/// Crossing the beacon while airborne or sliding through it does not count.
+pub fn Game.step(mut g: Game, input: controller3d.Input, grace: u32) -> bool {
+    if g.status() != .Flying || grace > 8 || g.tick() >= LIMIT { return false }
+    let .Some(handle) = g.stage.find(LIFT) else { return false }
+    let shift = stage3d.Move { handle, delta: g.lift() }
+    let rules = controller3d.Rules { grace }
+    let .Some(row) = g.stage.advance(rules, input, [shift]) else { return false }
+    if row.motion.y.low == PAD && row.motion.triggers[0] == BEACON &&
+        row.next.velocity == (controller3d.V3 {}) {
+        g.progress.dwell += 1
+    } else { g.progress.dwell = 0 }
+    if row.next.bounds.lo.y < -36000 { g.progress.status = .Fell }
+    if g.dwell() == 8 { g.progress.status = .Docked }
+    g.progress.incoming = .Some(move row)
+    true
+}
+
+/// A recording includes the pilot's plan beyond a fall. Retrying with
+/// longer grace can reach those inputs for the first time.
+pub fn route(jump: u64) -> Vec<controller3d.Input> {
+    let plan: Vec<controller3d.Input> = Vec.with_capacity(LIMIT)
+    for t in 0u64..LIMIT {
+        plan.push(controller3d.Input {
+            x: if t >= 240 && t < 283 { 1 } else { 0 }
+            z: if t >= 283 && t < 338 { -1 } else { 0 }
+            jump: t == jump
+        })
+    }
+    move plan
+}
