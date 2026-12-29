@@ -9,7 +9,7 @@ priv fn vector(p: [f64; 3]) -> gantryart.V {
 }
 
 @derive(Copy)
-priv struct Fit { centre: gantryart.V, scale: f64 }
+priv struct Fit { centre: gantryart.V, scale: f64, half: gantryart.V }
 
 // Fit the referenced positions, not unused vertices or the collision box.
 // Work in f64 until the whole deck is centred, even for sub-grid triangles.
@@ -31,7 +31,8 @@ priv fn bounds(p: [i32]) -> Fit {
     }
     let span = vector(high).sub(vector(low))
     // Validation guarantees nonzero triangle area and nonsingular matrices.
-    Fit { centre: vector(high).add(vector(low)).mul(0.5), scale: 2.0/span.dot(span).sqrt() }
+    let scale = 2.0/span.dot(span).sqrt()
+    Fit { centre: vector(high).add(vector(low)).mul(0.5), scale, half: span.mul(scale*0.5) }
 }
 
 priv fn camera_data(mut out: [f32], camera: [f32]) -> gantryart.V {
@@ -57,6 +58,9 @@ pub fn frame(p: [i32], camera: [f32], mut out: [f32]) -> i32 {
        assets3d.validate(p) != 0 { return 0 }
     let fit = bounds(p)
     let eye = camera_data(mut out,camera)
+    // Gantry's contact uniform carries the courier's feet. In a deck
+    // frame there is no courier. Put the grid under the visible bounds.
+    gantryart.vector(mut out,20,fit.half,0.0)
     let cursor = 32u64
     for j in 0u64..p[9].to_u64() {
         let at = FIRST+14*j

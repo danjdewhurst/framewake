@@ -93,6 +93,7 @@ void glViewport(int,int,int,int);
 void glClearColor(float,float,float,float);
 void glClear(U);
 void glUniformMatrix4fv(int,int,uint8_t,const float *);
+void glUniform1i(int,int);
 void glUniform4fv(int,int,const float *);
 void glUniform4f(int,float,float,float,float);
 void glReadPixels(int,int,int,int,U,U,void *);

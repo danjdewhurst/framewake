@@ -5,11 +5,13 @@ export function createRenderer(canvas, vertexSource, fragmentSource) {
     const program = gl.createProgram()
     const vao = gl.createVertexArray()
     const vertices = gl.createBuffer()
+    let texture = null
     function destroy() {
         gl.useProgram(null)
         gl.bindVertexArray(null)
         gl.deleteBuffer(vertices)
         gl.deleteVertexArray(vao)
+        if (texture) gl.deleteTexture(texture)
         gl.deleteProgram(program)
     }
 
@@ -29,12 +31,32 @@ export function createRenderer(canvas, vertexSource, fragmentSource) {
         if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program))
         const vp = gl.getUniformLocation(program, "uVP")
         const data = gl.getUniformLocation(program, "uData[0]")
+        const backdrop = gl.getUniformLocation(program, "uBackdrop")
+        const sampler = gl.getUniformLocation(program, "uDeck")
         if (!vp || !data) throw new Error("Missing camera uniforms")
         gl.bindVertexArray(vao)
         gl.bindBuffer(gl.ARRAY_BUFFER, vertices)
         for (let i=0; i<4; i++) {
             gl.enableVertexAttribArray(i)
             gl.vertexAttribPointer(i, i === 3 ? 1 : 3, gl.FLOAT, false, 40, i*12)
+        }
+        function upload(rgba) {
+            if (!sampler || !backdrop || !(rgba instanceof Uint8Array) || rgba.length !== 4096)
+                throw new Error("Expected a 32 × 32 RGBA deck texture")
+            if (!texture) {
+                texture = gl.createTexture()
+                if (!texture) throw new Error("Cannot allocate deck texture")
+                gl.useProgram(program)
+                gl.uniform1i(sampler,0)
+                gl.bindTexture(gl.TEXTURE_2D,texture)
+                gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
+                gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
+                gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
+                gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
+                gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA8,32,32)
+            }
+            gl.texSubImage2D(gl.TEXTURE_2D,0,0,0,32,32,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
+            if (gl.getError() !== gl.NO_ERROR) throw new Error("Cannot upload deck texture")
         }
         function draw(buffer, vertexCount) {
             if (!Number.isInteger(vertexCount) || vertexCount <= 0 || vertexCount > 65536 ||
@@ -52,8 +74,13 @@ export function createRenderer(canvas, vertexSource, fragmentSource) {
             gl.bindBuffer(gl.ARRAY_BUFFER, vertices)
             gl.bufferData(gl.ARRAY_BUFFER, buffer, gl.STREAM_DRAW, 32, vertexCount*10)
             gl.drawArrays(gl.TRIANGLES, 0, vertexCount)
+            if (backdrop) {
+                gl.uniform1i(backdrop,1)
+                gl.drawArrays(gl.TRIANGLES,0,3)
+                gl.uniform1i(backdrop,0)
+            }
         }
-        return { draw, destroy }
+        return { draw, upload, destroy }
     } catch (error) {
         destroy()
         throw error

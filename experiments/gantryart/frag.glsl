@@ -8,6 +8,32 @@ out vec4 pixel;
 const vec3 haze = vec3(0.80,0.905,0.94);
 const vec3 sun = vec3(-0.48,0.80,0.36);
 
+#ifdef DECK_PACK
+uniform sampler2D uDeck;
+in vec2 uv;
+
+// A visual reference plane. It has no depth or collision relationship
+// to the support. Fade it out below the model and at grazing angles.
+vec3 backdrop() {
+    vec3 eye = uData[0].xyz;
+    vec3 extent = uData[1].xyz;
+    float h = eye.y+extent.y+0.035;
+    vec2 pos = eye.xz+fromEye.xz*h/max(-fromEye.y,0.02);
+    vec2 p = pos*5.0;
+    vec2 footprint = max(fwidth(p),vec2(0.0001));
+    vec2 dist = abs(fract(p+0.5)-0.5)/footprint;
+    float grid = (1.0-smoothstep(0.0,1.0,min(dist.x,dist.y)))*
+                 (1.0-smoothstep(0.20,0.55,max(footprint.x,footprint.y)));
+    float floorFade = smoothstep(0.0,0.38,h)*smoothstep(0.03,0.33,-fromEye.y);
+    float edge = length(uv*vec2(0.75,0.87));
+    vec3 base = mix(vec3(0.86,0.94,0.93),vec3(0.63,0.78,0.80),smoothstep(0.0,1.4,edge));
+    float lines = grid*(1.0-smoothstep(0.8,2.9,length(pos)));
+    vec2 q = max(abs(pos)-extent.xz*0.85,vec2(0.0));
+    float shade = exp(-32.0*dot(q,q));
+    return base-(lines*vec3(0.087,0.080,0.078)+shade*vec3(0.21,0.18,0.16))*floorFade;
+}
+#endif
+
 float cloud(vec2 pos) {
     vec2 p = vec2(fract(pos.x)-0.5,pos.y);
     float a = length((p-vec2(-0.12,0.0))*vec2(1.0,0.94))-0.102;
@@ -101,7 +127,11 @@ vec3 deck() {
 
 void main() {
     if (surface == 1) {
+#ifdef DECK_PACK
+        pixel = vec4(backdrop(),1.0);
+#else
         pixel = vec4(sky(normalize(fromEye)),1.0);
+#endif
         return;
     }
     // Anchor the fog and procedural textures to the course. Positions
@@ -111,6 +141,9 @@ void main() {
     float distanceToEye = length(view);
     vec3 n = surface == 3 ? vec3(0.0,1.0,0.0) : axis;
     vec3 col = tint;
+#ifdef DECK_PACK
+    if (surface == 10) col = texture(uDeck,uv).rgb;
+#endif
     if (surface == 3) col = deck();
     if (surface == 4) {
         float rib = fract((world.x+world.z)*1.66);

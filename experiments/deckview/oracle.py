@@ -58,6 +58,8 @@ def check(pack: list[int], camera: list[float], frame: list[float], rgba: list[i
     span = frame[lane + 10*high] - frame[lane + 10*low]
     assert span > 0 and math.isfinite(span), "scale"
     scale = span / (values[high] - values[low])
+    for j, values in enumerate(axes):
+        assert abs(frame[20+j] - (max(values)-min(values))*scale/2) < 5e-7, "visual extent"
     for i, (point, attributes) in enumerate(expected):
         start = 32 + 10 * i
         position = [(p - mid)*scale - e for p, mid, e in zip(point, centre, eye)]
