@@ -50,17 +50,19 @@ window.exposeFrames = async (assets,tone,measure,disable) => {
     const stills = [...expected.keys()]
     const png = () => canvas.toDataURL("image/png").split(",")[1]
 
-    // Refuse both common failure modes on this context. Restore the real
-    // methods before constructing the ordinary renderer and its shadow map.
-    function refuse(method,reply) {
-        gl[method] = () => reply
-        try {
-            const value = createHdrTarget(gl,tone)
-            if (value) { value.destroy(); throw Error("Accepted an unavailable target") }
-        } finally { delete gl[method] }
+    function select(standard) {
+        const target = standard ? null : createHdrTarget(gl,tone)
+        const source = target ? {...assets,frag:"#define RUSH_LINEAR\n"+assets.frag} : assets
+        return {target,source,hdr:!!target}
     }
-    function fallback() {
-        const regular = createRushRenderer(canvas,assets,arena)
+    // Refuse a capability only while selecting the capture path. The
+    // ordinary renderer still needs real textures and its shadow map.
+    function ordinary(mode) {
+        if (mode.hdr || mode.target) {
+            mode.target?.destroy()
+            throw Error("Accepted an unavailable target")
+        }
+        const regular = createRushRenderer(canvas,mode.source,arena)
         try {
             seek(43)
             arena.draw(regular,aspect)
@@ -68,17 +70,18 @@ window.exposeFrames = async (assets,tone,measure,disable) => {
             return png()
         } finally { regular.destroy() }
     }
-    const before = fallback()
-    refuse("getExtension",null)
-    if (fallback()!==before) throw Error("Missing extension changed the standard output")
-    refuse("createTexture",null)
-    if (fallback()!==before) throw Error("Failed allocation changed the standard output")
-    refuse("checkFramebufferStatus",gl.FRAMEBUFFER_UNSUPPORTED)
-    if (fallback()!==before) throw Error("Incomplete target changed the standard output")
+    const before = ordinary(select(true))
+    for (const [method,reply] of [["getExtension",null],["createTexture",null],
+                                 ["checkFramebufferStatus",gl.FRAMEBUFFER_UNSUPPORTED]]) {
+        let refused
+        gl[method] = () => reply
+        try { refused = select(false) }
+        finally { delete gl[method] }
+        if (ordinary(refused)!==before) throw Error("Fallback changed the image after "+method)
+    }
 
-    const target = disable ? null : createHdrTarget(gl,tone)
-    const passes = target ? [0.5,1,2] : [1]
-    const source = target ? {...assets,frag:"#define RUSH_LINEAR\n"+assets.frag} : assets
+    const {target,source,hdr} = select(disable)
+    const passes = hdr ? [0.5,1,2] : [1]
     let view
     try {
         const patches = target ? referencePatches(gl,target) : []
@@ -140,7 +143,7 @@ window.exposeFrames = async (assets,tone,measure,disable) => {
         }
         if (!target && captures["43-1"]!==before) throw Error("Incorrect fallback")
         if (target && !Object.values(limits).some(f=>f.bright)) throw Error("No HDR signal")
-        return {device,states,frames,submit,wait,captures,limits,patches,hdr:!!target,light:!!view.cast}
+        return {device,states,frames,submit,wait,captures,limits,patches,hdr,light:!!view.cast}
     } finally {
         view?.destroy()
         target?.destroy()
