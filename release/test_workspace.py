@@ -96,6 +96,8 @@ def main():
     os.environ.update(BLOOD_OFFLINE="1", BLOOD_NO_VERDICT_CACHE="1",
                       GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1")
     os.environ.pop("BLOOD_OBJ_CACHE", None)
+    # Blood 0.0.25 rejects --engine on --list but honours this VM override.
+    os.environ.pop("BLOOD_TEST_VM", None)
     if output("git", "status", "--porcelain", "--untracked-files=normal"):
         raise SystemExit("Commit changes before testing the release workspace")
     commit = output("git", "rev-parse", "HEAD").strip()
