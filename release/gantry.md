@@ -6,6 +6,28 @@ graphics driver. Use `deckcli` to try a different landing surface.
 Use `yardcli` to inspect a jump, change its timing, move a deck or take
 control at a recorded boundary.
 
+## Find the jump that made no difference to the landing
+
+These two recordings end on deck 2 at boundary 50. Compare the inputs,
+courier and step trace to find the difference before contact.
+
+```sh
+./yardcli --explain touchdown.gscn no-jump.gscn
+./yardcli --inspect touchdown.gscn 37
+./yardcli --inspect no-jump.gscn 37
+```
+
+Input 36 moves forward in both runs. On the left it also presses jump
+(17 instead of 1). The courier is already in the air. At boundary 37
+the press has entered the three-tick buffer. Look for `field=pending`
+and `field=input.jump`. The buffer expires before the landing.
+Courier state differs at 37–39 and the step trace differs at 37–40.
+The two runs agree again through 50.
+
+Use `--compare` for a shorter summary. Both commands replay the files
+with this build. To check an older build's actual results, use the
+saved observations described below.
+
 ## Find the blocked step
 
 Replay the same 180 controls on three Blender exports. First change the
@@ -153,16 +175,19 @@ Use a fresh output name for each trial.
 set -C
 ./yardcli --edit fall.gtry 32 shift-cm 2 -150 -50 0 > moved.gscn
 cmp moved.gscn catch.gscn
-./yardcli --compare fall.gtry moved.gscn
+./yardcli --explain fall.gtry moved.gscn
 ./yardcli --inspect moved.gscn 37
 ./yardcli --inspect moved.gscn 50
 ./yardcli --inspect moved.gscn 1286
 ```
 
-Deck 2 moves before input 32. Its new position first appears at 33.
+All 91 shared inputs match. Deck 2 moves before input 32.
+Its new position first appears at 33 in the `bounds.lo.x` field.
 The jump still fails at 37. The first change to the courier occurs at
 50, when the deck stops the fall. The original ends at 91. The new
-route delivers all five cells at 1,286.
+route delivers all five cells at 1,286. The original file has 1,195
+unused controls. The new route executes them. Only the new route has
+observations for those extra boundaries.
 
 ## Take control up to the landing
 
@@ -184,14 +209,16 @@ Courier, trace and colliders match through boundary 50. Look for
 `y=2/0` in the contacts. The remaining 1,236 boundaries of the
 delivery have no counterpart in the short recording.
 
-Try the same 18 steps without pressing jump. Write three groups of
-six forward inputs.
+Recreate the second recording from the opening example. The 18 bytes
+in `forward.bin` all have value 1. You can also write them by hand.
 
 ```sh
 set -C
 for i in 1 2 3; do printf '\001\001\001\001\001\001'; done > walk.bin
+cmp walk.bin forward.bin
 ./yardcli --drive catch.gscn 32 walk.bin > walk.gscn
-./yardcli --compare touchdown.gscn walk.gscn
+cmp walk.gscn no-jump.gscn
+./yardcli --explain touchdown.gscn walk.gscn
 ./yardcli --inspect walk.gscn 50
 ```
 

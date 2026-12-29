@@ -29,6 +29,7 @@ FILES = (
     "early.gtry", "held-early.gscn", "landing.gscn",
     "early.gobs", "held-early.gobs", "landing.gobs", "edge.fjmp",
     "catch.gscn", "catch.gobs", "to-deck2.bin", "touchdown.gscn", "touchdown.gobs",
+    "forward.bin", "no-jump.gscn", "no-jump.gobs",
 )
 
 
@@ -174,10 +175,13 @@ def exercise(root, originals):
 
     controls = originals["to-deck2.bin"]
     require(controls == bytes([1] * 4 + [17] + [1] * 13), "Wrong controls: to-deck2.bin")
+    require(originals["forward.bin"] == b"\x01" * 18, "Wrong controls: forward.bin")
     regenerate("catch.gscn", "--edit", "fall.gtry", "32", "shift-cm", "2", "-150", "-50", "0")
     regenerate("touchdown.gscn", "--drive", "catch.gscn", "32", "to-deck2.bin")
+    regenerate("no-jump.gscn", "--drive", "catch.gscn", "32", "forward.bin")
     fall = originals["fall.gtry"][24:-4]
-    for name, inputs in (("catch.gscn", fall), ("touchdown.gscn", fall[:32] + controls)):
+    for name, inputs in (("catch.gscn", fall), ("touchdown.gscn", fall[:32] + controls),
+                         ("no-jump.gscn", fall[:32] + originals["forward.bin"])):
         scene = originals[name]
         end = len(inputs)
         require(int.from_bytes(scene[16:20], "little") == end and scene[28:28 + end] == inputs,
@@ -210,23 +214,20 @@ def exercise(root, originals):
     require(b"Contacts low/high x=0/0 y=2/0 z=0/0" in touchdown
             and b"Final: grace=3 playing at boundary 50, cell mask=0, controls=50" in touchdown,
             "Expected touchdown on deck 2")
-    # The packaged controls repeat the original. Clear the press to prove
-    # that --drive actually replaces the suffix even if the landing matches.
-    (root / "walk.bin").write_bytes(b"\x01" * 18)
-    walking = cli("--drive", "catch.gscn", "32", "walk.bin")
+    # Only input 36 and the checksum may change. The landing still matches.
     expected = bytearray(originals["touchdown.gscn"])
     expected[28 + 36] = 1
     expected[-4:] = zlib.crc32(expected[:-4]).to_bytes(4, "little")
-    require(walking == expected, "Wrong replacement controls")
-    (root / "walk.gscn").write_bytes(walking)
+    require(originals["no-jump.gscn"] == expected, "Wrong replacement controls")
+    require(cli("--inspect", "no-jump.gscn", "50").splitlines() == touchdown, "Different landing")
     walk = (
         b"Compared boundaries 0 through 50.\n"
         b"Courier differences=3, first=37, last=39.\n"
         b"Trace differences=4, first=37, last=40.\n"
         b"Colliders matched.\nUnpaired boundaries on left=0, right=0.\n")
-    require(cli("--compare", "touchdown.gscn", "walk.gscn") == walk,
+    require(cli("--compare", "touchdown.gscn", "no-jump.gscn") == walk,
             "Expected a temporary difference before landing")
-    explain("touchdown.gscn", "walk.gscn", walk,
+    explain("touchdown.gscn", "no-jump.gscn", walk,
             b"Shared inputs=50, unused controls on left=0, right=0.\n"
             b"Control differences=1, first=36 (left=17, right=1), last=36.\n"
             b"Courier first change at boundary 37, field=pending, left=3, right=0.\n"

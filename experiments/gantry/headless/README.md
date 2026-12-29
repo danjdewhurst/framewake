@@ -269,9 +269,9 @@ must replay successfully before the tool writes any bytes.
 
 ## Explain two recordings
 
-Use a [source build](#gantry-in-a-terminal) for `--explain`. The 0.6.0
-download includes the two sample recordings and `--compare`. To recreate
-the example from source, start with `moved.gscn` from the previous section.
+In the extracted [0.7.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/gantry-cli-v0.7.0)
+run `./yardcli --explain touchdown.gscn no-jump.gscn`.
+To recreate the example from source, start with `moved.gscn` from the previous section.
 Use new filenames to try two 18-step approaches to the same deck.
 
 ```sh

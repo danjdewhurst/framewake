@@ -46,6 +46,10 @@ def examples(package):
     with (package / "to-deck2.bin").open("xb") as stream:
         stream.write(b"\x01" * 4 + b"\x11" + b"\x01" * 13)
     save("touchdown.gscn", "--drive", "catch.gscn", "32", "to-deck2.bin")
+    # Without the press the courier still lands on deck 2 at 50.
+    with (package / "forward.bin").open("xb") as stream:
+        stream.write(b"\x01" * 18)
+    save("no-jump.gscn", "--drive", "catch.gscn", "32", "forward.bin")
     save("edge.fjmp", "--study", "59", "original.pack", "trial.pack", "--later", tool="deckcli")
     for recording in sorted(package.iterdir()):
         if recording.suffix in (".gtry", ".gscn"):

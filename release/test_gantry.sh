@@ -80,7 +80,13 @@ for extension in gscn gobs; do
     cp "$root/catch.$extension" "$root/touchdown.$extension"
     reject_change "Cannot reproduce touchdown.$extension"
     tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/touchdown.$extension"
+    cp "$root/touchdown.$extension" "$root/no-jump.$extension"
+    reject_change "Cannot reproduce no-jump.$extension"
+    tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/no-jump.$extension"
 done
+cp "$root/to-deck2.bin" "$root/forward.bin"
+reject_change 'Wrong controls: forward.bin'
+tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/forward.bin"
 # Removing the press still lands on deck 2. Rebuild both files to match the altered controls.
 (
     cd "$root"
