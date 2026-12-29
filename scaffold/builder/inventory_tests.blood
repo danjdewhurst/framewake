@@ -58,9 +58,13 @@ test "generation inherits only shared vendors and preserves manifest order and f
         std.sys.write_text("scaffold/files.txt", "src vendor/studio/a\nsrc vendor/draw/b\nsrc vendor/engine/c\n")?
         std.sys.write_text("scaffold/windpost.txt", "src w\n")?
         std.sys.write_text("scaffold/minimal.txt", "src m\n")?
-        std.sys.write_text("scaffold/skyhook.txt", "src s\n")?
         std.sys.write_text("src", "x")?
-        let code = generate()?
+        let two_d = generate(true)?
+        assert !two_d.contains("populate_skyhook")
+        assert two_d.contains("populate_minimal")
+        std.sys.write_text("scaffold/skyhook.txt", "src s\n")?
+        let code = generate(false)?
+        assert code.starts_with(two_d)
         assert code.starts_with("main\n\npriv fn populate_firefly(")
         assert code.contains("}\n\npriv fn populate_windpost(")
         assert code.contains("}\n\npriv fn populate_minimal(")
@@ -71,7 +75,7 @@ test "generation inherits only shared vendors and preserves manifest order and f
         assert code.ends_with("    write_new(\"$$root/vendor/engine/c\", \"x\")?\n    write_new(\"$$root/s\", \"x\")?\n}\n")
         std.sys.write_text("scaffold/minimal.txt", "src Vendor/draw/c\n")?
         std.sys.Fs.remove("scaffold/main.blood")?
-        let .Err(problem) = try generate() else { assert false }
+        let .Err(problem) = try generate(false) else { assert false }
         assert problem.message.contains("destination case collision")
     }
 }

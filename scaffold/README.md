@@ -15,6 +15,21 @@ and guarded release modes first. Use `--source` instead of a filename to
 print the generated project writers and entry point without compiling them.
 The asset commands and their dependencies are separate workspace files.
 
+Use the 2D profile to build Firefly, Mote and Windpost with the Windpost
+and Tidewatch asset commands. Put `--2d` first. The resulting CLI rejects
+Skyhook and GLB requests before creating a project or pack. Omit the flag
+to keep both experiments.
+
+```sh
+BLOOD_OFFLINE=1 blood run scaffoldbuild.main --release -- --2d --verify target/framewake-2d
+python3 -IB scaffold/test.py --2d
+```
+
+The builder itself needs only the `scaffold/builder` workspace member.
+When preparing a source tree without the experimental packages, remove
+their entries from the root workspace before invoking Blood. The 2D
+generator reads no Skyhook templates or GLB importer sources.
+
 The old `python3 scaffold/build.py target/framewake` command calls the same
 builder. Only that compatibility command and the independent test harness
 need Python 3.9 or later. Run `python3 scaffold/test.py` to compare the
@@ -59,7 +74,7 @@ blood run play.main --release
 The default is Firefly. `framewake new "My game" --template firefly` creates
 the same project.
 
-For a headless 3D game, start in a fresh directory.
+For a headless 3D game, use the full CLI and start in a fresh directory.
 
 ```sh
 framewake new "My lift" --template skyhook
@@ -189,8 +204,11 @@ the root `LICENSE` in the offline page.
 commands to the `vendor/engine` entries. Leave the test-only browser
 exports and build scripts in the repository.
 
-[commands.txt](commands.txt) lists the additional files used to build the CLI.
-It keeps Tidewatch and the experimental GLB importer out of generated games.
+[commands.txt](commands.txt) lists the extra files common to both builds.
+The builder adds either [commands_2d.txt](commands_2d.txt) or
+[commands_full.txt](commands_full.txt) and checks the combined paths for
+collisions. Only the full build stages the experimental GLB importer.
+Neither the importer nor Tidewatch is copied into generated games.
 The builder reuses the production engine, draw, sound, assets and Windpost
 sources from the project inventories. The GLB package takes its toolchain
 version from the generated workspace.

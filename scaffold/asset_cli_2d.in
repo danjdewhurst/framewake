@@ -1,0 +1,9 @@
+Package {
+    name: "scaffold"
+    entry: "scaffold.main"
+    deps: [
+        Dep { name: "post", caps: [.Env, .Fs, .Stdio] }
+        Dep { name: "logbook", caps: [.Env, .Fs, .Stdio] }
+    ]
+    caps: [.Env, .Fs, .Stdio]
+}

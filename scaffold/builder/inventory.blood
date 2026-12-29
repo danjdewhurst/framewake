@@ -111,13 +111,13 @@ priv fn populate(template: str, entries: Vec<Entry>) -> str needs { std.sys.Fs }
     code
 }
 
-fn generate() -> str needs { std.sys.Fs } fails { Problem } {
+fn generate(two_d: bool) -> str needs { std.sys.Fs } fails { Problem } {
     let firefly = inventory("files.txt", [])?
     let vendor: Vec<Entry> = []
     let engine: Vec<Entry> = []
     for entry in firefly {
         let core = entry.dest.starts_with("vendor/engine/")
-        if core { engine.push(entry.clone()) }
+        if core && !two_d { engine.push(entry.clone()) }
         if core || entry.dest.starts_with("vendor/draw/") || entry.dest.starts_with("vendor/sound/") ||
            entry.dest.starts_with("vendor/desktop/") {
             vendor.push(entry.clone())
@@ -126,15 +126,16 @@ fn generate() -> str needs { std.sys.Fs } fails { Problem } {
     let first = populate("firefly", firefly)?
     let second = populate("windpost", inventory("windpost.txt", vendor)?)?
     let third = populate("minimal", inventory("minimal.txt", vendor)?)?
-    let fourth = populate("skyhook", inventory("skyhook.txt", engine)?)?
-    let main = read_source("scaffold/main.blood")?
-    std.text.join([move main, move first, move second, move third, move fourth], "\n")
+    let parts: Vec<str> = [read_source("scaffold/main.blood")?, move first, move second, move third]
+    if !two_d { parts.push(populate("skyhook", inventory("skyhook.txt", engine)?)?) }
+    std.text.join(parts, "\n")
 }
 
 // Compile the CLI against the same sources we embed for generated projects.
 // Other command dependencies stay outside the project templates.
-fn stage_commands(workspace: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
-    let entries = inventory("commands.txt", [])?
+fn stage_commands(workspace: str, two_d: bool) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let profile = if two_d { "commands_2d.txt" } else { "commands_full.txt" }
+    let entries = inventory(profile, inventory("commands.txt", [])?)?
     for manifest in ["files.txt", "windpost.txt"] {
         for entry in inventory(manifest, [])? {
             let source = entry.source

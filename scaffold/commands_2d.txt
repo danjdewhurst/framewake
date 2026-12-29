@@ -1,0 +1,3 @@
+scaffold/asset_workspace_2d.in workspace.blood
+scaffold/asset_cli_2d.in cli/package.blood
+scaffold/two_d.blood cli/profile.blood

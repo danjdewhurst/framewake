@@ -13,6 +13,11 @@ import tempfile
 import unittest
 
 HERE = Path(__file__).resolve().parent
+TWO_D = __name__ == "__main__" and sys.argv[1:2] == ["--2d"]
+PROFILE = "commands_2d.txt" if TWO_D else "commands_full.txt"
+TEMPLATES = ("windpost.txt", "minimal.txt") if TWO_D else ("windpost.txt", "minimal.txt", "skyhook.txt")
+COMMON_COMMANDS = "file cli/assets.blood\n"
+PROFILE_COMMANDS = "file workspace.blood\nfile cli/package.blood\n"
 
 
 def supports_sdl():
@@ -29,9 +34,10 @@ class Scaffold(unittest.TestCase):
     def setUpClass(cls):
         tmp = tempfile.TemporaryDirectory()
         cls.addClassCleanup(tmp.cleanup)
-        cls.builder = Path(tmp.name).resolve() / ("builder.exe" if os.name == "nt" else "builder")
-        subprocess.run(["blood", "build", "scaffoldbuild.main", "--release", "-o", cls.builder],
+        builder = Path(tmp.name).resolve() / ("builder.exe" if os.name == "nt" else "builder")
+        subprocess.run(["blood", "build", "scaffoldbuild.main", "--release", "-o", builder],
                        cwd=HERE.parent, env={**os.environ, "BLOOD_OFFLINE": "1"}, check=True, timeout=180)
+        cls.builder = [builder, "--2d"] if TWO_D else [builder]
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -71,6 +77,22 @@ class Scaffold(unittest.TestCase):
                 self.assertEqual(minimal.get(source.relative_to(root).as_posix()),
                                  source.relative_to(root / "minimal").as_posix())
 
+        common = dict(line.split() for line in (HERE / "commands.txt").read_text().splitlines())
+        self.assertEqual(common.get("scaffold/assets.blood"), "cli/assets.blood")
+        for package in ("tidewatch", "logbook"):
+            for source in (root / package).glob("*.blood"):
+                if not source.name.endswith("_tests.blood"):
+                    name = source.relative_to(root).as_posix()
+                    self.assertEqual(common.get(name), name)
+
+        profile = dict(line.split() for line in (HERE / PROFILE).read_text().splitlines())
+        self.assertIn("workspace.blood", profile.values())
+        self.assertIn("cli/package.blood", profile.values())
+        if TWO_D:
+            for dest in (*common.values(), *profile.values()):
+                self.assertFalse(dest.startswith("glb/"), dest)
+            return
+
         skyhook = [
             ("LICENSE", "vendor/LICENSE"),
             ("starter/.gitignore", ".gitignore"),
@@ -86,23 +108,18 @@ class Scaffold(unittest.TestCase):
         self.assertCountEqual([tuple(line.split()) for line in (HERE / "skyhook.txt").read_text().splitlines()],
                               skyhook)
 
-        commands = dict(line.split() for line in (HERE / "commands.txt").read_text().splitlines())
-        for package in ("tidewatch", "logbook", "experiments/assets3d/importer"):
-            for source in (root / package).glob("*.blood"):
-                if source.name.endswith("_tests.blood"):
-                    continue
-                name = source.relative_to(root).as_posix()
-                if package == "experiments/assets3d/importer":
-                    if source.name == "package.blood":
-                        name = "scaffold/asset_glb.in"
-                    self.assertEqual(commands.get(name), "glb/" + source.name)
-                else:
-                    self.assertEqual(commands.get(name), name)
+        for source in (root / "experiments/assets3d/importer").glob("*.blood"):
+            if source.name.endswith("_tests.blood"):
+                continue
+            name = source.relative_to(root).as_posix()
+            if source.name == "package.blood":
+                name = "scaffold/asset_glb.in"
+            self.assertEqual(profile.get(name), "glb/" + source.name)
 
     def test_generated_source(self):
         reference = runpy.run_path(str(HERE / "reference.py"))
-        expected = reference["generate"]().encode("utf-8")
-        actual = subprocess.check_output([self.builder, "--source"], cwd=HERE.parent,
+        expected = reference["generate"](TWO_D).encode("utf-8")
+        actual = subprocess.check_output([*self.builder, "--source"], cwd=HERE.parent,
                                          env={**os.environ, "PATH": ""}, timeout=30)
         self.assertEqual(actual, expected)
 
@@ -126,7 +143,7 @@ class Scaffold(unittest.TestCase):
         env = {**os.environ, "PATH": str(self.cwd), "MARKER": str(marker)}
 
         def reject(*args):
-            result = subprocess.run([self.builder, *args], cwd=self.cwd, env=env,
+            result = subprocess.run([*self.builder, *args], cwd=self.cwd, env=env,
                                     capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn(b"framewake build:", result.stderr)
@@ -140,16 +157,17 @@ class Scaffold(unittest.TestCase):
                 reject(output)
 
         (folder / "files.txt").write_text("file vendor/engine/game")
-        for name in ("windpost.txt", "minimal.txt", "skyhook.txt"):
+        for name in TEMPLATES:
             (folder / name).write_text("file valid")
-        (folder / "commands.txt").write_text("file workspace.blood\nfile cli/package.blood\n")
-        subprocess.run([self.builder, "--source"], cwd=self.cwd, env=env,
+        (folder / "commands.txt").write_text(COMMON_COMMANDS)
+        (folder / PROFILE).write_text(PROFILE_COMMANDS)
+        subprocess.run([*self.builder, "--source"], cwd=self.cwd, env=env,
                        stdout=subprocess.DEVNULL, check=True, timeout=10)
         self.assertFalse(marker.exists())
         if os.name == "posix":
             # Prove that valid inventories reach the compiler. A missing
             # dependency must not make every rejection appear to pass.
-            result = subprocess.run([self.builder, output], cwd=self.cwd, env=env,
+            result = subprocess.run([*self.builder, output], cwd=self.cwd, env=env,
                                     capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn(b"blood build failed", result.stderr)
@@ -179,16 +197,22 @@ class Scaffold(unittest.TestCase):
         for manifest in ("", "file ../game", "file vendor/engine/game", "file Vendor/engine/new"):
             invalid("windpost.txt", manifest)
         (folder / "windpost.txt").write_text("file valid")
-        for name in ("minimal.txt", "skyhook.txt"):
+        for name in TEMPLATES[1:]:
             invalid(name, "file vendor/engine/game")
             (folder / name).write_text("file valid")
-        (folder / "skyhook.txt").unlink()
-        reject(output)
-        invalid("skyhook.txt", "missing game")
-        (folder / "skyhook.txt").write_text("file valid")
-        for manifest in ("", "link cli/alias.blood", "file cli/main.blood",
-                         "file CLI/main_tests.blood", "file ../outside"):
-            invalid("commands.txt", manifest)
+        if not TWO_D:
+            (folder / "skyhook.txt").unlink()
+            reject(output)
+            invalid("skyhook.txt", "missing game")
+            (folder / "skyhook.txt").write_text("file valid")
+        for name, valid in (("commands.txt", COMMON_COMMANDS), (PROFILE, PROFILE_COMMANDS)):
+            (folder / name).unlink()
+            reject(output)
+            for manifest in ("", "link cli/alias.blood", "file cli/main.blood",
+                             "file CLI/main_tests.blood", "file ../outside"):
+                invalid(name, manifest)
+            (folder / name).write_text(valid)
+        invalid(PROFILE, PROFILE_COMMANDS + "file cli/assets.blood")
         self.assertFalse(list(self.cwd.glob(".framewake.blood-tmp-*")))
 
     @unittest.skipUnless(os.name == "posix", "uses a POSIX compiler stub")
@@ -197,9 +221,10 @@ class Scaffold(unittest.TestCase):
         folder.mkdir()
         for name in ("main.blood", "main_tests.blood"):
             shutil.copy(HERE / name, folder)
-        for name in ("files.txt", "windpost.txt", "minimal.txt", "skyhook.txt"):
+        for name in ("files.txt", *TEMPLATES):
             (folder / name).write_text("file game\n")
-        (folder / "commands.txt").write_text("file workspace.blood\nfile cli/package.blood\n")
+        (folder / "commands.txt").write_text(COMMON_COMMANDS)
+        (folder / PROFILE).write_text(PROFILE_COMMANDS)
         (self.cwd / "file").write_bytes(b"template")
         sdk = self.cwd / "sdk"
         (sdk / "v1").mkdir(parents=True)
@@ -209,6 +234,9 @@ class Scaffold(unittest.TestCase):
 set -eu
 test "$BLOOD_OFFLINE" = 1
 test -f cli/main.blood
+test -f cli/assets.blood
+test -f cli/package.blood
+test -f workspace.blood
 test "$XDG_CACHE_HOME" = "${PWD%/*}/cache"
 printf '%s\\n' "$1" >> "$MARKER"
 if [ "$1" = build ]; then
@@ -223,7 +251,7 @@ fi
         dest.mkdir()
         output = dest / "framewake"
         output.write_bytes(b"previous")
-        result = subprocess.run([self.builder, "my tools/framewake", "--verify"],
+        result = subprocess.run([*self.builder, "my tools/framewake", "--verify"],
                                 cwd=self.cwd, env=env, capture_output=True, timeout=10)
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertIn(b"blood build failed", result.stderr)
@@ -242,7 +270,7 @@ fi
         for search in (":missing", "missing::absent", "missing:", "", "stale:notdir:.:current/.."):
             with self.subTest(search=search):
                 marker.unlink(missing_ok=True)
-                result = subprocess.run([self.builder, output], cwd=self.cwd,
+                result = subprocess.run([*self.builder, output], cwd=self.cwd,
                                         env={**env, "PATH": search}, capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn(b"blood build failed", result.stderr)
@@ -250,6 +278,7 @@ fi
                 self.assertEqual(output.read_bytes(), b"previous")
                 self.assertEqual(list(dest.iterdir()), [output])
 
+    @unittest.skipIf(TWO_D, "the compatibility launcher builds the full CLI")
     def test_compatibility_launcher(self):
         output = Path("tools here") / ("framewake.exe" if os.name == "nt" else "framewake")
         if os.name == "posix":
@@ -273,7 +302,7 @@ printf '%s\\n' "$@"
 
     def test_cli(self):
         binary = self.cwd / ("framewake.exe" if os.name == "nt" else "framewake")
-        subprocess.run([self.builder, "--verify", binary], cwd=HERE.parent,
+        subprocess.run([*self.builder, "--verify", binary], cwd=HERE.parent,
                        check=True, timeout=360)
         run_dir = self.cwd / "elsewhere"
         run_dir.mkdir()
@@ -290,7 +319,17 @@ printf '%s\\n' "$@"
         for args in (("--help",), ("new", "--help")):
             usage = cli(*args, ok=True)
             self.assertIn(b"framewake new DEST", usage)
-            self.assertIn(b"--template firefly|windpost|minimal|skyhook", usage)
+            if TWO_D:
+                self.assertIn(b"--template firefly|windpost|minimal]", usage)
+                self.assertNotIn(b"skyhook", usage.lower())
+                self.assertNotIn(b"glb", usage.lower())
+            else:
+                self.assertIn(b"--template firefly|windpost|minimal|skyhook", usage)
+        if TWO_D:
+            self.assertNotIn(b"glb", cli("assets", "--help", ok=True).lower())
+            cli("new", "excluded", "--template", "skyhook")
+            cli("assets", "glb", "--help")
+            cli("assets", "glb", "build", "source.glb", "excluded.pack")
         for args in ((), ("bad", "dest"), ("new",), ("new", ""), ("new", "a", "b"),
                      ("new", "missing/child"), ("new", "--unknown"),
                      ("new", "a", "--template"), ("new", "a", "--template", "unknown"),
@@ -303,6 +342,13 @@ printf '%s\\n' "$@"
             cli("new", b"bad\xff")
             cli("new", "a", "--template", b"windpost\xff")
         self.assertEqual(list(run_dir.iterdir()), [])
+
+        for profile, magic in (("windpost", b"WPAP"), ("tidewatch", b"TWAP")):
+            pack = self.cwd / (profile + ".pack")
+            data = cli("assets", profile, "pack", ok=True)
+            self.assertEqual(data[:4], magic)
+            pack.write_bytes(data)
+            self.assertTrue(cli("assets", profile, "check", pack, ok=True).startswith(magic))
 
         empty = run_dir / "empty"
         empty.mkdir()
@@ -401,19 +447,20 @@ printf '%s\\n' "$@"
         cli("new", mote.name, "--template", "minimal")
         check_files(mote, expected)
 
-        skyhook = run_dir / "Skyhook 夜"
-        message = cli("new", skyhook.name, "--template", "skyhook", ok=True)
-        self.assertIn(b"Created a Skyhook project.", message)
-        self.assertIn(b"blood run skyhookcli.main --release", message)
-        if os.name == "posix":
-            self.assertEqual(skyhook.stat().st_mode & 0o077, 0)
-        engine = {path: data for path, data in firefly.items() if path.startswith("vendor/engine/")}
-        expected = engine | inventory("skyhook.txt")
-        check_files(skyhook, expected)
-        cli("new", skyhook.name, "--template", "skyhook")
-        check_files(skyhook, expected)
+        if not TWO_D:
+            skyhook = run_dir / "Skyhook 夜"
+            message = cli("new", skyhook.name, "--template", "skyhook", ok=True)
+            self.assertIn(b"Created a Skyhook project.", message)
+            self.assertIn(b"blood run skyhookcli.main --release", message)
+            if os.name == "posix":
+                self.assertEqual(skyhook.stat().st_mode & 0o077, 0)
+            engine = {path: data for path, data in firefly.items() if path.startswith("vendor/engine/")}
+            expected = engine | inventory("skyhook.txt")
+            check_files(skyhook, expected)
+            cli("new", skyhook.name, "--template", "skyhook")
+            check_files(skyhook, expected)
 
-        self.verify_project(skyhook, "skyhook")
+            self.verify_project(skyhook, "skyhook")
         self.verify_project(mote, "minimal")
         self.verify_project(project, "firefly")
         self.verify_project(wind, "windpost")
@@ -806,4 +853,4 @@ assert.deepEqual(game.pairPixels("left", 0), a)
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(argv=[sys.argv[0], *sys.argv[2:]] if TWO_D else None)

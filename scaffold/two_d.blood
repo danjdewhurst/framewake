@@ -1,0 +1,24 @@
+namespace scaffold
+
+priv fn usage() -> str {
+    r#"Usage: framewake new DEST [--template firefly|windpost|minimal]
+       framewake assets PROFILE COMMAND
+Create an offline Blood project in a new directory. The default is firefly.
+Choose an unused name under an existing, trusted directory.
+Run framewake assets --help for Windpost and Tidewatch packs.
+"#
+}
+
+priv fn supports(template: str) -> bool {
+    template_2d(template)
+}
+
+priv fn create(template: str, dest: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    create_2d(template, dest)?
+}
+
+priv const EXTRA_ASSET_HELP: str = ""
+
+priv fn assets_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    assets_2d(args)
+}

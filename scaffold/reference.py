@@ -62,14 +62,15 @@ def populate(template, entries):
     return "\n".join([*lines, "}", ""])
 
 
-def generate():
+def generate(two_d=False):
     firefly = inventory("files.txt")
     firefly_code = populate("firefly", firefly)
     vendor = [(src, dest) for src, dest in firefly
               if dest.as_posix().startswith(("vendor/engine/", "vendor/draw/", "vendor/sound/", "vendor/desktop/"))]
     windpost_code = populate("windpost", vendor + inventory("windpost.txt"))
     minimal_code = populate("minimal", vendor + inventory("minimal.txt"))
-    engine = [(src, dest) for src, dest in firefly if dest.as_posix().startswith("vendor/engine/")]
-    skyhook_code = populate("skyhook", engine + inventory("skyhook.txt"))
-    return "\n".join([read_source(Path("scaffold/main.blood")), firefly_code, windpost_code,
-                      minimal_code, skyhook_code])
+    parts = [read_source(Path("scaffold/main.blood")), firefly_code, windpost_code, minimal_code]
+    if not two_d:
+        engine = [(src, dest) for src, dest in firefly if dest.as_posix().startswith("vendor/engine/")]
+        parts.append(populate("skyhook", engine + inventory("skyhook.txt")))
+    return "\n".join(parts)
