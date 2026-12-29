@@ -9,6 +9,12 @@ the [Gantry controller](../gantry/README.md) against the box from a
 
 ## Try the three exports
 
+For the [standalone Linux package](../../release/README.md#gantry-terminal-preview),
+follow its [included guide](../../release/gantry.md#find-the-blocked-step).
+It already contains `original.gscn` and `trial.gscn`.
+
+### Build from source
+
 From the repository root on Linux x86-64, use Bash, Blood 0.0.25, its
 native compiler and linker, Python 3.11 or later and GNU coreutils.
 Choose a new output directory. No display, Blender or network is needed.

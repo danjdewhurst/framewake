@@ -252,8 +252,10 @@ stays the same. Verification must still detect the different input.
 ## Gantry terminal preview
 
 This experimental Linux x86-64 download is independent of the stable
-downloads. It packages only the [terminal investigation](gantry.md).
-Use a clean checkout on Linux x86-64 with Python 3.10+, Git, tar, Bash,
+downloads. It packages the [terminal investigations](gantry.md) for a
+moving lift and three local Blender decks. The build converts the
+checked GLB files with the offline importer and verifies their digests.
+Use a clean checkout on Linux x86-64 with Python 3.11+, Git, tar, Bash,
 GNU coreutils, Blood 0.0.25 and its notices, Clang with its native
 linker, `readelf` and `strip`. The terminal build skips Node.js,
 `wasm-ld`, SDL and OpenGL.
@@ -265,16 +267,17 @@ python3 -B release/verify_gantry.py target/gantry-preview
 bash release/test_gantry.sh
 ```
 
-The builder uses a generic CPU target. It checks the executable format,
+The builder uses a generic CPU target. It checks both executables,
 shared libraries and glibc symbol requirements after stripping. Test the
 runtime on the oldest target system separately. The verifier executes
-the tool. Use it only with a trusted local build. It checks the manifest,
+both tools. Use it only with a trusted local build. It checks the manifest,
 member list, permissions, guide and notices against the checkout and
 installed compiler. It reproduces each recording and capture and
-runs the jump investigation with an empty search path and no display.
+runs both investigations with an empty search path and no display.
 The last command builds twice with different paths and permissions. It
 also checks that verification rejects an early archive end marker,
-truncated notices and guide, and a capture from a different run.
+truncated notices and guide, a substituted pack, and recordings and
+captures from a different run.
 
 For a public preview, tag the tested commit under `gantry-cli-vX.Y.Z`.
 Publish `gantry-cli-experimental-linux-x86_64.tar.gz` and `SHA256SUMS`

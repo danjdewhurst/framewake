@@ -1,8 +1,54 @@
 # Gantry · Why did the jump fail?
 
-This is an experimental Framewake terminal tool for Linux x86-64.
-Run it offline from this directory. It targets glibc 2.34 or later.
-You need no compiler, display or graphics driver.
+Run these experimental Framewake tools offline from this directory on
+Linux x86-64 with glibc 2.34 or later. You need no compiler, display or
+graphics driver. Use `deckcli` to try a different landing surface.
+Use `yardcli` to inspect either jump or retry a movement rule.
+
+## Find the blocked step
+
+Replay the same 180 controls on three Blender exports. First change the
+artwork. Then keep that artwork and raise the collision box by 25 cm.
+
+```sh
+./deckcli --explain original.gscn visual.pack
+./deckcli --explain original.gscn trial.pack
+./yardcli --inspect trial.gscn 59
+./yardcli --compare original.gscn trial.gscn
+```
+
+The arrow edit leaves all 181 boundaries unchanged. The raised box
+first appears at boundary 1. On input 58 the courier requests 2,700
+units of forward motion. The side of deck 90 stops it after 1,200.
+This produces the first different contact at boundary 59. The original
+lands at 60 and stays on the deck through 180. The revision falls at
+98. The last 82 boundaries have no matching observation.
+
+Recreate the files and compare them byte for byte. Use new output
+names. The shell opens the destination before it starts the program.
+`set -C` protects existing regular files in these examples.
+
+```sh
+set -C
+./deckcli --record original.pack > first.gscn
+cmp first.gscn original.gscn
+./deckcli --revise first.gscn visual.pack > arrow.gscn
+cmp first.gscn arrow.gscn
+./deckcli --revise arrow.gscn trial.pack > raised.gscn
+cmp raised.gscn trial.gscn
+./yardcli --observe first.gscn > first.gobs
+./yardcli --observe raised.gscn > raised.gobs
+cmp first.gobs original.gobs
+cmp raised.gobs trial.gobs
+```
+
+To use your own Blender export, prepare a pack with the separate
+[offline converter](https://github.com/danjdewhurst/framewake/releases/tag/assets3d-v0.1.0).
+Use it in place of `original.pack` with `--record`. Use a positive
+support ID other than 1. Keep that ID for revisions. The trial moves
+the deck 8.45 m along X. Its box must clear the launch and the courier
+at spawn. Keep the pack for the artwork. GSCN saves the collision box
+and controls. Delete a trial file to discard it.
 
 ## Find the missed press
 
@@ -41,10 +87,10 @@ fall. Their comparison is unknown.
 
 ## Try your own rule
 
-Use new paths. A shell redirect truncates an existing file before
-the command starts. Leave the original files in place.
+Leave the original files in place. Use new paths for the retry.
 
 ```sh
+set -C
 ./yardcli --retry held.gscn 4 > retry.gscn
 ./yardcli --trace retry.gscn 32 37
 ./yardcli --compare-observations held.gobs retry.gscn

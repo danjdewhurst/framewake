@@ -59,6 +59,14 @@ tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/blood/LICE
 git rev-parse HEAD > "$root/README.md"
 reject_change 'Wrong Gantry guide'
 tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/README.md"
+cp "$root/original.pack" "$root/visual.pack"
+reject_change 'Wrong deck pack: visual.pack'
+tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/visual.pack"
+for extension in gscn gobs; do
+    cp "$root/original.$extension" "$root/trial.$extension"
+    reject_change "Cannot reproduce trial.$extension"
+    tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/trial.$extension"
+done
 cp "$root/fall.gobs" "$root/held.gobs"
 reject_change 'Cannot reproduce held.gobs'
-echo 'Gantry downloads reproduced. Verification rejected modified notices, guide and history.'
+echo 'Gantry downloads reproduced. Verification rejected modified notices, guide, pack and history.'
