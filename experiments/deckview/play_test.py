@@ -205,6 +205,7 @@ def layouts(browser,errors):
         page.locator("#help").click()
         page.locator("summary").click()
         assert page.locator("pre").is_visible()
+        assert page.locator("pre").text_content() == (root/"NOTICES.txt").read_text()
         page.locator("#guide").evaluate("d => d.scrollTop=d.scrollHeight")
         assert page.locator("#guide").evaluate("d => d.scrollTop>0 && d.scrollWidth<=d.clientWidth")
         page.keyboard.press("Escape")

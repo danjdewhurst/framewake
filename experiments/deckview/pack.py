@@ -3,12 +3,14 @@ from base64 import b64encode
 from html import escape
 import json
 from pathlib import Path
+import shutil
 import struct
 import sys
 
 here = Path(__file__).resolve().parent
 art = here.parent/"gantryart"
 fonts = here.parents[1]/"site/public"
+compiler = Path(shutil.which("blood")).resolve().parent
 out = Path(sys.argv[1])
 shaders = {name: "#define DECK_PACK\n"+(art/f"{name}.glsl").read_text() for name in ("vert","frag")}
 samples = {"beacon": (out/"beacon.pack").read_bytes(), "parcel": (out/"original.pack").read_bytes()}
@@ -33,5 +35,10 @@ code = "\n".join(line for path in modules for line in path.read_text().splitline
                  if not line.startswith("import "))
 code += "\nstartViewer("+json.dumps(assets)+").catch(showFailure)\n"
 style = (here/"viewer.css").read_text().replace("@@FONT@@",encoded((fonts/"inter.woff2").read_bytes()))
-html = (here/"index.html").read_text().replace("@@LICENSE@@",escape((fonts/"inter-license.txt").read_text()))
+licenses = [("Framewake",here.parents[1]/"LICENSE"), ("Inter",fonts/"inter-license.txt")]
+licenses += [("Blood 0.0.25 / "+name,compiler/name)
+             for name in ("LICENSE","THIRD-PARTY-NOTICES.md","UNICODE-LICENSE.txt")]
+notices = "\n\n".join(name+"\n\n"+path.read_text() for name,path in licenses)
+(out/"NOTICES.txt").write_text(notices)
+html = (here/"index.html").read_text().replace("@@LICENSE@@",escape(notices))
 (out/"deckview.html").write_text(html.replace("@@CSS@@",style).replace("@@SCRIPT@@",code))

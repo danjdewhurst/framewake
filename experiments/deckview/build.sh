@@ -57,7 +57,7 @@ run cc -std=c11 -O2 -Wall -Wextra -Werror -I"$bin" "$here/host.c" -L"$bin" \
     -l:deck.so -l:libSDL2-2.0.so.0 -l:libGL.so.1 -Wl,-rpath,'$ORIGIN' -lm -o "$bin/deckview"
 if [[ $mode == build ]]; then
     mkdir -- "$out"
-    cp "$bin"/{deckview,deck.so,deckview.html,beacon.pack,original.pack} "$out/"
+    cp "$bin"/{deckview,deck.so,deckview.html,beacon.pack,original.pack,NOTICES.txt} "$out/"
     exit
 fi
 run python3 -E -B "$here/verify.py" "$bin"
