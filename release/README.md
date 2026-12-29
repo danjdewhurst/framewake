@@ -132,6 +132,27 @@ compared declaration can also change its text. An identical signature
 cannot prove identical behaviour. The consumer checks the resolved values
 of the five public constants and the file operations below.
 
+## Compare the 2D command line
+
+Use a [verified 0.38.0 Linux download](https://github.com/danjdewhurst/framewake/releases/tag/v0.38.0)
+and a trusted [candidate generator](../scaffold/README.md). The candidate
+can include the experimental tools. Use the prerequisites for the file
+test below, an executable temporary directory and Linux `/dev/full`.
+
+```sh
+python3 -IB release/test_cli_compat.py ../0.38.0/framewake-linux-x86_64.tar.gz target/framewake-2d
+```
+
+The [test](test_cli_compat.py) checks the archive digest. It runs
+both tools with an empty search path. It compares the default game
+with explicit Firefly and checks the headless, desktop and web entry
+points for all three generated projects. It checks exit codes for
+success, bad requests and failed writes. It verifies that occupied
+destinations and pack inputs stay intact. It also compares Windpost and
+Tidewatch packs, PNG sheets, WAV clips, replacements and diagnostics.
+Only the optional Skyhook and GLB help text can differ. The
+[edited game test](#upgrade-an-edited-2d-game) exercises the builds.
+
 ## Test a 2D file upgrade
 
 Use a local copy of the Linux x86-64 archive from

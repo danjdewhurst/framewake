@@ -99,8 +99,9 @@ other threads and driver work separately when measured.
   checks all 290 public declarations, 34 implementations and five package
   manifests from 0.38.0. The two additions are `Clock.advance_hz` and
   `Replay.can_record`. The external consumer checks the five public
-  constant values. This leaves generated entry points and CLI behaviour
-  to check across versions.
+  constant values. The [command comparison](../release/README.md#compare-the-2d-command-line)
+  checks 69 requests per generator, including generated entry points,
+  binary output and exit codes. Rerun both against the release candidate.
 - **G1 and G2, partial.** The [file upgrade test](../release/README.md#test-a-2d-file-upgrade)
   compiles a consumer of all five packages against the pinned Linux kit
   and current sources. It checks FWTL, both FWTM versions, FWMR and both
