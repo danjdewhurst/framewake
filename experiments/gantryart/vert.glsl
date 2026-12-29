@@ -19,9 +19,10 @@ void main() {
     vec3 up = cross(right,uData[2].xyz);
 #ifdef DECK_PACK
     if (uBackdrop) {
-        // A single triangle at the far plane fills the unused pixels.
+        // Keep the grid behind the fitted unit sphere but below the clear
+        // depth even when WebGL rounds to a 16-bit depth buffer.
         vec2 p = vec2(gl_VertexID == 1 ? 3.0 : -1.0,gl_VertexID == 2 ? 3.0 : -1.0);
-        gl_Position = vec4(p,0.999999,1.0);
+        gl_Position = vec4(p,0.999,1.0);
         fromEye = uData[2].xyz + (p.x*uData[3].w*right+p.y*up)/uData[2].w;
         surface = 1;
         uv = p;

@@ -10,7 +10,8 @@
 #include "deck.h"
 #include "deck_assets.h"
 
-enum { CLOSE=14, DROPFILE=0x1000, DROPTEXT, KEY1=30, KEY2, MINUS=45, PLUS, DOWN=81, UP,
+enum { CLOSE=14, DROPFILE=0x1000, DROPTEXT, DROPBEGIN, DROPCOMPLETE,
+       KEY1=30, KEY2, MINUS=45, PLUS, DOWN=81, UP,
        KP_MINUS=86, KP_PLUS, HIDDEN=8, WIDTH=960, HEIGHT=720 };
 int SDL_WaitEvent(Event *);
 void SDL_SetWindowTitle(void *,const char *);
@@ -33,6 +34,14 @@ static int32_t pack[47037];
 static size_t words;
 static float frame[32+768*10];
 static float camera[4];
+static char *dropped;
+static int rejected;
+
+static void clear_drop(void) {
+    SDL_free(dropped);
+    dropped=NULL;
+    rejected=0;
+}
 
 static void reset(void) {
     camera[0]=2.1f;
@@ -112,14 +121,21 @@ static int handle(const Event *e) {
         if (e->motion.buttons&1) move(.008f*e->motion.dx,.008f*e->motion.dy,0);
         break;
     case WHEEL: move(0,0,(e->wheel.flipped?-1.f:1.f)*e->wheel.y); break;
-    case DROPFILE: case DROPTEXT: {
-        // SDL_DropEvent begins with type and timestamp, then an owned char *.
-        char *path;
-        memcpy(&path,e->bytes+8,sizeof path);
-        ok=e->type==DROPFILE && path && load(path);
-        SDL_free(path);
+    // SDL sends one owned path per file. Only the completion event tells
+    // us whether the user dropped exactly one file.
+    case DROPBEGIN: clear_drop(); break;
+    case DROPFILE: case DROPTEXT:
+        if (e->type==DROPFILE && e->drop.file && !dropped && !rejected)
+            dropped=e->drop.file;
+        else {
+            rejected=1;
+            SDL_free(e->drop.file);
+        }
         break;
-    }
+    case DROPCOMPLETE:
+        ok=!rejected && dropped && load(dropped);
+        clear_drop();
+        break;
     case KEYDOWN:
         switch (e->key.scan) {
         case ESC: return 0;
@@ -197,6 +213,7 @@ int main(int argc, char **argv) {
     if (test && !controls(path)) goto end;
     ok=test || bench ? probe(test?argv[3]:NULL) : interactive();
 end:
+    clear_drop();
     if (context) {
         if (texture) glDeleteTextures(1,&texture);
         scene_end(&scene);

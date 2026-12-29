@@ -11,8 +11,8 @@ Blender installation is needed.
 ## Run offline
 
 Build on Linux x86-64 with Blood 0.0.25 and its notices, Clang, a C11
-compiler named `cc`, `wasm-ld`, Python 3.11+, GNU coreutils and the SDL2
-and OpenGL runtimes. Use a new directory in an existing parent. From
+compiler named `cc`, `wasm-ld`, Python 3.11+, GNU coreutils, SDL2 2.0.5+
+and the OpenGL runtime. Use a new directory in an existing parent. From
 the repository root, run
 
 ```sh
@@ -36,7 +36,8 @@ includes both samples, the renderer and the notices under **Controls**.
 Linux also accepts a path at launch, for example
 `./decks/deckview ./decks/original.pack`. Press **Esc** to quit.
 The web viewer adds a file picker and pinch zoom. Dropping a bad pack
-keeps the current model, texture and camera. Opening a valid pack
+keeps the current model, texture and camera. Both viewers reject
+multi-file drops as a unit. Opening a valid pack
 resets the camera. The viewer never writes to the source file.
 
 The grid sits below the visible geometry. It cannot tell you where the
@@ -75,7 +76,8 @@ It requires identical frame bytes and checks 20 interior samples against
 independent colour and perspective calculations on each host. Across
 the full image fewer than 2% of colour channels may differ by more than
 two levels. This allows for antialiasing at edges. The test also covers
-file replacement, context loss, resizing, touch controls and scrolling.
+file replacement, context loss, resizing, a 16-bit WebGL depth attachment,
+touch controls and scrolling.
 
 For a single capture use
 `SDL_VIDEODRIVER=offscreen ./decks/deckview --test ./decks/original.pack parcel.ppm`.
@@ -144,10 +146,10 @@ Each run checked the final image against the initial image.
 
 | Host | Deck | Prepare | Submit | Wait |
 | --- | --- | ---: | ---: | ---: |
-| Linux | Parcel | 19 | 102 | 2,614 |
-| Linux | Lighthouse | 50 | 181 | 15,304 |
-| Chrome | Parcel | 36 | 84 | 55,525 |
-| Chrome | Lighthouse | 98 | 123 | 58,916 |
+| Linux | Parcel | 16 | 73 | 1,862 |
+| Linux | Lighthouse | 37 | 119 | 1,880 |
+| Chrome | Parcel | 31 | 105 | 56,434 |
+| Chrome | Lighthouse | 58 | 144 | 71,280 |
 
 Preparation times the call into Blood with a resident pack. Submission
 includes the vertex upload, the model and the grid. The wait forces

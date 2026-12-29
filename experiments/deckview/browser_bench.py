@@ -16,7 +16,7 @@ def measure(page, key):
         if (gl.drawingBufferWidth !== 960 || gl.drawingBufferHeight !== 720)
             throw Error("Unexpected drawing size")
         for (let i=-8; i<64; i++) {
-            if (i === -8 || i === 0) probe.start()
+            if (i === -8 || i === 0) probe.start(64)
             const before = probe.frames
             window.dispatchEvent(new KeyboardEvent("keydown",{key:"r"}))
             await probe.after(before)
@@ -25,7 +25,7 @@ def measure(page, key):
         return probe.stop()
     }""")
     assert result["frames"] == 64
-    assert drawn(page,lambda: page.keyboard.press("r")) == frame and read(page) == pixels
+    assert read(page,"stream") == frame and read(page) == pixels
     print(page.locator("#title").inner_text(),result["vertices"],"vertices, mean us",
           *(f"{k} {result[k]*1000/64:.2f}" for k in ("prepare","submit","read")))
 

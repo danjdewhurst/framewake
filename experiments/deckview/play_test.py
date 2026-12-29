@@ -97,6 +97,29 @@ def drawn(page,action):
     return read(page,"stream")
 
 
+def short_depth(page):
+    # Reuse the live renderer with a 16-bit depth attachment. The grid must
+    # pass the depth test against a cleared buffer after depth quantisation.
+    bits = page.locator("#scene").evaluate("""canvas => {
+        const gl = canvas.getContext("webgl2")
+        gl.bindFramebuffer(gl.FRAMEBUFFER,gl.createFramebuffer())
+        for (const [type,format] of [[gl.COLOR_ATTACHMENT0,gl.RGBA8],
+                                    [gl.DEPTH_ATTACHMENT,gl.DEPTH_COMPONENT16]]) {
+            const rb = gl.createRenderbuffer()
+            gl.bindRenderbuffer(gl.RENDERBUFFER,rb)
+            gl.renderbufferStorage(gl.RENDERBUFFER,format,canvas.width,canvas.height)
+            gl.framebufferRenderbuffer(gl.FRAMEBUFFER,type,gl.RENDERBUFFER,rb)
+        }
+        if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE)
+            throw Error("Incomplete depth test target")
+        return gl.getParameter(gl.DEPTH_BITS)
+    }""")
+    drawn(page,lambda: page.keyboard.press("1"))
+    pixels = read(page)
+    assert min(pixels[:3]) > 50 and min(pixels[-3:]) > 50, (bits,pixels[:3],pixels[-3:])
+    print("Grid visible on requested 16-bit surface, reported depth bits",bits)
+
+
 def exercise(page):
     key = page.keyboard.press
     click = lambda id: page.locator("#"+id).click()
@@ -127,6 +150,22 @@ def exercise(page):
 
     # A rejected pack must keep the non-default orbit, texture and model.
     active = drawn(page,lambda: key("ArrowLeft"))
+    tilted = read(page)
+    page.set_viewport_size({"width":760,"height":900})
+    expect(page.locator("#scene")).to_have_attribute("width","760")
+    narrower = read(page,"stream")
+    assert narrower != active
+    assert c.c_float.from_buffer_copy(narrower,31*4).value == c.c_float(760/762).value
+    page.set_viewport_size({"width":960,"height":858})
+    expect(page.locator("#scene")).to_have_attribute("width","960")
+    assert read(page,"stream") == active and read(page) == tilted
+    page.evaluate("""data => {
+        const transfer = new DataTransfer()
+        for (const bytes of data) transfer.items.add(new File([new Uint8Array(bytes)],'deck.pack'))
+        window.dispatchEvent(new DragEvent('drop',{dataTransfer:transfer}))
+    }""",[list((root/"beacon.pack").read_bytes()),[]])
+    expect(page.locator("#notice")).to_contain_text("Choose one")
+    assert read(page,"stream") == active
     for source, message in [
         (root/"invalid.pack","Invalid FWA1"),
         ({"name":"huge.pack","mimeType":"application/octet-stream","buffer":bytes(188152)},"188,148"),
@@ -258,6 +297,7 @@ def main():
         page.wait_for_selector("#stage[data-ready=true]")
         compared(page,expected)
         exercise(page)
+        short_depth(page)
         page.close()
         page = browser.new_page(offline=True)
         page.add_init_script("HTMLCanvasElement.prototype.getContext = () => null")

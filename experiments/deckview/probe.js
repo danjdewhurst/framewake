@@ -22,7 +22,10 @@
             const timeout = setTimeout(() => reject(Error("No new frame")),7000)
             notify = () => { clearTimeout(timeout); resolve() }
         }),
-        start: () => { times = {prepare:0,submit:0,read:0,frames:0,vertices} },
+        start: last => {
+            pixels = frame = null
+            times = {prepare:0,submit:0,read:0,frames:0,vertices,last}
+        },
         stop: () => { const result = times; times = null; return result }
     }
     WebAssembly.instantiate = async (...args) => {
@@ -36,7 +39,8 @@
             if (times) {
                 times.prepare += performance.now()-before
                 if (n !== times.vertices) throw Error("Changed submission size")
-            } else if (n > 0) {
+            }
+            if (n > 0 && (!times || times.frames+1 === times.last)) {
                 vertices = n
                 frame = new Uint8Array(exports.memory.buffer,args[4],(32+10*n)*4).slice()
             }
@@ -67,6 +71,7 @@
             times.read += performance.now()-submitted
             times.submit += submitted-start
             times.frames++
+            if (times.frames === times.last) readback(this)
         } else {
             readback(this)
         }

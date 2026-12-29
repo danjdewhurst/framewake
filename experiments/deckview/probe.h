@@ -13,17 +13,26 @@ static int key(int scan) {
 
 char *SDL_strdup(const char *);
 
-static int drop(const char *path) {
+static int drop_file(const char *path) {
     char *owned=SDL_strdup(path);
     if (!owned) return 0;
-    Event event={.type=DROPFILE};
-    memcpy(event.bytes+8,&owned,sizeof owned);
-    return handle(&event);
+    return handle(&(Event){.drop={.type=DROPFILE,.file=owned}});
+}
+
+static int drop(const char *first, const char *second) {
+    return handle(&(Event){.type=DROPBEGIN}) && drop_file(first) &&
+           (!second || drop_file(second)) && handle(&(Event){.type=DROPCOMPLETE});
+}
+
+static int resize(int width, int height) {
+    SDL_SetWindowSize(window,width,height);
+    int w,h;
+    SDL_GL_GetDrawableSize(window,&w,&h);
+    return w==width && h==height && submit(w,h,prepare(w,h)) && frame[31]==(float)w/h;
 }
 
 static int controls(const char *path) {
-    if (!key(KEY1) || words!=LEN(beacon_words) || !key(KEY2) || words!=LEN(parcel_words) ||
-        !prepare(390,844) || camera[3]!=390.f/844) return 0;
+    if (!key(KEY1) || words!=LEN(beacon_words) || !key(KEY2) || words!=LEN(parcel_words)) return 0;
     key(RIGHT);
     key(UP);
     key(PLUS);
@@ -46,10 +55,12 @@ static int controls(const char *path) {
     U saved=texture;
     float pose[4];
     memcpy(pose,camera,sizeof pose);
-    return drop("") && !install(beacon_words,LEN(beacon_words)-1,"Truncated") &&
+    return resize(390,844) && resize(WIDTH,HEIGHT) &&
+           drop("",NULL) && drop(path,"") && drop("",path) && drop(path,path) &&
+           !install(beacon_words,LEN(beacon_words)-1,"Truncated") &&
            texture==saved && !memcmp(camera,pose,sizeof pose) &&
            submit(WIDTH,HEIGHT,prepare(WIDTH,HEIGHT)) && capture(pixels) &&
-           !memcmp(pixels,reference,sizeof pixels) && drop(path) && texture!=saved &&
+           !memcmp(pixels,reference,sizeof pixels) && drop(path,NULL) && texture!=saved &&
            camera[2]==1 && !key(ESC);
 }
 
