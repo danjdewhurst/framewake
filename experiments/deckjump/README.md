@@ -69,9 +69,9 @@ unpaired.
 
 ## Land on the raised deck
 
-With the source build and `raised.gscn` from above, move only the
-jump press one tick later. Keep the artwork, collision box, grace
-and all movement buttons.
+Use `raised.gscn` from above or the [packaged example](../../release/gantry.md#land-on-the-same-raised-deck).
+Move only the jump press one tick later. Keep the artwork, collision
+box, grace and all movement buttons.
 
 ```sh
 set -C

@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import zlib
 
 from gantry import check_binary
 
@@ -25,6 +26,8 @@ FILES = (
     "fall.gtry", "win.gtry", "held.gscn", "delivered.gscn",
     "fall.gobs", "win.gobs", "held.gobs", "delivered.gobs",
     *PACKS, "original.gscn", "trial.gscn", "original.gobs", "trial.gobs",
+    "early.gtry", "held-early.gscn", "landing.gscn",
+    "early.gobs", "held-early.gobs", "landing.gobs",
 )
 
 
@@ -166,11 +169,54 @@ def exercise(root, originals):
         regenerate(Path(name).stem + ".gobs", "--observe", name)
         compare(name, name, end, 3)
 
+    for source, moved, old, new, end, finish in (
+            ("fall.gtry", "early.gtry", 36, 35, 91, 1286),
+            ("held.gscn", "held-early.gscn", 36, 35, 92, 1286),
+            ("trial.gscn", "landing.gscn", 0, 1, 98, 180)):
+        # Check the input bytes independently of both replay and the CLI.
+        # Only these two press bits and the trailing CRC may change.
+        expected = bytearray(originals[source])
+        start = 24 if source.endswith(".gtry") else 28
+        require(expected[start + old] & 16 and not expected[start + new] & 16,
+                f"Unexpected source press: {source}")
+        expected[start + old] ^= 16
+        expected[start + new] ^= 16
+        expected[-4:] = zlib.crc32(expected[:-4]).to_bytes(4, "little")
+        require(originals[moved] == expected, f"Wrong press edit: {moved}")
+        regenerate(moved, "--move-jump", source, str(old), str(new))
+        regenerate(source, "--move-jump", moved, str(new), str(old))
+        regenerate(Path(moved).stem + ".gobs", "--observe", moved)
+        compare(moved, moved, finish, 3)
+        first = min(old, new) + 1
+        changes = f"differences={end - first + 1}, first={first}, last={end}."
+        report = (f"Compared boundaries 0 through {end}.\nCourier {changes}\nTrace {changes}\n"
+                  f"Colliders matched.\nUnpaired boundaries on left=0, right={finish - end}.\n")
+        require(cli("--compare", source, moved) == report.encode(), f"Unexpected timing report: {moved}")
+        for command in ("--compare-observations", "--explain-observations"):
+            cli(command, Path(source).stem + ".gobs", moved, reject=True)
+
+    for name in ("early.gtry", "held-early.gscn"):
+        launch = cli("--inspect", name, "36").splitlines()
+        require(b"Eligible=true jump=press start grace=1 buffer=0" in launch
+                and b"Final: grace=3 powered the exit at boundary 1286, cell mask=31, controls=1286" in launch,
+                f"Expected a successful early jump: {name}")
+    landing = cli("--inspect", "landing.gscn", "59").splitlines()
+    require(b"XYZ requested=(2700,-3300,0) resolved=(2700,-1260,0)" in landing
+            and b"Contacts low/high x=0/0 y=90/0 z=0/0" in landing
+            and b"Start support=90 delta=(0,0,0) walked_off=false"
+            in cli("--inspect", "landing.gscn", "180").splitlines(),
+            "Expected the delayed jump to land and stay on the raised deck")
+
     (root / "bad.gobs").write_bytes(originals["held.gobs"][:-1])
     for command in ("--compare-observations", "--explain-observations"):
         cli(command, "bad.gobs", "held.gscn", reject=True)
         cli(command, "held.gobs", "fall.gtry", reject=True)
     (root / "bad.gscn").write_bytes(originals["held.gscn"][:-1])
+    cli("--move-jump", "bad.gscn", "36", "35", reject=True)
+    cli("--move-jump", "held.gscn", "35", "34", reject=True)
+    cli("--move-jump", "held.gscn", "36", "92", reject=True)
+    cli("--move-jump", "win.gtry", "36", "130", reject=True)
+    cli("--move-jump", "trial.gscn", "0", "0", reject=True)
     cli("--retry", "bad.gscn", "4", reject=True)
     cli("--retry", "held.gscn", "9", reject=True)
     for name, data in originals.items():

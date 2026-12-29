@@ -21,9 +21,9 @@ server or rigid-body solver.
 ## Build and run
 
 To investigate a jump in a terminal, use the
-[Linux CLI preview](https://github.com/danjdewhurst/framewake/releases/tag/gantry-cli-v0.3.0)
+[Linux CLI preview](https://github.com/danjdewhurst/framewake/releases/tag/gantry-cli-v0.4.0)
 or the [headless build](headless/README.md). Both skip SDL, OpenGL
-and WebAssembly. Build from source to
+and WebAssembly. Both can
 [move a recorded press](headless/README.md#move-a-jump-press).
 
 On Linux x86-64, use Blood 0.0.25, Clang, a C11 compiler, LLVM's

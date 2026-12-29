@@ -5,7 +5,7 @@ Bash and the native Linux compiler and linker. The terminal build skips
 the graphics, WebAssembly and browser tools. The [experimental Linux
 package](../../../release/README.md#gantry-terminal-preview) includes
 `yardcli`, the [deck jump tool](../../deckjump/README.md), three decks
-and six recording and observation pairs.
+and nine recording and observation pairs.
 
 ```sh
 bash experiments/gantry/build.sh --headless ./gantry-out
@@ -92,8 +92,8 @@ failure behaviour and the difference from `--compare`.
 
 ## Move a jump press
 
-Use the source build and the held lift recording above. Keep grace
-at three ticks and move the jump press one input earlier.
+Use the held lift recording above or the copy in the Linux CLI preview.
+Keep grace at three ticks and move the jump press one input earlier.
 Use new output paths. The shell can create an empty file on failure.
 
 ```sh
