@@ -120,6 +120,8 @@ async function mote() {
 }
 
 async function firefly() {
+    assert.equal(MAX_BYTES, 65536)
+    assert.equal(EVIDENCE_LIMIT, 8388608)
     const module = wasm("firefly")
     const game = await createGame(module)
     for (const [file, tick, score, status] of [["climb.json", 1200, 12, "won"], ["glide.json", 144, 1, "lost"]]) {
