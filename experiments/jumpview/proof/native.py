@@ -1,4 +1,4 @@
-"""Test the Linux host through offscreen SDL, then replay both saved recipes."""
+"""Test the Linux host through offscreen SDL, then check both saved pairs."""
 import os
 from pathlib import Path
 import stat
@@ -13,7 +13,7 @@ if not __debug__:
 
 def scene_colours(path):
     header, dims, maximum, rgb = path.read_bytes().split(b"\n", 3)
-    w, h = (560, 360) if path.stem in ("small", "small-trace", "unpaired") else (1280, 760)
+    w, h = (560, 360) if path.stem in ("small", "small-trace", "small-later", "unpaired") else (1280, 760)
     assert header == b"P6" and maximum == b"255" and dims == f"{w} {h}".encode(), path
     assert len(rgb) == w*h*3, path
     # Sample the middle of each viewport. Avoid text outside it and the
@@ -38,7 +38,8 @@ def test(root, scratch):
     print(launch(*probe).strip())
     out = scratch/"proof"
     launch(*probe, reject=True)
-    for dest, sample in (("original", "original"), ("revision", "trial")):
+    for dest, sample in (("original", "original"), ("revision", "trial"),
+                         ("before", "trial"), ("later", "later")):
         saved = out / (dest+".gscn")
         assert stat.S_IMODE(saved.stat().st_mode) == 0o600
         assert saved.read_bytes() == (root/(sample+".gscn")).read_bytes()
@@ -47,7 +48,9 @@ def test(root, scratch):
                                      cwd=out, timeout=10, text=True)
     assert "Courier differences=40, first=59, last=98." in report
     assert "Unpaired boundaries on left=82, right=0." in report
-    for view in ("large", "small"):
+    observed = subprocess.check_output([root/"yardcli", "--observe", "later.gscn"], cwd=out, timeout=10)
+    assert observed == (root/"later.gobs").read_bytes()
+    for view in ("large", "small", "later", "small-later"):
         assert min(scene_colours(out/f"{view}.ppm")) > 100
     for view in ("trace", "small-trace"):
         assert scene_colours(out/f"{view}.ppm") == [4, 4]
