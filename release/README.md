@@ -171,7 +171,7 @@ of the public API. They do not open a physical device.
 Start with a trusted game created by the 0.38.0 Linux generator. Keep
 the [published archive](https://github.com/danjdewhurst/framewake/releases/tag/v0.38.0)
 and your original game. Use Linux x86-64, Bash, GNU coreutils, findutils,
-diffutils, tar and gzip. Stop writers in the project and its parent.
+grep, diffutils, tar and gzip. Stop writers in the project and its parent.
 Both directories must be trusted. Use a writable parent on a filesystem
 that can run the extracted generator. Use a verified new generator or
 build it from this checkout. The helper executes both generators.
@@ -195,8 +195,9 @@ original workspace and libraries with the old template before replacing
 recordings and hidden files. It skips top-level `.git`, `.blood` and
 `target`. Save anything you want to bring over outside those paths.
 
-The helper refuses an occupied destination, a changed workspace or
-library, or links and special files in the inputs to copy. Keep a plain
+Use the actual project directory. The helper refuses a linked project
+root, an occupied destination, a changed or renamed workspace or library,
+or links and special files in the inputs to copy. Keep a plain
 source copy and review local library changes separately if it reports
 a conflict. It publishes the directory only after copying succeeds.
 It does not build your game or rewrite the original.

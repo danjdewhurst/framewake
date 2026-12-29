@@ -140,6 +140,18 @@ def check_game(root, archive, old, new, name):
     upgrade(reject=b"Destination already exists")
     assert trial.is_symlink()
     trial.unlink()
+    via_link = root / f"{name} links"
+    via_link.mkdir()
+    (via_link / "project").symlink_to(source, target_is_directory=True)
+    (via_link / trial.name).write_bytes(b"another game")
+    output = run(via_link, "bash", HERE / "upgrade_038.sh", archive, new, name,
+                 "project/.", trial.name, fails=True)
+    assert b"actual project directory" in output and not trial.exists()
+    assert (via_link / trial.name).read_bytes() == b"another game"
+    (source / "vendor").rename(source / "Vendor")
+    upgrade(reject=b"Conflict in vendor")
+    assert not trial.exists()
+    (source / "Vendor").rename(source / "vendor")
     shared = {"vendor"}
     if name == "windpost":
         shared.update(("studio", "LICENSE"))

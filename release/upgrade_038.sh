@@ -15,6 +15,11 @@ esac
 # Resolve once, before staging. The destination and scratch space are
 # siblings, so the copy never enters its own output or crosses filesystems.
 IFS= read -r -d '' project < <(realpath -ze -- "$4")
+IFS= read -r -d '' requested < <(realpath -zs -- "$4")
+if [[ -L $requested || ! $requested -ef $project ]]; then
+    echo "Use the actual project directory so the trial is beside it." >&2
+    exit 1
+fi
 IFS= read -r -d '' generator < <(realpath -ze -- "$2")
 [[ $project != / && -f $project/workspace.blood ]] || { echo "Expected a game project" >&2; exit 1; }
 parent=${project%/*}
@@ -49,7 +54,9 @@ done < "$tmp/entries"
 for part in workspace.blood "${shared[@]}"; do
     # With one directory and one file, diff can compare a same-named
     # child of the directory instead. Check the types first.
-    if [[ -d $tmp/old/$part && ! -d $project/$part ]] ||
+    # The copy loop uses the actual directory entry, including its case.
+    if ! LC_ALL=C grep -Fxzq -- "$project/$part" "$tmp/entries" ||
+       [[ -d $tmp/old/$part && ! -d $project/$part ]] ||
        [[ -f $tmp/old/$part && ! -f $project/$part ]] ||
        ! diff -qr --no-dereference -- "$tmp/old/$part" "$project/$part" >&2; then
         echo "Conflict in $part. Keep the project and merge those changes by hand." >&2
