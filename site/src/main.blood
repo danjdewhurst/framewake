@@ -42,13 +42,18 @@ priv fn overview(text: str) -> str {
     "# Documentation\n\n$text"
 }
 
+fn guide_file(path: str) -> bool {
+    path.ends_with(".md") && !path.ends_with("AGENTS.md") &&
+        !path.starts_with("site/") && !path.starts_with(".agents/")
+}
+
 priv fn build(release: Release)
     needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic, std.Malformed } {
     let downloads = uploaded(release)?
     let tag = release.tag_name
     let ref = "refs/tags/$tag"
     let files = run("git", ["-C", "..", "ls-tree", "-r", "--name-only", ref.clone()])?.lines()
-    let docs = [f.clone() for f in files if f.ends_with(".md") && !f.ends_with("AGENTS.md") && !f.starts_with("site/")]
+    let docs = [f.clone() for f in files if guide_file(f)]
     let links = Links { tag: tag.clone(), docs: docs.clone(), downloads: downloads.clone(), images: Set.new<str>() }
     for file in files {
         if file.starts_with("docs/") && (file.ends_with(".png") || file.ends_with(".svg")) {

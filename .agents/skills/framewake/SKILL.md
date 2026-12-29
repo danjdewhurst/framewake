@@ -1,0 +1,57 @@
+---
+name: framewake
+description: Use when writing, testing or diagnosing a Blood game in the Framewake checkout, tracing a recorded jump, comparing a replay or checking a change across native and offline browser targets.
+---
+
+# Work on a Framewake game
+
+Start in the repository root. Read `AGENTS.md` and the affected game's
+guide. Check `blood --version` for 0.0.25. Use `BLOOD_OFFLINE=1` and
+`blood guide` for the installed language. Keep new output in an unused
+directory. Leave a supplied recording untouched.
+
+## Find a small example
+
+Check `docs/authoring.md` and the relevant package source. For the
+scheduler, use `blood show framewake.Clock.advance_hz`. Use
+`blood map --sig --in engine --limit 10000` for related public names.
+Use the package's existing types, capabilities and failure conventions.
+Keep device handles in the host. Pass the clock, ordered inputs and
+random state into the simulation.
+
+## Reproduce a failed jump
+
+For a reproducible fixture, run the following from the repository root
+with Blood and Clang. Keep the printed directory for comparison.
+
+```sh
+set -e
+out=$(mktemp -d)
+printf '%s\n' "$out"
+blood build flight.terrain.main --release -o "$out/motion"
+"$out/motion" --record "$out/fall.fwmr"
+"$out/motion" --jump "$out/fall.fwmr" 12
+"$out/motion" --retry "$out/fall.fwmr" grace 1 "$out/trial.fwmr"
+"$out/motion" --compare "$out/fall.fwmr" "$out/trial.fwmr"
+"$out/motion" --jump "$out/trial.fwmr" 12
+```
+
+Find the first changed field. In this fixture grace differs at boundary
+12, position at 13. Tick 12 consumes the state at boundary 12. Check
+`docs/movement.md` for the full sequence. A shorter trace leaves the
+unobserved interval unknown. Check that discarding the trial restores
+the selected state, recorded bytes and future. Exercise a rejected edit.
+
+## Verify the change
+
+Run `blood check`, `blood lint` and `blood test --engine native` on the
+affected package. Repeat simulation tests with `--release`. For engine
+changes run `blood run headless.main --release`. For a web change use
+the game's native and Wasm comparison, then play the packaged HTML
+offline. Check input, focus loss and resume. Use synthetic data for
+captures. Keep experiments out of the 2D release requirements.
+
+Report the command, exact observed range, earliest difference and
+remaining uncertainty. Separate simulation timing from presentation.
+For a new dependency record the tested version, targets, capability
+cost, offline availability and evidence in the authoring guide.

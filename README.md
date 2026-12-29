@@ -319,6 +319,9 @@ Forks copy storage up to the reserved capacity. Reconstructing a branch replays 
 
 ## Engine guide
 
+The [authoring guide](docs/authoring.md) shows how to investigate a
+failed jump offline and lists the checks for new development tools.
+
 | Part | What it does |
 | --- | --- |
 | [Clock](engine/clock.blood) | Convert nanoseconds to ticks at 60 Hz with `advance` or an integer rate with `advance_hz`. Keep pending ticks and fractional progress across rate changes and catch-up limits. |
