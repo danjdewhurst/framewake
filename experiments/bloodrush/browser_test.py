@@ -101,6 +101,29 @@ def play(page):
 
 
 def recover(page):
+    def interrupt():
+        page.evaluate("""() => {
+            const gl = document.querySelector("#arena").getContext("webgl2")
+            window.device = gl.getExtension("WEBGL_lose_context")
+            device.loseContext()
+        }""")
+        expect(page.locator("#status")).to_be_visible()
+
+    def restore():
+        page.evaluate("device.restoreContext()")
+        expect(page.locator("#status")).to_be_hidden()
+
+    def try_while_lost(button):
+        control = page.locator("#" + button)
+        control.focus()
+        interrupt()
+        expect(control).to_be_disabled()
+        page.keyboard.press("Enter")
+        page.evaluate("advance(60)")
+        restore()
+        expect(control).to_be_enabled()
+        page.evaluate("advance(1)")
+
     # Lose the device with a live score. Verify that the replacement device
     # redraws this paused boundary and leaves the recording available.
     page.locator("#start").click()
@@ -109,15 +132,9 @@ def recover(page):
     page.evaluate("advance(1)")
     page.mouse.up()
     expect(page.locator("#score")).to_have_text("000100")
-    page.evaluate("""() => {
-        const gl = document.querySelector("#arena").getContext("webgl2")
-        window.device = gl.getExtension("WEBGL_lose_context")
-        device.loseContext()
-    }""")
-    expect(page.locator("#status")).to_be_visible()
+    interrupt()
     expect(page.locator("#context")).to_have_text("Original / tick 6 / 100 pts")
-    page.evaluate("device.restoreContext()")
-    expect(page.locator("#status")).to_be_hidden()
+    restore()
     page.evaluate("advance(60)")
     expect(page.locator("body")).to_have_attribute("data-mode", "pause")
     page.locator("#rewind").click()
@@ -132,17 +149,18 @@ def recover(page):
     page.keyboard.press("p")
     expect(page.locator("#context")).to_have_text("Take 02 / tick 6 / 0 pts")
     page.locator("#restart").click()
-    page.locator("#restart").focus()
-    page.evaluate("document.querySelector('#arena').getContext('webgl2').getExtension('WEBGL_lose_context').loseContext()")
-    expect(page.locator("#status")).to_be_visible()
-    expect(page.locator("#restart")).to_be_disabled()
-    page.keyboard.press("Enter")
-    page.evaluate("device.restoreContext()")
-    expect(page.locator("#status")).to_be_hidden()
-    expect(page.locator("#restart")).to_be_enabled()
+    try_while_lost("restart")
     page.keyboard.press("Escape")
     expect(page.locator("#context")).to_have_text("Take 02 / tick 6 / 0 pts")
+    # Neither entering replay nor resuming it should consume the time the
+    # device was unavailable. Use the keyboard on a previously focused button.
+    try_while_lost("watch")
+    expect(page.locator("body")).to_have_attribute("data-mode", "pause")
     page.locator("#watch").click()
+    try_while_lost("review")
+    expect(page.locator("#boundary")).to_have_text("Tick 0 / 6 · 100 HP")
+    expect(page.locator("#review")).to_have_text("Play")
+    page.locator("#review").click()
     page.evaluate("advance(1)")
     expect(page.locator("#boundary")).to_have_text("Tick 6 / 6 · 100 HP")
     expect(page.locator("#score")).to_have_text("000100")

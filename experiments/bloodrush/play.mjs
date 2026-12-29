@@ -182,6 +182,7 @@ export async function startRush(assets) {
         el("review").textContent = s.tick === until ? "Replay" : "Play"
     }
     function runPreview(direction) {
+        if (lost) return
         if (direction === 1 && s.tick === until) select(0)
         playing = direction
         startTick = s.tick
@@ -190,6 +191,7 @@ export async function startRush(assets) {
         el("review").textContent = "Pause"
     }
     function preview(next) {
+        if (lost) return
         previous = mode
         change(next)
         const original = mode === "watch"
@@ -382,12 +384,18 @@ export async function startRush(assets) {
     }
     for (const type of ["pointerup","pointercancel","lostpointercapture"]) window.addEventListener(type,release)
     window.addEventListener("resize",render)
+    function disableTransport(disabled) {
+        for (const id of ["start","resume","restart","rewind","watch","seek","review"]) {
+            el(id).disabled = disabled
+        }
+    }
     canvas.addEventListener("webglcontextlost",e => {
         e.preventDefault()
         lost = true
-        el("restart").disabled = true
         pause()
         stopPreview()
+        disableTransport(true)
+        el("take").disabled = true
         el("status").hidden = false
         el("status").textContent = "Graphics interrupted. Waiting for the device…"
     })
@@ -397,7 +405,7 @@ export async function startRush(assets) {
             lost = false
             el("status").hidden = true
             render()
-            el("restart").disabled = false
+            disableTransport(false)
         } catch (error) {
             lost = true
             showFailure(error)
