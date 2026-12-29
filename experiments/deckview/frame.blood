@@ -61,7 +61,35 @@ pub fn frame(p: [i32], camera: [f32], mut out: [f32]) -> i32 {
     // Gantry's contact uniform carries the courier's feet. In a deck
     // frame there is no courier. Put the grid under the visible bounds.
     gantryart.vector(mut out,20,fit.half,0.0)
-    let cursor = 32u64
+    emit(p,fit.centre,fit.scale,eye,32,mut out)
+}
+
+/// Append at a triangle boundary (word offset 32 + 30*n) in a Gantry frame.
+/// Pass the pack origin in metres and the eye returned by the same Orbit.write.
+/// The caller owns the camera header and binds this pack's texture for material 10.
+/// Validate the entire pack and capacity before writing. Return the number of
+/// vertices added, or zero with the output unchanged.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn append_world(p: [i32], offset: gantryart.V, eye: gantryart.V, at: u64, mut out: [f32]) -> i32 {
+    if at < 32 || at > out.len() || (at-32)%30 != 0 || assets3d.validate(p) != 0 { return 0 }
+    // Subtract in f64 before introducing local detail. FWA1 coordinates are
+    // bounded to 1568 metres per axis, well below one ulp at the f32 limit.
+    let relative = eye.sub(offset)
+    for value in [relative.x,relative.y,relative.z] {
+        if !value.to_f32().is_finite() { return 0 }
+    }
+    let count = 0u64
+    for j in 0u64..p[9].to_u64() {
+        let mesh = p[FIRST+14*j+1].to_u64()
+        count += p[mesh+1].to_u64()
+    }
+    if count > (out.len()-at)/10 { return 0 }
+    emit(p,gantryart.v(0.0,0.0,0.0),1.0,relative,at,mut out)
+}
+
+// Both callers validate FWA1 and reserve the entire expanded stream first.
+priv fn emit(p: [i32], centre: gantryart.V, scale: f64, eye: gantryart.V, start: u64, mut out: [f32]) -> i32 {
+    let cursor = start
     for j in 0u64..p[9].to_u64() {
         let at = FIRST+14*j
         let m = p[at+2..at+14]
@@ -72,7 +100,7 @@ pub fn frame(p: [i32], camera: [f32], mut out: [f32]) -> i32 {
         let material = if p[mesh+3] == 1 { 10i32 } else { 0i32 }
         for index in p[indices..indices+p[mesh+1].to_u64()] {
             let local = p[mesh+4+8*index.to_u64()..]
-            let point = vector(assets3d.position(m,local)).sub(fit.centre).mul(fit.scale)
+            let point = vector(assets3d.position(m,local)).sub(centre).mul(scale)
             let normal = vector(assets3d.normal(m,local))
             let colour = if material == 10 {
                 gantryart.v(local[6].to_f64()/10000.0,local[7].to_f64()/10000.0,0.0)
@@ -81,7 +109,7 @@ pub fn frame(p: [i32], camera: [f32], mut out: [f32]) -> i32 {
             cursor += 10
         }
     }
-    ((cursor-32)/10).to_i32()
+    ((cursor-start)/10).to_i32()
 }
 
 // The host uploads these opaque RGBA8 texels once per pack or context.
