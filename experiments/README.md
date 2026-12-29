@@ -84,6 +84,9 @@ Keep the scene runnable without either host.
 - [Open a deck in Gantry’s renderer](deckview/README.md) on Linux or
   in an offline web page. Orbit a lighthouse or textured parcel deck,
   then drop in your own pack. The viewer fits the visible mesh.
+- [Replay a jump on a revised deck](deckjump/README.md) in the terminal.
+  Check contact IDs and blocked motion separately. A raised box stops
+  the courier at boundary 59, one tick before the original landing.
 
 These experiments have their own manifests. They add no graphics
 dependency to a 2D build and keep rendering resources out of recordings.
