@@ -5,14 +5,17 @@ import {element, metrics, setTimeline, explain, showTrace} from "./readout.mjs"
 const clamp = (value, lo, hi) => Math.max(lo,Math.min(value,hi))
 const decode = text => Uint8Array.from(atob(text), c => c.charCodeAt(0))
 
-function notice(text) {
+let noticeTimer
+function notice(text, persistent = false) {
+    clearTimeout(noticeTimer)
     element("notice").textContent = text
     element("notice").hidden = !text
+    if (text && !persistent) noticeTimer = setTimeout(() => notice(""),6000)
 }
 
 function showFailure(error) {
     console.error(error)
-    notice("Cannot draw the jump. Check that WebGL 2 is available and reopen this file.")
+    notice("Cannot draw the jump. Check that WebGL 2 is available and reopen this file.",true)
 }
 
 function makePane(key, name, letter) {
@@ -231,6 +234,12 @@ export async function startInspector(assets) {
         setTimeout(() => URL.revokeObjectURL(link.href),30000)
     }
 
+    function availability() {
+        const lost = panes.some(p => !p.renderer)
+        main.inert = lost
+        element("open").disabled = element("replace").disabled = element("samples").disabled = lost
+        notice(lost ? "Graphics paused. Waiting for WebGL to recover." : "",true)
+    }
     function connect(pane) {
         const {canvas,root} = pane
         const renderer = () => createRenderer(canvas,assets.vert,assets.frag)
@@ -242,14 +251,14 @@ export async function startInspector(assets) {
             drag = null
             ++sequence
             pane.renderer = null
-            notice("Graphics paused. Waiting for WebGL to recover.")
+            availability()
         })
         canvas.addEventListener("webglcontextrestored",() => {
             try {
                 const next = renderer()
                 if (pane.clip) next.upload(flight.texture(pane.clip.id))
                 pane.renderer = next
-                if (panes.every(p => p.renderer)) notice("")
+                availability()
                 redraw()
             } catch (error) { showFailure(error) }
         })
@@ -343,6 +352,5 @@ export async function startInspector(assets) {
         event.preventDefault()
     }
     samples()
-    element("open").disabled = element("replace").disabled = false
-    main.inert = false
+    availability()
 }
