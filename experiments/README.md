@@ -52,6 +52,10 @@ the same birth when the world is restored. If two branches spawn a new
 object in the same slot, they get separate identities. The visual hierarchy
 can change without changing a collision body.
 
+The [collision stage](stage3d/README.md) lets a game supply its own
+actor, platforms and triggers. It advances the actor and moving boxes
+together and can restore a checkpoint between edits on the same tick.
+
 ## Deciding when a rider leaves a lift
 
 In the [physics comparison](physics3d/README.md), Jolt and Rapier still

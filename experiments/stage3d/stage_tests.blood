@@ -1,0 +1,202 @@
+namespace stage3d
+
+priv fn start() -> controller3d.State {
+    let lo = controller3d.V3 { x: -7900, y: 850, z: 16000 }
+    let hi = controller3d.V3 { x: 2100, y: 42850, z: 26000 }
+    controller3d.State { bounds: controller3d.Bounds { lo, hi } }
+}
+
+priv fn stage(run: u64) -> Stage {
+    let .Some(s) = Stage.new(run, start(), controller3d.Filter {}) else { assert false }
+    move s
+}
+
+priv fn floor(id: u32) -> controller3d.Body {
+    let lo = controller3d.V3 { x: -50001, y: -3600, z: -9000 }
+    let hi = controller3d.V3 { x: 50000, y: 850, z: 90000 }
+    controller3d.Body { id, bounds: controller3d.Bounds { lo, hi } }
+}
+
+priv fn trigger(id: u32) -> controller3d.Body {
+    controller3d.Body { id, bounds: start().bounds, trigger: true }
+}
+
+test "reject invalid actors and validate insertion with the active collision filter" {
+    let actor = start()
+    let all = controller3d.Filter {}
+    let off = controller3d.Filter { mask: 0 }
+    assert Stage.new(0, actor, all) is .None
+    actor.carry.y = -120
+    assert Stage.new(1, actor, all) is .None
+    actor.carry.y = 119
+    actor.bounds.hi.z = actor.bounds.lo.z
+    assert Stage.new(1, actor, off) is .None
+    let .Some(s) = Stage.new(1, start(), off) else { assert false }
+    let wall = trigger(6)
+    wall.trigger = false
+    let .Some(h) = s.place(wall) else { assert false }
+    assert s.advance(controller3d.Rules {}, controller3d.Input {}, []) is .None
+    assert s.tick() == 0 && s.body(h) == .Some(wall)
+    let rules = controller3d.Rules { filter: off }
+    assert s.advance(rules, controller3d.Input {}, []) is .Some(_)
+    assert s.remove(h)
+    assert s.advance(controller3d.Rules {}, controller3d.Input {}, []) is .Some(_)
+    assert s.spawn(wall) is .None && s.len() == 0
+    assert s.place(floor(8)) is .None
+}
+
+test "use a one-tick override once and repeat the original motion afterwards" {
+    let s = stage(1)
+    let lift = floor(9)
+    lift.delta.y = 243
+    let .Some(h) = s.place(lift) else { assert false }
+    assert s.body(h) == .Some(lift)
+    let steer = Move { handle: h, delta: controller3d.V3 { x: 63, y: -98, z: 12 } }
+    let rules = controller3d.Rules {}
+    let input = controller3d.Input {}
+    let .Some(a) = s.advance(rules, input, [steer]) else { assert false }
+    assert a.support.delta == steer.delta && a.motion.resolved == steer.delta
+    assert s.tick() == 1 && s.actor() == a.next
+    let .Some(bounds) = lift.bounds.shift(steer.delta) else { assert false }
+    lift.bounds = bounds
+    assert s.body(h) == .Some(lift)
+    let .Some(b) = s.advance(rules, input, []) else { assert false }
+    assert b.before == a.next && b.support.delta == lift.delta && b.motion.resolved == lift.delta
+    assert s.actor().bounds.lo.y == 995 && s.tick() == 2
+}
+
+test "reuse a middle slot without letting an old handle move its replacement" {
+    let s = stage(1)
+    let .Some(first) = s.place(floor(5)) else { assert false }
+    let .Some(mid) = s.place(floor(4)) else { assert false }
+    let .Some(last) = s.place(floor(3)) else { assert false }
+    let .Some(old) = s.recording(mid) else { assert false }
+    assert s.slot(mid) == .Some(1) && s.remove(mid)
+    let .Some(fresh) = s.spawn(floor(4)) else { assert false }
+    assert s.at_slot(1) == .Some(fresh) && fresh != mid && s.resolve(old) is .None
+    assert s.body(last) == .Some(floor(3)) && s.find(4) == .Some(fresh)
+    assert s.body(mid) is .None && !s.remove(mid)
+    let .Some(saved) = s.fork(2) else { assert false }
+    let rules = controller3d.Rules {}
+    let idle = controller3d.Input {}
+    let good = Move { handle: first, delta: controller3d.V3 { y: -11 } }
+    let stale = Move { handle: mid, delta: controller3d.V3 { x: 17 } }
+    let .Some(cross) = saved.find(4) else { assert false }
+    let other = Move { handle: cross, delta: stale.delta }
+    assert s.advance(rules, idle, [good, stale]) is .None
+    assert s.advance(rules, idle, [other]) is .None
+    assert s.advance(rules, idle, [good, good]) is .None
+    assert s.advance(rules, controller3d.Input { x: 2 }, [good]) is .None
+    assert s.equivalent(saved) && s.slot(first) == .Some(0)
+    assert s.remove(last) && s.remove(fresh) && s.remove(first) && s.len() == 0
+}
+
+test "a rejected late body or fifth trigger cannot publish a partial step" {
+    let s = stage(1)
+    let .Some(h) = s.place(floor(22)) else { assert false }
+    let good = Move { handle: h, delta: controller3d.V3 { y: 57 } }
+    for id in [13u32, 49, 18, 9] { assert s.place(trigger(id)) is .Some(_) }
+    let .Some(last) = s.place(trigger(81)) else { assert false }
+    let .Some(saved) = s.fork(2) else { assert false }
+    let rules = controller3d.Rules {}
+    let input = controller3d.Input {}
+    assert s.advance(rules, input, [good]) is .None && s.equivalent(saved)
+    assert s.remove(last)
+    let .Some(nine) = s.find(9) else { assert false }
+    let .Some(four) = s.fork(3) else { assert false }
+    let far = Move { handle: nine, delta: controller3d.V3 { z: 1800000000 } }
+    assert s.advance(rules, input, [good, far]) is .None && s.equivalent(four)
+    let .Some(a) = s.advance(rules, input, [good]) else { assert false }
+    assert a.motion.triggers == [9u32, 13, 18, 49] && a.next.bounds.lo.y == 907
+}
+
+test "checkpoint between spawns preserves edit order and distinguishes new births" {
+    let s = stage(1)
+    let .Some(lift) = s.place(floor(2)) else { assert false }
+    let rules = controller3d.Rules {}
+    assert s.advance(rules, controller3d.Input {}, []) is .Some(_)
+    let .Some(a) = s.spawn(trigger(13)) else { assert false }
+    let .Some(first) = s.recording(a) else { assert false }
+    let cp = s.checkpoint()
+    let .Some(b) = s.spawn(trigger(7)) else { assert false }
+    let .Some(second) = s.recording(b) else { assert false }
+    let .Some(birth) = s.birth(b) else { assert false }
+
+    let .Some(dst) = s.fork(2) else { assert false }
+    let .Some(old) = dst.resolve(second) else { assert false }
+    assert !cp.restore(mut dst, 2) && dst.equivalent(s) && dst.slot(old) == .Some(2)
+    assert cp.restore(mut dst, 3) && dst.tick() == 1 && dst.len() == 2
+    assert dst.birth(old) is .None && dst.birth(lift) is .None && dst.birth(a) is .None
+    assert dst.resolve(first) is .Some(_) && dst.resolve(second) is .None
+    assert dst.replay_spawn(trigger(8), birth) is .None
+    let .Some(new) = dst.replay_spawn(trigger(7), birth) else { assert false }
+    assert dst.resolve(second) == .Some(new) && dst.equivalent(s)
+    assert cp.restore(mut dst, 4) && dst.spawn(trigger(7)) is .Some(_)
+    assert dst.resolve(second) is .None && !dst.equivalent(s)
+    assert !dst.fork_into(mut s, 4) && s.recording(b) == .Some(second)
+    assert s.fork_into(mut dst, 5) && dst.equivalent(s)
+    cp.capture(dst)
+    assert !cp.restore(mut s, 5) && s.recording(b) == .Some(second)
+    assert cp.restore(mut s, 6) && s.recording(b) is .None && s.equivalent(dst)
+}
+
+test "capacity and exhausted clocks reject without consuming the next identity" {
+    let s = stage(1)
+    let .Some(last) = s.place(floor(32)) else { assert false }
+    for id in 1u32..32 { assert s.spawn(floor(id)) is .Some(_) }
+    let .Some(full) = s.fork(2) else { assert false }
+    assert s.len() == CAPACITY && s.spawn(floor(33)) is .None && s.equivalent(full)
+    assert s.at_slot(CAPACITY) is .None && s.find(0) is .None
+    assert s.remove(last) && s.spawn(floor(2)) is .None && s.spawn(floor(0)) is .None
+    let .Some(reused) = s.spawn(floor(33)) else { assert false }
+    assert s.recording(reused) == .Some(scene3d.Recording { birth_run: 1, serial: 33 })
+    assert s.remove(reused)
+    s.state.ordinal = std.u32.MAX
+    assert s.spawn(floor(33)) is .None
+    assert s.advance(controller3d.Rules {}, controller3d.Input {}, []) is .Some(_)
+    assert s.spawn(floor(33)) is .Some(_)
+    s.state.tick = std.u64.MAX
+    let .Some(saved) = s.fork(3) else { assert false }
+    assert s.advance(controller3d.Rules {}, controller3d.Input {}, []) is .None
+    assert s.equivalent(saved)
+}
+
+test "a full-width floor uses a representable centre and never drops a masked invalid move" {
+    let s = stage(1)
+    let slab = floor(1)
+    slab.bounds.lo.x = -1800000000
+    slab.bounds.hi.x = 1800000000
+    slab.filter.mask = 0
+    let .Some(h) = s.place(slab) else { assert false }
+    assert s.body(h) == .Some(slab)
+    let past = Move { handle: h, delta: controller3d.V3 { x: 1 } }
+    assert s.advance(controller3d.Rules {}, controller3d.Input {}, [past]) is .None
+    assert s.body(h) == .Some(slab) && s.tick() == 0
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn travel(mut s: Stage, mut cp: Checkpoint, mut dst: Stage) {
+    let .Some(h) = s.find(2) else { assert false; return }
+    let rules = controller3d.Rules {}
+    let idle = controller3d.Input {}
+    for t in 0u64..360 {
+        let y: i32 = if t % 120 < 60 { 253 } else { -253 }
+        let shift = Move { handle: h, delta: controller3d.V3 { y } }
+        let .Some(trace) = s.advance(rules, idle, [shift]) else { assert false; return }
+        assert trace.support.id == 2 && trace.motion.resolved.y == y
+        if t % 120 == 59 {
+            cp.capture(s)
+            assert cp.restore(mut dst, 3+t) && dst.equivalent(s)
+        }
+    }
+}
+
+test "a changing lift carries once with reserved tick and checkpoint storage" {
+    let s = stage(1)
+    assert s.place(floor(2)) is .Some(_)
+    let .Some(dst) = s.fork(2) else { assert false }
+    let cp = s.checkpoint()
+    travel(mut s, mut cp, mut dst)
+    assert s.tick() == 360 && s.actor() == start()
+    assert dst.tick() == 300 && dst.actor().bounds.lo.y == 16030
+}

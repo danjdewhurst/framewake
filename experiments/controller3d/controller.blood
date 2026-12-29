@@ -16,6 +16,11 @@ priv fn State.valid_carry(s: State) -> bool {
         s.carry.y > -120 && s.carry.y < 120
 }
 
+/// Check the actor at a boundary, before committing it to a live scene.
+pub fn State.valid_in(s: State, filter: Filter, scene: [Body]) -> bool {
+    s.valid_carry() && inspect(s.bounds, filter, scene) is .Some(_)
+}
+
 /// Acceleration and gravity are velocity changes per tick.
 @derive(Copy, Eq)
 pub struct Rules {
@@ -160,6 +165,6 @@ pub fn State.restore(words: [u32], filter: Filter, scene: [Body]) -> Option<Stat
         grace: words[12]
         pending: words[13]
     }
-    if !s.valid_carry() || inspect(s.bounds, filter, scene) is .None { return .None }
+    if !s.valid_in(filter, scene) { return .None }
     .Some(s)
 }

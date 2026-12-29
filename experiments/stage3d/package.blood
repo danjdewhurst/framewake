@@ -1,0 +1,5 @@
+Package {
+    name: "stage3d"
+    deps: [Dep { name: "controller3d" }, Dep { name: "scene3d" }]
+    caps: []
+}

@@ -1,0 +1,118 @@
+namespace stage3d
+
+pub const CAPACITY: u64 = 32
+
+// A single live position belongs to the scene store. Local, centre-relative
+// bounds can represent even a box spanning the full +/-50 km world.
+@derive(Eq)
+struct State {
+    actor: controller3d.State
+    filter: controller3d.Filter
+    shapes: [controller3d.Body; 32]
+    tick: u64 = 0
+    ordinal: u32 = 0
+}
+
+priv fn vacant() -> controller3d.Body {
+    let zero = controller3d.V3 {}
+    controller3d.Body { id: 0, bounds: controller3d.Bounds { lo: zero, hi: zero } }
+}
+
+priv fn middle(lo: i32, hi: i32) -> i32 {
+    ((lo.to_i64() + hi.to_i64()) / 2).to_i32()
+}
+
+/// The owner issues increasing, nonzero run numbers across all live branches.
+pub struct Stage {
+    priv world: scene3d.World
+    priv state: State
+}
+
+pub fn Stage.new(run: u64, actor: controller3d.State, filter: controller3d.Filter) -> Option<Stage> {
+    let shapes = [vacant(); 32]
+    if run == 0 || !actor.valid_in(filter, shapes[..0]) { return .None }
+    .Some(Stage { world: scene3d.World.new(run, CAPACITY), state: State { actor, filter, shapes } })
+}
+
+pub fn Stage.actor(s: Stage) -> controller3d.State { s.state.actor }
+pub fn Stage.tick(s: Stage) -> u64 { s.state.tick }
+pub fn Stage.len(s: Stage) -> u64 { s.world.len() }
+pub fn Stage.at_slot(s: Stage, slot: u64) -> Option<scene3d.Handle> { s.world.at_slot(slot) }
+pub fn Stage.slot(s: Stage, h: scene3d.Handle) -> Option<u64> { s.world.slot(h) }
+
+pub fn Stage.find(s: Stage, id: u32) -> Option<scene3d.Handle> {
+    if id == 0 { return .None }
+    for i in 0u64..CAPACITY {
+        if s.state.shapes[i].id == id { return s.world.at_slot(i) }
+    }
+    .None
+}
+
+pub fn Stage.recording(s: Stage, h: scene3d.Handle) -> Option<scene3d.Recording> {
+    s.world.recording(h)
+}
+
+pub fn Stage.resolve(s: Stage, id: scene3d.Recording) -> Option<scene3d.Handle> {
+    s.world.resolve(id)
+}
+
+pub fn Stage.birth(s: Stage, h: scene3d.Handle) -> Option<scene3d.Birth> { s.world.birth(h) }
+
+/// Read world-space bounds and the default displacement for the next tick.
+pub fn Stage.body(s: Stage, h: scene3d.Handle) -> Option<controller3d.Body> {
+    let p = s.world.body(h)?.position
+    let result = s.state.shapes[s.world.slot(h)?]
+    result.bounds = result.bounds.shift(controller3d.V3 { x: p.x, y: p.y, z: p.z })?
+    .Some(result)
+}
+
+priv fn Stage.insert(mut s: Stage, body: controller3d.Body, origin: scene3d.Origin,
+                     birth: Option<scene3d.Birth>) -> Option<scene3d.Handle> {
+    if s.find(body.id) is .Some(_) ||
+        controller3d.inspect(s.state.actor.bounds, s.state.filter, [body]) is .None { return .None }
+    let lo = body.bounds.lo
+    let hi = body.bounds.hi
+    let p = scene3d.Point { x: middle(lo.x, hi.x), y: middle(lo.y, hi.y), z: middle(lo.z, hi.z) }
+    let shape = body
+    shape.bounds = body.bounds.shift(controller3d.V3 { x: -p.x, y: -p.y, z: -p.z })?
+    let item = scene3d.Body { origin, position: p, platform: !body.trigger }
+    let h = match birth {
+        .Some(saved) => s.world.replay_spawn(item, saved),
+        .None => s.world.spawn(item)
+    } ?? return .None
+    let .Some(slot) = s.world.slot(h) else { assert false; return .None }
+    s.state.shapes[slot] = shape
+    .Some(h)
+}
+
+/// Place a level body at boundary zero. Later edits are spawns.
+pub fn Stage.place(mut s: Stage, body: controller3d.Body) -> Option<scene3d.Handle> {
+    if s.state.tick != 0 { return .None }
+    s.insert(body, .Placed(scene3d.Authored { id: body.id }), .None)
+}
+
+pub fn Stage.spawn(mut s: Stage, body: controller3d.Body) -> Option<scene3d.Handle> {
+    s.add_spawn(body, .None)
+}
+
+/// Use only the saved birth for this exact event in an existing history.
+/// A new branch's own edit must always use spawn.
+pub fn Stage.replay_spawn(mut s: Stage, body: controller3d.Body, birth: scene3d.Birth) -> Option<scene3d.Handle> {
+    s.add_spawn(body, .Some(birth))
+}
+
+priv fn Stage.add_spawn(mut s: Stage, body: controller3d.Body,
+                        birth: Option<scene3d.Birth>) -> Option<scene3d.Handle> {
+    if s.state.ordinal == std.u32.MAX { return .None }
+    let source = scene3d.Authored { id: body.id }
+    let h = s.insert(body, .Spawned { source, tick: s.state.tick, ordinal: s.state.ordinal }, birth)?
+    s.state.ordinal += 1
+    .Some(h)
+}
+
+pub fn Stage.remove(mut s: Stage, h: scene3d.Handle) -> bool {
+    let .Some(slot) = s.world.slot(h) else { return false }
+    if !s.world.despawn(h) { return false }
+    s.state.shapes[slot] = vacant()
+    true
+}
