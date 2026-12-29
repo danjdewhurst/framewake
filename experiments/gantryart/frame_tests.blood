@@ -256,3 +256,55 @@ test "the near plane can reveal the inside of a box" {
     p.solid(mut out,v(0.55,0.15,0.15),x,y,z,0xffffff)
     assert p.at == 392
 }
+
+test "a moved static deck keeps its top and collision outline together in a dense frame" {
+    let state = [52i32,0,0,1,-10800,0,-10800,10800,64800,10800,1,-10800,0,-10800,1,15,0,1,0,2700,60,0,1,0]
+    let tiles = sample()
+    tiles[3*9+1] = 1
+    tiles[8*9+1] = 1
+    // Bring every static deck into detail and diagnostic range.
+    for row in 1u64..15 {
+        let j = row*9
+        if tiles[j+1] != 0 { continue }
+        let shift = row.to_i32()*288000
+        tiles[j+3] -= shift
+        tiles[j+6] -= shift
+    }
+    let out = Vec.filled(WORDS+1,17.0f32)
+    let green = rgb(0x7eff60)
+    for offset in [[-3i32,2,4],[2,-1,-3]] {
+        let j = 14u64*9
+        for axis in 0u64..3 {
+            tiles[j+3+axis] += offset[axis]*36000
+            tiles[j+6+axis] += offset[axis]*36000
+        }
+        let n = art_frame(state,tiles,[0.0f32,0.0,8.0,1.6],mut out)
+        let end = 32+n.to_u64()*10
+        assert n > 0 && n%3 == 0 && end <= WORDS && out[WORDS] == 17.0
+        for k in 0u64..end { assert out[k].is_finite() }
+        // Recover the two world-space envelopes separately. The supported
+        // body has green diagnostic beams, each 31 mm wide.
+        for top in [true,false] {
+            let lo = [1000.0f32;3]
+            let hi = [-1000.0f32;3]
+            for k in 0u64..n.to_u64() {
+                let i = 32+k*10
+                if top {
+                    if out[i+9] != 3.0 || out[i+7] != 15.0 { continue }
+                } else if out[i+9] != 2.0 || out[i+6] != green.x.to_f32() ||
+                          out[i+7] != green.y.to_f32() || out[i+8] != green.z.to_f32() { continue }
+                for axis in 0u64..3 {
+                    let x = out[i+axis]+out[16+axis]
+                    lo[axis] = std.num.min(lo[axis],x)
+                    hi[axis] = std.num.max(hi[axis],x)
+                }
+            }
+            let pad = if top { 0.0f32 } else { 0.0155f32 }
+            for axis in 0u64..3 {
+                let low = if top && axis == 1 { j+7 } else { j+3+axis }
+                assert (lo[axis]+pad-tiles[low].to_f32()/36000.0).abs() < 0.00001
+                assert (hi[axis]-pad-tiles[j+6+axis].to_f32()/36000.0).abs() < 0.00001
+            }
+        }
+    }
+}
