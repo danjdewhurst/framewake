@@ -182,9 +182,9 @@ project at `../My pond`. Use `firefly` for the default game or
 
 ```sh
 export BLOOD_OFFLINE=1
-blood run scaffoldbuild.main --release -- --2d --verify target/framewake-2d
-bash release/upgrade_038.sh ../0.38.0/framewake-linux-x86_64.tar.gz \
-  target/framewake-2d minimal "../My pond" "Pond trial"
+blood run scaffoldbuild.main --release -- --2d --verify target/framewake-2d &&
+  bash release/upgrade_038.sh ../0.38.0/framewake-linux-x86_64.tar.gz \
+    target/framewake-2d minimal "../My pond" "Pond trial"
 ```
 
 The [helper](upgrade_038.sh) checks the old archive digest. It generates
@@ -206,12 +206,15 @@ you saved before upgrading. For example, if your Mote project contains
 `original.mote`, run the following from the repository root.
 
 ```sh
-cd "../Pond trial"
-export BLOOD_OFFLINE=1
-blood check
-blood lint
-blood test --engine native --release
-blood run demo.main --release -- --compare original.mote
+(
+  set -e
+  cd "../Pond trial"
+  export BLOOD_OFFLINE=1
+  blood check
+  blood lint
+  blood test --engine native --release
+  blood run demo.main --release -- --compare original.mote
+)
 ```
 
 Inspect any differences before keeping the trial. To roll back, return

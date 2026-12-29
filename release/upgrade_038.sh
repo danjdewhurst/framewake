@@ -21,7 +21,13 @@ parent=${project%/*}
 dest=$parent/$5
 if [[ -e $dest || -L $dest ]]; then echo "Destination already exists" >&2; exit 1; fi
 tmp=$(mktemp -d -- "$parent/.framewake-upgrade.XXXXXXXX")
-trap 'rm -rf -- "$tmp"' EXIT
+cleanup() {
+    # cp -a may have preserved read-only directories. Only the unpublished
+    # copy needs write permission to remove their contents on failure.
+    if [[ -d $tmp/game ]]; then chmod -R u+rwX -- "$tmp/game" || true; fi
+    rm -rf -- "$tmp"
+}
+trap cleanup EXIT
 bash "$(dirname "$0")/extract_038.sh" "$1" "$tmp/kit"
 env -i PATH= "$tmp/kit/framewake-linux-x86_64/framewake" new "$tmp/old" --template "$3" >/dev/null
 env -i PATH= "$generator" new "$tmp/new" --template "$3" >/dev/null

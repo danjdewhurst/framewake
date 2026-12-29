@@ -173,6 +173,22 @@ def check_game(root, archive, old, new, name):
     assert not trial.exists() and link.is_fifo()
     link.unlink()
 
+    if name == "minimal":
+        # Fail the final rename after staging a populated read-only directory.
+        saved = source / "read only"
+        saved.mkdir()
+        (saved / "keep").write_bytes(b"private")
+        saved.chmod(0o555)
+        try:
+            long_name = "x" * (os.pathconf(root, "PC_NAME_MAX") + 1)
+            output = run(root, "bash", HERE / "upgrade_038.sh", archive, new, name,
+                         source, long_name, fails=True)
+            assert b"mv:" in output and not list(root.glob(".framewake-upgrade.*"))
+            assert saved.stat().st_mode & 0o777 == 0o555
+            assert (saved / "keep").read_bytes() == b"private"
+        finally:
+            saved.chmod(0o755)
+        shutil.rmtree(saved)
     upgrade()
     expected = {p: digest for p, digest in original.items()
                 if p.parts[0] not in shared | {".git", ".blood", "target"}}
