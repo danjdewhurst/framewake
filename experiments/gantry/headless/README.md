@@ -210,6 +210,12 @@ The CLI buffers the entire report before writing it. A failed write
 may leave partial output. Use the report only after a successful exit.
 At the file limit a report can include 36,001 rows, including spawn.
 
+To see the same columns from a saved capture, run
+`./yardcli --trace-observations held.gobs 32 37`. Use
+`./yardcli --inspect-observations held.gobs 37` for all recorded fields
+at the missed press. Both [read the old values](../OBSERVATIONS.md#inspect-the-original-jump)
+without running the controls again.
+
 ## Edit a recording and compare runs
 
 These commands use `failed.gtry` from the first example. You can also

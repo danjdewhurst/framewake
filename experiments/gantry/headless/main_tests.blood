@@ -170,6 +170,11 @@ test "trace separates the incoming press from the resulting grace and buffer" {
         missed.push("36\t35\t1\t0\t0\tfalse\tfalse\ttrue\tnone\t-4560\t-28800\t0\t0\t0\t0\n")
         missed.push("37\t36\t17\t0\t0\tfalse\ttrue\tfalse\tnone\t-5100\t-36000\t0\t3\t0\t0\n")
         assert command(["--trace", "/held", "36", "37"])? == std.bytes.of_str(missed)
+        std.sys.Fs.write("/history", command(["--observe", "/held"])?)?
+        assert command(["--trace-observations", "/history", "36", "37"])? == std.bytes.of_str(missed)
+        assert (try command(["--trace-observations", "/history", "0", "93"])) is .Err(_)
+        assert (try command(["--inspect-observations", "/history", "93"])) is .Err(_)
+        assert (try command(["--inspect-observations", "/held", "0"])) is .Err(_)
         head.push("37\t36\t17\t0\t0\tfalse\ttrue\ttrue\tpress\t-1020\t208800\t0\t0\t0\t0\n")
         assert command(["--trace", "/trial", "37", "37"])? == std.bytes.of_str(head)
         assert (try command(["--trace", "/held", "0", "93"])) is .Err(_)

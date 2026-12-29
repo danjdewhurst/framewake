@@ -1,0 +1,67 @@
+namespace gantry
+
+test "the historical cursor restores the recorded step through forward and backward seeks" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 4) else { assert false }
+    let .Some(scene) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let .Some(bytes) = scene.observations(mut ids) else { assert false }
+    let .Some(r) = ObservationReader.open(bytes) else { assert false }
+    assert r.simulation() == SIMULATION && r.course() == COURSE && r.grace() == 4
+    assert r.length() == DEMO_TICKS && r.end() == scene.end()
+    assert r.boundary() == 0 && r.control() is .None && r.trace() is .None
+    assert r.value(.Trace(0), .None) == .Some(0) && r.value(.Trace(1), .None) is .None
+    assert scene.seek(0, mut ids)
+    for t in 0u64..r.end()+1 {
+        if t != 0 { assert scene.advance(mut ids) }
+        assert r.seek(t)
+        assert r.actor() == scene.actor() && r.trace() == scene.trace()
+        if t > 0 { assert r.control() == scene.control(t-1) }
+    }
+    for t in [37u64, 37, 0, 12, 13, 12, DEMO_TICKS, 1, 0] {
+        assert r.seek(t) && scene.seek(t, mut ids)
+        assert r.boundary() == t && r.actor() == scene.actor() && r.trace() == scene.trace()
+        assert !r.seek(std.u64.MAX) && r.boundary() == t && r.actor() == scene.actor()
+        if t == 12 { assert r.value(.Collider(13), .Some(1)) == .Some(-300) }
+        if t == 13 { assert r.value(.Collider(13), .Some(1)) == .Some(0) }
+    }
+}
+
+test "observation fields preserve raw buttons, unsigned IDs and absent bodies" {
+    let recipe = comparison_recipe(2)
+    recipe.controls[0] = 47
+    recipe.edits.push(Edit { at: 0, change: .Remove(2) })
+    let tile = deck(std.u32.MAX, 900, 930, 200, 210, 0)
+    recipe.edits.push(Edit { at: 0, change: .Spawn(tile) })
+    let ids = SceneIds.new()
+    let .Some(scene) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let .Some(bytes) = scene.observations(mut ids) else { assert false }
+    let .Some(r) = ObservationReader.open(bytes) else { assert false }
+    assert r.collider_id(1) == .Some(2) && r.value(.Collider(0), .Some(2)) == .Some(1)
+    assert r.seek(1) && r.control() == .Some(47)
+    assert r.value(.Trace(15), .None) == .Some(0) && r.value(.Trace(16), .None) == .Some(0)
+    assert r.value(.Trace(71), .None) == .Some(4294967295)
+    assert r.value(.Courier(1), .None) == .Some(-300)
+    assert r.collider_id(1) == .Some(3) && r.collider_id(22) == .Some(std.u32.MAX)
+    assert r.collider_id(23) is .None && r.collider_id(std.u64.MAX) is .None
+    assert r.value(.Collider(0), .Some(std.u32.MAX)) == .Some(1)
+    assert r.value(.Collider(5), .Some(std.u32.MAX)) == .Some(4294967295)
+    assert r.value(.Collider(0), .Some(2)) is .None && r.value(.Collider(0), .Some(0)) is .None
+    assert r.value(.Collider(2), .None) is .None && r.value(.Trace(2), .Some(1)) is .None
+    assert r.value(.Courier(0), .Some(2)) is .None && r.value(.Courier(18), .None) is .None
+    assert r.value(.Trace(72), .None) is .None && r.value(.Collider(16), .Some(1)) is .None
+    assert r.seek(0) && r.collider_id(1) == .Some(2)
+    assert r.value(.Collider(0), .Some(std.u32.MAX)) is .None
+}
+
+test "inspection uses the recorded collider even when today's simulation would differ" {
+    let ids = SceneIds.new()
+    let .Some(scene) = SceneRun.play(comparison_recipe(1), mut ids) else { assert false }
+    let bytes = changed_row(scene, 95, 0)
+    let .Some(r) = ObservationReader.open(bytes) else { assert false }
+    assert r.value(.Collider(5), .Some(1)) == .Some(4294967295)
+    assert r.seek(1) && r.value(.Collider(5), .Some(1)) == .Some(0)
+    let .Some(lift) = scene.tile(1) else { assert false }
+    assert lift.body.filter.mask == std.u32.MAX
+    assert !r.seek(2) && r.boundary() == 1
+    assert ObservationReader.open(changed_row(scene, 14, 0)) is .None
+}

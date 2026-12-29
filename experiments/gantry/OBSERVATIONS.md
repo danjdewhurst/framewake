@@ -56,9 +56,47 @@ independent run at its final reachable boundary or `.None`. Supply the
 same identity source you use for other scenes. The operation keeps only
 one expanded observation row while validating the capture.
 
-Historical comparisons require equal controls and edits. Grace may differ. To compare two
-different edit lists or controls on today's build, use
+Historical comparisons require equal controls and edits. Grace may differ.
+To compare two different edit lists or controls on today's build, use
 [`--explain`](headless/README.md#explain-two-recordings) with two recordings.
+
+## Inspect the original jump
+
+Use `held.gobs` from the first example. These commands read the old
+values directly. They work even if the current course cannot accept the
+recorded edits or the new run stops before the selected boundary.
+
+```sh
+./yardcli --trace-observations held.gobs 32 37
+./yardcli --inspect-observations held.gobs 37
+```
+
+The trace uses the [same columns](headless/README.md#trace-a-jump) as
+`--trace`. At boundary 37 the incoming input is 36. The raw buttons are
+17. The courier pressed jump but had no grace left. The trace reports
+`eligible=false` and `launch=none`. The buffer now holds three ticks.
+
+The second command lists every recorded field at one boundary. Look for
+`Trace before.grace=0`, `Trace input.jump=1` and `Courier pending=3`.
+The held lift has `Collider 1 delta.y=0`. Collision IDs are in ascending
+order. A removed collider has no entry. At spawn the only trace field is
+`Trace incoming=0`. The [layout](#expanded-row) gives units and offsets.
+
+Both commands validate all rows before printing any result. First and
+last are inclusive. A bad last row invalidates even a request for spawn.
+The last addressable boundary is the end of the observed run. It can be
+earlier than the end of the controls.
+
+In Blood, `ObservationReader.open(bytes)` borrows a capture and returns a
+cursor at spawn or `.None`. Keep the bytes alive. Use `seek(boundary)` to
+move through the stored deltas. A forward scan expands each new row once.
+A backward seek starts again at spawn. An out-of-range seek leaves the
+selection intact. Read `actor()`, `trace()` and `control()` for the current
+boundary. To inspect an individual word, pass its `ObservationField`
+and an optional collision ID to `value`. For example,
+`r.value(.Collider(13), .Some(1))` is the lift's next Y displacement.
+Use `.None` for the ID on courier and trace fields. Missing values return
+`.None`. No live scene or identity source is required.
 
 ## Read the first change
 

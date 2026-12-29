@@ -1,0 +1,130 @@
+namespace gantry
+
+/// A read-only cursor over a borrowed GOBS capture. The complete input is
+/// checked before spawn is visible. No stage, handles or current rules are
+/// needed to read the original courier and collision data.
+pub struct ObservationReader {
+    priv capture: Capture
+    priv consumed: u64
+    priv row: [u32; 602]
+}
+
+pub fn ObservationReader.open(bytes: [u8]) -> Option<ObservationReader> {
+    let capture = read_capture(bytes)?
+    if !valid_history(capture) { return .None }
+    let src = capture.rows
+    let row = [0u32; 602]
+    if !read_delta(mut row, mut src) { return .None }
+    let consumed = src.pos() - capture.rows.pos()
+    .Some(ObservationReader { capture: move capture, consumed, row })
+}
+
+pub fn ObservationReader.simulation(r: ObservationReader) -> u32 { r.capture.simulation }
+pub fn ObservationReader.course(r: ObservationReader) -> u32 { r.capture.course }
+pub fn ObservationReader.grace(r: ObservationReader) -> u32 { r.capture.recipe.grace }
+pub fn ObservationReader.length(r: ObservationReader) -> u64 { r.capture.recipe.controls.len() }
+pub fn ObservationReader.end(r: ObservationReader) -> u64 { r.capture.end }
+pub fn ObservationReader.boundary(r: ObservationReader) -> u64 { r.row[14].to_u64() }
+
+/// The actual buttons which produced this boundary. Opposing buttons can
+/// cancel out on an axis, so the trace alone cannot recover the raw bits.
+pub fn ObservationReader.control(r: ObservationReader) -> Option<u8> {
+    let t = r.boundary()
+    if t == 0 { return .None }
+    .Some(r.capture.recipe.controls[t-1])
+}
+
+// open validated every delta on the same immutable bytes. The stored tick
+// increases by exactly one per row. Backwards seeks rebuild the prefix.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn ObservationReader.seek(mut r: ObservationReader, boundary: u64) -> bool {
+    if boundary > r.end() { return false }
+    let src = r.capture.rows
+    if boundary < r.boundary() {
+        r.row = [0u32; 602]
+        if !read_delta(mut r.row, mut src) { return false }
+    } else if src.skip(r.consumed) is .None {
+        return false
+    }
+    while r.row[14].to_u64() < boundary {
+        if !read_delta(mut r.row, mut src) { return false }
+    }
+    r.consumed = src.pos() - r.capture.rows.pos()
+    true
+}
+
+pub fn ObservationReader.actor(r: ObservationReader) -> Sim {
+    let .Some(actor) = controller3d.State.restore(r.row[..14], controller3d.Filter {}, []) else { assert false }
+    Sim { tick: r.boundary(), actor, cells: r.row[16], status: r.row[17] }
+}
+
+priv fn recorded_xyz(words: [u32]) -> controller3d.V3 {
+    controller3d.V3 { x: words[0].to_i32(), y: words[1].to_i32(), z: words[2].to_i32() }
+}
+
+/// The input step that just ended, including the recorded movement rule.
+pub fn ObservationReader.trace(r: ObservationReader) -> Option<controller3d.Trace> {
+    if r.row[18] == 0 { return .None }
+    let w = r.row[19..COLLIDER_START]
+    let before = controller3d.State.restore(w[..14], controller3d.Filter {}, [])?
+    let next = r.actor().actor
+    // Validation checked the resolved bounds against the resulting state.
+    let motion = controller3d.Motion {
+        bounds: next.bounds, resolved: recorded_xyz(w[35..])
+        x: controller3d.Contacts { low: w[38], high: w[39] }
+        y: controller3d.Contacts { low: w[40], high: w[41] }
+        z: controller3d.Contacts { low: w[42], high: w[43] }
+        triggers: [w[44], w[45], w[46], w[47]]
+    }
+    .Some(controller3d.Trace {
+        before, next, motion: move motion
+        input: controller3d.Input { x: w[14].to_i32(), z: w[15].to_i32(), jump: w[16] == 1 }
+        support: controller3d.Support { id: w[17], delta: recorded_xyz(w[18..]) }
+        eligible: w[21] == 1
+        jump: match w[22] { 0 => .None, 1 => .Press, _ => .Buffer }
+        acceleration: recorded_xyz(w[23..]), requested: recorded_xyz(w[26..])
+        walked_off: w[48] == 1
+        rules: controller3d.Rules {
+            speed: w[63].to_i32(), acceleration: w[64].to_i32(), jump_speed: w[65].to_i32()
+            gravity: w[66].to_i32(), grace: w[67], buffer: w[68]
+            filter: controller3d.Filter { layer: w[69], mask: w[70] }
+        }
+    })
+}
+
+/// Live colliders are enumerated in ascending collision ID order.
+pub fn ObservationReader.collider_id(r: ObservationReader, index: u64) -> Option<u32> {
+    if index >= 32 { return .None }
+    let id = r.row[COLLIDER_START + index*COLLIDER_WORDS]
+    if id == 0 { return .None }
+    .Some(id)
+}
+
+/// Supply an ID only for a collider field. Missing bodies and missing
+/// incoming fields have no value. Presence is 1 for any live collision ID.
+pub fn ObservationReader.value(r: ObservationReader, field: ObservationField,
+                               collider: Option<u32>) -> Option<i64> {
+    match field {
+        .Courier(i) => {
+            if i >= 18 || collider is .Some(_) { return .None }
+            .Some(field.value(r.row[i.to_u64()]))
+        },
+        .Trace(i) => {
+            if i >= 72 || collider is .Some(_) || (i != 0 && r.row[18] == 0) { return .None }
+            .Some(field.value(r.row[18 + i.to_u64()]))
+        },
+        .Collider(i) => {
+            let id = collider?
+            if i >= 16 || id == 0 { return .None }
+            for k in 0u64..32 {
+                let found = r.collider_id(k)?
+                if found > id { break }
+                if found != id { continue }
+                if i == 0 { return .Some(1) }
+                let at = COLLIDER_START + k*COLLIDER_WORDS + i.to_u64()
+                return .Some(field.value(r.row[at]))
+            }
+            .None
+        }
+    }
+}

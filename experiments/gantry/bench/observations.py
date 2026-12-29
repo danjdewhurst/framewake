@@ -125,6 +125,10 @@ def check(cli, tmp, linux, web):
     capture.write_bytes(reference)
     scene = subprocess.check_output([cli, "--replay-observations", capture], timeout=30)
     assert scene == reference[16:16 + unpack_from("<I", reference, 8)[0]]
+    source.write_bytes(scene)
+    live = subprocess.check_output([cli, "--trace", source, "0", "36000"], timeout=30)
+    stored = subprocess.check_output([cli, "--trace-observations", capture, "0", "36000"], timeout=30)
+    assert live == stored and stored.count(b"\n") == 36002
 
 
 if __name__ == "__main__":
