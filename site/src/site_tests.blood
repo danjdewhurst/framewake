@@ -56,3 +56,10 @@ test "tagged guides keep their anchors, source links and referenced captures" {
     let ids = anchors("# Jump!\n## Jump\n## Jump-1\n## Jump\n# Try `--help`")
     assert std.text.join(ids, ",") == "jump,jump-1,jump-1-1,jump-2,try---help"
 }
+
+test "stylesheet URLs change with CSS even for the same engine release" {
+    let url = stylesheet_url(".hero { display: grid }")
+    assert url.starts_with("/style-") && url.ends_with(".css")
+    assert url == stylesheet_url(".hero { display: grid }")
+    assert url != stylesheet_url(".hero { display: block }")
+}

@@ -2,8 +2,11 @@ namespace sitegen
 
 priv const INTRO: str = "A game engine in Blood. Rewind gameplay, try a different move and keep the original run."
 
-priv fn page(mut site: redweft.StaticSite, tag: str, path: str, title: str, content: html.Html)
+priv struct Layout { tag: str, stylesheet: str }
+
+priv fn page(mut site: redweft.StaticSite, layout: Layout, path: str, title: str, content: html.Html)
     fails { redweft.Diagnostic } {
+    let tag = layout.tag
     let origin = "https://framewake.ddewhurst.com"
     let image_alt = "Framewake, a game engine in Blood. A drone approaches in Blood Rush, an experimental 3D game."
     let label = if path == "/" { "Framewake · $title" } else { "$title · Framewake" }
@@ -46,7 +49,7 @@ priv fn page(mut site: redweft.StaticSite, tag: str, path: str, title: str, cont
     <link rel="icon" href="/favicon-32.png" sizes="32x32" type="image/png">
     <link rel="icon" href="/cube.svg" sizes="any" type="image/svg+xml">
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
-    <link rel="stylesheet" href="/style.css">
+    <link rel="stylesheet" href="${layout.stylesheet}">
     </head><body>
     <header><a class="brand" href="/"><img src="/cube.svg" alt="">Framewake</a>
     <nav><a href="/docs/">Documentation</a><a href="/#examples">Examples</a>

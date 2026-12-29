@@ -54,6 +54,11 @@ fn guides_for(files: Vec<str>) -> Vec<str> {
     [f.clone() for f in files if guide_file(f) && (!separate || f != "README.md")]
 }
 
+// Browsers can reuse the same CSS URL for a year, even across site deploys.
+fn stylesheet_url(css: str) -> str {
+    "/style-${std.enc.hex_32(std.hash.blake3(css))}.css"
+}
+
 priv fn build(release: Release)
     needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, redweft.Diagnostic, std.Malformed } {
     let downloads = uploaded(release)?
@@ -74,10 +79,16 @@ priv fn build(release: Release)
     let assets = Set.new<str>()
     collect_files("public", "", mut assets)?
     for path in assets.items_view() { site.asset(path, std.sys.Fs.read("public$path")?)? }
-    for name in ["style.css", "wake.svg", "cube.svg"] { site.asset("/$name", std.sys.Fs.read(name)?)? }
+    for name in ["wake.svg", "cube.svg"] { site.asset("/$name", std.sys.Fs.read(name)?)? }
+    let css = std.sys.Fs.read("style.css")?
+    let stylesheet = stylesheet_url(std.text.from_utf8_slice(css) ?? fail invalid("Invalid UTF-8 in style.css"))
+    // Keep the unversioned path working for older pages.
+    site.asset("/style.css", css.clone())?
+    site.asset(stylesheet, move css)?
+    let layout = Layout { tag: tag.clone(), stylesheet: move stylesheet }
     site.asset("/blood-rush.png", std.sys.Fs.read("../.github/blood-rush.png")?)?
-    page(mut site, tag, "/", "Game engine in Blood", home(tag))?
-    page(mut site, tag, "/404.html", "Page not found", html"""
+    page(mut site, layout, "/", "Game engine in Blood", home(tag))?
+    page(mut site, layout, "/404.html", "Page not found", html"""
     <article class="release"><h1>Page not found</h1>
     <p><a href="/docs/">Browse the documentation for $tag</a></p></article>
     """)?
@@ -94,10 +105,10 @@ priv fn build(release: Release)
         }
         let source = if file == "README.md" { overview(text) } else { text.clone() }
         let body = markdown(mut links, file, source)?
-        page(mut site, tag, route(file), title, guide(tag, file, body))?
+        page(mut site, layout, route(file), title, guide(tag, file, body))?
     }
     let body = markdown(mut links, "README.md", release.body ?? "")?
-    page(mut site, tag, "/releases/", "Releases", notes(release, downloads, body))?
+    page(mut site, layout, "/releases/", "Releases", notes(release, downloads, body))?
     let images = [path.clone() for path in links.images.items_view()]
     let data = blobs(ref, images, stage)?
     for i in 0..images.len() { site.asset("/${images[i]}", data[i].clone())? }
