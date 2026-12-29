@@ -53,6 +53,9 @@ test "the lift carries the rider" {
 Positions use 36,000 integer units per metre. Y points up and forward is
 negative Z. Use signed velocities in units per second. Pass a horizontal
 input of −1, 0 or 1 per axis. Set `jump` on the press tick only.
+Use `controller3d.centimetres_to_grid(5)` for an offset of 1,800 units.
+The function takes signed whole centimetres and returns `.None` if the
+result would exceed the signed 32-bit grid.
 
 ## Choose a platform path
 

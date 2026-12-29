@@ -1,5 +1,16 @@
 namespace controller3d
 
+test "whole centimetres fit the signed grid before narrowing" {
+    assert centimetres_to_grid(5) == .Some(1800)
+    assert centimetres_to_grid(0) == .Some(0)
+    assert centimetres_to_grid(-5965232) == .Some(-2147483520)
+    assert centimetres_to_grid(5965232) == .Some(2147483520)
+    assert centimetres_to_grid(-5965233) == .None
+    assert centimetres_to_grid(5965233) == .None
+    assert centimetres_to_grid(std.i64.MIN) == .None
+    assert centimetres_to_grid(std.i64.MAX) == .None
+}
+
 test "geometry, IDs, capacity, overflow and crush reject atomically" {
     assert check_limits()
     let s = spawn(8)

@@ -17,7 +17,10 @@ priv fn describe(g: skyhook.Game) -> str {
     text
 }
 
-priv fn report(jump: u64, grace: u32, at: u64) -> Option<str> {
+@derive(Copy)
+enum Change { Grace(u32), ShiftLift(u64, i64) }
+
+priv fn report(jump: u64, change: Change, at: u64) -> Option<str> {
     let ids = skyhook.Runs.new()
     let plan = skyhook.route(jump)
     let original = skyhook.Flight.record(mut ids, plan.view_of(), 3)?
@@ -33,12 +36,21 @@ priv fn report(jump: u64, grace: u32, at: u64) -> Option<str> {
             break
         }
     }
+    let grace = match change { .Grace(n) => n, .ShiftLift(_, _) => 3 }
+    let trial = match change {
+        .Grace(n) => original.retry(mut ids, n)?,
+        .ShiftLift(input, cm) => {
+            let x = controller3d.centimetres_to_grid(cm)?
+            if !original.seek(mut ids, input) { return .None }
+            text.push("Shifted lift 11 by $cm cm on X before input $input.\n")
+            original.shift_lift(mut ids, controller3d.V3 { x: x })?
+        }
+    }
+    let b = trial.end()
+    if at > std.num.max(a, b) { return .None }
     let stop = std.num.min(at, a)
     if !original.seek(mut ids, stop) { return .None }
     let saved = describe(original.current())
-    let trial = original.retry(mut ids, grace)?
-    let b = trial.end()
-    if at > std.num.max(a, b) { return .None }
     text.push("Trial (grace=$grace) ${outcome(trial.current())} at $b.\n")
     text.push("Compared through boundary ${std.num.min(a, b)}. ")
     if !trial.seek(mut ids, 0) { return .None }
@@ -46,8 +58,20 @@ priv fn report(jump: u64, grace: u32, at: u64) -> Option<str> {
     let check = skyhook.Game.new(mut ids)?
     let changed = false
     let moved = false
+    let departure = ""
+    let shifted = false
     for t in 0u64..std.num.min(a, b) {
         if !check.step(plan[t], 3) || !trial.advance() { return .None }
+        if change is .ShiftLift(_, _) {
+            if !shifted && check.lift_bounds()? != trial.current().lift_bounds()? {
+                text.push("First lift change at ${t+1}. ")
+                shifted = true
+            }
+            let row = trial.current().trace()?
+            if departure.len() == 0 && row.walked_off {
+                departure = "Trial left platform ${row.support.id} on input $t.\n"
+            }
+        }
         if !changed && check.actor() != trial.current().actor() {
             text.push("First actor change at ${t+1}.")
             changed = true
@@ -59,6 +83,7 @@ priv fn report(jump: u64, grace: u32, at: u64) -> Option<str> {
     }
     if !changed { text.push("Actor states agree.") }
     text.push("\n")
+    text.push(departure)
     if at <= a { text.push("Original  $saved") }
     else { text.push("Original has no boundary $at.\n") }
     if at <= b {
@@ -77,14 +102,21 @@ priv fn number(text: str, limit: u64) -> Option<u64> {
 }
 
 priv fn command(args: [str]) -> Option<str> {
-    if args.len() == 0 { return report(265, 4, 266) }
+    if args.len() == 0 { return report(265, .Grace(4), 266) }
+    if args.len() == 4 && args[0] == "--shift-lift" && !args[2].starts_with("+") {
+        let cm: Option<i64> = try std.num.parse_i64(args[2])
+        let input = number(args[1], skyhook.LIMIT-1)?
+        return report(265, .ShiftLift(input, cm?), number(args[3], skyhook.LIMIT)?)
+    }
     if args.len() != 3 { return .None }
-    report(number(args[0], skyhook.LIMIT-1)?, number(args[1], 8)?.to_u32(), number(args[2], skyhook.LIMIT)?)
+    report(number(args[0], skyhook.LIMIT-1)?, .Grace(number(args[1], 8)?.to_u32()), number(args[2], skyhook.LIMIT)?)
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let .Some(text) = command(std.os.args()) else {
         std.sys.Stdio.eprintln("Usage: skyhook [JUMP_INPUT TRIAL_GRACE BOUNDARY]")
+        std.sys.Stdio.eprintln("       skyhook --shift-lift INPUT X_CM BOUNDARY")
+        std.sys.Stdio.eprintln("Move lift 11 before an original input (0..303) by nonzero whole centimetres. Keep jump 265 and grace 3.")
         std.sys.Stdio.eprintln("Use input 0..359, grace 0..8 and a boundary reached by at least one flight.")
         return 1
     }

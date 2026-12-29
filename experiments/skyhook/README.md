@@ -2,7 +2,7 @@
 
 Ride a lift, run along X and turn towards a docking beacon on Z.
 The jump is one tick late. Try the same 360 controls with one more
-tick of jump grace, or press jump one tick earlier.
+tick of jump grace, move the lift or press jump one tick earlier.
 
 This headless 3D game uses the [character controller](../../controller3d/README.md),
 the [collision stage](../../stage3d/README.md)
@@ -61,7 +61,26 @@ Keep the original and drop the trial to discard an experiment.
 ## Move the lift
 
 Try a level change with the original late press and three ticks of grace.
-Record `route(265)` with `Flight.record` and seek to boundary 261.
+Use the executable from [Try the jump](#try-the-jump).
+
+```sh
+./skyhook-bin/skyhook --shift-lift 261 5 266
+./skyhook-bin/skyhook --shift-lift 261 3 262
+./skyhook-bin/skyhook --shift-lift 260 4 351
+```
+
+The arguments select the input before which to move the lift (0–303),
+the X offset in signed whole centimetres and the boundary to inspect.
+Move right with a positive number or left with a minus sign. The command
+rejects zero, a leading plus sign, a move outside the grid or a new
+overlap with the rider. It discards the trial after each comparison.
+
+Five centimetres is enough to catch the jump. A three-centimetre edit
+leaves the rider's entire flight unchanged. In the last command
+the lift moves one input earlier. The lift first differs at boundary
+261, the rider at 262. Only the trial reaches 351.
+
+In Blood, record `route(265)` with `Flight.record` and seek to boundary 261.
 Call `flight.shift_lift(mut ids, controller3d.V3 { x: 1800 })` to create
 a trial. The five-centimetre shift happens before input 261. Only the
 lift moves. All 360 planned controls stay the same.
@@ -87,7 +106,8 @@ applies the offset and the tick together.
 `wasm-ld`, Chrome, uv and a cached Python Playwright package. It
 checks the terminal commands and runs native development, release
 and guarded release tests. A test-only export compares 128 words per
-boundary across Linux and offline Chrome. It covers the actor,
+boundary across Linux and offline Chrome for the original, the extra
+grace tick and the five-centimetre lift shift. It covers the actor,
 incoming controller trace, game progress and all three boxes.
 Playback from spawn must match restoring every boundary backwards.
 The comparison rows are temporary test data.
