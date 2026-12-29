@@ -26,13 +26,22 @@ elif [[ $# != 0 ]]; then
 fi
 [[ -x "$D/venv/bin/python" ]]
 [[ $(blood --version) == 'blood 0.0.25 '* ]]
-export BLOOD_THREADS=2 BLOOD_JOBS=2 BLOOD_OFFLINE=1 BLOOD_WASM_LD="$(command -v wasm-ld)"
+export BLOOD_THREADS=2 BLOOD_JOBS=2 BLOOD_OFFLINE=1 BLOOD_WASM_LD
+BLOOD_WASM_LD=$(command -v wasm-ld)
 out="$D/out"
 mkdir -p "$out"
 run python3 test_convert.py
+(cd importer
+ run blood check
+ run blood lint
+ run blood test --engine native --dev
+ run blood test --engine native --release
+ run blood test --engine native --release --guard
+ run blood build glb.main --release -o "$out/glb")
+run python3 test_importer.py "$out/glb"
 cp fixtures/*.glb fixtures/grid.png "$out/"
 for stem in original visual trial beacon; do
-    python3 convert.py "$out/$stem.glb" "$out/$stem.pack"
+    "$out/glb" "$out/$stem.glb" "$out/$stem.pack"
 done
 sums="$PWD/fixtures/SHA256SUMS"
 (cd "$out" && sha256sum -c "$sums")

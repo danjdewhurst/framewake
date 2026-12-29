@@ -1,28 +1,30 @@
 # Check and build a Blender deck offline
 
 Turn a small, static Blender export into a Framewake pack and check its
-collision box. The converter uses the Python standard library. The native
-preview uses Blood. Both run offline. This is a build-time experiment for
+collision box. Both the converter and the native preview use Blood and
+run offline. This is a build-time experiment for
 [#162](https://github.com/danjdewhurst/framewake/issues/162), independent of the
 2D engine. For an orbit camera and the same shaders as Gantry, open
 the resulting pack in the [3D deck viewer](../deckview/README.md).
 Use the [jump replay](../deckjump/README.md) to test the collision box
-against recorded controls. The [offline converter kit](https://github.com/danjdewhurst/framewake/releases/tag/assets3d-v0.1.0)
+against recorded controls. The [Python reference kit](https://github.com/danjdewhurst/framewake/releases/tag/assets3d-v0.1.0)
 includes the three parcel exports and the lighthouse.
 
 ![After · A red and ivory lighthouse on a quay with two mint arrows](after/beacon.png)
 
 ## Try a pack
 
-Run these commands in `experiments/assets3d` with Python 3.11 or later.
-The example uses Bash on Linux. Replace `fixtures/beacon.glb` with your
-export when you are ready.
+Run these commands in `experiments/assets3d` with Blood 0.0.25 and Bash
+on Linux. The resulting converter needs neither Python nor Blender.
+Replace `fixtures/beacon.glb` with your export when you are ready.
 
 ```sh
-export D=$(mktemp -d "$HOME/.cache/assets3d.XXXXXXXX")
-python3 convert.py check fixtures/beacon.glb
-python3 convert.py build fixtures/beacon.glb "$D/light.pack"
-python3 test_convert.py
+mkdir -p "$HOME/.cache"
+D=$(mktemp -d "$HOME/.cache/assets3d.XXXXXXXX")
+export D BLOOD_OFFLINE=1
+(cd importer && blood build glb.main --release -o "$D/glb")
+"$D/glb" check fixtures/beacon.glb
+"$D/glb" build fixtures/beacon.glb "$D/light.pack"
 ```
 
 **Check** runs the full conversion in memory. It writes no pack.
@@ -41,9 +43,19 @@ triangles. Support 190 spans `[-126000, -20160, -90000]` to
 `[126000, 0, 90000]` at 36,000 units per metre. The pack is 18,156 bytes.
 Its collision box and any parent-only nodes are absent from the draw list.
 
-The original command `python3 convert.py SOURCE.glb OUTPUT.pack` still
-builds silently. Prefix a source file named `check` or `build` with `./`.
-Errors go to standard error with a nonzero exit status.
+Use `"$D/glb" SOURCE.glb OUTPUT.pack` to build silently. Use
+`"$D/glb" pack SOURCE.glb` to send the raw FWA1 bytes to standard output.
+Use `build` when replacing a file. Shell redirection can truncate an
+existing file before validation. Prefix a source file named `check`,
+`build` or `pack` with `./`. Errors go to standard error with a nonzero
+exit status. An error writing the report after a rename leaves the new
+pack in place. The rename does not guarantee durability on power loss.
+
+The independent [Python converter](convert.py) still accepts `check`,
+`build` and the two-path form. To compare native output with the
+reference without installing a browser or Blender, run
+`python3 -EB test_importer.py "$D/glb"`. This checks pack bytes, JSON
+reports, rejected input, aliases and failed publication.
 
 ## Preview with Blood
 
@@ -105,7 +117,7 @@ bash run.sh
 
 The script uses `$D/out` for all test products. It checks source and pack
 digests against [the reference list](fixtures/SHA256SUMS), checks and lints
-both Blood packages, runs native tests in development, release and guarded
+all three Blood packages, runs native tests in development, release and guarded
 release, compares the two hosts and runs the benchmarks. It uses aiq when
 installed. Use normal Python assertion settings. For an optional C11
 comparison, put [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15)
@@ -262,7 +274,7 @@ cycling the starting index changed 60,096 pixels with the old first-corner
 rule and zero with interpolation. The flat faces of the deck retained
 their exact pixels. [Before](lighting-before.png) · [After](lighting-after.png)
 
-### Offline import cost
+### Python reference import cost
 
 On 29 December 2026 a shared Ryzen 7 3800X Linux x86-64 VM ran Python
 3.14.4 on one logical CPU. Each process measured nine batches of 20 calls
