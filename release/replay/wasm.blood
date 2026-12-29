@@ -1,0 +1,9 @@
+namespace flightwasm
+
+@export("fly_check")
+pub fn observe(win: bool, hz: u32, mut out: [u8]) -> i32 {
+    let bytes = game.exercise(win, hz.to_u64())
+    if bytes.len() > out.len() { return -1 }
+    for i in 0..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i32()
+}

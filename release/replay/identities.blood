@@ -1,0 +1,14 @@
+namespace framewake
+
+// Actor handles survive despawn, so retain their original generation.
+pub fn Entity.observe_identity(id: Entity, mut out: Vec<u8>) {
+    out.push_u64_le(id.slot)
+    out.push_u64_le(id.generation)
+}
+
+pub fn World.live_entity(w: World, slot: u64) -> Option<Entity> {
+    if slot >= w.slots.len() { return .None }
+    let loc = w.slots[slot]
+    if loc.row == w.limit { return .None }
+    .Some(Entity { slot, generation: loc.generation })
+}

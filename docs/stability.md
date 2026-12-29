@@ -127,7 +127,15 @@ other threads and driver work separately when measured.
   frame at 30, 60 and 144 Hz and after a stall.
   On Linux x86-64 the test passed with two and four workers in development,
   release and guarded release. This world uses no random stream or event
-  queue. Game state, random draws, event order and Wasm still need checks.
+  queue.
+- **G3, partial.** Run [the Firefly test](../release/README.md#compare-every-firefly-tick)
+  with `bash release/test_replay.sh`. On Linux x86-64 with Blood 0.0.25
+  and Node.js 24.24.0, native and Wasm development and release builds
+  matched the headless reference through boundaries 1,200 and 144,
+  including every boundary after a seek to 137. The test compares the
+  full gameplay state, an engine random stream used for test inputs and
+  ordered events. Firefly uses serial movement. The large native world
+  above covers parallel movement. Repeat both on the release candidate.
 - [Movement](movement.md), [replay](replay.md) and the
   [game generator tests](../scaffold/test.py) cover parts of the contract.
   The [engine benchmark](../bench/main.blood) measures movement. It excludes

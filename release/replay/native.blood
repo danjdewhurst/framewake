@@ -1,0 +1,11 @@
+namespace flightcheck
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 2 || (args[0] != "win" && args[0] != "loss") { return 2 }
+    let rate: Option<u64> = try std.num.parse_u64(args[1])
+    let .Some(hz) = rate else { return 2 }
+    let bytes = game.exercise(args[0] == "win", hz)
+    if (try std.sys.Stdio.write_out(bytes)) is .Err(_) { return 1 }
+    0
+}
