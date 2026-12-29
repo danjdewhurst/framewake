@@ -1,15 +1,17 @@
-"""Compare a native 'pack' command with the offline Python GLB converter."""
+"""Compare the native importer with the offline Python GLB converter."""
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
+import signal
 import struct
 import subprocess
 import sys
 import tempfile
 import zlib
 
-from convert import chunks, convert
+from convert import build, chunks, convert
 
 FIXTURES = Path(__file__).resolve().with_name("fixtures")
 
@@ -260,7 +262,44 @@ def cases():
     yield from textures(doc, binary)
 
 
+def expected_report(source):
+    # The reference uses tuples for collision bounds. JSON represents them as arrays.
+    return json.loads(json.dumps(build(source)))
+
+
+def snapshot(folder):
+    # Include file identities to catch replacements even when the bytes match.
+    state = {}
+    for path in folder.rglob("*"):
+        info = path.lstat()
+        data = None
+        if path.is_symlink():
+            data = path.readlink()
+        elif path.is_file():
+            data = path.read_bytes()
+        state[path] = info.st_mode, info.st_ino, data
+    return state
+
+
 def check(exe, folder):
+    def run(*args, reject=False, preexec_fn=None):
+        unchanged = reject or args[0] in ("check", "-h", "--help")
+        if unchanged:
+            before = snapshot(folder)
+        result = subprocess.run([exe, *args], cwd=folder, capture_output=True, timeout=10,
+                                preexec_fn=preexec_fn)
+        if reject:
+            assert result.returncode > 0 and result.stderr.strip() and not result.stdout, result
+        else:
+            assert result.returncode == 0 and not result.stderr, result
+        if unchanged:
+            assert snapshot(folder) == before, args
+        return result.stdout
+
+    for flag in ("-h", "--help"):
+        assert run(flag).strip(), flag
+
+    target = folder/"active asset.pack"
     source = folder/"test asset.glb"
     accepted = rejected = 0
     for name, data, valid in cases():
@@ -273,6 +312,7 @@ def check(exe, folder):
         else:
             assert valid, f"{name}: reference accepted invalid input"
         source.write_bytes(data)
+        before = snapshot(folder)
         result = subprocess.run([exe, "pack", source], cwd=folder, capture_output=True, timeout=10)
         assert result.returncode == (0 if valid else 1), (name, result.returncode, result.stderr[:300])
         if result.stdout != expected:
@@ -280,12 +320,79 @@ def check(exe, folder):
                           min(len(expected), len(result.stdout)))
             raise AssertionError(f"{name}: mismatch at byte {offset}, expected {len(expected)} bytes, "
                                  f"got {len(result.stdout)}")
+        assert snapshot(folder) == before, name
         if valid:
+            report = expected_report(source)
+            assert json.loads(run("check", source)) == report, name
+            assert json.loads(run("build", source, target)) == report, name
+            assert target.read_bytes() == expected and source.read_bytes() == data, name
+            assert set(folder.iterdir()) == {source, target}, name
             accepted += 1
         else:
             assert result.stderr.strip(), f"{name}: missing diagnostic"
             rejected += 1
-    print(f"Pack parity passed for {accepted} conversions and {rejected} rejections")
+    print(f"Pack and report parity passed for {accepted} conversions and {rejected} pack rejections")
+
+    original = (FIXTURES/"original.glb").read_bytes()
+    source.write_bytes(original)
+    target.write_bytes(b"previous")
+    assert not run(source, target)
+    assert target.read_bytes() == convert(*chunks(original)) and source.read_bytes() == original
+    assert set(folder.iterdir()) == {source, target}
+
+    # Use different bytes so a failed build cannot silently republish the same pack.
+    source.write_bytes((FIXTURES/"beacon.glb").read_bytes())
+    bad = folder/"broken.glb"
+    bad.write_bytes(original[:-1])
+    missing = folder/"missing"
+    for args in [(), ("check",), ("pack",), ("build", source), (source,),
+                 ("check", source, target), ("pack", source, target),
+                 ("build", source, target, "extra"), ("unknown", source, target),
+                 ("check", bad), ("build", bad, target), (bad, target),
+                 ("check", missing), ("check", folder), ("build", source, folder),
+                 ("build", source, missing/target.name), (source, source/".."/target.name),
+                 ("build", source, source), (source, "")]:
+        run(*args, reject=True)
+    for suffix in ("/", "/.", "/.."):
+        run("check", str(source)+suffix, reject=True)
+        run("build", source, str(target)+suffix, reject=True)
+        run(source, str(target)+suffix, reject=True)
+
+    if os.name == "posix":
+        alias = folder/"alias.pack"
+        alias.hardlink_to(source)
+        run("build", source, alias, reject=True)
+        link = folder/"link.pack"
+        link.symlink_to(target)
+        run(source, link, reject=True)
+        dangling = folder/"dangling.pack"
+        dangling.symlink_to(missing)
+        run("build", source, dangling, reject=True)
+        fifo = folder/"pipe"
+        os.mkfifo(fifo)
+        run("check", fifo, reject=True)
+        run("build", source, fifo, reject=True)
+
+        # Follow the link before "..". Lexical normalization would overwrite target.
+        nested = folder/"nested"
+        (nested/"child").mkdir(parents=True)
+        via = folder/"via"
+        via.symlink_to(nested/"child", target_is_directory=True)
+        before = snapshot(folder)
+        assert json.loads(run("build", source, via/".."/target.name)) == expected_report(source)
+        assert (nested/target.name).read_bytes() == convert(*chunks(source.read_bytes()))
+        (nested/target.name).unlink()
+        assert snapshot(folder) == before
+
+        import resource
+        if hasattr(resource, "RLIMIT_FSIZE") and hasattr(signal, "SIGXFSZ"):
+            # Only the child gets the limit. Ignore SIGXFSZ so write returns EFBIG.
+            def limit_output():
+                signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+                resource.setrlimit(resource.RLIMIT_FSIZE, (512, 512))
+
+            run("build", source, target, reject=True, preexec_fn=limit_output)
+    print("Native CLI, aliases and publication checks passed")
 
 
 if __name__ == "__main__":
