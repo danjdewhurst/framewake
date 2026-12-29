@@ -40,8 +40,9 @@ for dir in . probe; do
     (cd "$dir"
      run blood check
      run blood lint
-     run blood test --engine native
-     run blood test --engine native --release)
+     run blood test --engine native --dev
+     run blood test --engine native --release
+     run blood test --engine native --release --guard)
 done
 (cd probe && time run blood build glbprobe --release --emit cdylib -o "$out/probe.so")
 time run blood build assets3d --release --emit cdylib -o "$out/view.so"
@@ -58,5 +59,8 @@ fi
 for mode in "${modes[@]}"; do
     run python3 bench.py "$out" "$mode"
 done
-wc -c "$out"/{original.glb,original.pack,view.so,view.wasm,deck.html}
+for mode in convert validate replace; do
+    run python3 bench.py "$out" "$mode" beacon
+done
+wc -c "$out"/{original.glb,original.pack,beacon.glb,beacon.pack,view.so,view.wasm,deck.html}
 run env -u DISPLAY "$D/venv/bin/python" browser.py "$out"

@@ -20,7 +20,7 @@ def pack(path):
 
 def render(lib, live):
     image, depth = (c.c_uint32*PIXELS)(), (c.c_double*PIXELS)()
-    if not lib.asset_view(live, live[1], image, PIXELS, depth, PIXELS):
+    if not lib.asset_view(live, live[1], image, PIXELS, depth, PIXELS) or lib.blood_last_trap_code():
         raise ValueError("invalid pack or more than 256 submitted triangles")
     return bytes(image)
 
@@ -57,6 +57,18 @@ def offline(out):
         (out / (stem + ".png")).write_bytes(png(render(lib, live)))
 
 
+def preview(out, source, target):
+    if not source.is_file():
+        raise ValueError("expected a regular FWA1 file")
+    lib = load(out)
+    live = (c.c_int32*WORDS)()
+    replace(lib, live, pack(source))
+    image = png(render(lib, live))
+    # Never overwrite an artist's file, even if the preview path aliases the input.
+    with target.open("xb") as stream:
+        stream.write(image)
+
+
 def bundle(out):
     page = Path(__file__).with_name("page.html").read_text()
     for key, name in [("WASM", "view.wasm"), ("ORIGINAL", "original.pack"), ("VISUAL", "visual.pack")]:
@@ -65,4 +77,12 @@ def bundle(out):
 
 
 if __name__ == "__main__":
-    {"offline": offline, "bundle": bundle}[sys.argv[1]](Path(sys.argv[2]))
+    try:
+        if len(sys.argv) == 5 and sys.argv[1] == "preview":
+            preview(*map(Path, sys.argv[2:]))
+        elif len(sys.argv) == 3 and sys.argv[1] in ("offline", "bundle"):
+            {"offline": offline, "bundle": bundle}[sys.argv[1]](Path(sys.argv[2]))
+        else:
+            sys.exit("Usage: host.py (offline|bundle) DIR | preview DIR SOURCE.pack NEW.png")
+    except (OSError, ValueError) as error:
+        sys.exit(f"Cannot {sys.argv[1]}: {error}")

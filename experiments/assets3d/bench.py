@@ -12,9 +12,14 @@ from host import WORDS, load, pack
 if not __debug__:
     raise SystemExit("Benchmark requires assertions. Disable Python optimization.")
 
+if len(sys.argv) not in (3, 4):
+    raise SystemExit("Usage: bench.py DIR MODE [original|beacon]")
 out, mode = Path(sys.argv[1]), sys.argv[2]
-raw = (out/"original.glb").read_bytes()
-source = pack(out/"original.pack")
+stem = sys.argv[3] if len(sys.argv) == 4 else "original"
+if stem != "original" and (stem != "beacon" or mode not in ("convert", "validate", "replace")):
+    raise SystemExit("Only conversion, validation and replacement support the beacon")
+raw = (out/(stem+".glb")).read_bytes()
+source = pack(out/(stem+".pack"))
 live = (c.c_int32*WORDS)()
 counts = (c.c_uint64*3)()
 expected = 2070
@@ -72,5 +77,5 @@ if mode == "replace":
     assert live[:len(source)] == source[:]
 if counter:
     assert not lib.blood_last_trap_code()
-print(mode, "median µs", round(median(samples), 3), "peak KiB", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+print(stem, mode, "median µs", round(median(samples), 3), "peak KiB", resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
       "allocations/bytes/copies", delta if counter else delta[:2] if mode == "cgltf" else "unknown")
