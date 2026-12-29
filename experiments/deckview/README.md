@@ -12,7 +12,8 @@ Blender installation is needed.
 
 Build on Linux x86-64 with Blood 0.0.25 and its notices, Clang, a C11
 compiler named `cc`, `wasm-ld`, Python 3.11+, GNU coreutils, SDL2 2.0.5+
-and the OpenGL runtime. Use a new directory in an existing parent. From
+and the OpenGL runtime. The build runs the importer under `~/.cache`.
+Use a new directory in an existing parent. From
 the repository root, run
 
 ```sh
@@ -58,7 +59,8 @@ bash experiments/deckview/build.sh --bench
 ```
 
 Both commands use a private directory in `~/.cache` and remove it on exit. They
-convert four local GLBs, check the source and pack digests, and build
+convert four local GLBs with the [Blood importer](../assets3d/README.md),
+check the source and pack digests, and build
 native and WebAssembly release libraries. The check also runs Blood
 check, lint and the development, release and guarded release tests.
 

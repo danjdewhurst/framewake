@@ -11,7 +11,7 @@
 #include "deck_assets.h"
 
 enum { CLOSE=14, DROPFILE=0x1000, DROPTEXT, DROPBEGIN, DROPCOMPLETE,
-       KEY1=30, KEY2, MINUS=45, PLUS, DOWN=81, UP,
+       KEY1=30, KEY2, MINUS=45, PLUS,
        KP_MINUS=86, KP_PLUS, HIDDEN=8, WIDTH=960, HEIGHT=720 };
 int SDL_WaitEvent(Event *);
 void SDL_SetWindowTitle(void *,const char *);
