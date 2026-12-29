@@ -35,6 +35,10 @@ inputs even when the actor falls at 91.
 - **C** starts a manual trial at a playable GTRY original boundary. Keep or
   discard it before changing the rule. **[** and **]** rebuild rule trials
   from the original controls. Grace ranges from zero to eight ticks.
+- **H** stops the moving deck under the courier in a new scene trial.
+  Pause and press **I** to see when a hold is available. Try the
+  [demo at boundary 12](README.md#stop-the-lift-in-the-inspector).
+  A grace retry retains the hold. **Backspace** undoes both changes.
 - **P** or the yellow button pauses and resumes. Focus loss pauses play.
   Drag the timeline or use **Left**, **Right**, **Home** and **End** to
   inspect. Seeking pauses capture. At the playable end of a manual branch,
@@ -43,7 +47,7 @@ inputs even when the actor falls at 91.
   original markers during a trial.
 - Drag the scene to orbit above or below the decks. Scroll to zoom.
   Double-click the scene to reset the camera. **Esc** cancels a pending
-  scene load or retry. Otherwise it exits.
+  scene load, hold or retry. Otherwise it exits.
 
 ## Recordings
 
@@ -77,7 +81,7 @@ The player accepts [scene removals and held decks](SCENE.md#player-session).
 Scene controls are recorded. **C** and movement keys cannot branch or
 extend them. Use **R** or **G** to return to GTRY.
 
-During a scene load or retry, the player pauses the previous selection.
+During a scene load, hold or retry, the player pauses the previous selection.
 It processes up to 480 controls per update and shows the
 [completed count](samples/native-progress.png).
 **Esc** cancels. A cancelled or rejected build leaves the selection intact.

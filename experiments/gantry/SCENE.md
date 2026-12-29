@@ -94,7 +94,7 @@ disposal are outside the simulation budget.
 
 The offline players share the [session](playback.blood) and its
 [view](view.blood). The players replay up to 480 controls per update
-when loading a scene or trying a different grace rule. The browser shows
+when loading a scene, holding a deck or trying a different grace rule. The browser shows
 a [Cancel button](samples/progress.png) after 1,440 controls if work
 remains, or while waiting for a slow file read. Esc cancels earlier too.
 The count shows work completed. A fall can end the replay early.
@@ -108,6 +108,12 @@ The count shows work completed. A fall can end the replay early.
   The player checks both again and prepares a GSCN trial. The source can
   be GTRY or GSCN. The deck stops at its current position before the next
   input. The two edits follow any unrelated edits for that input.
+- `yard_trial_hold(id, out)` writes the boundary and deck ID to exactly
+  two u32 words and returns 1 for a published interactive hold. A grace
+  retry retains this label. A pending operation leaves the published
+  label in place. Keep, discard and import clear it. Without a trial
+  hold or with an invalid buffer length, the call returns 0 and writes
+  nothing. The label is local to the session.
 - These preparation calls and `yard_pump(id, budget)` return 0 for failure, 1 for
   success or the number of completed controls plus 2 while pending.
   Pump at most once per update. The budget counts candidate controls.
