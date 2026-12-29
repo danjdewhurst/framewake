@@ -58,7 +58,7 @@ the evidence. Rerun the suite on the exact release candidate.
 - [ ] **G1. Public API.** Inventory public declarations and capabilities in the five packages. Compile external consumers against 0.38 and the candidate. Check generated entry points, command exit codes, binary output and refusal of occupied paths. Account for every difference.
 - [ ] **G2. Migration.** Generate all three 2D games with the published 0.38 tool. Add a game change and a test to each. Apply the published upgrade steps to copies. Keep the changes, build and play the copies, exercise a vendor conflict and verify rollback. Load original files from the table, compare decoded data, round-trip canonical bytes and reject unsupported versions, malformed files and over-limit inputs without changing live state.
 - [ ] **G3. Determinism.** Use identical initial state and inputs. Run 30, 60 and 144 Hz display schedules and a stalled frame over equal elapsed time. Check debt and fractional time against each schedule's expected values. Drain debt without adding elapsed time. Require the exact expected tick count and final boundary. Compare state, random streams and ordered events with a headless reference at every boundary from start to finish, including after a seek. Cover serial and 2- and 4-worker movement, development and release, native and Wasm where supported. A missing tick fails even if the remaining observations agree.
-- [ ] **G4. Reversible debugging.** Record a failed 2D jump. Identify the first unsupported tick, change one rule, replay the same controls and show the first changed field and landing. Discard and restore the original bytes, selected state and future. Test a rejected edit and a shorter recording. Label an unobserved interval unknown.
+- [x] **G4. Reversible debugging.** [Record a failed 2D jump](#windpost-jump). Identify the first unsupported tick, change one rule, replay the same controls and show the first changed field and landing. Discard and restore the original bytes, selected state and future. Test a rejected edit and a shorter recording. Label an unobserved interval unknown.
 - [ ] **G5. Independent games.** Two independent testers start in separate clean Linux environments with empty caches. Give them only the downloads, documented tools and instructions. Disable network access after provisioning. Each builds, changes, tests and plays a different 2D game, saves and reopens a recording and confirms the change. Cover SDL and Chrome between them. Exercise the minimum runtime versions as well as a current system. Report missing steps and retest fixes from scratch.
 - [ ] **G6. Hardware.** Meet the [frame budget](#frame-budget) below. Confirm real keyboard input, focus loss, resize, presentation and audio on the physical system. Test the same game offline in Chrome. An emulator or a dummy device cannot close this row.
 - [ ] **G7. Release.** Check, lint and run native development, release and guarded release tests for 2D. Require independently runnable 2D [scaffold](../scaffold/README.md) and [download](../release/README.md) checks and a build that can omit all 3D components. Build twice from the clean candidate, compare bytes and verify checksums, notices, links and documented launches. Resolve every reproducible blocker for the supported paths, including shared tooling failures that affect 2D. Verify public candidate downloads before promoting the same bytes.
@@ -138,15 +138,8 @@ other threads and driver work separately when measured.
   full gameplay state, an engine random stream used for test inputs and
   ordered events. Firefly uses serial movement. The large native world
   above covers parallel movement. Repeat both on the release candidate.
-- **G4, partial.** The [Windpost test](../windpost/game/explain_tests.blood)
-  follows the press at tick 51 on seed 42. The courier walks off on tick
-  46. The original loses grace at tick 50 and the press expires at tick 55.
-  With five grace ticks the same press launches and the courier lands at
-  boundary 69. The [native and Wasm checks](../windpost/web/README.md#verify)
-  compare both reports, reject invalid grace and recover the original
-  route, selected pose and future through the fall. A shorter trial
-  leaves boundaries 52 through 60 unknown. Check the same steps through
-  the browser controls on the release candidate.
+- **G4.** The [Windpost jump](#windpost-jump) passed on Linux in the
+  native tools, WebAssembly and offline Chrome.
 - [Movement](movement.md), [replay](replay.md) and the
   [game generator tests](../scaffold/test.py) cover parts of the contract.
   The [engine benchmark](../bench/main.blood) measures movement. It excludes
@@ -173,3 +166,26 @@ for width in 2 4; do
     done
 done
 ```
+
+## Windpost jump
+
+Run the [workshop build](../windpost/web/README.md#build), then its
+[verification commands](../windpost/web/README.md#verify). The tested
+offline HTML archive has SHA-256
+`933a33a70e0c838e8305f12cb5afb505fea3f45e40c0ab3689e86d58a8c3d36d`.
+The run used Linux x86-64, Blood 0.0.25, Node.js 24.24.0 and headless
+Chrome 159.0.8154.112. Touch input was simulated.
+
+The [browser test](../windpost/web/play_test.py) takes control at boundary
+46 on seed 42, presses Jump at tick 51 and keeps the fall at boundary 60.
+Restore the full recording to keep all 523 inputs beyond that fall. The
+courier walks off at tick 46, loses grace at tick 50 and lets the press
+expire at tick 55. The workshop refuses a grace value of 121. Changing
+grace from three ticks to five first changes the grace field at boundary
+47. The same press now launches and the courier lands at boundary 69.
+
+After discarding the change, the saved bytes and the selection at 51
+match again. The [native and Wasm comparison](../windpost/web/parity.mjs)
+also checks each pose from 51 through 60. Truncating the trial to 51
+inputs leaves boundaries 52 through 60 unknown. Repeat on the release
+candidate. This test does not measure physical input or display latency.

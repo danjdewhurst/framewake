@@ -107,7 +107,18 @@ where the courier will be at the next boundary.
 | Decision | Buffer the press for four ticks | Jump immediately |
 | Position at boundary 52 | X 155, Y 167 | X 155, Y 152 |
 
-![The same jump press succeeds with five ticks of grace](../../docs/windpost-rules.png)
+The event row follows this press. Select **Walked off** to visit tick
+46. On Original, **First unsupported** takes you to tick 50, the first
+tick without ground or grace. **Press expired** takes you to tick 55.
+On Trial with five grace ticks, choose **Landed** to see the courier
+back on the ground at boundary 69. Choose **Use original** in Rules
+to discard the rule change.
+
+The row can also show a later press replacing a buffered jump, or the
+tick when a buffered jump launches. If playback ends before the result
+or landing, that part stays unknown. Inputs beyond a fall have no events.
+
+![The same jump press succeeds with five ticks of grace](../../docs/windpost-jump-touch-after.png)
 
 The jump shortcut visits the next played press, then wraps to the first.
 It skips inputs after a fall or delivery. Finish a live take to inspect it.

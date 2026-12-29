@@ -140,6 +140,14 @@
                 <div id="destination"></div>
             </div>
             <button id="nextPress" title="Go to the next played jump press"></button>
+            <div id="jumpTimeline" role="group" aria-label="Jump events" hidden>
+                <button id="walkOff"></button>
+                <button id="unsupported"></button>
+                <span id="selectedPress"></span>
+                <button id="resolution"></button>
+                <button id="landing"></button>
+                <span id="jumpNote"></span>
+            </div>
         </div>
     </section>
     <aside aria-label="Edit and compare">
@@ -293,7 +301,7 @@
     <p>Get the letter to the red mailbox. Collect stamps on the way. In the demo, try adding a tile, jumping earlier or extending jump grace.</p>
     <h3>Review a jump</h3>
     <p>Boundary 46 is the state before tick 46. Move the slider or step with <kbd>,</kbd> and <kbd>.</kbd> Press <kbd>Space</kbd> to play or pause. A dot marks a recorded jump press.</p>
-    <p>Pause to read the decision below the courier status. Use the jump shortcut beside it to visit the next recorded press. After the last press it wraps to the first.</p>
+    <p>Pause to read the decision below the courier status. Use the jump shortcut beside it to visit the next recorded press. After the last press it wraps to the first. Select an event below the decision to inspect that tick or landing boundary. Unknown means the run ended before the result was observed.</p>
     <p>Choose the first difference to see both couriers. Ghost <kbd>G</kbd> shows the other recording only where both have a pose. Grid <kbd>I</kbd> and Boxes <kbd>H</kbd> show cells and collision bounds.</p>
     <h3>Edit the trial</h3>
     <p>Pause on Trial. Select a brush with <kbd>1</kbd> to <kbd>5</kbd> or erase with <kbd>0</kbd>. Drag to paint one stroke. With the route focused, use the arrows and <kbd>Enter</kbd>. Pan along the small map to reach other islands.</p>
