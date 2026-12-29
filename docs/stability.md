@@ -57,11 +57,11 @@ the evidence. Rerun the suite on the exact release candidate.
 
 - [ ] **G1. Public API.** Inventory public declarations and capabilities in the five packages. Compile external consumers against 0.38 and the candidate. Check generated entry points, command exit codes, binary output and refusal of occupied paths. Account for every difference.
 - [ ] **G2. Migration.** Generate all three 2D games with the published 0.38 tool. Add a game change and a test to each. Apply the published upgrade steps to copies. Keep the changes, build and play the copies, exercise a vendor conflict and verify rollback. Load original files from the table, compare decoded data, round-trip canonical bytes and reject unsupported versions, malformed files and over-limit inputs without changing live state.
-- [ ] **G3. Determinism.** Compare the same initial state and input at every shared tick, including the first and last boundaries. Run 30, 60 and 144 Hz display schedules plus a stalled frame and a headless run. Check serial and 2- and 4-worker movement, development and release, native and Wasm where supported. Verify event order, random state, clock debt and continuation after seek. A final hash alone fails.
+- [ ] **G3. Determinism.** Use identical initial state and inputs. Run 30, 60 and 144 Hz display schedules and a stalled frame over equal elapsed time. Check debt and fractional time against each schedule's expected values. Drain debt without adding elapsed time. Require the exact expected tick count and final boundary. Compare state, random streams and ordered events with a headless reference at every boundary from start to finish, including after a seek. Cover serial and 2- and 4-worker movement, development and release, native and Wasm where supported. A missing tick fails even if the remaining observations agree.
 - [ ] **G4. Reversible debugging.** Record a failed 2D jump. Identify the first unsupported tick, change one rule, replay the same controls and show the first changed field and landing. Discard and restore the original bytes, selected state and future. Test a rejected edit and a shorter recording. Label an unobserved interval unknown.
 - [ ] **G5. Independent games.** Two independent testers start in separate clean Linux environments with empty caches. Give them only the downloads, documented tools and instructions. Disable network access after provisioning. Each builds, changes, tests and plays a different 2D game, saves and reopens a recording and confirms the change. Cover SDL and Chrome between them. Exercise the minimum runtime versions as well as a current system. Report missing steps and retest fixes from scratch.
 - [ ] **G6. Hardware.** Meet the [frame budget](#frame-budget) below. Confirm real keyboard input, focus loss, resize, presentation and audio on the physical system. Test the same game offline in Chrome. An emulator or a dummy device cannot close this row.
-- [ ] **G7. Release.** Check, lint and run native development, release and guarded release tests. Run the [scaffold suite](../scaffold/README.md) and [download checks](../release/README.md). Build twice from the clean candidate, compare bytes, verify checksums, notices, links and documented launches. Resolve every reproducible blocker for the supported paths. Verify the public candidate downloads before promoting the same bytes.
+- [ ] **G7. Release.** Check, lint and run native development, release and guarded release tests for 2D. Require independently runnable 2D [scaffold](../scaffold/README.md) and [download](../release/README.md) checks and a build that can omit all 3D components. Build twice from the clean candidate, compare bytes and verify checksums, notices, links and documented launches. Resolve every reproducible blocker for the supported paths, including shared tooling failures that affect 2D. Verify public candidate downloads before promoting the same bytes.
 
 ## Frame budget
 
@@ -71,10 +71,15 @@ at the original 384 × 216 game resolution with audio. Record CPU, GPU,
 driver, display mode, window size, OS, SDL, compiler and build flags.
 Log the input file digest and verify every tick against the headless run.
 
-Warm up for one 1,200-tick flight. Measure three more complete flights,
-one simulation tick per frame. Time the main thread from input processing
+Require a paced benchmark mode that uses the production tick, audio and
+presentation paths. Warm up for one 1,200-tick flight. In the same process
+reset the game and measure three complete flights. Pace at 60 Hz with
+one tick and one presentation per frame, even when late. Require 1,200
+samples per measured flight. Time the main thread from input processing
 through simulation, drawing, sound submission and return from presentation.
 Exclude deliberate pacing sleeps. Report display cadence separately.
+Also run the normal player and report ticks per presentation. Its
+[scheduler](../starter/play/window.blood) can batch ticks after a stall.
 Keep stalls in the samples. Report median, nearest-rank p99, maximum,
 missed frames and dropped ticks for each flight. Each p99 must be at most
 16.67 ms with no missing work or dropped ticks. Check the simulation
@@ -94,4 +99,6 @@ other threads and driver work separately when measured.
   [game generator tests](../scaffold/test.py) cover parts of the contract.
   The [engine benchmark](../bench/main.blood) measures movement. It excludes
   the window, frame presentation and audio.
-- No qualifying physical frame run or independent game reports are on file.
+- The current scaffold and release scripts include Skyhook. A 2D-only
+  build and verification path is still needed. The benchmark mode, physical
+  frame results and independent game reports are also outstanding.
