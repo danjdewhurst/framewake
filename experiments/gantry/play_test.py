@@ -87,7 +87,8 @@ def earlier_trial(page, original, touch=False):
     payload = bytearray(original[:-4])
     payload[offset+35] ^= 16
     payload[offset+36] ^= 16
-    assert save(page) == checked(payload)
+    saved = save(page)
+    assert saved == checked(payload)
     if touch:
         q("#discard").tap()
     else:
@@ -96,6 +97,7 @@ def earlier_trial(page, original, touch=False):
     expect(q("#movedJump")).to_be_hidden()
     expect(q("#earlier")).to_be_enabled()
     assert save(page) == original
+    return saved
 
 
 def desktop(page):
@@ -334,7 +336,17 @@ def scene_playback(page):
     q("#jump").click()
     tick.to_have_text("37")
     expect(q("#verdict")).to_have_text("Jump rejected")
-    earlier_trial(page, held)
+    early = earlier_trial(page, held)
+    upload(page, early)
+    expect(q("#movedJump")).to_be_hidden()
+    expect(q("#baseResult")).to_have_text("Delivered · 1286")
+    seek(36)
+    expect(q("#verdict")).to_have_text("Jump accepted")
+    key("e")
+    expect(q("#movedPress")).to_have_text("Press 35 → 36")
+    assert save(page) == held
+    key("k")
+    tick.to_have_text("37")
     q("#more").click()
     expect(q("#trialResult")).to_have_text("Delivered · 1286")
     expect(q("#heldDeck")).to_be_hidden()
