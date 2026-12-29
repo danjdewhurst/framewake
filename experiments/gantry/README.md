@@ -139,7 +139,9 @@ bash experiments/gantry/build.sh --intervals
 The checks rebuild from local files. They exercise file interchange,
 [edited scene replay](SCENE.md) on Linux and WebAssembly, failed
 edits, a real WebGL context loss when supported, touch input,
-timing and replay across presentation rates. The [measurements and
+timing and replay across presentation rates. The Linux and Chrome tests
+also compare the [same course](../gantryart/README.md#place-the-course)
+near both grid limits with the view at the origin. The [measurements and
 limitations](bench/README.md) distinguish simulation costs from renderer
 and readback time. The [interval test](bench/README.md#checkpoint-spacing-in-a-changing-scene)
 compares four checkpoint spacings through 256 lift replacements.

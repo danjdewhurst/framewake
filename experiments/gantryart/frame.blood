@@ -1,7 +1,21 @@
 namespace gantryart
 
+// Only positions carry the course origin. Normals and velocity use the
+// same grid spacing but must not move with the course.
+priv fn position(data: [i32], i: u64, origin: [i32]) -> V {
+    let x = data[i].to_i64()-origin[0].to_i64()
+    let y = data[i+1].to_i64()-origin[1].to_i64()
+    let z = data[i+2].to_i64()-origin[2].to_i64()
+    v(x.to_f64(),y.to_f64(),z.to_f64()).mul(1.0/36000.0)
+}
+
 pub fn point(data: [i32], i: u64) -> V {
-    v(data[i].to_f64(),data[i+1].to_f64(),data[i+2].to_f64()).mul(1.0/36000.0)
+    position(data,i,[0i32;3])
+}
+
+priv fn on_grid(values: [i32]) -> bool {
+    for n in values { if n < -1800000000 || n > 1800000000 { return false } }
+    true
 }
 
 priv fn camera_data(mut out: [f32], camera: [f32], feet: V, time: f64, status: i32) -> V {
@@ -21,15 +35,16 @@ priv fn camera_data(mut out: [f32], camera: [f32], feet: V, time: f64, status: i
     let scale = std.num.min(2.0,1.68*aspect)
     let x = right.mul(scale/aspect).sub(forward.mul(0.12))
     let y = right.cross(forward).mul(scale).sub(forward.mul(0.34))
-    let near = 0.08
+    let near = NEAR
     let far = 210.0
     let z = forward.mul((far+near)/(far-near))
     vector(mut out,0,v(x.x,y.x,z.x),forward.x)
     vector(mut out,4,v(x.y,y.y,z.y),forward.y)
     vector(mut out,8,v(x.z,y.z,z.z),forward.z)
-    vector(mut out,12,v(-x.dot(eye),-y.dot(eye),-z.dot(eye)-2.0*near*far/(far-near)),-forward.dot(eye))
+    // Geometry already contains the eye translation. Keep the depth term.
+    vector(mut out,12,v(0.0,0.0,-2.0*near*far/(far-near)),0.0)
     vector(mut out,16,eye,time)
-    vector(mut out,20,feet,status.to_f64())
+    vector(mut out,20,feet.sub(eye),status.to_f64())
     vector(mut out,24,forward,scale)
     vector(mut out,28,right,aspect)
     eye
@@ -37,12 +52,22 @@ priv fn camera_data(mut out: [f32], camera: [f32], feet: V, time: f64, status: i
 
 @export("art_frame")
 pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i32 {
+    art_frame_at(state,tiles,camera,[0i32;3],mut out)
+}
+
+@export("art_frame_at")
+pub fn art_frame_at(state: [i32], tiles: [i32], camera: [f32], origin: [i32], mut out: [f32]) -> i32 {
     if state.len() != 24 || tiles.len() != 207 || camera.len() != 4 || out.len() < WORDS ||
-       !(camera[2] > 0.0 && camera[3] > 0.0) { return 0 }
+       origin.len() != 3 || !(camera[2] > 0.0 && camera[3] > 0.0) { return 0 }
     for a in camera { if !a.is_finite() { return 0 } }
+    if !on_grid(origin) || !on_grid(state[4..10]) || (state[10] != 0 && !on_grid(state[11..14])) { return 0 }
+    for row in 0u64..23 {
+        let j = row*9
+        if tiles[j] != 0 && !on_grid(tiles[j+3..j+9]) { return 0 }
+    }
     let time = (state[0]%216000).to_f64()/60.0
-    let lo = point(state,4)
-    let hi = point(state,7)
+    let lo = position(state,4,origin)
+    let hi = position(state,7,origin)
     let feet = v((lo.x+hi.x)*0.5,lo.y,(lo.z+hi.z)*0.5)
     let eye = camera_data(mut out,camera,feet,time,state[2])
     let zero = v(0.0,0.0,0.0)
@@ -50,13 +75,14 @@ pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i
     let p = Pen { base: zero, axis: v(1.0,0.0,0.0), eye, forward }
     courier(mut p,mut out,feet,state[3],state[15] == 0,time,false)
     if state[10] != 0 {
-        courier(mut p,mut out,point(state,11).add(v(0.3,0.0,0.3)),state[22],state[23] == 0,time,true)
+        let ghost = position(state,11,origin).add(v(0.3,0.0,0.3))
+        courier(mut p,mut out,ghost,state[22],state[23] == 0,time,true)
     }
     for i in 0u64..23 {
         let j = i*9
         if tiles[j] == 0 { continue }
-        let a = point(tiles,j+3)
-        let b = point(tiles,j+6)
+        let a = position(tiles,j+3,origin)
+        let b = position(tiles,j+6,origin)
         let centre = a.add(b).mul(0.5)
         let size = b.sub(a)
         let delta = centre.sub(eye)
@@ -66,7 +92,7 @@ pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i
             0 | 1 => {
                 let heading = 0.0f64
                 if i+1 < 23 && tiles[j+9] != 0 && tiles[j+10] < 2 {
-                    let next = point(tiles,j+12).add(point(tiles,j+15)).mul(0.5)
+                    let next = position(tiles,j+12,origin).add(position(tiles,j+15,origin)).mul(0.5)
                     heading = next.sub(centre).unit().z
                 }
                 deck(mut p,mut out,v(centre.x,b.y,centre.z),size,tiles[j],kind,heading,delta.dot(delta))
@@ -98,7 +124,7 @@ pub fn art_frame(state: [i32], tiles: [i32], camera: [f32], mut out: [f32]) -> i
         if tiles[j] == 0 { continue }
         let index = tiles[j+2]
         if tiles[j+1] == 2 && index >= 0 && index < 5 && (state[1] & (1i32 << index)) == 0 {
-            let centre = point(tiles,j+3).add(point(tiles,j+6)).mul(0.5)
+            let centre = position(tiles,j+3,origin).add(position(tiles,j+6,origin)).mul(0.5)
             p.glow(mut out,cell_centre(centre,time),1.08,0xffaa0b)
         }
     }

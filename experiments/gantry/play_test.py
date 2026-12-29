@@ -33,6 +33,8 @@ def capture(page, label):
     page.evaluate("() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => r())))")
     if len(sys.argv) > 2:
         page.screenshot(path=Path(sys.argv[2]) / (label + ".png"))
+    if label in ("start", "below", "orbit", "trial", "delivered", "phone", "scene-trial", "restored"):
+        page.evaluate("compareOrigins()")
 
 
 def fits(page):
@@ -59,6 +61,7 @@ def desktop(page):
     q("#action").click()
     tick.to_have_text("91", timeout=15000)
     expect(q("#headline")).to_have_text("Off the edge")
+    page.evaluate("compareOrigins()")
     q("#action").click()
     tick.to_have_text("37")
     expect(q("#verdict")).to_have_text("Jump rejected")
@@ -238,6 +241,7 @@ def scene_playback(page):
         expect(q("#bodies")).to_have_text("23 bodies")
         key("ArrowRight")
         expect(q("#bodies")).to_have_text("22 bodies")
+        page.evaluate("compareOrigins()")
         assert save(page) == data
     upload(page, cut)
     seek(120)
@@ -540,6 +544,7 @@ with sync_playwright() as pw:
         context = browser.new_context(viewport={"width":w, "height":h}, offline=True,
                                       has_touch=touch, is_mobile=touch)
         page = context.new_page()
+        page.add_init_script(path=Path(__file__).with_name("origin.js"))
         page.set_default_timeout(12000)
         page.on("pageerror", lambda error: errors.append(str(error)))
         page.on("request", lambda request: errors.append(request.url[:120])
