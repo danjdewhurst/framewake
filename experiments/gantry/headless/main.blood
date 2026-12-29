@@ -236,11 +236,11 @@ priv fn drive_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem 
 }
 
 priv fn centimetres(text: str) -> i32 fails { Problem } {
-    let limit = std.i32.MAX.to_i64() / 360
     let parsed: Option<i64> = try std.num.parse_i64(text)
-    if parsed is .Some(cm) && !text.starts_with("+") && cm >= -limit && cm <= limit {
-        return cm.to_i32() * 360
+    if parsed is .Some(cm) && !text.starts_with("+") {
+        if gantry.centimetres_to_grid(cm) is .Some(units) { return units }
     }
+    let limit = std.i32.MAX.to_i64() / 360
     fail Problem { message: "expected whole centimetres from -$limit to $limit without a plus sign" }
 }
 
