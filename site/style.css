@@ -410,15 +410,22 @@ body:has(.player) > :is(header, footer) {
   border: 0;
 }
 #wide:target {
+  display: grid;
+  grid-template-rows: 32px minmax(0, 1fr);
   height: 100vh;
   height: 100dvh;
 }
-.bar .shrink,
-.player:has(#wide:target) .expand {
+.shrink,
+.player:has(#wide:target) > :is(.bar, #controls) {
   display: none;
 }
-.player:has(#wide:target) .shrink {
+#wide:target .shrink {
   display: flex;
+  align-items: center;
+  justify-self: end;
+  padding: 0 20px;
+  font-size: 15px;
+  font-weight: 650;
 }
 #controls {
   max-width: 760px;

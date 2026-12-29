@@ -9,7 +9,8 @@ links and eight 2D games and demos. Blood Rush is a separate experimental
 Open `/play/` and choose a game. Each page loads a sandboxed copy of the
 released HTML. Help explains the controls and links to the source,
 licence or notices and offline download. Fill window keeps the same
-game running. Scroll up to Exit or use Back. Use F11 to enter or leave
+game running. Choose Exit above the game to return. Press P first if
+Blood Rush has locked the mouse. Use F11 to enter or leave
 fullscreen in desktop Chrome. Crossing also has a fullscreen button.
 
 Only the listed games can run scripts. The gallery, surrounding pages

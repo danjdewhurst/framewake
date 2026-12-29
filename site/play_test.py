@@ -24,6 +24,24 @@ def local(route):
     route.fulfill(path=path, content_type=mimetypes.guess_type(path)[0] or "application/octet-stream")
 
 
+def leave_wide(frame, touch):
+    page = frame.page
+    exit_link = page.locator(".shrink")
+    expect(exit_link).to_be_in_viewport(ratio=1)
+    assert page.locator("iframe").evaluate("""i => {
+        const game = i.getBoundingClientRect()
+        const exit = document.querySelector(".shrink").getBoundingClientRect()
+        return game.width === innerWidth && game.bottom === innerHeight
+            && game.top === exit.bottom && game.top <= 36
+    }""")
+    if touch:
+        exit_link.tap()
+    else:
+        exit_link.click()
+    expect(page.locator(".bar")).to_be_in_viewport()
+    assert frame.evaluate("window.persist") == 42
+
+
 def rush(frame, touch):
     def press(name):
         button = frame.locator("#" + name)
@@ -39,6 +57,7 @@ def rush(frame, touch):
         control = frame.locator("#" + name + ":visible")
         expect(control).to_have_text(text)
 
+    frame.page.locator(".expand").click()
     press("audio")
     press("start")
     check("lane", "Original")
@@ -62,6 +81,8 @@ def rush(frame, touch):
     else:
         frame.page.keyboard.press("p")
     check("context", "Take 02 / tick 409 / 100 pts")
+    leave_wide(frame, touch)
+    check("context", "Take 02 / tick 409 / 100 pts")
     press("watch")
     advance(69)
     check("boundary", "Tick 409 / 409 · 0 HP")
@@ -69,7 +90,7 @@ def rush(frame, touch):
     check("context", "Take 02 / tick 409 / 100 pts")
 
 
-def open_player(page, slug):
+def open_player(page, slug, touch):
     page.locator(f'.games a[href="/play/{slug}/"]').click()
     expect(page).to_have_url(f"{ORIGIN}/play/{slug}/")
     expect(page.locator("script")).to_have_count(0)
@@ -87,12 +108,7 @@ def open_player(page, slug):
     expect(page.locator("#controls")).to_be_in_viewport()
     page.locator("a[href='#game']:visible").click()
     page.locator(".expand").click()
-    assert iframe.evaluate("""i => i.clientWidth === innerWidth && i.clientHeight === innerHeight
-                              && Math.abs(i.getBoundingClientRect().top) < 1"""), slug
-    assert page.locator(".shrink").evaluate("a => a.getBoundingClientRect().bottom <= 0"), slug
-    page.evaluate("window.scrollTo(0, 0)")
-    page.locator(".shrink").click()
-    assert frame.evaluate("window.persist") == 42, slug
+    leave_wide(frame, touch)
     return frame
 
 
@@ -127,7 +143,7 @@ def test_browser(browser, touch):
                     }
                 }
             """)
-        frame = open_player(page, slug)
+        frame = open_player(page, slug, touch)
         if slug == "blood-rush":
             rush(frame, touch)
         elif not touch:
@@ -141,6 +157,12 @@ def test_browser(browser, touch):
         expect(page).to_have_url(ORIGIN + "/play/")
         assert not errors, (slug, errors)
         print(slug, viewport["width"], "passed", flush=True)
+    page.goto(ORIGIN + "/play/blood-rush/#wide")
+    frame = page.locator("iframe").element_handle().content_frame()
+    frame.evaluate("window.persist = 42")
+    leave_wide(frame, touch)
+    expect(page).to_have_url(ORIGIN + "/play/blood-rush/#game")
+    assert not errors, errors
     context.close()
 
 
