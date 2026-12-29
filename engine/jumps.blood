@@ -51,3 +51,90 @@ pub fn MovementRun.compare_jumps(a: MovementRun, b: MovementRun) -> JumpComparis
     let right = b.traces()
     compare_jumps(left.len, right.len, { t => left[t].jump }, { t => right[t].jump })
 }
+
+/// An accepted jump can stay grounded under a low ceiling. Unknown means
+/// the available poses end in the air.
+@derive(Copy, Eq)
+pub enum JumpLanding { Unknown, StayedGrounded, Landed { boundary: u64 } }
+
+/// Follow one press only. A later press takes priority over a queued one.
+@derive(Copy, Eq)
+pub enum JumpResolution {
+    Pending
+    Expired { tick: u64 }
+    Replaced { tick: u64 }
+    Accepted { tick: u64, source: JumpSource, landing: JumpLanding }
+}
+
+@derive(Eq)
+pub struct JumpAttempt {
+    pub tick: u64
+    pub played_ticks: u64
+    pub support: JumpSupport
+    pub walked_off_tick: Option<u64>
+    pub first_unsupported_tick: Option<u64>
+    pub resolution: JumpResolution
+}
+
+/// Inspect a played jump press. Supply the consumed controls and the
+/// corresponding controller at each boundary 0 through played.len.
+/// The accessor must return the same pose on repeated reads.
+pub fn jump_attempt(played: [Buttons], tick: u64,
+                    control: u64 -> Controller from { control }) -> Option<JumpAttempt> {
+    if tick >= played.len || !played[tick].jump { return .None }
+    let before = control(tick)
+    let result = JumpAttempt {
+        tick, played_ticks: played.len, support: jump_support(before)
+        walked_off_tick: .None, first_unsupported_tick: .None, resolution: .Pending
+    }
+    // Look back only within this airborne stretch. Starting in the air
+    // and launching from the ground are distinct from walking off.
+    let boundary = tick
+    let current = before
+    while !current.motion.grounded {
+        if jump_support(current) == .Unsupported {
+            result.first_unsupported_tick = .Some(boundary)
+        }
+        if boundary == 0 { break }
+        boundary -= 1
+        let prior = control(boundary)
+        if prior.motion.grounded && !current.jumped { result.walked_off_tick = .Some(boundary) }
+        current = prior
+    }
+
+    for t in tick..played.len {
+        if t != tick && played[t].jump {
+            result.resolution = .Replaced { tick: t }
+            break
+        }
+        let after = control(t + 1)
+        if after.jumped {
+            let landing: JumpLanding = .Unknown
+            if after.motion.landed_from(control(t).motion) {
+                landing = .Landed { boundary: t + 1 }
+            } else if after.motion.grounded {
+                landing = .StayedGrounded
+            } else {
+                // A buffered press can land before it launches. Count only
+                // the first return to the ground after its accepted jump.
+                for i in (t + 1)..played.len {
+                    if control(i + 1).motion.grounded {
+                        landing = .Landed { boundary: i + 1 }
+                        break
+                    }
+                }
+            }
+            result.resolution = .Accepted { tick: t, source: after.jump_source(played[t]), landing }
+            break
+        }
+        if after.pending == 0 {
+            result.resolution = .Expired { tick: t }
+            break
+        }
+    }
+    .Some(move result)
+}
+
+pub fn MovementRun.jump_attempt(r: MovementRun, tick: u64) -> Option<JumpAttempt> {
+    jump_attempt(r.inputs(), tick, { i => r.poses()[i].control })
+}

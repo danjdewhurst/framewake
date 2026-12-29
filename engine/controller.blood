@@ -151,11 +151,17 @@ pub struct MovementTrace {
     pub walked_off: bool
 }
 
+priv fn jump_support(c: Controller) -> JumpSupport {
+    if c.motion.grounded { return .Ground }
+    if c.grace > 0 { return .Grace }
+    .Unsupported
+}
+
 priv fn Controller.describe(c: Controller, request: MoveRequest, motion: PlatformMotion,
                             rules: Movement, buttons: Buttons) -> MovementTrace {
     let result = c.finish(motion, rules, buttons, request.jump)
     let jump: JumpSource = if !request.jump { .None } else if buttons.jump { .Press } else { .Buffer }
-    let support: JumpSupport = if c.motion.grounded { .Ground } else if c.grace > 0 { .Grace } else { .Unsupported }
+    let support = jump_support(c)
     MovementTrace { next: result.next, requested: request.velocity, jump, support, walked_off: result.walked_off }
 }
 

@@ -46,9 +46,7 @@ priv struct TickReport {
 pub fn MovementTrace.report(trace: MovementTrace, tick: u64, at: Vec2, before: Controller,
                             buttons: Buttons, outcome: str) -> Option<str> {
     if tick == std.u64.MAX { return .None }
-    let support = match trace.support {
-        .Ground => "ground", .Grace => "grace", .Unsupported => "unsupported"
-    }
+    let support = trace.support.label()
     let jump = trace.jump.label()
     let requested = trace.requested
     let resolved = trace.next.motion.velocity
@@ -63,6 +61,50 @@ pub fn MovementTrace.report(trace: MovementTrace, tick: u64, at: Vec2, before: C
 
 priv fn JumpSource.label(source: JumpSource) -> str {
     match source { .None => "none", .Press => "press", .Buffer => "buffer" }
+}
+
+priv fn JumpSupport.label(support: JumpSupport) -> str {
+    match support { .Ground => "ground", .Grace => "grace", .Unsupported => "unsupported" }
+}
+
+@derive(std.Json)
+priv struct AttemptReport {
+    tick: u64
+    played_ticks: u64
+    support: str
+    walked_off_tick: Option<u64>
+    first_unsupported_tick: Option<u64>
+    result: str
+    resolved_tick: Option<u64>
+    landing: str
+    landing_boundary: Option<u64>
+}
+
+/// An unfinished buffer or flight is unknown beyond the observed interval.
+pub fn JumpAttempt.report(a: JumpAttempt) -> str {
+    let row = AttemptReport {
+        tick: a.tick, played_ticks: a.played_ticks, support: a.support.label()
+        walked_off_tick: a.walked_off_tick, first_unsupported_tick: a.first_unsupported_tick
+        result: "unknown", resolved_tick: .None, landing: "not_applicable", landing_boundary: .None
+    }
+    match a.resolution {
+        .Pending => { row.landing = "unknown" },
+        .Expired { tick } => { row.result = "expired"; row.resolved_tick = .Some(tick) },
+        .Replaced { tick } => { row.result = "replaced"; row.resolved_tick = .Some(tick) },
+        .Accepted { tick, source, landing } => {
+            row.result = source.label()
+            row.resolved_tick = .Some(tick)
+            match landing {
+                .Unknown => { row.landing = "unknown" },
+                .StayedGrounded => { row.landing = "stayed_grounded" },
+                .Landed { boundary } => {
+                    row.landing = "landed"
+                    row.landing_boundary = .Some(boundary)
+                }
+            }
+        }
+    }
+    std.json.encode(row)
 }
 
 @derive(std.Json)

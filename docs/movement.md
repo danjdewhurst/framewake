@@ -94,6 +94,41 @@ repeat it later, also keep the map, body size and rules or save a
   [terrain example](../example/terrain.blood), the game undoes the stroke
   and compares the entire restored run before applying the edit again.
 
+## Follow a jump press
+
+Use [`run.jump_attempt(tick)`](../engine/jumps.blood) on a `MovementRun`
+or a [Windpost run](../windpost/game/explain.blood). It returns `None`
+for an unplayed tick or a tick with no new press. The query reads the
+recorded controllers and inputs without stepping the game or allocating
+a second run. Use `attempt.report()` to format the result as JSON.
+
+Start at the selected press. The support value describes the start of
+that tick. `walked_off_tick` is the step that left the ground without
+jumping during this airborne interval. A run that starts in the air has
+no recorded departure. `first_unsupported_tick` is the first tick in this
+interval with neither ground nor grace, up to and including the press.
+When support still exists at the press, this field is absent (`null`).
+
+| Resolution | What the recording establishes |
+| --- | --- |
+| `Accepted` | The controller used this press immediately or consumed it from the buffer. The resolved tick is the launch. |
+| `Replaced` | A new press took priority at the resolved tick. Inspect that press separately. |
+| `Expired` | Buffer time ran out at the end of the resolved tick. With zero buffering this can be the press itself. |
+| `Pending` | The final pose still has the press queued. Its eventual result is unknown. |
+
+An accepted jump reports the first landing **boundary** after launch.
+Landing before a buffered launch does not count. A blocked jump can
+stay grounded. If the flight is still airborne when play ends, the
+landing is unknown. JSON uses `press` and `buffer` for accepted sources,
+`expired` or `replaced` for failed presses and `unknown` for a pending
+decision. Only a recorded landing has a numeric `landing_boundary`.
+
+For another game, pass only consumed inputs to `framewake.jump_attempt`.
+Its callback reads the controller at a requested boundary, from zero
+through the played length inclusive. Use the same run for every lookup.
+The query may scan back to the start of the current airborne interval
+and forward through the remaining play. It does not inspect unused tape.
+
 ## Keep a tile movement recording
 
 Use [`MovementRecording`](../engine/movement_recording.blood) to keep the
