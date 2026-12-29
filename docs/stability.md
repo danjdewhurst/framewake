@@ -95,6 +95,12 @@ other threads and driver work separately when measured.
   The [release verifier](../release/verify.sh)
   rebuilds examples with the matching checkout. This does not establish an
   independent upgrade or a clean install at the minimum library versions.
+- **G1, partial.** The [API inventory](../release/README.md#inspect-the-2d-public-api)
+  checks all 290 public declarations, 34 implementations and five package
+  manifests from 0.38.0. The two additions are `Clock.advance_hz` and
+  `Replay.can_record`. The external consumer checks the five public
+  constant values. This leaves generated entry points and CLI behaviour
+  to check across versions.
 - **G1 and G2, partial.** The [file upgrade test](../release/README.md#test-a-2d-file-upgrade)
   compiles a consumer of all five packages against the pinned Linux kit
   and current sources. It checks FWTL, both FWTM versions, FWMR and both
