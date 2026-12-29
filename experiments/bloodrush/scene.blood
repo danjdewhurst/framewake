@@ -40,10 +40,6 @@ priv fn sight(mut w: geometry3d.Writer, mut out: [f32], camera: camera3d.Camera,
 
 priv fn arena(g: World, mut w: geometry3d.Writer, mut out: [f32], camera: camera3d.Camera,
               lens: camera3d.Perspective, time: f64) {
-    w.mat = 1
-    w.quad(mut out,camera3d.vec(-1.0,-1.0,0.0),camera3d.vec(1.0,-1.0,0.0),
-           camera3d.vec(1.0,1.0,0.0),camera3d.vec(-1.0,1.0,0.0),
-           camera3d.vec(0.0,1.0,0.0),camera3d.vec(1.0,1.0,1.0))
     w.mat = 4
     w.block(mut out,camera3d.vec(0.0,-0.5,0.0),camera3d.vec(30.0,1.0,26.0),0xffffff)
     w.mat = 0
@@ -115,6 +111,11 @@ fn scene(g: World, aspect: f64, viewmodel: bool, mut out: [f32]) -> Option<u64> 
         gun(mut w,mut out,g.weapon,g.fired.to_f64()/5.0,walk*(time*11.0).sin(),g.fired >= 4)
     } else {
         arena(g,mut w,mut out,camera,lens,time)
+        // Opaque geometry can reject covered sky samples before shading.
+        w.mat = 1
+        w.quad(mut out,camera3d.vec(-1.0,-1.0,0.0),camera3d.vec(1.0,-1.0,0.0),
+               camera3d.vec(1.0,1.0,0.0),camera3d.vec(-1.0,1.0,0.0),
+               camera3d.vec(0.0,1.0,0.0),camera3d.vec(1.0,1.0,1.0))
     }
     w.count()
 }

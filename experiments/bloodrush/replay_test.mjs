@@ -6,6 +6,20 @@ const module = new WebAssembly.Module(readFileSync(process.argv[2]))
 assert.deepEqual(WebAssembly.Module.imports(module), [])
 const api = new WebAssembly.Instance(module).exports
 api.__wasm_call_ctors()
+const size = api.rush_steel_bytes()
+assert.equal(size,256*256*4)
+const surface = api.blood_alloc(size*2,16) >>> 0
+assert.ok(surface)
+new Uint8Array(api.memory.buffer,surface,size*2).fill(42)
+assert.equal(api.rush_steel(surface,size,surface+size,size-1),0)
+assert.ok(new Uint8Array(api.memory.buffer,surface,size*2).every(x=>x===42))
+assert.equal(api.rush_steel(surface,size,surface+size,size),1)
+const tile = new Uint8Array(api.memory.buffer,surface,size*2).slice()
+assert.equal(api.rush_steel(surface,size,surface+size,size),1)
+assert.deepEqual(new Uint8Array(api.memory.buffer,surface,size*2),tile)
+assert.ok(tile.some((x,i)=>i<size && i%4===2 && x<135))
+assert.ok(tile.every((x,i)=>i<size || i%4!==3 || x===255))
+
 const samples = 18 * 1600
 const ptr = api.blood_alloc(samples * 2, 16) >>> 0
 assert.ok(ptr)

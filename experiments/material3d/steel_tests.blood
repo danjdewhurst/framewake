@@ -1,0 +1,76 @@
+namespace material3d
+
+test "grooves cross the corner with fractional coverage and normals wrap both axes" {
+    let wear = Vec.filled(SIDE*SIDE, 0u8)
+    let last = SIDE-1
+    groove(mut wear, -2, 0, -4, 11, 40)
+    // At step two the centre is at (0, -0.5), with 3/5 taper.
+    assert wear[0] == 12 && wear[last*SIDE] == 12
+    assert wear[last] == 12 && wear[last*SIDE+last] == 4
+    let height = Vec.filled(SIDE*SIDE, 0i32)
+    height[last] = 9
+    height[last*SIDE] = -13
+    height[0] = 5
+    assert normal(height,0,0,1,0) == 137
+    assert normal(height,0,0,0,1) == 115
+    assert normal(height,-1,0,1,0) == 123
+    assert normal(height,0,-1,0,1) == 123
+    for y in 0i32..SIDE.to_i32() {
+        for span in [8i32,32] {
+            assert fibre(-1,y,span) == fibre(last.to_i32(),y,span)
+            assert fibre(SIDE.to_i32(),y,span) == fibre(0,y,span)
+            assert (fibre(-1,y,span)-fibre(0,y,span)).abs() <= 256/span
+        }
+    }
+}
+
+test "decoded normals retain brushed relief and bright wear exposes smoother metal" {
+    let detail = Vec.filled(BYTES, 0u8)
+    let colour = Vec.filled(BYTES, 0u8)
+    assert steel(mut detail, mut colour)
+    let energy_x = 0i64
+    let energy_y = 0i64
+    let exposed = 0i32
+    for i in 0u64..SIDE*SIDE {
+        let at = 4*i
+        let x = detail[at].to_i64()*2-256
+        let y = detail[at+1].to_i64()*2-256
+        assert x*x + y*y < 254*254
+        energy_x += x*x
+        energy_y += y*y
+        assert detail[at+2] >= 30 && detail[at+2] <= 190
+        assert detail[at+3] >= 175 && detail[at+3] <= 245
+        assert colour[at+3] == 255
+        if colour[at+1] > 175 {
+            assert detail[at+2] < 135 && detail[at+3] > 200
+            exposed += 1
+        }
+    }
+    assert energy_x > (SIDE*SIDE).to_i64()*25 && energy_y > energy_x
+    assert exposed > 40 && exposed < 1000
+}
+
+test "both maps repeat byte for byte and albedo is optional" {
+    let detail = Vec.filled(BYTES, 0u8)
+    let albedo = Vec.filled(BYTES, 0u8)
+    let other = Vec.filled(BYTES, 255u8)
+    let colour = Vec.filled(BYTES, 255u8)
+    assert steel(mut detail, mut albedo)
+    assert steel(mut other, mut colour)
+    for i in 0u64..BYTES {
+        assert detail[i] == other[i] && albedo[i] == colour[i]
+        other[i] = 0
+    }
+    let empty = Vec.filled(0, 0u8)
+    assert steel(mut other, mut empty)
+    for i in 0u64..BYTES { assert other[i] == detail[i] }
+}
+
+test "short outputs leave both destinations intact" {
+    let full = Vec.filled(BYTES, 42u8)
+    let short = Vec.filled(BYTES-1, 17u8)
+    assert !steel(mut full, mut short)
+    assert !steel(mut short, mut full)
+    for i in 0u64..BYTES-1 { assert full[i] == 42 && short[i] == 17 }
+    assert full[BYTES-1] == 42
+}

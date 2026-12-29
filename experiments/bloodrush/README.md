@@ -73,3 +73,10 @@ audio mix. They do not measure physical output latency or frame rate.
 
 The arena tests run outside the 2D workspace. This first version has
 one active drone and a flat floor. It has no score history across runs.
+
+## Compare recorded frames
+
+Follow the [steel material test](../material3d/README.md) to replay the
+same approach, shot and wall close-up with two renderers. The probe uses
+the packed player and replaces its menu and controls with recorded input.
+It captures the world and gun without the HTML overlays.

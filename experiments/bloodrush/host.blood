@@ -147,6 +147,15 @@ pub fn clip(id: u64, index: i32, mut out: [i16]) -> i32 {
     size.to_i32()
 }
 
+@export("rush_steel_bytes")
+pub fn steel_bytes() -> i32 { material3d.BYTES.to_i32() }
+
+// This bake only runs at device setup. It has no clock, session or GPU state.
+@export("rush_steel")
+pub fn steel(mut detail: [u8], mut albedo: [u8]) -> bool {
+    material3d.steel(mut detail, mut albedo)
+}
+
 @export("rush_frame")
 pub fn frame(id: u64, aspect: f64, layer: i32, mut out: [f32]) -> i32 {
     if layer == 2 {

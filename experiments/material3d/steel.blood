@@ -1,0 +1,91 @@
+namespace material3d
+
+pub const SIDE: u64 = 256
+pub const BYTES: u64 = SIDE*SIDE*4
+
+// Use one address rule for deposits, noise lattice corners and derivatives.
+// Opposite edges are neighbours, without a duplicate row or column.
+fn texel(x: i32, y: i32) -> u64 {
+    let side = SIDE.to_i32()
+    ((y & (side-1))*side + (x & (side-1))).to_u64()
+}
+
+@overflow(wrap)
+priv fn noise(key: u64) -> i32 {
+    let n = key.to_u32() + 0x712a482du32
+    n = (n ^ (n >> 16))*0x7feb352du32
+    n = (n ^ (n >> 15))*0x846ca68bu32
+    ((n ^ (n >> 16)) & 255).to_i32()
+}
+
+// Interpolate between anchors in the brushing direction. Shorter fibres
+// break up the long strokes without introducing hard ends.
+fn fibre(x: i32, y: i32, span: i32) -> i32 {
+    let t = x & (span-1)
+    let a = noise(texel(x-t, y) + span.to_u64()*65536)
+    let b = noise(texel(x-t+span, y) + span.to_u64()*65536)
+    (a*(span-t) + b*t)/span - 128
+}
+
+// Cut tapered grooves in sixteenths of a texel. Split coverage between
+// adjacent rows so shallow diagonals retain a continuous highlight.
+fn groove(mut wear: [u8], x: i32, y: i32, slope: i32, length: i32, depth: i32) {
+    for i in 0i32..length {
+        let v = 16*y + slope*i
+        let taper = std.num.min(5, std.num.min(i+1, length-i))
+        for j in 0i32..2 {
+            let at = texel(x+i, (v >> 4)+j)
+            let weight = if j == 0 { 16-(v & 15) } else { v & 15 }
+            wear[at] = std.num.max(wear[at], (depth*taper*weight/80).to_u8())
+        }
+    }
+}
+
+fn normal(height: [i32], x: i32, y: i32, dx: i32, dy: i32) -> u8 {
+    let delta = height[texel(x-dx,y-dy)] - height[texel(x+dx,y+dy)]
+    (128+delta).to_u8()
+}
+
+// Bake one repeating tile. Detail is linear RGBA8. Decode RG as
+// xy = (255*rg-128)/127 and z = sqrt(1-dot(xy,xy)). B is roughness, A is metallic.
+// Supply an empty albedo slice to skip the opaque sRGB map. Both outputs
+// are row-major with increasing V. Invalid sizes leave both untouched.
+pub fn steel(mut detail: [u8], mut albedo: [u8]) -> bool {
+    if detail.len() < BYTES || (albedo.len() != 0 && albedo.len() < BYTES) { return false }
+    let wear = Vec.filled(SIDE*SIDE, 0u8)
+    let height = Vec.filled(SIDE*SIDE, 0i32)
+    for i in 0u64..96 {
+        let k = 16384 + i*5
+        groove(mut wear, noise(k), noise(k+1), noise(k+2)%21-10,
+               6+noise(k+3)%28, 12+noise(k+4)%28)
+    }
+    for y in 0i32..SIDE.to_i32() {
+        for x in 0i32..SIDE.to_i32() {
+            let p = texel(x,y)
+            let brush = fibre(x,y,32)/20 + fibre(x,y,8)/32
+            let grain = noise(p+32768)%7-3
+            let cut = wear[p].to_i32()
+            height[p] = brush + grain - cut
+            let at = 4*p
+            detail[at+2] = (153 - brush*3 + grain*2 - cut*2).to_u8()
+            detail[at+3] = (188 + cut + brush).to_u8()
+            if albedo.len() != 0 {
+                let tone = 125 + brush + grain + cut*2
+                albedo[at] = (tone-9).to_u8()
+                albedo[at+1] = tone.to_u8()
+                albedo[at+2] = (tone+6).to_u8()
+                albedo[at+3] = 255
+            }
+        }
+    }
+    // Heights span at most 70 codes. Even simultaneous maximum slopes
+    // on both axes stay inside the unit disk, including after filtering.
+    for y in 0i32..SIDE.to_i32() {
+        for x in 0i32..SIDE.to_i32() {
+            let at = 4*texel(x,y)
+            detail[at] = normal(height,x,y,1,0)
+            detail[at+1] = normal(height,x,y,0,1)
+        }
+    }
+    true
+}
