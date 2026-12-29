@@ -1,0 +1,90 @@
+namespace gantry
+
+test "scene explanation counts raw controls even when opposing buttons cancel" {
+    let ids = SceneIds.new()
+    let recipe = comparison_recipe(5)
+    // Both Z buttons cancel. The last two inputs have no left counterpart.
+    recipe.controls[0] = 13
+    recipe.controls[2] = 13
+    recipe.controls[3] = 0
+    let .Some(a) = SceneRun.play(comparison_recipe(3), mut ids) else { assert false }
+    let .Some(b) = SceneRun.play(move recipe, mut ids) else { assert false }
+    assert a.seek(1, mut ids) && b.seek(4, mut ids)
+    let left = a.actor()
+    let right = b.actor()
+    let x = a.trace()
+    let y = b.trace()
+    let .Some(info) = a.explain(b, mut ids) else { assert false }
+    let .Some(d) = info.controls else { assert false }
+    assert d.first == 0 && d.last == 2 && d.count == 2
+    assert d.left == 1 && d.right == 13
+    assert info.first == ObservationChanges {}
+    assert info.unused_left == 0 && info.unused_right == 0
+    for report in [info.comparison.actor, info.comparison.trace, info.comparison.colliders] {
+        assert report.differences is .None && report.compared_through == 3
+        assert report.unmatched_a == 0 && report.unmatched_b == 2
+    }
+    assert a.actor() == left && b.actor() == right && a.trace() == x && b.trace() == y
+}
+
+test "scene explanation has no shared input at boundary zero" {
+    let ids = SceneIds.new()
+    let .Some(a) = SceneRun.play(comparison_recipe(0), mut ids) else { assert false }
+    let .Some(b) = SceneRun.play(comparison_recipe(1), mut ids) else { assert false }
+    let .Some(info) = a.explain(b, mut ids) else { assert false }
+    assert info.controls is .None && info.first == ObservationChanges {}
+    assert info.comparison.actor.compared_through == 0 && info.comparison.actor.unmatched_b == 1
+    assert info.unused_left == 0 && info.unused_right == 0
+}
+
+test "scene explanation separates unused controls after a fall from unmatched executed inputs" {
+    let ids = SceneIds.new()
+    let .Some(recipe) = Recipe.held_lift(12, 3) else { assert false }
+    recipe.controls[92] = 0
+    let .Some(a) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let longer = comparison_recipe(95)
+    longer.grace = 4
+    let .Some(b) = SceneRun.play(move longer, mut ids) else { assert false }
+    assert a.end() == 92 && b.end() == 95
+    let .Some(forward) = a.explain(b, mut ids) else { assert false }
+    let .Some(back) = b.explain(a, mut ids) else { assert false }
+    assert forward.controls is .None && back.controls is .None
+    assert forward.unused_left == DEMO_TICKS-92 && forward.unused_right == 0
+    assert back.unused_left == 0 && back.unused_right == DEMO_TICKS-92
+    assert forward.comparison.actor.unmatched_b == 3 && back.comparison.actor.unmatched_a == 3
+}
+
+test "scene explanation selects the lowest collider ID then the first signed bound" {
+    let ids = SceneIds.new()
+    let a = comparison_recipe(3)
+    let b = comparison_recipe(3)
+    a.edits.push(Edit { at: 1, change: .Spawn(deck(99, 300, 310, 300, 310, 0)) })
+    a.edits.push(Edit { at: 1, change: .Spawn(deck(41, -320, -310, 300, 310, -5)) })
+    b.edits.push(Edit { at: 1, change: .Spawn(deck(41, -300, -290, 300, 310, -4)) })
+    let .Some(left) = SceneRun.play(move a, mut ids) else { assert false }
+    let .Some(right) = SceneRun.play(move b, mut ids) else { assert false }
+    let .Some(info) = left.explain(right, mut ids) else { assert false }
+    assert info.first.collider == .Some(ObservationChange {
+        boundary: 2, field: .Collider(6), collider: .Some(41)
+        recorded: .Some(-1152000), current: .Some(-1080000)
+    })
+    assert info.first.courier is .None && info.first.trace is .None
+}
+
+test "scene explanation reverses presence values for removed colliders" {
+    let ids = SceneIds.new()
+    let recipe = comparison_recipe(2)
+    for id in [9u32, 2] { recipe.edits.push(Edit { at: 1, change: .Remove(id) }) }
+    let .Some(a) = SceneRun.play(comparison_recipe(2), mut ids) else { assert false }
+    let .Some(b) = SceneRun.play(move recipe, mut ids) else { assert false }
+    let .Some(forward) = a.explain(b, mut ids) else { assert false }
+    let .Some(back) = b.explain(a, mut ids) else { assert false }
+    assert forward.first.collider == .Some(ObservationChange {
+        boundary: 2, field: .Collider(0), collider: .Some(2)
+        recorded: .Some(1), current: .None
+    })
+    assert back.first.collider == .Some(ObservationChange {
+        boundary: 2, field: .Collider(0), collider: .Some(2)
+        recorded: .None, current: .Some(1)
+    })
+}
