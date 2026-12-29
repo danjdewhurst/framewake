@@ -1,0 +1,74 @@
+namespace scaffoldbuild
+
+test "portable paths exclude aliases, reserved devices and unsafe components" {
+    for path in ["", "/x", "x/", "a//b", ".", "a/../b", "file.", "a b", "a\\b", "C:x", "x$$",
+                 "cOn", "PRN.txt", "aux/a", "x/NUL", "a/Com0.foo", "LPT9", "á"] {
+        assert (try safe_path(path)) is .Err(_)
+    }
+    safe_path("dir-1/.gitignore")?
+    safe_path("_/COM10/lpt/con_")?
+}
+
+priv fn file(dest: str) -> Entry {
+    Entry { source: "src", dest: dest.clone() }
+}
+
+test "destinations reject aliases and file ancestors in both orders" {
+    for dest in ["a/b", "a/B", "A/c", "a", "a/b/c"] {
+        assert (try directories([file("a/b"), file(dest)])) is .Err(_)
+        assert (try directories([file(dest), file("a/b")])) is .Err(_)
+    }
+    let paths = directories([file("a-/x"), file("a/z/x"), file("a/z/y"), file("a/b/c")])?
+    assert std.text.join(paths, ",") == "a,a/b,a/z,a-"
+}
+
+test "literals preserve UTF-8 and escape Blood interpolation, quotes and line endings" {
+    assert literal("é\\\"$$name\n\r\t") == r#""é\\\"$$name\n\r\t""#
+    assert literal("") == "\"\""
+}
+
+test "a manifest requires its own entries and two safe paths on every line" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("scaffold")?
+        for bad in ["", "a", "a b c", "a b\n\n", "a ../b", "NUL b"] {
+            std.sys.write_text("scaffold/list", bad)?
+            assert (try inventory("list", [file("vendor/x")])) is .Err(_)
+        }
+        std.sys.write_text("scaffold/list", "  a\tb\r\nc d\re f\n")?
+        let items = inventory("list", [file("first")])?
+        assert items.len() == 4
+        assert items[0].dest == "first" && items[1].dest == "b" && items[2].dest == "d" && items[3].dest == "f"
+    }
+}
+
+test "read_source rejects directories, missing files and malformed UTF-8" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("dir")?
+        std.sys.Fs.write("dir/bad", [255u8])?
+        for path in ["dir", "dir/bad", "dir/missing"] {
+            assert (try read_source(path)) is .Err(_)
+        }
+    }
+}
+
+test "generation inherits only shared vendors and preserves manifest order and final newlines" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("scaffold")?
+        std.sys.write_text("scaffold/main.blood", "main\n")?
+        std.sys.write_text("scaffold/files.txt", "src vendor/studio/a\nsrc vendor/draw/b\n")?
+        std.sys.write_text("scaffold/windpost.txt", "src w\n")?
+        std.sys.write_text("scaffold/minimal.txt", "src m\n")?
+        std.sys.write_text("src", "x")?
+        let code = generate()?
+        assert code.starts_with("main\n\npriv fn populate_firefly(")
+        assert code.contains("}\n\npriv fn populate_windpost(")
+        assert code.contains("}\n\npriv fn populate_minimal(")
+        assert code.split("$$root/vendor/studio/a").len() == 2
+        assert code.split("$$root/vendor/draw/b").len() == 4
+        assert code.ends_with("    write_new(\"$$root/vendor/draw/b\", \"x\")?\n    write_new(\"$$root/m\", \"x\")?\n}\n")
+        std.sys.write_text("scaffold/minimal.txt", "src Vendor/draw/c\n")?
+        std.sys.Fs.remove("scaffold/main.blood")?
+        let .Err(problem) = try generate() else { assert false }
+        assert problem.message.contains("destination case collision")
+    }
+}
