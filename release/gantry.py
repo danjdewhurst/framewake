@@ -41,6 +41,7 @@ def examples(package):
     save("early.gtry", "--move-jump", "fall.gtry", "36", "35")
     save("held-early.gscn", "--move-jump", "held.gscn", "36", "35")
     save("landing.gscn", "--move-jump", "trial.gscn", "0", "1")
+    save("edge.fjmp", "--study", "59", "original.pack", "trial.pack", "--later", tool="deckcli")
     for recording in sorted(package.iterdir()):
         if recording.suffix in (".gtry", ".gscn"):
             save(recording.with_suffix(".gobs").name, "--observe", recording.name)

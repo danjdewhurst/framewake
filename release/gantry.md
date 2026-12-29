@@ -70,6 +70,42 @@ Deck 90 stops the descent after 1,260 units. The courier lands and
 stays on the deck through 180. Only the delayed run has observations
 for the last 82 boundaries.
 
+## Reopen a jump study
+
+`edge.fjmp` keeps both decks, all three runs and the view at boundary
+59. Inspect it, recreate it and recover the delayed jump.
+
+```sh
+set -C
+./deckcli --inspect-study edge.fjmp
+./deckcli --study 59 original.pack trial.pack --later > retry.fjmp
+cmp retry.fjmp edge.fjmp
+./deckcli --extract edge.fjmp later gscn > extracted.gscn
+cmp extracted.gscn landing.gscn
+```
+
+Use `original`, `revision` or `later` to select a run. Extract its
+`pack` for the artwork and collision box, `gscn` for the recipe or
+`gobs` for the observations. The later jump uses the revision pack.
+The separate Jump inspector can open this file. Press J there to
+return to the original deck comparison.
+
+Omit `--later` to save the deck comparison alone. Omit the second
+pack too for a single run. The terminal uses the default camera.
+The number after `--later` sets the boundary to restore on undo.
+It defaults to the selected boundary. In this example both earlier
+attempts end at 98. Only the delayed jump reaches 180.
+
+```sh
+./deckcli --study 180 trial.pack trial.pack --later 98 > tail.fjmp
+./deckcli --inspect-study tail.fjmp
+```
+
+Studies can use up to 2 MiB. The reader replays every run before
+it returns any part of the study. A mismatch rejects the whole file.
+Keep the original build to extract GOBS files for comparisons across
+changes to the simulation.
+
 ## Find the missed press
 
 Run `./yardcli` for a summary. Then compare a moving lift with a lift
