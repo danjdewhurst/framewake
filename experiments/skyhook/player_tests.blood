@@ -110,6 +110,30 @@ test "a press after one slow tick cannot change the first input" {
     assert !first.input.jump
 }
 
+test "a rising lift stops at the last safe tick and clears controls after a crush" {
+    let p = live_player()
+    // Two 300-unit steps fit below this ceiling. The third would leave
+    // less vertical room than the rider needs.
+    let ceiling = controller3d.Body { id: 44, bounds: controller3d.Bounds {
+        lo: controller3d.V3 { x: -54000, y: 24700, z: -42000 },
+        hi: controller3d.V3 { x: 54000, y: 27000, z: 42000 }
+    } }
+    let .Some(h) = p.session.flights[0].live.stage.place(ceiling) else { assert false }
+    assert send(mut p, .Steer(controller3d.Input { x: 1 })) && send(mut p, .Run)
+    assert p.elapse(95000000) == (Batch { ticks: 2, refused: true })
+    let held = moment(p)
+    assert held.boundary == 2 && held.end == 2 && held.lift.bounds.hi.y == 600
+    assert held.actor.bounds.lo.y == 600 && p.session().control(2) is .None
+    assert !p.running() && p.input() == (controller3d.Input {})
+    assert !send(mut p, .Step) && moment(p) == held
+    assert p.session.flights[0].live.stage.remove(h)
+    assert send(mut p, .Run)
+    pump(mut p, 10000000, 0)
+    pump(mut p, 6666667, 1)
+    let .Some(last) = p.session().control(2) else { assert false }
+    assert last.input == (controller3d.Input {}) && moment(p).boundary == 3
+}
+
 test "a quarter speed clock accepts the largest elapsed time and stops at capacity" {
     let p = live_player()
     assert send(mut p, .Slow(true)) && send(mut p, .Run)
