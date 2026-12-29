@@ -114,21 +114,25 @@ priv fn populate(template: str, entries: Vec<Entry>) -> str needs { std.sys.Fs }
 fn generate() -> str needs { std.sys.Fs } fails { Problem } {
     let firefly = inventory("files.txt", [])?
     let vendor: Vec<Entry> = []
+    let engine: Vec<Entry> = []
     for entry in firefly {
-        if entry.dest.starts_with("vendor/engine/") || entry.dest.starts_with("vendor/draw/") ||
-           entry.dest.starts_with("vendor/sound/") || entry.dest.starts_with("vendor/desktop/") {
+        let core = entry.dest.starts_with("vendor/engine/")
+        if core { engine.push(entry.clone()) }
+        if core || entry.dest.starts_with("vendor/draw/") || entry.dest.starts_with("vendor/sound/") ||
+           entry.dest.starts_with("vendor/desktop/") {
             vendor.push(entry.clone())
         }
     }
     let first = populate("firefly", firefly)?
     let second = populate("windpost", inventory("windpost.txt", vendor)?)?
     let third = populate("minimal", inventory("minimal.txt", vendor)?)?
+    let fourth = populate("skyhook", inventory("skyhook.txt", engine)?)?
     let main = read_source("scaffold/main.blood")?
-    std.text.join([move main, move first, move second, move third], "\n")
+    std.text.join([move main, move first, move second, move third, move fourth], "\n")
 }
 
 // Compile the CLI against the same sources we embed for generated projects.
-// Other command dependencies stay outside all three templates.
+// Other command dependencies stay outside the project templates.
 fn stage_commands(workspace: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     let entries = inventory("commands.txt", [])?
     for manifest in ["files.txt", "windpost.txt"] {

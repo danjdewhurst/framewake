@@ -1,7 +1,7 @@
 namespace scaffold
 
 priv fn usage() -> str {
-    r#"Usage: framewake new DEST [--template firefly|windpost|minimal]
+    r#"Usage: framewake new DEST [--template firefly|windpost|minimal|skyhook]
        framewake assets PROFILE COMMAND
 Create an offline Blood project in a new directory. The default is firefly.
 Choose an unused name under an existing, trusted directory.
@@ -45,7 +45,8 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let template = if args.len() == 2 { "firefly" }
         else if args.len() == 4 && (args[2].to_str() ?? "") == "--template" { args[3].to_str() ?? "" }
         else { "" }
-    if command != "new" || (template != "firefly" && template != "windpost" && template != "minimal") {
+    if command != "new" || (template != "firefly" && template != "windpost" &&
+        template != "minimal" && template != "skyhook") {
         std.sys.Stdio.eprintln(usage())
         return 1
     }
@@ -64,6 +65,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
     let result = if template == "windpost" { try populate_windpost(dest) }
         else if template == "minimal" { try populate_minimal(dest) }
+        else if template == "skyhook" { try populate_skyhook(dest) }
         else { try populate_firefly(dest) }
     if result is .Err(err) {
         std.sys.Stdio.eprintln("framewake: failed to write ${err.path}. Inspect the incomplete project in $dest before retrying.")
@@ -82,6 +84,13 @@ See README.md for the offline browser workshop.
 Play on Linux x86-64 with SDL2.
   blood run moteplay.main --release
 See README.md to move a lamp, test the route and share a browser game.
+"#
+    } else if template == "skyhook" {
+        r#"Created a Skyhook project. Run the 3D jump from the new directory.
+  blood run skyhookcli.main --release
+Move the lift five centimetres and repeat the same controls.
+  blood run skyhookcli.main --release -- --shift-lift 261 5 266
+See README.md to change the level in Blood.
 "#
     } else {
         r#"Created a Framewake project. Run these commands from the new directory.

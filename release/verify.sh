@@ -397,9 +397,10 @@ cmp docs/firefly-boxes.png "$pkg/thorn.png"
 env -i PATH= "$pkg/framewake" new "$tmp/fresh project"
 env -i PATH= "$pkg/framewake" new "$tmp/fresh route" --template windpost
 env -i PATH= "$pkg/framewake" new "$tmp/fresh pond" --template minimal
+env -i PATH= "$pkg/framewake" new "$tmp/fresh lift" --template skyhook
 if "$pkg/framewake" new "$tmp/fresh project" --template windpost 2>"$tmp/error"; then exit 1; fi
 grep -q 'already exists' "$tmp/error"
-python3 - "$tmp/fresh project" "$tmp/fresh route" "$tmp/fresh pond" <<'PY'
+python3 - "$tmp/fresh project" "$tmp/fresh route" "$tmp/fresh pond" "$tmp/fresh lift" <<'PY'
 from pathlib import Path
 import sys
 
@@ -414,7 +415,9 @@ vendor = {path: data for path, data in firefly.items()
           if path.startswith(("vendor/engine/", "vendor/desktop/", "vendor/draw/", "vendor/sound/"))}
 windpost = vendor | inventory("scaffold/windpost.txt")
 minimal = vendor | inventory("scaffold/minimal.txt")
-for root, expected in zip(sys.argv[1:], (firefly, windpost, minimal)):
+engine = {path: data for path, data in vendor.items() if path.startswith("vendor/engine/")}
+skyhook = engine | inventory("scaffold/skyhook.txt")
+for root, expected in zip(sys.argv[1:], (firefly, windpost, minimal, skyhook)):
     project = Path(root)
     actual = {path.relative_to(project).as_posix(): path.read_bytes()
               for path in project.rglob("*") if path.is_file()}

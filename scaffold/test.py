@@ -71,6 +71,21 @@ class Scaffold(unittest.TestCase):
                 self.assertEqual(minimal.get(source.relative_to(root).as_posix()),
                                  source.relative_to(root / "minimal").as_posix())
 
+        skyhook = [
+            ("LICENSE", "vendor/LICENSE"),
+            ("starter/.gitignore", ".gitignore"),
+            ("scaffold/skyhook.in", "workspace.blood"),
+            ("scaffold/skyhook.md", "README.md"),
+            ("experiments/skyhook/blood-lint.json", "blood-lint.json"),
+        ]
+        for package in ("controller3d", "scene3d", "stage3d"):
+            skyhook.extend((f"{package}/{p.name}", f"vendor/{package}/{p.name}")
+                           for p in (root / package).glob("*.blood") if not p.name.endswith("_tests.blood"))
+        for folder, dest in (("experiments/skyhook", "game"), ("experiments/skyhook/headless", "headless")):
+            skyhook.extend((f"{folder}/{p.name}", f"{dest}/{p.name}") for p in (root / folder).glob("*.blood"))
+        self.assertCountEqual([tuple(line.split()) for line in (HERE / "skyhook.txt").read_text().splitlines()],
+                              skyhook)
+
         commands = dict(line.split() for line in (HERE / "commands.txt").read_text().splitlines())
         for package in ("tidewatch", "logbook", "experiments/assets3d/importer"):
             for source in (root / package).glob("*.blood"):
@@ -125,8 +140,8 @@ class Scaffold(unittest.TestCase):
                 reject(output)
 
         (folder / "files.txt").write_text("file vendor/engine/game")
-        (folder / "windpost.txt").write_text("file valid")
-        (folder / "minimal.txt").write_text("file valid")
+        for name in ("windpost.txt", "minimal.txt", "skyhook.txt"):
+            (folder / name).write_text("file valid")
         (folder / "commands.txt").write_text("file workspace.blood\nfile cli/package.blood\n")
         subprocess.run([self.builder, "--source"], cwd=self.cwd, env=env,
                        stdout=subprocess.DEVNULL, check=True, timeout=10)
@@ -164,8 +179,13 @@ class Scaffold(unittest.TestCase):
         for manifest in ("", "file ../game", "file vendor/engine/game", "file Vendor/engine/new"):
             invalid("windpost.txt", manifest)
         (folder / "windpost.txt").write_text("file valid")
-        invalid("minimal.txt", "file vendor/engine/game")
-        (folder / "minimal.txt").write_text("file valid")
+        for name in ("minimal.txt", "skyhook.txt"):
+            invalid(name, "file vendor/engine/game")
+            (folder / name).write_text("file valid")
+        (folder / "skyhook.txt").unlink()
+        reject(output)
+        invalid("skyhook.txt", "missing game")
+        (folder / "skyhook.txt").write_text("file valid")
         for manifest in ("", "link cli/alias.blood", "file cli/main.blood",
                          "file CLI/main_tests.blood", "file ../outside"):
             invalid("commands.txt", manifest)
@@ -177,7 +197,7 @@ class Scaffold(unittest.TestCase):
         folder.mkdir()
         for name in ("main.blood", "main_tests.blood"):
             shutil.copy(HERE / name, folder)
-        for name in ("files.txt", "windpost.txt", "minimal.txt"):
+        for name in ("files.txt", "windpost.txt", "minimal.txt", "skyhook.txt"):
             (folder / name).write_text("file game\n")
         (folder / "commands.txt").write_text("file workspace.blood\nfile cli/package.blood\n")
         (self.cwd / "file").write_bytes(b"template")
@@ -270,7 +290,7 @@ printf '%s\\n' "$@"
         for args in (("--help",), ("new", "--help")):
             usage = cli(*args, ok=True)
             self.assertIn(b"framewake new DEST", usage)
-            self.assertIn(b"--template firefly|windpost|minimal", usage)
+            self.assertIn(b"--template firefly|windpost|minimal|skyhook", usage)
         for args in ((), ("bad", "dest"), ("new",), ("new", ""), ("new", "a", "b"),
                      ("new", "missing/child"), ("new", "--unknown"),
                      ("new", "a", "--template"), ("new", "a", "--template", "unknown"),
@@ -292,8 +312,8 @@ printf '%s\\n' "$@"
         (run_dir / "dangling").symlink_to("missing")
         for dest in ("file", "empty", "link", "dangling"):
             cli("new", dest)
-            cli("new", dest, "--template", "windpost")
-            cli("new", dest, "--template", "minimal")
+            for template in ("windpost", "minimal", "skyhook"):
+                cli("new", dest, "--template", template)
         self.assertEqual(file.read_bytes(), b"keep")
         self.assertEqual(list(empty.iterdir()), [])
         self.assertEqual(os.readlink(run_dir / "link"), "empty")
@@ -380,6 +400,20 @@ printf '%s\\n' "$@"
         check_files(mote, expected)
         cli("new", mote.name, "--template", "minimal")
         check_files(mote, expected)
+
+        skyhook = run_dir / "Skyhook 夜"
+        message = cli("new", skyhook.name, "--template", "skyhook", ok=True)
+        self.assertIn(b"Created a Skyhook project.", message)
+        self.assertIn(b"blood run skyhookcli.main --release", message)
+        if os.name == "posix":
+            self.assertEqual(skyhook.stat().st_mode & 0o077, 0)
+        engine = {path: data for path, data in firefly.items() if path.startswith("vendor/engine/")}
+        expected = engine | inventory("skyhook.txt")
+        check_files(skyhook, expected)
+        cli("new", skyhook.name, "--template", "skyhook")
+        check_files(skyhook, expected)
+
+        self.verify_project(skyhook, "skyhook")
         self.verify_project(mote, "minimal")
         self.verify_project(project, "firefly")
         self.verify_project(wind, "windpost")
@@ -389,6 +423,9 @@ printf '%s\\n' "$@"
         # here without reaching back into the checkout or a package registry.
         env = {**os.environ, "BLOOD_OFFLINE": "1", "BLOOD_NO_VERDICT_CACHE": "1",
                "XDG_CACHE_HOME": str(self.cwd / f"{template}-cache")}
+        if template == "skyhook":
+            self.verify_skyhook(project, env)
+            return
         desktop = sys.platform == "linux" and platform.machine().lower() in ("x86_64", "amd64")
         # Only the Linux player links the native SDL host. Other machines
         # can still test their copy of the simulation, CLI and browser game.
@@ -437,6 +474,41 @@ printf '%s\\n' "$@"
                 self.verify_retry(project, env)
 
         self.verify_web(project, env, template)
+
+    def verify_skyhook(self, project, env):
+        for args in (["check"], ["lint"], ["test", "skyhook", "--engine", "native", "--release"]):
+            subprocess.run(["blood", *args], cwd=project, env=env, timeout=180, check=True)
+
+        demo = ["blood", "run", "skyhookcli.main", "--release"]
+        report = subprocess.check_output(demo, cwd=project, env=env, timeout=180)
+        self.assertIn(b"Trial (grace=4) docked at 351.", report)
+        self.assertIn(b"First actor change at 262. First position change at 266.", report)
+
+        shift = [*demo, "--", "--shift-lift"]
+        moved = subprocess.check_output([*shift, "261", "5", "266"], cwd=project, env=env, timeout=180)
+        self.assertIn(b"Trial (grace=3) docked at 351.", moved)
+        self.assertIn(b"First lift change at 262.", moved)
+        self.assertIn(b"Trial left platform 11 on input 262.", moved)
+        for output in (report, moved):
+            self.assertIn(b"Original (grace=3) fell at 304.", output)
+            self.assertIn(b"Discarded trial. Original is paused at 266.", output)
+
+        # One input later the shifted lift intersects the rider.
+        rejected = subprocess.run([*shift, "262", "5", "266"], cwd=project, env=env,
+                                  capture_output=True, timeout=180)
+        self.assertEqual(rejected.returncode, 1, rejected.stderr)
+        self.assertFalse(rejected.stdout)
+        self.assertIn(b"Usage: skyhook", rejected.stderr)
+
+        # Move the initial lift exactly as in the generated guide.
+        game = project / "game/game.blood"
+        start = b"box(-54000, -9000, -42000, 54000, 0, 42000)"
+        shifted = b"box(-52200, -9000, -42000, 55800, 0, 42000)"
+        self.assertEqual(game.read_bytes().count(start), 1)
+        game.write_bytes(game.read_bytes().replace(start, shifted))
+        edited = subprocess.check_output(demo, cwd=project, env=env, timeout=180)
+        self.assertIn(b"Left platform 11 on input 262.", edited)
+        self.assertIn(b"Original (grace=3) docked at 351.", edited)
 
     def verify_web(self, project, env, template):
         if shutil.which("wasm-ld") and shutil.which("node"):

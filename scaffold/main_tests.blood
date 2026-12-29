@@ -35,6 +35,22 @@ test "a second invocation leaves local edits intact" {
     }
 }
 
+test "skyhook includes the game and replay without a desktop host" {
+    provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
+        std.sys.Env.Test.push_arg("new")
+        std.sys.Env.Test.push_arg("/lift")
+        std.sys.Env.Test.push_arg("--template")
+        std.sys.Env.Test.push_arg("skyhook")
+        assert main() == 0
+        assert std.sys.Fs.read_text("/lift/game/game.blood")?.starts_with("namespace skyhook")
+        assert std.sys.Fs.read_text("/lift/vendor/engine/replay.blood")?.starts_with("namespace framewake")
+        assert (try std.sys.Fs.lstat("/lift/vendor/desktop")) is .Err(_)
+        std.sys.write_text("/lift/game/game.blood", "edited")?
+        assert main() != 0
+        assert std.sys.Fs.read_text("/lift/game/game.blood")? == "edited"
+    }
+}
+
 test "minimal creates Mote and preserves a changed rule" {
     provide { std.sys.MemFs, std.sys.Env.Test, std.sys.Stdio.Capture } {
         std.sys.Env.Test.push_arg("new")
