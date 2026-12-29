@@ -110,13 +110,17 @@ priv fn scene_view(d: Desk, mut out: [i32], mut tiles: [i32]) -> bool {
         if tile.body.id == 0 || tile.body.id.to_u64() > TILE_COUNT { return false }
     }
     let bits = if sim.tick == 0 { 0 } else { d.scenes[i].run.recipe.controls[sim.tick-1].to_i32() }
-    let original = d.scenes[0].summary()
+    let original = if d.script_source() { d.active.summary() } else { d.scenes[0].summary() }
     if !actor_view(sim, bits, d.scenes[i].summary(), original, layout[..count], mut out) { return false }
     if d.scenes[i].run.trace() is .Some(row) { incoming(row, mut out) }
-    // A grace retry shares the inputs and all collider edits. Only the
-    // courier differs, so inspect each set of feet against the same tiles.
     if d.trial && sim.tick <= original.end {
-        if !ghost_view(d.scenes[0].track[sim.tick], bits, layout[..count], mut out) { return false }
+        if d.script_source() {
+            let ghost = d.active.actor()
+            if ghost.tick != sim.tick || !ghost_view(ghost, bits, course(sim.tick), mut out) { return false }
+        } else {
+            let track = d.scenes[0].track.view_of()
+            write_ghost(track[sim.tick].actor.bounds.lo, bits, track[sim.tick].floor, mut out)
+        }
     }
     out[62] = 1
     out[63] = count.to_i32()
@@ -155,11 +159,15 @@ priv fn actor_view(sim: Sim, bits: i32, active: Summary, original: Summary,
 
 priv fn ghost_view(ghost: Sim, bits: i32, layout: [Tile], mut out: [i32]) -> bool {
     let .Some(ground) = support_in(ghost, layout) else { return false }
-    out[10] = 1
-    xyz(ghost.actor.bounds.lo, mut out[11..14])
-    out[22] = bits
-    out[23] = ground.id.to_i32()
+    write_ghost(ghost.actor.bounds.lo, bits, ground.id, mut out)
     true
+}
+
+priv fn write_ghost(position: controller3d.V3, bits: i32, floor: u32, mut out: [i32]) {
+    out[10] = 1
+    xyz(position, mut out[11..14])
+    out[22] = bits
+    out[23] = floor.to_i32()
 }
 
 priv fn write_tiles(layout: [Tile], mut tiles: [i32]) {

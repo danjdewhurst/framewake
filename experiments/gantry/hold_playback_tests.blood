@@ -1,0 +1,119 @@
+namespace gantry
+
+priv fn expect_saved(id: u64, source: u32, expected: [u8]) {
+    let copy = Vec.filled(expected.len(), 0u8)
+    assert write_recording(id, source, mut copy) == expected.len().to_i32()
+    assert copy.view_of() == expected
+}
+
+test "a hold keeps the scripted source and survives retries past its end" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let .Some(source) = Run.example(3) else { assert false }
+    let tape = source.encode()
+    assert command(id, 1, 12) == 1 && moving_support(id) == 1
+    let paused = inspect_desk(id, mut tiles)
+    let layout = tiles
+    assert hold(id, 11, 1) == 0 && hold(id, 12, 4) == 0
+    assert hold(id, 12, 1) == 2 && pump(id, 0) == 2 && pump(id, 13) == 15
+    assert moving_support(id) == 0 && retry(id, 4) == 0
+    assert inspect_desk(id, mut tiles) == paused && tiles == layout
+    assert cancel(id) == 1 && moving_support(id) == 1
+    assert hold(id, 12, 1) == 2 && pump(id, 92) == 1
+    expect_saved(id, 1, tape)
+    expect_saved(id, 0, lift_bytes(3))
+    assert command(id, 1, 92) == 1 && inspect_desk(id, mut tiles)[10] == 0
+    assert retry(id, 4) == 2 && pump(id, 1286) == 1
+    let delivered = inspect_desk(id, mut tiles)
+    assert delivered[0] == 92 && delivered[24] == 1286 && delivered[28] == 13
+    assert delivered[49] == 91 && delivered[50] == 3 && delivered[10] == 0
+    for at in [0u32, 12, 13, 32, 37, 91, 1286, 13] {
+        assert command(id, 1, at) == 1
+        let frame = inspect_desk(id, mut tiles)
+        if at <= 91 {
+            assert source.seek(at.to_u64()) && frame[10] == 1
+            let ghost = source.actor()
+            let .Some(floor) = support(ghost) else { assert false }
+            assert frame[12] == ghost.actor.bounds.lo.y && frame[23] == floor.id.to_i32()
+        } else { assert frame[10] == 0 }
+    }
+    expect_saved(id, 0, lift_bytes(4))
+    expect_saved(id, 1, tape)
+    assert command(id, 6, 0) == 1 && inspect_desk(id, mut tiles) == paused && tiles == layout
+    expect_saved(id, 0, tape)
+}
+
+test "ghost support belongs to the original even immediately before its scheduled removal" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let .Some(r) = Recipe.held_lift(12, 3) else { assert false }
+    r.edits.clear()
+    r.edits.push(Edit { at: 12, change: .Remove(16) })
+    r.edits.push(Edit { at: 18, change: .Remove(1) })
+    let .Some(data) = r.encode() else { assert false }
+    assert prepare(id, data) == 2 && pump(id, 1286) == 1
+    assert command(id, 1, 18) == 1 && moving_support(id) == 0 && hold(id, 18, 1) == 0
+    assert command(id, 1, 12) == 1
+    let original = inspect_desk(id, mut tiles)
+    let layout = tiles
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { assert false }
+    let handle = d.scenes[0].run.live.find(1)
+    assert handle is .Some(_)
+    std.hot.box_put(id, move d)
+    assert hold(id, 12, 1) == 2 && pump(id, 1286) == 1
+    assert command(id, 1, 18) == 1
+    let before = inspect_desk(id, mut tiles)
+    assert before[10] == 1 && before[23] == 1 && before[15] == 1
+    assert before[12] != before[5] && tiles[15*9] == 0
+    assert command(id, 1, 19) == 1
+    let after = inspect_desk(id, mut tiles)
+    assert after[10] == 1 && after[23] == 0 && after[15] == 0 && tiles[0] == 0
+    assert command(id, 6, 0) == 1 && inspect_desk(id, mut tiles) == original && tiles == layout
+    let .Some(restored) = std.hot.try_box_take<Desk>(id) else { assert false }
+    assert restored.scenes[0].run.live.find(1) == handle
+    std.hot.box_put(id, move restored)
+    expect_saved(id, 0, data)
+}
+
+test "a rejected grace retry leaves the held trial and its source intact" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    let .Some(r) = Recipe.held_lift(12, 4) else { assert false }
+    r.edits.clear()
+    r.edits.push(Edit { at: 120, change: .Remove(16) })
+    let .Some(source) = r.encode() else { assert false }
+    assert prepare(id, source) == 2 && pump(id, 1286) == 1
+    assert command(id, 1, 12) == 1 && hold(id, 12, 1) == 2
+    assert pump(id, 1286) == 1 && command(id, 1, 130) == 1
+    let selected = inspect_desk(id, mut tiles)
+    let layout = tiles
+    let .Some(held) = Recipe.held_lift(12, 4) else { assert false }
+    held.edits.push(Edit { at: 120, change: .Remove(16) })
+    let .Some(trial) = held.encode() else { assert false }
+    // The shorter grace rule ends at 92 and strands the edit at 120.
+    assert retry(id, 3) == 2 && pump(id, 91) == 93 && pump(id, 1) == 0
+    assert inspect_desk(id, mut tiles) == selected && tiles == layout && cancel(id) == 0
+    expect_saved(id, 0, trial)
+    expect_saved(id, 1, source)
+    assert command(id, 8, 0) == 1 && inspect_desk(id, mut tiles)[27] == 0
+    expect_saved(id, 1, trial)
+}
+
+test "a failed hold publication seek leaves the original script editable" {
+    let id = create()
+    defer release(id)
+    let tiles = [0i32; 207]
+    assert command(id, 1, 12) == 1
+    let original = inspect_desk(id, mut tiles)
+    assert hold(id, 12, 1) == 2 && pump(id, 91) == 93
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { assert false }
+    d.ids.last = std.u64.MAX
+    std.hot.box_put(id, move d)
+    assert pump(id, 1) == 0 && inspect_desk(id, mut tiles) == original
+    assert moving_support(id) == 1 && hold(id, 12, 1) == 0
+    assert command(id, 7, 0) == 1 && moving_support(id) == 0 && command(id, 6, 0) == 1
+    assert inspect_desk(id, mut tiles) == original
+}

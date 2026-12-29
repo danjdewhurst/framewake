@@ -149,6 +149,14 @@ test "empty scenes and a full length retry share the same publication rules" {
     assert retry(id, 4) == 2 && pump(id, 36000) == 1
     let end = inspect_desk(id, mut tiles)
     assert end[0] == 36000 && end[10] == 1 && end[24] == 36000 && end[28] == -1
+    assert command(id, 6, 0) == 1 && moving_support(id) == 0
+    assert command(id, 1, 35999) == 1 && moving_support(id) == 1
+    assert hold(id, 35999, 1) == 2 && pump(id, 35999) == 36001
+    let parked = inspect_desk(id, mut tiles)
+    assert parked[0] == 35999 && parked[27] == 0 && tiles[1] == 1
+    assert pump(id, 1) == 1 && command(id, 1, 36000) == 1
+    let held = inspect_desk(id, mut tiles)
+    assert held[28] == 36000 && held[10] == 1 && held[12] == end[5] && tiles[1] == 0
     assert command(id, 6, 0) == 1 && command(id, 4, 3) == 1
     assert inspect_desk(id, mut tiles)[62] == 0 && retry(id, 4) == 1
 }
