@@ -101,10 +101,10 @@ against the current sources. Each build has its own workspace and cache.
   the jump. A ledge lets the rider rise through it and catches the descent.
   Check canonical bytes, positions and flags. Distinguish a changed
   intermediate pose from a malformed recording.
-- Load the shipped `fall.fwmr` and both games' original asset packs.
+- Load `fall.fwmr`, `dusk.wpap` and `default.twap` from the archive.
   Check the atlas pixels and all decoded effect samples against the file.
 - Require both versions to reject a one-byte truncation of each file.
-  Check the reader result directly. Motion must report invalid data even
+  Check the reader result directly. The FWMR reader must report invalid data even
   if a valid recording could have diverged from a stored pose.
   The two builds must write identical files for the five engine cases.
 

@@ -25,9 +25,8 @@ kit=$PWD/framewake-linux-x86_64
 tool=$kit/framewake
 env -i PATH= "$tool" new route --template windpost
 cp "$kit/fall.fwmr" fall
-for game in windpost tidewatch; do
-    env -i PATH= "$tool" assets "$game" pack > "$game"
-done
+cp "$kit/dusk.wpap" windpost
+cp "$kit/default.twap" tidewatch
 
 export BLOOD_OFFLINE=1 BLOOD_NO_VERDICT_CACHE=1
 consumer() (
