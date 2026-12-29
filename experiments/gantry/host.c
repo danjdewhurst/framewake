@@ -21,7 +21,7 @@ static U scene, vao, buffer;
 static int vp, data;
 static float camera[4], frame[655392];
 static int playing, live, inspect, jumps, drag;
-enum { STARTUP=1, OPENING, RETRYING };
+enum { STARTUP=1, OPENING, RETRYING, HOLDING };
 static int building, completed;
 static uint8_t held[230];
 static uint64_t last, debt;
@@ -84,8 +84,12 @@ static int draw(int count) {
     glDrawArrays(TRIANGLES,0,count);
     glViewport(0,0,width,height);
     if (SDL_GetTicks64()>=expires) notice=NULL;
-    const char *job=!building?NULL:building==RETRYING?"TRYING RULE":"OPENING SCENE";
-    return hud(width,height,v,playing,live,inspect,notice,job,completed);
+    const char *job=!building?NULL:building==HOLDING?"HOLDING DECK":
+                    building==RETRYING?"TRYING RULE":"OPENING SCENE";
+    int can_hold=inspect && !playing && !building && !v[27] && yard_moving_support(yard);
+    uint32_t hold[2];
+    int held_trial=v[27] && v[62] && yard_trial_hold(yard,hold,2);
+    return hud(width,height,v,playing,live,inspect,notice,job,completed,can_hold,held_trial?hold:NULL);
 }
 
 static void tell(const char *message) {
@@ -139,7 +143,8 @@ static int replacement(int kind, int status) {
             fprintf(stderr,"Unable to open recording: %s\n",open_path);
             return 0;
         }
-        tell(kind==OPENING?"OPEN FAILED / RUN UNCHANGED":"RETRY FAILED / RUN UNCHANGED");
+        tell(kind==OPENING?"OPEN FAILED / RUN UNCHANGED":
+             kind==HOLDING?"HOLD FAILED / RUN UNCHANGED":"RETRY FAILED / RUN UNCHANGED");
         return 1;
     }
     if (status>1) {
@@ -187,7 +192,7 @@ static int toggle(void) {
 }
 
 static int key(int k) {
-    if (v[27] && (k==C || k==R || k==G || k==F9 ||
+    if (v[27] && (k==C || k==R || k==G || k==H || k==F9 ||
         (v[61] && (k==LBRACKET || k==RBRACKET)))) {
         tell("KEEP OR DISCARD TRIAL FIRST");
         return 1;
@@ -215,6 +220,12 @@ static int key(int k) {
     case R: return change(NEW_RUN,v[26]);
     case G: return change(DEMO,3);
     case I: inspect=!inspect; break;
+    case H: {
+        if (playing) { tell("PAUSE TO HOLD A DECK"); break; }
+        uint32_t deck=yard_moving_support(yard);
+        if (!deck) { tell("NO HOLD AT THIS BOUNDARY"); break; }
+        return replacement(HOLDING,yard_hold(yard,v[0],deck));
+    }
     case RBRACKET:
     case LBRACKET:
         if (v[26]==(k==RBRACKET?8:0)) tell("GRACE RANGE 0-8");
@@ -320,8 +331,8 @@ static int dispatch(Event e) {
         if (e.type==KEYUP && (unsigned)e.key.scan<sizeof held) held[e.key.scan]=0;
         if (down && e.key.scan==ESC && !e.key.repeat) {
             if (!yard_cancel(yard)) return 0;
+            tell(building==HOLDING?"HOLD CANCELLED / RUN UNCHANGED":"CANCELLED / RUN UNCHANGED");
             building=0;
-            tell("CANCELLED / RUN UNCHANGED");
         }
         return 1;
     }
