@@ -235,6 +235,15 @@ priv fn drive_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem 
     trial.encode()
 }
 
+priv fn centimetres(text: str) -> i32 fails { Problem } {
+    let limit = std.i32.MAX.to_i64() / 360
+    let parsed: Option<i64> = try std.num.parse_i64(text)
+    if parsed is .Some(cm) && !text.starts_with("+") && cm >= -limit && cm <= limit {
+        return cm.to_i32() * 360
+    }
+    fail Problem { message: "expected whole centimetres from -$limit to $limit without a plus sign" }
+}
+
 priv fn edit_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     let ids = gantry.SceneIds.new()
     let r = load_scene(args[1], mut ids)?
@@ -246,7 +255,13 @@ priv fn edit_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem }
     let candidate = match args[3] {
         "hold" => r.hold(id, mut ids),
         "remove" => r.edit([gantry.Change.Remove(id)], mut ids),
-        _ => fail Problem { message: "expected hold or remove" }
+        "shift-cm" => {
+            let offset = controller3d.V3 {
+                x: centimetres(args[5])?, y: centimetres(args[6])?, z: centimetres(args[7])?
+            }
+            r.shift_deck(id, offset, mut ids)
+        },
+        _ => fail Problem { message: "expected hold, remove or shift-cm" }
     }
     let .Some(trial) = candidate else { fail Problem { message: "cannot apply scene edit or replay remaining edits" } }
     let .Some(data) = trial.encode() else { fail Problem { message: "cannot encode scene trial" } }
@@ -307,7 +322,13 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     }
     if args.len() == 4 && args[0] == "--drive" { return drive_file(args)? }
     if args.len() == 4 && args[0] == "--trace" { return trace_file(args)? }
-    if args.len() == 5 && args[0] == "--edit" { return edit_file(args)? }
+    if args[0] == "--edit" {
+        if args.len() >= 4 {
+            let count: u64 = if args[3] == "shift-cm" { 8 } else { 5 }
+            if args.len() == count { return edit_file(args)? }
+        }
+        fail Problem { message: "expected --edit FILE BOUNDARY hold|remove ID or --edit FILE BOUNDARY shift-cm ID DX DY DZ" }
+    }
     if args.len() == 2 && args[0] == "--observe" { return retain(args[1])? }
     if args.len() == 3 && (args[0] == "--compare-observations" || args[0] == "--explain-observations") {
         return historical(args[1], args[2], args[0] == "--explain-observations")?
@@ -335,7 +356,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(report) = inspect(mut r, boundary) else { fail Problem { message: "cannot restore boundary" } }
         return std.bytes.of_str(report)
     }
-    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --drive RECORDING BOUNDARY CONTROLS.bin | --move-jump FILE SOURCE TARGET | --edit FILE BOUNDARY hold|remove ID | --compare LEFT RIGHT | --observe FILE | --compare-observations GOBS FILE | --explain-observations GOBS FILE | --trace FILE FIRST LAST]" }
+    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --drive RECORDING BOUNDARY CONTROLS.bin | --move-jump FILE SOURCE TARGET | --edit FILE BOUNDARY hold|remove ID | --edit FILE BOUNDARY shift-cm ID DX DY DZ | --compare LEFT RIGHT | --observe FILE | --compare-observations GOBS FILE | --explain-observations GOBS FILE | --trace FILE FIRST LAST]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {

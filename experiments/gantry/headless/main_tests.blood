@@ -200,3 +200,41 @@ test "drive keeps scene edits only when the new run takes their input" {
         assert read_tape("/held")? == held
     }
 }
+
+test "shift-cm accepts only whole centimetres that fit in controller units" {
+    assert centimetres("5965232")? == 2147483520
+    assert centimetres("-5965232")? == -2147483520
+    assert centimetres("0")? == 0 && centimetres("-0")? == 0
+    for bad in ["", "-", "+1", "--1", "1.5", "1_0", "1,0", "1x", " 1", "1 ", "1\n",
+                "5965233", "-5965233", "9223372036854775807", "-9223372036854775808",
+                "9223372036854775808", "-9223372036854775809"] {
+        assert (try centimetres(bad)) is .Err(_)
+    }
+}
+
+test "shift-cm translates a deck on a trial and rejects incomplete or extra arguments" {
+    provide { std.sys.MemFs } {
+        let source = command(["--record", "3"])?
+        std.sys.Fs.write("/run", source)?
+        let data = command(["--edit", "/run", "12", "shift-cm", "2", "-3", "0", "5"])?
+        let ids = gantry.SceneIds.new()
+        let .Some(trial) = gantry.SceneRun.decode(data, mut ids) else { assert false }
+        assert trial.seek(13, mut ids)
+        let .Some(deck) = trial.tile(2) else { assert false }
+        let original = gantry.course(12)[1].body.bounds
+        assert original.shift(controller3d.V3 { x: -1080, z: 1800 }) == .Some(deck.body.bounds)
+        std.sys.Fs.write("/trial", data)?
+        let raised = command(["--edit", "/trial", "13", "shift-cm", "2", "0", "2", "0"])?
+        let .Some(next) = gantry.SceneRun.decode(raised, mut ids) else { assert false }
+        assert next.seek(14, mut ids)
+        let .Some(moved) = next.tile(2) else { assert false }
+        assert deck.body.bounds.shift(controller3d.V3 { y: 720 }) == .Some(moved.body.bounds)
+        assert (try command(["--edit", "/run", "12", "shift-cm", "2", "0", "0", "0"])) is .Err(_)
+        assert (try command(["--edit", "/run", "12", "shift-cm", "2", "1", "0", "+1"])) is .Err(_)
+        assert (try command(["--edit", "/run", "12", "shift-cm", "2"])) is .Err(_)
+        assert (try command(["--edit", "/run", "12", "shift-cm", "2", "1", "0"])) is .Err(_)
+        assert (try command(["--edit", "/run", "12", "shift-cm", "2", "1", "0", "0", "0"])) is .Err(_)
+        assert (try command(["--edit", "/run", "12", "hold", "1", "1", "0", "0"])) is .Err(_)
+        assert read_tape("/run")? == source
+    }
+}
