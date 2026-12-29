@@ -1,12 +1,7 @@
 namespace scaffold
 
-priv fn usage() -> str {
-    r#"Usage: framewake new DEST [--template firefly|windpost|minimal|skyhook]
-       framewake assets PROFILE COMMAND
-Create an offline Blood project in a new directory. The default is firefly.
-Choose an unused name under an existing, trusted directory.
-Run framewake assets --help for Windpost, Tidewatch and experimental GLB packs.
-"#
+priv fn template_2d(template: str) -> bool {
+    template == "firefly" || template == "windpost" || template == "minimal"
 }
 
 priv fn write_new(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -20,6 +15,32 @@ priv fn write_new(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoE
 
 priv fn help(arg: str) -> bool {
     arg == "--help" || arg == "-h" || arg == "help"
+}
+
+priv fn create_2d(template: str, dest: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    if template == "windpost" {
+        populate_windpost(dest)?
+        r#"Created a Windpost project. Check the route in the new directory.
+  blood run post.main --release
+Play on Linux x86-64 with SDL2.
+  blood run postplay.main --release
+See README.md for the offline browser workshop.
+"#
+    } else if template == "minimal" {
+        populate_minimal(dest)?
+        r#"Created a Mote project. Run the demo from the new directory.
+  blood run demo.main --release
+Play on Linux x86-64 with SDL2.
+  blood run moteplay.main --release
+See README.md to move a lamp, test the route and share a browser game.
+"#
+    } else {
+        populate_firefly(dest)?
+        r#"Created a Framewake project. Run these commands from the new directory.
+  blood run headless.main --release
+  blood run play.main --release
+"#
+    }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
@@ -45,8 +66,7 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let template = if args.len() == 2 { "firefly" }
         else if args.len() == 4 && (args[2].to_str() ?? "") == "--template" { args[3].to_str() ?? "" }
         else { "" }
-    if command != "new" || (template != "firefly" && template != "windpost" &&
-        template != "minimal" && template != "skyhook") {
+    if command != "new" || !supports(template) {
         std.sys.Stdio.eprintln(usage())
         return 1
     }
@@ -63,40 +83,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         std.sys.Stdio.eprintln("framewake: cannot create $dest. Choose an unused name under a writable directory.")
         return 1
     }
-    let result = if template == "windpost" { try populate_windpost(dest) }
-        else if template == "minimal" { try populate_minimal(dest) }
-        else if template == "skyhook" { try populate_skyhook(dest) }
-        else { try populate_firefly(dest) }
-    if result is .Err(err) {
-        std.sys.Stdio.eprintln("framewake: failed to write ${err.path}. Inspect the incomplete project in $dest before retrying.")
-        return 1
-    }
-    let message = if template == "windpost" {
-        r#"Created a Windpost project. Check the route in the new directory.
-  blood run post.main --release
-Play on Linux x86-64 with SDL2.
-  blood run postplay.main --release
-See README.md for the offline browser workshop.
-"#
-    } else if template == "minimal" {
-        r#"Created a Mote project. Run the demo from the new directory.
-  blood run demo.main --release
-Play on Linux x86-64 with SDL2.
-  blood run moteplay.main --release
-See README.md to move a lamp, test the route and share a browser game.
-"#
-    } else if template == "skyhook" {
-        r#"Created a Skyhook project. Run the 3D jump from the new directory.
-  blood run skyhookcli.main --release
-Move the lift five centimetres and repeat the same controls.
-  blood run skyhookcli.main --release -- --shift-lift 261 5 266
-See README.md to change the level in Blood.
-"#
-    } else {
-        r#"Created a Framewake project. Run these commands from the new directory.
-  blood run headless.main --release
-  blood run play.main --release
-"#
+    let message = try { create(template, dest)? } catch {
+        std.sys.IoError { path, .. } => {
+            std.sys.Stdio.eprintln("framewake: failed to write $path. Inspect the incomplete project in $dest before retrying.")
+            return 1
+        }
     }
     if (try std.sys.Stdio.write_out(message)) is .Err(_) {
         std.sys.Stdio.eprintln("framewake: created $dest but could not print the next steps. Read README.md inside the new directory.")

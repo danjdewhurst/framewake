@@ -1,6 +1,6 @@
 namespace scaffoldbuild
 
-priv const USAGE: str = "Usage: scaffoldbuild [--verify] OUTPUT | --source"
+priv const USAGE: str = "Usage: scaffoldbuild [--2d] [--verify] OUTPUT | [--2d] --source"
 
 priv struct Compiler { paths: Vec<str>, env: Vec<str>, cwd: str }
 
@@ -64,7 +64,7 @@ priv fn invoke(base: Compiler, args: [str])
     fail Problem { message: "cannot launch blood from PATH" }
 }
 
-priv fn build(output: str, verify: bool)
+priv fn build(output: str, verify: bool, two_d: bool)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     let flavor = std.path.host_flavor()
     let leaf = std.path.file_name_in(flavor, output) ?? ""
@@ -72,7 +72,7 @@ priv fn build(output: str, verify: bool)
         output.ends_with("/") || (flavor == .Windows && output.ends_with("\\")) {
         fail Problem { message: USAGE }
     }
-    let source = generate()?
+    let source = generate(two_d)?
     let tests = if verify { read_source("scaffold/main_tests.blood")? } else { "" }
 
     // A private sibling keeps the cache outside the generated workspace and
@@ -93,7 +93,7 @@ priv fn build(output: str, verify: bool)
     let workspace = "$stage/workspace"
     let package = "$workspace/cli"
     std.sys.Fs.create_dir_mode(workspace, 448u32)?
-    stage_commands(workspace)?
+    stage_commands(workspace, two_d)?
     std.sys.Fs.write("$package/main.blood", std.bytes.of_str(source))?
     let cmd = compiler(stage, workspace)?
     if verify {
@@ -109,14 +109,16 @@ priv fn build(output: str, verify: bool)
     std.sys.Fs.rename(binary, target)?
 }
 
-priv fn run(args: [str])
+priv fn run(raw: [str])
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let two_d = raw.len() > 0 && raw[0] == "--2d"
+    let args = if two_d { raw[1..] } else { raw }
     if args.len() == 1 {
-        if args[0] == "--source" { std.sys.Stdio.write_out(generate()?)?; return }
+        if args[0] == "--source" { std.sys.Stdio.write_out(generate(two_d)?)?; return }
         if args[0] == "--help" || args[0] == "-h" { std.sys.Stdio.write_out("$USAGE\n")?; return }
-        build(args[0], false)?
-    } else if args.len() == 2 && args[0] == "--verify" { build(args[1], true)? }
-    else if args.len() == 2 && args[1] == "--verify" { build(args[0], true)? }
+        build(args[0], false, two_d)?
+    } else if args.len() == 2 && args[0] == "--verify" { build(args[1], true, two_d)? }
+    else if args.len() == 2 && args[1] == "--verify" { build(args[0], true, two_d)? }
     else { fail Problem { message: USAGE } }
 }
 

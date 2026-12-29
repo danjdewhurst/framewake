@@ -11,23 +11,18 @@ priv const ASSETS_HELP: str = r#"Usage: framewake assets PROFILE COMMAND
 
 Use windpost IDs jump, stamp, fall, delivery or tile. Tidewatch IDs are 0 to 5.
 Redirect binary output to a new file. Never redirect over an input file.
-
-Experimental GLB profile
-  glb check SOURCE.glb                   Validate and print a JSON report
-  glb pack SOURCE.glb                    Write the FWA1 bytes to stdout
-  glb build SOURCE.glb OUTPUT.pack       Publish a pack and print its report
 "#
 
 priv fn asset_usage(help: bool) -> u8 needs { std.sys.Stdio } {
-    if !help { std.sys.Stdio.eprintln(ASSETS_HELP); return 1 }
-    if (try std.sys.Stdio.write_out(ASSETS_HELP)) is .Err(_) { return 2 }
+    let message = "$ASSETS_HELP$EXTRA_ASSET_HELP"
+    if !help { std.sys.Stdio.eprintln(message); return 1 }
+    if (try std.sys.Stdio.write_out(message)) is .Err(_) { return 2 }
     0
 }
 
-priv fn assets_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+priv fn assets_2d(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     if args.len() == 0 { return asset_usage(false) }
     let profile = args[0]
-    if profile == "glb" { return glb.cli(args[1..]) }
     if profile != "windpost" && profile != "tidewatch" {
         return asset_usage(args.len() == 1 && help(profile))
     }

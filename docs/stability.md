@@ -103,6 +103,9 @@ other threads and driver work separately when measured.
   [game generator tests](../scaffold/test.py) cover parts of the contract.
   The [engine benchmark](../bench/main.blood) measures movement. It excludes
   the window, frame presentation and audio.
-- The current scaffold and release scripts include Skyhook. A 2D-only
-  build and verification path is still needed. The benchmark mode, physical
-  frame results and independent game reports are also outstanding.
+- **G7, partial.** The [2D generator](../scaffold/README.md) builds with
+  `--2d --verify`. Run `python3 -IB scaffold/test.py --2d` to check the three
+  project templates, both asset commands and refusal of experimental
+  requests. The download build and verifier still include Skyhook.
+- The benchmark mode, physical frame results and independent game reports
+  are still outstanding.
