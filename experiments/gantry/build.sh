@@ -150,6 +150,7 @@ if [[ $mode == --check ]]; then
     run "$bin/yardcli" --edit "$bin/win.gtry" 0 remove 2 > "$bin/missing.gscn"
     run "$bin/yardcli" --edit "$bin/win.gtry" 0 remove 16 > "$bin/empty-cell.gscn"
     run python3 -B bench/observed_cli.py "$bin"
+    run python3 -B bench/drive.py "$bin/yardcli"
     run "$bin/gantry" --test-scene --open "$bin/held.gscn" --save "$bin/linux.gscn"
     cmp "$bin/linux.gscn" "$bin/delivered.gscn"
     run "$bin/gantry" --test --save "$bin/linux.gtry" --open "$bin/fall.gtry"

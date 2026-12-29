@@ -7,6 +7,9 @@ from struct import pack, unpack_from
 from tempfile import TemporaryDirectory
 from zlib import crc32
 
+if not __debug__:
+    raise SystemExit("Verification requires assertions.")
+
 
 def seal(body):
     return body + pack("<I", crc32(body))
@@ -117,7 +120,9 @@ def check(cli, tmp):
         empty = drive(win, 0, b"", recording(win, b""))
         drive(empty, 0, bytes(range(64)), recording(win, bytes(range(64))))
         idle = drive(empty, 0, b"\0", recording(win, b"\0"))
-        drive(idle, 1, bytes(35999), recording(win, bytes(36000)))
+        full = drive(idle, 1, bytes(35999), recording(win, bytes(36000)))
+        drive(full, 35999, b"\0", full)
+        drive(full, 36000, b"", None)
         drive(idle, 1, bytes(36000), None)
         drive(empty, 0, bytes(36001), None)
 
@@ -131,3 +136,4 @@ def check(cli, tmp):
 if __name__ == "__main__":
     with TemporaryDirectory() as directory:
         check(Path(sys.argv[1]).resolve(), Path(directory))
+    print("Verified manual branches, edit boundaries and rejected inputs in GTRY and GSCN.")

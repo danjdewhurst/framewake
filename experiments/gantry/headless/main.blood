@@ -208,7 +208,7 @@ priv fn comparison(result: gantry.SceneComparison) -> str {
 
 priv fn drive_file(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     let bytes = read_tape(args[1])?
-    let at = number(args[2], gantry.LIMIT)?
+    let at = number(args[2], gantry.LIMIT-1)?
     let remaining = gantry.LIMIT - at
     let .Ok(controls) = try std.sys.Fs.read_regular_bounded(args[3], remaining)
         else { fail Problem { message: "expected a regular file of at most $remaining control bytes" } }

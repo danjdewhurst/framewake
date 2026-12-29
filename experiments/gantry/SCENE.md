@@ -58,6 +58,29 @@ The [private exchange test](bench/README.md#edited-scene-exchange) checks
 the current Linux and WebAssembly builds. Try the
 [stopped lift](README.md#inspect-a-stopped-lift) in either player.
 
+## Drive a branch
+
+Seek to a playable boundary below 36,000. Call `run.branch(mut ids)`
+to copy the reached inputs, checkpoints, births and incoming trace.
+The source keeps its recording, cursor and handles. The branch uses
+fresh handles. It reserves later checkpoints before the first input.
+
+Call `branch.record(bits, mut ids)` at the end of the branch. A successful
+call advances one tick. The next scheduled edits still run before their
+input, even when that input is the first one you supply. New spawns get
+independent births. A rejected edit or step leaves the previous boundary
+and recording intact. Try another input or discard the branch. Seeking
+back for inspection pauses recording until you return to the end.
+
+The branch can outlive the original fall. It can also end before a
+scheduled edit. `branch.encode()` writes the full driven path at any
+cursor. It omits future edits and unused inputs. Opening those bytes
+cannot restore omitted events. Keep the original for another attempt.
+
+The [terminal example](headless/README.md#drive-from-a-boundary)
+drives a held lift through its first stationary step. With no new input
+it saves the prefix just before the lift stops.
+
 ## Prepare a replacement over several updates
 
 For an interactive host, keep the current run and its selection while
