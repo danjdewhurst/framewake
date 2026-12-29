@@ -27,8 +27,8 @@ it and renames it into place. Both print the same JSON for the same
 input. Compare the SHA-256 values and byte counts to confirm which
 source and pack you have. A successful build replaces an existing
 regular file. Keep the old pack separately to undo a change. The output
-directory must exist. The command rejects source aliases and symbolic
-link destinations. Invalid data or a failed write or rename leaves the
+directory must exist. The command rejects source aliases, directory-style
+file names and symbolic link destinations. Invalid data or a failed write or rename leaves the
 previous pack intact. Use a private directory with one writer.
 
 The lighthouse has 18 nodes, 17 draws, 11 distinct visual meshes and
@@ -82,7 +82,9 @@ Use linked duplicates for repeated visuals. For textured surfaces see the
 
 ## Reproduce the tests
 
-Use the same private `D` or create a fresh one. The full Linux checks need
+Use a private `D` outside the source tree, as above. Blood rejects
+symbolic links such as a virtual environment's `lib64` inside a package.
+The full Linux checks need
 Blood 0.0.25, wasm-ld, Python 3.11+, Bash, coreutils, uv and Chrome.
 The first setup downloads the Python interpreter and hashed test wheels
 for CPython 3.13 on Linux x86-64. The tests use installed Chrome in a
@@ -256,7 +258,7 @@ their exact pixels. [Before](lighting-before.png) · [After](lighting-after.png)
 
 ### Offline import cost
 
-On 29 December 2026, the same Linux x86-64 VM and Python 3.14.4
+On 29 December 2026, a shared Ryzen 7 3800X Linux x86-64 VM and Python 3.14.4
 compared the converter before and after this change. One process
 alternated versions on one logical CPU. The table shows median ms per
 call over 12 batches of 20 after two warmup batches. Inputs were the
@@ -264,15 +266,27 @@ same 5.2.6 GLBs. The old converter required a texture.
 
 | Operation | Parcel before | Parcel now | Lighthouse now |
 | --- | ---: | ---: | ---: |
-| Convert resident GLB and compare pack bytes | 1.710 | 1.715 | 3.654 |
-| Read, convert, hash and compare the report | — | 2.385 | 3.966 |
-| Build from file through rename | 2.275 | 2.180 | 4.086 |
+| Convert resident GLB and compare pack bytes | 2.074 | 2.049 | 4.104 |
+| Read, convert, hash and compare the report | — | 1.851 | 3.865 |
+| Build from file through rename | 2.262 | 2.313 | 4.105 |
 
 The build includes temporary file creation. It excludes process startup,
 JSON printing and physical disk flush. Each batch produced the reference
-pack. The host was shared. Parcel build batches ranged from 2.06 to
-8.05 ms before and 1.90 to 4.67 ms after. Small timing differences are
-inconclusive. None of this conversion runs during a tick.
+pack. The host was shared. Parcel build batches ranged from 1.80 to
+2.96 ms before and 2.07 to 4.63 ms after. The slowest lighthouse conversion
+batch averaged 35.55 ms per call. Treat small differences as inconclusive. None of this conversion runs during a tick.
+
+To time each operation on this build with the standard nine batches,
+run the following after the full test. For a baseline, put this harness
+in a scratch copy of the package at `cfccdbd` and use the same `$D/out`.
+That version supports only the `original` conversion and build rows.
+
+```sh
+for mode in convert check build; do
+    python3 bench.py "$D/out" "$mode" original
+    python3 bench.py "$D/out" "$mode" beacon
+done
+```
 
 In the separate release run of [bench.py](bench.py), validating and
 replacing a resident lighthouse pack took 3.64 and 7.28 µs respectively.

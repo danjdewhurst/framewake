@@ -130,12 +130,15 @@ with sync_playwright() as playwright:
         words(beaconLive,size).fill(0)
         accept(beaconLive,beacon)
         check(api.asset_view(beaconLive,beacon[1],image,count,depth,count), "beacon view")
+        const pixels = new Uint8ClampedArray(api.memory.buffer,image,count*4)
+        context.putImageData(new ImageData(pixels,640,448),0,0)
         return [baseline,revised,approved,run(beaconLive)]
     }""", {"encoded": encoded, "size": WORDS})
     assert read_rgba(page, canvas=False) == beacon_image, "beacon"
+    assert read_rgba(page, canvas=True) == beacon_image, "beacon canvas"
     for name, wasm, reference in zip(("original","visual","trial","beacon"), actual, native, strict=True):
         for tick, (got, want) in enumerate(zip(wasm, reference, strict=True), 1):
             assert got == want, (name, tick, got, want)
     assert not errors and requests == [url], (errors, requests)
     browser.close()
-print("Four offline canvas readbacks, the beacon framebuffer and all 600 ticks of each run match native")
+print("Five offline canvas readbacks, the beacon framebuffer and all 600 ticks of each run match native")
