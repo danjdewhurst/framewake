@@ -72,11 +72,19 @@ priv fn agrees(s: Session, r: Flight, live: bool, trial: bool) -> bool {
 // separately, from the terminal tick back to the origin.
 priv fn playback(mut ids: Runs, mut r: Flight, reverse: bool, shift_x: i32, mut out: [u32]) -> u32 {
     let live = !reverse && shift_x == 0
-    let prepared = if live { Session.live(r.grace) } else { Session.new(r.controls(), r.grace) }
+    // Test both ways to reach the grace-four run. Play it directly on
+    // the forward pass and retry the failed jump on the reverse pass.
+    let retry = reverse && shift_x == 0 && r.grace == 4
+    let trial = retry || shift_x != 0
+    let start = if retry { 3 } else { r.grace }
+    let prepared = if live { Session.live(start) } else { Session.new(r.controls(), start) }
     let .Some(s) = prepared else { return 0 }
+    let first = s.revision()
+    if retry && !s.seek(first, 266) { return 0 }
+    let .Some(held) = s.moment() else { return 0 }
+    if retry && !s.retry(held.revision, r.grace) { return 0 }
     if shift_x != 0 {
-        let rev = s.revision()
-        if !s.shift_lift(rev, 261, controller3d.V3 { x: shift_x }) { return 0 }
+        if !s.shift_lift(held.revision, 261, controller3d.V3 { x: shift_x }) { return 0 }
     }
     let end = r.end()
     for i in 0u64..end+1 {
@@ -90,14 +98,16 @@ priv fn playback(mut ids: Runs, mut r: Flight, reverse: bool, shift_x: i32, mut 
                 if !s.play(rev, r.controls()[t-1]) { return 0 }
             } else if !s.advance(rev) { return 0 }
         }
-        if r.current().tick() != t || !agrees(s,r,live,shift_x != 0) ||
+        if r.current().tick() != t || !agrees(s,r,live,trial) ||
            !observe(r.current(), mut out[t*WORDS..(t+1)*WORDS]) { return 0 }
     }
-    if shift_x != 0 {
+    if trial {
         let rev = s.revision()
         if !s.discard(rev) { return 0 }
         let .Some(back) = s.moment() else { return 0 }
-        if back.trial || back.boundary != 0 || back.incoming is .Some { return 0 }
+        if back.revision <= rev { return 0 }
+        held.revision = back.revision
+        if back != held { return 0 }
     }
     (end+1).to_u32()
 }
