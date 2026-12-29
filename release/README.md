@@ -78,6 +78,40 @@ blood build demo.main --release -o demo
 ./demo --record > far-lantern.mote
 ```
 
+## Test a 2D file upgrade
+
+Use a local copy of the Linux x86-64 archive from
+[Framewake 0.38.0](https://github.com/danjdewhurst/framewake/releases/tag/v0.38.0).
+Keep it separate from the candidate. On Linux x86-64 use Bash, GNU coreutils,
+tar, gzip, cmp, Blood 0.0.25 and Clang. Set `TMPDIR` to an executable
+filesystem. The test works offline without SDL, a display or a Git checkout.
+
+```sh
+bash release/test_compat.sh ../0.38.0/framewake-linux-x86_64.tar.gz
+```
+
+The [test](test_compat.sh) checks the pinned SHA-256 before extracting
+and running the old generator. It compiles [one small game consumer](compat/main.blood)
+against the five packages shipped in the generated Windpost project and
+against the current sources. Each build has its own workspace and cache.
+
+- Read a [timeline](compat/timeline.blood) with a recycled entity slot,
+  scheduled motion and a partly consumed clock. Check the remaining steps.
+- Compare two [maps and jumps](compat/jump.blood). A solid ceiling blocks
+  the jump. A ledge lets the rider rise through it and catches the descent.
+  Check canonical bytes, positions and flags. Distinguish a changed
+  intermediate pose from a malformed recording.
+- Load `fall.fwmr`, `dusk.wpap` and `default.twap` from the archive.
+  Check the atlas pixels and all decoded effect samples against the file.
+- Require both versions to reject a one-byte truncation of each file.
+  Check the reader result directly. The FWMR reader must report invalid data even
+  if a valid recording could have diverged from a stored pose.
+  The two builds must write identical files for the five engine cases.
+
+The [1.0 gates](../docs/stability.md) also require migrations of edited
+projects and game-specific documents. These file tests cover a subset
+of the public API. They do not open a physical device.
+
 ## Verify the package
 
 Use Bash, GNU coreutils, sed, diffutils and SDL2 2.0.18 or newer in the

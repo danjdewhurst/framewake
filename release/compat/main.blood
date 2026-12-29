@@ -1,0 +1,107 @@
+namespace oldgame
+
+// This consumer is compiled unchanged against the engine from the public
+// 0.38 Linux kit and the engine under test. It has no package-private access.
+priv fn produce(name: str) -> Option<Vec<u8>> {
+    match name {
+        "timeline" => timeline_bytes(),
+        "solid" => map_bytes(false),
+        "ledge" => map_bytes(true),
+        "ceiling" => jump_bytes(false),
+        "landing" => jump_bytes(true),
+        _ => .None
+    }
+}
+
+priv fn shipped_fall(data: [u8]) -> bool {
+    let .Verified { recording } = framewake.MovementRecording.verify(data) else { return false }
+    let poses = recording.run().poses()
+    poses.len == 21 && poses[20].at == framewake.Vec2 { x: 48, y: 55 } &&
+    !poses[20].control.motion.grounded && recording.serialize().view_of() == data
+}
+
+priv fn profile(windpost: bool) -> Option<assets.Format> {
+    if windpost { assets.Format.with_limit(b"WPAP", 240, 24, 5, 24960) }
+    else { assets.Format.new(b"TWAP", 96, 96, 6) }
+}
+
+priv fn media(data: [u8], windpost: bool) -> bool {
+    let .Some(format) = profile(windpost) else { return false }
+    let .Some(pack) = assets.Pack.decode(format, data) else { return false }
+    if pack.encode().view_of() != data { return false }
+
+    let .Some(png) = pack.png() else { return false }
+    let .Some(image) = draw.decode_png(png, 96*96) else { return false }
+    if image.width != (if windpost { 240 } else { 96 }) ||
+       image.height != (if windpost { 24 } else { 96 }) ||
+       image.pixels.view_of() != pack.atlas() { return false }
+    let clips = pack.clips()
+    // Read v1 independently. A matching encoder/decoder bug must not
+    // silently exchange channels or reorder the game's effect samples.
+    if clips.len != (if windpost { 5 } else { 6 }) { return false }
+    let at = 16+4*clips.len
+    for pixel in image.pixels {
+        if pixel != std.bytes.load_u32_le(data, at) { return false }
+        at += 4
+    }
+    for i in 0u64..clips.len {
+        let .Some(wav) = pack.wav(i.to_u32()) else { return false }
+        let .Some(pcm) = sound.decode_wav(wav, 24960) else { return false }
+        if pcm != clips[i] || pcm.len() != std.bytes.load_u32_le(data, 16+4*i).to_u64() { return false }
+        for sample in pcm {
+            if sample.to_u16() != std.bytes.load_u16_le(data, at) { return false }
+            at += 2
+        }
+    }
+    if at+4 != data.len { return false }
+    // A host can schedule a cue before opening the physical device.
+    let track = desktop.Track.new(clips, 4)
+    track.advance(1)
+    !desktop.playback_done(749, false) && desktop.playback_done(750, false)
+}
+
+priv fn accepts(name: str, data: [u8]) -> bool {
+    match name {
+        "timeline" => check_timeline(data),
+        "solid" => check_map(data, false),
+        "ledge" => check_map(data, true),
+        "ceiling" => check_jump(data, false),
+        "landing" => check_jump(data, true),
+        "fall" => shipped_fall(data),
+        "windpost" => media(data, true),
+        "tidewatch" => media(data, false),
+        _ => false
+    }
+}
+
+// Check the public decoder itself. A round-trip mismatch can also mean
+// that a reader silently repaired data or confused corruption with drift.
+priv fn rejected(name: str, short: [u8]) -> bool {
+    match name {
+        "timeline" => framewake.Timeline.deserialize(short, timeline_limits()) is .None,
+        "solid" | "ledge" => framewake.TileMap.deserialize(short) is .None,
+        "ceiling" | "landing" | "fall" => framewake.MovementRecording.verify(short) is .Invalid,
+        "windpost" | "tidewatch" => {
+            let .Some(format) = profile(name == "windpost") else { return false }
+            assets.Pack.decode(format, short) is .None
+        },
+        _ => false
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 1 {
+        let .Some(data) = produce(args[0]) else { return 2 }
+        if (try std.sys.Stdio.write_out(data)) is .Err(_) { return 2 }
+        return 0
+    }
+    if args.len() != 2 { return 2 }
+    let .Ok(data) = try std.sys.Fs.read_regular_bounded(args[1], 1048576) else { return 2 }
+    if data.len() == 0 || !accepts(args[0], data) { return 1 }
+    if !rejected(args[0], data.view_of()[..data.len()-1]) {
+        std.sys.Stdio.eprintln("reader did not reject truncated ${args[0]}")
+        return 1
+    }
+    0
+}

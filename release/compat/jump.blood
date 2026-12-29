@@ -1,0 +1,108 @@
+namespace oldgame
+
+priv fn point(x: i32, y: i32) -> framewake.Vec2 { framewake.Vec2 { x, y } }
+
+priv fn terrain(ledge: bool) -> Option<framewake.TileMap> {
+    let map = framewake.TileMap.new(1, 3, point(4, 2), point(-2, 0), 258)?
+    if !map.set(point(0, 0), framewake.Tile { frame: 258, solid: !ledge, ledge }) ||
+       !map.set(point(0, 1), framewake.Tile { frame: 1 }) ||
+       !map.set(point(0, 2), framewake.Tile { solid: true }) { return .None }
+    .Some(move map)
+}
+
+fn map_bytes(ledge: bool) -> Option<Vec<u8>> {
+    let map = terrain(ledge)?
+    .Some(map.serialize())
+}
+
+priv fn expected_map(ledge: bool) -> Vec<u8> {
+    let version: u8 = if ledge { 2 } else { 1 }
+    [
+        70, 87, 84, 77, version, 0, 0, 0, 1, 0, 0, 0, 3, 0, 0, 0,
+        4, 0, 0, 0, 2, 0, 0, 0, 254, 255, 255, 255, 0, 0, 0, 0,
+        2, 1, 0, 0, 2, 1, version, 1, 0, 0, 0, 0, 1
+    ]
+}
+
+priv fn matches_map(map: framewake.TileMap, ledge: bool) -> bool {
+    map.columns() == 1 && map.rows() == 3 && map.frames() == 258 &&
+    map.cell() == point(4, 2) && map.origin() == point(-2, 0) &&
+    map.get(point(0, 0)) == .Some(framewake.Tile { frame: 258, solid: !ledge, ledge }) &&
+    map.get(point(0, 1)) == .Some(framewake.Tile { frame: 1 }) &&
+    map.get(point(0, 2)) == .Some(framewake.Tile { solid: true }) &&
+    map.serialize() == expected_map(ledge)
+}
+
+fn check_map(data: [u8], ledge: bool) -> bool {
+    let .Some(map) = framewake.TileMap.deserialize(data) else { return false }
+    data == expected_map(ledge).view_of() && matches_map(map, ledge)
+}
+
+fn jump_bytes(ledge: bool) -> Option<Vec<u8>> {
+    let map = terrain(ledge)?
+    let rules = framewake.Movement { speed: 1, gravity: 5, jump_speed: 5 }
+    let press = framewake.Buttons { right: true, jump: true }
+    let idle = framewake.Buttons {}
+    let jump = framewake.MovementRecording.record(map, point(-1, 3), point(1, 1),
+                                                  rules, [press, idle, idle])?
+    .Some(jump.serialize())
+}
+
+// FWMR v1 boundaries. The body moves right on the first tick only.
+priv fn pose(mut out: Vec<u8>, x: i32, y: i32, dx: i32, dy: i32, flags: u8) {
+    for word in [x, y, dx, dy, 0, 0] { out.push_u32_le(word.to_u32()) }
+    out.push(flags)
+}
+
+priv fn expected_jump(ledge: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.append_copy(b"FWMR")
+    for word in [1i32, 45, 3, -1, 3, 1, 1, 1, 5, 5, 0, 0] { out.push_u32_le(word.to_u32()) }
+    out.append_copy(expected_map(ledge))
+    out.append_copy([6u8, 0, 0])
+    pose(mut out, -1, 3, 0, 0, 1)
+    if ledge {
+        pose(mut out, 0, -2, 1, -5, 8)
+        pose(mut out, 0, -2, 0, 0, 0)
+        pose(mut out, 0, -1, 0, 1, 1)
+    } else {
+        pose(mut out, 0, 2, 1, -1, 10)
+        pose(mut out, 0, 3, 0, 1, 1)
+        pose(mut out, 0, 3, 0, 0, 1)
+    }
+    move out
+}
+
+fn check_jump(data: [u8], ledge: bool) -> bool {
+    let .Verified { recording } = framewake.MovementRecording.verify(data) else { return false }
+    let run = recording.run()
+    let poses = run.poses()
+    let apex = if ledge { -2 } else { 2 }
+    let landing = if ledge { -1 } else { 3 }
+    data == expected_jump(ledge).view_of() && recording.serialize().view_of() == data &&
+    matches_map(recording.map(), ledge) && recording.size() == point(1, 1) &&
+    recording.rules() == framewake.Movement { speed: 1, gravity: 5, jump_speed: 5 } &&
+    run.inputs().len == 3 && run.inputs()[0] == framewake.Buttons { right: true, jump: true } &&
+    run.traces().len == 3 && run.traces()[0].jump == .Press &&
+    run.traces()[0].requested == point(1, -5) &&
+    poses.len == 4 && poses[0].at == point(-1, 3) && poses[0].control.motion.grounded &&
+    poses[1].at == point(0, apex) && poses[1].control.motion.ceiling == !ledge &&
+    poses[2].control.motion.grounded == !ledge &&
+    poses[3].at == point(0, landing) && poses[3].control.motion.grounded
+}
+
+test "a solid ceiling clips the jump while a ledge catches the descent" {
+    for ledge in [false, true] {
+        let .Some(map) = map_bytes(ledge) else { assert false; return }
+        let .Some(jump) = jump_bytes(ledge) else { assert false; return }
+        assert check_map(map, ledge) && check_jump(jump, ledge)
+        map[4] = 3
+        assert framewake.TileMap.deserialize(map) is .None
+        jump[125] = 1 // First post-input X differs, but the final pose still matches.
+        let .Diverged { boundary, field } = framewake.MovementRecording.verify(jump)
+            else { assert false; return }
+        assert boundary == 1 && field == .PositionX
+        jump[199] = 128
+        assert framewake.MovementRecording.verify(jump) is .Invalid
+    }
+}

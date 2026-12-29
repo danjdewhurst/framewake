@@ -1,0 +1,73 @@
+namespace oldgame
+
+@derive(Copy)
+priv struct Riders { stale: framewake.Entity, rider: framewake.Entity }
+
+priv fn riders(mut world: framewake.World) -> Option<Riders> {
+    let .Some(stale) = world.spawn(framewake.Vec2 {}, .None) else { return .None }
+    let .Some(spare) = world.spawn(framewake.Vec2 {}, .None) else { return .None }
+    if !world.despawn(stale) { return .None }
+    let .Some(rider) = world.spawn(framewake.Vec2 { x: 10, y: -2 }, .None) else { return .None }
+    if !world.despawn(spare) { return .None }
+    .Some(Riders { stale, rider })
+}
+
+fn timeline_bytes() -> Option<Vec<u8>> {
+    let world = framewake.World.new(2)
+    let .Some(ids) = riders(mut world) else { return .None }
+    let t = framewake.Timeline.start(move world, 3)
+    let entity = ids.rider
+    if !t.record(framewake.Change { tick: 0, entity, velocity: .Some(framewake.Vec2 { x: -3, y: 2 }) }) ||
+       !t.record(framewake.Change { tick: 2, entity, velocity: .None }) ||
+       !t.record(framewake.Change { tick: 3, entity, velocity: .Some(framewake.Vec2 { x: 1, y: -4 }) }) {
+        return .None
+    }
+    // 75 ms at 60 Hz leaves two whole ticks and half a tick pending.
+    if t.advance(75_000_000, 2) != 2 { return .None }
+    .Some(t.serialize())
+}
+
+fn timeline_limits() -> framewake.ArchiveLimits {
+    // The v1 header, two issued slots and three changes occupy 80 + 2*25 + 3*33 bytes.
+    framewake.ArchiveLimits {
+        bytes: 229, world_capacity: 2, input_capacity: 3, replay_ticks: 2, entity_steps: 2
+    }
+}
+
+fn check_timeline(data: [u8]) -> bool {
+    if data.len != timeline_limits().bytes || data[..4] != b"FWTL" || std.bytes.load_u32_le(data, 4) != 1 { return false }
+    let .Some(t) = framewake.Timeline.deserialize(data, timeline_limits()) else { return false }
+    let world = framewake.World.new(2)
+    let .Some(ids) = riders(mut world) else { return false }
+    let rider = ids.rider
+    if t.serialize().view_of() != data || !t.world().same_allocation(world) ||
+       t.world().position(ids.stale) is .Some || t.world().ticks() != 2 ||
+       t.world().position(rider) != .Some(framewake.Vec2 { x: 4, y: 2 }) ||
+       t.world().velocity(rider) != .Some(framewake.Vec2 { x: -3, y: 2 }) { return false }
+
+    if t.advance(0, 1) != 1 || t.world().velocity(rider) is .Some ||
+       t.world().position(rider) != .Some(framewake.Vec2 { x: 4, y: 2 }) { return false }
+    if t.advance(0, 2) != 1 || t.world().position(rider) != .Some(framewake.Vec2 { x: 5, y: -2 }) {
+        return false
+    }
+    t.advance(8_333_333, 1) == 0 && t.advance(1, 1) == 1 && t.world().ticks() == 5 &&
+        t.world().position(rider) == .Some(framewake.Vec2 { x: 6, y: -6 }) &&
+        t.world().same_allocation(world)
+}
+
+test "FWTL v1 resumes a recycled rider and rejects invalid or over-budget archives" {
+    let .Some(data) = timeline_bytes() else { assert false; return }
+    assert check_timeline(data)
+    let limits = timeline_limits()
+    let no_fraction = data.clone()
+    no_fraction.put_u64_le(72, 0)
+    assert !check_timeline(no_fraction)
+    assert framewake.Timeline.deserialize(data, framewake.ArchiveLimits { replay_ticks: 1, ..limits }) is .None
+    assert framewake.Timeline.deserialize(data.view_of()[..data.len()-1], limits) is .None
+    data[4] = 2
+    assert framewake.Timeline.deserialize(data, limits) is .None
+    data[4] = 1
+    // First change follows the 80-byte header and two 25-byte slots.
+    data.put_u64_le(80 + 2 * 25 + 16, 1)
+    assert framewake.Timeline.deserialize(data, limits) is .None
+}
