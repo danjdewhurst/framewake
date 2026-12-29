@@ -17,7 +17,7 @@ blood run author -- recipe clock
 blood run author -- --json search Replay
 ```
 
-Search matches names, signatures, source comments and examples. It ignores
+Search matches names, signatures, compiler comment summaries and examples. It ignores
 ASCII case and lists exact symbol names first. Omit the query to list
 everything. Use `show` with an exact, qualified name. For the full declaration,
 run `blood show framewake.Clock`.

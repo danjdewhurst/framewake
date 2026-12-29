@@ -35,7 +35,12 @@ for s in ("framewake.Clock", "framewake.Replay.seek", "draw.View.fill"):
     assert [row["name"] for row in result["symbols"]] == [s] and not result["recipes"]
     assert invoke("search", s.upper())["symbols"][0] == result["symbols"][0]
 
-examples = (root/"author/examples.blood").read_text()
+clock = invoke("show", "framewake.Clock.advance_hz")["symbols"][0]
+assert clock["doc"] == "Schedule whole ticks at the given rate."
+assert clock in invoke("search", "schedule whole ticks")["symbols"]
+
+# Keep CRLF where the checked-out recipe uses it, just like the Blood reader.
+examples = (root/"author/examples.blood").read_bytes().decode("utf-8")
 blocks = re.findall(r'^test ".+?^}', examples, flags=re.M | re.S)
 assert len(blocks) == len(all_rows["recipes"]) == 4
 for key in ("clock", "branch", "draw", "handles"):
@@ -60,6 +65,10 @@ with tempfile.TemporaryDirectory() as work:
     source.symlink_to(root/"author/examples.blood")
     invoke("recipe", "clock", cwd=work, code="recipes")
     source.unlink()
+    crlf = examples.replace("\r\n", "\n").replace("\n", "\r\n")
+    source.write_bytes(crlf.encode("utf-8"))
+    block = invoke("recipe", "clock", cwd=work)["recipes"][0]["source"]
+    assert "\r\n" in block and block in crlf
     source.write_text(examples + " " * 65536)
     invoke("recipe", "clock", cwd=work, code="recipes")
 print(f"Verified {len(rows)} public symbols, {len(blocks)} tested recipes and error replies.")
