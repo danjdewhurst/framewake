@@ -31,7 +31,7 @@ work=$(mktemp -d "$HOME/.cache/gantry.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work"/{ws,art,bin}
 bin="$work/bin"
-for package in ../../engine ../controller3d ../gantry headless; do
+for package in ../../engine ../controller3d ../stage3d ../gantry headless; do
     mkdir "$work/ws/${package##*/}"
     cp "$package"/*.blood "$work/ws/${package##*/}/"
 done
@@ -40,7 +40,7 @@ cp blood-lint.json "$work/ws/"
 mkdir "$work/ws/scene3d"
 cp ../scene3d/{world,world_tests}.blood "$work/ws/scene3d/"
 echo 'Package { name: "scene3d", deps: [], caps: [] }' > "$work/ws/scene3d/package.blood"
-echo 'Workspace { toolchain: "0.0.25", members: ["engine", "controller3d", "scene3d", "gantry", "headless"] }' > "$work/ws/workspace.blood"
+echo 'Workspace { toolchain: "0.0.25", members: ["engine", "controller3d", "scene3d", "stage3d", "gantry", "headless"] }' > "$work/ws/workspace.blood"
 build_cli() {
     (cd "$work/ws/headless" && run blood build yardcli.main --release -o "$bin/yardcli")
 }
@@ -64,9 +64,12 @@ browser() {
 observation_checks() {
     cp "$here"/bench/{observation,exchange,interval_fixture,observed_host}.blood "$1/"
 }
+# Only the private comparison builds inspect scene origins and spawn ordinals.
+install_stage_probe() { cp "$here/bench/stage_probe.blood" "$1/stage3d/"; }
 if [[ $mode == --intervals ]]; then
     # Vary only the existing constant in private copies. The benchmark
     # checks the compiled value and checkpoint count before every pass.
+    install_stage_probe "$work/ws"
     cp bench/{stages,observation,interval_fixture,intervals}.blood "$work/ws/gantry/"
     cd "$work/ws/gantry"
     run blood check
@@ -86,7 +89,7 @@ if [[ $mode == --check ]]; then
     cd "$work/ws/headless"
     run blood check
     run blood lint
-    # Blood discovers all five workspace members from the gantry directory.
+    # Blood discovers all six workspace members from the gantry directory.
     for package in "$work/ws/gantry" "$work/art"; do
         cd "$package"
         run blood check
@@ -172,7 +175,7 @@ if [[ $mode == --check ]]; then
     # recording must fail to load while its captured observations still
     # explain what changed. Keep every original input and tool intact.
     mkdir "$work/revised"
-    for package in engine controller3d scene3d gantry headless; do
+    for package in engine controller3d scene3d stage3d gantry headless; do
         mkdir "$work/revised/$package"
         cp "$work/ws/$package"/*.blood "$work/revised/$package/"
     done
@@ -183,6 +186,7 @@ if [[ $mode == --check ]]; then
     sed -i -E 's/^const (SIMULATION|COURSE): u32 = 1$/const \1: u32 = 2/' ../gantry/tape.blood
     run blood build yardcli.main --release -o "$bin/yardcli-next"
     cd ../gantry
+    install_stage_probe "$work/revised"
     observation_checks .
     run blood build gantry --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/bench-next.wasm"
     cd "$here"
@@ -197,6 +201,7 @@ else
 fi
 
 # Keep measurement exports outside the two game builds.
+install_stage_probe "$work/ws"
 cp bench/stages.blood "$work/ws/gantry/"
 if [[ $mode == --check ]]; then
     observation_checks "$work/ws/gantry"

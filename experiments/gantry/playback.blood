@@ -181,9 +181,9 @@ pub fn trial_deck(id: u64, mut out: [i32]) -> i32 {
 }
 
 priv fn stage_floor(stage: Stage) -> Option<u32> {
-    let tiles = [vacant().tile; 23]
+    let tiles = [empty_tile(); 23]
     let count = stage.layout(mut tiles)?
-    .Some(support_in(stage.sim, tiles[..count])?.id)
+    .Some(support_in(stage.actor(), tiles[..count])?.id)
 }
 
 // A saved pair includes traces and collider changes throughout the shared
@@ -195,11 +195,11 @@ priv fn Opening.compare_step(mut p: Opening, d: Desk, t: u64) -> bool {
         if t <= d.active.end() {
             let .Some(bits) = d.active.control(t-1) else { return false }
             if step(mut p.scripted, bits, d.active.grace()) is .None { return false }
-            if p.scripted == p.build.live.sim { return true }
+            if p.scripted == p.build.live.actor() { return true }
         }
     } else {
         let source = d.scenes[0].track.view_of()
-        if t < source.len() && source[t].matches(p.build.live.sim) { return true }
+        if t < source.len() && source[t].matches(p.build.live.actor()) { return true }
     }
     p.change = .Some(t)
     true
@@ -209,7 +209,7 @@ fn Opening.step(mut p: Opening, d: Desk, budget: u64) -> SceneProgress {
     let state = p.build.pump(0)
     for _ in 0u64..budget {
         if state != .Pending { break }
-        let before = pose(p.build.live.sim)
+        let before = pose(p.build.live.actor())
         // The trace sees the scene after this input's edits. Inspect the
         // previous layout explicitly only when that distinction matters.
         let next = p.build.births.len()
@@ -235,7 +235,7 @@ fn Opening.step(mut p: Opening, d: Desk, budget: u64) -> SceneProgress {
 fn Desk.publish(mut d: Desk, move p: Opening) -> bool {
     let .Some(run) = SceneBuild.finish(move p.build) else { return false }
     let .Some(floor) = stage_floor(run.live) else { return false }
-    let last = pose(run.live.sim)
+    let last = pose(run.live.actor())
     last.floor = floor
     p.track.push(move last)
     let at = d.boundary()
@@ -293,7 +293,7 @@ fn Desk.scene_command(mut d: Desk, op: u32, value: u32) -> bool {
     if op == 1 {
         let index = d.scenes.len()-1
         let t = value.to_u64()
-        let ok = if t == d.scenes[index].run.live.sim.tick+1 {
+        let ok = if t == d.scenes[index].run.live.core.tick()+1 {
             d.scenes[index].run.advance(mut d.ids)
         } else { d.scenes[index].run.seek(t, mut d.ids) }
         if ok && d.script_source() && t <= d.active.end() { assert d.active.seek(t) }

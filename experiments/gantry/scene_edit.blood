@@ -26,7 +26,7 @@ priv fn unedited_recipe(inputs: [u8], grace: u32, capacity: u64) -> Recipe {
 }
 
 priv fn SceneRun.with_changes(r: SceneRun, changes: [Change]) -> Option<Recipe> {
-    let at = r.live.sim.tick
+    let at = r.live.core.tick()
     if at >= r.end || changes.len() == 0 ||
         changes.len() > EDIT_LIMIT-r.recipe.edits.len() { return .None }
     let edits: Vec<Edit> = Vec.with_capacity(changes.len()+r.recipe.edits.len())
@@ -46,7 +46,7 @@ priv fn SceneRun.with_changes(r: SceneRun, changes: [Change]) -> Option<Recipe> 
 /// input, append the batch after any edits already scheduled. Spawned
 /// bodies from this input onward get independent births in the trial.
 pub fn SceneRun.edit(r: SceneRun, changes: [Change], mut ids: SceneIds) -> Option<SceneRun> {
-    let at = r.live.sim.tick
+    let at = r.live.core.tick()
     let recipe = r.with_changes(changes)?
     if !recipe.valid() { return .None }
     let live = r.live.fork(ids.issue()?)?
@@ -62,7 +62,7 @@ pub fn SceneRun.edit(r: SceneRun, changes: [Change], mut ids: SceneIds) -> Optio
 priv fn SceneRun.before_input(r: SceneRun, id: u32) -> Option<Tile> {
     let pending = r.tile(id)
     for edit in r.recipe.edits[r.next_edit..] {
-        if edit.at.to_u64() != r.live.sim.tick { break }
+        if edit.at.to_u64() != r.live.core.tick() { break }
         match edit.change {
             .Remove(target) => { if target == id { pending = .None } },
             .Spawn(tile) => { if tile.body.id == id { pending = .Some(tile) } }
@@ -126,11 +126,11 @@ priv fn Run.support_deck(r: Run) -> Option<Tile> {
 }
 
 priv fn SceneRun.support_deck(r: SceneRun) -> Option<Tile> {
-    let at = r.live.sim.tick
+    let at = r.live.core.tick()
     if at >= r.end || r.recipe.edits.len() > EDIT_LIMIT-2 { return .None }
-    let layout = [vacant().tile; 32]
+    let layout = [empty_tile(); 32]
     let count = r.live.layout(mut layout)?
-    let tile = moving_deck(r.live.sim, layout[..count])?
+    let tile = moving_deck(r.live.actor(), layout[..count])?
     // The selection refers to the visible body. A replacement with the
     // same collision ID would make the hold target a different body.
     for i in r.next_edit..r.recipe.edits.len() {

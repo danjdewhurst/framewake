@@ -1,6 +1,6 @@
 Package {
     name: "gantry"
-    deps: [Dep { name: "framewake" }, Dep { name: "controller3d" }, Dep { name: "scene3d" }]
+    deps: [Dep { name: "framewake" }, Dep { name: "controller3d" }, Dep { name: "scene3d" }, Dep { name: "stage3d" }]
     caps: []
     ffi: Ffi { symbols: ["yard_*"] }
 }

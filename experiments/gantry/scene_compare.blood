@@ -45,7 +45,7 @@ struct BoundaryChanges {
 
 // Rebuild gameplay only. The temporary stages never export recording keys.
 priv fn replay_input(r: SceneRun, mut stage: Stage, mut pos: u64) -> Option<controller3d.Trace> {
-    let t = stage.sim.tick
+    let t = stage.core.tick()
     while pos < r.recipe.edits.len() && r.recipe.edits[pos].at.to_u64() == t {
         if !apply_edit(mut stage, r.recipe.edits[pos], .None) { return .None }
         pos += 1
@@ -58,18 +58,21 @@ priv fn replay_input(r: SceneRun, mut stage: Stage, mut pos: u64) -> Option<cont
 priv fn collider_difference(a: Stage, b: Stage) -> Option<u32> {
     let first = 0u32
     for i in 0u64..32 {
-        let id = a.shapes[i].tile.body.id
-        if id == 0 || (first != 0 && id >= first) { continue }
+        let .Some(h) = a.core.at_slot(i) else { continue }
+        let .Some(tile) = a.tile(h) else { assert false }
+        let id = tile.body.id
+        if first != 0 && id >= first { continue }
         let .Some(other) = b.find(id) else { first = id; continue }
-        let .Some(j) = b.world.slot(other) else { assert false }
-        let .Some(h) = a.world.at_slot(i) else { assert false }
-        if a.shapes[i].shuttle != b.shapes[j].shuttle || a.tile(h) != b.tile(other) {
+        let .Some(j) = b.core.slot(other) else { assert false }
+        if a.metadata[i].shuttle != b.metadata[j].shuttle || b.tile(other) != .Some(tile) {
             first = id
         }
     }
     for i in 0u64..32 {
-        let id = b.shapes[i].tile.body.id
-        if id != 0 && (first == 0 || id < first) && a.find(id) is .None { first = id }
+        let .Some(h) = b.core.at_slot(i) else { continue }
+        let .Some(body) = b.core.body(h) else { assert false }
+        let id = body.id
+        if (first == 0 || id < first) && a.find(id) is .None { first = id }
     }
     if first == 0 { return .None }
     .Some(first)
@@ -110,8 +113,8 @@ fn PairChanges.input(mut pair: PairChanges, at: u64, left: u8, right: u8) {
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 fn PairChanges.observe(mut pair: PairChanges, left: Stage, right: Stage,
                        x: Option<controller3d.Trace>, y: Option<controller3d.Trace>) -> Option<BoundaryChanges> {
-    if left.sim.tick != right.sim.tick { return .None }
-    let courier = left.sim != right.sim
+    if left.core.tick() != right.core.tick() { return .None }
+    let courier = left.actor() != right.actor()
     let trace = x != y
     let collider = collider_difference(left, right)
     // Materialize field values on at most three boundaries per comparison.
@@ -120,7 +123,7 @@ fn PairChanges.observe(mut pair: PairChanges, left: Stage, right: Stage,
         let l = [0u32; 602]
         let r = [0u32; 602]
         if !observed(left, x, mut l) || !observed(right, y, mut r) { return .None }
-        note_changes(mut pair.first, left.sim.tick, l, r, courier, trace, collider)
+        note_changes(mut pair.first, left.core.tick(), l, r, courier, trace, collider)
     }
     .Some(BoundaryChanges { courier, trace, collider })
 }

@@ -12,27 +12,22 @@ fn SceneIds.issue(mut ids: SceneIds) -> Option<u64> {
     .Some(ids.last)
 }
 
-// A saved boundary precedes all edits for its next input. Capture after
-// advance has cleared the per-tick spawn ordinal, also zero at spawn.
+// A saved boundary precedes all edits for its next input.
 struct Mark {
-    world: scene3d.Checkpoint
-    shapes: [Shape; 32]
-    sim: Sim
+    core: stage3d.Checkpoint
+    metadata: [Metadata; 32]
+    score: Score
     edit: u64
 }
 
 fn save_stage(s: Stage, edit: u64) -> Mark {
-    let world = scene3d.Checkpoint.new(32)
-    let ok = world.capture(s.world)
-    assert ok && s.ordinal == 0
-    Mark { world: move world, shapes: s.shapes, sim: s.actor(), edit }
+    Mark { core: s.core.checkpoint(), metadata: s.metadata, score: s.score, edit }
 }
 
 fn Mark.restore(m: Mark, mut dst: Stage, run: u64) -> bool {
-    if !m.world.restore(mut dst.world, run) { return false }
-    dst.shapes = m.shapes
-    dst.sim = m.sim.clone()
-    dst.ordinal = 0
+    if !m.core.restore(mut dst.core, run) { return false }
+    dst.metadata = m.metadata
+    dst.score = m.score
     true
 }
 
@@ -99,7 +94,7 @@ pub fn SceneRun.revise(r: SceneRun, grace: u32, mut ids: SceneIds) -> Option<Sce
 // Advance a private candidate only. The caller publishes the whole batch
 // together with its incoming step, even if the first edit would succeed alone.
 priv fn replay_step(mut stage: Stage, recipe: Recipe, births: [Option<scene3d.Birth>], mut pos: u64) -> Option<controller3d.Trace> {
-    let t = stage.sim.tick
+    let t = stage.core.tick()
     while pos < recipe.edits.len() && recipe.edits[pos].at.to_u64() == t {
         if !apply_edit(mut stage, recipe.edits[pos], births[pos]) { return .None }
         pos += 1
@@ -110,7 +105,7 @@ priv fn replay_step(mut stage: Stage, recipe: Recipe, births: [Option<scene3d.Bi
 /// Advance exactly one input. Ordinary steps keep the same stage. An edit
 /// uses a reserved fork so failure never exposes a partially changed world.
 pub fn SceneRun.advance(mut r: SceneRun, mut ids: SceneIds) -> bool {
-    let t = r.live.sim.tick
+    let t = r.live.core.tick()
     if t >= r.end { return false }
     let pos = r.next_edit
     if pos >= r.recipe.edits.len() || r.recipe.edits[pos].at.to_u64() != t {
@@ -131,14 +126,14 @@ pub fn SceneRun.advance(mut r: SceneRun, mut ids: SceneIds) -> bool {
 /// 120 steps rebuild the trace and the private recording keys on this path.
 pub fn SceneRun.seek(mut r: SceneRun, boundary: u64, mut ids: SceneIds) -> bool {
     if boundary > r.end { return false }
-    if boundary == r.live.sim.tick { return true }
+    if boundary == r.live.core.tick() { return true }
     let before = if boundary == 0 { 0u64 } else { boundary-1 }
     let index = before / framewake.REPLAY_INTERVAL
     let .Some(run) = ids.issue() else { return false }
     if !r.marks[index].restore(mut r.scratch, run) { return false }
     let pos = r.marks[index].edit
     let incoming: Option<controller3d.Trace> = .None
-    for _ in r.scratch.sim.tick..boundary {
+    for _ in r.scratch.core.tick()..boundary {
         incoming = replay_step(mut r.scratch, r.recipe, r.births, mut pos)
         if incoming is .None { return false }
     }

@@ -126,9 +126,9 @@ test "a failed sweep after the last spawn can retry the same batch with another 
     let bytes = trial.encode()
     // All five triggers fit the stage, but one tick can report only four.
     assert !trial.record(1, mut ids) && trial.encode() == bytes && trial.trace() is .None
-    assert trial.births.len() == 0 && trial.live.world.len() == TILE_COUNT
+    assert trial.births.len() == 0 && trial.live.core.len() == TILE_COUNT
     assert trial.record(0, mut ids) && trial.encode() == source.encode()
-    assert trial.live.world.len() == TILE_COUNT + 5 && trial.births.len() == 5
-    assert trial.seek(0, mut ids) && trial.live.world.len() == TILE_COUNT
-    assert trial.advance(mut ids) && trial.live.world.len() == TILE_COUNT + 5
+    assert trial.live.core.len() == TILE_COUNT + 5 && trial.births.len() == 5
+    assert trial.seek(0, mut ids) && trial.live.core.len() == TILE_COUNT
+    assert trial.advance(mut ids) && trial.live.core.len() == TILE_COUNT + 5
 }

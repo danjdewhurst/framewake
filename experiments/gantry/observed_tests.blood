@@ -1,8 +1,8 @@
 namespace gantry
 
 test "observed sorts live IDs across holes and ignores spawn order and reused slots" {
-    let a = empty_stage(1)
-    let b = empty_stage(2)
+    let .Some(a) = empty_stage(1) else { assert false }
+    let .Some(b) = empty_stage(2) else { assert false }
     let high = deck(std.u32.MAX, 300, 310, 300, 310, 0)
     let low = deck(41, 320, 330, 300, 310, 0)
     let .Some(h) = a.spawn(high) else { assert false }
@@ -50,13 +50,13 @@ test "observed requires the matching incoming trace and writes the moving world 
     let cell = 90u64 + 16*16
     assert out[cell] == 17 && out[cell+1] == 2 && out[cell+2] == 1 && out[cell+3] == 1
     assert stage.advance(2, 4) is .Some(_) && !observed(stage, row, mut out)
-    let empty = empty_stage(5)
+    let .Some(empty) = empty_stage(5) else { assert false }
     assert !observed(empty, row, mut out) && observed(empty, .None, mut out)
     for i in 18u64..EVIDENCE_WORDS { assert out[i] == 0 }
 }
 
 test "observed fills all 32 records without allocations or buffer copies" {
-    let stage = empty_stage(6)
+    let .Some(stage) = empty_stage(6) else { assert false }
     for i in 0u32..32 {
         assert stage.spawn(deck(32-i, 300, 310, 300, 310, 0)) is .Some(_)
     }

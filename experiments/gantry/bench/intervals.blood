@@ -20,7 +20,7 @@ priv fn direct_rows(recipe: Recipe, grace: u32, targets: [u32], mut out: [u32]) 
             edit += 1
         }
         row = stage.advance(recipe.controls[t], grace)
-        if row is .None || stage.sim.status != 0 { return false }
+        if row is .None || stage.score.status != 0 { return false }
     }
     sample == targets.len() && edit == EDIT_LIMIT
 }
@@ -49,7 +49,7 @@ priv fn lift_key(r: SceneRun) -> Option<scene3d.Recording> {
 }
 
 priv fn complete_run(r: SceneRun, grace: u32) -> bool {
-    r.grace() == grace && r.end() == LIMIT && r.live.sim.tick == LIMIT &&
+    r.grace() == grace && r.end() == LIMIT && r.live.core.tick() == LIMIT &&
         r.births.len() == EDIT_LIMIT && r.marks.len() == LIMIT/framewake.REPLAY_INTERVAL+1
 }
 
@@ -66,7 +66,7 @@ pub fn interval_open(interval: u32, data: [u8]) -> u64 {
 @export("yard_interval_seek")
 pub fn interval_seek(id: u64, target: u32) -> bool {
     std.hot.with_box_mut<IntervalProbe, bool>(id) { p =>
-        if p.source.live.sim.tick == target.to_u64() { return false }
+        if p.source.live.core.tick() == target.to_u64() { return false }
         p.source.seek(target.to_u64(), mut p.ids)
     }
 }
@@ -81,7 +81,7 @@ priv fn agrees_at(r: SceneRun, birth_run: u64, expected: [u32]) -> bool {
         if row[i] != expected[i] { return false }
     }
     for slot in 0u64..32 {
-        if r.live.world.at_slot(slot) is .Some(h) {
+        if r.live.core.at_slot(slot) is .Some(h) {
             let .Some(key) = r.live.recording(h) else { return false }
             if key.birth_run != birth_run || r.live.resolve(key) != .Some(h) { return false }
         }

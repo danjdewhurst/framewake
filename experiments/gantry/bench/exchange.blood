@@ -8,7 +8,7 @@ priv fn check_seeks(mut r: SceneRun, mut ids: SceneIds, mut stage: Stage, mut ro
     // keys against this host's original end state before leaving it.
     let births: [Option<scene3d.Recording>; 32] = [.None; 32]
     for slot in 0u64..32 {
-        if r.live.world.at_slot(slot) is .Some(h) {
+        if r.live.core.at_slot(slot) is .Some(h) {
             let .Some(key) = r.live.recording(h) else { return false }
             births[slot] = .Some(key)
         }
@@ -41,8 +41,8 @@ priv fn check_seeks(mut r: SceneRun, mut ids: SceneIds, mut stage: Stage, mut ro
     for slot in 0u64..32 {
         if births[slot] is .Some(key) {
             let .Some(h) = r.live.resolve(key) else { return false }
-            if r.live.world.at_slot(slot) != .Some(h) { return false }
-        } else if r.live.world.at_slot(slot) is .Some(_) { return false }
+            if r.live.core.at_slot(slot) != .Some(h) { return false }
+        } else if r.live.core.at_slot(slot) is .Some(_) { return false }
     }
     pos == r.recipe.edits.len() && !r.advance(mut ids)
 }

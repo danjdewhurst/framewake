@@ -6,7 +6,7 @@ bin="$work/bin"
 cd "$(dirname "$0")"
 here=$PWD
 mkdir "$bin"
-packages=(../../engine ../controller3d ../gantry ../gantry/headless ../assets3d ../deckjump cli)
+packages=(../../engine ../controller3d ../stage3d ../gantry ../gantry/headless ../assets3d ../deckjump cli)
 case "$2" in
     headless) ;;
     jumpview) packages+=(../gantryart ../deckview ../jumpview) ;;
