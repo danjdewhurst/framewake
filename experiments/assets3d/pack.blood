@@ -26,6 +26,8 @@ priv fn has_area(p: [i32], base: u64, tri: [i32]) -> bool {
 }
 
 @export("asset_validate")
+pub fn asset_validate(p: [i32]) -> i32 { validate(p) }
+
 pub fn validate(p: [i32]) -> i32 {
     if p.len() < FIRST || p.len() > MAX_WORDS || p[0] != 0x31415746 ||
        p[1] != p.len().to_i32() { return 1 }

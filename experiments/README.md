@@ -81,6 +81,9 @@ Keep the scene runnable without either host.
   with solid colours or an embedded texture. Changing the pointer on
   the parcel deck kept the landing at tick 27.
   Raising the collision surface in a separate trial moved it to tick 23.
+- [Build a perspective deck frame](deckview/README.md) for Gantry’s
+  renderer. Check the vertices and texels on Linux and WebAssembly
+  without opening a window.
 
 These experiments have their own manifests. They add no graphics
 dependency to a 2D build and keep rendering resources out of recordings.

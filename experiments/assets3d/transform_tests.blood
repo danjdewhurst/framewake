@@ -1,0 +1,33 @@
+namespace assets3d
+
+test "nonuniform scale preserves sub-word positions and uses inverse scale for normals" {
+    let m = [20000i32,0,0,0, 0,10000,0,0, 0,0,5000,0]
+    let p = [10000i32,20000,1, 6000,8000,0, 0,0]
+    assert position(m,p) == [2.0,2.0,0.00005]
+    let n = normal(m,p)
+    let length = 73.0f64.sqrt()
+    assert (n[0]-3.0/length).abs() < 0.000000000001
+    assert (n[1]-8.0/length).abs() < 0.000000000001
+    assert n[2] == 0.0
+}
+
+test "mirroring reverses only the reflected normal component" {
+    let m = [-10000i32,0,0,0, 0,10000,0,0, 0,0,10000,0]
+    let p = [10000i32,20000,30000, 6000,0,8000, 0,0]
+    assert position(m,p) == [-1.0,2.0,3.0]
+    assert normal(m,p) == [-0.6,0.0,0.8]
+}
+
+test "a quarter turn rotates positions and normals together" {
+    let m = [0i32,-10000,0,0, 10000,0,0,0, 0,0,10000,0]
+    let p = [10000i32,20000,30000, 10000,0,0, 0,0]
+    assert position(m,p) == [-2.0,1.0,3.0]
+    assert normal(m,p) == [0.0,1.0,0.0]
+}
+
+test "translation leaves the normal unchanged" {
+    let m = [10000i32,0,0,15000, 0,10000,0,-20000, 0,0,10000,7500]
+    let p = [10000i32,20000,30000, 0,0,10000, 0,0]
+    assert position(m,p) == [2.5,0.0,3.75]
+    assert normal(m,p) == [0.0,0.0,1.0]
+}
