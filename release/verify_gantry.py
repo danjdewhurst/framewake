@@ -1,6 +1,7 @@
 """Verify and run a trusted local Gantry build. The checksum does not establish trust."""
 
 import argparse
+import csv
 import gzip
 import hashlib
 import io
@@ -39,8 +40,8 @@ def unpack(output, root):
     remaining = directories.union(files)
     (root / "blood").mkdir()
     originals = {}
-    with tarfile.open(fileobj=io.BytesIO(gzip.decompress(data)), mode="r:",
-                      ignore_zeros=True) as archive:
+    payload = gzip.decompress(data)
+    with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
         for member in archive:
             name = member.name
             require(name in remaining, f"Unexpected or repeated member: {name}")
@@ -56,6 +57,11 @@ def unpack(output, root):
                 originals[local] = stream.read()
             (root / local).write_bytes(originals[local])
             (root / local).chmod(mode)
+        # A normal extractor stops at the first end marker. Do not look
+        # past it for missing files or accept another archive after it.
+        padding = payload[archive.offset:]
+        require(len(padding) >= 1024 and len(padding) % 512 == 0 and not any(padding),
+                "Invalid archive end marker or trailing data")
     require(not remaining, f"Missing members: {sorted(remaining)}")
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], timeout=10).strip()
     require(head in originals["README.md"], "README missing HEAD commit")
@@ -89,6 +95,16 @@ def exercise(root, originals):
             and b"Start support=1 delta=(0,0,0)" in held, "Lift moved at boundary 13")
     require(b"Colliders differences=79, first=13, last=91, first ID=1."
             in cli("--compare", "fall.gtry", "held.gscn"), "Unexpected lift edit")
+
+    for name, grace, launch, buffer in [
+            ("held.gscn", "0", "none", "3"), ("delivered.gscn", "1", "press", "0")]:
+        trace = cli("--trace", name, "32", "37").decode("ascii")
+        rows = list(csv.DictReader(io.StringIO(trace), delimiter="\t"))
+        require([r["boundary"] for r in rows] == [str(i) for i in range(32, 38)],
+                f"Unexpected trace interval: {name}")
+        require(rows[-2]["grace"] == grace and rows[-1]["input"] == "36"
+                and rows[-1]["press"] == "true" and rows[-1]["launch"] == launch
+                and rows[-1]["buffer"] == buffer, f"Unexpected jump trace: {name}")
 
     def compare(left, right, end, changed=False):
         capture = Path(left).stem + ".gobs"

@@ -40,7 +40,7 @@ def examples(package):
 
 
 def main():
-    with build.release_tree(__doc__, ("bash", "ld.lld")) as (dest, compiler, commit, epoch, target):
+    with build.release_tree(__doc__, ("bash",)) as (dest, compiler, commit, epoch, target):
         package = target / PACKAGE
         build.run("bash", "experiments/gantry/build.sh", "--headless", package, env=build.native_env())
         binary = package / "yardcli"

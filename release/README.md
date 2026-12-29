@@ -253,9 +253,10 @@ stays the same. Verification must still detect the different input.
 
 This experimental Linux x86-64 download is independent of the stable
 downloads. It packages only the [terminal investigation](gantry.md).
-Build from a clean commit with the native tools above, Bash, GNU
-coreutils and `ld.lld`. The terminal build skips Node.js, `wasm-ld`,
-SDL and OpenGL.
+Use a clean checkout on Linux x86-64 with Python 3.10+, Git, tar, Bash,
+GNU coreutils, Blood 0.0.25 and its notices, Clang with its native
+linker, `readelf` and `strip`. The terminal build skips Node.js,
+`wasm-ld`, SDL and OpenGL.
 
 ```sh
 mkdir -p target
@@ -271,7 +272,8 @@ the tool. Use it only with a trusted local build. It checks the manifest,
 member list and permissions, reproduces each recording and capture and
 runs the jump investigation with an empty search path and no display.
 The last command builds twice with different paths and permissions. It
-also substitutes a valid capture and checks that verification fails.
+also checks that verification rejects an early archive end marker
+and a valid capture substituted for a different run.
 
 For a public preview, tag the tested commit under `gantry-cli-vX.Y.Z`.
 Publish `gantry-cli-experimental-linux-x86_64.tar.gz` and `SHA256SUMS`

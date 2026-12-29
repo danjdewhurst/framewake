@@ -18,6 +18,25 @@ grep -q 'destination already exists' "$work/refusal"
 (umask 077; TMPDIR="$work/tmp" python3 -B release/gantry.py "$work/second")
 diff -r "$work/first" "$work/second"
 
+python3 -B - "$work/first" "$work/short" <<'PY'
+from pathlib import Path
+import gzip, hashlib, tarfile, sys
+source, target = map(Path, sys.argv[1:])
+bundle, = source.glob("*.tar.gz")
+raw = gzip.decompress(bundle.read_bytes())
+with tarfile.open(bundle) as archive:
+    offset = next(m.offset for m in archive if m.name.endswith("/yardcli"))
+data = gzip.compress(raw[:offset] + bytes(1024) + raw[offset:], mtime=0)
+target.mkdir()
+(target / bundle.name).write_bytes(data)
+(target / "SHA256SUMS").write_text(f"{hashlib.sha256(data).hexdigest()}  {bundle.name}\n")
+PY
+if python3 -B release/verify_gantry.py "$work/short" 2>"$work/marker"; then
+    echo 'Accepted a file after the end of the archive' >&2
+    exit 1
+fi
+grep -q 'Invalid archive end marker' "$work/marker"
+
 tar -xzpf "$work/second/$package.tar.gz" -C "$work/unpacked"
 compiler=$(realpath "$(command -v blood)")
 for name in LICENSE THIRD-PARTY-NOTICES.md UNICODE-LICENSE.txt; do
