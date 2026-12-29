@@ -1,8 +1,25 @@
 # Framewake website
 
-The site uses the latest stable GitHub release. Its tag supplies the Markdown,
-images and source links. GitHub supplies the release notes and asset list.
-The site runs without client JavaScript.
+The site uses the latest stable GitHub release for guides, images, source
+links and eight 2D games and demos. Blood Rush is a separate experimental
+3D preview. Its tag is pinned in [play_assets.blood](src/play_assets.blood).
+
+## Play in the browser
+
+Open `/play/` and choose a game. Each page loads a sandboxed copy of the
+released HTML. Help explains the controls and links to the source,
+licence or notices and offline download. Fill window keeps the same
+game running. Choose Exit above the game to return. Press P first if
+Blood Rush has locked the mouse. Use F11 to enter or leave
+fullscreen in desktop Chrome. Crossing also has a fullscreen button.
+
+Only the listed games can run scripts. The gallery, surrounding pages
+and guides stay script-free. The builder checks every game and the
+preview notices against GitHub’s SHA-256 digest and the corresponding
+release’s verified `SHA256SUMS`. It checks the staged game bytes again
+before publication. File digests in URLs keep old and new versions
+separate. To update Blood Rush, review the new preview, change
+`PREVIEW` and run the checks below.
 
 For tags with a dedicated [documentation index](../docs/README.md), that
 file supplies `/docs/`. The root README introduces the project on GitHub.
@@ -30,18 +47,33 @@ to write a staging directory. It checks links, downloads, social cards and
 icons before replacing `dist/`. Serve that directory at the root of a static host.
 The Inter font and its licence are in `public/`.
 
-For offline use, fetch packages and tags once and save the release metadata
-outside the repository while online.
+To save the inputs for offline builds, fetch the locked packages and
+tags first. Give the builder a new private directory. Keep this cache
+outside the repository. It contains trusted release metadata and the
+downloaded files from both tags.
 
 ```sh
-gh api repos/danjdewhurst/framewake/releases/latest > ~/framewake-release.json
+./build/sitegen --cache "$HOME/framewake-inputs"
 ```
 
-With that cache, tag and snapshot available, rebuild offline with
+Repeat the build without GitHub access. Older caches with only the
+stable metadata need the download step above once.
 
 ```sh
 BLOOD_OFFLINE=1 blood build sitegen.main --dev --frozen -o ./build/sitegen
-./build/sitegen ~/framewake-release.json
+./build/sitegen "$HOME/framewake-inputs/latest.json"
+```
+
+## Check play locally
+
+The optional browser test needs Python 3, Playwright and Chrome. It
+uses the built site in `dist/` with the network disabled. No server is
+needed. It opens all nine games at desktop and phone sizes, checks
+navigation, exercises each game on desktop and retries Blood Rush
+with touch input.
+
+```sh
+python3 -EB play_test.py
 ```
 
 ## Publish

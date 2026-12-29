@@ -1,0 +1,68 @@
+namespace sitegen
+
+priv fn fixture(name: str, text: str) -> Asset {
+    Asset {
+        name: name.clone(), state: "uploaded",
+        digest: .Some("sha256:${std.enc.hex_32(std.crypto.sha256(std.bytes.of_str(text)))}"),
+    }
+}
+
+test "the stable engine and the preview cannot replace each other" {
+    let preview = Release { tag_name: PREVIEW, prerelease: true }
+    check_preview(preview)?
+    assert (try uploaded(preview)) is .Err
+    preview.draft = true
+    assert (try check_preview(preview)) is .Err
+    preview.draft = false
+    preview.prerelease = false
+    assert (try check_preview(preview)) is .Err
+    preview.tag_name = "v0.39.0"
+    preview.prerelease = true
+    assert (try check_preview(preview)) is .Err
+}
+
+test "the preview needs a single complete matching checksum for each download" {
+    let release = Release { tag_name: PREVIEW, prerelease: true,
+        assets: [fixture("bloodrush.html", "play"), fixture("NOTICES.txt", "notices")] }
+    let game = asset_hash(release, "bloodrush.html")?
+    let notices = asset_hash(release, "NOTICES.txt")?
+    let entry = "$game  bloodrush.html\n"
+    let ok = "$entry$notices  NOTICES.txt\n"
+    check_list(release, ok, true)?
+    for bad in ["", entry.clone(), "$entry$ok", "$ok$game *NOTICES.txt\n",
+                "$entry$game  NOTICES.txt\n", "$entry$notices  ../NOTICES.txt\n"] {
+        assert (try check_list(release, bad, true)) is .Err
+    }
+    release.assets[1].state = "starter"
+    assert (try check_list(release, ok, true)) is .Err
+    release.assets[1].state = "uploaded"
+    release.assets.push(fixture("bloodrush.html", "play"))
+    assert (try check_list(release, ok, true)) is .Err
+}
+
+test "only the reviewed games ship and their bytes must still match in the output" {
+    let names = release_files(false)
+    assert names.len() == 8 && !names.contains("bloodrush.html")
+    for name in ["framewake", "windpost", "firefly", "tidewatch", "crossing", "mote", "ledges", "motion"] {
+        assert names.contains("$name.html")
+    }
+    provide { std.sys.MemFs } {
+        let release = Release { tag_name: "v0.39.0", assets: [fixture("game.html", "<script>play()</script>")] }
+        std.sys.Fs.make_dir_all("/cache/v0.39.0")?
+        let file = "/cache/v0.39.0/game.html"
+        std.sys.write_text(file, "<script>play()</script>")?
+        let data = checked_file("/cache", release, "game.html")?
+        let path = "/play/demo/unique/index.html"
+        let programs: Vec<Program> = [Program { path: path.clone(), digest: asset_hash(release, "game.html")? }]
+        assert verified_program(path, data, programs)?
+        assert !verified_program("/play/demo/index.html", data, programs)?
+        assert (try check_page("/play/demo/index.html", "<script>play()</script>")) is .Err
+        std.sys.write_text(file, "<script>changed()</script>")?
+        let changed: Option<Vec<u8>> = try checked_file("/cache", release, "game.html")
+        assert changed.is_none()
+        let other = std.sys.Fs.read(file)?
+        assert (try verified_program(path, other, programs)) is .Err
+        release.assets[0].digest = .None
+        assert (try asset_hash(release, "game.html")) is .Err
+    }
+}

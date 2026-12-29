@@ -12,6 +12,7 @@ priv fn page(mut site: redweft.StaticSite, layout: Layout, path: str, title: str
     let label = if path == "/" { "Framewake · $title" } else { "$title · Framewake" }
     let description = match path {
         "/" => INTRO,
+        "/play/" => "Play nine games and demos in your browser. Rewind a run and try a different move.",
         "/releases/" => "Download Framewake $tag and read the release notes.",
         _ => "$title — Framewake $tag documentation and examples.",
     }
@@ -52,7 +53,7 @@ priv fn page(mut site: redweft.StaticSite, layout: Layout, path: str, title: str
     <link rel="stylesheet" href="${layout.stylesheet}">
     </head><body>
     <header><a class="brand" href="/"><img src="/cube.svg" alt="">Framewake</a>
-    <nav><a href="/docs/">Documentation</a><a href="/#examples">Examples</a>
+    <nav><a href="/docs/">Documentation</a><a href="/play/">Play</a>
     <a href="/releases/">Releases</a><a href="$REPO">GitHub ↗</a></nav></header>
     <main>$content</main>
     <footer><a href="$REPO/blob/$tag/LICENSE">MIT licence</a><a href="$REPO">GitHub ↗</a></footer>
@@ -61,20 +62,19 @@ priv fn page(mut site: redweft.StaticSite, layout: Layout, path: str, title: str
     site.page(path, http.Response.html(200, move document))?
 }
 
-priv fn home(tag: str) -> html.Html {
-    let studio = download(tag, "framewake.html")
+priv fn home() -> html.Html {
     html"""
     <section class="hero"><div><h1>Framewake</h1>
     <p>$INTRO</p>
-    <div class="buttons"><a href="/docs/#quick-start">Get started →</a>
-    <a href="$studio">↓ 2D Studio $tag</a></div></div>
-    <a class="showcase" href="$REPO/tree/main/experiments/bloodrush#play-offline">
+    <div class="buttons"><a href="/play/blood-rush/">Play Blood Rush →</a>
+    <a href="/docs/#quick-start">Get started</a></div></div>
+    <a class="showcase" href="/play/blood-rush/">
     <img src="/blood-rush.png" alt="A drone closes in on the player in a sunlit foundry.">
-    Blood Rush · Experimental 3D shooter ↗</a></section>
-    <section id="examples"><h2>Examples</h2><div class="games">
-    <a href="/docs/#repair-a-route-in-windpost"><span><img src="/docs/windpost-web.png" alt=""></span>Windpost ↗</a>
-    <a href="/docs/#retry-a-flight-in-firefly"><span><img src="/docs/firefly-web.png" alt=""></span>Firefly ↗</a>
-    <a href="/docs/#play-tidewatch"><span><img src="/docs/tidewatch.png" alt=""></span>Tidewatch ↗</a>
+    Blood Rush · Experimental 3D shooter →</a></section>
+    <section id="examples"><div class="examples-title"><h2>Examples</h2><a href="/play/">All games and demos →</a></div><div class="games">
+    <a href="/play/windpost/" class="windpost"><span><img src="/docs/windpost-web.png" alt=""></span>Windpost →</a>
+    <a href="/play/firefly/" class="firefly"><span><img src="/docs/firefly-web.png" alt=""></span>Firefly →</a>
+    <a href="/play/tidewatch/" class="tidewatch"><span><img src="/docs/tidewatch.png" alt=""></span>Tidewatch →</a>
     </div></section>
     """
 }
