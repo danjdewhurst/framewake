@@ -1,5 +1,10 @@
 # Gantry performance
 
+For playback on a display, use the [display test](DISPLAY.md). That
+test follows the host clock and leaves pending GPU durations unknown.
+The benchmarks below measure a fixed workload in software and wait
+for drawing to finish.
+
 From the repository root with the [build prerequisites](../README.md)
 and the local Playwright cache in place, run
 

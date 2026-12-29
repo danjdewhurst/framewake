@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
 # Build a self-contained browser game, a Linux SDL host and a headless tool.
 set -euo pipefail
-if [[ $# == 2 && $1 == --headless ]]; then
-    mode=headless
+if [[ $# == 2 && ( $1 == --headless || $1 == --display-test ) ]]; then
+    mode=${1#--}
     shift
-elif [[ $# == 1 && $1 != --headless ]]; then
+elif [[ $# == 1 && $1 != --headless && $1 != --display-test ]]; then
     mode=build
     case $1 in
         --check|--bench|--intervals) mode=$1 ;;
     esac
 else
-    echo "usage: bash build.sh [--headless] NEW_OUTPUT_DIRECTORY | --check | --bench | --intervals" >&2
+    echo "usage: bash build.sh [--headless | --display-test] NEW_OUTPUT_DIRECTORY | --check | --bench | --intervals" >&2
     exit 2
 fi
-if [[ $mode == build || $mode == headless ]]; then
+if [[ $mode == build || $mode == headless || $mode == display-test ]]; then
     [[ ! -e "$1" && ! -L "$1" ]] || { echo "Output already exists" >&2; exit 2; }
     out=$(realpath -m -- "$1")
 fi
@@ -98,14 +98,33 @@ if [[ $mode == --check ]]; then
 fi
 cd "$work/ws/gantry"
 build gantry yard
-build_cli
+if [[ $mode != display-test ]]; then build_cli; fi
 cd "$work/art"
 build gantryart art
 cd "$here"
-python3 -B pack.py "$bin"
-run cc -std=c11 -O2 -Wall -Wextra -Werror -I"$bin" host.c -L"$bin" \
-    -l:yard.so -l:art.so -l:libSDL2-2.0.so.0 -l:libGL.so.1 \
-    -Wl,-rpath,'$ORIGIN' -lm -o "$bin/gantry"
+build_host() {
+    local name=$1
+    shift
+    run cc -std=c11 -O2 -Wall -Wextra -Werror "$@" -I"$bin" host.c -L"$bin" \
+        -l:yard.so -l:art.so -l:libSDL2-2.0.so.0 -l:libGL.so.1 \
+        -Wl,-rpath,'$ORIGIN' -lm -o "$bin/$name"
+}
+case $mode in
+    display-test) pages=display ;;
+    --check) pages=both ;;
+    *) pages=game ;;
+esac
+python3 -B pack.py "$bin" "$pages"
+if [[ $pages != game ]]; then
+    build_host gantry-display -DGANTRY_DISPLAY_PROBE
+fi
+if [[ $mode == display-test ]]; then
+    mkdir -- "$out"
+    cp "$bin"/{gantry-display,art.so,yard.so,display.html} bench/{display_report.py,DISPLAY.md} "$out/"
+    echo "Display test built in $out"
+    exit 0
+fi
+build_host gantry
 
 if [[ $mode == build ]]; then
     mkdir -- "$out"
@@ -134,6 +153,15 @@ if [[ $mode == --check ]]; then
     run "$bin/gantry" --test --save "$bin/linux.gtry" --open "$bin/fall.gtry"
     cmp "$bin/linux.gtry" "$bin/win.gtry"
     run node test.mjs "$bin"
+    run node --test bench/display_timer_test.mjs
+    run node bench/display_playback_test.mjs "$bin"
+    run python3 -B bench/display_report_test.py
+    if run "$bin/gantry-display" --bench > "$bin/refused" 2>"$bin/usage"; then exit 1; fi
+    grep -Fx 'usage: gantry-display --display-probe' "$bin/usage"
+    test ! -s "$bin/refused"
+    run "$bin/gantry-display" --display-probe > "$bin/display.json"
+    run python3 -B bench/display_report.py "$bin/display.json"
+    browser bench/display_test.py "$bin"
 
     # Change both revision numbers in a private release build. An old
     # recording must fail to load while its captured observations still

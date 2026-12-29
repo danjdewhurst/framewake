@@ -2,7 +2,7 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {join} from "node:path"
 import {createCourse, Op} from "./engine.mjs"
-import {timeline} from "./game.mjs"
+import {timeline} from "./timeline.mjs"
 
 // Exercise the packaged Wasm bytes against the two native recordings.
 const root = process.argv[2]

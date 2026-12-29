@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gantry · Display test</title>
+<style>
+* {box-sizing:border-box}
+:root {
+    color-scheme:dark;
+    font:16px/1.4 system-ui,sans-serif;
+    color:#eff7fa;
+    background:#0b1925;
+    --blue:#a9c5d2;
+    --gold:#ffdb62;
+    --mint:#7df5e3;
+    --rule:#324a59;
+    --mono:ui-monospace,"Liberation Mono",monospace;
+}
+body,h1,p,dl,dd {margin:0}
+[hidden] {display:none!important}
+main {min-height:100svh;max-width:1920px;margin:auto;display:flex;flex-direction:column}
+header,footer,.row,button,a {display:flex;align-items:center}
+header,footer {justify-content:space-between;padding:0 clamp(18px,3vw,48px);gap:12px}
+header {height:70px;flex:none;border-bottom:1px solid var(--rule);background:#102332}
+h1 {font-size:21px;letter-spacing:-.5px}
+.row {gap:12px}
+.brand {color:var(--gold);width:38px;height:38px}
+.label {border-left:1px solid #486071;padding:2px 0 2px 14px;color:#b7ced9;font-weight:540;font-size:15px}
+#backend {font:13px var(--mono);color:var(--blue);text-align:right}
+#stage {position:relative;flex:1;min-height:300px;isolation:isolate}
+canvas {position:absolute;width:100%;height:100%;inset:0;display:block;background:#243747}
+#overlay {position:absolute;left:clamp(16px,3vw,48px);top:22px;display:flex;align-items:center;gap:10px;
+    font:700 13px var(--mono);letter-spacing:1px;text-transform:uppercase;
+    color:white;padding:9px 13px;background:rgba(6,18,27,.83);border:1px solid #d8eff533;border-radius:6px}
+#overlay:before {content:"";width:8px;height:8px;border-radius:50%;background:var(--gold)}
+[data-state=complete] #overlay:before,[data-state=running] #overlay:before {background:var(--mint)}
+[data-state=error] #overlay:before {background:#ff8769}
+#track {height:5px;background:#314957}
+#progress {height:100%;background:var(--gold);transform:scaleX(0);transform-origin:left}
+section {padding:23px clamp(18px,3vw,48px) 19px;background:#102332}
+.summary {display:flex;justify-content:space-between;align-items:center;gap:16px}
+h2 {margin:0 0 5px;font:740 clamp(22px,2.2vw,30px)/1.15 system-ui,sans-serif;letter-spacing:-.7px}
+p {color:#b7ced9;font-size:14px}
+button,a {min-height:44px;justify-content:center;gap:10px;white-space:nowrap;border-radius:7px;border:1px solid transparent;
+    font:700 15px/1.2 system-ui,sans-serif;cursor:pointer;text-decoration:none;padding:12px 20px}
+button {background:var(--gold);color:#13202c}
+button:hover {background:#ffeb9f}
+button:disabled {cursor:default;opacity:.53}
+a,[data-state=running] button {border-color:#537180;color:#edf6f9;background:#193446}
+a:hover,[data-state=running] button:hover {background:#2d4959}
+:focus-visible {outline:3px solid var(--mint);outline-offset:4px}
+.actions svg {width:18px;height:18px;fill:currentColor}
+[data-state=running] #triangle {display:none}
+dl {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));border-top:1px solid var(--rule);margin-top:20px;padding-top:17px}
+dl div+div {border-left:1px solid var(--rule);padding-left:clamp(10px,2vw,34px)}
+dt {font-size:13px;color:var(--blue)}
+dd {overflow-wrap:anywhere;margin-top:4px;font:600 clamp(17px,1.8vw,23px)/1.18 var(--mono);font-variant-numeric:tabular-nums}
+#verified {color:var(--mint)}
+footer {min-height:40px;padding-block:8px;color:var(--blue);font-size:12px;border-top:1px solid var(--rule)}
+#renderer {overflow-wrap:anywhere}
+footer span:last-child {flex:none}
+@media (max-width:800px) {
+    header {height:58px}
+    section {padding-block:18px}
+    .summary {display:grid;gap:14px}
+    .actions {gap:8px;flex-wrap:wrap}
+    button,a {padding:11px 16px;flex:1}
+    dl {grid-template-columns:repeat(3,1fr);gap:15px 6px}
+    dl div:nth-child(4) {border:0;padding:0}
+    footer {display:grid;gap:4px}
+}
+@media (max-width:580px) {
+    h1 {font-size:18px}
+    .label {font-size:14px;padding-left:9px}
+    .brand {width:30px}
+    .row {gap:8px}
+    #backend {font-size:11px}
+    #stage {min-height:260px}
+    #overlay {top:15px;font-size:11px}
+    dt {font-size:12px}
+    dd {font-size:15px}
+    dl div+div {border:0;padding:0}
+    p {font-size:13px}
+}
+@media (max-width:390px) {
+    #backend {display:none}
+    dl {grid-template-columns:repeat(2,1fr)}
+    button,a {font-size:14px;padding-inline:12px}
+}
+@media (max-height:520px) and (orientation:landscape) {
+    header {height:50px}
+    #stage {min-height:56svh}
+}
+</style>
+</head>
+<body>
+<main id="probe" data-state="loading">
+    <header>
+        <div class="row">
+            <svg class="brand" aria-hidden="true" viewBox="0 0 36 36" fill="currentColor">
+                <path d="M2 25 15 5h18l-4 6H18L9 25Zm6 6 11-17h11l-4 6h-4l-7 11Z"/>
+                <path fill="#7df5e3" d="m21 31 5-8h7l-5 8Z"/>
+            </svg>
+            <h1>Gantry</h1><span class="label">Display test</span>
+        </div>
+        <span id="backend">WebGL 2</span>
+    </header>
+    <div id="stage">
+        <canvas id="surface" aria-label="The courier's route across the floating platforms"></canvas>
+        <span id="overlay">Preparing</span>
+    </div>
+    <div id="track"><div id="progress"></div></div>
+    <section>
+        <div class="summary">
+            <div role="status"><h2 id="title">Preparing playback</h2>
+                <p id="status">Checking the recording and its controls.</p></div>
+            <div class="actions row">
+                <a id="saveReport" hidden download="gantry-web.json">
+                    <svg aria-hidden="true" viewBox="0 0 20 20"><path d="M9 2h2v9l3-3 1.4 1.4-5.4 5.4-5.4-5.4L6 8l3 3zM2 13h2v3h12v-3h2v5H2z"/></svg>
+                    Save JSON
+                </a>
+                <button id="run" disabled>
+                    <svg aria-hidden="true" viewBox="0 0 20 20" id="triangle"><path d="M4 2 18 10 4 18Z"/></svg>
+                    <span id="actionLabel">Run test</span>
+                </button>
+            </div>
+        </div>
+        <dl>
+            <div><dt>Verified ticks</dt><dd id="verified">0 / 1286</dd></div>
+            <div><dt>Frames</dt><dd id="frameCount">—</dd></div>
+            <div><dt>Frame interval p95</dt><dd id="interval">—</dd></div>
+            <div><dt>Host work p95</dt><dd id="hostCost">—</dd></div>
+            <div><dt>GPU time p95</dt><dd id="gpuCost">—</dd></div>
+        </dl>
+    </section>
+    <footer><span id="renderer">Framewake · Offline playback</span><span>Timing excludes the first 60 frames</span></footer>
+</main>
+<script type="module">@@APP@@</script>
+</body>
+</html>

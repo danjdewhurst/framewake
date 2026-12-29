@@ -196,8 +196,11 @@ Terrain undo and redo matched all 21 boundaries.
    private build changes a deck and the jump speed. Its comparison
    finds the first collider, rule and courier differences at boundaries
    0, 1 and 37 respectively.
-4. **Measure a real display.** Repeat the course placement checks on
-   physical GPUs. Name the hardware and driver. Measure physical GPU work,
+4. **Measure a real display.** The [display test](gantry/bench/DISPLAY.md)
+   checks the delivery with the host clock and reports timing coverage.
+   Software runs have verified the recorder only. Repeat the course
+   placement checks on physical GPUs. Name the hardware and driver.
+   Measure physical GPU work,
    input latency, pacing and presentation with a running display. Check
    a 3.3-only device, device recovery, real touch input and browser
    coverage. Require platform-specific build, input, graphics and replay
