@@ -1,0 +1,6 @@
+Package {
+    name: "scaffoldbuild"
+    entry: "scaffoldbuild.main"
+    deps: []
+    caps: [.Env, .Fs, .Process, .Stdio]
+}
