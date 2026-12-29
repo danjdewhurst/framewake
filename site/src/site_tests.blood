@@ -6,6 +6,16 @@ test "the public guide omits local agent instructions" {
     assert !guide_file("site/README.md") && !guide_file("AGENTS.md")
 }
 
+test "each tag has one docs home and links to either README keep their fragment" {
+    let older = guides_for(["README.md","docs/replay.md"])
+    assert older.len() == 2 && route(older[0]) == "/docs/"
+    let docs = guides_for(["README.md","docs/README.md","docs/replay.md","site/README.md"])
+    assert docs.len() == 2 && docs[0] == "docs/README.md" && route(docs[0]) == "/docs/"
+    let links = Links { tag: "v1.2.3", docs: move docs, downloads: [], images: Set.new<str>() }
+    assert resolve(mut links,"CONTRIBUTING.md","README.md#quick-start")? == "/docs/#quick-start"
+    assert resolve(mut links,"docs/replay.md","README.md#engine-guide")? == "/docs/#engine-guide"
+}
+
 test "only stable releases with complete uploads are publishable" {
     for tag in ["v1", "v1.2", "v1..3", "1.2.3", "v1.2.3-rc.1", "v1.2.3/other", "v1.2.3.4"] {
         assert !stable(tag)

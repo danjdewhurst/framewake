@@ -4,6 +4,10 @@ The site uses the latest stable GitHub release. Its tag supplies the Markdown,
 images and source links. GitHub supplies the release notes and asset list.
 The site runs without client JavaScript.
 
+For tags with a dedicated [documentation index](../docs/README.md), that
+file supplies `/docs/`. The root README introduces the project on GitHub.
+Older releases keep using their root README for the documentation page.
+
 ## Build locally
 
 Use Blood 0.0.25, Clang, Git, `chmod` and an authenticated GitHub CLI. Run these
