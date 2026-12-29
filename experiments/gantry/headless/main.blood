@@ -144,10 +144,21 @@ priv fn load_scene(path: str, mut ids: gantry.SceneIds) -> gantry.SceneRun needs
     move r
 }
 
-priv fn compare_files(left: str, right: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+priv fn compare_files(left: str, right: str, explain: bool) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     let ids = gantry.SceneIds.new()
     let a = load_scene(left, mut ids)?
     let b = load_scene(right, mut ids)?
+    if explain {
+        let .Some(detail) = a.explain(b, mut ids) else { fail Problem { message: "cannot explain scenes" } }
+        let out = comparison(detail.comparison)
+        let shared = detail.comparison.actor.compared_through
+        out.push("Shared inputs=$shared, unused controls on left=${detail.unused_left}, right=${detail.unused_right}.\n")
+        if detail.controls is .Some(d) {
+            out.push("Controls differences=${d.count}, first=${d.first}, last=${d.last}, left=${d.left}, right=${d.right}.\n")
+        } else { out.push("Controls matched.\n") }
+        append_changes(mut out, detail.first, "left", "right")
+        return std.bytes.of_str(out)
+    }
     let .Some(result) = a.compare(b, mut ids) else { fail Problem { message: "cannot compare scenes" } }
     std.bytes.of_str(comparison(result))
 }
@@ -163,11 +174,14 @@ priv fn observed_value(value: Option<i64>) -> str {
     match value { .Some(n) => "$n", .None => "absent" }
 }
 
-priv fn change_line(label: str, change: gantry.ObservationChange) -> str {
-    let group = match change.collider { .Some(id) => "$label $id", .None => label }
-    let recorded = observed_value(change.recorded)
-    let current = observed_value(change.current)
-    "$group first change at boundary ${change.boundary}, field=${change.field.name()}, recorded=$recorded, current=$current.\n"
+priv fn append_changes(mut out: str, first: gantry.ObservationChanges, left: str, right: str) {
+    for (label, item) in [("Courier", first.courier), ("Trace", first.trace), ("Collider", first.collider)] {
+        let .Some(change) = item else { continue }
+        let group = match change.collider { .Some(id) => "$label $id", .None => label }
+        let a = observed_value(change.recorded)
+        let b = observed_value(change.current)
+        out.push("$group first change at boundary ${change.boundary}, field=${change.field.name()}, $left=$a, $right=$b.\n")
+    }
 }
 
 priv fn historical(left: str, right: str, explain: bool) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
@@ -178,11 +192,7 @@ priv fn historical(left: str, right: str, explain: bool) -> Vec<u8> needs { std.
     let .Some(detail) = current.explain_observations(bytes, mut ids)
         else { fail Problem { message: "invalid observations or incompatible inputs or edits" } }
     let out = history_summary(detail.report)
-    if explain {
-        if detail.first.courier is .Some(c) { out.push(change_line("Courier", c)) }
-        if detail.first.trace is .Some(t) { out.push(change_line("Trace", t)) }
-        if detail.first.collider is .Some(b) { out.push(change_line("Collider", b)) }
-    }
+    if explain { append_changes(mut out, detail.first, "recorded", "current") }
     std.bytes.of_str(out)
 }
 
@@ -333,7 +343,9 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 3 && (args[0] == "--compare-observations" || args[0] == "--explain-observations") {
         return historical(args[1], args[2], args[0] == "--explain-observations")?
     }
-    if args.len() == 3 && args[0] == "--compare" { return compare_files(args[1], args[2])? }
+    if args.len() == 3 && (args[0] == "--compare" || args[0] == "--explain") {
+        return compare_files(args[1], args[2], args[0] == "--explain")?
+    }
     if (args.len() == 3 && (args[0] == "--inspect" || args[0] == "--retry")) ||
         (args.len() == 4 && args[0] == "--move-jump") {
         let bytes = read_tape(args[1])?
@@ -356,7 +368,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let .Some(report) = inspect(mut r, boundary) else { fail Problem { message: "cannot restore boundary" } }
         return std.bytes.of_str(report)
     }
-    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --drive RECORDING BOUNDARY CONTROLS.bin | --move-jump FILE SOURCE TARGET | --edit FILE BOUNDARY hold|remove ID | --edit FILE BOUNDARY shift-cm ID DX DY DZ | --compare LEFT RIGHT | --observe FILE | --compare-observations GOBS FILE | --explain-observations GOBS FILE | --trace FILE FIRST LAST]" }
+    fail Problem { message: "Usage: yardcli [--hold-lift BOUNDARY | --record-scene BOUNDARY GRACE | --record GRACE | --inspect FILE BOUNDARY | --retry FILE GRACE | --drive RECORDING BOUNDARY CONTROLS.bin | --move-jump FILE SOURCE TARGET | --edit FILE BOUNDARY hold|remove ID | --edit FILE BOUNDARY shift-cm ID DX DY DZ | --compare LEFT RIGHT | --explain LEFT RIGHT | --observe FILE | --compare-observations GOBS FILE | --explain-observations GOBS FILE | --trace FILE FIRST LAST]" }
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
