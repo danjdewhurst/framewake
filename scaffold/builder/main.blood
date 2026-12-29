@@ -57,10 +57,6 @@ priv fn build(output: str, verify: bool)
         output.ends_with("/") || (flavor == .Windows && output.ends_with("\\")) {
         fail Problem { message: USAGE }
     }
-    match try std.sys.Fs.lstat(output) {
-        .Ok(stat) => if stat.kind != .File { fail Problem { message: "expected a regular output file" } }
-        .Err(e) => if e.kind != .NotFound { fail e }
-    }
     let source = generate()?
     let tests = if verify { read_source("scaffold/main_tests.blood")? } else { "" }
 
@@ -69,6 +65,13 @@ priv fn build(output: str, verify: bool)
     let parent = std.path.parent_in(flavor, output) ?? ""
     if parent != "" { std.sys.Fs.make_dir_all(parent)? }
     let base = std.path.resolve(if parent == "" { "." } else { parent })?
+    // Creating a previously missing directory can make "missing/../file"
+    // reachable. Inspect the leaf only after resolving the complete parent.
+    let target = std.path.join_in(flavor, base, leaf)
+    match try std.sys.Fs.lstat(target) {
+        .Ok(stat) => if stat.kind != .File { fail Problem { message: "expected a regular output file" } }
+        .Err(e) => if e.kind != .NotFound { fail e }
+    }
     let tmp = std.r#test.TempDir.new_in(base, "framewake")?
     let stage = tmp.path()
     defer { tmp.close_quiet() }
@@ -91,7 +94,7 @@ priv fn build(output: str, verify: bool)
     }
     let binary = if flavor == .Windows { "$stage/framewake.exe" } else { "$stage/framewake" }
     invoke(cmd, ["build", "scaffold.main", "--release", "-o", binary.clone()])?
-    std.sys.Fs.rename(binary, output)?
+    std.sys.Fs.rename(binary, target)?
 }
 
 priv fn run(args: [str])

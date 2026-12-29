@@ -31,7 +31,7 @@ class Scaffold(unittest.TestCase):
         cls.addClassCleanup(tmp.cleanup)
         cls.builder = Path(tmp.name).resolve() / ("builder.exe" if os.name == "nt" else "builder")
         subprocess.run(["blood", "build", "scaffoldbuild.main", "--release", "-o", cls.builder],
-                       cwd=HERE.parent, check=True, timeout=180)
+                       cwd=HERE.parent, env={**os.environ, "BLOOD_OFFLINE": "1"}, check=True, timeout=180)
 
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
@@ -120,6 +120,14 @@ class Scaffold(unittest.TestCase):
         if os.name == "posix":
             reject(b"bad\xff")
             reject(b"--verify\xff", output)
+            dangling = self.cwd / "dangling"
+            dangling.symlink_to("absent")
+            reject("missing-parent/../dangling")
+            self.assertTrue(dangling.is_symlink())
+            self.assertFalse((self.cwd / "absent").exists())
+            reject("link")
+            self.assertTrue((self.cwd / "link").is_symlink())
+        reject("scaffold")
         (folder / "files.txt").write_bytes(b"file game\xff")
         reject(output)
         for manifest in (
@@ -187,6 +195,14 @@ fi
                 self.assertEqual(marker.read_text().splitlines(), ["build"])
                 self.assertEqual(output.read_bytes(), b"previous")
                 self.assertEqual(list(dest.iterdir()), [output])
+
+    def test_compatibility_launcher(self):
+        output = Path("tools here") / ("framewake.exe" if os.name == "nt" else "framewake")
+        subprocess.run([sys.executable, "-IB", HERE / "build.py", output], cwd=self.cwd,
+                       env={**os.environ, "BLOOD_OFFLINE": "0"}, check=True, timeout=360)
+        result = subprocess.check_output([self.cwd / output, "--help"], cwd=self.cwd,
+                                         env={**os.environ, "PATH": ""}, timeout=10)
+        self.assertIn(b"framewake new DEST", result)
 
     def test_cli(self):
         binary = self.cwd / ("framewake.exe" if os.name == "nt" else "framewake")
