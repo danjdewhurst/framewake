@@ -1,0 +1,29 @@
+namespace deckjump
+
+// Match contacts by side. A changed support or a newly touching face
+// need not shorten a step, and two different stops can involve the same ID.
+@derive(Copy, Eq)
+pub struct Impacts {
+    pub contact: Option<u64> = .None
+    pub blocked: Option<u64> = .None
+}
+
+priv fn limited(want_a: i32, got_a: i32, want_b: i32, got_b: i32) -> bool {
+    (want_a != got_a || want_b != got_b) && (want_a != want_b || got_a != got_b)
+}
+
+/// Feed paired incoming traces in ascending boundary order.
+pub fn Impacts.observe(mut i: Impacts, at: u64, a: controller3d.Trace, b: controller3d.Trace) {
+    if i.contact is .None && (a.support != b.support || a.motion.x != b.motion.x ||
+        a.motion.y != b.motion.y || a.motion.z != b.motion.z) {
+        i.contact = .Some(at)
+    }
+    if i.blocked is .Some(_) { return }
+    let left = a.motion.resolved
+    let right = b.motion.resolved
+    if limited(a.requested.x, left.x, b.requested.x, right.x) ||
+        limited(a.requested.y, left.y, b.requested.y, right.y) ||
+        limited(a.requested.z, left.z, b.requested.z, right.z) {
+        i.blocked = .Some(at)
+    }
+}

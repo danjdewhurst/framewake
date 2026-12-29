@@ -1,5 +1,8 @@
 namespace deckjump
 
+// One metre is 36,000 controller units. The deck origin is 8.45 m from spawn.
+pub const PLACE_X: i32 = 304200
+
 /// FWA1 already stores the collision box in controller units. Mesh transforms
 /// affect rendering only, but validate the entire pack before reading the box.
 pub fn tile(pack: [i32], offset: controller3d.V3) -> Option<gantry.Tile> {
@@ -12,7 +15,7 @@ pub fn tile(pack: [i32], offset: controller3d.V3) -> Option<gantry.Tile> {
 }
 
 priv fn layout(pack: [i32]) -> Option<Vec<gantry.Edit>> {
-    let deck = tile(pack, controller3d.V3 { x: 304200 })?
+    let deck = tile(pack, controller3d.V3 { x: PLACE_X })?
     let course = gantry.course(0)
     let launch = course[0]
     launch.kind = 0
@@ -29,6 +32,22 @@ priv fn layout(pack: [i32]) -> Option<Vec<gantry.Edit>> {
     edits.push(gantry.Edit { at: 0, change: .Spawn(launch) })
     edits.push(gantry.Edit { at: 0, change: .Spawn(deck) })
     .Some(move edits)
+}
+
+// A general GSCN may spawn a vent, lift or filtered body with the same ID.
+// A deck revision can change the collision box only, never those rules.
+priv fn compatible(old: gantry.Tile, next: gantry.Tile, launch: gantry.Tile) -> bool {
+    let bounds = old.body.bounds
+    let expected = next
+    expected.body.bounds = bounds
+    if old != expected ||
+        controller3d.inspect(launch.body.bounds, controller3d.Filter {}, [old.body]) is .None {
+        return false
+    }
+    let .Some(local) = bounds.shift(controller3d.V3 { x: -PLACE_X }) else { return false }
+    let limit = assets3d.COLLISION_LIMIT
+    local.lo.x >= -limit && local.lo.y >= -limit && local.lo.z >= -limit &&
+        local.hi.x <= limit && local.hi.y <= limit && local.hi.z <= limit
 }
 
 pub fn run(pack: [i32], mut ids: gantry.SceneIds) -> Option<gantry.SceneRun> {
@@ -53,7 +72,9 @@ pub fn revise(original: gantry.SceneRun, pack: [i32], mut ids: gantry.SceneIds) 
         if recipe.edits[i] != edits[i] { return .None }
     }
     let .Spawn(old) = recipe.edits[last].change else { return .None }
-    if recipe.edits[last].at != 0 || old.body.id != pack[2].to_u32() { return .None }
+    let .Spawn(launch) = edits[last-1].change else { return .None }
+    let .Spawn(next) = edits[last].change else { return .None }
+    if recipe.edits[last].at != 0 || !compatible(old, next, launch) { return .None }
     recipe.edits = move edits
     gantry.SceneRun.play(move recipe, mut ids)
 }
