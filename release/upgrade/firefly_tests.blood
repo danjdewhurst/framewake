@@ -1,0 +1,11 @@
+namespace game
+
+test "upgrade fixture: the wider last gap permits a level finish" {
+    let .Some(g) = Game.new() else { assert false; return }
+    for tick in 0u64..FINISH {
+        let input = if tick < 1105 { demo(tick) } else { Input {} }
+        assert g.step(input)
+    }
+    assert g.ticks() == 1200 && g.status() == .Won
+    assert g.score() == 11
+}

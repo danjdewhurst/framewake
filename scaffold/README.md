@@ -60,6 +60,10 @@ Symlink tests require permission to create symbolic links.
 
 ## Create a project
 
+If you have already edited a 0.38.0 game, you can
+[upgrade a copy](../release/README.md#upgrade-an-edited-2d-game)
+and keep your original game and recordings.
+
 Distribute the executable for its build platform. Project creation works
 offline without Python, Blood or a Framewake checkout. To try it, put the
 executable on your path and run
