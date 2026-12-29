@@ -175,6 +175,19 @@ fi
         self.assertEqual(output.read_bytes(), b"previous")
         self.assertEqual(list(dest.iterdir()), [output])
 
+        # Empty POSIX search entries select the caller's working directory.
+        (self.cwd / "blood").symlink_to(compiler)
+        for search in (":missing", "missing::absent", "missing:", ""):
+            with self.subTest(search=search):
+                marker.unlink(missing_ok=True)
+                result = subprocess.run([self.builder, output], cwd=self.cwd,
+                                        env={**env, "PATH": search}, capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn(b"blood build failed", result.stderr)
+                self.assertEqual(marker.read_text().splitlines(), ["build"])
+                self.assertEqual(output.read_bytes(), b"previous")
+                self.assertEqual(list(dest.iterdir()), [output])
+
     def test_cli(self):
         binary = self.cwd / ("framewake.exe" if os.name == "nt" else "framewake")
         subprocess.run([self.builder, "--verify", binary], cwd=HERE.parent,

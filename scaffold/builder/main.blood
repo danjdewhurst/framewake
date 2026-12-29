@@ -13,7 +13,9 @@ priv fn compiler(stage: str, workspace: str) -> std.sys.Command
     for (key, value) in std.sys.Env.vars() {
         if key == "PATH" || (flavor == .Windows && std.text.ascii_lower_str(key) == "path") {
             let paths: Vec<str> = []
-            for part in std.path.split_paths(value) {
+            // POSIX empty entries mean cwd. split_paths drops them.
+            let parts = if flavor == .Posix { value.split(":") } else { std.path.split_paths(value) }
+            for part in parts {
                 let path = std.path.join_in(flavor, cwd, part)
                 if flavor == .Posix {
                     if path.contains(":") { fail Problem { message: "cannot anchor PATH in this directory" } }
