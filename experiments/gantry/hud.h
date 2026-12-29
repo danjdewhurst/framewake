@@ -158,7 +158,7 @@ static int mark(Layout s, int at, int end) {
     return s.left + (end ? ((int64_t)(s.right-s.left)*at+end/2)/end : 0);
 }
 
-static void transport(Layout s, const int *v, int playing) {
+static void transport(Layout s, const int *v, int playing, const char *job, int completed) {
     int y=s.base, end=v[24], at=mark(s,v[0],end);
     rect(0,y,s.w,s.h-y+1,DARK);
     rect(0,y,s.w,1,TEAL);
@@ -177,13 +177,19 @@ static void transport(Layout s, const int *v, int playing) {
     if (v[28]>=0 && v[28]<=end) rect(mark(s,v[28],end)-1,y+5,3,5,LEMON);
     rect(at-2,y+6,5,11,IVORY);
     rect(at-1,y+7,3,9,LEMON);
+    if (job) {
+        label(18,y+24,LEMON,"%s / %05d CONTROLS REPLAYED",job,completed);
+        label(18,y+36,IVORY,"ESC CANCEL   SHOWING PREVIOUS SELECTION");
+        return;
+    }
     label(18,y+24,TEAL,"P PLAY/PAUSE   {} STEP   L SUPPORT   J MISS   F DIFF   I INSPECT");
-    label(18,y+36,IVORY,v[27]?"K KEEP   BACKSPACE DISCARD   HOME/END SEEK   F5 SAVE   F9 OPEN":
+    label(18,y+36,IVORY,v[27]?"K KEEP   BACKSPACE DISCARD   HOME/END SEEK   F5 SAVE":
+        v[62]?"R NEW RUN   G DEMO   HOME/END SEEK   F5 SAVE   F9 OPEN":
         "R NEW RUN   C TAKE CONTROL   G DEMO   HOME/END SEEK   F5 SAVE   F9 OPEN");
 }
 
 static int hud(int width, int height, const int *v, int playing, int live,
-               int inspect, const char *notice) {
+               int inspect, const char *notice, const char *job, int completed) {
     Layout s=layout(width,height);
     used=0;
     rect(10,10,205,25,NAVY);
@@ -205,17 +211,22 @@ static int hud(int width, int height, const int *v, int playing, int live,
     label(s.w-75,19,LEMON,"CELLS %d/5",cells);
     rect(10,39,205,18,NAVY);
     label(17,45,LEMON,"GRACE %d",v[26]);
-    label(72,45,IVORY,v[61]?"MANUAL TRIAL":"[ ] TRY A NEW RULE");
+    label(72,45,IVORY,job?"PLEASE WAIT":v[61]?"MANUAL TRIAL":"[ ] TRY A NEW RULE");
     if (inspect) inspector(s.w-182,39,v);
     if (notice) {
         rect(10,61,205,19,DARK);
         label(17,67,LEMON,"%s",notice);
     }
-    rect(10,s.base-28,s.w>=560?218:176,18,NAVY);
-    label(17,s.base-22,IVORY,s.w>=560?"WASD MOVE   SHIFT RUN   SPACE JUMP":
+    if (v[62]) {
+        rect(10,s.base-28,145,18,NAVY);
+        label(17,s.base-22,TEAL,"GSCN SCENE / %02d BODIES",v[63]);
+    } else if (!job) {
+        rect(10,s.base-28,s.w>=560?218:176,18,NAVY);
+        label(17,s.base-22,IVORY,s.w>=560?"WASD MOVE   SHIFT RUN   SPACE JUMP":
           "WASD  SHIFT RUN  SPACE JUMP");
-    transport(s,v,playing);
-    if (s.w>=560) {
+    }
+    transport(s,v,playing,job,completed);
+    if (!job && s.w>=560) {
         rect(s.w-99,s.base+23,1,21,LINE);
         label(s.w-85,s.base+24,SOFT,"DRAG ORBIT");
         label(s.w-85,s.base+36,SOFT,"WHEEL ZOOM");
