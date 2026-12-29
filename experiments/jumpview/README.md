@@ -8,8 +8,9 @@ the delay after reopening it on another machine. This experiment uses the
 
 ## Run offline
 
-Build on Linux with Bash, Blood 0.0.25, `wasm-ld`, Python 3.11 or later,
-and the usual GNU command line tools. The build runs the
+Build on Linux with Bash, Blood 0.0.25, its native compiler and linker,
+`wasm-ld`, Python 3.11 or later and the usual GNU command line tools.
+Even a web-only build runs the
 [Blood importer](../assets3d/README.md) under `~/.cache`.
 Start at the repository root with a new output directory.
 
