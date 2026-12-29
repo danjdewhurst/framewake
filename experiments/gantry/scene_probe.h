@@ -22,6 +22,12 @@ static int hold_probe(const char *prefix, uint8_t *recorded) {
     CHECK(press(RBRACKET) && update() && update() && update() && !building);
     CHECK(v[26]==4 && v[28]==13 && v[24]==1286 && yard_trial_hold(yard,hold,2));
     CHECK(hold[0]==12 && hold[1]==1 && capture(prefix,"hold-grace"));
+    uint32_t moved[2];
+    CHECK(press(J) && v[0]==37 && press(KEY_Q) && building==MOVING_JUMP);
+    CHECK(update() && update() && update() && !building && v[26]==4 && v[28]==13);
+    CHECK(yard_trial_jump(yard,moved,2) && moved[0]==36 && moved[1]==35);
+    CHECK(yard_trial_hold(yard,hold,2) && hold[0]==12 && hold[1]==1);
+    CHECK(press(F) && v[0]==13 && capture(prefix,"hold-jump"));
     CHECK(press(BACKSPACE) && !memcmp(paused,v,sizeof paused) && !memcmp(layout_before,tiles,sizeof tiles));
     CHECK(!yard_trial_hold(yard,hold,2) && press(I) && !inspect);
     return size;
@@ -44,6 +50,9 @@ static int scene_probe(const char *prefix) {
     CHECK(press(H) && !building && !v[27] && v[0]==13);
     CHECK(press(C) && press(SPACE) && !live && !playing && !jumps && !v[61]);
     CHECK(press(J) && v[0]==37 && v[33]==3);
+    SDL_SetWindowSize(window,920,560);
+    CHECK(jump_probe(prefix) && width==920 && height==560);
+    SDL_SetWindowSize(window,1280,720);
     int32_t miss[64], before[207];
     memcpy(miss,v,sizeof miss);
     memcpy(before,tiles,sizeof before);

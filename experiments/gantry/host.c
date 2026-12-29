@@ -21,7 +21,7 @@ static int width,height;
 static SceneGL scene;
 static float camera[4], frame[655392];
 static int playing, live, inspect, jumps, drag;
-enum { STARTUP=1, OPENING, RETRYING, HOLDING };
+enum { STARTUP=1, OPENING, RETRYING, HOLDING, MOVING_JUMP };
 static int building, completed;
 static uint8_t held[230];
 static uint64_t last, debt;
@@ -51,6 +51,11 @@ static int prepare(void) {
     return art_frame(v,24,tiles,207,camera,4,frame,655392);
 }
 
+static uint32_t jump_targets(void) {
+    if (!inspect || playing || live || building || v[61] || !(v[31]&16)) return 0;
+    return yard_jump_targets(yard);
+}
+
 static int draw(int count) {
     size_t words=sizeof frame/sizeof *frame;
     if (!scene_fits(words,count)) return 0;
@@ -64,11 +69,14 @@ static int draw(int count) {
     glViewport(0,0,width,height);
     if (SDL_GetTicks64()>=expires) notice=NULL;
     const char *job=!building?NULL:building==HOLDING?"HOLDING DECK":
+                    building==MOVING_JUMP?"MOVING PRESS":
                     building==RETRYING?"TRYING RULE":"OPENING SCENE";
     int can_hold=inspect && !playing && !building && !v[27] && yard_moving_support(yard);
-    uint32_t hold[2];
+    uint32_t hold[2], moved[2];
     int held_trial=v[27] && v[62] && yard_trial_hold(yard,hold,2);
-    return hud(width,height,v,playing,live,inspect,notice,job,completed,can_hold,held_trial?hold:NULL);
+    int moved_trial=v[27] && yard_trial_jump(yard,moved,2);
+    return hud(width,height,v,playing,live,inspect,notice,job,completed,can_hold,
+               held_trial?hold:NULL,jump_targets(),moved_trial?moved:NULL);
 }
 
 static void tell(const char *message) {
@@ -123,6 +131,7 @@ static int replacement(int kind, int status) {
             return 0;
         }
         tell(kind==OPENING?"OPEN FAILED / RUN UNCHANGED":
+             kind==MOVING_JUMP?"MOVE FAILED / RUN UNCHANGED":
              kind==HOLDING?"HOLD FAILED / RUN UNCHANGED":"RETRY FAILED / RUN UNCHANGED");
         return 1;
     }
@@ -171,8 +180,11 @@ static int toggle(void) {
 }
 
 static int key(int k) {
+    uint32_t moved[2];
+    int timing=k==KEY_Q || k==KEY_E;
+    int rule=k==LBRACKET || k==RBRACKET;
     if (v[27] && (k==C || k==R || k==G || k==H || k==F9 ||
-        (v[61] && (k==LBRACKET || k==RBRACKET)))) {
+        ((timing || rule) && (v[61] || yard_trial_jump(yard,moved,2))))) {
         tell("KEEP OR DISCARD TRIAL FIRST");
         return 1;
     }
@@ -199,6 +211,15 @@ static int key(int k) {
     case R: return change(NEW_RUN,v[26]);
     case G: return change(DEMO,3);
     case I: inspect=!inspect; break;
+    case KEY_Q:
+    case KEY_E: {
+        uint32_t direction=k==KEY_Q?1:2;
+        if (live) tell("END RECORDING FIRST");
+        else if (playing || !inspect) tell("PAUSE AND INSPECT A JUMP PRESS");
+        else if (!(jump_targets()&direction)) tell("NO MOVE FOR THIS INPUT");
+        else return replacement(MOVING_JUMP,yard_move_jump(yard,v[0],direction));
+        break;
+    }
     case H: {
         if (playing) { tell("PAUSE TO HOLD A DECK"); break; }
         uint32_t deck=yard_moving_support(yard);
@@ -484,13 +505,48 @@ static int replay_rates(void) {
     return 1;
 }
 
+// Both demo formats reject input 36 at boundary 37. Moving the press
+// earlier changes boundary 36, while J still selects the original miss.
+static int jump_probe(const char *prefix) {
+    uint32_t moved[2];
+    int32_t miss[64], before[207];
+    CHECK(view() && v[0]==37 && v[33]==3 && jump_targets()==3);
+    memcpy(miss,v,sizeof miss);
+    memcpy(before,tiles,sizeof before);
+    CHECK(press(I) && press(KEY_Q) && !building && !v[27] && press(I));
+    CHECK(press(P) && press(KEY_E) && playing && !building && !v[27] && press(P));
+    CHECK(press(LEFT) && press(KEY_Q) && !building && !v[27] && press(J));
+    CHECK(capture(prefix,miss[62]?"scene-jump-ready":"jump-ready") && press(KEY_Q));
+    if (miss[62]) {
+        CHECK(building==MOVING_JUMP && update() && building && completed==480);
+        CHECK(!yard_trial_jump(yard,moved,2) && capture(prefix,"jump-progress"));
+        CHECK(press(KEY_E) && press(ESC) && !building && !quit && view());
+        CHECK(!memcmp(miss,v,sizeof miss) && !memcmp(before,tiles,sizeof before));
+        CHECK(press(KEY_Q) && update() && update() && building && update());
+    }
+    CHECK(!building && v[27] && v[26]==3 && v[28]==36 && v[60]==3 && v[24]==1286);
+    CHECK(yard_trial_jump(yard,moved,2) && moved[0]==36 && moved[1]==35);
+    CHECK(press(F) && v[0]==36 && v[33]==1 && (v[31]&16) && !jump_targets());
+    CHECK(capture(prefix,miss[62]?"scene-jump-trial":"jump-trial"));
+    CHECK(press(KEY_E) && press(H) && press(C) && press(RBRACKET) && !building);
+    CHECK(!live && v[26]==3 && !v[61] && yard_trial_jump(yard,moved,2));
+    CHECK(press(J) && v[0]==37 && !(v[31]&16) && press(BACKSPACE));
+    CHECK(!memcmp(miss,v,sizeof miss) && !memcmp(before,tiles,sizeof before));
+    CHECK(!yard_trial_jump(yard,moved,2));
+    return 1;
+}
+
 static int probe(const char *prefix) {
     CHECK(width==1280 && height==720 && v[24]==91 && v[25]==1286 && !playing);
     CHECK(!save(NULL) && !load(NULL));
     CHECK(capture(prefix,"start"));
     CHECK(press(END) && v[0]==91 && capture(prefix,"fall"));
     CHECK(press(I) && inspect && press(J) && v[0]==37 && v[33]==3);
-    CHECK(capture(prefix,"miss"));
+    CHECK(capture(prefix,"miss") && jump_probe(prefix));
+    CHECK(press(RBRACKET) && v[26]==4 && press(KEY_E) && !building);
+    uint32_t moved[2];
+    CHECK(yard_trial_jump(yard,moved,2) && moved[0]==36 && moved[1]==37);
+    CHECK(v[26]==4 && v[28]==33 && press(BACKSPACE) && v[0]==37 && !v[27]);
     CHECK(press(L) && v[0]==32 && v[15]);
     CHECK(send((Event){.mouse={.type=MOUSEDOWN,.button=1,.x=500,.y=300}}));
     CHECK(send((Event){.motion={.type=MOTION,.dx=367,.dy=-206}}));
@@ -523,7 +579,8 @@ static int probe(const char *prefix) {
     CHECK(press(R) && press(G) && v[61] && v[0]==32);
     CHECK(send((Event){.key={.type=KEYDOWN,.scan=W}}));
     CHECK(press(SPACE) && send((Event){.key={.type=KEYDOWN,.scan=SPACE,.repeat=1}}));
-    CHECK(step() && v[31]==17 && step() && v[31]==1);
+    CHECK(step() && v[31]==17 && press(P) && press(KEY_Q) && v[61] && !jump_targets());
+    CHECK(press(P) && step() && v[31]==1);
     CHECK(send((Event){.key={.type=KEYUP,.scan=W}}));
     CHECK(press(LEFT) && !live && press(END) && v[0]==34);
     CHECK(press(P) && live && step() && v[0]==35 && v[61]);
@@ -536,6 +593,8 @@ static int probe(const char *prefix) {
     CHECK(press(R) && live && !v[0] && !v[24]);
     CHECK(press(SPACE) && press(SPACE) && step() && v[31]==16);
     CHECK(step() && v[31]==16 && step() && !v[31]);
+    CHECK(press(SPACE) && step() && press(P) && live && !jump_targets());
+    CHECK(press(KEY_Q) && !v[27] && live && !playing);
     CHECK(press(G) && !playing);
     CHECK(press(RBRACKET) && replay_rates() && press(K));
     CHECK(press(LBRACKET) && v[24]==91 && press(BACKSPACE) && v[2]==3);
