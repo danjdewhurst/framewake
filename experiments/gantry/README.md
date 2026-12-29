@@ -178,6 +178,7 @@ stays paused. To drive a trial yourself, keep it first or open its saved file.
 Use **New run** to start on the standard course.
 
 [Web inspector](samples/scene-open.png) · [Phone](samples/scene-phone.png) ·
+[Linux inspector](samples/scene-linux.png) ·
 [Web trial](samples/web-trial.png) · [Linux trial](samples/scene-trial.png) ·
 [Web controls](samples/guide.png)
 
@@ -199,7 +200,8 @@ Resume from the end of the branch to add more controls. Keep or discard
 the branch before changing grace or moving a jump.
 
 Try the [held lift](samples/held.gscn). Select boundary 12 and take
-control. The lift stops just before your first input. Pause, step back
+control. The lift [stops just before your first input](samples/scene-drive.png).
+Pause, step back
 to 12 and step forward to 13 to inspect the change. **Discard** returns
 to 12 on the untouched source. To try a different landing, take control
 at 35 and jump while moving forward. The ghost follows the source
@@ -214,8 +216,7 @@ until you keep or discard it. The
 [terminal example](headless/README.md#drive-from-a-boundary) uses
 the same controls one byte at a time.
 
-**G** brings back
-the sample. Save first because a new run, a successful open or reloading
+**G** brings back the sample. Save first because a new run, a successful open or reloading
 the sample replaces the current original.
 
 On the web use **Save** and **Open**. On Linux use **F5** and **F9**
