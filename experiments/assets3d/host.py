@@ -1,6 +1,7 @@
 """Native Linux loader and HTML packager. Python standard library only."""
 import base64
 import ctypes as c
+import os
 from pathlib import Path
 import struct
 import sys
@@ -79,6 +80,8 @@ def bundle(out):
 if __name__ == "__main__":
     try:
         if len(sys.argv) == 5 and sys.argv[1] == "preview":
+            if any(os.path.basename(path) in ("", ".", "..") for path in sys.argv[3:]):
+                raise ValueError("expected file paths for the pack and the new PNG")
             preview(*map(Path, sys.argv[2:]))
         elif len(sys.argv) == 3 and sys.argv[1] in ("offline", "bundle"):
             {"offline": offline, "bundle": bundle}[sys.argv[1]](Path(sys.argv[2]))

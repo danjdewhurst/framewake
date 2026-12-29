@@ -1,6 +1,7 @@
 """Strict, build-only Blender GLB profile. No URI resolution or runtime dependencies."""
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import sys
@@ -331,6 +332,9 @@ def publish(target, candidate):
 def build(source, target=None):
     check(source.is_file(), "expected a regular GLB file")
     if target is not None:
+        # tempfile normalizes ".." lexically. Follow parent links first so
+        # staging and publication use the same directory and filesystem.
+        target = target.parent.resolve(strict=True) / target.name
         check(not target.is_symlink(), "output cannot be a symbolic link")
         if target.exists():
             check(target.is_file(), "expected a regular output file")
@@ -350,21 +354,21 @@ def main(args):
     if args in (["-h"], ["--help"]):
         print(usage)
         return
-    if len(args) == 2 and args[0] == "check":
-        paths = [Path(args[1])]
-    elif len(args) == 3 and args[0] == "build":
-        paths = [Path(args[1]), Path(args[2])]
-    elif len(args) == 2 and args[0] != "build":
-        paths = [Path(arg) for arg in args]
-    else:
+    command = args[0] if args and args[0] in ("check", "build") else None
+    paths = args[1:] if command else args
+    if len(paths) != (1 if command == "check" else 2):
         sys.exit(usage)
+    # Path("file/") and Path("file/.") would both silently become Path("file").
+    for path in paths:
+        if os.path.basename(path) in ("", ".", ".."):
+            sys.exit(f"Expected a file path: {path!r}")
     try:
-        report = build(*paths)
+        report = build(*map(Path, paths))
     except KeyError as error:
         sys.exit(f"Cannot convert {paths[0]}: missing field {error}")
-    except (ValueError, TypeError, RecursionError, zlib.error, OSError) as error:
+    except (ValueError, TypeError, RuntimeError, zlib.error, OSError) as error:
         sys.exit(f"Cannot convert {paths[0]}: {error}")
-    if args[0] in ("check", "build"):
+    if command:
         print(json.dumps(report, indent=2))
 
 

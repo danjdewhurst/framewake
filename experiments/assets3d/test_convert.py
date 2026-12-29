@@ -69,6 +69,12 @@ def check(folder):
     run(source, symlink, fails="symbolic link")
     run("build", source, folder, fails="regular output")
     run("build", source, folder/"missing"/"out.pack", fails="Cannot convert")
+    other = fixtures/"visual.glb"
+    for suffix in ("/", "/.", "/.."):
+        run("check", str(source)+suffix, fails="file path")
+        run("build", other, str(target)+suffix, fails="file path")
+        run(other, str(target)+suffix, fails="file path")
+        assert target.read_bytes() == data
     run("check", folder/"missing", fails="regular GLB")
     run("build", source, fails="Usage")
     run(fails="Usage")
@@ -84,7 +90,6 @@ def check(folder):
     assert target.read_bytes() == data
 
     # Fail after staging valid, different content. The old file must survive.
-    other = fixtures/"visual.glb"
     names = set(folder.iterdir())
     for hook in ("tempfile.NamedTemporaryFile", "pathlib.Path.replace"):
         with patch(hook, side_effect=OSError("no space")):
@@ -105,6 +110,18 @@ def check(folder):
         else:
             raise AssertionError("short write")
     assert target.read_bytes() == data and set(folder.iterdir()) == names
+
+    # A lexical collapse of "link/.." would use folder instead of nested.
+    nested = folder/"nested"
+    (nested/"child").mkdir(parents=True)
+    link = folder/"link"
+    link.symlink_to(nested/"child", target_is_directory=True)
+    real_temp = tempfile.NamedTemporaryFile
+    with patch("tempfile.NamedTemporaryFile", wraps=real_temp) as staging:
+        build(source, link/".."/target.name)
+        assert staging.call_args.kwargs["dir"] == nested.resolve()
+    assert (nested/target.name).read_bytes() == data
+    assert target.read_bytes() == data
 
 
 if __name__ == "__main__":
