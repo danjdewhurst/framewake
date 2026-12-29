@@ -3,7 +3,7 @@
 Use a clean local checkout on Linux x86-64. Run from the repository root.
 Install the following tools in advance.
 
-- Python 3.10 or newer, Git, tar, GNU binutils (`strip` and `readelf`)
+- Python 3.10 or newer, Bash, Git, tar, GNU binutils (`strip` and `readelf`)
 - Blood 0.0.25 with its standard library and notices beside the compiler
 - Clang, LLVM LLD including `wasm-ld`, and Node.js on PATH
 
@@ -22,7 +22,7 @@ python3 release/build.py target/downloads
 The builder prints the commit and unpacks a local Git archive in temporary
 storage. It sets `BLOOD_OFFLINE=1` and uses `BLOOD_CPU=generic` for Linux only.
 WebAssembly uses Blood's default target settings. All seven WebAssembly
-modules and all eleven packaged programs use release mode. The native Clang
+modules and all packaged programs use release mode. The native Clang
 wrapper disables packed relative relocations because they require a newer
 loader than glibc 2.34. The builder checks the stripped binaries' glibc
 version requirements with `readelf`. This check does not run an older loader.
@@ -57,6 +57,29 @@ The builder saves the Firefly comparison with
 `python3 starter/retry.py --save target/firefly-assist.json starter/assist.blood.example`.
 It records the same neutral inputs on both sides. The assist starts at tick
 137 and avoids the loss at boundary 144.
+
+## Build just the 2D downloads
+
+Use this profile for the [2D release checklist](../docs/stability.md).
+It builds the same eight pages, recordings, samples and ten 2D Linux
+programs. The default build also includes Skyhook and the GLB importer.
+Use a separate destination for each profile. The download names are the
+same. Keep `--2d` on the verifier so it expects the corresponding contents.
+
+```sh
+python3 release/build.py --2d target/downloads-2d
+release/verify.sh --2d target/downloads-2d
+release/test.sh --2d
+```
+
+The builder and verifier each [extract the commit](source.sh) without
+the experiments directory, 3D packages or full generator inputs. They use
+the [2D workspace](workspace_2d.in) in those temporary trees. Keep it in
+sync with the supported members and compiler pin when adding a package.
+The 2D check requires a matching offline guide, an exact archive inventory
+and a generator that refuses experimental commands without writing files.
+The normal build and verification instructions below still apply to the
+full profile.
 
 ## Reproduce the Mote recording
 
@@ -191,8 +214,8 @@ grace. Both must keep the full input sequence, even after a fall.
 
 The packaged `framewake assets` commands produce the Windpost and Tidewatch
 samples. The verifier compares both palettes, every sound and edited packs
-with the game tools. It checks the experimental GLB importer against the
-Python reference, including invalid files and failed writes. The tested
+with the game tools. In the full build it also checks the experimental
+GLB importer against the Python reference, including invalid files and failed writes. The tested
 executable runs with an empty search path.
 
 The packaged generator creates Firefly, Windpost and Mote projects with
@@ -260,7 +283,7 @@ file.
 The verifier compiles the three generated 2D projects to WebAssembly and
 compares their modules and pages with the downloads.
 Use the same Blood and LLVM tools as the builder for this byte comparison.
-The builder compiles `skyhook` from a project created by the packaged
+In the full build, the builder compiles `skyhook` from a project created by the packaged
 generator. Verification creates another copy, checks every source byte,
 runs the game tests and compares the two executables' reports. It covers
 a rule retry, positive and negative lift shifts, recordings of different
@@ -285,6 +308,8 @@ release/test.sh
 ```
 
 This test builds twice with different temporary paths and permissions.
+It replaces Skyhook in the full build or the generator in the 2D build
+with an unrelated executable. The verifier must detect the substitution.
 It disables the Crossing, Firefly, Windpost, Mote, Ledge lab and Motion startup
 scripts one at a time in a temporary copy and updates the checksums. Verification must
 reject each changed page. It must also reject four changes with updated

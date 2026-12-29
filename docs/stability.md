@@ -106,6 +106,9 @@ other threads and driver work separately when measured.
 - **G7, partial.** The [2D generator](../scaffold/README.md) builds with
   `--2d --verify`. Run `python3 -IB scaffold/test.py --2d` to check the three
   project templates, both asset commands and refusal of experimental
-  requests. The download build and verifier still include Skyhook.
+  requests. Run [`release/test.sh --2d`](../release/README.md#build-just-the-2d-downloads)
+  for two clean builds, byte comparison, verification and rejection of
+  modified downloads without the 3D packages. The whole 2D test matrix
+  and public release candidate checks remain open.
 - The benchmark mode, physical frame results and independent game reports
   are still outstanding.

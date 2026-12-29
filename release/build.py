@@ -55,13 +55,16 @@ def native_env():
     return dict(os.environ, BLOOD_CPU="generic", BLOOD_CC=cc, BLOOD_RELEASE_CC=cc, BLOOD_DIRECT_LD="0")
 
 
-def build_linux(package, compiler, commit):
+def build_linux(package, compiler, commit, two_d):
     package.mkdir()
     env = native_env()
     for name, entry in PROGRAMS.items():
+        if two_d and name == "skyhook":
+            continue
         binary = package.parent / name
         if entry is None:
-            run("blood", "run", "scaffoldbuild.main", "--release", "--", binary.resolve(), env=env)
+            profile = ["--2d"] if two_d else []
+            run("blood", "run", "scaffoldbuild.main", "--release", "--", *profile, binary.resolve(), env=env)
         elif name == "skyhook":
             # Build the same standalone workspace that a developer receives.
             project = package.parent / "lift"
@@ -101,6 +104,10 @@ def build_linux(package, compiler, commit):
 
     source = f"https://github.com/danjdewhurst/framewake/blob/{commit}/"
     guide = Path("release/linux.md").read_text().replace("](../docs/", "](")
+    if two_d:
+        guide, heading, experiments = guide.partition("\n## Experimental 3D\n")
+        if not heading or "\n## " in experiments:
+            raise SystemExit("Expected Experimental 3D to be the final Linux guide section")
     (package / "README.md").write_text(guide + f"\n[Source revision {commit}]({source}README.md)\n")
     for name in ("compare.md", "draw-tiles.md", "edits.md", "movement.md", "recordings.md",
                  "sheets.md", "tile-archive.md", "tile-history.md", "tiles.md"):
@@ -150,11 +157,16 @@ def archive(package, path, epoch, executables=PROGRAMS):
 
 
 @contextmanager
-def release_tree(description, extra_tools):
+def release_tree(description, extra_tools, *, allow_2d=False):
     """Build from a clean commit in an offline, temporary source tree."""
     parser = argparse.ArgumentParser(description=description)
     parser.add_argument("destination", metavar="NEW-DIRECTORY", type=Path)
-    dest = parser.parse_args().destination.absolute()
+    if allow_2d:
+        parser.add_argument("--2d", dest="two_d", action="store_true",
+                            help="omit the experimental 3D packages, templates and commands")
+    args = parser.parse_args()
+    two_d = allow_2d and args.two_d
+    dest = args.destination.absolute()
     if os.path.lexists(dest):
         parser.error(f"destination already exists: {dest}")
     if platform.system() != "Linux" or platform.machine() != "x86_64":
@@ -169,7 +181,7 @@ def release_tree(description, extra_tools):
     os.environ.update(LC_ALL="C", BLOOD_OFFLINE="1", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1")
     # The generic native CPU flag also changes Blood's WebAssembly code generation.
     os.environ.pop("BLOOD_CPU", None)
-    for tool in ("git", "tar", "blood", "clang", "strip", "readelf", *extra_tools):
+    for tool in ("bash", "git", "tar", "blood", "clang", "strip", "readelf", *extra_tools):
         if not shutil.which(tool):
             parser.error(f"missing tool: {tool}")
     compiler = Path(shutil.which("blood")).resolve()
@@ -185,14 +197,13 @@ def release_tree(description, extra_tools):
         os.chdir(tmp)
         # A new source path would otherwise leave a new workspace cache on every run.
         os.environ["XDG_CACHE_HOME"] = str(Path.cwd() / ".cache")
-        run("git", "-C", ROOT, "archive", "-o", Path.cwd() / "source.tar", commit)
-        Path("source").mkdir()
-        run("tar", "-xf", "source.tar", "-C", "source")
+        profile = ["--2d"] if two_d else []
+        run("bash", ROOT / "release/source.sh", *profile, commit, "source")
         os.chdir("source")
         target = Path("target")
         target.mkdir()
         try:
-            yield dest, compiler, commit, int(timestamp), target
+            yield dest, compiler, commit, int(timestamp), target, two_d
         finally:
             os.chdir(ROOT)
 
@@ -211,7 +222,8 @@ def publish(dest, target, downloads):
 
 
 def main():
-    with release_tree(__doc__, ("wasm-ld", "node")) as (dest, compiler, commit, epoch, target):
+    with release_tree(__doc__, ("wasm-ld", "node"), allow_2d=True) as tree:
+        dest, compiler, commit, epoch, target, two_d = tree
         os.environ["BLOOD_WASM_LD"] = shutil.which("wasm-ld")
 
         def build_page(entry, wasm, builder, *args):
@@ -227,7 +239,7 @@ def main():
         build_page("ledgeweb", "ledges", "ledges/web")
 
         package = target / PACKAGE
-        build_linux(package, compiler, commit)
+        build_linux(package, compiler, commit, two_d)
         build_page("motionweb", "motion", "motion/web", package / "fall.fwmr")
         bundle = PACKAGE + ".tar.gz"
         archive(package, target / bundle, epoch)

@@ -57,7 +57,7 @@ def examples(package):
 
 
 def main():
-    with build.release_tree(__doc__, ("bash", "sha256sum")) as (dest, compiler, commit, epoch, target):
+    with build.release_tree(__doc__, ("sha256sum",)) as (dest, compiler, commit, epoch, target, _):
         output = target / "tools"
         build.run("bash", "experiments/deckjump/build.sh", "--headless", output, env=build.native_env())
         package = target / PACKAGE
