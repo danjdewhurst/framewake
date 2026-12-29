@@ -1,0 +1,64 @@
+#!/usr/bin/env bash
+# Run from a clean checkout. Everything executed here comes from this build.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+mkdir -p target
+work=$(mktemp -d target/gantry-test.XXXXXXXX)
+trap 'rm -rf "$work"' EXIT
+mkdir "$work/tmp" "$work/unpacked"
+package=gantry-cli-experimental-linux-x86_64
+
+python3 -B release/gantry.py "$work/first"
+python3 -B release/verify_gantry.py "$work/first"
+if python3 -B release/gantry.py "$work/first" 2>"$work/refusal"; then
+    echo 'Replaced a published directory' >&2
+    exit 1
+fi
+grep -q 'destination already exists' "$work/refusal"
+(umask 077; TMPDIR="$work/tmp" python3 -B release/gantry.py "$work/second")
+diff -r "$work/first" "$work/second"
+
+python3 -B - "$work/first" "$work/short" <<'PY'
+from pathlib import Path
+import gzip, hashlib, tarfile, sys
+source, target = map(Path, sys.argv[1:])
+bundle, = source.glob("*.tar.gz")
+raw = gzip.decompress(bundle.read_bytes())
+with tarfile.open(bundle) as archive:
+    offset = next(m.offset for m in archive if m.name.endswith("/yardcli"))
+data = gzip.compress(raw[:offset] + bytes(1024) + raw[offset:], mtime=0)
+target.mkdir()
+(target / bundle.name).write_bytes(data)
+(target / "SHA256SUMS").write_text(f"{hashlib.sha256(data).hexdigest()}  {bundle.name}\n")
+PY
+if python3 -B release/verify_gantry.py "$work/short" 2>"$work/marker"; then
+    echo 'Accepted a file after the end of the archive' >&2
+    exit 1
+fi
+grep -q 'Invalid archive end marker' "$work/marker"
+
+# Refresh the manifest too. Each failure must come from the file contents.
+reject_change() {
+    (
+        cd "$work/second"
+        tar -czf "$package.tar.gz" -C ../unpacked "$package"
+        sha256sum "$package.tar.gz" > SHA256SUMS
+    )
+    if python3 -B release/verify_gantry.py "$work/second" 2>"$work/replaced"; then
+        echo "Missed a changed file. Expected $1" >&2
+        exit 1
+    fi
+    grep -Fq "$1" "$work/replaced"
+}
+
+tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked"
+root=$work/unpacked/$package
+printf . > "$root/blood/LICENSE"
+reject_change 'Wrong Blood notice: LICENSE'
+tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/blood/LICENSE"
+git rev-parse HEAD > "$root/README.md"
+reject_change 'Wrong Gantry guide'
+tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/README.md"
+cp "$root/fall.gobs" "$root/held.gobs"
+reject_change 'Cannot reproduce held.gobs'
+echo 'Gantry downloads reproduced. Verification rejected modified notices, guide and history.'

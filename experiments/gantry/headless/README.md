@@ -1,11 +1,13 @@
 # Gantry in a terminal
 
-From the repository root, choose a new output path. The [Gantry build](../README.md)
-prepares the isolated workspace with Blood 0.0.25. The resulting CLI runs
-offline without SDL or a display.
+From the repository root, choose a new output path. Use Blood 0.0.25,
+Bash and the native Linux compiler and linker. The terminal build skips
+the graphics, WebAssembly and browser tools. The [experimental Linux
+package](../../../release/README.md#gantry-terminal-preview) includes a
+standalone binary and example recordings.
 
 ```sh
-bash experiments/gantry/build.sh ./gantry-out
+bash experiments/gantry/build.sh --headless ./gantry-out
 cd gantry-out
 ./yardcli
 ./yardcli --record 3 > failed.gtry

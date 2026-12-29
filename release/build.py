@@ -1,6 +1,7 @@
 """Build the offline downloads from a clean local commit."""
 
 import argparse
+from contextlib import contextmanager
 import gzip
 import hashlib
 import json
@@ -48,10 +49,14 @@ def check_glibc(binary):
         raise SystemExit(f"{binary} exceeds glibc 2.34 or has unknown requirements: {versions}")
 
 
+def native_env():
+    cc = str(Path("release/cc").resolve())
+    return dict(os.environ, BLOOD_CPU="generic", BLOOD_CC=cc, BLOOD_RELEASE_CC=cc, BLOOD_DIRECT_LD="0")
+
+
 def build_linux(package, compiler, commit):
     package.mkdir()
-    cc = str(Path("release/cc").resolve())
-    env = dict(os.environ, BLOOD_CPU="generic", BLOOD_CC=cc, BLOOD_RELEASE_CC=cc, BLOOD_DIRECT_LD="0")
+    env = native_env()
     for name, entry in PROGRAMS.items():
         binary = package.parent / name
         if entry is None:
@@ -91,13 +96,17 @@ def build_linux(package, compiler, commit):
     source = f"https://github.com/danjdewhurst/framewake/blob/{commit}/"
     guide = Path("release/linux.md").read_text().replace("](../docs/", "](")
     (package / "README.md").write_text(guide + f"\n[Source revision {commit}]({source}README.md)\n")
-    shutil.copyfile("LICENSE", package / "LICENSE")
     for name in ("compare.md", "draw-tiles.md", "edits.md", "movement.md", "recordings.md",
                  "sheets.md", "tile-archive.md", "tile-history.md", "tiles.md"):
         text = (Path("docs") / name).read_text().replace("](../", f"]({source}")
         (package / name).write_text(text)
     for name in ("resize-before.png", "resize-after.png", "ledges-contact.png", "ledges-phone.png", "ledges-retry.png"):
         shutil.copyfile(Path("docs") / name, package / name)
+    copy_notices(package, compiler)
+
+
+def copy_notices(package, compiler):
+    shutil.copyfile("LICENSE", package / "LICENSE")
     (package / "blood").mkdir()
     for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
         shutil.copyfile(compiler.parent / name, package / "blood" / name)
@@ -121,21 +130,23 @@ def record_far_lantern(generator, path):
             run(demo, "--record", cwd=project, stdout=stream, timeout=15)
 
 
-def archive(package, path, epoch):
+def archive(package, path, epoch, executables=PROGRAMS):
     def normalize(member):
         member.uid = member.gid = 0
         member.uname = member.gname = "root"
-        member.mode = 0o755 if member.isdir() or Path(member.name).name in PROGRAMS else 0o644
+        member.mode = 0o755 if member.isdir() or Path(member.name).name in executables else 0o644
         member.mtime = epoch
         return member
 
     with path.open("xb") as raw, gzip.GzipFile("", "wb", fileobj=raw, mtime=epoch) as compressed:
         with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
-            tar.add(package, arcname=PACKAGE, filter=normalize)
+            tar.add(package, arcname=package.name, filter=normalize)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+@contextmanager
+def release_tree(description, extra_tools):
+    """Build from a clean commit in an offline, temporary source tree."""
+    parser = argparse.ArgumentParser(description=description)
     parser.add_argument("destination", metavar="NEW-DIRECTORY", type=Path)
     dest = parser.parse_args().destination.absolute()
     if os.path.lexists(dest):
@@ -152,7 +163,7 @@ def main():
     os.environ.update(LC_ALL="C", BLOOD_OFFLINE="1", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1")
     # The generic native CPU flag also changes Blood's WebAssembly code generation.
     os.environ.pop("BLOOD_CPU", None)
-    for tool in ("git", "tar", "blood", "clang", "wasm-ld", "node", "strip", "readelf"):
+    for tool in ("git", "tar", "blood", "clang", "strip", "readelf", *extra_tools):
         if not shutil.which(tool):
             parser.error(f"missing tool: {tool}")
     compiler = Path(shutil.which("blood")).resolve()
@@ -162,7 +173,7 @@ def main():
         parser.error("commit or set aside local changes first")
     commit, timestamp = output("git", "log", "-1", "--format=%H %ct").split()
     print(f"Building {commit}", flush=True)
-    os.environ.update(SOURCE_DATE_EPOCH=timestamp, BLOOD_WASM_LD=shutil.which("wasm-ld"))
+    os.environ["SOURCE_DATE_EPOCH"] = timestamp
 
     with tempfile.TemporaryDirectory() as tmp:
         os.chdir(tmp)
@@ -174,6 +185,28 @@ def main():
         os.chdir("source")
         target = Path("target")
         target.mkdir()
+        try:
+            yield dest, compiler, commit, int(timestamp), target
+        finally:
+            os.chdir(ROOT)
+
+
+def publish(dest, target, downloads):
+    with (target / "SHA256SUMS").open("x") as sums:
+        for name in downloads:
+            digest = hashlib.sha256((target / name).read_bytes()).hexdigest()
+            print(f"{digest}  {name}", file=sums)
+
+    # Reserve the directory only after a successful build. Recheck atomically.
+    dest.mkdir()
+    for name in (*downloads, "SHA256SUMS"):
+        with (dest / name).open("xb") as stream:
+            stream.write((target / name).read_bytes())
+
+
+def main():
+    with release_tree(__doc__, ("wasm-ld", "node")) as (dest, compiler, commit, epoch, target):
+        os.environ["BLOOD_WASM_LD"] = shutil.which("wasm-ld")
 
         def build_page(entry, wasm, builder, *args):
             run("blood", "build", entry, "--target", "wasm32-unknown-unknown",
@@ -191,23 +224,12 @@ def main():
         build_linux(package, compiler, commit)
         build_page("motionweb", "motion", "motion/web", package / "fall.fwmr")
         bundle = PACKAGE + ".tar.gz"
-        archive(package, target / bundle, int(timestamp))
+        archive(package, target / bundle, epoch)
         evidence = "firefly-assist.json"
         run("python3", "starter/retry.py", "--save", target / evidence, "starter/assist.blood.example")
         recording = "far-lantern.mote"
         record_far_lantern(package / "framewake", target / recording)
-        downloads = (*PAGES, bundle, evidence, recording)
-        with (target / "SHA256SUMS").open("x") as sums:
-            for name in downloads:
-                digest = hashlib.sha256((target / name).read_bytes()).hexdigest()
-                print(f"{digest}  {name}", file=sums)
-
-        # Reserve the directory only after a successful build. Recheck atomically.
-        dest.mkdir()
-        for name in (*downloads, "SHA256SUMS"):
-            with (dest / name).open("xb") as stream:
-                stream.write((target / name).read_bytes())
-        os.chdir(ROOT)
+        publish(dest, target, (*PAGES, bundle, evidence, recording))
 
 
 if __name__ == "__main__":

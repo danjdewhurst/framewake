@@ -20,6 +20,9 @@ server or rigid-body solver.
 
 ## Build and run
 
+To investigate a jump in a terminal, use the
+[headless build](headless/README.md). It skips SDL, OpenGL and WebAssembly.
+
 On Linux x86-64, use Blood 0.0.25, Clang, a C11 compiler, LLVM's
 `wasm-ld`, Python 3, GNU coreutils, Bash and the SDL2 and libGL runtimes.
 Use SDL 2.0.18 or later in the 2.x series. Run from the repository root.
