@@ -9,6 +9,9 @@ static int paused = 1, starved;
 static const char *events;
 static FILE *pcm;
 static int window, renderer, texture, width, height;
+// A successful upload must lead to exactly one presentation before
+// the next upload or teardown. A pixel readback alone cannot test this.
+static enum { IDLE, UPDATED, CLEARED, COPIED } stage;
 
 static U initialized;
 
@@ -77,15 +80,23 @@ void *SDL_CreateTexture(void *r, U format, int access, int w, int h) {
     return &texture;
 }
 void SDL_DestroyTexture(void *tex) {
-    assert(tex == &texture && texture);
+    assert(tex == &texture && texture && stage == IDLE);
     texture = 0;
 }
-int SDL_RenderClear(void *r) { assert(r == &renderer); return 0; }
-int SDL_RenderCopy(void *r, void *tex, const void *src, const void *dst) {
-    assert(r == &renderer && tex == &texture && !src && !dst);
+int SDL_RenderClear(void *r) {
+    assert(r == &renderer && stage == UPDATED);
+    stage = CLEARED;
     return 0;
 }
-void SDL_RenderPresent(void *r) { assert(r == &renderer); }
+int SDL_RenderCopy(void *r, void *tex, const void *src, const void *dst) {
+    assert(r == &renderer && tex == &texture && !src && !dst && stage == CLEARED);
+    stage = COPIED;
+    return 0;
+}
+void SDL_RenderPresent(void *r) {
+    assert(r == &renderer && stage == COPIED);
+    stage = IDLE;
+}
 
 U SDL_OpenAudioDevice(const char *name, int capture, const Spec *spec, Spec *got, int changes) {
     assert(!name && !got && !capture && !changes && spec->freq == 48000 && spec->format == 0x8010);
@@ -161,7 +172,8 @@ int SDL_QueueAudio(U dev, const void *samples, U n) {
 }
 
 int SDL_UpdateTexture(void *tex, const void *area, const void *pixels, int pitch) {
-    assert(tex == &texture && !area && pixels && pitch == 4 * width);
+    assert(tex == &texture && !area && pixels && pitch == 4 * width && stage == IDLE);
+    stage = UPDATED;
     if (!frame && getenv("CAPTURE")) {
         FILE *first = fopen("device.rgba", "wb");
         size_t n = (size_t)pitch * (size_t)height;
