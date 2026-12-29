@@ -1,0 +1,60 @@
+namespace gantryart
+
+priv fn clip_row(frame: [f32], i: u64, row: u64) -> f32 {
+    frame[row]*frame[i]+frame[row+4]*frame[i+1]+frame[row+8]*frame[i+2]+frame[row+12]
+}
+
+test "deck projection preserves millimetre moves at signed 50 km offsets" {
+    // With zero yaw and pitch, +X is depth, +Y is up and +Z is right.
+    let camera = [0.0f32,0.0,8.0,1280.0/720.0]
+    let out = Vec.filled(WORDS,0.0f32)
+    for sign in [-1i32,1] {
+        let base = sign*1800000000
+        let origin = [base+137,base-503,base+911]
+        let state = [0i32;24]
+        let tiles = [0i32;207]
+        tiles[0] = 1
+        let actor_lo = [-10800i32,0,-10800]
+        let actor_hi = [10800i32,64800,10800]
+        let deck_lo = [-72000i32,-18000,-90000]
+        let deck_hi = [72000i32,0,90000]
+        for axis in 0u64..3 {
+            state[4+axis] = origin[axis]+actor_lo[axis]
+            state[7+axis] = origin[axis]+actor_hi[axis]
+        }
+        // Start still, then move only the deck along one axis at a time.
+        for move_axis in [3u64,0,1,2] {
+            let offset = [0i32;3]
+            if move_axis < 3 { offset[move_axis] = 36 }
+            for axis in 0u64..3 {
+                tiles[3+axis] = origin[axis]+deck_lo[axis]+offset[axis]
+                tiles[6+axis] = origin[axis]+deck_hi[axis]+offset[axis]
+            }
+            let n = art_frame_at(state,tiles,camera,origin,mut out)
+            assert n > 0
+            let end = 32+n.to_u64()*10
+            let i = 32u64
+            while i < end && out[i+9] != 3.0 { i += 10 }
+            assert i < end
+
+            // First top corner and packed centre relative to the eye at (-8,0.95,0).
+            let cx = 8.0+offset[0].to_f64()/36000.0
+            let cz = offset[2].to_f64()/36000.0
+            let x = cx-2.0
+            let y = offset[1].to_f64()/36000.0-0.95
+            let z = cz-2.5
+            assert (out[i].to_f64()-x).abs() < 1e-6
+            assert (out[i+1].to_f64()-y).abs() < 1e-6
+            assert (out[i+2].to_f64()-z).abs() < 1e-6
+            assert (out[i+3].to_f64()-cx).abs() < 1e-6
+            assert (out[i+5].to_f64()-cz).abs() < 1e-6
+
+            // Compare the shader's f32 transform to a pinhole camera in pixels.
+            let w = clip_row(out,i,3)
+            let px = 640.0f32*(1.0+clip_row(out,i,0)/w)
+            let py = 360.0f32*(1.0-clip_row(out,i,1)/w)
+            assert (px.to_f64()-(640.0*(1.0-0.12)+720.0*z/x)).abs() < 0.0001
+            assert (py.to_f64()-(360.0*(1.0+0.34)-720.0*y/x)).abs() < 0.0001
+        }
+    }
+}
