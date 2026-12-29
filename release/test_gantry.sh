@@ -75,4 +75,8 @@ reject_change 'Cannot reproduce held-early.gobs'
 tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/held-early.gobs"
 cp "$root/fall.gobs" "$root/held.gobs"
 reject_change 'Cannot reproduce held.gobs'
-echo 'Gantry downloads reproduced. Verification rejected modified notices, guide, pack and history.'
+tar -xzpf "$work/first/$package.tar.gz" -C "$work/unpacked" "$package/held.gobs"
+# Keep the study valid but select the wrong boundary.
+(cd "$root" && ./deckcli --study 60 original.pack trial.pack --later > edge.fjmp)
+reject_change 'Cannot reproduce edge.fjmp'
+echo 'Gantry downloads reproduced. Verification rejected modified notices, guide, pack, history and study.'

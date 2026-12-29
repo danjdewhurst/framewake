@@ -27,7 +27,7 @@ FILES = (
     "fall.gobs", "win.gobs", "held.gobs", "delivered.gobs",
     *PACKS, "original.gscn", "trial.gscn", "original.gobs", "trial.gobs",
     "early.gtry", "held-early.gscn", "landing.gscn",
-    "early.gobs", "held-early.gobs", "landing.gobs",
+    "early.gobs", "held-early.gobs", "landing.gobs", "edge.fjmp",
 )
 
 
@@ -215,6 +215,7 @@ def exercise(root, originals):
             in cli("--inspect", "landing.gscn", "180").splitlines(),
             "Expected continuous support on the raised deck")
 
+    exercise_study(root, originals, cli)
     (root / "bad.gobs").write_bytes(originals["held.gobs"][:-1])
     for command in ("--compare-observations", "--explain-observations"):
         cli(command, "bad.gobs", "held.gscn", reject=True)
@@ -288,6 +289,42 @@ def exercise_deck(root, originals, cli):
     deck("--revise", "short.gscn", "trial.pack", reject=True)
     deck("--revise", "held.gscn", "trial.pack", reject=True)
     cli("--retry", source, "9", reject=True)
+
+
+def exercise_study(root, originals, cli):
+    def deck(*args, reject=False):
+        return cli(*args, tool="deckcli", reject=reject)
+
+    edge = originals["edge.fjmp"]
+    require(deck("--study", "59", "original.pack", "trial.pack", "--later") == edge,
+            "Cannot reproduce edge.fjmp")
+    require(deck("--inspect-study", "edge.fjmp") == (
+        b"FJMP 1, mode=timing, boundary=59, undo=59, flags=0.\n"
+        b"original end=180, outcome=playing.\n"
+        b"revision end=98, outcome=fell.\n"
+        b"later end=180, outcome=playing.\n"), "Unexpected edge.fjmp report")
+    for role, pack, run in (("original", "original", "original"),
+                            ("revision", "trial", "trial"),
+                            ("later", "trial", "landing")):
+        for kind in ("pack", "gscn", "gobs"):
+            name = (pack if kind == "pack" else run) + "." + kind
+            require(deck("--extract", "edge.fjmp", role, kind) == originals[name],
+                    f"Wrong {role} extraction: {name}")
+
+    # Damage the last block and refresh the study CRC. Even the first pack must be rejected.
+    body = bytearray(edge[:-4])
+    body[-1] ^= 1
+    (root / "bad.fjmp").write_bytes(body + zlib.crc32(body).to_bytes(4, "little"))
+    deck("--inspect-study", "bad.fjmp", reject=True)
+    deck("--extract", "bad.fjmp", "original", "pack", reject=True)
+
+    # Both saved runs fall at 98. Only the delayed jump reaches 180.
+    args = ("--study", "180", "trial.pack", "trial.pack", "--later")
+    (root / "tail.fjmp").write_bytes(deck(*args, "98"))
+    require(deck("--inspect-study", "tail.fjmp").startswith(
+        b"FJMP 1, mode=timing, boundary=180, undo=98, flags=0.\n"),
+        "Unexpected undo boundary in tail.fjmp")
+    deck(*args, "99", reject=True)
 
 
 if __name__ == "__main__":
