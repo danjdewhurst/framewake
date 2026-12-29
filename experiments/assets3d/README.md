@@ -165,7 +165,9 @@ separately in the offline browser test.
   checks consumed fields and ignores descriptive bounds and PBR lighting
   hints. It does not certify arbitrary glTF conformance.
 * With no texture, omit the image, sampler and texture arrays. The fixed
-  texel table stays white. Missing UVs become zero. Otherwise embed one
+  texel table stays white. Missing UVs become zero. For textured decks,
+  set **Image Texture → Interpolation** to **Closest** in Blender.
+  Use one sampler with `magFilter` 9728 and `minFilter` 9984. Embed one
   32×32 RGB8 PNG with IHDR, one IDAT, filter 0, no interlace
   and IEND. Enforce CRCs and limit decompression to one byte beyond the
   expected output. Sample top-down sRGB pixels at the nearest texel.

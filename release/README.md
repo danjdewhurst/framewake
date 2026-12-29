@@ -279,3 +279,31 @@ truncated notices and guide, and a capture from a different run.
 For a public preview, tag the tested commit under `gantry-cli-vX.Y.Z`.
 Publish `gantry-cli-experimental-linux-x86_64.tar.gz` and `SHA256SUMS`
 as a prerelease. Leave GitHub's latest release on the stable 2D tag.
+
+## Offline 3D converter
+
+This [experimental source kit](assets3d.md) includes a Python converter,
+four GLBs, their test data and a self-contained guide. It has no viewer
+or compiled code. Use Python 3.11+ and Git from a clean checkout.
+The release test also uses Bash, GNU coreutils, diff, grep and tar.
+Use a temporary filesystem that supports hard links and symbolic links.
+
+```sh
+mkdir -p target
+python3 -B release/assets3d.py build target/deck-kit
+python3 -B release/assets3d.py verify target/deck-kit
+bash release/test_assets3d.sh
+```
+
+Use a new output directory under an existing parent. The builder reads
+the selected blobs at HEAD and appends that revision to the guide.
+Verify trusted local builds against the same commit. The verifier checks
+the download set, checksum, archive members and exact contents before
+running the extracted commands with an empty search path. The test builds
+twice under different paths and permissions. It also exercises a tar
+extraction and rejects changes to the converter, guide, licence, lighthouse
+and archive structure even with updated checksums.
+
+Tag the tested commit under `assets3d-vX.Y.Z`. Attach
+`framewake-assets3d-experimental.tar.gz` and `SHA256SUMS` as a prerelease.
+Keep the latest release on the stable 2D tag.
