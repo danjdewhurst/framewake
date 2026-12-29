@@ -41,6 +41,7 @@ static void *window;
 static SceneGL scene;
 static Pane source, trial, parked;
 static int parked_at;
+static uint8_t study[2097152];
 static float frame[32+65536*10];
 static const float home[4]={1.92f,.18f,1.12f,1};
 static float camera[4];
@@ -145,29 +146,75 @@ static void timing(void) {
     if (dropped) rejected=1;
 }
 
+static int restore(size_t n, int (*upload)(Pane *,uint64_t)) {
+    uint64_t ids[3]={0};
+    uint32_t info[3];
+    float pose[3];
+    int count=jump_study_open(study,n,ids,3,info,3,pose,3);
+    if (!count) return 0;
+
+    // Own all returned handles before the first fallible upload, including
+    // the hidden original needed for undo.
+    Pane a={.id=ids[0],.name="ORIGINAL"}, b={.id=ids[1],.name="REVISION"};
+    Pane later={.id=ids[2],.name="LATER / JUMP INPUT 1"};
+    if (!upload(&a,0) || (count>=2 && !upload(&b,a.id)) || (count==3 && !upload(&later,b.id))) {
+        release(&later);
+        release(&b);
+        release(&a);
+        notice="STUDY UPLOAD FAILED";
+        return 0;
+    }
+    release(&parked);
+    release(&source);
+    release(&trial);
+    if (count==3) parked=a;
+    source=count==3?b:a;
+    trial=count==3?later:b;
+    parked_at=info[1];
+    wide=info[2]&2;
+    mode=(info[2]&1) | ((info[2]&4)>>1);
+    memcpy(camera,pose,sizeof pose);
+    tracing=scrubbing=0;
+    seek(info[0]);
+    notice="STUDY OPENED";
+    return 1;
+}
+
+static int is_study(const char *path) {
+    const char *ext=strrchr(path,'.');
+    return ext && !strcmp(ext,".fjmp");
+}
+
 static int load(const char *path) {
     static int32_t words[47037];
+    int opening=is_study(path);
+    void *bytes=opening?(void *)study:(void *)words;
+    size_t limit=opening?sizeof study:sizeof words;
+    notice=opening?"STUDY REJECTED":"PACK REJECTED";
+    if (!opening) {
+        playing=0;
+        if (parked.id) { notice="UNDO WITH J FIRST"; return 0; }
+    }
     struct stat st;
     int fd=open(path,O_RDONLY|O_NONBLOCK|O_NOCTTY|O_NOFOLLOW);
     if (fd<0) return 0;
     size_t n=0;
     if (!fstat(fd,&st) && S_ISREG(st.st_mode) && st.st_size>0 &&
-        st.st_size<=(off_t)sizeof words && st.st_size%4==0) {
+        st.st_size<=(off_t)limit && (opening || st.st_size%4==0)) {
         char extra;
-        if (read(fd,words,(size_t)st.st_size)==st.st_size && read(fd,&extra,1)==0)
+        if (read(fd,bytes,(size_t)st.st_size)==st.st_size && read(fd,&extra,1)==0)
             n=(size_t)st.st_size;
     }
-    return !close(fd) && n && install(words,n/4,source.id?"LOCAL REVISION":"LOCAL ORIGINAL");
+    if (close(fd) || !n) return 0;
+    if (opening) return restore(n,stage);
+    return install(words,n/4,source.id?"LOCAL REVISION":"LOCAL ORIGINAL");
 }
 
-// Publish only a complete recipe. A same-directory hard link cannot
-// replace an existing destination, including a link to another recording.
-static int save(const Pane *pane, const char *path) {
-    if (!pane->id) { notice="NO REVISION"; return 0; }
-    uint8_t bytes[68800];
-    int n=jump_save(pane->id,bytes,sizeof bytes);
+// A same-directory hard link publishes complete bytes without replacing
+// an existing destination, including a link to another recording.
+static int publish(const char *path, const uint8_t *bytes, int n, size_t cap) {
     notice="SAVE FAILED";
-    if (n<=0 || n>(int)sizeof bytes) return 0;
+    if (n<=0 || (size_t)n>cap) return 0;
     char temp[]=".jump-XXXXXX";
     int fd=mkstemp(temp);
     if (fd<0) return 0;
@@ -177,12 +224,30 @@ static int save(const Pane *pane, const char *path) {
         if (errno==EEXIST) notice="FILE EXISTS";
         ok=0;
     }
-    if (ok) {
-        if (parked.id) notice=pane==&source?"SAVED BEFORE.GSCN":"SAVED LATER.GSCN";
-        else notice=pane==&source?"SAVED ORIGINAL.GSCN":"SAVED REVISION.GSCN";
-    }
     if (unlink(temp)) perror("Cannot remove temporary recording");
     return ok;
+}
+
+static int save(const Pane *pane, const char *path) {
+    if (!pane->id) { notice="NO REVISION"; return 0; }
+    uint8_t bytes[68800];
+    int n=jump_save(pane->id,bytes,sizeof bytes);
+    if (!publish(path,bytes,n,sizeof bytes)) return 0;
+    if (parked.id) notice=pane==&source?"SAVED BEFORE.GSCN":"SAVED LATER.GSCN";
+    else notice=pane==&source?"SAVED ORIGINAL.GSCN":"SAVED REVISION.GSCN";
+    return 1;
+}
+
+static void save_study(void) {
+    uint64_t ids[]={source.id,trial.id,0};
+    if (parked.id) {
+        ids[0]=parked.id;
+        ids[1]=source.id;
+        ids[2]=trial.id;
+    }
+    uint32_t info[]={at,parked.id?parked_at:0,modes[mode]|wide};
+    int n=jump_study_save(ids,3,info,3,camera,3,study,sizeof study);
+    if (publish("jump.fjmp",study,n,sizeof study)) notice="SAVED JUMP.FJMP";
 }
 
 static void clear_drop(void) {
@@ -224,9 +289,9 @@ static int handle(const Event *e) {
     case WHEEL:
         camera[2]=fminf(4,fmaxf(.25f,camera[2]*powf(1.125f,(e->wheel.flipped?-1.f:1.f)*e->wheel.y)));
         break;
-    case DROPBEGIN: playing=0; clear_drop(); rejected=parked.id!=0; break;
+    case DROPBEGIN: clear_drop(); break;
     case DROPFILE: case DROPTEXT:
-        if (!parked.id && e->type==DROPFILE && e->drop.file && !dropped && !rejected)
+        if (e->type==DROPFILE && e->drop.file && !dropped && !rejected)
             dropped=e->drop.file;
         else {
             rejected=1;
@@ -234,8 +299,8 @@ static int handle(const Event *e) {
         }
         break;
     case DROPCOMPLETE:
-        if (parked.id) notice="UNDO WITH J FIRST";
-        else if (rejected || !dropped || !load(dropped)) notice="PACK REJECTED";
+        if (rejected || !dropped) notice="DROP ONE FILE";
+        else load(dropped);
         clear_drop();
         break;
     case KEYDOWN:
@@ -261,6 +326,7 @@ static int handle(const Event *e) {
             else seek(marker);
             break;
         }
+        case S: playing=0; save_study(); break;
         case A: playing=0; save(&source,parked.id?"before.gscn":"original.gscn"); break;
         case B: playing=0; save(&trial,parked.id?"later.gscn":"revision.gscn"); break;
         case RIGHT: seek(at+1); break;
@@ -316,7 +382,7 @@ static int interactive(void) {
 int main(int argc, char **argv) {
     int test=argc==4 && !strcmp(argv[1],"--test");
     if (!test && (argc>3 || (argc>=2 && !strncmp(argv[1],"--",2)))) {
-        fprintf(stderr,"Usage: jumpview [ORIGINAL.pack [REVISION.pack]] | --test trial.pack NEW_DIR\n");
+        fprintf(stderr,"Usage: jumpview [ORIGINAL.pack [REVISION.pack]] | FILE.fjmp | --test (trial.pack | FILE.fjmp) NEW_DIR\n");
         return 2;
     }
     int ok=0;
@@ -335,17 +401,25 @@ int main(int argc, char **argv) {
     glUniform1i(sampler,0);
     if (glGetError()) goto end;
     memcpy(camera,home,sizeof camera);
-    if (test || argc==1) {
+    const char *study_path=test?argv[2]:argc==2?argv[1]:NULL;
+    int opening=study_path && is_study(study_path);
+    if (opening) {
+        if (!load(study_path)) {
+            fprintf(stderr,"Cannot open or validate jump study\n");
+            goto end;
+        }
+    } else if (test || argc==1) {
         if (!install(original_words,LEN(original_words),"ORIGINAL") ||
             !install(trial_words,LEN(trial_words),"RAISED")) goto end;
-    } else if (!load(argv[1]) || (argc==3 && !load(argv[2]))) {
+    } else if ((argc==3 && (is_study(argv[1]) || is_study(argv[2]))) ||
+               !load(argv[1]) || (argc==3 && !load(argv[2]))) {
         fprintf(stderr,"Cannot open or validate jump pack\n");
         goto end;
     }
-    if (first()>=0) seek(first());
+    if (!opening && first()>=0) seek(first());
     if (test) {
         char *path=realpath(argv[2],NULL);
-        ok=path && !mkdir(argv[3],0700) && !chdir(argv[3]) && probe(path);
+        ok=path && !mkdir(argv[3],0700) && !chdir(argv[3]) && (opening?probe_study():probe(path));
         free(path);
     } else ok=interactive();
 end:

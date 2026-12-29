@@ -51,6 +51,46 @@ for (const [name,end] of [["original",180],["visual",180],["trial",98],["later",
     reject(id,0n,end+1)
 }
 
+function checkStudies(original,stale) {
+    const live = [original,trial,later]
+    const info = [180,58,5], pose = [-1.25,0.5,2]
+    const native = read("native.fjmp")
+    const damaged = Buffer.from(native)
+    damaged[damaged.length-1] ^= 1
+    for (const bad of [damaged,native.subarray(0,-1),new Uint8Array(2097153)])
+        assert.equal(flight.openStudy(bad),null)
+    for (const bad of [[original,stale,later],[original,later,trial],[original,trial]])
+        assert.equal(flight.saveStudy(bad,info,pose),null)
+    assert.equal(flight.saveStudy(live,info.slice(1),pose),null)
+    assert.equal(flight.saveStudy(live,info,pose.slice(1)),null)
+
+    function roundTrip(data,count,expectedInfo,expectedCamera) {
+        const opened = flight.openStudy(data)
+        assert(opened)
+        const {ids: handles,info,camera} = opened
+        assert.deepEqual(info,expectedInfo)
+        assert.deepEqual(camera,expectedCamera.map(Math.fround))
+        assert.deepEqual(handles.slice(count),Array(3-count).fill(0n))
+        assert.equal(new Set(handles.slice(0,count)).size,count)
+        const saved = flight.saveStudy(handles,info,camera)
+        assert(saved instanceof Uint8Array && data.equals(saved))
+        for (const [i,id] of handles.slice(0,count).entries()) {
+            const name = ["original","trial","later"][i]
+            assert(typeof id === "bigint" && ![...ids.values()].includes(id))
+            assert(read(name+".gscn").equals(flight.recording(id)),name)
+            assert(flight.read(id,59,row))
+            assert(read(name+".rows").subarray(59*160,60*160).equals(Buffer.from(row.buffer)),name)
+            flight.drop(id)
+            assert(!flight.read(id,59,row))
+        }
+    }
+
+    for (const count of [3,2,1])
+        roundTrip(read(`cli-${count}.fjmp`),count,[59,count === 3 ? 59 : 0,0],[1.92,0.18,1.12])
+    roundTrip(native,3,info,pose)
+    assert(native.equals(flight.saveStudy(live,info,pose)))
+}
+
 const cases = JSON.parse(read("frames.json"))
 function compare(index) {
     const [name,other,at,flags,pose] = cases[index]
@@ -72,6 +112,7 @@ function compare(index) {
 for (const index of cases.keys()) compare(index)
 const original = ids.get("original"), stale = ids.get("visual")
 flight.drop(stale)
+checkStudies(original,stale)
 const pack = read("original.pack")
 const unsupported = Buffer.from(pack)
 unsupported.write("FWA2")

@@ -1,6 +1,28 @@
 // Test the real exports, event handlers and GL path without wall-clock input.
 #define CHECK(expr) do { if (!(expr)) { fprintf(stderr,"Probe failed at %d: %s\n",__LINE__,#expr); return 0; } } while (0)
 char *SDL_strdup(const char *);
+unsigned char glIsTexture(U);
+
+enum { UNPACK_BUFFER=0x88ec };
+static Pane staged[3];
+static int uploads;
+
+static int fail_last_upload(Pane *p, uint64_t partner) {
+    CHECK(uploads<3);
+    U empty=0;
+    if (uploads==2) {
+        glGenBuffers(1,&empty);
+        glBindBuffer(UNPACK_BUFFER,empty);
+        CHECK(empty && !glGetError());
+    }
+    int ok=stage(p,partner);
+    staged[uploads++]=*p;
+    if (empty) {
+        glBindBuffer(UNPACK_BUFFER,0);
+        glDeleteBuffers(1,&empty);
+    }
+    return ok;
+}
 
 static int key(int scan) {
     return handle(&(Event){.key={.type=KEYDOWN,.scan=scan}});
@@ -32,6 +54,18 @@ static int capture(const char *path, int w, int h) {
     for (int i=h-1; ok && i>=0; --i)
         ok=fwrite(pixels+i*w*3,w*3,1,file)==1;
     return !fclose(file) && ok;
+}
+
+// Enter through the normal startup path before the first render. A misplaced
+// seek to the first difference would change the saved selection.
+static int probe_study(void) {
+    CHECK(!playing && capture("opened.ppm",WIDTH,HEIGHT));
+    CHECK(key(S) && notice && !strcmp(notice,"SAVED JUMP.FJMP"));
+    if (parked.id) {
+        int undo=parked_at;
+        CHECK(key(J) && !parked.id && at==undo && capture("undo.ppm",WIDTH,HEIGHT));
+    }
+    return 1;
 }
 
 static int timing_probe(const char *path) {
@@ -132,6 +166,12 @@ static int probe(const char *path) {
     handle(&(Event){.motion={.type=MOTION,.buttons=1,.dx=12,.dy=10}});
     handle(&(Event){.wheel={.type=WHEEL,.y=1}});
     CHECK(camera[0]>home[0] && camera[1]>home[1] && camera[2]>home[2]);
+    // Save a timing tail with a different undo boundary and nondefault view.
+    CHECK(key(J) && key(END) && key(C) && key(C) && key(C) && key(W));
+    CHECK(key(S) && notice && !strcmp(notice,"SAVED JUMP.FJMP"));
+    CHECK(key(J) && at==59 && key(C) && key(W) && !wide && !mode);
+    CHECK(key(S) && notice && !strcmp(notice,"FILE EXISTS"));
+    notice=NULL;
     CHECK(render(w,h));
     static uint8_t before[WIDTH*HEIGHT*3],after[WIDTH*HEIGHT*3];
     glReadPixels(0,0,w,h,RGB,UNSIGNED_BYTE,before);
@@ -141,17 +181,20 @@ static int probe(const char *path) {
     memcpy(pose,camera,sizeof pose);
     CHECK(drop(path,2) && notice && drop("",1) && notice);
     CHECK(!install(original_words,LEN(original_words)-1,"TRUNCATED"));
+    CHECK(!link("original.gscn","bad.fjmp"));
+    CHECK(drop("bad.fjmp",1) && notice && !strcmp(notice,"STUDY REJECTED"));
+    CHECK(!unlink("bad.fjmp") && drop("jump.fjmp",2) && notice);
     // With an empty unpack buffer the texture transfer itself must fail.
-    enum { UNPACK_BUFFER=0x88ec };
     U empty=0;
     glGenBuffers(1,&empty);
     glBindBuffer(UNPACK_BUFFER,empty);
     CHECK(empty && !glGetError());
     int installed=install(visual_words,LEN(visual_words),"FAILED UPLOAD");
     CHECK(key(J) && notice && !strcmp(notice,"TIMING REJECTED") && !parked.id);
+    CHECK(drop("jump.fjmp",1) && notice && !strcmp(notice,"STUDY UPLOAD FAILED"));
     glBindBuffer(UNPACK_BUFFER,0);
     glDeleteBuffers(1,&empty);
-    CHECK(!installed);
+    CHECK(!installed && !parked.id && !mode && !wide);
     CHECK(source.id==a.id && source.texture==a.texture && trial.id==b.id &&
           trial.texture==b.texture && at==59 && !memcmp(camera,pose,sizeof pose));
     notice=NULL;
@@ -159,7 +202,26 @@ static int probe(const char *path) {
     glReadPixels(0,0,w,h,RGB,UNSIGNED_BYTE,after);
     CHECK(!glGetError() && !memcmp(before,after,sizeof before));
     CHECK(key(J) && parked.id && !memcmp(camera,pose,sizeof pose));
-    CHECK(key(J) && !parked.id && !memcmp(camera,pose,sizeof pose));
+    // The failed drop left the study bytes in the file buffer. Retry with
+    // two successful uploads, a live timing pair and distinct cursors.
+    struct stat file;
+    CHECK(!stat("jump.fjmp",&file) && file.st_size>0 && (size_t)file.st_size<=sizeof study);
+    Pane c=trial;
+    CHECK(key(LEFT) && at==58 && !restore((size_t)file.st_size,fail_last_upload));
+    CHECK(uploads==3 && notice && !strcmp(notice,"STUDY UPLOAD FAILED"));
+    int32_t row[40];
+    for (int i=0;i<3;i++) {
+        CHECK(staged[i].texture && !glIsTexture(staged[i].texture));
+        CHECK(staged[i].id && !jump_view(staged[i].id,0,row,LEN(row)));
+    }
+    CHECK(parked.id==a.id && parked.texture==a.texture && glIsTexture(a.texture));
+    CHECK(source.id==b.id && source.texture==b.texture && glIsTexture(b.texture));
+    CHECK(trial.id==c.id && trial.texture==c.texture && glIsTexture(c.texture));
+    CHECK(at==58 && parked_at==59 && !mode && !wide && !memcmp(camera,pose,sizeof pose));
+    CHECK(render(w,h) && key(J) && !parked.id && at==59 && !memcmp(camera,pose,sizeof pose));
+    CHECK(render(w,h));
+    glReadPixels(0,0,w,h,RGB,UNSIGNED_BYTE,after);
+    CHECK(!glGetError() && !memcmp(before,after,sizeof before));
     CHECK(key(R) && !memcmp(camera,home,sizeof home));
     CHECK(timing_probe(path));
     CHECK(key(KEY1) && first()<0 && render(w,h) && key(KEY2) && first()<0 && render(w,h));
@@ -170,6 +232,16 @@ static int probe(const char *path) {
     CHECK(drop(path,1) && !notice && trial.id && key(F) && at==59 && render(w,h));
     CHECK(key(ESC) && !save(&trial,"empty.gscn") && access("empty.gscn",F_OK));
     CHECK(!key(ESC) && !key(Q));
+    // Replace an active timing trial. Undo must recover the saved pair,
+    // including the hidden original, even though the live trial started at 0.
+    CHECK(key(KEY3) && key(HOME) && key(J) && parked.id && !parked_at);
+    CHECK(key(T) && key(SPACE) && tracing && playing);
+    CHECK(drop("jump.fjmp",1) && parked.id && at==180 && parked_at==59);
+    CHECK(!tracing && !playing && mode==3 && wide==2 && !memcmp(camera,pose,3*sizeof(float)));
+    CHECK(render(w,h) && source.row[1]==98 && trial.row[0]==180 && trial.row[11]==90);
+    CHECK(key(J) && !parked.id && at==59 && key(C) && key(R) && render(w,h));
+    CHECK(source.row[15]==2700 && trial.row[15]==1200 && first()==59);
+    release(&trial);
     // A can also be the shorter run. Never reuse its last row past the fall.
     release(&source);
     CHECK(load(path) && source.row[1]==98 && key(KEY1) && trial.row[1]==180);

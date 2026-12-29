@@ -45,6 +45,10 @@ header { padding: 18px 0; border-bottom: 1px solid var(--edge) }
 .brand span { margin-left: 8px; padding-left: 16px; border-left: 1px solid #39465a; font-size: 16px; color: #ced9e9 }
 #help, .caption button { border: 0; background: transparent; color: var(--dim) }
 #help:hover, .caption button:enabled:hover { background: var(--edge); color: white }
+.studies { display: flex; margin-right: 8px }
+.studies button { background: transparent; color: #d4e1f1 }
+#open-study { border-radius: 7px 0 0 7px }
+#save-study { border-radius: 0 7px 7px 0; border-left: 0 }
 #notice {
     position: fixed; z-index: 2; left: 50%; bottom: 12px; transform: translateX(-50%);
     padding: 10px 16px; border: 1px solid #894746; border-radius: 8px;
@@ -146,7 +150,8 @@ tr.changed td { color: var(--gold) }
     .stage { height: clamp(235px,calc(100svh - 456px),35vw) }
 }
 @media (max-width: 1050px) {
-    #hint, #help span { display: none }
+    #hint, #help span, .studies span { display: none }
+    .studies button { width: 38px; padding: 0 }
     .metrics div { padding: 0 9px }
     .metrics strong { font-size: 15px }
     .metrics span { font-size: 11px; white-space: nowrap }
@@ -157,7 +162,8 @@ tr.changed td { color: var(--gold) }
 }
 @media (max-width: 810px) {
     header { flex-wrap: wrap; padding: 12px 0 }
-    .brand { flex: 1 0 80% }
+    .brand { flex: 1 0 calc(100% - 144px) }
+    .studies { margin: 0 }
     #open, #replace { flex: 1 }
     .panes { grid-template-columns: minmax(0,1fr); gap: 10px }
     .stage { height: clamp(195px,57vw,400px) }
@@ -192,6 +198,9 @@ tr.changed td { color: var(--gold) }
     .metrics div { padding: 0 6px }
     #coverage { flex-shrink: 1 }
     dialog { padding: 14px }
+}
+@media (max-width: 420px) {
+    .brand span { display: none }
 }
 @media (max-width: 365px) {
     #revision .filename { width: 0 }

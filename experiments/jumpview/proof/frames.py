@@ -3,12 +3,15 @@ import ctypes as c
 import json
 import math
 from pathlib import Path
+from struct import unpack_from
+from subprocess import check_output
 import sys
 
 if not __debug__:
     raise SystemExit("Verification requires assertions.")
 
 I32, U32, Handle = c.c_int32, c.c_uint32, c.c_uint64
+StudyIds, StudyInfo, StudyCamera = Handle * 3, U32 * 3, c.c_float * 3
 Camera = c.c_float * 4
 Row = I32 * 40
 WORDS = 32 + 65536 * 10
@@ -27,6 +30,11 @@ def library(root):
     lib.jump_drop.restype = None
     lib.jump_save.argtypes = [Handle, c.POINTER(c.c_uint8), c.c_size_t]
     lib.jump_save.restype = I32
+    study = [c.POINTER(Handle), c.c_size_t, c.POINTER(U32), c.c_size_t] + floats
+    data = [c.POINTER(c.c_uint8), c.c_size_t]
+    lib.jump_study_save.argtypes = study + data
+    lib.jump_study_open.argtypes = data + study
+    lib.jump_study_save.restype = lib.jump_study_open.restype = I32
     lib.jump_texture.argtypes = [Handle, c.POINTER(U32), c.c_size_t]
     lib.jump_texture.restype = c.c_bool
     lib.jump_view.argtypes = [Handle, U32] + words
@@ -40,7 +48,8 @@ def library(root):
         return result
 
     for fn in (lib.jump_load, lib.jump_later, lib.jump_drop, lib.jump_save,
-               lib.jump_texture, lib.jump_view, lib.jump_frame):
+               lib.jump_texture, lib.jump_view, lib.jump_frame,
+               lib.jump_study_save, lib.jump_study_open):
         fn.errcheck = checked
     return lib
 
@@ -77,6 +86,64 @@ def check_section(data, row):
         for x in (lo, hi):
             for y in (bottom, top):
                 assert any(math.dist(p, (x, y, front)) < 1e-5 for p in points), (x, y, front)
+
+
+def check_studies(root, lib, ids):
+    names = ("original", "trial", "later")
+    original, trial, later = (ids[name] for name in names)
+    live = StudyIds(original, trial, later)
+    info = StudyInfo(180, 58, 5)
+    pose = StudyCamera(-1.25, 0.5, 2)
+    out = (c.c_uint8 * 2097152)()
+    restored, view, camera = StudyIds(), StudyInfo(), StudyCamera()
+
+    def save(handles, capacity=len(out)):
+        return lib.jump_study_save(handles, 3, info, 3, pose, 3, out, capacity)
+
+    assert not save(StudyIds(original, ids["visual"], later))  # Dropped revision.
+    assert not save(StudyIds(original, later, trial))
+    n = save(live)
+    assert 0 < n <= len(out)
+    custom = bytes(out[:n])
+    assert unpack_from("<3I3f", custom, 12) == (*info, *pose)
+    assert not save(live, n-1)
+    data = (c.c_uint8 * n).from_buffer_copy(custom)
+    data[n-1] ^= 1
+    assert not lib.jump_study_open(data, n, restored, 3, view, 3, camera, 3)
+    data[n-1] ^= 1
+    assert not lib.jump_study_open(data, n-1, restored, 3, view, 3, camera, 3)
+    for nids, ninfo, ncam in ((2, 3, 3), (3, 2, 3), (3, 3, 2)):
+        assert not lib.jump_study_open(data, n, restored, nids, view, ninfo, camera, ncam)
+        assert not lib.jump_study_save(live, nids, info, ninfo, pose, ncam, out, len(out))
+    assert not any(restored)
+
+    def round_trip(raw, count, expected_info, expected_camera):
+        data = (c.c_uint8 * len(raw)).from_buffer_copy(raw)
+        assert lib.jump_study_open(data, len(raw), restored, 3, view, 3, camera, 3) == count
+        assert view[:] == expected_info
+        assert camera[:] == expected_camera
+        assert len(set(restored[:count])) == count and not any(restored[count:])
+        assert set(restored[:count]).isdisjoint(ids.values())
+        assert lib.jump_study_save(restored, 3, view, 3, camera, 3, out, len(raw)) == len(raw)
+        assert bytes(out[:len(raw)]) == raw
+        for name, handle in zip(names, restored[:count]):
+            size = lib.jump_save(handle, out, len(out))
+            assert bytes(out[:size]) == (root / f"{name}.gscn").read_bytes()
+            row = Row()
+            assert lib.jump_view(handle, 59, row, len(row))
+            rows = (root / f"{name}.rows").read_bytes()
+            assert bytes(row) == rows[59*c.sizeof(Row):60*c.sizeof(Row)]
+            lib.jump_drop(handle)
+            assert not lib.jump_view(handle, 59, row, len(row))
+
+    for count in (3, 2, 1):
+        args = ["original.pack", "trial.pack", "--later"][:count]
+        raw = check_output([root / "deckcli", "--study", "59", *args], cwd=root, timeout=10)
+        round_trip(raw, count, [59, 59 if count == 3 else 0, 0], StudyCamera(1.92, 0.18, 1.12)[:])
+        (root / f"cli-{count}.fjmp").write_bytes(raw)
+    round_trip(custom, 3, info[:], pose[:])
+    assert save(live) == n and bytes(out[:n]) == custom
+    (root / "native.fjmp").write_bytes(custom)
 
 
 def verify(root):
@@ -164,6 +231,7 @@ def verify(root):
     capture("later", "trial", 59, 5)
     capture("later", "trial", 180)
     lib.jump_drop(stale)
+    check_studies(root, lib, ids)
     raw = (root / "original.pack").read_bytes()
     assert not load(original, raw[:-4])
     assert not load(original, b"FWA2" + raw[4:])

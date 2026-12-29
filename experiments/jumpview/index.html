@@ -17,6 +17,16 @@
         <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 2.8c-1 .4-1 1-1 2M12 17h.01"/></svg>
         <span>Controls</span>
     </button>
+    <div class="studies" role="group" aria-label="Jump study">
+        <button id="open-study" aria-label="Open study" title="Open a saved study (.fjmp, O)" disabled>
+            <svg viewBox="0 0 24 24"><path d="M14 3H5v18h14V8l-5-5Zm0 0v5h5M9 14h6m-3-3 3 3-3 3"/></svg>
+            <span>Open study</span>
+        </button>
+        <button id="save-study" aria-label="Save study" title="Save decks, recordings and view (.fjmp, S)" disabled>
+            <svg viewBox="0 0 24 24"><path d="M4 3h12l5 5v13H3V3h1Zm3 0v6h9V3M7 21v-7h10v7"/></svg>
+            <span>Save study</span>
+        </button>
+    </div>
     <button id="open" disabled><svg viewBox="0 0 24 24"><path d="M3 19V5h7l2 3h8v3M3 19l3-8h16l-3 8Z"/></svg>Open original</button>
     <button id="replace" class="primary" disabled><svg viewBox="0 0 24 24"><path d="M3 8h17l-4-4M21 16H4l4 4"/></svg>Try revision</button>
     <input type="file" id="pack" accept=".pack" hidden>
@@ -113,6 +123,7 @@
     <form method="dialog"><h2 id="guide-title">Jump inspector</h2><button value="close">Close</button></form>
     <p>Compare the same jump on two decks, then try a later jump on the revised deck. Input 0 installs the launch and landing boxes. A striped track marks time without an observation.</p>
     <dl>
+        <dt>S · O</dt><dd>Save a study or open one. A .fjmp file keeps the decks, recordings, camera and selected boundary. Undo still works after you reopen a delayed jump.</dd>
         <dt>J</dt><dd>Compare B’s jump with a one-tick delay. A shows the previous B. Both use the same deck. Press J again to restore the deck comparison and the selected boundary.</dd>
         <dt>Space · ← →</dt><dd>Play, pause or step one boundary. Use Home and End to reach either end.</dd>
         <dt>F · Esc</dt><dd>Go to the first blocked move or first change. Escape closes a dialog, undoes a delay or discards the revision.</dd>
@@ -120,7 +131,7 @@
         <dt>1 · 2 · 3</dt><dd>Compare with the original parcel, the arrow edit or the raised box. These samples use support 90.</dd>
     </dl>
     <p><b>Bounds</b> overlays the courier and landing boxes. <b>Solids</b> hides decorative meshes. <b>Side</b> shows solids that overlap the courier in Z. Each square is 25 cm. A red box limits movement towards +X.</p>
-    <p>Drop one local FWA1 .pack file on a pane or use the file buttons. Opening an original replaces both runs. A revision needs the same support ID. The download buttons save GSCN recordings. Keep the packs for the artwork.</p>
+    <p>Drop a study on either pane to replace the whole view. Drop a .pack on A to start over or on B to try a revision with the same support ID. The download button on each pane saves just that GSCN recording.</p>
     <button id="samples">Restore sample pair</button>
     <details><summary>Licences and notices</summary><pre>@@LICENSE@@</pre></details>
 </dialog>

@@ -1,0 +1,69 @@
+namespace jumpview
+
+// Read the actual recordings as well as the artwork. A timing run has the
+// same pack as its revision, but a different recorded press.
+priv fn export_clips(ids: [u64], pose: deckjump.StudyPose) -> Option<Vec<u8>> {
+    let a = std.hot.try_box_take<Clip>(ids[0])?
+    defer std.hot.box_put(ids[0], move a)
+    let scenes: Vec<Vec<u8>> = Vec.with_capacity(3)
+    scenes.push(a.recording.clone())
+    if ids[1] == 0 {
+        if pose.later { return .None }
+        return deckjump.save_recordings(a.pack, [], pose, scenes)
+    }
+    if ids[1] == ids[0] { return .None }
+    let b = std.hot.try_box_take<Clip>(ids[1])?
+    defer std.hot.box_put(ids[1], move b)
+    scenes.push(b.recording.clone())
+    if pose.later {
+        if ids[2] == ids[0] || ids[2] == ids[1] { return .None }
+        let c = std.hot.try_box_take<Clip>(ids[2])?
+        defer std.hot.box_put(ids[2], move c)
+        if c.pack != b.pack { return .None }
+        scenes.push(c.recording.clone())
+    }
+    deckjump.save_recordings(a.pack, b.pack, pose, scenes)
+}
+
+/// Handles in recording order, zero for absent panes. Info holds the active
+/// boundary, undo boundary and flags. Camera holds yaw, pitch and zoom.
+@export("jump_study_save")
+pub fn study_save(ids: [u64], info: [u32], camera: [f32], mut out: [u8]) -> i32 {
+    if ids.len() != 3 || info.len() != 3 || camera.len() != 3 { return 0 }
+    let pose = deckjump.StudyPose { at: info[0], undo: info[1], flags: info[2], later: ids[2] != 0,
+        yaw: camera[0], pitch: camera[1], zoom: camera[2] }
+    let .Some(bytes) = export_clips(ids, pose) else { return 0 }
+    if out.len() < bytes.len() { return 0 }
+    for i in 0u64..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i32()
+}
+
+/// Publish no output until the whole comparison is valid. The caller owns
+/// every returned handle, including the original hidden by a timing trial.
+@export("jump_study_open")
+pub fn study_open(bytes: [u8], mut ids: [u64], mut info: [u32], mut camera: [f32]) -> i32 {
+    if ids.len() != 3 || info.len() != 3 || camera.len() != 3 { return 0 }
+    let .Some(study) = deckjump.Study.decode(bytes) else { return 0 }
+    let a = load(0, study.original)
+    if a == 0 { return 0 }
+    let b = 0u64
+    let c = 0u64
+    if study.records.len() >= 2 {
+        b = load(a, study.revision)
+        if b == 0 { close(a); return 0 }
+        if study.pose.later {
+            c = later(b)
+            if c == 0 { close(b); close(a); return 0 }
+        }
+    }
+    ids[0] = a
+    ids[1] = b
+    ids[2] = c
+    info[0] = study.pose.at
+    info[1] = study.pose.undo
+    info[2] = study.pose.flags
+    camera[0] = study.pose.yaw
+    camera[1] = study.pose.pitch
+    camera[2] = study.pose.zoom
+    study.records.len().to_i32()
+}

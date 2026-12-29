@@ -72,7 +72,20 @@ priv fn put_pack(mut out: Vec<u8>, pack: [i32]) {
 
 /// An empty revision selects the original alone. Export is an offline operation.
 pub fn save_study(original: [i32], revision: [i32], pose: StudyPose) -> Option<Vec<u8>> {
+    save_recordings(original, revision, pose, [])
+}
+
+/// If a host supplies recordings, require the complete set in file order.
+/// A stale or swapped pane must never export a different jump from the one shown.
+pub fn save_recordings(original: [i32], revision: [i32], pose: StudyPose,
+                       scenes: [Vec<u8>]) -> Option<Vec<u8>> {
     let records = replay_study(original, revision, pose)?
+    if scenes.len() != 0 {
+        if scenes.len() != records.len() { return .None }
+        for i in 0u64..scenes.len() {
+            if scenes[i] != records[i].scene { return .None }
+        }
+    }
     let size = 40 + 4 + original.len()*4
     if revision.len() != 0 { size += 4 + revision.len()*4 }
     for r in records.view_of() { size += 4 + r.observed.len() }
