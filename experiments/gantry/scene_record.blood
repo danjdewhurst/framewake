@@ -21,13 +21,13 @@ pub fn SceneRun.branch(r: SceneRun, mut ids: SceneIds) -> Option<SceneRun> {
         births.push(r.births[i])
     }
 
-    // Reserve each later checkpoint's scene storage once. Seek is bounded
-    // by end, so it never restores a mark before the recording fills it.
+    // Reserve from the empty scratch stage instead of copying the live
+    // colliders into every future slot. Seek cannot pass the recorded end.
     let count = 1 + LIMIT/framewake.REPLAY_INTERVAL
     let marks: Vec<Mark> = Vec.with_capacity(count)
     for i in 0u64..1+at/framewake.REPLAY_INTERVAL { marks.push(r.marks[i].clone()) }
     while marks.len() < count {
-        marks.push(save_stage(live, 0))
+        marks.push(save_stage(scratch, 0))
     }
     let recipe = Recipe { grace: r.grace(), controls: move controls, edits: move edits }
     .Some(SceneRun {
