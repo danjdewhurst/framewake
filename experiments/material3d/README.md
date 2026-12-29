@@ -51,7 +51,7 @@ metadata. It cannot compare hidden state.
 
 ## Follow the searchlight
 
-At boundary 43 the drone blocks the beam just before the rail shot.
+At boundary 43 the drone blocks the beam just before the scatter shot.
 The two captures below use the same camera and steel maps.
 
 | Before | After |
@@ -73,7 +73,8 @@ that can allocate the depth texture. The check runs after timing.
 At 640 × 360 and 1280 × 720 a lit floor point gained at least 12 blue
 levels. The point behind the drone kept the same RGB bytes. A separate
 visibility probe checked the floor, the gallery wall and points outside
-the map. At boundary 120 the beam reached the wall beneath the gallery
+the map, including one inside the cone before its near plane.
+At boundary 120 the beam reached the wall beneath the gallery
 lip. Rewinding restored the first shadow. Killing the drone on tick 0
 lit its old shadow at boundary 1 on the retry. The original still showed
 the shadow. Refusing the depth attachment reproduced the entire frame

@@ -1,4 +1,4 @@
-// Replace the red channel of six fragments with receiver visibility.
+// Replace the red channel of seven fragments with receiver visibility.
 // Keep the production beam, depth texture, caster pass and replay bridge.
 window.checkSearchlight = async assets => {
     const canvas = document.querySelector("canvas")
@@ -38,20 +38,23 @@ window.checkSearchlight = async assets => {
     const probe = assets.frag.replace("void main() {","void colour() {") + `
         void main() {
             colour();
-            if (gl_FragCoord.y < 1.0 && gl_FragCoord.x < 6.0) {
+            if (gl_FragCoord.y < 1.0 && gl_FragCoord.x < 7.0) {
                 const vec3 samples[6] = vec3[6](
                     vec3(3,0,-3),vec3(3.25,0,-0.75),vec3(2,0,10),
                     vec3(-1.5,2.2,-13),vec3(-1.5,3.6,-13),vec3(-10,0,-11));
-                fragColor.r = beam(samples[int(gl_FragCoord.x)]);
+                // Inside the cone but before the 0.25 m near plane. The
+                // cone test alone cannot reject this last receiver.
+                vec3 nearPoint = uLamp[0].xyz + 0.1*uLamp[1].xyz;
+                fragColor.r = beam(gl_FragCoord.x < 6.0 ? samples[int(gl_FragCoord.x)] : nearPoint);
             }
         }`
     const renderer = createRushRenderer(canvas,{...assets,frag:probe},arena)
     if (!renderer.cast) throw Error("Depth map unavailable")
     function sample(tick,original=false) {
         if (!(original ? arena.watch(tick) : arena.scrub(tick))) throw Error("Cannot seek")
-        const row = new Uint8Array(24)
+        const row = new Uint8Array(28)
         arena.draw(renderer,aspect)
-        gl.readPixels(0,0,6,1,gl.RGBA,gl.UNSIGNED_BYTE,row)
+        gl.readPixels(0,0,7,1,gl.RGBA,gl.UNSIGNED_BYTE,row)
         if (gl.getError() || gl.isContextLost()) throw Error("Cannot read light probes")
         return Array.from(row.filter((_,index)=>index%4===0))
     }
@@ -68,7 +71,8 @@ window.checkSearchlight = async assets => {
         if (arena.info.botHp) throw Error("Expected the drone to be destroyed")
         if (sample(1,true).some((v,i)=>v!==first[i])) throw Error("Original shadow changed")
         if (start[0]<250 || start[1]>5 || first[1]>5 || start[2]>5 || end[3]<250 || end[4]>5 ||
-            end[5]>5 || kill[1]<250) throw Error("Bad receiver probes "+JSON.stringify({start,end,kill}))
+            end[5]>5 || start[6]>5 || end[6]>5 || kill[1]<250)
+            throw Error("Bad receiver probes "+JSON.stringify({start,end,kill}))
         return {floor,shadow,start,first,end,kill}
     } finally {
         renderer.destroy()
