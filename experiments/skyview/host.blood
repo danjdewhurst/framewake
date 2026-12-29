@@ -1,0 +1,140 @@
+namespace skyview
+
+// One handle owns one player. Hosts can keep a practice recording open
+// while inspecting the sample, then return without replacing either.
+struct Desk { player: skyhook.Player, practice: bool }
+
+fn Desk.new(practice: bool) -> Option<Desk> {
+    if practice {
+        let s = skyhook.Session.live(3)?
+        let p = skyhook.Player.new(move s)
+        let rev = p.session().revision()
+        if !p.send(rev, .Run) || p.elapse(4000000000) != (skyhook.Batch { ticks: 240 }) { return .None }
+        let at = p.session().revision()
+        if !p.send(at, .Pause) { return .None }
+        return .Some(Desk { player: move p, practice })
+    }
+    let route = skyhook.route(265)
+    let s = skyhook.Session.new(route.view_of(), 3)?
+    let at = s.events().press?
+    let rev = s.revision()
+    if !s.seek(rev, at+1) { return .None }
+    .Some(Desk { player: skyhook.Player.new(move s), practice })
+}
+
+priv fn bit(value: bool) -> i32 { if value { 1 } else { 0 } }
+priv fn flag(t: Option<u64>) -> i32 { match t { .Some(at) => at.to_i32(), .None => -1 } }
+priv fn state(status: skyhook.Status) -> i32 {
+    match status { .Flying => 0, .Fell => 1, .Docked => 2 }
+}
+
+priv fn steer(mask: i32) -> controller3d.Input {
+    controller3d.Input { x: ((mask>>1)&1)-(mask&1), z: ((mask>>3)&1)-((mask>>2)&1), jump: (mask&16) != 0 }
+}
+
+priv fn command(p: skyhook.Player, op: i32, arg: i32) -> Option<skyhook.Action> {
+    if op == 3 && (arg == 0 || arg == 1) { return .Some(.Slow(arg == 1)) }
+    if op == 5 && arg >= 0 { return .Some(.Seek(arg.to_u64())) }
+    if op == 9 && arg >= 0 && arg < 32 { return .Some(.Steer(steer(arg))) }
+    if arg != 0 { return .None }
+    match op {
+        1 => .Some(.Run),
+        2 => .Some(.Pause),
+        4 => .Some(.Step),
+        6 => .Some(.Compare(.Grace(4))),
+        7 => {
+            let edge = p.session().events().departure?
+            if edge.platform != p.session().moment()?.lift.id { return .None }
+            .Some(.Compare(.Lift(edge.input, controller3d.V3 { x: 1800 })))
+        },
+        8 => .Some(.Discard),
+        _ => .None
+    }
+}
+
+@export("sky_open")
+pub fn open(mode: i32) -> u64 {
+    if mode != 0 && mode != 1 { return 0 }
+    let .Some(d) = Desk.new(mode == 1) else { return 0 }
+    std.hot.box_new(move d)
+}
+
+@export("sky_drop")
+pub fn close(id: u64) { std.hot.box_drop<Desk>(id) }
+
+@export("sky_cmd")
+pub fn send(id: u64, revision: u64, op: i32, arg: i32) -> bool {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id, move d)
+    let .Some(action) = command(d.player, op, arg) else { return false }
+    d.player.send(revision, action)
+}
+
+@export("sky_pump")
+pub fn pump(id: u64, elapsed_ns: u64) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return -1 }
+    defer std.hot.box_put(id, move d)
+    let batch = d.player.elapse(elapsed_ns)
+    if batch.refused { -1 } else { batch.ticks.to_i32() }
+}
+
+// Report one coherent selection. Event indices name inputs. The selected
+// boundary is one past its incoming input. Missing indices use -1.
+fn Desk.read(d: Desk, mut out: [i32]) -> u64 {
+    if out.len() != 36 { return 0 }
+    let s = d.player.session()
+    let .Some(m) = s.moment() else { return 0 }
+    let marks = s.events()
+    out[0] = m.boundary.to_i32()
+    out[1] = m.end.to_i32()
+    out[2] = m.planned.to_i32()
+    out[3] = state(m.status)
+    out[4] = state(s.outcome())
+    out[5] = bit(d.practice)
+    out[6] = if !m.trial { 0 } else if m.grace == 4 { 1 } else { 2 }
+    out[7] = bit(m.writable)
+    out[8] = bit(d.player.running())
+    out[9] = bit(d.player.slow())
+    out[10] = m.grace.to_i32()
+    out[11] = m.actor.grace.to_i32()
+    out[12] = m.actor.pending.to_i32()
+    out[13] = m.dwell.to_i32()
+    out[14] = -1
+    out[15] = flag(marks.press)
+    out[16] = flag(marks.launch)
+    out[17] = flag(marks.pad)
+    out[18] = 0
+    if marks.departure is .Some(edge) {
+        out[14] = edge.input.to_i32()
+        out[18] = bit(edge.platform == m.lift.id)
+    }
+    for i in 19u64..29 { out[i] = 0 }
+    if m.incoming is .Some(step) {
+        let t = step.trace
+        out[19] = t.support.id.to_i32()
+        out[20] = t.motion.y.low.to_i32()
+        out[21] = bit(t.eligible)
+        out[22] = bit(t.input.jump)
+        out[23] = match t.jump { .None => 0, .Press => 1, .Buffer => 2 }
+        out[24] = bit(t.walked_off)
+        out[25] = t.before.grace.to_i32()
+        out[26] = t.before.pending.to_i32()
+        out[27] = t.input.x
+        out[28] = t.input.z
+    }
+    out[29] = m.actor.bounds.lo.y
+    out[30] = m.actor.velocity.y
+    out[31] = m.lift.bounds.hi.x - m.actor.bounds.lo.x
+    out[32] = d.player.input().x
+    out[33] = d.player.input().z
+    out[34] = bit(d.player.input().jump)
+    out[35] = bit(s.can_advance())
+    m.revision
+}
+
+@export("sky_read")
+pub fn read(id: u64, mut out: [i32]) -> u64 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    d.read(mut out)
+}

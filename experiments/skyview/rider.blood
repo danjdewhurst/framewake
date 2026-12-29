@@ -1,0 +1,101 @@
+namespace skyview
+
+priv const IVORY: u32 = 0xfff2d9
+priv const CORAL: u32 = 0xff5029
+priv const RUBBER: u32 = 0x192639
+priv const TEAL: u32 = 0x00b6ae
+
+// Suit dimensions in millimetres, relative to the middle of the soles.
+priv fn mm(x: f64, y: f64, z: f64) -> camera3d.Vec3 {
+    camera3d.vec(x,y,z).mul(0.001)
+}
+
+priv fn helmet(mut w: geometry3d.Writer, mut out: [f32], x: f64) {
+    w.block(mut out,mm(x,429.0,0.0),mm(164.0,38.0,188.0),RUBBER)
+    w.block(mut out,mm(x,537.0,0.0),mm(216.0,203.0,254.0),IVORY)
+    w.block(mut out,mm(x,553.0,0.0),mm(177.0,224.0,209.0),IVORY)
+    w.block(mut out,mm(x,651.0,0.0),mm(183.0,32.0,36.0),CORAL)
+    w.block(mut out,mm(x+87.0,536.0,0.0),mm(81.0,155.0,260.0),RUBBER)
+    w.mat = 3
+    w.block(mut out,mm(x+112.0,539.0,0.0),mm(54.0,128.0,237.0),0x063b4d)
+    w.mat = 0
+    // A short reflection stays legible even when the sun is behind the visor.
+    w.block(mut out,mm(x+140.0,582.0,61.0),mm(4.0,13.0,66.0),0x88e6ed)
+    for i in 0..2 {
+        let side = if i == 0 { -1.0 } else { 1.0 }
+        w.block(mut out,mm(x-25.0,529.0,side*131.0),mm(88.0,102.0,27.0),RUBBER)
+        w.block(mut out,mm(x-25.0,529.0,side*147.0),mm(60.0,72.0,17.0),TEAL)
+    }
+}
+
+@derive(Copy)
+priv enum Pose { Wait, Run, Rise, Fall, Dock }
+
+priv fn stance(m: skyhook.Moment) -> Pose {
+    if m.status == .Docked { return .Dock }
+    // Only the incoming contact distinguishes the apex from a planted foot.
+    if m.incoming is .Some(step) && step.trace.motion.y.low == 0 {
+        return if m.actor.velocity.y > 0 { .Rise } else { .Fall }
+    }
+    if m.actor.velocity.x != 0 || m.actor.velocity.z != 0 { return .Run }
+    .Wait
+}
+
+priv fn limbs(mut w: geometry3d.Writer, mut out: [f32], pose: Pose,
+              side: f64, lean: f64, stride: f64) {
+    let swing = side*stride
+    let ankle = match pose {
+        .Rise => if side > 0.0 { mm(-132.0,92.0,61.0) } else { mm(52.0,126.0,-62.0) },
+        .Fall => mm(49.0+side*43.0,45.0-side*10.0,side*91.0),
+        .Run => mm(swing*101.0,35.0+30.0*(stride.abs()-swing),side*51.0),
+        .Dock => mm(0.0,35.0,side*77.0),
+        .Wait => mm(side*16.0,35.0,side*56.0)
+    }
+    let hip = mm(0.0,211.0,side*49.0)
+    let knee = hip.add(ankle).mul(0.5).add(mm(15.0+(ankle.y-0.035)*500.0,0.0,0.0))
+    w.beam(mut out,hip,knee,0.086,CORAL)
+    w.beam(mut out,knee,ankle,0.074,CORAL)
+    w.block(mut out,knee,mm(86.0,45.0,88.0),0xc63320)
+    w.block(mut out,ankle.add(mm(13.0,0.0,0.0)),mm(131.0,70.0,96.0),RUBBER)
+    w.block(mut out,ankle.add(mm(0.0,42.0,0.0)),mm(86.0,22.0,91.0),IVORY)
+
+    let shoulder = mm(lean,364.0,side*110.0)
+    let hand = match pose {
+        .Rise => if side > 0.0 { mm(206.0,458.0,146.0) } else { mm(-163.0,289.0,-155.0) },
+        .Fall => mm(36.0,421.0,side*285.0),
+        .Run => mm(38.0-swing*148.0,242.0-swing*57.0,side*148.0),
+        .Dock => mm(56.0,550.0,side*213.0),
+        .Wait => mm(59.0,211.0,side*134.0)
+    }
+    let elbow = shoulder.add(hand).mul(0.5).add(mm(-37.0,-24.0,side*11.0))
+    w.beam(mut out,shoulder,elbow,0.078,CORAL)
+    w.beam(mut out,elbow,hand,0.069,CORAL)
+    w.block(mut out,shoulder,mm(102.0,79.0,85.0),IVORY)
+    w.block(mut out,hand,mm(82.0,84.0,77.0),RUBBER)
+}
+
+fn rider(mut w: geometry3d.Writer, mut out: [f32], m: skyhook.Moment, feet: camera3d.Vec3) {
+    let v = m.actor.velocity
+    let forward = if v.x == 0 && v.z == 0 { camera3d.vec(1.0,0.0,0.0) }
+                  else { camera3d.vec(v.x.to_f64(),0.0,v.z.to_f64()).unit() }
+    w.turn(feet,forward)
+    w.mat = 0
+    let pose = stance(m)
+    let lean = match pose { .Rise => 39.0, .Run => 29.0, .Fall => -17.0, _ => 0.0 }
+    let stride = (m.boundary.to_f64()*0.31415926536).sin()
+    w.block(mut out,mm(0.0,214.0,0.0),mm(136.0,65.0,186.0),RUBBER)
+    w.block(mut out,mm(lean*0.5,324.0,0.0),mm(152.0,187.0,199.0),CORAL)
+    w.block(mut out,mm(lean*0.5+77.0,347.0,0.0),mm(18.0,59.0,105.0),RUBBER)
+    w.block(mut out,mm(lean*0.5+88.0,352.0,0.0),mm(8.0,20.0,65.0),IVORY)
+
+    // Service pack with a grab rail and a lit charge indicator.
+    w.block(mut out,mm(lean*0.5-108.0,328.0,0.0),mm(92.0,221.0,203.0),TEAL)
+    w.block(mut out,mm(lean*0.5-114.0,295.0,0.0),mm(96.0,36.0,211.0),RUBBER)
+    w.block(mut out,mm(lean*0.5-159.0,379.0,0.0),mm(14.0,46.0,133.0),RUBBER)
+    w.mat = 2
+    w.block(mut out,mm(lean*0.5-167.0,379.0,0.0),mm(6.0,20.0,104.0),0x72ffdc)
+    w.mat = 0
+    limbs(mut w,mut out,pose,-1.0,lean,stride)
+    limbs(mut w,mut out,pose,1.0,lean,stride)
+    helmet(mut w,mut out,lean)
+}

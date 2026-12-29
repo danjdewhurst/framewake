@@ -1,0 +1,54 @@
+namespace skyview
+
+const TEST_WORDS: u64 = HEADER+65536*geometry3d.STRIDE
+
+test "reject unknown modes, invalid cameras, stale selections and short frames" {
+    assert open(-1) == 0 && open(2) == 0
+    let id = open(0)
+    assert id != 0
+    defer close(id)
+    let row = [9i32;36]
+    assert read(id,mut row[0..35]) == 0 && row[0] == 9
+    let rev = read(id,mut row)
+    assert rev != 0
+    let out = Vec.filled(TEST_WORDS,0.0f32)
+    let n = frame(id,rev,1.6,1.89,0.48,0,mut out)
+    assert n > 0 && n%3 == 0
+    let length = HEADER+n.to_u64()*geometry3d.STRIDE
+    assert frame(id,rev,1.6,1.89,0.48,0,mut out[0..length]) == n
+    out[length-1] = 88.0
+    assert frame(id,rev,1.6,1.89,0.48,0,mut out[0..length-1]) == 0
+    assert out[length-1] == 88.0
+    assert frame(id,rev,1.6,1.89,0.48,0,mut out[0..31]) == 0
+    assert frame(id,rev,0.0,1.89,0.48,0,mut out) == 0
+    assert frame(id,rev,1.6,std.f64.INFINITY,0.48,0,mut out) == 0
+    assert frame(id,rev,1.6,1.89,0.0,0,mut out) == 0
+    assert frame(id,rev,1.6,1.89,0.48,2,mut out) == 0
+    assert send(id, rev, 4, 0)
+    assert frame(id,rev,1.6,1.89,0.48,0,mut out) == 0
+    assert read(id,mut row) == rev+1 && row[0] == 267
+}
+
+test "discard returns the exact camera, pilot pose, cloud time and level mesh" {
+    let id = open(0)
+    assert id != 0
+    defer close(id)
+    let state = [0i32;36]
+    let saved = Vec.filled(TEST_WORDS,0.0f32)
+    let out = Vec.filled(TEST_WORDS,0.0f32)
+    let rev = read(id,mut state)
+    let n = frame(id,rev,1.6,1.89,0.48,0,mut saved)
+    assert n > 0 && state[0] == 266 && state[14] == 261
+    let before = state
+    for op in [6i32,7] {
+        assert send(id, rev, op, 0)
+        let trial = read(id,mut state)
+        assert state[0] == 266 && state[23] == 1 && state[4] == 2
+        assert frame(id,trial,1.6,1.89,0.48,0,mut out) > 0
+        assert saved[21] < out[21]
+        assert send(id,trial,8,0)
+        rev = read(id,mut state)
+        assert state == before && frame(id,rev,1.6,1.89,0.48,0,mut out) == n
+        for k in 0u64..HEADER+n.to_u64()*geometry3d.STRIDE { assert out[k] == saved[k] }
+    }
+}

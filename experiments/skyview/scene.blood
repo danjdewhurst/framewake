@@ -1,0 +1,86 @@
+namespace skyview
+
+const HEADER: u64 = 32
+
+fn v(x: f64, y: f64, z: f64) -> camera3d.Vec3 { camera3d.vec(x, y, z) }
+
+fn metres(a: controller3d.V3) -> camera3d.Vec3 {
+    v(a.x.to_f64(), a.y.to_f64(), a.z.to_f64()).mul(1.0/36000.0)
+}
+
+fn top(box: controller3d.Bounds) -> camera3d.Vec3 {
+    let centre = metres(box.lo).add(metres(box.hi)).mul(0.5)
+    centre.y = metres(box.hi).y
+    centre
+}
+
+priv fn view(m: skyhook.Moment, feet: camera3d.Vec3, lens: camera3d.Perspective,
+             yaw: f64, pitch: f64, follow: bool) -> Option<camera3d.Camera> {
+    if follow {
+        return camera3d.orbit(feet, camera3d.Orbit { yaw, pitch, height: 0.28, distance: 5.0 }, lens)
+    }
+    let a = metres(m.lift.bounds.lo)
+    let b = metres(m.lift.bounds.hi)
+    let c = metres(m.pad.bounds.lo)
+    let d = metres(m.pad.bounds.hi)
+    let centre = v((a.x+d.x)*0.5, 1.9, (a.z+d.z)*0.5)
+    // Frame the two top surfaces, with fixed clearance for the whole
+    // lift stroke and the pilot's arc. Include a rider who flies outside.
+    let pose = camera3d.Orbit { yaw, pitch, distance: 10.5 }
+    let points = [
+        v(a.x,b.y,a.z), v(b.x,b.y,a.z), v(a.x,b.y,b.z), b,
+        v(c.x,d.y,c.z), v(d.x,d.y,c.z), v(c.x,d.y,d.z), d,
+        v(1.0,0.0,1.15), v(3.8,4.2,-1.0), feet, feet.add(v(0.0,0.71,0.0))
+    ]
+    camera3d.fit(centre, pose, lens, points, 0.89)
+}
+
+priv fn record(mut out: [f32], at: u64, xyz: camera3d.Vec3, value: f64) {
+    out[at] = xyz.x.to_f32()
+    out[at+1] = xyz.y.to_f32()
+    out[at+2] = xyz.z.to_f32()
+    out[at+3] = value.to_f32()
+}
+
+// The first 32 floats match the shared GL/WebGL draw call. All vertices
+// use the same eye-relative coordinates. Time advances with the recording.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn scene(m: skyhook.Moment, aspect: f64, yaw: f64, pitch: f64,
+         follow: bool, mut out: [f32]) -> Option<u64> {
+    if aspect < 0.25 || aspect > 6.0 || !aspect.is_finite() ||
+       pitch < 0.12 || pitch > 1.44 || !pitch.is_finite() || !yaw.is_finite() { return .None }
+    let feet = top(m.actor.bounds)
+    feet.y = metres(m.actor.bounds.lo).y
+    let lens = camera3d.Perspective { aspect, scale: 4.2, near: 0.15, far: 155.0 }
+    let camera = view(m, feet, lens, yaw, pitch, follow)?
+    let matrix = camera.matrix_f32()?
+    let w = geometry3d.Writer.new(out, HEADER, camera.eye(), camera.forward(), lens.near)?
+    for i in 0u64..16 { out[i] = matrix[i] }
+    let time = m.boundary.to_f64()/60.0
+    record(mut out, 16, camera.eye(), time)
+    record(mut out, 20, feet, top(m.pad.bounds).x)
+    record(mut out, 24, camera.forward(), lens.scale)
+    record(mut out, 28, camera.right(), aspect)
+    w.mat = 1
+    w.quad(mut out, v(-1.0,-1.0,0.0), v(1.0,-1.0,0.0), v(1.0,1.0,0.0),
+           v(-1.0,1.0,0.0), v(0.0,1.0,0.0), v(1.0,1.0,1.0))
+    harbour(mut w, mut out, time)
+    lift(mut w, mut out, m.lift.bounds)
+    dock(mut w, mut out, m)
+    rider(mut w, mut out, m, feet)
+    w.count()
+}
+
+/// Zero means no valid frame. Never submit a partially written mesh.
+@export("sky_frame")
+pub fn frame(id: u64, revision: u64, aspect: f64, yaw: f64, pitch: f64,
+             follow: i32, mut out: [f32]) -> i32 {
+    if follow != 0 && follow != 1 { return 0 }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    let s = d.player.session()
+    if revision != s.revision() { return 0 }
+    let .Some(m) = s.moment() else { return 0 }
+    let .Some(n) = scene(m, aspect, yaw, pitch, follow == 1, mut out) else { return 0 }
+    n.to_i32()
+}

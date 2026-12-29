@@ -4,6 +4,10 @@ Ride a lift, run along X and turn towards a docking beacon on Z.
 The jump is one tick late. Try the same 360 controls with one more
 tick of jump grace, move the lift or press jump one tick earlier.
 
+To play with keys or touch and inspect the recording visually, build the
+[offline Skyhook player](../skyview/README.md). It uses the same session
+and timed player as the headless game.
+
 This headless 3D game uses the [character controller](../../controller3d/README.md),
 the [collision stage](../../stage3d/README.md)
 and [Framewake replay](../../engine/replay.blood) directly. The level,

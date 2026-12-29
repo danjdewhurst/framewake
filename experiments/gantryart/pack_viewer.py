@@ -18,12 +18,17 @@ elif app == "jumpview":
     prefix, define, start = "jump", "JUMP_SCENE", "startInspector"
     names = {name: name for name in ("original", "visual", "trial")}
     scripts = ("flight.mjs", "readout.mjs", "inspect.mjs")
+elif app == "skyview":
+    prefix, define, start = "sky", "SKY_SCENE", "startSkyhook"
+    names = {}
+    scripts = ("player.mjs", "inspect.mjs")
 else:
     raise SystemExit("unknown viewer")
 here = art.parent/app
 fonts = here.parents[1]/"site/public"
 compiler = Path(shutil.which("blood")).resolve().parent
-shaders = {name: f"#define {define}\n"+(art/f"{name}.glsl").read_text() for name in ("vert","frag")}
+shader_dir = here if app == "skyview" else art
+shaders = {name: f"#define {define}\n"+(shader_dir/f"{name}.glsl").read_text() for name in ("vert","frag")}
 samples = {key: (out/f"{name}.pack").read_bytes() for key,name in names.items()}
 
 with (out/f"{prefix}_assets.h").open("x") as header:
