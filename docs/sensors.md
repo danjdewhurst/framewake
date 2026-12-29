@@ -62,7 +62,11 @@ Correct the input or create a larger query before retrying.
 
 Every scan visits the component slots and computes each active box's
 clamped endpoint once. With fewer than 64 active boxes, it checks pairs
-directly. Larger sets use a grid sized from the current swept widths and
+directly. It stops starting new pairs once no remaining mask accepts
+any remaining layer. For example, a player in the first slot can touch
+all 33 pickups without the scan comparing those pickups to one another.
+
+Larger sets use a grid sized from the current swept widths and
 heights. Each dimension covers at least 15/16 of the corresponding
 spans. The cell can grow by up to two more powers of two to fit nearby
 sizes. The scan checks boxes that exceed either dimension against all
@@ -86,8 +90,9 @@ are outside the timed interval. An incorrect result or any measured
 allocation or buffer copy fails the run.
 
 The layouts exercise moving pairs in a grid, one column, a single large
-outlier, 18 distant large boxes, overlapping crowds, layer filters and the transition between
-linear and indexed scans. The crowd cases use 512 boxes because every
+outlier, 18 distant large boxes, overlapping crowds, layer filters, a
+player among 33 pickups and the transition between linear and indexed
+scans. The crowd cases use 512 boxes because every
 pair overlaps. The layered case uses 8,192 boxes and reports more than
 one million pairs per tick. The timings exclude any game response to
 those pairs.

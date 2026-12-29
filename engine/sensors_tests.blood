@@ -82,6 +82,40 @@ test "sensor pairs ignore stale sizes and require both masks after recycling" {
     assert q.pairs()[0] == SensorPair { a, b }
 }
 
+test "a filtered suffix can still hit any earlier slot, including the last eligible one" {
+    let w = World.new(34)
+    let sensors: Components<Sensor> = Components.new(w)
+    let ids = Vec.new<Entity>()
+    let q = SensorPairs.new(w, w.capacity() - 1)
+    let size = Vec2 { x: 2, y: 2 }
+    let player = Sensor { size, layer: 1, mask: 6 }
+    let pickup = Sensor { size, layer: 2, mask: 1 }
+    for i in 0..w.capacity() {
+        let .Some(id) = w.spawn(Vec2 {}, .None) else { assert false; return }
+        ids.push(id)
+        let layer = if i % 2 == 0 { 2u32 } else { 4u32 }
+        assert sensors.set(w, id, Sensor { size, layer, mask: 1 })
+    }
+    for row in [0u64, 12, 32, 33] {
+        assert sensors.set(w, ids[row], player)
+        assert q.scan(w, sensors) && q.pairs().len() == 33
+        check_sensor_pairs(w, sensors, ids.view_of(), q.pairs(), quarter_overlap)
+        assert sensors.set(w, ids[row], pickup)
+        assert q.scan(w, sensors) && q.pairs().is_empty()
+    }
+    // Recycle the only slot able to start a pair. Its old mask is stale.
+    assert sensors.set(w, ids[0], player) && q.scan(w, sensors)
+    assert sensors.set(w, ids[33], player) && !q.scan(w, sensors)
+    assert q.pairs().len() == 33 && q.pairs()[32].b == ids[33]
+    assert sensors.set(w, ids[33], pickup) && w.despawn(ids[0])
+    let .Some(next) = w.spawn(Vec2 {}, .None) else { assert false; return }
+    assert q.scan(w, sensors) && q.pairs().is_empty()
+    assert sensors.set(w, next, player) && q.scan(w, sensors)
+    assert q.pairs().len() == 33 && q.pairs()[32].a == next
+    assert sensors.set(w, ids[33], Sensor { size: Vec2 {}, layer: 2, mask: 1 })
+    assert !q.scan(w, sensors) && q.pairs().len() == 33
+}
+
 test "sensor pairs interpolate clamped endpoints and detect a mid-tick crossing" {
     let w = World.new(3)
     let sensors: Components<Sensor> = Components.new(w)
