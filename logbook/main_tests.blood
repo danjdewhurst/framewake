@@ -114,6 +114,11 @@ test "replacing the last effect preserves the first clip and atlas" {
         let .Some(before) = original.samples(5) else { assert false; return }
         let .Some(after) = edited.samples(5) else { assert false; return }
         assert after == expected && before.len() < after.len()
+        let report = run(["check-assets", "/edited"])?
+        assert report == std.bytes.of_str("TWAP 96x96\n0 14400 samples\n1 9600 samples\n2 21600 samples\n3 24000 samples\n4 5760 samples\n5 14400 samples\n")
+        assert (try asset_command(["demo", "0"])) is .Err(_)
+        assert (try asset_command([])) is .Err(_)
+        assert (try asset_command(["check-assets", "/wav"])) is .Err(_)
         assert before != after[..before.len()]
         assert run(["effect", "/edited", "5"])? == run(["effect", "/pack", "0"])?
         assert run(["effect", "/edited", "0"])? == run(["effect", "/pack", "0"])?

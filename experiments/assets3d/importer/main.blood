@@ -45,16 +45,21 @@ priv fn describe(source: [u8], move p: Product) -> Vec<u8> {
 
 priv const USAGE: str = "Usage: glb check SOURCE.glb | build SOURCE.glb OUTPUT.pack | pack SOURCE.glb | SOURCE.glb OUTPUT.pack"
 
-priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+priv const CLI_USAGE: str = "Usage: framewake assets glb check SOURCE.glb | build SOURCE.glb OUTPUT.pack | pack SOURCE.glb"
+
+priv fn command(args: [str], standalone: bool) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let usage = if standalone { USAGE } else { CLI_USAGE }
     if args.len() == 1 && (args[0] == "--help" || args[0] == "-h") {
-        return std.bytes.of_str("$USAGE\n")
+        return std.bytes.of_str("$usage\n")
     }
-    if args.len() < 2 { fail Problem { message: USAGE } }
+    if args.len() < 2 { fail Problem { message: usage } }
     let check = args[0] == "check"
     let raw = args[0] == "pack"
     let build = args[0] == "build"
-    if args.len() != (if build { 3 } else { 2 }) { fail Problem { message: USAGE } }
-    let source = args[if check || raw || build { 1 } else { 0 }]
+    if args.len() != (if build { 3 } else { 2 }) { fail Problem { message: usage } }
+    let shorthand = !check && !raw && !build
+    if shorthand && !standalone { fail Problem { message: usage } }
+    let source = args[if !shorthand { 1 } else { 0 }]
     let .Ok(data) = try std.sys.Fs.read_regular_bounded(source, 524288)
         else { fail Problem { message: "expected a regular GLB file of at most 524288 bytes" } }
     let p = convert(data)?
@@ -64,7 +69,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         if !publish(source, target, p.bytes) {
             fail Problem { message: "cannot publish pack. Use a separate regular file in an existing writable directory" }
         }
-        if !build { return [] }
+        if shorthand { return [] }
     }
     describe(data, move p)
 }
@@ -79,7 +84,15 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         }
         args.push(move arg)
     }
-    let output = try { command(args)? } catch {
+    run(args, true)
+}
+
+pub fn cli(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    run(args, false)
+}
+
+priv fn run(args: [str], standalone: bool) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let output = try { command(args, standalone)? } catch {
         Problem { message } => { std.sys.Stdio.eprintln(message); return 1 }
     }
     if (try std.sys.Stdio.write_out(output)) is .Err(_) {

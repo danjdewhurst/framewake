@@ -12,6 +12,7 @@ priv fn help() -> str {
   logbook compare A B                Find the first different board, starting at zero
 
   logbook pack                       Write the default TWAP pack
+  logbook check-assets PACK          Check the pack and list its sample counts
   logbook atlas PACK                 Write the atlas PNG
   logbook effect PACK INDEX          Write one effect WAV
   logbook set-atlas PACK PNG         Write a new pack with this atlas
@@ -27,7 +28,7 @@ Examples in an empty directory
   logbook set-effect default.twap 5 stroke.wav > trial.twap"#
 }
 
-priv struct Problem { message: str }
+pub struct Problem { message: str }
 
 priv fn read_bytes(path: str, limit: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
     let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, limit)
@@ -206,11 +207,19 @@ priv fn frame(v: tidewatch.Voyage, boundary: u64, sheet: [u32]) -> Vec<u8> fails
     move png
 }
 
-priv fn run(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+/// Asset operations shared by logbook and the standalone Framewake CLI.
+pub fn asset_command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len() == 1 && args[0] == "pack" {
         let .Some(assets) = tidewatch.Assets.defaults()
             else { fail Problem { message: "cannot generate default assets" } }
         return assets.encode()
+    }
+    if args.len() == 2 && args[0] == "check-assets" {
+        let assets = load_pack(args[1])?
+        let clips = assets.clips()
+        let report = "TWAP 96x96\n"
+        for i in 0..clips.len() { report.push("$i ${clips[i].len()} samples\n") }
+        return std.bytes.of_str(report)
     }
     if args.len() == 2 && args[0] == "atlas" {
         let assets = load_pack(args[1])?
@@ -235,6 +244,16 @@ priv fn run(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
         let wav = read_bytes(args[3], tidewatch.MAX_ASSET_BYTES)?
         if !assets.replace_wav(index, wav) { fail Problem { message: "invalid effect WAV in ${args[3]}" } }
         return assets.encode()
+    }
+    fail Problem { message: "invalid arguments\n${help()}" }
+}
+
+priv fn run(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if args.len() > 0 {
+        match args[0] {
+            "pack" | "check-assets" | "atlas" | "effect" | "set-atlas" | "set-effect" => return asset_command(args)?
+            _ => {}
+        }
     }
     if args.len() >= 2 && args.len() <= 4 && args[0] == "frame" {
         let v = load(args[1])?

@@ -1,5 +1,21 @@
 namespace scaffold
 
+test "asset validation reads the whole pack and returns only a report" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let pack = post.asset_command(["pack", "dusk"])?
+        std.sys.Fs.write("/dusk", pack)?
+        assert assets_cli(["windpost", "check", "/dusk"]) == 0
+        assert std.sys.Stdio.Capture.stdout_bytes() == post.asset_command(["check-assets", "/dusk"])?
+        std.sys.Stdio.Capture.clear_stdout()
+        assert assets_cli(["tidewatch", "check", "/dusk"]) == 1
+        assert assets_cli(["windpost", "demo"]) == 1
+        assert assets_cli(["tidewatch", "demo", "0"]) == 1
+        assert assets_cli(["glb", "/dusk", "/out"]) == 1
+        assert std.sys.Stdio.Capture.stdout_bytes().len() == 0
+        assert (try std.sys.Fs.lstat("/out")) is .Err(_)
+    }
+}
+
 test "exclusive writes preserve existing files" {
     provide { std.sys.MemFs } {
         write_new("/game", "original")?

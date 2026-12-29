@@ -12,7 +12,8 @@ release build. Reserve that path for the generator. The builder rejects
 symlinks and directories at the destination. Add `--verify` before
 `target/framewake` to check, lint and run native tests in debug, release
 and guarded release modes first. Use `--source` instead of a filename to
-print the generated Blood source without compiling it.
+print the generated project writers and entry point without compiling them.
+The asset commands and their dependencies are separate workspace files.
 
 The old `python3 scaffold/build.py target/framewake` command calls the same
 builder. Only that compatibility command and the independent test harness
@@ -111,6 +112,54 @@ that parent stable during creation. The CLI creates a private directory
 paths, including symlinks. If writing fails, inspect the incomplete directory
 and retry with a fresh name. The CLI never removes a tree.
 
+## Edit game assets offline
+
+The same executable checks and edits Windpost and Tidewatch packs. From
+the source checkout, run this example in Bash. Always redirect to a fresh
+file. The shell truncates an existing file before the command starts.
+
+```sh
+art=$(mktemp -d)
+target/framewake assets windpost pack dusk > "${art:?}/dusk.wpap"
+target/framewake assets windpost check "$art/dusk.wpap"
+target/framewake assets windpost atlas "$art/dusk.wpap" > "${art:?}/courier.png"
+target/framewake assets tidewatch pack > "${art:?}/default.twap"
+target/framewake assets tidewatch effect "$art/default.twap" 0 > "${art:?}/paddle.wav"
+target/framewake assets tidewatch set-effect "$art/default.twap" 5 "$art/paddle.wav" > "${art:?}/wait.twap"
+target/framewake assets tidewatch check "$art/wait.twap"
+```
+
+The last command reports 14,400 samples for both effects 0 and 5.
+`check` validates the whole pack. `atlas` writes a PNG and `effect` writes a
+WAV. `set-atlas PACK PNG` and `set-effect PACK ID WAV` write a complete new
+pack. The original remains available for comparison. Windpost uses `jump`,
+`stamp`, `fall`, `delivery` and `tile`. Tidewatch uses indices 0 through 5.
+Use a 240 × 24 sheet for Windpost and a 96 × 96 sheet for Tidewatch.
+Give each command a regular file. PNG and WAV inputs are limited to 1 MiB.
+
+For the experimental [static Blender profile](../experiments/assets3d/README.md),
+try the checked-in lighthouse.
+
+```sh
+target/framewake assets glb check experiments/assets3d/fixtures/beacon.glb
+target/framewake assets glb build experiments/assets3d/fixtures/beacon.glb "${art:?}/beacon.pack"
+```
+
+Both commands print a JSON report. `build` replaces a separate regular
+output file only after conversion succeeds. `pack SOURCE.glb` sends the
+FWA1 bytes to standard output. The two-path shorthand belongs to the
+standalone `glb` converter.
+
+To compare both game profiles with the individual commands and the GLB
+importer with the independent converter, run these from the repository root.
+
+```sh
+BLOOD_OFFLINE=1 blood build post.main --release -o target/post
+BLOOD_OFFLINE=1 blood build logbook.main --release -o target/logbook
+python3 -IB scaffold/test_assets.py target/framewake target/post target/logbook
+python3 -EB experiments/assets3d/test_importer.py --framewake target/framewake
+```
+
 ## Updating the embedded sources
 
 [files.txt](files.txt) lists the complete Firefly project. Mote and Windpost
@@ -119,6 +168,12 @@ reuse the `vendor/engine`, `vendor/draw`, `vendor/sound` and `vendor/desktop` en
 [windpost.txt](windpost.txt) lists the other Windpost files. Keep the
 workshop in `windpost/web` so it can import `studio/bundle.mjs` and include
 the root `LICENSE` in the offline page.
+
+[commands.txt](commands.txt) lists the additional files used to build the CLI.
+It keeps Tidewatch and the experimental GLB importer out of generated games.
+The builder reuses the production engine, draw, sound, assets and Windpost
+sources from the project inventories. The GLB package takes its toolchain
+version from the generated workspace.
 
 Each line names one repository file and one project path, separated by
 whitespace. Use relative paths with forward slashes. List

@@ -92,11 +92,8 @@ priv fn build(output: str, verify: bool)
     defer { tmp.close_quiet() }
     let workspace = "$stage/workspace"
     let package = "$workspace/cli"
-    std.sys.Fs.make_dir_all(package)?
-    std.sys.Fs.write("$workspace/workspace.blood", std.bytes.of_str(
-        "Workspace { toolchain: \"0.0.25\", members: [\"cli\"] }\n"))?
-    std.sys.Fs.write("$package/package.blood", std.bytes.of_str(
-        "Package { name: \"scaffold\", entry: \"scaffold.main\", caps: [.Env, .Fs, .Stdio] }\n"))?
+    std.sys.Fs.create_dir_mode(workspace, 448u32)?
+    stage_commands(workspace)?
     std.sys.Fs.write("$package/main.blood", std.bytes.of_str(source))?
     let cmd = compiler(stage, workspace)?
     if verify {

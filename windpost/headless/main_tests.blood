@@ -259,6 +259,8 @@ test "WPAP edits affect only the selected replay media and leave the source pack
         assert command(["--assets", "/bank", "audio", "/map", "/keys"])? == audio
 
         std.sys.Fs.write("/dusk", command(["pack", "dusk"])?)?
+        assert (try asset_command([])) is .Err(_)
+        assert (try asset_command(["demo"])) is .Err(_)
         assert command(["check-assets", "/dusk"])? == command(["check-assets", "/bank"])?
         assert command(["--assets", "/dusk", "frame", "/route", "52"])? != image
         assert command(["--assets", "/dusk", "audio", "/route"])? != audio

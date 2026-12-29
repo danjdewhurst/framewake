@@ -71,6 +71,19 @@ class Scaffold(unittest.TestCase):
                 self.assertEqual(minimal.get(source.relative_to(root).as_posix()),
                                  source.relative_to(root / "minimal").as_posix())
 
+        commands = dict(line.split() for line in (HERE / "commands.txt").read_text().splitlines())
+        for package in ("tidewatch", "logbook", "experiments/assets3d/importer"):
+            for source in (root / package).glob("*.blood"):
+                if source.name.endswith("_tests.blood"):
+                    continue
+                name = source.relative_to(root).as_posix()
+                if package == "experiments/assets3d/importer":
+                    if source.name == "package.blood":
+                        name = "scaffold/asset_glb.in"
+                    self.assertEqual(commands.get(name), "glb/" + source.name)
+                else:
+                    self.assertEqual(commands.get(name), name)
+
     def test_generated_source(self):
         reference = runpy.run_path(str(HERE / "reference.py"))
         expected = reference["generate"]().encode("utf-8")
@@ -102,7 +115,7 @@ class Scaffold(unittest.TestCase):
                                     capture_output=True, timeout=10)
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertIn(b"framewake build:", result.stderr)
-            self.assertNotIn(b"main.blood", result.stderr)
+            self.assertNotIn(b"source: scaffold/main.blood", result.stderr)
             self.assertFalse(marker.exists())
             self.assertEqual(output.read_bytes(), b"old")
 
@@ -114,10 +127,19 @@ class Scaffold(unittest.TestCase):
         (folder / "files.txt").write_text("file vendor/engine/game")
         (folder / "windpost.txt").write_text("file valid")
         (folder / "minimal.txt").write_text("file valid")
+        (folder / "commands.txt").write_text("file workspace.blood\nfile cli/package.blood\n")
         subprocess.run([self.builder, "--source"], cwd=self.cwd, env=env,
                        stdout=subprocess.DEVNULL, check=True, timeout=10)
         self.assertFalse(marker.exists())
         if os.name == "posix":
+            # Prove that valid inventories reach the compiler. A missing
+            # dependency must not make every rejection appear to pass.
+            result = subprocess.run([self.builder, output], cwd=self.cwd, env=env,
+                                    capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn(b"blood build failed", result.stderr)
+            self.assertTrue(marker.exists())
+            marker.unlink()
             reject(b"bad\xff")
             reject(b"--verify\xff", output)
             dangling = self.cwd / "dangling"
@@ -143,6 +165,11 @@ class Scaffold(unittest.TestCase):
             invalid("windpost.txt", manifest)
         (folder / "windpost.txt").write_text("file valid")
         invalid("minimal.txt", "file vendor/engine/game")
+        (folder / "minimal.txt").write_text("file valid")
+        for manifest in ("", "link cli/alias.blood", "file cli/main.blood",
+                         "file CLI/main_tests.blood", "file ../outside"):
+            invalid("commands.txt", manifest)
+        self.assertFalse(list(self.cwd.glob(".framewake.blood-tmp-*")))
 
     @unittest.skipUnless(os.name == "posix", "uses a POSIX compiler stub")
     def test_failed_compiler_keeps_output(self):
@@ -152,6 +179,7 @@ class Scaffold(unittest.TestCase):
             shutil.copy(HERE / name, folder)
         for name in ("files.txt", "windpost.txt", "minimal.txt"):
             (folder / name).write_text("file game\n")
+        (folder / "commands.txt").write_text("file workspace.blood\nfile cli/package.blood\n")
         (self.cwd / "file").write_bytes(b"template")
         sdk = self.cwd / "sdk"
         (sdk / "v1").mkdir(parents=True)

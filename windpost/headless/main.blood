@@ -1,6 +1,6 @@
 namespace post
 
-priv struct Problem { message: str }
+pub struct Problem { message: str }
 
 priv fn number(text: str, name: str) -> u64 fails { Problem } {
     let parsed: Option<u64> = try std.num.parse_u64(text)
@@ -268,7 +268,9 @@ priv fn load_assets(path: str) -> postscene.Assets needs { std.sys.Fs } fails { 
     move bank
 }
 
-priv fn asset_command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+/// Asset operations shared by post and the standalone Framewake CLI.
+pub fn asset_command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if args.len == 0 { fail Problem { message: "expected a WPAP command" } }
     let op = args[0]
     if op == "pack" && (args.len == 1 || (args.len == 2 && args[1] == "dusk")) {
         let preset = if args.len == 1 { postscene.Assets.defaults() } else { postscene.Assets.dusk() }

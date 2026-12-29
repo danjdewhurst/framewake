@@ -126,3 +126,32 @@ fn generate() -> str needs { std.sys.Fs } fails { Problem } {
     let main = read_source("scaffold/main.blood")?
     std.text.join([move main, move first, move second, move third], "\n")
 }
+
+// Compile the CLI against the same sources we embed for generated projects.
+// Other command dependencies stay outside all three templates.
+fn stage_commands(workspace: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let entries = inventory("commands.txt", [])?
+    for manifest in ["files.txt", "windpost.txt"] {
+        for entry in inventory(manifest, [])? {
+            let source = entry.source
+            if !source.ends_with(".blood") || source.ends_with("_tests.blood") { continue }
+            if source.starts_with("engine/") || source.starts_with("draw/") ||
+               source.starts_with("sound/") || source.starts_with("assets/") ||
+               source.starts_with("windpost/game/") || source.starts_with("windpost/scene/") ||
+               source.starts_with("windpost/headless/") {
+                entries.push(Entry { source: source.clone(), dest: source.clone() })
+            }
+        }
+    }
+    // Reserve both generated paths during collision checks.
+    entries.push(Entry { source: "", dest: "cli/main.blood" })
+    entries.push(Entry { source: "", dest: "cli/main_tests.blood" })
+    for folder in directories(entries)? {
+        std.sys.Fs.create_dir_mode("$workspace/$folder", 448u32)?
+    }
+    for entry in entries {
+        if entry.source != "" {
+            std.sys.write_text("$workspace/${entry.dest}", read_source(entry.source)?)?
+        }
+    }
+}

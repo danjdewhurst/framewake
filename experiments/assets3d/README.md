@@ -14,6 +14,11 @@ includes the three parcel exports and the lighthouse.
 
 ## Try a pack
 
+With a [source build of the Framewake CLI](../../scaffold/README.md#edit-game-assets-offline),
+run `target/framewake assets glb check experiments/assets3d/fixtures/beacon.glb`
+from the repository root. It supports the same `check`, `pack` and `build`
+operations as the standalone converter below.
+
 Run these commands in `experiments/assets3d` with Blood 0.0.25 and Bash
 on Linux. The resulting converter needs neither Python nor Blender.
 Replace `fixtures/beacon.glb` with your export when you are ready.

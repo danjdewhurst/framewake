@@ -1,0 +1,61 @@
+namespace scaffold
+
+priv const ASSETS_HELP: str = r#"Usage: framewake assets PROFILE COMMAND
+  windpost pack [dusk]                   Write the default or dusk WPAP
+  tidewatch pack                         Write the default TWAP
+  PROFILE check PACK                     Validate and list effect samples
+  PROFILE atlas PACK                     Write the atlas PNG
+  PROFILE effect PACK ID                 Write one WAV
+  PROFILE set-atlas PACK PNG             Write a pack with a new atlas
+  PROFILE set-effect PACK ID WAV         Write a pack with a new effect
+
+Use windpost IDs jump, stamp, fall, delivery or tile. Tidewatch IDs are 0 to 5.
+Redirect binary output to a new file. Never redirect over an input file.
+
+Experimental GLB profile
+  glb check SOURCE.glb                   Validate and print a JSON report
+  glb pack SOURCE.glb                    Write the FWA1 bytes to stdout
+  glb build SOURCE.glb OUTPUT.pack       Publish a pack and print its report
+"#
+
+priv fn asset_usage(help: bool) -> u8 needs { std.sys.Stdio } {
+    if !help { std.sys.Stdio.eprintln(ASSETS_HELP); return 1 }
+    if (try std.sys.Stdio.write_out(ASSETS_HELP)) is .Err(_) { return 2 }
+    0
+}
+
+priv fn assets_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.len() == 0 { return asset_usage(false) }
+    let profile = args[0]
+    if profile == "glb" { return glb.cli(args[1..]) }
+    if profile != "windpost" && profile != "tidewatch" {
+        return asset_usage(args.len() == 1 && help(profile))
+    }
+    if args.len() == 1 { return asset_usage(false) }
+    if help(args[1]) { return asset_usage(args.len() == 2) }
+
+    // Only asset operations are available here. Game replay and simulation
+    // commands stay in the individual tools.
+    let valid = match args[1] {
+        "pack" => args.len() == 2 || (profile == "windpost" && args.len() == 3 && args[2] == "dusk")
+        "check" | "atlas" => args.len() == 3
+        "effect" | "set-atlas" => args.len() == 4
+        "set-effect" => args.len() == 5
+        _ => false
+    }
+    if !valid { return asset_usage(false) }
+    let command = args[1..].to_vec()
+    if command[0] == "check" { command[0] = "check-assets" }
+    let output = try {
+        if profile == "windpost" { post.asset_command(command)? }
+        else { logbook.asset_command(command)? }
+    } catch {
+        post.Problem { message } => { std.sys.Stdio.eprintln("windpost: $message"); return 1 }
+        logbook.Problem { message } => { std.sys.Stdio.eprintln("tidewatch: $message"); return 1 }
+    }
+    if (try std.sys.Stdio.write_out(output)) is .Err(_) {
+        std.sys.Stdio.eprintln("framewake assets: stdout write failed")
+        return 2
+    }
+    0
+}

@@ -155,6 +155,12 @@ The generated Windpost tool must reproduce both route files, the same reports
 and the same rejections. The Crossing recordings must differ only in jump
 grace. Both must keep the full input sequence, even after a fall.
 
+The packaged `framewake assets` commands produce the Windpost and Tidewatch
+samples. The verifier compares both palettes, every sound and edited packs
+with the game tools. It checks the experimental GLB importer against the
+Python reference, including invalid files and failed writes. The tested
+executable runs with an empty search path.
+
 The packaged generator creates Firefly, Windpost and Mote projects with
 an empty executable search path. The check compares each project with its
 source inventory, builds its native programs and checks the recordings
