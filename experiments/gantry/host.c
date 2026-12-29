@@ -424,6 +424,7 @@ static int probe(const char *prefix) {
     CHECK(advance(310,&budget) && v[0]==55 && debt==600 && press(P));
     CHECK(advance(1200,&budget) && debt==600 && press(P) && advance(1207,&budget));
     CHECK(v[0]==56 && debt==20 && press(P) && v[10] && capture(prefix,"trial"));
+    CHECK(change(SEEK,120) && v[1]==1 && tiles[15*9]==16 && capture(prefix,"collected"));
     Layout retina=layout(1920,1200);
     CHECK(hud_unit(586,960,1920,retina.scale)==mark(retina,643,1286));
     CHECK(hud_unit(508,600,1200,retina.scale)==retina.base+12);
