@@ -56,6 +56,14 @@ try {
         const delta = JSON.parse(run("--compare", ...files))
         assert.equal(delta.common_through, 22)
         assert.equal(delta.differences?.first ?? null, report.first_difference)
+        const changed = report.original.ticks
+            .map(({tick, jump}, t) => ({tick, a: jump, b: report.trial.ticks[t].jump}))
+            .filter(d => d.a !== d.b)
+        assert.deepEqual(JSON.parse(run("--compare-jumps", ...files)), {
+            compared_ticks: 22, unmatched_a: 0, unmatched_b: 0,
+            first_difference: changed[0] ?? null, last_difference: changed.at(-1)?.tick ?? null,
+            different_ticks: changed.length
+        })
         assert.deepEqual(readFileSync(source), bytes)
     }
     const unused = join(dir, "unused.fwmr")
