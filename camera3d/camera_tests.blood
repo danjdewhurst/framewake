@@ -1,0 +1,187 @@
+namespace camera3d
+
+priv fn close(a: f64, b: f64) -> bool { (a-b).abs() < 0.000000001 }
+priv fn view() -> Orbit { Orbit { yaw: 0.0, pitch: 0.0, distance: 8.0 } }
+priv fn lens() -> Perspective { Perspective { aspect: 2.0, scale: 2.0, near: 1.0, far: 17.0 } }
+
+test "positive X depth and a raised pivot with an off-centre lens" {
+    let pose = view()
+    pose.height = 2.0
+    let frame = lens()
+    frame.lead = 0.25
+    frame.rise = -0.125
+    let .Some(c) = orbit(vec(7.0,3.0,9.0),pose,frame) else { assert false }
+    let eye = c.eye()
+    assert eye.x == -1.0 && eye.y == 5.0 && eye.z == 9.0
+    assert c.forward().x == 1.0 && c.right().z == 1.0
+    let .Some(pivot) = c.project(vec(7.0,5.0,9.0)) else { assert false }
+    assert pivot.x == -0.25 && pivot.y == 0.125
+    let .Some(near) = c.project(vec(0.0,5.25,9.5)) else { assert false }
+    assert near.x == 0.25 && near.y == 0.625 && near.z == -1.0
+    let .Some(far) = c.project(vec(16.0,5.0,9.0)) else { assert false }
+    assert far.z == 1.0
+    let .Some(outside) = c.project(vec(-0.5,7.0,10.0)) else { assert false }
+    assert outside.x > 1.0 && outside.y > 1.0 && outside.z < -1.0
+    assert c.project(eye) is .None
+    assert c.project(vec(-2.0,0.0,0.0)) is .None
+    let m = c.matrix()
+    assert m[0] == -0.25 && m[3] == 1.0 && m[5] == 2.0 && m[8] == 1.0
+    assert m[12] == 0.0 && m[13] == 0.0 && m[14] == -2.125 && m[15] == 0.0
+    let .Some(narrow) = c.matrix_f32() else { assert false }
+    for i in 0u64..16 { assert narrow[i] == m[i].to_f32() }
+}
+
+test "the yaw axis survives vertical, underside and wide orbits" {
+    let half_pi = 1.5707963267948966
+    let pivot = vec(5.0,-3.0,2.0)
+    // Rotate the point around the pivot with two scalar rotations. This
+    // reference has no matrix multiplication and needs no eye coordinates.
+    let point = vec(pivot.x+0.6,pivot.y-0.5,pivot.z+0.3)
+    for yaw in [0.0f64, 0.73, half_pi, -half_pi, half_pi*2.0] {
+        let along = 0.6*yaw.cos()-0.3*yaw.sin()
+        let across = 0.6*yaw.sin()+0.3*yaw.cos()
+        for pitch in [-half_pi, -0.91, 0.5, half_pi, 2.8] {
+            let up = along*pitch.sin()-0.5*pitch.cos()
+            let depth = 8.0+along*pitch.cos()+0.5*pitch.sin()
+            for aspect in [0.015625f64, 1.0, 1.7777777777777777, 64.0] {
+                let frame = lens()
+                frame.aspect = aspect
+                let .Some(c) = orbit(pivot,Orbit { yaw, pitch, distance: 8.0 },frame) else { assert false }
+                assert c.matrix_f32() is .Some(_)
+                let .Some(p) = c.project(point) else { assert false }
+                assert close(p.x,2.0*across/(aspect*depth))
+                assert close(p.y,2.0*up/depth)
+                assert close(p.z,1.125-2.125/depth)
+            }
+        }
+    }
+}
+
+test "retain millimetre motion at both signs of the 50 km world limit" {
+    for offset in [-50000.0f64, 50000.0] {
+        let .Some(c) = orbit(vec(offset,offset,offset),view(),lens()) else { assert false }
+        let .Some(p) = c.project(vec(offset,offset+0.001,offset-0.001)) else { assert false }
+        assert close(p.x,-0.000125) && close(p.y,0.00025)
+    }
+}
+
+test "reject nonfinite and degenerate cameras and unprojectable points" {
+    let zero = vec(0.0,0.0,0.0)
+    let nan = std.f64.from_bits(0x7ff8000000000000)
+    let inf = std.f64.from_bits(0x7ff0000000000000)
+    let high = std.f64.from_bits(0x7fefffffffffffff)
+    let .Some(c) = orbit(zero,view(),lens()) else { assert false }
+    for bad in [nan, inf, -inf] {
+        assert orbit(vec(0.0,bad,0.0),view(),lens()) is .None
+        assert c.project(vec(bad,0.0,0.0)) is .None
+        let pose = view()
+        pose.pitch = bad
+        assert orbit(zero,pose,lens()) is .None
+        let frame = lens()
+        frame.lead = bad
+        assert orbit(zero,view(),frame) is .None
+    }
+    for bad in [0.0f64, -1.0, nan, inf] {
+        let pose = view()
+        pose.distance = bad
+        assert orbit(zero,pose,lens()) is .None
+        let frame = lens()
+        frame.aspect = bad
+        assert orbit(zero,view(),frame) is .None
+        frame = lens()
+        frame.scale = bad
+        assert orbit(zero,view(),frame) is .None
+        frame = lens()
+        frame.near = bad
+        assert orbit(zero,view(),frame) is .None
+    }
+    let frame = lens()
+    frame.far = frame.near
+    assert orbit(zero,view(),frame) is .None
+    frame.far = 0.5
+    assert orbit(zero,view(),frame) is .None
+    frame = lens()
+    frame.aspect = 0.125
+    frame.scale = high
+    assert orbit(zero,view(),frame) is .None
+    assert c.project(vec(1.0,high,0.0)) is .None
+}
+
+test "reject an orbit whose representable eye has reached the pivot" {
+    for far in [1.0e20f64, -1.0e20] {
+        assert orbit(vec(far,0.0,0.0),view(),lens()) is .None
+        let pose = view()
+        pose.yaw = 0.1
+        assert orbit(vec(far,0.0,0.0),pose,lens()) is .None
+    }
+}
+
+test "a shifted perspective must retain both focal directions" {
+    let pose = view()
+    pose.yaw = 0.7853981633974483
+    let frame = lens()
+    frame.scale = 1.0
+    frame.aspect = 1.0e22
+    frame.lead = 0.5
+    let target = vec(0.0,0.0,0.0)
+    assert orbit(target,pose,frame) is .None
+    // The smaller aspect leaves the f64 camera useful for CPU projection
+    // while the f32 projection would distort its horizontal axis.
+    frame.aspect = 1.0e6
+    let .Some(c) = orbit(target,pose,frame) else { assert false }
+    assert c.matrix_f32() is .None
+    pose.pitch = pose.yaw
+    frame.aspect = 1.0
+    frame.scale = 1.0e-22
+    frame.lead = 0.0
+    frame.rise = 0.5
+    assert orbit(target,pose,frame) is .None
+}
+
+test "a requested pivot height cannot round away from a distant target" {
+    let pose = view()
+    for amount in [8.0f64,-8.0] {
+        pose.height = amount
+        assert orbit(vec(0.0,1.0e20,0.0),pose,lens()) is .None
+    }
+}
+
+test "near and far must map to distinct clip planes at the requested precision" {
+    let target = vec(8.0,0.0,0.0)
+    let frame = lens()
+    frame.far = std.f64.from_bits(0x3ff0000000000001)
+    assert orbit(target,view(),frame) is .None
+    frame.far = 1.0+1.0/67108864.0
+    let .Some(c) = orbit(target,view(),frame) else { assert false }
+    let .Some(n) = c.project(vec(1.0,0.0,0.0)) else { assert false }
+    let .Some(f) = c.project(vec(frame.far,0.0,0.0)) else { assert false }
+    assert n.z == -1.0 && (f.z-1.0).abs() < 0.0000001
+    assert c.matrix_f32() is .None
+}
+
+test "clip planes use the world point represented before subtracting the eye" {
+    let pose = view()
+    pose.distance = 1.0625
+    let frame = lens()
+    frame.aspect = 1.0
+    frame.scale = 1.0
+    frame.near = 1.0+1.0/16777216.0+1.0/1099511627776.0
+    frame.far = frame.near*1.125
+    let .Some(c) = orbit(vec(32768.0+pose.distance,0.0,0.0),pose,frame) else { assert false }
+    assert (c.eye().x+frame.near-c.eye().x).to_f32() != frame.near.to_f32()
+    assert c.matrix_f32() is .None
+}
+
+test "finite coefficients can overflow when projecting the pivot in f32" {
+    let pose = view()
+    pose.yaw = 0.7853981633974483
+    let frame = lens()
+    frame.aspect = 1.0
+    frame.scale = std.f32.from_bits(0x7f000000).to_f64()
+    frame.far = 16.0
+    let target = vec(0.0,0.0,0.0)
+    let .Some(c) = orbit(target,pose,frame) else { assert false }
+    assert c.project(target) is .Some(_)
+    for k in c.matrix() { assert k.to_f32().is_finite() }
+    assert c.matrix_f32() is .None
+}

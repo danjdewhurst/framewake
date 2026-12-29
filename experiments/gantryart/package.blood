@@ -1,6 +1,6 @@
 Package {
     name: "gantryart"
-    toolchain: "0.0.25"
+    deps: [Dep { name: "camera3d" }]
     caps: []
     ffi: Ffi { symbols: ["art_*"] }
 }

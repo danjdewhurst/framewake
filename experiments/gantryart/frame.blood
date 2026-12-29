@@ -18,7 +18,7 @@ priv fn on_grid(values: [i32]) -> bool {
     true
 }
 
-priv fn camera_data(mut out: [f32], camera: [f32], feet: V, time: f64, status: i32) -> V {
+priv fn camera_data(mut out: [f32], camera: [f32], feet: V, time: f64, status: i32) -> Option<V> {
     let yaw = camera[0].to_f64()
     // Look down into the gap on a missed jump. Preserve underside orbits.
     let manual = camera[1].to_f64()
@@ -43,33 +43,37 @@ pub struct Orbit {
     rise: f64 = 0.0
 }
 
-// Write the projection and view uniforms for an eye-relative triangle stream.
-pub fn Orbit.write(view: Orbit, mut out: [f32], target: V, time: f64, status: i32) -> V {
-    let yaw = view.yaw
-    let pitch = view.pitch
-    let distance = view.distance
-    let aspect = view.aspect
-    let scale = view.scale
-    let right = v(yaw.sin(),0.0,yaw.cos())
-    let orbit = v(yaw.cos(),0.0,-yaw.sin())
-    let vertical = v(0.0,1.0,0.0)
-    let eye = target.add(vertical.mul(view.height+distance*pitch.sin())).sub(orbit.mul(distance*pitch.cos()))
-    let forward = orbit.mul(pitch.cos()).sub(vertical.mul(pitch.sin()))
-    let x = right.mul(scale/aspect).sub(forward.mul(view.lead))
-    let y = right.cross(forward).mul(scale).sub(forward.mul(view.rise))
-    let near = NEAR
-    let far = 210.0
-    let z = forward.mul((far+near)/(far-near))
-    vector(mut out,0,v(x.x,y.x,z.x),forward.x)
-    vector(mut out,4,v(x.y,y.y,z.y),forward.y)
-    vector(mut out,8,v(x.z,y.z,z.z),forward.z)
-    // Geometry already contains the eye translation. Keep the depth term.
-    vector(mut out,12,v(0.0,0.0,-2.0*near*far/(far-near)),0.0)
+priv fn vertex_axis(p: camera3d.Vec3) -> V { v(p.x,p.y,p.z) }
+
+priv fn fits(a: V) -> bool {
+    a.x.to_f32().is_finite() && a.y.to_f32().is_finite() && a.z.to_f32().is_finite()
+}
+
+priv fn positive_f32(value: f64) -> bool {
+    let narrowed = value.to_f32()
+    narrowed.is_finite() && narrowed > 0.0
+}
+
+// Only this adapter knows the triangle stream's 32-word header. Validate the
+// whole conversion before touching it so failed experiments leave no partial view.
+pub fn Orbit.write(view: Orbit, mut out: [f32], target: V, time: f64, status: i32) -> Option<V> {
+    if out.len() < 32 { return .None }
+    let pose = camera3d.Orbit { yaw: view.yaw, pitch: view.pitch,
+        distance: view.distance, height: view.height }
+    let lens = camera3d.Perspective { aspect: view.aspect, scale: view.scale,
+        near: NEAR, far: 210.0, lead: view.lead, rise: view.rise }
+    let camera = camera3d.orbit(camera3d.vec(target.x,target.y,target.z),pose,lens)?
+    let eye = vertex_axis(camera.eye())
+    let contact = target.sub(eye)
+    let clip = camera.matrix_f32()?
+    if !fits(eye) || !fits(contact) || !time.to_f32().is_finite() ||
+       !positive_f32(view.scale) || !positive_f32(view.aspect) { return .None }
+    for i in 0u64..16 { out[i] = clip[i] }
     vector(mut out,16,eye,time)
-    vector(mut out,20,target.sub(eye),status.to_f64())
-    vector(mut out,24,forward,scale)
-    vector(mut out,28,right,aspect)
-    eye
+    vector(mut out,20,contact,status.to_f64())
+    vector(mut out,24,vertex_axis(camera.forward()),view.scale)
+    vector(mut out,28,vertex_axis(camera.right()),view.aspect)
+    .Some(eye)
 }
 
 // Additional meshes need the same eye before its conversion to f32.
@@ -120,10 +124,10 @@ priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], fo
         centre = f.target
         let orbit = Orbit { yaw: camera[0].to_f64(), pitch: camera[1].to_f64(),
             distance: camera[2].to_f64(), aspect: camera[3].to_f64(), scale: f.scale }
-        eye = orbit.write(mut out,centre,time,state[2])
+        eye = orbit.write(mut out,centre,time,state[2])?
         vector(mut out,20,feet.sub(eye),state[2].to_f64())
     } else {
-        eye = camera_data(mut out,camera,feet,time,state[2])
+        eye = camera_data(mut out,camera,feet,time,state[2])?
     }
     let zero = v(0.0,0.0,0.0)
     let forward = centre.sub(eye).unit()
