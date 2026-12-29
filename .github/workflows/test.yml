@@ -16,6 +16,16 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
+      # Seed native compilation from the exact base. Never restore test
+      # verdicts, workspace state or executables. A miss builds from source.
+      - name: Restore Blood objects from the base commit
+        if: github.event_name == 'pull_request'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/blood/objs/*.o
+            ~/.cache/blood/objs/object_receipt
+          key: ubuntu-24.04-${{ runner.arch }}-blood-0.0.25-${{ github.event.pull_request.base.sha }}
       - name: Check, lint and run native tests while installing SDL2
         shell: bash
         env:
@@ -53,3 +63,12 @@ jobs:
           BLOOD_THREADS: "4"
           BLOOD_NO_VERDICT_CACHE: "1"
         run: blood test --engine native --tag sdl2
+      # Main always builds cold. Only a successful main run can seed PRs.
+      - name: Save Blood objects for pull requests
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cache/blood/objs/*.o
+            ~/.cache/blood/objs/object_receipt
+          key: ubuntu-24.04-${{ runner.arch }}-blood-0.0.25-${{ github.sha }}
