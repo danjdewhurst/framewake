@@ -20,19 +20,21 @@ priv fn shipped_fall(data: [u8]) -> bool {
     !poses[20].control.motion.grounded && recording.serialize().view_of() == data
 }
 
+priv fn profile(windpost: bool) -> Option<assets.Format> {
+    if windpost { assets.Format.with_limit(b"WPAP", 240, 24, 5, 24960) }
+    else { assets.Format.new(b"TWAP", 96, 96, 6) }
+}
+
 priv fn media(data: [u8], windpost: bool) -> bool {
-    let width = if windpost { 240i32 } else { 96 }
-    let height = if windpost { 24i32 } else { 96 }
-    let profile = if windpost {
-        assets.Format.with_limit(b"WPAP", width, height, 5, 24960)
-    } else { assets.Format.new(b"TWAP", width, height, 6) }
-    let .Some(format) = profile else { return false }
+    let .Some(format) = profile(windpost) else { return false }
     let .Some(pack) = assets.Pack.decode(format, data) else { return false }
     if pack.encode().view_of() != data { return false }
 
     let .Some(png) = pack.png() else { return false }
     let .Some(image) = draw.decode_png(png, 96*96) else { return false }
-    if image.width != width || image.height != height || image.pixels.view_of() != pack.atlas() { return false }
+    if image.width != (if windpost { 240 } else { 96 }) ||
+       image.height != (if windpost { 24 } else { 96 }) ||
+       image.pixels.view_of() != pack.atlas() { return false }
     let clips = pack.clips()
     // Read v1 independently. A matching encoder/decoder bug must not
     // silently exchange channels or reorder the game's effect samples.
@@ -72,6 +74,21 @@ priv fn accepts(name: str, data: [u8]) -> bool {
     }
 }
 
+// Check the public decoder itself. A round-trip mismatch can also mean
+// that a reader silently repaired data or confused corruption with drift.
+priv fn rejected(name: str, short: [u8]) -> bool {
+    match name {
+        "timeline" => framewake.Timeline.deserialize(short, timeline_limits()) is .None,
+        "solid" | "ledge" => framewake.TileMap.deserialize(short) is .None,
+        "ceiling" | "landing" | "fall" => framewake.MovementRecording.verify(short) is .Invalid,
+        "windpost" | "tidewatch" => {
+            let .Some(format) = profile(name == "windpost") else { return false }
+            assets.Pack.decode(format, short) is .None
+        },
+        _ => false
+    }
+}
+
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     let args = std.os.args()
     if args.len() == 1 {
@@ -81,5 +98,10 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
     }
     if args.len() != 2 { return 2 }
     let .Ok(data) = try std.sys.Fs.read_regular_bounded(args[1], 1048576) else { return 2 }
-    if accepts(args[0], data) { 0 } else { 1 }
+    if data.len() == 0 || !accepts(args[0], data) { return 1 }
+    if !rejected(args[0], data.view_of()[..data.len()-1]) {
+        std.sys.Stdio.eprintln("reader did not reject truncated ${args[0]}")
+        return 1
+    }
+    0
 }

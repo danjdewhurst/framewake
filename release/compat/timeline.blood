@@ -27,7 +27,7 @@ fn timeline_bytes() -> Option<Vec<u8>> {
     .Some(t.serialize())
 }
 
-priv fn timeline_limits() -> framewake.ArchiveLimits {
+fn timeline_limits() -> framewake.ArchiveLimits {
     // The v1 header, two issued slots and three changes occupy 80 + 2*25 + 3*33 bytes.
     framewake.ArchiveLimits {
         bytes: 229, world_capacity: 2, input_capacity: 3, replay_ticks: 2, entity_steps: 2

@@ -103,8 +103,10 @@ against the current sources. Each build has its own workspace and cache.
   intermediate pose from a malformed recording.
 - Load the shipped `fall.fwmr` and both games' original asset packs.
   Check the atlas pixels and all decoded effect samples against the file.
-- Reject a one-byte truncation of each of the eight files with a controlled
-  error. The two builds must write identical files for the five engine cases.
+- Require both versions to reject a one-byte truncation of each file.
+  Check the reader result directly. Motion must report invalid data even
+  if a valid recording could have diverged from a stored pose.
+  The two builds must write identical files for the five engine cases.
 
 The [1.0 gates](../docs/stability.md) also require migrations of edited
 projects and game-specific documents. These file tests cover a subset
