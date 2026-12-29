@@ -170,6 +170,37 @@ respectively. Even the smaller surface missed the budget, so the demo
 keeps its normal image quality. The shared host varied between runs.
 Do not extrapolate the software results to a physical GPU.
 
+### Camera-relative boxes
+
+On 29 December 2026 we compared the new renderer with `a5b7f42` on the
+same Ubuntu VM and software drivers described above. Both used Blood
+0.0.25 release builds, the same 1,286-input delivery, one scene draw and
+the original antialiasing settings. Each pair used the same simulation
+snapshot. We alternated draw order and discarded 60 warmup frames per
+build. These are wall times in milliseconds from scene preparation
+through completion, excluding the tick. The Linux run included the HUD,
+swap and finish. Chrome drew the scene alone through a one-pixel readback.
+
+| Workload | Pairs | Prior p50 | New p50 | Prior p95 | New p95 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Linux 1280 × 720, each tick | 1,226 | 12.51 | 8.51 | 28.30 | 21.90 |
+| Chrome 1280 × 548, every fourth tick | 306 | 156.4 | 104.0 | 210.8 | 137.6 |
+
+A separate single-thread probe called the two art libraries in alternating
+order for eight passes at a 1280 × 604 aspect ratio. Over 9,808 measured
+frames per library the p95 CPU time fell from 224 to 147 µs. Across one
+whole delivery, the stream shrank from 35,379,666 to 18,692,892 vertices.
+The probe also emitted all faces in eye space and checked that every
+omitted quad faced away and lay beyond the near plane. A second check varied
+camera angle, distance, aspect ratio, ghost and inspection state over
+10,288 views. It verified the same conditions for every removed vertex.
+
+Moving the same course to either grid limit preserved every tested pixel
+within each backend. Comparing versions can show small differences along
+edges. Software timings vary on this shared host. Both p95 draw times
+still exceed the 16.67 ms frame budget. Repeat on physical hardware
+before setting a graphics requirement.
+
 ### Branching near capacity
 
 A manual branch used to replay the shared prefix of both runs just to

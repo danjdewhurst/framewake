@@ -15,6 +15,7 @@ pub fn rgb(c: u32) -> V {
     v((c>>16).to_f64(),((c>>8)&255).to_f64(),(c&255).to_f64()).mul(1.0/255.0)
 }
 
+const NEAR: f64 = 0.08
 pub const WORDS: u64 = 32+65536*10
 
 // Local X is forward, local Z is right. A single cursor covers the whole draw.
@@ -65,13 +66,18 @@ pub fn Pen.quad(mut p: Pen, mut out: [f32], a: V, b: V, c: V, d: V, n: V, colour
     vertex(mut out,i+50,d,n,colour,p.mat)
 }
 pub fn Pen.solid(mut p: Pen, mut out: [f32], centre: V, x: V, y: V, z: V, tint: u32) {
-    // Project the half-extents on the view axis before writing 36 vertices.
+    // Project the half-extents on the view axis before writing any vertices.
     let relative = centre.sub(p.eye)
     let depth = p.forward.dot(relative)
-    if depth < 0.08 {
-        let reach = p.forward.dot(x).abs()+p.forward.dot(y).abs()+p.forward.dot(z).abs()
-        if depth+reach*0.5 < 0.08 { return }
-    }
+    let reach = (p.forward.dot(x).abs()+p.forward.dot(y).abs()+p.forward.dot(z).abs())*0.5
+    if depth+reach < NEAR { return }
+    // Each axis joins two opposite faces of a closed, opaque box.
+    // The face farther from the eye is hidden unless clipping exposes
+    // the interior. Keep all six within a millimetre of the near plane.
+    let full = depth-reach <= NEAR+0.001
+    let dx = relative.dot(x)
+    let dy = relative.dot(y)
+    let dz = relative.dot(z)
     let col = rgb(tint)
     let a = relative.sub(x.add(y).add(z).mul(0.5))
     let b = a.add(x)
@@ -81,12 +87,12 @@ pub fn Pen.solid(mut p: Pen, mut out: [f32], centre: V, x: V, y: V, z: V, tint: 
     let f = b.add(y)
     let g = c.add(y)
     let h = d.add(y)
-    p.quad(mut out,e,h,g,f,y,col)
-    p.quad(mut out,a,b,c,d,y.mul(-1.0),col)
-    p.quad(mut out,a,e,f,b,z.mul(-1.0),col)
-    p.quad(mut out,d,c,g,h,z,col)
-    p.quad(mut out,b,f,g,c,x,col)
-    p.quad(mut out,a,d,h,e,x.mul(-1.0),col)
+    if full || dy <= 0.0 { p.quad(mut out,e,h,g,f,y,col) }
+    if full || dy >= 0.0 { p.quad(mut out,a,b,c,d,y.mul(-1.0),col) }
+    if full || dz >= 0.0 { p.quad(mut out,a,e,f,b,z.mul(-1.0),col) }
+    if full || dz <= 0.0 { p.quad(mut out,d,c,g,h,z,col) }
+    if full || dx <= 0.0 { p.quad(mut out,b,f,g,c,x,col) }
+    if full || dx >= 0.0 { p.quad(mut out,a,d,h,e,x.mul(-1.0),col) }
 }
 pub fn Pen.block(mut p: Pen, mut out: [f32], pos: V, size: V, tint: u32) {
     let centre = p.base.add(p.rotate(pos))

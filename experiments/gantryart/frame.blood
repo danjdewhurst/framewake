@@ -35,7 +35,7 @@ priv fn camera_data(mut out: [f32], camera: [f32], feet: V, time: f64, status: i
     let scale = std.num.min(2.0,1.68*aspect)
     let x = right.mul(scale/aspect).sub(forward.mul(0.12))
     let y = right.cross(forward).mul(scale).sub(forward.mul(0.34))
-    let near = 0.08
+    let near = NEAR
     let far = 210.0
     let z = forward.mul((far+near)/(far-near))
     vector(mut out,0,v(x.x,y.x,z.x),forward.x)

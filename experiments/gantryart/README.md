@@ -110,6 +110,12 @@ material. Sky corners use clip space. The normal slot carries the
 eye-relative XZ centre and heading for decks and the eye-relative XYZ
 centre for glow quads.
 
+The mesh builder omits far faces of closed, opaque boxes. It keeps the
+whole box when the near plane might expose its interior. The vertex
+count can change as the camera moves. Use the returned count on each
+draw. Open meshes, deck tops, the sky and halos still need two-sided
+rendering.
+
 For desktop OpenGL, prepend `#version 330 core` and a newline to each
 shader. Upload one matrix without transposing and four consecutive vec4s.
 Enable depth writes, LESS and blending with ONE and ONE_MINUS_SRC_ALPHA.

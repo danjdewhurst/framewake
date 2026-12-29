@@ -131,7 +131,7 @@ test "the same airborne courier and ghost have matching vertices" {
     }
 }
 
-test "moving the camera leaves every courier and ghost vertex fixed in the course" {
+test "a change in orbit distance preserves the course positions of the visible models" {
     let state = [37i32,0,0,1,-10800,0,-10800,10800,64800,10800,1,-10800,0,25200,0,0,0,0,0,0,0,0,4,0]
     let near = Vec.filled(WORDS,0.0f32)
     let far = Vec.filled(WORDS,0.0f32)
@@ -216,4 +216,43 @@ test "a collected cell keeps only its trigger outline until removal" {
     state[1] = 0
     let unclaimed = art_frame(state,tiles,camera,mut out)
     assert unclaimed > visible && out[32+unclaimed.to_u64()*10-1] == 5.0
+}
+
+// For a box entirely beyond the near plane, each outward quad whose
+// normal points toward the eye must be present in the submitted stream.
+test "closed boxes retain every facing surface on both sides of the origin" {
+    let out = [0.0f32; 392]
+    let x = v(1.2,0.0,1.6)
+    let y = v(0.0,4.0,0.0)
+    let z = v(-2.4,0.0,1.8)
+    for side in [-1.0f64,1.0] {
+        let eye = v(37.0,13.0,-40.0)
+        let relative = v(7.0,-6.0,2.0).mul(side)
+        let centre = eye.add(relative)
+        let p = Pen { base: centre, axis: x.unit(), eye, forward: relative.unit() }
+        p.solid(mut out,centre,x,y,z,0xffffff)
+        assert p.at == 32+3*60
+        for i in 0u64..3 {
+            let k = 32+i*60
+            let normal = v(out[k+3].to_f64(),out[k+4].to_f64(),out[k+5].to_f64())
+            // Test a corner on the face to include its half extent.
+            let a = v(out[k].to_f64(),out[k+1].to_f64(),out[k+2].to_f64())
+            assert normal.dot(a) < 0.0
+            let axis = [y,z,x][i]
+            assert (normal.dot(axis).abs()-axis.dot(axis)).abs() < 0.00001
+        }
+    }
+}
+
+test "the near plane can reveal the inside of a box" {
+    let out = [0.0f32; 392]
+    let eye = v(0.0,0.0,0.0)
+    let x = v(1.0,0.0,0.0)
+    let y = v(0.0,1.0,0.0)
+    let z = v(0.0,0.0,1.0)
+    let p = Pen { base: eye, axis: x, eye, forward: x }
+    p.solid(mut out,v(-0.5,0.0,0.0),x,y,z,0xffffff)
+    assert p.at == 32
+    p.solid(mut out,v(0.55,0.15,0.15),x,y,z,0xffffff)
+    assert p.at == 392
 }
