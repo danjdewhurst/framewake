@@ -61,7 +61,7 @@ export async function createWorkshop(wasm) {
         if (!valid(side, 2) || !valid(tick, LIMIT - 1)) throw new RangeError("Invalid side or tick.")
         if (!fn) throw new Error("Rebuild Windpost WebAssembly for jump reports.")
         const size = fn(id, side, tick, scratch, area * 4)
-        if (!valid(size, area * 4) || !size) throw new RangeError("Report unavailable for this tick.")
+        if (!valid(size, area * 4) || !size) throw new RangeError("Tick unavailable.")
         return JSON.parse(new TextDecoder().decode(bytes(size)))
     }
 

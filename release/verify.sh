@@ -769,6 +769,14 @@ generated="$tmp/fresh route/target/post"
 for tool in ./post "$generated"; do
     timeout 15 "$tool" route original.fwtm demo.keys | cmp original.fwpr -
     timeout 15 "$tool" tune original.fwpr grace 5 | cmp grace.fwpr -
+    timeout 15 "$tool" jump original.fwpr 51 > "$tmp/missed"
+    cmp "$tmp/missed" - <<'JSON'
+{"tick":51,"played_ticks":60,"support":"unsupported","walked_off_tick":46,"first_unsupported_tick":50,"result":"expired","resolved_tick":55,"landing":"not_applicable","landing_boundary":null}
+JSON
+    timeout 15 "$tool" jump grace.fwpr 51 > "$tmp/landed"
+    cmp "$tmp/landed" - <<'JSON'
+{"tick":51,"played_ticks":583,"support":"grace","walked_off_tick":46,"first_unsupported_tick":null,"result":"press","resolved_tick":51,"landing":"landed","landing_boundary":69}
+JSON
     timeout 15 "$tool" compare-jumps original.fwpr grace.fwpr > "$tmp/jumps"
     cmp "$tmp/jumps" - <<'JSON'
 {"compared_ticks":60,"first_difference":{"tick":51,"a":"none","b":"press"},"last_difference":51,"different_ticks":1,"unmatched_a":0,"unmatched_b":523}
@@ -802,6 +810,7 @@ check_route() {
     diff - "$tmp/comparison" <<EOF
 Compared boundaries 0 through 60. First difference at boundary $first: Field.$field.
 Differing poses: $count. Last difference at boundary 60.
+Comparison unknown for boundaries 61 through 583.
 Original: Status.Fell at boundary 60, stamps 0/6
 Trial: Status.Delivered at boundary 583, stamps 6/6
 EOF

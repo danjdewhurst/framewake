@@ -41,8 +41,8 @@ The original falls at boundary 60, where the comparison stops. The trial
 delivers all six stamps at boundary 583. The comparison is unknown at
 boundaries 61 through 583.
 
-`jump ROUTE TICK` follows a [press](../docs/movement.md#follow-a-jump-press)
-through its outcome. The courier walks off at tick 46. The original loses
+`jump ROUTE TICK` follows one played jump press through its outcome.
+The courier walks off at tick 46. The original loses
 support at tick 50 and the press expires at tick 55. The trial lands at
 boundary 69. A press with no observed decision reports `unknown`. An
 unplayed input or a tick without a jump press fails. You can also use
