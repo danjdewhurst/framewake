@@ -20,6 +20,7 @@ export async function startGantry(data) {
     let live = false, wasLive = false, sample = true, wasSample = true
     let pending = null, inspector = false, lost = false, closed = false
     let activeHold = null
+    let holdPointer = false, holdSpace = false
     const progress = $("progress")
     let noticeHandle, nextFrame, dirty = true, priorEnd = -1
     const pose = new Float32Array([.28,.4,7.5,1])
@@ -128,6 +129,9 @@ export async function startGantry(data) {
         set("action",miss ? "Inspect jump" : first ? "Watch replay" : canDrive() ? "Resume" : "Replay")
     }
     function update() {
+        // Release must not target a new selection, even if a seek or
+        // replacement left the same deck under the courier.
+        holdPointer = holdSpace = false
         app.classList.toggle("trial",!!v[27])
         set("mode",v[62] ? v[27] ? "Scene trial" : "Scene" :
             v[27] ? v[61] ? "Branch" : "Trial" : live ? "Live" : "Original")
@@ -303,7 +307,25 @@ export async function startGantry(data) {
     $("keep").onclick = () => edit(Op.keep)
     $("more").onclick = () => changeRule(1)
     $("less").onclick = () => changeRule(-1)
-    $("hold").onclick = holdDeck
+    const selectionChanged = () => inform("Selection changed. Choose the deck again.")
+    $("hold").onpointerdown = () => { holdPointer = true }
+    $("hold").onpointercancel = () => { holdPointer = false }
+    $("hold").onkeydown = event => {
+        if (event.code==="Space" && !event.repeat) holdSpace = true
+    }
+    $("hold").onkeyup = event => {
+        if (event.code!=="Space") return
+        if (!holdSpace) {
+            event.preventDefault()
+            selectionChanged()
+        }
+        holdSpace = false
+    }
+    $("hold").onclick = event => {
+        if (event.detail && !holdPointer) return selectionChanged()
+        holdPointer = false
+        holdDeck()
+    }
     $("scan").onclick = $("dismiss").onclick = openInspector
     $("boxes").onchange = () => { dirty = true }
     $("help").onclick = () => { pause(); manual.showModal() }
