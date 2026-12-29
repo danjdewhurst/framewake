@@ -1,0 +1,250 @@
+namespace skyport
+
+const BASE: u32 = 0x101c22ff
+const PANEL: u32 = 0x19262dff
+const FILL: u32 = 0x263943ff
+const STROKE: u32 = 0x425762ff
+const WHITE: u32 = 0xf1f8fbff
+const FAINT: u32 = 0xb3cbd6ff
+const MINT: u32 = 0x64ead8ff
+const GOLD: u32 = 0xffc043ff
+const RED: u32 = 0xff9277ff
+const MUTED: u32 = 0x8398a3ff
+
+priv fn fill(r: Area, color: u32) needs { Device } {
+    Device.rect(r.x,r.y,r.w,r.h,color)
+}
+
+// All displayed ticks and input indices are in 0..360.
+priv fn number(x: i32, y: i32, color: u32, n: u64) needs { Device } {
+    let bytes = [32u8;3]
+    bytes[2] = (48+n%10).to_u8()
+    if n >= 10 { bytes[1] = (48+n/10%10).to_u8() }
+    if n >= 100 { bytes[0] = (48+n/100).to_u8() }
+    Device.text(x,y,color,bytes)
+}
+
+priv fn button(l: Layout, id: Button, text: str, tint: u32) needs { Device } {
+    let r = l.box(id)
+    let color = if tint == GOLD || tint == MINT { BASE } else { tint }
+    let background = if color == BASE { tint } else { FILL }
+    fill(r,background)
+    Device.text(r.x+(r.w-text.len().to_i32()*6+1)/2,r.y+(r.h-7)/2,color,text)
+}
+
+priv fn header(a: App, l: Layout) needs { Device } {
+    Device.rect(0,0,l.w,TOP,BASE)
+    for i in 0i32..3 {
+        Device.rect(10+i*2,6+i*5,13-i*2,3,GOLD)
+    }
+    if l.w > 495 { Device.text(29,10,FAINT,"FRAMEWAKE / SKYHOOK") }
+    else { Device.text(29,10,WHITE,"SKYHOOK") }
+    button(l,.Sample,"1 SAMPLE",if a.mode == 0 { GOLD } else { FAINT })
+    button(l,.Practice,"2 PRACTICE",if a.mode == 1 { GOLD } else { FAINT })
+    button(l,.Help,"H KEYS",FAINT)
+    button(l,.Camera,if a.follow { "V RIDER" } else { "V COURSE" },WHITE)
+    button(l,.Home,"C RESET",FAINT)
+}
+
+priv fn meter(x: i32, y: i32, width: i32, label: str, value: u32, total: u32,
+              color: u32) needs { Device } {
+    Device.text(x,y,FAINT,label)
+    let right = x+width-27
+    let spacing = std.num.min(6,(right-x-label.len().to_i32()*6-3)/total.to_i32())
+    if spacing >= 3 {
+        for i in 0u32..total {
+            Device.rect(right-(total-i).to_i32()*spacing,y,spacing-1,7,if i < value { color } else { STROKE })
+        }
+    }
+    let fraction = [(48+value).to_u8(),47u8,(48+total).to_u8()]
+    Device.text(x+width-18,y,WHITE,fraction)
+}
+
+priv fn cause(x: i32, m: skyhook.Moment, sample: bool, events: skyhook.Events) needs { Device } {
+    if m.status == .Docked {
+        Device.text(x,57,MINT,"DOCKED")
+        Device.text(x,72,FAINT,"8 TICKS IN THE RING")
+        return
+    }
+    if m.status == .Fell {
+        Device.text(x,57,RED,"RIDER FELL")
+        Device.text(x,72,FAINT,"BELOW THE COURSE")
+        return
+    }
+    if m.incoming is .Some(step) {
+        let t = step.trace
+        if t.jump != .None {
+            Device.text(x,57,MINT,if t.jump == .Buffer { "BUFFERED LAUNCH" } else { "JUMP LAUNCHED" })
+            Device.text(x,72,FAINT,if t.support.id != 0 { "FROM PLATFORM" } else { "USED JUMP GRACE" })
+            return
+        }
+        if t.input.jump {
+            Device.text(x,57,RED,"JUMP MISSED")
+            if sample && events.departure is .Some(edge) {
+                if edge.input < step.index && edge.platform == m.lift.id {
+                    number(x-12,72,WHITE,step.index-edge.input)
+                    Device.text(x+12,72,FAINT,"TICKS AFTER LIFT")
+                    return
+                }
+            }
+            Device.text(x,72,FAINT,"NO GRACE OR SUPPORT")
+            return
+        }
+        if t.walked_off {
+            Device.text(x,57,GOLD,"LEFT THE PLATFORM")
+            Device.text(x,72,FAINT,"GRACE STARTS HERE")
+            return
+        }
+        if t.motion.y.low == m.pad.id {
+            Device.text(x,57,MINT,"ON THE DOCK")
+            Device.text(x,72,FAINT,"STOP IN THE RING")
+            return
+        }
+        if t.motion.y.low == 0 {
+            Device.text(x,57,WHITE,if m.actor.velocity.y > 0 { "RISING" } else { "IN THE AIR" })
+            Device.text(x,72,FAINT,if m.actor.grace > 0 { "GRACE ACTIVE" } else { "NO SUPPORT" })
+            return
+        }
+    }
+    Device.text(x,57,WHITE,"ON THE LIFT")
+    Device.text(x,72,FAINT,if m.writable { "D TO START MOVING" } else { "WATCH THE EDGE" })
+}
+
+priv fn inspector(a: App, l: Layout, m: skyhook.Moment, events: skyhook.Events) needs { Device } {
+    Device.rect(l.side,TOP,l.w-l.side,l.h-TOP,PANEL)
+    let x = l.side+10
+    let width = l.w-l.side-20
+    let playing = a.player().running()
+    let tint = if m.trial { MINT } else { GOLD }
+    let title = if !m.trial { "ORIGINAL" } else if m.grace == 4 { "GRACE TRIAL" } else { "LIFT TRIAL" }
+    Device.text(x,38,tint,title)
+    if m.boundary > 0 {
+        Device.text(l.w-61,38,FAINT,"INPUT")
+        number(l.w-28,38,WHITE,m.boundary-1)
+    }
+    cause(x,m,a.mode == 0,events)
+    Device.rect(x,88,width,1,STROKE)
+    let grace = m.actor.grace
+    let pressed = false
+    if m.incoming is .Some(step) {
+        if step.trace.input.jump {
+            pressed = true
+            grace = step.trace.before.grace
+        }
+    }
+    meter(x,98,width,if pressed { "GRACE AT PRESS" } else { "GRACE" },grace,m.grace,tint)
+    meter(x,112,width,"BUFFER",m.actor.pending,3,GOLD)
+    meter(x,126,width,"DOCK",m.dwell,8,MINT)
+    Device.rect(x,142,width,1,STROKE)
+    if m.trial {
+        button(l,.Discard,"ESC  DISCARD TRIAL",if playing { MUTED } else { MINT })
+    } else {
+        let shift = false
+        if events.departure is .Some(e) { shift = e.platform == m.lift.id }
+        button(l,.Grace,"G  +1 GRACE TICK",if playing { MUTED } else { WHITE })
+        button(l,.Lift,"M  MOVE LIFT +5 CM",if playing || !shift { MUTED } else { WHITE })
+        if a.mode == 1 { button(l,.Reset,"R  NEW PRACTICE",WHITE) }
+    }
+    if a.refused { Device.text(x,l.h-35,RED,"COMMAND REFUSED") }
+    else if playing { Device.text(x,l.h-35,FAINT,"PAUSE TO EDIT") }
+    else { Device.text(x,l.h-35,FAINT,"RECORDED OUTCOME") }
+    let outcome = a.player().session().outcome()
+    match outcome {
+        .Flying => Device.text(x,l.h-19,WHITE,"STILL FLYING"),
+        .Fell => Device.text(x,l.h-19,RED,"FELL"),
+        .Docked => Device.text(x,l.h-19,MINT,"DOCKED")
+    }
+    number(l.w-28,l.h-19,WHITE,m.end)
+}
+
+priv fn point(bar: Area, at: u64, end: u64) -> i32 {
+    bar.x+(at*(bar.w-1).to_u64()/end).to_i32()
+}
+
+priv fn marker(l: Layout, id: Button, text: str, input: Option<u64>, end: u64,
+               tint: u32) needs { Device } {
+    let r = l.box(id)
+    let bar = l.track()
+    let color = if input is .None { MUTED } else { tint }
+    Device.text(r.x+4,r.y+3,color,text)
+    let x = r.x+4+text.len().to_i32()*6+4
+    if input is .Some(t) {
+        number(x,r.y+3,color,t)
+        if id != .End { Device.rect(point(bar,t+1,end),bar.y+1,1,11,tint) }
+    } else { Device.text(x,r.y+3,MUTED,"---") }
+}
+
+priv fn timeline(a: App, l: Layout, m: skyhook.Moment, events: skyhook.Events) needs { Device } {
+    let y = l.h-STRIP
+    Device.rect(0,y,l.side,STRIP,BASE)
+    let playing = a.player().running()
+    let ended = !m.writable && m.boundary == m.end
+    button(l,.Back,"{",if m.boundary == 0 { MUTED } else { WHITE })
+    button(l,.Play,if playing { "P PAUSE" } else if ended { "P REPLAY" } else { "P PLAY" },GOLD)
+    button(l,.Next,"}",if ended { MUTED } else { WHITE })
+    button(l,.Rate,if a.player().slow() { "Q 1/4X" } else { "Q 1X" },FAINT)
+    Device.text(l.side-90,y+10,FAINT,"TICK")
+    number(l.side-58,y+10,WHITE,m.boundary)
+    Device.text(l.side-35,y+10,FAINT,"/")
+    number(l.side-26,y+10,FAINT,m.end)
+    let bar = l.track()
+    let x = point(bar,m.boundary,m.end)
+    Device.rect(bar.x,bar.y+5,bar.w,3,STROKE)
+    Device.rect(bar.x,bar.y+5,x-bar.x+1,3,GOLD)
+    let edge: Option<u64> = .None
+    if events.departure is .Some(e) { edge = .Some(e.input) }
+    let short = l.side < 330
+    marker(l,.Edge,if short { "E" } else { "E LEFT" },edge,m.end,GOLD)
+    marker(l,.Press,if short { "J" } else { "J PRESS" },events.press,m.end,RED)
+    marker(l,.Land,if short { "L" } else { "L LANDED" },events.pad,m.end,MINT)
+    marker(l,.End,"END",.Some(m.end),m.end,FAINT)
+    Device.rect(x-2,bar.y+2,5,9,WHITE)
+    let state = if playing {
+        if m.writable { "RECORDING" } else { "PLAYING" }
+    } else if m.writable { "WASD MOVE / SPACE JUMP" } else { "PAUSED" }
+    Device.rect(10,y-24,state.len().to_i32()*6+17,16,BASE)
+    Device.rect(14,y-18,4,4,if playing { MINT } else { GOLD })
+    Device.text(22,y-20,WHITE,state)
+}
+
+priv fn modal(l: Layout, dialog: Dialog) needs { Device } {
+    let p = l.panel()
+    Device.rect(0,0,l.w,l.h,0x041016bc)
+    fill(p,PANEL)
+    Device.rect(p.x,p.y,p.w,2,GOLD)
+    let x = p.x+14
+    if dialog == .Reset {
+        Device.text(x,p.y+15,GOLD,"START A NEW PRACTICE RUN")
+        Device.text(x,p.y+42,WHITE,"THIS REPLACES THE PRACTICE RECORDING.")
+        Device.text(x,p.y+59,FAINT,"THE SAMPLE STAYS AVAILABLE.")
+        button(l,.Cancel,"ESC  KEEP",WHITE)
+        button(l,.Confirm,"ENTER  RESET",GOLD)
+        return
+    }
+    Device.text(x,p.y+14,GOLD,"SKYHOOK / CONTROLS")
+    Device.text(x,p.y+32,WHITE,"WASD MOVE   SPACE JUMP   R NEW RUN")
+    Device.text(x,p.y+45,WHITE,"P PLAY OR PAUSE   Q QUARTER SPEED")
+    Device.text(x,p.y+58,WHITE,"LEFT / RIGHT STEP   HOME / END SEEK")
+    Device.text(x,p.y+71,WHITE,"E LEAVE   J PRESS   L LAND")
+    Device.text(x,p.y+84,WHITE,"G GRACE   M MOVE LIFT   ESC DISCARD")
+    Device.text(x,p.y+97,WHITE,"DRAG ORBIT   V VIEW   C RESET VIEW")
+    Device.text(x,p.y+113,MINT,"STOP IN THE DOCK RING FOR 8 TICKS.")
+    button(l,.Cancel,"ESC  BACK",WHITE)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn App.draw(a: App, l: Layout, mut frame: [f32]) -> bool needs { Device } {
+    let s = a.player().session()
+    let .Some(m) = s.moment() else { return false }
+    let r = l.scene()
+    let aspect = r.w.to_f64()/r.h.to_f64()
+    let .Some(n) = skyview.scene(m,aspect,a.yaw,a.pitch,a.follow,mut frame) else { return false }
+    let k = l.scale
+    if Device.scene(frame,n.to_i32(),r.x*k,r.y*k,r.w*k,r.h*k) == 0 { return false }
+    let events = s.events()
+    header(a,l)
+    inspector(a,l,m,events)
+    timeline(a,l,m,events)
+    if a.dialog != .None { modal(l,a.dialog) }
+    Device.present(k) != 0
+}

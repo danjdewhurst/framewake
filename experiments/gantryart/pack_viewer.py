@@ -8,7 +8,10 @@ import struct
 import sys
 
 art = Path(__file__).resolve().parent
-app, folder = sys.argv[1:]
+app, folder, *options = sys.argv[1:]
+native = app == "skyview" and options == ["--native"]
+if options and not native:
+    raise SystemExit("unknown viewer option")
 out = Path(folder)
 if app == "deckview":
     prefix, define, start = "deck", "DECK_PACK", "startViewer"
@@ -40,6 +43,17 @@ with (out/f"{prefix}_assets.h").open("x") as header:
         header.write("static const int32_t "+name+"_words[] = {"+",".join(map(str,words))+"};\n")
 
 
+licenses = [("Framewake",here.parents[1]/"LICENSE")]
+if not native:
+    licenses.append(("Inter",fonts/"inter-license.txt"))
+licenses += [("Blood 0.0.25 / "+name,compiler/name)
+             for name in ("LICENSE","THIRD-PARTY-NOTICES.md","UNICODE-LICENSE.txt")]
+notices = "\n\n".join(name+"\n\n"+path.read_text() for name,path in licenses)
+(out/"NOTICES.txt").write_text(notices)
+if native:
+    raise SystemExit(0)
+
+
 def encoded(data):
     return b64encode(data).decode("ascii")
 
@@ -53,10 +67,5 @@ code += "\n"+start+"("+json.dumps(assets)+").catch(showFailure)\n"
 if "</script" in code.lower():
     raise ValueError("Unexpected script terminator")
 style = (here/"viewer.css").read_text().replace("@@FONT@@",encoded((fonts/"inter.woff2").read_bytes()))
-licenses = [("Framewake",here.parents[1]/"LICENSE"), ("Inter",fonts/"inter-license.txt")]
-licenses += [("Blood 0.0.25 / "+name,compiler/name)
-             for name in ("LICENSE","THIRD-PARTY-NOTICES.md","UNICODE-LICENSE.txt")]
-notices = "\n\n".join(name+"\n\n"+path.read_text() for name,path in licenses)
-(out/"NOTICES.txt").write_text(notices)
 html = (here/"index.html").read_text().replace("@@LICENSE@@",escape(notices))
 (out/f"{app}.html").write_text(html.replace("@@CSS@@",style).replace("@@SCRIPT@@",code))

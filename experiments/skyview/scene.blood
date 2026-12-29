@@ -45,7 +45,7 @@ priv fn record(mut out: [f32], at: u64, xyz: camera3d.Vec3, value: f64) {
 // The first 32 floats match the shared GL/WebGL draw call. All vertices
 // use the same eye-relative coordinates. Time advances with the recording.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
-fn scene(m: skyhook.Moment, aspect: f64, yaw: f64, pitch: f64,
+pub fn scene(m: skyhook.Moment, aspect: f64, yaw: f64, pitch: f64,
          follow: bool, mut out: [f32]) -> Option<u64> {
     if aspect < 0.25 || aspect > 6.0 || !aspect.is_finite() ||
        pitch < 0.12 || pitch > 1.44 || !pitch.is_finite() || !yaw.is_finite() { return .None }

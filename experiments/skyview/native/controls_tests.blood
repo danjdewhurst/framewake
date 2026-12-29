@@ -1,0 +1,167 @@
+namespace skyport
+
+priv fn cursor(a: App) -> skyhook.Moment {
+    let .Some(m) = a.player().session().moment() else { assert false }
+    move m
+}
+
+test "event markers use the tick after the input and both edits undo exactly" {
+    let .Some(a) = App.new() else { assert false; return }
+    let original = cursor(a)
+    assert original.boundary == 266 && original.end == 304
+    a.key(8,.Down,0)
+    assert cursor(a).boundary == 262 && cursor(a).actor.grace == 3
+    a.key(13,.Down,0)
+    for scan in [10i32,16] {
+        a.key(scan,.Down,0)
+        let m = cursor(a)
+        assert m.trial && m.boundary == 266 && m.end == 351
+        assert a.player().session().outcome() == .Docked
+        a.key(15,.Down,0)
+        assert cursor(a).boundary == 322
+        a.key(19,.Down,0)
+        a.key(41,.Down,0)
+        assert a.player().running() && cursor(a).trial
+        a.advance(1000000000)
+        assert cursor(a).status == .Docked && cursor(a).dwell == 8
+        a.key(41,.Down,0)
+        let restored = cursor(a)
+        assert restored.revision > original.revision
+        restored.revision = original.revision
+        assert restored == original
+    }
+}
+
+test "a live press survives release between ticks and reset requires confirmation" {
+    let .Some(a) = App.new() else { assert false; return }
+    a.click(.Practice)
+    assert cursor(a).boundary == 240 && a.player().slow()
+    a.key(7,.Repeat,0)
+    a.key(7,.Down,64)
+    assert !a.player().running()
+    a.key(20,.Down,0)
+    a.key(7,.Down,0)
+    a.advance(400000000)
+    a.key(44,.Down,0)
+    a.advance(100)
+    a.key(44,.Up,0)
+    a.advance(316666567)
+    a.key(7,.Up,0)
+    a.key(26,.Down,0)
+    a.advance(916666667)
+    a.key(26,.Up,0)
+    a.advance(1000000000)
+    let end = cursor(a)
+    assert end.status == .Docked && end.boundary == 351 && !a.player().running()
+    a.key(21,.Down,0)
+    assert a.dialog == .Reset
+    a.key(7,.Down,0)
+    a.key(41,.Down,0)
+    assert cursor(a) == end
+    a.click(.Sample)
+    assert cursor(a).boundary == 266
+    a.key(31,.Down,0)
+    assert cursor(a) == end
+    a.key(21,.Down,0)
+    a.key(40,.Down,0)
+    assert cursor(a).writable && cursor(a).boundary == 240 && a.player().slow()
+}
+
+test "short trial and replay stop before fresh practice input" {
+    let .Some(a) = App.new() else { assert false; return }
+    a.click(.Practice)
+    a.click(.Grace)
+    a.click(.Play)
+    assert cursor(a).boundary == 0
+    a.advance(17000000000)
+    assert !a.player().running() && !a.refused && cursor(a).boundary == 240
+    a.click(.Discard)
+    a.key(44,.Down,0)
+    a.click(.Help)
+    a.advance(1500000000)
+    a.click(.Cancel)
+    assert !a.player().input().jump && a.held == 0
+    a.click(.Back)
+    a.click(.Play)
+    a.advance(2000000000)
+    assert cursor(a).boundary == 240 && !a.player().running() && cursor(a).writable
+}
+
+test "draw and pointer share geometry at odd sizes and after a drag" {
+    let .Some(a) = App.new() else { assert false; return }
+    for size in [(800i32,520i32),(1281,803),(1920,1080),(3841,2161),(5600,520),(800,4400)] {
+        let (w,h) = size
+        let l = layout(w,h)
+        let scale = l.scale
+        let world = l.scene()
+        assert world.w > 0 && world.h > 0 && (world.x+world.w)*scale <= w
+        assert (world.y+world.h)*scale <= h && world.w <= world.h*6 && world.h <= world.w*4
+        let b = l.box(.Grace)
+        a.pointer(l,5,(b.x+4)*scale,(b.y+4)*scale)
+        assert cursor(a).trial
+        let rail = l.track()
+        a.pointer(l,5,rail.x*scale,(rail.y+4)*scale)
+        assert cursor(a).boundary == 0
+        a.pointer(l,7,(rail.x+rail.w+10)*scale,0)
+        assert cursor(a).boundary == 351 && a.drag != 0
+        a.pointer(l,6,-40,0)
+        assert cursor(a).boundary == 0 && a.drag == 0
+        a.pointer(l,5,(b.x+4)*scale,(b.y+4)*scale)
+        assert cursor(a).boundary == 266 && !cursor(a).trial
+        let x = (world.x+world.w/2)*scale
+        let y = (world.y+world.h/2)*scale
+        a.pointer(l,5,x,y)
+        a.pointer(l,7,x+50,y+50)
+        assert a.yaw > 1.89
+        a.pause()
+        a.click(.Home)
+        a.pointer(l,7,x+100,y+50)
+        assert a.yaw == 1.89 && a.drag == 0
+    }
+}
+
+test "pause delivered on the last tick cannot toggle replay back on" {
+    let .Some(a) = App.new() else { assert false }
+    let l = layout(1280,800)
+    let play = l.box(.Play)
+    for kind in [3i32,5] {
+        a.click(.Seek(303))
+        a.click(.Play)
+        let data = if kind == 3 { [19i32,0,0,0] } else { [play.x*l.scale,play.y*l.scale,0,0] }
+        a.event(kind,data,l,16666667)
+        assert cursor(a).boundary == 304 && !a.player().running() && !a.refused
+    }
+}
+
+test "queued controls use the SDL clock even across wrap and a late presentation" {
+    assert event_time(100,130,4,90) == 100
+    assert event_time(100,130,0,90) == 130
+    assert event_time(100,90,3,80) == 100
+    assert event_time(4294967290,4294967300,3,4294967294) == 4294967294
+    assert event_time(4294967290,4294967300,3,2) == 4294967298
+
+    let .Some(a) = App.new() else { assert false }
+    let .Some(b) = App.new() else { assert false }
+    let l = layout(1280,800)
+    a.click(.Practice)
+    a.click(.Rate)
+    b.click(.Practice)
+    b.click(.Rate)
+    // The second host polls all four controls together at 100 ms.
+    let last = 0u64
+    for (kind,scan,at) in [(3i32,7i32,0u32),(4,7,27),(3,44,30),(4,44,31),(0,0,100)] {
+        let data = [scan,0,0,0]
+        let next = event_time(last,100,kind,at)
+        a.event(kind,data,l,(at.to_u64()-last)*1000000)
+        b.event(kind,data,l,(next-last)*1000000)
+        assert next == at.to_u64()
+        last = next
+    }
+    assert cursor(a) == cursor(b) && cursor(b).boundary == 246
+    for i in 240u64..246 {
+        let .Some(c) = b.player().session().control(i) else { assert false }
+        assert c.input.x == (if i == 240 { 1 } else { 0 })
+        assert c.input.jump == (i == 241)
+        assert a.player().session().control(i) == .Some(c)
+    }
+}

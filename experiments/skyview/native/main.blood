@@ -1,0 +1,120 @@
+namespace skyport
+
+const WORDS: u64 = 32+65536*10
+
+// Charge elapsed time to the preceding controls, even when several events
+// arrive between presentations. Paused time never becomes gameplay debt.
+fn App.event(mut a: App, kind: i32, data: [i32], l: Layout, elapsed: u64) {
+    let playing = a.player().running()
+    a.advance(elapsed)
+    // A click on Pause can consume the last tick. It still means Pause.
+    if playing && !a.player().running() &&
+       ((kind == 3 && data[0] == 19) ||
+        (kind == 5 && l.box(.Play).has(data[0]/l.scale,data[1]/l.scale))) { return }
+    match kind {
+        2 | 9 => a.pause(),
+        3 => a.key(data[0],if data[1] != 0 { .Repeat } else { .Down },data[2]),
+        4 => a.key(data[0],.Up,data[2]),
+        5 | 6 | 7 => a.pointer(l,kind,data[0],data[1]),
+        8 | 10 => { a.dirty = true; a.drag = 0 },
+        _ => {}
+    }
+}
+
+// SDL timestamps wrap every 2^32 milliseconds. Recover the age in the
+// same clock domain, without replaying time already assigned to an input.
+// Only an empty queue advances through the remaining interval.
+fn event_time(previous: u64, now: u64, kind: i32, stamp: u32) -> u64 {
+    if now <= previous { return previous }
+    if kind == 0 { return now }
+    let wrap = 4294967296u64
+    let age = (now%wrap + wrap - stamp.to_u64())%wrap
+    if age >= now-previous { previous } else { now-age }
+}
+
+priv fn interactive(mut a: App, mut frame: [f32]) -> bool needs { Device } {
+    let data = [0i32;4]
+    let stamp = [0u32;1]
+    let pixels = [0i32;4]
+    let shown = layout(1280,800)
+    let minimized = false
+    let previous = Device.now()
+    let pending = 0u32
+    loop {
+        let kind = Device.event(mut data,mut stamp)
+        let now = event_time(previous,Device.now(),kind,stamp[0])
+        let elapsed = (now-previous)*1000000
+        previous = now
+        if kind == 1 { return true }
+        // A later minimize can already be visible in SDL's window flags.
+        // Apply earlier controls before pausing at the minimize timestamp.
+        if kind == 10 { minimized = false }
+        if !minimized { a.event(kind,data,shown,elapsed) }
+        if kind == 9 { minimized = true }
+        // A continuous stream of pointer motion must not starve drawing.
+        pending += 1
+        if kind != 0 && pending < 64 { continue }
+        pending = 0
+        if minimized || Device.size(mut pixels) == 0 || pixels[0] < 400 || pixels[1] < 260 {
+            a.dirty = true
+            if kind == 0 {
+                if a.player().running() || a.drag != 0 { a.pause() }
+                Device.sleep(16)
+            }
+            continue
+        }
+        if a.dirty {
+            let l = layout(pixels[0],pixels[1])
+            if !a.draw(l,mut frame) {
+                let changed = [0i32;4]
+                if Device.size(mut changed) == 0 || changed != pixels { continue }
+                return false
+            }
+            shown = l
+            a.dirty = false
+        } else if kind == 0 { Device.sleep(if a.player().running() { 1 } else { 8 }) }
+    }
+}
+
+// Ship a bounded device check that uses the same event and draw paths.
+priv fn smoke(mut a: App, mut frame: [f32]) -> bool needs { Device } {
+    let size = [0i32;4]
+    if Device.size(mut size) == 0 || size[0] < 400 || size[1] < 260 { return false }
+    let l = layout(size[0],size[1])
+    if !a.draw(l,mut frame) { return false }
+    for key in [10i32,16] {
+        a.event(3,[key,0,0,0],l,0)
+        a.event(3,[19,0,0,0],l,0)
+        a.advance(2000000000)
+        let .Some(m) = a.player().session().moment() else { return false }
+        if !m.trial || m.status != .Docked || m.boundary != 351 || !a.draw(l,mut frame) { return false }
+        a.event(3,[41,0,0,0],l,0)
+        let .Some(original) = a.player().session().moment() else { return false }
+        if original.trial || original.boundary != 266 || !a.draw(l,mut frame) { return false }
+    }
+    true
+}
+
+priv fn run(args: [str]) -> u8 needs { Device, std.sys.Stdio } {
+    let check = args.len() == 1 && args[0] == "--smoke"
+    if args.len() > 0 && !check {
+        std.sys.Stdio.eprintln("usage: skyhook-player [--smoke]")
+        return 2
+    }
+    let .Some(a) = App.new() else { return 1 }
+    if Device.open(if check { 1 } else { 0 }) == 0 { return 1 }
+    defer Device.close()
+    let frame = Vec.filled(WORDS,0.0f32)
+    let ok = if check { smoke(mut a,mut frame) } else { interactive(mut a,mut frame) }
+    if !ok { std.sys.Stdio.eprintln("Skyhook could not present the selected flight."); return 1 }
+    if check { std.sys.Stdio.eprintln("Skyhook displayed the miss, both docks and the restored original.") }
+    0
+}
+
+pub fn main() -> u8 {
+    provide { std.Unsafe } {
+        provide { std.sys.SystemEnv, std.sys.SystemStdio, Device } {
+            return run(std.os.args())
+        }
+    }
+}
