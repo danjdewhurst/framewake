@@ -234,10 +234,18 @@ static int key(int k) {
     return 1;
 }
 
+#ifdef GANTRY_DISPLAY_PROBE
+static int displaying;
+static int verify_boundary(void);
+#endif
+
 static int step(void) {
     U bits=held[W] | (held[S]<<1) | (held[A]<<2) | (held[D]<<3) |
            ((jumps>0)<<4) | ((held[LSHIFT] || held[RSHIFT])<<5);
     if (!yard_command(yard,live?APPEND:SEEK,live?bits:(U)v[0]+1) || !view()) return 0;
+#ifdef GANTRY_DISPLAY_PROBE
+    if (displaying && !verify_boundary()) return 0;
+#endif
     if (live && jumps) jumps--;
     if (v[2] || v[0]==LIMIT || (!live && v[0]==v[24])) {
         if (live && v[0]==LIMIT) tell("RECORDING FULL");
@@ -677,12 +685,26 @@ static int benchmark(void) {
     return 1;
 }
 
+#ifdef GANTRY_DISPLAY_PROBE
+#include "bench/display_probe.h"
+#endif
+
 int main(int argc, char **argv) {
+    U flags=OPENGL|RESIZABLE|HIGHDPI;
+#ifdef GANTRY_DISPLAY_PROBE
+    displaying=argc==2 && !strcmp(argv[1],"--display-probe");
+    if (displaying) {
+        if (!display_deadline()) return 1;
+        flags=OPENGL;
+    }
+#else
+    const int displaying=0;
+#endif
     int test=argc>=2 && !strcmp(argv[1],"--test");
     int scene_test=argc>=2 && !strcmp(argv[1],"--test-scene");
     int bench=argc==2 && !strcmp(argv[1],"--bench");
     const char *prefix=NULL;
-    int interactive=!test && !scene_test && !bench;
+    int interactive=!test && !scene_test && !bench && !displaying;
     int i=interactive?1:2;
     if ((test || scene_test) && i<argc && strncmp(argv[i],"--",2)) prefix=argv[i++];
     for (;i<argc;i+=2) {
@@ -701,7 +723,7 @@ int main(int argc, char **argv) {
         SDL_GL_SetAttribute(GL_MAJOR,3) || SDL_GL_SetAttribute(GL_MINOR,3) ||
         SDL_GL_SetAttribute(GL_RED_SIZE,8) || SDL_GL_SetAttribute(GL_GREEN_SIZE,8) ||
         SDL_GL_SetAttribute(GL_BLUE_SIZE,8) || SDL_GL_SetAttribute(GL_DEPTH_SIZE,24)) goto end;
-    window=SDL_CreateWindow("Framewake | Gantry",CENTERED,CENTERED,1280,720,OPENGL|RESIZABLE|HIGHDPI);
+    window=SDL_CreateWindow("Framewake | Gantry",CENTERED,CENTERED,1280,720,flags);
     if (!window || !(context=SDL_GL_CreateContext(window))) goto end;
     SDL_SetWindowMinimumSize(window,920,560);
     fprintf(stderr,"GL renderer: %s\n",glGetString(RENDERER));
@@ -709,11 +731,14 @@ int main(int argc, char **argv) {
         fprintf(stderr,"Requires OpenGL 3.3+ core, normalized RGB8+ and 24+ depth bits.\n");
         goto end;
     }
-    SDL_GL_SetSwapInterval(interactive);
+    SDL_GL_SetSwapInterval(interactive || displaying);
     if (setup() && (interactive || drawable())) {
         if (test) ok=probe(prefix) && file_test(save_path,open_path);
         else if (scene_test) ok=scene_probe(prefix);
         else if (bench) ok=benchmark();
+#ifdef GANTRY_DISPLAY_PROBE
+        else if (displaying) ok=display_probe(context);
+#endif
         else if (!open_path || replacement(STARTUP,load(open_path))) ok=run();
     }
     glUseProgram(0);
@@ -725,6 +750,12 @@ int main(int argc, char **argv) {
     glDeleteProgram(scene);
     glDeleteProgram(overlay);
     if (glGetError()) ok=0;
+#ifdef GANTRY_DISPLAY_PROBE
+    if (displaying && ok) {
+        alarm(0);
+        display_report();
+    }
+#endif
 end:
     if (!ok) fprintf(stderr,"Gantry failed. SDL: %s Blood: %d\n",SDL_GetError(),blood_last_trap_code());
     if (context) SDL_GL_DeleteContext(context);

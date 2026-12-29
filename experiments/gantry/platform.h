@@ -163,3 +163,11 @@ void glBeginQuery(U,U);
 void glEndQuery(U);
 void glGetQueryObjectui64v(U,U,uint64_t *);
 void glDeleteQueries(int,const U *);
+
+#ifdef GANTRY_DISPLAY_PROBE
+enum { VERSION=0x1f02, QUERY_RESULT_AVAILABLE=0x8867, WINDOW_CLOSE=14 };
+int SDL_GL_GetSwapInterval(void);
+void *SDL_GL_GetCurrentContext(void);
+void SDL_ClearError(void);
+void glGetQueryObjectiv(U,U,int *);
+#endif
