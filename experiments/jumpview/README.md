@@ -116,8 +116,9 @@ directory as the CLI.
   A's controls. It ends at the shorter run's last observed boundary.
 - On Linux, **4** to **8** jump to the first changed box, actor,
   incoming trace, contact or support, and motion limit, in that order.
-  A dash means no change in the paired interval. The browser provides
-  buttons for those marks. Movement uses 36,000 units per metre.
+  A dash means no change in the paired interval. In the browser,
+  open **Trace** to read all five marks.
+- Movement uses 36,000 units per metre.
   The trace uses the same units per second for velocity.
 
 [Small screen example](after/phone.png). The page stacks the two views
