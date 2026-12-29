@@ -41,6 +41,31 @@ test "movement run carries rising ledge contacts and consumes a buffered jump on
         assert poses[i + 1].control == traces[i].next
         assert poses[i + 1].at == before.at.plus(traces[i].next.motion.velocity)
     }
+    inputs[3] = press
+    let .Some(fresh) = MovementRun.record(map, xy(0, 5), size, rules, inputs) else { assert false; return }
+    assert run.compare(fresh).differences is .None
+    check_sources(run, fresh)
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_sources(buffered: MovementRun, fresh: MovementRun) {
+    let diff = JumpDifference { tick: 3, a: .Buffer, b: .Press }
+    assert buffered.compare_jumps(fresh) == JumpComparison {
+        compared_ticks: 4, unmatched_a: 0, unmatched_b: 0
+        first_difference: .Some(diff), last_difference: .Some(3), different_ticks: 1
+    }
+}
+
+test "jump comparison counts only played ticks in the common prefix" {
+    let a: [JumpSource] = [.Press, .None, .None, .Buffer]
+    let b: [JumpSource] = [.None, .None, .Press]
+    let diff = compare_jumps(a.len, b.len, { t => a[t] }, { t => b[t] })
+    assert diff.compared_ticks == 3 && diff.unmatched_a == 1 && diff.unmatched_b == 0
+    assert diff.first_difference == .Some(JumpDifference { tick: 0, a: .Press, b: .None })
+    assert diff.last_difference == .Some(2) && diff.different_ticks == 2
+    let empty: [JumpSource] = []
+    assert compare_jumps(0, b.len, { t => empty[t] }, { t => b[t] }) ==
+        JumpComparison { compared_ticks: 0, unmatched_a: 0, unmatched_b: 3 }
 }
 
 test "movement run preserves a grace jump and resamples support after source edits" {

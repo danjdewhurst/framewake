@@ -1,5 +1,15 @@
 namespace crossing
 
+/// Use the actual input and controller preserved for each transition.
+/// A branch can inherit a prefix played with other movement rules.
+pub fn Run.compare_jumps(a: Run, b: Run) -> framewake.JumpComparison {
+    let left = a.history()[1..]
+    let right = b.history()[1..]
+    framewake.compare_jumps(left.len, right.len,
+        { t => left[t].controller.jump_source(left[t].buttons) },
+        { t => right[t].controller.jump_source(right[t].buttons) })
+}
+
 @derive(std.Json)
 pub struct Divergence { boundary: u64, field: str, slot: Option<u64> }
 

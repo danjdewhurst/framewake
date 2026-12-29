@@ -11,6 +11,8 @@ def exercise(binary, root):
         result = subprocess.run([binary, *map(str, args)], cwd=root, timeout=5,
                                 capture_output=True, text=True)
         assert (result.returncode > 0 if reject else result.returncode == 0), result
+        if reject:
+            assert not result.stdout, result
         return result.stderr if reject else result.stdout
 
     def inspect(path, *boundary):
@@ -25,7 +27,8 @@ def exercise(binary, root):
         "Boundary 20 | original y=55 | trial y=10\n"
         "Undo and redo matched all 21 boundaries\n"
     )
-    assert "--compare" in run("--help")
+    usage = run("--help")
+    assert "--compare A B" in usage and "--compare-jumps A B" in usage
     original = root / "original.fwmr"
     trial = root / "trial.fwmr"
     buffered = root / "buffered.fwmr"
@@ -65,6 +68,11 @@ def exercise(binary, root):
     report = compare(original, trial)
     assert report["common_through"] == 20 and report["unmatched_a"] == report["unmatched_b"] == 0
     assert report["differences"] == {"first": 12, "last": 20, "field": "grace", "count": 9}
+    assert json.loads(run("--compare-jumps", original, trial)) == {
+        "compared_ticks": 20, "unmatched_a": 0, "unmatched_b": 0,
+        "first_difference": {"tick": 12, "a": "none", "b": "press"},
+        "last_difference": 12, "different_ticks": 1,
+    }
 
     restored = root / "restored.fwmr"
     run("--retry", trial, "grace", 0, restored)
@@ -83,6 +91,18 @@ def exercise(binary, root):
     report = compare(original, shorter)
     assert report["common_through"] == 19 and report["differences"] is None
     assert report["unmatched_a"] == 1 and report["unmatched_b"] == 0
+    assert json.loads(run("--compare-jumps", shorter, original)) == {
+        "compared_ticks": 19, "unmatched_a": 0, "unmatched_b": 1,
+        "first_difference": None, "last_difference": None, "different_ticks": 0,
+    }
+    empty = root / "empty.fwmr"
+    spawn = bytearray(data[:poses - ticks] + data[poses:poses + 25])
+    struct.pack_into("<I", spawn, 12, 0)
+    empty.write_bytes(spawn)
+    assert json.loads(run("--compare-jumps", original, empty)) == {
+        "compared_ticks": 0, "unmatched_a": 20, "unmatched_b": 0,
+        "first_difference": None, "last_difference": None, "different_ticks": 0,
+    }
 
     bad = root / "bad.fwmr"
     output = root / "unused.fwmr"
@@ -92,6 +112,9 @@ def exercise(binary, root):
     error = run("--inspect", bad, 0, reject=True)
     assert "boundary 12" in error and "position.x" in error, error
     run("--compare", original, bad, reject=True)
+    run("--compare-jumps", original, bad, reject=True)
+    run("--compare-jumps", bad, trial, reject=True)
+    run("--compare-jumps", original, reject=True)
     run("--retry", bad, "grace", 1, output, reject=True)
     altered[poses + ticks * 25 + 24] = 16
     bad.write_bytes(altered)

@@ -51,9 +51,12 @@ different states after a rule edit. Different inputs can also cancel out.
 | [`wake compare-all`](recordings.md#compare-every-recorded-state) | Courier position, controller state and outcome | Shared end |
 | [`firefly --compare-all`](../starter/README.md#save-and-inspect-a-flight) | Status, score and actor slots, including empty slots | Shared end |
 | [`post compare`](../windpost/README.md#try-a-longer-jump-window) | Courier pose, controller state, facing, collected stamps and status | Shared end |
+| [`wake compare-jumps` and `post compare-jumps`](recordings.md#find-the-first-different-jump) | Accepted jump source on each played tick | Last shared tick, if any |
+| [`motion --compare-jumps`](movement.md#inspect-a-saved-fall-from-the-command-line) | Accepted jump source reconstructed by the current build | Last shared tick, if any |
 
 In Crossing, grace changes at boundary 28 in the harbour example. The two
-worlds still agree there. They first differ at boundary 30, after the jump.
+worlds still agree there. The jump decision differs at tick 29. The worlds
+first differ at boundary 30, after the jump.
 In Firefly, the straight flight and demo first differ at 91. They differ
 at 54 shared boundaries through 144. The demo continues for 1,056 more
 ticks. Those later boundaries have no partner in the straight flight.

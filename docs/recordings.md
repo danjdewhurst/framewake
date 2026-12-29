@@ -134,6 +134,32 @@ The slot is null because the sample describes the courier. The scan excludes
 buttons, level geometry, rules, rendering and anything outside the sample.
 For example, pressing left and right together can match standing idle.
 
+### Find the first different jump
+
+```sh
+target/wake compare-jumps target/fall.json target/harbour.json
+```
+
+```json
+{
+  "compared_ticks": 39,
+  "first_difference": {"tick": 29, "a": "none", "b": "press"},
+  "last_difference": 29, "different_ticks": 1,
+  "unmatched_a": 0, "unmatched_b": 302
+}
+```
+
+Both recordings press jump at tick 29. Only the second accepts the
+press. Use `wake explain` on each side at that tick to check support.
+`none` means no jump started. A new press (`press`) takes priority over
+an earlier queued press (`buffer`). Two runs can have identical positions
+and controller states but start the jump from different presses.
+
+The scan checks ticks 0 through 38, including the fall. It ignores unused
+input. The trial has 302 more ticks of play. A match gives null for both
+differences and zero for `different_ticks`. If `compared_ticks` is zero,
+there were no shared decisions to check. Use `compare-all` for state.
+
 ### Export sound effects
 
 Run `wake audio SCENE` offline. Redirect standard output to a new WAV file.

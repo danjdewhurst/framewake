@@ -36,6 +36,9 @@ test "a buffered launch and a new press have identical poses but distinct explan
     tape[3] = press
     let .Some(fresh) = Run.replay_with(move map, tape, rules) else { assert false; return }
     assert buffered.compare(fresh) == Comparison.Matched { through: 4 }
+    let diff = buffered.compare_jumps(fresh)
+    assert diff.first_difference == .Some(framewake.JumpDifference { tick: 3, a: .Buffer, b: .Press })
+    assert diff.different_ticks == 1 && diff.last_difference == .Some(3) && diff.compared_ticks == 4
     let .Some(a) = buffered.explain(3) else { assert false; return }
     let .Some(b) = fresh.explain(3) else { assert false; return }
     assert a.contains(r#""input":0"#) && a.contains(r#""jump":"buffer""#)

@@ -1,0 +1,53 @@
+namespace framewake
+
+/// Use the controller at the end of the tick and the buttons consumed
+/// on that tick. A fresh press takes precedence over a buffered one.
+pub fn Controller.jump_source(after: Controller, buttons: Buttons) -> JumpSource {
+    if !after.jumped { return .None }
+    if buttons.jump { return .Press }
+    .Buffer
+}
+
+@derive(Copy, Eq)
+pub struct JumpDifference {
+    pub tick: u64
+    pub a: JumpSource
+    pub b: JumpSource
+}
+
+@derive(Eq)
+pub struct JumpComparison {
+    pub compared_ticks: u64
+    pub unmatched_a: u64
+    pub unmatched_b: u64
+    pub first_difference: Option<JumpDifference> = .None
+    pub last_difference: Option<u64> = .None
+    pub different_ticks: u64 = 0
+}
+
+/// Read each accepted jump source once per shared played tick, in order.
+/// Supply played lengths only. Spawn and unused inputs are not ticks.
+pub fn compare_jumps(ticks_a: u64, ticks_b: u64, a: u64 -> JumpSource from { a },
+                     b: u64 -> JumpSource from { b }) -> JumpComparison {
+    let common = std.num.min(ticks_a, ticks_b)
+    let result = JumpComparison {
+        compared_ticks: common, unmatched_a: ticks_a - common, unmatched_b: ticks_b - common
+    }
+    for tick in 0u64..common {
+        let left = a(tick)
+        let right = b(tick)
+        if left == right { continue }
+        if result.first_difference is .None {
+            result.first_difference = .Some(JumpDifference { tick, a: left, b: right })
+        }
+        result.last_difference = .Some(tick)
+        result.different_ticks += 1
+    }
+    result
+}
+
+pub fn MovementRun.compare_jumps(a: MovementRun, b: MovementRun) -> JumpComparison {
+    let left = a.traces()
+    let right = b.traces()
+    compare_jumps(left.len, right.len, { t => left[t].jump }, { t => right[t].jump })
+}

@@ -49,9 +49,7 @@ pub fn MovementTrace.report(trace: MovementTrace, tick: u64, at: Vec2, before: C
     let support = match trace.support {
         .Ground => "ground", .Grace => "grace", .Unsupported => "unsupported"
     }
-    let jump = match trace.jump {
-        .None => "none", .Press => "press", .Buffer => "buffer"
-    }
+    let jump = trace.jump.label()
     let requested = trace.requested
     let resolved = trace.next.motion.velocity
     .Some(std.json.encode(TickReport {
@@ -61,4 +59,34 @@ pub fn MovementTrace.report(trace: MovementTrace, tick: u64, at: Vec2, before: C
         landed: trace.next.motion.landed_from(before.motion)
         after: motion_boundary(tick + 1, at.plus(resolved), trace.next), outcome: outcome.clone()
     }))
+}
+
+priv fn JumpSource.label(source: JumpSource) -> str {
+    match source { .None => "none", .Press => "press", .Buffer => "buffer" }
+}
+
+@derive(std.Json)
+priv struct JumpPair { tick: u64, a: str, b: str }
+
+@derive(std.Json)
+priv struct JumpReport {
+    compared_ticks: u64
+    first_difference: Option<JumpPair>
+    last_difference: Option<u64>
+    different_ticks: u64
+    unmatched_a: u64
+    unmatched_b: u64
+}
+
+/// Use the same names as MovementTrace.report for both accepted jumps.
+pub fn JumpComparison.report(c: JumpComparison) -> str {
+    let first: Option<JumpPair> = .None
+    if c.first_difference is .Some(d) {
+        first = .Some(JumpPair { tick: d.tick, a: d.a.label(), b: d.b.label() })
+    }
+    std.json.encode(JumpReport {
+        compared_ticks: c.compared_ticks, first_difference: move first
+        last_difference: c.last_difference, different_ticks: c.different_ticks
+        unmatched_a: c.unmatched_a, unmatched_b: c.unmatched_b
+    })
 }

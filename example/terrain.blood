@@ -194,10 +194,11 @@ priv fn command(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
   motion --retry FILE grace|buffer TICKS OUT Replay a rule change to a new file
   motion --from-lab JSON A|B OUT             Save one runner from Ledge lab
   motion --compare A B                       Compare shared poses as JSON
+  motion --compare-jumps A B                 Compare accepted jumps on shared ticks as JSON
 
 Use FWMR recordings. Inspection defaults to the last boundary. Boundary zero
-is the spawn. Comparison counts unmatched boundaries separately. TICKS is an
-integer between 0 and 4294967295. The original file stays unchanged.
+is the spawn. Jump sources come from replaying the files with this build.
+TICKS is an integer between 0 and 4294967295. The original file stays unchanged.
 "#) ?? return 2
         return 0
     }
@@ -229,10 +230,13 @@ integer between 0 and 4294967295. The original file stays unchanged.
         std.sys.Stdio.eprintln("Choose a boundary from 0 to $last.")
         return 1
     }
-    if args.len == 3 && args[0] == "--compare" {
+    if args.len == 3 && (args[0] == "--compare" || args[0] == "--compare-jumps") {
         let .Some(a) = load_run(args[1]) else { return 1 }
         let .Some(b) = load_run(args[2]) else { return 1 }
-        std.sys.Stdio.write_out("${compare(a, b)}\n") ?? return 2
+        let report = if args[0] == "--compare-jumps" {
+            a.run().compare_jumps(b.run()).report()
+        } else { compare(a, b) }
+        std.sys.Stdio.write_out("$report\n") ?? return 2
         return 0
     }
     if args.len == 5 && args[0] == "--retry" {

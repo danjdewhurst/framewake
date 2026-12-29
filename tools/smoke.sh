@@ -39,6 +39,10 @@ wake compare-all "$tmp/fall.json" "$scene" >"$tmp/report"
 cmp "$tmp/report" - <<'JSON'
 {"first":0,"common_through":39,"compared_through":39,"first_difference":{"boundary":28,"field":"SampleField.Grace","slot":null},"last_difference":39,"different_boundaries":12,"unmatched_a":0,"unmatched_b":302}
 JSON
+wake compare-jumps "$tmp/fall.json" "$scene" >"$tmp/report"
+cmp "$tmp/report" - <<'JSON'
+{"compared_ticks":39,"first_difference":{"tick":29,"a":"none","b":"press"},"last_difference":29,"different_ticks":1,"unmatched_a":0,"unmatched_b":302}
+JSON
 
 reject_report() {
     status=0
@@ -56,6 +60,8 @@ reject_report explain "$tmp/broken.json" 0
 reject_report compare-all "$scene" "$tmp/broken.json"
 reject_report compare-all "$tmp/broken.json" "$scene"
 reject_report compare-all "$scene"
+reject_report compare-jumps "$scene" "$tmp/broken.json"
+reject_report compare-jumps "$scene"
 reject_report explain "$scene" 18446744073709551616
 reject_report explain "$scene"
 

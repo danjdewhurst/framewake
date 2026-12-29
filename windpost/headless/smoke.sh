@@ -103,6 +103,16 @@ success compare "$original" "$trial" >"$report"
 grep -Fq 'Compared boundaries 0 through 60. First difference at boundary 47: Field.Grace.' "$report"
 grep -Fq 'Original: Status.Fell at boundary 60, stamps 0/6' "$report"
 grep -Fq 'Trial: Status.Delivered at boundary 583, stamps 6/6' "$report"
+success compare-jumps "$original" "$trial" >"$report"
+cmp "$report" - <<'JSON'
+{"compared_ticks":60,"first_difference":{"tick":51,"a":"none","b":"press"},"last_difference":51,"different_ticks":1,"unmatched_a":0,"unmatched_b":523}
+JSON
+success compare-jumps "$a" "$a" "$keys" "$tmp/empty" >"$report"
+cmp "$report" - <<'JSON'
+{"compared_ticks":0,"first_difference":null,"last_difference":null,"different_ticks":0,"unmatched_a":60,"unmatched_b":0}
+JSON
+reject compare-jumps "$original" "$a"
+reject compare-jumps "$original" "$trial" "$keys"
 success inspect "$original" 52 >"$report"
 grep -Fq 'jumped false' "$report"
 success inspect "$trial" 52 >"$report"

@@ -85,6 +85,11 @@ repeat it later, also keep the map, body size and rules or save a
   ground, ceiling, wall, jump, grace and pending jump. The
   [report](compare.md) counts differing boundaries and unmatched tails
   separately. Run equality also checks the inputs and traces.
+- `a.compare_jumps(b)` checks accepted jumps in the two sets of traces.
+  If `first_difference` contains a value, read its `tick`, `a` and `b`.
+  Each source is `JumpSource.None`, `.Press` or `.Buffer`. Use
+  `compared_ticks` to distinguish no shared play from a shared match.
+  Reopened recordings use the current build to reconstruct traces.
 - A matching final position can hide an earlier difference. In the
   [terrain example](../example/terrain.blood), the game undoes the stroke
   and compares the entire restored run before applying the edit again.
@@ -229,7 +234,7 @@ to compare the browser downloads with native retries. Append the path to
 ## Inspect a saved fall from the command line
 
 Build the terrain example from a checkout with Blood 0.0.25. Choose unused
-output names. All four commands work without a display.
+output names. The commands work without a display.
 
 ```sh
 blood build flight.terrain.main --release -o target/motion
@@ -237,6 +242,7 @@ target/motion --record fall.fwmr
 target/motion --inspect fall.fwmr 12
 target/motion --retry fall.fwmr grace 1 grace.fwmr
 target/motion --compare fall.fwmr grace.fwmr
+target/motion --compare-jumps fall.fwmr grace.fwmr
 ```
 
 The runner steps off the floor during tick 11. At boundary 12 both bodies
@@ -262,6 +268,10 @@ before and after collision handling.
   boundary and the count. It is `null` if all shared poses match.
   `unmatched_a` and `unmatched_b` count boundaries beyond that range.
   Different controls, rules or maps can still produce matching poses.
+- `--compare-jumps` checks accepted jump sources on every shared tick.
+  Here only tick 12 differs, from `none` to `press`. The scan checks all
+  20 ticks. Both files must pass pose verification. The jump sources
+  describe this build's replay. FWMR does not store the original traces.
 - Inspection and comparison write JSON to standard output. A valid
   comparison succeeds even when poses differ. The tool verifies every
   input file before reporting a result or creating an output. A replay

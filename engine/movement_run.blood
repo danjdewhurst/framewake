@@ -66,8 +66,7 @@ priv fn advance_movement_run(mut w: MovementWriter, map: TileMap,
     let at = current.at
     let trace = trace_tile_step(current.control, at, w.size, map, w.rules, buttons, w.counts)?
     let next = trace.next
-    let jump: JumpSource = if !next.jumped { .None } else if buttons.jump { .Press } else { .Buffer }
-    if trace.jump != jump { return .None }
+    if trace.jump != next.jump_source(buttons) { return .None }
     if !w.world.set_velocity(w.runner, .Some(next.motion.velocity)) { return .None }
     w.world.step()
     let after = w.world.position(w.runner)?
