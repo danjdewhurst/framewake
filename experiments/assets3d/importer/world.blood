@@ -21,7 +21,7 @@ fn quantize(x: f64) -> i32 {
 }
 
 // Match Python's compensated sum when products nearly cancel.
-priv fn compensated(values: [f64]) -> f64 {
+fn compensated(values: [f64]) -> f64 {
     let total = 0.0f64
     let correction = 0.0f64
     for v in values {

@@ -1,0 +1,94 @@
+namespace glb
+
+// Collision is baked from the source coordinates, not the coarser FWA1 grid.
+struct Mesh {
+    positions: Vec<[f32; 3]>
+    indices: Vec<u16>
+    vertices: Vec<i32>
+    material: Material
+}
+
+priv fn component(binary: [u8], at: u64) -> f32 {
+    std.f32.from_bits(std.bytes.load_u32_le(binary, at))
+}
+
+priv fn packed(vertices: [i32], i: u64) -> [i32; 3] {
+    [vertices[8*i], vertices[8*i+1], vertices[8*i+2]]
+}
+
+priv fn read_mesh(mesh: std.json.Value, materials: [Material], accessors: std.json.Value,
+                  mut table: Accessors, binary: [u8]) -> Option<Mesh> {
+    if !only(mesh, ["name", "primitives"]) { return .None }
+    let prim = single(mesh, "primitives")?
+    if !only(prim, ["attributes", "indices", "material", "mode"]) { return .None }
+    if prim.get_view("mode") is .Some(mode) {
+        if mode.as_f64()? != 4.0 { return .None }
+    }
+    let attrs = prim.get_view("attributes")?
+    if !only(attrs, ["POSITION", "NORMAL", "TEXCOORD_0"]) { return .None }
+    let material = materials[index(prim.get_view("material")?, materials.len())?]
+    let pos = table.read(accessors, attrs.get_view("POSITION")?, "VEC3")?
+    let normal = table.read(accessors, attrs.get_view("NORMAL")?, "VEC3")?
+    let count = (pos.end-pos.start)/12
+    if normal.end-normal.start != count*12 { return .None }
+    let uv: Option<Span> = .None
+    if attrs.get_view("TEXCOORD_0") is .Some(key) {
+        let span = table.read(accessors, key, "VEC2")?
+        if span.end-span.start != count*8 { return .None }
+        uv = .Some(span)
+    } else if material.textured { return .None }
+    let elements = table.read(accessors, prim.get_view("indices")?, "SCALAR")?
+
+    let positions: Vec<[f32; 3]> = Vec.with_capacity(count)
+    let vertices: Vec<i32> = Vec.with_capacity(count*8)
+    for i in 0u64..count {
+        let p = [0.0f32; 3]
+        let squares = [0.0f64; 3]
+        for j in 0u64..3 {
+            let x = component(binary, pos.start+i*12+j*4)
+            if !x.is_finite() || x.abs() > 16.0 { return .None }
+            p[j] = x
+            vertices.push(quantize(x.to_f64()))
+        }
+        positions.push(p)
+        for j in 0u64..3 {
+            let x = component(binary, normal.start+i*12+j*4).to_f64()
+            if !x.is_finite() || x.abs() > 1.0 { return .None }
+            squares[j] = x*x
+            vertices.push(quantize(x))
+        }
+        if (compensated(squares)-1.0).abs() >= 0.001 { return .None }
+        for j in 0u64..2 {
+            let x = if uv is .Some(span) { component(binary, span.start+i*8+j*4).to_f64() } else { 0.0 }
+            if !x.is_finite() || x < 0.0 || x > 1.0 { return .None }
+            vertices.push(quantize(x))
+        }
+    }
+
+    let triangles = (elements.end-elements.start)/6
+    let indices: Vec<u16> = Vec.with_capacity(3*triangles)
+    for i in 0u64..triangles {
+        let at = elements.start+6*i
+        let a = std.bytes.load_u16_le(binary, at).to_u64()
+        let b = std.bytes.load_u16_le(binary, at+2).to_u64()
+        let c = std.bytes.load_u16_le(binary, at+4).to_u64()
+        if a >= count || b >= count || c >= count ||
+           !source_area(positions[a], positions[b], positions[c]) ||
+           !packed_area(packed(vertices, a), packed(vertices, b), packed(vertices, c)) { return .None }
+        indices.append_copy([a.to_u16(), b.to_u16(), c.to_u16()])
+    }
+    .Some(Mesh { positions: move positions, indices: move indices, vertices: move vertices, material })
+}
+
+fn read_meshes(doc: std.json.Value, materials: [Material], mut table: Accessors,
+               binary: [u8]) -> Option<Vec<Mesh>> {
+    let list = doc.get_view("meshes")?
+    let accessors = doc.get_view("accessors")?
+    if !array(list, 2, 16) || !array(accessors, 1, 64) { return .None }
+    let meshes: Vec<Mesh> = Vec.with_capacity(list.len())
+    for i in 0u64..list.len() {
+        meshes.push(read_mesh(list.at_view(i)?, materials, accessors, mut table, binary)?)
+    }
+    for i in 0u64..accessors.len() { if !table.used[i] { return .None } }
+    .Some(move meshes)
+}
