@@ -1,0 +1,93 @@
+namespace skyhookcli
+
+priv fn outcome(g: skyhook.Game) -> str {
+    match g.status() { .Flying => "plan ended", .Fell => "fell", .Docked => "docked" }
+}
+
+priv fn describe(g: skyhook.Game) -> str {
+    let p = g.actor().bounds.lo
+    let text = "Boundary ${g.tick()}  corner=(${p.x},${p.y},${p.z})  grace=${g.actor().grace}  dwell=${g.dwell()}/8\n"
+    if g.trace() is .Some(row) {
+        let jump = match row.jump {
+            .Press => "launched", .Buffer => "launched from buffer",
+            .None => if row.input.jump { "missed" } else { "none" }
+        }
+        text.push("  Input ${g.tick()-1}  support=${row.support.id}  jump=$jump  buffer=${row.next.pending}  ground=${row.motion.y.low}\n")
+    }
+    text
+}
+
+priv fn report(jump: u64, grace: u32, at: u64) -> Option<str> {
+    let ids = skyhook.Runs.new()
+    let plan = skyhook.route(jump)
+    let original = skyhook.Flight.record(mut ids, plan.view_of(), 3)?
+    let a = original.end()
+    let text = "Skyhook   jump input $jump   ${plan.len()} planned controls\n"
+    text.push("Original (grace=3) ${outcome(original.current())} at $a.\n")
+    if !original.seek(mut ids, 0) { return .None }
+    while original.current().tick() < a {
+        if !original.advance() { return .None }
+        let row = original.current().trace()?
+        if row.walked_off {
+            text.push("Left platform ${row.support.id} on input ${original.current().tick()-1}.\n")
+            break
+        }
+    }
+    let stop = std.num.min(at, a)
+    if !original.seek(mut ids, stop) { return .None }
+    let saved = describe(original.current())
+    let trial = original.retry(mut ids, grace)?
+    let b = trial.end()
+    if at > std.num.max(a, b) { return .None }
+    text.push("Trial (grace=$grace) ${outcome(trial.current())} at $b.\n")
+    text.push("Compared through boundary ${std.num.min(a, b)}. ")
+    if !trial.seek(mut ids, 0) { return .None }
+    // Compare in replay order. Keep the original's selection intact.
+    let check = skyhook.Game.new(mut ids)?
+    let changed = false
+    let moved = false
+    for t in 0u64..std.num.min(a, b) {
+        if !check.step(plan[t], 3) || !trial.advance() { return .None }
+        if !changed && check.actor() != trial.current().actor() {
+            text.push("First actor change at ${t+1}.")
+            changed = true
+        }
+        if !moved && check.actor().bounds != trial.current().actor().bounds {
+            text.push(" First position change at ${t+1}.")
+            moved = true
+        }
+    }
+    if !changed { text.push("Actor states agree.") }
+    text.push("\n")
+    if at <= a { text.push("Original  $saved") }
+    else { text.push("Original has no boundary $at.\n") }
+    if at <= b {
+        if !trial.seek(mut ids, at) { return .None }
+        text.push("Trial     ${describe(trial.current())}")
+    } else { text.push("Trial has no boundary $at.\n") }
+    if original.current().tick() != stop || describe(original.current()) != saved { return .None }
+    text.push("Discarded trial. Original is paused at $stop.\n")
+    .Some(move text)
+}
+
+priv fn number(text: str, limit: u64) -> Option<u64> {
+    let value: Option<u64> = try std.num.parse_u64(text)
+    if value is .Some(n) && n <= limit && !text.starts_with("+") { return .Some(n) }
+    .None
+}
+
+priv fn command(args: [str]) -> Option<str> {
+    if args.len() == 0 { return report(265, 4, 266) }
+    if args.len() != 3 { return .None }
+    report(number(args[0], skyhook.LIMIT-1)?, number(args[1], 8)?.to_u32(), number(args[2], skyhook.LIMIT)?)
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(text) = command(std.os.args()) else {
+        std.sys.Stdio.eprintln("Usage: skyhook [JUMP_INPUT TRIAL_GRACE BOUNDARY]")
+        std.sys.Stdio.eprintln("Use input 0..359, grace 0..8 and a boundary reached by at least one flight.")
+        return 1
+    }
+    if (try std.sys.Stdio.write_out(text)) is .Err(_) { return 2 }
+    0
+}

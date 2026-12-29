@@ -37,6 +37,10 @@ pub struct Rules {
 @derive(Copy, Eq)
 pub struct Input { pub x: i32 = 0, pub z: i32 = 0, pub jump: bool = false }
 
+pub fn Input.valid(input: Input) -> bool {
+    input.x >= -1 && input.x <= 1 && input.z >= -1 && input.z <= 1
+}
+
 @derive(Copy, Eq)
 pub enum Jump { None, Press, Buffer }
 
@@ -82,8 +86,7 @@ pub fn tick(s: State, rules: Rules, input: Input, scene: [Body]) -> Option<Trace
     // support by at least one grid unit on the first midpoint step.
     if rules.speed < 0 || rules.acceleration < 0 || rules.gravity < 0 ||
         2 * rules.jump_speed.to_i64() - rules.gravity.to_i64() < 120 ||
-        input.x < -1 || input.x > 1 || input.z < -1 || input.z > 1 ||
-        !s.valid_carry() { return .None }
+        !input.valid() || !s.valid_carry() { return .None }
     let support = inspect(s.bounds, rules.filter, scene)?
     let grounded = support.id != 0
     let eligible = grounded || s.grace > 0

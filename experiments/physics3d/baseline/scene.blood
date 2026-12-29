@@ -99,7 +99,7 @@ fn World.step(mut w: World, trial: bool, mut row: [u32]) -> bool {
         w.actors[i] = trace.next
         if row.len() != 0 {
             row[at] = ids[i]
-            controller3d.write_trace(trace, mut row[at+1..at+SLOT])
+            if !trace.save(mut row[at+1..at+SLOT]) { return false }
         }
     }
     true

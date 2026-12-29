@@ -5,6 +5,10 @@ rule and replay the same controls, or [move the press by one tick](gantry/README
 with the same rule. The [architecture review](decision.md)
 explains which parts worked and what still needs testing before production.
 
+For a smaller game, try [Skyhook](skyhook/README.md). Ride a lift,
+miss a jump and compare a rule change with an earlier press. It runs
+in a terminal and uses the shared stage without Gantry's course.
+
 The [research programme](https://github.com/danjdewhurst/framewake/issues/72)
 runs outside the 2D workspace. It leaves 2D coordinates, recordings and
 dependencies unchanged.

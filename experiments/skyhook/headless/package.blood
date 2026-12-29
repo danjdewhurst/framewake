@@ -1,0 +1,6 @@
+Package {
+    name: "skyhookcli"
+    entry: "skyhookcli.main"
+    deps: [Dep { name: "skyhook" }]
+    caps: [.Env, .Stdio]
+}

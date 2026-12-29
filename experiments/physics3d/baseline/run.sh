@@ -16,10 +16,8 @@ mkdir -p "$HOME/.cache"
 work=$(mktemp -d "$HOME/.cache/physics3d.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work"/{controller3d,baseline}
-cp *.blood "$work/baseline/"
+cp ./*.blood "$work/baseline/"
 cp ../../controller3d/*.blood "$work/controller3d/"
-# Reuse the controller's canonical trace layout. Only visibility changes in scratch.
-sed -i 's/^priv fn write_trace(/pub fn write_trace(/' "$work/controller3d/trace.blood"
 echo 'Workspace { toolchain: "0.0.25", members: ["controller3d", "baseline"] }' > "$work/workspace.blood"
 cd "$work/baseline"
 run blood check

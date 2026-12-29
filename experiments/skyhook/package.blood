@@ -1,0 +1,6 @@
+Package {
+    name: "skyhook"
+    deps: [Dep { name: "framewake" }, Dep { name: "stage3d" }, Dep { name: "controller3d" }]
+    caps: []
+    ffi: Ffi { symbols: ["skyhook_*"] }
+}
