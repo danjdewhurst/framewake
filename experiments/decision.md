@@ -6,7 +6,9 @@ losing the original. The remaining risks are a changing scene, replay across
 builds and frame time on real hardware. Keep 2D development independent.
 This [architecture review](https://github.com/danjdewhurst/framewake/issues/81)
 sets out the work below. Development has started on editable scenes.
-The 3D API, platforms, release and hardware floor remain open.
+The [character controller](../controller3d/README.md) is available as an
+optional Blood package. Supported 3D platforms, a production release and
+minimum hardware requirements remain open.
 
 ## What the jump proves
 

@@ -1,0 +1,47 @@
+namespace controller3d
+
+// Explicit word layout, independent of struct padding and enum representation.
+priv const WIDTH: u64 = 71
+
+priv fn flag(value: bool) -> u32 { if value { 1 } else { 0 } }
+
+priv fn motion_words(m: Motion, mut out: [u32]) {
+    vector(m.bounds.lo, mut out)
+    vector(m.bounds.hi, mut out[3..])
+    vector(m.resolved, mut out[6..])
+    out[9] = m.x.low
+    out[10] = m.x.high
+    out[11] = m.y.low
+    out[12] = m.y.high
+    out[13] = m.z.low
+    out[14] = m.z.high
+    for i in 0u64..4 { out[15+i] = m.triggers[i] }
+}
+
+/// Write exactly 71 words in the controller's comparison order.
+/// An output of any other size stays untouched.
+pub fn Trace.save(row: Trace, mut out: [u32]) -> bool {
+    if out.len() != WIDTH { return false }
+    let _ = row.before.save(mut out[..14])
+    out[14] = row.input.x.to_u32()
+    out[15] = row.input.z.to_u32()
+    out[16] = flag(row.input.jump)
+    out[17] = row.support.id
+    vector(row.support.delta, mut out[18..])
+    out[21] = flag(row.eligible)
+    out[22] = match row.jump { .None => 0, .Press => 1, .Buffer => 2 }
+    vector(row.acceleration, mut out[23..])
+    vector(row.requested, mut out[26..])
+    motion_words(row.motion, mut out[29..])
+    out[48] = flag(row.walked_off)
+    let _ = row.next.save(mut out[49..63])
+    out[63] = row.rules.speed.to_u32()
+    out[64] = row.rules.acceleration.to_u32()
+    out[65] = row.rules.jump_speed.to_u32()
+    out[66] = row.rules.gravity.to_u32()
+    out[67] = row.rules.grace
+    out[68] = row.rules.buffer
+    out[69] = row.rules.filter.layer
+    out[70] = row.rules.filter.mask
+    true
+}

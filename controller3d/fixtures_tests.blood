@@ -101,3 +101,38 @@ priv fn fixture(kind: i32, t: u64, mut bodies: [Body]) -> Sample {
         _ => Sample { input: direction(kind) }
     }
 }
+
+priv fn check_limits() -> bool {
+    let start = spawn(8)
+    let bad = Body { id: 0, ..floor() }
+    let scene = [floor(); 33]
+    for i in 0u64..scene.len() { scene[i].id = i.to_u32() + 1 }
+    let rules = Rules {}
+    let input = Input {}
+    if tick(start, rules, input, scene) is .Some(_) ||
+       tick(start, Rules { jump_speed: 30, gravity: 1 }, Input { jump: true }, [floor()]) is .Some(_) ||
+       tick(start, rules, input, scene[..32]) is .None ||
+       tick(start, rules, input, [bad]) is .Some(_) ||
+       tick(start, rules, input, [floor(), floor()]) is .Some(_) ||
+       tick(start, rules, input, [block(1, V3 {}, V3 {})]) is .Some(_) ||
+       tick(start, rules, input, [Body { id: 1, bounds: start.bounds }]) is .Some(_) { return false }
+
+    let edge = spawn(16)
+    let overflow = Body { id: 1, bounds: edge.bounds, delta: V3 { y: 1 }, trigger: true }
+    if tick(start, rules, input, [overflow]) is .Some(_) ||
+       tick(edge, rules, Input { x: -1 }, scene[..0]) is .Some(_) ||
+       tick(State { velocity: V3 { y: std.i32.MIN }, ..start }, rules, input, scene[..0]) is .Some(_) {
+        return false
+    }
+
+    let roof = block(2, point(0, 64800, 0), point(1, 64801, 1))
+    let rising = Body { delta: V3 { y: 1 }, ..floor() }
+    if tick(start, rules, input, [rising, roof]) is .Some(_) { return false }
+    for i in 0u64..5 {
+        scene[i].trigger = true
+        scene[i].bounds = start.bounds
+    }
+    tick(start, rules, input, scene[..5]) is .None &&
+        tick(start, rules, input, scene[..4]) is .Some(_) &&
+        start == spawn(8) && scene[4].bounds == start.bounds
+}

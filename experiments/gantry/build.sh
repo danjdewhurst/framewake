@@ -31,7 +31,7 @@ work=$(mktemp -d "$HOME/.cache/gantry.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work"/{ws,art,bin}
 bin="$work/bin"
-for package in ../../engine ../controller3d ../stage3d ../gantry headless; do
+for package in ../../engine ../../controller3d ../stage3d ../gantry headless; do
     mkdir "$work/ws/${package##*/}"
     cp "$package"/*.blood "$work/ws/${package##*/}/"
 done

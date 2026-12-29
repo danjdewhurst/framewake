@@ -13,7 +13,7 @@ mkdir -p "$cache"
 work=$(mktemp -d "$cache/stage3d.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work"/{controller3d,scene3d,stage3d}
-cp ../controller3d/*.blood "$work/controller3d/"
+cp ../../controller3d/*.blood "$work/controller3d/"
 # Only the world store is needed from the standalone scene benchmark.
 cp ../scene3d/{world,world_tests}.blood "$work/scene3d/"
 echo 'Package { name: "scene3d", deps: [], caps: [] }' > "$work/scene3d/package.blood"

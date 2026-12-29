@@ -9,9 +9,10 @@ For a smaller game, try [Skyhook](skyhook/README.md). Ride a lift,
 miss a jump and compare a rule change with an earlier press. It runs
 in a terminal and uses the shared stage without Gantry's course.
 
-The [research programme](https://github.com/danjdewhurst/framewake/issues/72)
-runs outside the 2D workspace. It leaves 2D coordinates, recordings and
-dependencies unchanged.
+Both games use the [3D character controller](../controller3d/README.md)
+in the root workspace. The [research programme](https://github.com/danjdewhurst/framewake/issues/72)
+keeps the games and comparison builds separate. The 2D packages keep their
+own coordinates, recordings and dependencies.
 
 ## Movement and rendering precision
 

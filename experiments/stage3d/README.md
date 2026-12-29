@@ -1,6 +1,6 @@
 # A collision stage for one actor
 
-`stage3d` combines the [controller](../controller3d/README.md) with the
+`stage3d` combines the [controller](../../controller3d/README.md) with the
 [scene store](../scene3d/README.md). The caller supplies the starting
 actor, up to 32 boxes and the rules and inputs for each tick. The game
 owns the path of each lift, the meaning of each trigger and when to stop.

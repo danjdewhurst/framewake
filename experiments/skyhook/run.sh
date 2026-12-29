@@ -20,7 +20,7 @@ mkdir -p "$cache"
 work=$(mktemp -d "$cache/skyhook.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work"/{scene3d,bin}
-for package in ../../engine ../controller3d ../stage3d ../skyhook headless; do
+for package in ../../engine ../../controller3d ../stage3d ../skyhook headless; do
     mkdir "$work/${package##*/}"
     cp "$package"/*.blood "$work/${package##*/}/"
 done

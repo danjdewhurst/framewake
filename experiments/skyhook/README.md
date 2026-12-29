@@ -4,7 +4,8 @@ Ride a lift, run along X and turn towards a docking beacon on Z.
 The jump is one tick late. Try the same 360 controls with one more
 tick of jump grace, or press jump one tick earlier.
 
-This is a headless 3D game. It uses the [collision stage](../stage3d/README.md)
+This headless 3D game uses the [character controller](../../controller3d/README.md),
+the [collision stage](../stage3d/README.md)
 and [Framewake replay](../../engine/replay.blood) directly. The level,
 controls and eight-tick docking rule live in [game.blood](game.blood).
 There is no Gantry dependency.

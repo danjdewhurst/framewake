@@ -17,7 +17,7 @@ work=$(mktemp -d "$HOME/.cache/physics3d.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 mkdir "$work"/{controller3d,baseline}
 cp ./*.blood "$work/baseline/"
-cp ../../controller3d/*.blood "$work/controller3d/"
+cp ../../../controller3d/*.blood "$work/controller3d/"
 echo 'Workspace { toolchain: "0.0.25", members: ["controller3d", "baseline"] }' > "$work/workspace.blood"
 cd "$work/baseline"
 run blood check
