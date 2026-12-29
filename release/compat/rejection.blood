@@ -1,0 +1,119 @@
+namespace oldgame
+
+// The caller keeps the decoded value and checks it after these attempts.
+// A failed candidate must return None (Invalid for FWMR), even if it
+// would re-encode differently. Never use a round trip to infer rejection.
+priv fn malformed(data: [u8], unsupported: u32) -> Vec<Vec<u8>> {
+    let version = data.to_vec()
+    version.put_u32_le(4, unsupported)
+    let extra = data.to_vec()
+    extra.push(0)
+    let cases: Vec<Vec<u8>> = []
+    cases.push(data[..data.len-1].to_vec())
+    cases.push(move version)
+    cases.push(move extra)
+    move cases
+}
+
+fn rejects_timeline(data: [u8]) -> bool {
+    // Allow the extra byte so the archive layout must reject it.
+    let limits = framewake.ArchiveLimits { bytes: data.len+1, ..timeline_limits() }
+    let cases = malformed(data, 2)
+    let count = data.to_vec()
+    count.put_u64_le(40, 2) // Three changes still present.
+    cases.push(move count)
+    let capacity = data.to_vec()
+    capacity.put_u64_le(8, 3) // Two issued slots fit, but the host permits only two slots.
+    cases.push(move capacity)
+    for bad in cases {
+        if framewake.Timeline.deserialize(bad, limits) is .Some { return false }
+    }
+    true
+}
+
+fn rejects_map(data: [u8]) -> bool {
+    let cases = malformed(data, 3)
+    let count = data.to_vec()
+    count.put_u32_le(12, 2) // Three rows still present.
+    cases.push(move count)
+    let flags = data.to_vec()
+    flags[38] = 3 // The first tile cannot be solid and a ledge at once.
+    cases.push(move flags)
+    // One column with a complete payload one cell above the grid limit.
+    let large = data.to_vec()
+    large.put_u32_le(12, 65537)
+    large.append_copy(Vec.filled(3 * (65537 - 3), 0u8))
+    cases.push(move large)
+    for bad in cases {
+        if framewake.TileMap.deserialize(bad) is .Some { return false }
+    }
+    true
+}
+
+fn rejects_recording(data: [u8]) -> bool {
+    let cases = malformed(data, 2)
+    let ticks = std.bytes.load_u32_le(data, 12)
+    let tape = 52 + std.bytes.load_u32_le(data, 8).to_u64()
+    // Bound padding and pose offsets independently of the decoder.
+    if (ticks != 3 && ticks != 20) || data.len != tape + 26*ticks.to_u64() + 25 { return false }
+    let count = data.to_vec()
+    count.put_u32_le(12, ticks-1)
+    cases.push(move count)
+    let keys = data.to_vec()
+    keys[tape] = 128 // Reserved input bit.
+    cases.push(move keys)
+    // Keep the original map, controls and poses. Pad both streams to
+    // 36,001 ticks so a length mismatch cannot mask the replay limit.
+    let poses = tape + ticks.to_u64()
+    let padding = 36001 - ticks.to_u64()
+    let long = data[..poses].to_vec()
+    long.put_u32_le(12, 36001)
+    long.append_copy(Vec.filled(padding, 0u8))
+    long.append_copy(data[poses..].to_vec())
+    long.append_copy(Vec.filled(25 * padding, 0u8))
+    cases.push(move long)
+
+    // Change X after input one, leaving the final pose intact. A reserved
+    // bit in the final flags must take precedence over this earlier drift.
+    let drift = data.to_vec()
+    drift[poses+25] = drift[poses+25] ^ 1
+    let .Diverged { boundary, field } = framewake.MovementRecording.verify(drift)
+        else { return false }
+    if boundary != 1 || field != .PositionX { return false }
+    drift[data.len-1] = 128
+    cases.push(move drift)
+    for bad in cases {
+        if !(framewake.MovementRecording.verify(bad) is .Invalid) { return false }
+    }
+    true
+}
+
+priv fn refresh_crc(mut data: Vec<u8>) {
+    let end = data.len()-4
+    let crc = std.hash.crc32(data.view_of()[..end])
+    data.put_u32_le(end, crc)
+}
+
+fn rejects_pack(data: [u8], format: assets.Format, sample_limit: u32) -> bool {
+    let first = std.bytes.load_u32_le(data, 16)
+    // Both shipped packs have a fourth clip at the profile limit.
+    if first < 2 || std.bytes.load_u32_le(data, 28) != sample_limit { return false }
+    let cases = malformed(data, 2)
+    let count = data.to_vec()
+    count.put_u32_le(16, first-1) // One unclaimed sample.
+    cases.push(move count)
+    let over = data.to_vec()
+    over.put_u32_le(16, first-1)
+    over.put_u32_le(28, sample_limit+1) // Transfer one sample, preserving total length.
+    cases.push(move over)
+    for bad in cases {
+        // Keep truncation and trailing bytes literal. Repair the CRC for
+        // each header mutation so only the changed field can reject it.
+        let candidate = bad.clone()
+        if candidate.len() == data.len { refresh_crc(mut candidate) }
+        if assets.Pack.decode(format, candidate) is .Some { return false }
+    }
+    let corrupt = data.to_vec()
+    corrupt[data.len-5] = corrupt[data.len-5] ^ 1 // Change PCM without repairing the CRC.
+    assets.Pack.decode(format, corrupt) is .None
+}

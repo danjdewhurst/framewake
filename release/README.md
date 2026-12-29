@@ -185,14 +185,22 @@ against the current sources. Each build has its own workspace and cache.
   intermediate pose from a malformed recording.
 - Load `fall.fwmr`, `dusk.wpap` and `default.twap` from the archive.
   Check the atlas pixels and all decoded effect samples against the file.
-- Require both versions to reject a one-byte truncation of each file.
-  Check the reader result directly. The FWMR reader must report invalid data even
-  if a valid recording could have diverged from a stored pose.
-  The two builds must write identical files for the five engine cases.
+- Require identical bytes for all five files written by the consumer.
+  [Test each reader](compat/rejection.blood) with a one-byte truncation,
+  a trailing byte, an unsupported version and inconsistent counts. Keep
+  the decoded value and verify that it still encodes to the original bytes.
+- Exceed the host's timeline capacity and try a complete 65,537-cell
+  map, a 36,001-tick movement recording and an overlong effect. Keep
+  the pack length and refresh the checksum for changed header fields.
+  Check corrupted audio separately with the old checksum.
+- A changed X position after the first input must report divergence at
+  boundary 1. An invalid final flags byte must make the whole recording
+  invalid even with that earlier difference.
 
-The [1.0 gates](../docs/stability.md) also require migrations of edited
-projects and game-specific documents. These file tests cover a subset
-of the public API. They do not open a physical device.
+The [1.0 gates](../docs/stability.md) also cover edited projects and
+game-specific documents. This test checks the public decoders in isolation.
+Keeping an active selection or undo history on a failed import requires
+separate checks in the application.
 
 ## Upgrade an edited 2D game
 
