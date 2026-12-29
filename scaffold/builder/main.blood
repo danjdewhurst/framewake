@@ -1,0 +1,113 @@
+namespace scaffoldbuild
+
+priv const USAGE: str = "Usage: scaffoldbuild [--verify] OUTPUT | --source"
+
+// Blood runs in a new workspace. Resolve relative search paths against the
+// caller, without folding symlink/.. into a different directory.
+priv fn search_path(raw: str, cwd: str) -> str {
+    let flavor = std.path.host_flavor()
+    let paths: Vec<str> = []
+    for part in std.path.split_paths(raw) {
+        let path = std.path.join_in(flavor, cwd, part)
+        if flavor == .Windows && path.contains(";") {
+            paths.push("\"$path\"")
+        } else { paths.push(move path) }
+    }
+    std.text.join(paths, if flavor == .Windows { ";" } else { ":" })
+}
+
+priv fn environment(stage: str) -> Vec<str> needs { std.sys.Env, std.sys.Fs } fails { std.sys.IoError } {
+    let cwd = std.path.resolve(".")?
+    let env: Vec<str> = ["BLOOD_OFFLINE=1", "XDG_CACHE_HOME=$stage/cache"]
+    for (key, value) in std.sys.Env.vars() {
+        if key == "PATH" { env.push("PATH=${search_path(value, cwd)}") }
+        else if key != "BLOOD_OFFLINE" && key != "XDG_CACHE_HOME" { env.push("$key=$value") }
+    }
+    env
+}
+
+priv fn compiler(workspace: str, env: Vec<str>, args: [str])
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.command("blood")
+    cmd.cwd = workspace.clone()
+    cmd.env = .Some(env.clone())
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    cmd.timeout_ns = 180000000000
+    for arg in args { cmd.args.push(arg.clone()) }
+    if std.sys.Process.run_status(cmd)?.status != (.Code { code: 0 }) {
+        fail Problem { message: "blood ${args[0]} failed" }
+    }
+}
+
+priv fn build(output: str, verify: bool)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let flavor = std.path.host_flavor()
+    let leaf = std.path.file_name_in(flavor, output) ?? ""
+    if output.starts_with("-") || leaf == "" || leaf == "." || leaf == ".." ||
+        output.ends_with("/") || (flavor == .Windows && output.ends_with("\\")) {
+        fail Problem { message: USAGE }
+    }
+    match try std.sys.Fs.lstat(output) {
+        .Ok(stat) => if stat.kind != .File { fail Problem { message: "expected a regular output file" } }
+        .Err(e) => if e.kind != .NotFound { fail e }
+    }
+    let source = generate()?
+    let tests = if verify { read_source("scaffold/main_tests.blood")? } else { "" }
+
+    // A private sibling keeps the cache outside the generated workspace and
+    // the executable on the same filesystem for the final rename.
+    let parent = std.path.parent_in(flavor, output) ?? ""
+    if parent != "" { std.sys.Fs.make_dir_all(parent)? }
+    let base = std.path.resolve(if parent == "" { "." } else { parent })?
+    let tmp = std.r#test.TempDir.new_in(base, "framewake")?
+    let stage = tmp.path()
+    defer { tmp.close_quiet() }
+    let workspace = "$stage/workspace"
+    let package = "$workspace/cli"
+    std.sys.Fs.make_dir_all(package)?
+    std.sys.Fs.write("$workspace/workspace.blood", std.bytes.of_str(
+        "Workspace { toolchain: \"0.0.25\", members: [\"cli\"] }\n"))?
+    std.sys.Fs.write("$package/package.blood", std.bytes.of_str(
+        "Package { name: \"scaffold\", entry: \"scaffold.main\", caps: [.Env, .Fs, .Stdio] }\n"))?
+    std.sys.Fs.write("$package/main.blood", std.bytes.of_str(source))?
+    let env = environment(stage)?
+    if verify {
+        std.sys.Fs.write("$package/main_tests.blood", std.bytes.of_str(tests))?
+        compiler(workspace, env, ["check"])?
+        compiler(workspace, env, ["lint"])?
+        compiler(workspace, env, ["test", "--engine", "native"])?
+        compiler(workspace, env, ["test", "--engine", "native", "--release"])?
+        compiler(workspace, env, ["test", "--engine", "native", "--release", "--guard"])?
+    }
+    let binary = if flavor == .Windows { "$stage/framewake.exe" } else { "$stage/framewake" }
+    compiler(workspace, env, ["build", "scaffold.main", "--release", "-o", binary.clone()])?
+    std.sys.Fs.rename(binary, output)?
+}
+
+priv fn run(args: [str])
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    if args.len() == 1 {
+        if args[0] == "--source" { std.sys.Stdio.write_out(generate()?)?; return }
+        if args[0] == "--help" || args[0] == "-h" { std.sys.Stdio.write_out("$USAGE\n")?; return }
+        build(args[0], false)?
+    } else if args.len() == 2 && args[0] == "--verify" { build(args[1], true)? }
+    else if args.len() == 2 && args[1] == "--verify" { build(args[0], true)? }
+    else { fail Problem { message: USAGE } }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let args: Vec<str> = []
+    for raw in std.os.args_bytes() {
+        let .Ok(arg) = try raw.to_str() else {
+            std.sys.Stdio.eprintln("framewake build: expected UTF-8 arguments")
+            return 1
+        }
+        args.push(move arg)
+    }
+    try { run(args)? } catch {
+        Problem { message } => { std.sys.Stdio.eprintln("framewake build: $message"); return 1 }
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("framewake build: $kind at $path"); return 1 }
+    }
+    0
+}
