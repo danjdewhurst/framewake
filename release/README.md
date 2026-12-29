@@ -254,8 +254,10 @@ stays the same. Verification must still detect the different input.
 This experimental Linux x86-64 download is independent of the stable
 downloads. It packages the [terminal investigations](gantry.md) for a
 moving lift and three local Blender decks. Start with
-`./yardcli --explain touchdown.gscn no-jump.gscn` in the extracted
-directory. Find the press at input 36 that expires before both couriers
+`./yardcli --trace-observations held.gobs 32 37` in the extracted
+directory. Recover the scene from this capture and try a fourth grace tick.
+Then use `./yardcli --explain touchdown.gscn no-jump.gscn` to find
+the press at input 36 that expires before both couriers
 land at 50. Move a landing deck at input 32, then supply 18 control
 bytes to stop at contact. The `edge.fjmp`
 study preserves the deck comparison and the delayed jump at boundary
@@ -279,7 +281,9 @@ runtime on the oldest target system separately. The verifier executes
 both tools. Use it only with a trusted local build. It checks the manifest,
 member list, permissions, guide and notices against the checkout and
 installed compiler. It reproduces all twelve recordings and their captures
-with an empty search path and no display. It checks the deck move at
+with an empty search path and no display. It checks each recovered scene
+and every row of the recorded trace. A damaged last delta must block
+inspection even at spawn. It checks the deck move at
 33, the preserved input prefix and contact at 50. It checks the first
 changed values and the control counts, including unused controls after
 a fall. It also compares both contact reports after the buffer expires.

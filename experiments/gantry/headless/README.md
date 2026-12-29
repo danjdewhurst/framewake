@@ -286,7 +286,7 @@ must replay successfully before the tool writes any bytes.
 
 ## Explain two recordings
 
-In the extracted [0.7.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/gantry-cli-v0.7.0)
+In the extracted [0.8.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/gantry-cli-v0.8.0)
 run `./yardcli --explain touchdown.gscn no-jump.gscn`.
 To recreate the example from source, start with `moved.gscn` from the previous section.
 Use new filenames to try two 18-step approaches to the same deck.
