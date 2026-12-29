@@ -1,5 +1,6 @@
 namespace glb
 
+@derive(Copy)
 struct Draw {
     id: i32
     mesh: u64
