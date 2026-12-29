@@ -105,7 +105,10 @@ async function mote() {
             const invalid = save(version + "-" + i + ".mote", bad)
             const reject = bad === over ? /maximum 540081 bytes/ : /invalid \.mote recording/
             run(demo, ["--compare", invalid], {reject})
-            assert.throws(() => game.open(bad), /Invalid \.mote (recording|size)/)
+            const failure = bad === over ? {name: "RangeError", message: /Invalid \.mote size/}
+                : /Invalid \.mote recording/
+            assert.throws(() => game.open(bad), failure)
+            assert.deepEqual(read(invalid), bad)
             assert.deepEqual(game.activeRules(), expected)
             assert.deepEqual(game.inspect(boundary), at)
             assert.deepEqual(Buffer.from(game.save("original")), bytes)
@@ -145,12 +148,15 @@ async function firefly() {
     assert.ok(cursor.spare)
     const old = JSON.parse(Buffer.from(original))
     const over = Buffer.concat([Buffer.from(original), Buffer.alloc(MAX_BYTES + 1 - original.length, 32)])
-    const invalid = [original.slice(0, -1), json({...old, firefly: 2}),
+    const invalid = [Buffer.from(original.subarray(0, -1)), json({...old, firefly: 2}),
         json({...old, inputs: ".".repeat(1201)}), over]
     for (const [i, bad] of invalid.entries()) {
         const path = save("bad-flight-" + i, bad)
         run(tool("firefly"), ["--inspect", path], {reject: bad === over ? /maximum 65536 bytes/ : /invalid flight/})
-        assert.throws(() => game.open(bad), /Invalid (Firefly flight|flight size)/)
+        const failure = bad === over ? {name: "RangeError", message: /Invalid flight size/}
+            : /Invalid Firefly flight/
+        assert.throws(() => game.open(bad), failure)
+        assert.deepEqual(read(path), bad)
         assert.deepEqual(game.state(), cursor)
         assert.deepEqual(game.save(), trial)
         assert.ok(game.swap())
@@ -179,10 +185,16 @@ async function firefly() {
     }
     const stale = json({...data, comparison: {...data.comparison, first: 139}})
     const huge = Buffer.concat([bytes, Buffer.alloc(EVIDENCE_LIMIT + 1 - bytes.length, 32)])
-    for (const [i, bad] of [stale, json({...data, evidence: 2}), huge].entries()) {
+    const rejected = [
+        [stale, /inconsistent comparison/, /Inconsistent comparison/],
+        [json({...data, evidence: 2}), /wrong evidence version or course/, /Unsupported version or course/],
+        [huge, /exceeds 8388608 bytes/, /Expected at most 8 MiB/]
+    ]
+    for (const [i, [bad, reject, reason]] of rejected.entries()) {
         const path = save("bad-assist-" + i, bad)
-        run("python3", [...show, path], {reject: /invalid evidence/})
-        await assert.rejects(openEvidence(module, bad), /Invalid Firefly evidence/)
+        run("python3", [...show, path], {reject})
+        await assert.rejects(openEvidence(module, bad), reason)
+        assert.deepEqual(read(path), bad)
     }
     assert.deepEqual(read(file), bytes)
     console.log("Firefly flights, branch recovery and assist traces verified.")
@@ -229,10 +241,13 @@ async function ledges() {
     for (const [i, bytes] of invalid.entries()) {
         const path = save("bad-jump-" + i, bytes)
         const output = join(root, "rejected.fwmr")
-        run(tool("motion"), ["--from-lab", path, "A", output], {reject: /Ledge lab/})
+        const size = {name: "RangeError", message: /up to 16 KiB/}
+        const reject = bytes === over ? /up to 16 KiB/ : /Cannot verify that Ledge lab comparison/
+        run(tool("motion"), ["--from-lab", path, "A", output], {reject})
         assert.equal(existsSync(output), false)
-        assert.throws(() => lab.reopen(bytes), /Ledge lab/)
-        assert.throws(() => lab.recording(bytes, "A"), /verify|Ledge lab/)
+        assert.throws(() => lab.reopen(bytes), bytes === over ? size : /Could not verify the jump/)
+        assert.throws(() => lab.recording(bytes, "A"), bytes === over ? size : /Could not verify the source/)
+        assert.deepEqual(read(path), bytes)
     }
     assert.deepEqual(lab.reopen(report), rules)
     console.log("Ledge lab terrain, rule changes and all four movement exports verified.")
