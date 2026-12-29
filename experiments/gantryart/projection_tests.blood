@@ -19,6 +19,17 @@ test "do not publish a perspective whose horizontal focal scale vanishes in f32"
     let out = [3.0f32; 32]
     let view = Orbit { yaw: 0.0, pitch: 0.0, distance: 8.0, aspect: 1.0e30, scale: 1.0e-30 }
     assert view.write(mut out,v(0.0,0.0,0.0),0.0,0) is .None
+    view.yaw = 0.7853981633974483
+    view.lead = 0.5
+    view.scale = 1.0
+    view.aspect = 1.0e12
+    assert view.write(mut out,v(0.0,0.0,0.0),0.0,0) is .None
+    view.pitch = view.yaw
+    view.rise = 0.5
+    view.lead = 0.0
+    view.scale = 1.0e-12
+    view.aspect = 1.0
+    assert view.write(mut out,v(0.0,0.0,0.0),0.0,0) is .None
     for k in out { assert k == 3.0 }
 }
 

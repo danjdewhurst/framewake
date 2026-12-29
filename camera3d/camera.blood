@@ -41,6 +41,7 @@ pub struct Camera {
     priv eye: Vec3
     priv right: Vec3
     priv forward: Vec3
+    priv lens: Perspective
     priv clip: [f64; 16]
 }
 
@@ -51,6 +52,38 @@ pub fn Camera.forward(c: Camera) -> Vec3 { c.forward }
 /// The column-major transform consumes (world - eye, 1). Subtract in f64
 /// before narrowing vertex data to keep small movements at large offsets.
 pub fn Camera.matrix(c: Camera) -> [f64; 16] { c.clip }
+
+// A large translation can swallow part of an orbit, and a lens shift
+// can swallow a focal axis. Measure each recovered direction in units of
+// its intended length. A positive length alone cannot detect either case.
+priv fn follows(actual: Vec3, axis: Vec3, length: f64, tolerance: f64) -> bool {
+    (actual.x/length-axis.x).abs() <= tolerance &&
+    (actual.y/length-axis.y).abs() <= tolerance &&
+    (actual.z/length-axis.z).abs() <= tolerance
+}
+
+priv fn preserves_axes(lens: Perspective, right: Vec3, up: Vec3, x: Vec3, y: Vec3,
+                       w: Vec3, tolerance: f64) -> bool {
+    follows(x.add(w.mul(lens.lead)), right, lens.scale/lens.aspect, tolerance) &&
+    follows(y.add(w.mul(lens.rise)), up, lens.scale, tolerance)
+}
+
+/// Return a complete f32 matrix only when the projection survives conversion.
+/// The world-space eye stays in f64.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Camera.matrix_f32(c: Camera) -> Option<[f32; 16]> {
+    let m = [0.0f32; 16]
+    for i in 0u64..16 {
+        m[i] = c.clip[i].to_f32()
+        if !m[i].is_finite() { return .None }
+    }
+    let x = vec(m[0].to_f64(), m[4].to_f64(), m[8].to_f64())
+    let y = vec(m[1].to_f64(), m[5].to_f64(), m[9].to_f64())
+    let w = vec(m[3].to_f64(), m[7].to_f64(), m[11].to_f64())
+    if m[14] == 0.0 ||
+       !preserves_axes(c.lens, c.right, c.right.cross(c.forward), x, y, w, 1.0e-6) { return .None }
+    .Some(m)
+}
 
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 pub fn orbit(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Camera> {
@@ -71,13 +104,12 @@ pub fn orbit(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Camera> {
     let vertical = vec(0.0, 1.0, 0.0)
     let eye = target.add(vertical.mul(pose.height+distance*pose.pitch.sin())).sub(axis.mul(distance*pose.pitch.cos()))
     let forward = axis.mul(pose.pitch.cos()).sub(vertical.mul(pose.pitch.sin()))
-    // At a large origin the requested offset can round away in f64.
-    // Use the actual eye and raised pivot, not the requested radius.
     let delta = target.add(vertical.mul(pose.height)).sub(eye)
-    let depth = forward.x*delta.x+forward.y*delta.y+forward.z*delta.z
-    if !depth.is_finite() || depth <= 0.0 { return .None }
+    if !follows(delta,forward,distance,1.0e-9) { return .None }
+    let up = right.cross(forward)
     let x = right.mul(horizontal).sub(forward.mul(lens.lead))
-    let y = right.cross(forward).mul(lens.scale).sub(forward.mul(lens.rise))
+    let y = up.mul(lens.scale).sub(forward.mul(lens.rise))
+    if !preserves_axes(lens,right,up,x,y,forward,1.0e-9) { return .None }
     let z = forward.mul((far+near)/(far-near))
     let bias = -2.0*near*far/(far-near)
     if !eye.finite() || !x.finite() || !y.finite() || !z.finite() ||
@@ -86,7 +118,7 @@ pub fn orbit(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Camera> {
                 x.y, y.y, z.y, forward.y,
                 x.z, y.z, z.z, forward.z,
                 0.0, 0.0, bias, 0.0]
-    .Some(Camera { eye, right, forward, clip })
+    .Some(Camera { eye, right, forward, lens, clip })
 }
 
 priv fn row(m: [f64], i: u64, p: Vec3) -> f64 {

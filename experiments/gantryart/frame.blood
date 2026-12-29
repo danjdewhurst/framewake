@@ -65,13 +65,10 @@ pub fn Orbit.write(view: Orbit, mut out: [f32], target: V, time: f64, status: i3
     let camera = camera3d.orbit(camera3d.vec(target.x,target.y,target.z),pose,lens)?
     let eye = vertex_axis(camera.eye())
     let contact = target.sub(eye)
-    let clip = camera.matrix()
-    // Even if scale and aspect fit separately, their quotient can vanish.
+    let clip = camera.matrix_f32()?
     if !fits(eye) || !fits(contact) || !time.to_f32().is_finite() ||
-       !positive_f32(view.scale) || !positive_f32(view.aspect) ||
-       !positive_f32(view.scale/view.aspect) { return .None }
-    for value in clip { if !value.to_f32().is_finite() { return .None } }
-    for i in 0u64..16 { out[i] = clip[i].to_f32() }
+       !positive_f32(view.scale) || !positive_f32(view.aspect) { return .None }
+    for i in 0u64..16 { out[i] = clip[i] }
     vector(mut out,16,eye,time)
     vector(mut out,20,contact,status.to_f64())
     vector(mut out,24,vertex_axis(camera.forward()),view.scale)

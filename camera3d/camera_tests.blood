@@ -27,6 +27,8 @@ test "positive X depth and a raised pivot with an off-centre lens" {
     let m = c.matrix()
     assert m[0] == -0.25 && m[3] == 1.0 && m[5] == 2.0 && m[8] == 1.0
     assert m[12] == 0.0 && m[13] == 0.0 && m[14] == -2.125 && m[15] == 0.0
+    let .Some(narrow) = c.matrix_f32() else { assert false }
+    for i in 0u64..16 { assert narrow[i] == m[i].to_f32() }
 }
 
 test "the yaw axis survives vertical, underside and wide orbits" {
@@ -107,5 +109,30 @@ test "reject nonfinite and degenerate cameras and unprojectable points" {
 test "reject an orbit whose representable eye has reached the pivot" {
     for far in [1.0e20f64, -1.0e20] {
         assert orbit(vec(far,0.0,0.0),view(),lens()) is .None
+        let pose = view()
+        pose.yaw = 0.1
+        assert orbit(vec(far,0.0,0.0),pose,lens()) is .None
     }
+}
+
+test "a shifted perspective must retain both focal directions" {
+    let pose = view()
+    pose.yaw = 0.7853981633974483
+    let frame = lens()
+    frame.scale = 1.0
+    frame.aspect = 1.0e22
+    frame.lead = 0.5
+    let target = vec(0.0,0.0,0.0)
+    assert orbit(target,pose,frame) is .None
+    // The smaller aspect leaves the f64 camera useful for CPU projection
+    // while the f32 projection would distort its horizontal axis.
+    frame.aspect = 1.0e6
+    let .Some(c) = orbit(target,pose,frame) else { assert false }
+    assert c.matrix_f32() is .None
+    pose.pitch = pose.yaw
+    frame.aspect = 1.0
+    frame.scale = 1.0e-22
+    frame.lead = 0.0
+    frame.rise = 0.5
+    assert orbit(target,pose,frame) is .None
 }

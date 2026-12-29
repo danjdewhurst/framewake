@@ -44,10 +44,12 @@ view depth and `camera.right()` for the horizontal axis, even at vertical pitch.
 
 `orbit` rejects nonfinite inputs, nonpositive distances, aspects and scales,
 invalid clipping planes (require `0 < near < far`) and unrepresentable derived
-values. It rejects an eye that rounds onto the raised pivot. The camera
-computes in f64. A renderer using f32 must also check its
-conversion. A failed frame can be discarded without changing a simulation or
-a recording.
+values. It checks that the actual eye offset and both focal directions
+survive rounding in f64. For an f32 renderer call `camera.matrix_f32()`.
+It returns `.None` if any coefficient overflows, the depth offset vanishes
+or a lens shift distorts a focal axis. The component tolerances relative to
+the requested radius or focal scale are 1e−9 in f64 and 1e−6 in f32.
+Discarding a failed frame leaves the simulation and recording unchanged.
 
 From the repository root run `blood test camera3d --engine native --release`.
 The tests include a scalar projection reference, both poles, raised and shifted
