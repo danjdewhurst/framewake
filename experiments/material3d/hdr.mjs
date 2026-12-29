@@ -19,15 +19,22 @@ export function createHdrTarget(gl, displaySource) {
         colour = gl.createTexture()
         depth = gl.createRenderbuffer()
         program = gl.createProgram()
-        if (!target || !colour || !depth || !program) { destroy(); return null }
+        // Consume setup errors before the ordinary renderer checks its own
+        // shadow allocation. A null handle can also set a GL error.
+        if (gl.getError() !== gl.NO_ERROR || !target || !colour || !depth || !program) {
+            destroy()
+            return null
+        }
 
         gl.activeTexture(gl.TEXTURE4)
         gl.bindTexture(gl.TEXTURE_2D,colour)
         gl.texStorage2D(gl.TEXTURE_2D,1,gl.RGBA16F,width,height)
+        if (gl.getError() !== gl.NO_ERROR) { destroy(); return null }
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
         gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
         gl.bindRenderbuffer(gl.RENDERBUFFER,depth)
         gl.renderbufferStorage(gl.RENDERBUFFER,gl.DEPTH_COMPONENT24,width,height)
+        if (gl.getError() !== gl.NO_ERROR) { destroy(); return null }
         gl.bindFramebuffer(gl.FRAMEBUFFER,target)
         gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,colour,0)
         gl.framebufferRenderbuffer(gl.FRAMEBUFFER,gl.DEPTH_ATTACHMENT,gl.RENDERBUFFER,depth)

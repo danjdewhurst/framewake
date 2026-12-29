@@ -74,9 +74,14 @@ window.exposeFrames = async (assets,tone,measure,disable) => {
     for (const [method,reply] of [["getExtension",null],["createTexture",null],
                                  ["checkFramebufferStatus",gl.FRAMEBUFFER_UNSUPPORTED]]) {
         let refused
-        gl[method] = () => reply
+        gl[method] = () => {
+            // Exercise a pending GL error without exhausting device memory.
+            if (method==="createTexture") gl.bindBuffer(0,null)
+            return reply
+        }
         try { refused = select(false) }
         finally { delete gl[method] }
+        check()
         if (ordinary(refused)!==before) throw Error("Fallback changed the image after "+method)
     }
 
