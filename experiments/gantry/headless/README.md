@@ -90,6 +90,41 @@ first shows the extra tick in `grace` at 33.
 [Historical observations](../OBSERVATIONS.md) explains revision checks,
 failure behaviour and the difference from `--compare`.
 
+## Move a jump press
+
+Use the source build and the held lift recording above. Keep grace
+at three ticks and move the jump press one input earlier.
+Use new output paths. The shell can create an empty file on failure.
+
+```sh
+set -C
+./yardcli --move-jump held.gscn 36 35 > earlier.gscn
+./yardcli --trace held.gscn 35 37
+./yardcli --trace earlier.gscn 35 37
+./yardcli --compare held.gscn earlier.gscn
+./yardcli --inspect earlier.gscn 1286
+./yardcli --move-jump earlier.gscn 35 36 > restored.gscn
+cmp held.gscn restored.gscn
+```
+
+Inputs start at zero. Input 35 produces boundary 36. The courier
+launches on that step and delivers all five cells. The first courier
+and trace changes are at 36. The colliders match through the original
+fall at 92. The next 1,194 boundaries belong to the trial alone.
+
+`--move-jump FILE SOURCE TARGET` writes the same format as the input
+(GTRY or GSCN). Both input numbers must have been reached. The source
+must have a jump press and the target must have none. The edit keeps
+all other buttons, controls after the fall, the grace rule and scene edits.
+The command fails if the replay cannot reach the new press or apply
+all edits. It writes no recording on failure. Keep the original file
+and delete the trial to discard it.
+
+Use `--compare` for this experiment. Comparing saved observations to
+a different set of controls is invalid. In Blood, use `Run.move_jump`
+or `SceneRun.move_jump` for an independent run. Use
+`SceneRun.prepare_jump` to replay the edits in bounded batches.
+
 ## Trace a jump
 
 Use `held.gscn` and `delivered.gscn` from the previous example. To inspect

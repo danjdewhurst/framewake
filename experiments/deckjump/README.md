@@ -67,6 +67,26 @@ Only boundaries 0 through 98 can be compared. Courier and incoming trace
 differ at 40 of those boundaries. The other 82 original boundaries are
 unpaired.
 
+## Land on the raised deck
+
+With the source build and `raised.gscn` from above, move only the
+jump press one tick later. Keep the artwork, collision box, grace
+and all movement buttons.
+
+```sh
+set -C
+./yardcli --move-jump raised.gscn 0 1 > later.gscn
+./yardcli --compare raised.gscn later.gscn
+./yardcli --inspect later.gscn 59
+./yardcli --inspect later.gscn 60
+```
+
+The courier is higher when it reaches the edge. Input 58 now moves
+all 2,700 units on X. Deck 90 stops the descent after 1,260 units.
+The courier lands at boundary 59 and stays on 90 through 180. The
+original fall still ends the comparison at 98. See the
+[press timing rules](../gantry/headless/README.md#move-a-jump-press).
+
 ## Try another deck
 
 Use the [offline converter](../assets3d/README.md) for your local GLB.
@@ -105,7 +125,7 @@ This also needs `wasm-ld` and Node.js. The script verifies the exported
 fixtures, checks and lints the Blood workspace and runs its native tests
 in development, release and guarded release builds. It checks GSCN and
 GOBS bytes from the Linux tools against release Blood on Linux and
-WebAssembly. Each target seeks away and back at all 461 recorded
-boundaries across the three runs and checks the courier, incoming trace
+WebAssembly. Each target seeks away and back at all 642 recorded
+boundaries across the four runs and checks the courier, incoming trace
 and every possible collider against sequential playback. It also tries
 to seek beyond each end. The test ABI is absent from the terminal build.
