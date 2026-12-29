@@ -50,6 +50,10 @@ It returns `.None` if any coefficient overflows, the depth offset vanishes
 or a lens shift distorts a focal axis. The component tolerances relative to
 the requested length are 1e−9 in f64 and 1e−6 in f32. The centres of the near
 and far planes must map to −1 and +1 within 1e−7 in f64 and 1e−6 in f32.
+The pivot and those two centres must also reach the expected screen position
+within 1e−7 in f64 and 1e−4 in f32, relative to shifts larger than one.
+These probes cover the view axis. Geometry outside the frustum can still
+overflow, so check `project` for each label.
 Discarding a failed frame leaves the simulation and recording unchanged.
 
 From the repository root run `blood test camera3d --engine native --release`.

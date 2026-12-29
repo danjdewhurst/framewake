@@ -158,3 +158,17 @@ test "near and far must map to distinct clip planes at the requested precision" 
     assert n.z == -1.0 && (f.z-1.0).abs() < 0.0000001
     assert c.matrix_f32() is .None
 }
+
+test "finite coefficients can overflow when projecting the pivot in f32" {
+    let pose = view()
+    pose.yaw = 0.7853981633974483
+    let frame = lens()
+    frame.aspect = 1.0
+    frame.scale = std.f32.from_bits(0x7f000000).to_f64()
+    frame.far = 16.0
+    let target = vec(0.0,0.0,0.0)
+    let .Some(c) = orbit(target,pose,frame) else { assert false }
+    assert c.project(target) is .Some(_)
+    for k in c.matrix() { assert k.to_f32().is_finite() }
+    assert c.matrix_f32() is .None
+}
