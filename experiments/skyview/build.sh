@@ -36,14 +36,14 @@ publish() {
 }
 workspace
 cd "$work/skyview"
-packer="$here/../gantryart/pack_viewer.py"
+packer="$here/../viewerpack/build.sh"
 if [[ $1 == --linux ]]; then
-    python3 -IB "$packer" skyview "$bin" --native
+    run bash "$packer" skyview "$bin" --native
 else
     BLOOD_WASM_LD=$(command -v wasm-ld)
     export BLOOD_WASM_LD
     run blood build skyview --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/sky.wasm"
-    python3 -IB "$packer" skyview "$bin"
+    run bash "$packer" skyview "$bin"
     if [[ $1 == --web ]]; then publish skyview.html; exit 0; fi
     run blood build skyview --release --emit cdylib -o "$bin/sky.so"
 fi

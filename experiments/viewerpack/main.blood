@@ -1,0 +1,193 @@
+namespace viewerpack
+
+priv struct Problem { message: str }
+
+priv fn read(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    let .Some(source) = text
+        else { fail Problem { message: "cannot read UTF-8 text from $path" } }
+    if source.is_empty() { fail Problem { message: "empty file: $path" } }
+    source.replace("\r\n", "\n").replace("\r", "\n")
+}
+
+priv fn encoded(path: str, signature: [u8]) -> str needs { std.sys.Fs } fails { Problem } {
+    let .Ok(data) = try std.sys.Fs.read(path)
+        else { fail Problem { message: "cannot read $path" } }
+    if data.len() < signature.len { fail Problem { message: "truncated header in $path" } }
+    for i in 0..signature.len {
+        if data[i] != signature[i] { fail Problem { message: "invalid header in $path" } }
+    }
+    std.enc.base64_str(data, .Standard)
+}
+
+priv fn notices(here: str, fonts: str, compiler: str, native: bool) -> str needs { std.sys.Fs } fails { Problem } {
+    let result = "Framewake\n\n"
+    result.push(read("$here/../../LICENSE")?)
+    if !native {
+        result.push("\n\nInter\n\n")
+        result.push(read("$fonts/inter-license.txt")?)
+    }
+    for name in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] {
+        result.push("\n\nBlood 0.0.25 / $name\n\n")
+        result.push(read("$compiler/$name")?)
+    }
+    move result
+}
+
+priv fn escape(text: str) -> str {
+    text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+        .replace("\"", "&quot;").replace("'", "&#x27;")
+}
+
+priv fn module(mut code: std.bytes.Bytes, source: str) {
+    // The original splitlines also recognises these breaks beyond CR and LF.
+    let lines = source.clone()
+    for sep in ["\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\u{85}", "\u{2028}", "\u{2029}"] {
+        lines = lines.replace(sep, "\n")
+    }
+    for line in lines.lines() {
+        if !line.starts_with("import ") {
+            code.push_str(line)
+            code.push_byte('\n')
+        }
+    }
+}
+
+priv fn finish(mut code: std.bytes.Bytes, vert: str, frag: str, wasm: str) -> str fails { Problem } {
+    let opts = std.json.PutStrOptions { escape_non_ascii: true, escape_del: true }
+    code.push_str("\"vert\": ")
+    std.json.push_str_with(mut code, vert, opts)
+    code.push_str(", \"frag\": ")
+    std.json.push_str_with(mut code, frag, opts)
+    code.push_str(", \"wasm\": \"")
+    code.push_str(wasm)
+    code.push_str("\"}).catch(showFailure)\n")
+    let .Ok(script) = try code.to_str() else { fail Problem { message: "invalid script encoding" } }
+    if std.text.lower(script).contains("</script") {
+        fail Problem { message: "unexpected script terminator" }
+    }
+    move script
+}
+
+priv struct Viewer {
+    prefix: str
+    define: str
+    start: str
+    scripts: Vec<str>
+}
+
+priv fn viewer(app: str) -> Viewer fails { Problem } {
+    match app {
+        "deckview" => Viewer { prefix: "deck", define: "DECK_PACK", start: "startViewer",
+            scripts: ["deck.mjs", "inspect.mjs"] },
+        "jumpview" => Viewer { prefix: "jump", define: "JUMP_SCENE", start: "startInspector",
+            scripts: ["flight.mjs", "readout.mjs", "inspect.mjs"] },
+        "skyview" => Viewer { prefix: "sky", define: "SKY_SCENE", start: "startSkyhook",
+            scripts: ["player.mjs", "inspect.mjs"] },
+        "bloodrush" => Viewer { prefix: "rush", define: "RUSH_SCENE", start: "startRush",
+            scripts: ["../material3d/shadow.mjs", "bridge.mjs", "controls.mjs", "play.mjs"] },
+        _ => fail Problem { message: "unknown viewer: $app" }
+    }
+}
+
+priv fn shaders(here: str, app: str, define: str) -> (str, str) needs { std.sys.Fs } fails { Problem } {
+    let base = if app == "skyview" || app == "bloodrush" { here.clone() } else { "$here/../gantryart" }
+    let vertex = if app == "bloodrush" { "$here/../skyview" } else { base.clone() }
+    let vert = "#define $define\n"
+    vert.push(read("$vertex/vert.glsl")?)
+    let frag = ""
+    if app == "bloodrush" {
+        for name in ["tonemap", "steel", "shadow"] {
+            frag.push(read("$here/../material3d/$name.glsl")?)
+            frag.push("\n")
+        }
+    }
+    frag.push("#define $define\n")
+    frag.push(read("$base/frag.glsl")?)
+    (move vert, move frag)
+}
+
+// Read each sample once so both hosts embed exactly the same bytes.
+priv fn sample(mut code: std.bytes.Bytes, mut header: str, work: str, name: str, file: str)
+    needs { std.sys.Fs } fails { Problem } {
+    let .Ok(raw) = try std.sys.Fs.read("$work/$file.pack")
+        else { fail Problem { message: "cannot read $file.pack" } }
+    append_pack(mut header, name, raw)?
+    code.push_str("\"$name\": \"")
+    code.push_str(std.enc.base64_str(raw, .Standard))
+    code.push_str("\", ")
+}
+
+priv fn script(here: str, work: str, spec: Viewer, vert: str, frag: str, mut header: str) -> str
+    needs { std.sys.Fs } fails { Problem } {
+    let code = std.bytes.Bytes.new()
+    module(mut code, read("$here/../gantryart/viewer.mjs")?)
+    for name in spec.scripts { module(mut code, read("$here/$name")?) }
+    code.push_str(spec.start)
+    code.push_str("({")
+    if spec.prefix == "deck" {
+        sample(mut code, mut header, work, "beacon", "beacon")?
+        sample(mut code, mut header, work, "parcel", "original")?
+    } else if spec.prefix == "jump" {
+        for name in ["original", "visual", "trial"] {
+            sample(mut code, mut header, work, name, name)?
+        }
+    }
+    let prefix = spec.prefix
+    let wasm = encoded("$work/$prefix.wasm", b"\x00asm\x01\x00\x00\x00")?
+    finish(mut code, vert, frag, wasm)?
+}
+
+priv fn write(path: str, value: str, mode: u32) needs { std.sys.Fs } fails { Problem } {
+    let .Ok(fd) = try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, mode)
+        else { fail Problem { message: "cannot create $path" } }
+    let written = try std.sys.Fs.write_all(fd, value)
+    let closed = try std.sys.Fs.close(move fd)
+    if written is .Err(_) || closed is .Err(_) {
+        fail Problem { message: "cannot write $path" }
+    }
+}
+
+priv fn pack(args: [str]) needs { std.sys.Fs } fails { Problem } {
+    if args.len < 4 || !args[1].starts_with("/") || !args[2].starts_with("/") || !args[3].starts_with("/") {
+        fail Problem { message: "expected viewer and absolute paths: SOURCE_DIR WORK_DIR COMPILER_ROOT" }
+    }
+    let app = args[0]
+    let native = args.len == 5 && args[4] == "--native" && app == "skyview"
+    if args.len != 4 && !native { fail Problem { message: "unknown viewer option" } }
+    let spec = viewer(app)?
+    let here = args[1]
+    let work = args[2]
+    let fonts = "$here/../../site/public"
+    let credits = notices(here, fonts, args[3], native)?
+    let (vert, frag) = shaders(here, app, spec.define)?
+    let prefix = spec.prefix
+    // Keep the original owner-only Blood Rush outputs. Other viewers use the host umask.
+    let mode: u32 = if app == "bloodrush" { 0o600 } else { 0o666 }
+    let header = ""
+    if app != "bloodrush" { header = shader_header(prefix, vert, frag) }
+    if !native {
+        let css = read("$here/viewer.css")?
+        let template = read("$here/index.html")?
+        if !css.contains("@@FONT@@") || !template.contains("@@LICENSE@@")
+            || !template.contains("@@CSS@@") || !template.contains("@@SCRIPT@@") {
+            fail Problem { message: "missing viewer template marker" }
+        }
+        let style = css.replace("@@FONT@@", encoded("$fonts/inter.woff2", b"wOF2")?)
+        let code = script(here, work, spec, vert, frag, mut header)?
+        let html = template.replace("@@LICENSE@@", escape(credits))
+            .replace("@@CSS@@", style).replace("@@SCRIPT@@", code)
+        if !header.is_empty() { write("$work/${prefix}_assets.h", header, mode)? }
+        write("$work/$app.html", html, mode)?
+    } else {
+        write("$work/sky_assets.h", header, mode)?
+    }
+    write("$work/NOTICES.txt", credits, mode)?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try { pack(std.os.args())? } catch {
+        Problem { message } => { std.sys.Stdio.eprintln("viewerpack: $message"); return 1 }
+    }
+    0
+}

@@ -1,0 +1,24 @@
+namespace viewerpack
+
+test "shader declarations preserve defines and use ASCII JSON escapes" {
+    let header = shader_header("sky", "#define SKY_SCENE\n\"a\\b\"\t", "é🚀\u{7f}\n")
+    let vert = r##"static const char *const sky_vert = "#version 330 core\n#define SKY_SCENE\n\"a\\b\"\t";"##
+    let frag = r##"static const char *const sky_frag = "#version 330 core\n\u00e9\ud83d\ude80\u007f\n";"##
+    assert header == "$vert\n$frag\n"
+}
+
+test "packs append signed little-endian words with exact separators" {
+    let header = "shaders\n"
+    append_pack(mut header, "parcel", [
+        0, 0, 0, 128, 255, 255, 255, 127, 255, 255, 255, 255, 1, 2, 3, 4
+    ])?
+    append_pack(mut header, "trial", [0, 0, 0, 0])?
+    assert header == "shaders\nstatic const int32_t parcel_words[] = {-2147483648,2147483647,-1,67305985};\nstatic const int32_t trial_words[] = {0};\n"
+}
+
+test "empty or partial packs leave the header intact" {
+    let header = "shaders\n"
+    assert (try append_pack(mut header, "trial", [])) is .Err(_)
+    assert (try append_pack(mut header, "trial", [1, 2, 3, 4, 5])) is .Err(_)
+    assert header == "shaders\n"
+}

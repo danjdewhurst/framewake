@@ -22,25 +22,26 @@ for p in ../../engine ../../sound ../../controller3d ../../camera3d ../../geomet
     mkdir "$work/${p##*/}"
     cp "$p"/*.blood "$work/${p##*/}/"
 done
-mkdir "$work/rushpack"
-cp pack/*.blood "$work/rushpack/"
-compiler=$(dirname "$(readlink -f "$(command -v blood)")")
 cd "$work"
-echo 'Workspace { toolchain: "0.0.25", members: ["engine", "sound", "controller3d", "camera3d", "geometry3d", "material3d", "bloodrush", "rushpack"] }' > workspace.blood
+echo 'Workspace { toolchain: "0.0.25", members: ["engine", "sound", "controller3d", "camera3d", "geometry3d", "material3d", "bloodrush"] }' > workspace.blood
 if [[ $1 == --check ]]; then
-    for package in material3d bloodrush rushpack; do
-        timeout 300 blood check "$package"
-        timeout 300 blood lint "$package"
-        timeout 300 blood test "$package" --engine native
-        timeout 300 blood test "$package" --engine native --release
-        timeout 300 blood test "$package" --engine native --release --guard
+    # Test the shared offline packer outside the game workspace.
+    mkdir viewerpack
+    cp "$here"/../viewerpack/*.blood viewerpack/
+    for package in material3d bloodrush viewerpack; do
+        cd "$work/$package"
+        timeout 300 blood check
+        timeout 300 blood lint
+        timeout 300 blood test --engine native
+        timeout 300 blood test --engine native --release
+        timeout 300 blood test --engine native --release --guard
     done
+    cd "$work"
 fi
 BLOOD_WASM_LD=$(command -v wasm-ld)
 export BLOOD_WASM_LD
 timeout 300 blood build bloodrush --release --target wasm32-unknown-unknown --emit cdylib -o rush.wasm
-timeout 300 blood build rushpack.main --release -o "$work/rushpack-tool"
-timeout 30 "$work/rushpack-tool" "$here" "$work" "$compiler"
+bash "$here/../viewerpack/build.sh" bloodrush "$work"
 if [[ $1 == --web ]]; then
     mkdir -- "$out"
     cp bloodrush.html NOTICES.txt "$out/"

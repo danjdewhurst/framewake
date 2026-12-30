@@ -47,7 +47,7 @@ if [[ $mode == --check ]]; then
 fi
 run blood build deckview --release --emit cdylib --emit-header "$bin/deck.h" -o "$bin/deck.so"
 run blood build deckview --release --emit cdylib --target wasm32-unknown-unknown -o "$bin/deck.wasm"
-python3 -B "$here/../gantryart/pack_viewer.py" deckview "$bin"
+run bash "$here/../viewerpack/build.sh" deckview "$bin"
 run cc -std=c11 -O2 -Wall -Wextra -Werror -I"$bin" "$here/host.c" -L"$bin" \
     -l:deck.so -l:libSDL2-2.0.so.0 -l:libGL.so.1 -Wl,-rpath,'$ORIGIN' -lm -o "$bin/deckview"
 if [[ $mode == build ]]; then

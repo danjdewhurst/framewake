@@ -11,7 +11,7 @@ Blender installation is needed.
 ## Run offline
 
 Build on Linux x86-64 with Blood 0.0.25 and its notices, Clang, a C11
-compiler named `cc`, `wasm-ld`, Python 3.11+, GNU coreutils, SDL2 2.0.5+
+compiler named `cc`, `wasm-ld`, GNU coreutils, SDL2 2.0.5+
 and the OpenGL runtime. The build runs the importer under `~/.cache`.
 Use a new directory in an existing parent. From
 the repository root, run
@@ -50,8 +50,8 @@ The game and its recordings are independent of this viewer.
 ## Check and measure
 
 Both commands also need Node with WebAssembly, Mesa with offscreen SDL2,
-Chrome, `uv` and an offline cache of Python Playwright. No display is
-needed.
+Chrome, Python 3.11 or later, `uv` and an offline cache of Python
+Playwright. No display is needed.
 
 ```sh
 bash experiments/deckview/build.sh --check

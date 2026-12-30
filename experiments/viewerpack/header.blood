@@ -1,0 +1,29 @@
+namespace viewerpack
+
+priv fn shader_header(prefix: str, vert: str, frag: str) -> str {
+    let code = std.bytes.Bytes.new()
+    let opts = std.json.PutStrOptions { escape_non_ascii: true, escape_del: true }
+    code.push_str("static const char *const ${prefix}_vert = ")
+    std.json.push_str_with(mut code, "#version 330 core\n$vert", opts)
+    code.push_str(";\nstatic const char *const ${prefix}_frag = ")
+    std.json.push_str_with(mut code, "#version 330 core\n$frag", opts)
+    code.push_str(";\n")
+    // Only UTF-8 strings and JSON escapes enter this buffer.
+    let .Ok(header) = try code.to_str() else { assert false; return "" }
+    move header
+}
+
+priv fn append_pack(mut header: str, name: str, raw: [u8]) fails { Problem } {
+    if raw.is_empty() || raw.len() % 4 != 0 {
+        fail Problem { message: "Expected complete int32 words in $name pack." }
+    }
+    header.push("static const int32_t ${name}_words[] = {")
+    let at: u64 = 0
+    while at < raw.len() {
+        if at != 0 { header.push(",") }
+        let word = std.bytes.load_u32_le(raw, at).to_i32()
+        std.text.push_i64(mut header, word.to_i64())
+        at += 4
+    }
+    header.push("};\n")
+}
