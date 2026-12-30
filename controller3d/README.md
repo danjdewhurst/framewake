@@ -98,8 +98,52 @@ Both collision masks must accept the other body's layer.
 Commit the actor, translated bodies and input cursor together on success.
 On `.None`, leave all three unchanged. A step can fail if the actor
 starts inside a solid, moving solids crush it or the inputs exceed a
-limit. The limits are 32 bodies, four distinct trigger hits per tick and
-coordinates between −1,800,000,000 and 1,800,000,000 inclusive.
+limit. The flat solver accepts up to 32 bodies. All paths allow four
+distinct trigger hits per actor per tick and coordinates between
+−1,800,000,000 and 1,800,000,000 inclusive.
+
+## Add a large static level
+
+Build a [collision map](map.blood) once from stationary boxes and triggers.
+The map copies their bounds and builds a bounding volume hierarchy. Reserve
+a query per concurrent caller. Each query has room for the entire level
+plus 32 moving boxes, even if the level has many overlapping solids.
+
+```blood
+let .Some(map) = controller3d.CollisionMap.build(level) else { return false }
+let query = map.query()
+let .Some(trace) = map.tick(mut query, rider, rules, input, platforms) else { return false }
+```
+
+The static and moving sets share one ID space. The map rejects zero IDs,
+duplicate IDs, moving geometry and invalid bounds at construction.
+Each tick checks the moving set against all static IDs. The search
+includes fast pushes, platform carry and exact endpoint contacts. Its
+candidate set passes through the same support, jump and sweep logic as
+the flat solver. Dense or badly clustered levels can still visit every
+box. The map does not own the actor, the platforms or their histories.
+
+For level edits, build a replacement map and query outside the tick.
+Check all actors against it before adopting the change. Retain the old
+map for undo. Record the exact collision content with the history.
+
+## Move several characters together
+
+Create a [`Group`](group.blood) with `Group.new()`. Pass one
+`Actor { id, state, rules, input }` per character in increasing collision
+ID order to `group.tick(map, mut query, actors, platforms)`. Use at least
+one actor. Each sees at most 32 other actors and moving boxes combined.
+
+The first character treats the others as stationary. Later characters
+sweep against earlier resolved paths, so a rider with a higher ID can
+inherit its carrier's motion. A character can block an earlier character
+even if it moves away later. The trace describes each decision at that
+character's turn. This is a priority rule for box movement. It does not
+model masses or exchange impulses.
+
+On success, read `group.traces()` in actor order. Publish every
+`trace.next` together and advance the platforms once. On failure,
+leave the simulation unchanged. The group retains its prior traces.
 
 ## Replay a decision
 

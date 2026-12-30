@@ -2,7 +2,7 @@
 
 `stage3d` combines the [controller](../controller3d/README.md) with the
 [scene store](../scene3d/README.md). The caller supplies the starting
-actor, up to 32 boxes and the rules and inputs for each tick. The game
+actor, up to 32 editable boxes and the rules and inputs for each tick. The game
 owns the path of each lift, the meaning of each trigger and when to stop.
 
 From the repository root, run `blood test stage3d --engine native`.
@@ -75,6 +75,22 @@ the same planned moves when drawing or recording an upcoming step.
 Use `at_slot` over `0..CAPACITY` for enumeration. A vacant slot inside
 that range is normal. Keep the handle for edits. Reusing a collision
 ID or slot after removal never revives its old handle.
+
+## Share static geometry across branches
+
+Use [`controller3d.CollisionMap.build`](../controller3d/map.blood) for
+fixed scenery beyond the 32 editable slots. Reserve `let q = map.query()`
+outside the loop. Call `stage.advance_on(map, mut q, rules, input, moves)`
+for each tick. It performs the same transactional edit, movement and
+publication as `advance`. The level can support or crush a rider, block
+a sweep and report triggers. Sharing an ID across the map and stage
+rejects the tick even when the static box is far away.
+
+The map is external to the stage. Placement, lookup, checkpoints and
+`equivalent` cover only the editable state. Keep the map with its
+recording, and check its identity before restoring. Stage insertion
+does not validate against that external level. Validate a trial with
+`advance_on` before accepting either a placement or a replacement map.
 
 ## Reposition a body before an input
 

@@ -1,0 +1,123 @@
+namespace controller3d
+
+// Depth-first layout. A miss jumps past the entire subtree. A leaf owns
+// [first, end) in the permuted static array, a branch owns an empty range.
+@derive(Copy)
+priv struct Node { bounds: Bounds, skip: u64, first: u64, end: u64 }
+
+/// Immutable static geometry shared by actors, checkpoints and branches.
+pub struct CollisionMap {
+    priv bodies: Vec<Body>
+    priv nodes: Vec<Node>
+    priv ids: Set<u32>
+}
+
+/// Copy valid stationary bodies. Rebuild outside the tick for level edits.
+pub fn CollisionMap.build(bodies: [Body]) -> Option<CollisionMap> {
+    let map = CollisionMap {
+        bodies: Vec.with_capacity(bodies.len()), nodes: Vec.new(), ids: Set.new()
+    }
+    for b in bodies {
+        if b.id == 0 || !b.bounds.valid() || b.delta != (V3 {}) ||
+            !map.ids.insert(b.id) { return .None }
+        map.bodies.push(b)
+    }
+    if bodies.len() != 0 { build_node(mut map, 0, bodies.len()) }
+    .Some(move map)
+}
+
+priv fn union(a: Bounds, b: Bounds) -> Bounds {
+    Bounds {
+        lo: V3 { x: std.num.min(a.lo.x, b.lo.x), y: std.num.min(a.lo.y, b.lo.y), z: std.num.min(a.lo.z, b.lo.z) }
+        hi: V3 { x: std.num.max(a.hi.x, b.hi.x), y: std.num.max(a.hi.y, b.hi.y), z: std.num.max(a.hi.z, b.hi.z) }
+    }
+}
+
+priv fn extent(b: Bounds, axis: Axis) -> i64 { b.hi.at(axis) - b.lo.at(axis) }
+priv fn twice_middle(b: Bounds, axis: Axis) -> i64 { b.hi.at(axis) + b.lo.at(axis) }
+
+priv fn build_node(mut map: CollisionMap, first: u64, end: u64) {
+    let bounds = map.bodies[first].bounds
+    for i in (first+1)..end { bounds = union(bounds, map.bodies[i].bounds) }
+    let at = map.nodes.len()
+    let leaf = end-first <= 4
+    map.nodes.push(Node { bounds, skip: at+1, first, end: if leaf { end } else { first } })
+    if leaf { return }
+
+    let axis = Axis.X
+    if extent(bounds, .Y) > extent(bounds, axis) { axis = .Y }
+    if extent(bounds, .Z) > extent(bounds, axis) { axis = .Z }
+    let split = twice_middle(bounds, axis)
+    let mid = first
+    for i in first..end {
+        if twice_middle(map.bodies[i].bounds, axis) < split {
+            let b = map.bodies[i]
+            map.bodies[i] = map.bodies[mid]
+            map.bodies[mid] = b
+            mid += 1
+        }
+    }
+    // Bound recursion even for coincident or badly skewed geometry.
+    if std.num.min(end-mid, mid-first) < (end-first)/4 { mid = first+(end-first)/2 }
+    build_node(mut map, first, mid)
+    build_node(mut map, mid, end)
+    map.nodes[at].skip = map.nodes.len()
+}
+
+/// One reusable buffer per concurrent query. No scratch belongs in a save.
+pub struct Query {
+    priv capacity: u64
+    priv candidates: Vec<Body>
+}
+
+pub fn CollisionMap.query(map: CollisionMap) -> Query {
+    Query { capacity: map.bodies.len(), candidates: Vec.with_capacity(map.bodies.len()+32) }
+}
+
+priv fn magnitude(v: V3) -> i64 {
+    std.num.max(std.i64.abs(v.y.to_i64()),
+        std.num.max(std.i64.abs(v.x.to_i64()), std.i64.abs(v.z.to_i64())))
+}
+
+// Each horizontal velocity approaches its target without overshoot. Gravity
+// can add at most one increment to vertical speed. Round up for signed carry.
+// A push can exceed the request but never the pushing body's axis travel.
+priv fn reach(s: State, rules: Rules, moving: [Body]) -> i64 {
+    let speed = std.num.max(magnitude(s.velocity),
+        std.num.max(rules.speed.to_i64(), rules.jump_speed.to_i64()))
+    let platform = 0i64
+    for b in moving { platform = std.num.max(platform, magnitude(b.delta)) }
+    (speed + rules.gravity.to_i64() + 59)/60 + platform
+}
+
+priv fn near(a: Bounds, b: Bounds, radius: i64) -> bool {
+    for axis in [Axis.X, Axis.Y, Axis.Z] {
+        if a.lo.at(axis) > b.hi.at(axis)+radius || b.lo.at(axis) > a.hi.at(axis)+radius { return false }
+    }
+    true
+}
+
+/// Include up to 32 moving bodies alongside any number of static bodies.
+/// The same ID cannot appear in both sets, even outside the swept area.
+pub fn CollisionMap.tick(map: CollisionMap, mut q: Query, s: State, rules: Rules,
+                         input: Input, moving: [Body]) -> Option<Trace> {
+    if q.capacity < map.bodies.len() || inspect(s.bounds, rules.filter, moving) is .None { return .None }
+    q.candidates.clear()
+    for b in moving {
+        if map.ids.contains(b.id) { return .None }
+        q.candidates.push(b)
+    }
+    let radius = reach(s, rules, moving)
+    let i = 0u64
+    while i < map.nodes.len() {
+        let n = map.nodes[i]
+        if !near(s.bounds, n.bounds, radius) { i = n.skip; continue }
+        for j in n.first..n.end {
+            let b = map.bodies[j]
+            if near(s.bounds, b.bounds, radius) { q.candidates.push(b) }
+        }
+        i += 1
+    }
+    let support = support_in(s.bounds, rules.filter, q.candidates, true)?
+    supported_tick(s, rules, input, q.candidates, support)
+}

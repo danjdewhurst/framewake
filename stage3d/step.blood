@@ -13,6 +13,28 @@ pub struct Move {
 /// subsequent insertions together. Rejected input leaves the stage intact.
 pub fn Stage.advance(mut s: Stage, rules: controller3d.Rules, input: controller3d.Input,
                      moves: [Move]) -> Option<controller3d.Trace> {
+    let bodies = [vacant(); 32]
+    let slots = [0u64; 32]
+    let n = prepare(s, moves, mut bodies, mut slots)?
+    let trace = controller3d.tick(s.state.actor, rules, input, bodies[..n])?
+    publish(mut s, moves, bodies[..n], slots, trace)
+    .Some(move trace)
+}
+
+/// Step the editable stage against a shared, immutable level as well.
+/// Store the level identity alongside checkpoints and restore it with them.
+pub fn Stage.advance_on(mut s: Stage, map: controller3d.CollisionMap, mut query: controller3d.Query,
+                        rules: controller3d.Rules, input: controller3d.Input,
+                        moves: [Move]) -> Option<controller3d.Trace> {
+    let bodies = [vacant(); 32]
+    let slots = [0u64; 32]
+    let n = prepare(s, moves, mut bodies, mut slots)?
+    let trace = map.tick(mut query, s.state.actor, rules, input, bodies[..n])?
+    publish(mut s, moves, bodies[..n], slots, trace)
+    .Some(move trace)
+}
+
+priv fn prepare(s: Stage, moves: [Move], mut bodies: [controller3d.Body], mut slots: [u64]) -> Option<u64> {
     if s.state.tick == std.u64.MAX || moves.len() > s.len() { return .None }
     let override = [0u64; 32]
     for i in 0u64..moves.len() {
@@ -20,8 +42,6 @@ pub fn Stage.advance(mut s: Stage, rules: controller3d.Rules, input: controller3
         if override[slot] != 0 { return .None }
         override[slot] = i+1
     }
-    let bodies = [vacant(); 32]
-    let slots = [0u64; 32]
     let n = 0u64
     for slot in 0u64..CAPACITY {
         if s.world.at_slot(slot) is .Some(h) {
@@ -39,7 +59,12 @@ pub fn Stage.advance(mut s: Stage, rules: controller3d.Rules, input: controller3
             n += 1
         }
     }
-    let trace = controller3d.tick(s.state.actor, rules, input, bodies[..n])?
+    .Some(n)
+}
+
+priv fn publish(mut s: Stage, moves: [Move], bodies: [controller3d.Body],
+                slots: [u64], trace: controller3d.Trace) {
+    let n = bodies.len()
     // Both the edited start and swept end fit. Keep the translations
     // separate because the sum of two legal displacements can exceed i32.
     // The world has no rider links here. The solver handled carry once.
@@ -52,13 +77,12 @@ pub fn Stage.advance(mut s: Stage, rules: controller3d.Rules, input: controller3
     for i in 0u64..n {
         let d = bodies[i].delta
         if (d == controller3d.V3 {}) { continue }
-        let .Some(h) = s.world.at_slot(slots[i]) else { assert false; return .None }
+        let .Some(h) = s.world.at_slot(slots[i]) else { assert false; return }
         let ok = s.world.translate(h, scene3d.Point { x: d.x, y: d.y, z: d.z })
         assert ok
     }
     s.state.actor = trace.next
-    s.state.filter = rules.filter
+    s.state.filter = trace.rules.filter
     s.state.tick += 1
     s.state.ordinal = 0
-    .Some(move trace)
 }
