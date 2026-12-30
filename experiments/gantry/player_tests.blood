@@ -1,0 +1,66 @@
+namespace gantry
+
+test "rejected and cancelled loads and trial rebuilds preserve the live clock and queued input" {
+    let id = create()
+    defer release(id)
+    let clock = [0u64; 4]
+    assert player(id, 3, 3) == 1 && player_step(id, 1) == 1
+    assert due(id, 10, 8, mut clock) == 0 && player(id, 11, 0) == 1
+    let original = [0u8; 29]
+    assert save_tape(id, 0, mut original) == 29
+    assert prepare(id, b"GTRY") == 0
+    assert due(id, 500, 8, mut clock) == 0 && clock == [0u64, 1, 1, 600]
+    let .Some(recipe) = Recipe.held_lift(12, 4) else { assert false }
+    let .Some(bytes) = recipe.encode() else { assert false }
+    assert prepare(id, bytes) == 2 && pump(id, 480) == 482 && cancel(id) == 1
+    assert player_trial(id, 2, false) == 1 && player(id, 1, 0) == 1
+    assert player_trial(id, 2, false) == 1 && player(id, 6, 0) == 1
+    let copy = [0u8; 29]
+    assert save_tape(id, 0, mut copy) == 29 && copy == original
+    assert player(id, 10, 0) == 1 && due(id, 7, 8, mut clock) == 1
+    assert clock == [1u64, 1, 1, 20] && player_step(id, 0) == 1
+    let row = [0i32; 64]
+    let tiles = [0i32; 207]
+    assert view(id, mut row, mut tiles) == 1 && row[0] == 2 && row[31] == 16
+    assert player_trial(id, 2, false) == 1 && player(id, 8, 0) == 1
+    assert due(id, 0, 8, mut clock) == 0 && clock == [0u64; 4]
+    assert view(id, mut row, mut tiles) == 1 && row[26] == 4 && row[27] == 0
+}
+
+test "every scheduled boundary matches direct replay through pauses and bounded catch-up" {
+    let reference = create()
+    defer release(reference)
+    assert command(reference, 5, 4) == 1
+    let clock = [0u64; 4]
+    let row = [0i32; 64]
+    let expected = [0i32; 64]
+    let tiles = [0i32; 207]
+    let layout = [0i32; 207]
+    for interval in [7u64, 17, 33, 301] {
+        let id = create()
+        assert player_trial(id, 2, false) == 1 && player(id, 10, 0) == 1
+        let at = 0u32
+        let elapsed = 0u64
+        while at < 1286 {
+            let ms = if clock[3] >= 1000 { 0u64 } else { interval }
+            elapsed += ms
+            assert elapsed <= 22000
+            let count = due(id, ms, 8, mut clock)
+            assert count >= 0 && count <= 8
+            for i in 0..count {
+                at += 1
+                assert player_step(id, 0) == 1 && command(reference, 1, at) == 1
+                assert view(id, mut row, mut tiles) == 1 && view(reference, mut expected, mut layout) == 1
+                assert row == expected && tiles == layout
+                if at == 1286 { break }
+            }
+            if at < 1286 {
+                assert at.to_u64()*1000+clock[3] == elapsed*60
+                assert player(id, 9, 0) == 1 && due(id, 500, 8, mut clock) == 0
+                assert player(id, 10, 0) == 1
+            }
+        }
+        assert due(id, 0, 8, mut clock) == 0 && clock == [0u64; 4]
+        release(id)
+    }
+}

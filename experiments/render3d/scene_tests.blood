@@ -84,3 +84,12 @@ test "pick visible cargo, reject foreground occluder and out-of-bounds pixels" {
     assert pick(s,1920,1280,false,1320,450)
     assert pick(s,480,640,true,344,292)
 }
+
+test "pause and catch-up retain the active millisecond total" {
+    let state = [0i32; 3]
+    let before = elapsed(10, 5000, true)
+    assert before == 10 && advance(mut state, before) && state[0] == 0
+    assert advance(mut state, elapsed(before, 990, false)) && state == [60, 60, 60]
+    assert !advance(mut state, 999) && state == [60, 60, 60]
+    assert elapsed(10, std.u64.MAX, false) == std.i32.MAX
+}

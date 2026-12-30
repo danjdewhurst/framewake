@@ -130,10 +130,7 @@ static int render(void) {
 }
 
 static int advance(int ms) {
-    int target = deck_ticks(ms);
-    if (target < state[0]) return 0;
-    while (state[0] < target) if (!deck_step(state,3)) return 0;
-    return 1;
+    return deck_advance(state,3,ms);
 }
 
 typedef struct {
@@ -142,11 +139,7 @@ typedef struct {
 } Clock;
 
 static void account(Clock *clock, uint64_t now) {
-    if (!clock->paused) {
-        uint64_t delta = now - clock->last;
-        uint64_t left = INT32_MAX - clock->elapsed;
-        clock->elapsed += delta < left ? delta : left;
-    }
+    clock->elapsed = deck_elapsed((int)clock->elapsed,now-clock->last,clock->paused);
     clock->last = now;
 }
 

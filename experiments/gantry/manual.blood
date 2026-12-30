@@ -20,6 +20,7 @@ fn Desk.branch_scene(mut d: Desk) -> bool {
     let .Some(branch) = d.scenes[0].branch(mut d.ids) else { return false }
     let at = branch.run.end()
     d.scenes.push(move branch)
+    d.replaced(true)
     d.trial = true
     d.manual = true
     d.compare_live(at, d.scenes[0].run.end(), true)

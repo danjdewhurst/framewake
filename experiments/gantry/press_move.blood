@@ -26,7 +26,7 @@ priv fn neighbors(bits: [u8], end: u64, at: u64) -> u32 {
     mask
 }
 
-priv fn Desk.targets(d: Desk, at: u64) -> u32 {
+fn Desk.targets(d: Desk, at: u64) -> u32 {
     if d.manual || d.shift is .Some(_) || d.pending is .Some(_) || d.comparing() { return 0 }
     if d.scenes.len() == 0 { return neighbors(d.active.history.inputs(), d.active.end(), at) }
     let index = d.scenes.len()-1
@@ -50,6 +50,10 @@ pub fn move_jump(id: u64, at: u32, direction: u32) -> i32 {
     if direction != 1 && direction != 2 { return 0 }
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
+    d.move_jump(at, direction)
+}
+
+fn Desk.move_jump(mut d: Desk, at: u32, direction: u32) -> i32 {
     if at.to_u64() != d.boundary() || d.targets(at.to_u64()) & direction == 0 { return 0 }
     let source = at-1
     let target = if direction == 1 { at-2 } else { at }

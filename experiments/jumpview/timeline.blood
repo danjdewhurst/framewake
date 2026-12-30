@@ -1,0 +1,56 @@
+namespace jumpview
+
+// The two clips can end on different boundaries. Keep the longer tail
+// visible and preserve sub-tick time across a pause, but never a seek.
+// Row: boundary, running, fractional units, wait in milliseconds.
+@export("jump_timeline")
+pub fn timeline(mut row: [i32], end: i32, action: u32, target: i32, ms: u64) -> bool {
+    if row.len() != 4 || end < 0 || end > 180 { return false }
+    // A replacement can pause after releasing the old textures, before
+    // the new pair has an end. Keep the cursor until publication.
+    if action == 3 { row[1] = 0; return true }
+    if action == 1 {
+        row[0] = std.num.max(0, std.num.min(target, end))
+        row[1] = 0
+        row[2] = 0
+    } else {
+        if row[0] < 0 || row[0] > end || row[2] < 0 || row[2] >= 1000 ||
+           (row[1] != 0 && row[1] != 1) { return false }
+        if action == 2 {
+            if row[0] == end { row[0] = 0; row[2] = 0 }
+            row[1] = 1-row[1]
+        } else if action == 0 {
+            if row[1] == 1 {
+                let units = gantry.playback_units(ms, row[2].to_u64())
+                row[0] += (units/1000).to_i32()
+                row[2] = (units%1000).to_i32()
+                if row[0] >= end { row[0] = end; row[1] = 0; row[2] = 0 }
+            }
+        } else { return false }
+    }
+    row[3] = (1000-row[2]+59)/60
+    true
+}
+
+// Prefer the first blocking contact, then the detailed difference groups.
+@export("jump_first")
+pub fn first_marker(row: [i32]) -> i32 {
+    if row.len() != 40 { return -1 }
+    if row[8] >= 0 { return row[8] }
+    for i in 4u64..8 { if row[i] >= 0 { return row[i] } }
+    -1
+}
+
+test "pause retains a partial jump frame and stalled playback stops on the longer tail" {
+    let row = [0i32; 4]
+    assert timeline(mut row, 180, 2, 0, 0)
+    assert timeline(mut row, 180, 0, 0, 10) && row[3] == 7
+    assert timeline(mut row, 180, 3, 0, 0)
+    assert timeline(mut row, 180, 0, 0, 3000) && row[0] == 0
+    assert timeline(mut row, 180, 2, 0, 0)
+    assert timeline(mut row, 180, 0, 0, 7) && row[0] == 1 && row[2] == 20
+    assert timeline(mut row, 180, 0, 0, std.u64.MAX) && row[0] == 180 && row[1] == 0
+    assert timeline(mut row, 0, 3, 0, 0) && row[0] == 180
+    assert timeline(mut row, 99, 1, 180, 0) && row[0] == 99
+    assert timeline(mut row, 99, 2, 0, 0) && row[0] == 0
+}
