@@ -1,0 +1,99 @@
+namespace lookout
+
+// Selection is private to this viewer. Only authored addresses leave it.
+priv struct Viewer {
+    stage: diorama.Stage
+    freight: Option<gantry.Run> = .None
+    foundry: Option<bloodrush.Session> = .None
+    tick: i32 = -1
+    state: [i32;64] = [0i32;64]
+}
+
+priv fn prepare(source: i32) -> Option<Viewer> {
+    if source == 0 {
+        let stage = diorama.Stage.empty(1)?
+        return .Some(Viewer { stage: move stage })
+    }
+    if source == 1 {
+        let run = gantry.Run.example(4)?
+        if run.end() != last(1).to_u64() || !run.seek(0) { return .None }
+        let stage = freightview.open(run,1)?
+        return .Some(Viewer { stage: move stage, freight: .Some(move run) })
+    }
+    if source == 2 {
+        let run = bloodrush.Session.idle()?
+        let stage = foundryview.open(1)?
+        return .Some(Viewer { stage: move stage, foundry: .Some(move run) })
+    }
+    .None
+}
+
+@export("look_open")
+pub fn open(source: i32) -> u64 {
+    let d = prepare(source) ?? return 0
+    if !d.seek(0) { return 0 }
+    std.hot.box_new(move d)
+}
+
+@export("look_drop")
+pub fn close(id: u64) {
+    std.hot.box_drop<Viewer>(id)
+}
+
+@export("look_end")
+pub fn end(source: i32) -> i32 { last(source) }
+
+priv fn last(source: i32) -> i32 {
+    match source { 1 => 1286, 2 => 409, _ => 0 }
+}
+
+priv fn Viewer.seek(mut d: Viewer, tick: i32) -> bool {
+    if tick < 0 { return false }
+    if d.tick == tick { return true }
+    if d.freight.take() is .Some(run) {
+        let ok = run.seek(tick.to_u64()) && freightview.present(mut d.stage,run,mut d.state)
+        d.freight = .Some(move run)
+        if !ok { return false }
+    } else if d.foundry is .Some(run) {
+        if !foundryview.present(mut d.stage,run,tick.to_u64(),mut d.state[..30]) { return false }
+    } else if tick != 0 { return false }
+    d.tick = tick
+    true
+}
+
+@export("look_seek")
+pub fn seek(id: u64, tick: i32) -> bool {
+    let d = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move d)
+    d.seek(tick)
+}
+
+@export("look_pick")
+pub fn pick(id: u64, aspect: f64, parallel: bool, yaw: f64, x: f64, y: f64) -> i32 {
+    let d = std.hot.try_box_take<Viewer>(id) ?? return -1
+    defer std.hot.box_put(id,move d)
+    d.stage.pick(aspect,parallel,yaw,x,y)
+}
+
+@export("look_frame")
+pub fn frame(id: u64, aspect: f64, parallel: bool, yaw: f64, mut out: [f32]) -> i32 {
+    let d = std.hot.try_box_take<Viewer>(id) ?? return -1
+    defer std.hot.box_put(id,move d)
+    d.stage.frame(aspect,parallel,yaw,mut out)
+}
+
+@export("look_state")
+pub fn state(id: u64, mut out: [i32]) -> bool {
+    let d = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move d)
+    if out.len() != 64 { return false }
+    for i in 0u64..64 { out[i] = d.state[i] }
+    true
+}
+
+@export("look_clear")
+pub fn clear(id: u64) {
+    let d = std.hot.try_box_take<Viewer>(id) ?? return
+    d.stage.clear()
+    std.hot.box_put(id,move d)
+}

@@ -1,0 +1,6 @@
+namespace camera3d
+
+/// Vertical focal scale for a perspective view, or inverse vertical
+/// half-span for a parallel view. Pass the same values to the shader.
+pub fn Camera.scale(c: Camera) -> f64 { c.lens.scale }
+pub fn Camera.aspect(c: Camera) -> f64 { c.lens.aspect }

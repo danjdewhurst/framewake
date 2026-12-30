@@ -1,0 +1,22 @@
+namespace freightview
+
+test "a live Gantry run can present, pick and rewind without an observer host" {
+    let .Some(run) = gantry.Run.new(4) else { assert false }
+    let .Some(stage) = open(run,7) else { assert false }
+    let state = [0i32;64]
+    let out = Vec.filled(32+10*8192,0.0f32)
+    assert present(mut stage,run,mut state) && state[0] == 0
+    let count = stage.frame(1.5,false,0.96,mut out)
+    assert count > 0
+    let first = out.clone()
+    assert run.record(1) && present(mut stage,run,mut state) && state[0] == 1
+    for parallel in [false,true] {
+        let id = stage.pick(0.1,parallel,0.96,0.0,0.0)
+        assert id >= 2 && id <= 16
+        assert stage.frame(0.1,parallel,0.96,mut out) > 0 && out[23] == 1.0
+    }
+    assert run.seek(0) && present(mut stage,run,mut state)
+    stage.clear()
+    assert stage.frame(1.5,false,0.96,mut out) == count && out == first
+    assert run.end() == 1 && run.control(0) == .Some(1)
+}

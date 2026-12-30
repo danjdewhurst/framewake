@@ -1,0 +1,5 @@
+Package {
+    name: "diorama"
+    deps: [Dep { name: "camera3d" }, Dep { name: "scene3d" }, Dep { name: "renderer3d" }, Dep { name: "geometry3d" }]
+    caps: []
+}

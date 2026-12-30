@@ -21,22 +21,23 @@ pub fn smoke() -> bool {
     let copy = branch.resolve(id) ?? return false
     if branch.inspect(w,h) != .SameBirth(copy) || branch.body(h) is .Some(_) { return false }
 
-    let root = NodeId { value: 2 }
-    let child = NodeId { value: 1 }
-    let f = Forest.new(2)
-    if !f.add(w, Visual { id: root, attachment: .Some(h) }) { return false }
+    let f = Forest.create(1,2)
+    let root = f.instantiate(w,Placement { first: 1, attachment: .Some(h) },[
+        Part {}, Part { parent: 1, mesh: .Some(3) }
+    ]) ?? return false
+    let child = f.resolve(2) ?? return false
+    if child.address() != 2 || f.subject(w,child) != .Some(id) { return false }
     let local = Affine.yaw(std.f64.PI/4.0)
     local.y.y = -2.0
-    if !f.add(w, Visual { id: child, parent: root, local: move local, mesh: .Some(3) }) { return false }
-    if f.sync(w,false) != 2 || f.at(0) != .Some(root) || f.len() != 2 { return false }
-    if !w.translate(p, Point { z: -36000 }) || f.sync(w,false) != 2 { return false }
-    let pose = f.matrix(child) ?? return false
+    if !f.transform(w,child,move local) || f.sync(w,false) != 2 || f.len() != 2 { return false }
+    if !w.translate(p,Point { z: -36000 }) || f.sync(w,false) != 2 { return false }
+    let pose = f.pose(child) ?? return false
     if !pose.mirrored() || pose.t.z != -1.0 || pose.t.y != 1.0 { return false }
-    if !f.show(root,false) || f.sync(w,false) != 2 || f.visible(child) { return false }
-    if !f.reparent(w,child,NodeId { value: 0 },.World) || !f.remove(root) { return false }
-    if f.sync(w,false) != 1 || !f.visible(child) { return false }
-    let view = f.visual(child) ?? return false
-    if view.mesh != .Some(3) || view.local.t.z != -1.0 { return false }
+    if !f.display(root,false) || f.sync(w,false) != 2 || f.shown(child) { return false }
+    if !f.adopt(w,child,.None,.World) || !f.release(root) || f.release(root) { return false }
+    if f.sync(w,false) != 1 || !f.ready() || !f.shown(child) { return false }
+    let view = f.draw_at(0) ?? return false
+    if view.mesh != 3 || view.instance != child || view.transform.t.z != -1.0 { return false }
     let birth = w.birth(h) ?? return false
     if !before.restore(mut branch, 4) || branch.body(copy) is .Some(_) { return false }
     let replayed = branch.replay_spawn(rider, birth) ?? return false

@@ -3,21 +3,21 @@ namespace scene3d
 @derive(Copy)
 pub struct Vector { pub x: f64 = 0.0, pub y: f64 = 0.0, pub z: f64 = 0.0 }
 
-fn Vector.plus(a: Vector, b: Vector) -> Vector {
+pub fn Vector.plus(a: Vector, b: Vector) -> Vector {
     Vector { x: a.x+b.x, y: a.y+b.y, z: a.z+b.z }
 }
 
-fn Vector.times(a: Vector, k: f64) -> Vector {
+priv fn Vector.times(a: Vector, k: f64) -> Vector {
     Vector { x: a.x*k, y: a.y*k, z: a.z*k }
 }
 
-fn Vector.cross(a: Vector, b: Vector) -> Vector {
+priv fn Vector.cross(a: Vector, b: Vector) -> Vector {
     Vector { x: a.y*b.z-a.z*b.y, y: a.z*b.x-a.x*b.z, z: a.x*b.y-a.y*b.x }
 }
 
-fn Vector.dot(a: Vector, b: Vector) -> f64 { a.x*b.x + a.y*b.y + a.z*b.z }
+pub fn Vector.dot(a: Vector, b: Vector) -> f64 { a.x*b.x + a.y*b.y + a.z*b.z }
 
-fn Vector.finite(a: Vector) -> bool { a.x.is_finite() && a.y.is_finite() && a.z.is_finite() }
+priv fn Vector.finite(a: Vector) -> bool { a.x.is_finite() && a.y.is_finite() && a.z.is_finite() }
 
 // Three basis columns and a translation in metres. Never decompose a product.
 pub struct Affine {
@@ -32,7 +32,7 @@ pub fn Affine.yaw(angle: f64) -> Affine {
     Affine { x: Vector { x: c, z: -s }, z: Vector { x: s, z: c } }
 }
 
-fn Affine.finite(a: Affine) -> bool {
+pub fn Affine.finite(a: Affine) -> bool {
     a.x.finite() && a.y.finite() && a.z.finite() && a.t.finite()
 }
 
@@ -49,7 +49,7 @@ pub fn Affine.compose(a: Affine, b: Affine) -> Affine {
 
 // Dividing each column by its own positive maximum preserves the sign.
 // A reciprocal multiply can overflow even when the result is bounded.
-fn Vector.scaled_column(a: Vector) -> Vector {
+priv fn Vector.scaled_column(a: Vector) -> Vector {
     let m = a.x.abs()
     if a.y.abs() > m { m = a.y.abs() }
     if a.z.abs() > m { m = a.z.abs() }
@@ -57,7 +57,7 @@ fn Vector.scaled_column(a: Vector) -> Vector {
     Vector { x: a.x/m, y: a.y/m, z: a.z/m }
 }
 
-fn Affine.orientation(a: Affine) -> i32 {
+priv fn Affine.orientation(a: Affine) -> i32 {
     let d = a.x.scaled_column().dot(a.y.scaled_column().cross(a.z.scaled_column()))
     if d < -1e-12 { return -1 }
     if d > 1e-12 { return 1 }
@@ -66,7 +66,15 @@ fn Affine.orientation(a: Affine) -> i32 {
 
 pub fn Affine.mirrored(a: Affine) -> bool { a.orientation() < 0 }
 
-fn Affine.inverse(a: Affine) -> Option<Affine> {
+pub fn Affine.inverse(a: Affine) -> Option<Affine> {
+    // Following a moving platform usually changes only the translation.
+    // Exact identity columns already establish orientation and conditioning.
+    if a.x.x == 1.0 && a.y.y == 1.0 && a.z.z == 1.0 &&
+       a.x.y == 0.0 && a.x.z == 0.0 && a.y.x == 0.0 &&
+       a.y.z == 0.0 && a.z.x == 0.0 && a.z.y == 0.0 {
+        if !a.t.finite() { return .None }
+        return .Some(Affine { t: a.t.times(-1.0) })
+    }
     // Large dependent columns can leave a nonzero rounding residual in
     // the raw determinant. A collapsed child cannot expose a bad inverse.
     if a.orientation() == 0 { return .None }
@@ -85,16 +93,31 @@ fn Affine.inverse(a: Affine) -> Option<Affine> {
     .Some(move inv)
 }
 
-fn Point.metres(p: Point) -> Vector {
+pub fn Point.metres(p: Point) -> Vector {
     let scale = UNITS_PER_METRE.to_f64()
     Vector { x: p.x.to_f64()/scale, y: p.y.to_f64()/scale, z: p.z.to_f64()/scale }
 }
 
 // Finite inversion alone cannot detect cancellation against a distant parent.
-fn Vector.close(a: Vector, b: Vector) -> bool {
+priv fn Vector.close(a: Vector, b: Vector) -> bool {
     (a.x-b.x).abs() <= 1e-9 && (a.y-b.y).abs() <= 1e-9 && (a.z-b.z).abs() <= 1e-9
 }
 
-fn Affine.close(a: Affine, b: Affine) -> bool {
+pub fn Affine.close(a: Affine, b: Affine) -> bool {
     a.x.close(b.x) && a.y.close(b.y) && a.z.close(b.z) && a.t.close(b.t)
+}
+
+// Reserve headroom in the device's f32 stream. With each basis component
+// and local vertex coordinate bounded by 1e18, three products plus the
+// difference between two 1e38 origins stay below the f32 limit.
+pub const BASIS_LIMIT: f64 = 1e18
+pub const ORIGIN_LIMIT: f64 = 1e38
+
+priv fn Vector.within(v: Vector, limit: f64) -> bool {
+    v.x.abs() <= limit && v.y.abs() <= limit && v.z.abs() <= limit
+}
+
+priv fn drawable(a: Affine) -> bool {
+    a.t.within(ORIGIN_LIMIT) && a.x.within(BASIS_LIMIT) && a.y.within(BASIS_LIMIT) &&
+    a.z.within(BASIS_LIMIT) && a.inverse().is_some()
 }

@@ -1,0 +1,6 @@
+Package {
+    name: "renderer3d"
+    version: "0.1.0"
+    deps: [Dep { name: "scene3d" }, Dep { name: "camera3d" }, Dep { name: "geometry3d" }]
+    caps: []
+}

@@ -1,0 +1,166 @@
+namespace renderer3d
+
+priv fn v(x: f64,y: f64,z: f64) -> camera3d.Vec3 { camera3d.vec(x,y,z) }
+
+priv fn vertex(y: f64,z: f64) -> geometry3d.Vertex {
+    geometry3d.Vertex { position: v(0.0,y,z), normal: v(-1.0,0.0,0.0) }
+}
+
+priv fn view(parallel: bool) -> Option<camera3d.Camera> {
+    let target = v(0.0,0.0,0.0)
+    let orbit = camera3d.Orbit { yaw: 0.0, pitch: 0.0, distance: 6.0 }
+    if parallel {
+        return camera3d.orthographic(target,orbit,camera3d.Orthographic {
+            aspect: 2.0, half_height: 3.0, near: 0.5, far: 16.0
+        })
+    }
+    camera3d.orbit(target,orbit,camera3d.Perspective { aspect: 2.0, scale: 2.0, near: 0.5, far: 16.0 })
+}
+
+priv fn offset(x: f64,z: f64) -> scene3d.Affine {
+    scene3d.Affine { t: scene3d.Vector {x,z} }
+}
+
+test "perspective and parallel picking follow edited mesh instances without dropping the last good pose" {
+    let w = scene3d.World.new(1,0)
+    let f = scene3d.Forest.create(2,3)
+    let parts = [scene3d.Part {},scene3d.Part { parent: 1, mesh: .Some(0) }]
+    let .Some(root) = f.instantiate(w,scene3d.Placement {first: 1},parts) else { assert false }
+    let .Some(child) = f.resolve(2) else { assert false }
+    let .Some(parent) = f.instantiate(w,scene3d.Placement {first: 3},[scene3d.Part {local: offset(0.0,3.0)}]) else { assert false }
+    let .Some(mesh) = geometry3d.Mesh.new(1,4,6) else { assert false }
+    let vertices = [vertex(-1.0,-1.0),vertex(-1.0,1.0),vertex(1.0,1.0),vertex(1.0,-1.0)]
+    let .Some(key) = mesh.publish(vertices,[0u32,1,2,0,2,3]) else { assert false }
+    let models = [Model { slot: 0, key, tint: 0xff4000, surface: 3 }]
+    let meshes = [move mesh]
+    let out = [7.0f32;92]
+    for parallel in [false,true] {
+        let .Some(camera) = view(parallel) else { assert false }
+        assert render(f,camera,meshes,models,mut out) is .None
+        assert pick(f,camera,meshes,models,0.0,0.0) is .None
+        f.sync(w,false)
+        assert render(f,camera,meshes,models,mut out[..91]) is .None
+        assert render(f,camera,meshes,models,mut out) == .Some(6)
+        assert out[32] == 6.0 && out[33] == -1.0 && out[34] == -1.0
+        assert out[38] == 1.0 && out[40] == 0.0 && out[41] == 3.0
+        let .Some(selection) = pick(f,camera,meshes,models,0.0,0.0) else { assert false }
+        assert selection.hit is .Some(h) && h.instance == child && h.triangle == 0 && (h.distance-5.5).abs() < 1e-9
+        assert f.adopt(w,child,.Some(parent),.Local) && f.sync(w,false) == 1
+        assert !f.adopt(w,parent,.Some(child),.World)
+        assert !f.transform(w,parent,offset(std.f64.INFINITY,0.0))
+        assert !meshes[0].update(key,4,[vertex(1.0,1.0)])
+        assert pick(f,camera,meshes,models,0.0,0.0) is .Some(miss) && miss.hit is .None
+        let .Some(shifted) = pick(f,camera,meshes,models,0.5,0.0) else { assert false }
+        assert shifted.hit is .Some(hit) && hit.instance == child && (hit.position.z-3.0).abs() < 1e-8
+        assert f.adopt(w,child,.Some(root),.World) && f.sync(w,false) == 1
+        assert render(f,camera,meshes,models,mut out) == .Some(6) && out[34] == 2.0
+        assert f.transform(w,child,offset(0.0,0.0))
+    }
+    f.sync(w,false)
+    let .Some(camera) = view(true) else { assert false }
+    let changed = [vertex(-1.0,-5.0),vertex(-1.0,-3.0),vertex(1.0,-3.0),vertex(1.0,-5.0)]
+    assert meshes[0].update(key,0,changed)
+    assert render(f,camera,meshes,models,mut out) == .Some(6) && out[34] == -5.0
+    assert pick(f,camera,meshes,models,0.0,0.0) is .Some(gone) && gone.hit is .None
+    assert pick(f,camera,meshes,models,-0.66,0.0) is .Some(arrived) && arrived.hit.is_some()
+    assert meshes[0].dispose(key)
+    assert meshes[0].publish(vertices,[0u32,2,3]) is .Some(_)
+    assert render(f,camera,meshes,models,mut out) is .None
+    assert pick(f,camera,meshes,models,0.0,0.0) is .None
+}
+
+test "clear an empty scene and apply clipping, normal transforms and stable overlapping picks" {
+    let w = scene3d.World.new(1,0)
+    let f = scene3d.Forest.create(1,4)
+    let .Some(camera) = view(false) else { assert false }
+    let .Some(mesh) = geometry3d.Mesh.new(9,3,0) else { assert false }
+    let .Some(key) = mesh.publish([vertex(-1.0,-1.0),vertex(0.0,1.0),vertex(1.0,-1.0)],[]) else { assert false }
+    let models = [Model {slot: 0,key}]
+    let meshes = [move mesh]
+    let out = [0.0f32;152]
+    f.sync(w,false)
+    assert render(f,camera,meshes,models,mut out[..32]) == .Some(0)
+    assert pick(f,camera,meshes,models,0.0,0.0) is .Some(clear) && clear.hit is .None
+    for id in [4u32,3,1,2] {
+        let x = if id == 1 { -5.6 } else if id == 2 { 10.1 } else { 0.0 }
+        let parts = [scene3d.Part {mesh: .Some(0),local: offset(x,0.0)}]
+        assert f.instantiate(w,scene3d.Placement {first: id},parts) is .Some(_)
+    }
+    assert f.sync(w,false) == 4
+    let .Some(hit) = pick(f,camera,meshes,models,0.0,0.0) else { assert false }
+    assert hit.hit is .Some(result) && result.instance.address() == 3
+    let .Some(h) = f.resolve(3) else { assert false }
+    let pose = scene3d.Affine { x: scene3d.Vector {x: -2.0}, y: scene3d.Vector {x: 1.0,y: 1.0} }
+    assert f.transform(w,h,move pose) && f.sync(w,false) == 1
+    assert render(f,camera,meshes,models,mut out) == .Some(12)
+    // Mirroring reverses the last two corners. Shear tilts the normal.
+    assert out[103] == 1.0 && out[104] == -1.0
+    assert (out[95]-0.70710677).abs() < 1e-6 && (out[96]+0.70710677).abs() < 1e-6
+    assert pick(f,camera,meshes,models,1.01,0.0) is .None
+    assert render(f,camera,meshes,[],mut out) is .None
+}
+
+test "reparenting coincident surfaces preserves the first opaque draw and the picked identity" {
+    let w = scene3d.World.new(1,0)
+    let f = scene3d.Forest.create(1,2)
+    let .Some(mesh) = geometry3d.Mesh.new(9,3,0) else { assert false }
+    let .Some(key) = mesh.publish([vertex(-1.0,-1.0),vertex(0.0,1.0),vertex(1.0,-1.0)],[]) else { assert false }
+    let models = [Model {slot: 0,key,tint: 0xff0000},Model {slot: 0,key,tint: 0x0000ff}]
+    let meshes = [move mesh]
+    let .Some(blue) = f.instantiate(w,scene3d.Placement {first: 2},[scene3d.Part {mesh: .Some(1)}]) else { assert false }
+    let .Some(red) = f.instantiate(w,scene3d.Placement {first: 1},[scene3d.Part {mesh: .Some(0)}]) else { assert false }
+    let out = [0.0f32;92]
+    for parent in [Option<scene3d.Instance>.None,.Some(blue),.None] {
+        assert f.adopt(w,red,parent,.World)
+        f.sync(w,false)
+        for parallel in [false,true] {
+            let .Some(c) = view(parallel) else { assert false }
+            assert render(f,c,meshes,models,mut out) == .Some(6)
+            assert out[38] == 1.0 && out[40] == 0.0
+            assert out[68] == 0.0 && out[70] == 1.0
+            let .Some(p) = pick(f,c,meshes,models,0.0,0.0) else { assert false }
+            assert p.hit is .Some(h) && h.instance == red
+        }
+    }
+}
+
+test "a finite translation outside the device format preserves the previous frame and pick" {
+    let w = scene3d.World.new(1,0)
+    let f = scene3d.Forest.create(1,2)
+    let .Some(mesh) = geometry3d.Mesh.new(9,3,0) else { assert false }
+    let .Some(key) = mesh.publish([vertex(-1.0,-1.0),vertex(0.0,1.0),vertex(1.0,-1.0)],[]) else { assert false }
+    let models = [Model {slot: 0,key}]
+    let meshes = [move mesh]
+    let .Some(h) = f.instantiate(w,scene3d.Placement {first: 1},[scene3d.Part {mesh: .Some(0)}]) else { assert false }
+    let .Some(c) = view(false) else { assert false }
+    let out = [0.0f32;62]
+    f.sync(w,false)
+    assert render(f,c,meshes,models,mut out) == .Some(3)
+    let previous = out
+    assert !f.transform(w,h,offset(1e40,0.0))
+    assert f.sync(w,false) == 0 && render(f,c,meshes,models,mut out) == .Some(3)
+    assert previous == out
+    let .Some(p) = pick(f,c,meshes,models,0.0,0.0) else { assert false }
+    assert p.hit is .Some(hit) && hit.instance == h
+}
+
+test "the renderer enforces the local mesh envelope after a dynamic update" {
+    let w = scene3d.World.new(1,0)
+    let f = scene3d.Forest.create(1,1)
+    let .Some(mesh) = geometry3d.Mesh.new(13,3,0) else { assert false }
+    let .Some(key) = mesh.publish([vertex(-1.0,-1.0),vertex(0.0,1.0),vertex(1.0,-1.0)],[]) else { assert false }
+    let models = [Model {slot: 0,key}]
+    let meshes = [move mesh]
+    assert f.instantiate(w,scene3d.Placement {first: 1},[scene3d.Part {mesh: .Some(0)}]) is .Some(_)
+    let .Some(c) = view(false) else { assert false }
+    let out = [0.0f32;62]
+    f.sync(w,false)
+    for sign in [-1.0f64,1.0] {
+        assert meshes[0].update(key,1,[vertex(0.0,sign*1e20)])
+        assert render(f,c,meshes,models,mut out) is .None
+        assert pick(f,c,meshes,models,0.0,0.0) is .None
+        assert meshes[0].update(key,1,[vertex(0.0,1.0)])
+        assert render(f,c,meshes,models,mut out) == .Some(3)
+        assert pick(f,c,meshes,models,0.0,0.0) is .Some(r) && r.hit.is_some()
+    }
+}

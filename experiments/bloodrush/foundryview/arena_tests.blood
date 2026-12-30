@@ -1,0 +1,55 @@
+namespace foundryview
+
+test "the arena draws and picks from a live session while retaining both recorded branches" {
+    let .Some(run) = bloodrush.Session.new() else { assert false }
+    let .Some(stage) = open(8) else { assert false }
+    let state = [0i32;30]
+    let out = Vec.filled(32+10*8192,0.0f32)
+    assert run.append(bloodrush.Command {})
+    assert present(mut stage,run,1,mut state) && state[0] == 1
+    assert stage.frame(1.5,false,0.96,mut out) > 0
+    let first = out.clone()
+    assert !present(mut stage,run,2,mut state)
+    assert stage.frame(1.5,false,0.96,mut out) > 0 && out == first
+    assert run.branch(0) && run.append(bloodrush.Command { buttons: 32, weapon: 2 })
+    assert present(mut stage,run,1,mut state) && state[0] == 1
+    assert state[22] == 1 && state[23] == 1 && state[24] == 1
+    assert state[16] == 0 && !stage.shown(BOT)
+    assert stage.frame(1.5,false,0.96,mut out) > 0 && out[31] == 0.0
+    assert present(mut stage,run,0,mut state) && state[16] > 0 && stage.shown(BOT)
+    assert stage.frame(1.5,false,0.96,mut out) > 0 && out[31] == 1.0
+    for parallel in [false,true] {
+        let id = stage.pick(0.1,parallel,0.96,0.0,0.0)
+        assert id >= 2 && id <= 16
+        assert stage.frame(0.1,parallel,0.96,mut out) > 0 && out[23] == 1.0
+    }
+}
+
+priv fn clip(frame: [f32], p: camera3d.Vec3, i: u64) -> f64 {
+    frame[12+i].to_f64()+frame[i].to_f64()*(p.x-frame[16].to_f64())+
+        frame[4+i].to_f64()*(p.y-frame[17].to_f64())+frame[8+i].to_f64()*(p.z-frame[18].to_f64())
+}
+
+test "a pick belongs to the drone that was alive at that boundary" {
+    let .Some(run) = bloodrush.Session.new() else { assert false }
+    let .Some(stage) = open(11) else { assert false }
+    let state = [0i32;30]
+    let out = Vec.filled(32+10*8192,0.0f32)
+    assert run.append(bloodrush.Command { buttons: 32, weapon: 2 })
+    for _ in 1..85 { assert run.append(bloodrush.Command {}) }
+    for born in [0u64,85] {
+        assert present(mut stage,run,born,mut state) && state[16] > 0
+        assert state[3] == (if born == 0 { 0 } else { 1 })
+        assert stage.frame(1.5,false,0.96,mut out) > 0
+        let p = diorama.point(state,17)
+        let depth = clip(out,p,3)
+        let pick = stage.pick(1.5,false,0.96,clip(out,p,0)/depth,clip(out,p,1)/depth)
+        assert pick > BOT.to_i32() && pick < BOT.to_i32()+9
+        for at in [born,85-born,1,born] {
+            assert present(mut stage,run,at,mut state)
+            assert stage.frame(1.5,false,0.96,mut out) > 0
+            assert out[23] == (if at == born { 1.0f32 } else { 0.0f32 })
+            assert out[31] == (if at == 1 { 0.0f32 } else { 1.0f32 })
+        }
+    }
+}

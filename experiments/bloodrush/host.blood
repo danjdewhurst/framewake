@@ -208,7 +208,26 @@ pub fn read(id: u64, mut out: [i32]) -> bool {
     if out.len() != FIELDS { return false }
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
     defer std.hot.box_put(id, move d)
-    let g = d.shown()
+    d.game.write_view(d.shown(),d.preview.is_some(),mut out)
+}
+
+/// Record a stationary player until the first defeat, using the live rules.
+pub fn Session.idle() -> Option<Session> {
+    let s = Session.new()?
+    while !s.original.state.finished() {
+        if !s.append(Command {}) { return .None }
+    }
+    .Some(move s)
+}
+
+/// Reconstruct the same view as a scrub in the web player.
+pub fn Session.snapshot(s: Session, tick: u64, mut out: [i32]) -> bool {
+    if out.len() != FIELDS { return false }
+    let g = s.active().at(tick) ?? return false
+    s.write_view(g,true,mut out)
+}
+
+priv fn Session.write_view(s: Session, g: World, previewing: bool, mut out: [i32]) -> bool {
     out[0] = g.tick.to_i32()
     out[1] = g.hp
     out[2] = g.score
@@ -231,13 +250,13 @@ pub fn read(id: u64, mut out: [i32]) -> bool {
     out[19] = g.bot.pos.z
     out[20] = if g.bot.hp > 0 && g.bot.next < g.tick+42 { (g.bot.next-g.tick).to_i32()+1 } else { 0 }
     out[21] = g.cues
-    out[22] = if d.game.branched { 1 } else { 0 }
-    out[23] = d.game.original.end().to_i32()
-    out[24] = d.game.active().end().to_i32()
-    out[25] = if d.preview.is_some() { 1 } else { 0 }
+    out[22] = if s.branched { 1 } else { 0 }
+    out[23] = s.original.end().to_i32()
+    out[24] = s.active().end().to_i32()
+    out[25] = if previewing { 1 } else { 0 }
     out[26] = if g.finished() { 1 } else { 0 }
     out[27] = LIMIT.to_i32()
-    out[28] = d.game.original.state.hp
+    out[28] = s.original.state.hp
     out[29] = g.recovery
     true
 }

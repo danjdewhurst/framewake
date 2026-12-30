@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Lookout · Framewake</title>
+<style>@@CSS@@</style>
+<body>
+<header>
+  <div class="brand">
+    <svg width="30" height="32" viewBox="0 0 30 32" fill="currentColor" aria-hidden="true">
+      <path d="M15 1 29 9l-14 8L1 9zm0 19 14-8v6l-14 8L1 18v-6zM1 21l11 6.3v3.5L1 24.5z"/>
+    </svg>
+    <span>Framewake</span><b>/</b> Lookout
+  </div>
+  <label class="project"><span>Scene</span>
+    <select id="game" aria-label="Scene">
+      <option value="1">Gantry</option>
+      <option value="2">Blood Rush</option>
+      <option value="0">Empty scene</option>
+    </select>
+  </label>
+</header>
+<main>
+  <canvas tabindex="0" aria-label="Recorded scene. Drag to orbit. Click an object to select it. Use left or right to step and space to play."></canvas>
+  <div class="modes" role="group" aria-label="Projection">
+    <button id="perspective" aria-pressed="true">Perspective</button>
+    <button id="parallel" aria-pressed="false">Orthographic</button>
+  </div>
+  <div class="readout">
+    <h1 id="title">Freight lift</h1>
+    <span id="situation"></span>
+  </div>
+  <div class="pick"><span id="selection" aria-live="polite">Drag to orbit · Tap to pick</span>
+    <button id="reset" aria-label="Reset view" title="Reset view"><svg viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2 7m-2-7V5m0 6h6"/></svg></button>
+  </div>
+  <div id="message" role="status" hidden></div>
+</main>
+<footer>
+  <button id="play" aria-label="Play">
+    <svg viewBox="0 0 24 24"><path id="symbol" d="M6 3l15 9-15 9z"/></svg>
+  </button>
+  <button id="prev" aria-label="Previous tick"><svg viewBox="0 0 24 24"><path d="M6 5v14M18 5l-9 7 9 7z"/></svg></button>
+  <button id="next" aria-label="Next tick"><svg viewBox="0 0 24 24"><path d="M18 5v14M6 5l9 7-9 7z"/></svg></button>
+  <input id="time" type="range" aria-label="Recording boundary" min="0" max="1286" value="0">
+  <output for="time">Tick <strong id="tick">0</strong> / <span id="end">1286</span></output>
+  <details><summary>Notices</summary><pre>@@LICENSE@@</pre></details>
+</footer>
+<script type="module">@@SCRIPT@@</script>
+</body>
+</html>

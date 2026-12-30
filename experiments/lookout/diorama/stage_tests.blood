@@ -1,0 +1,32 @@
+namespace diorama
+
+test "a stage can start empty or refuse a partial marker" {
+    let .Some(d) = prepare_stage(4,0,8.8) else { assert false }
+    let out = [0.0f32;32]
+    assert d.frame(1.0,false,0.96,mut out) == 0
+    assert d.pick(1.0,true,0.96,0.0,0.0) == 0
+    assert prepare_stage(1,15,8.8) is .None
+    assert prepare_stage(0,16,8.8) is .None
+}
+
+test "invalid camera and shadow coordinates leave the selected view untouched" {
+    assert prepare_stage(4,16,100.0) is .None
+    assert prepare_stage(4,16,0.0001) is .None
+    let .Some(d) = prepare_stage(4,16,8.8) else { assert false }
+    let zero = v(0.0,0.0,0.0)
+    let offset = v(0.0,0.78,0.0)
+    assert d.follow(0,zero,offset,.None)
+    let out = Vec.filled(32+10*8192,0.0f32)
+    let id = d.pick(1.0,false,0.96,0.0,0.0)
+    let n = d.frame(1.0,false,0.96,mut out)
+    assert id > 0 && n > 0 && out[23] == 1.0
+    let before = out.clone()
+    for x in [std.f64.from_bits(0x7ff8000000000000),std.f64.INFINITY,1.0e100,-1.0e100] {
+        let invalid = v(x,0.0,0.0)
+        assert !d.follow(1,offset,invalid,.None)
+        assert !d.follow(2,invalid,offset,.None)
+        assert !d.follow(3,offset,offset,.Some(Drone { first: 2, last: 5, actor: 7, position: invalid }))
+        assert d.frame(1.0,false,0.96,mut out) == n && out == before
+        assert d.pick(1.0,false,0.96,0.0,0.0) == id
+    }
+}

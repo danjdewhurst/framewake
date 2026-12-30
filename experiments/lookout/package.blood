@@ -1,0 +1,9 @@
+Package {
+    name: "lookout"
+    deps: [
+        Dep { name: "diorama" }, Dep { name: "freightview" }, Dep { name: "foundryview" },
+        Dep { name: "gantry" }, Dep { name: "bloodrush" }
+    ]
+    caps: []
+    ffi: Ffi { symbols: ["look_*"] }
+}

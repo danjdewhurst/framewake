@@ -28,7 +28,7 @@ fn Probe.new() -> Option<Probe> {
 fn Probe.select(mut p: Probe, game: i32, tick: u64, mut observation: [i32]) -> bool {
     if observation.len() != 4 { return false }
     if game == 0 {
-        if !p.yard.seek(tick) || !gantry.mesh_snapshot(p.yard,mut p.state,mut p.tiles) { return false }
+        if !p.yard.seek(tick) || !p.yard.snapshot(mut p.state,mut p.tiles) { return false }
         observation[0] = p.state[0]
         for i in 0u64..3 { observation[1+i] = p.state[4+i] }
     } else if game == 1 {

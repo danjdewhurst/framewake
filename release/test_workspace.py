@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # 3D members of the main workspace need to build to release the 2D engine.
 SEPARATE = {"experiments", "reload", "site", "release/archive", "release/compat", "release/checks"}
 ASSIST = "release/assist"
-THREE_D = {"camera3d", "controller3d", "geometry3d", "scene3d", "stage3d"}
+THREE_D = {"camera3d", "controller3d", "geometry3d", "renderer3d", "scene3d", "stage3d"}
 SDL = "desktop.SDL2 lifetimes, events, software scaling and buffered audio"
 
 
