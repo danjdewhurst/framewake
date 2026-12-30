@@ -166,8 +166,9 @@ only the local game assets and a synthetic chart.
   differed by more than 24 levels. The maximum single difference was
   239. The check requires a mean below 2 and less than 2% above 24.
 - Both devices refused bad vertex, fragment and link inputs, wrong
-  types, integer colour outputs with and without a trailing macro, a colour output at location one,
-  missing or unused bindings, feedback and a malformed last batch. The
+  types, integer colour outputs with and without a trailing macro, a
+  colour output at location one, missing or unused bindings, feedback
+  and a malformed last batch. The
   previous pixels survived. The probes also refused a framebuffer
   during replacement and resize, counted creation and
   deletion, and reproduced an accepted edit after rebuilding a lost
@@ -189,10 +190,10 @@ Effect**.
 
 | Device and game | Submit | Through readback | Elapsed query |
 | --- | ---: | ---: | ---: |
-| Linux · Gantry | 1.65 → 2.56 | 5.95 → 7.18 | 0.08 → 6.66 |
-| Linux · Skyhook | 0.66 → 1.09 | 4.27 → 5.48 | 0.14 → 5.12 |
-| Chrome · Gantry | 4.60 → 7.65 | 46.95 → 54.00 | 42.69 → 47.85 |
-| Chrome · Skyhook | 3.70 → 5.90 | 19.85 → 26.00 | 14.50 → 20.90 |
+| Linux · Gantry | 2.03 → 3.20 | 7.62 → 9.49 | 0.10 → 8.04 |
+| Linux · Skyhook | 0.64 → 1.25 | 5.22 → 6.99 | 0.14 → 6.35 |
+| Chrome · Gantry | 4.35 → 6.35 | 48.65 → 59.65 | 43.91 → 51.39 |
+| Chrome · Skyhook | 4.35 → 7.30 | 22.20 → 33.10 | 16.90 → 27.77 |
 
 Submission includes scene generation, input validation, geometry
 uploads, all draws and query calls. Through readback uses the same
