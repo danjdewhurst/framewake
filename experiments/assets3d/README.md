@@ -102,7 +102,11 @@ A valid image alone cannot confirm where a character will land.
 
 ## Open the parcel viewer offline
 
-Use the same source checkout, Blood 0.0.25 and `wasm-ld` on Linux.
+The [GLB release build](../../release/README.md#native-glb-converter)
+can publish `deck.html` alongside the Linux kit. The page includes its
+own licences under **Licences and notices**.
+
+To build it yourself, use the same source checkout, Blood 0.0.25 and `wasm-ld` on Linux.
 From `experiments/assets3d`, build a new page in the scratch directory
 above. This command needs no Python, Node.js or network access.
 

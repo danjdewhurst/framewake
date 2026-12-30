@@ -7,7 +7,7 @@
 <style>
 * { box-sizing:border-box }
 body { background:#101924; color:#f2f6fc; margin:0; font:16px/1.5 system-ui,sans-serif }
-main { width:min(640px,94%); margin:clamp(10px,2vh,24px) auto }
+main { width:min(640px,94%); margin:clamp(10px,2vh,24px) auto 5px }
 header, footer, aside { display:flex; justify-content:space-between; align-items:center; gap:8px }
 header div { min-width:0 }
 small { color:#87e8dc; font:600 12px monospace; letter-spacing:.14em }
@@ -17,7 +17,7 @@ canvas { display:block; width:100%; height:auto }
 button { flex:none; min-height:44px; min-width:44px; background:#182b3c; border:1px solid #405f77; border-radius:6px; padding:10px 15px;
          font:600 15px system-ui; color:#f2f6fc; cursor:pointer; white-space:nowrap }
 button:enabled:hover { border-color:#87e8dc }
-button:focus-visible { outline:3px solid #ffbc43; outline-offset:2px }
+summary:focus-visible, button:focus-visible { outline:3px solid #ffbc43; outline-offset:2px }
 button:disabled { opacity:.44; cursor:default }
 #open { background:#87e8dc; border-color:#87e8dc; color:#101924 }
 #open:hover { background:#adf6ed }
@@ -26,9 +26,14 @@ button:disabled { opacity:.44; cursor:default }
 aside { border-top:1px solid #375068; padding:11px 0; font-size:14px; color:#b4c8d7; flex-wrap:wrap }
 output { color:#ffbc43; font-weight:600 }
 footer { flex-wrap:wrap }
+details { color:#b4c8d7; font-size:13px; margin-top:4px }
+summary { width:fit-content; cursor:pointer; line-height:28px }
+summary:hover { color:#87e8dc }
+pre { white-space:pre-wrap; overflow-wrap:anywhere; line-height:1.55 }
 #error { color:#ffb599; margin:10px 0; font-size:14px }
 #error:empty { margin:0 }
 @media (max-width:500px) {
+    summary { line-height:44px }
     small { font-size:10px; letter-spacing:.1em }
     button { padding:11px 9px; font-size:13px }
     aside { font-size:12px; gap:4px }
@@ -48,6 +53,7 @@ footer { flex-wrap:wrap }
 <button id="undo" disabled>Undo</button>
 </footer>
 <div role="alert" id="error"></div>
+<details><summary>Licences and notices</summary><pre>@LICENSE@</pre></details>
 </main>
 <script>
 "use strict"

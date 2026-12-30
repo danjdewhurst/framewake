@@ -43,13 +43,13 @@ priv fn deck_pack(path: str) -> str needs { std.sys.Fs } fails { Problem } {
     std.enc.base64_str(data, .Standard)
 }
 
-priv fn assets3d(here: str, work: str, input: str) needs { std.sys.Fs } fails { Problem } {
+priv fn assets3d(here: str, work: str, input: str, compiler: str) needs { std.sys.Fs } fails { Problem } {
     let .Ok(text) = try bounded("$here/page.html", 64 * 1024)?.into_str()
         else { fail Problem { message: "invalid UTF-8 in page.html" } }
     let page = text.replace("\r\n", "\n").replace("\r", "\n")
     // Consume each marker so two substitutions cannot share a delimiter.
     let remaining = page.clone()
-    for marker in ["@WASM@", "@ORIGINAL@", "@VISUAL@"] {
+    for marker in ["@WASM@", "@ORIGINAL@", "@VISUAL@", "@LICENSE@"] {
         if remaining.split(marker).len() != 2 {
             fail Problem { message: "expected one $marker in page.html" }
         }
@@ -60,5 +60,6 @@ priv fn assets3d(here: str, work: str, input: str) needs { std.sys.Fs } fails { 
     let html = page.replace("@ORIGINAL@", deck_pack("$input/original.pack")?)
         .replace("@VISUAL@", deck_pack("$input/visual.pack")?)
         .replace("@WASM@", std.enc.base64_str(wasm, .Standard))
+        .replace("@LICENSE@", escape(notices(here, "", compiler)?))
     write("$work/deck.html", html, 0o666)?
 }

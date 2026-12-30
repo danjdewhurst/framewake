@@ -11,17 +11,28 @@ test "assets3d writes exact standard base64 and universal newlines" {
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/out")?
         std.sys.Fs.make_dir_all("/in")?
-        std.sys.write_text("/page.html", "é\r@WASM@|@ORIGINAL@|@VISUAL@\r\n")?
+        std.sys.Fs.make_dir_all("/a/view")?
+        std.sys.Fs.make_dir_all("/compiler")?
+        std.sys.write_text("/LICENSE", "A&B @WASM@")?
+        for file in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] {
+            std.sys.write_text("/compiler/$file", "<B>")?
+        }
+        std.sys.write_text("/a/view/page.html", "é\r@WASM@|@ORIGINAL@|@VISUAL@|@LICENSE@\r\n")?
         std.sys.Fs.write("/in/view.wasm", b"\x00asm\x01\x00\x00\x00")?
         std.sys.Fs.write("/in/original.pack", fixture_pack(1))?
         std.sys.Fs.write("/in/visual.pack", fixture_pack(255))?
-        assert (try pack(["assets3d", "/", "/out", "/compiler"])) is .Err(_)
-        assert (try pack(["assets3d", "/", "/out", "/compiler", "in"])) is .Err(_)
-        pack(["assets3d", "/", "/out", "/compiler", "/in"])?
-        assert (try pack(["assets3d", "/", "/out", "/compiler", "/in"])) is .Err(_)
+        assert (try pack(["assets3d", "/a/view", "/out", "/compiler"])) is .Err(_)
+        assert (try pack(["assets3d", "/a/view", "/out", "/compiler", "in"])) is .Err(_)
+        assert (try pack(["assets3d", "/a/view", "/out", "/missing", "/in"])) is .Err(_)
+        pack(["assets3d", "/a/view", "/out", "/compiler", "/in"])?
+        assert (try pack(["assets3d", "/a/view", "/out", "/compiler", "/in"])) is .Err(_)
         let prefix = "RldBMQsE"
         while prefix.len() < 5520 - 2 { prefix.push("A") }
-        assert std.sys.Fs.read_text("/out/deck.html")? == "é\nAGFzbQEAAAA=|${prefix}AB|${prefix}D/\n"
+        let credits = "Framewake\n\nA&amp;B @WASM@"
+        for name in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] {
+            credits.push("\n\nBlood 0.0.25 / $name\n\n&lt;B&gt;")
+        }
+        assert std.sys.Fs.read_text("/out/deck.html")? == "é\nAGFzbQEAAAA=|${prefix}AB|${prefix}D/|$credits\n"
     }
 }
 
@@ -29,34 +40,40 @@ test "assets3d rejects missing or repeated markers and bad binaries before writi
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/out")?
         std.sys.Fs.make_dir_all("/in")?
+        std.sys.Fs.make_dir_all("/a/view")?
+        std.sys.Fs.make_dir_all("/compiler")?
+        std.sys.write_text("/LICENSE", "A&B @WASM@")?
+        for file in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] {
+            std.sys.write_text("/compiler/$file", "<B>")?
+        }
         std.sys.Fs.write("/in/view.wasm", b"\x00asm\x01\x00\x00\x00")?
         std.sys.Fs.write("/in/original.pack", fixture_pack(1))?
         std.sys.Fs.write("/in/visual.pack", fixture_pack(2))?
-        let page = "@WASM@|@ORIGINAL@|@VISUAL@"
-        for marker in ["@WASM@", "@ORIGINAL@", "@VISUAL@"] {
-            std.sys.write_text("/page.html", page.replace(marker, ""))?
-            assert (try assets3d("/", "/out", "/in")) is .Err(_)
-            std.sys.write_text("/page.html", "$page$marker")?
-            assert (try assets3d("/", "/out", "/in")) is .Err(_)
+        let page = "@WASM@|@ORIGINAL@|@VISUAL@|@LICENSE@"
+        for marker in ["@WASM@", "@ORIGINAL@", "@VISUAL@", "@LICENSE@"] {
+            std.sys.write_text("/a/view/page.html", page.replace(marker, ""))?
+            assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
+            std.sys.write_text("/a/view/page.html", "$page$marker")?
+            assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
         }
-        std.sys.write_text("/page.html", "@WASM@ORIGINAL@|@VISUAL@")?
-        assert (try assets3d("/", "/out", "/in")) is .Err(_)
-        std.sys.write_text("/page.html", page)?
+        std.sys.write_text("/a/view/page.html", "@WASM@ORIGINAL@|@VISUAL@|@LICENSE@")?
+        assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
+        std.sys.write_text("/a/view/page.html", page)?
         std.sys.Fs.write("/in/view.wasm", b"\x00asm\x02\x00\x00\x00")?
-        assert (try assets3d("/", "/out", "/in")) is .Err(_)
+        assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
         std.sys.Fs.write("/in/view.wasm", b"\x00asm\x01\x00\x00\x00")?
         let bad = fixture_pack(2)
         bad[0] = 0
         std.sys.Fs.write("/in/visual.pack", bad)?
-        assert (try assets3d("/", "/out", "/in")) is .Err(_)
+        assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
         bad[0] = 'F'
         bad[4] = 0
         std.sys.Fs.write("/in/visual.pack", bad)?
-        assert (try assets3d("/", "/out", "/in")) is .Err(_)
+        assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
         bad[4] = 11
         bad.push(0)
         std.sys.Fs.write("/in/visual.pack", bad)?
-        assert (try assets3d("/", "/out", "/in")) is .Err(_)
+        assert (try assets3d("/a/view", "/out", "/in", "/compiler")) is .Err(_)
         assert !std.sys.Fs.exists("/out/deck.html")?
     }
 }
