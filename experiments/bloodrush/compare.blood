@@ -1,16 +1,16 @@
 namespace bloodrush
 
 @derive(Copy, Eq)
-struct InputChange { tick: u64, mask: i32 }
+pub struct InputChange { pub tick: u64, pub mask: i32 }
 
 @derive(Copy, Eq)
-struct ValueChange { boundary: u64, original: i32, retry: i32 }
+pub struct ValueChange { pub boundary: u64, pub original: i32, pub retry: i32 }
 
-struct Comparison {
-    input: Option<InputChange>
-    worlds: framewake.ReplayReport<()>
-    hp: Option<ValueChange>
-    score: Option<ValueChange>
+pub struct Comparison {
+    pub input: Option<InputChange>
+    pub worlds: framewake.ReplayReport<()>
+    pub hp: Option<ValueChange>
+    pub score: Option<ValueChange>
 }
 
 priv fn changed_controls(a: Command, b: Command) -> i32 {
@@ -27,7 +27,7 @@ priv fn changed_controls(a: Command, b: Command) -> i32 {
 // Reconstruct both timelines once on request. A changed input can cancel
 // out, and worlds that diverged can meet again before the end.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
-fn Session.compare(s: Session) -> Option<Comparison> {
+pub fn Session.compare(s: Session) -> Option<Comparison> {
     if !s.branched { return .None }
     let scan = framewake.ReplayComparison.new<()>(s.original.end(), s.trial.end())?
     // Use the live boundaries. A second rewind can leave a discarded tail

@@ -1,0 +1,53 @@
+namespace bloodrush
+
+test "retuning the scheduled strike preserves earlier checkpoints and changes the outcome" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0..120 { assert s.append(Command {}) }
+    assert s.append(Command { buttons: 32, weapon: 1 })
+    let original = s.encode()
+    let .Some(bytes) = s.retuned_tape(.Original,120,.Damage { value: 50 }) else { assert false; return }
+    assert s.encode() == original
+    let .Some(t) = Session.decode(bytes) else { assert false; return }
+    assert t.original.state == s.original.state
+    assert t.original.state.bot.hp == 25 && t.trial.state.bot.hp == 0
+    assert t.original.state.kills == 0 && t.trial.state.kills == 1
+    let .Some(c) = t.compare() else { assert false; return }
+    assert c.input == .Some(InputChange { tick: 120, mask: 32 })
+    assert c.hp == .Some(ValueChange { boundary: 121, original: 75, retry: 100 })
+    assert c.score == .Some(ValueChange { boundary: 121, original: 0, retry: 100 })
+    assert t.encode() == bytes
+}
+
+test "retuning a retry stops at death without fabricating later commands" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0..409 { assert s.append(Command {}) }
+    assert s.branch(408)
+    assert s.append(Command { buttons: 32, weapon: 1, rules: Tuning { damage: 50 } })
+    assert s.append(Command {})
+    assert s.append(Command {})
+    let source = s.encode()
+    let .Some(bytes) = s.retuned_tape(.Retry,408,.Damage { value: 25 }) else { assert false; return }
+    let .Some(t) = Session.decode(bytes) else { assert false; return }
+    let .Some(c) = t.compare() else { assert false; return }
+    assert c.hp == .Some(ValueChange { boundary: 409, original: 25, retry: 0 })
+    assert c.worlds.compared_through == 409 && c.worlds.unmatched_a == 2 && c.worlds.unmatched_b == 0
+    assert s.encode() == source
+}
+
+test "a retry can regain the last shot but cannot grow beyond the saved controls" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0..408 { assert s.append(Command {}) }
+    assert s.append(Command { buttons: 32, weapon: 1 })
+    assert s.original.state.finished()
+    let .Some(bytes) = s.retuned_tape(.Original,408,.Damage { value: 50 }) else { assert false; return }
+    let .Some(t) = Session.decode(bytes) else { assert false; return }
+    assert !t.trial.state.finished() && t.trial.end() == 409
+    assert t.append(Command {}) && t.trial.end() == 410
+    assert t.branch(120)
+    assert t.retuned_tape(.Retry,120,.Speed { value: 400 }).is_none()
+    assert t.retuned_tape(.Retry,119,.Speed { value: 399 }).is_none()
+    let .Some(short) = t.retuned_tape(.Retry,119,.Speed { value: 400 }) else { assert false; return }
+    let .Some(pair) = Session.decode(short) else { assert false; return }
+    assert pair.original.end() == 120 && pair.trial.end() == 120
+    assert pair.trial.state.rules.speed == 400
+}
