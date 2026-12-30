@@ -1,5 +1,6 @@
 """Play the built release from dist/ in Chrome, offline and without a server."""
 
+from hashlib import sha256
 import mimetypes
 import sys
 from pathlib import Path
@@ -137,6 +138,22 @@ def reopen_sample(frame, touch):
     expect(frame.locator("#boundary")).to_have_text("Boundary 313 · 50 HP")
     activate(frame.locator("#back"))
     activate(frame.locator("#dismiss"))
+    activate(frame.locator("#testRule"))
+    expect(frame.locator("#recorded")).to_have_text("Recorded at tick 229 · 25 damage")
+    activate(frame.locator("#runTest"))
+    activate(frame.locator("#healthChange"))
+    expect(frame.locator("#boundary")).to_have_text("Boundary 313 · 50 HP")
+    activate(frame.locator("#switchLane"))
+    expect(frame.locator("#which")).to_have_text("Trial")
+    expect(frame.locator("#boundary")).to_have_text("Boundary 313 · 25 HP")
+    activate(frame.locator("#back"))
+    with page.expect_download() as trial:
+        activate(frame.locator("#saveTrial"))
+    # Captured from the release sample using the native trials tool.
+    expected = "8ad55710cfae7d86f11d5bfcc4029091df70f9cebc18b1a288f0c097e11e40aa"
+    assert sha256(trial.value.path().read_bytes()).hexdigest() == expected
+    activate(frame.locator("#dismiss"))
+    activate(frame.locator("#ruleBack"))
     activate(frame.locator("#watch"))
     frame.evaluate("advance(69)")
     expect(frame.locator("#boundary")).to_have_text("Tick 409 / 409 · 0 HP")

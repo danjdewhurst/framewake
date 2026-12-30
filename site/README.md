@@ -12,7 +12,10 @@ licence or notices and offline download. Fill window keeps the same
 game running. Choose Exit above the game to return. Press P first if
 Blood Rush has locked the mouse. In Blood Rush, download the sample from
 Help and select **Open run** on the title screen. Choose **Compare runs**
-to jump to the first change in input, state, score or health.
+to jump to the first change in input, state, score or health. To try a
+weaker shot, choose **Test a rule**, then **Run test**. Use **Save trial**
+to download the source and trial together. **Discard** keeps your game
+and the original recording.
 Use F11 to enter or leave fullscreen in desktop Chrome. Crossing also
 has a fullscreen button.
 

@@ -15,7 +15,7 @@
 
 Start a run and stand still until you lose. Choose **Rewind** and wait for **Tick 229 / 409 · 50 HP**. Choose **Take control**. Keep your aim steady and press **3**, then **F** to fire the rail gun. Press **P** and choose **Compare runs** to find the first change in score or health.
 
-[Sample run](https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.3.0/foundry-retry.fwru) · [Controls](experiments/bloodrush/README.md#controls) · [Offline download and notices](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.3.0)
+[Sample run](https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.4.1/foundry-retry.fwru) · [Controls](experiments/bloodrush/README.md#controls) · [Offline download and notices](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.4.1)
 
 <!-- Keep older GitHub bookmarks beside the corresponding guides. -->
 <a name="try-framewake-studio"></a>
@@ -72,7 +72,7 @@ At 30, 60 and 144 Hz, the pilot finishes at `(90, 225)` after 120 ticks. The exa
 
 | Play in your browser | What to try | Source |
 | --- | --- | --- |
-| [Blood Rush](https://framewake.ddewhurst.com/play/blood-rush/) | Rewind a shot and fire first in 3D. | [Code](https://github.com/danjdewhurst/framewake/tree/bloodrush-v0.3.0/experiments/bloodrush) |
+| [Blood Rush](https://framewake.ddewhurst.com/play/blood-rush/) | Replay the same fight with weaker shots. | [Code](https://github.com/danjdewhurst/framewake/tree/bloodrush-v0.4.1/experiments/bloodrush) |
 | [Framewake Studio](https://framewake.ddewhurst.com/play/studio/) | Change jump grace and compare both landings. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.41.0/studio) |
 | [Windpost](https://framewake.ddewhurst.com/play/windpost/) | Repair a ledge and replay the delivery. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.41.0/windpost) |
 | [Firefly](https://framewake.ddewhurst.com/play/firefly/) | Step back one tick before a collision. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.41.0/starter) |
