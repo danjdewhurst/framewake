@@ -1,0 +1,103 @@
+namespace signal
+
+// The game chooses the starting boundary, focus in tenths of a metre,
+// and side of the screen. The controls use the same labels on both hosts.
+struct Instrument { title: str, camera: str, preset: [u32;3] }
+
+fn instrument(game: u32) -> Option<Instrument> {
+    match game { 0 => .Some(REVERSE), 1 => .Some(PILOT), _ => .None }
+}
+
+// The only owner of both a game and a renderer. No device calls during
+// seek. A context reset neither restarts the game nor rewrites the tape.
+enum Recording { Gantry(Freight), Skyhook(Flight) }
+
+struct Viewer {
+    game: Recording
+    views: Views
+    renderer: Option<effects3d.Renderer> = .None
+    enabled: bool = false
+}
+
+fn Viewer.new(game: u32, size: effects3d.Size) -> Option<Viewer> {
+    let views = Views.new(size)?
+    let recording: Recording = match game {
+        0 => .Gantry(Freight { run: gantry.Run.example(4)? }),
+        1 => .Skyhook(Flight { run: skyhook.Session.new(skyhook.route(265),4)? }),
+        _ => return .None
+    }
+    let v = Viewer { game: move recording, views: move views }
+    if !v.seek(0) { return .None }
+    .Some(move v)
+}
+
+fn Viewer.seek(mut v: Viewer, tick: u64) -> bool {
+    match move v.game {
+        .Gantry(g) => { let ok = g.seek(tick); v.game = .Gantry(move g); ok },
+        .Skyhook(g) => { let ok = g.seek(tick); v.game = .Skyhook(move g); ok }
+    }
+}
+
+// Common header: selected boundary, end, status, actor XYZ and velocity.
+// Continue with the full game snapshot or the saved pilot and lift.
+fn Viewer.read(v: Viewer, mut out: [i32]) -> bool {
+    if out.len() != 280 { return false }
+    match v.game {
+        .Gantry(g) => {
+            out[0] = g.state[0]
+            out[1] = g.state[24]
+            out[2] = g.state[2]
+            for i in 0u64..3 {
+                out[3+i] = g.state[4+i]
+                out[6+i] = g.state[45+i]
+            }
+            std.slice.copy_from(mut out[9..73],g.state) == 64 && std.slice.copy_from(mut out[73..],g.tiles) == 207
+        },
+        .Skyhook(g) => {
+            let m = g.run.moment() ?? return false
+            out[0] = m.boundary.to_i32()
+            out[1] = m.end.to_i32()
+            out[2] = match m.status { .Flying => 0, .Fell => 1, .Docked => 2 }
+            let saved = [0u32;14]
+            if !m.actor.save(mut saved) { return false }
+            for i in 0u64..3 {
+                out[3+i] = saved[i].to_i32()
+                out[6+i] = saved[6+i].to_i32()
+            }
+            for i in 0u64..14 { out[9+i] = saved[i].to_i32() }
+            out[23] = m.lift.bounds.hi.y
+            out[24] = m.lift.delta.y
+            out[25] = m.dwell.to_i32()
+            for i in 26u64..out.len() { out[i] = 0 }
+            true
+        }
+    }
+}
+
+fn Viewer.configure(mut v: Viewer, enabled: bool, edit: [u8]) needs { effects3d.GL } fails { effects3d.Error } {
+    if edit.len() > 16384 { fail effects3d.Error { message: "Shader limit is 16384 bytes" } }
+    let source = if edit.len() == 0 {
+        match v.game { .Gantry(_) => CLEARANCE.clone(), .Skyhook(_) => TIDELINES.clone() }
+    } else {
+        let .Ok(txt) = try std.bytes.to_str(edit) else { fail effects3d.Error { message: "Expected UTF-8 source" } }
+        txt
+    }
+    let next = match v.game {
+        .Gantry(_) => Freight.effect(enabled,source),
+        .Skyhook(_) => Flight.effect(enabled,source)
+    }
+    if v.renderer is .Some(r) { r.replace(move next)? }
+    else { v.renderer = .Some(effects3d.Renderer.open(move next,v.views.size)?) }
+    v.enabled = enabled
+}
+
+fn Viewer.draw(mut v: Viewer, focus: f32, channel: i32) -> u64 needs { effects3d.GL } fails { effects3d.Error } {
+    let .Some(r) = v.renderer else { fail effects3d.Error { message: "Choose a view first" } }
+    if !focus.is_finite() || focus < 1.0 || focus > 20.0 || channel < 0 || channel > 2 {
+        fail effects3d.Error { message: "Expected focus in 1..20 m and channel 0..2" }
+    }
+    match v.game {
+        .Gantry(g) => g.draw(mut v.views,r,v.enabled,focus,channel)?,
+        .Skyhook(g) => g.draw(mut v.views,r,v.enabled,focus,channel)?
+    }
+}

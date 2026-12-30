@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>Signal · Framewake</title>
+<style>
+/* STYLE */
+</style>
+</head>
+<body>
+<main>
+<header>
+  <h1>
+    <svg class="mark" viewBox="0 0 36 36" aria-hidden="true">
+      <circle cx="18" cy="18" r="14" stroke-width="3" stroke-dasharray="61 27" transform="rotate(77 18 18)"/>
+      <circle cx="18" cy="18" r="7.2" stroke-width="3" stroke-dasharray="31 15" transform="rotate(77 18 18)"/>
+      <path d="M18 18 32 8" stroke-width="3"/>
+    </svg>
+    Signal <span>Framewake</span>
+  </h1>
+  <div role="group" aria-label="Recording" class="games">
+    <button data-game="0" aria-pressed="true">Gantry</button>
+    <button data-game="1" aria-pressed="false">Skyhook</button>
+  </div>
+  <button id="edit" aria-expanded="false" aria-controls="editor">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></svg>
+    <span>Edit shader</span>
+  </button>
+</header>
+<section class="workspace">
+  <div class="player">
+    <div class="stage">
+      <canvas width="960" height="540" tabindex="0" aria-label="Paused 3D recording. Press Space to play, the arrows to step and M to move the monitor."></canvas>
+      <div id="notice" role="alert" hidden><span></span><button id="retry" hidden>Retry</button></div>
+    </div>
+    <div class="transport">
+      <button id="play" aria-label="Play" title="Play or pause (Space)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path class="start" d="M7 4.4v15.2L20 12Z"/><path class="pause" d="M6 5h4v14H6zm8 0h4v14h-4z"/></svg>
+      </button>
+      <button id="prev" aria-label="Previous tick" title="Previous tick (Left)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5v14M18 5l-10 7 10 7z"/></svg>
+      </button>
+      <button id="next" aria-label="Next tick" title="Next tick (Right)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M19 5v14M6 5l10 7-10 7z"/></svg>
+      </button>
+      <input id="tape" type="range" aria-label="Tick" min="0" value="0" step="1" max="1">
+      <label for="tape">Tick <output id="tick">0</output> / <span id="last">0</span></label>
+    </div>
+    <div class="tools">
+      <div class="toolname">
+        <strong id="title"></strong>
+        <span id="description"></span>
+      </div>
+      <div role="group" aria-label="Second view" class="modes">
+        <button data-mode="0" aria-pressed="true">Effect</button>
+        <button data-mode="1" aria-pressed="false">Colour</button>
+        <button data-mode="2" aria-pressed="false">Depth</button>
+        <button data-mode="3" aria-pressed="false">Off</button>
+      </div>
+      <div class="focus">
+        <label for="focus">Focus <output id="metres">6.0 m</output></label>
+        <input id="focus" type="range" step="0.1" min="2" max="10" value="6">
+      </div>
+      <button id="side" aria-label="Move monitor" title="Move monitor (M)">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18M7 4 3 8l4 4M21 16H3m14-4 4 4-4 4"/></svg>
+      </button>
+    </div>
+  </div>
+  <aside id="editor" hidden>
+    <h2>Fragment shader</h2>
+    <p>Change <code>shade</code> for the second camera. <code>metres</code> is depth along its axis. <code>ink(t)</code> reads the palette from 0 to 1.</p>
+    <textarea id="source" aria-label="GLSL source" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea>
+    <div class="actions">
+      <button id="apply">Apply shader</button><button id="reset">Reset</button>
+    </div>
+    <div id="feedback" role="status"></div>
+  </aside>
+</section>
+<footer>
+  <span id="resources"></span>
+  <span class="keys"><kbd>Space</kbd> Play <kbd>←</kbd> <kbd>→</kbd> Step <kbd>M</kbd> Move monitor</span>
+</footer>
+</main>
+<script type="module">
+/* BUNDLE */
+</script>
+</body>
+</html>

@@ -1,0 +1,11 @@
+Package {
+    name: "signal"
+    deps: [
+        Dep { name: "effects3d", allow_ffi: true },
+        Dep { name: "geometry3d" }, Dep { name: "camera3d" },
+        Dep { name: "gantry" }, Dep { name: "gantryart" },
+        Dep { name: "skyhook" }, Dep { name: "skyview" }
+    ]
+    caps: []
+    ffi: Ffi { symbols: ["signal_*"] }
+}

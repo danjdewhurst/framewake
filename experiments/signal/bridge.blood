@@ -1,0 +1,113 @@
+namespace signal
+
+priv fn text(msg: str, mut out: [u8]) -> u32 {
+    if out.len() == 0 { return 0 }
+    let n = std.num.min(msg.len(),out.len()-1)
+    for i in 0u64..n { out[i] = msg.byte(i) }
+    out[n] = 0
+    n.to_u32()
+}
+
+priv fn reject(message: str, mut log: [u8]) -> bool {
+    let _ = text(message,mut log)
+    false
+}
+
+@export("signal_open")
+pub fn open(game: u32, width: u32, height: u32) -> u64 {
+    let v = Viewer.new(game,effects3d.Size { width, height }) ?? return 0
+    let .Ok(id) = std.hot.try_box_new(move v) else { return 0 }
+    id
+}
+
+@export("signal_source")
+pub fn source(game: u32, mut out: [u8]) -> u32 {
+    match game { 0 => text(CLEARANCE,mut out), 1 => text(TIDELINES,mut out), _ => 0 }
+}
+
+@export("signal_install")
+pub fn install(id: u64, enabled: bool, edit: [u8], mut log: [u8]) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("Closed viewer",mut log)
+    defer std.hot.box_put(id,move v)
+    if (try v.configure(enabled,edit)) is .Err(e) { return reject(e.message,mut log) }
+    true
+}
+
+@export("signal_seek")
+pub fn seek(id: u64, tick: u32) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.seek(tick.to_u64())
+}
+
+@export("signal_state")
+pub fn state(id: u64, mut out: [i32]) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    v.read(mut out)
+}
+
+@export("signal_draw")
+pub fn draw(id: u64, focus: f32, channel: i32, left: bool, mut log: [u8]) -> u32 needs { effects3d.GL } {
+    let .Some(v) = std.hot.try_box_take<Viewer>(id) else {
+        let _ = reject("Closed viewer",mut log)
+        return 0
+    }
+    defer std.hot.box_put(id,move v)
+    v.views.left = left
+    match try v.draw(focus,channel) {
+        .Ok(bytes) => bytes.to_u32(),
+        .Err(e) => { let _ = reject(e.message,mut log); 0 }
+    }
+}
+
+@export("signal_lost")
+pub fn lost(id: u64) -> bool {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    let r = v.renderer ?? return false
+    (try r.lost()) is .Ok(_)
+}
+
+@export("signal_resize")
+pub fn resize(id: u64, width: u32, height: u32, restore: bool, mut log: [u8]) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return reject("Closed viewer",mut log)
+    defer std.hot.box_put(id,move v)
+    let r = v.renderer ?? return reject("No effect",mut log)
+    let size = effects3d.Size { width, height }
+    if !fits(size) {
+        return reject("Resize both views to 1..16384 pixels per side with aspect ratio 1:4 to 6:1",mut log)
+    }
+    let result = if restore { try r.restore(size) } else { try r.resize(size) }
+    if result is .Err(e) { return reject(e.message,mut log) }
+    v.views.size = size
+    true
+}
+
+@export("signal_bytes")
+pub fn storage(id: u64) -> u64 {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return 0
+    defer std.hot.box_put(id,move v)
+    let r = v.renderer ?? return 0
+    r.texture_bytes() ?? 0
+}
+
+@export("signal_close")
+pub fn close(id: u64) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_into_inner<Viewer>(id) ?? return false
+    let r = v.renderer ?? return true
+    r.close()
+}
+
+@export("signal_label")
+pub fn label(game: u32, camera: bool, mut out: [u8]) -> u32 {
+    let info = instrument(game) ?? return 0
+    if camera { text(info.camera,mut out) } else { text(info.title,mut out) }
+}
+
+@export("signal_preset")
+pub fn preset(game: u32, mut out: [u32]) -> bool {
+    if out.len() != 3 { return false }
+    let info = instrument(game) ?? return false
+    std.slice.copy_from(mut out,info.preset) == 3
+}

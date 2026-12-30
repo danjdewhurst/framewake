@@ -40,6 +40,7 @@ failed jump offline and lists the checks for new development tools.
 | [3D camera](../camera3d/README.md) | Orbit a point, project labels and keep millimetre motion visible far from the world origin. |
 | [3D geometry](../geometry3d/README.md) | Write boxes, beams, quads and imported vertices into a fixed buffer. Discard an incomplete draw. |
 | [3D renderer](../renderer3d/README.md) | Place and pick mesh instances. Replay two games [in Lookout](../experiments/lookout/README.md) on Linux and offline web. |
+| [3D effects](../effects3d/README.md) | Bind a game shader and sample a second camera’s colour and depth [in Signal](../experiments/signal/README.md). |
 | [Skyhook session](../experiments/skyhook/README.md#record-and-inspect-a-session) | Record live controls, inspect a 3D scene, retry a jump and return to the paused original. |
 | [Skyhook player](../experiments/skyview/README.md) | Build a 3D player for Linux or the offline browser. Fly the course and inspect the same jump under two different rules. |
 | [World](../engine/world.blood) | Reserves space up front. Stores moving and stationary entities separately. Rejects stale handles when slots are reused. |

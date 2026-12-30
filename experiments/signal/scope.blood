@@ -1,0 +1,188 @@
+namespace signal
+
+// The two games share a circular monitor. They choose its camera, depth
+// scale, palette and GLSL. The device knows only about ordinary draws.
+priv const VERTEX: str = r#"layout(location=5) in vec3 corner;
+layout(location=1) in vec2 texCoord;
+layout(location=4) in uint serial;
+uniform mat4 placement;
+out vec2 coord;
+flat out uint key;
+void main() {
+    coord = texCoord;
+    key = serial;
+    gl_Position = placement * vec4(corner, 1.0);
+}
+"#
+
+priv const FRAGMENT: str = r#"in vec2 coord;
+flat in uint key;
+uniform sampler2D feed;
+uniform sampler2D distanceMap;
+uniform sampler2D palette;
+uniform vec4 camera;
+uniform float focus;
+uniform int channel;
+out vec4 pixel;
+
+vec3 ink(float t) {
+    return texture(palette, vec2(clamp(t, 0.0, 1.0), 0.5)).rgb;
+}
+vec3 shade(vec3 colour, float metres, vec2 uv);
+
+void main() {
+    vec2 p = coord * 2.0 - 1.0;
+    float r = length(p);
+    float aa = max(fwidth(r), 0.001);
+    if (r > 1.0 || key != 0x81000015u) discard;
+    vec2 uv = 0.5 + p * vec2(0.51 / camera.z, 0.51);
+    float z = texture(distanceMap, uv).r;
+    float metres = camera.x * camera.y / (camera.y - z * (camera.y - camera.x));
+    vec3 colour = texture(feed, uv).rgb;
+    vec3 result = shade(colour, metres, uv);
+    if (channel == 1) result = colour;
+    if (channel == 2) result = vec3(clamp(1.0 - metres / (2.0 * focus), 0.0, 1.0));
+
+    // Read the bearing against the recording clock, including on rewind.
+    vec3 accent = ink(0.83);
+    vec3 mint = vec3(0.792, 0.906, 0.866);
+    float angle = atan(p.y, p.x) / 6.2831853;
+    float tick = abs(fract(60.0 * angle + 0.5) - 0.5);
+    float major = abs(fract(12.0 * angle + 0.5) - 0.5);
+    float hand = abs(fract(angle + camera.w / 12.0 + 0.25) - 0.5);
+    vec3 rim = vec3(0.050, 0.081, 0.109);
+    float weight = aa * 6.0;
+    float marks = (1.0 - smoothstep(0.043, 0.043+weight, tick))
+                * smoothstep(0.923, 0.923+aa, r);
+    marks = max(marks, (1.0-smoothstep(0.019,0.019+weight*0.2,major))
+                       * smoothstep(0.89,0.89+aa,r));
+    rim = mix(rim, mint, marks*(1.0-smoothstep(0.945,0.945+aa,r)));
+    rim = mix(rim, accent, 1.0-smoothstep(0.003,0.003+aa,abs(r-0.88)));
+    rim = mix(rim, mint*0.55, 1.0-smoothstep(0.002,0.002+aa,abs(r-0.961)));
+    rim = mix(rim, ink(0.98), 1.0-smoothstep(0.004,0.004+aa*0.2,hand));
+    result = mix(result, rim, smoothstep(0.869-aa,0.869+aa,r));
+    float opacity = 1.0-smoothstep(0.968-aa,0.968+aa,r);
+    opacity += (1.0-opacity)*0.33*(1.0-smoothstep(0.968,1.0,r));
+    pixel = vec4(result*opacity,opacity);
+}
+#line 1
+"#
+
+fn monitor(move label: str, source: str) -> effects3d.Draw {
+    let fragment = FRAGMENT.clone()
+    fragment.push(source)
+    effects3d.Draw {
+        name: move label, layout: .Mesh, depth: false, vertex: VERTEX, fragment: move fragment
+        attributes: [
+            effects3d.Attribute { name: "corner", field: .Position },
+            effects3d.Attribute { name: "texCoord", field: .UV },
+            effects3d.Attribute { name: "serial", field: .Tag }
+        ]
+        uniforms: [
+            effects3d.Uniform { name: "placement", binding: .Matrix },
+            effects3d.Uniform { name: "feed", binding: .Sample(.Colour(0)) },
+            effects3d.Uniform { name: "distanceMap", binding: .Sample(.Depth(0)) },
+            effects3d.Uniform { name: "palette", binding: .Sample(.Image(0)) },
+            effects3d.Uniform { name: "camera", binding: .Vector },
+            effects3d.Uniform { name: "focus", binding: .Float },
+            effects3d.Uniform { name: "channel", binding: .Int }
+        ]
+    }
+}
+
+fn direct(move draw: effects3d.Draw) -> effects3d.Effect {
+    effects3d.Effect { passes: [effects3d.Pass { output: .Screen, draws: [move draw] }] }
+}
+
+const SECOND: effects3d.Output = .Offscreen(2)
+
+fn two_pass(move scene: effects3d.Draw, move lens: effects3d.Draw, colours: [u32]) -> effects3d.Effect {
+    let pixels: Vec<u8> = Vec.with_capacity(colours.len()*4)
+    for rgb in colours {
+        pixels.push(((rgb>>16)&255).to_u8())
+        pixels.push(((rgb>>8)&255).to_u8())
+        pixels.push((rgb&255).to_u8())
+        pixels.push(255)
+    }
+    let size = effects3d.Size { width: colours.len().to_u32(), height: 1 }
+    effects3d.Effect {
+        images: [effects3d.Image { size, pixels: move pixels }]
+        passes: [
+            effects3d.Pass { output: SECOND, draws: [scene.clone()] },
+            effects3d.Pass { output: .Screen, draws: [move scene,move lens] }
+        ]
+    }
+}
+
+priv fn corner(x: f64, y: f64) -> geometry3d.Vertex {
+    geometry3d.Vertex {
+        position: camera3d.vec(x,y,0.0), custom_u32: 0x81000015
+        uv: [(x.to_f32()+1.0)*0.5,(y.to_f32()+1.0)*0.5]
+    }
+}
+
+struct Views {
+    main: Vec<f32>
+    second: Vec<f32>
+    mesh: geometry3d.Mesh
+    key: geometry3d.MeshHandle
+    size: effects3d.Size
+    left: bool = false
+}
+
+fn Views.new(size: effects3d.Size) -> Option<Views> {
+    if !fits(size) { return .None }
+    let mesh = geometry3d.Mesh.new(std.sync.next_unique_id(),4,6)?
+    let points = [corner(-1.0,-1.0),corner(1.0,-1.0),corner(-1.0,1.0),corner(1.0,1.0)]
+    let key = mesh.publish(points,[0u32,1,2,2,1,3])?
+    .Some(Views {
+        main: Vec.filled(gantryart.WORDS,0.0f32), second: Vec.filled(gantryart.WORDS,0.0f32)
+        mesh: move mesh, key, size
+    })
+}
+
+// Check both cameras before resizing. Skyhook supports aspect ratios
+// between 1:4 and 6:1. Switching games must work at the current size.
+fn fits(size: effects3d.Size) -> bool {
+    let other = SECOND.extent(size) ?? return false
+    for s in [size,other] {
+        if s.width*4 < s.height || s.width > s.height*6 { return false }
+    }
+    true
+}
+
+fn Views.aspect(v: Views, second: bool) -> f64 {
+    let .Some(other) = SECOND.extent(v.size) else { assert false }
+    let s = if second { other } else { v.size }
+    s.width.to_f64()/s.height.to_f64()
+}
+
+@derive(Copy)
+struct Lens {
+    main: u64
+    second: u64
+    near: f32
+    far: f32
+    focus: f32
+    channel: i32
+}
+
+fn stream(words: [f32], count: u64, arguments: [effects3d.Argument] = []) -> effects3d.Batch {
+    effects3d.Batch { arguments, geometry: .Stream(words[..geometry3d.HEADER+count*geometry3d.STRIDE]) }
+}
+
+fn Views.present(v: Views, renderer: effects3d.Renderer, lens: Lens) -> u64 needs { effects3d.GL } fails { effects3d.Error } {
+    let a = v.aspect(false).to_f32()
+    let radius = std.num.min(0.59f32,0.35*a)
+    let x = radius/a
+    let placement = [x,0.0,0.0,0.0, 0.0,radius,0.0,0.0, 0.0,0.0,1.0,0.0, if v.left { x-0.93 } else { 0.93-x },0.02,0.0,1.0]
+    let args = [
+        effects3d.Argument { name: "focus", value: .Float(lens.focus) },
+        effects3d.Argument { name: "channel", value: .Int(lens.channel) },
+        effects3d.Argument { name: "camera", value: .Vector([lens.near,lens.far,v.aspect(true).to_f32(),v.second[19]]) },
+        effects3d.Argument { name: "placement", value: .Matrix(placement) }
+    ]
+    let .Some(mesh) = v.mesh.view(v.key) else { fail effects3d.Error { message: "Monitor mesh expired" } }
+    let monitor = effects3d.Batch { geometry: .Mesh(mesh), arguments: args }
+    renderer.draw([stream(v.second,lens.second),stream(v.main,lens.main),monitor])?
+}

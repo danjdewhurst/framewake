@@ -1,0 +1,85 @@
+namespace signal
+
+priv const SIZE: effects3d.Size = effects3d.Size { width: 640, height: 360 }
+
+test "Gantry with no graphics device matches independent sequential gameplay at every boundary" {
+    let .Some(v) = Viewer.new(0,SIZE) else { assert false }
+    let direct = gantry.start()
+    let state = [0i32;280]
+    for i in 0u64..=gantry.DEMO_TICKS {
+        if i != 0 { assert gantry.step(mut direct,gantry.demo(i-1),4) is .Some(_) }
+        assert v.seek(i) && v.read(mut state)
+        assert state[0] == i.to_i32() && state[1] == 1286
+        let .Gantry(game) = v.game else { assert false }
+        assert game.run.actor() == direct && game.state[0] == state[0]
+        let lo = direct.actor.bounds.lo
+        let speed = direct.actor.velocity
+        assert state[2] == direct.status.to_i32()
+        assert state[3] == lo.x && state[4] == lo.y && state[5] == lo.z
+        assert state[6] == speed.x && state[7] == speed.y && state[8] == speed.z
+    }
+    assert direct.cells == 31 && direct.status == 3
+    assert !v.seek(1287) && v.read(mut state) && state[0] == 1286
+    assert v.seek(42) && v.read(mut state) && state[0] == 42
+}
+
+test "Skyhook with no graphics device matches every sequential pilot and lift" {
+    let .Some(v) = Viewer.new(1,SIZE) else { assert false }
+    let ids = skyhook.Runs.new()
+    let .Some(direct) = skyhook.Game.new(mut ids) else { assert false }
+    let route = skyhook.route(265)
+    let state = [0i32;280]
+    for i in 0u64..=351 {
+        if i != 0 { assert direct.step(route[i-1],4) }
+        assert v.seek(i) && v.read(mut state)
+        assert state[0] == i.to_i32() && state[1] == 351
+        let .Skyhook(game) = v.game else { assert false }
+        let .Some(m) = game.run.moment() else { assert false }
+        assert m.actor == direct.actor() && m.dwell == direct.dwell()
+        assert m.status == direct.status() && direct.lift_bounds() == .Some(m.lift.bounds)
+        let pilot = direct.actor()
+        let saved = [0u32;14]
+        assert pilot.save(mut saved)
+        for i in 0u64..14 { assert state[9+i] == saved[i].to_i32() }
+        assert state[23] == m.lift.bounds.hi.y && state[25] == direct.dwell().to_i32()
+    }
+    assert direct.status() == .Docked && direct.dwell() == 8
+    assert !v.seek(352) && v.read(mut state) && state[0] == 351
+    assert v.seek(275) && v.read(mut state) && state[0] == 275
+}
+
+test "both games can discard the monitor and its textures" {
+    for enabled in [true,false] {
+        let a = Freight.effect(enabled,CLEARANCE)
+        let b = Flight.effect(enabled,TIDELINES)
+        a.validate()?
+        b.validate()?
+        assert a.passes.len() == b.passes.len() && a.images.len() == b.images.len()
+        if enabled {
+            assert a.passes.len() == 2 && a.passes[1].draws.len() == 2
+            assert a.images[0].pixels != b.images[0].pixels
+            assert a.passes[1].draws[1].fragment != b.passes[1].draws[1].fragment
+        } else {
+            assert a.passes.len() == 1 && a.passes[0].draws.len() == 1 && a.images.is_empty()
+        }
+    }
+}
+
+test "monitor meshes have independent identities" {
+    let .Some(a) = Views.new(SIZE) else { assert false }
+    let .Some(b) = Views.new(SIZE) else { assert false }
+    assert a.key != b.key && a.mesh.view(b.key) is .None
+}
+
+test "reject an unknown recording, an invalid state destination or an expired session" {
+    assert open(2,640,360) == 0
+    assert open(0,0,0) == 0
+    assert open(1,641,22) == 0
+    assert !fits(effects3d.Size { width: 5, height: 20 })
+    assert fits(effects3d.Size { width: 639, height: 361 })
+    let id = open(1,640,360)
+    let short = [7i32;279]
+    assert id != 0 && !state(id,mut short) && short[0] == 7
+    let retired = std.hot.try_box_into_inner<Viewer>(id)
+    assert retired is .Some(_) && !seek(id,1) && !lost(id)
+}
