@@ -1,20 +1,78 @@
 namespace framewake
 
-priv fn check_movement_ticks(mut serial: Timeline, mut parallel: Timeline, count: u64) needs { std.tasks.Tasks } {
-    let first = serial.world().ticks()
-    for offset in 0..count {
-        assert serial.step() && parallel.step_parallel()
-        assert serial.world().ticks() == first + offset + 1
-        assert serial.world().difference(parallel.world()) is .None
-        // Catch a shared scheduling bug even if both integrators agree.
-        let tick = first + offset
-        let changes = serial.inputs()
-        assert serial.world().velocity(changes[3*tick].entity) is .None
-        assert serial.world().velocity(changes[3*tick+1].entity) == .Some(Vec2 { x: -3, y: tick.to_i32() })
+// One moving row per 8192-row chunk. None of these slots migrates.
+priv const RUNNER: u64 = 1
+priv const ENTERING: u64 = 8193
+priv const CONTINUING: u64 = 16385
+priv const LEAVING: u64 = 24577
+
+// Timeline owns movement. The game saves contact history and damage rolls beside it.
+priv struct MovementHits {
+    contacts: Contacts
+    random: Random
+    damage: u32 = 0
+}
+
+priv fn MovementHits.new(w: World) -> MovementHits {
+    MovementHits { contacts: Contacts.new(w, 3), random: Random.new(0) }
+}
+
+priv fn MovementHits.scan(mut hits: MovementHits, w: World, sensors: Components<Sensor>) {
+    assert hits.contacts.scan(w, sensors)
+    assert hits.contacts.scanned_tick() == .Some(w.ticks())
+    for event in hits.contacts.events() {
+        if event.phase == .End { continue }
+        let .Some(roll) = hits.random.below(10) else { assert false; return }
+        hits.damage += 1 + roll
     }
 }
 
-priv fn check_movement_cadence(seed: Timeline, hz: u64) needs { std.tasks.Tasks } {
+priv fn check_hits(a: MovementHits, b: MovementHits) {
+    assert a.random.state == b.random.state && a.damage == b.damage
+    assert a.contacts.scanned_tick() == b.contacts.scanned_tick()
+    let events = a.contacts.events()
+    assert events.len() == b.contacts.events().len()
+    for i in 0u64..events.len() { assert events[i] == b.contacts.events()[i] }
+}
+
+priv fn check_movement_tick(mut serial: Timeline, mut parallel: Timeline, sensors: Components<Sensor>,
+                           mut left: MovementHits, mut right: MovementHits) needs { std.tasks.Tasks } {
+    let tick = serial.world().ticks()
+    left.scan(serial.world(), sensors)
+    right.scan(parallel.world(), sensors)
+    check_hits(left, right)
+    // The continuing pair hits every tick. The other two hit on 5..6
+    // and 7..8 inclusive. Count rolls from the paths, independent of scan.
+    let rolls = tick + 1
+    if tick >= 5 { rolls += std.num.min(4u64, tick - 4) }
+    let expected = Random.new(0)
+    let damage = 0u32
+    for _ in 0u64..rolls {
+        let .Some(roll) = expected.below(10) else { assert false; return }
+        damage += 1 + roll
+    }
+    assert left.random.state == expected.state && left.damage == damage
+    if tick == 7 {
+        let events = left.contacts.events()
+        assert events.len() == 3
+        for event in events { assert event.pair.a.slot == RUNNER }
+        assert events[0].phase == .Start && events[0].pair.b.slot == ENTERING
+        assert events[1].phase == .Stay && events[1].pair.b.slot == CONTINUING
+        assert events[2].phase == .End && events[2].pair.b.slot == LEAVING
+    }
+    assert serial.step() && parallel.step_parallel()
+    assert serial.world().ticks() == tick + 1
+    assert serial.world().difference(parallel.world()) is .None
+    // Catch a shared scheduling bug even if both integrators agree.
+    let changes = serial.inputs()
+    assert serial.world().velocity(changes[3*tick].entity) is .None
+    assert serial.world().velocity(changes[3*tick+1].entity) == .Some(Vec2 { x: -3, y: tick.to_i32() })
+}
+
+priv fn check_movement_cadence(seed: Timeline, sensors: Components<Sensor>, hz: u64) needs { std.tasks.Tasks } {
+    let left = MovementHits.new(seed.world())
+    let right = MovementHits.new(seed.world())
+    let saved = MovementHits.new(seed.world())
     let serial = seed.fork()
     let parallel = seed.fork()
     let scheduled = seed.fork()
@@ -40,7 +98,14 @@ priv fn check_movement_cadence(seed: Timeline, hz: u64) needs { std.tasks.Tasks 
         served += expected
         assert clock.debt == due - served
         assert clock.fraction == now * 60 % 1_000_000_000
-        check_movement_ticks(mut serial, mut parallel, count)
+        for _ in 0..count {
+            check_movement_tick(mut serial, mut parallel, sensors, mut left, mut right)
+            if parallel.world().ticks() == 7 {
+                saved = MovementHits {
+                    contacts: right.contacts.fork(), random: Random.new(right.random.state), damage: right.damage
+                }
+            }
+        }
         assert parallel.world().ticks() == served
         assert scheduled.advance(now - last, 3) == expected
         assert scheduled.world().difference(serial.world()) is .None
@@ -52,10 +117,30 @@ priv fn check_movement_cadence(seed: Timeline, hz: u64) needs { std.tasks.Tasks 
 
     let .Some(replay) = parallel.branch(7) else { assert false; return }
     let reference = seed.fork()
-    for _ in 0u64..7 { assert reference.step() }
+    let expected_hits = MovementHits.new(seed.world())
+    for _ in 0u64..7 {
+        expected_hits.scan(reference.world(), sensors)
+        assert reference.step()
+    }
+    check_hits(expected_hits, saved)
     assert replay.world().ticks() == 7
     assert reference.world().difference(replay.world()) is .None
-    check_movement_ticks(mut reference, mut replay, 8)
+    // Starting fresh here loses the continuing contact and changes the damage dealt.
+    let reset = MovementHits.new(replay.world())
+    reset.damage = saved.damage
+    reset.scan(replay.world(), sensors)
+    let fresh = reset.contacts.events()
+    assert fresh.len() == 2 && fresh[1].phase == .Start
+    for tick in 7u64..15 {
+        check_movement_tick(mut reference, mut replay, sensors, mut expected_hits, mut saved)
+        if tick == 7 {
+            // Both runs roll once for each active pair. End deals no damage.
+            let resumed = saved.contacts.events()
+            assert fresh[0].pair == resumed[0].pair && fresh[1].pair == resumed[1].pair
+            assert reset.damage != saved.damage
+        }
+    }
+    check_hits(right, saved)
     assert replay.world().ticks() == 15
     assert parallel.world().difference(replay.world()) is .None
 }
@@ -69,8 +154,23 @@ test "parallel movement follows every headless tick across display rates, stalls
         for slot in 0..count {
             let p = Vec2 { x: slot.to_i32(), y: -1 }
             let v = Vec2 { x: 2, y: (slot % 7).to_i32() + 1 }
+            // The runner stays beside one target and first overlaps the others on ticks 5 and 7.
+            if slot == RUNNER || slot == CONTINUING {
+                p = Vec2 {}
+                v = Vec2 { x: 2 }
+            }
+            if slot == ENTERING || slot == LEAVING {
+                p = Vec2 { x: if slot == ENTERING { 8 } else { 6 } }
+                v = Vec2 { x: 1 }
+            }
             let .Some(id) = world.spawn(p, .Some(v)) else { assert false; return }
             ids.push(id)
+        }
+        let sensors: Components<Sensor> = Components.new(world)
+        let unit = Vec2 { x: 1, y: 1 }
+        assert sensors.set(world, ids[RUNNER], Sensor { size: unit, layer: 1, mask: 2 })
+        for slot in [ENTERING, CONTINUING, LEAVING] {
+            assert sensors.set(world, ids[slot], Sensor { size: unit, layer: 2, mask: 1 })
         }
         let seed = Timeline.start(move world, 45)
         for tick in 0u64..15 {
@@ -81,6 +181,6 @@ test "parallel movement follows every headless tick across display rates, stalls
             let v = Vec2 { x: -3, y: tick.to_i32() }
             assert seed.record(Change { tick, entity: start, velocity: .Some(v) })
         }
-        for hz in [30u64, 60, 144, 0] { check_movement_cadence(seed, hz) }
+        for hz in [30u64, 60, 144, 0] { check_movement_cadence(seed, sensors, hz) }
     }
 }
