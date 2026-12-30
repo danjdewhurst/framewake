@@ -6,7 +6,8 @@ through the character. Turn the monitor off to draw only the main scene.
 
 | Gantry at tick 42 · Clearance | Skyhook at tick 275 · Tidelines |
 | --- | --- |
-| ![A reverse view of the courier above the loading platform](gantry.png) | ![A pilot in flight beside the lift and landing pad](skyhook.png) |
+| ![Before · courier on Linux, monitor off](gantry-before.png) | ![Before · pilot in Chrome, monitor off](skyhook-before.png) |
+| ![After · reverse view of the courier above the loading platform](gantry.png) | ![After · pilot camera beside the lift and landing pad](skyhook.png) |
 
 Both players use [effects3d](../../effects3d/README.md). The games
 supply the GLSL, camera poses, typed inputs and eight-colour palettes
@@ -51,6 +52,8 @@ camera draw, the monitor, both target textures and the palette. Colour
 and Depth keep both passes active.
 
 ### Change a shader
+
+![After · Edit the Skyhook fragment shader while the recording is paused](editor.png)
 
 In the browser, select **Edit shader**. Try this replacement for
 `shade`. Apply it with **Apply shader** or Ctrl+Enter.
