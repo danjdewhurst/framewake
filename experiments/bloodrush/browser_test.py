@@ -203,7 +203,22 @@ def play(page):
     check("play", lane="Take 02", hp="50", score="000100")
     tap("pause")
     tap("recordings")
+    page.set_viewport_size({"width": 640, "height": 320})
     choose(page, "chooseRun", ended)
+    # On short screens, show a failed backup before the user can replace both runs.
+    expect(page.locator("#replaceRun")).to_be_visible()
+    page.evaluate("""() => {
+        const create = URL.createObjectURL
+        URL.createObjectURL = () => {
+            URL.createObjectURL = create
+            throw Error("cannot create download")
+        }
+    }""")
+    tap("saveRun")
+    expect(page.locator("#fileNotice")).to_contain_text("Could not download")
+    expect(page.locator("#fileNotice")).to_be_in_viewport(ratio=0.99)
+    assert save(page) == pair
+    expect(page.locator("#fileNotice")).to_be_in_viewport(ratio=0.99)
     tap("replaceRun")
     check("end", heading="Signal lost", context="Original / tick 409 / 0 pts")
 

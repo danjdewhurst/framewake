@@ -228,7 +228,6 @@ export async function startRush(assets) {
     }
     function saveRun() {
         if (lost || mode !== "files") return
-        const notice = el("fileNotice")
         try {
             const link = document.createElement("a")
             link.download = "blood-rush-"+(s.branched ? "take-02-" : "")+s.tick+".fwru"
@@ -237,9 +236,9 @@ export async function startRush(assets) {
             link.href = url
             setTimeout(()=>URL.revokeObjectURL(url),30000)
             link.click()
-            notice.textContent = "Download requested. Check your browser’s downloads."
+            fileStatus("Download requested. Check your browser’s downloads.")
         } catch {
-            notice.textContent = "Could not download the run. Try again."
+            fileStatus("Could not download the run. Try again.")
         }
     }
     function restoreRun(bytes) {
