@@ -123,6 +123,9 @@ project with the packaged `framewake` command without Python. The
 [Blood Rush web build](../experiments/bloodrush/README.md#play-offline)
 also runs without it. Blood packages the Wasm, shaders, browser code,
 font and notices. Node.js 24 runs its optional replay and control checks.
+The standalone [Blood pixel reader](../experiments/bloodrush/README.md#inspect-a-saved-pixel)
+queries saved captures without Python. Making a new capture still uses
+Python, Playwright and Chrome.
 
 | Workflow | Python use |
 | --- | --- |

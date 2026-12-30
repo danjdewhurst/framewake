@@ -25,10 +25,11 @@ done
 cd "$work"
 echo 'Workspace { toolchain: "0.0.25", members: ["engine", "sound", "controller3d", "camera3d", "geometry3d", "material3d", "bloodrush"] }' > workspace.blood
 if [[ $1 == --check ]]; then
-    # Test the shared offline packer outside the game workspace.
-    mkdir viewerpack
+    # The offline tools have separate packages and capabilities.
+    mkdir viewerpack pick
+    cp "$here"/tools/*.blood pick/
     cp "$here"/../viewerpack/*.blood viewerpack/
-    for package in material3d bloodrush viewerpack; do
+    for package in material3d bloodrush viewerpack pick; do
         cd "$work/$package"
         timeout 300 blood check
         timeout 300 blood lint

@@ -178,16 +178,20 @@ It captures the world and gun without the HTML overlays.
 
 ## Inspect a saved pixel
 
-Use the local player you built above. The capture commands need Chrome
-and Playwright. Only run them on trusted players. The reader needs just
-Python 3.10 or later. Give each capture a new output directory.
+Build the reader with Blood 0.0.25. You can run it offline without
+Python, Chrome or a graphics device. For a new capture, use a trusted
+local player, Python 3.10 or later, Playwright and Chrome. Choose a new
+output directory. On a host without a WebGL 2 device, add
+`--swiftshader` to `save`, `check` or `measure` to use software rendering.
 
 ```sh
+picker="$PWD/../foundry-pick"
+(cd experiments/bloodrush/tools && blood build pick.main --release -o "$picker")
 tool=experiments/bloodrush/pixels.py
 game=../foundry/bloodrush.html
 python3 -EB "$tool" save "$game" ../close-up --boundary 43
-python3 -EB "$tool" pick ../close-up 160 90
-python3 -EB "$tool" pick ../close-up 112 57
+"$picker" ../close-up 160 90
+"$picker" ../close-up 112 57
 ```
 
 Open `../close-up/frame.png`. Count pixels from zero at the top left.
@@ -198,13 +202,16 @@ of the drone. The samples appear in reading order. On boundary 44 the
 centre hit a beam of the explosion. A replacement drone gets its own
 number. Object names apply within this history.
 
-The command replays boundaries 1 to 108 of the recorded approach.
+`save` can replay any boundary from 1 to 108 of the recorded approach.
 The default image is 320 × 180. Use `--width 640` for 640 × 360.
 Each saved pixel averages four sRGB byte samples with equal weight.
 Colour and object ID come from the same fragment after depth testing.
 The gun clears depth before it draws. Keep `capture.json`, `frame.png`,
 `rgba.bin` and `tags.bin` together. The reader checks their recorded
-file digests. This sampling pattern belongs to the capture. A browser
+file digests. It reads the sample planes directly. It hashes the PNG
+without decoding it. It accepts up to 64 KiB of metadata and 4 MiB for
+the PNG. A failed check or invalid coordinate returns a nonzero exit
+status and no pixel. The files stay unchanged. This sampling pattern belongs to the capture. A browser
 screenshot can use different antialiasing and include the HUD.
 
 ### Locate a bad frame
@@ -212,9 +219,13 @@ screenshot can use different antialiasing and include the HUD.
 ```sh
 python3 -EB "$tool" check "$game" ../inspection
 python3 -EB experiments/bloodrush/pixels_test.py
+python3 -EB experiments/bloodrush/pick_test.py "$picker"
 ```
 
-The test replays the same inputs in four arenas. It compares the ordinary
+The last command compares the Blood reader with the independent
+`pixels.py pick` reference on synthetic captures.
+
+The browser test replays the same inputs in four arenas. It compares the ordinary
 shader, inspection, a faulty shader and a fresh copy with the fault
 removed. All 108 exposed states must agree. The test checks every colour
 sample against ordinary rendering. It also compares ownership across

@@ -1,0 +1,7 @@
+Package {
+    name: "pick"
+    toolchain: "0.0.25"
+    entry: "pick.main"
+    deps: []
+    caps: [.Env, .Fs, .Stdio]
+}
