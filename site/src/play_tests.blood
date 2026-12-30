@@ -23,14 +23,17 @@ test "the stable engine and the preview cannot replace each other" {
 
 test "the preview needs a single complete matching checksum for each download" {
     let release = Release { tag_name: PREVIEW, prerelease: true,
-        assets: [fixture("bloodrush.html", "play"), fixture("NOTICES.txt", "notices")] }
+        assets: [fixture("bloodrush.html", "play"), fixture("NOTICES.txt", "notices"), fixture(SAMPLE_RUN, "runs")] }
     let game = asset_hash(release, "bloodrush.html")?
     let notices = asset_hash(release, "NOTICES.txt")?
     let entry = "$game  bloodrush.html\n"
-    let ok = "$entry$notices  NOTICES.txt\n"
+    let pair = "$entry$notices  NOTICES.txt\n"
+    let sample = asset_hash(release, SAMPLE_RUN)?
+    let ok = "$pair$sample  $SAMPLE_RUN\n"
     check_list(release, ok, true)?
-    for bad in ["", entry.clone(), "$entry$ok", "$ok$game *NOTICES.txt\n",
-                "$entry$game  NOTICES.txt\n", "$entry$notices  ../NOTICES.txt\n"] {
+    for bad in ["", entry.clone(), pair.clone(), "$pair$game  $SAMPLE_RUN\n", "$entry$ok", "$ok$game *NOTICES.txt\n",
+                "$entry$game  NOTICES.txt\n$sample  $SAMPLE_RUN\n",
+                "$entry$notices  ../NOTICES.txt\n$sample  $SAMPLE_RUN\n"] {
         assert (try check_list(release, bad, true)) is .Err
     }
     release.assets[1].state = "starter"
