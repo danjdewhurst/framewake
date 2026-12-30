@@ -63,6 +63,7 @@ header { background: #161a27; border-bottom: 1px solid var(--line) }
 .dropdown { position: relative }
 .menu { position: absolute; top: calc(100% + 9px); left: 0; border: 1px solid var(--edge); border-radius: 10px; background: #1e2333; padding: 5px; min-width: 215px; box-shadow: 0 12px 32px #080b14a6; z-index: 10 }
 .menu.right { right: 0; left: auto }
+#files { max-height: calc(100dvh - 64px); overflow-y: auto }
 #mobileHelp { display: none }
 .menu button { justify-content: start; width: 100%; height: 36px; gap: 10px }
 .menu small { margin-left: auto; color: var(--muted); font: 11px var(--mono) }
@@ -204,6 +205,78 @@ dialog { background: var(--panel); border-radius: 13px; padding: 22px; border: 1
 dialog::backdrop { background: #070910aa }
 dialog p { margin-top: 12px; color: var(--soft); font-size: 13px }
 dialog h2 { font-size: 17px }
+
+/* Field causes is independent of the active Crossing project. */
+#causeDialog { width: min(94vw, 890px); max-height: 94dvh; padding: 20px; overflow-wrap: anywhere; overscroll-behavior: contain }
+#causeDialog h2 svg { color: var(--accent); width: 21px; height: 21px }
+#causeDialog h3 { margin: 0; font-size: 13px; font-weight: 600 }
+#causeTitle { scroll-margin-top: 60px }
+#causeDialog em { font-style: normal; font-size: 11px; font-weight: 600; color: var(--mint) }
+#causeDialog [data-evidence=Inferred] em, #causeInference h3 { color: #ffd58d }
+.causeTools { flex-wrap: wrap; margin-top: 14px }
+#causeExample { height: 36px; flex: 1 }
+#causeStatus { color: #ffb4a6 }
+#causeStatus:empty { display: none }
+#causeInfo { color: var(--soft); font-size: 12px; padding-bottom: 14px; border-bottom: 1px solid var(--line) }
+#causeInfo strong, .causeEnd.gap { color: var(--accent) }
+.causeGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 22px; padding-top: 15px }
+.causePicker, .causeGrid section { min-width: 0 }
+#causeFilter { width: 100%; margin-top: 10px; font-size: 13px; min-height: 34px }
+#causeFilter::placeholder { color: var(--muted) }
+.causePicker .segment button { flex: 1; padding: 0 4px }
+#causeRecords, #causeInference { display: grid; gap: 6px; margin: 7px -4px 0; padding: 4px; overflow: auto; max-height: min(45dvh, 417px) }
+#causeInference:empty { display: none }
+#causeInference { margin-top: 12px; max-height: 158px }
+#causeRecords button, #causeInference button {
+    display: grid; grid-template-columns: 1fr auto; justify-items: start; align-items: baseline; gap: 3px 7px;
+    padding: 10px 12px; height: auto; text-align: left; white-space: normal; color: var(--ink);
+    font-size: 13px; font-weight: 500; background: var(--well);
+}
+#causeRecords small, #causeInference small { grid-column: 1 / -1; font: 11px/1.5 var(--mono); color: var(--muted) }
+#causeRecords span, #causeInference span { grid-column: 1 / -1 }
+#causeRecords strong, #causeInference strong, .causeOutput strong { font: 600 13px/1.4 var(--mono) }
+#causeRecords button:hover, #causeInference button:hover { border-color: var(--muted) }
+#causeRecords [aria-pressed=true] { background: #382830; border-color: #ca7064 }
+#causeRecords [aria-pressed=true] :is(small, strong) { color: #ffab99 }
+.causeGrid .sectionTitle { min-height: 36px; flex-wrap: wrap; margin-bottom: 7px }
+#causeSteps { list-style: none; padding: 4px 5px 4px 21px; margin: 0 -4px 0 0; max-height: min(63dvh, 550px); overflow: auto }
+#causeSteps li { position: relative; background: var(--well); border-radius: 7px; padding: 10px 14px; margin-bottom: 8px; font-size: 13px }
+#causeSteps li::before { content: ""; position: absolute; left: -17px; height: 7px; width: 7px; top: 19px; border-radius: 50%; background: var(--muted) }
+#causeSteps li:first-child::before { background: var(--accent); box-shadow: 0 0 0 3px #ff8a7533 }
+#causeSteps li:not(:last-child)::after { content: ""; position: absolute; height: calc(100% - 3px); top: 28px; left: -14px; width: 1px; background: var(--edge) }
+#causeSteps li:first-child .causeOutput strong { color: #ffab99 }
+.causeStepTitle, .causeOutput, #causeSteps dl, #causeSteps dl div { display: flex; gap: 4px 9px; align-items: baseline; flex-wrap: wrap }
+.causeStepTitle button { overflow-wrap: anywhere; color: #bfcfff; padding: 0; min-height: 25px; height: auto; white-space: normal; text-align: left; border: 0; background: transparent; text-decoration: underline; text-underline-offset: 3px; text-decoration-color: #617197 }
+.causeStepTitle strong { font-weight: 650; line-height: 25px }
+.causeStepTitle small { font: 12px var(--mono); color: var(--muted) }
+.causeStepTitle em { margin-left: auto }
+.causeOutput { justify-content: space-between; margin-top: 2px }
+.causeOutput span { color: var(--soft); font-size: 12px }
+#causeSteps dl { gap: 2px 15px; margin: 4px 0 0; font-size: 12px }
+#causeSteps dl div { gap: 5px }
+#causeSteps dt { color: var(--muted) }
+#causeSteps dd { margin: 0; font-family: var(--mono) }
+#causeSteps p { font-size: 12px; margin-top: 4px; line-height: 1.4 }
+#causeSteps .causeEnd { color: var(--muted); padding: 4px 0; background: transparent; margin-bottom: 0; font-size: 12px }
+#causeSteps .causeEnd::before { top: 10px }
+#causeSteps .causeEnd.gap { color: var(--accent) }
+@media (max-width: 720px) {
+    #causeDialog { padding: 14px; width: 95vw }
+    #causeDialog form { position: sticky; top: -14px; margin: -14px -14px 0; padding: 10px 14px 6px; background: var(--panel); z-index: 1 }
+    #causeExample { flex-basis: 100%; height: 40px }
+    .causeTools button { flex: 1; padding-inline: 6px; height: 40px }
+    .causeGrid { grid-template-columns: minmax(0, 1fr); gap: 12px }
+    .causePicker .segment button { height: 35px }
+    #causeRecords { max-height: 216px }
+    #causeRecords button { padding: 7px 9px }
+    #causeRecords span { grid-column: 1 }
+    #causeRecords em { grid-column: 1 / -1 }
+    #causeInference { max-height: 135px; margin-top: 5px }
+    #causeSteps { max-height: none }
+    #causeSteps li { padding-inline: 10px }
+    .causeStepTitle button { min-height: 34px; height: auto }
+}
+
 #reviewSummary { white-space: pre-line; background: var(--well); border-radius: 7px; padding: 12px; margin: 0 0 16px }
 #reviewDialog label { font-size: 13px }
 #reviewNote { display: block; margin-top: 6px; resize: vertical; width: 100%; background: var(--well); border: 1px solid var(--edge); border-radius: 6px; padding: 8px; font: inherit; color: inherit }

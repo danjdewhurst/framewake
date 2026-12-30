@@ -38,6 +38,9 @@ priv fn studio(work: str, paths: [str])
         let editor = shell("studio", ("editor", "editor"), credits)?
         // Only the editor needs the project adapters. Keep both the exported
         // Crossing player and its embedded template free of the extra module.
+        let viewer = compile(work, "causeweb", 64*1024*1024)?
+        bridge(viewer.view_of(), "__wasm_call_ctors blood_alloc fw_causes")?
+        editor = fill(editor, "CAUSES", std.enc.base64_str(viewer, .Standard))?
         let projects = compile(work, "projects", 64*1024*1024)?
         bridge(projects.view_of(), required_exports("projects")?)?
         editor = fill(editor, "PROJECTS", std.enc.base64_str(projects, .Standard))?
@@ -45,7 +48,7 @@ priv fn studio(work: str, paths: [str])
         editor = fill(editor, "PROJECT_CSS", stylesheet("studio/projects.css")?)?
         let code = scripts("studio", [
             "engine", "effects", "runtime", "project", "tracks", "movement", "inspector", "scene", "inputs", "clip",
-            "frames", "project_engine", "project_inspector", "project_view", "editor"
+            "frames", "project_engine", "project_inspector", "project_view", "causes/engine", "causes/panel", "editor"
         ])?
         let page = fill(fill(editor, "ENGINE", wasm)?, "TEMPLATE", std.enc.base64_str(template, .Standard))?
         publish(prepare(work, "framewake", fill(page, "SCRIPT", code)?, [])?)?

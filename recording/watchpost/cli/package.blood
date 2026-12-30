@@ -1,0 +1,6 @@
+Package {
+    name: "watchtrace"
+    entry: "watchtrace.main"
+    deps: [Dep { name: "watchpost" }, Dep { name: "inspection" }]
+    caps: [.Env, .Stdio]
+}

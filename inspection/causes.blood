@@ -1,0 +1,202 @@
+namespace inspection
+
+/// A game declares the order and types of a system's inputs once, before play.
+@derive(std.Json)
+pub struct Parameter { pub name: str, pub kind: Kind }
+
+@derive(std.Json)
+pub struct Producer {
+    pub id: u32
+    pub name: str
+    pub inputs: Vec<Parameter>
+    /// Optional rule text supplied by the game. It is separate from the observed result.
+    pub rule: str = ""
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Evidence { Observed, Inferred }
+
+/// Sequence numbers start at one and never wrap. Allocate a fresh run or
+/// revision when starting another trace, even after a seek to the same tick.
+@derive(Copy, Eq)
+pub struct CauseId { pub origin: Stamp, pub sequence: u64 }
+
+/// Root means there is no earlier decision. Missing means we do not know.
+@derive(Copy, Eq)
+pub enum Parent { Root, Missing, From(CauseId) }
+
+/// A write has a prior value. A query has only its result. The producer
+/// explicitly supplies the edge. Neighbouring records need not be related.
+pub struct Decision {
+    pub system: u32
+    pub output: Row
+    pub before: Option<Value> = .None
+    pub inputs: [Value]
+    pub evidence: Evidence
+    pub parent: Parent
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Link { Root, Missing, Recorded(u64), Evicted(u64) }
+
+@derive(std.Json)
+pub struct Cause {
+    pub sequence: u64
+    pub tick: u64
+    pub system: u32
+    pub output: Row
+    pub before: Option<Value>
+    pub inputs: Vec<Value>
+    pub evidence: Evidence
+    pub parent: Link
+}
+
+priv const MAX_INPUTS: u64 = 4
+pub const MAX_CAUSES: u64 = 1024
+pub const MAX_CAUSE_BYTES: u64 = 262144
+
+priv struct Slot {
+    tick: u64
+    system: u32
+    output: Row
+    before: Option<Value>
+    count: u64
+    inputs: [Value; 4]
+    evidence: Evidence
+    parent: Link
+}
+
+pub struct Causes {
+    priv schema: Schema
+    priv systems: Vec<Producer>
+    priv origin: Stamp
+    priv limit: u64
+    priv issued: u64 = 0
+    priv slots: Vec<Slot>
+}
+
+// Limit shared labels too. A long chain may present the same declaration
+// hundreds of times in a resolved explanation.
+fn label_valid(name: str) -> bool { name.len() <= 96 && !name.trim().is_empty() }
+
+fn subjects_valid(subjects: [Subject]) -> bool {
+    let count = 0u64
+    for subject in subjects {
+        count += subject.fields.len()
+        if count > 256 || !label_valid(subject.name) { return false }
+        for field in subject.fields {
+            if !label_valid(field.component) || !label_valid(field.name) || field.unit.len() > 96 { return false }
+        }
+    }
+    true
+}
+
+fn producers_valid(systems: [Producer]) -> bool {
+    if systems.len() == 0 || systems.len() > 64 { return false }
+    for i in 0u64..systems.len() {
+        let s = systems[i]
+        if s.id == 0 || !label_valid(s.name) || s.rule.len() > 256 || s.inputs.len() > MAX_INPUTS { return false }
+        for prior in systems[..i] { if prior.id == s.id { return false } }
+        for j in 0u64..s.inputs.len() {
+            let p = s.inputs[j]
+            if !label_valid(p.name) || !p.kind.valid() { return false }
+            for prior in s.inputs[..j] { if prior.name == p.name { return false } }
+        }
+    }
+    true
+}
+
+/// One trace covers one roster, run and revision. The origin boundary is
+/// the first possible input tick. Keep this storage outside game state.
+pub fn Causes.new(move schema: Schema, move systems: Vec<Producer>, origin: Stamp, limit: u64) -> Option<Causes> {
+    if limit == 0 || limit > MAX_CAUSES || !subjects_valid(schema.subjects()) ||
+        origin != schema.stamp(origin.boundary, origin.revision) || !producers_valid(systems) { return .None }
+    .Some(Causes { schema: move schema, systems: move systems, origin, limit, slots: Vec.with_capacity(limit) })
+}
+
+pub fn Causes.origin(t: Causes) -> Stamp { t.origin }
+pub fn Causes.issued(t: Causes) -> u64 { t.issued }
+pub fn Causes.evicted(t: Causes) -> u64 { t.issued-t.slots.len() }
+
+pub fn Causes.resolve(t: Causes, id: CauseId) -> Link {
+    if id.origin != t.origin || id.sequence == 0 || id.sequence > t.issued { return .Missing }
+    if id.sequence <= t.evicted() { return .Evicted(id.sequence) }
+    .Recorded(id.sequence)
+}
+
+fn accepts(schema: Schema, systems: [Producer], system: u32, row: Row, before: Option<Value>, inputs: [Value]) -> bool {
+    let .Some(s) = schema.subject(row.entity) else { return false }
+    let .Some(f) = s.field(row.field) else { return false }
+    if f.kind.check(row.value) is .Some || (before is .Some(v) && f.kind.check(v) is .Some) { return false }
+    for producer in systems {
+        if producer.id != system { continue }
+        if inputs.len() != producer.inputs.len() { return false }
+        for i in 0u64..inputs.len() {
+            if producer.inputs[i].kind.check(inputs[i]) is .Some { return false }
+        }
+        return true
+    }
+    false
+}
+
+/// Pass the input boundary. Rejection leaves every slot and ID unchanged.
+/// On success the oldest slot may be evicted, including this decision's
+/// parent. Keep the original sequence so a reused slot never becomes a link.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Causes.record(mut t: Causes, at: Stamp, d: Decision) -> Option<CauseId> {
+    let tick = at.boundary
+    if t.issued == std.u64.MAX || tick == std.u64.MAX || tick < t.origin.boundary ||
+        at != t.schema.stamp(tick, t.origin.revision) ||
+        (t.issued != 0 && tick < t.slots[(t.issued-1)%t.limit].tick) ||
+        !accepts(t.schema, t.systems, d.system, d.output, d.before, d.inputs) { return .None }
+    let parent: Link = match d.parent {
+        .Root => .Root
+        .Missing => .Missing
+        .From(id) => {
+            if t.resolve(id) == .Missing { return .None }
+            .Recorded(id.sequence)
+        }
+    }
+    let values = [Value.Bool(false); 4]
+    for i in 0u64..d.inputs.len() { values[i] = d.inputs[i] }
+    let slot = Slot {
+        tick, system: d.system, output: d.output, before: d.before, inputs: values
+        count: d.inputs.len(), evidence: d.evidence, parent
+    }
+    if t.slots.len() == t.limit { t.slots[t.issued%t.limit] = move slot }
+    else { t.slots.push(move slot) }
+    t.issued += 1
+    .Some(CauseId { origin: t.origin, sequence: t.issued })
+}
+
+// Materialize only on the cold path. Resolve links against the current
+// retention window, even when the source was present during capture.
+priv fn project(t: Causes, sequence: u64) -> Cause {
+    let slot = t.slots[(sequence-1)%t.limit]
+    let parent = slot.parent
+    if parent is .Recorded(n) && n <= t.evicted() { parent = .Evicted(n) }
+    Cause {
+        sequence, tick: slot.tick, system: slot.system, output: slot.output, before: slot.before
+        inputs: slot.inputs[..slot.count].to_vec(), evidence: slot.evidence, parent
+    }
+}
+
+pub fn Causes.get(t: Causes, id: CauseId) -> Option<Cause> {
+    if t.resolve(id) is .Recorded(n) { return .Some(project(t, n)) }
+    .None
+}
+
+/// Include every observed write to this field, even if a later write on
+/// the same tick undoes it. An empty result says nothing about older ticks.
+pub fn Causes.writes(t: Causes, entity: Entity, field: u32) -> Vec<Cause> {
+    let out: Vec<Cause> = []
+    for i in 0u64..t.slots.len() {
+        let n = t.evicted()+i+1
+        let slot = t.slots[(n-1)%t.limit]
+        if slot.output.entity == entity && slot.output.field == field &&
+           slot.evidence == .Observed && slot.before is .Some {
+            out.push(project(t, n))
+        }
+    }
+    move out
+}

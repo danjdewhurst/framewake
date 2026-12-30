@@ -1,0 +1,72 @@
+namespace watchtrace
+
+@derive(Copy, Eq)
+priv struct Sample { state: watchpost.Runner, events: watchpost.Changes }
+
+priv fn play(commands: [u8], mut log: [watchpost.Recorder], mut out: Vec<Sample>) -> bool {
+    let g = watchpost.Runner.new()
+    for command in commands {
+        let .Some(events) = g.step(command, mut log) else { return false }
+        out.push(Sample { state: g, events })
+    }
+    true
+}
+
+@derive(Copy, std.Json)
+priv struct Reading { median_ns: u64 = 0, max_allocations: u64 = 0, max_buffer_copies: u64 = 0 }
+
+@derive(std.Json)
+priv struct Profile { ticks: u64, records: u64, evicted: u64, off: Reading, on: Reading }
+
+// Compare every field, pending shot and event after every tick. Exclude
+// setup, recording I/O, verification and JSON from both timed paths.
+fn profile() -> Option<str> {
+    let commands = std.bytes.of_str(watchpost.DEMO)
+    if commands.len() < watchpost.LIMIT { commands.resize_u8(watchpost.LIMIT, '.') }
+    let off: [watchpost.Recorder; 0] = []
+    let reference: Vec<Sample> = Vec.with_capacity(commands.len())
+    if !play(commands, mut off, mut reference) { return .None }
+    let samples: Vec<Sample> = Vec.with_capacity(commands.len())
+    let times: [Vec<u64>; 2] = [Vec.with_capacity(9), Vec.with_capacity(9)]
+    let result = [Reading {}; 2]
+    let repeats = 512u64
+    let records = 0u64
+    let evicted = 0u64
+    for pass in 0u64..11 {
+        for offset in 0u64..2 {
+            let mode = (pass+offset)%2
+            let ns = 0u64
+            for _ in 0u64..repeats {
+                let log = [watchpost.Recorder.new(1, 0, 16)?]
+                samples.clear()
+                let allocs = std.perf.heap_allocs()
+                let copies = std.perf.buffer_copies()
+                let start = std.perf.now_ns()
+                let ok = play(commands, mut log[..mode], mut samples)
+                let elapsed = std.perf.now_ns()-start
+                let allocated = std.perf.heap_allocs()-allocs
+                let copied = std.perf.buffer_copies()-copies
+                if !ok || samples != reference { return .None }
+                let trace = log[0].causes()?
+                if mode == 0 {
+                    if trace.issued() != 0 { return .None }
+                } else {
+                    if trace.evicted() == 0 || (records != 0 && trace.issued() != records) { return .None }
+                    records = trace.issued()
+                    evicted = trace.evicted()
+                }
+                if pass >= 2 {
+                    ns += elapsed
+                    result[mode].max_allocations = std.num.max(allocated, result[mode].max_allocations)
+                    result[mode].max_buffer_copies = std.num.max(copied, result[mode].max_buffer_copies)
+                }
+            }
+            if pass >= 2 { times[mode].push(ns/repeats) }
+        }
+    }
+    for mode in 0u64..2 {
+        times[mode].sort()
+        result[mode].median_ns = times[mode][4]
+    }
+    .Some(std.json.encode(Profile { ticks: commands.len(), records, evicted, off: result[0], on: result[1] }))
+}

@@ -33,6 +33,17 @@ Here the courier differs at 12 of the 40 shared boundaries. Choose **Last at 39*
 
 Select **Trial**. Change **Jump grace** to 0 in **Inspector**. Both recordings now fall. Undo restores the successful trial. Rule, input and scene edits replay the whole recording from spawn. They keep any inputs after an early fall.
 
+## Follow a field change
+
+Choose **Field causes** in the project menu. Select the second **Damage**
+row in **Watchpost · Hit in cover**. Follow **#8 Hit test** to see where
+the east sentry saw the runner four ticks earlier. [Trace the health
+loss](../docs/causes.md) or open a field trace from another game.
+
+Studio pauses the current project while the panel is open. The examples
+and imported traces stay separate from the Crossing recordings and undo
+history. Use **Save JSON** in the panel to keep the report.
+
 ## Inspect a sound
 
 In the harbour demo, choose **Audio** and **First sound difference**.

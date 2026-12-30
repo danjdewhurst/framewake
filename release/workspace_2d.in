@@ -3,6 +3,7 @@ Workspace {
     members: [
         "engine",
         "recording", "recording/pond", "scenes", "doors", "doors/cli",
+        "recording/watchpost", "recording/watchpost/cli", "studio/causes",
         "example", "ledges/model", "ledges/web", "motion/web", "bench", "crossing", "draw", "sound", "assets", "tools",
         "desktop", "player", "studio", "tidewatch", "logbook", "tidewatch-web",
         "tidewatch-player", "starter/game", "starter/headless", "starter/scene",

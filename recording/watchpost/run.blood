@@ -1,0 +1,74 @@
+namespace watchpost
+
+pub const MAX_FILE: u64 = 65536
+
+priv fn limits() -> recording.Limits {
+    recording.Limits { ticks: LIMIT, data: LIMIT+1, facts: 3*(LIMIT+1), fields: 2*(LIMIT+1) }
+}
+
+priv fn rows(run: u64, g: Runner) -> [inspection.Row; 2] {
+    let entity = key(run, 1)
+    [
+        inspection.Row { entity, field: HEALTH, value: .I32(g.health) },
+        inspection.Row { entity, field: POSITION, value: .I32(g.x) }
+    ]
+}
+
+// A one-byte spawn ID defines the complete initial state. These short runs
+// have no later checkpoint. Record both boundary fields and individual hits.
+fn play(run: u64, commands: [u8], first: u64, mut log: [Recorder]) -> Option<recording.Run> {
+    if commands.len() > LIMIT || first > commands.len() { return .None }
+    let header = recording.Header { run, version: version(), interval: LIMIT.to_u32()+1 }
+    let g = Runner.new()
+    let coverage = recording.Coverage { events: true, fields: true }
+    let facts: Vec<recording.Fact> = Vec.with_capacity(3)
+    for serial in 1u64..=3 { facts.push(.Created(key(run, serial))) }
+    let initial = rows(run, g)
+    let tape = recording.Run.start(header, [], limits(), recording.Observation {
+        coverage, facts: facts.view_of(), fields: initial, snapshot: b"\x01"
+    })?
+    for tick in 0u64..commands.len() {
+        let count = if tick < first { 0u64 } else { log.len() }
+        let result = g.step(commands[tick], mut log[..count])?
+        facts.clear()
+        for i in 0u64..2 {
+            if result.hits[i] > 0 {
+                facts.push(.Event { kind: 1, entity: .Some(key(run, i+2)), value: result.hits[i].to_i64() })
+            }
+        }
+        if result.restored > 0 {
+            facts.push(.Event { kind: 2, entity: .Some(key(run, 1)), value: result.restored.to_i64() })
+        }
+        let fields = rows(run, g)
+        if !tape.record(tick, commands[tick..tick+1], recording.Observation {
+            coverage, facts: facts.view_of(), fields, snapshot: b""
+        }) { return .None }
+    }
+    .Some(move tape)
+}
+
+/// Record the production steps with no diagnostic storage.
+pub fn record(run: u64, commands: [u8]) -> Option<Vec<u8>> {
+    let off: [Recorder; 0] = []
+    .Some(play(run, commands, 0, mut off)?.encode())
+}
+
+/// Recompute the complete file, even when tracing only a suffix. An event,
+/// input, field, snapshot or identity mismatch suppresses the entire report.
+/// The causes themselves are observations of this replay.
+pub fn replay(bytes: [u8], limit: u64, first: u64) -> Option<str> {
+    if bytes.len() > MAX_FILE { return .None }
+    let saved = recording.Run.decode(bytes, limits())?
+    let h = saved.header()
+    if h.version != version() || first > saved.end() { return .None }
+    let commands: Vec<u8> = Vec.with_capacity(saved.end())
+    for boundary in 1u64..=saved.end() {
+        let b = saved.at(boundary)?
+        if b.inputs.len() != 1 { return .None }
+        commands.push(b.inputs[0])
+    }
+    let log = [Recorder.new(h.run, first, limit)?]
+    let actual = play(h.run, commands, first, mut log)?
+    if actual.encode().view_of() != bytes { return .None }
+    log[0].causes()?.encode("Watchpost", .Replay, saved.end())
+}

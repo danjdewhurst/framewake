@@ -1,0 +1,153 @@
+namespace inspection
+
+pub const CAUSE_FORMAT: u32 = 1
+
+@derive(Copy, Eq, std.Json)
+pub enum Capture { Live, Replay }
+
+/// The interval runs from origin.boundary through end-1. This is evidence
+/// for the instrumented decisions only. It cannot restore the simulation.
+@derive(std.Json)
+pub struct CauseReport {
+    pub framewake_causes: u32
+    pub name: str
+    pub capture: Capture
+    pub origin: Stamp
+    pub end: u64
+    pub subjects: Vec<Subject>
+    pub systems: Vec<Producer>
+    pub evicted: u64
+    pub entries: Vec<Cause>
+}
+
+pub fn Causes.encode(t: Causes, name: str, capture: Capture, end: u64) -> Option<str> {
+    let origin = t.origin()
+    if !label_valid(name) || end < origin.boundary { return .None }
+    let entries: Vec<Cause> = Vec.with_capacity(t.issued()-t.evicted())
+    for i in 0u64..t.issued()-t.evicted() {
+        let entry = t.get(CauseId { origin, sequence: t.evicted()+i+1 })?
+        if entry.tick >= end { return .None }
+        entries.push(move entry)
+    }
+    let text = std.json.encode(CauseReport {
+        framewake_causes: CAUSE_FORMAT, name: name.clone(), capture, origin, end
+        subjects: t.schema.subjects().to_vec(), systems: t.systems.clone()
+        evicted: t.evicted(), entries: move entries
+    })
+    if text.len() > MAX_CAUSE_BYTES { return .None }
+    .Some(move text)
+}
+
+priv fn valid_link(link: Link, sequence: u64, evicted: u64) -> bool {
+    match link {
+        .Recorded(n) => n > evicted && n < sequence
+        .Evicted(n) => n > 0 && n <= evicted
+        .Root => true
+        .Missing => true
+    }
+}
+
+// The typed reader permits extra members and duplicate names. Compare
+// with the writer's unique keys, ignoring only member order and layout.
+// Keep sequence order and the exact integer spelling, even for u64 IDs.
+priv fn matches_json(actual: std.json.Value, expected: std.json.Value) -> bool {
+    if actual.len() != expected.len() { return false }
+    match expected {
+        .Object { keys, values } => {
+            if !(actual is .Object { .. }) { return false }
+            for i in 0u64..keys.len() {
+                let .Some(v) = actual.get_view(keys.get(i)) else { return false }
+                if !matches_json(v, values.get(i)) { return false }
+            }
+            true
+        }
+        .List { items } => {
+            if !(actual is .List { .. }) { return false }
+            for i in 0u64..items.len() {
+                let .Some(v) = actual.at_view(i) else { return false }
+                if !matches_json(v, items.get(i)) { return false }
+            }
+            true
+        }
+        _ => actual == expected
+    }
+}
+
+/// Validate every record and edge before a host replaces an open report.
+pub fn CauseReport.decode(text: str) -> Option<CauseReport> {
+    if text.len() > MAX_CAUSE_BYTES { return .None }
+    let .Ok(r) = try std.json.decode<CauseReport>(text) else { return .None }
+    if r.framewake_causes != CAUSE_FORMAT || !label_valid(r.name) || r.end < r.origin.boundary ||
+        r.entries.len() > MAX_CAUSES || r.evicted > std.u64.MAX-r.entries.len() ||
+        (r.evicted > 0 && r.entries.is_empty()) || !producers_valid(r.systems) { return .None }
+    if !subjects_valid(r.subjects) { return .None }
+    let schema = Schema.new(r.origin.version, r.origin.run, r.subjects.clone())?
+    let tick = r.origin.boundary
+    let sequence = r.evicted
+    for entry in r.entries {
+        sequence += 1
+        if entry.sequence != sequence || entry.tick < tick || entry.tick >= r.end ||
+            !valid_link(entry.parent, sequence, r.evicted) ||
+            !accepts(schema, r.systems, entry.system, entry.output, entry.before, entry.inputs) { return .None }
+        tick = entry.tick
+    }
+    let canonical = std.json.encode(r)
+    if canonical != text.trim() {
+        let .Ok(actual) = try std.json.Value.parse(text) else { return .None }
+        let .Ok(expected) = try std.json.Value.parse(canonical) else { return .None }
+        if !matches_json(actual, expected) { return .None }
+    }
+    .Some(move r)
+}
+
+@derive(std.Json)
+pub struct CauseStep {
+    pub subject: str
+    pub field: Field
+    pub producer: Producer
+    pub decision: Cause
+}
+
+@derive(std.Json)
+pub struct Explanation {
+    pub origin: Stamp
+    pub capture: Capture
+    pub sequence: u64
+    pub steps: Vec<CauseStep>
+    pub stop: Link
+}
+
+priv fn describe(r: CauseReport, e: Cause) -> Option<CauseStep> {
+    let .Some(s) = r.subjects.find({ x => x.id == e.output.entity }) else { return .None }
+    let field = s.field(e.output.field)?
+    let .Some(p) = r.systems.find({ x => x.id == e.system }) else { return .None }
+    .Some(CauseStep { subject: s.name.clone(), field: field.to_owned(), producer: move p, decision: e.clone() })
+}
+
+/// Name each changed field so a caller can choose a sequence to follow.
+/// Exclude queries, unchanged writes and hypothetical changes.
+pub fn CauseReport.changes(r: CauseReport) -> Option<Vec<CauseStep>> {
+    let out: Vec<CauseStep> = []
+    for e in r.entries {
+        if e.evidence == .Observed && e.before is .Some(old) && old != e.output.value {
+            out.push(describe(r, e)?)
+        }
+    }
+    .Some(move out)
+}
+
+/// Follow one sequence in a decoded report. Return an explicit stop even
+/// when the selected record itself has been evicted. Never follow adjacency.
+pub fn CauseReport.follow(r: CauseReport, sequence: u64) -> Option<Explanation> {
+    if sequence == 0 { return .None }
+    let steps: Vec<CauseStep> = []
+    let link: Link = if sequence <= r.evicted { .Evicted(sequence) } else { .Recorded(sequence) }
+    while link is .Recorded(n) {
+        if n <= r.evicted || n-r.evicted > r.entries.len() { return .None }
+        let e = r.entries[n-r.evicted-1]
+        if e.sequence != n || !valid_link(e.parent, n, r.evicted) { return .None }
+        steps.push(describe(r, e)?)
+        link = e.parent
+    }
+    .Some(Explanation { origin: r.origin, capture: r.capture, sequence, steps: move steps, stop: link })
+}

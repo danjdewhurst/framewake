@@ -1,0 +1,5 @@
+Package {
+    name: "watchpost"
+    deps: [Dep { name: "inspection" }, Dep { name: "recording" }]
+    caps: []
+}

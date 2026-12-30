@@ -1,0 +1,21 @@
+namespace causeweb
+
+test "accept only a complete cause report or a verified Watchpost replay and preserve the output on failure" {
+    let out = Vec.filled<u8>(16384, 42)
+    assert causes(0, b"", 0, 0, mut out) < 0 && out[0] == 42
+    assert causes(0, b"{}", 0, 0, mut out) < 0 && out[0] == 42
+    assert causes(0, b"\xff", 0, 0, mut out) < 0 && out[0] == 42
+    for source in [1u32, 2, 3, 4, std.u32.MAX] {
+        assert causes(source, b"?", 64, 0, mut out) < 0 && out[0] == 42
+    }
+    assert causes(2, b"", 64, 0, mut out[..8]) < 0 && out[0] == 42
+    assert causes(2, b"", 0, 0, mut out) < 0 && out[0] == 42
+    assert causes(2, b"", 8, 9, mut out) < 0 && out[0] == 42
+    let count = causes(2, b"", 64, 0, mut out)
+    assert count > 0
+    let .Some(saved) = watchpost.record(1, watchpost.DEMO) else { assert false; return }
+    let expected = out[..count.to_u64()].to_vec()
+    assert causes(1, saved, 64, 0, mut out) == count && expected.view_of() == out[..count.to_u64()]
+    assert causes(3, b"", 64, 0, mut out) > 0 && expected.view_of() != out[..count.to_u64()]
+    assert causes(0, expected, 0, 0, mut out) == count && expected.view_of() == out[..count.to_u64()]
+}

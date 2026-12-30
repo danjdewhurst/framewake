@@ -1,0 +1,28 @@
+namespace causeweb
+
+priv fn copy(data: [u8], mut out: [u8]) -> i32 {
+    if data.len() > out.len() { return -1 }
+    for i in 0u64..data.len() { out[i] = data[i] }
+    data.len().to_i32()
+}
+
+// Imported JSON describes a declared trace. Only Watchpost recordings and
+// examples execute a game here. Neither path touches the active project.
+@export("fw_causes")
+pub fn causes(source: u32, data: [u8], limit: u32, first: u32, mut out: [u8]) -> i32 {
+    if source == 0 {
+        if data.len() > inspection.MAX_CAUSE_BYTES { return -1 }
+        let .Ok(text) = try std.text.from_utf8_slice(data) else { return -1 }
+        if inspection.CauseReport.decode(text) is .None { return -1 }
+        return copy(text.trim(), mut out)
+    }
+    if source == 1 {
+        let .Some(text) = watchpost.replay(data, limit.to_u64(), first.to_u64()) else { return -1 }
+        return copy(text, mut out)
+    }
+    if data.len() != 0 || source > 3 { return -1 }
+    let commands = if source == 2 { watchpost.DEMO } else { watchpost.DODGE }
+    let .Some(bytes) = watchpost.record(source.to_u64()-1, commands) else { return -1 }
+    let .Some(text) = watchpost.replay(bytes, limit.to_u64(), first.to_u64()) else { return -1 }
+    copy(text, mut out)
+}

@@ -1,0 +1,207 @@
+namespace inspection
+
+priv fn target() -> Entity { Entity { birth_run: 1, serial: 9 } }
+
+priv fn start() -> Stamp {
+    Stamp { version: Version { game: 9, build: 1, schema: 1, content: 1 }, run: 2, revision: 4, boundary: 7 }
+}
+
+priv fn producers() -> Vec<Producer> {
+    [Producer { name: "Damage", id: 2, inputs: [Parameter { name: "Amount", kind: .U32 { min: 1, max: 20 } }] }]
+}
+
+priv fn trace(limit: u64) -> Option<Causes> {
+    let at = start()
+    let schema = Schema.new(at.version, at.run, [
+        Subject { id: target(), name: "Player", fields: [
+            Field { id: 1, component: "Life", name: "Health", unit: "HP", kind: .I32 { min: 0, max: 100 } }
+        ] }
+    ])?
+    Causes.new(move schema, producers(), at, limit)
+}
+
+priv fn hit(inputs: [Value], parent: Parent) -> Decision {
+    Decision {
+        system: 2, output: Row { entity: target(), field: 1, value: .I32(90) }
+        before: .Some(.I32(100)), evidence: .Observed, inputs, parent
+    }
+}
+
+test "the same tick may contain unrelated causes, repeated writes and an inference" {
+    let .Some(t) = trace(3) else { assert false; return }
+    let at = start()
+    let args = [Value.U32(10)]
+    let .Some(a) = t.record(at, hit(args, .Root)) else { assert false; return }
+    let guess = Decision { evidence: .Inferred, before: .None, ..hit(args, .Missing) }
+    let .Some(b) = t.record(at, guess) else { assert false; return }
+    let .Some(c) = t.record(at, hit(args, .From(a))) else { assert false; return }
+    assert t.issued() == 3 && t.evicted() == 0 && t.resolve(c) == .Recorded(3)
+    let .Some(item) = t.get(b) else { assert false; return }
+    assert item.parent == .Missing && item.evidence == .Inferred && item.before is .None
+    let writes = t.writes(target(), 1)
+    assert writes.len() == 2 && writes[0].sequence == 1 && writes[1].sequence == 3
+    assert writes[1].parent == .Recorded(1) && writes[1].inputs[0] == .U32(10)
+    assert t.writes(Entity { birth_run: 2, serial: 9 }, 1).is_empty()
+    assert t.encode("Trial", .Live, at.boundary) is .None
+    let .Some(text) = t.encode("Trial", .Live, 8) else { assert false; return }
+    let .Some(r) = CauseReport.decode("$text\n") else { assert false; return }
+    assert r.entries[1].parent == .Missing && r.entries[2].parent == .Recorded(1)
+    assert r.entries[1].evidence == .Inferred && r.entries[2].evidence == .Observed
+    let .Some(chain) = r.follow(3) else { assert false; return }
+    assert chain.stop == .Root && chain.steps.len() == 2
+    assert chain.steps[0].decision.sequence == 3 && chain.steps[1].decision.sequence == 1
+    let .Some(unknown) = r.follow(2) else { assert false; return }
+    assert unknown.stop == .Missing && unknown.steps[0].decision.evidence == .Inferred
+    assert r.follow(0) is .None && r.follow(4) is .None && r.follow(std.u64.MAX) is .None
+    assert r.entries[0].before == .Some(.I32(100)) && r.entries[0].output.value == .I32(90)
+}
+
+test "the full ring retires old keys without aliasing a replacement or allocating" {
+    let .Some(t) = trace(2) else { assert false; return }
+    let at = start()
+    let args = [Value.U32(10)]
+    let .Some(first) = t.record(at, hit(args, .Root)) else { assert false; return }
+    let allocs = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    for n in 1u64..100 {
+        at.boundary += 1
+        let .Some(id) = t.record(at, hit(args, .From(first))) else { assert false; return }
+        assert id.sequence == n+1
+    }
+    assert std.perf.heap_allocs() == allocs && std.perf.buffer_copies() == copies
+    assert t.evicted() == 98 && t.resolve(first) == .Evicted(1) && t.get(first) is .None
+    let writes = t.writes(target(), 1)
+    assert writes.len() == 2 && writes[0].sequence == 99 && writes[1].sequence == 100
+    assert writes[0].tick == 105 && writes[1].parent == .Evicted(1)
+    let .Some(text) = t.encode("Trial", .Replay, 107) else { assert false; return }
+    let .Some(r) = CauseReport.decode(text) else { assert false; return }
+    assert r.evicted == 98 && r.entries[0].parent == .Evicted(1)
+    assert r.entries[1].tick == 106 && r.origin == start()
+    let .Some(path) = r.follow(100) else { assert false; return }
+    assert path.stop == .Evicted(1) && path.steps.len() == 1
+    let .Some(gone) = r.follow(1) else { assert false; return }
+    assert gone.stop == .Evicted(1) && gone.steps.is_empty()
+}
+
+test "the change index excludes guesses and unchanged writes" {
+    let .Some(t) = trace(4) else { assert false; return }
+    let at = start()
+    let args = [Value.U32(10)]
+    let d = hit(args, .Root)
+    assert t.record(at, Decision { evidence: .Inferred, ..d }) is .Some
+    assert t.record(at, Decision { before: .None, ..d }) is .Some
+    assert t.record(at, Decision { before: .Some(.I32(90)), ..d }) is .Some
+    assert t.record(at, d) is .Some
+    let writes = t.writes(target(), 1)
+    assert writes.len() == 2 && writes[0].sequence == 3 && writes[1].sequence == 4
+    let .Some(text) = t.encode("Live", .Live, 8) else { assert false; return }
+    let .Some(r) = CauseReport.decode(text) else { assert false; return }
+    let .Some(changes) = r.changes() else { assert false; return }
+    assert changes.len() == 1 && changes[0].decision.sequence == 4
+    assert changes[0].subject == "Player" && changes[0].field.name == "Health" && changes[0].producer.name == "Damage"
+}
+
+test "follow a chain across every retained slot at maximum capacity" {
+    let .Some(t) = trace(MAX_CAUSES) else { assert false; return }
+    let at = start()
+    let args = [Value.U32(10)]
+    let parent = Parent.Root
+    for _ in 0u64..=MAX_CAUSES {
+        let .Some(id) = t.record(at, hit(args, parent)) else { assert false; return }
+        parent = .From(id)
+    }
+    let .Some(text) = t.encode("Full", .Live, 8) else { assert false; return }
+    let .Some(r) = CauseReport.decode(text) else { assert false; return }
+    let .Some(path) = r.follow(MAX_CAUSES+1) else { assert false; return }
+    assert path.steps.len() == MAX_CAUSES && path.stop == .Evicted(1)
+    for i in 0u64..MAX_CAUSES {
+        assert path.steps[i].decision.sequence == MAX_CAUSES+1-i
+    }
+}
+
+test "stale identities, invalid inputs and backwards stamps never displace a good slot" {
+    let .Some(t) = trace(1) else { assert false; return }
+    let at = start()
+    let args = [Value.U32(10)]
+    let d = hit(args, .Root)
+    let .Some(id) = t.record(Stamp { boundary: 8, ..at }, d) else { assert false; return }
+    let now = Stamp { boundary: 9, ..at }
+    for stale in [at, Stamp { boundary: std.u64.MAX, ..now }, Stamp { revision: 5, ..now },
+                  Stamp { run: 3, ..now }, Stamp { version: Version { build: 2, ..at.version }, ..now }] {
+        assert t.record(stale, d) is .None
+    }
+    for bad in [CauseId { origin: now, sequence: 1 }, CauseId { origin: Stamp { run: 3, ..at }, sequence: 1 },
+                CauseId { origin: at, sequence: 0 }, CauseId { origin: at, sequence: 2 }] {
+        assert t.resolve(bad) == .Missing && t.get(bad) is .None
+        assert t.record(now, hit(args, .From(bad))) is .None
+    }
+    let stale = Entity { birth_run: 2, serial: 9 }
+    for row in [Row { entity: stale, ..d.output }, Row { field: 2, ..d.output },
+                Row { value: .I32(-1), ..d.output }, Row { value: .U32(90), ..d.output }] {
+        assert t.record(now, Decision { output: row, ..d }) is .None
+    }
+    assert t.record(now, Decision { before: .Some(.I32(101)), ..d }) is .None
+    assert t.record(now, Decision { system: 3, ..d }) is .None
+    assert t.record(now, hit([], .Root)) is .None
+    assert t.record(now, hit([Value.U32(0)], .Root)) is .None
+    assert t.record(now, hit([Value.Bool(true)], .Root)) is .None
+    assert t.record(now, hit([Value.U32(1), .U32(1)], .Root)) is .None
+    assert t.issued() == 1 && t.resolve(id) == .Recorded(1)
+    let .Some(second) = t.record(now, hit(args, .From(id))) else { assert false; return }
+    let .Some(last) = t.get(second) else { assert false; return }
+    assert last.parent == .Evicted(1)
+}
+
+test "bound storage, validate producer metadata and allow an empty roster" {
+    assert trace(0) is .None && trace(MAX_CAUSES+1) is .None
+    let at = start()
+    let .Some(s) = Schema.new(at.version, at.run, []) else { assert false; return }
+    let .Some(t) = Causes.new(move s, producers(), at, MAX_CAUSES) else { assert false; return }
+    assert t.record(at, hit([Value.U32(1)], .Root)) is .None
+    let .Some(text) = t.encode("Empty", .Live, 7) else { assert false; return }
+    assert CauseReport.decode(text) is .Some
+    let p = producers()
+    assert producers_valid(p)
+    p[0].inputs.push(Parameter { name: "Amount", kind: .Bool })
+    assert !producers_valid(p)
+    p[0].inputs[1].name = "Bypass"
+    assert producers_valid(p)
+    p.push(p[0].clone())
+    assert !producers_valid(p)
+    p[1].id = 3
+    p[1].inputs[0].kind = .I32 { min: 1, max: 0 }
+    assert !producers_valid(p)
+}
+
+test "the JSON reader checks all links, ordering and values before accepting a report" {
+    let .Some(t) = trace(3) else { assert false; return }
+    let at = start()
+    let .Some(id) = t.record(at, hit([Value.U32(10)], .Root)) else { assert false; return }
+    assert t.record(Stamp { boundary: 9, ..at }, hit([Value.U32(10)], .From(id))) is .Some
+    let .Some(text) = t.encode("Watch", .Live, 10) else { assert false; return }
+    assert CauseReport.decode(text) is .Some
+    assert CauseReport.decode(std.json.format_pretty(text)?) is .Some
+    let reordered = text.replace("\"framewake_causes\":1,\"name\":\"Watch\"", "\"name\":\"Watch\",\"framewake_causes\":1")
+    assert reordered != text && CauseReport.decode(reordered) is .Some
+    for bad in ["", "[]", text.replace("\"Watch\"", "\"Watch\",\"extra\":1"),
+                text.replace("\"Watch\"", "\"Watch\",\"name\":\"Watch\""),
+                text.replace("\"name\":\"Damage\"", "\"name\":\"Damage\",\"name\":\"Damage\""),
+                text.replace("\"framewake_causes\":1", "\"framewake_causes\":2"),
+                text.replace("\"sequence\":2", "\"sequence\":3"),
+                text.replace("\"tick\":9", "\"tick\":6"), text.replace("\"end\":10", "\"end\":9"),
+                text.replace("\"system\":2", "\"system\":99"), text.replace("\"serial\":9", "\"serial\":0")] {
+        assert bad != text && CauseReport.decode(bad) is .None
+    }
+    let .Some(r) = CauseReport.decode(text) else { assert false; return }
+    for link in [Link.Recorded(0), .Recorded(2), .Recorded(3), .Evicted(1)] {
+        r.entries[1].parent = link
+        assert CauseReport.decode(std.json.encode(r)) is .None
+        assert r.follow(2) is .None
+    }
+    r.entries[1].parent = .Recorded(1)
+    r.entries[1].inputs[0] = .Bool(false)
+    assert CauseReport.decode(std.json.encode(r)) is .None
+    r.entries[1].inputs[0] = .U32(1)
+    r.entries[1].before = .Some(.I32(-1))
+    assert CauseReport.decode(std.json.encode(r)) is .None
+}

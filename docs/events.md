@@ -6,6 +6,11 @@ at (74, 100) and moves two pixels left. The [swept sensor scan](sensors.md)
 detects the contact during that step. The game records `Contact`, then
 `Loss`, and completes the move. The earlier pickup starts at tick 54.
 
+When several events can change the same field, [follow a health loss
+through its causes](causes.md). Watchpost links a write to a hit, a
+visibility query and a firing rule across ticks. Studio and the JSON
+reader follow the links the game recorded.
+
 Run this test in a package that depends on `game`.
 
 ```blood

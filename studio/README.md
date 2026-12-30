@@ -26,6 +26,10 @@ Open `target/framewake.html` for [Studio](EDITOR.md) or `target/crossing.html` t
 
 To share your own level, pass a valid recording and a new destination to the same builder. This builds only the game. The scene and its inputs will be visible to anyone who receives the file.
 
+The editor build also compiles the [field cause reader](../docs/causes.md)
+into a separate Wasm module inside the HTML. Studio loads it on first use.
+Standalone Crossing exports omit it.
+
 ```sh
 blood build wake.main --release -o target/wake
 target/wake demo > target/harbour.json
