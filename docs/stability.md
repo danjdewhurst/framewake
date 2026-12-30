@@ -54,7 +54,7 @@ Mark a row complete only with a link to reproducible evidence. Include the
 commit or archive digest, test command, environment, result and omissions.
 An unchecked row blocks 1.0. Reopen it when a relevant change invalidates
 the evidence. Rerun the suite on the exact release candidate. The
-[0.40.0 results](#evidence-so-far) below apply to that release alone.
+[0.41.0 results](#evidence-so-far) below apply to that release alone.
 
 - [x] **G1. Public API.** Inventory public declarations and capabilities in the five packages. Compile external consumers against 0.38 and the candidate. Check generated entry points, command exit codes, binary output and refusal of occupied paths. Account for every difference.
 - [x] **G2. Migration.** Generate all three 2D games with the published 0.38 tool. Add a game change and a test to each. Apply the published upgrade steps to copies. Keep the changes, build and play the copies, exercise a vendor conflict and verify rollback. Load original files from the table, compare decoded data, round-trip canonical bytes and reject unsupported versions, malformed files and over-limit inputs without changing live state.
@@ -95,8 +95,8 @@ other threads and driver work separately when measured.
 
 ## Evidence so far
 
-The [0.40.0 checks](#repeat-the-0400-checks) passed for both the full and
-2D builds at `1e72354`. Keep the [candidate check](../release/README.md#check-one-release-candidate)
+The [0.41.0 release checks](#repeat-the-0410-checks) passed for the full and
+2D builds at `adfc4ff`. Keep the [candidate check](../release/README.md#check-one-release-candidate)
 log with each new source revision and archive digest. A new candidate
 needs a new run. Physical hardware checks remain open.
 
@@ -111,7 +111,10 @@ needs a new run. Physical hardware checks remain open.
   checks all 290 public declarations, 34 implementations and five package
   manifests from 0.38.0. The [additions](../release/compat/additions.txt)
   cover `Clock.advance_hz`, `Replay.can_record`, `Track.pump_counted`, the
-  [jump press query](movement.md#follow-a-jump-press) and
+  [jump press query](movement.md#follow-a-jump-press),
+  [launch timing](movement.md#find-another-time-to-jump),
+  [branches](movement.md#record-a-live-controller),
+  [input edits](movement.md#edit-a-recorded-input) and
   [desktop device observations](../desktop/README.md#inspect-the-active-device).
   The external consumer checks the five public
   constant values. The [command comparison](../release/README.md#compare-the-2d-command-line)
@@ -168,13 +171,19 @@ needs a new run. Physical hardware checks remain open.
   the seek and advance one tick at a time after it. Node ran the Wasm
   comparison.
 - **G4.** The [Windpost jump](#windpost-jump) passed on Linux in the
-  native tools, WebAssembly and offline Chrome.
+  native tools, WebAssembly and offline Chrome. In the packaged
+  [Motion example](movement.md#change-the-approach), clearing Right for
+  tick 11 kept the player on the platform for the press at 12.
+  The first pose difference was horizontal position at boundary 12.
+  The trial landed at 20. Moving the press to 11 instead gave a landing
+  at 19. The offline inspector ran keyboard, touch and recovery checks
+  against the native recordings.
 - [Movement](movement.md), [replay](replay.md) and the
   [game generator tests](../scaffold/test.py) cover parts of the contract.
   The [engine benchmark](../bench/main.blood) measures movement. It excludes
   the window, frame presentation and audio.
 - **G7.** Run `python3 -IB release/test_workspace.py` on a clean
-  checkout. At `1e72354` all 694 tests from the 37-package 2D workspace
+  checkout. At `adfc4ff` all 707 tests from the 37-package 2D workspace
   passed in development, release and guarded release on Linux x86-64
   with Blood 0.0.25 and SDL dummy drivers. Each run covered the same test
   IDs and cases without reusing verdicts. Both separate Firefly assist
@@ -185,12 +194,15 @@ needs a new run. Physical hardware checks remain open.
   compares two builds, checks the documentation and rejects modified
   downloads without the 3D packages. All 12 public files matched the
   tested full build byte for byte before and after promotion.
-- **G6, partial.** With the 0.38 `climb.json` and SDL dummy drivers,
-  all three paced flights and three normal flights matched 1,201 boundaries
-  each with zero dropped ticks, queue overflows, Blood heap allocations
-  and buffer copies. The [SDL fixture](../desktop/playback.py) checks
-  presentations and audio independently at 25 Hz. Physical frame results
-  are still outstanding.
+- **G6, partial.** On SDL dummy drivers with the 0.38 `climb.json`,
+  three paced flights passed. In normal mode the third flight reported
+  one audio queue overflow and failed. All six matched 1,201 boundaries
+  each with zero dropped ticks, Blood heap allocations and buffer copies.
+  A repeat with the 0.40 and 0.41 downloads passed all three normal
+  flights per version. Both contain the same player binary and recording.
+  The cause of the original overflow remains unknown.
+  The [SDL fixture](../desktop/playback.py) checks presentations and
+  audio independently at 25 Hz. Physical frame results are outstanding.
 
 To repeat the native movement check from the repository root, use Blood
 0.0.25. Run each configuration in a fresh process to set the pool width.
@@ -205,9 +217,9 @@ for width in 2 4; do
 done
 ```
 
-### Repeat the 0.40.0 checks
+### Repeat the 0.41.0 checks
 
-Use [commit 1e72354](https://github.com/danjdewhurst/framewake/commit/1e723547e2b92a356a6c5799118884adf624ee43)
+Use [commit adfc4ff](https://github.com/danjdewhurst/framewake/commit/adfc4ff74a111b6fd995484aaf0324bfecdd36b8)
 with the tools in the [release guide](../release/README.md#check-one-release-candidate).
 The runs used Linux x86-64, Blood 0.0.25, Clang and LLD 21.1.8,
 glibc 2.43, SDL 2.32.10 with dummy drivers, Node.js 24.24.0 and
@@ -235,8 +247,8 @@ Use `sha256sum -c SHA256SUMS` from each download directory.
 Both builds of each profile matched byte for byte. The eight HTML games,
 the Mote recording and the Firefly comparison matched across profiles.
 Only the Linux archive and its entry in the manifest differed.
-For 0.40.0 the public `SHA256SUMS` file has SHA-256
-`650870695183081532e3450035e94ce66ac7e1fffe900cf7a230f29ba35582ed`.
+For 0.41.0 the public `SHA256SUMS` file has SHA-256
+`d943d73900a6e006328338e8e46048212b860ace4fa70a903280ae93ad69d2eb`.
 
 To repeat the download check, use a new directory for each pass. Run
 this from the same checkout. `curl` uses the public release URL. Compare
@@ -247,7 +259,7 @@ set -e
 check=$(mktemp -d)
 for path in ../full/*; do
     file=${path##*/}
-    curl -fsSL "https://github.com/danjdewhurst/framewake/releases/download/v0.40.0/$file" -o "$check/$file"
+    curl -fsSL "https://github.com/danjdewhurst/framewake/releases/download/v0.41.0/$file" -o "$check/$file"
     cmp "$path" "$check/$file"
 done
 (cd "$check" && sha256sum -c SHA256SUMS)
@@ -255,8 +267,8 @@ done
 
 | Linux x86-64 | Archive SHA-256 |
 | --- | --- |
-| [Full download](https://github.com/danjdewhurst/framewake/releases/tag/v0.40.0) | `624287df7fc06eacbf59895689eedced82f6eac9a8ffefbc5ab77593e2d7232e` |
-| Local 2D build | `982c05672cb326b71fa414ac132be198d1a7f210ceabaf55564f2c9c465764a2` |
+| [Full download](https://github.com/danjdewhurst/framewake/releases/tag/v0.41.0) | `ce4176c31dc226452aee9ea0e1d953fddf97121206d9cbfb5d468b4d4c5f0caf` |
+| Local 2D build | `1efa159509cd5ab4c4e2ed5e9748046748b2aa4b1c195d534f33fc9c3c8e6038` |
 
 The results apply to these files. Repeat the checks before promoting a
 new build. The local 2D build is a test of the reduced package set. The
@@ -265,13 +277,14 @@ Neither build establishes physical display, audio or input behaviour.
 
 ## Two games from the Linux download
 
-Two independent Codex testers used the [0.40.0 files](https://github.com/danjdewhurst/framewake/releases/tag/v0.40.0)
+Two independent Codex testers used the [0.41.0 files](https://github.com/danjdewhurst/framewake/releases/tag/v0.41.0)
 before publication in separate Linux x86-64 sandboxes on the same host. Each started
 with an empty build cache and the documented tools. The command-line
-sandboxes had no checkout. Both testers ran the tools and Chrome offline
-after provisioning. Both verified all 11 checksums. The
+sandboxes had no checkout. The testers ran the tools offline and used
+Chrome’s own sandbox with Playwright offline mode outside those
+sandboxes. Both verified all 11 checksums. The
 Linux archive had SHA-256
-`624287df7fc06eacbf59895689eedced82f6eac9a8ffefbc5ab77593e2d7232e`.
+`ce4176c31dc226452aee9ea0e1d953fddf97121206d9cbfb5d468b4d4c5f0caf`.
 
 The builds used Blood 0.0.25, Clang and LLD 21.1.8, glibc 2.43, SDL
 2.32.10 and Node.js 24.24.0. Both testers rebuilt their stock web game
@@ -398,9 +411,10 @@ blood run headless.main --release -- --compare-all longer.json browser.json
 
 Both Chrome saves were identical. Chrome omitted the final newline in
 `longer.json`. The parsed inputs matched. The native replay matched on
-status, score and actor slots at all 280 boundaries. The warning in
-0.40.0 also mentioned the smaller flight size limit. The comparison
-limit is 8 MiB.
+status, score and actor slots at all 280 boundaries. Chrome reported
+an invalid comparison for the edited course and preserved the picture
+at tick 279. The stock native rule runner also reproduced the supplied
+assist byte for byte.
 
 ### Minimum Linux runtime
 
@@ -408,7 +422,7 @@ All 11 programs in the full kit and all 10 in the 2D build ran with an
 isolated glibc 2.34 loader and SDL 2.0.18. The four SDL players ran
 with dummy drivers. The edited Mote and Firefly programs also ran
 there when built on the current
-system with the [Linux release settings](https://github.com/danjdewhurst/framewake/blob/v0.40.0/release/test_minimum.sh#L92-L94).
+system with the [Linux release settings](https://github.com/danjdewhurst/framewake/blob/v0.41.0/release/test_minimum.sh#L92-L94).
 Mote's 126-tick recording, Firefly's 279-tick recording and Firefly's
 frame at 144 matched the current runtime byte for byte.
 
@@ -429,19 +443,19 @@ platform drivers that need newer libraries. Put `libSDL2-2.0.so.0` in
 `usr/lib/x86_64-linux-gnu` under the sysroot.
 
 Run [the runtime test](../release/test_minimum.sh) from the checkout at
-`1e72354`. Use Bash, GCC, GNU coreutils, tar, Bubblewrap with user
+`adfc4ff`. Use Bash, GCC, GNU coreutils, tar, Bubblewrap with user
 namespaces and the native build tools. Set `sysroot` and `downloads` to
 absolute paths. Keep `far-lantern.mote` and `firefly-assist.json` with
 the matching Linux archive. Use the first command for the
-[full 0.40.0 downloads](https://github.com/danjdewhurst/framewake/releases/tag/v0.40.0).
+[full 0.41.0 downloads](https://github.com/danjdewhurst/framewake/releases/tag/v0.41.0).
 For the second command set `two` to the directory of the
-[local 2D build](#repeat-the-0400-checks).
+[local 2D build](#repeat-the-0410-checks).
 
 ```sh
 bash release/test_minimum.sh --candidate \
-    624287df7fc06eacbf59895689eedced82f6eac9a8ffefbc5ab77593e2d7232e "$sysroot" "$downloads"
+    ce4176c31dc226452aee9ea0e1d953fddf97121206d9cbfb5d468b4d4c5f0caf "$sysroot" "$downloads"
 bash release/test_minimum.sh --2d --candidate \
-    982c05672cb326b71fa414ac132be198d1a7f210ceabaf55564f2c9c465764a2 "$sysroot" "$two"
+    1efa159509cd5ab4c4e2ed5e9748046748b2aa4b1c195d534f33fc9c3c8e6038 "$sysroot" "$two"
 ```
 
 Use the trusted digest of each new build when you test a later candidate.
@@ -466,7 +480,7 @@ timing, audio output or hardware input.
 Run the [workshop build](../windpost/web/README.md#build), then its
 [verification commands](../windpost/web/README.md#verify). The tested
 offline HTML archive has SHA-256
-`24aa25c4cb8d63bf08a0c5d52721cf9d1ecbfe8c088e7c22b2f22ceccae3bc8e`.
+`4b003c7dbfe93e7b823ecee749013ce26a91a269736d5dc13b1feaafe599aac2`.
 The run used Linux x86-64, Blood 0.0.25, Node.js 24.24.0 and headless
 Chrome 159.0.8154.112. Touch input was simulated.
 
@@ -482,5 +496,5 @@ After discarding the change, the saved bytes and the selection at 51
 match again. The [native and Wasm comparison](../windpost/web/parity.mjs)
 also checks each pose from 51 through 60. Truncating the trial to 51
 inputs leaves boundaries 52 through 60 unknown. The rebuilt page
-matched the 0.40.0 download byte for byte. This test does not measure
+matched the 0.41.0 download byte for byte. This test does not measure
 physical input or display latency.
