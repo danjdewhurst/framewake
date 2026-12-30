@@ -1,0 +1,100 @@
+namespace bloodrush
+
+priv fn reseal(mut bytes: Vec<u8>) {
+    let end = bytes.len()-4
+    let crc = std.hash.crc32(bytes[..end])
+    bytes.put_u32_le(end,crc)
+}
+
+test "an empty retry survives a round trip, including both signed angle endpoints" {
+    let .Some(s) = Session.new() else { assert false; return }
+    let empty = s.encode()
+    assert empty.len() == 32
+    let .Some(fresh) = Session.decode(empty.view_of()) else { assert false; return }
+    assert !fresh.branched && fresh.active().state == spawn()
+    let rules = Tuning { speed: 1400, damage: 50 }
+    let first = Command { buttons: 63, turn: -32768, look: 32768, weapon: 2, rules }
+    assert s.append(first) && s.branch(0)
+    // Independent little-endian words and CRC32. The trial has length zero.
+    let expected: Vec<u8> = [
+        70,87,82,85, 1,0,0,0, 1,0,0,0, 60,0,0,0, 1,0,0,0, 1,0,0,0, 0,0,0,0,
+        63,0,0,0, 0,128,255,255, 0,128,0,0, 2,0,0,0, 120,5,0,0, 50,0,0,0, 165,85,20,37
+    ]
+    assert s.encode() == expected
+    let .Some(back) = Session.decode(expected.view_of()) else { assert false; return }
+    assert back.branched && back.active().state == spawn() && back.original.tape.inputs()[0] == first
+    assert back.append(Command {}) && back.original.state == s.original.state
+    assert back.trial.state != back.original.state
+}
+
+test "only the two retained futures reopen, with all of their checkpoints" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0..409 { assert s.append(Command {}) }
+    assert s.branch(119)
+    for t in 119..376 {
+        assert s.append(Command { buttons: 32, weapon: (t%3).to_i32() })
+    }
+    assert s.branch(241)
+    assert s.trial.tape.inputs().len() > s.trial.end()
+    let bytes = s.encode()
+    let .Some(back) = Session.decode(bytes.view_of()) else { assert false; return }
+    assert back.encode() == bytes && back.branched
+    assert back.original.state.finished() && !back.active().state.finished()
+    assert back.trial.tape.inputs().len() == 241 && back.trial.at(242) is .None
+    for t in 0u64..410 { assert back.original.at(t) == s.original.at(t) }
+    for t in 0u64..242 { assert back.trial.at(t) == s.trial.at(t) }
+    assert back.branch(120) && back.append(Command { buttons: 17 })
+    assert back.trial.end() == 121 && back.original.state == s.original.state
+}
+
+test "reject damaged frames, unknown simulations and invalid commands with fresh checksums" {
+    let .Some(s) = Session.new() else { assert false; return }
+    assert s.append(Command {}) && s.branch(1)
+    let bytes = s.encode()
+    for n in 0u64..bytes.len() { assert Session.decode(bytes[..n]) is .None }
+    for (at,value) in [
+        (0u64,0u32), (4,2), (8,2), (12,61), (16,2), (16,0), (20,std.u32.MAX), (24,0),
+        (28,64), (32,32769), (36,(-32769i32).to_u32()), (40,3), (44,399), (48,51), (72,9)
+    ] {
+        let bad = bytes.clone()
+        bad.put_u32_le(at,value)
+        reseal(mut bad)
+        assert Session.decode(bad.view_of()) is .None
+    }
+    bytes[28] ^= 1
+    assert Session.decode(bytes.view_of()) is .None
+    bytes.push(0)
+    reseal(mut bytes)
+    assert Session.decode(bytes.view_of()) is .None
+}
+
+test "a valid looking command after death cannot extend either history" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0..409 { assert s.append(Command {}) }
+    assert s.branch(0) && s.append(Command {})
+    let bytes = s.encode()
+    bytes.put_u32_le(20,410)
+    bytes.put_u32_le(24,0)
+    reseal(mut bytes)
+    assert Session.decode(bytes.view_of()) is .None
+    bytes.put_u32_le(20,0)
+    bytes.put_u32_le(24,410)
+    reseal(mut bytes)
+    assert Session.decode(bytes.view_of()) is .None
+}
+
+test "two complete five-minute histories fit the stated bound" {
+    let .Some(s) = Session.new() else { assert false; return }
+    let circle = Command { buttons: 1, turn: 1024 }
+    for _ in 0u64..LIMIT { assert s.append(circle) }
+    assert s.branch(LIMIT-1) && s.append(Command { buttons: 32, weapon: 2 })
+    let bytes = s.encode()
+    assert bytes.len() == TAPE_LIMIT
+    let .Some(copy) = Session.decode(bytes.view_of()) else { assert false; return }
+    assert copy.original.state == s.original.state && copy.trial.state == s.trial.state
+    assert copy.original.state != copy.trial.state && copy.encode() == bytes
+    assert !copy.append(circle) && copy.branch(LIMIT-1) && copy.append(circle)
+    assert copy.trial.state == copy.original.state
+    bytes.push(0)
+    assert Session.decode(bytes.view_of()) is .None
+}

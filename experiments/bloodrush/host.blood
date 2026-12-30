@@ -23,6 +23,31 @@ pub fn open() -> u64 {
 @export("rush_drop")
 pub fn close(id: u64) { std.hot.box_drop<Desk>(id) }
 
+@export("rush_max_bytes")
+pub fn max_bytes() -> i32 { TAPE_LIMIT.to_i32() }
+
+// The preview only selects a frame. Saving always captures both live histories.
+@export("rush_save")
+pub fn save(id: u64, mut out: [u8]) -> i32 {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    let bytes = d.game.encode()
+    if out.len() < bytes.len() { return 0 }
+    for i in 0u64..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i32()
+}
+
+@export("rush_load")
+pub fn load(id: u64, data: [u8]) -> bool {
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id, move d)
+    let .Some(next) = Session.decode(data) else { return false }
+    d.game = move next
+    d.clock = framewake.Clock {}
+    d.preview = .None
+    true
+}
+
 // On resume, the audio clock must include work that is due but has not
 // reached the screen yet. Preserve partial ticks across repeated pauses.
 @export("rush_audio_tick")

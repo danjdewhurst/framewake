@@ -1,7 +1,7 @@
 namespace bloodrush
 
 // A run keeps a checkpoint every two seconds. The two buffers are
-// independent. Only an explicit new game replaces the original recording.
+// independent. A new game or a successful load replaces the original.
 struct Run {
     tape: framewake.Replay<Command, World>
     state: World

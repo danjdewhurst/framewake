@@ -1,0 +1,72 @@
+namespace bloodrush
+
+// FWRU records commands, never a memory image. Bump the simulation revision
+// for changes to spawn, foundry collision, command interpretation or rules.
+priv const TAPE_FORMAT: u32 = 1
+priv const TAPE_SIMULATION: u32 = 1
+priv const TAPE_RATE: u32 = 60
+priv const TAPE_HEADER: u64 = 28
+priv const COMMAND_BYTES: u64 = 24
+const TAPE_LIMIT: u64 = TAPE_HEADER + 2*LIMIT*COMMAND_BYTES + 4
+
+priv fn write_inputs(mut out: Vec<u8>, run: Run) {
+    // A second rewind can leave obsolete inputs in storage until the next step.
+    for c in run.tape.inputs()[..run.end()] {
+        for n in [c.buttons, c.turn, c.look, c.weapon, c.rules.speed, c.rules.damage] {
+            out.push_u32_le(n.to_u32())
+        }
+    }
+}
+
+fn Session.encode(s: Session) -> Vec<u8> {
+    let count = s.original.end() + s.trial.end()
+    let out: Vec<u8> = Vec.with_capacity(TAPE_HEADER + count*COMMAND_BYTES + 4)
+    out.append_copy(b"FWRU")
+    for word in [TAPE_FORMAT, TAPE_SIMULATION, TAPE_RATE] { out.push_u32_le(word) }
+    // An empty retry is distinct from a new game with no retry.
+    out.push_u32_le(if s.branched { 1 } else { 0 })
+    out.push_u32_le(s.original.end().to_u32())
+    out.push_u32_le(s.trial.end().to_u32())
+    write_inputs(mut out,s.original)
+    write_inputs(mut out,s.trial)
+    let crc = std.hash.crc32(out.view_of())
+    out.push_u32_le(crc)
+    out
+}
+
+priv fn read_inputs(mut src: std.bytes.Reader, mut run: Run, count: u64) -> Option<()> {
+    for _ in 0u64..count {
+        let buttons = src.u32_le()?.to_i32()
+        let turn = src.u32_le()?.to_i32()
+        let look = src.u32_le()?.to_i32()
+        let weapon = src.u32_le()?.to_i32()
+        let speed = src.u32_le()?.to_i32()
+        let damage = src.u32_le()?.to_i32()
+        let rules = Tuning { speed, damage }
+        if !run.append(Command { buttons, turn, look, weapon, rules }) { return .None }
+    }
+    .Some(())
+}
+
+fn Session.decode(data: [u8]) -> Option<Session> {
+    if data.len() < TAPE_HEADER+4 || data.len() > TAPE_LIMIT { return .None }
+    let end = data.len()-4
+    let src = std.bytes.Reader.new(data[..end])
+    if std.bytes.cmp(src.take(4)?,b"FWRU") != .Equal ||
+        src.u32_le()? != TAPE_FORMAT || src.u32_le()? != TAPE_SIMULATION ||
+        src.u32_le()? != TAPE_RATE { return .None }
+    let flag = src.u32_le()?
+    let original = src.u32_le()?.to_u64()
+    let trial = src.u32_le()?.to_u64()
+    if flag > 1 || (flag == 0 && trial != 0) || original > LIMIT || trial > LIMIT ||
+        TAPE_HEADER+(original+trial)*COMMAND_BYTES != end ||
+        std.hash.crc32(data[..end]) != std.bytes.load_u32_le(data,end) { return .None }
+
+    // Rebuild checkpoints through the same validation and simulation as play.
+    // Both histories start at spawn. No fork boundary is inferred from them.
+    let candidate = Session.new()?
+    read_inputs(mut src,mut candidate.original,original)?
+    read_inputs(mut src,mut candidate.trial,trial)?
+    candidate.branched = flag == 1
+    .Some(move candidate)
+}
