@@ -124,7 +124,7 @@ Unavailable, busy, invalid and still-pending GPU samples stay unknown.
 A disjoint browser clock invalidates previously collected GPU samples.
 
 The summary excludes the first 60 frames. It reports sample counts and
-nearest-rank median, p95 and maximum for each column. The interval count
+nearest-rank median, p95, p99 and maximum for each column. The interval count
 above 1000/60 ms measures uneven host pacing against a 60 Hz budget.
 Host, swap and GPU work can overlap. Do not add these columns or compare
 different resolutions as if the workloads were identical.
