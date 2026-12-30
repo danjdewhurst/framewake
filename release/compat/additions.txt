@@ -1,3 +1,13 @@
+[struct] desktop.AudioOverflows
+pub struct AudioOverflows
+namespace desktop;
+/// The count and first queue reading from forced discards.
+@derive(Copy)
+pub struct AudioOverflows {
+    pub count: u64 = 0
+    pub queued_bytes: u32 = 0
+    pub buffered: bool = false
+}
 [struct] desktop.Device
 pub struct Device
 namespace desktop;
@@ -33,6 +43,8 @@ pub service Observation {
 }
 [fn] desktop.Track.pump_counted
 pub fn Track.pump_counted(mut t: Track, stopped: bool, mut overflows: u64) -> bool needs { Host }
+[fn] desktop.Track.pump_measured
+pub fn Track.pump_measured(mut t: Track, stopped: bool, mut report: AudioOverflows) -> bool needs { Host }
 [fn] framewake.Clock.advance_hz
 pub fn Clock.advance_hz(mut clock: Clock, elapsed_ns: u64, hz: u16, limit: u64) -> u64
 [impl] framewake.Eq_for_JumpAttempt

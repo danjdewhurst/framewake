@@ -93,6 +93,13 @@ Start the counter at zero. Each forced queue discard increments it once,
 up to the maximum `u64`. A deliberate reset leaves it alone. As with
 `pump`, check the return value for device write failures.
 
+To inspect the first discard, start with `let report = desktop.AudioOverflows {}`.
+Pass it to `track.pump_measured(stopped, mut report)` on each pump.
+Check `report.count` before reading `report.queued_bytes` and `report.buffered`.
+The byte count comes from the device read that triggered the discard.
+The buffered flag means the mixer also held a block from an earlier pump.
+A reset leaves these values alone. Use a new report for a new measurement.
+
 Run `python3 desktop/playback.py` from the repository root to compare all
 three players with their WAV exports at 15, 30, 60 and 144 Hz. The test
 loads a test SDL2 library that reads 512 frames at a time. It checks PCM,

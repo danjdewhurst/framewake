@@ -258,9 +258,9 @@ test "paced budget includes stalls and rejects missing work or queue discards" {
         // The rounded budget is slightly longer than a 60 Hz deadline.
         assert t.missed == game.FINISH && t.cadence.len() == game.FINISH-1
         assert t.report(1, true)
-        t.overflows += 1
+        t.overflows.count += 1
         assert !t.report(1, true)
-        t.overflows = 0
+        t.overflows.count = 0
         t.checked -= 1
         assert !t.report(1, true)
         t.checked += 1

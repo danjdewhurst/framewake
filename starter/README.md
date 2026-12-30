@@ -404,8 +404,15 @@ If a completed flight discards queued audio, look for `First audio overflow`
 on standard error. It gives the flight number (0 for warm-up), the boundary
 at the end of the first affected batch and the number of ticks in that
 batch. For example, `boundary=151 batch_ticks=3` means the player
-pumped audio after ticks 148 through 150. The report cannot identify
-which samples reached the speakers.
+pumped audio after ticks 148 through 150.
+
+The next line, `Audio backlog`, gives the device queue in bytes and whether
+the mixer already held an extra 3,200-byte block. `elapsed_ms` is the time
+between player clock reads, including any wait. `debt_before` and
+`debt_after` count whole ticks still owed before and after scheduling
+that batch. A short frame that starts with debt can catch up several ticks.
+Paced mode schedules one tick and carries no debt. This snapshot cannot
+identify the cause of a stall or which samples reached the speakers.
 
 `--benchmark` schedules one tick and one presentation per frame at
 60 Hz. Late frames stay in the sample. The `work` line measures input

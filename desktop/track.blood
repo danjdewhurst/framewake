@@ -68,6 +68,23 @@ pub fn Track.pump(mut t: Track, stopped: bool) -> bool needs { Host } {
 /// As pump, but increment the caller's count when a full device queue
 /// forces a discard. An explicit reset does not count as an overflow.
 pub fn Track.pump_counted(mut t: Track, stopped: bool, mut overflows: u64) -> bool needs { Host } {
+    let report = AudioOverflows { count: overflows }
+    let ok = t.pump_measured(stopped, mut report)
+    overflows = report.count
+    ok
+}
+
+/// The count and first queue reading from forced discards.
+@derive(Copy)
+pub struct AudioOverflows {
+    pub count: u64 = 0
+    pub queued_bytes: u32 = 0
+    pub buffered: bool = false
+}
+
+/// As pump_counted, retaining the queue reading that caused the first
+/// discard and whether one mixer block was waiting at that decision.
+pub fn Track.pump_measured(mut t: Track, stopped: bool, mut report: AudioOverflows) -> bool needs { Host } {
     if !t.buffered && t.ready == 0 && (!stopped || (t.started && !t.cues.pending())) { return true }
     let bytes = Host.queued()
     let blocks = t.ready + if t.buffered { 1u32 } else { 0 }
@@ -77,7 +94,11 @@ pub fn Track.pump_counted(mut t: Track, stopped: bool, mut overflows: u64) -> bo
     // batch cannot fit even then, discard stale PCM as on a stall.
     if bytes > QUEUE_BYTES - BLOCK_BYTES && t.ready == 0 { return true }
     if bytes > QUEUE_BYTES + BLOCK_BYTES - blocks * BLOCK_BYTES {
-        if overflows < std.u64.MAX { overflows += 1 }
+        if report.count == 0 {
+            report.queued_bytes = bytes
+            report.buffered = t.buffered
+        }
+        if report.count < std.u64.MAX { report.count += 1 }
         t.flush()
         bytes = 0
     }

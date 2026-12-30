@@ -12,9 +12,12 @@ struct Trial {
     previous: u64 = 0
     start: u64 = 0
     missed: u64 = 0
-    overflows: u64 = 0
+    overflows: desktop.AudioOverflows = desktop.AudioOverflows {}
     first_overflow: Option<u64> = .None
     overflow_batch: u64 = 0
+    elapsed_ms: u64 = 0
+    debt_before: u64 = 0
+    debt_after: u64 = 0
     redraws: u64 = 0
     allocs: u64 = 0
     bytes: u64 = 0
@@ -121,7 +124,7 @@ fn Trial.report(mut t: Trial, pass: u64, paced: bool) -> bool needs { std.sys.St
     let frames = b[0]+b[1]+b[2]+b[3]+b[4]
     let ticks = b[1]+2*b[2]+3*b[3]+4*b[4]
     let dropped = game.FINISH - std.num.min(ticks, game.FINISH)
-    let ok = ticks == game.FINISH && t.checked == game.FINISH+1 && t.overflows == 0 &&
+    let ok = ticks == game.FINISH && t.checked == game.FINISH+1 && t.overflows.count == 0 &&
         t.allocs == 0 && t.bytes == 0 && t.copies == 0
     if paced {
         let .Some(work) = stats(mut t.work, 1) else { return false }
@@ -134,6 +137,6 @@ fn Trial.report(mut t: Trial, pass: u64, paced: bool) -> bool needs { std.sys.St
     let histogram = "0:${b[0]},1:${b[1]},2:${b[2]},3:${b[3]},4:${b[4]}"
     let counts = "ticks=$ticks presentations=$frames ticks_per_present=$histogram boundaries=${t.checked}"
     let memory = "heap_allocs=${t.allocs} heap_bytes=${t.bytes} buffer_copies=${t.copies}"
-    std.sys.Stdio.write_out("flight=$pass $counts dropped_ticks=$dropped audio_overflows=${t.overflows} $memory passed=$ok\n") ?? return false
+    std.sys.Stdio.write_out("flight=$pass $counts dropped_ticks=$dropped audio_overflows=${t.overflows.count} $memory passed=$ok\n") ?? return false
     ok
 }
