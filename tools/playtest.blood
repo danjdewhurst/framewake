@@ -45,12 +45,12 @@ priv fn search(doc: crossing.Document, original: crossing.Run, radius: u64,
                 } else { false }
                 if blocked { continue }
                 let sample = original.history()[start]
-                report.attempts += 1
                 for tick in start..doc.inputs.len() {
                     if report.steps == budget {
                         report.status = "budget_exhausted"
                         return .Some(move report)
                     }
+                    if tick == start { report.attempts += 1 }
                     let buttons = doc.inputs[tick]
                     if tick == source { buttons.jump = false }
                     if tick == target { buttons.jump = true }

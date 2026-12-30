@@ -74,3 +74,14 @@ test "playtest distinguishes success, empty input, adjacent presses and a radius
         }
     }
 }
+
+test "a budget spent exactly on one failed shift does not count the next shift" {
+    let doc = load_demo()?
+    doc.rules.grace = 0
+    let original = play(doc)?
+    // Moving 29 to 28 plays ticks 28 through 38 before the fall.
+    let .Some(partial) = search(doc, original, 1, 11) else { assert false; return }
+    assert partial.status == "budget_exhausted" && partial.attempts == 1 && partial.steps == 11
+    let .Some(full) = search(doc, original, 1, 21) else { assert false; return }
+    assert full.status == "no_match" && full.attempts == 2 && full.steps == 21
+}
