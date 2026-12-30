@@ -83,30 +83,32 @@ function fixture({failAt, delay=0, enabled=true, disjoint=false}={}) {
         setTimeout(callback,ms) { assert.ok(++polls <= 8); clock += ms; callback() },
         loadArena:()=>arena, createRenderer:()=>renderer
     })
-    return {draws, reads, polls:()=>polls, capture:()=>window.captureFrames({}, true), checkDisposed() {
+    return {draws, reads, polls:()=>polls, capture:(measure=true)=>window.captureFrames({}, measure), checkDisposed() {
         assert.equal(active, null)
         assert.equal(live.size, 0)
         assert.equal(destroyed, 1)
     }}
 }
 
-test("capture times only the 108 replay draws and keeps GPU samples in frame order", async () => {
-    const f = fixture()
-    const result = await f.capture()
-    f.checkDisposed()
-    const warmup = [...stills,...stills]
-    // Negative ticks mark unqueried draws for warmup and PNG capture.
-    assert.deepEqual(f.draws, [...warmup.map(t=>-t), ...ticks, ...stills.map(t=>-t)])
-    assert.deepEqual(f.reads, [...warmup,...ticks])
-    assert.equal(result.queries.available, true)
-    assert.equal(result.queries.issued, 108)
-    assert.deepEqual([...result.frames], ticks)
-    assert.deepEqual([...result.submit], ticks.map(()=>2))
-    assert.deepEqual([...result.wait], ticks.map(()=>7))
-    assert.deepEqual([...result.gpu], ticks.map(t=>(3000+t)/1000))
-    assert.deepEqual(Object.values(result.captures), stills.map(String))
-    assert.deepEqual(Array.from(result.cameras, h=>h[0]), ticks.flatMap(t=>[t,t]))
-})
+for (const schedule of [ticks,stills]) {
+    test(`capture times only the ${schedule.length} replay draws and keeps samples in order`, async () => {
+        const f = fixture()
+        const result = await f.capture(schedule === ticks)
+        f.checkDisposed()
+        const warmup = [...stills,...stills]
+        // Negative ticks mark unqueried draws for warmup and PNG capture.
+        assert.deepEqual(f.draws, [...warmup.map(t=>-t), ...schedule, ...stills.map(t=>-t)])
+        assert.deepEqual(f.reads, [...warmup,...schedule])
+        assert.equal(result.queries.available, true)
+        assert.equal(result.queries.issued, schedule.length)
+        assert.deepEqual([...result.frames], schedule)
+        assert.deepEqual([...result.submit], schedule.map(()=>2))
+        assert.deepEqual([...result.wait], schedule.map(()=>7))
+        assert.deepEqual([...result.gpu], schedule.map(t=>(3000+t)/1000))
+        assert.deepEqual(Object.values(result.captures), stills.map(String))
+        assert.deepEqual(Array.from(result.cameras, h=>h[0]), ticks.flatMap(t=>[t,t]))
+    })
+}
 
 test("a failed timed draw closes the active query and releases the renderer", async () => {
     const f = fixture({failAt:3})
