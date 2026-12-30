@@ -1,0 +1,238 @@
+namespace controller3d
+
+/// One solid horizontal cylinder with a rotating top. Positive rates turn
+/// +X toward -Z about +Y. All dimensions use the controller's integer grid.
+@derive(Copy, Eq)
+pub struct Turntable {
+    pub id: u32
+    pub top: V3
+    pub radius: i32
+    pub depth: i32
+    pub degrees_per_tick: i32
+    pub filter: Filter = Filter {}
+}
+
+/// Orientation at the start of this tick, in [0, 360).
+pub fn Turntable.angle(t: Turntable, tick: u64) -> u32 {
+    let a = (tick%360).to_i64()*t.degrees_per_tick.to_i64()
+    ((a%360+360)%360).to_u32()
+}
+
+priv fn Turntable.valid(t: Turntable) -> bool {
+    let r = t.radius
+    if t.id == 0 || r <= 0 || t.depth <= 0 ||
+        t.degrees_per_tick < -6 || t.degrees_per_tick > 6 { return false }
+    let limit = 1800000000i64
+    std.i64.abs(t.top.x.to_i64()) + r.to_i64() <= limit &&
+        std.i64.abs(t.top.z.to_i64()) + r.to_i64() <= limit &&
+        t.top.y.to_i64() <= limit && t.top.y.to_i64()-t.depth.to_i64() >= -limit
+}
+
+// Quarter wave, round(10^8 * sin(i degrees)). Replay needs no host libm.
+priv const SCALE: i64 = 100000000
+priv const SINE: [i64; 91] = [
+    0, 1745241, 3489950, 5233596, 6975647, 8715574, 10452846,
+    12186934, 13917310, 15643447, 17364818, 19080900, 20791169, 22495105,
+    24192190, 25881905, 27563736, 29237170, 30901699, 32556815, 34202014,
+    35836795, 37460659, 39073113, 40673664, 42261826, 43837115, 45399050,
+    46947156, 48480962, 50000000, 51503807, 52991926, 54463904, 55919290,
+    57357644, 58778525, 60181502, 61566148, 62932039, 64278761, 65605903,
+    66913061, 68199836, 69465837, 70710678, 71933980, 73135370, 74314483,
+    75470958, 76604444, 77714596, 78801075, 79863551, 80901699, 81915204,
+    82903757, 83867057, 84804810, 85716730, 86602540, 87461971, 88294759,
+    89100652, 89879405, 90630779, 91354546, 92050485, 92718385, 93358043,
+    93969262, 94551858, 95105652, 95630476, 96126170, 96592583, 97029573,
+    97437006, 97814760, 98162718, 98480775, 98768834, 99026807, 99254615,
+    99452190, 99619470, 99756405, 99862953, 99939083, 99984770, 100000000
+]
+
+priv fn sine(angle: u32) -> i64 {
+    let i = (angle%180).to_u64()
+    let value = SINE[std.num.min(i, 180-i)]
+    if angle%360 < 180 { value } else { -value }
+}
+
+/// Retain the original foot centre for uninterrupted carry. Repeatedly
+/// rotating the rounded result would drift, especially near the axis.
+@derive(Eq)
+pub struct Ride {
+    priv table: Turntable
+    priv actor: State
+    priv tick: u64
+    priv since: u64
+    priv x: i32
+    priv z: i32
+}
+
+pub fn Ride.actor(r: Ride) -> State { r.actor }
+pub fn Ride.boundary(r: Ride) -> u64 { r.tick }
+
+priv fn anchor(table: Turntable, actor: State, tick: u64) -> Ride {
+    Ride { table, actor, tick, since: tick, x: actor.bounds.lo.x, z: actor.bounds.lo.z }
+}
+
+priv fn rounded_shift(n: i64) -> i64 {
+    if n < 0 { (n-SCALE)/(2*SCALE) } else { (n+SCALE)/(2*SCALE) }
+}
+
+// Rotate the doubled centre so odd widths retain their half-grid offset.
+// Each component is at most 7.2e9 in magnitude for a valid origin. Even the
+// sum of three products with SCALE fits i64. Never narrow before subtraction.
+priv fn Ride.travel(r: Ride, tick: u64) -> Option<V3> {
+    let a = r.table.angle(tick-r.since)
+    let sin = sine(a)
+    let cos = sine(a+90)-SCALE
+    let b = r.actor.bounds
+    let x = 2*(r.x.to_i64()-r.table.top.x.to_i64()) + extent(b, .X)
+    let z = 2*(r.z.to_i64()-r.table.top.z.to_i64()) + extent(b, .Z)
+    let dx = r.x.to_i64()+rounded_shift(x*cos+z*sin)-b.lo.x.to_i64()
+    let dz = r.z.to_i64()+rounded_shift(z*cos-x*sin)-b.lo.z.to_i64()
+    .Some(V3 { x: narrow(dx)?, z: narrow(dz)? })
+}
+
+priv fn separation(a: Bounds, p: V3, axis: Axis) -> i64 {
+    let c = p.at(axis)
+    std.num.max(0, std.num.max(a.lo.at(axis)-c, c-a.hi.at(axis)))
+}
+
+// The swept box stops at the nearest nonpenetrating grid point. A
+// tangent at the other axis has zero area and cannot block this leg.
+priv fn half_chord(radius: i64, offset: i64) -> i32 {
+    let square = radius*radius-offset*offset
+    let lo = 1i64
+    let hi = radius
+    while lo < hi {
+        let mid = (lo+hi)/2
+        if mid*mid >= square { hi = mid } else { lo = mid+1 }
+    }
+    lo.to_i32()
+}
+
+// Each leg has one fixed transverse coordinate. Clip the cylinder to the
+// exact chord for that box footprint, then reuse the ordinary axis solver.
+// Vertical support tests the circle itself rather than its bounding square.
+priv fn Turntable.section(t: Turntable, a: Bounds, axis: Axis) -> Body {
+    let p = t.top
+    let r = t.radius.to_i64()
+    let dx = separation(a, p, .X)
+    let dz = separation(a, p, .Z)
+    let sx = t.radius
+    let sz = t.radius
+    let filter = t.filter
+    if axis == .Y {
+        if dx >= r || dz >= r || dx*dx+dz*dz >= r*r { filter.mask = 0 }
+    } else if a.lo.y >= p.y || a.hi.y <= p.y-t.depth {
+        filter.mask = 0
+    } else if axis == .X {
+        if dz >= r { filter.mask = 0 } else { sx = half_chord(r, dz) }
+    } else {
+        if dx >= r { filter.mask = 0 } else { sz = half_chord(r, dx) }
+    }
+    let lo = V3 { x: p.x-sx, y: p.y-t.depth, z: p.z-sz }
+    let hi = V3 { x: p.x+sx, y: p.y, z: p.z+sz }
+    Body { id: t.id, bounds: Bounds { lo, hi }, filter }
+}
+
+priv fn ride_support(t: Turntable, map: CollisionMap, mut q: Query,
+                     a: Bounds, filter: Filter) -> Option<Support> {
+    if q.capacity < map.bodies.len() || map.ids.contains(t.id) { return .None }
+    q.candidates.clear()
+    gather(map, mut q, a, 0)
+    q.candidates.push(t.section(a, .Y))
+    support_in(a, filter, q.candidates, true)
+}
+
+/// Start at a boundary, including mid-flight. The static map excludes the disk.
+pub fn Turntable.start(t: Turntable, map: CollisionMap, mut q: Query, actor: State,
+                       filter: Filter, tick: u64) -> Option<Ride> {
+    if !t.valid() || !actor.valid_in(filter, []) { return .None }
+    let _ = ride_support(t, map, mut q, actor.bounds, filter)?
+    .Some(anchor(t, actor, tick))
+}
+
+@derive(Eq)
+pub struct RideTrace { pub trace: Trace, pub next: Ride }
+
+/// Consume exactly one input. Carry is part of the actor's swept request,
+/// including on launch. The disk itself has a stationary collision volume.
+pub fn Ride.advance(r: Ride, map: CollisionMap, mut q: Query, rules: Rules,
+                    input: Input) -> Option<RideTrace> {
+    if r.tick == std.u64.MAX { return .None }
+    let t = r.table
+    let a = r.actor.bounds
+    let support = ride_support(t, map, mut q, a, rules.filter)?
+    if support.id == t.id { support.delta = r.travel(r.tick+1)? }
+    let plan = plan_tick(r.actor, rules, input, support)?
+    let d = plan.requested
+    q.candidates.clear()
+    gather(map, mut q, a, magnitude(d))
+    let i = q.candidates.len()
+    let m = Motion { bounds: a }
+    q.candidates.push(t.section(a, .X))
+    m.x = sweep(mut m, rules.filter, q.candidates, d, .X)?
+    q.candidates[i] = t.section(m.bounds, .Z)
+    m.z = sweep(mut m, rules.filter, q.candidates, d, .Z)?
+    q.candidates[i] = t.section(m.bounds, .Y)
+    m.y = sweep(mut m, rules.filter, q.candidates, d, .Y)?
+    let trace = finish_tick(r.actor, rules, input, support, plan, move m)
+    let next = anchor(t, trace.next, r.tick+1)
+    if support.id == t.id && trace.motion.y.low == t.id && trace.motion.resolved == support.delta {
+        next.since = r.since
+        next.x = r.x
+        next.z = r.z
+    }
+    .Some(RideTrace { trace: move trace, next: move next })
+}
+
+// Version 1 is separate from the 14-word actor snapshot. Bind the disk
+// geometry, collision filters and rate so an edited disk cannot silently
+// reinterpret a saved anchor. The game versions its static map and rules.
+priv const RIDE_VERSION: u32 = 0x54524e01
+
+priv fn disk_words(t: Turntable) -> [u32; 10] {
+    [RIDE_VERSION, t.id, t.top.x.to_u32(), t.top.y.to_u32(), t.top.z.to_u32(),
+     t.radius.to_u32(), t.depth.to_u32(), t.degrees_per_tick.to_u32(), t.filter.layer, t.filter.mask]
+}
+
+pub fn Ride.save(r: Ride, mut out: [u32]) -> bool {
+    if out.len() != 30 { return false }
+    let _ = r.actor.save(mut out[..14])
+    let disk = disk_words(r.table)
+    for i in 0u64..10 { out[14+i] = disk[i] }
+    out[24] = r.tick.to_u32()
+    out[25] = (r.tick>>32).to_u32()
+    out[26] = r.since.to_u32()
+    out[27] = (r.since>>32).to_u32()
+    out[28] = r.x.to_u32()
+    out[29] = r.z.to_u32()
+    true
+}
+
+pub fn Turntable.restore(t: Turntable, map: CollisionMap, mut q: Query,
+                         words: [u32], filter: Filter) -> Option<Ride> {
+    if words.len() != 30 || !t.valid() { return .None }
+    let disk = disk_words(t)
+    for i in 0u64..10 { if words[14+i] != disk[i] { return .None } }
+    let actor = State.restore(words[..14], filter, [])?
+    let tick = words[24].to_u64() | (words[25].to_u64()<<32)
+    let since = words[26].to_u64() | (words[27].to_u64()<<32)
+    if since > tick { return .None }
+    let r = Ride { table: t, actor, tick, since, x: words[28].to_i32(), z: words[29].to_i32() }
+    let b = actor.bounds
+    let now = ride_support(t, map, mut q, b, filter)?
+    if since < tick {
+        let start = b
+        start.lo.x = r.x
+        start.lo.z = r.z
+        start.hi.x = narrow(r.x.to_i64()+extent(b, .X))?
+        start.hi.z = narrow(r.z.to_i64()+extent(b, .Z))?
+        // A later mask change can enable walls at the original position.
+        // Check the anchor against the disk, and the current pose against
+        // the whole level. Historical wall contacts require a replay.
+        if now.id != t.id || support_in(start, filter, [t.section(start, .Y)], true)?.id != t.id {
+            return .None
+        }
+    }
+    if r.travel(tick)? != (V3 {}) { return .None }
+    .Some(move r)
+}

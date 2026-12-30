@@ -200,6 +200,58 @@ words. This checks the actual incline at the restored footprint.
 The static terrain path does not accept moving platforms or actor
 groups. Those use the box-only APIs above.
 
+## Ride a rotating disk
+
+Use a [`Turntable`](turntable.blood) with one upright actor and a
+`CollisionMap` of stationary boxes and triggers. Keep the disk out of the
+map. Its ID must be unique and nonzero. Here a disk with a two-metre
+radius turns once in six seconds.
+
+```blood
+let disk = controller3d.Turntable {
+    id: 9, top: controller3d.V3 {}, radius: 72000, depth: 7200,
+    degrees_per_tick: 1
+}
+let query = map.query()
+let .Some(ride) = disk.start(map, mut query, rider, rules.filter, 0) else { return false }
+let .Some(row) = ride.advance(map, mut query, rules, input) else { return false }
+ride = move row.next
+```
+
+`top` is the centre of the upper face. Radius and depth must be positive
+and the entire cylinder must fit the grid. Use an integer rate from −6
+through 6 degrees per 60 Hz tick. Zero parks the disk. Positive rotation
+moves +X toward −Z. Draw the platform at `disk.angle(ride.boundary())`
+degrees. The actor stays upright and its controls remain in world axes.
+
+The cylinder has solid sides and a flat underside. A tangent footprint
+gives no support. Each horizontal sweep tests the circular cross section
+under the actor, rounded outward to the next grid unit. When the disk
+wins the usual lowest-ID support test, it carries the centre of the
+actor's feet. `row.trace.support.delta` gives that displacement.
+The controller adds it to the actor's request and sweeps X, Z and Y in
+order. Collision follows two straight horizontal legs. A continuous
+arc is outside this model. Obstacles clip the request. A launch inherits just that tick's
+displacement. Walking off starts the usual grace period.
+
+An uninterrupted ride computes every destination from the same anchor
+with a fixed integer sine table. A full turn returns to that anchor
+without rounding drift. Walking, clipping or detaching starts a fresh
+anchor at the resulting pose. Only adopt `row.next` and consume the input
+after a successful step. A failed step preserves the ride and its clock.
+
+Save `ride.save(mut words)` into exactly 30 u32 words. Restore with
+`disk.restore(map, mut query, words, rules.filter)`. This separate format
+includes the 14 actor words, a version, the disk definition, the tick
+and the carry anchor. Restore checks the disk, current pose and anchor.
+A plain actor snapshot cannot reproduce a partial turn. Save compatible
+static geometry, rules and input history alongside the ride. A valid
+anchor does not prove the historical route was unobstructed. Compare
+both the ordinary 71-word trace and the next ride snapshot during replay.
+
+This API supports a single fixed-axis circular platform. Moving pivots,
+rotating walls, terrain ramps and actor groups are outside this path.
+
 ## Replay a decision
 
 `State.save` writes exactly 14 u32 words. Keep the tick, scene, rules
