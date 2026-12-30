@@ -45,7 +45,8 @@ def capture(args):
     errors = []
     sources = [library, (HERE/"frames.mjs").read_text(), (HERE/"pixels.mjs").read_text()]
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        options = ["--use-angle=swiftshader"] if args.swiftshader else []
+        browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True, args=options)
         page = browser.new_page(offline=True)
         page.on("pageerror", lambda e: errors.append(str(e)))
         page.on("request", lambda req: errors.append("Unexpected request "+req.url[:100]))
@@ -137,6 +138,7 @@ def main():
         p.add_argument("player", type=Path, help="trusted local bloodrush.html")
         p.add_argument("output", type=Path, help="new directory")
         p.add_argument("--width", type=int, choices=[320, 640], default=320)
+        p.add_argument("--swiftshader", action="store_true", help="Use software WebGL for local captures")
         if name == "save":
             p.add_argument("--boundary", type=int, default=43)
         elif name == "measure":

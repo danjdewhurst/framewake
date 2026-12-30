@@ -1,0 +1,154 @@
+// Standalone reader for an original Foundry capture. Loading and digest
+// checks stay outside the player and its capability-free game package.
+namespace pick
+
+priv const USAGE: str = "usage: pick DIRECTORY X Y"
+priv struct Problem { message: str }
+
+@derive(std.Json)
+priv struct Sample {
+    owner: str
+    material: str
+    rgb: Vec<u8>
+}
+
+@derive(std.Json)
+priv struct Pixel {
+    history: str
+    boundary: u64
+    tick: u64
+    x: u64
+    y: u64
+    rgb: Vec<u8>
+    samples: Vec<Sample>
+}
+
+// IDs are those in the saved history, including drones since replaced.
+priv fn owner(id: u32) -> Option<str> {
+    if id == 1 { return .Some("sky") }
+    if id == 2 { return .Some("floor") }
+    if id >= 10 && id <= 21 {
+        let names = ["gate", "plant/0", "bridge/0", "wall/+z", "plant/1", "ladder/0",
+                     "wall/-x", "plant/2", "bridge/1", "wall/-z", "plant/3", "ladder/1"]
+        return .Some(names[id.to_u64() - 10].clone())
+    }
+    if id >= 22 && id <= 28 { return .Some("stack/${id - 22}") }
+    if id == 100 { return .Some("gun/pulse") }
+    if id == 101 { return .Some("gun/scatter") }
+    if id == 102 { return .Some("gun/rail") }
+    if id >= 1000 && id < 2000 { return .Some("drone/${id - 1000}") }
+    if id >= 2000 && id < 3000 { return .Some("sight/${id - 2000}") }
+    if id < 10000 { return .None }
+
+    let drone = (id - 10000) / 64
+    let part = (id - 10000) % 64
+    if part == 0 { return .Some("burst/$drone/core/0") }
+    if part < 8 { return .Some("burst/$drone/beam/${part - 1}") }
+    if part < 36 { return .Some("burst/$drone/spark/${part - 8}") }
+    if part < 46 { return .Some("burst/$drone/fragment/${part - 36}") }
+    if part < 51 { return .Some("burst/$drone/smoke/${part - 46}") }
+    .None
+}
+
+priv fn sample(tags: [u8], rgba: [u8], offset: u64) -> Option<Sample> {
+    if tags[offset + 3] != 255 || rgba[offset + 3] != 255 { return .None }
+    let tag = std.bytes.load_u32_le(tags, offset) & 0xffffff
+    let materials = ["metal", "sky", "emissive", "hazard", "yard", "panel"]
+    let material = (tag % 8).to_u64()
+    if material >= materials.len() { return .None }
+    .Some(Sample {
+        owner: owner(tag / 8)?, material: materials[material].clone()
+        rgb: [rgba[offset], rgba[offset + 1], rgba[offset + 2]]
+    })
+}
+
+priv fn read(directory: str, name: str, bound: u64) -> Vec<u8>
+    needs { std.sys.Fs } fails { Problem } {
+    let data = std.sys.Fs.read_regular_bounded("$directory/$name", bound)
+        ?? fail Problem { message: "Expected a regular $name up to $bound bytes" }
+    std.bytes.Bytes.into_vec(move data)
+}
+
+priv fn checked(directory: str, sums: std.json.Value, name: str, bound: u64) -> Vec<u8>
+    needs { std.sys.Fs } fails { Problem } {
+    let .Some(digest) = sums.get_view(name) else { fail Problem { message: "Missing digest for $name" } }
+    let data = read(directory, name, bound)?
+    if digest.as_str() != .Some(std.enc.hex_32(std.crypto.sha256(data))) {
+        fail Problem { message: "Changed capture file $name" }
+    }
+    move data
+}
+
+@derive(Copy)
+priv struct Frame { width: u64, height: u64, boundary: u64 }
+
+priv fn frame(info: std.json.Value) -> Option<Frame> {
+    if info.get_view("format")?.as_str()? != "foundry-pixel-1" ||
+       info.get_view("history")?.as_str()? != "original" { return .None }
+    let width = info.get_view("width")?.as_i64()?
+    let height = info.get_view("height")?.as_i64()?
+    let boundary = info.get_view("boundary")?.as_i64()?
+    if (width != 320 && width != 640) || height != width * 9 / 16 ||
+       boundary < 1 || boundary > 108 ||
+       info.get_view("state")?.get_view("tick")?.as_i64()? != boundary { return .None }
+    .Some(Frame { width: width.to_u64(), height: height.to_u64(), boundary: boundary.to_u64() })
+}
+
+priv fn pick(directory: str, x: u64, y: u64) -> Pixel needs { std.sys.Fs } fails { Problem } {
+    let data = read(directory, "capture.json", 65536)?
+    let info = std.json.Value.parse_bytes(data) ?? fail Problem { message: "Invalid capture JSON" }
+    let .Some(f) = frame(info) else { fail Problem { message: "Expected an original Foundry frame" } }
+    if x >= f.width || y >= f.height { fail Problem { message: "Pixel outside frame" } }
+    let .Some(sums) = info.get_view("sha256") else { fail Problem { message: "Missing capture digests" } }
+    checked(directory, sums, "frame.png", 4194304)?
+    let size = 16 * f.width * f.height
+    let tags = checked(directory, sums, "tags.bin", size)?
+    let rgba = checked(directory, sums, "rgba.bin", size)?
+    if tags.len() != size || rgba.len() != size { fail Problem { message: "Invalid sample planes" } }
+
+    // WebGL starts at the bottom. Return the four samples in reading order.
+    let samples: Vec<Sample> = Vec.with_capacity(4)
+    for row in 0u64..2 {
+        for col in 0u64..2 {
+            let offset = 4 * ((2 * (f.height - y) - 1 - row) * 2 * f.width + 2*x + col)
+            let .Some(value) = sample(tags, rgba, offset) else { fail Problem { message: "Missing or unknown sample" } }
+            samples.push(move value)
+        }
+    }
+    let rgb: Vec<u8> = []
+    for i in 0u64..3 {
+        let sum = 0u32
+        for s in samples { sum += s.rgb[i].to_u32() }
+        rgb.push(((sum + 2) / 4).to_u8())
+    }
+    Pixel {
+        history: "original", boundary: f.boundary, tick: f.boundary-1, x, y
+        rgb: move rgb, samples: move samples
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = []
+    for raw in std.os.args_bytes() {
+        let .Ok(arg) = try raw.to_str() else { std.sys.Stdio.eprintln(USAGE); return 2 }
+        args.push(move arg)
+    }
+    if args.len() != 3 || args[0].is_empty() { std.sys.Stdio.eprintln(USAGE); return 2 }
+    let x = std.num.parse_u64(args[1]) ?? { std.sys.Stdio.eprintln(USAGE); return 2 }
+    let y = std.num.parse_u64(args[2]) ?? { std.sys.Stdio.eprintln(USAGE); return 2 }
+    let pixel = try { pick(args[0], x, y)? } catch {
+        Problem { message } => { std.sys.Stdio.eprintln(message); return 1 }
+    }
+    std.sys.Stdio.write_out("${std.json.encode(pixel)}\n") ?? return 2
+    0
+}
+test "the last byte of the tag is opacity, not part of the owner" {
+    let rgba: Vec<u8> = [123, 45, 67, 255]
+    // Foundry part 1 of burst 0 is beam 0. Material 2 is emissive.
+    let tag: Vec<u8> = [138, 56, 1, 255]
+    let .Some(s) = sample(tag, rgba, 0) else { assert false; return }
+    assert s.owner == "burst/0/beam/0" && s.material == "emissive"
+    assert s.rgb == [123, 45, 67]
+    tag[0] = 142
+    assert sample(tag, rgba, 0) is .None
+}
