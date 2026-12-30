@@ -95,6 +95,8 @@ def test(folder):
         path.write_text(path.read_text().replace("2.32.10", "2.0.18"))
     expect(0, "normal flight=3")
     expect(1, "median", "paced.out", "median_ns=16666000", "median_ns=18200000")
+    expect(1, "too short", "paced.out", "median_ns=16666000", "median_ns=1000000")
+    expect(1, "first peak", "paced.out", "p99_ns=20000000", "p99_ns=51670000")
     expect(1, "work peak", "paced.out", "31670000 max_boundary=1", "60000000 max_boundary=2")
     expect(1, "deadline", "paced.out", "31670000 max_boundary=1", "1000000000 max_boundary=1")
     expect(1, "deadline", "paced.out", "51670000 max_boundary=1200", "1000000000 max_boundary=2")

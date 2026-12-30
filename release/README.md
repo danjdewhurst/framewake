@@ -257,8 +257,9 @@ python3 -IB release/check_flights.py /path/to/climb.json "$logs"
 The reader checks the packaged recording digest, observed SDL setup, tick
 and presentation totals, work budget and failure counters. It reports
 intervals between presentations and missed deadlines separately. It
-checks the consistency of the reported percentiles. The logs contain no
-raw timings to recalculate them.
+checks sample counts, percentile order and bounds from the 60 Hz schedule.
+These checks can flag inconsistent totals. The logs lack the individual
+timings needed to prove a timeline was possible or recalculate percentiles.
 
 - **Exit 0** means the reports agree and the recorded work meets the budget.
 - **Exit 1** means a measurement failed or the evidence is invalid. Inspect

@@ -69,6 +69,13 @@ def timing(line, flight, reference=None):
     # of the median, because the player averages the two central samples.
     if 2 * over != n:
         require((median > LIMIT_NS) == (2 * over > n), f"inconsistent {label} median")
+    # The player reports the first occurrence. A rank already at the
+    # maximum leaves no room for all the maxima to occur later.
+    first = 1201 - n
+    if peak == p99:
+        require(boundary < first + n - n // 100, f"inconsistent {label} first peak")
+    if peak == median:
+        require(boundary < first + (n + 1) // 2, f"inconsistent {label} median peak")
     # The peak cannot finish before the corresponding scheduled start plus
     # its duration. Every subsequent return also misses any earlier deadline.
     # Interval i starts at return i-1, no earlier than slot i-1's release.
@@ -88,9 +95,17 @@ def timing(line, flight, reference=None):
     # Each gap includes work on the ending boundary. Only the first work
     # sample has no matching gap. Both nearest-rank p99s use rank 1188.
     work_peak, first_peak, work_p99, work_over, misses = reference
-    require(first_peak == 1 or peak >= work_peak, "work peak exceeds presentation intervals")
+    require(first_peak == 1 or peak > work_peak or (peak == work_peak and boundary <= first_peak),
+            "work peak exceeds presentation intervals")
     require(p99 >= work_p99 and over + 1 >= work_over, "intervals exclude measured work")
     require(late <= misses, "interval peak exceeds reported deadline misses")
+    # One of the first misses+1 returns was on time unless all missed.
+    # The last return cannot precede the release of slot 1200. Bound the
+    # total gap time above using the three sorted ranges in the report.
+    if misses < 1200:
+        required = 1199 * 1_000_000_000 // 60 - (misses + 1) * 1_000_000_000 // 60
+        require(600 * median + 588 * p99 + 11 * peak >= required,
+                "intervals too short for the schedule")
 
 
 def summary(line, flight, paced, redraws):
