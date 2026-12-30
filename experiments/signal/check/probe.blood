@@ -92,7 +92,7 @@ pub fn bad(id: u64, kind: u32, mut log: [u8]) -> bool needs { effects3d.GL } {
         3 => e.passes[1].draws[1].uniforms[1].binding = .Sample(.Depth(1)),
         4 => e.passes[1].draws[1].uniforms[2].name = "missingDepth",
         5 => e.passes[1].draws[1].uniforms[3].binding = .Int,
-        6 => e.passes[1].draws[1].fragment = r#"in vec3 coord; out vec4 c; void main(){c=vec4(coord,1.0);}"#,
+        6 => e.passes[1].draws[1].fragment = r#"in vec3 coord; out vec4 pixel; void main(){pixel=vec4(coord,1.0);}"#,
         7 => e.passes[1].draws[1].uniforms.push(effects3d.Uniform { name: "unused", binding: .Float }),
         8 | 9 => {
             let words = [0.0f32;32]
@@ -124,6 +124,12 @@ pub fn bad(id: u64, kind: u32, mut log: [u8]) -> bool needs { effects3d.GL } {
             let wrong = r#"flat in vec3 rgb;
                 layout(location=1) out vec4 pixel;
                 void main() { pixel = vec4(rgb,1.0); }"#
+            e.passes[0].draws[0] = effects3d.scene("Chart",CHART_VERTEX.clone(),wrong)
+        },
+        12 => {
+            let wrong = r#"flat in vec3 rgb;
+                layout(location=0) out ivec4 pixel;
+                void main() { pixel = ivec4(rgb,1.0); }"#
             e.passes[0].draws[0] = effects3d.scene("Chart",CHART_VERTEX.clone(),wrong)
         },
         _ => return false

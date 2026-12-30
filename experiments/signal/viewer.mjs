@@ -1,13 +1,16 @@
 const byId = id => document.getElementById(id)
 const canvas = document.querySelector("canvas")
 const notice = byId("notice"), retry = byId("retry")
-function report(message="",action=null) {
+const keep = byId("keep")
+function report(message="",action=null,cancel=null) {
     notice.hidden = !message
     for (const panel of document.querySelectorAll("header,.transport,.tools,aside"))
         panel.inert = !!message
     notice.querySelector("span").textContent = message
     retry.hidden = !action
     retry.onclick = action
+    keep.hidden = !cancel
+    keep.onclick = cancel
 }
 
 async function start() {
@@ -84,6 +87,7 @@ async function start() {
             fresh.seek(first)
             try { fresh.install(true,saved.get(button)) }
             catch (error) {
+                if (gl.isContextLost()) throw error
                 fresh.install(false)
                 warning = error.message
             }
@@ -159,8 +163,8 @@ async function start() {
             report()
         } catch (error) { report(error.message,recover) }
     }
-    // The context can be lost while the Wasm module is compiling. During
-    // initialisation there is no descriptor to restore until choose succeeds.
+    // Loss can interrupt Wasm compilation, installation or the first
+    // draw. A failed first view has no live descriptor to restore.
     let resume
     canvas.addEventListener("webglcontextlost",event => {
         event.preventDefault()
@@ -174,16 +178,22 @@ async function start() {
         lost = false
         report()
         resume?.()
+        resume = undefined
     })
     const device = await player(gl,encoded)
-    try {
+    while (!view) {
         if (lost || gl.isContextLost()) await new Promise(resolve => { resume = resolve })
-        resize()
-        choose(games[0])
-    } catch (error) {
-        view?.close()
-        device.close()
-        throw error
+        try {
+            resize()
+            choose(games[0])
+        } catch (error) {
+            view?.close()
+            view = null
+            if (!gl.isContextLost()) {
+                device.close()
+                throw error
+            }
+        }
     }
     const observer = new ResizeObserver(guarded(() => { if (resize()) draw() }))
     observer.observe(canvas)
@@ -193,13 +203,17 @@ async function start() {
     for (const button of controls) button.onclick = guarded(() => {
         const next = +button.dataset.mode
         if ((next!==3) !== active()) {
-            try { view.install(next!==3,saved.get(selected)) }
-            catch (error) {
+            try {
+                // A blocked resize observer may have missed a smaller
+                // drawable while the previous allocation error was shown.
+                if (!active() && resize()) draw()
+                view.install(next!==3,saved.get(selected))
+            } catch (error) {
                 pause()
                 if (!gl.isContextLost()) report(error.message,() => {
                     report()
                     button.click()
-                })
+                }, recover)
                 return
             }
             if (next!==3 && source.value===(saved.get(selected) || view.source())) {

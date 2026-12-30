@@ -15,13 +15,29 @@ def offline(browser, path, issues, refuse=False, early_loss=False):
         const status = proto.checkFramebufferStatus
         proto.checkFramebufferStatus = function(target) {
             const value = status.call(this,target)
-            if (!window.refuseTarget) return value
+            if (!window.refuseTarget && !(this.drawingBufferWidth > window.limit)) return value
             window.refuseTarget = false
             return this.FRAMEBUFFER_INCOMPLETE_ATTACHMENT
         }
         window.refuseTarget = %s
     """ % ("true" if refuse else "false"))
-    if early_loss:
+    if isinstance(early_loss, str):
+        page.add_init_script("""
+            const proto = WebGL2RenderingContext.prototype
+            const first = "%s"
+            const original = proto[first]
+            proto[first] = function(...args) {
+                proto[first] = original
+                const loss = this.getExtension("WEBGL_lose_context")
+                this.canvas.addEventListener("webglcontextlost", event => {
+                    window.handled = event.defaultPrevented
+                    if (window.handled) setTimeout(() => loss.restoreContext(),25)
+                }, {once:true})
+                loss.loseContext()
+                return original.apply(this,args)
+            }
+        """ % early_loss)
+    elif early_loss:
         page.add_init_script("""
             const instantiate = WebAssembly.instantiate
             WebAssembly.instantiate = async function(...args) {
@@ -191,9 +207,30 @@ def exercise(browser, path, evidence, issues):
     check(not page.inner_text("#feedback"), "stale allocation error")
     page.close()
 
-    page = offline(browser, path, issues, early_loss=True)
-    page.wait_for_function("window.handled !== undefined")
-    check(page.evaluate("window.handled"), "lost context during Wasm startup")
-    page.wait_for_function("document.body.dataset.ready")
-    check(tick() == 42 and selected(0) and frame() == original, "first view after early loss")
+    for at in (True, "createProgram", "createFramebuffer", "drawArrays"):
+        page = offline(browser, path, issues, early_loss=at)
+        page.wait_for_function("window.handled !== undefined")
+        check(page.evaluate("window.handled"), ("unhandled loss", at))
+        page.wait_for_function("document.body.dataset.ready")
+        check(tick() == 42 and selected(0) and frame() == original, ("first view after early loss", at))
+        page.close()
+
+    page = offline(browser, path, issues)
+    ready(page)
+    size(page, 1280, 760)
+    mode(3)
+    direct = frame()
+    page.evaluate("window.limit = 600")
+    mode(0)
+    page.click("#retry")
+    page.wait_for_selector("#keep")
+    capture("refused")
+    page.click("#keep")
+    check(selected(3) and frame() == direct, "could not cancel repeated failure")
+    mode(0)
+    page.wait_for_selector("#retry")
+    page.set_viewport_size({"width": 390, "height": 750})
+    page.click("#retry")
+    size(page, 390, 750)
+    check(selected(0) and not page.is_visible("#notice"), "retry ignored smaller viewport")
     page.close()

@@ -156,7 +156,15 @@ fn link(d: Draw) -> Program needs { GL } fails { Error } {
     let p = Program { locations: Vec.filled(d.uniforms.len(),-1i32) }
     errdefer GL.free_program(p.objects)
     let log = [0u8;2048]
-    let ok = GL.compile(d.vertex,d.fragment,d.layout == .Mesh,mut p.objects,mut log)
+    // GL 3.3 and WebGL 2 expose the location but not the output type.
+    // Ask the GLSL compiler to resolve an exact vec4 parameter. The
+    // unused function is checked before dead code is eliminated.
+    let fragment = d.fragment.clone()
+    fragment.push(r#"
+void fwfxRequireVec4(inout vec4 colour) {}
+void fwfxCheckOutput() { fwfxRequireVec4(pixel); }
+"#)
+    let ok = GL.compile(d.vertex,fragment,d.layout == .Mesh,mut p.objects,mut log)
     let code = GL.error()
     if !ok || code != 0 {
         let end = std.bytes.find_byte(log,0,log.len(),0)

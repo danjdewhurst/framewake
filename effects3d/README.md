@@ -68,8 +68,11 @@ Supply GLSL bodies without a version directive. Use the common subset
 of GLSL 330 core and GLSL ES 300. The device prepends the version, ES
 high precision defaults and `#line 1`. Use a single `out vec4 pixel;`
 with premultiplied alpha. Both devices check that the linker assigns
-`pixel` to location zero. They cannot verify its type or guarantee a
-write on every path. Compile only trusted local code. This API
+`pixel` to location zero. The renderer appends two unused functions
+to check the output type at compile time. Reserve `fwfxRequireVec4`
+and `fwfxCheckOutput` for these checks. If a diagnostic mentions
+either name, check the declaration of `pixel`. The renderer cannot
+guarantee a write on every path. Compile only trusted local code. This API
 cannot sandbox a driver or stop an expensive shader.
 
 Declare every active shader input exactly once. Names are ASCII GLSL

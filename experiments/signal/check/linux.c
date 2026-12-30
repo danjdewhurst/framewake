@@ -82,7 +82,7 @@ static void measure(uint64_t id,int game,int tick,int mode) {
 
 static void recovery(uint64_t id,int game) {
     static const char *errors[]={"vertex","texCoord","placement","feedback","distanceMap",
-                                 "palette","link","unused","mesh","focus","vec4[3]","location 0"};
+                                 "palette","link","unused","mesh","focus","vec4[3]","location 0","fragment"};
     const int count=live;
     same(id,game,"repeat last enabled frame");
     for (U i=0;i<sizeof errors/sizeof errors[0];i++) {

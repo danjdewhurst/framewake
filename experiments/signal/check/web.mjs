@@ -155,7 +155,7 @@ async function runCheck() {
         const frame = () => { last.draw(focus,0,game); return pixels() }
         const before = frame()
         for (const [i,label] of ["vertex","texCoord","placement","feedback","distanceMap",
-                                 "palette","link","unused","mesh","focus","vec4[3]","location 0"].entries()) {
+                                 "palette","link","unused","mesh","focus","vec4[3]","location 0","fragment"].entries()) {
             expect(!api.signal_bad(last.id,i,scratch,4096) && error().includes(label),"bad "+label+" "+error())
             same(before,pixels(),"refusal cleared previous frame "+i)
             same(before,frame(),"failed edit "+i)

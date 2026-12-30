@@ -101,6 +101,14 @@ in the browser or **R** on Linux after a refused restore. The Linux
 player also accepts R for a deliberate reset. Raw SDL2 GL contexts
 have no portable automatic reset notification in this player.
 
+If enabling the monitor fails, select **Keep view** to continue with
+the previous mode. You can also make the window smaller and select
+**Retry** to request a smaller target.
+
+| Before · allocation refused | After · keep the main view or retry |
+| --- | --- |
+| ![Before · retry only](refused-before.png) | ![After · Keep view and Retry](refused.png) |
+
 ## Reproduce the checks
 
 The full check also needs Python 3, Playwright for Python and Chrome.
@@ -117,8 +125,9 @@ guarded release tests for the two new packages, and checks and lints the
 staged workspace. It drives the shipping SDL event loop and offline
 HTML, including seeking, keyboard and touch-sized layouts, editor
 scrolling, focus loss, compilation errors, resize, fallback and a failed
-mode switch followed by Retry. It loses WebGL during Wasm startup and
-during a shader edit with an initially refused restore. It uses separate
+mode switch followed by Retry. It loses WebGL during Wasm startup,
+program creation, framebuffer creation and the first draw. It also
+refuses a restore after a shader edit. It uses separate
 release builds for the [device probes](check). Those builds add test
 exports for a chart, deliberately invalid bindings and counters.
 The shipping players contain none of those exports.
@@ -157,9 +166,10 @@ only the local game assets and a synthetic chart.
   differed by more than 24 levels. The maximum single difference was
   239. The check requires a mean below 2 and less than 2% above 24.
 - Both devices refused bad vertex, fragment and link inputs, wrong
-  types, a colour output at location one, missing or unused bindings,
-  feedback and a malformed last batch. The previous pixels survived. The probes
-  also refused a framebuffer during replacement and resize, counted creation and
+  types, an integer colour output, a colour output at location one,
+  missing or unused bindings, feedback and a malformed last batch. The
+  previous pixels survived. The probes also refused a framebuffer
+  during replacement and resize, counted creation and
   deletion, and reproduced an accepted edit after rebuilding a lost
   context. Linux deleted and recreated the SDL context. Chrome used
   `WEBGL_lose_context`. Physical device removal was untested.
@@ -179,10 +189,10 @@ Effect**.
 
 | Device and game | Submit | Through readback | Elapsed query |
 | --- | ---: | ---: | ---: |
-| Linux · Gantry | 1.66 → 2.52 | 6.10 → 7.34 | 0.08 → 6.77 |
-| Linux · Skyhook | 0.76 → 1.28 | 4.95 → 6.34 | 0.13 → 5.84 |
-| Chrome · Gantry | 3.45 → 5.20 | 35.30 → 44.05 | 31.39 → 39.60 |
-| Chrome · Skyhook | 3.25 → 6.10 | 21.65 → 25.95 | 16.83 → 21.26 |
+| Linux · Gantry | 1.65 → 2.56 | 5.95 → 7.18 | 0.08 → 6.66 |
+| Linux · Skyhook | 0.66 → 1.09 | 4.27 → 5.48 | 0.14 → 5.12 |
+| Chrome · Gantry | 4.60 → 7.65 | 46.95 → 54.00 | 42.69 → 47.85 |
+| Chrome · Skyhook | 3.70 → 5.90 | 19.85 → 26.00 | 14.50 → 20.90 |
 
 Submission includes scene generation, input validation, geometry
 uploads, all draws and query calls. Through readback uses the same

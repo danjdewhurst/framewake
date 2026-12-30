@@ -33,7 +33,10 @@
   <div class="player">
     <div class="stage">
       <canvas width="960" height="540" tabindex="0" aria-label="Paused 3D recording. Press Space to play, the arrows to step and M to move the monitor."></canvas>
-      <div id="notice" role="alert" hidden><span></span><button id="retry" hidden>Retry</button></div>
+      <div id="notice" role="alert" hidden>
+        <span></span>
+        <div><button id="keep" hidden>Keep view</button><button id="retry" hidden>Retry</button></div>
+      </div>
     </div>
     <div class="transport">
       <button id="play" aria-label="Play" title="Play or pause (Space)">
