@@ -205,7 +205,9 @@ Neither outcome changes the running game, preview, saved histories or
 pending time. To inspect a trial, call `rush_open_replay(out, length)`
 on the returned bytes. This gives you a separate handle or zero if
 decoding fails. The replay has no sound bank. Use the live game's clips
-and call `rush_drop` on the replay handle to discard it.
+and call `rush_drop` on the replay handle to discard it. The raw handle
+accepts the usual game operations. The browser bridge exposes only
+inspection, playback, saving and disposal on the trial.
 
 Blood callers can use `Session.decode`, `Session.retuned_tape` and
 `Session.compare` directly. For example, if a stationary player fires
