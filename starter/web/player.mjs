@@ -326,10 +326,7 @@ function player(game, wasm) {
         pause()
         el("file").click()
     }
-    function comparisonFile(bytes) {
-        // Larger files can only be comparisons. Look for the marker in
-        // smaller files, leaving ordinary flight validation to Blood.
-        if (bytes.length > MAX_BYTES) return true
+    function hasEvidenceMarker(bytes) {
         try { return Object.hasOwn(JSON.parse(new TextDecoder().decode(bytes)), "evidence") }
         catch { return false }
     }
@@ -344,11 +341,14 @@ function player(game, wasm) {
         let bytes, view
         try {
             bytes = new Uint8Array(await file.arrayBuffer())
-            if (comparisonFile(bytes)) {
+            // Large files can only be comparisons. On success let the
+            // evidence reader parse them once. Size alone cannot tell
+            // us which error to show when that reader refuses a file.
+            if (bytes.length > MAX_BYTES || hasEvidenceMarker(bytes)) {
                 try { view = await openEvidence(wasm, bytes) }
                 catch {
-                    return warn("Invalid Firefly comparison. Your flights are unchanged." +
-                        (bytes.length > MAX_BYTES ? " Flight files cannot exceed 65,536 bytes." : ""))
+                    if (bytes.length > MAX_BYTES && !hasEvidenceMarker(bytes)) return warn(sizes)
+                    return warn("Invalid Firefly comparison. Check the game version and course. Your flights are unchanged.")
                 }
             }
         } catch { return warn("Unable to open this file.") }
