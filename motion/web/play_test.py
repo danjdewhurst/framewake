@@ -76,7 +76,9 @@ def check_saved(page, side, data, touch=False):
             button.press("Enter")
     download = event.value
     assert download.suggested_filename == f"motion-{side}.fwmr"
-    assert download.path().read_bytes() == data
+    saved = download.path().read_bytes()
+    assert saved == data
+    return saved
 
 
 def check_width(page):
@@ -304,7 +306,7 @@ def touch_controls(page, files):
     check_saved(page, "A", files[0], touch=True)
 
 
-def move_press(page, files, early, touch):
+def move_press(page, files, early, late, touch):
     loc = page.locator
 
     def activate(key):
@@ -354,10 +356,16 @@ def move_press(page, files, early, touch):
     expect(loc("#detail")).to_contain_text("from tick 12 to 13")
     expect(loc("#now")).to_have_text("12")
     expect(loc("#decision tr").first.locator("td")).to_have_text(["Right + Jump", "Right"])
+    downloaded = check_saved(page, "B", late, touch)
     activate("discard")
     expect(loc("#now")).to_have_text("12")
     expect(loc("#b")).to_be_hidden()
     check_saved(page, "A", fall, touch)
+
+    load(page, "open", downloaded, "late.fwmr")
+    expect(loc("#filename")).to_have_text("late.fwmr")
+    activate("jump")
+    expect(loc("#now")).to_have_text("13")
 
     # A moved press can be moved back after reopening the actual trial.
     load(page, "open", early, "early.fwmr")
@@ -454,9 +462,14 @@ def main():
     native = Path(sys.argv[2]).resolve()
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
         files = examples(Path(tmp), native)
-        run([native, "--retime", "fall.fwmr", "12", "11", "early.fwmr"], cwd=tmp,
-            check=True, timeout=10, capture_output=True)
-        early = (Path(tmp) / "early.fwmr").read_bytes()
+
+        def moved(tick):
+            name = f"moved-{tick}.fwmr"
+            run([native, "--retime", "fall.fwmr", "12", str(tick), name], cwd=tmp,
+                check=True, timeout=10, capture_output=True)
+            return (Path(tmp) / name).read_bytes()
+
+        early, late = moved(11), moved(13)
         browser = pw.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         for mobile, check in [(False, inspect), (True, touch_controls)]:
             errors = []
@@ -468,7 +481,7 @@ def main():
             expect(page.locator("main")).to_be_visible()
             check(page, files)
             jump_changes(page, files[-1], mobile)
-            move_press(page, files, early, mobile)
+            move_press(page, files, early, late, mobile)
             if not mobile:
                 collisions(page, files[0])
                 full_recording(page, files[0])
