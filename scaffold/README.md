@@ -185,6 +185,10 @@ output file only after conversion succeeds. `pack SOURCE.glb` sends the
 FWA1 bytes to standard output. The two-path shorthand belongs to the
 standalone `glb` converter.
 
+Use `framewake assets glb reimport SOURCE.glb OUTPUT.pack` to
+[reuse a conversion or preserve an earlier pack](../experiments/assets3d/README.md#reimport-a-changed-export).
+Use a private, single-writer directory.
+
 To compare both game profiles with the individual commands and the GLB
 importer with the independent converter, run these from the repository root.
 

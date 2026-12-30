@@ -29,6 +29,7 @@ Experimental GLB profile
   glb check SOURCE.glb                   Validate and print a JSON report
   glb pack SOURCE.glb                    Write the FWA1 bytes to stdout
   glb build SOURCE.glb OUTPUT.pack       Publish a pack and print its report
+  glb reimport SOURCE.glb OUTPUT.pack    Reuse cached conversion or keep the previous pack
 "#
 
 priv fn assets_cli(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {

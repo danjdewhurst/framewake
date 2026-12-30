@@ -21,8 +21,8 @@ builds below.
 
 With a [source build of the Framewake CLI](../../scaffold/README.md#edit-game-assets-offline),
 run `target/framewake assets glb check experiments/assets3d/fixtures/beacon.glb`
-from the repository root. It supports the same `check`, `pack` and `build`
-operations as the standalone converter below.
+from the repository root. It supports the same `check`, `pack`, `build` and
+`reimport` operations as the standalone converter below.
 
 Run these commands in `experiments/assets3d` with Blood 0.0.25 and Bash
 on Linux. The resulting converter needs neither Python nor Blender.
@@ -57,7 +57,7 @@ Use `"$D/glb" SOURCE.glb OUTPUT.pack` to build silently. Use
 `"$D/glb" pack SOURCE.glb` to send the raw FWA1 bytes to standard output.
 Use `build` when replacing a file. Shell redirection can truncate an
 existing file before validation. Use UTF-8 file paths. Prefix a source file named `check`,
-`build` or `pack` with `./`. Errors go to standard error with a nonzero
+`build`, `reimport` or `pack` with `./`. Errors go to standard error with a nonzero
 exit status. An error writing the report after a rename leaves the new
 pack in place. The rename does not guarantee durability on power loss.
 
@@ -66,6 +66,51 @@ The independent [Python converter](convert.py) still accepts `check`,
 reference without installing a browser or Blender, run
 `python3 -EB test_importer.py "$D/glb"`. This checks pack bytes, JSON
 reports, rejected input, aliases and failed publication.
+
+## Reimport a changed export
+
+Use the source build above and a private directory with one writer.
+The published 0.2.0 kit predates this command. Keep the source GLBs
+and the output on local storage. The converter copies a changed pack to an independent
+backup before replacing it.
+
+```sh
+"$D/glb" reimport fixtures/original.glb "$D/parcel.pack"
+"$D/glb" reimport fixtures/original.glb "$D/parcel.pack"
+"$D/glb" reimport fixtures/visual.glb "$D/parcel.pack"
+"$D/glb" reimport fixtures/trial.glb "$D/parcel.pack"
+```
+
+Read `status` and `collision` in the JSON output. The first call creates
+the pack. The second reports `cached` and skips conversion. The third
+reports `updated` with the `same` collision box. The fourth reports
+`updated` with `changed` collision. The comparison covers the support
+ID and its six bounds. An edit that produces identical pack bytes
+reports `unchanged` and keeps the existing file in place.
+
+Each conversion records the source and pack SHA-256 values in a sibling
+named `OUTPUT.glb-v1-SOURCE_SHA256`. The converter hashes both files
+before reusing a receipt. A missing receipt triggers a fresh conversion.
+Trust only receipts from your own build directory. Use `check` for an
+unconditional validation. A conflicting receipt stops the import. Move
+it aside to rebuild. You can remove old receipts when no import runs.
+
+When pack bytes change, the converter keeps the previous bytes at
+`OUTPUT.PACK_SHA256.pack`. The JSON `backup` gives that path. Open it
+in the deck viewer to inspect the previous revision. To undo the last
+step and keep the trial too, reimport the earlier source.
+
+```sh
+"$D/glb" reimport fixtures/visual.glb "$D/parcel.pack"
+```
+
+Keep the backups you need and remove others explicitly. A backup
+preserves the exact prior bytes, even if an outside edit damaged them.
+The importer checks the old header and length. The viewer validates the
+entire pack. Invalid GLB data, occupied backup names with different bytes
+and failed publication leave the active pack intact. Do not hard-link the
+active pack to its backup. Reimport rejects that alias. As with `build`, a
+report write can fail after a successful rename.
 
 ## Preview with Blood
 

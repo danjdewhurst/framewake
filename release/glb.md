@@ -47,7 +47,7 @@ it creates no image. Remove the new PNG to discard a preview.
 
 Replace `fixtures/beacon.glb` with your export. Quote paths that contain
 spaces. Use UTF-8 paths. To build silently, use `./glb SOURCE.glb OUTPUT.pack`.
-Prefix a source file named `check`, `build` or `pack` with `./`.
+Prefix a source file named `check`, `build`, `reimport` or `pack` with `./`.
 
 ## Replace a pack
 
@@ -62,6 +62,16 @@ intact. If writing the report fails after replacement, the command returns
 2 and the new pack remains in place. Use `./glb pack SOURCE.glb` to send
 raw pack bytes to a pipe. Use `build` to replace a file. Shell redirection
 can truncate that file before validation.
+
+## Update an export
+
+Run `./glb reimport SOURCE.glb OUTPUT.pack` in a private, single-writer
+directory. A matching source and pack receipt
+skips conversion. Keep only trusted receipts from your own builds.
+When the pack changes, `backup` gives the path to the old bytes.
+Reimport the previous GLB to undo. The `collision` field compares
+the support ID and box bounds. Keep the GLB files for each revision.
+Remove unwanted receipts and backups between imports.
 
 ## Export a first deck
 
