@@ -345,3 +345,21 @@ test "overflow hides incomplete events but still records the completed input" {
     assert s.end() == 55 && s.input(54) == .Some(Input {}) && s.current().score() == 1
     assert s.seek(55) && s.current().score() == 1
 }
+
+test "a rule comparison leaves both cursors and the recorded future intact" {
+    let .Some(s) = Session.decode(r#"{"firefly":1,"inputs":"BUD."}"#) else { assert false; return }
+    let original = s.encode()
+    assert s.seek(1) && s.step(Input { down: true })
+    let alternative = s.encode()
+    assert s.swap() && s.current().ticks() == 1 && s.end() == 4
+    let saved = s.current().checkpoint()
+    assert retry_evidence(s, s.end()) is .None
+    let .Some(reference) = saved.resume() else { assert false; return }
+    for fork in [0u64, 3u64] {
+        let .Some(evidence) = retry_evidence(s, fork) else { assert false; return }
+        let .Some(summary) = show_evidence(evidence) else { assert false; return }
+        assert summary.contains("Baseline (fork $fork): playing at boundary 4")
+        assert s.current().same(reference) && s.encode() == original
+    }
+    assert s.swap() && s.current().ticks() == 2 && s.encode() == alternative
+}

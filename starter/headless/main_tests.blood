@@ -294,3 +294,19 @@ test "show replays both reports and rejects extra values before publishing" {
         assert (try output_bytes(["--inspect", "/saved"])) is .Err(_)
     }
 }
+
+test "recording requires a flight, an input at the fork and a fresh output" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/flight", r#"{"firefly":1,"inputs":"BDU."}"#)?
+        std.sys.write_text("/malformed", r#"{"firefly":1,"inputs":"BDU?"}"#)?
+        assert (try output_bytes(["--record-retry", "/flight", "1"])) is .Err(_)
+        assert (try output_bytes(["--record-retry", "/malformed", "1", "/trial"])) is .Err(_)
+        assert (try output_bytes(["--record-retry", "/flight", "4", "/trial"])) is .Err(_)
+        assert (try std.sys.Fs.lstat("/trial")) is .Err(_)
+        assert output_bytes(["--record-retry", "/flight", "3", "/trial"])?.len() == 0
+        let before = command(["--show", "/trial"])?
+        assert before.contains("Baseline (fork 3): playing at boundary 4")
+        assert (try output_bytes(["--record-retry", "/flight", "0", "/trial"])) is .Err(_)
+        assert command(["--show", "/trial"])? == before
+    }
+}

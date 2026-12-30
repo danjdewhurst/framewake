@@ -1,9 +1,42 @@
 # Try a movement rule offline
 
-Use Python 3.9 or later on Linux or macOS. Building trials also requires
-Blood 0.0.25 and Clang.
-Only run projects and rules you trust. They compile to native code and run
-with your permissions. The temporary workspace is not a sandbox.
+Use Blood 0.0.25 and Clang on Linux or macOS. Only run projects and
+rules you trust. They compile to native code and run with your permissions.
+
+## Save a trial using the compiled rule
+
+In a generated Firefly project, edit `game/rule.blood`. Keep the
+`retry_motion` signature. To try the assist, copy the function body
+from `assist.blood.example` into a fresh project. Leave the ordinary
+movement code alone. Build once after each edit.
+
+```sh
+mkdir -p target
+blood build headless.main --release -o target/headless
+target/headless --straight > target/straight.json
+target/headless --record-retry target/straight.json 137 target/trial.json &&
+    target/headless --show target/trial.json
+```
+
+The binary needs no compiler or Python to save another trial. Replace
+`target/straight.json` in the last command with any regular flight file
+up to 65,536 bytes. The final path component must not be a symbolic link.
+The fork must name an input tick. The stock rule gives equal runs.
+The assist first changes the height at boundary 138 and avoids the thorn.
+
+Use a new output name for each attempt. The command validates the entire
+flight, resumes a checkpoint and applies the compiled rule from the fork.
+It records every baseline tick even if the candidate loses early. Invalid
+motion or an incomplete replay produces no file. A successful save writes
+one private file in the destination directory and prints nothing. It
+requires hard links within that directory. A name already in use, including
+a symbolic link, stays untouched. Remove the new file to discard the trial.
+To revert the rule, restore your original function and rebuild.
+
+## Compare several rules without editing your project
+
+The launcher below uses Python 3.9 or later. It builds each candidate in
+a temporary workspace. This does not isolate untrusted code.
 
 From a generated Firefly project, run
 
@@ -65,7 +98,7 @@ the original flight, fork, actual end and a complete array of tick reports.
 
 To check the launcher without a compiler, run `python3 -B retry_tests.py`.
 
-## Save and inspect one comparison
+## Save one launcher comparison and inspect it
 
 Choose a new file in an existing directory. From the project directory run
 

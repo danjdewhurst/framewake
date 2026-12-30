@@ -217,10 +217,45 @@ priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
         let b = load(args[2])?
         return compare(a, b, args[0] == "--compare-all")?
     }
-    fail Problem { message: "usage: headless [--demo | --straight | --baseline FILE BOUNDARY | --retry FILE BOUNDARY | --show FILE | --audio FILE | --inspect FILE [TURN] | --compare A B | --compare-all A B | --explain FILE TICK | --previous FILE BOUNDARY FILTER | --next FILE BOUNDARY FILTER]" }
+    fail Problem { message: "usage: headless [--demo | --straight | --baseline FILE BOUNDARY | --retry FILE BOUNDARY | --record-retry FILE BOUNDARY NEW_FILE | --show FILE | --audio FILE | --inspect FILE [TURN] | --compare A B | --compare-all A B | --explain FILE TICK | --previous FILE BOUNDARY FILTER | --next FILE BOUNDARY FILTER]" }
+}
+
+// Write and close a private sibling before competing for the final name.
+// AtomicFile.commit uses rename, which could replace another trial.
+priv fn save_trial(path: str, text: str) needs { std.sys.Fs } fails { Problem } {
+    let file = std.sys.AtomicFile.create(path, 0o600)
+        ?? fail Problem { message: "cannot stage evidence beside $path" }
+    let (tmp, fd) = std.sys.AtomicFile.into_parts(move file)
+    let written = (try std.sys.Fs.write_all(fd, text)) is .Ok(_) &&
+                  (try std.sys.Fs.sync(fd, .Stable)) is .Ok(_)
+    let closed = try std.sys.Fs.close(move fd)
+    let saved = written && closed is .Ok(_) &&
+        (try std.sys.Fs.link_os(tmp, std.path.OsPath.from_str(path))) is .Ok(_)
+    if (try std.sys.Fs.remove_os(tmp)) is .Err(_) {
+        let status = if saved { "evidence saved" } else { "evidence not saved" }
+        fail Problem { message: "$status, cannot remove ${tmp.display_safe()}" }
+    }
+    if !written || closed is .Err(_) { fail Problem { message: "cannot write complete evidence" } }
+    if !saved { fail Problem { message: "cannot link evidence to $path, use a new name" } }
+}
+
+priv fn record_retry(args: [str]) needs { std.sys.Fs } fails { Problem } {
+    let flight = std.sys.Fs.read_regular_bounded_nofollow(args[1], 65536)
+        ?? fail Problem { message: "expected a regular flight of at most 65536 bytes" }
+    let text = flight.into_str() ?? fail Problem { message: "invalid UTF-8 flight" }
+    let .Some(source) = game.Session.decode(text) else { fail Problem { message: "invalid flight" } }
+    let fork = std.num.parse_u64(args[2]) ?? fail Problem { message: "expected a nonnegative fork boundary" }
+    if fork >= source.end() { fail Problem { message: "fork must precede flight end" } }
+    let .Some(evidence) = game.retry_evidence(source, fork)
+        else { fail Problem { message: "invalid motion or incomplete replay" } }
+    save_trial(args[3], evidence)?
 }
 
 priv fn output_bytes(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if args.len() == 4 && args[0] == "--record-retry" {
+        record_retry(args)?
+        return Vec.new<u8>()
+    }
     if args.len() == 2 && args[0] == "--audio" {
         let flight = load(args[1])?
         if flight.end() == 0 { fail Problem { message: "audio requires at least one played tick" } }

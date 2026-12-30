@@ -24,9 +24,13 @@ At boundary 91 the two Y positions are 104 and 102. Both flights were at
 
 ## Change the rule and keep the controls
 
-Try a different movement rule from boundary 137. On Linux or macOS,
-use Python 3.9 or later with Blood 0.0.25 and Clang. Run only trusted
-projects and rules. Both builds run as native code with your permissions.
+If you edited `game/rule.blood`, [save a trial with the compiled
+rule](RETRY.md#save-a-trial-using-the-compiled-rule). You can record
+and inspect trials without Python.
+
+To try the assist from boundary 137 without changing the project, use
+Python 3.9 or later with Blood 0.0.25 and Clang on Linux or macOS. Run
+only trusted projects and rules. Both builds run with your permissions.
 
 In a generated project, run
 
