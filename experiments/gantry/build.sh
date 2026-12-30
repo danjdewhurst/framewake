@@ -7,10 +7,10 @@ if [[ $# == 2 && ( $1 == --headless || $1 == --display-test ) ]]; then
 elif [[ $# == 1 && $1 != --headless && $1 != --display-test ]]; then
     mode=build
     case $1 in
-        --check|--bench|--intervals) mode=$1 ;;
+        --regression|--check|--bench|--intervals) mode=$1 ;;
     esac
 else
-    echo "usage: bash build.sh [--headless | --display-test] NEW_OUTPUT_DIRECTORY | --check | --bench | --intervals" >&2
+    echo "usage: bash build.sh [--headless | --display-test] NEW_OUTPUT_DIRECTORY | --regression | --check | --bench | --intervals" >&2
     exit 2
 fi
 if [[ $mode == build || $mode == headless || $mode == display-test ]]; then
@@ -48,6 +48,35 @@ if [[ $mode == headless ]]; then
 fi
 BLOOD_WASM_LD=$(command -v wasm-ld)
 export BLOOD_WASM_LD
+if [[ $mode == --regression ]]; then
+    build_cli
+    (
+        cd "$work/ws/gantry"
+        run blood check
+        run blood lint
+        run blood test --engine native --dev
+        run blood test --engine native --release
+        run blood build gantry --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/yard.wasm"
+    )
+    cp samples/win.gtry "$bin/"
+    run "$bin/yardcli" --record-scene 12 3 > "$bin/held.gscn"
+    cmp samples/held.gscn "$bin/held.gscn"
+    run "$bin/yardcli" --retry "$bin/held.gscn" 4 > "$bin/delivery.gscn"
+    # Pin complete v1 observation streams from 263abf9, including intermediate
+    # courier, contact and collider words. A format change needs explicit review.
+    for name in held delivery; do
+        run "$bin/yardcli" --observe "$bin/$name.gscn" > "$bin/$name.gobs"
+    done
+    (cd "$bin" && sha256sum --check <<'HASHES'
+5f2a15ed3958412044f9900a36f31c54476978eb008baa377f8c4fc3429c0bcb  held.gobs
+55cd982785d9d69e69e282d9be6ce24de5907c5acd5c6a51e33827ebe8f2c9b6  delivery.gobs
+HASHES
+    )
+    run node bench/display_playback_test.mjs "$bin"
+    run node bench/soak.mjs "$bin"
+    run python3 -B bench/display_report_test.py
+    exit 0
+fi
 # The geometry library is a separate Wasm instance with no world access.
 mkdir "$work/art"/{camera3d,geometry3d,gantryart}
 cp ../../camera3d/*.blood "$work/art/camera3d/"
@@ -165,7 +194,7 @@ if [[ $mode == --check ]]; then
     run node bench/display_playback_test.mjs "$bin"
     run python3 -B bench/display_report_test.py
     if run "$bin/gantry-display" --bench > "$bin/refused" 2>"$bin/usage"; then exit 1; fi
-    grep -Fx 'usage: gantry-display --display-probe' "$bin/usage"
+    grep -Fx 'usage: gantry-display --display-probe | --display-1080p' "$bin/usage"
     test ! -s "$bin/refused"
     run "$bin/gantry-display" --display-probe > "$bin/display.json"
     run python3 -B bench/display_report.py "$bin/display.json"

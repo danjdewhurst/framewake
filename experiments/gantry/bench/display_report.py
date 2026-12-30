@@ -40,7 +40,7 @@ def validate(report):
         raise ValueError("invalid drawing sample count")
     w, h = report["width"], report["height"]
     if type(w) is not int or type(h) is not int or not (
-        (w, h) == (1280, 720) if linux else 1 <= w <= 1920 and 1 <= h <= 1080
+        (w, h) in ((1280, 720), (1920, 1080)) if linux else 1 <= w <= 1920 and 1 <= h <= 1080
     ):
         raise ValueError("invalid surface dimensions")
     swap = report["swap_interval"]

@@ -99,3 +99,20 @@ jobs:
             ~/.cache/blood/objs/*.o
             ~/.cache/blood/objs/object_receipt
           key: ubuntu-24.04-${{ runner.arch }}-blood-0.0.25-${{ github.sha }}
+
+  replay3d:
+    name: Gantry / native and Wasm replay
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: bash .github/install-blood.sh
+      - name: Check recorded 3D observations and playback without a display
+        run: |
+          if ! command -v wasm-ld; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends lld
+          fi
+          bash experiments/gantry/build.sh --regression

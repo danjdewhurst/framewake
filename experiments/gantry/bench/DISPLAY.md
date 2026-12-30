@@ -15,7 +15,8 @@ physical GPU.
 ## Linux x86-64
 
 Keep the two shared libraries next to the executable. Use a graphical
-desktop with SDL2 and OpenGL 3.3 core. The window needs 1280 × 720 drawable
+desktop with SDL2 and OpenGL 3.3 core. Use `--display-1080p` for the 1920 × 1080 budget run. The original
+`--display-probe` mode needs 1280 × 720 drawable
 pixels. Do not set a software renderer or an offscreen video driver when
 measuring a device.
 

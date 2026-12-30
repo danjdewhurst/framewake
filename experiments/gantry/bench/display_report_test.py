@@ -60,6 +60,12 @@ class DisplayReportTest(unittest.TestCase):
                      "swap 1214/1214 median 1.000", "GPU 0/1214 unavailable"):
             self.assertIn(text, result.stdout)
 
+    def test_linux_full_hd(self):
+        report = sample("linux")
+        display.validate(report | dict(width=1920, height=1080))
+        with self.assertRaises(ValueError):
+            display.validate(report | dict(width=1920))
+
     def test_schema(self):
         report = sample()
         for changes in (dict(version=True), dict(version=2), dict(extra=1),
