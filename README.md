@@ -3,14 +3,19 @@
 <p align="center">A game engine in Blood. Rewind to a bug, try a fix and keep the original run.</p>
 
 <p align="center">
-  <a href="https://github.com/danjdewhurst/framewake/releases/download/v0.38.0/framewake.html"><strong>Download 2D replay demo</strong></a> ·
+  <a href="https://framewake.ddewhurst.com/play/blood-rush/"><strong>Play Blood Rush</strong></a> ·
+  <a href="https://framewake.ddewhurst.com/play/">Browse games</a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="docs/README.md">Docs</a>
+  <a href="docs/README.md">Documentation</a>
 </p>
 
-![A drone closes in across Foundry 07 in Blood Rush, an experimental Framewake shooter](.github/blood-rush.png)
+<p><a href="https://framewake.ddewhurst.com/play/blood-rush/"><picture><source media="(prefers-reduced-motion: reduce)" srcset=".github/blood-rush.png"><img src=".github/blood-rush.webp" width="100%" alt="A drone ends the run. The player rewinds three seconds, takes control and shoots first. Play Blood Rush."></picture></a></p>
 
-*Blood Rush is an experimental 3D shooter in development. Framewake targets 2D for 1.0. The API can still change.*
+**Blood Rush is an experimental 3D shooter.** Framewake targets 2D for 1.0. The API can still change.
+
+Start a run and stand still until you lose. Choose **Rewind** and wait for **Tick 229 / 409 · 50 HP**. Choose **Take control**. Keep your aim steady and press **3**, then **F** to fire the rail gun. Press **P** and choose **Watch original** to see your first run again.
+
+[Controls](experiments/bloodrush/README.md#controls) · [Offline download and notices](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.1.0)
 
 <!-- Keep older GitHub bookmarks beside the corresponding guides. -->
 <a name="try-framewake-studio"></a>
@@ -19,14 +24,9 @@
 
 ## Try a different jump
 
-Open the [Studio HTML file](https://github.com/danjdewhurst/framewake/releases/download/v0.38.0/framewake.html) in a browser. It runs offline. The player presses Jump two ticks after walking off a platform. With the same inputs, one run ends in a fall and the other clears the gap.
+Open [Framewake Studio](https://framewake.ddewhurst.com/play/studio/). The player presses Jump two ticks too late. Turn on **Ghost** and choose **Position Y differs** to see how a few extra ticks of jump grace change the landing.
 
-1. Turn on **Ghost** and choose **Left platform**. The two players are still in the same place.
-2. Choose **Jump pressed**. The trial allows a jump for a few extra ticks after leaving the edge.
-3. Choose **Position Y differs**. The trial player rises while the original falls.
-4. In **Trial**, set **Jump grace** to `0` and press Enter. The two players now fall together. Choose **Undo** to see them separate again.
-
-The recording lets you test the rule without having to repeat the timing by hand. To try a different input, choose **Jump pressed** again and **Take control**. **Discard** returns to the recording.
+Set **Jump grace** to `0` in **Trial**. Press Enter and both players fall. Choose **Undo** to restore the fix. [Follow the jump tick by tick](docs/play.md#try-framewake-studio).
 
 <a name="start-your-own-game"></a>
 
@@ -66,9 +66,23 @@ At 30, 60 and 144 Hz, the pilot finishes at `(90, 225)` after 120 ticks. The exa
 <a name="tests-and-benchmarks"></a>
 <a name="roadmap"></a>
 
+## Examples
+
+| Play in your browser | What to try | Source |
+| --- | --- | --- |
+| [Blood Rush](https://framewake.ddewhurst.com/play/blood-rush/) | Rewind a shot and fire first in 3D. | [Code](https://github.com/danjdewhurst/framewake/tree/bloodrush-v0.1.0/experiments/bloodrush) |
+| [Framewake Studio](https://framewake.ddewhurst.com/play/studio/) | Change jump grace and compare both landings. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.39.0/studio) |
+| [Windpost](https://framewake.ddewhurst.com/play/windpost/) | Repair a ledge and replay the delivery. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.39.0/windpost) |
+| [Firefly](https://framewake.ddewhurst.com/play/firefly/) | Step back one tick before a collision. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.39.0/starter) |
+| [Tidewatch](https://framewake.ddewhurst.com/play/tidewatch/) | Collect three lanterns and undo a turn. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.39.0/tidewatch) |
+| [Crossing](https://framewake.ddewhurst.com/play/crossing/) | Jump across the platforms to the beacon. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.39.0/crossing) |
+| [Ledges](https://framewake.ddewhurst.com/play/ledges/) | Check when an early jump takes effect. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.39.0/ledges) |
+| [Mote](https://framewake.ddewhurst.com/play/mote/) | Light the lanterns over the pond. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.39.0/minimal) |
+| [Motion](https://framewake.ddewhurst.com/play/motion/) | Find the first tick where two jumps differ. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.39.0/motion) |
+
 ## Go further
 
-[Play the examples](docs/play.md) · [Record a run](docs/crossing-tour.md) · [Inspect a missed jump](docs/authoring.md) · [Engine guide](docs/engine-guide.md) · [2D release checklist](docs/stability.md) · [Latest release](https://framewake.ddewhurst.com/releases/)
+[Example guides](docs/play.md) · [Record a run](docs/crossing-tour.md) · [Inspect a missed jump](docs/authoring.md) · [Engine guide](docs/engine-guide.md) · [2D release checklist](docs/stability.md) · [Offline downloads](https://framewake.ddewhurst.com/releases/)
 
 <a name="contributing"></a>
 <a name="licence"></a>
