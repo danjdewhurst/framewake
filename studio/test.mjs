@@ -153,7 +153,7 @@ if (process.argv[3]) {
             const report = execFileSync(process.argv[3], ["compare-all", path, other], {encoding: "utf8"})
             assert.equal(report.trimEnd(), JSON.stringify(engine.compareAll(a, b)))
         }
-        for (const [label, run] of [["harbour", success], ["fall", fall], ["buffer", buffered]]) {
+        for (const [label, run] of [["harbour", success], ["fall", fall], ["buffer", engine.run(buffered.doc)]]) {
             writeFileSync(path, engine.save(run.doc))
             const live = engine.live(run.doc)
             for (let i = 0; i <= run.end; i++) {
