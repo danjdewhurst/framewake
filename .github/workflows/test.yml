@@ -108,13 +108,9 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: bash .github/install-blood.sh
-      - name: Check the Skyhook project source inventory
-        run: python3 -IB scaffold/test.py SourceInventory.test_source_inventory
-      - name: Compare Studio recordings across two native builds while preparing the Wasm linker
+      - name: Install Blood and prepare the Wasm linker
         shell: bash
         run: |
-          # Only Gantry needs wasm-ld. Finish both tasks before starting it.
           (
             if ! command -v wasm-ld; then
               sudo apt-get update
@@ -123,8 +119,22 @@ jobs:
           ) &
           linker=$!
           trap 'wait "$linker" || true' EXIT
-          bash experiments/studio3d/build.sh --check-evidence
+          bash .github/install-blood.sh
           wait "$linker"
           trap - EXIT
+      - name: Check the Skyhook project source inventory
+        run: python3 -IB scaffold/test.py SourceInventory.test_source_inventory
       - name: Check recorded 3D observations and playback without a display
         run: bash experiments/gantry/build.sh --regression
+
+  studio3d:
+    name: Studio / native recording comparison
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: bash .github/install-blood.sh
+      - name: Compare Studio recordings across two native builds
+        run: bash experiments/studio3d/build.sh --check-evidence
