@@ -1,6 +1,6 @@
 namespace assets3d
 
-// A fixed orthographic inspection image. Both hosts run the same rasterizer.
+// Orthographic inspection images. Both hosts run the same rasterizer.
 @derive(Copy)
 priv struct Vertex { x: f64, y: f64, z: f64, u: f64, v: f64, light: f64 }
 
@@ -30,16 +30,76 @@ pub fn normal(m: [i32], p: [i32]) -> [f64; 3] {
     [n[0]/divisor,n[1]/divisor,n[2]/divisor]
 }
 
-priv fn project(m: [i32], p: [i32]) -> Vertex {
+// Frame only the indexed corners submitted by the draws. The transform
+// and local coordinates each use 10,000 units per metre. Keep the two
+// screen axes exact until after subtracting the bounds, so small objects
+// keep the same outline when translated far from the world origin.
+priv fn wide_axis(m: [i32], p: [i32]) -> i64 {
+    m[0].to_i64()*p[0].to_i64()+m[1].to_i64()*p[1].to_i64()+
+    m[2].to_i64()*p[2].to_i64()+m[3].to_i64()*10000
+}
+
+priv fn projected(m: [i32], p: [i32]) -> [i64; 2] {
+    let x = wide_axis(m,p)
+    let y = wide_axis(m[4..],p)
+    let z = wide_axis(m[8..],p)
+    // The fixed projection multiplied by five. Valid FWA1 points are
+    // within 1,568 m of each axis origin. Both results fit in 47 bits.
+    [255*x-115*z, 69*x-224*y+153*z]
+}
+
+@derive(Copy)
+priv struct Framing { twice_x: i64, twice_y: i64, scale: f64 }
+
+priv fn framing(p: [i32]) -> Framing {
+    let left = 0i64
+    let right = 0i64
+    let top = 0i64
+    let bottom = 0i64
+    for j in 0u64..p[9].to_u64() {
+        let at = FIRST+14*j
+        let m = p[at+2..at+14]
+        let mesh = p[at+1].to_u64()
+        let start = mesh+4
+        let indices = start+8*p[mesh].to_u64()
+        for k in 0u64..p[mesh+1].to_u64() {
+            let xy = projected(m,p[start+8*p[indices+k].to_u64()..])
+            if j == 0 && k == 0 {
+                left = xy[0]
+                right = xy[0]
+                top = xy[1]
+                bottom = xy[1]
+            } else {
+                left = std.num.min(left,xy[0])
+                right = std.num.max(right,xy[0])
+                top = std.num.min(top,xy[1])
+                bottom = std.num.max(bottom,xy[1])
+            }
+        }
+    }
+    // Leave a 24-pixel margin on all sides. An edge-on model may have
+    // zero width or height. Never magnify one axis independently.
+    let units = std.num.max((right-left).to_f64()/592.0,(bottom-top).to_f64()/400.0)
+    let scale = if units > 0.0 { 0.5/units } else { 0.0 }
+    Framing { twice_x: left+right, twice_y: top+bottom, scale }
+}
+
+priv fn project(m: [i32], p: [i32], fit: Option<Framing>) -> Vertex {
     let point = position(m,p)
     let x = point[0]
     let y = point[1]
     let z = point[2]
     // Absolute Y cancels the mirror sign. Keep the original rounding order.
     let n = components(m,p)
-    Vertex { x: 320.0+51.0*x-23.0*z, y: 235.0+13.8*x-44.8*y+30.6*z,
+    let v = Vertex { x: 320.0+51.0*x-23.0*z, y: 235.0+13.8*x-44.8*y+30.6*z,
              z: 18.4*x+33.6*y+40.8*z, u: p[6].to_f64()/10000.0, v: p[7].to_f64()/10000.0,
              light: 0.64+0.36*n[1].abs()/n[3] }
+    if fit is .Some(frame) {
+        let xy = projected(m,p)
+        v.x = 320.0+(2*xy[0]-frame.twice_x).to_f64()*frame.scale
+        v.y = 224.0+(2*xy[1]-frame.twice_y).to_f64()*frame.scale
+    }
+    v
 }
 
 priv fn cofactor(a: [i32], b: [i32], n: [i32]) -> f64 {
@@ -101,13 +161,27 @@ pub fn asset_view(p: [i32], mut image: [u32], mut depth: [f64]) -> bool {
 }
 
 pub fn view_pack(p: [i32], mut image: [u32], mut depth: [f64]) -> bool {
+    render_pack(p,mut image,mut depth,false)
+}
+
+@export("asset_view_fit")
+pub fn asset_view_fit(p: [i32], mut image: [u32], mut depth: [f64]) -> bool {
+    view_fit(p,mut image,mut depth)
+}
+
+pub fn view_fit(p: [i32], mut image: [u32], mut depth: [f64]) -> bool {
+    render_pack(p,mut image,mut depth,true)
+}
+
+priv fn render_pack(p: [i32], mut image: [u32], mut depth: [f64], fit: bool) -> bool {
     if validate(p) != 0 || image.len() != 640*448 || depth.len() != image.len() { return false }
+    let frame: Option<Framing> = if fit { .Some(framing(p)) } else { .None }
     for i in 0u64..image.len() {
         image[i] = 0xff241910
         depth[i] = -1000000.0
     }
     for j in 0u64..p[9].to_u64() {
-        let at = 1035+14*j
+        let at = FIRST+14*j
         let m = p[at+2..at+14]
         let mesh = p[at+1].to_u64()
         let start = mesh+4
@@ -115,9 +189,9 @@ pub fn view_pack(p: [i32], mut image: [u32], mut depth: [f64]) -> bool {
         let tex = p[11..11+1024*p[mesh+3].to_u64()]
         for k in 0u64..p[mesh+1].to_u64()/3 {
             let i = indices+3*k
-            let a = project(m,p[start+8*p[i].to_u64()..])
-            let b = project(m,p[start+8*p[i+1].to_u64()..])
-            let c = project(m,p[start+8*p[i+2].to_u64()..])
+            let a = project(m,p[start+8*p[i].to_u64()..],frame)
+            let b = project(m,p[start+8*p[i+1].to_u64()..],frame)
+            let c = project(m,p[start+8*p[i+2].to_u64()..],frame)
             triangle(a,b,c,p[mesh+2],tex,mut image,mut depth)
         }
     }

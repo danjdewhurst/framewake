@@ -26,6 +26,12 @@ and two mint arrows. The 640 × 448 view is fixed on the origin. A distant
 model can fall outside the picture. The preview omits collision boxes.
 Check the JSON report for collision coordinates.
 
+To include the whole model, run
+`./asset-preview preview --fit light.pack framed.png`. The camera centres
+the drawn triangles, keeps the same angle and leaves a margin of at least
+24 pixels. Edge-on faces may still be invisible. Omit `--fit` to compare
+the positions of two exports with the same camera.
+
 Use `./asset-preview preview SOURCE.pack NEW.png` to save another picture.
 The output directory must exist and support hard links. The previewer
 refuses existing names, including symbolic links. If the pack is invalid,

@@ -82,7 +82,21 @@ bash preview.sh "$D/preview"
 The preview creates a new 640 × 448 PNG. Both commands require a new
 output name on a filesystem that supports hard links. The previewer
 refuses existing files and symbolic links at the output path.
-It uses a fixed view of the origin, so a distant mesh can be off screen.
+The default view stays fixed at the origin so you can compare positions
+between exports. If part of the model is missing, use the source build
+to centre all visible meshes and leave at least 24 pixels of margin.
+
+```sh
+"$D/preview" preview --fit "$D/light.pack" "$D/framed.png"
+```
+
+The camera keeps its angle and scales both axes together. It ignores
+unused vertices and the collision box. An edge-on face can still disappear.
+Use the fixed camera to see a translation that fitting would hide.
+
+![Before · The fixed camera crops a quay moved six metres right](fit-before.png)
+![After · The fitted camera shows the entire quay](fit-after.png)
+
 The pack reader checks the layout and loads a fresh scene before drawing.
 A valid image alone cannot confirm where a character will land.
 

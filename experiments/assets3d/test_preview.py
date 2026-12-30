@@ -24,6 +24,9 @@ RGBA_SHA256 = {
     "trial": "d18ae202dece5712f54e1f22c59782bef07030e196b4abb45d31227802136dbc",
 }
 
+FITTED_BEACON = "981de7611a576bc2bf9f3ed1dc80326e7ad1d7baeb1ae069aac3ea59cbf044cd"
+
+
 def png_pixels(path):
     # Check unfiltered RGBA8 scanlines, independent of compression and IDAT splits.
     data = path.read_bytes()
@@ -94,6 +97,33 @@ def existing_paths(exe, work, source):
         assert not (work/"new").exists() and not list(work.glob(".preview-*"))
 
 
+def check_fit(exe, root, work):
+    # Move only the visual geometry. The collision box stays at the origin.
+    # All draw matrices use 10,000 units per metre. The lighthouse and
+    # platform together fit entirely to the right of the fixed picture.
+    origin = (root/"beacon.pack").read_bytes()
+    data = bytearray(origin)
+    for j in range(struct.unpack_from("<i", data, 9*4)[0]):
+        offset = (1040 + 14*j)*4
+        x, = struct.unpack_from("<i", data, offset)
+        struct.pack_into("<i", data, offset, x + 110000)
+    source = work/"distant.pack"
+    source.write_bytes(data)
+    fixed, fitted = work/"outside.png", work/"inside.png"
+    run(exe, "preview", source, fixed)
+    assert png_pixels(fixed) == bytes.fromhex("101924ff")*host.PIXELS
+    run(exe, "preview", "--fit", source, fitted)
+    assert hashlib.sha256(png_pixels(fitted)).hexdigest() == FITTED_BEACON
+    run(exe, "preview", "--fit", root/"beacon.pack", work/"centred.png")
+    assert fitted.read_bytes() == (work/"centred.png").read_bytes()
+    run(exe, "preview", "--fit", source, fixed, reject=True)
+    assert png_pixels(fixed) == bytes.fromhex("101924ff")*host.PIXELS
+    assert source.read_bytes() == data
+    source.write_bytes(data[:-4])
+    run(exe, "preview", "--fit", source, work/"refused.png", reject=True)
+    assert not (work/"refused.png").exists()
+
+
 def check_kit(root, work):
     # Run without a compiler, a shared library or an executable search path.
     exe = root/"asset-preview"
@@ -103,6 +133,7 @@ def check_kit(root, work):
         run(exe, "preview", source, target)
         assert hashlib.sha256(png_pixels(target)).hexdigest() == digest, target
         assert source.read_bytes() == data, source
+    check_fit(exe, root, work)
     original = root/"original.pack"
     bad_inputs(exe, work, original.read_bytes())
     existing_paths(exe, work, original)
@@ -124,6 +155,7 @@ def check(out, work):
         assert source.read_bytes() == data
         target.unlink()
 
+    check_fit(exe, out, work)
     original, visual = work/"original.pack", work/"visual.pack"
     bad_inputs(exe, work, original.read_bytes())
     existing_paths(exe, work, original)
