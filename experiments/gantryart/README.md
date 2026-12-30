@@ -128,6 +128,13 @@ wires and masts. The [projection test](projection_tests.blood) checks
 the original triangle order and verifies each omission against the
 unculled vertices. This pass leaves gameplay and inspection geometry alone.
 
+Within the two foreground rows, each tower drops its roof trim and
+chimney bands when the horizontal distance from the eye to the tower
+centre reaches 80 m. The masts, chimneys and facades remain. The
+renderer chooses detail from the current camera alone, so replaying
+a view after a seek gives the same geometry. The outer rows and end
+towers keep their existing simpler models.
+
 The mesh builder omits far faces of closed, opaque boxes. It keeps the
 whole box when the near plane might expose its interior. The vertex
 count can change as the camera moves. Use the returned count on each

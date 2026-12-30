@@ -2,7 +2,7 @@ namespace gantryart
 
 // The roofs and crane jibs stay outside the route. Repeat the structural
 // rhythm, but stagger the heights so an orbit reveals several depth planes.
-priv fn tower(mut p: geometry3d.Writer, mut out: [f32], roof: camera3d.Vec3, width: f64, i: i32, near: bool) {
+priv fn tower(mut p: geometry3d.Writer, mut out: [f32], roof: camera3d.Vec3, width: f64, i: i32, foreground: bool) {
     p.reset(roof)
     p.mat = 9
     let tint: u32 = match i%4 {
@@ -14,14 +14,20 @@ priv fn tower(mut p: geometry3d.Writer, mut out: [f32], roof: camera3d.Vec3, wid
     p.block(mut out,v(0.0,-29.0,0.0),v(width,58.0,width*0.86),tint)
     p.mat = 0
     p.block(mut out,v(0.0,0.87,0.0),v(width*0.65,1.74,width*0.62),STEEL)
-    if !near { return }
-    p.block(mut out,v(0.0,-0.33,0.0),v(width+0.42,0.69,width*0.86+0.42),0x98c6c9)
-    p.block(mut out,v(0.0,1.76,0.0),v(width*0.67,0.21,width*0.64),IVORY)
+    if !foreground { return }
+    // At 80 m the haze softens the trim. Keep the tops and facade.
+    // A change in camera height alone must not switch the trim on or off.
+    let delta = roof.sub(p.eye())
+    let trim = delta.x*delta.x+delta.z*delta.z < 80.0*80.0
+    if trim {
+        p.block(mut out,v(0.0,-0.33,0.0),v(width+0.42,0.69,width*0.86+0.42),0x98c6c9)
+        p.block(mut out,v(0.0,1.76,0.0),v(width*0.67,0.21,width*0.64),IVORY)
+    }
     p.block(mut out,v(-width*0.4,-14.0,0.0),v(width*0.25,31.0,width*0.44),ENAMEL)
     if i%2 == 0 {
         for s in [-1.0f64,1.0] {
             p.block(mut out,v(0.2,3.0,s*0.91),v(1.14,4.7,1.14),0xe37946)
-            p.block(mut out,v(0.2,4.19,s*0.91),v(1.22,0.84,1.22),IVORY)
+            if trim { p.block(mut out,v(0.2,4.19,s*0.91),v(1.22,0.84,1.22),IVORY) }
             p.block(mut out,v(0.2,5.29,s*0.91),v(1.32,0.34,1.32),STEEL)
         }
     } else {

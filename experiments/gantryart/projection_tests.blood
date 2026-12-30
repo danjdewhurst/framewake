@@ -147,3 +147,37 @@ test "district culling keeps the original triangles in order unless a clip plane
     }
     assert removed > 0 && retained > 0
 }
+
+// The trim cutoff is measured in the horizontal plane. Streaming the
+// same view after a seek must not depend on the preceding level of detail.
+test "only foreground tower trim disappears at 80 metres" {
+    let out = [0.0f32;3960] // Eleven boxes with six complete faces each.
+    for id in [0i32,1] {
+        for foreground in [true,false] {
+            for height in [-20.0f64,20.0] {
+                let eye = v(100.0,height,-70.0)
+                let detail = 0u64
+                for distance in [79.99f64,80.0,105.0,79.99] {
+                    let roof = v(100.0+distance*0.6,0.0,-70.0+distance*0.8)
+                    let .Some(p) = geometry3d.Writer.new(out,0,eye,roof.sub(eye),NEAR) else { assert false }
+                    tower(mut p,mut out,roof,8.0,id,foreground)
+                    let .Some(count) = p.count() else { assert false }
+                    let trim = 0u64
+                    let top = -100.0f32
+                    for j in 0u64..count {
+                        let k = j*10
+                        top = std.num.max(top,out[k+1]+height.to_f32())
+                        for colour in [rgb(IVORY),rgb(0x98c6c9)] {
+                            if out[k+6] == colour.x.to_f32() && out[k+7] == colour.y.to_f32() &&
+                               out[k+8] == colour.z.to_f32() { trim += 1 }
+                        }
+                    }
+                    assert (trim > 0) == (foreground && distance < 80.0)
+                    if detail == 0 { detail = count-trim }
+                    assert detail > 0 && count-trim == detail
+                    if foreground { assert top > 5.4 } else { assert top < 2.0 }
+                }
+            }
+        }
+    }
+}
