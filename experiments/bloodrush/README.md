@@ -127,6 +127,33 @@ accepted inputs under one revision of the rules and arena. It does not
 preserve discarded futures, the exact fork tick, unconsumed inputs,
 device state or historical poses for comparison after a rules change.
 
+### Compare a retry with the original
+
+After `rush_load` or a rewind and takeover, call `rush_compare(id, ptr, 14)`
+to replay both histories from spawn. Give it space for 14 signed i32
+values. It returns 1 on success. With no retry, a stale handle or the wrong
+length it returns 0 and leaves the output untouched. It reads the live
+histories even when you are watching an earlier frame. Run this check on
+request. It steps both worlds once per shared input.
+
+| Words | Meaning |
+| --- | --- |
+| 0–2 | Last compared boundary, extra original ticks, extra retry ticks |
+| 3 | First different command tick |
+| 4–6 | First and last different world boundaries, number of differing boundaries |
+| 7–9 | First HP difference, original HP, retry HP |
+| 10–12 | First score difference, original score, retry score |
+| 13 | Fields changed on the first different command. Bits 0–5 follow the six command fields above. |
+
+An absent tick, boundary or pair of values reads as `-1`. An empty count
+or mask is zero. The comparison includes spawn and stops with the shorter
+run. Extra ticks are unpaired. A different input can have no effect.
+An equal final state can hide a temporary difference.
+
+In `foundry-retry.fwru` the input changes at tick 229. At boundary 230
+the original has 0 points and the retry has 100. Health first differs at
+313, with 25 HP in the original and 50 HP in the retry.
+
 ## Compare recorded frames
 
 Follow the [steel material test](../material3d/README.md) to replay the
