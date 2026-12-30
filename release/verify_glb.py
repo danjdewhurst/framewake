@@ -27,7 +27,9 @@ def verify_viewer(commit, page):
         env.pop("BLOOD_CPU", None)
         # Keep the caller's tools when the rebuild enters its own source tree.
         # Let the OS follow symlinks before any subsequent ".." component.
-        env["PATH"] = os.pathsep.join(os.path.join(os.getcwd(), p) for p in os.get_exec_path())
+        paths = [os.path.join(os.getcwd(), entry) for entry in os.get_exec_path()]
+        require(all(os.pathsep not in path for path in paths), "cannot anchor PATH in this directory")
+        env["PATH"] = os.pathsep.join(paths)
         subprocess.run(["bash", "release/source.sh", commit, source],
                        env=env, check=True, timeout=60)
         subprocess.run(["bash", SOURCE / "viewer.sh", rebuilt], cwd=source,
