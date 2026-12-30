@@ -1,5 +1,6 @@
 """Exercise the native commands on a Linux filesystem with generated game assets."""
 
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -195,16 +196,44 @@ def failures(project, audio):
     assert snapshot(current) == before
 
 
+@contextmanager
+def watcher(project, passes):
+    process = subprocess.Popen([TOOL, "watch", project, str(passes)], **OFFLINE,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+    try:
+        yield process
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.communicate(timeout=5)
+        process.stdout.close()
+        process.stderr.close()
+
+
+def read_line(pipe):
+    deadline = time.monotonic() + 5
+    line = bytearray()
+    while len(line) < 65536:
+        left = deadline - time.monotonic()
+        if left <= 0 or not select.select([pipe], [], [], left)[0]:
+            raise TimeoutError("watcher did not finish a line")
+        part = os.read(pipe.fileno(), 1)
+        if not part:
+            raise EOFError("watcher exited before completing a line")
+        line.extend(part)
+        if part == b"\n":
+            return bytes(line)
+    raise ValueError("watcher line exceeds test limit")
+
+
 def watch(project, audio):
     current = project / "current"
     before, raw, stamp = snapshot(current), bytearray(audio.read_bytes()), audio.stat()
     raw[46:48] = b"\xff\x7f"
     saved = current.resolve()
     audio.unlink()
-    with subprocess.Popen([TOOL, "watch", project, "3"], **OFFLINE,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
-        assert select.select([process.stderr], [], [], 5)[0]
-        assert b"missing source" in process.stderr.readline()
+    with watcher(project, 3) as process:
+        assert b"missing source" in read_line(process.stderr)
         assert saved == current.resolve()
         audio.write_bytes(raw)
         os.utime(audio, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
@@ -223,11 +252,9 @@ def retention(project):
     existing = set(project.iterdir())
     seen = [current.resolve()]
     run(TOOL, "set", project, "2", "40")
-    with subprocess.Popen([TOOL, "watch", project, "4"], **OFFLINE,
-                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+    with watcher(project, 4) as process:
         for gain in (50, 60, 70, None):
-            assert select.select([process.stdout], [], [], 5)[0]
-            assert json.loads(process.stdout.readline())["state"] == "stale"
+            assert json.loads(read_line(process.stdout))["state"] == "stale"
             deadline = time.monotonic() + 4
             while current.resolve() == seen[-1]:
                 assert time.monotonic() < deadline

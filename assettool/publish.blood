@@ -7,6 +7,10 @@ priv fn unused(path: str) needs { std.sys.Fs } fails { assetindex.Problem, std.s
     }
 }
 
+priv fn managed_name(leaf: str) -> bool {
+    leaf.starts_with(".assets.a.blood-tmp-") || leaf.starts_with(".assets.b.blood-tmp-")
+}
+
 priv fn current(dir: str) -> str needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
     let path = "$dir/current"
     let invalid = assetindex.Problem { message: "expected current to point to a local asset build" }
@@ -15,8 +19,7 @@ priv fn current(dir: str) -> str needs { std.sys.Fs } fails { assetindex.Problem
         .Err(e) => { if e.kind == .NotFound { return "" }; fail e }
     }
     let leaf = std.sys.Fs.read_link(path)?
-    if !(leaf.starts_with(".assets.a.blood-tmp-") || leaf.starts_with(".assets.b.blood-tmp-")) ||
-       leaf.contains("/") || leaf.contains("\\") { fail invalid }
+    if !managed_name(leaf) || leaf.contains("/") || leaf.contains("\\") { fail invalid }
     // If an old build directory was removed, treat every product as missing.
     // An intermediate symlink must never redirect cache reads outside the root.
     match try std.sys.Fs.lstat("$dir/$leaf") {
@@ -51,11 +54,15 @@ priv fn publish(dir: str, result: Build) -> str needs { std.sys.Fs } fails { ass
     leaf
 }
 
-priv fn new_dir(target: str) -> std.r#test.TempDir
-    needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+priv fn check_name(target: str) fails { assetindex.Problem } {
     if target.is_empty() || target.ends_with("/") || target.ends_with("/.") || target.ends_with("/..") {
         fail assetindex.Problem { message: "expected a new directory name" }
     }
+}
+
+priv fn new_dir(target: str) -> std.r#test.TempDir
+    needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    check_name(target)?
     unused(target)?
     let parent = std.path.parent(target) ?? "."
     let dir = std.sys.Fs.resolve(if parent.is_empty() { "." } else { parent })?
@@ -74,21 +81,50 @@ priv fn init(game: str, id: u64, target: str) needs { std.sys.Fs } fails { asset
     std.sys.Fs.rename(path, target)?
 }
 
+priv fn directory_id(path: str) -> std.sys.FileId needs { std.sys.Fs }
+    fails { assetindex.Problem, std.sys.IoError } {
+    std.sys.Fs.lstat(path)?.file_id() ?? fail assetindex.Problem { message: "cannot identify directory $path" }
+}
+
+priv fn reserved(parent: std.sys.FileId, root: std.sys.FileId, name: str, managed: Vec<std.sys.FileId>) -> bool {
+    (parent == root && (name == "current" || managed_name(name))) || managed.contains(parent)
+}
+
+// Resolved strings expand symlinks. Directory identity also covers other
+// paths to the same directory, such as a bind mount of the project.
+priv fn destination(dir: str, target: str) -> str needs { std.sys.Fs }
+    fails { assetindex.Problem, std.sys.IoError } {
+    check_name(target)?
+    unused(target)?
+    let resolved = std.sys.Fs.resolve(target)?
+    let root = directory_id(dir)?
+    let managed: Vec<std.sys.FileId> = []
+    for item in std.sys.Fs.list(dir)? {
+        if managed_name(item.name) { managed.push(directory_id("$dir/${item.name}")?) }
+    }
+    let path = resolved.clone()
+    while path != "/" {
+        let name = std.path.file_name(path) ?? fail assetindex.Problem { message: "invalid export directory" }
+        let parent = std.path.parent(path) ?? fail assetindex.Problem { message: "invalid export parent" }
+        let id = directory_id(parent)?
+        if reserved(id,root,name,managed) {
+            fail assetindex.Problem { message: "choose an export destination outside managed asset builds" }
+        }
+        if id == root { break }
+        path = move parent
+    }
+    resolved
+}
+
 priv fn export_files(dir: str, result: Build, target: str)
     needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
-    // Resolve parent aliases too. A delivery must never become the current
-    // link or disappear when that link moves to a new generation.
-    let resolved = std.sys.Fs.resolve(target)?
-    if resolved == "$dir/current" || resolved.starts_with("$dir/current/") ||
-       resolved.starts_with("$dir/.assets.a.blood-tmp-") || resolved.starts_with("$dir/.assets.b.blood-tmp-") {
-        fail assetindex.Problem { message: "choose an export destination outside managed asset builds" }
-    }
-    let tmp = new_dir(target)?
+    let output = destination(dir,target)?
+    let tmp = new_dir(output)?
     defer { tmp.close_quiet() }
     let path = tmp.join("export")?
     std.sys.Fs.create_dir_mode(path, 0o700)?
     stage(path, result, false)?
     recheck(dir, result)?
-    unused(target)?
-    std.sys.Fs.rename(path, target)?
+    unused(output)?
+    std.sys.Fs.rename(path, output)?
 }

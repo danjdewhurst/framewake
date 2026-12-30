@@ -93,7 +93,8 @@ A failed import or write leaves the previous build available.
 Use one publisher per project. There is no locking or power-loss guarantee.
 Each watcher keeps its last two complete builds and leaves earlier
 sessions alone. It skips cleanup if it cannot verify the directory identity
-and the bytes of every file. Extra files also prevent cleanup. A separate
+and the bytes of every file. It moves the candidate aside, checks it
+again and removes only named products. Extra files are preserved. A separate
 `sync` retains prior builds. When clearing old `.assets.*` directories,
 keep the one named by `readlink "$post/current"`.
 
@@ -113,7 +114,8 @@ blood build logbook.main --release -o "$work/logbook"
 `export` validates the current sources and writes the packs,
 `index.json` and `NOTICES.txt` to a **new** directory. Choose a UTF-8
 path outside `current` and the managed build directories. The command
-checks the destination after resolving symbolic links. Check the credits for every project entry, including
+resolves symbolic links and checks the destination’s directory identities.
+Check the credits for every project entry, including
 spares. Add the full terms in `licences` before importing a file under
 a different licence. Keep the notices with the packs. WPAP and TWAP
 carry only pixels and samples.

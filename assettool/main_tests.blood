@@ -214,3 +214,27 @@ test "a watcher keeps the initial build and two of its own through changes and f
         assert std.sys.Fs.read("/game/$active/NOTICES.txt")? == b"changed"
     }
 }
+
+test "files added after a watcher verifies its old products survive cleanup" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        fixture("windpost")?
+        let watch = Watch {}
+        refresh("/game", TEMPLATE, ["watch", "/game", "1"], mut watch)?
+        let old = watch.recent[0]
+        let path = "/game/${old.leaf}"
+        assert matches(path,old)?
+        std.sys.Fs.write("$path/notes", b"keep this")?
+        assert (try remove_products(path,old)) is .Err(_)
+        assert std.sys.Fs.read("$path/notes")? == b"keep this"
+    }
+}
+
+test "an alias to a managed directory is reserved even when its path has a different spelling" {
+    let root = std.sys.FileId { dev: 1, low: 12 }
+    let active = std.sys.FileId { dev: 1, low: 13 }
+    let elsewhere = std.sys.FileId { dev: 2, low: 12 }
+    assert reserved(root,root,"current",[active])
+    assert reserved(active,root,"delivery",[active])
+    assert !reserved(elsewhere,root,"current",[active])
+    assert !reserved(root,root,"current-copy",[active])
+}
