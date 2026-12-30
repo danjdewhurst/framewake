@@ -14,9 +14,10 @@ includes the three parcel exports and the lighthouse.
 
 ## Try a pack
 
-On Linux x86-64 the [native converter kit](https://github.com/danjdewhurst/framewake/releases/tag/glb-v0.1.0)
-contains `glb`, an [offline guide](../../release/glb.md) and four examples.
-It uses the same importer as the commands below.
+On Linux x86-64 the [native converter kit](https://github.com/danjdewhurst/framewake/releases/tag/glb-v0.2.0)
+contains `glb`, `asset-preview`, an [offline guide](../../release/glb.md)
+and four examples. It uses the same importer and renderer as the source
+builds below.
 
 With a [source build of the Framewake CLI](../../scaffold/README.md#edit-game-assets-offline),
 run `target/framewake assets glb check experiments/assets3d/fixtures/beacon.glb`
@@ -69,7 +70,7 @@ reports, rejected input, aliases and failed publication.
 ## Preview with Blood
 
 Continue in `experiments/assets3d` after building `light.pack` above.
-On Linux x86-64, use Blood 0.0.25, Bash and GNU coreutils to build
+On Linux x86-64, use Blood 0.0.25, Bash, GNU sed and GNU coreutils to build
 the standalone previewer from the checkout. It uses the engine’s PNG
 encoder. It needs no Python interpreter or shared `view.so` library.
 

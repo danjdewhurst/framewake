@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build only the experimental native GLB converter kit.
+# Build only the experimental native GLB converter and preview kit.
 set -euo pipefail
 
 usage="usage: bash release/glb.sh NEW-DIRECTORY"

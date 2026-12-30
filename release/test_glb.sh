@@ -1,5 +1,5 @@
 #!/bin/bash
-# Use local builds only. Verification executes the archived converter.
+# Use local builds only. Verification executes both archived tools.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p target
@@ -8,7 +8,7 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/bin" "$work/tmp" "$work/home" "$work/extract"
 package=framewake-glb-experimental-linux-x86_64
 
-for name in bash sh env cat cp dirname git mkdir mktemp mv realpath rm tar uname \
+for name in bash sh env cat cp dirname git mkdir mktemp mv realpath rm sed tar uname \
             blood clang ld ld.lld strip readelf; do
     tool=$(type -P "$name")
     [[ $tool == /* ]] || tool="$PWD/$tool"
@@ -32,6 +32,8 @@ root=$work/extract/$package
     PATH= ./glb check fixtures/beacon.glb > check.json
     PATH= ./glb build fixtures/beacon.glb light.pack > build.json
     cmp check.json build.json
+    PATH= ./asset-preview preview light.pack light.png
+    test -s light.png
     mkdir results
     (cd results
         cp ../fixtures/* .
@@ -41,7 +43,7 @@ root=$work/extract/$package
         sha256sum -c SHA256SUMS
     )
     cmp light.pack results/beacon.pack
-    rm -r -- results light.pack check.json build.json
+    rm -r -- results light.pack light.png check.json build.json
 )
 
 # Renew the checksum for every rejection. A valid manifest alone is insufficient.
@@ -57,15 +59,20 @@ reject_change() {
     fi
     grep -Fq "$1" "$work/error"
 }
-chmod 644 "$root/glb"
-reject_change "Invalid file: $package/glb"
-chmod 755 "$root/glb"
+for tool in glb asset-preview; do
+    chmod 644 "$root/$tool"
+    reject_change "Invalid file: $package/$tool"
+    chmod 755 "$root/$tool"
+done
 printf . >> "$root/README.md"
 reject_change 'Wrong GLB guide'
 tar -xzpf "$work/first/$package.tar.gz" -C "$work/extract" "$package/README.md"
 cp "$root/fixtures/visual.glb" "$root/fixtures/original.glb"
 reject_change 'Wrong fixture: fixtures/original.glb'
 tar -xzpf "$work/first/$package.tar.gz" -C "$work/extract" "$package/fixtures/original.glb"
-printf . > "$root/glb"
-reject_change 'readelf'
-echo 'GLB kits reproduced. Verification rejected changed modes, guide, model and executable.'
+for tool in glb asset-preview; do
+    printf . > "$root/$tool"
+    reject_change 'readelf'
+    tar -xzpf "$work/first/$package.tar.gz" -C "$work/extract" "$package/$tool"
+done
+echo 'GLB kits reproduced. Verification rejected changed modes, guide, model and executables.'

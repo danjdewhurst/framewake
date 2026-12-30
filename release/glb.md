@@ -1,24 +1,35 @@
-# Framewake GLB converter for Linux x86-64
+# Framewake GLB converter and previewer for Linux x86-64
 
-Check a small static model and build a Framewake FWA1 pack offline.
-This experimental tool needs glibc 2.34 or later. You can use an existing
-export without Python, Blender, the Blood compiler or a game installation.
+Check a small static model, build a Framewake FWA1 pack and render a PNG
+offline. These experimental tools need glibc 2.34 or later. You can use
+an existing export without Python, Blender, Blood or a game installation.
 
 ## Try the lighthouse
 
 Extract the archive in a new private directory. Open a terminal in
-`framewake-glb-experimental-linux-x86_64`. Choose an unused output name.
+`framewake-glb-experimental-linux-x86_64`. Choose unused names for both outputs.
 
 ```sh
 ./glb check fixtures/beacon.glb
 ./glb build fixtures/beacon.glb light.pack
+./asset-preview preview light.pack light.png
 ```
 
-Both commands print the same JSON report. The first does all the work in
+The two `glb` commands print the same JSON report. The first does all the work in
 memory. The second also saves the pack. Look for 17 draw IDs, 11 meshes,
 336 vertices, 250 submitted triangles and an 18,156-byte pack. Box 190
 supports the player. Its top is at Y = 0. Divide collision coordinates by
 36,000 to get metres. The box has no entry in `draw_ids`.
+
+Open `light.png` in an image viewer. Look for a red and ivory lighthouse
+and two mint arrows. The 640 × 448 view is fixed on the origin. A distant
+model can fall outside the picture. The preview omits collision boxes.
+Check the JSON report for collision coordinates.
+
+Use `./asset-preview preview SOURCE.pack NEW.png` to save another picture.
+The output directory must exist and support hard links. The previewer
+refuses existing names, including symbolic links. If the pack is invalid,
+it creates no image. Remove the new PNG to discard a preview.
 
 Replace `fixtures/beacon.glb` with your export. Quote paths that contain
 spaces. Use UTF-8 paths. To build silently, use `./glb SOURCE.glb OUTPUT.pack`.
@@ -82,9 +93,16 @@ mkdir results && (
 Expect nine matches. The four pack entries are expected outputs.
 The hashes compare bytes. They cannot authenticate the download.
 
+## Refresh two test images
+
+Use `./asset-preview offline DIR` only in a private test directory with
+the matching `original.pack` and `visual.pack` examples. It can replace
+`original.png` and then `visual.png`. If the second update fails, the first
+one stands. Back up both pictures first or use `preview` with new names.
+
 ## Notices
 
-Framewake supplies the tool and synthetic fixtures under the MIT licence.
+Framewake supplies the tools and synthetic fixtures under the MIT licence.
 See `LICENSE` and the Blood notices in `blood/`. The fixtures came from
 Framewake's authoring script using Blender bpy 5.2.6 and glTF I/O 5.2.42.
 Blender is a separate GPL authoring tool and is absent from this kit.
