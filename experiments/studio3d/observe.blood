@@ -1,0 +1,35 @@
+namespace relay
+
+pub const STUDIO_TRACK: u64 = HEADER+assets3d.MAX_WORDS+LIMIT
+
+priv fn collect(mut player: Player, mut out: Vec<u8>) -> bool {
+    if !player.seek(0) { return false }
+    let end = player.end()
+    let row = [0i32;72]
+    for t in 0u64..end+1 {
+        if t > 0 && !player.advance(0) { return false }
+        if !player.observe(mut row) || row[0] != t.to_i32() || row[1] != end.to_i32() { return false }
+        for v in row { out.push_u32_le(v.to_u32()) }
+    }
+    true
+}
+
+pub fn studio_rows(project: [i32], mut out: Vec<u8>) -> bool {
+    if project.len() < 4 || project[0] != 0x31455746 ||
+       project[1] < 14 || project[2] < 0 || project[3] < 0 { return false }
+    let n = project[1].to_u64()
+    let m = project[2].to_u64()
+    if n > STUDIO_TRACK || m > STUDIO_TRACK || (m != 0 && m < 14) || n+m+4 != project.len() { return false }
+    let a = project[4..4+n]
+    let b = project[4+n..]
+    if project[3] > a[12] { return false }
+    let .Some(original) = studio_player(a,false) else { return false }
+    if m == 0 { return collect(mut original,mut out) }
+    if b[13] != a[13] || b[12] > a[12] { return false }
+    let .Some(trial) = studio_player(b,false) else { return false }
+    // Studio enforces equal controls through the shorter run. An active
+    // trial missing later controls is an incomplete project.
+    let comparison = [0i32;5]
+    compare_players(mut original,mut trial,mut comparison) &&
+        collect(mut original,mut out) && collect(mut trial,mut out)
+}

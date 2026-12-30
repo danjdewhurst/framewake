@@ -1,0 +1,29 @@
+namespace studioevidence
+
+priv fn short_project() -> Vec<u8> {
+    let bytes: Vec<u8> = []
+    for v in [0x31455746i32,16,0,0,0x31535746,1,3,0,0,-200,0,0,0,-1800,200,0,2,0,0,16] {
+        bytes.push_u32_le(v.to_u32())
+    }
+    move bytes
+}
+
+test "check every row including spawn and the final input" {
+    let project = short_project()
+    let .Some(e) = capture(project) else { assert false }
+    let .Some(same) = compare(e) else { assert false }
+    assert !same.changed
+    let first = HEADER+project.len()
+    assert e.len() == first+3*WIDTH*4+4
+    assert std.bytes.load_u32_le(e,first+2*WIDTH*4+5*4) == 1
+    assert compare(e[..e.len()-1]) is .None
+    e[first] = 1
+    assert compare(e) is .None
+}
+
+test "row labels align with the native observation layout" {
+    assert field(11) == "actor.bounds.lo.y"
+    assert field(22) == "actor.grace"
+    assert field(24) == "body[1].bounds.lo.x"
+    assert field(71) == "body[8].bounds.hi.z"
+}

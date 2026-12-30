@@ -2,6 +2,7 @@
 import ctypes as c
 from pathlib import Path
 import struct
+import subprocess
 import sys
 
 from playwright.sync_api import sync_playwright
@@ -39,6 +40,10 @@ def parity(page, file):
     data = struct.unpack("<%di" % (file.stat().st_size//4), file.read_bytes())
     magic, n, m, _ = data[:4]
     assert magic == 0x31455746 and n+m+4 == len(data)
+    evidence = file.with_suffix(".sobs")
+    subprocess.run([root/"studio-evidence", "capture", file, evidence], check=True, timeout=20)
+    saved = evidence.read_bytes()
+    offset = 80 + file.stat().st_size
     for track in (data[4:4+n], data[4+n:]):
         if not track:
             continue
@@ -60,8 +65,10 @@ def parity(page, file):
         }""", track)
         assert len(rows) == len(expected)
         for i, (a, b) in enumerate(zip(rows, expected)):
-            assert a == b, (file.name, i, a, b)
+            assert a == b == list(struct.unpack_from("<72i", saved, offset)), (file.name, i, a, b)
+            offset += 72*4
         print(file.name, "matched 72 words at 0 through", len(rows)-1)
+    assert offset == len(saved)-4
 
 
 def save(page, name):

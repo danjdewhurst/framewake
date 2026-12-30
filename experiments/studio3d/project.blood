@@ -82,21 +82,26 @@ fn authored(settings: [i32], pack: [i32]) -> Option<Player> {
 // earlier. Its unavailable suffix is never exposed as an observation.
 @export("studio_open")
 pub fn studio_open(data: [i32], trial_mode: bool) -> u64 {
+    let .Some(p) = studio_player(data,trial_mode) else { return 0 }
+    std.hot.box_new(move p)
+}
+
+fn studio_player(data: [i32], trial_mode: bool) -> Option<Player> {
     if data.len() < HEADER || !design(data[..HEADER]) ||
        !controlled(data[11],0,assets3d.MAX_WORDS.to_i32()) ||
-       !controlled(data[12],0,LIMIT.to_i32()) || !controlled(data[13],0,data[12]) { return 0 }
+       !controlled(data[12],0,LIMIT.to_i32()) || !controlled(data[13],0,data[12]) { return .None }
     let start = HEADER+data[11].to_u64()
-    if start+data[12].to_u64() != data.len() { return 0 }
-    let .Some(p) = authored(data[..HEADER],data[HEADER..start]) else { return 0 }
+    if start+data[12].to_u64() != data.len() { return .None }
+    let .Some(p) = authored(data[..HEADER],data[HEADER..start]) else { return .None }
     for mask in data[start..] {
-        if mask < 0 || mask > 31 { return 0 }
+        if mask < 0 || mask > 31 { return .None }
         if p.game.signal.status != .Active {
-            if !trial_mode { return 0 }
-        } else if !p.advance(mask) { return 0 }
+            if !trial_mode { return .None }
+        } else if !p.advance(mask) { return .None }
     }
     let at = std.num.min(data[13].to_u64(),p.end())
-    if !p.seek(at) { return 0 }
-    std.hot.box_new(move p)
+    if !p.seek(at) { return .None }
+    .Some(move p)
 }
 
 // A pause is a recording boundary. Finish inputs already scheduled by
@@ -140,6 +145,10 @@ pub fn studio_compare(a: u64, b: u64, mut out: [i32]) -> bool {
     defer std.hot.box_put(a,move left)
     let .Some(right) = std.hot.try_box_take<Player>(b) else { return false }
     defer std.hot.box_put(b,move right)
+    compare_players(mut left,mut right,mut out)
+}
+
+fn compare_players(mut left: Player, mut right: Player, mut out: [i32]) -> bool {
     if !left.reset_probe() || !right.reset_probe() { return false }
     let end = std.num.min(left.end(),right.end())
     let first = [-1i32; 5]
