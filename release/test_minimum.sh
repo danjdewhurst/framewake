@@ -108,6 +108,7 @@ if $candidate; then
     run_min ./firefly --straight | cmp "$game/glide.json" -
     cp "$downloads/firefly-assist.json" "$game/assist.json"
     run_min ./firefly --show assist.json > "$results/assist.txt"
+    grep -Fx '  137 pre-fork traces matched, trace boundaries 1..144, 7 differing, 0 unmatched baseline' "$results/assist.txt"
     grep -Fx '  first change at boundary 138 (after.position.y 104 -> 102), last at 144' "$results/assist.txt"
     run_min ./firefly --record-retry glide.json 137 /results/stock.json
     run_min ./firefly --show /results/stock.json > "$results/stock.txt"
