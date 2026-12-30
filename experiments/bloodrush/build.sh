@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Experimental player only. The stable workspace never needs a browser or Wasm linker.
 set -euo pipefail
-if [[ $# == 2 && $1 == --web && -n $2 ]]; then
+if [[ $# == 2 && ( $1 == --web || $1 == --cli ) && -n $2 ]]; then
     out=$2
     [[ $out == /* ]] || out="$(pwd -P)/$out"
     [[ ! -e $out && ! -L $out ]] || { echo "Output already exists" >&2; exit 2; }
 elif [[ $# != 1 || $1 != --check ]]; then
-    echo "usage: bash build.sh --web NEW_DIRECTORY | --check" >&2
+    echo "usage: bash build.sh --web NEW_DIRECTORY | --cli NEW_DIRECTORY | --check" >&2
     exit 2
 fi
 cd "$(dirname "$0")"
@@ -22,14 +22,23 @@ for p in ../../engine ../../sound ../../controller3d ../../camera3d ../../geomet
     mkdir "$work/${p##*/}"
     cp "$p"/*.blood "$work/${p##*/}/"
 done
+mkdir "$work/trials"
+cp "$here"/trials/*.blood "$work/trials/"
 cd "$work"
-echo 'Workspace { toolchain: "0.0.25", members: ["engine", "sound", "controller3d", "camera3d", "geometry3d", "material3d", "bloodrush"] }' > workspace.blood
+echo 'Workspace { toolchain: "0.0.25", members: ["engine", "sound", "controller3d", "camera3d", "geometry3d", "material3d", "bloodrush", "trials"] }' > workspace.blood
+if [[ $1 == --cli ]]; then
+    timeout 300 blood build trials.main --release -o ./trials-tool
+    mkdir -- "$out"
+    cp ./trials-tool "$out/trials"
+    exit 0
+fi
 if [[ $1 == --check ]]; then
     # The offline tools have separate packages and capabilities.
     mkdir viewerpack pick
     cp "$here"/tools/*.blood pick/
     cp "$here"/../viewerpack/*.blood viewerpack/
-    for package in material3d bloodrush viewerpack pick; do
+    # One workspace run covers the player, material3d and trials.
+    for package in bloodrush viewerpack pick; do
         cd "$work/$package"
         timeout 300 blood check
         timeout 300 blood lint
@@ -38,6 +47,7 @@ if [[ $1 == --check ]]; then
         timeout 300 blood test --engine native --release --guard
     done
     cd "$work"
+    timeout 300 blood build trials.main --release -o ./trials-tool
 fi
 BLOOD_WASM_LD=$(command -v wasm-ld)
 export BLOOD_WASM_LD
@@ -49,5 +59,5 @@ if [[ $1 == --web ]]; then
 else
     timeout 90 node "$here/replay_test.mjs" rush.wasm
     timeout 90 node "$here/controls_test.mjs" rush.wasm
-    timeout 90 node "$here/tape_test.mjs" rush.wasm
+    timeout 90 node "$here/tape_test.mjs" rush.wasm ./trials-tool
 fi

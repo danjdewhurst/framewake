@@ -41,6 +41,41 @@ Open `../foundry/bloodrush.html` in Chrome with WebGL 2 and WebAssembly
 enabled. You can disconnect before opening the file. It includes the
 game, effects, font and credits. Keep `NOTICES.txt` with it when sharing.
 
+### Replay one rule on Linux
+
+Use Bash, Blood 0.0.25 and Clang with an executable cache. This build
+works offline without a Wasm linker or browser. Download
+[the sample](https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.3.0/foundry-retry.fwru)
+into the repository root. Choose unused output names.
+
+```sh
+bash experiments/bloodrush/build.sh --cli ../foundry-tools
+../foundry-tools/trials --compare foundry-retry.fwru
+../foundry-tools/trials --retune foundry-retry.fwru retry 229 damage 10 weak.fwru
+../foundry-tools/trials --compare weak.fwru
+```
+
+The sample compares an idle run with a retry that fires at tick 229.
+The second command to the tool keeps that retry as the new original
+and replays its controls with weaker shots from tick 229. Open
+`weak.fwru` in the player. At boundary 230 the original scores 100
+points and the trial scores none. At 313 the original has 50 HP and the
+trial has 25 HP.
+
+Use `original` or `retry` to choose the source. Enter the zero-based tick
+of a recorded input and a new `speed` (400–1400) or `damage` (10–50).
+The file keeps both runs. Save to a fresh path. On a write error discard
+the incomplete output. The source file stays intact.
+
+`--compare` prints JSON. `compared_through` includes that boundary.
+`unmatched_a` and `unmatched_b` count extra ticks beyond it.
+`input` gives the first changed tick and its [field mask](#compare-a-retry-with-the-original).
+`worlds` gives the first, last and total count of different boundaries.
+`hp` and `score` give the first different boundary and both values.
+Each is null if no difference was found in the shared interval.
+A recording without a retry cannot be compared. A successful command
+returns 0, a recording or file error returns 1 and a usage error returns 2.
+
 ### Change the outcome
 
 1. Start a run and stand still. At tick 409 the fourth hit ends your run.

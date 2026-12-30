@@ -1,4 +1,4 @@
-// node tape_test.mjs rush.wasm
+// node tape_test.mjs rush.wasm [trials]
 import assert from "node:assert/strict"
 import {createHash} from "node:crypto"
 import {readFileSync} from "node:fs"
@@ -185,7 +185,8 @@ compare(desk, [409, 0, 0, 229, 230, 409, 180, 313, 25, 50, 230, 0, 100, 9])
 const extended = [...rail, idle]
 assert.equal(api.rush_elapsed(desk, 20_000_000n), 410)
 assert.ok(api.rush_step(desk, ...idle) >= 0)
-retune(desk, 1, 229, 1, 10, fixture(extended, rail.map((c, t) => t < 229 ? c : c.with(5, 10))))
+const weaker = fixture(extended, rail.map((c, t) => t < 229 ? c : c.with(5, 10)))
+retune(desk, 1, 229, 1, 10, weaker)
 
 // Change the speed and damage settings as well on the firing tick.
 const retry = death.slice()
@@ -244,6 +245,14 @@ assert.equal(api.rush_save(long, ptr, capacity), capacity)
 assert.deepEqual(bytes(capacity), maximum)
 // An unchanged edit still produces two complete timelines.
 const run = Array(18000).fill([1, 1024, 0, 0, 850, 25])
-retune(long, 0, 0, 0, 850, fixture(run, run))
+const unchanged = fixture(run, run)
+retune(long, 0, 0, 0, 850, unchanged)
 api.rush_drop(long)
 api.blood_free(ptr, capacity)
+
+if (process.argv[3]) {
+    const {checkTrials} = await import("./trials_test.mjs")
+    checkTrials(process.argv[3], {
+        sample, tape, slower, maximum, unchanged, longer: fixture(death, extended), weaker
+    })
+}
