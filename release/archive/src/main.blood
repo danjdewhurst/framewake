@@ -67,7 +67,21 @@ priv fn pack(args: Vec<str>) -> Vec<u8>
 
 pub fn main() -> u8 fails { std.sys.IoError, tar.Error } {
     provide { std.sys.Host } {
-        try { std.sys.Stdio.write_out(pack(std.os.args())?)? } catch {
+        let args: Vec<str> = []
+        for raw in std.os.args_bytes() {
+            let .Ok(arg) = try raw.to_str() else {
+                std.sys.Stdio.eprintln("Expected UTF-8 arguments.")
+                return 1
+            }
+            args.push(move arg)
+        }
+        try {
+            if args.len() >= 2 && args[0] == "--publish" {
+                publish(args[1], args[2..])?
+            } else {
+                std.sys.Stdio.write_out(pack(args)?)?
+            }
+        } catch {
             Problem { message } => {
                 std.sys.Stdio.eprintln(message)
                 return 1

@@ -133,7 +133,12 @@ def main():
         root = Path(tmp).absolute()
         if args.command == "build":
             assemble(root, files, epoch)
-            build.publish(output, root, (ARCHIVE,))
+            data = (root / ARCHIVE).read_bytes()
+            output.mkdir()
+            with (output / ARCHIVE).open("xb") as stream:
+                stream.write(data)
+            with (output / "SHA256SUMS").open("x") as sums:
+                print(f"{hashlib.sha256(data).hexdigest()}  {ARCHIVE}", file=sums)
         else:
             verify(output, files, epoch, root)
 

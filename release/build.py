@@ -2,7 +2,6 @@
 
 import argparse
 from contextlib import contextmanager
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -204,16 +203,7 @@ def release_tree(description, extra_tools, *, allow_2d=False):
 
 
 def publish(dest, target, downloads):
-    with (target / "SHA256SUMS").open("x") as sums:
-        for name in downloads:
-            digest = hashlib.sha256((target / name).read_bytes()).hexdigest()
-            print(f"{digest}  {name}", file=sums)
-
-    # Reserve the directory only after a successful build. Recheck atomically.
-    dest.mkdir()
-    for name in (*downloads, "SHA256SUMS"):
-        with (dest / name).open("xb") as stream:
-            stream.write((target / name).read_bytes())
+    run("./releasepack", "--publish", dest, *downloads, cwd=target)
 
 
 def main():

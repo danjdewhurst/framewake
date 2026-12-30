@@ -90,6 +90,13 @@ The independent test runs it with an empty search path and checks the
 uncompressed bytes against Python’s release format. Compression can change
 the download digest. Verify the published `SHA256SUMS` for each release.
 
+The same program [publishes the downloads](archive/src/publish.blood).
+It reads each named file once, computes the SHA-256 digest in Blood,
+reserves a new output directory and writes `SHA256SUMS` last. Input
+errors leave the destination absent. An output error can leave a partial
+directory. Discard that directory after checking its contents. Choose a
+new name for the next build.
+
 ## When you need Python
 
 You can play the released HTML, run the Linux games and create a
@@ -100,9 +107,9 @@ font and notices. Node.js 24 runs its optional replay and control checks.
 
 | Workflow | Python use |
 | --- | --- |
-| Stable 2D and full download sets | `release/build.py` prepares the source tree, runs the builds, generates examples and publishes the downloads. Blood writes the Linux archive. Both sets use `starter/retry.py` for the Firefly comparison. |
+| Stable 2D and full download sets | `release/build.py` prepares the source tree, runs the builds and generates examples. Blood writes the Linux archive, download set and checksums. Both sets use `starter/retry.py` for the Firefly comparison. |
 | Project generation | `scaffoldbuild.main` builds the generator in Blood. `scaffold/build.py` is a compatibility launcher. Some templates include Python tests. Firefly uses Python to compare two builds of its rules. |
-| Experimental viewers | Deck, Jump and Skyhook viewers use `experiments/gantryart/pack_viewer.py`. Gantry, Instances and Render3D have separate Python packers. `release/gantry.py` builds the Gantry examples and calls the Blood archive writer. |
+| Experimental viewers | Deck, Jump and Skyhook viewers use `experiments/gantryart/pack_viewer.py`. Gantry, Instances and Render3D have separate Python packers. `release/gantry.py` builds the Gantry examples and calls Blood to package and publish them. |
 | Asset conversion | The full CLI runs `framewake assets glb` in Blood. The standalone converter kit uses Python. The asset preview and bundle host uses Python. Regenerating the Blender fixtures uses Blender’s Python interface. |
 | Physics comparison | The optional Rapier reference build uses Python to check and extract its pinned source archive. |
 | Verification and measurement | The release verifier, browser tests, frame inspection and independent reference checks use Python. These tools stay outside the game loop. |
