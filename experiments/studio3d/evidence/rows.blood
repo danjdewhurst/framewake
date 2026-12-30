@@ -1,0 +1,106 @@
+namespace studioevidence
+
+// Little-endian FWE1 project words. A track has fourteen metadata words,
+// a bounded mesh pack, and at most five minutes of 60 Hz controls.
+const PROJECT_LIMIT: u64 = 4*(4+2*relay.STUDIO_TRACK)
+const WIDTH: u64 = 72
+const HEADER: u64 = 80
+const FILE_LIMIT: u64 = HEADER+PROJECT_LIMIT+2*18001*WIDTH*4+4
+
+fn capture(project: [u8]) -> Option<Vec<u8>> {
+    if project.len() > PROJECT_LIMIT || project.len()%4 != 0 { return .None }
+    let words: Vec<i32> = Vec.with_capacity(project.len()/4)
+    for i in 0u64..project.len()/4 { words.push(std.bytes.load_u32_le(project,i*4).to_i32()) }
+    let out: Vec<u8> = Vec.with_capacity(HEADER+project.len()+4)
+    out.append_copy(b"SOBS")
+    out.push_u32_le(1)
+    out.push_u32_le(WIDTH.to_u32())
+    out.push_u32_le(project.len().to_u32())
+    out.append_copy(std.bytes.of_str(SOURCES))
+    for byte in project { out.push(byte) }
+    if !relay.studio_rows(words.view_of(),mut out) { return .None }
+    let crc = std.hash.crc32(out.view_of())
+    out.push_u32_le(crc)
+    .Some(move out)
+}
+
+fn field(i: u64) -> str {
+    if i >= 24 {
+        let body = (i-24)/6+1
+        let component = ["lo.x","lo.y","lo.z","hi.x","hi.y","hi.z"]
+        return "body[$body].bounds.${component[i%6]}"
+    }
+    match i {
+        0 => "boundary", 1 => "end", 2 => "status", 3 => "relays",
+        4 => "floor", 5 => "jump", 6 => "departure", 7 => "press",
+        8 => "rules.grace", 9 => "input",
+        10 => "actor.bounds.lo.x", 11 => "actor.bounds.lo.y", 12 => "actor.bounds.lo.z",
+        13 => "actor.bounds.hi.x", 14 => "actor.bounds.hi.y", 15 => "actor.bounds.hi.z",
+        16 => "actor.velocity.x", 17 => "actor.velocity.y", 18 => "actor.velocity.z",
+        19 => "actor.carry.x", 20 => "actor.carry.y", 21 => "actor.carry.z",
+        22 => "actor.grace", _ => "actor.pending"
+    }
+}
+
+struct Report { text: str, changed: bool }
+
+@derive(Copy)
+priv struct Change { boundary: u64, index: u64, before: i32, after: i32 }
+
+priv fn Report.scan(mut r: Report, label: str, past: [u8], now: [u8],
+                    start: u64, end: u64) -> Option<u64> {
+    let at = start
+    let first: Option<Change> = .None
+    for t in 0u64..end+1 {
+        for i in 0u64..WIDTH {
+            let before = std.bytes.load_u32_le(past,at).to_i32()
+            let after = std.bytes.load_u32_le(now,at).to_i32()
+            // These columns identify the row and its input in the embedded
+            // recipe. Validate even beyond the first reported difference.
+            if (i == 0 || i == 1 || i == 8 || i == 9) && before != after { return .None }
+            if i == 2 && (before < 0 || before > 3 || (t < end && before != 0)) { return .None }
+            if before != after && first is .None {
+                first = .Some(Change { boundary: t, index: i, before, after })
+            }
+            at += 4
+        }
+    }
+    r.text.push("$label 0..$end")
+    if first is .Some(d) {
+        r.changed = true
+        let input = if d.boundary == 0 { "spawn" } else { "input ${d.boundary-1}" }
+        r.text.push(" first change at boundary ${d.boundary} ($input), field=${field(d.index)}, recorded=${d.before}, current=${d.after}\n")
+    } else {
+        r.text.push(" matched all $WIDTH words at each boundary\n")
+    }
+    .Some(at)
+}
+
+fn compare(bytes: [u8]) -> Option<Report> {
+    if bytes.len() < HEADER+4 || bytes.len() > FILE_LIMIT || bytes[..4] != b"SOBS" ||
+       std.bytes.load_u32_le(bytes,4) != 1 || std.bytes.load_u32_le(bytes,8) != WIDTH.to_u32() { return .None }
+    let last = bytes.len()-4
+    if std.hash.crc32(bytes[..last]) != std.bytes.load_u32_le(bytes,last) { return .None }
+    let size = std.bytes.load_u32_le(bytes,12).to_u64()
+    if size > PROJECT_LIMIT || HEADER+size > last { return .None }
+    let origin = bytes[16..HEADER]
+    for ch in origin {
+        if !(ch >= 48 && ch <= 57) && !(ch >= 97 && ch <= 102) { return .None }
+    }
+    let source = origin.to_str() ?? return .None
+    let project = bytes[HEADER..HEADER+size]
+    // Reopen the exact saved bytes. This validates all declared lengths,
+    // input limits, packs and selections before any indexed reads below.
+    let now = capture(project)?
+    if now.len() != bytes.len() { return .None }
+    let r = Report { text: "Recorded sources $source\nCurrent sources  $SOURCES\n", changed: false }
+    let end = std.bytes.load_u32_le(project,(4+12)*4).to_u64()
+    let at = r.scan("Original",bytes,now,HEADER+size,end)?
+    if std.bytes.load_u32_le(project,8) != 0 {
+        let trial = (4+std.bytes.load_u32_le(project,4).to_u64())*4
+        let other = std.bytes.load_u32_le(project,trial+12*4).to_u64()
+        at = r.scan("Trial",bytes,now,at,other)?
+    }
+    if at != last { return .None }
+    .Some(move r)
+}

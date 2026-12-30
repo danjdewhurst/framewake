@@ -1,0 +1,33 @@
+namespace studioevidence
+
+priv fn error(message: str) -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(message)
+    2
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 3 && args[0] == "capture" {
+        let .Ok(project) = try std.sys.Fs.read_regular_bounded(args[1],PROJECT_LIMIT)
+            else { return error("Cannot read a bounded Studio project.") }
+        let .Some(data) = capture(project)
+            else { return error("Invalid project or incompatible Studio build.") }
+        let .Ok(fd) = try std.sys.Fs.open(args[2],.CreateNew)
+            else { return error("Choose a new output file.") }
+        let written = try std.sys.Fs.write_all(fd,data)
+        let closed = try std.sys.Fs.close(move fd)
+        if written is .Err(_) || closed is .Err(_) {
+            return error("Write failed. Discard the incomplete output file.")
+        }
+        return 0
+    }
+    if args.len() == 2 && args[0] == "compare" {
+        let .Ok(data) = try std.sys.Fs.read_regular_bounded(args[1],FILE_LIMIT)
+            else { return error("Cannot read a bounded observation file.") }
+        let .Some(report) = compare(data)
+            else { return error("Invalid observations or incompatible Studio build. Comparison unknown.") }
+        if (try std.sys.Stdio.write_out(report.text)) is .Err(_) { return error("Report write failed.") }
+        return if report.changed { 1 } else { 0 }
+    }
+    error("Usage: studio-evidence capture PROJECT.fws NEW.sobs | compare PRIOR.sobs")
+}

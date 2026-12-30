@@ -1,0 +1,6 @@
+Package {
+    name: "studioevidence"
+    entry: "studioevidence.main"
+    deps: [Dep { name: "relay" }]
+    caps: [.Env, .Fs, .Stdio]
+}

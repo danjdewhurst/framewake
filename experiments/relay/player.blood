@@ -174,9 +174,13 @@ pub fn pump(id: u64, ns: u64, mask: i32) -> i32 {
 
 @export("relay_read")
 pub fn read(id: u64, mut out: [i32]) -> bool {
-    if out.len() != 72 { return false }
     let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
     defer std.hot.box_put(id, move p)
+    p.observe(mut out)
+}
+
+fn Player.observe(p: Player, mut out: [i32]) -> bool {
+    if out.len() != 72 { return false }
     let g = p.game
     out[0] = g.stage.tick().to_i32()
     out[1] = p.end().to_i32()

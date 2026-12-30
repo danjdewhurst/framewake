@@ -103,6 +103,36 @@ is winnable.
 
 ![After — the imported parcel deck leaves a gap before the second plate](after/deck.png)
 
+## Check replay after changing the simulation
+
+A project saves controls and settings. To retain what this build actually
+did, capture the native replay before changing code. The Linux tool uses
+Blood 0.0.25, Clang, Bash, GNU coreutils and GNU findutils. It runs offline
+without a browser or a Wasm linker.
+
+Save the project as `relay.fws`. Choose new output names. From the
+repository root run these commands.
+
+```sh
+bash experiments/studio3d/build.sh --evidence ../station-before
+../station-before/studio-evidence capture relay.fws prior.sobs
+../station-before/studio-evidence compare prior.sobs
+```
+
+Build again in the checkout you want to test. Use the **new** executable
+against the original capture. It reads the project embedded in the
+capture. It never writes to the capture or opens a separate project.
+
+```sh
+bash experiments/studio3d/build.sh --evidence ../station-after
+../station-after/studio-evidence compare prior.sobs
+```
+
+The [observation format and exit codes](evidence/README.md) explain
+which changes are comparable. A match covers the original and any saved
+trial independently through their respective ends. A failed comparison
+leaves the result unknown.
+
 ## Verify the player
 
 This check also needs Clang, uv, a cached Python Playwright package and Chrome.
@@ -119,7 +149,8 @@ The editor and standalone player share the browser input and render path.
 
 The check runs Blood check, lint and native development and release tests.
 It compares all 72 Relay observation words from native forward playback
-with reverse seeks in the offline Wasm player. The example covers boundaries
+with the stored native evidence and reverse seeks in the offline Wasm
+player. The example covers boundaries
 0–369 in both runs. The parcel trial covers 0–249. These observations
 include actor state, input, decisions and eight box bounds. They exclude
 presentation and frame timing.
