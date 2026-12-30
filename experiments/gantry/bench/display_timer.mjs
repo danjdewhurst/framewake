@@ -1,7 +1,7 @@
 // The benchmark owns TIME_ELAPSED_EXT and polls once per frame.
 export function displayTimer(gl, capacity = 0, now = () => performance.now()) {
     const samples = new Array(capacity), pool = []
-    let count = 0
+    let count = 0, issued = 0
     const ext = gl.getExtension("EXT_disjoint_timer_query_webgl2")
     const target = ext?.TIME_ELAPSED_EXT
     if (ext && gl.getQuery(target, ext.QUERY_COUNTER_BITS_EXT) > 0) {
@@ -22,6 +22,7 @@ export function displayTimer(gl, capacity = 0, now = () => performance.now()) {
         gl.beginQuery(target, slot.query)
         // A rejected begin must never attribute an old result to this frame.
         if (gl.getQuery(target, gl.CURRENT_QUERY) !== slot.query) return
+        issued++
         slot.frame = frameIndex
         active = slot
     }
@@ -58,5 +59,9 @@ export function displayTimer(gl, capacity = 0, now = () => performance.now()) {
         pool.length = 0
         return samples.slice(0,count)
     }
-    return {begin, end, poll, finish}
+    return {
+        begin, end, poll, finish, available:pool.length > 0,
+        get issued() { return issued },
+        get pending() { return pool.some(slot=>slot.frame !== null) }
+    }
 }

@@ -42,12 +42,20 @@ python3 -EB "$probe" "$out/after/bloodrush.html" "$out/b" --measure --against "$
 Omit `--measure` from both commands to draw only the seven reference
 poses after warmup. Use `--width 1280` on both to capture 1280 × 720.
 Each directory contains seven PNGs and a `run.json` with the player
-digest, browser, reported renderer, exposed game state, measured frame
-numbers, raw samples and summaries. The comparison rejects a different
-device string, Chrome version, resolution, warmup, frame sequence or
-recorded state. At every boundary it compares both 32-float camera
-headers and the fields returned by the game, excluding playback
-metadata. It cannot compare hidden state.
+digest, browser, reported renderer, driver when identifiable, exposed
+game state, measured frame numbers, raw samples and summaries.
+The comparison rejects a different device string, driver, Chrome
+version, resolution, warmup, frame sequence or recorded state. At every
+boundary it compares both 32-float camera headers and the fields
+returned by the game, excluding playback metadata. It cannot compare hidden state.
+
+Add `--swiftshader` to both commands to request software WebGL 2 in
+Chrome. The probe checks that the WebGL renderer reports SwiftShader.
+Other runs use Chrome's default. A renderer marked `unverified` does
+not establish the presence of a physical GPU. The probe records a driver
+only if Chrome reports a single device that matches the active renderer.
+An older report without driver and query metadata can still be used to
+check replay. The probe warns that the driver could not be verified.
 
 ## Follow the searchlight
 
@@ -150,6 +158,33 @@ scene build, vertex uploads, optional shadow pass and both colour draws. The sep
 readback waits for queued rendering. The test excludes input, ticking,
 DOM updates, PNG capture, material probes and display refresh. The
 readback serialises frames, so it cannot predict the live frame rate.
+
+### Read the timer report
+
+`queries.available` means the browser supplied a usable timer pool.
+`queries.issued` counts draws that started a query. The raw `gpu` array
+has one entry per draw, in draw order. Only valid results contribute
+to `timing_ms.gpu.count`. The probe polls up to eight more times before
+its final read. Unresolved and invalid samples stay null. A timer
+discontinuity invalidates samples collected so far. A count of zero
+means no measurement. The probe never substitutes readback time.
+
+One offline run with `--swiftshader --measure --check-light` used Chrome
+159.0.8154.112, SwANGLE 5.0.0 over Vulkan SwiftShader on a shared
+Ryzen 7 3800X VM. Blood 0.0.25 built release Wasm from the same game sources as `5cbe96a`.
+After 14 warmup draws at 640 × 360, all 108 queries returned valid
+samples. Median CPU submission took 0.30 ms, readback took 50.90 ms
+and the software renderer timer reported 49.24 ms. These intervals
+overlap. Physical GPU time is unknown.
+
+Run the report and query tests without Chrome.
+
+```sh
+python3 -EB experiments/bloodrush/frames_test.py
+node --test experiments/bloodrush/frames_test.mjs experiments/gantry/bench/display_timer_test.mjs
+```
+
+### Earlier material comparisons
 
 Chrome 159.0.8154.112 used ANGLE over Vulkan SwiftShader on a shared
 Ryzen 7 3800X host. Blood 0.0.25 built release Wasm. For the original

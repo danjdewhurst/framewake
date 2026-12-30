@@ -126,7 +126,8 @@ The default 2D build must continue to work without this experiment.
 - [x] Test [high dynamic range colour and tone mapping](../experiments/material3d/README.md#change-exposure-without-replaying)
   against bright and dark reference patches. The offline viewer falls
   back to ordinary output when float render targets are unavailable.
-- [ ] Measure GPU time when the device supports timer queries. Reject
+- [x] [Measure draw time](../experiments/material3d/README.md#read-the-timer-report)
+  when the device supports timer queries. Reject
   disjoint or unavailable samples. Record browser and driver, sample count,
   CPU submission time and GPU time separately. Leave physical GPU results
   unknown when only a software renderer is available.

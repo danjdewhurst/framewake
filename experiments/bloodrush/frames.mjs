@@ -90,7 +90,12 @@ window.captureFrames = async (assets, measure) => {
             submit.push(sent-begin)
             check()
         }
-        await next()
+        // Yield to the driver after the final draw. Limit the number of
+        // polls even if the driver never returns the outstanding queries.
+        for (let i=0; i<8 && timer.pending; i++) {
+            await new Promise(resolve=>setTimeout(resolve,4))
+            timer.poll()
+        }
         gpu = timer.finish()
         // PNG encoding and full readback are outside the measured loop.
         for (const t of stills) {
@@ -119,7 +124,8 @@ window.captureFrames = async (assets, measure) => {
     }
     const materials = typeof createRushRenderer === "function"
         ? checkFinish(arena, canvas, assets, gl) : null
-    return {device,states,cameras,frames,submit,wait,gpu,captures,materials}
+    const queries = {available:timer.available, issued:timer.issued}
+    return {device,states,cameras,frames,submit,wait,gpu,queries,captures,materials}
 }
 
 // Probe the production shaders with one channel at a time. Render the same
