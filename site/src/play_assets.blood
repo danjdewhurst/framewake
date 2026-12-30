@@ -2,7 +2,8 @@ namespace sitegen
 
 // The preview advances separately from the stable engine. These are the
 // only release files that can supply executable HTML to the site.
-priv const PREVIEW: str = "bloodrush-v0.1.0"
+priv const PREVIEW: str = "bloodrush-v0.2.0"
+priv const SAMPLE_RUN: str = "foundry-retry.fwru"
 
 priv struct Sources {
     dir: str,
@@ -11,7 +12,7 @@ priv struct Sources {
 }
 
 priv fn release_files(preview: bool) -> Vec<str> {
-    if preview { return ["bloodrush.html", "NOTICES.txt"] }
+    if preview { return ["bloodrush.html", "NOTICES.txt", SAMPLE_RUN] }
     [game.file.clone() for game in games() if !game.preview]
 }
 

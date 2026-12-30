@@ -10,15 +10,17 @@ Open `/play/` and choose a game. Each page loads a sandboxed copy of the
 released HTML. Help explains the controls and links to the source,
 licence or notices and offline download. Fill window keeps the same
 game running. Choose Exit above the game to return. Press P first if
-Blood Rush has locked the mouse. Use F11 to enter or leave
-fullscreen in desktop Chrome. Crossing also has a fullscreen button.
+Blood Rush has locked the mouse. In Blood Rush, download the sample from
+Help and select **Open run** on the title screen to compare both attempts.
+Use F11 to enter or leave fullscreen in desktop Chrome. Crossing also
+has a fullscreen button.
 
 Only the listed games can run scripts. The gallery, surrounding pages
-and guides stay script-free. The builder checks every game and the
-preview notices against GitHub’s SHA-256 digest and the corresponding
-release’s verified `SHA256SUMS`. It checks the staged game bytes again
-before publication. File digests in URLs keep old and new versions
-separate. To update Blood Rush, review the new preview, change
+and guides stay script-free. The builder checks each game, the
+preview notices and the sample recording against GitHub’s SHA-256
+digests and the release’s verified `SHA256SUMS`. It checks the staged
+game bytes again before publication. File digests in URLs keep old and
+new versions separate. To update Blood Rush, review the new preview, change
 `PREVIEW` and run the checks below.
 
 For tags with a dedicated [documentation index](../docs/README.md), that
@@ -70,7 +72,9 @@ The optional browser test needs Python 3, Playwright and Chrome. It
 uses the built site in `dist/` with the network disabled. No server is
 needed. It opens all nine games at desktop and phone sizes, checks
 navigation, exercises each game on desktop and retries Blood Rush
-with touch input.
+with touch input. It reads the sample link from the local build, opens
+the recording in the sandboxed player and checks that saving it
+preserves every byte.
 
 ```sh
 python3 -EB play_test.py

@@ -6,9 +6,12 @@ comes back from another angle. The clock runs for five minutes.
 
 ## Play offline
 
-Download `bloodrush.html` from the [0.1.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.1.0)
-and open it in Chrome. The release includes notices, checksums and a
-ten-second clip of a retry.
+Download `bloodrush.html` and `foundry-retry.fwru` from the
+[0.2.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.2.0).
+Open the HTML in Chrome. Choose **Open run** and select the
+`.fwru` file. At tick 409 the retry has
+50 HP and 100 points. Choose **Watch original** to see the first
+attempt end with zero HP, then **Back** to return to the retry.
 
 ### Build from source
 
@@ -43,7 +46,7 @@ the page or closing it clears both runs from memory.
 
 ### Save and reopen a run
 
-In the source build, pause or finish a run. Choose **Run files** and
+Pause or finish a run. Choose **Run files** and
 **Save run**. The browser downloads a `.fwru` file with the original
 and any retry. Play a tick first to include the latest tuning changes.
 
@@ -101,8 +104,7 @@ one active drone and a flat floor. It has no score history across runs.
 
 ### Recording bytes for hosts
 
-The source build exposes `rush_save` and `rush_load` to a host. The
-browser controls in the 0.1.0 download keep the run in memory only.
+The player uses `rush_save` and `rush_load` to save and reopen runs.
 Use `rush_max_bytes()` for the output capacity. Saving writes both live
 histories, even when watching an earlier frame. It returns the byte count
 or zero if the buffer is too small. A failed load leaves the current game,

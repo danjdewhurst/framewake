@@ -95,6 +95,47 @@ def rush(frame, touch):
     check("context", "Take 02 / tick 409 / 100 pts")
 
 
+def reopen_sample(frame, touch):
+    page = frame.page
+
+    def activate(control):
+        control.scroll_into_view_if_needed()
+        expect(control).to_be_in_viewport(ratio=0.98)
+        if touch:
+            control.tap()
+        else:
+            control.click()
+
+    activate(page.locator(".bar a[href='#controls']"))
+    link = page.get_by_role("link", name="Download a sample run")
+    link.scroll_into_view_if_needed()
+    expect(link).to_be_in_viewport()
+    name = "foundry-retry.fwru"
+    expect(link).to_have_attribute("download", name)
+    # Chrome's download manager bypasses offline routing. Fetch the link through
+    # the same local route as the page, then use the real sandboxed file picker.
+    original = bytes(link.evaluate("""async link => {
+        const response = await fetch(link.href)
+        if (!response.ok) throw Error(response.status)
+        return Array.from(new Uint8Array(await response.arrayBuffer()))
+    }"""))
+    activate(page.locator("a[href='#game']:visible"))
+    expect(page).to_have_url(ORIGIN + "/play/blood-rush/#game")
+    with page.expect_file_chooser() as picker:
+        activate(frame.locator("#openRun"))
+    picker.value.set_files({"name": name,
+                            "mimeType": "application/octet-stream", "buffer": original})
+    expect(frame.locator("#context")).to_have_text("Take 02 / tick 409 / 100 pts")
+    activate(frame.locator("#watch"))
+    frame.evaluate("advance(69)")
+    expect(frame.locator("#boundary")).to_have_text("Tick 409 / 409 · 0 HP")
+    activate(frame.locator("#back"))
+    activate(frame.locator("#recordings"))
+    with page.expect_download() as saved:
+        activate(frame.locator("#saveRun"))
+    assert saved.value.path().read_bytes() == original
+
+
 def open_player(page, slug, touch):
     page.locator(f'.games a[href="/play/{slug}/"]').click()
     loaded(page)
@@ -174,6 +215,7 @@ def test_browser(browser, touch):
     frame.evaluate("window.persist = 42")
     leave_wide(frame, touch)
     expect(page).to_have_url(ORIGIN + "/play/blood-rush/#game")
+    reopen_sample(frame, touch)
     assert not errors, errors
     context.close()
 
