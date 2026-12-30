@@ -13,14 +13,8 @@ queue=()
 if [[ -x "$HOME/.local/bin/aiq" ]]; then queue=("$HOME/.local/bin/aiq" run --); fi
 work=$(mktemp -d "$(dirname "$out")/.preview.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-for package in ../../engine ../../draw ../assets3d preview; do
-    mkdir "$work/${package##*/}"
-    cp "$package/"*.blood "$work/${package##*/}/"
-done
-# The staged asset package inherits the workspace pin.
-sed -i '/^    toolchain: "0.0.25"$/d' "$work/assets3d/package.blood"
-echo 'Workspace { toolchain: "0.0.25", members: ["engine", "draw", "assets3d", "preview"] }' > "$work/workspace.blood"
-cd "$work/preview"
+bash stage_preview.sh "$work/source"
+cd "$work/source/preview"
 blood_cmd() { timeout 210 "${queue[@]}" blood "$@"; }
 if ((check)); then
     blood_cmd check

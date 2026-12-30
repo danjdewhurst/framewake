@@ -721,14 +721,15 @@ as a prerelease. Leave GitHub's latest release on the stable 2D tag.
 
 ## Native GLB converter
 
-Build a [standalone converter](glb.md) for Linux x86-64. This contains the
-same Blood importer as `framewake assets glb`, with a small set of models
-and their reference hashes. The recipient needs glibc 2.34 or later.
+Build the [converter and previewer](glb.md) for Linux x86-64. The kit has
+the same Blood importer as `framewake assets glb`, the Blood PNG previewer
+and four models with reference hashes. The recipient needs glibc 2.34 or later.
 The kit runs offline without Python, Blender or a Blood installation.
 
 Use a clean checkout with the Linux build tools and [locked tar
-package](#build-the-offline-downloads). This build skips Node and
-`wasm-ld`. Use a new directory under an existing parent. The independent
+package](#build-the-offline-downloads). Add GNU sed to stage the preview
+workspace. Use a temporary filesystem that supports hard links. This build
+skips Node and `wasm-ld`. Choose a new output directory. The independent
 tests need Python 3.11+, diff, grep and a temporary filesystem that
 supports hard links and symbolic links.
 
@@ -739,14 +740,17 @@ python3 -B release/verify_glb.py target/glb-kit
 bash release/test_glb.sh
 ```
 
-The builder checks the stripped executable's architecture, libraries and
-glibc requirements. It compares every input and generated pack with
+The builder checks the architecture, libraries and glibc requirements of
+both stripped tools. It renders the lighthouse before publication and
+compares every input and generated pack with
 [the fixture manifest](../experiments/assets3d/fixtures/SHA256SUMS).
 Verify only trusted local builds at the same commit. The verifier checks
 the manifest, members, file modes, notices, guide and models. It runs
-the extracted tool with an empty PATH and compares pack bytes and JSON
-fields against the independent Python converter. The test rebuilds under
-a different umask and checks changed files with renewed checksums.
+both tools with an empty PATH. It checks the pack bytes and JSON fields
+against the independent Python converter, and the decoded PNG pixels
+against four reference renders. It also checks refused inputs and occupied
+output names. The test rebuilds under a different umask and checks changed
+files with renewed checksums.
 
 Tag the tested revision under `glb-vX.Y.Z`. Publish
 `framewake-glb-experimental-linux-x86_64.tar.gz` and `SHA256SUMS` as a

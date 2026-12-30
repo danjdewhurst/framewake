@@ -2,9 +2,12 @@ namespace releasepack
 
 const GLB: str = "framewake-glb-experimental-linux-x86_64"
 
-priv fn glb_tool() needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+priv fn glb_tools() needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     run_build("../experiments/assets3d/importer", "blood",
         ["build", "glb.main", "--release", "-o", "../../../target/$GLB/glb"])?
+    run_build("../experiments/assets3d", "bash", ["stage_preview.sh", "../../target/preview-work"])?
+    run_build("preview-work/preview", "blood",
+        ["build", "preview.main", "--release", "-o", "../../$GLB/asset-preview"])?
 }
 
 priv fn glb_fixtures() needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
@@ -21,6 +24,11 @@ priv fn glb_fixtures() needs { std.sys.Fs, std.sys.Process } fails { Problem, st
     for stem in ["beacon", "original", "visual", "trial"] {
         let data = capture(GLB, "./glb", ["pack", "fixtures/$stem.glb"])?
         sums.push("${std.enc.hex_32(std.crypto.sha256(data))}  $stem.pack\n")
+        if stem == "beacon" {
+            // Exercise both stripped programs. Keep generated files outside the archive.
+            write_new(std.path.OsPath.from_str("beacon.pack"), data)?
+            let _ = capture(GLB, "./asset-preview", ["preview", "../beacon.pack", "../beacon.png"])?
+        }
     }
     if sums != text_file("$source/SHA256SUMS")? {
         fail Problem { message: "GLB source or pack differs from the fixture manifest." }

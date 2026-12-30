@@ -21,9 +21,9 @@ priv fn terminal_kit(command: str, args: [std.bytes.Bytes])
     let gantry = command == "--gantry"
     let directory = if gantry { GANTRY } else { GLB }
     let guide_path = if gantry { "../release/gantry.md" } else { "../release/glb.md" }
-    let executables: Vec<str> = if gantry { ["yardcli", "deckcli"] } else { ["glb"] }
+    let executables: Vec<str> = if gantry { ["yardcli", "deckcli"] } else { ["glb", "asset-preview"] }
     std.sys.Fs.create_dir_mode(directory, 0o755)?
-    if gantry { gantry_tools()? } else { glb_tool()? }
+    if gantry { gantry_tools()? } else { glb_tools()? }
     let archive: Vec<str> = [directory.clone(), fields[1].clone()]
     for name in executables {
         check_binary("$directory/$name")?

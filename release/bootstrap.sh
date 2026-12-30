@@ -11,7 +11,7 @@ case $profile in
     2d) source_flags=(--2d) ;;
     full) ;;
     gantry) terminal=1; extra=(sha256sum) ;;
-    glb) terminal=1 ;;
+    glb) terminal=1; extra=(sed) ;;
     *) exit 2 ;;
 esac
 unset CDPATH BLOOD_CPU

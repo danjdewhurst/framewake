@@ -1,5 +1,6 @@
 """Compare native previews with the independent Python loader and Blood view.so."""
 import ctypes
+import hashlib
 import os
 from pathlib import Path
 import struct
@@ -14,7 +15,16 @@ if not __debug__:
     sys.exit("preview checks require Python assertions")
 
 
-def check_png(path, pixels):
+# SHA-256 of host.render(view.so, live) after loading each reference pack.
+# The collision change in trial does not change the visual edit.
+RGBA_SHA256 = {
+    "beacon": "62cf2024d72a14d4e169b50f03e7ff4af7f88ba37902f74c9e28ecafabf1e3f2",
+    "original": "9f6c1ca5f960a6a8452d87dbe0c01a63fe894f32e9869123767c6c71522389e9",
+    "visual": "d18ae202dece5712f54e1f22c59782bef07030e196b4abb45d31227802136dbc",
+    "trial": "d18ae202dece5712f54e1f22c59782bef07030e196b4abb45d31227802136dbc",
+}
+
+def png_pixels(path):
     # Check unfiltered RGBA8 scanlines, independent of compression and IDAT splits.
     data = path.read_bytes()
     assert data.startswith(b"\x89PNG\r\n\x1a\n"), path
@@ -35,9 +45,15 @@ def check_png(path, pixels):
             compressed.extend(payload)
         at = end + 4
     decoder = zlib.decompressobj()
-    rows = decoder.decompress(compressed, len(pixels) + 449)
+    rows = decoder.decompress(compressed, host.PIXELS * 4 + 449)
     assert decoder.eof and not decoder.unused_data, path
-    assert rows == b"".join(b"\0" + pixels[i:i+2560] for i in range(0, len(pixels), 2560)), path
+    stride = 1 + 640 * 4
+    assert len(rows) == stride * 448 and not any(rows[::stride]), path
+    return b"".join(rows[i+1:i+stride] for i in range(0, len(rows), stride))
+
+
+def check_png(path, pixels):
+    assert png_pixels(path) == pixels, path
 
 
 def run(exe, *args, reject=False):
@@ -78,6 +94,20 @@ def existing_paths(exe, work, source):
         assert not (work/"new").exists() and not list(work.glob(".preview-*"))
 
 
+def check_kit(root, work):
+    # Run without a compiler, a shared library or an executable search path.
+    exe = root/"asset-preview"
+    for name, digest in RGBA_SHA256.items():
+        source, target = root/(name + ".pack"), work/(name + ".png")
+        data = source.read_bytes()
+        run(exe, "preview", source, target)
+        assert hashlib.sha256(png_pixels(target)).hexdigest() == digest, target
+        assert source.read_bytes() == data, source
+    original = root/"original.pack"
+    bad_inputs(exe, work, original.read_bytes())
+    existing_paths(exe, work, original)
+
+
 def check(out, work):
     exe, lib = out/"preview", host.load(out)
     expected = {}
@@ -88,6 +118,7 @@ def check(out, work):
         live = (ctypes.c_int32 * host.WORDS)()
         host.replace(lib, live, host.pack(source))
         expected[stem] = host.render(lib, live)
+        assert hashlib.sha256(expected[stem]).hexdigest() == RGBA_SHA256[stem], stem
         run(exe, "preview", source, target)
         check_png(target, expected[stem])
         assert source.read_bytes() == data
@@ -171,4 +202,7 @@ def check(out, work):
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        check(Path(sys.argv[1]), Path(temp))
+        if len(sys.argv) == 3 and sys.argv[1] == "--kit":
+            check_kit(Path(sys.argv[2]), Path(temp))
+        else:
+            check(Path(sys.argv[1]), Path(temp))
