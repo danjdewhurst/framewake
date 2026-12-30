@@ -67,3 +67,14 @@ test "a partial pack changes only the reported rows and never resends topology" 
         }
     }
 }
+
+test "an untouched flat row keeps the exact same normal bits across a column crossing" {
+    let .Some(n) = Net.new(5) else { assert false }
+    let data = Vec.filled(POINTS*PACKED,0u32)
+    let indices = Vec.filled(ELEMENTS,0u32)
+    for x in [1.4f64,1.6] {
+        let .Some(all) = n.generate(camera3d.vec(x,2.0,0.0),false) else { assert false }
+        assert n.pack(all,mut data,mut indices)
+        assert data[PACKED+3] == 0 && data[PACKED+5] == 0
+    }
+}

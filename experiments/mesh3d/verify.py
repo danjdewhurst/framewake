@@ -50,6 +50,46 @@ def linux(build, out):
     return renderer, [json.loads(line) for line in run.stdout.splitlines()], images
 
 
+def missing_indices(browser, url):
+    """Keep the first candidate index array untouched. Reference data must not hide the error."""
+    page = browser.new_page(offline=True)
+    page.add_init_script("""
+        const instantiate = WebAssembly.instantiate.bind(WebAssembly)
+        WebAssembly.instantiate = async bytes => {
+            const {instance:{exports:api}} = await instantiate(bytes)
+            function mesh_frame(...args) {
+                const indices = new Uint32Array(api.memory.buffer,args[6],args[7])
+                const before = indices.slice()
+                const count = api.mesh_frame(...args)
+                const span = new Uint32Array(api.memory.buffer,args[8],3)
+                if (args[1] && span[2]) indices.set(before)
+                return count
+            }
+            return {instance:{exports:{...api,mesh_frame}}}
+        }
+        const live = new Set()
+        window.liveCount = () => live.size
+        const gl = WebGL2RenderingContext.prototype
+        for (const kind of ["Program","VertexArray","Buffer","Shader"]) {
+            const create = gl["create"+kind], destroy = gl["delete"+kind]
+            gl["create"+kind] = function(...args) {
+                const obj = create.apply(this,args)
+                live.add(obj)
+                return obj
+            }
+            gl["delete"+kind] = function(obj) {
+                destroy.call(this,obj)
+                live.delete(obj)
+            }
+        }
+    """)
+    page.goto(url)
+    reason = page.evaluate("window.proof.then(() => 'accepted', e => e.message)")
+    check(reason == "packed indices at 260", ("missed initial index copy", reason))
+    check(page.evaluate("liveCount()") == 0, "GL resources left after failure")
+    page.close()
+
+
 def web(build, out):
     with sync_playwright() as driver:
         browser = driver.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True,
@@ -72,6 +112,7 @@ def web(build, out):
             page.screenshot(path=out / f"page-{width}.png", full_page=True)
         check(requests == [url] and not errors, (requests, errors))
         renderer = f"Chrome {browser.version} {result['renderer']}"
+        missing_indices(browser, url)
         browser.close()
     images = {k: base64.b64decode(v, validate=True) for k, v in result["images"].items()}
     return renderer, result["samples"], images

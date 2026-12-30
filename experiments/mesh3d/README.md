@@ -65,8 +65,11 @@ reopening. Both hosts delete and check the GL objects.
 
 The [grid](net.blood) has 48 × 48 cells, 2,401 vertices and 13,824 u32
 indices. The shader reads UVs, a floating-point pressure and a 32-bit
-integer stripe attribute. Separate GPU buffers prevent a full rebuild
-from repairing the incremental image. The first frame uploads everything.
+integer stripe attribute. Separate CPU staging arrays and GPU buffers
+keep the full rebuild from repairing a missing update. Both hosts compare all
+13 packed words per vertex and the complete index list after each pair.
+A browser control skips the first candidate index copy. It must fail
+at boundary 260 and release the GL objects. The first frame uploads everything.
 Later patches submit 19 or 20 complete rows and zero indices. Bounds
 still scan the complete set of positions.
 
@@ -85,6 +88,10 @@ boundaries have no cross-device pixel comparison.
 | --- | --- |
 | ![Courier leaving the freight lift](reference/gantry-linux.png) | ![Pilot above the deformed grid](reference/skyhook-web.png) |
 
+Compare the [same Skyhook boundary without the grid](reference/skyhook-before.png).
+The [comparison page](reference/comparison.png) shows both games with the
+measurements from the same browser run.
+
 ## Measured costs
 
 Blood 0.0.25 release on a shared Ubuntu 26.04 x86-64 VM reporting a
@@ -99,14 +106,14 @@ vertex and index data, excluding uniforms.
 
 | Device | Game and path | Build, ms | Frame, ms | Scene bytes | Grid bytes |
 | --- | --- | ---: | ---: | ---: | ---: |
-| Linux | Gantry writer | 0.112 | 6.539 | 583,440 | 0 |
-| Linux | Gantry mesh | 0.350 | 7.088 | 583,440 | 0 |
-| Linux | Skyhook rebuild | 0.227 | 6.097 | 173,040 | 180,148 |
-| Linux | Skyhook patch | 0.181 | 6.023 | 173,040 | 50,960 |
-| Chrome | Gantry writer | 0.200 | 33.800 | 583,440 | 0 |
-| Chrome | Gantry mesh | 0.550 | 34.450 | 583,440 | 0 |
-| Chrome | Skyhook rebuild | 0.400 | 18.800 | 173,040 | 180,148 |
-| Chrome | Skyhook patch | 0.300 | 17.150 | 173,040 | 50,960 |
+| Linux | Gantry writer | 0.143 | 8.098 | 583,440 | 0 |
+| Linux | Gantry mesh | 0.415 | 8.978 | 583,440 | 0 |
+| Linux | Skyhook rebuild | 0.256 | 6.878 | 173,040 | 180,148 |
+| Linux | Skyhook patch | 0.188 | 6.496 | 173,040 | 50,960 |
+| Chrome | Gantry writer | 0.200 | 31.100 | 583,440 | 0 |
+| Chrome | Gantry mesh | 0.500 | 32.950 | 583,440 | 0 |
+| Chrome | Skyhook rebuild | 0.400 | 15.150 | 173,040 | 180,148 |
+| Chrome | Skyhook patch | 0.300 | 15.400 | 173,040 | 50,960 |
 
 The warm frames had zero Blood heap allocations, heap bytes and buffer
 copies on the calling thread. A deliberate allocation and clone first
@@ -116,8 +123,8 @@ validates the stream, copies it into the slot and copies it back to the host
 buffer. That extra work raised the measured build time on both devices.
 
 The grid patch saved 129,188 upload bytes at the median. Timing varied
-between runs. In an earlier Chrome run the patch took 14.700 ms through
-readback and the full rebuild took 14.250 ms. These software runs on a
+between runs. The patch reduced the Blood build time on both hosts.
+Chrome took 0.25 ms longer through readback for the patch in this run. These software runs on a
 shared VM cannot establish a general frame time improvement or a physical
 GPU budget. All 56 frame pairs matched on each host. At the
 selected boundaries the mean absolute Linux-to-Chrome RGB errors were

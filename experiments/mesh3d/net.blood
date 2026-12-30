@@ -40,7 +40,9 @@ priv fn displaced(shape: geometry3d.Grid, i: u64, pilot: camera3d.Vec3) -> Optio
     let depth = 0.75/std.num.max(1.0,pilot.y-0.3)
     let slope = -4.0*depth*d/(RADIUS*RADIUS)
     v.position = camera3d.vec(x,1.10-depth*d*d,z)
-    v.normal = camera3d.vec(dx*slope,1.0,dz*slope)
+    // Keep a flat normal at +0 outside the disc. Multiplying zero by
+    // dx or dz would change its sign bit as the pilot passes a column.
+    if d > 0.0 { v.normal = camera3d.vec(dx*slope,1.0,dz*slope) }
     v.colour = geometry3d.rgb(0x40f5ec)
     v.custom_f32 = d.to_f32()
     v.custom_u32 = 0x81000000 | ((i/SIDE+i%SIDE)/6%2).to_u32()

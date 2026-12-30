@@ -13,6 +13,9 @@ Issue a fresh nonzero `u64` owner number for every slot. Never reuse an
 owner number, even after dropping the slot. A slot reserves 52 bytes per
 vertex and four per index. Choose a positive vertex capacity and keep the
 total below 2 GiB and within available memory. Reserve before the frame loop.
+Do not clone a slot to make an independent mesh. A clone accepts the
+same handles and can have the same revision after different edits.
+Publish the vertices and indices in a slot with a fresh owner instead.
 
 ```blood
 pub fn square(mut mesh: geometry3d.Mesh) -> Option<geometry3d.MeshHandle> {

@@ -20,9 +20,13 @@ uint8_t glIsProgram(U);
 uint8_t glIsVertexArray(U);
 
 typedef struct { U vao, vbo, ebo; } Net;
-static float frame[WORDS], previous[WORDS];
+typedef struct {
+    float frame[WORDS];
+    uint32_t data[POINTS*RECORD], indices[INDICES], span[3];
+} Upload;
+// Keep both the staging arrays and the actual device buffers independent.
+static Upload staged[2];
 static int boundary = -1;
-static uint32_t data[POINTS*RECORD], indices[INDICES];
 static uint8_t image[2][WIDTH*HEIGHT*4];
 static U program;
 static int vp, eye;
@@ -48,9 +52,9 @@ static void start(Net *n) {
     require(n->vao && n->vbo && n->ebo,"net buffers");
     glBindVertexArray(n->vao);
     glBindBuffer(ARRAY,n->vbo);
-    glBufferData(ARRAY,sizeof data,NULL,STREAM_DRAW);
+    glBufferData(ARRAY,sizeof staged[0].data,NULL,STREAM_DRAW);
     glBindBuffer(ELEMENTS,n->ebo);
-    glBufferData(ELEMENTS,sizeof indices,NULL,STREAM_DRAW);
+    glBufferData(ELEMENTS,sizeof staged[0].indices,NULL,STREAM_DRAW);
     const int sizes[]={3,3,3,1,2};
     uintptr_t offset=0;
     for (U i=0;i<5;i++) {
@@ -63,16 +67,17 @@ static void start(Net *n) {
     require(!glGetError(),"net setup");
 }
 
-static U draw(const Net *n, const U span[3]) {
+static U draw(const Net *n, const Upload *src) {
+    const uint32_t *span=src->span;
     require(span[0]<=POINTS && span[1]<=POINTS-span[0] && span[2]<=INDICES,"span");
     glUseProgram(program);
-    glUniformMatrix4fv(vp,1,0,frame);
-    glUniform4fv(eye,1,frame+16);
+    glUniformMatrix4fv(vp,1,0,src->frame);
+    glUniform4fv(eye,1,src->frame+16);
     glBindVertexArray(n->vao);
     glBindBuffer(ARRAY,n->vbo);
     U first=span[0]*RECORD, size=span[1]*RECORD*4;
-    if (size) glBufferSubData(ARRAY,first*4,size,data+first);
-    if (span[2]) glBufferSubData(ELEMENTS,0,span[2]*4,indices);
+    if (size) glBufferSubData(ARRAY,first*4,size,src->data+first);
+    if (span[2]) glBufferSubData(ELEMENTS,0,span[2]*4,src->indices);
     glDrawElements(TRIANGLES,INDICES,UNSIGNED_INT,NULL);
     return size+span[2]*4;
 }
@@ -92,30 +97,32 @@ static void probe(uint64_t id, int game, const Net net[2]) {
         require(mesh_select(id,game,tick,obs,4) && obs[0]==tick,"selection");
         for (int pass=0;pass<2;pass++) {
             int mode=(i+pass)%2;
-            uint32_t span[3];
+            Upload *src=&staged[mode];
+            uint32_t *span=src->span;
             uint64_t before[3], after[3];
             require(mesh_stats(before,3),"counters");
             uint64_t begin=now();
-            count=mesh_frame(id,mode,frame,WORDS,data,POINTS*RECORD,indices,INDICES,span,3);
+            count=mesh_frame(id,mode,src->frame,WORDS,src->data,POINTS*RECORD,src->indices,INDICES,span,3);
             uint64_t built=now();
             glClear(COLOR|DEPTH);
-            require(scene_draw(&scene,frame,WORDS,count),"game draw");
-            U grid=game?draw(&net[mode],span):0;
+            require(scene_draw(&scene,src->frame,WORDS,count),"game draw");
+            U grid=game?draw(&net[mode],src):0;
             glReadPixels(0,0,WIDTH,HEIGHT,RGBA,UNSIGNED_BYTE,image[mode]);
             uint64_t end=now();
             require(mesh_stats(after,3) && !glGetError(),"readback");
             size_t bytes=(32+10*(size_t)count)*sizeof(float);
-            if (!pass) {
-                first=count;
-                memcpy(previous,frame,bytes);
-            } else {
-                require(first==count && !memcmp(previous,frame,bytes),"game stream");
-            }
+            if (!pass) first=count;
+            else require(first==count && !memcmp(staged[0].frame,staged[1].frame,bytes),"game stream");
             printf("[%d,%d,%d,%d,%d,%d,%d,%u,%u,%u,%d,%u,%"PRIu64",%"PRIu64
                    ",%"PRIu64",%"PRIu64",%"PRIu64"]\n",
                    game,tick,mode,obs[1],obs[2],obs[3],count,span[0],span[1],span[2],count*40,grid,
                    built-begin,end-begin,after[0]-before[0],after[1]-before[1],after[2]-before[2]);
         }
+        if (game) {
+            require(!memcmp(staged[0].indices,staged[1].indices,sizeof staged[0].indices),"packed indices");
+            require(!memcmp(staged[0].data,staged[1].data,sizeof staged[0].data),"packed attributes");
+        }
+        const float *frame=staged[1].frame;
         require(mesh_verify(id,frame,32+10*(size_t)count),"rejected edit or mesh comparison");
         require(!memcmp(image[0],image[1],sizeof image[0]),"reference image");
         if (i==12) {
