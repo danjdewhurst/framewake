@@ -1,0 +1,98 @@
+namespace scenes
+
+priv struct Blob { bytes: Vec<u8> }
+
+impl Resource for Blob {
+    fn valid(b: Self, key: inspection.Asset) -> bool { b.bytes.len() == 1 && b.bytes[0].to_u64() == key.id }
+}
+
+priv fn blob(n: u8) -> Blob { Blob { bytes: [n] } }
+priv fn asset(id: u64) -> inspection.Asset { inspection.Asset { project: 7, id, revision: 2 } }
+priv fn ask(kind: Kind, tick: u64, id: u64) -> Request { Request { tick, kind, scene: asset(id) } }
+
+priv fn opened(owner: u64) -> Option<Runtime<Blob>> {
+    let r = Runtime.new<Blob>(7, owner)?
+    let first = r.load(.None, ask(.Open, 0, 1), [])?
+    if !r.complete(first, asset(1), blob(1)) || !r.activate(first, 0, { => true }) { return .None }
+    .Some(move r)
+}
+
+test "only a complete replacement and an accepted observation can retire the active level" {
+    let .Some(r) = opened(9) else { assert false; return }
+    let .Some(a) = r.active() else { assert false; return }
+    assert !r.cancel(a) && !r.complete(a, asset(1), blob(1))
+    let request = ask(.Travel, 18, 2)
+    let .Some(b) = r.load(.Some(a), request, [asset(3)]) else { assert false; return }
+    assert r.request(b) == .Some(request) && !r.unload(a) && !r.unload(b)
+    assert r.load(.Some(a), request, []) is .None
+    assert !r.complete(b, asset(3), blob(2))
+    assert !r.complete(b, inspection.Asset { revision: 3, ..asset(3) }, blob(3))
+    assert !r.complete(b, asset(4), blob(4))
+    assert r.complete(b, asset(3), blob(3)) && !r.complete(b, asset(3), blob(3))
+    let writes = 0u64
+    assert r.get(b, asset(3)) is .None && !r.ready(b)
+    assert !r.activate(b, 18, { => writes += 1; true })
+    assert r.complete(b, asset(2), blob(2)) && r.ready(b)
+    assert !r.activate(b, 17, { => writes += 1; true })
+    assert !r.activate(b, 19, { => writes += 1; true })
+    assert writes == 0 && !r.activate(b, 18, { => writes += 1; false })
+    assert writes == 1 && r.active() == .Some(a) && r.pending() == .Some(b)
+    assert r.get(a, asset(1)) is .Some(old) && old.bytes == [1u8]
+    assert r.activate(b, 18, { => writes += 1; true }) && writes == 2
+    assert r.active() == .Some(b) && r.pending() is .None
+    assert r.get(b, asset(3)) is .Some(new) && new.bytes == [3u8]
+    assert r.get(a, asset(1)) is .None && !r.ready(a) && !r.unload(a)
+    assert !r.activate(b, 18, { => false })
+    assert r.load(.Some(a), ask(.Travel, 20, 1), []) is .None
+    assert r.load(.Some(b), ask(.Travel, 18, 1), []) is .None
+    assert r.load(.Some(b), ask(.Restart, 19, 1), []) is .None
+    assert r.load(.Some(b), ask(.Travel, 19, 2), []) is .None
+    let .Some(c) = r.load(.Some(b), ask(.Restart, 19, 2), []) else { assert false; return }
+    assert r.complete(c, asset(2), blob(2)) && r.activate(c, 19, { => true })
+    assert r.get(b, asset(2)) is .None && r.get(c, asset(2)) is .Some
+    assert r.unload(c) && !r.unload(c) && r.active() is .None
+    assert !r.ready(c) && r.request(c) is .None
+}
+
+test "cancel, restore and slot reuse invalidate every outstanding callback" {
+    let .Some(r) = opened(9) else { assert false; return }
+    let .Some(other) = opened(10) else { assert false; return }
+    let .Some(foreign) = other.active() else { assert false; return }
+    let .Some(current) = r.active() else { assert false; return }
+    assert !r.ready(foreign) && r.get(foreign, asset(1)) is .None
+    let request = ask(.Travel, 2, 2)
+    let .Some(old) = r.load(.Some(current), request, [asset(3)]) else { assert false; return }
+    assert r.complete(old, asset(2), blob(2)) && r.cancel(old)
+    let .Some(next) = r.load(.Some(current), request, [asset(3)]) else { assert false; return }
+    assert old != next && !r.cancel(old) && !r.complete(old, asset(3), blob(3))
+    assert r.complete(next, asset(3), blob(3)) && !r.ready(next)
+    assert !r.activate(old, 2, { => true }) && r.active() == .Some(current)
+    assert r.restore(move other)
+    assert r.active() != .Some(current) && r.active() != .Some(foreign)
+    assert r.get(current, asset(1)) is .None && r.pending() is .None
+    assert !r.complete(next, asset(2), blob(2)) && !r.cancel(next)
+    let .Some(id) = r.active() else { assert false; return }
+    assert r.get(id, asset(1)) is .Some && r.unload(id)
+    let .Some(again) = r.load(.None, ask(.Open, 0, 1), []) else { assert false; return }
+    assert !r.complete(id, asset(1), blob(1)) && again != id
+}
+
+test "malformed manifests, full bundles and exhausted generations fail closed" {
+    assert Runtime.new<Blob>(0, 1) is .None && Runtime.new<Blob>(1, 0) is .None
+    let .Some(r) = Runtime.new<Blob>(7, 1) else { assert false; return }
+    let open = ask(.Open, 0, 1)
+    assert r.load(.None, ask(.Travel, 0, 1), []) is .None
+    assert r.load(.None, ask(.Open, 0, 0), []) is .None
+    assert r.load(.None, open, [asset(1)]) is .None
+    assert r.load(.None, open, [asset(2), inspection.Asset { revision: 9, ..asset(2) }]) is .None
+    assert r.load(.None, open, [inspection.Asset { revision: 0, ..asset(2) }]) is .None
+    assert r.load(.None, open, [inspection.Asset { project: 8, ..asset(2) }]) is .None
+    let keys: Vec<inspection.Asset> = []
+    for i in 2u64..=65 { keys.push(asset(i)) }
+    assert r.load(.None, open, keys) is .None && r.pending() is .None
+    r.generation = std.u64.MAX-1
+    let .Some(id) = r.load(.None, open, keys[..63]) else { assert false; return }
+    for i in 1u64..=64 { assert r.complete(id, asset(i), blob(i.to_u8())) }
+    assert r.ready(id) && r.cancel(id)
+    assert r.load(.None, open, []) is .None && r.pending() is .None
+}
