@@ -27,7 +27,7 @@ enum { SDL_VIDEO=32, OPENGL=2, RESIZABLE=32, MINIMIZED=64, HIGHDPI=8192, CENTERE
        MOUSEDOWN, MOUSEUP, WHEEL };
 enum { A=4, C=6, D, KEY_E=8, F=9, G, H, I=12, J, K, L, M, P=19, KEY_Q=20, R=21, S, W=26,
        KEY_1=30, KEY_2, KEY_3, KEY_4, ENTER=40, ESC, BACKSPACE, TAB, SPACE, LBRACKET=47, RBRACKET,
-       F5=62, F6, F9=66, F10,
+       F5=62, F6, F8=65, F9, F10,
        HOME=74, END=77, RIGHT=79, LEFT, DOWN, UP, KP_ENTER=88, LSHIFT=225, RSHIFT=229 };
 int SDL_Init(U);
 void SDL_StartTextInput(void);
@@ -36,6 +36,8 @@ const char *SDL_GetError(void);
 int SDL_GL_SetAttribute(int,int);
 void *SDL_CreateWindow(const char *,int,int,int,int,U);
 void *SDL_GL_CreateContext(void *);
+void *SDL_GL_GetCurrentContext(void);
+int SDL_GL_MakeCurrent(void *,void *);
 void SDL_GL_GetDrawableSize(void *,int *,int *);
 int SDL_GL_SetSwapInterval(int);
 void SDL_GL_SwapWindow(void *);
@@ -174,7 +176,6 @@ void glDeleteQueries(int,const U *);
 enum { GL_VENDOR=0x1f00, VERSION=0x1f02, GL_SAMPLES=0x80a9, QUERY_RESULT_AVAILABLE=0x8867, WINDOW_CLOSE=14 };
 const char *SDL_GetCurrentVideoDriver(void);
 int SDL_GL_GetSwapInterval(void);
-void *SDL_GL_GetCurrentContext(void);
 void SDL_ClearError(void);
 void glGetQueryObjectiv(U,U,int *);
 #endif

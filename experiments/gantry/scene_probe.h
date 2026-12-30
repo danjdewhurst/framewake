@@ -52,6 +52,7 @@ static int deck_probe(const char *prefix) {
     CHECK(v[27] && v[0]==32 && v[28]==50 && v[24]==1286 && v[60]==3);
     CHECK(yard_trial_deck(yard,shift,5) && !memcmp(shift,expected,sizeof shift));
     CHECK(press(F) && v[0]==50 && !v[34] && v[15]==2 && v[55]==2 && capture(prefix,"deck-trial"));
+    CHECK(recovery_probe());
     CHECK(press(M) && !form.mask && press(RBRACKET) && update() && update() && update());
     CHECK(v[26]==4 && press(J) && v[0]==37 && press(KEY_Q) && building==MOVING_JUMP);
     CHECK(update() && update() && update() && !building && v[26]==4);

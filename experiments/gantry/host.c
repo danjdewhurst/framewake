@@ -19,7 +19,8 @@ enum { SEEK=1, APPEND, NEW_RUN, DEMO, EDIT, DISCARD, CONTROL, KEEP, PAUSE, TOGGL
 enum { LIMIT=36000, MAX_FILE=68800, BUILD_BUDGET=480 };
 static uint64_t yard;
 static int32_t v[64], tiles[207];
-static void *window;
+static void *window, *context;
+static int swap_interval, rebuild;
 static int width,height;
 static SceneGL scene;
 static float camera[4], frame[655392];
@@ -46,7 +47,6 @@ static void reset_camera(void) {
 }
 
 static int setup(void) {
-    reset_camera();
     return scene_start(&scene,yard_vert,yard_frag) && create_hud();
 }
 
@@ -90,6 +90,47 @@ static int draw(int count) {
     return hud(width,height,v,playing,live,inspect,notice,job,completed,can_hold,
                held_trial?hold:NULL,jump_targets(),moved_trial?moved:NULL,
                can_move,&form,shifted?shift:NULL,pair.active?&pair:NULL);
+}
+
+// Contexts are unshared. Deleting one releases all of its GL resources.
+// Never delete old object names in a replacement: their numbers may match.
+// Return 1 for a replacement, 0 for rollback, -1 if neither is current.
+static int recreate(int count) {
+    void *candidate=SDL_GL_CreateContext(window);
+    if (candidate) {
+        SceneGL previous=scene;
+        U program=overlay, vao=hud_vao, buffer=hud_vbo;
+        int uniform=screen;
+        scene=(SceneGL){0};
+        overlay=hud_vao=hud_vbo=0;
+        if (supported() && setup() && draw(count)) {
+            SDL_GL_SetSwapInterval(swap_interval);
+            SDL_GL_DeleteContext(context);
+            context=candidate;
+            return 1;
+        }
+        scene=previous;
+        overlay=program;
+        hud_vao=vao;
+        hud_vbo=buffer;
+        screen=uniform;
+        SDL_GL_DeleteContext(candidate);
+    }
+    if (SDL_GL_MakeCurrent(window,context)) {
+        fprintf(stderr,"Cannot rebind previous Gantry context: %s\n",SDL_GetError());
+        return -1;
+    }
+    return 0;
+}
+
+static int paint(int count) {
+    int requested=rebuild;
+    rebuild=0;
+    if (!requested && SDL_GL_GetCurrentContext()==context && draw(count)) return 1;
+    int status=recreate(count);
+    if (status!=0) return status>0;
+    fprintf(stderr,"Gantry could not replace its OpenGL context. Trying the previous one.\n");
+    return SDL_GL_GetCurrentContext()==context && draw(count);
 }
 
 static void tell(const char *message) {
@@ -428,6 +469,10 @@ static int quit;
 static int dispatch(Event e) {
     int down=e.type==KEYDOWN;
     if (e.type==QUIT) quit=1;
+    if (down && e.key.scan==F8) {
+        if (!e.key.repeat) rebuild=1;
+        return 1;
+    }
     if (e.type==WINDOW && e.window.event==FOCUS_LOST) {
         memset(held,0,sizeof held);
         drag=0;
@@ -454,17 +499,26 @@ static int dispatch(Event e) {
     return 1;
 }
 
+// Recovery must consume the deferred event before later releases or focus changes.
+static Event deferred;
+static int next_event(Event *e) {
+    if (!deferred.type) return SDL_PollEvent(e);
+    *e=deferred;
+    deferred.type=0;
+    return 1;
+}
+
 static int pump(void) {
-    static Event e;
-    static int pending;
+    Event e;
     int budget=8;
     for (int i=0;i<256;i++) {
-        if (!pending && !SDL_PollEvent(&e)) return advance(SDL_GetTicks64(),&budget);
+        if (!next_event(&e)) return advance(SDL_GetTicks64(),&budget);
         uint64_t now=SDL_GetTicks64();
         U age=(U)now-e.key.time;
         if (!advance(age<now-last?now-age:last,&budget)) return 0;
-        pending=debt>=1000;
-        if (pending) return 1;
+        // Losing focus during graphics recovery can pause with a backlog.
+        // Leave that debt for resume without blocking the resume event.
+        if (playing && debt>=1000) { deferred=e; return 1; }
         if (!dispatch(e)) return 0;
         if (quit) return 1;
     }
@@ -477,13 +531,42 @@ static int update(void) {
     return replacement(building,yard_pump(yard,BUILD_BUDGET));
 }
 
+// With no working renderer, stop charging elapsed time. Keep the pending
+// simulation input and fractional debt intact. Ignore blind edits and wait
+// for a deliberate retry instead of allocating a new context every frame.
+static int wait_for_graphics(void) {
+    uint64_t blocked=SDL_GetTicks64();
+    fprintf(stderr,"Gantry graphics unavailable. F8 retries, Esc exits.\n");
+    memset(held,0,sizeof held);
+    drag=0;
+    for (;;) {
+        Event e;
+        if (!next_event(&e)) { SDL_Delay(15); continue; }
+        int down=e.type==KEYDOWN && !e.key.repeat;
+        if (e.type==WINDOW && e.window.event==FOCUS_LOST && !pause_player()) return 0;
+        if (e.type==QUIT || (down && e.key.scan==ESC)) { quit=1; return 1; }
+        if (down && e.key.scan==F8 && drawable()) {
+            int count=prepare();
+            if (!scene_fits(sizeof frame/sizeof *frame,count)) return 0;
+            rebuild=1;
+            if (paint(count)) {
+                last+=SDL_GetTicks64()-blocked;
+                return 1;
+            }
+        }
+    }
+}
+
 static int run(void) {
     last=SDL_GetTicks64();
     while (!quit) {
         if (!update()) return 0;
+        if (quit) break;
         if (drawable()) {
-            if (!draw(prepare())) return 0;
-            SDL_GL_SwapWindow(window);
+            int count=prepare();
+            if (!scene_fits(sizeof frame/sizeof *frame,count)) return 0;
+            if (!paint(count) && !wait_for_graphics()) return 0;
+            if (!quit) SDL_GL_SwapWindow(window);
         }
         SDL_Delay(playing?1:15);
     }
@@ -644,6 +727,110 @@ static int jump_probe(const char *prefix) {
     return 1;
 }
 
+typedef struct {
+    int32_t info[64], layout[207];
+    uint64_t transport[4];
+    int lengths[2];
+    uint8_t tape[2][MAX_FILE];
+    float camera[4];
+} RecoveryState;
+
+static int recovery_state(RecoveryState *s) {
+    memset(s,0,sizeof *s);
+    CHECK(yard_view(yard,s->info,64,s->layout,207) && s->info[27]);
+    CHECK(!yard_due(yard,0,0,s->transport,4));
+    CHECK(s->transport[0]==(U)playing && s->transport[1]==(U)live &&
+          s->transport[2]==(U)jumps && s->transport[3]==debt);
+    for (int i=0;i<2;i++) {
+        s->lengths[i]=yard_save(yard,i,s->tape[i],MAX_FILE);
+        CHECK(s->lengths[i]>0 && s->lengths[i]<=MAX_FILE);
+    }
+    memcpy(s->camera,camera,sizeof camera);
+    return 1;
+}
+
+static int retry_graphics(void) {
+    Event retry={.key={.type=KEYDOWN,.scan=F8}};
+    // A failed retry must terminate the test, never wait for a user.
+    Event stop={.type=QUIT}, e;
+    CHECK(SDL_PushEvent(&retry)==1 && SDL_PushEvent(&stop)==1);
+    CHECK(wait_for_graphics() && !quit);
+    CHECK(SDL_PollEvent(&e) && e.type==QUIT);
+    // Finish the SDL poll batch before the next synthetic event.
+    for (int i=0;i<256 && SDL_PollEvent(&e);i++) {}
+    return 1;
+}
+
+static int recovery_focus(void) {
+    Event focus={.window={.type=WINDOW,.event=FOCUS_LOST}};
+    for (int i=0;i<2;i++) {
+        CHECK(press(R) && playing && live && schedule(400,0)==0 && debt==24000);
+        Event keydown={.key={.type=KEYDOWN,.scan=i?P:W}};
+        Event release=keydown;
+        release.type=KEYUP;
+        last=SDL_GetTicks64();
+        CHECK(SDL_PushEvent(&keydown)==1 && pump() && deferred.type==KEYDOWN && v[0]==8);
+        uint64_t backlog=debt;
+        CHECK(SDL_PushEvent(&release)==1 && SDL_PushEvent(&focus)==1 && retry_graphics());
+        CHECK(!deferred.type && !playing && live && v[0]==8 && debt==backlog);
+        Event resume={.key={.type=KEYDOWN,.scan=P}};
+        CHECK(SDL_PushEvent(&resume)==1 && pump() && playing && v[0]==16 && !held[W]);
+        CHECK(send((Event){.key={.type=KEYUP,.scan=P}}));
+    }
+    CHECK(pause_player());
+    Event stop={.type=QUIT};
+    rebuild=1;
+    CHECK(SDL_PushEvent(&stop)==1 && run() && quit && rebuild);
+    quit=rebuild=0;
+    Event e;
+    for (int i=0;i<256 && SDL_PollEvent(&e);i++) {}
+    return 1;
+}
+
+static int check_recovery(uint8_t *pixels, size_t size) {
+    RecoveryState before, after;
+    int count=prepare();
+    CHECK(draw(count) && recovery_state(&before));
+    glReadPixels(0,0,width,height,RGBA,UNSIGNED_BYTE,pixels);
+    CHECK(!glGetError());
+    for (int pass=0;pass<4;pass++) {
+        uintptr_t old=(uintptr_t)context;
+        if (!pass) {
+            // Reject after creating both shader programs and all buffers.
+            CHECK(!recreate(0) && (uintptr_t)context==old && SDL_GL_GetCurrentContext()==context);
+            CHECK(draw(prepare()));
+        } else {
+            if (pass==1) CHECK(press(F8) && rebuild && paint(prepare()));
+            if (pass==2) {
+                CHECK(!SDL_GL_MakeCurrent(NULL,NULL) && !SDL_GL_GetCurrentContext());
+                CHECK(paint(prepare()));
+            }
+            if (pass==3) CHECK(retry_graphics());
+            CHECK((uintptr_t)context!=old && SDL_GL_GetCurrentContext()==context);
+        }
+        CHECK(recovery_state(&after) && !memcmp(&before,&after,sizeof before));
+        CHECK(size==(size_t)width*height*4);
+        glReadPixels(0,0,width,height,RGBA,UNSIGNED_BYTE,pixels+size);
+        CHECK(!glGetError() && !memcmp(pixels,pixels+size,size));
+    }
+    printf("Matched both recordings, transport, view, tiles and RGBA at %d after context recovery\n",
+           before.info[0]);
+    return 1;
+}
+
+static int recovery_probe(void) {
+    CHECK(drawable() && width<=1280 && height<=720);
+    size_t size=(size_t)width*height*4;
+    uint8_t *pixels=malloc(size*2);
+    CHECK(pixels);
+    uint64_t expiry=expires;
+    expires=UINT64_MAX;
+    int ok=check_recovery(pixels,size);
+    expires=expiry;
+    free(pixels);
+    return ok;
+}
+
 static int trial_clock(void) {
     for (int manual=0;manual<=1;manual++) {
         int budget=8, start=manual?0:3;
@@ -652,6 +839,8 @@ static int trial_clock(void) {
         if (manual) {
             CHECK(press(C) && playing && live && v[61] && !debt && !jumps);
             CHECK(step() && !v[31] && press(SPACE) && press(SPACE) && jumps==2);
+            CHECK(recovery_probe());
+            CHECK(step() && v[31]==16 && jumps==1);
         } else {
             CHECK(press(RBRACKET) && v[27] && !live && !jumps && !debt);
             CHECK(press(HOME) && press(RBRACKET) && v[26]==5 && !v[0]);
@@ -697,6 +886,9 @@ static int probe(const char *prefix) {
     CHECK(advance(310,&budget) && v[0]==55 && debt==600 && press(P));
     CHECK(advance(1200,&budget) && debt==600 && press(P) && advance(1207,&budget));
     CHECK(v[0]==56 && debt==20 && press(P) && v[10] && capture(prefix,"trial"));
+    CHECK(send((Event){.wheel={.type=WHEEL,.y=-1}}) && camera[2]==8);
+    CHECK(recovery_probe());
+    CHECK(send((Event){.wheel={.type=WHEEL,.y=1}}) && camera[2]==7.5f);
     CHECK(change(SEEK,120) && v[1]==1 && tiles[15*9]==16 && capture(prefix,"collected"));
     Layout retina=layout(1920,1200);
     CHECK(hud_unit(586,960,1920,retina.scale)==mark(retina,643,1286));
@@ -729,7 +921,7 @@ static int probe(const char *prefix) {
     CHECK(step() && v[31]==16 && step() && !v[31]);
     CHECK(press(SPACE) && step() && press(P) && live && !jump_targets());
     CHECK(press(KEY_Q) && !v[27] && live && !playing);
-    CHECK(trial_clock());
+    CHECK(trial_clock() && recovery_focus());
     CHECK(press(G) && !playing);
     CHECK(press(RBRACKET) && replay_rates() && press(K));
     CHECK(press(LBRACKET) && v[24]==91 && press(BACKSPACE) && v[2]==3);
@@ -924,7 +1116,6 @@ int main(int argc, char **argv) {
                        "       gantry --test-pair [PREFIX] --open PATH --compare PATH [--save PATH] [--save-source PATH] [--reject PATH]\n");
         return 2;
     }
-    void *context=NULL;
     int ok=0;
     yard=yard_new();
     if (!yard) goto end;
@@ -943,7 +1134,9 @@ int main(int argc, char **argv) {
         fprintf(stderr,"Requires OpenGL 3.3+ core, normalized RGB8+ and 24+ depth bits.\n");
         goto end;
     }
-    SDL_GL_SetSwapInterval(interactive || displaying);
+    swap_interval=interactive || displaying;
+    SDL_GL_SetSwapInterval(swap_interval);
+    reset_camera();
     if (setup() && (interactive || drawable())) {
         if (test) ok=probe(prefix) && file_test(save_path,open_path);
         else if (scene_test) ok=scene_probe(prefix);
@@ -954,6 +1147,7 @@ int main(int argc, char **argv) {
 #endif
         else if (!open_path || replacement(STARTUP,load(open_path))) ok=run();
     }
+    if (SDL_GL_GetCurrentContext()!=context) goto end;
     scene_end(&scene);
     glDeleteBuffers(1,&hud_vbo);
     glDeleteVertexArrays(1,&hud_vao);
