@@ -171,6 +171,46 @@ and a generator that refuses experimental commands without writing files.
 The normal build and verification instructions below still apply to the
 full profile.
 
+## Check one release candidate
+
+Use a clean checkout at the build commit. Keep complete copies of the
+[published 0.38.0 downloads](https://github.com/danjdewhurst/framewake/releases/tag/v0.38.0)
+and the trusted candidate in separate directories. Include both checksum
+lists. These checks execute the programs in both archives. Use only builds
+you trust and keep both directories unchanged throughout the run.
+
+In addition to the [build tools](#build-the-offline-downloads), use SDL2,
+Python 3.11 or newer with Playwright, Chrome and Node.js 24. Use a temporary
+filesystem that allows execution and hard links. Keep `TMPDIR` short.
+Chrome puts a Unix socket under it and can fail with `Socket path too long`
+on Linux. For example, set `TMPDIR=$(mktemp -d "$HOME/.cache/fw.XXXXXXXX")`
+and export it before testing. Run the command for your profile.
+Save the terminal output outside the source tree.
+
+```sh
+bash release/test_candidate.sh ../0.38.0 target/downloads
+# For a build that omits the experiments, use this instead.
+bash release/test_candidate.sh --2d ../0.38.0 target/downloads-2d
+```
+
+The [runner](test_candidate.sh) records the revision, profile, tool
+versions and archive and manifest hashes. It [verifies the package](#verify-the-package)
+first, including the revision in the Linux guide and the sources in each
+generated project. This connects the checkout used to test public APIs to
+the generator in these downloads.
+
+It then compares the [public API](#inspect-the-2d-public-api) and
+[command line](#compare-the-2d-command-line), upgrades the
+[edited projects](#upgrade-an-edited-2d-game), opens
+[historical files](#reopen-historical-game-files) in Linux programs,
+WebAssembly and offline Chrome, and checks
+[replay](#compare-every-firefly-tick) from the same source. It checks the
+downloads and checkout again before reporting success.
+
+A pass leaves the native workspace matrix, second reproducible build,
+physical device checks and public download verification as separate steps.
+See the [stability checklist](../docs/stability.md).
+
 ## Reproduce the Mote recording
 
 The builder uses the packaged generator to create a disposable minimal
