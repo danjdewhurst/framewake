@@ -248,6 +248,13 @@ mkdir -p target
 blood run retry.blood -- --save target/trial.json assist.blood.example
 ```
 
+Compare several trusted rules without saving a trial. The launcher
+reports a failed rule and continues with the next.
+
+```sh
+blood run retry.blood -- game/rule.blood assist.blood.example
+```
+
 See `RETRY.md` for other recordings and the Python comparison tool.
 
 **Find the collision offline.** Tick 143 takes the flight from boundary
