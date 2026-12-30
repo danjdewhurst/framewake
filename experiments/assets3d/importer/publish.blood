@@ -65,6 +65,7 @@ priv fn receipt(input: Stamp, output: Stamp) -> Vec<u8> {
 priv fn preserve(target: str, backup: str, old: [u8]) -> bool needs { std.sys.Fs } fails { Problem } {
     if optional_file(backup, MAX_PACK)? is .Some(existing) {
         if existing.view_of() != old { fail Problem { message: "different bytes at rollback path $backup" } }
+        if !destination(target, backup) { fail Problem { message: "rollback path must be independent of the active pack" } }
         return false
     }
     if !publish(target, backup, old) {

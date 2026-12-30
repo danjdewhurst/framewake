@@ -485,6 +485,9 @@ def reimport(run, folder):
     run("reimport", source, target, reject=True)
     backup.unlink()
     if os.name == "posix":
+        os.link(target, backup)
+        run("reimport", source, target, reject=True)
+        backup.unlink()
         backup.symlink_to(target)
         run("reimport", source, target, reject=True)
         backup.unlink()
@@ -502,6 +505,15 @@ def reimport(run, folder):
 
         # A failed backup write must leave the directory unchanged.
         run("reimport", source, target, reject=True, preexec_fn=limit_output)
+        # Allow the backup and receipt, then fail the larger active write.
+        def limit_replacement():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (len(first), len(first)))
+
+        source.write_bytes((FIXTURES / "beacon.glb").read_bytes())
+        assert len(convert(*chunks(source.read_bytes()))) > len(first)
+        run("reimport", source, target, reject=True, preexec_fn=limit_replacement)
+        source.write_bytes(visual)
     alias = folder / "previous.pack"
     if os.name == "posix":
         os.link(target, alias)

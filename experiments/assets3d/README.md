@@ -108,7 +108,8 @@ Keep the backups you need and remove others explicitly. A backup
 preserves the exact prior bytes, even if an outside edit damaged them.
 The importer checks the old header and length. The viewer validates the
 entire pack. Invalid GLB data, occupied backup names with different bytes
-and failed publication leave the active pack intact. As with `build`, a
+and failed publication leave the active pack intact. Do not hard-link the
+active pack to its backup. Reimport rejects that alias. As with `build`, a
 report write can fail after a successful rename.
 
 ## Preview with Blood
