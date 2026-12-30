@@ -1,4 +1,5 @@
 // Reuse one Wasm session and the web player's timeline across deliveries.
+import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {join} from "node:path"
 import {createCourse} from "../engine.mjs"
@@ -15,10 +16,17 @@ try {
         const hz = rates[i % rates.length]
         playback.reset()
         playback.clock.start(0, false)
-        for (let frame = 1; frame <= 24 * hz && playback.clock.running; frame++) {
+        // The host rounds frame stamps to microseconds before scheduling.
+        const endUs = Math.ceil(1286 * 1_000_000 / 60)
+        for (let frame = 1; ; frame++) {
             // Leave a half-second backlog and require the clock to recover.
             if (frame > hz && frame <= hz * 1.5) continue
-            playback.clock.advance(frame * 1000 / hz)
+            const stamp = frame * 1000 / hz
+            playback.clock.advance(stamp)
+            if (frame === 2 * hz) assert.equal(course.info[0], 120, "Unpaid tick debt at two seconds")
+            const due = Math.round(stamp * 1000) >= endUs
+            assert.equal(playback.clock.running, !due, "Incorrect delivery time at " + hz + " Hz")
+            if (due) break
         }
         playback.finish()
     }
