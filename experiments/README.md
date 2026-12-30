@@ -1,5 +1,8 @@
 # 3D experiments
 
+[Studio 3D](studio3d/README.md) lets you edit a Relay level, compare two
+runs side by side and export a playable offline HTML file.
+
 In [Relay](relay/README.md), restore power to a tidal station. Rewind a
 missed jump, take control or replay the same inputs with more grace.
 

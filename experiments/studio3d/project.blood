@@ -1,0 +1,148 @@
+namespace relay
+
+// FWS1 stores an authored level followed by the optional FWA1 deck and
+// the exact controls. No pointers, live handles or renderer state survive.
+priv const HEADER: u64 = 14
+priv const MAGIC: i32 = 0x31535746
+
+priv fn controlled(v: i32, low: i32, high: i32) -> bool { v >= low && v <= high }
+
+priv fn cm(x: i32, y: i32, z: i32) -> controller3d.V3 {
+    controller3d.V3 { x: x*360, y: y*360, z: z*360 }
+}
+
+priv fn design(data: [i32]) -> bool {
+    if data.len() != HEADER || data[0] != MAGIC || data[1] != 1 { return false }
+    // Spawn on the first island. Give the player room for the full box.
+    controlled(data[2],0,8) && controlled(data[3],-375,375) &&
+        controlled(data[4],-575,275) && controlled(data[5],-300,300) &&
+        controlled(data[6],-300,300) && controlled(data[7],-500,500) &&
+        controlled(data[8],-100,100) && controlled(data[9],-2500,-1400) &&
+        controlled(data[10],-500,500)
+}
+
+priv fn launch(settings: [i32], pack: [i32], initial: controller3d.Bounds) -> Option<controller3d.Bounds> {
+    let shift = cm(settings[7],settings[8],settings[9])
+    let bounds = initial
+    if pack.len() == 0 {
+        // Centre of the original launch island lies at Z = -18 m.
+        bounds = initial.shift(cm(0,0,1800))?
+    } else {
+        if assets3d.validate(pack) != 0 { return .None }
+        bounds = controller3d.Bounds {
+            lo: controller3d.V3 { x: pack[3], y: pack[4], z: pack[5] }
+            hi: controller3d.V3 { x: pack[6], y: pack[7], z: pack[8] }
+        }
+    }
+    let b = bounds.shift(shift)?
+    // Stay clear of the swept bridge and the far bank. Keep both
+    // the imported support and its two-metre pressure plate in the room.
+    if b.lo.z < -25*M || b.hi.z > -14*M || b.lo.x < -10*M || b.hi.x > 10*M ||
+       b.hi.y < -M || b.hi.y > M || b.hi.z-b.lo.z < 2*M ||
+       b.lo.x > (settings[10]-100)*360 || b.hi.x < (settings[10]+100)*360 { return .None }
+    .Some(b)
+}
+
+fn authored(settings: [i32], pack: [i32]) -> Option<Player> {
+    if !design(settings) { return .None }
+    let source = Game.new(1)?
+    let actor = source.stage.actor()
+    actor.bounds = actor.bounds.shift(cm(settings[3],0,settings[4]))?
+    let stage = stage3d.Stage.new(2, actor, controller3d.Filter {})?
+    let pad = launch(settings,pack,source.bounds(3)?)?
+    for id in 1u32..9 {
+        let item = source.stage.body(source.stage.find(id)?)?
+        match id {
+            2 => item.bounds = item.bounds.shift(cm(settings[6],0,0))?,
+            3 => item.bounds = pad,
+            6 => item.bounds = item.bounds.shift(cm(settings[5]+200,0,0))?,
+            7 => {
+                let centre = (pad.lo.z+pad.hi.z)/2
+                item.bounds = item.bounds.shift(controller3d.V3 {
+                    x: (settings[10]-200)*360, y: pad.hi.y, z: centre+18*M
+                })?
+            },
+            _ => {}
+        }
+        let _ = stage.place(item)?
+    }
+    let game = Game { stage: move stage }
+    let scratch = Game.new(3)?
+    let n = LIMIT/framewake.REPLAY_INTERVAL+1
+    let marks: Vec<Mark> = Vec.with_capacity(n)
+    for _ in 0u64..n {
+        marks.push(Mark { stage: game.stage.checkpoint(), signal: game.signal })
+    }
+    let history = framewake.Replay.new<i32, Mark>(LIMIT,move marks)?
+    .Some(Player { game: move game, scratch: move scratch, history: move history,
+        grace: settings[2].to_u32(), run: 3, queued: Vec.filled(LIMIT,0) })
+}
+
+// A saved project must reach its declared end. A new trial can fail
+// earlier. Its unavailable suffix is never exposed as an observation.
+@export("studio_open")
+pub fn studio_open(data: [i32], trial_mode: bool) -> u64 {
+    if data.len() < HEADER || !design(data[..HEADER]) ||
+       !controlled(data[11],0,assets3d.MAX_WORDS.to_i32()) ||
+       !controlled(data[12],0,LIMIT.to_i32()) || !controlled(data[13],0,data[12]) { return 0 }
+    let start = HEADER+data[11].to_u64()
+    if start+data[12].to_u64() != data.len() { return 0 }
+    let .Some(p) = authored(data[..HEADER],data[HEADER..start]) else { return 0 }
+    for mask in data[start..] {
+        if mask < 0 || mask > 31 { return 0 }
+        if p.game.signal.status != .Active {
+            if !trial_mode { return 0 }
+        } else if !p.advance(mask) { return 0 }
+    }
+    let at = std.num.min(data[13].to_u64(),p.end())
+    if !p.seek(at) { return 0 }
+    std.hot.box_new(move p)
+}
+
+@export("studio_controls")
+pub fn studio_controls(id: u64, mut out: [i32]) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id, move p)
+    if out.len() != p.end() { return false }
+    for i in 0u64..p.end() { out[i] = p.history.inputs()[i] }
+    true
+}
+
+fn Player.reset_probe(mut p: Player) -> bool {
+    let .Some(w) = p.history.seek(0) else { return false }
+    if p.run == std.u64.MAX { return false }
+    p.run += 1
+    if !w.saved.stage.restore(mut p.scratch.stage,p.run) { return false }
+    p.scratch.signal = w.saved.signal
+    true
+}
+
+// Compare from the two authored spawns, including boundary zero.
+// Neither the current selections nor either recording is consumed.
+@export("studio_compare")
+pub fn studio_compare(a: u64, b: u64, mut out: [i32]) -> bool {
+    if a == b || out.len() != 5 { return false }
+    let .Some(left) = std.hot.try_box_take<Player>(a) else { return false }
+    defer std.hot.box_put(a,move left)
+    let .Some(right) = std.hot.try_box_take<Player>(b) else { return false }
+    defer std.hot.box_put(b,move right)
+    if !left.reset_probe() || !right.reset_probe() { return false }
+    let end = std.num.min(left.end(),right.end())
+    let first = [-1i32; 5]
+    first[0] = end.to_i32()
+    for t in 0u64..(end+1) {
+        let x = left.scratch.stage.actor()
+        let y = right.scratch.stage.actor()
+        if first[1] < 0 && x != y { first[1] = t.to_i32() }
+        if first[2] < 0 && x.bounds.lo != y.bounds.lo { first[2] = t.to_i32() }
+        if first[3] < 0 && left.scratch.signal.floor != right.scratch.signal.floor { first[3] = t.to_i32() }
+        if first[4] < 0 && left.scratch.signal.jump != right.scratch.signal.jump { first[4] = t.to_i32() }
+        if t < end {
+            let mask = left.history.inputs()[t]
+            if mask != right.history.inputs()[t] || !left.scratch.step(mask,left.grace) ||
+               !right.scratch.step(mask,right.grace) { return false }
+        }
+    }
+    for i in 0u64..5 { out[i] = first[i] }
+    true
+}

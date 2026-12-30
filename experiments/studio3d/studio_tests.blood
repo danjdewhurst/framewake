@@ -1,0 +1,67 @@
+namespace relay
+
+priv fn template() -> [i32;14] {
+    [MAGIC,1,3,0,0,-200,0,0,0,-1800,200,0,0,0]
+}
+
+test "studio project matches the original game and compares from spawn" {
+    let id = open(2)
+    assert id != 0
+    defer close(id)
+    let words = [0i32;383]
+    let settings = template()
+    for i in 0u64..HEADER { words[i] = settings[i] }
+    words[12] = 369
+    words[13] = 340
+    assert studio_controls(id,mut words[HEADER..])
+    let a = studio_open(words,false)
+    assert a != 0
+    defer close(a)
+    let delta = [0i32;5]
+    assert studio_compare(id,a,mut delta)
+    assert delta == [369,-1,-1,-1,-1]
+    words[2] = 5
+    let b = studio_open(words,true)
+    assert b != 0
+    defer close(b)
+    assert studio_compare(a,b,mut delta)
+    assert delta[0] == 369 && delta[1] == 335 && delta[2] == 340 && delta[4] == 340
+    let view = [0i32;72]
+    assert read(a,mut view) && view[0] == 340 && view[5] == 0
+    assert read(b,mut view) && view[0] == 340 && view[5] == 1
+    words[3] = 5
+    let c = studio_open(words,true)
+    assert c != 0
+    defer close(c)
+    assert studio_compare(a,c,mut delta) && delta[2] == 0
+    words[3] = 350
+    // A failed trial may end earlier, but a saved project may not
+    // silently truncate controls on open.
+    assert studio_open(words,false) == 0
+    let d = studio_open(words,true)
+    assert d != 0
+    defer close(d)
+    assert studio_compare(a,d,mut delta) && delta[0] < 369
+    words[382] = 55
+    assert studio_open(words,true) == 0
+    assert read(a,mut view) && view[0] == 340 && view[1] == 369
+}
+
+test "reject malformed or overlapping layouts before creating a player" {
+    let data = template()
+    let ok = studio_open(data,false)
+    assert ok != 0
+    defer close(ok)
+    for i in 0u64..HEADER {
+        let candidate = data
+        candidate[i] = 2147483647
+        assert studio_open(candidate,false) == 0
+    }
+    data[9] = -1799
+    assert studio_open(data,false) == 0
+    data[9] = -1800
+    data[10] = 301
+    assert studio_open(data,false) == 0
+    let view = [0i32;72]
+    assert read(ok,mut view) && view[0] == 0
+}
