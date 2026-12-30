@@ -85,6 +85,36 @@ It uses a fixed view of the origin, so a distant mesh can be off screen.
 The pack reader checks the layout and loads a fresh scene before drawing.
 A valid image alone cannot confirm where a character will land.
 
+## Open the parcel viewer offline
+
+Use the same source checkout, Blood 0.0.25 and `wasm-ld` on Linux.
+From `experiments/assets3d`, build a new page in the scratch directory
+above. This command needs no Python, Node.js or network access.
+
+```sh
+bash viewer.sh "$D/deck.html"
+```
+
+Open `deck.html` directly in Chrome. Click or tap **Swap pointer**, or
+focus the button and press Enter. The page contains its renderer and
+both parcel packs. Copy just the HTML file to use it offline. The build
+requires a new output name and a filesystem that supports hard links.
+
+To update the page after the full test below, use the private directory
+that contains `view.wasm`, `original.pack` and `visual.pack`. Reuse the
+compiler cache across builds to reduce setup time.
+
+```sh
+VIEWERPACK_DB="$D/viewerpack-db" bash viewer.sh --bundle "$D/out"
+```
+
+This rebuilds the packer and page. It replaces a writable, regular
+`deck.html`. Use one writer. The old `python3 host.py bundle DIR`
+command now starts this build and requires Blood. The packer checks
+the module header, section lengths and pack headers before publication.
+Chrome validates the instructions and the renderer checks meshes when
+it loads them. Keep the old page separately to undo a change.
+
 ## Make a first deck
 
 1. In a new Blender project, use metric metres. Keep one cube. Give it
@@ -170,8 +200,8 @@ exporter changes before repinning.
 
 [After · Linux framebuffer](after/original.png) · [After · touch, revised mesh](after/mobile.png)
 
-After the full test, open `$D/out/deck.html` directly. It embeds the original
-and revised parcel packs and Wasm. Click, tap or press Enter on **Swap pointer**.
+After the full test, open `$D/out/deck.html` to
+[compare both parcels](#open-the-parcel-viewer-offline).
 To repeat the Linux rendering, run `"$D/out/preview" offline "$D/out"`.
 Use a private working directory with one writer. This updates
 `original.png` first. The tool refuses read-only targets and retains
