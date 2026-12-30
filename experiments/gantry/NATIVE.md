@@ -67,6 +67,29 @@ inputs even when the actor falls at 91.
   Double-click the scene to reset the camera. **Esc** cancels a pending
   scene load or edit. Outside the form and pending work it exits.
 
+## Recover the graphics context
+
+Press **F8** to rebuild the OpenGL context on the current SDL window.
+Gantry also tries this when its context is no longer current or drawing
+fails. It creates fresh scene and HUD resources and draws the current
+frame before retiring the old context. A rejected replacement falls back
+to the previous context when possible. The Blood player, both recordings,
+selected boundary, trial and camera stay in memory.
+
+If neither context works, the host stops advancing the player. It clears
+held keys and dragging, keeps queued jumps and excludes the wait from
+elapsed simulation time. Focus loss still pauses play. The terminal shows
+the recovery controls. Press **F8** to try again or **Esc** to exit.
+Exiting loses unsaved changes.
+
+For an offline Linux check, run
+`SDL_VIDEODRIVER=offscreen LIBGL_ALWAYS_SOFTWARE=1 ./gantry --test`.
+The test compares the full RGBA frame, recorded bytes, selected view,
+tile data, camera and playback clock across a rejected context, a manual
+rebuild, a detached context and a retry. This exercises context changes
+on a working driver. It cannot establish recovery from a physical device
+reset, a blocked driver call, a lost window or a silent swap failure.
+
 ## Recordings
 
 ```sh
