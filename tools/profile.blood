@@ -1,0 +1,102 @@
+namespace wake
+
+// One row per boundary, including spawn. Retain the played mask even
+// when a different input would have produced exactly the same pose.
+@derive(Eq, std.Json)
+priv struct Pose {
+    input: u8
+    x: i32
+    y: i32
+    controller: Courier
+    outcome: str
+}
+
+@derive(std.Json)
+priv struct Profile {
+    version: u32
+    scene: str
+    ticks: u64
+    elapsed_ns: Vec<u64>
+    allocations: Vec<u64>
+    buffer_copies: Vec<u64>
+    trace: Vec<Pose>
+}
+
+priv fn profile(doc: crossing.Document) -> Profile fails { Problem } {
+    let reference = play(doc)?
+    let ticks = reference.ticks()
+    if ticks == 0 { fail Problem { message: "profile needs at least one played tick" } }
+    let .Some(scene) = doc.encode() else { fail Problem { message: "invalid scene" } }
+    let result = Profile {
+        version: 1, scene: move scene, ticks, elapsed_ns: Vec.with_capacity(9), allocations: Vec.with_capacity(9)
+        buffer_copies: Vec.with_capacity(9), trace: Vec.with_capacity(ticks+1)
+    }
+    // Allocate the recorder before timing. Check all samples after each
+    // pass, including both warmups. Do not time JSON or trace comparison.
+    for pass in 0u64..11 {
+        let .Some(run) = crossing.Run.start(doc.course.clone(), doc.rules, doc.inputs.len())
+            else { fail Problem { message: "cannot start replay" } }
+        let allocs = std.perf.heap_allocs()
+        let copies = std.perf.buffer_copies()
+        let start = std.perf.now_ns()
+        for tick in 0u64..ticks {
+            if !run.step(doc.inputs[tick]) { fail Problem { message: "cannot replay tick $tick" } }
+        }
+        let elapsed = std.perf.now_ns()-start
+        let allocated = std.perf.heap_allocs()-allocs
+        let copied = std.perf.buffer_copies()-copies
+        for i in 0u64..=ticks {
+            if run.history()[i] != reference.history()[i] {
+                fail Problem { message: "replay differs at boundary $i" }
+            }
+        }
+        if pass >= 2 {
+            result.elapsed_ns.push(elapsed)
+            result.allocations.push(allocated)
+            result.buffer_copies.push(copied)
+        }
+    }
+    for sample in reference.history() {
+        result.trace.push(Pose {
+            input: sample.buttons.mask(), x: sample.position.x, y: sample.position.y
+            controller: courier(sample.controller), outcome: "${sample.outcome}"
+        })
+    }
+    move result
+}
+
+@derive(Copy, std.Json)
+priv struct Measurement { median_run_ns: u64, max_allocations: u64, max_buffer_copies: u64 }
+
+priv fn measurement(p: Profile) -> Measurement {
+    let times = p.elapsed_ns.clone()
+    times.sort()
+    let allocs = 0u64
+    let copies = 0u64
+    for n in p.allocations { allocs = std.num.max(allocs, n) }
+    for n in p.buffer_copies { copies = std.num.max(copies, n) }
+    Measurement { median_run_ns: times[4], max_allocations: allocs, max_buffer_copies: copies }
+}
+
+@derive(Copy, std.Json)
+priv struct MeasuredPair { compared_through: u64, baseline: Measurement, current: Measurement }
+
+priv fn against(doc: crossing.Document, path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    // 36,001 full pose records plus the canonical scene and nine passes.
+    let .Ok(base) = try std.json.decode<Profile>(read_text(path, 12_000_000)?)
+        else { fail Problem { message: "invalid profile" } }
+    if base.version != 1 || base.ticks > 36_000 || base.trace.len() != base.ticks+1 ||
+       base.elapsed_ns.len() != 9 || base.allocations.len() != 9 || base.buffer_copies.len() != 9 {
+        fail Problem { message: "incomplete or unsupported profile" }
+    }
+    let now = profile(doc)?
+    if base.scene != now.scene || base.ticks != now.ticks {
+        fail Problem { message: "scene or played length differs" }
+    }
+    for i in 0u64..=now.ticks {
+        if base.trace[i] != now.trace[i] { fail Problem { message: "sample differs at boundary $i" } }
+    }
+    std.json.encode(MeasuredPair {
+        compared_through: now.ticks, baseline: measurement(base), current: measurement(now)
+    })
+}

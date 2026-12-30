@@ -204,6 +204,12 @@ dialog { background: var(--panel); border-radius: 13px; padding: 22px; border: 1
 dialog::backdrop { background: #070910aa }
 dialog p { margin-top: 12px; color: var(--soft); font-size: 13px }
 dialog h2 { font-size: 17px }
+#reviewSummary { white-space: pre-line; background: var(--well); border-radius: 7px; padding: 12px; margin: 0 0 16px }
+#reviewDialog label { font-size: 13px }
+#reviewNote { display: block; margin-top: 6px; resize: vertical; width: 100%; background: var(--well); border: 1px solid var(--edge); border-radius: 6px; padding: 8px; font: inherit; color: inherit }
+#reviewNote:focus-visible { outline: 2px solid var(--accent) }
+#reviewDialog div.bar { margin-top: 16px; justify-content: flex-end; flex-wrap: wrap }
+#reviewStatus:empty { margin: 0 }
 #nameForm { display: grid; gap: 12px }
 @media (hover: hover) {
     button:not(:disabled):hover { background-color: #303749; border-color: #485168; color: white }
@@ -381,8 +387,8 @@ dialog h2 { font-size: 17px }
     body:not(.taking) .work { display: contents }
     body:not(.taking) main { row-gap: 10px }
     body:not(.taking) .tools, body:not(.taking) .timeline, body:not(.taking) #panTools { margin-block: 0 }
-    body:not(.taking) .screen { position: sticky; top: 0; z-index: 3; box-shadow: 0 0 0 2px var(--bg) }
-    body:not(.taking) .screen::after {
+    body:not(.taking) .work > .screen { position: sticky; top: 0; z-index: 3; box-shadow: 0 0 0 2px var(--bg) }
+    body:not(.taking) .work > .screen::after {
         content: attr(data-boundary);
         position: absolute;
         top: 6px;
@@ -407,3 +413,43 @@ dialog h2 { font-size: 17px }
 #cuePair canvas { display: block; width: 100%; height: 54px; margin-top: 8px }
 #cuePair p { margin: 5px 0 0; font-size: 12px; line-height: 1.55 }
 #cuePair button { margin-left: auto }
+#clipDialog { width: min(94vw, 838px); max-height: 94dvh; padding: 18px }
+#clipDialog fieldset { min-width: 0; margin: 0; border: 0; padding: 0 }
+.clipGrid { display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 20px }
+.clipMonitor { min-width: 0 }
+.clipRail { height: 38px; display: flex; align-items: end; position: relative; margin-inline: 8px }
+#clipScrub { width: calc(100% + 16px); margin: 0 -8px; accent-color: var(--mint) }
+#clipRange { position: absolute; top: 11px; height: 4px; background: #69dbbd77; border-radius: 2px }
+#clipMarks i { position: absolute; top: 9px; width: 8px; height: 8px; background: var(--accent); border-radius: 1px; transform: translateX(-50%) rotate(45deg) }
+.clipTransport { margin-top: 9px; gap: 5px }
+#clipPlay { min-width: 81px }
+#clipTick, #cameraX { width: 60px; text-align: center }
+#clipEnd, #clipDuration { color: var(--soft); font: 12px var(--mono) }
+.clipEdit { background: var(--well); padding: 13px; border-radius: 8px }
+.clipEdit h3 { font-size: 14px; margin: 0 }
+.clipEdit .bar + .bar { margin-top: 10px }
+.clipEdit .sectionTitle { margin-bottom: 0 }
+.clipEdit .sectionTitle:not(:first-child) { padding-top: 10px; border-top: 1px solid var(--line) }
+.clipEdit select, #clipPan, #clipIn, #clipOut { flex: 1; height: 34px }
+#clipIn, #clipOut { padding-inline: 4px }
+#clipHint, #clipStatus { font-size: 12px; color: var(--soft) }
+.clipFooter { margin-top: 16px; border-top: 1px solid var(--line); padding-top: 14px }
+#clipStatus { flex: 1 }
+@media (max-width: 720px) {
+    #clipDialog { padding: 12px }
+    .clipGrid { grid-template-columns: minmax(0, 1fr); gap: 12px }
+    .clipFooter { flex-wrap: wrap; justify-content: flex-end }
+    #clipStatus { flex-basis: 100% }
+    #clipApply, #clipExport { padding-inline: 8px }
+}
+@media (max-width: 720px) and (orientation: landscape) and (min-width: 550px) {
+    .clipGrid { grid-template-columns: minmax(0, 1fr) 216px; align-items: start }
+    .clipMonitor { position: sticky; top: 0 }
+    .clipEdit { padding: 9px }
+    .clipTransport { gap: 3px }
+    #clipEnd { display: none }
+    .clipTransport .icon { width: 28px }
+}
+@media (max-width: 720px) and (orientation: portrait) {
+    .clipMonitor { position: sticky; top: -12px; background: var(--panel); z-index: 1; padding-block: 4px }
+}

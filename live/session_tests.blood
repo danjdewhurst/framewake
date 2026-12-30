@@ -1,0 +1,111 @@
+namespace live
+
+priv fn fixture(ticks: u64) -> Option<framewake.MovementRecording> {
+    let size = framewake.Vec2 { x: 1, y: 1 }
+    let map = framewake.TileMap.new(1, 2, size, framewake.Vec2 {}, 0)?
+    assert map.set(framewake.Vec2 { y: 1 }, framewake.Tile { solid: true })
+    let rules = framewake.Movement { speed: 1, gravity: 1, jump_speed: 3 }
+    let inputs = Vec.filled(ticks, framewake.Buttons { right: true })
+    if ticks >= 2 { inputs[1].jump = true }
+    framewake.MovementRecording.record(map, framewake.Vec2 {}, size, rules, inputs)
+}
+
+priv fn saved(s: Session) -> Vec<u8> {
+    let .Motion(m) = s.active() else { assert false; return [] }
+    m.serialize()
+}
+
+priv fn jumped(s: Session) -> bool {
+    let .Motion(m) = s.active() else { assert false; return false }
+    m.run().poses()[2].control.jumped
+}
+
+test "discard restores a paused boundary, recording bytes and original future" {
+    let .Some(run) = fixture(3) else { assert false; return }
+    let original = run.serialize()
+    let s = Session.open(move run)
+    assert !s.grace(1) && !s.input(framewake.Buttons {}) && !s.discard()
+    assert !s.rewind(1) && !s.step(std.u64.MAX) && s.boundary() == 0
+    assert s.step(2) && !jumped(s)
+    assert s.rewind(1) && s.branch() && !s.branch()
+    assert s.grace(1) && s.step(1) && jumped(s)
+    let trial = saved(s)
+    let .Some(short) = fixture(1) else { assert false; return }
+    assert !s.replace(.Motion(move short), s.boundary()) && !s.step(2) && !s.rewind(3)
+    assert saved(s) == trial && s.boundary() == 2
+    assert s.rewind(1) && s.input(framewake.Buttons {})
+    assert !jumped(s)
+    assert s.discard() && s.boundary() == 1 && saved(s) == original
+    assert s.step(2) && s.boundary() == 3 && !s.step(1)
+}
+
+test "trial input can extend an empty recording but never overflow its budget" {
+    for ticks in [0u64, 36000] {
+        let .Some(run) = fixture(ticks) else { assert false; return }
+        let s = Session.open(move run)
+        assert s.step(ticks) == (ticks > 0) && s.branch()
+        assert s.input(framewake.Buttons {}) == (ticks == 0)
+        assert s.boundary() == s.active().end()
+        assert s.discard() && s.boundary() == ticks && s.active().end() == ticks
+    }
+}
+
+@derive(std.Json)
+priv struct Response { ok: bool, error: str, trial: bool }
+
+test "the command stream rejects invalid reloads and drains long lines before resuming" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let .Some(run) = fixture(3) else { assert false; return }
+        let s = Session.open(move run)
+        let .Some(replacement) = fixture(2) else { assert false; return }
+        std.sys.Fs.write("/my file", replacement.serialize())?
+        std.sys.Fs.write("/bad", b"FWMR")?
+        std.sys.Stdio.Capture.feed_text("branch\nreload /my file\nreload /bad\nstep 1\n")
+        std.sys.Stdio.Capture.feed_text("input 8\ngrace 4294967296\ncompare\n")
+        for _ in 0..4097 { std.sys.Stdio.Capture.feed_text(" ") }
+        std.sys.Stdio.Capture.feed_text("discard\ninspect\r\nquit\ndiscard\n")
+        serve(mut s)?
+        assert s.branched() && s.boundary() == 1 && s.active().end() == 2
+        assert execute(mut s, "save /copy") == ""
+        assert std.sys.Fs.read("/copy")? == saved(s)
+        assert execute(mut s, "save /copy") == "cannot_create"
+        let lines = std.sys.Stdio.Capture.stdout_text()?.trim().split("\n")
+        let errors = ["", "", "invalid_recording", "", "invalid_input", "invalid_grace",
+                      "", "too_long", "", ""]
+        assert lines.len() == errors.len()
+        for i in 0u64..lines.len() {
+            let response = std.json.decode<Response>(lines[i])?
+            assert response.trial && response.error == errors[i] && response.ok == (errors[i] == "")
+        }
+    }
+}
+
+test "Studio selection accepts only trials that can reach it" {
+    provide { std.sys.MemFs, std.sys.Stdio.Capture } {
+        let .Some(original) = crossing.Document.demo() else { assert false; return }
+        let trial = original.clone()
+        trial.rules.grace = 0
+        let .Some(fall) = trial.encode() else { assert false; return }
+        std.sys.write_text("/fall", fall)?
+        let p = crossing.Project {
+            name: "Harbour", original: move original, trial: move trial, selected_trial: true, boundary: 29
+        }
+        let .Some(data) = p.encode() else { assert false; return }
+        std.sys.write_text("/studio", data)?
+        let .Some(s) = Session.studio("/studio") else { assert false; return }
+        let before = s.inspect()
+        assert s.boundary() == 29 && s.branch() && s.grace(3) && s.step(11)
+        let changed = s.inspect()
+        assert execute(mut s, "save /studio") == "cannot_create"
+        assert execute(mut s, "save /review") == ""
+        let .Some(reopened) = Session.studio("/review") else { assert false; return }
+        assert reopened.inspect() == changed && !reopened.branched()
+        assert execute(mut s, "reload /fall") == "missing_boundary"
+        assert !s.grace(0) && !s.grace(121) && changed == s.inspect()
+        assert s.rewind(11) && s.input(framewake.Buttons { right: true })
+        assert s.boundary() == 30 && s.compare() is .Some(_)
+        assert execute(mut s, "reload /fall") == ""
+        assert s.discard() && s.inspect() == before && s.step(10) && !s.step(1)
+        assert std.sys.Fs.read_text("/studio")? == data
+    }
+}

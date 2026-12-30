@@ -1,0 +1,22 @@
+namespace wake
+
+test "profile compares equal workloads and rejects a hidden intermediate change" {
+    provide { std.sys.MemFs } {
+        let doc = load_demo()?
+        let p = profile(doc)?
+        assert p.ticks == 341 && p.trace.len() == 342 && p.elapsed_ns.len() == 9
+        assert p.trace[30].input == 6 && p.trace[30].controller.jumped
+        std.sys.write_text("/baseline", std.json.encode(p))?
+        assert std.json.decode<MeasuredPair>(against(doc, "/baseline")?)?.compared_through == 341
+        p.trace[28].controller.grace += 1
+        std.sys.write_text("/changed", std.json.encode(p))?
+        assert (try against(doc, "/changed")) is .Err(_)
+        p.allocations.clear()
+        std.sys.write_text("/broken", std.json.encode(p))?
+        assert (try against(doc, "/broken")) is .Err(_)
+        doc.rules.grace += 1
+        assert (try against(doc, "/baseline")) is .Err(_)
+        doc.inputs.clear()
+        assert (try profile(doc)) is .Err(_)
+    }
+}

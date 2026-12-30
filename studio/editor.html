@@ -71,7 +71,9 @@
                 <button id="game"><svg><use href="#padIcon"/></svg>Playable game <small>HTML</small></button>
                 <button id="recording"><svg><use href="#keys"/></svg>Recording <small>JSON</small></button>
                 <button id="picture"><svg><use href="#camera"/></svg>Current frame <small>PNG</small></button>
+                <button id="clip"><svg><use href="#playIcon"/></svg>Edit clip <small>APNG</small></button>
                 <button id="timelineFile"><svg><use href="#branch"/></svg>World timeline <small>FWTL</small></button>
+                <button id="review"><svg><use href="#question"/></svg>Problem report <small>JSON</small></button>
             </div>
         </div>
         <button class="icon flat" id="help" aria-label="Help and shortcuts" title="Help and shortcuts"><svg><use href="#question"/></svg></button>
@@ -223,6 +225,65 @@
     <p>Take control waits at the selected boundary. Move with A/D or jump with Space to start. Press P to start without moving. Keep trial commits the take. Discard restores the previous view. A pause retains pending time. Other edits replay from spawn.</p>
     <p>Open a recording or a project. Save keeps both runs, the active view and the boundary. Export uses the selected run. PNG exports the game view without editing guides. Up to 32 changes can be undone. Reloading the page clears unsaved work.</p>
     <p>Ctrl or Command with Z undoes an edit. Add Shift to redo. Use Ctrl or Command with S to save. Runs stop at 36,000 ticks.</p>
+</dialog>
+<dialog id="clipDialog" aria-labelledby="clipTitle">
+    <div class="bar sectionTitle">
+        <h2 id="clipTitle">Edit clip <span class="pill" id="clipSide"></span></h2>
+        <button class="icon flat" id="clipClose" aria-label="Close without applying"><svg><use href="#cross"/></svg></button>
+    </div>
+    <fieldset id="clipControls">
+        <div class="clipGrid">
+            <div class="clipMonitor">
+                <div class="screen"><canvas id="clipView" width="480" height="270" aria-label="Clip preview"></canvas></div>
+                <div class="clipRail">
+                    <div id="clipRange"></div><div id="clipMarks"></div>
+                    <input id="clipScrub" type="range" min="0" aria-label="Clip boundary">
+                </div>
+                <div class="bar clipTransport">
+                    <button class="icon" id="clipPrev" aria-label="Previous boundary"><svg><use href="#step"/></svg></button>
+                    <button class="accent" id="clipPlay">Play clip</button>
+                    <button class="icon flip" id="clipNext" aria-label="Next boundary"><svg><use href="#step"/></svg></button>
+                    <div class="space"></div>
+                    <input id="clipTick" type="number" min="0" aria-label="Boundary in clip">
+                    <span id="clipEnd"></span>
+                </div>
+            </div>
+            <div class="clipEdit">
+                <div class="bar sectionTitle"><h3>Trim</h3><span id="clipDuration"></span></div>
+                <div class="bar"><button id="clipIn">Set in</button><button id="clipOut">Set out</button></div>
+                <div class="bar sectionTitle"><h3>Camera</h3><button class="small flat" id="clipFollow">Reset to follow</button></div>
+                <div class="bar"><label for="cameraX">X</label><input id="clipPan" type="range" min="0" aria-label="Pan camera"><input id="cameraX" type="number" min="0" max="16384"></div>
+                <div class="bar">
+                    <select id="keyMode" aria-label="Move to key"><option value="pan">Smooth pan</option><option value="cut">Cut</option></select>
+                    <button id="keyAdd">Add key</button>
+                </div>
+                <div class="bar"><select id="clipKeys" aria-label="Go to camera key"></select>
+                    <button class="icon" id="keyRemove" aria-label="Remove current key"><svg><use href="#trash"/></svg></button>
+                </div>
+                <p id="clipHint">Set a key to hold the camera. Add another to pan or cut between them.</p>
+            </div>
+        </div>
+    </fieldset>
+    <div class="bar clipFooter">
+        <span role="status" id="clipStatus"></span>
+        <button id="clipApply">Apply to project</button>
+        <button id="clipExport" class="accent">Export APNG</button>
+    </div>
+</dialog>
+<dialog id="reviewDialog" aria-labelledby="reviewHeading">
+    <form method="dialog" class="bar sectionTitle">
+        <h2 id="reviewHeading">Problem report</h2>
+        <button class="icon flat" aria-label="Close report"><svg><use href="#cross"/></svg></button>
+    </form>
+    <p id="reviewSummary"></p>
+    <label for="reviewNote">What did you expect? (optional)</label>
+    <textarea id="reviewNote" rows="3" maxlength="500"></textarea>
+    <p>Download both recordings and your note as <b>review.json</b>. Share the file with the copied summary. Nothing is uploaded.</p>
+    <div class="bar">
+        <button id="downloadReview"><svg><use href="#export"/></svg>Download</button>
+        <button id="copyReview" class="accent">Copy for agent</button>
+    </div>
+    <p id="reviewStatus" role="status"></p>
 </dialog>
 <dialog id="nameDialog">
     <form id="nameForm">

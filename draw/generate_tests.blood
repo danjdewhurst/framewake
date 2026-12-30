@@ -1,0 +1,40 @@
+namespace draw
+
+test "sheet generation isolates frame drawing, clipping and per-frame randomness" {
+    let s = Sheet { width: 6, height: 4, frame_width: 3, frame_height: 2 }
+    let .Some(atlas) = s.generate(12) { index, rng, view, pixels =>
+        assert view.width == 3 && view.height == 2 && pixels.len() == 6
+        for pixel in pixels { assert pixel == 0 }
+        if index == 0 {
+            for _ in 0..9 { let _ = rng.next() }
+        }
+        let edge = Rect { x: 2, y: 1, width: 10, height: 1 }
+        view.fill(mut pixels, edge, (rng.next() >> 32).to_u32() | 0xff000000)
+    } else { assert false; return }
+    let .Some(other) = s.generate(12) { _, rng, _, pixels =>
+        pixels[5] = (rng.next() >> 32).to_u32() | 0xff000000
+        true
+    } else { assert false; return }
+    for i in 0u64..24 {
+        if i == 8 { assert atlas[i] != other[i] }
+        else if i == 11 || i == 20 || i == 23 { assert atlas[i] != 0 && atlas[i] == other[i] }
+        else { assert atlas[i] == 0 && other[i] == 0 }
+    }
+    let output = Vec.filled<u32>(6, 0)
+    let view = View { width: 3, height: 2 }
+    let looped = Animation { first: 0, count: 4, ticks_per_frame: 3, looping: true }
+    assert view.animation(mut output, atlas, s, looped, 6, framewake.Vec2 {}, false)
+    assert output[5] == atlas[20]
+}
+
+test "invalid geometry fails before painting and a rejected frame discards its atlas" {
+    for s in [Sheet { width: 3, height: 1, frame_width: 2, frame_height: 1 },
+              Sheet { width: 1, height: 0, frame_width: 1, frame_height: 0 },
+              Sheet { width: std.i32.MAX, height: std.i32.MAX, frame_width: 1, frame_height: 1 }] {
+        let invalid = s.generate(0) { _, _, _, _ => assert false; true }
+        assert invalid is .None
+    }
+    let s = Sheet { width: 3, height: 1, frame_width: 1, frame_height: 1 }
+    let rejected = s.generate(0) { i, _, _, _ => assert i <= 1; i != 1 }
+    assert rejected is .None
+}

@@ -1,0 +1,56 @@
+namespace wake
+
+test "review separates rule edits, courier state, jump and world effects" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", change_rule(load_demo()?, "grace", "0")?)?
+        std.sys.write_text("/b", demo()?)?
+        let project = pair(["pair", "/a", "/b", "29"])?
+        std.sys.write_text("/pair", project)?
+        let .Text(text) = command(["review", "/pair", "--frames", "/images"])? else { assert false; return }
+        let r = std.json.decode<Review>(text)?
+        assert r.view == "trial" && r.boundary == 29
+        assert r.authored.rules.len() == 1 && r.authored.rules[0].rule == "grace"
+        assert r.authored.rules[0].original == 0 && r.authored.rules[0].trial == 3
+        assert !r.authored.course_changed && r.authored.first_input_tick is .None
+        let .Some(a) = r.original.decision else { assert false; return }
+        let .Some(b) = r.trial.decision else { assert false; return }
+        assert a.support == "unsupported" && a.jump == "none" && a.next_y == 190
+        assert b.support == "grace" && b.jump == "press" && b.next_y == 177
+        let .Some(first) = r.samples.first_difference else { assert false; return }
+        let .Some(world) = r.world.first_difference else { assert false; return }
+        assert first.boundary == 28 && world.boundary == 30
+        assert r.samples.compared_through == 39 && r.samples.unmatched_b == 302
+        let .Some(visual) = r.visual else { assert false; return }
+        assert visual.changed_pixels == 0
+        assert std.sys.Fs.read("/images/original.png")? == std.sys.Fs.read("/images/trial.png")?
+        assert (try command(["review", "/pair", "--frames", "/images"])) is .Err(_)
+        assert read_text("/pair", 526_336)? == project
+    }
+}
+
+test "review keeps a missing sample distinct from a terminal boundary" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/a", change_rule(load_demo()?, "grace", "0")?)?
+        std.sys.write_text("/b", demo()?)?
+        std.sys.write_text("/p", pair(["pair", "/a", "/b", "341"])?)?
+        let r = std.json.decode<Review>(review("/p", .None)?)?
+        assert r.original.selected is .None && r.original.decision is .None
+        assert r.trial.selected is .Some(_) && r.trial.decision is .None
+        assert r.visual is .None
+        assert (try command(["review", "/p", "--frames", "/out"])) is .Err(_)
+        assert (try command(["review", "/a", "--frames", "/out"])) is .Err(_)
+        assert !std.sys.Fs.exists("/out")?
+    }
+}
+
+test "review detects geometry and edits in an unplayed suffix" {
+    let a = load_demo()?
+    let b = load_demo()?
+    a.rules.grace = 0
+    b.rules.grace = 0
+    b.inputs[100] = framewake.Buttons {}
+    let diff = authored(a, b)
+    assert diff.first_input_tick == .Some(100) && diff.rules.len() == 0
+    b.course.solids[0].size.x += 1
+    assert authored(a, b).course_changed
+}

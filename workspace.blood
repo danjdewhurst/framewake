@@ -8,6 +8,6 @@ Workspace {
         "starter/play", "starter/web", "windpost/game", "windpost/headless", "windpost/scene",
         "windpost/player", "windpost/web", "minimal/game", "minimal/headless", "minimal/scene",
         "minimal/controls", "minimal/play", "minimal/web", "minimal/recording",
-        "scaffold/builder", "author", "webexport"
+        "scaffold/builder", "author", "webexport", "live", "rebuild"
     ]
 }

@@ -412,6 +412,7 @@ blood build flight.terrain.main --release -o target/motion
 target/motion --record fall.fwmr
 target/motion --inspect fall.fwmr 12
 target/motion --retry fall.fwmr grace 1 grace.fwmr
+target/motion --explain fall.fwmr grace.fwmr
 target/motion --compare fall.fwmr grace.fwmr
 target/motion --compare-jumps fall.fwmr grace.fwmr
 target/motion --jump fall.fwmr 12
@@ -424,6 +425,16 @@ jump. Inspect the trial at the same boundary with
 `target/motion --inspect grace.fwmr 12`. Its `grace` is 1. The same press
 now sends the runner up three pixels. The first differing field is
 `grace` at boundary 12. The positions first differ at boundary 13.
+
+Use `--explain` for the [combined comparison](../example/explain.blood).
+The `authored` section compares rules, map, starting position, size and
+input lengths. It counts changed masks only on shared ticks. The `poses`
+and `jumps` sections keep the two existing comparison formats.
+`first_landing` identifies the first boundary where only one body landed.
+`rejoined_from` starts the matching pose suffix after the last difference.
+It is null for identical runs or a difference at the final shared boundary.
+A shared suffix says nothing about unmatched tails. To step through a
+trial and discard it in one process, use [live control](../live/README.md).
 
 Run `target/motion --inspect grace.fwmr` for the last boundary. The runner
 lands at y = 10 instead of falling to y = 55. The final `next` is `null`.

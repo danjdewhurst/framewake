@@ -157,7 +157,31 @@ function setupInspector(editor, engine) {
         const tail = samples.unmatched_a || samples.unmatched_b
         if (tail) interval.append(" · " + tail + " extra in " + (samples.unmatched_a ? "Original" : "Trial"))
     }
-    return {configure, pose, comparison}
+    function review() {
+        const tick = player.tick, {samples, report} = project
+        function describe(run) {
+            if (tick > run.end) return "No sample. Run ended at boundary " + run.end + "."
+            if (tick === run.end) {
+                const row = run.at(tick)
+                return ["End of recording", "Fell", "Arrived"][row[6]] + " · X " + row[0] + " · Y " + row[1] + " · No next tick."
+            }
+            const {title, detail, result} = describeMovement(engine.explain(run, tick))
+            return [title, detail, result].filter(Boolean).join("\n")
+        }
+        function first(label, {first_difference: diff, compared_through: end}) {
+            if (!diff) return label + " matches through boundary " + end
+            const name = diff.field.split(".").at(-1).replace(/([a-z])([A-Z])/g, "$1 $2")
+            return label + " first differs · " + name + " at boundary " + diff.boundary
+        }
+        return [
+            (editor.side === "trial" ? "Trial" : "Original") + " selected · Boundary " + tick,
+            "Original · " + describe(project.original),
+            "Trial · " + describe(project.trial),
+            first("Courier", samples) + "\n" + first("World", report) +
+                "\nShared boundaries 0–" + samples.compared_through + " · " + samples.different_boundaries + " different"
+        ].join("\n\n")
+    }
+    return {configure, pose, comparison, review}
 }
 
 // The transition driven by input t stores its cue on boundary t + 1.

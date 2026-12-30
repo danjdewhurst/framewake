@@ -4,6 +4,81 @@ Start with a saved input and one observation that failed. A tick consumes
 the state at its starting boundary. Tick 12 produces boundary 13. Record
 both numbers when reporting a movement error.
 
+## Review a Studio problem report
+
+In the [offline Studio](../studio/README.md#build), select **Jump pressed**
+on the harbour timeline. Choose **Export → Problem report**. Write what
+you expected and download `review.json`. **Copy for agent** includes the
+observations and commands. Attach the download separately. It includes
+the project name, both input streams and the note. Nothing is sent automatically.
+
+For example, ask an agent to “Replay the attached report. Find the first
+controller difference and the first position difference. Explain why
+the same press has two results. Keep both recordings unchanged.”
+
+With Blood 0.0.25 and Clang, run these commands from the repository root.
+Use the downloaded report's path in place of `review.json`.
+
+```sh
+set -e
+export BLOOD_OFFLINE=1
+out=$(mktemp -d)
+blood build wake.main --release -o "$out/wake"
+"$out/wake" review review.json --frames "$out/frames"
+"$out/wake" extract review.json original > "$out/original.json"
+"$out/wake" extract review.json trial > "$out/trial.json"
+```
+
+[Review](../tools/review.blood) replays the project from spawn. It ignores
+the attached note and summary when computing results. Read `authored`
+for rule changes, course changes and the first changed input including
+unused inputs. Read `samples` for controller and position differences
+across every shared boundary. The narrower `world` check stops at the first
+difference. A run without the selected boundary has a null `selected`.
+A terminal boundary has a selection but no outgoing `decision`.
+
+In the demo, grace differs at boundary 28. On tick 29 only Trial jumps.
+Position Y first differs at 30. Both runs reach 39. The trial continues
+for 302 more ticks. To see the change, select boundary 30 and download
+a fresh report. The frames option uses the selected side's follow camera
+for both 480 × 270 images. White pixels in `difference.png` changed.
+The mask covers only that boundary. Editor guides and sound are excluded.
+Use a new directory. Discard partial output if writing fails. Omit
+`--frames` to review a boundary reached by only one run.
+
+To try another fix from the saved selection, [start a live session](../live/README.md#start-from-studio).
+Use `branch` before an edit and `discard` to restore the selected side.
+
+## Compare replay costs across builds
+
+Use the same machine, compiler, build mode and scene. With the variables
+above, save a baseline before rebuilding the executable under test.
+
+```sh
+"$out/wake" profile "$out/trial.json" > "$out/baseline.json"
+# After a code change, build the candidate with the same options.
+blood build wake.main --release -o "$out/candidate"
+"$out/candidate" profile "$out/trial.json" --against "$out/baseline.json"
+```
+
+[Profile](../tools/profile.blood) measures the played input loop and
+`Run.step`, including timeline recording. It excludes setup, frame rendering,
+audio, verification and file access. After two warmups it measures nine
+runs. It checks every sample on each pass. The comparison returns median
+nanoseconds per complete run and the maximum allocation and buffer copy
+counts per pass on the calling thread. It rejects empty runs, changed
+scenes, different lengths or a mismatch in any recorded sample. The
+profile includes the whole scene and played trace. A matching trace
+does not establish equivalent hardware or load. Repeat noisy comparisons.
+
+## Try a code change
+
+[Rebuild a paused game](../rebuild/README.md) with a new controller.
+Check the migration report before accepting. Rewind to an earlier
+boundary if the new code would change the played history.
+For content changes, [generate a sprite animation and a sound](procedural.md)
+from a seed without touching simulation random state.
+
 ## Search the 2D API
 
 Run these commands at the root of a source checkout with Blood 0.0.25
@@ -91,7 +166,7 @@ until a repeatable test and its result are available.
   field and the landing. Check package capabilities and both build targets
   before introducing a new runtime dependency.
 - [x] Search the five public 2D packages by symbol and task. The
-  [catalogue check](#search-the-2d-api) matched 337 declarations. The four
+  [catalogue check](#search-the-2d-api) matched 362 declarations. The four
   examples passed in native development, release and guarded release.
   Invalid arguments, missing symbols and incomplete maps have JSON errors.
 - [x] [Replay a Blood Rush encounter](../experiments/bloodrush/README.md#check-the-recording)

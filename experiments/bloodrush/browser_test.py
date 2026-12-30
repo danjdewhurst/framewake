@@ -550,6 +550,9 @@ def recover(page):
 if not __debug__:
     raise SystemExit("Assertions must be enabled")
 url = Path(sys.argv[1]).as_uri()
+coated = "--coated" in sys.argv[2:]
+if coated:
+    url += "?lighting=coated"
 with sync_playwright() as playwright:
     options = ["--use-angle=swiftshader"] if "--swiftshader" in sys.argv[2:] else []
     browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True, args=options)
@@ -565,10 +568,21 @@ with sync_playwright() as playwright:
         page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
         page.on("request", lambda request: requests.append(request.url))
         page.add_init_script(CLOCK)
+        # Check the display preference at startup and after context recovery.
+        page.add_init_script("""{
+            const gl = WebGL2RenderingContext.prototype, original = gl.shaderSource
+            window.finishes = []
+            gl.shaderSource = function(shader, source) {
+                if (source.includes("#define RUSH_SCENE") && source.includes("void main()") &&
+                    this.getShaderParameter(shader, this.SHADER_TYPE) === this.FRAGMENT_SHADER)
+                    finishes.push(source.includes("#define RUSH_COATED"))
+                return original.call(this, shader, source)
+            }
+        }""")
         target = url
         if sandbox:
             # Apply the hosted player's restrictions to the same offline bytes.
-            target = "https://framewake.test/bloodrush.html"
+            target = "https://framewake.test/bloodrush.html" + ("?lighting=coated" if coated else "")
             page.route(target, lambda route: route.fulfill(
                 path=sys.argv[1], content_type="text/html",
                 headers={"Content-Security-Policy": "sandbox allow-scripts allow-downloads allow-modals allow-pointer-lock"}))
@@ -578,6 +592,8 @@ with sync_playwright() as playwright:
         except Exception:
             print(page.locator("body").inner_text(), errors, requests, file=sys.stderr)
             raise
+        finishes = page.evaluate("window.finishes")
+        assert len(finishes) >= (2 if check is recover else 1) and all(f == coated for f in finishes), finishes
         assert not errors, errors
         assert requests == ([target, target] if check is play else [target]), requests
         print("Chrome", browser.version, "sandbox" if sandbox else "offline", check.__name__, "passed")

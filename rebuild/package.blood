@@ -1,0 +1,6 @@
+Package {
+    name: "rebuild"
+    entry: "rebuild.main"
+    deps: [Dep { name: "live", caps: [.Env, .Fs, .Scheduler, .Stdio] }]
+    caps: [.Env, .Fs, .Scheduler, .Stdio, .Process]
+}

@@ -45,6 +45,8 @@ pub service Observation {
 pub fn Track.pump_counted(mut t: Track, stopped: bool, mut overflows: u64) -> bool needs { Host }
 [fn] desktop.Track.pump_measured
 pub fn Track.pump_measured(mut t: Track, stopped: bool, mut report: AudioOverflows) -> bool needs { Host }
+[fn] draw.Sheet.generate
+pub fn Sheet.generate(s: Sheet, seed: u64, paint: (u64, mut framewake.Random, View, mut [u32]) -> bool) -> Option<Vec<u32>>
 [fn] framewake.Clock.advance_hz
 pub fn Clock.advance_hz(mut clock: Clock, elapsed_ns: u64, hz: u16, limit: u64) -> u64
 [impl] framewake.Eq_for_JumpAttempt
@@ -163,3 +165,21 @@ pub enum Material { Wood, Stone, Metal, Glass }
 pub fn impact(material: Material, force: u8, seed: u64) -> Vec<i16>
 [fn] sound.jump
 pub fn jump(force: u8, seed: u64) -> Vec<i16>
+[struct] sound.Tone
+pub struct Tone
+namespace sound;
+/// One 48 kHz mono effect. Interpolate pitch in whole hertz. Fade in and
+/// out over the specified sample intervals. Peak is a positive PCM magnitude.
+/// Noise mixes in 0..256 parts of white noise, with 256 replacing the tone.
+@derive(Copy)
+pub struct Tone {
+    pub samples: u32
+    pub start_hz: u16
+    pub end_hz: u16
+    pub attack: u32
+    pub release: u32
+    pub peak: u16 = 8192
+    pub noise: u16 = 0
+}
+[fn] sound.Tone.synthesize
+pub fn Tone.synthesize(t: Tone, seed: u32) -> Option<Vec<i16>>

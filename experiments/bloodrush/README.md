@@ -41,6 +41,48 @@ Open `../foundry/bloodrush.html` in Chrome with WebGL 2 and WebAssembly
 enabled. You can disconnect before opening the file. It includes the
 game, effects, font and credits. Keep `NOTICES.txt` with it when sharing.
 
+### Try coated armour and engine lights
+
+Build the local player above. Append `?lighting=coated` to the HTML file
+URL in Chrome. Remove the query and reopen the file for standard lighting.
+Save your run before reloading. To compare, open the same recording and
+select the same boundary in both players.
+
+The optional shader uses the steel shader's GGX direct lighting and
+Schlick Fresnel on the drone and weapon. The sky and horizon reflections
+are approximate. The red lens and cyan engines light nearby armour.
+The two engines also cast light onto the brushed floor. Each jet uses a
+downward cosine distribution, inverse-square attenuation and a broad
+reflection that follows the steel normal. Contributions fade to zero by
+four metres. The lamps turn with the drone and disappear on the first
+boundary after a kill. They use the recorded pose and add no render pass,
+texture or saved state. They do not trace occlusion through geometry.
+
+Run both probes from the repository root. Choose unused output directories.
+On a host without a physical WebGL 2 device add `--swiftshader` to both.
+
+```sh
+probe=experiments/bloodrush/frames.py
+game=../foundry/bloodrush.html
+python3 -EB "$probe" "$game" ../standard --measure --check-light
+python3 -EB "$probe" "$game" ../coated --measure --check-light --coated --against ../standard/run.json
+```
+
+Compare `043.png` in each directory. The coated probe checks for red
+light near the lens and blue light on the floor at boundary 43. It
+omits the gun in a separate check at boundary 44. With the drone gone,
+the two world images must agree within one level per 8-bit channel.
+
+On a shared Ryzen 7 3800X VM with Chrome 159.0.8154.112 and Vulkan
+SwiftShader, Blood 0.0.25 release Wasm reproduced the same 108 states
+and 216 camera headers. At 640 × 360 after 14 warmup frames, WebGL
+timer queries across 108 world and weapon draws gave a median of 53.1 ms
+for standard lighting and 59.1 ms for coated lighting. The p99 values
+were 95.9 and 83.7 ms. The measurement excludes seeking, pixel readback
+and the HTML overlay. These single software runs show a higher median
+cost. They cannot establish a change in tail latency or predict performance
+on a physical GPU. Standard lighting remains the default.
+
 ### Try a rule in the browser
 
 Open the sample in the download or local build. Choose **Test a rule**.
@@ -175,6 +217,7 @@ checks also require Python 3.10 or later, Playwright and Google Chrome.
 ```sh
 bash experiments/bloodrush/build.sh --check
 python3 -EB experiments/bloodrush/browser_test.py "$PWD/../foundry/bloodrush.html"
+python3 -EB experiments/bloodrush/browser_test.py "$PWD/../foundry/bloodrush.html" --coated
 python3 -EB experiments/bloodrush/audio_test.py "$PWD/../foundry/bloodrush.html"
 ```
 

@@ -14,6 +14,11 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 
 [Compare the two jumps](play.md#try-framewake-studio) that ship with Studio. Jump grace changes how long the player can still jump after leaving a platform. Adjust it, take control of the trial and discard it to return to the recording.
 
+[Direct a replay clip](../studio/EDITOR.md#direct-a-replay),
+[report a problem](authoring.md#review-a-studio-problem-report),
+[try a different build](../rebuild/README.md) or
+[generate artwork and sound](procedural.md) in a local checkout.
+
 ## Compare a flight in Mote
 
 [Replay a route](play.md#compare-a-flight-in-mote) and move a lantern. Look for the first changed position and the first changed light. The paths can meet again before the end.

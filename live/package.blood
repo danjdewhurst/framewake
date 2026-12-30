@@ -1,0 +1,11 @@
+Package {
+    name: "live"
+    entry: "live.main"
+    deps: [
+        Dep { name: "framewake" }
+        Dep { name: "flight", caps: [.Env, .Fs, .Scheduler, .Stdio] }
+        Dep { name: "crossing", caps: [.Stdio] }
+        Dep { name: "wake", caps: [.Env, .Fs, .Stdio] }
+    ]
+    caps: [.Env, .Stdio, .Fs, .Scheduler]
+}

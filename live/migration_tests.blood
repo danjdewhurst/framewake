@@ -1,0 +1,65 @@
+namespace live
+
+test "Motion rebuild retains edits, original input history and both selections" {
+    provide { std.sys.MemFs } {
+        let .Some(run) = fixture(3) else { assert false; return }
+        let source = run.serialize()
+        let s = Session.open(move run)
+        assert s.step(1) && s.branch() && s.grace(2) && s.step(1)
+        assert checkpoint(s, "/transfer") == ""
+        assert checkpoint(s, "/transfer") == "cannot_create"
+        let .Some((next, migration)) = resume("/transfer") else { assert false; return }
+        assert next.inspect() == s.inspect() && next.compare() == s.compare()
+        assert migration.selected == 2 && migration.restore == .Some(1)
+        assert next.discard() && next.boundary() == 1
+        assert saved(next) == source && next.step(2)
+        assert s.branched() && s.boundary() == 2
+    }
+}
+
+test "a replay matching at the cursor must also match all earlier boundaries" {
+    provide { std.sys.MemFs } {
+        let .Some(doc) = crossing.Document.demo() else { assert false; return }
+        let .Some(take) = Take.play(move doc) else { assert false; return }
+        let s = Session { original: .Crossing(move take), selected: 29 }
+        assert s.branch() && s.rewind(5)
+        assert checkpoint(s, "/pair") == ""
+        let p = std.json.decode<Checkpoint>(std.sys.Fs.read_text("/pair")?)?
+        p.original.history[5].x += 1
+        std.sys.write_text("/bad", std.json.encode(p))?
+        assert resume("/bad") is .None
+        p.original.history[5].x -= 1
+        // Even when rewound on an unedited trial, discard must work at 29.
+        p.original.history[28].grace = 0
+        std.sys.write_text("/bad", std.json.encode(p))?
+        assert resume("/bad") is .None
+        p.original.history[28].grace = 3
+        p.original.history[30].y += 1
+        std.sys.write_text("/future", std.json.encode(p))?
+        let .Some((next, diff)) = resume("/future") else { assert false; return }
+        assert diff.original.first_difference == .Some(30)
+        assert diff.original.checked_through == 341 && next.boundary() == 24
+        assert next.discard() && next.boundary() == 29
+        p.version = 2
+        std.sys.write_text("/later", std.json.encode(p))?
+        assert resume("/later") is .None
+    }
+}
+
+test "invalid transfer never selects a nonexistent boundary or an orphan trial" {
+    provide { std.sys.MemFs } {
+        let .Some(m) = fixture(0) else { assert false; return }
+        let s = Session.open(move m)
+        assert s.branch() && s.input(framewake.Buttons {})
+        assert checkpoint(s, "/pair") == ""
+        let p = std.json.decode<Checkpoint>(std.sys.Fs.read_text("/pair")?)?
+        p.selected = 2
+        std.sys.write_text("/bad", std.json.encode(p))?
+        assert resume("/bad") is .None
+        p.selected = 1
+        p.restore = .None
+        std.sys.write_text("/bad", std.json.encode(p))?
+        assert resume("/bad") is .None
+        assert s.boundary() == 1 && s.discard() && s.boundary() == 0
+    }
+}

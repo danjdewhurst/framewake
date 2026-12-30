@@ -1,0 +1,34 @@
+namespace live
+
+struct Take { doc: crossing.Document, run: crossing.Run }
+
+fn Take.play(move doc: crossing.Document) -> Option<Take> {
+    let run = doc.play()?
+    .Some(Take { doc: move doc, run: move run })
+}
+
+fn Take.load(path: str) -> Option<Take> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, 262_144) ?? return .None
+    let text = bytes.into_str() ?? return .None
+    Take.play(crossing.Document.decode(text)?)
+}
+
+fn Take.verify(t: Take, start: u64, end: u64) -> bool {
+    let sample = t.run.history()[start]
+    for tick in start..end {
+        let .Some(next) = t.doc.course.advance(sample, t.doc.rules, t.doc.inputs[tick]) else { return false }
+        if next != t.run.history()[tick+1] { return false }
+        sample = next
+    }
+    true
+}
+
+// Use the selected side as the baseline. The supplied project remains
+// untouched, including its other side and any unplayed input suffix.
+fn Session.studio(path: str) -> Option<Session> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, 526_336) ?? return .None
+    let text = bytes.into_str() ?? return .None
+    let p = crossing.Project.decode(text)?
+    let doc = if p.selected_trial { move p.trial } else { move p.original }
+    .Some(Session { original: .Crossing(Take.play(move doc)?), selected: p.boundary })
+}

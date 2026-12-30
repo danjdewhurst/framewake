@@ -1,0 +1,33 @@
+namespace sound
+
+test "a clean tone repeats across seeds, a noisy sweep round trips through WAV and the mixer" {
+    let tone = Tone { start_hz: 12_000, end_hz: 12_000, samples: 9, attack: 2, release: 2 }
+    let .Some(clean) = tone.synthesize(0) else { assert false; return }
+    assert clean == [0, 4095, 0, -8191, 0, 8191, 0, -4095, 0]
+    assert tone.synthesize(123) == .Some(clean)
+    let sweep = Tone { start_hz: 23_999, end_hz: 1, samples: 48_000, attack: 100, release: 47_899,
+                        peak: 32_767, noise: 64 }
+    let .Some(clip) = sweep.synthesize(std.u32.MAX) else { assert false; return }
+    assert clip.len() == 48_000 && clip[0] == 0 && clip[47_999] == 0
+    assert sweep.synthesize(0) != .Some(clip.clone())
+    assert sweep.synthesize(std.u32.MAX) == .Some(clip.clone())
+    let .Some(wav) = mono_wav(clip) else { assert false; return }
+    assert decode_wav(wav, 48_000) == .Some(clip.clone())
+    let bank = [move clip]
+    let mixer = Mixer.new(bank, 1)
+    let stereo = Vec.filled<i16>(96_000, 0)
+    assert mixer.play(0, 256, 0) is .Some(_) && mixer.mix(mut stereo)
+    for i in 0u64..48_000 { assert stereo[2*i] == bank[0][i] && stereo[2*i+1] == bank[0][i] }
+}
+
+test "synthesis rejects unbounded lengths, invalid ramps and excessive levels" {
+    let t = Tone { samples: 3, start_hz: 50, end_hz: 150, attack: 1, release: 1, noise: 256 }
+    assert t.synthesize(0) is .Some(_)
+    for invalid in [Tone { attack: 0, ..t }, Tone { release: 0, ..t },
+                    Tone { release: 2, ..t }, Tone { attack: std.u32.MAX, ..t },
+                    Tone { samples: 0, ..t }, Tone { samples: 48_001, ..t },
+                    Tone { start_hz: 0, ..t }, Tone { end_hz: 24_000, ..t },
+                    Tone { peak: 0, ..t }, Tone { peak: 32_768, ..t }, Tone { noise: 257, ..t }] {
+        assert invalid.synthesize(0) is .None
+    }
+}

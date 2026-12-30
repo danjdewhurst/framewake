@@ -12,7 +12,7 @@ priv struct Goal { name: str, target: str, reached: bool }
 @derive(std.Json)
 priv struct Entity { id: str, kind: str, x: i32, y: i32, width: i32, height: i32 }
 
-@derive(Copy, std.Json)
+@derive(Copy, Eq, std.Json)
 priv struct Courier {
     vx: i32
     vy: i32
@@ -42,12 +42,23 @@ priv struct Observation {
     rules: Vec<Rule>
 }
 
+priv fn courier(c: framewake.Controller) -> Courier {
+    let m = c.motion
+    Courier {
+        vx: m.velocity.x, vy: m.velocity.y, grounded: m.grounded, wall: m.wall, ceiling: m.ceiling
+        jumped: c.jumped, grace: c.grace, pending: c.pending
+    }
+}
+
+/// Observe a played boundary of this document's verified run.
+pub fn observe(doc: crossing.Document, run: crossing.Run, boundary: u64) -> str {
+    std.json.encode(observation(doc, run, boundary))
+}
+
 // Use played samples for both masks. The document can contain unused
 // inputs after a terminal boundary, and spawn has no preceding input.
-priv fn observe(doc: crossing.Document, run: crossing.Run, boundary: u64) -> str {
+priv fn observation(doc: crossing.Document, run: crossing.Run, boundary: u64) -> Observation {
     let sample = run.history()[boundary]
-    let c = sample.controller
-    let m = c.motion
     let previous: Option<u8> = .None
     let next: Option<u8> = .None
     if boundary > 0 { previous = .Some(sample.buttons.mask()) }
@@ -65,7 +76,7 @@ priv fn observe(doc: crossing.Document, run: crossing.Run, boundary: u64) -> str
     }
     let r = doc.rules
     let limit = crossing.MAX_JUMP_TICKS.to_i32()
-    std.json.encode(Observation {
+    Observation {
         version: 1, game: "crossing", boundary, through: run.ticks(), inputs: doc.inputs.len()
         outcome: "${sample.outcome}", previous_input: previous, next_input: next
         controls: [
@@ -75,10 +86,7 @@ priv fn observe(doc: crossing.Document, run: crossing.Run, boundary: u64) -> str
         ]
         goals: [Goal { name: "arrive", target: "beacon", reached: sample.outcome == .Arrived }]
         entities: move entities
-        courier: Courier {
-            vx: m.velocity.x, vy: m.velocity.y, grounded: m.grounded, wall: m.wall, ceiling: m.ceiling
-            jumped: c.jumped, grace: c.grace, pending: c.pending
-        }
+        courier: courier(sample.controller)
         fall_y: course.fall_y
         rules: [
             Rule { name: "speed", value: r.speed, min: 1, max: crossing.MAX_MOVEMENT, unit: "px/tick" },
@@ -87,5 +95,5 @@ priv fn observe(doc: crossing.Document, run: crossing.Run, boundary: u64) -> str
             Rule { name: "grace", value: r.grace.to_i32(), min: 0, max: limit, unit: "ticks" },
             Rule { name: "buffer", value: r.buffer.to_i32(), min: 0, max: limit, unit: "ticks" }
         ]
-    })
+    }
 }

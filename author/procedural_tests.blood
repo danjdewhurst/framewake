@@ -1,0 +1,23 @@
+namespace author.procedural
+
+test "the procedural example exports the same six poses and samples consumed by the game" {
+    let seed = std.u64.MAX
+    let .Some(png) = export_bytes("sheet", seed) else { assert false; return }
+    let .Some(image) = draw.decode_png(png, 144*24) else { assert false; return }
+    assert image.width == 144 && image.height == 24
+    assert moth(seed) == .Some(image.pixels.clone()) && moth(0) != .Some(image.pixels.clone())
+    let view = draw.View { width: 24, height: 24 }
+    let first = Vec.filled<u32>(24*24, 0)
+    let next = Vec.filled<u32>(24*24, 0)
+    assert view.animation(mut first, image.pixels, SHEET, FLIGHT, 0, framewake.Vec2 {}, false)
+    assert first.contains(0) && first.contains(0xffdcffff)
+    assert view.animation(mut next, image.pixels, SHEET, FLIGHT, 3, framewake.Vec2 {}, false)
+    assert next != first
+    assert view.clear(mut next, 0)
+    assert view.animation(mut next, image.pixels, SHEET, FLIGHT, 18, framewake.Vec2 {}, false)
+    assert next == first
+    let .Some(wav) = export_bytes("sound", seed) else { assert false; return }
+    let .Some(clip) = sound.decode_wav(wav, 9600) else { assert false; return }
+    assert clip.len() == 9600 && chirp(seed) == .Some(clip.clone()) && chirp(0) != .Some(clip)
+    assert export_bytes("unknown", 0) is .None
+}

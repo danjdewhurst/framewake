@@ -10,6 +10,8 @@ priv fn help() -> str {
   wake set SCENE RULE VALUE         Write a copy with one movement rule changed
   wake edit SCENE PATCH             Write a copy with a batch of edits applied
   wake pair A B [BOUNDARY]          Make a Studio project with trial B selected
+  wake profile SCENE [--against FILE]  Time headless replay or compare with a saved profile
+  wake review PROJECT [--frames DIR]  Replay both runs and inspect the saved boundary
   wake extract PROJECT SIDE         Write the original or trial recording
   wake compare A B                  Compare world states, report the first difference as JSON
   wake compare-all A B              Compare recorded states at every shared boundary as JSON
@@ -156,6 +158,14 @@ priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
         return .Text(change_rule(load(args[1])?, args[2], args[3])?)
     }
     if (args.len() == 3 || args.len() == 4) && args[0] == "pair" { return .Text(pair(args)?) }
+    if args.len() == 2 && args[0] == "profile" { return .Text(std.json.encode(profile(load(args[1])?)?)) }
+    if args.len() == 4 && args[0] == "profile" && args[2] == "--against" {
+        return .Text(against(load(args[1])?, args[3])?)
+    }
+    if args.len() == 2 && args[0] == "review" { return .Text(review(args[1], .None)?) }
+    if args.len() == 4 && args[0] == "review" && args[2] == "--frames" {
+        return .Text(review(args[1], .Some(args[3].clone()))?)
+    }
     if args.len() == 3 && args[0] == "extract" { return .Text(extract(args[1], args[2])?) }
     if args.len() == 3 && args[0] == "edit" {
         let doc = load(args[1])?

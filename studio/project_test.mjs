@@ -185,3 +185,38 @@ revisions.markSaved()
 for (let i = 0; i < 33; ++i) revisions.rename("Edit " + i)
 while (revisions.canUndo) assert.ok(revisions.undo() && revisions.dirty)
 assert.equal(revisions.name, "Edit 0")
+
+const movie = createProject(engine)
+const clip = {first: 28, last: 55, keys: [
+    {tick: 28, x: 0, cut: false}, {tick: 48, x: 100, cut: false}, {tick: 55, x: 40, cut: true}
+]}
+const view = movie.trial, samples = movie.samples
+assert.ok(movie.setClip(clip))
+assert.equal(movie.trial, view)
+assert.equal(movie.samples, samples)
+assert.ok(movie.dirty)
+assert.equal(engine.camera(clip.keys, 33, 9), 16)
+assert.equal(engine.camera(clip.keys, 38, 9), 50)
+assert.equal(engine.camera(clip.keys, 54, 9), 100)
+assert.equal(engine.camera(clip.keys, 55, 9), 40)
+assert.equal(engine.camera([], 29, 9), 9)
+const directed = movie.save("trial", 38)
+assert.ok(movie.undo())
+assert.deepEqual(movie.save("trial", 38), initial)
+assert.ok(movie.redo())
+const reopened = createProject(engine)
+reopened.open(directed)
+assert.deepEqual(reopened.clip, clip)
+assert.deepEqual(reopened.save("trial", 38), directed)
+assert.throws(() => reopened.clip.keys[0].x = 15, TypeError)
+for (const invalid of [
+    {...clip, keys: clip.keys.toReversed()}, {...clip, keys: Array.from({length: 129}, (_, tick) => ({tick, x: 100, cut: true}))},
+    {...clip, first: 59}, {...clip, last: 36001}, {...clip, keys: [{tick: 28, x: -1, cut: false}]}
+]) {
+    assert.throws(() => reopened.open(usb({...JSON.parse(text), clip: invalid})))
+    assert.deepEqual(reopened.save("trial", 38), directed)
+}
+const duplicate = new TextDecoder().decode(directed).replace('"first":28', '"first":1,"first":28')
+assert.throws(() => reopened.open(new TextEncoder().encode(duplicate)))
+assert.deepEqual(reopened.save("trial", 38), directed)
+console.log("Clip interpolation, cuts, project history and rejected camera imports passed.")

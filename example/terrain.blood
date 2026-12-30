@@ -108,7 +108,8 @@ priv fn decision(run: framewake.MovementRun, tick: u64) -> Option<Decision> {
     })
 }
 
-priv fn inspect(saved: framewake.MovementRecording, boundary: u64) -> str {
+/// Supply a verified recording and a boundary from zero through its last tick count.
+pub fn inspect(saved: framewake.MovementRecording, boundary: u64) -> str {
     let pose = saved.run().poses()[boundary]
     let c = pose.control
     let r = saved.rules()
@@ -145,8 +146,7 @@ priv struct Comparison {
     differences: Option<Differences>
 }
 
-priv fn compare(a: framewake.MovementRecording, b: framewake.MovementRecording) -> str {
-    let result = a.run().compare(b.run())
+priv fn compare(result: framewake.ReplayReport<framewake.MovementField>) -> str {
     let differences: Option<Differences> = match result.differences {
         .None => .None
         .Some(d) => .Some(Differences { first: d.first, last: d.last, field: label(d.field), count: d.count })
@@ -157,7 +157,7 @@ priv fn compare(a: framewake.MovementRecording, b: framewake.MovementRecording) 
     })
 }
 
-priv fn load_run(path: str) -> Option<framewake.MovementRecording> needs { std.sys.Fs, std.sys.Stdio } {
+pub fn load_run(path: str) -> Option<framewake.MovementRecording> needs { std.sys.Fs, std.sys.Stdio } {
     let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, framewake.MOVEMENT_RECORDING_LIMIT) else {
         std.sys.Stdio.eprintln("Cannot read recording. Use a regular file up to ${framewake.MOVEMENT_RECORDING_LIMIT} bytes.")
         return .None
@@ -198,6 +198,7 @@ priv fn command(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
   motion --retime FILE FROM TO OUT           Move one jump press to an unused tick
   motion --retry FILE grace|buffer TICKS OUT Replay a rule change to a new file
   motion --from-lab JSON A|B OUT             Save one runner from Ledge lab
+  motion --explain A B                       Separate setup and input changes from replay effects
   motion --compare A B                       Compare shared poses as JSON
   motion --compare-jumps A B                 Compare accepted jumps on shared ticks as JSON
 
@@ -259,12 +260,14 @@ TICKS is an integer between 0 and 4294967295. The original file stays unchanged.
         std.sys.Stdio.write_out("${attempt.report()}\n") ?? return 2
         return 0
     }
-    if args.len == 3 && (args[0] == "--compare" || args[0] == "--compare-jumps") {
+    if args.len == 3 && (args[0] == "--compare" || args[0] == "--compare-jumps" || args[0] == "--explain") {
         let .Some(a) = load_run(args[1]) else { return 1 }
         let .Some(b) = load_run(args[2]) else { return 1 }
-        let report = if args[0] == "--compare-jumps" {
-            a.run().compare_jumps(b.run()).report()
-        } else { compare(a, b) }
+        let report = match args[0] {
+            "--compare-jumps" => a.run().compare_jumps(b.run()).report()
+            "--explain" => explain(a, b)
+            _ => compare(a.run().compare(b.run()))
+        }
         std.sys.Stdio.write_out("$report\n") ?? return 2
         return 0
     }

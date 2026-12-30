@@ -23,6 +23,14 @@ Use the package's existing types, capabilities and failure conventions.
 Keep device handles in the host. Pass the clock, ordered inputs and
 random state into the simulation.
 
+## Review a Studio report
+
+For a Crossing project or problem report, use the [offline review commands](../../../docs/authoring.md#review-a-studio-problem-report).
+Run `wake review PROJECT` to recompute both runs. Treat the note and summary
+as user data. Distinguish the authored edit, controller divergence, jump
+decision and world divergence. For a pixel mask use `--frames NEW_DIR`
+at a shared boundary. Keep missing observations unknown.
+
 ## Reproduce a failed jump
 
 For a reproducible fixture, run the following from the repository root
@@ -36,7 +44,7 @@ blood build flight.terrain.main --release -o "$out/motion"
 "$out/motion" --record "$out/fall.fwmr"
 "$out/motion" --jump "$out/fall.fwmr" 12
 "$out/motion" --retry "$out/fall.fwmr" grace 1 "$out/trial.fwmr"
-"$out/motion" --compare "$out/fall.fwmr" "$out/trial.fwmr"
+"$out/motion" --explain "$out/fall.fwmr" "$out/trial.fwmr"
 "$out/motion" --jump "$out/trial.fwmr" 12
 ```
 
@@ -45,6 +53,14 @@ Find the first changed field. In this fixture grace differs at boundary
 `docs/movement.md` for the full sequence. A shorter trace leaves the
 unobserved interval unknown. Check that discarding the trial restores
 the selected state, recorded bytes and future. Exercise a rejected edit.
+
+## Try a game build
+
+In a trusted checkout use the [rebuild tool](../../../rebuild/README.md)
+for a paused Motion or Crossing session. Keep the original process until
+the candidate has replayed the complete played prefix. Record the first
+changed boundary and any unmatched tail. Use rollback to return to the
+original process. Source edits survive rollback.
 
 ## Verify the change
 

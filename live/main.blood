@@ -1,0 +1,112 @@
+namespace live
+
+priv const HELP: str = r#"Usage: live RECORDING.fwmr
+       live --studio PROJECT.json
+       live --resume CHECKPOINT
+Start paused at Motion spawn or the saved Studio selection. Send one command per line. Each reply is JSON.
+  inspect | pause       Show the current pose and next input
+  step N | rewind N     Replay or go back N ticks
+  branch                Keep the current boundary for discard
+  grace N               Replay the trial with N ticks of jump grace
+  input MASK            Play one input on the trial (left 1, right 2, jump 4)
+  reload FILE           Replace the trial with a verified FWMR or Crossing scene
+  checkpoint FILE       Keep both histories and selection for a code rebuild
+  save FILE             Save a trial to a new FWMR file or Studio project
+  compare               Compare both complete recordings
+  discard               Restore the original and its selected boundary
+  quit                  End the session without saving further changes
+"#
+
+priv fn execute(mut s: Session, command: str) -> str needs { std.sys.Fs, std.sys.Stdio } {
+    match command {
+        "pause" | "inspect" | "quit" => return ""
+        "branch" => return if s.branch() { "" } else { "already_branched" }
+        "discard" => return if s.discard() { "" } else { "no_trial" }
+        "compare" => return if s.branched() { "" } else { "no_trial" }
+        _ => {}
+    }
+    let parts = std.text.split_once(command, " ") ?? return "bad_command"
+    let arg = parts.after.trim()
+    if parts.before == "checkpoint" { return checkpoint(s, arg) }
+    if parts.before == "save" { return save(s, arg) }
+    if parts.before == "reload" {
+        if !s.branched() { return "no_trial" }
+        let .Some(candidate) = s.load(arg) else { return "invalid_recording" }
+        return if s.replace(move candidate, s.boundary()) { "" } else { "missing_boundary" }
+    }
+    let n = std.num.parse_u64(arg) ?? return "bad_number"
+    match parts.before {
+        "step" => if s.step(n) { "" } else { "cannot_step" }
+        "rewind" => if s.rewind(n) { "" } else { "cannot_rewind" }
+        "grace" => {
+            if !s.branched() { return "no_trial" }
+            if n <= 4294967295 && s.grace(n.to_u32()) { "" } else { "invalid_grace" }
+        }
+        "input" => {
+            if !s.branched() { return "no_trial" }
+            if framewake.Buttons.from_mask(n) is .Some(buttons) && s.input(buttons) { "" } else { "invalid_input" }
+        }
+        _ => "bad_command"
+    }
+}
+
+priv fn reply(mut s: Session, bytes: std.bytes.Bytes) -> bool
+    needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let command = (bytes.to_str() ?? "").trim()
+    let error = if bytes.len() > 4096 { "too_long" } else { execute(mut s, command) }
+    let comparison = "null"
+    if error == "" && command == "compare" {
+        if s.compare() is .Some(report) { comparison = move report }
+        else { error = "comparison_unavailable" }
+    }
+    let ok = error == ""
+    let state = s.inspect()
+    std.sys.Stdio.write_out("{\"ok\":$ok,\"error\":\"$error\",\"trial\":${s.branched()},\"state\":$state,\"comparison\":$comparison}\n")?
+    ok && command == "quit"
+}
+
+// Drain overlong requests through their newline so a suffix cannot become
+// a second command. EOF also terminates a final non-empty line.
+fn serve(mut s: Session) needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError } {
+    let line = std.bytes.Bytes.with_capacity(4097)
+    let chunk = std.bytes.Bytes.with_capacity(4096)
+    loop {
+        chunk.clear()
+        if std.sys.Stdio.read_in_max(mut chunk, 4096)? == 0 {
+            if line.len() > 0 { let _ = reply(mut s, line)? }
+            return
+        }
+        for byte in chunk.view_of() {
+            if byte == '\n' {
+                if reply(mut s, line)? { return }
+                line.clear()
+            } else if line.len() <= 4096 { line.push_byte(byte) }
+        }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() == 2 && args[0] == "--resume" {
+        let .Some((s, report)) = resume(args[1]) else {
+            std.sys.Stdio.eprintln("Cannot migrate this checkpoint. Check the format or rewind before the change.")
+            return 1
+        }
+        std.sys.Stdio.write_out("${std.json.encode(report)}\n") ?? return 2
+        serve(mut s) ?? return 2
+        return 0
+    }
+    if args.len() == 2 && args[0] == "--studio" {
+        let .Some(s) = Session.studio(args[1]) else { std.sys.Stdio.eprintln("Invalid Studio project"); return 1 }
+        serve(mut s) ?? return 2
+        return 0
+    }
+    if args.len() != 1 || args[0] == "--help" {
+        std.sys.Stdio.write_out(HELP) ?? return 2
+        return if args.len() == 1 { 0 } else { 1 }
+    }
+    let .Some(original) = flight.terrain.load_run(args[0]) else { return 1 }
+    let s = Session.open(move original)
+    serve(mut s) ?? return 2
+    0
+}

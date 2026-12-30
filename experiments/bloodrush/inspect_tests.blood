@@ -7,6 +7,15 @@ priv fn compare_draw(layer: i32, plain: [f32], tagged: [f32], end: u64) {
             assert packed >= 8 && tagged[i] == packed.to_f32()
             assert (packed%8).to_f32() == plain[i]
             if layer == 1 { assert packed/8 == 102 }
+            // The coated shader distinguishes live drone metal from yard
+            // metal without adding a material ID to saved pixel captures.
+            if layer == 0 && plain[23] > 0.0 && packed%8 == 0 {
+                let dx = plain[i-9] + plain[16] - plain[20]
+                let dy = plain[i-8] + plain[17] - plain[21]
+                let dz = plain[i-7] + plain[18] - plain[22]
+                let inside = dx*dx + dy*dy + dz*dz < 0.90
+                assert inside == (packed/8 >= 1000 && packed/8 < 2000)
+            }
         } else {
             assert std.f32.to_bits(tagged[i]) == std.f32.to_bits(plain[i])
         }
