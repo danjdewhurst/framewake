@@ -337,7 +337,8 @@ pages' embedded modules. It runs offline without opening a browser.
   Compare edited packs byte for byte. Accept 24,960 samples in Windpost
   and 24,000 in Tidewatch. Reject one more sample, a truncated replacement
   or a newer pack version, even with a valid checksum. Check that the
-  edited packs, both voyages, both routes and the pending redo survive.
+  edited packs, decoded sounds, both voyages, both routes and the
+  pending redo survive.
 
 ### Test the downloads in Chrome
 
