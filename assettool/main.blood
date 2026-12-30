@@ -1,0 +1,87 @@
+namespace assettool
+
+priv const USAGE: str = r#"Run from the Framewake checkout
+  assettool init windpost|tidewatch PROJECT_ID NEW_DIR
+  assettool import DIR ASSET_ID PATH PERCENT SOURCE LICENCE ATTRIBUTION
+  assettool relink DIR ASSET_ID PATH
+  assettool set DIR ASSET_ID PERCENT
+  assettool set-pack DIR NAME SHEET_ID EFFECT_ID ...
+  assettool status DIR
+  assettool sync DIR
+  assettool watch DIR PASSES
+  assettool export DIR NEW_DIR
+
+Use nonzero decimal IDs and paths relative to DIR/sources.
+Set all inputs of a new or existing pack in game order.
+Sync or watch to update DIR/current/index.html and the game packs."#
+
+priv fn number(value: str) -> u64 fails { assetindex.Problem } {
+    std.num.parse_u64(value) ?? fail assetindex.Problem { message: "expected an unsigned decimal integer" }
+}
+
+priv fn refresh(dir: str, template: str, args: [str], mut watch: Watch) needs { std.sys.Fs, std.sys.Stdio }
+    fails { assetindex.Problem, std.sys.IoError } {
+    if watch.clean is .Some(previous) {
+        if unchanged(dir, previous) { std.sys.Stdio.write_out("${std.json.encode(previous.report)}\n")?; return }
+    }
+    let candidate = build(dir, template)?
+    // Report the plan before changing any output, including on stdout errors.
+    std.sys.Stdio.write_out("${std.json.encode(candidate.report)}\n")?
+    if args[0] == "export" { export_files(dir, candidate, args[2])? }
+    else if args[0] != "status" && candidate.report.state == "stale" {
+        let leaf = publish(dir, candidate)?
+        watch.clean = .None
+        if args[0] == "watch" { remember(dir, mut watch, leaf, candidate) }
+    } else if args[0] == "watch" { watch.clean = .Some(move candidate) }
+}
+
+priv fn run(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
+    fails { assetindex.Problem, std.sys.IoError } {
+    if args.len() == 1 && args[0] == "--help" { std.sys.Stdio.write_out("$USAGE\n")?; return 0 }
+    let usage = assetindex.Problem { message: USAGE }
+    if args.len() < 2 { fail usage }
+    let cmd = args[0]
+    let count = match cmd {
+        "init" | "relink" | "set" => 4u64
+        "import" => 8
+        "status" | "sync" => 2
+        "watch" | "export" => 3
+        "set-pack" if args.len() >= 5 && args.len() <= 10 => args.len()
+        _ => fail usage
+    }
+    if args.len() != count { fail usage }
+    if cmd == "init" { init(args[1], number(args[2])?, args[3])?; return 0 }
+    if std.sys.Fs.lstat(args[1])?.kind != .Dir { fail assetindex.Problem { message: "expected a project directory" } }
+    let dir = std.sys.Fs.resolve(args[1])?
+    if cmd == "relink" || cmd == "set" || cmd == "import" || cmd == "set-pack" { edit(dir, args)?; return 0 }
+    let template = std.sys.Fs.read_regular_bounded_nofollow("assettool/browser.html", 65536)?.to_str()
+        ?? fail assetindex.Problem { message: "invalid browser template" }
+    let watch = Watch {}
+    if cmd != "watch" { refresh(dir, template, args, mut watch)?; return 0 }
+    let passes = number(args[2])?
+    if passes == 0 || passes > 86400 { fail assetindex.Problem { message: "expected 1–86400 passes" } }
+    // A file can be briefly absent or incomplete while an editor saves it.
+    // Retry the entire transaction on the next pass. Report the last result.
+    for i in 0..passes {
+        if i > 0 { std.time.sleep(std.time.seconds(1)) }
+        if i + 1 == passes { refresh(dir, template, args, mut watch)?; break }
+        try { refresh(dir, template, args, mut watch)? } catch {
+            assetindex.Problem { message } => std.sys.Stdio.eprintln("assettool: $message")
+            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("assettool: $kind at $path")
+        }
+    }
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
+    // A replacement character could redirect a write to a different project.
+    let args: Vec<str> = []
+    for raw in std.os.args_bytes() {
+        let .Ok(arg) = try raw.to_str() else { std.sys.Stdio.eprintln("assettool: expected UTF-8 arguments"); return 1 }
+        args.push(move arg)
+    }
+    try { run(args)? } catch {
+        assetindex.Problem { message } => { std.sys.Stdio.eprintln("assettool: $message"); 1 }
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("assettool: $kind at $path"); 1 }
+    }
+}

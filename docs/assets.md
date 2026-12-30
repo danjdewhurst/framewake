@@ -5,6 +5,11 @@ straight RGBA8 sheet and a fixed bank of mono clips. Keep it out of simulation
 checkpoints. The package works with bytes in memory on native and Wasm.
 The host reads and writes files.
 
+Use the [offline asset browser](../assettool/README.md) to preview PNGs
+and WAVs, save per-file settings and reimport a project when its sources
+change. It builds the same Windpost and Tidewatch packs described below.
+The project index and licence notices travel alongside the pack.
+
 To start from code, [generate a sprite animation and a sound effect](procedural.md)
 with a reproducible seed.
 

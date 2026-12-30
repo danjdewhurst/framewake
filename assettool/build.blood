@@ -1,0 +1,131 @@
+namespace assettool
+
+priv struct File { name: str, data: Vec<u8> }
+
+@derive(std.Json)
+priv struct Report {
+    state: str
+    changes: Vec<str>
+    rebuild: Vec<str>
+    reuse: Vec<str>
+}
+
+priv struct Build {
+    files: Vec<File>
+    report: Report
+    index: assetindex.Index
+    manifest: std.bytes.Bytes
+    previous: str
+}
+
+priv fn cached(dir: str, name: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } {
+    if dir.is_empty() { return [] }
+    let .Ok(raw) = try std.sys.Fs.read_regular_bounded_nofollow("$dir/$name", limit) else { return [] }
+    raw.into_vec()
+}
+
+priv fn changes(index: assetindex.Index, bytes: [u8]) -> Vec<str> {
+    let .Ok(old) = try std.json.decode_bytes<assetindex.Index>(bytes) else { return ["missing or invalid index.json"] }
+    if old.schema != 1 || old.project != index.project || old.game != index.game { return ["project changed"] }
+    let reasons: Vec<str> = []
+    for entry in index.entries {
+        let file = entry.file
+        let label = file.describe(entry.used_by)
+        let .Some(before) = old.find(file.id) else { reasons.push("$label added"); continue }
+        if before.blake3 != entry.blake3 { reasons.push("$label has changed source bytes") }
+        if before.file.settings != file.settings { reasons.push("$label has changed settings") }
+        if before.file.path != file.path { reasons.push("$label moved from ${before.file.path}") }
+        if before.file.source != file.source || before.file.licence != file.licence ||
+           before.file.attribution != file.attribution { reasons.push("$label has changed credits") }
+        if before.used_by != entry.used_by { reasons.push("$label has changed dependencies") }
+    }
+    for entry in old.entries {
+        if index.find(entry.key.id).is_none() { reasons.push("removed asset ${entry.key.id}") }
+    }
+    // A swap can keep both reverse dependency lists unchanged.
+    for pack in index.packs {
+        for prior in old.packs {
+            if prior.name != pack.name || prior.inputs.len() != pack.inputs.len() { continue }
+            for i in 0..pack.inputs.len() {
+                let from = prior.inputs[i].id
+                let to = pack.inputs[i].id
+                if from == to { continue }
+                let slot = role(index.game, i) ?? "input $i"
+                reasons.push("${pack.name} $slot changed from asset $from to $to")
+            }
+            break
+        }
+    }
+    if reasons.is_empty() { reasons.push("stale index.json") }
+    reasons
+}
+
+priv fn build(dir: str, template: str) -> Build needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    let manifest = read_project(dir)?
+    let project = assetindex.Project.decode(manifest.view_of())?
+    let catalog = load(dir, project)?
+    let index = catalog.index()?
+    let previous = current(dir)?
+    let cache = if previous.is_empty() { "" } else { "$dir/$previous" }
+    let files: Vec<File> = []
+    let report = Report { state: "current", changes: [], rebuild: [], reuse: [] }
+    let json = std.bytes.of_str("${std.json.encode(index)}\n")
+    let old = cached(cache, "index.json", 262144)
+    if old != json { report.changes = changes(index, old) }
+    for pack in index.packs {
+        let name = "${pack.name}.${extension(project.game)}"
+        let data = cached(cache, name, catalog.max_pack_bytes())
+        let product = catalog.pack(pack.name, data)?
+        if product.reused { report.reuse.push(name.clone()) }
+        else {
+            report.rebuild.push(name.clone())
+            report.changes.push(if data.is_empty() { "missing or unreadable $name" } else { "stale $name" })
+        }
+        files.push(File { name, data: move product.bytes })
+    }
+    let notices = project.notices()
+    let text = std.bytes.of_str(notices)
+    if cached(cache, "NOTICES.txt", notices.len()) != text {
+        report.changes.push("missing or stale NOTICES.txt")
+    }
+    let html = browser(template, index, catalog, notices, files)?
+    if cached(cache, "index.html", html.len()) != html { report.changes.push("missing or stale index.html") }
+    files.push(File { name: "index.json", data: move json })
+    files.push(File { name: "NOTICES.txt", data: move text })
+    files.push(File { name: "index.html", data: move html })
+    if !report.changes.is_empty() { report.state = "stale" }
+    Build { files, report, index, manifest, previous }
+}
+
+// Catch ordinary edits during staging, including replacements that preserve
+// the modification time. A single writer owns the project while publishing.
+priv fn recheck(dir: str, result: Build) needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    if read_project(dir)?.view_of() != result.manifest.view_of() || current(dir)? != result.previous {
+        fail assetindex.Problem { message: "project changed during import" }
+    }
+    let seen: Vec<std.sys.FileId> = []
+    for entry in result.index.entries {
+        try {
+            let data = read_source(dir, entry.file.path, mut seen)?
+            if std.enc.hex_32(std.hash.blake3(data.view_of())) != entry.blake3 {
+                fail assetindex.Problem { message: "source changed during import" }
+            }
+        } catch {
+            assetindex.Problem { message } => fail assetindex.Problem {
+                message: "${entry.file.describe(entry.used_by)} · $message"
+            }
+        }
+    }
+}
+
+// Only a validated, clean pass can populate the watcher's memory cache.
+// Compare every input and output, including the browser and the notices.
+// Neither a timestamp nor a receipt on disk can conceal a changed file.
+priv fn unchanged(dir: str, result: Build) -> bool needs { std.sys.Fs } {
+    let clean: Option<()> = try recheck(dir, result)
+    if clean.is_none() { return false }
+    for file in result.files {
+        if cached("$dir/${result.previous}", file.name, file.data.len()) != file.data { return false }
+    }
+    true
+}

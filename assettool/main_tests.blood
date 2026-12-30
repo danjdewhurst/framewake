@@ -1,0 +1,240 @@
+namespace assettool
+
+priv const TEMPLATE: str = "<script type=\"application/json\">@@LIBRARY@@</script>"
+
+priv fn fixture(game: str) needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/game")?
+    seed("/game", game, std.u64.MAX, "Test licence text")?
+}
+
+test "both game adapters reproduce the real defaults, metadata and offline exports" {
+    for game in ["windpost", "tidewatch"] {
+        provide { std.sys.MemFs } {
+            fixture(game)?
+            let result = build("/game", TEMPLATE)?
+            let file = "$game.${extension(game)}"
+            assert result.report.rebuild == [file.clone()]
+            let expected = defaults(game, layout(game)?)?.encode()
+            assert result.files[0].data == expected
+            assert result.index.project == std.u64.MAX
+            let _ = publish("/game", result)?
+            let path = current("/game")?
+            let follow = build("/game", TEMPLATE)?
+            assert follow.report.state == "current" && follow.report.reuse == [file.clone()]
+            export_files("/game", follow, "/first")?
+            export_files("/game", follow, "/second")?
+            assert std.sys.Fs.read("/first/$file")? == expected
+            for name in [file.clone(), "index.json", "NOTICES.txt"] {
+                let data = std.sys.Fs.read("/game/$path/$name")?
+                assert data == std.sys.Fs.read("/first/$name")? && data == std.sys.Fs.read("/second/$name")?
+            }
+            let text = std.sys.Fs.read_text("/first/NOTICES.txt")?
+            assert text.contains("Test licence text") && text.contains("Copyright (c) 2026 Daniel Dewhurst")
+            let overwrite: Option<()> = try export_files("/game", follow, "/first")
+            assert overwrite is .None
+            assert std.sys.Fs.read("/first/$file")? == expected
+        }
+    }
+}
+
+test "relink retains provenance and key, edits and replacements rebuild only affected packs" {
+    provide { std.sys.MemFs } {
+        fixture("windpost")?
+        let dir = "/game/sources"
+        std.sys.Fs.make_dir_all("$dir/foley")?
+        std.sys.Fs.write("$dir/spare.wav", std.sys.Fs.read("$dir/fall.wav")?)?
+        edit("/game", ["import", "/game", "18", "spare.wav", "70", "Original recording", "MIT", "Example"])?
+        let p = assetindex.Project.decode(read_project("/game")?.view_of())?
+        edit("/game", ["set-pack", "/game", "alternate", "1", "2", "3", "4", "5", "6"])?
+        edit("/game", ["set-pack", "/game", "alternate", "1", "18", "3", "4", "5", "6"])?
+        let result = build("/game", TEMPLATE)?
+        let key = result.index.entries[1].key
+        let _ = publish("/game", result)?
+        std.sys.Fs.rename("$dir/jump.wav", "$dir/foley/leap.wav")?
+        try { let _ = build("/game", TEMPLATE)?; assert false } catch {
+            assetindex.Problem { message } => {
+                assert message.contains("jump.wav") && message.contains("used by windpost") && message.contains("missing source")
+            }
+            _ => ?
+        }
+        edit("/game", ["relink", "/game", "2", "foley/leap.wav"])?
+        let renamed = build("/game", TEMPLATE)?
+        assert renamed.report.rebuild.is_empty()
+        let f = renamed.index.resolve(key)?.file
+        assert f.path == "foley/leap.wav" && f.licence == "MIT" && f.source == p.files[1].source
+        assert f.attribution == p.files[1].attribution && f.settings == p.files[1].settings
+        assert renamed.index.packs.len() == 2
+        assert renamed.index.packs[1].inputs[1].id == 18
+        let _ = publish("/game", renamed)?
+        edit("/game", ["set", "/game", "2", "45"])?
+        let quiet = build("/game", TEMPLATE)?
+        assert quiet.report.rebuild == ["windpost.wpap"] && quiet.report.reuse == ["alternate.wpap"]
+        assert (try quiet.index.resolve(key)) is .Err(_)
+        let _ = publish("/game", quiet)?
+        std.sys.Fs.write("$dir/spare.wav", std.sys.Fs.read("$dir/stamp.wav")?)?
+        let changed = build("/game", TEMPLATE)?
+        assert changed.report.rebuild == ["alternate.wpap"] && changed.report.reuse == ["windpost.wpap"]
+        assert changed.report.changes[0].contains("spare.wav") && changed.report.changes[0].contains("source bytes")
+        assert changed.index.entries[1].key == quiet.index.entries[1].key
+        let _ = publish("/game", changed)?
+        edit("/game", ["set-pack", "/game", "windpost", "1", "3", "2", "4", "5", "6"])?
+        let swapped = build("/game", TEMPLATE)?
+        assert swapped.report.changes.contains("windpost jump changed from asset 2 to 3")
+        assert swapped.report.changes.contains("windpost stamp changed from asset 3 to 2")
+        assert swapped.report.rebuild == ["windpost.wpap"] && swapped.report.reuse == ["alternate.wpap"]
+    }
+}
+
+test "a failed edit, a mid-build source change or an output error preserves the last complete tree" {
+    provide { std.sys.MemFs } {
+        fixture("tidewatch")?
+        let good = build("/game", TEMPLATE)?
+        let _ = publish("/game", good)?
+        let last = current("/game")?
+        let old = read_project("/game")?
+        let invalid: Option<()> = try edit("/game", ["set", "/game", "1", "120"])
+        assert invalid is .None
+        let outside: Option<()> = try edit("/game", ["relink", "/game", "2", "../outside.wav"])
+        assert outside is .None
+        assert read_project("/game")?.view_of() == old.view_of()
+        edit("/game", ["set", "/game", "2", "10"])?
+        let next = build("/game", TEMPLATE)?
+        provide { std.sys.Stdio.Full } {
+            let watch = Watch {}
+            let full: Option<()> = try refresh("/game", TEMPLATE, ["sync", "/game"], mut watch)
+            assert full is .None
+        }
+        std.sys.Fs.remove("/game/sources/arrival.wav")?
+        try { let _ = publish("/game", next)?; assert false } catch {
+            assetindex.Problem { message } => {
+                assert message.contains("asset ") && message.contains("(arrival.wav) used by tidewatch")
+                assert message.contains("missing source")
+            }
+            _ => ?
+        }
+        assert current("/game")? == last
+        std.sys.Fs.write("/game/sources/arrival.wav", b"bad")?
+        let stale: Option<str> = try publish("/game", next)
+        assert stale is .None
+        let bad: Option<Build> = try build("/game", TEMPLATE)
+        assert bad is .None
+        assert current("/game")? == last
+        assert std.sys.Fs.list("/game")?.len() == 4
+        for file in good.files { assert std.sys.Fs.read("/game/$last/${file.name}")? == file.data }
+    }
+}
+
+test "project strings are JSON data, and source and output aliases cannot escape the project" {
+    provide { std.sys.MemFs } {
+        fixture("windpost")?
+        let p = assetindex.Project.decode(read_project("/game")?.view_of())?
+        p.files[0].attribution = "</ScRiPt><script>alert(1)</script>"
+        write_project("/game", p)?
+        let b = build("/game", TEMPLATE)?
+        let _ = publish("/game", b)?
+        let path = "/game/${current("/game")?}"
+        let html = std.sys.Fs.read_text("$path/index.html")?
+        assert html.contains("\\u003c/ScRiPt>") && !html.contains("<script>alert")
+        assert html.contains("\"project\":\"18446744073709551615\"")
+        let source = "/game/sources"
+        std.sys.Fs.symlink("$source/jump.wav", "$source/alias.wav")?
+        let linked: Option<()> = try edit("/game", ["relink", "/game", "2", "alias.wav"])
+        assert linked is .None
+        std.sys.Fs.symlink(source, "$source/folder")?
+        let parent: Option<()> = try edit("/game", ["relink", "/game", "2", "folder/jump.wav"])
+        assert parent is .None
+        std.sys.Fs.remove("/game/current")?
+        std.sys.Fs.symlink("/elsewhere", "/game/current")?
+        let foreign: Option<Build> = try build("/game", TEMPLATE)
+        assert foreign is .None
+        assert std.sys.Fs.read_link("/game/current")? == "/elsewhere"
+    }
+}
+
+test "an idle watcher verifies sources, products and notices before skipping conversion" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        fixture("windpost")?
+        let args: Vec<str> = ["watch", "/game", "3"]
+        let watch = Watch {}
+        refresh("/game", TEMPLATE, args, mut watch)?
+        refresh("/game", TEMPLATE, args, mut watch)?
+        let path = current("/game")?
+        let .Some(clean) = watch.clean else { assert false; return }
+        assert unchanged("/game", clean)
+        let source = "/game/sources/jump.wav"
+        let original = std.sys.Fs.read(source)?
+        let changed = original.clone()
+        changed[44] ^= 1
+        std.sys.Fs.write(source, changed)?
+        assert !unchanged("/game", clean)
+        std.sys.Fs.write(source, original)?
+        for file in clean.files {
+            let name = "/game/$path/${file.name}"
+            std.sys.Fs.write(name, b"broken")?
+            assert !unchanged("/game", clean)
+            std.sys.Fs.write(name, file.data)?
+        }
+        assert unchanged("/game", clean)
+        std.sys.Fs.remove_tree("/game/$path")?
+        refresh("/game", TEMPLATE, args, mut watch)?
+        assert current("/game")? != path
+        assert build("/game", TEMPLATE)?.report.state == "current"
+    }
+}
+
+test "a watcher keeps the initial build and two of its own through changes and failures" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        fixture("windpost")?
+        let dir = "/game"
+        let initial = publish(dir, build(dir, TEMPLATE)?)?
+        let args: Vec<str> = ["watch", "/game", "8"]
+        let watch = Watch {}
+        for gain in ["10", "20", "30", "40", "50"] {
+            edit(dir, ["set", dir.clone(), "2", gain.clone()])?
+            refresh(dir, TEMPLATE, args, mut watch)?
+        }
+        let active = current(dir)?
+        assert watch.recent.len() == 2 && watch.recent[1].leaf == active
+        assert std.sys.Fs.list(dir)?.len() == 6
+        let old = watch.recent[0].leaf.clone()
+        assert std.sys.Fs.read("/game/$initial/windpost.wpap")? != std.sys.Fs.read("/game/$old/windpost.wpap")?
+        let file = "/game/sources/jump.wav"
+        let saved = std.sys.Fs.read(file)?
+        std.sys.Fs.remove(file)?
+        let failed: Option<()> = try refresh(dir, TEMPLATE, args, mut watch)
+        assert failed.is_none() && current(dir)? == active && std.sys.Fs.list(dir)?.len() == 6
+        std.sys.Fs.write(file, saved)?
+        std.sys.Fs.write("/game/$old/keep", b"mine")?
+        edit(dir, ["set", dir.clone(), "2", "60"])?
+        refresh(dir, TEMPLATE, args, mut watch)?
+        assert std.sys.Fs.read("/game/$old/keep")? == b"mine"
+        std.sys.Fs.write("/game/$active/NOTICES.txt", b"changed")?
+        edit(dir, ["set", dir.clone(), "2", "70"])?
+        refresh(dir, TEMPLATE, args, mut watch)?
+        assert std.sys.Fs.read("/game/$active/NOTICES.txt")? == b"changed"
+    }
+}
+
+test "files added after a watcher verifies its old products survive cleanup" {
+    provide { std.sys.MemFs, std.sys.Stdio.Null } {
+        fixture("windpost")?
+        let watch = Watch {}
+        refresh("/game", TEMPLATE, ["watch", "/game", "1"], mut watch)?
+        let old = watch.recent[0]
+        let path = "/game/${old.leaf}"
+        assert matches(path,old)?
+        std.sys.Fs.write("$path/notes", b"keep this")?
+        assert (try remove_products(path,old)) is .Err(_)
+        assert std.sys.Fs.read("$path/notes")? == b"keep this"
+    }
+}
+
+test "an alias to a managed directory is reserved even when its path has a different spelling" {
+    let root = std.sys.FileId { dev: 1, low: 12 }
+    let active = std.sys.FileId { dev: 1, low: 13 }
+    let elsewhere = std.sys.FileId { dev: 2, low: 12 }
+    assert reserved(root,root,"current",[active])
+    assert reserved(active,root,"delivery",[active])
+    assert !reserved(elsewhere,root,"current",[active])
+    assert !reserved(root,root,"current-copy",[active])
+}

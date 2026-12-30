@@ -1,0 +1,53 @@
+namespace assettool
+
+// JS Numbers cannot represent every u64. The browser displays decimal
+// strings. The machine-readable index retains the native numeric schema.
+@derive(std.Json)
+priv struct Preview {
+    id: str
+    revision: str
+    path: str
+    bytes: u64
+    settings: assetindex.Settings
+    source: str
+    licence: str
+    attribution: str
+    used_by: Vec<str>
+    data: str
+}
+
+@derive(std.Json)
+priv struct Download { name: str, data: str }
+
+@derive(std.Json)
+priv struct Page { game: str, project: str, files: Vec<Preview>, packs: Vec<Download>, notices: str }
+
+priv fn browser(template: str, index: assetindex.Index, c: assetindex.Catalog, notices: str, products: [File])
+    -> Vec<u8> fails { assetindex.Problem } {
+    let files: Vec<Preview> = []
+    for item in index.entries {
+        let f = item.file
+        let bytes = c.preview(item.key)?
+        let users: Vec<str> = []
+        for pack in index.packs {
+            for i in 0..pack.inputs.len() {
+                if pack.inputs[i] == item.key {
+                    users.push("${pack.name}.${extension(index.game)} · ${role(index.game, i)?}")
+                }
+            }
+        }
+        files.push(Preview {
+            id: "${item.key.id}", revision: "${item.key.revision}", path: f.path.clone(), bytes: item.bytes,
+            settings: f.settings, source: f.source.clone(), licence: f.licence.clone(), attribution: f.attribution.clone(),
+            used_by: move users, data: std.enc.base64_str(bytes, .Standard)
+        })
+    }
+    // A watcher can replace current/ while this page stays open. Always
+    // download the version the developer actually previewed.
+    let packs = [Download { name: p.name.clone(), data: std.enc.base64_str(p.data, .Standard) } for p in products]
+    let page = Page { game: index.game.clone(), project: "${index.project}", files, packs, notices: notices.clone() }
+    // All project strings are data, including literal HTML end tags.
+    let data = std.json.encode(page).replace("<", "\\u003c")
+    if template.split("@@LIBRARY@@").len() != 2 { fail assetindex.Problem { message: "invalid browser template" } }
+    std.bytes.of_str(template.replace("@@LIBRARY@@", data))
+}

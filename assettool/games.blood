@@ -1,0 +1,74 @@
+namespace assettool
+
+// The only game-specific code. Consumers supply the game layout, never
+// dimensions or sample budgets from the project being opened.
+priv fn layout(game: str) -> assetindex.Layout fails { assetindex.Problem } {
+    match game {
+        "windpost" => assetindex.Layout { magic: "WPAP", width: 240, height: 24,
+            effects: postscene.EFFECT_COUNT, max_samples: postscene.MAX_EFFECT_SAMPLES }
+        "tidewatch" => assetindex.Layout { magic: "TWAP", width: 96, height: 96,
+            effects: tidewatch.EFFECT_COUNT, max_samples: tidewatch.MAX_EFFECT_SAMPLES }
+        _ => fail assetindex.Problem { message: "expected windpost or tidewatch" }
+    }
+}
+
+priv fn extension(game: str) -> str { if game == "windpost" { "wpap" } else { "twap" } }
+
+priv fn role(game: str, slot: u64) -> str fails { assetindex.Problem } {
+    if slot == 0 { return "sheet" }
+    let names = ["paddle", "lantern", "capture", "arrival", "blocked", "wait"]
+    if game == "windpost" {
+        postscene.effect_name((slot - 1).to_u32()) ?? fail assetindex.Problem { message: "missing Windpost effect name" }
+    } else {
+        if slot > names.len() { fail assetindex.Problem { message: "missing Tidewatch effect name" } }
+        names[slot - 1].clone()
+    }
+}
+
+priv fn defaults(game: str, profile: assetindex.Layout) -> assets.Pack fails { assetindex.Problem } {
+    let problem = assetindex.Problem { message: "cannot load $game defaults" }
+    let data = if game == "windpost" {
+        let pack = postscene.Assets.defaults() ?? fail problem
+        pack.encode()
+    } else {
+        let pack = tidewatch.Assets.defaults() ?? fail problem
+        pack.encode()
+    }
+    let format = assets.Format.with_limit(profile.magic, profile.width, profile.height, profile.effects, profile.max_samples)
+        ?? fail problem
+    assets.Pack.decode(format, data) ?? fail problem
+}
+
+priv fn seed(dir: str, game: str, project: u64, licence: str)
+    needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    let profile = layout(game)?
+    let pack = defaults(game, profile)?
+    let files: Vec<assetindex.Source> = []
+    let inputs: Vec<u64> = []
+    std.sys.Fs.create_dir_mode("$dir/sources", 0o700)?
+    for i in 0..profile.effects + 1 {
+        let id = i + 1
+        let path = "sheet.png"
+        let settings: assetindex.Settings = .Png { opacity: 100 }
+        let data = if i == 0 { pack.png() } else {
+            let slot = (i - 1).to_u32()
+            path = "${role(game, i)?}.wav"
+            settings = .Wav { gain: 100 }
+            pack.wav(slot)
+        }
+        let bytes = data ?? fail assetindex.Problem { message: "cannot export $path" }
+        std.sys.Fs.write_atomic("$dir/sources/$path", bytes)?
+        inputs.push(id)
+        files.push(assetindex.Source {
+            id, path, settings, source: "Framewake · $game defaults", licence: "MIT",
+            attribution: "Copyright (c) 2026 Daniel Dewhurst"
+        })
+    }
+    let p = assetindex.Project {
+        schema: 1, project, game: game.clone(), files
+        packs: [assetindex.Target { name: game.clone(), inputs }]
+        licences: [assetindex.Licence { name: "MIT", text: licence.clone() }]
+    }
+    let catalog = assetindex.Catalog.new(move profile, move p)?
+    write_project(dir, catalog.project())?
+}
