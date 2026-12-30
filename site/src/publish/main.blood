@@ -177,7 +177,9 @@ priv fn deploy(account: str, token: str)
     let file = std.fs_ops.TempFile.create("manifest")?
     defer std.fs_ops.TempFile.remove(move file)
     file.write_all(std.json.encode(bundle.manifest))?
-    let form: Vec<str> = ["-F", "manifest=<${file.path()}", "-F", "branch=main"]
+    // Pages reads _headers as a separate upload, outside the asset manifest.
+    let form: Vec<str> = ["-F", "manifest=<${file.path()}", "-F", "branch=main",
+                          "-F", "_headers=@_headers;type=text/plain"]
     let id = field(request("$project/deployments", token, form)?, "id")?
     for _ in 0..30 {
         std.time.sleep(std.time.seconds(2))
