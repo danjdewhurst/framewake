@@ -3,27 +3,51 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline' 'wasm-unsafe-eval'">
-<title>Framewake · Parcel deck</title>
+<title>Framewake · Pack viewer</title>
 <style>
 * { box-sizing:border-box }
 body { background:#101924; color:#f2f6fc; margin:0; font:16px/1.5 system-ui,sans-serif }
-main { width:min(640px,94%); margin:3vh auto }
-header, footer { display:flex; justify-content:space-between; align-items:center; gap:12px; flex-wrap:wrap }
-h1 { font-size:clamp(23px,5vw,32px); line-height:1.2; margin:6px 0; letter-spacing:-.03em }
-header { padding-bottom:10px }
-@media (max-width:440px) { button { padding:10px; font-size:14px } }
+main { width:min(640px,94%); margin:clamp(10px,2vh,24px) auto }
+header, footer, aside { display:flex; justify-content:space-between; align-items:center; gap:8px }
+header div { min-width:0 }
 small { color:#87e8dc; font:600 12px monospace; letter-spacing:.14em }
+h1 { font-size:clamp(22px,5vw,32px); line-height:1.25; margin:4px 0; letter-spacing:-.03em;
+     white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 canvas { display:block; width:100%; height:auto }
-button { background:#87e8dc; border:0; border-radius:6px; padding:11px 16px; font:600 15px system-ui; color:#101924; cursor:pointer }
-button:focus-visible { outline:3px solid #ffbc43; outline-offset:4px }
-footer { border-top:1px solid #375068; padding-top:16px; font-size:14px; color:#b4c8d7 }
+button { flex:none; min-height:44px; min-width:44px; background:#182b3c; border:1px solid #405f77; border-radius:6px; padding:10px 15px;
+         font:600 15px system-ui; color:#f2f6fc; cursor:pointer; white-space:nowrap }
+button:enabled:hover { border-color:#87e8dc }
+button:focus-visible { outline:3px solid #ffbc43; outline-offset:2px }
+button:disabled { opacity:.44; cursor:default }
+#open { background:#87e8dc; border-color:#87e8dc; color:#101924 }
+#open:hover { background:#adf6ed }
+#parcel { margin-right:auto }
+#fit[aria-pressed=true] { color:#87e8dc; border-color:#87e8dc }
+aside { border-top:1px solid #375068; padding:11px 0; font-size:14px; color:#b4c8d7; flex-wrap:wrap }
 output { color:#ffbc43; font-weight:600 }
+footer { flex-wrap:wrap }
+#error { color:#ffb599; margin:10px 0; font-size:14px }
+#error:empty { margin:0 }
+@media (max-width:500px) {
+    small { font-size:10px; letter-spacing:.1em }
+    button { padding:11px 9px; font-size:13px }
+    aside { font-size:12px; gap:4px }
+}
 </style>
 <main>
-<header><div><small>FRAMEWAKE &nbsp; / &nbsp; ASSETS</small><h1>Parcel deck</h1></div>
-<button disabled>Swap pointer</button></header>
-<canvas width="640" height="448" aria-label="Two numbered cargo cubes and an orange pointer on a chequered deck"></canvas>
-<footer><output>Loading…</output><span>8 × 6 m deck &nbsp; · &nbsp; Collision unchanged</span></footer>
+<header>
+<div><small>FRAMEWAKE &nbsp; / &nbsp; ASSETS</small><h1>Parcel deck</h1></div>
+<button id="open" disabled>Open pack</button>
+</header>
+<canvas width="640" height="448" aria-label="Parcel deck"></canvas>
+<aside><output>Loading…</output><span id="detail"></span></aside>
+<footer>
+<button id="parcel" disabled>Swap pointer</button>
+<button id="fit" title="Fit all geometry in the frame" aria-pressed="false" disabled>Fit</button>
+<button id="edit" title="Try a pack with the same draw IDs and collision" disabled>Try edit</button>
+<button id="undo" disabled>Undo</button>
+</footer>
+<div role="alert" id="error"></div>
 </main>
 <script>
 "use strict"
@@ -43,21 +67,91 @@ const packs = ["@ORIGINAL@", "@VISUAL@"].map(s => {
     return [ptr, data.length/4]
 })
 const count = 640*448, image = allocate(count*4), depth = allocate(count*8)
-const capacity = Math.max(...packs.map(p => p[1])), live = allocate(capacity*4)
-new Int32Array(api.memory.buffer,live,capacity).fill(0)
+const limit = 47037, fileBuffer = allocate(limit*4)
+// Keep the active pack and last edit intact while Blood tries a replacement.
+const slots = [allocate(limit*4), allocate(limit*4), allocate(limit*4)]
+const words = (ptr,n) => new Int32Array(api.memory.buffer,ptr,n)
+const get = id => document.getElementById(id)
 const canvas = document.querySelector("canvas"), context = canvas.getContext("2d")
-const button = document.querySelector("button"), statusLine = document.querySelector("output")
-let selected = 0
-function show(index) {
-    const code = api.asset_replace(live, capacity, ...packs[index])
-    if (code) throw Error("Pack rejected, code " + code)
-    if (!api.asset_view(live, packs[index][1], image, count, depth, count)) throw Error("Cannot draw this pack")
+const heading = document.querySelector("h1"), statusLine = document.querySelector("output")
+const parcelLabel = "Two numbered cargo cubes and an orange pointer on a chequered deck"
+let active, previous, selected = 0, parcelFit = false, request = 0
+
+function show(scene, undo) {
+    const render = scene.fit ? api.asset_view_fit : api.asset_view
+    if (!render(scene.ptr,scene.length,image,count,depth,count)) throw Error("Cannot draw this pack.")
     context.putImageData(new ImageData(new Uint8ClampedArray(api.memory.buffer,image,count*4),640,448),0,0)
-    statusLine.value = index ? "Revised pointer" : "Original pointer"
+    active = scene
+    previous = undo
+    if (!scene.local) parcelFit = scene.fit
+    heading.textContent = heading.title = scene.name
+    canvas.setAttribute("aria-label", scene.local ? "Preview of " + scene.name : parcelLabel)
+    statusLine.value = scene.caption
+    get("detail").textContent = scene.detail
+    get("parcel").textContent = scene.local ? "Parcel deck" : "Swap pointer"
+    get("undo").disabled = !undo
+    get("fit").setAttribute("aria-pressed",String(scene.fit))
+    get("error").textContent = ""
+}
+
+function loadPack([source,length],scene,edit) {
+    const ptr = slots.find(p => p !== active?.ptr && p !== previous?.ptr)
+    const target = words(ptr,limit)
+    target.fill(0)
+    if (edit) target.set(words(active.ptr,active.length))
+    const code = api.asset_replace(ptr,limit,source,length)
+    if (edit && code === 14) throw Error("Collision changed. Use Open pack for a separate scene.")
+    if (edit && code === 5 && !api.asset_validate(source,length)) {
+        throw Error("Draw IDs changed. Use Open pack for a separate scene.")
+    }
+    if (code) throw Error("Invalid FWA1 pack (code " + code + ").")
+    show({...scene,ptr,length},edit && scene.local ? active : null)
+}
+
+function parcel(index) {
+    loadPack(packs[index], {
+        name:"Parcel deck", caption:index ? "Revised pointer" : "Original pointer",
+        detail:"8 × 6 m deck · Collision unchanged", local:false, fit:parcelFit
+    },active && !active.local)
     selected = index
 }
-show(0)
-button.disabled = false
-button.onclick = () => show(1-selected)
+
+function choose(edit) {
+    // A newer choice, cancellation or viewer action wins over a slow file read.
+    const ticket = ++request
+    const picker = document.createElement("input")
+    picker.type = "file"
+    picker.accept = ".pack"
+    picker.onchange = async () => {
+        const file = picker.files[0]
+        if (!file || ticket !== request) return
+        try {
+            if (file.size < 1035*4 || file.size > limit*4 || file.size%4) {
+                throw Error("Expected a .pack file of 4,140 to 188,148 bytes in whole words.")
+            }
+            const data = await file.arrayBuffer()
+            if (ticket !== request) return
+            if (data.byteLength !== file.size) throw Error("Incomplete file. Choose it again.")
+            new Uint8Array(api.memory.buffer,fileBuffer,file.size).set(new Uint8Array(data))
+            loadPack([fileBuffer,file.size/4], {
+                name:file.name, local:true, fit:edit ? active.fit : true,
+                caption:edit ? "Previewing edit" : "Local pack",
+                detail:edit ? "Collision unchanged" : "Opened as a separate scene"
+            },edit)
+        } catch (error) {
+            if (ticket === request) get("error").textContent = error instanceof DOMException ?
+                "Cannot read that file. Choose it again." : error.message
+        }
+    }
+    picker.click()
+}
+
+parcel(0)
+for (const id of ["open","parcel","edit","fit"]) get(id).disabled = false
+get("open").onclick = () => choose(false)
+get("edit").onclick = () => choose(true)
+get("parcel").onclick = () => { request++; parcel(active.local ? selected : 1-selected) }
+get("undo").onclick = () => { request++; show(previous,null) }
+get("fit").onclick = () => { request++; show({...active,fit:!active.fit},previous) }
 </script>
 </html>

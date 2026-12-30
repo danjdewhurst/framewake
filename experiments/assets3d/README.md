@@ -115,8 +115,27 @@ focus the button and press Enter. The page contains its renderer and
 both parcel packs. Copy just the HTML file to use it offline. The build
 requires a new output name and a filesystem that supports hard links.
 
+Choose **Open pack** to preview a local FWA1 `.pack` file as a new
+scene. The page fits the model to the frame. Toggle **Fit** to compare
+it with the fixed camera. The page reads your file locally and never
+writes to it.
+
+Use **Try edit** to replace the current pack while keeping the same
+draw IDs, support ID and collision bounds. The viewer checks and draws
+the candidate before it changes the picture. If a file fails, the
+previous picture and undo stay available. **Undo** restores the scene
+and camera from before the last accepted edit. There is one undo step.
+Opening a separate scene or returning to **Parcel deck** clears it.
+The parcel remembers the pointer and camera you left.
+
+To try this with the test files, open `original.pack`, try
+`visual.pack` and then try `trial.pack`. The pointer changes once.
+The viewer refuses the changed collision. Undo restores the first pointer.
+
+![After · Open the lighthouse as a separate local scene](after/local.png)
+
 To update the page after the full test below, use the private directory
-that contains `view.wasm`, `original.pack` and `visual.pack`. Reuse the
+that contains this revision’s `view.wasm`, `original.pack` and `visual.pack`. Reuse the
 compiler cache across builds to reduce setup time.
 
 ```sh
