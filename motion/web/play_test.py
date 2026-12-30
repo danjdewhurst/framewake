@@ -356,6 +356,16 @@ def choose_timing(page, drop, buffered, touch):
     expect(loc("#from")).to_have_value("2")
     expect(loc("#ticks")).to_have_value("3")
     expect(choices.last).to_have_attribute("aria-pressed", "true")
+    loc("#cursor").press("End")
+    expect(loc("#now")).to_have_text("5")
+    if touch:
+        choices.first.tap()
+    else:
+        choices.first.press("Enter")
+    expect(loc("#ticks")).to_have_value("1")
+    expect(loc("#b")).to_have_attribute("aria-pressed", "true")
+    expect(loc("#now")).to_have_text("5")
+    expect(loc("#filename")).to_have_text("jump-2-to-3.fwmr")
     check_saved(page, "B", buffered, touch)
     loc("#rule").select_option("buffer")
     expect(loc("#timings")).to_be_hidden()

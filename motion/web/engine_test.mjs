@@ -8,7 +8,8 @@ import {createMotion} from "./engine.mjs"
 
 const target = fileURLToPath(new URL("../../target/", import.meta.url))
 const binary = resolve(process.argv[2] ?? join(target, "motion"))
-const {open, retry, retime, compare, comparePair} = await createMotion(readFileSync(join(target, "motion.wasm")))
+const wasm = readFileSync(join(target, "motion.wasm"))
+const {open, retry, retime, compare, comparePair} = await createMotion(wasm)
 const root = mkdtempSync(join(tmpdir(), "motion-"))
 
 function run(...args) {
@@ -17,6 +18,23 @@ function run(...args) {
 
 function load(name) {
     return readFileSync(join(root, name))
+}
+
+async function checkLegacy(bytes, ticks) {
+    // Existing readers reserve only the five trace words per input.
+    const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
+    api.__wasm_call_ctors()
+    const words = 2 + ticks * 5
+    const out = api.blood_alloc(4 * words + bytes.length, 16)
+    assert.ok(out)
+    const input = out + 4 * words
+    new Uint8Array(api.memory.buffer, input, bytes.length).set(bytes)
+    assert.equal(api.motion_check(input, bytes.length, out, words), 1)
+    const legacy = new DataView(api.memory.buffer, out, 4 * words)
+    const word = i => legacy.getInt32(4 * i, true)
+    assert.deepEqual([word(0), word(1)], [20, 0])
+    assert.deepEqual(Array.from({length: 5}, (_, i) => word(2 + 12 * 5 + i)), [0, 0, 2, 2, 0])
+    assert.deepEqual(new Uint8Array(api.memory.buffer, input, bytes.length), bytes)
 }
 
 function inspect(name, report) {
@@ -46,6 +64,8 @@ try {
     inspect("original", original)
     const saved = structuredClone(original)
     const {bytes, ticks} = original
+
+    await checkLegacy(bytes, ticks)
 
     run("--retry", "original", "grace", 1, "trial")
     const trial = retry(bytes, "grace", 1)
