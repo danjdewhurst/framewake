@@ -59,7 +59,7 @@ the evidence. Rerun the suite on the exact release candidate.
 - [ ] **G2. Migration.** Generate all three 2D games with the published 0.38 tool. Add a game change and a test to each. Apply the published upgrade steps to copies. Keep the changes, build and play the copies, exercise a vendor conflict and verify rollback. Load original files from the table, compare decoded data, round-trip canonical bytes and reject unsupported versions, malformed files and over-limit inputs without changing live state.
 - [ ] **G3. Determinism.** Use identical initial state and inputs. Run 30, 60 and 144 Hz display schedules and a stalled frame over equal elapsed time. Check debt and fractional time against each schedule's expected values. Drain debt without adding elapsed time. Require the exact expected tick count and final boundary. Compare state, random streams and ordered events with a headless reference at every boundary from start to finish, including after a seek. Cover serial and 2- and 4-worker movement, development and release, native and Wasm where supported. A missing tick fails even if the remaining observations agree.
 - [x] **G4. Reversible debugging.** [Record a failed 2D jump](#windpost-jump). Identify the first unsupported tick, change one rule, replay the same controls and show the first changed field and landing. Discard and restore the original bytes, selected state and future. Test a rejected edit and a shorter recording. Label an unobserved interval unknown.
-- [ ] **G5. Independent games.** Two independent testers start in separate clean Linux environments with empty caches. Give them only the downloads, documented tools and instructions. Disable network access after provisioning. Each builds, changes, tests and plays a different 2D game, saves and reopens a recording and confirms the change. Cover SDL and Chrome between them. Exercise the minimum runtime versions as well as a current system. Report missing steps and retest fixes from scratch.
+- [x] **G5. Independent games.** [Build and replay two games](#two-games-from-the-linux-download). Two independent testers start in separate clean Linux environments with empty caches. Give them only the downloads, documented tools and instructions. Disable network access after provisioning. Each builds, changes, tests and plays a different 2D game, saves and reopens a recording and confirms the change. Cover SDL and Chrome between them. Exercise the minimum runtime versions as well as a current system. Report missing steps and retest fixes from scratch.
 - [ ] **G6. Hardware.** Meet the [frame budget](#frame-budget) below. Confirm real keyboard input, focus loss, resize, presentation and audio on the physical system. Test the same game offline in Chrome. An emulator or a dummy device cannot close this row.
 - [ ] **G7. Release.** Check, lint and run native development, release and guarded release tests for 2D. Require independently runnable 2D [scaffold](../scaffold/README.md) and [download](../release/README.md) checks and a build that can omit all 3D components. Build twice from the clean candidate, compare bytes and verify checksums, notices, links and documented launches. Resolve every reproducible blocker for the supported paths, including shared tooling failures that affect 2D. Verify public candidate downloads before promoting the same bytes.
 
@@ -163,7 +163,7 @@ other threads and driver work separately when measured.
   each with zero dropped ticks, queue overflows, Blood heap allocations
   and buffer copies. The [SDL fixture](../desktop/playback.py) checks
   presentations and audio independently at 25 Hz. Physical frame results
-  and the independent G5 game reports are still outstanding.
+  are still outstanding.
 
 To repeat the native movement check from the repository root, use Blood
 0.0.25. Run each configuration in a fresh process to set the pool width.
@@ -177,6 +177,140 @@ for width in 2 4; do
     done
 done
 ```
+
+## Two games from the Linux download
+
+Two independent Codex testers used the [0.39.0 downloads](https://github.com/danjdewhurst/framewake/releases/tag/v0.39.0)
+in separate clean Linux x86-64 sandboxes on the same host. Each started
+with an empty build cache and the documented tools. They had no checkout
+or network access after provisioning. Both verified all 11 checksums. The
+Linux archive had SHA-256
+`24afaf8ef45ffcdae098dc86ecd292c4077caf819907170dd22719a9516c8c41`.
+
+The builds used Blood 0.0.25, Clang and LLD 21.1.8, glibc 2.43, SDL
+2.32.10 and Node.js 24.24.0. Both testers rebuilt the stock web game
+byte for byte. Neither found a missing build step.
+
+### Repeat the two edits
+
+Use a new directory with the verified Linux archive and
+`far-lantern.mote`. These commands change only the two new projects.
+They use Bash, GNU sed and the SDL dummy drivers. Run each block in
+the same shell. Keep the original recording for comparison.
+
+```sh
+set -e
+export BLOOD_OFFLINE=1 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy
+tar -xzf framewake-linux-x86_64.tar.gz
+cd framewake-linux-x86_64
+./framewake new my-pond --template minimal
+./framewake new my-game
+cd my-pond
+blood test --engine native -k demo.
+blood run demo.main --release -- --record > original.mote
+sed -i 's/x: 280, y: 48/x: 284, y: 48/' game/game.blood
+blood run demo.main --release -- --compare original.mote
+blood run demo.main --release -- --retry original.mote 124 right right > retry.mote
+sed -i 's/DEMO_TICKS: u64 = 124/DEMO_TICKS: u64 = 126/' game/game.blood
+sed -i 's/124/126/g;s/272/276/g' headless/main_tests.blood
+blood test --release --engine native -k demo.
+blood run moteplay.main --release -- --smoke
+blood run demo.main --release -- --record > edited.mote
+cmp edited.mote retry.mote
+cmp edited.mote ../../far-lantern.mote
+blood run demo.main --release -- --compare edited.mote
+```
+
+**Mote.** Moving the last lantern four pixels changed only boundary
+124 of the original flight. Two more steps to the right lit it at 126.
+Both sets of 23 tests passed. In headless offline Chrome 159.0.8154.112,
+the tester flew both routes with keyboard input, saved them, reopened
+them in a fresh page and exported them again. The first recording was
+unchanged. The second matched the native recording and `far-lantern.mote`.
+The native and Wasm versions matched at all 125 original and 127 edited
+boundaries, including the RGBA frames.
+
+For the browser check, pause the block after recording `original.mote`.
+Follow [Share a browser game](../minimal/README.md#share-a-browser-game)
+in `my-pond/README.md`. Build `target/mote.wasm`, run `node web/build.mjs`
+and run `node web/parity.mjs` with Node.js 24. Keep the first page with
+`node web/build.mjs first-pond.html`. After recording `edited.mote`, rebuild
+the Wasm and page. Run `node web/parity.mjs` again, then
+`node web/parity.mjs original.mote`.
+
+Open each build in offline Chrome. Follow
+[Compare flights in the browser](../minimal/README.md#compare-flights-in-the-browser).
+Use **Runs → Save live** for a flight, then **Open .mote** on a fresh page.
+Compare **Save original** with the input using `cmp`. To repeat the exact
+route without timing keys, open `original.mote` in the stock page and
+`edited.mote` in the edited page. Choose **Save replay** in each. Keep
+the downloads as `stock-replay.mote` and `edited-replay.mote` in `my-pond`.
+
+```sh
+cmp original.mote stock-replay.mote
+cmp edited.mote edited-replay.mote
+```
+
+```sh
+cd ../my-game
+blood test --release --guard --engine native
+blood run headless.main --release -- --straight > original.json
+sed -i 's/(150, 68, 32)/(150, 68, 48)/' game/game.blood
+blood run headless.main --release -- --inspect original.json
+blood run headless.main --release -- --straight > longer.json
+blood run play.main --release -- --replay longer.json --record > saved.json
+blood run play.main --release -- --replay saved.json --record > reopened.json
+cmp longer.json saved.json
+cmp saved.json reopened.json
+blood run headless.main --release -- --compare-all longer.json reopened.json
+```
+
+**Firefly.** All 84 stock tests passed. Widening the opening kept the
+pilot alive at 144. The neutral flight ended at 279. The SDL player
+saved and reopened the edited run byte for byte. The comparison found
+no differences in status, score or actor slots at boundaries 0 through
+279. Keep the old build to replay the old course. Firefly saves inputs,
+so the edited game applies its new rules to the original file.
+
+### Minimum Linux runtime
+
+All 11 published programs ran with an isolated glibc 2.34 loader and
+SDL 2.0.18. The four SDL players ran with dummy drivers. The edited
+Mote and Firefly programs also ran there when built on the current
+system with the [Linux release settings](https://github.com/danjdewhurst/framewake/blob/v0.39.0/release/build.py#L53-L55).
+Mote's 126-tick recording, Firefly's 279-tick recording and Firefly's
+frame at 144 matched the current runtime byte for byte.
+
+The minimum applies to the downloadable programs. A default local release build
+on this host required glibc 2.42 and packed relative relocations.
+To repeat the runtime check, use a disposable Linux x86-64 directory
+as a sysroot. Do not install older libraries on the host. The test used
+the unpacked Ubuntu 21.10 amd64 packages `libc6` and `libc6-dev`
+2.34-0ubuntu3, `libgcc-s1` 11.2.0-7ubuntu2 and `linux-libc-dev`
+5.13.0-19.19. Extract each verified package with
+`dpkg-deb -x PACKAGE.deb "$sysroot"`. The loader at
+`lib64/ld-linux-x86-64.so.2` must resolve inside that root.
+
+Build the SDL 2.0.18 shared library from
+[the tested revision](https://github.com/libsdl-org/SDL/tree/2e9821423a237a1206e3c09020778faacfe430be)
+against that sysroot. Keep dummy video and audio enabled. Disable
+platform drivers that need newer libraries. Put `libSDL2-2.0.so.0` in
+`usr/lib/x86_64-linux-gnu` under the sysroot.
+
+From the checkout containing [the runtime test](../release/test_minimum.sh),
+set `kit` to the extracted directory with both edits. Use absolute paths.
+The test needs Bash, GCC, GNU coreutils, tar, Bubblewrap with user namespaces
+and the native build tools. It verifies the archive digest and the loaded
+library versions. It runs a fresh copy of the kit in a networkless sandbox
+and builds the edited games in temporary copies using `release/cc`.
+
+```sh
+bash release/test_minimum.sh "$sysroot" "$kit/../framewake-linux-x86_64.tar.gz" "$kit"
+```
+
+Only the programs ran with the older libraries. The compiler and Chrome
+ran on the current system. These checks do not measure physical display
+timing, audio output or hardware input.
 
 ## Windpost jump
 
