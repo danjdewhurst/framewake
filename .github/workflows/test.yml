@@ -108,15 +108,35 @@ jobs:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           persist-credentials: false
-      - run: bash .github/install-blood.sh
-      - name: Check the Skyhook project source inventory
-        run: python3 -IB scaffold/test.py Scaffold.test_source_inventory
-      - name: Check recorded 3D observations and playback without a display
+      - name: Install Blood and prepare the Wasm linker
+        shell: bash
         run: |
-          if ! command -v wasm-ld; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends lld
-          fi
-          bash experiments/gantry/build.sh --regression
+          (
+            if ! command -v wasm-ld; then
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends lld
+            fi
+          ) &
+          linker=$!
+          trap 'wait "$linker" || true' EXIT
+          bash .github/install-blood.sh
+          wait "$linker"
+          trap - EXIT
+      - name: Check the Skyhook project source inventory
+        run: python3 -IB scaffold/test.py SourceInventory.test_source_inventory
+      - name: Check recorded 3D observations and playback without a display
+        run: bash experiments/gantry/build.sh --regression
+
+  studio3d:
+    name: Studio / native recording comparison
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - run: bash .github/install-blood.sh
       - name: Compare Studio recordings across two native builds
         run: bash experiments/studio3d/build.sh --check-evidence
+      - name: Check the release scaffold generator against the Python reference
+        run: python3 -IB scaffold/test.py Scaffold.test_generated_source
