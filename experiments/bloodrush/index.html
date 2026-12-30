@@ -67,8 +67,11 @@
             <input type="range" min="10" max="50" value="25" id="damage">
         </label>
     </div>
-    <div class="actions">
+    <div id="experiments">
         <button id="compare" hidden>Compare runs <b aria-hidden="true">↗</b></button>
+        <button id="testRule" hidden>Test a rule <b aria-hidden="true">↗</b></button>
+    </div>
+    <div class="actions">
         <button class="hot" id="resume">Resume</button>
         <button class="hot" id="rewind">« Rewind</button>
         <button id="watch">Watch original</button>
@@ -77,13 +80,48 @@
         <button id="restart">New run</button>
     </div>
 </section>
+<form id="ruleEditor" class="dialog" aria-labelledby="ruleHeading" hidden>
+    <div class="label"><i></i> Foundry 07 &nbsp; / &nbsp; Replay</div>
+    <h2 id="ruleHeading" tabindex="-1">Test a rule</h2>
+    <p>Replay the same controls with one setting fixed from the chosen tick. Your run stays intact.</p>
+    <div id="fields">
+        <label>Source
+            <select id="sourceRun">
+                <option value="0">Original</option>
+                <option value="1">Take 02</option>
+            </select>
+        </label>
+        <label>Start tick <span id="tickRange"></span>
+            <input type="number" id="startTick" inputmode="numeric" required min="0" step="1">
+        </label>
+        <label>Rule
+            <select id="rule">
+                <option value="1">Damage</option>
+                <option value="0">Speed</option>
+            </select>
+        </label>
+        <label>Value <span id="valueRange"></span>
+            <input type="number" id="newValue" inputmode="numeric" required step="1">
+        </label>
+    </div>
+    <div id="recorded" role="status"></div>
+    <div class="actions">
+        <button id="runTest" class="hot" type="submit">Run test <b aria-hidden="true">»</b></button>
+        <button id="ruleBack" type="button">Back</button>
+    </div>
+    <div class="notice" id="ruleNotice" role="status"></div>
+</form>
 <section id="changes" class="dialog" aria-labelledby="diffHeading" hidden>
-    <div class="label"><i></i> Original &nbsp; / &nbsp; Take 02</div>
+    <div class="label"><i></i> <span id="pair"></span></div>
     <h2 id="diffHeading" tabindex="-1">Compare runs</h2>
     <p id="scope"></p>
     <div id="events"></div>
     <p id="tail" hidden></p>
-    <button id="dismiss">Back</button>
+    <div id="resultActions" class="actions">
+        <button id="saveTrial" class="hot" hidden>Save trial</button>
+        <button id="dismiss">Back</button>
+    </div>
+    <div class="notice" id="trialNotice" role="status"></div>
 </section>
 <section id="files" class="dialog" aria-labelledby="fileHeading" hidden>
     <div class="label"><i></i> Foundry 07 &nbsp; / &nbsp; .fwru</div>
