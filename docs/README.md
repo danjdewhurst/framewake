@@ -100,7 +100,17 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 
 ## Roadmap
 
-The [1.0 checklist](stability.md) covers the 2D engine and tools. The [authoring experiments](authoring.md#evidence-for-authoring-tools) track separate work on game inspection and graphics.
+The [development roadmap](https://github.com/danjdewhurst/framewake/issues/382)
+starts with a [shared 3D renderer](https://github.com/danjdewhurst/framewake/issues/415),
+game state and asset management. We compare rendering with Three.js,
+authoring with Unity and Godot, and advanced graphics and animation with
+Unreal Engine. The planned [third-person game](https://github.com/danjdewhurst/framewake/issues/424)
+will test these workflows from an empty project to a playable build.
+
+The [1.0 checklist](stability.md) covers the 2D engine and tools independently.
+See [3D compatibility](../experiments/qualification.md) and the
+[authoring experiments](authoring.md#evidence-for-authoring-tools) for
+current capabilities and limits.
 
 ## Contributing
 
