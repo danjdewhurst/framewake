@@ -107,7 +107,7 @@ async function startStudio() {
         // During a take the input tab is closed. On discard its selection
         // can be later than the last playable boundary. Keep it intact.
         if (tab === "input") inputs.render(returnTo === null)
-        el("take").title = run.at(tick)[6] || tick === LIMIT ? "This run ended. Start from spawn." : "Play from boundary " + tick
+        el("take").title = engine.ended(run, tick, true) ? "This run ended. Start from spawn." : "Play from boundary " + tick
         draw()
     }
     function select(which, at = player.tick) {
@@ -154,7 +154,7 @@ async function startStudio() {
     function take() {
         if (player.live) return
         player.pause()
-        const from = player.run.at(player.tick)[6] || player.tick === LIMIT ? 0 : player.tick
+        const from = engine.ended(player.run, player.tick, true) ? 0 : player.tick
         const live = engine.live(player.run.doc, from)
         returnTo = {side, tab, tick: player.tick, from}
         tab = "inspect"
@@ -167,14 +167,14 @@ async function startStudio() {
     function finish(keep) {
         if (!player.live) return
         player.pause()
+        const selection = engine.finish(returnTo, keep, player.tick)
         if (keep) {
             try { project.keep(player.run.doc) } catch (err) { return failure(err) }
         }
-        side = keep ? "trial" : returnTo.side
+        side = selection.trial ? "trial" : "original"
         tab = keep ? "inspect" : returnTo.tab
-        const tick = keep ? player.tick : returnTo.tick
         player.setRate(Number(el("speed").value))
-        player.load(project[side], tick)
+        player.load(project[side], selection.boundary)
         returnTo = null
         notice(keep ? "Take saved to Trial. Original is unchanged." : "Take discarded.")
     }

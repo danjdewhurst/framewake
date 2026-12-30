@@ -64,13 +64,13 @@ export async function createEngine(wasm) {
                 return rows.subarray(i * STRIDE, (i + 1) * STRIDE)
             },
             append(mask) {
-                if (!live || this.end >= LIMIT || this.at(this.end)[6] ||
+                if (!live || ended(this, this.end, true) ||
                     !Number.isInteger(mask) || mask < 0 || mask > 7) return false
                 const previous = this.at(this.end)
                 sample(previous)
-                ok(fw.fw_step(source, put(this.scene), current, STRIDE, mask, poses, STRIDE))
+                const slipped = ok(fw.fw_step(source, put(this.scene), current, STRIDE, mask, poses, STRIDE))
                 const next = words(poses, STRIDE)
-                if (this.slip === -1 && previous[4] && !next[4] && !next[5]) this.slip = this.end
+                if (this.slip === -1 && slipped) this.slip = this.end
                 doc.inputs.push(mask)
                 remember(this.end, mask)
                 rows.set(next, ++this.end * STRIDE)
@@ -97,9 +97,37 @@ export async function createEngine(wasm) {
             report
         }
     }
+    function ended(run, boundary, live) {
+        return !!fw.fw_ended(boundary, run.at(boundary)[6], run.end, Number(live))
+    }
     function resetClock() { bytes(carry, 16).fill(0) }
     resetClock()
     return {
+        ended,
+        finish({side, tick}, keep, boundary) {
+            return result(fw.fw_finish(Number(side === "trial"), tick, Number(keep), boundary, output, OUTPUT))
+        },
+        press: (held, pending, mask, pulse) => fw.fw_press(held, pending, mask, Number(pulse)),
+        consume: fw.fw_consume,
+        history({cursor, last, saved}, action) {
+            const command = ["edit", "undo", "redo", "save"].indexOf(action)
+            const size = ok(fw.fw_history(cursor, last, saved, command, output, OUTPUT))
+            return size ? result(size) : null
+        },
+        projectName(text) {
+            if (typeof text !== "string") throw new Error("Invalid project name.")
+            const name = text.trim()
+            // TextEncoder silently replaces unpaired UTF-16 surrogates.
+            if (/[\ud800-\udfff]/u.test(name) || fw.fw_name(source, put(encode.encode(name))) < 0)
+                throw new Error("Use a project name of 1 to 60 characters.")
+            return name
+        },
+        saveProject(state, view, boundary, originalEnd, trialEnd) {
+            if (typeof view !== "string" || boundary !== (boundary >>> 0) ||
+                fw.fw_selection(source, put(encode.encode(view)), boundary, originalEnd, trialEnd) < 0)
+                throw new RangeError("Unknown recording or boundary.")
+            return pack({framewake_studio: 1, ...state, view, boundary})
+        },
         get memoryBytes() { return fw.memory.buffer.byteLength },
         demo: () => result(fw.fw_demo(output, OUTPUT)),
         open: data => result(fw.fw_normalize(source, put(data), output, OUTPUT)),

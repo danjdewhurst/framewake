@@ -1,0 +1,49 @@
+namespace studio
+
+test "undo retains 32 edits and evicts the saved revision without aliasing it" {
+    let h = History { cursor: 0, last: 0, saved: 0 }
+    assert h.plan(.Undo) is .None && h.plan(.Redo) is .None
+    for i in 0..33 {
+        let .Some(edit) = h.plan(.Edit) else { assert false; return }
+        assert edit.evict == (i == 32) && edit.dirty && edit.canUndo && !edit.canRedo
+        h = edit.history
+    }
+    assert h.saved == -1
+    for _ in 0..32 {
+        let .Some(back) = h.plan(.Undo) else { assert false; return }
+        assert back.dirty && back.canRedo
+        h = back.history
+    }
+    assert h.plan(.Undo) is .None
+}
+
+test "branching invalidates a saved future and failed travel leaves it available" {
+    let h = History { cursor: 1, last: 2, saved: 2 }
+    let .Some(edit) = h.plan(.Edit) else { assert false; return }
+    assert edit.dirty && !edit.canRedo && edit.history.saved == -1
+    let .Some(redo) = h.plan(.Redo) else { assert false; return }
+    assert !redo.dirty && redo.history.cursor == 2
+    let .Some(saved) = edit.history.plan(.Save) else { assert false; return }
+    assert !saved.dirty && saved.canUndo
+}
+
+test "replay exhaustion allows a take, terminal outcomes and capacity do not" {
+    assert selection("original", 40, 39, 341) == -1
+    assert selection("trial", 40, 39, 341) == 0
+    assert selection("unknown", 0, 39, 341) == -1
+    assert ended(9, 0, 9, 0) == 1 && ended(9, 0, 9, 1) == 0
+    assert ended(39, 1, 341, 1) == 1 && ended(36_000, 0, 0, 1) == 1
+    let original = Selection { trial: false, boundary: 39 }
+    let discard = original.finish(false, 3)
+    let keep = original.finish(true, 3)
+    assert !discard.trial && discard.boundary == 39
+    assert keep.trial && keep.boundary == 3
+}
+
+test "jump sources share an edge and direction clicks survive release" {
+    assert consume(6, press(2, 0, 4, 0)) == 6
+    assert consume(6, press(6, 0, 4, 0)) == 2
+    assert consume(0, press(0, 4, 1, 1)) == 5
+    assert consume(3, 0) == 3
+    assert project_name("a🌸") == 0 && project_name("a\nb") == -1
+}

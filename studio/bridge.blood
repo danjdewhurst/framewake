@@ -2,7 +2,7 @@ namespace studio
 
 // The browser owns these buffers. Never retain slices or return pointers
 // into Blood storage. Negative status means the host must ignore the output.
-priv fn copy(data: [u8], mut out: [u8]) -> i32 {
+fn copy(data: [u8], mut out: [u8]) -> i32 {
     if data.len > out.len { return -1 }
     for i in 0..data.len { out[i] = data[i] }
     data.len.to_i32()
@@ -72,7 +72,7 @@ pub fn archive(bytes: [u8], mut out: [u8]) -> i32 {
 // never poses. A pose also carries the controller state needed for live play.
 priv const STRIDE: u64 = 13
 
-priv fn flag(b: bool) -> i32 { if b { 1 } else { 0 } }
+fn flag(b: bool) -> i32 { if b { 1 } else { 0 } }
 
 priv fn store(c: crossing.Course, prev: crossing.Sample, s: crossing.Sample, mut row: [i32]) {
     let m = s.controller.motion
@@ -170,7 +170,7 @@ pub fn step(scene: [u8], row: [i32], input: u32, mut out: [i32]) -> i32 {
     let .Some(previous) = load(row) else { return -1 }
     let .Some(next) = doc.course.advance(previous, doc.rules, buttons) else { return -1 }
     store(doc.course, previous, next, mut out)
-    0
+    flag(previous.walked_off(next))
 }
 
 // Only the two adjacent poses are available. Check the starting contacts

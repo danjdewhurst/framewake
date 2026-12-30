@@ -153,6 +153,26 @@ if (process.argv[3]) {
             const report = execFileSync(process.argv[3], ["compare-all", path, other], {encoding: "utf8"})
             assert.equal(report.trimEnd(), JSON.stringify(engine.compareAll(a, b)))
         }
+        for (const [label, run] of [["harbour", success], ["fall", fall], ["buffer", engine.run(buffered.doc)]]) {
+            writeFileSync(path, engine.save(run.doc))
+            const live = engine.live(run.doc)
+            for (let i = 0; i <= run.end; i++) {
+                const where = label + " at boundary " + i + " (checking 0.." + run.end + ")"
+                const native = JSON.parse(execFileSync(process.argv[3], ["observe", path, String(i)]))
+                const {x, y} = native.entities[0]
+                const c = native.courier
+                const outcome = ["Outcome.Playing", "Outcome.Fell", "Outcome.Arrived"].indexOf(native.outcome)
+                if (i) assert.ok(live.append(run.doc.inputs[i-1]), where)
+                assert.deepEqual(live.at(i), run.at(i), where)
+                const [px, py, vx, vy, ground, jumped, result, , ceiling, wall, grace, pending] = live.at(i)
+                assert.deepEqual([px, py, vx, vy, ground, jumped, result, ceiling, wall, grace, pending],
+                    [x, y, c.vx, c.vy, +c.grounded, +c.jumped, outcome, +c.ceiling, +c.wall, c.grace, c.pending], where)
+                assert.equal(native.previous_input, i ? run.doc.inputs[i-1] : null, where)
+                assert.equal(native.through, run.end, where)
+            }
+            assert.equal(live.slip, run.slip)
+            console.log(label + " native and Wasm boundaries 0.." + run.end + ": no difference")
+        }
         for (const [run, ticks] of [
             [success, [0, 27, 29, 340]], [fall, [29, 38]], [buffered, [2, 3]], [branch, [29]], [low, [0]]
         ]) {

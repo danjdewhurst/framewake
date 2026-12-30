@@ -1,0 +1,116 @@
+namespace studio
+
+// The host keeps immutable document references, never inactive pose buffers.
+// Compute the next cursor separately so a failed replay cannot consume undo.
+@derive(Copy, std.Json)
+struct History {
+    cursor: i32
+    last: i32
+    saved: i32
+}
+
+@derive(Copy)
+enum Change { Edit, Undo, Redo, Save }
+
+@derive(Copy, std.Json)
+struct Plan {
+    history: History
+    evict: bool
+    canUndo: bool
+    canRedo: bool
+    dirty: bool
+}
+
+fn History.plan(h: History, action: Change) -> Option<Plan> {
+    if h.cursor < 0 || h.cursor > h.last || h.last > 32 || h.saved < -1 || h.saved > h.last {
+        return .None
+    }
+    let next = h
+    let evict = false
+    match action {
+        .Edit => {
+            // A saved future is no longer reachable after branching.
+            if next.saved > next.cursor { next.saved = -1 }
+            if next.cursor == 32 {
+                evict = true
+                if next.saved >= 0 { next.saved -= 1 }
+            } else { next.cursor += 1 }
+            next.last = next.cursor
+        }
+        .Undo => {
+            if next.cursor == 0 { return .None }
+            next.cursor -= 1
+        }
+        .Redo => {
+            if next.cursor == next.last { return .None }
+            next.cursor += 1
+        }
+        .Save => { next.saved = next.cursor }
+    }
+    .Some(Plan {
+        history: next, evict, canUndo: next.cursor > 0
+        canRedo: next.cursor < next.last, dirty: next.saved != next.cursor
+    })
+}
+
+@export("fw_history")
+pub fn history(cursor: i32, last: i32, saved: i32, command: u32, mut out: [u8]) -> i32 {
+    let action: Change = match command {
+        0 => .Edit, 1 => .Undo, 2 => .Redo, 3 => .Save, _ => { return -1 }
+    }
+    let h = History { cursor, last, saved }
+    let .Some(plan) = h.plan(action) else { return 0 }
+    copy(std.json.encode(plan), mut out)
+}
+
+@export("fw_name")
+pub fn project_name(bytes: [u8]) -> i32 {
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return -1 }
+    if crossing.Project.valid_name(text) { 0 } else { -1 }
+}
+
+// Both immutable documents already have validated runs. Use their actual
+// terminal boundaries so saving never has to replay a long recording.
+@export("fw_selection")
+pub fn selection(bytes: [u8], boundary: u32, original: u32, trial: u32) -> i32 {
+    let .Ok(name) = try std.text.from_utf8_slice(bytes) else { return -1 }
+    let .Some(right) = crossing.Project.trial_view(name) else { return -1 }
+    let end = if right { trial } else { original }
+    if boundary <= end { 0 } else { -1 }
+}
+
+// A jump is a rising edge across all sources. An accessible click has no
+// release event, so its direction lasts exactly one simulation tick.
+@export("fw_press")
+pub fn press(held: u32, pending: u32, mask: u32, pulse: u32) -> u32 {
+    let jump = if held & 4 == 0 { mask & 4 } else { 0 }
+    let direction = if pulse != 0 { mask & 3 } else { 0 }
+    pending | jump | direction
+}
+
+@export("fw_consume")
+pub fn consume(held: u32, pending: u32) -> u32 {
+    pending | (held & 3)
+}
+
+// An exhausted replay can still branch from its final nonterminal pose.
+@export("fw_ended")
+pub fn ended(boundary: u32, outcome: i32, recorded: u32, live: u32) -> i32 {
+    let limit = if live != 0 { 36_000u32 } else { recorded }
+    flag(outcome != 0 || boundary >= limit)
+}
+
+// A discarded take can have started at spawn because the selected run fell.
+// Restore its original selection, even when the take stopped much earlier.
+@derive(Copy, std.Json)
+struct Selection { trial: bool, boundary: u32 }
+
+fn Selection.finish(previous: Selection, keep: bool, boundary: u32) -> Selection {
+    if keep { Selection { trial: true, boundary } } else { previous }
+}
+
+@export("fw_finish")
+pub fn finish(trial: u32, previous: u32, keep: u32, boundary: u32, mut out: [u8]) -> i32 {
+    let selection = Selection { trial: trial != 0, boundary: previous }
+    copy(std.json.encode(selection.finish(keep != 0, boundary)), mut out)
+}

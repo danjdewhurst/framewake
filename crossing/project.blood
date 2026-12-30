@@ -20,7 +20,7 @@ priv struct ProjectWire {
     boundary: u64
 }
 
-priv fn valid_name(name: str) -> bool {
+pub fn Project.valid_name(name: str) -> bool {
     if name.len() > 240 || name.trim().len() == 0 { return false }
     let count = 0u32
     for c in name.chars() {
@@ -30,12 +30,18 @@ priv fn valid_name(name: str) -> bool {
     count <= 60
 }
 
+pub fn Project.trial_view(name: str) -> Option<bool> {
+    match name {
+        "trial" => .Some(true), "original" => .Some(false), _ => .None
+    }
+}
+
 priv fn Project.selected(p: Project) -> view Document {
     if p.selected_trial { p.trial } else { p.original }
 }
 
 priv fn Project.valid_selection(p: Project) -> bool {
-    valid_name(p.name) && p.boundary <= p.selected().inputs.len()
+    Project.valid_name(p.name) && p.boundary <= p.selected().inputs.len()
 }
 
 priv fn Project.reached(p: Project) -> bool {
@@ -64,12 +70,13 @@ priv fn Project.canonical(p: Project) -> str {
 priv fn parse_project(text: str) -> Option<Project> {
     if text.len() > 526_336 { return .None }
     let .Ok(w) = try std.json.decode<ProjectWire>(text) else { return .None }
-    if w.framewake_studio != 1 || (w.view != "original" && w.view != "trial") { return .None }
+    if w.framewake_studio != 1 { return .None }
+    let selected_trial = Project.trial_view(w.view)?
     let .Some(original) = wire_document(w.original) else { return .None }
     let .Some(trial) = wire_document(w.trial) else { return .None }
     let project = Project {
         name: w.name.clone(), original: move original, trial: move trial
-        selected_trial: w.view == "trial", boundary: w.boundary
+        selected_trial, boundary: w.boundary
     }
     if !project.valid_selection() { return .None }
     .Some(move project)

@@ -48,7 +48,7 @@ python3 studio/player_test.py
 python3 studio/editor_test.py
 ```
 
-The Node tests check the compiled module, live and recorded poses, the fixed clock, effects, native PNG equality, safe file creation and project history. The second command also compares [movement reports](../docs/movement.md) with the native `wake` executable built above. The optional Python tests need Playwright and installed Chrome. They open the two HTML files with the network disabled and exercise keyboard, touch, recording, edits, undo, save and export.
+The Node tests check the compiled module, live and recorded poses, the fixed clock, effects, native PNG equality, safe file creation and project history. The second command also compares [movement reports](../docs/movement.md) with the native `wake` executable built above. It checks native `wake observe` against Wasm live input and replay at each boundary of the harbour, fall and buffered jump fixtures. It checks the played input, position, velocity, contacts, jump state, counters and outcome. It prints the inclusive interval or stops at the first difference. Native observations exclude camera and sound. The optional Python tests need Playwright and installed Chrome. They open the two HTML files with the network disabled and exercise keyboard, touch, recording, edits, undo, save and export.
 
 After building the browser versions of [Windpost](../windpost/web/README.md) and [Firefly](../starter/README.md) as well, run `python3 studio/effects_test.py`. It drives all four offline pages in Chrome with a controlled Web Audio clock. It checks start times, cancellation, replay speed and mute clicks during device startup.
 
@@ -64,6 +64,12 @@ python3 studio/effects_test.py --render
 Run `node studio/stress.mjs` for a longer check. It paints 36,000 frames with 128 solids and compares each new pose to a separate replay. After 600 warmup ticks it reports the 50th, 95th and 99th percentile times in milliseconds for appending input, painting into an RGBA buffer and explaining a tick. These include calls across the JavaScript and WebAssembly boundary. They exclude browser presentation and audio. Memory counts cover WebAssembly linear memory only.
 
 ## Boundaries
+
+[Studio application rules](application.blood) run in Blood on native and Wasm targets. Blood checks names and the selected recording and boundary. It plans undo, redo, saved state and eviction after 32 edits. JavaScript keeps frozen document references and publishes the proposed history only after both runs and reports are ready. A rejected import leaves the current selection, recordings and undo history intact.
+
+Studio and the exported Crossing player share the same Blood rules for jump presses, one-tick direction clicks, held movement and the end of live play or replay. Finishing a take selects the new trial or restores the previous recording and boundary. Live and recorded runs use the same test for walking off a ledge.
+
+JavaScript maps keyboard and pointer identities to button masks, clears devices on focus loss, samples animation timestamps and calls the Wasm clock. Blood retains tick debt. The host handles DOM updates, canvas presentation, Web Audio, file pickers, downloads and UTF-16 conversion. It checks the file size before reading and uses the top-level project marker to choose the decoder. Blood receives the original bytes for validation.
 
 [The bridge](bridge.blood) exposes typed buffers. Every call borrows storage from [the host](engine.mjs) for its duration. A replay uses the complete Blood timeline. Live play resumes a sample on the same course and appends a button mask. A sample includes position, velocity, contacts and both jump counters. The host must restart from spawn after a geometry change. The game stores up to 36,000 ticks. The clock spends at most eight ticks per animation frame and retains the rest. Paused intervals are excluded.
 

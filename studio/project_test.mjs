@@ -172,3 +172,16 @@ for (const take of [left, right]) {
     assert.deepEqual(engine.explain(take, 29), engine.explain(single, 29))
 }
 console.log("Prepared imports passed terminal, history, retained pose and maximum length checks.")
+
+const revisions = createProject(engine)
+for (const boundary of [1.25, -1, 2**32, NaN, null, "0"])
+    assert.throws(() => revisions.save("trial", boundary))
+assert.throws(() => revisions.save("other", 0))
+revisions.rename("Saved")
+revisions.markSaved()
+assert.ok(revisions.undo() && revisions.dirty)
+assert.ok(revisions.rename("Branch") && revisions.dirty && !revisions.canRedo)
+revisions.markSaved()
+for (let i = 0; i < 33; ++i) revisions.rename("Edit " + i)
+while (revisions.canUndo) assert.ok(revisions.undo() && revisions.dirty)
+assert.equal(revisions.name, "Edit 0")
