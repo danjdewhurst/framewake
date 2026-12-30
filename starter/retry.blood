@@ -1,0 +1,196 @@
+// Linux developer tool. Only use trusted projects and rules. The private
+// workspace keeps edits out of the project but does not sandbox native code.
+namespace retry
+
+priv const USAGE: str = "usage: retry --save NEW_FILE [--flight RECORDING] [--fork TICK] RULE"
+priv const LIMIT: u64 = 65536
+priv const OUTPUT_LIMIT: u64 = 4 * 1024 * 1024
+priv const VERSION: str = "0.0.25"
+priv struct Problem { message: str }
+priv struct Trial { save: str = "", flight: str = "", fork: str = "", rule: str = "" }
+
+priv fn parse(args: [str]) -> Trial fails { Problem } {
+    let trial = Trial {}
+    let i = 0u64
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        if arg.is_empty() { fail Problem { message: USAGE } }
+        if !arg.starts_with("-") && trial.rule.is_empty() {
+            trial.rule = arg.clone()
+            continue
+        }
+        if i == args.len() || args[i].is_empty() || args[i].starts_with("-") { fail Problem { message: USAGE } }
+        if arg == "--save" && trial.save.is_empty() { trial.save = args[i].clone() }
+        else if arg == "--flight" && trial.flight.is_empty() { trial.flight = args[i].clone() }
+        else if arg == "--fork" && trial.fork.is_empty() {
+            let tick = std.num.parse_u64(args[i]) ?? fail Problem { message: "expected a nonnegative fork tick" }
+            trial.fork = "$tick"
+        } else { fail Problem { message: USAGE } }
+        i += 1
+    }
+    if trial.save.is_empty() || trial.save.ends_with("/") || trial.rule.is_empty() { fail Problem { message: USAGE } }
+    if trial.fork.is_empty() { trial.fork = "137" }
+    move trial
+}
+
+priv fn read(path: str, limit: u64) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let data = std.sys.Fs.read_regular_bounded_nofollow(path, limit)
+        ?? fail Problem { message: "expected a regular file of at most $limit bytes at $path" }
+    std.bytes.Bytes.into_vec(move data)
+}
+
+priv fn pinned(manifest: str) -> bool {
+    let parts = manifest.split("toolchain")
+    let found = false
+    for i in 1u64..parts.len() {
+        let field = parts[i].trim()
+        if !field.starts_with(":") { continue }
+        let value = field[1..].trim()
+        if !value.starts_with("\"") { continue }
+        if found || !value.starts_with("\"$VERSION\"") { return false }
+        found = true
+    }
+    found
+}
+
+priv fn snapshot(cwd: str, workspace: str, rule: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let manifest = std.bytes.to_str(read("workspace.blood", LIMIT)?)
+        ?? fail Problem { message: "expected a UTF-8 workspace.blood" }
+    if !pinned(manifest) { fail Problem { message: "workspace must pin Blood $VERSION" } }
+    let checkout = manifest.contains("\"starter/game\"")
+    let members: Vec<str> = ["engine", "draw", "sound", "game", "scene", "headless"]
+    let remaining = 4u64 * 1024 * 1024
+    let count = 0u64
+    for name in members {
+        let library = name == "engine" || name == "draw" || name == "sound"
+        let member = if checkout && !library { "starter/$name" }
+            else if !checkout && library { "vendor/$name" } else { name.clone() }
+        let folder = std.path.join(cwd, member)
+        if !manifest.contains("\"$member\"") || std.path.resolve(folder)? != folder {
+            fail Problem { message: "missing or linked workspace member $member" }
+        }
+        let listing = std.sys.Fs.list_lossless(folder)?
+        if !listing.invalid.is_empty() { fail Problem { message: "non-UTF-8 name in $member" } }
+        std.sys.Fs.create_dir_mode("$workspace/$name", 0o700)?
+        for entry in listing.entries {
+            let leaf = entry.name
+            if leaf.starts_with(".") || !leaf.ends_with(".blood") || leaf.ends_with("_tests.blood") { continue }
+            if count == 256 { fail Problem { message: "too many source files" } }
+            let data = read("$folder/$leaf", std.num.min(remaining, 1024u64 * 1024))?
+            count += 1
+            remaining -= data.len()
+            std.sys.Fs.write_atomic("$workspace/$name/$leaf", data)?
+        }
+        if !std.sys.Fs.exists("$workspace/$name/package.blood")? {
+            fail Problem { message: "missing package in $member" }
+        }
+    }
+    if !std.sys.Fs.exists("$workspace/game/rule.blood")? { fail Problem { message: "missing game/rule.blood" } }
+    std.sys.Fs.write_atomic("$workspace/game/rule.blood", read(rule, LIMIT)?)?
+    std.sys.write_text("$workspace/workspace.blood",
+        "Workspace { toolchain: \"$VERSION\", members: ${std.json.encode(members)} }\n")?
+}
+
+priv struct Tools { blood: str, cwd: str, env: Vec<str> }
+
+// Anchor PATH before changing directories, including empty (cwd) entries.
+priv fn tools(cwd: str, stage: str, workspace: str) -> Tools needs { std.sys.Env, std.sys.Fs } fails { Problem } {
+    let env: Vec<str> = ["BLOOD_OFFLINE=1", "TMPDIR=$workspace", "XDG_CACHE_HOME=$stage/cache"]
+    let blood = ""
+    for (key, value) in std.sys.Env.vars() {
+        if key == "PATH" {
+            let paths: Vec<str> = []
+            for part in value.split(":") {
+                let path = std.path.join(cwd, part)
+                if path.contains(":") { fail Problem { message: "cannot anchor PATH in this directory" } }
+                if blood.is_empty() && std.sys.which("$path/blood", .BinaryOnly).is_some() { blood = "$path/blood" }
+                paths.push(move path)
+            }
+            let search = std.text.join(paths, ":")
+            env.push("PATH=$search")
+        } else if key != "BLOOD_OFFLINE" && key != "TMPDIR" && key != "XDG_CACHE_HOME" { env.push("$key=$value") }
+    }
+    if blood.is_empty() { fail Problem { message: "cannot find blood on PATH" } }
+    Tools { blood: move blood, cwd: workspace.clone(), env: move env }
+}
+
+priv fn run(base: Tools, program: str, args: Vec<str>, limit: u64) -> Vec<u8>
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.cwd = base.cwd.clone()
+    cmd.env = .Some(base.env.clone())
+    cmd.timeout_ns = if args[0] == "build" { 180000000000u64 } else { 10000000000u64 }
+    let result = std.sys.run_bytes(cmd, limit)?
+    if result.timed_out { fail Problem { message: "${args[0]} timed out" } }
+    if result.truncated || result.stdout.len() + result.stderr.len() > limit {
+        fail Problem { message: "${args[0]} exceeded output limit" }
+    }
+    if result.status != (.Code { code: 0 }) {
+        let data = if result.stderr.is_empty() { result.stdout.view_of() } else { result.stderr.view_of() }
+        let detail = std.text.from_utf8_slice(data[0..std.num.min(data.len(), 2048u64)]) ?? ""
+        fail Problem { message: "${args[0]} failed ${result.status} ${detail.trim()}" }
+    }
+    move result.stdout
+}
+
+priv fn compare(trial: Trial, stage: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let cwd = std.path.resolve(".")?
+    let workspace = "$stage/workspace"
+    std.sys.Fs.create_dir_mode(workspace, 0o700)?
+    snapshot(cwd, workspace, trial.rule)?
+    let base = tools(cwd, stage, workspace)?
+    let flight = "$workspace/flight.json"
+    if !trial.flight.is_empty() { std.sys.Fs.write_atomic(flight, read(trial.flight, LIMIT)?)? }
+    let version = std.bytes.to_str(run(base, base.blood, ["--version"], 4096)?) ?? ""
+    if version.trim() != "blood $VERSION" && !version.starts_with("blood $VERSION ") {
+        fail Problem { message: "expected Blood $VERSION" }
+    }
+    let binary = "$workspace/retry"
+    run(base, base.blood, ["build", "headless.main", "--release", "-o", "retry"], OUTPUT_LIMIT)?
+    if trial.flight.is_empty() {
+        let straight = run(base, binary, ["--straight"], LIMIT)?
+        let inputs = std.json.Cursor.new(straight).field("inputs") ?? fail Problem { message: "invalid straight flight" }
+        if (inputs.as_str() ?? "") != std.text.repeat(".", 144) { fail Problem { message: "invalid straight flight" } }
+        std.sys.Fs.write_atomic(flight, straight)?
+    }
+    let evidence = "$workspace/trial.json"
+    run(base, binary, ["--record-retry", flight.clone(), trial.fork.clone(), evidence.clone()], OUTPUT_LIMIT)?
+    let report = run(base, binary, ["--show", evidence.clone()], OUTPUT_LIMIT)?
+    // Only the launcher publishes. A child failure cannot leave an ambiguous
+    // result, and a competing writer always keeps its file.
+    std.sys.Fs.link_os(std.path.OsPath.from_str(evidence), std.path.OsPath.from_str(trial.save))?
+    std.sys.Stdio.eprintln("Saved ${trial.save}")
+    std.sys.Stdio.write_out(report)?
+}
+
+priv fn retry(trial: Trial)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    match try std.sys.Fs.lstat(trial.save) {
+        .Ok(_) => fail Problem { message: "use a new output name: ${trial.save}" }
+        .Err(e) => if e.kind != .NotFound { fail e }
+    }
+    let parent = std.path.parent(trial.save) ?? ""
+    let base = std.path.resolve(if parent.is_empty() { "." } else { parent })?
+    let tmp = std.r#test.TempDir.new_in(base, "firefly")?
+    let stage = tmp.path()
+    defer {
+        if (try tmp.close()) is .Err(_) { std.sys.Stdio.eprintln("Warning: could not remove $stage") }
+    }
+    compare(trial, stage)?
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let args: Vec<str> = []
+    for raw in std.os.args_bytes() {
+        let .Ok(arg) = try raw.to_str() else { std.sys.Stdio.eprintln("expected UTF-8 arguments"); return 1 }
+        args.push(move arg)
+    }
+    try { retry(parse(args)?)? } catch {
+        Problem { message } => { std.sys.Stdio.eprintln(message); return 1 }
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("retry: $kind at $path"); return 1 }
+    }
+    0
+}

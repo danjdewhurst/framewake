@@ -67,6 +67,7 @@ starter/play/main.blood play/main.blood
 starter/play/package.blood play/package.blood
 starter/play/play_tests.blood play/play_tests.blood
 starter/play/window.blood play/window.blood
+starter/retry.blood retry.blood
 starter/retry.py retry.py
 starter/retry_tests.py retry_tests.py
 starter/scene/actors.blood scene/actors.blood

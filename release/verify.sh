@@ -690,6 +690,8 @@ JS
         echo "Firefly evidence differs from the native assist example" >&2
         exit 1
     fi
+    blood run retry.blood -- --save "$tmp/native-assist.json" assist.blood.example > "$tmp/trial-report"
+    cmp "$tmp/native-assist.json" "$out/firefly-assist.json"
     # Rebuild from the generator's own Blood sources as well. Reusing the
     # download's module here would let a stale but playable game pass.
     unset BLOOD_CPU
@@ -702,6 +704,7 @@ JS
     blood build play.main --release -o "$tmp/play"
     "$tmp/headless" --demo | cmp "$pkg/climb.json" -
     "$tmp/headless" --show "$out/firefly-assist.json" > "$tmp/shown"
+    cmp "$tmp/shown" "$tmp/trial-report"
     env -i PATH= "$pkg/firefly" --show "$out/firefly-assist.json" | cmp "$tmp/shown" -
     "$tmp/play" --resume "$pkg/glide.json" 143 --boxes --png | cmp "$pkg/thorn.png" -
 )

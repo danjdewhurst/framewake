@@ -34,6 +34,42 @@ requires hard links within that directory. A name already in use, including
 a symbolic link, stays untouched. Remove the new file to discard the trial.
 To revert the rule, restore your original function and rebuild.
 
+## Try one rule without editing your project
+
+On Linux, run this from a generated project with a new output name.
+
+```sh
+mkdir -p target
+blood run retry.blood -- --save target/trial.json assist.blood.example
+```
+
+From the Framewake checkout, use `starter/retry.blood` and
+`starter/assist.blood.example`. To choose the flight and the first tick
+that can use your rule, run these commands from a generated project.
+
+```sh
+blood run headless.main --release -- --straight > target/straight.json
+blood run retry.blood -- --save target/earlier.json \
+    --flight target/straight.json --fork 90 assist.blood.example
+```
+
+The launcher builds the candidate once in a private directory beside
+the new file. The directory must allow executables and hard links.
+The same binary runs ordinary motion for the original and uses
+`retry_motion` from the fork for the candidate. Keep other game code
+unchanged while the command runs. The build uses only local packages.
+The rule and flight must each be regular files up to 65,536 bytes.
+Use `./` before a name that starts with a dash. The default flight
+expects 144 neutral inputs. If you change the course, use `--flight`
+with a recording from that course.
+
+The launcher checks the report before it saves the file. A failed
+build or rejected run leaves no trial. After a successful
+save, the launcher prints `Saved` and the filename on standard error.
+It then prints the comparison on standard output. A failure at this last
+step leaves the saved file in place. Use the [inspection command](#save-and-inspect-one-comparison)
+to read it again. Delete the trial to discard the experiment.
+
 ## Compare several rules without editing your project
 
 The launcher below uses Python 3.9 or later. It builds each candidate in

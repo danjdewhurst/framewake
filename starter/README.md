@@ -28,23 +28,22 @@ If you edited `game/rule.blood`, [save a trial with the compiled
 rule](RETRY.md#save-a-trial-using-the-compiled-rule). You can record
 and inspect trials without Python.
 
-To try the assist from boundary 137 without changing the project, use
-Python 3.9 or later with Blood 0.0.25 and Clang on Linux or macOS. Run
-only trusted projects and rules. Both builds run with your permissions.
-
-In a generated project, run
+On Linux, try a different movement rule from boundary 137. Use a
+trusted project and rule. The rule runs with your permissions. From
+a generated Firefly project, run
 
 ```sh
 mkdir -p target
-python3 retry.py --save target/trial.json assist.blood.example &&
-    python3 retry.py --show target/trial.json
+blood run retry.blood -- --save target/trial.json assist.blood.example
 ```
 
-In the engine checkout, prefix the script and rule with `starter/`.
-Use a new filename for each comparison. The first change is at boundary
-138. With the same buttons, the original loses at 144 and the assisted
-firefly is still flying. See [Try a movement rule offline](RETRY.md)
-for your own recordings, multiple candidates and the limits of the check.
+From the engine checkout, prefix the script and rule with `starter/`.
+Use a new filename each time. The first change is at boundary 138.
+With the same buttons, the original loses at 144 and the assisted
+firefly is still flying. Your source files stay unchanged.
+
+See [Try a movement rule offline](RETRY.md) for your own recordings,
+the macOS commands, multiple candidates and the limits of the check.
 
 To check the saved trial against your own course, run
 `blood run headless.main --release -- --show target/trial.json`.
@@ -164,7 +163,8 @@ opening a valid flight or reloading the page clears both old slots.
 
 ### Compare a rule in the browser
 
-Save a trial with [the compiled rule](RETRY.md#save-a-trial-using-the-compiled-rule)
+Save a trial with [the compiled rule](RETRY.md#save-a-trial-using-the-compiled-rule),
+[the Linux launcher](RETRY.md#try-one-rule-without-editing-your-project)
 or [the Python launcher](RETRY.md#save-and-inspect-one-comparison).
 In the browser game, choose **Open** and select the comparison
 JSON. The game pauses and replays both runs separately. Neither flight slot

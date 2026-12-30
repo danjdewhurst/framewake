@@ -48,7 +48,7 @@ class Scaffold(unittest.TestCase):
         root = HERE.parent
         sources = dict(line.split() for line in (HERE / "files.txt").read_text().splitlines())
         self.assertEqual(sources.get("studio/bundle.mjs"), "vendor/studio/bundle.mjs")
-        for name in ("RETRY.md", "assist.blood.example", "retry.py", "retry_tests.py"):
+        for name in ("RETRY.md", "assist.blood.example", "retry.blood", "retry.py", "retry_tests.py"):
             self.assertEqual(sources.get("starter/" + name), name)
         for package in ("engine", "desktop", "draw", "sound"):
             for source in (root / package).glob("*.blood"):
@@ -825,7 +825,8 @@ assert.deepEqual(game.pairPixels("left", 0), a)
             self.assertEqual(rule.read_bytes(), unfinished)
         finally:
             rule.write_bytes(original)
-        evidence = json.loads((project / trial).read_bytes())
+        saved = (project / trial).read_bytes()
+        evidence = json.loads(saved)
         self.assertEqual(evidence["flight"], {"firefly": 1, "inputs": "." * 144})
         self.assertEqual(evidence["comparison"], {
             "first": 138, "last": 144, "field": "after.position.y", "left": 104, "right": 102,
@@ -853,6 +854,29 @@ assert.deepEqual(game.pairPixels("left", 0), a)
         self.assertNotIn(b"rule1.blood", result.stdout)
         self.assertIn(b"lost at boundary 144, score 1", result.stdout)
         self.assertIn(b"1056 unmatched baseline", result.stdout)
+
+        if sys.platform == "linux":
+            launcher = ["blood", "run", "retry.blood", "--", "--save"]
+            report = subprocess.check_output(
+                [*launcher, "target/native.json", "assist.blood.example"], cwd=project, env=env, timeout=420)
+            self.assertEqual((project / "target/native.json").read_bytes(), saved)
+            self.assertEqual(report, shown)
+            self.assertEqual(rule.read_bytes(), original)
+
+            occupied = subprocess.run([*launcher, "target/demo.json", "assist.blood.example"],
+                                      cwd=project, env=env, capture_output=True, timeout=180)
+            self.assertEqual(occupied.returncode, 1, occupied.stderr)
+            self.assertIn(b"use a new output name", occupied.stderr)
+            self.assertEqual((project / "target/demo.json").read_bytes(), demo)
+
+            failed = subprocess.run([*launcher, "target/invalid.json", "--fork", "0",
+                                     "--flight", "target/demo.json", "target/rule1.blood"],
+                                    cwd=project, env=env, capture_output=True, timeout=420)
+            self.assertEqual(failed.returncode, 1, failed.stderr)
+            self.assertIn(b"invalid motion or incomplete replay", failed.stderr)
+            self.assertFalse((project / "target/invalid.json").exists())
+            self.assertEqual((project / trial).read_bytes(), saved)
+
         self.assertEqual((project / "target/demo.json").read_bytes(), demo)
         self.assertEqual(rule.read_bytes(), original)
 
@@ -880,7 +904,7 @@ assert.deepEqual(game.pairPixels("left", 0), a)
             player = compiled("assist.blood.example")
             (work / "flight").write_bytes(native("--straight"))
             self.assertEqual(native("--record-retry", "flight", "137", "assist"), b"")
-            self.assertEqual((work / "assist").read_bytes(), (project / trial).read_bytes())
+            self.assertEqual((work / "assist").read_bytes(), saved)
             self.assertEqual(native("--show", "assist"), shown)
 
             player = compiled("target/rule1.blood")
