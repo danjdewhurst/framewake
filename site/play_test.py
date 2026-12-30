@@ -130,8 +130,10 @@ def reopen_sample(frame, touch):
     activate(frame.locator("#compare"))
     expect(frame.locator("#scope")).to_have_text("Compared boundaries 0–409. 180 states differ.")
     activate(frame.locator("#healthChange"))
+    expect(frame.locator("#which")).to_have_text("Original")
     expect(frame.locator("#boundary")).to_have_text("Boundary 313 · 25 HP")
     activate(frame.locator("#switchLane"))
+    expect(frame.locator("#which")).to_have_text("Take 02")
     expect(frame.locator("#boundary")).to_have_text("Boundary 313 · 50 HP")
     activate(frame.locator("#back"))
     activate(frame.locator("#dismiss"))
@@ -176,9 +178,7 @@ def test_browser(browser, touch):
                                   offline=True, reduced_motion="no-preference")
     context.route("**/*", local)
     page = context.new_page()
-    # Replaying 409 ticks in one call queues 69 draws before Chrome can
-    # present the next interactive frame on the software renderer.
-    page.set_default_timeout(60000 if "--swiftshader" in sys.argv[1:] else 12000)
+    page.set_default_timeout(12000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("requestfailed", lambda r: errors.append((r.url, r.failure)))
@@ -196,9 +196,13 @@ def test_browser(browser, touch):
                 if (location.pathname.startsWith("/play/blood-rush/") && parent !== window) {
                     let n = 0, frames = []
                     performance.now = () => n
+                    const present = window.requestAnimationFrame.bind(window)
                     window.requestAnimationFrame = fn => frames.push(fn)
-                    window.advance = count => {
+                    window.advance = async count => {
                         while (count-- > 0) {
+                            // Let Chrome present each frame. Queuing the whole replay
+                            // can stall the next page on a software renderer.
+                            await new Promise(present)
                             n += 100
                             for (const fn of frames.splice(0)) fn(n)
                         }
