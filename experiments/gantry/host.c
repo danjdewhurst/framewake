@@ -224,8 +224,11 @@ static void play_hint(void) {
 }
 
 static int toggle(void) {
+    int previous=v[0];
     if (!yard_player(yard,TOGGLE,0)) { play_hint(); return 1; }
-    return schedule(0,0)==0 && view();
+    if (schedule(0,0)<0 || !view()) return 0;
+    if (previous!=v[0]) notice=NULL;
+    return 1;
 }
 
 static int form_key(int k) {
@@ -720,6 +723,7 @@ static int probe(const char *prefix) {
     CHECK(press(HOME) && press(P));
     budget=60;
     CHECK(advance(2207,&budget) && !playing && v[0]==34 && v[24]==34);
+    CHECK(press(SPACE) && notice && press(P) && playing && !v[0] && !notice);
     CHECK(press(R) && live && !v[0] && !v[24]);
     CHECK(press(SPACE) && press(SPACE) && step() && v[31]==16);
     CHECK(step() && v[31]==16 && step() && !v[31]);
