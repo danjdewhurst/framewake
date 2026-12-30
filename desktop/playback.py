@@ -249,6 +249,20 @@ def benchmarks(folder, offline, total):
     assert b"gaps 0 remaining 0" in proc.stderr
     assert (folder / "device.pcm").read_bytes() == offline.ljust(total * BLOCK, b"\0") * 4
 
+    # Skip 80 ms of reads, not simulation time. The second measured
+    # flight discards queued audio on the batch ending at boundary 151.
+    # The third starts clean, but cannot turn the whole run into a pass.
+    interrupted = invoke(normal, HITCH="1")
+    assert interrupted.returncode == 1, interrupted
+    failed = counts.replace("audio_overflows=0", "audio_overflows=1").replace("passed=true", "passed=false")
+    assert interrupted.stdout.decode().splitlines() == [
+        header, f"flight=1 {counts}", f"flight=2 {failed}", f"flight=3 {counts}"
+    ], interrupted.stdout
+    assert re.findall(rb"^First audio overflow .+$", interrupted.stderr, re.M) == [
+        b"First audio overflow flight=2 boundary=151 batch_ticks=3"
+    ], interrupted.stderr
+    assert (folder / "device.pcm").read_bytes()[-total * BLOCK:] == offline.ljust(total * BLOCK, b"\0")
+
     # The test device omits several optional queries. It reports an unknown
     # refresh and failed output-size lookup until the first resize.
     start = dict(sdl_version=None, video_driver=None, audio_driver=None, renderer=None,

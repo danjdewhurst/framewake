@@ -359,6 +359,13 @@ the next three must match a headless game at all 1,201 boundaries, collect
 12 lights and win. A missing tick, audio queue overflow, allocation or
 buffer copy fails the run. Follow the exit status even if some flights pass.
 
+If a completed flight discards queued audio, look for `First audio overflow`
+on standard error. It gives the flight number (0 for warm-up), the boundary
+at the end of the first affected batch and the number of ticks in that
+batch. For example, `boundary=151 batch_ticks=3` means the player
+pumped audio after ticks 148 through 150. The report cannot identify
+which samples reached the speakers.
+
 `--benchmark` schedules one tick and one presentation per frame at
 60 Hz. Late frames stay in the sample. The `work` line measures input
 polling through return from presentation in nanoseconds. It excludes

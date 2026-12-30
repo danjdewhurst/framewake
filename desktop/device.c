@@ -138,6 +138,9 @@ void SDL_Delay(unsigned ms) {
     ++frame;
     assert(ms && frame < 10000);
     if (paused || getenv("STALL")) return;
+    // At 25 Hz, miss two groups of callbacks during the second measured
+    // flight. Keep the presentation clock running and resume normal reads.
+    if (frame >= 1100 && frame < 1102 && getenv("HITCH")) return;
     unsigned frames = (callbacks() - before) * 512;
     if (frames > queued) starved = 1;
     queued = frames >= queued ? 0 : queued - frames;

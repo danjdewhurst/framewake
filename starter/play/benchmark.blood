@@ -13,6 +13,8 @@ struct Trial {
     start: u64 = 0
     missed: u64 = 0
     overflows: u64 = 0
+    first_overflow: Option<u64> = .None
+    overflow_batch: u64 = 0
     redraws: u64 = 0
     allocs: u64 = 0
     bytes: u64 = 0
