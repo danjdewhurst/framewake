@@ -1,0 +1,44 @@
+namespace flightreport
+
+test "counts require canonical unsigned decimal through the full u64 range" {
+    assert count("0")? == 0
+    assert count("18446744073709551615")? == std.u64.MAX
+    for token in ["", "00", "+1", "-0", "1 ", "18446744073709551616", "100000000000000000000"] {
+        assert (try count(token)) is .Err(_)
+    }
+}
+
+test "observation keys are compared after decoding escapes" {
+    let device = Device {}
+    let pair = r#"{"start":null,"st\u0061rt":null,"end":null}"#
+    let line = "device flight=0 driver=unverified redraw_requests=0 data=$pair"
+    let .Err(problem) = try device.observe(line, 0) else { assert false; return }
+    assert problem.message == "duplicate observation key"
+}
+
+test "a return exactly on the deadline is on time and late counts stop at the last slot" {
+    assert late_count(1, 1, 0) == 0
+    assert late_count(1, 1, 16_666_666) == 0
+    assert late_count(1, 1, 16_666_667) == 1
+    assert late_count(2, 2, 33_333_333) == 0
+    assert late_count(2, 2, 33_333_334) == 1
+    assert late_count(1, 1, 20_000_000_000) == 1199
+    assert late_count(1, 1, 20_000_000_001) == 1200
+    assert late_count(1200, 2, std.u64.MAX) == 1
+}
+
+test "large presentation bins cannot wrap to a plausible total" {
+    let prefix = "flight=1 ticks=1200 presentations="
+    let suffix = " boundaries=1201 dropped_ticks=0 audio_overflows=0 heap_allocs=0 heap_bytes=0 buffer_copies=0 passed=true"
+    let bins = " ticks_per_present=0:18446744073709551615,1:1200,2:0,3:0,4:0"
+    assert (try summary("${prefix}1199$bins$suffix", 1, false, std.u64.MAX)) is .Err(_)
+    let valid = " ticks_per_present=0:18446744073709550415,1:1200,2:0,3:0,4:0"
+    summary("$prefix${std.u64.MAX}$valid$suffix", 1, false, std.u64.MAX)?
+}
+
+test "an interval sum above u64 still spans the schedule" {
+    let work = "flight=1 work samples=1200 median_ns=0 p99_ns=0 max_ns=0 max_boundary=1 over_budget=0 missed_deadlines=1"
+    // Eleven such peaks total 2^64 + 6 ns.
+    let gap = "flight=1 present_intervals samples=1199 median_ns=0 p99_ns=0 max_ns=1676976733973595602 max_boundary=1200 over_budget=1"
+    timing(work, gap, 1)?
+}

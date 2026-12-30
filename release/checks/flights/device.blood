@@ -1,0 +1,139 @@
+namespace flightreport
+
+struct Device {
+    // Canonical JSON scalars preserve exact string equality and integer type.
+    known: Map<str, str> = Map.new<str, str>()
+    unknown: Set<str> = Set.new<str>()
+}
+
+fn Device.observed(d: Device) -> str {
+    let names = d.known.keys()
+    names.sort()
+    let fields: Vec<str> = []
+    for name in names {
+        let .Some(value) = d.known.get_view(name) else { continue }
+        fields.push("${std.json.encode(name)}: $value")
+    }
+    let members = std.text.join(fields, ", ")
+    "{$members}"
+}
+
+fn Device.missing(d: Device) -> str {
+    let names = d.unknown.items()
+    names.sort()
+    std.text.join(names, ", ")
+}
+
+priv fn unique(obj: std.json.DocNode) fails { Problem } {
+    let keys = Set.new<str>()
+    let fields = obj.fields()
+    loop {
+        let .Some(field) = fields.next(obj) else { break }
+        require(keys.insert(field.key_str()), "duplicate observation key")?
+    }
+}
+
+priv fn version(value: str) fails { Problem } {
+    let parts = value.split(".")
+    let bad = "expected an SDL 2.x version"
+    require(parts.len() == 3 && parts[0] == "2" && parts[1].len() <= 3 && parts[2].len() <= 3, bad)?
+    let minor = count(parts[1]) ?? fail Problem { message: bad }
+    let patch = count(parts[2]) ?? fail Problem { message: bad }
+    require(minor <= 255 && patch <= 255 && (minor > 0 || patch >= 18),
+            "expected SDL 2.0.18 or later in the 2.x series")?
+}
+
+// Python's strip also treats the four ASCII information separators as spaces.
+priv fn trimmed(value: str) -> str {
+    let start = value.len()
+    let end = value.len()
+    for (offset, c) in std.text.char_indices(value) {
+        if std.text.is_whitespace(c) || (c >= 28 && c <= 31) {
+            if end == value.len() { end = offset }
+        } else {
+            if start == value.len() { start = offset }
+            end = value.len()
+        }
+    }
+    if start == value.len() { return "" }
+    value[start..end]
+}
+
+priv fn scalar(name: str, node: std.json.DocNode) -> str fails { Problem } {
+    let bad = "invalid $name"
+    let driver = name == "audio_driver" || name == "video_driver"
+    if driver || name == "renderer" || name == "sdl_version" {
+        let .Some(value) = node.as_str() else { fail Problem { message: bad } }
+        let clean = trimmed(value)
+        require(!clean.is_empty(), bad)?
+        if name == "sdl_version" { version(value)? }
+        // Full lowercase expands capital dotted I to two scalars, so it
+        // cannot match an ASCII driver name. Blood uses simple lowercase.
+        if driver && !clean.contains("İ") {
+            let lower = std.text.lower(clean)
+            require(lower != "dummy" && lower != "offscreen" && lower != "disk", "non-device $name")?
+        }
+        return std.json.encode(value)
+    }
+    let .Some(n) = node.as_i64() else { fail Problem { message: bad } }
+    require(n >= 0 && (n > 0 || name == "display_index") && n <= 2_147_483_647, bad)?
+    require(name != "refresh_hz" || n >= 60, "display below 60 Hz")?
+    "$n"
+}
+
+priv fn Device.sample(mut d: Device, edge: str, sample: std.json.DocNode) fails { Problem } {
+    if sample.is_null() {
+        d.unknown.insert("device observations")
+        return
+    }
+    let names = ["audio_driver", "display_height", "display_index", "display_width", "output_height",
+                 "output_width", "refresh_hz", "renderer", "sdl_version", "video_driver", "window_height", "window_width"]
+    let bad = "invalid $edge device fields"
+    require(sample.is_object(), bad)?
+    unique(sample)?
+    let expected = names.len()
+    if sample.get("keyboard_focus") is .Some(focus) {
+        expected += 1
+        if focus.is_null() { d.unknown.insert("keyboard_focus") }
+        else { require(focus.as_bool() == .Some(true), "keyboard focus not held at $edge")? }
+    } else {
+        // Older player versions did not sample focus.
+        d.unknown.insert("keyboard_focus")
+    }
+    require(sample.len() == expected, bad)?
+    for name in names {
+        let .Some(node) = sample.get(name) else { fail Problem { message: bad } }
+        if node.is_null() {
+            d.unknown.insert(name.clone())
+            continue
+        }
+        let value = scalar(name, node)?
+        if d.known.get_view(name) is .Some(previous) {
+            require(previous == value, "$name changed at $edge")?
+        } else {
+            d.known.insert(name.clone(), move value)
+        }
+    }
+}
+
+fn Device.observe(mut d: Device, line: str, flight: u64) -> u64 fails { Problem } {
+    let bad = "expected --device observations"
+    let parts = std.text.split_once(line, " data=") ?? fail Problem { message: bad }
+    let label = std.text.strip_prefix(parts.before, "device flight=$flight driver=") ?? fail Problem { message: bad }
+    let tag = std.text.split_once(label, " redraw_requests=") ?? fail Problem { message: bad }
+    require(tag.before != "dummy", "dummy driver")?
+    require(tag.before == "unverified", bad)?
+    let redraws = count(tag.after)?
+    // Replacing lone surrogates with U+FFFD could conceal a device change.
+    let doc = std.json.Doc.parse_with(parts.after, std.json.ParseOptions { surrogates: .Reject })
+        ?? fail Problem { message: "invalid device JSON" }
+    let pair = doc.root()
+    require(pair.is_object(), "missing device pair")?
+    unique(pair)?
+    require(pair.len() == 2, "missing device pair")?
+    for edge in ["start", "end"] {
+        let .Some(sample) = pair.get(edge) else { fail Problem { message: "missing device pair" } }
+        d.sample(edge, sample)?
+    }
+    redraws
+}

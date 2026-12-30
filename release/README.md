@@ -250,13 +250,21 @@ done
 ```
 
 Keep all six files. A warm-up audio overflow can fail the command even
-when the three measured flights pass. Read the logs on any machine with
-a Framewake source checkout and Python 3.10 or later. From the checkout,
-supply the paths to the kit recording and the directory printed above.
+when the three measured flights pass. From a source checkout with Blood
+0.0.25, build the reader and supply the kit recording and the directory
+printed above.
 
 ```sh
-python3 -IB release/check_flights.py /path/to/climb.json "$logs"
+reader=$(mktemp -d) || exit 1
+(cd release/checks && blood build flightreport.main --frozen -o "$reader/flightreport")
+"$reader/flightreport" /path/to/climb.json "$logs"
 ```
+
+Run `bash release/test_flights.sh` to check the command with synthetic
+logs. For an independent comparison use Python 3.10 or later with
+`python3 -IB release/check_flights.py /path/to/climb.json "$logs"`.
+The native reader requires regular files and rejects unpaired UTF-16
+surrogate escapes in device JSON.
 
 The reader checks the packaged recording digest, observed SDL setup, tick
 and presentation totals, work budget and failure counters. It reports

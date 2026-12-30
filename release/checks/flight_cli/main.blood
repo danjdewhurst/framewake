@@ -1,0 +1,146 @@
+namespace flightcheck
+
+// Exercise the same command a person uses for two sets of SDL logs.
+// These are synthetic measurements. They cannot verify a physical display.
+priv const DEVICE: str = r#"{"sdl_version": "2.32.10", "video_driver": "test \"screen\"", "audio_driver": "test sound", "renderer": "software", "window_width": 768, "window_height": 432, "output_width": 1536, "output_height": 864, "display_index": 0, "display_width": 1920, "display_height": 1080, "refresh_hz": 60, "keyboard_focus": true}"#
+
+priv fn climb() -> str {
+    let inputs = ""
+    for (rest, key, held) in [
+        (90u64, "U", 20u64), (80, "D", 40), (100, "U", 20), (100, "U", 26),
+        (74, "D", 48), (62, "U", 26), (79, "U", 20), (70, "D", 26),
+        (64, "D", 22), (58, "U", 30), (50, "D", 16)
+    ] {
+        inputs.push(std.text.repeat(".", rest))
+        inputs.push(std.text.repeat(key, held))
+    }
+    inputs.push(std.text.repeat(".", 79))
+    "{\"firefly\":1,\"inputs\":\"$inputs\"}\n"
+}
+
+priv fn report(mode: str, digest: str) -> str {
+    let rows: Vec<str> = ["mode=$mode sha256=$digest warmup=1 flights=3"]
+    for i in 0..4 {
+        let pair = "{\"start\": $DEVICE, \"end\": $DEVICE}"
+        rows.push("device flight=$i driver=unverified redraw_requests=$i data=$pair")
+        if i == 0 { continue }
+        let frames = "presentations=501 ticks_per_present=0:1,1:0,2:300,3:200,4:0"
+        if mode == "paced" {
+            rows.push("flight=$i work samples=1200 median_ns=780000 p99_ns=16670000 max_ns=31670000 max_boundary=1 over_budget=12 missed_deadlines=22")
+            rows.push("flight=$i present_intervals samples=1199 median_ns=16666000 p99_ns=20000000 max_ns=51670000 max_boundary=1200 over_budget=250")
+            frames = "presentations=1200 ticks_per_present=0:0,1:1200,2:0,3:0,4:0"
+        }
+        rows.push("flight=$i ticks=1200 $frames boundaries=1201 dropped_ticks=0 audio_overflows=0 heap_allocs=0 heap_bytes=0 buffer_copies=0 passed=true")
+    }
+    rows.push("")
+    std.text.join(rows, "\n")
+}
+
+priv struct Failure { message: str }
+
+priv fn expect(code: u8, diagnostic: str)
+    needs { std.sys.Process } fails { Failure, std.sys.IoError } {
+    let cmd = std.sys.command("./flightreport")
+    cmd.args = ["logs/input", "logs"]
+    cmd.timeout_ns = 10_000_000_000
+    let proc = std.sys.run_bytes(cmd, 128 * 1024)?
+    let out = std.text.from_utf8(proc.stdout) ?? fail Failure { message: "invalid stdout" }
+    let err = std.text.from_utf8(proc.stderr) ?? fail Failure { message: "invalid stderr" }
+    if proc.timed_out || proc.truncated || proc.status != (.Code { code }) ||
+       !"$out$err".contains(diagnostic) || err.contains("Traceback") {
+        fail Failure { message: "expected exit $code and '$diagnostic', got $out$err" }
+    }
+}
+
+// Change only one observation and restore its bytes before the next case.
+priv fn change(file: str, code: u8, diagnostic: str, edit: (str, str))
+    needs { std.sys.Fs, std.sys.Process } fails { Failure, std.sys.IoError, std.Malformed } {
+    let (old, replacement) = edit
+    let path = "logs/$file"
+    let source = std.sys.Fs.read_text(path)?
+    let parts = std.text.split_once(source, old)
+        ?? fail Failure { message: "missing '$old' in $file" }
+    let edited = "${parts.before}$replacement${parts.after}"
+    if source == edited { fail Failure { message: "unchanged fixture $file" } }
+    std.sys.write_text(path, edited)?
+    expect(code, diagnostic)?
+    std.sys.write_text(path, source)?
+}
+
+priv fn cases() needs { std.sys.Fs, std.sys.Process } fails { Failure, std.sys.IoError, std.Malformed } {
+    std.sys.Fs.create_dir_mode("logs", 0o700)?
+    let recording = climb()
+    let digest = std.enc.hex_32(std.crypto.sha256(recording))
+    std.sys.write_text("logs/input", recording)?
+    for mode in ["normal", "paced"] {
+        std.sys.write_text("logs/$mode.out", report(mode, digest))?
+        std.sys.write_text("logs/$mode.status", "0\n")?
+        std.sys.write_text("logs/$mode.err", "")?
+    }
+    expect(0, "normal flight=3 redraw_requests=3")?
+    change("paced.status", 1, "paced exited 1", ("0", "1"))?
+    change("normal.status", 1, "invalid normal.status", ("0", "256"))?
+    change("normal.err", 1, "normal.err", ("", "Warm-up audio_overflows=1\n"))?
+    change("input", 1, "unmodified", ("..", "BB"))?
+    change("normal.out", 1, "normal header", (digest, std.text.repeat("0", 64)))?
+    change("normal.out", 1, "normal header", ("mode=normal", "mode=paced"))?
+    change("normal.out", 1, "dummy driver", ("driver=unverified", "driver=dummy"))?
+    change("paced.out", 1, "non-device", ("test sound", "dummy"))?
+    change("normal.out", 1, "focus", ("\"keyboard_focus\": true", "\"keyboard_focus\": false"))?
+    change("normal.out", 3, "keyboard_focus", (", \"keyboard_focus\": true", ""))?
+    change("paced.out", 3, "keyboard_focus", ("\"keyboard_focus\": true", "\"keyboard_focus\": null"))?
+    change("normal.out", 3, "refresh_hz", ("\"refresh_hz\": 60", "\"refresh_hz\": null"))?
+    change("paced.out", 3, "device observations", (DEVICE, "null"))?
+    change("normal.out", 1, "below 60", ("\"refresh_hz\": 60", "\"refresh_hz\": 59"))?
+    change("normal.out", 1, "output_width changed", ("\"output_width\": 1536", "\"output_width\": 768"))?
+    change("paced.out", 1, "invalid display_index", ("\"display_index\": 0", "\"display_index\": false"))?
+    change("paced.out", 1, "duplicate", ("\"start\":", "\"start\": null, \"start\":"))?
+    change("paced.out", 1, "over-budget", ("over_budget=12", "over_budget=13"))?
+    change("paced.out", 1, "work p99",
+        ("16670000 max_ns=31670000 max_boundary=1 over_budget=12", "16670001 max_ns=31670000 max_boundary=1 over_budget=13"))?
+    change("paced.out", 1, "deadline", ("missed_deadlines=22", "missed_deadlines=12"))?
+    change("paced.out", 0, "normal flight=3", ("missed_deadlines=22", "missed_deadlines=13"))?
+    change("normal.out", 1, "redraw count",
+        ("presentations=501 ticks_per_present=0:1", "presentations=503 ticks_per_present=0:3"))?
+    change("normal.out", 0, "normal flight=3",
+        ("presentations=501 ticks_per_present=0:1", "presentations=502 ticks_per_present=0:2"))?
+    for version in ["2.0.16", "3.0.0", "2.0", "2.256.1"] {
+        change("normal.out", 1, "SDL", ("2.32.10", version.clone()))?
+    }
+    for path in ["logs/paced.out", "logs/normal.out"] {
+        let data = std.sys.Fs.read_text(path)?
+        std.sys.write_text(path, data.replace("2.32.10", "2.0.18"))?
+    }
+    expect(0, "normal flight=3")?
+    change("paced.out", 1, "median", ("median_ns=16666000", "median_ns=18200000"))?
+    change("paced.out", 1, "too short", ("median_ns=16666000", "median_ns=1000000"))?
+    change("paced.out", 1, "first peak", ("p99_ns=20000000", "p99_ns=51670000"))?
+    change("paced.out", 1, "work peak", ("31670000 max_boundary=1", "60000000 max_boundary=2"))?
+    change("paced.out", 1, "deadline", ("31670000 max_boundary=1", "1000000000 max_boundary=1"))?
+    change("paced.out", 1, "deadline", ("51670000 max_boundary=1200", "1000000000 max_boundary=2"))?
+    change("paced.out", 1, "peak boundary", ("max_boundary=1200", "max_boundary=1"))?
+    change("paced.out", 1, "sample count", ("samples=1199", "samples=1200"))?
+    change("normal.out", 1, "initial draw",
+        ("presentations=501 ticks_per_present=0:1", "presentations=500 ticks_per_present=0:0"))?
+    change("paced.out", 1, "one tick", ("0:0,1:1200,2:0", "0:1,1:1198,2:1"))?
+    change("normal.out", 1, "histogram", ("2:300,3:200", "2:299,3:201"))?
+    change("normal.out", 1, "successful flight", ("heap_allocs=0", "heap_allocs=1"))?
+    change("normal.out", 1, "observations", ("device flight=2", "device flight=1"))?
+    let current = std.sys.Fs.read_text("logs/paced.out")?
+    change("paced.out", 1, "extra", (current.clone(), "${current}extra\n"))?
+    std.sys.Fs.remove("logs/normal.status")?
+    expect(1, "missing file")?
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, std.Malformed } {
+    provide { std.sys.Host } {
+        try {
+            cases()?
+        } catch {
+            Failure { message } => { std.sys.Stdio.eprintln(message); return 1 },
+            _ => ?,
+        }
+        std.sys.Stdio.write_out("Paired flight report checks passed.\n") ?? return 1
+        0
+    }
+}

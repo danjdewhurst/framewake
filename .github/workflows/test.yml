@@ -80,7 +80,11 @@ jobs:
           python3 -IB test.py
           bash ../test_assets3d_native.sh
       - name: Check paired Firefly benchmark reports
-        run: python3 -IB release/test_flights.py
+        env:
+          BLOOD_THREADS: "4"
+        run: |
+          bash release/test_flights.sh
+          python3 -IB release/test_flights.py
       - name: Compare the release recording with separate Firefly builds
         env:
           BLOOD_THREADS: "4"
