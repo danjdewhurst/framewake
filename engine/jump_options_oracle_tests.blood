@@ -38,7 +38,9 @@ test "jump options match full replays for every seven tick press pattern across 
     // allows a direct press at 4 or a buffered press at 3.
     let idle = Buttons {}
     let tape = [Buttons { right: true }, idle, idle, idle, idle, idle, idle]
-    for buffer in [0u32, 1] {
+    // Include a window spanning several presses and one that cannot
+    // expire before this recording ends.
+    for buffer in [0u32, 1, 3, std.u32.MAX] {
         let rules = Movement { speed: 1, gravity: 1, jump_speed: 1, grace: 1, buffer }
         for mask in 0u64..128 {
             for t in 0u64..tape.len { tape[t].jump = (mask & (1u64 << t)) != 0 }
