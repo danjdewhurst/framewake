@@ -1,0 +1,55 @@
+namespace bloodrush
+
+test "the rail shot changes score at 230 and health only at the next strike" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0..409 { assert s.append(Command {}) }
+    assert s.compare().is_none()
+    assert s.branch(229)
+    assert s.append(Command { buttons: 32, weapon: 2 })
+    for _ in 230..409 { assert s.append(Command { weapon: 2 }) }
+    let bytes = s.encode()
+    let .Some(copy) = Session.decode(bytes.view_of()) else { assert false; return }
+    let .Some(c) = copy.compare() else { assert false; return }
+    assert c.input == .Some(InputChange { tick: 229, mask: 9 })
+    assert c.worlds.compared_through == 409
+    let .Some(d) = c.worlds.differences else { assert false; return }
+    assert d.first == 230 && d.last == 409 && d.count == 180
+    assert c.score == .Some(ValueChange { boundary: 230, original: 0, retry: 100 })
+    assert c.hp == .Some(ValueChange { boundary: 313, original: 25, retry: 50 })
+    assert copy.encode() == bytes
+}
+
+test "opposing controls cancel and the short turn vanishes by the last frame" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0..122 { assert s.append(Command {}) }
+    assert s.branch(119) && s.append(Command { buttons: 3 })
+    let .Some(before) = s.compare() else { assert false; return }
+    assert before.input == .Some(InputChange { tick: 119, mask: 1 })
+    assert before.worlds.differences.is_none() && before.worlds.compared_through == 120
+    assert before.worlds.unmatched_a == 2 && before.worlds.unmatched_b == 0
+    assert s.append(Command { turn: 1 }) && s.append(Command { turn: -1 })
+    assert s.trial.state == s.original.state
+    let .Some(c) = s.compare() else { assert false; return }
+    assert c.input == before.input && c.score.is_none() && c.hp.is_none()
+    let .Some(d) = c.worlds.differences else { assert false; return }
+    assert d.first == 121 && d.last == 121 && d.count == 1
+}
+
+test "a second rewind hides old changes before a replacement command arrives" {
+    let .Some(s) = Session.new() else { assert false; return }
+    for _ in 0..121 { assert s.append(Command {}) }
+    assert s.branch(119) && s.append(Command {})
+    assert s.append(Command { buttons: 32, weapon: 2 })
+    assert s.branch(120) && s.trial.tape.inputs().len() == 121
+    let .Some(c) = s.compare() else { assert false; return }
+    assert c.input.is_none() && c.score.is_none() && c.worlds.differences.is_none()
+    assert c.worlds.compared_through == 120 && c.worlds.unmatched_a == 1
+    assert s.append(Command {}) && s.append(Command { turn: 1 })
+    let .Some(longer) = s.compare() else { assert false; return }
+    assert longer.worlds.unmatched_b == 1 && longer.worlds.compared_through == 121
+    assert longer.input.is_none() && longer.worlds.differences.is_none()
+    assert s.branch(0)
+    let .Some(empty) = s.compare() else { assert false; return }
+    assert empty.worlds.compared_through == 0 && empty.worlds.unmatched_a == 121
+    assert empty.input.is_none() && empty.worlds.differences.is_none()
+}

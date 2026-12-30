@@ -114,6 +114,42 @@ priv fn preview(id: u64, at: i32, active: bool) -> bool {
     true
 }
 
+// A missing observation uses -1. Keep zero for real ticks, scores and HP.
+// Do not touch the caller's buffer until both runs have replayed.
+@export("rush_compare")
+pub fn compare(id: u64, mut out: [i32]) -> bool {
+    if out.len() != 14 { return false }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id, move d)
+    let .Some(c) = d.game.compare() else { return false }
+    out[0] = c.worlds.compared_through.to_i32()
+    out[1] = c.worlds.unmatched_a.to_i32()
+    out[2] = c.worlds.unmatched_b.to_i32()
+    for i in 3u64..13 { out[i] = -1 }
+    out[6] = 0
+    out[13] = 0
+    if c.input is .Some(v) {
+        out[3] = v.tick.to_i32()
+        out[13] = v.mask
+    }
+    if c.worlds.differences is .Some(v) {
+        out[4] = v.first.to_i32()
+        out[5] = v.last.to_i32()
+        out[6] = v.count.to_i32()
+    }
+    if c.hp is .Some(v) {
+        out[7] = v.boundary.to_i32()
+        out[8] = v.original
+        out[9] = v.retry
+    }
+    if c.score is .Some(v) {
+        out[10] = v.boundary.to_i32()
+        out[11] = v.original
+        out[12] = v.retry
+    }
+    true
+}
+
 const FIELDS: u64 = 30
 
 @export("rush_read")

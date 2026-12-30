@@ -1,0 +1,58 @@
+namespace bloodrush
+
+@derive(Copy, Eq)
+struct InputChange { tick: u64, mask: i32 }
+
+@derive(Copy, Eq)
+struct ValueChange { boundary: u64, original: i32, retry: i32 }
+
+struct Comparison {
+    input: Option<InputChange>
+    worlds: framewake.ReplayReport<()>
+    hp: Option<ValueChange>
+    score: Option<ValueChange>
+}
+
+priv fn changed_controls(a: Command, b: Command) -> i32 {
+    let mask = 0i32
+    if a.buttons != b.buttons { mask |= 1 }
+    if a.turn != b.turn { mask |= 2 }
+    if a.look != b.look { mask |= 4 }
+    if a.weapon != b.weapon { mask |= 8 }
+    if a.rules.speed != b.rules.speed { mask |= 16 }
+    if a.rules.damage != b.rules.damage { mask |= 32 }
+    mask
+}
+
+// Reconstruct both timelines once on request. A changed input can cancel
+// out, and worlds that diverged can meet again before the end.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+fn Session.compare(s: Session) -> Option<Comparison> {
+    if !s.branched { return .None }
+    let scan = framewake.ReplayComparison.new<()>(s.original.end(), s.trial.end())?
+    // Use the live boundaries. A second rewind can leave a discarded tail
+    // in the tape until the next command arrives.
+    let left = s.original.tape.inputs()
+    let right = s.trial.tape.inputs()
+    let a = spawn()
+    let b = spawn()
+    let input: Option<InputChange> = .None
+    let hp: Option<ValueChange> = .None
+    let score: Option<ValueChange> = .None
+    assert scan.observe(0, .None)
+    for t in 0u64..scan.common_through() {
+        if input.is_none() && left[t] != right[t] {
+            input = .Some(InputChange { tick: t, mask: changed_controls(left[t], right[t]) })
+        }
+        if !a.step(left[t]) || !b.step(right[t]) { return .None }
+        let boundary = t+1
+        assert scan.observe(boundary, if a != b { .Some(()) } else { .None })
+        if hp.is_none() && a.hp != b.hp {
+            hp = .Some(ValueChange { boundary, original: a.hp, retry: b.hp })
+        }
+        if score.is_none() && a.score != b.score {
+            score = .Some(ValueChange { boundary, original: a.score, retry: b.score })
+        }
+    }
+    .Some(Comparison { input, worlds: scan.report()?, hp, score })
+}

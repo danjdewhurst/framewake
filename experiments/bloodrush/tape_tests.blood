@@ -93,6 +93,9 @@ test "two complete five-minute histories fit the stated bound" {
     let .Some(copy) = Session.decode(bytes.view_of()) else { assert false; return }
     assert copy.original.state == s.original.state && copy.trial.state == s.trial.state
     assert copy.original.state != copy.trial.state && copy.encode() == bytes
+    let .Some(c) = copy.compare() else { assert false; return }
+    let .Some(d) = c.worlds.differences else { assert false; return }
+    assert d.first == LIMIT && d.last == LIMIT && d.count == 1
     assert !copy.append(circle) && copy.branch(LIMIT-1) && copy.append(circle)
     assert copy.trial.state == copy.original.state
     bytes.push(0)

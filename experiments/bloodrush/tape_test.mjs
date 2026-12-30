@@ -1,5 +1,6 @@
 // node tape_test.mjs rush.wasm
 import assert from "node:assert/strict"
+import {createHash} from "node:crypto"
 import {readFileSync} from "node:fs"
 import {crc32} from "node:zlib"
 
@@ -18,6 +19,19 @@ function bytes(length) {
 function pose(id) {
     assert.equal(api.rush_read(id, ptr, 30), 1)
     return Array.from(new Int32Array(api.memory.buffer, ptr, 30))
+}
+
+function compare(id, expected) {
+    bytes(60).fill(42)
+    assert.equal(api.rush_compare(id, ptr, 14), 1)
+    assert.deepEqual(Array.from(new Int32Array(api.memory.buffer, ptr, 14)), expected)
+    assert.equal(bytes(60).readUInt32LE(56), 0x2a2a2a2a)
+}
+
+function rejectComparison(id, count) {
+    bytes(60).fill(42)
+    assert.equal(api.rush_compare(id, ptr, count), 0)
+    assert.deepEqual(bytes(60), Buffer.alloc(60, 42))
 }
 
 function fixture(original, trial) {
@@ -48,6 +62,7 @@ function futures(id) {
 
 const source = api.rush_open()
 assert.ok(source)
+rejectComparison(source, 14)
 const original = Array.from({length: 124}, (_, t) => [1, -128, 32, t % 3, 500 + t, 20 + t % 5])
 const fork = [32, 32768, -32768, 2, 1400, 50]
 const trial = [...original.slice(0, 119), fork, [4, -37, 71, 1, 900, 17]]
@@ -98,9 +113,61 @@ assert.equal(api.rush_elapsed(source, 25_000_000n), 122)
 for (const desk of [source, id]) assert.ok(api.rush_step(desk, ...fork) >= 0)
 assert.deepEqual(pose(id), pose(source))
 api.rush_drop(id)
+rejectComparison(id, 14)
 assert.equal(api.rush_save(id, ptr, capacity), 0)
 assert.equal(api.rush_load(id, ptr, tape.length), 0)
 api.rush_drop(source)
+
+const desk = api.rush_open()
+assert.ok(desk)
+const idle = [0, 0, 0, 0, 850, 25]
+const death = Array(409).fill(idle)
+// Reproduce the exact foundry-retry.fwru published with Blood Rush 0.2.
+const rail = Array(409).fill(idle)
+rail[229] = [32, 0, 0, 2, 850, 25]
+rail.fill([0, 0, 0, 2, 850, 25], 230)
+const sample = fixture(death, rail)
+assert.equal(createHash("sha256").update(sample).digest("hex"),
+    "b4e79291234cb3a31504718f26983b1c1671d500c9932f50b00a4a95b9a58589")
+bytes(sample.length).set(sample)
+assert.equal(api.rush_load(desk, ptr, sample.length), 1)
+compare(desk, [409, 0, 0, 229, 230, 409, 180, 313, 25, 50, 230, 0, 100, 9])
+
+// Change the speed and damage settings as well on the firing tick.
+const retry = death.slice()
+retry[229] = [32, 0, 0, 2, 1400, 50]
+const tuned = fixture(death, retry)
+bytes(tuned.length).set(tuned)
+assert.equal(api.rush_load(desk, ptr, tuned.length), 1)
+assert.equal(api.rush_elapsed(desk, 25_000_000n), 410)
+const end = pose(desk)
+assert.equal(api.rush_watch(desk, 119), 1)
+const watched = pose(desk)
+rejectComparison(desk, 13)
+rejectComparison(desk, 15)
+const differences = [409, 0, 0, 229, 230, 409, 180, 313, 25, 50, 230, 0, 100, 57]
+const warmed = api.memory.buffer.byteLength
+for (let i = 0; i < 16; i++) compare(desk, differences)
+assert.equal(api.memory.buffer.byteLength, warmed)
+assert.deepEqual(pose(desk), watched)
+assert.equal(api.rush_watch(desk, -1), 1)
+assert.deepEqual(pose(desk), end)
+assert.equal(api.rush_audio_tick(desk), 410.5)
+assert.equal(api.rush_save(desk, ptr, capacity), tuned.length)
+assert.deepEqual(bytes(tuned.length), tuned)
+
+// Rewind past the shot. Its discarded command and effects must disappear.
+assert.equal(api.rush_branch(desk, 229), 1)
+compare(desk, [229, 180, 0, -1, -1, -1, 0, -1, -1, -1, -1, -1, -1, 0])
+assert.equal(api.rush_branch(desk, 0), 1)
+compare(desk, [0, 409, 0, -1, -1, -1, 0, -1, -1, -1, -1, -1, -1, 0])
+
+// Both look commands clamp to the same angle. Only the unmatched tail turns.
+const clamped = fixture([[0, 0, 15000, 0, 850, 25]], [[0, 0, 15001, 0, 850, 25], fork])
+bytes(clamped.length).set(clamped)
+assert.equal(api.rush_load(desk, ptr, clamped.length), 1)
+compare(desk, [1, 0, 1, 0, -1, -1, 0, -1, -1, -1, -1, -1, -1, 4])
+api.rush_drop(desk)
 
 // The full five-minute run can be reopened even when the retry is also full.
 const long = api.rush_open()
@@ -115,6 +182,9 @@ assert.equal(api.rush_save(long, ptr, capacity), capacity)
 const maximum = Buffer.from(bytes(capacity))
 assert.equal(api.rush_branch(long, 0), 1)
 assert.equal(api.rush_load(long, ptr, capacity), 1)
+const fullMemory = api.memory.buffer.byteLength
+compare(long, [18000, 0, 0, 17999, 18000, 18000, 1, -1, -1, -1, -1, -1, -1, 63])
+assert.equal(api.memory.buffer.byteLength, fullMemory)
 assert.deepEqual(pose(long), finish)
 assert.equal(api.rush_save(long, ptr, capacity), capacity)
 assert.deepEqual(bytes(capacity), maximum)
