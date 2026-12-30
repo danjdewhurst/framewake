@@ -804,9 +804,26 @@ against four reference renders. It also checks refused inputs and occupied
 output names. The test rebuilds under a different umask and checks changed
 files with renewed checksums.
 
+To ship the [offline viewer](../experiments/assets3d/README.md#open-the-parcel-viewer-offline)
+alongside the native kit, add `wasm-ld` and the GNU coreutils commands
+`timeout`, `readlink`, `ln` and `sha256sum` to PATH. This build still
+works without Python or Node.
+
+```sh
+bash release/glb.sh --viewer target/glb-with-viewer
+python3 -B release/verify_glb.py --viewer target/glb-with-viewer
+bash release/test_glb.sh --viewer
+```
+
+The verifier rebuilds `deck.html` from the same Git revision and compares
+the bytes. The test checks that both profiles produce the same archive.
+It also checks a missing linker, a linked page, a reordered manifest and
+an altered page with a renewed checksum.
+
 Tag the tested revision under `glb-vX.Y.Z`. Publish
-`framewake-glb-experimental-linux-x86_64.tar.gz` and `SHA256SUMS` as a
-prerelease. Keep the stable 2D version as the latest release.
+`framewake-glb-experimental-linux-x86_64.tar.gz`, `deck.html` and
+`SHA256SUMS` together as a prerelease. Keep the stable 2D version as
+the latest release.
 
 ## Offline 3D converter
 

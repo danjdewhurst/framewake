@@ -12,6 +12,7 @@ case $profile in
     full) ;;
     gantry) terminal=1; extra=(sha256sum) ;;
     glb) terminal=1; extra=(sed) ;;
+    glb-viewer) terminal=1; extra=(sed wasm-ld sha256sum timeout readlink ln) ;;
     *) exit 2 ;;
 esac
 unset CDPATH BLOOD_CPU
@@ -51,6 +52,15 @@ mkdir target
 (cd release/archive && blood build releasepack.main --release --frozen \
     --db "$work/source/target/pack-db" -o "$work/source/target/releasepack")
 
+if [[ $profile == glb-viewer ]]; then
+    # The viewer builds its own importer. Keep its cache and CPU settings
+    # separate from the generic Linux binaries in the archive.
+    (
+        unset VIEWERPACK_DB
+        export XDG_CACHE_HOME="$work/viewer-cache"
+        bash experiments/assets3d/viewer.sh "$PWD/target/deck.html"
+    )
+fi
 export XDG_CACHE_HOME="$work/cache"
 # Generic Linux settings change Wasm output. Keep them in the native build.
 (

@@ -83,7 +83,7 @@ pub fn main() -> u8 fails { std.sys.IoError, tar.Error } {
             let command = if raw.len() >= 2 && (raw[1].to_str() ?? "") == "--" {
                 raw[0].to_str() ?? ""
             } else { "" }
-            if command == "--gantry" || command == "--glb" {
+            if command == "--gantry" || command == "--glb" || command == "--glb-viewer" {
                 terminal_kit(command, raw[2..])?
             } else if command == "--linux" && raw.len() == 3 {
                 linux_programs(is_2d(raw[2].to_str() ?? "")?)?

@@ -35,5 +35,7 @@ priv fn terminal_kit(command: str, args: [std.bytes.Bytes])
     write_new(std.path.OsPath.from_str("$directory/README.md"), "$guide\nBuilt from `$commit`.\n")?
     let bundle = "$directory.tar.gz"
     write_new(std.path.OsPath.from_str(bundle), pack(archive)?)?
-    publish(dest, [bundle.clone()])?
+    let files: Vec<str> = [bundle.clone()]
+    if command == "--glb-viewer" { files.push("deck.html") }
+    publish(dest, files)?
 }

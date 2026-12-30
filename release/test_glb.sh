@@ -1,6 +1,9 @@
 #!/bin/bash
 # Use local builds only. Verification executes both archived tools.
 set -euo pipefail
+viewer=0
+if [[ $# == 1 && $1 == --viewer ]]; then viewer=1
+elif [[ $# != 0 ]]; then echo "usage: bash release/test_glb.sh [--viewer]" >&2; exit 2; fi
 cd "$(dirname "$0")/.."
 mkdir -p target
 work=$(mktemp -d target/glb-test.XXXXXXXX)
@@ -76,3 +79,39 @@ for tool in glb asset-preview; do
     tar -xzpf "$work/first/$package.tar.gz" -C "$work/extract" "$package/$tool"
 done
 echo 'GLB kits reproduced. Verification rejected changed modes, guide, model and executables.'
+
+if (( viewer )); then
+    if PATH="$work/bin" bash release/glb.sh --viewer "$work/missing" 2>"$work/error"; then exit 1; fi
+    grep -q 'missing tool: wasm-ld' "$work/error"
+    test ! -e "$work/missing"
+
+    # Keep Python and Node off the build PATH. The optional page must not
+    # change a single byte of the native download from the same checkout.
+    for name in wasm-ld sha256sum timeout readlink ln; do
+        tool=$(type -P "$name")
+        [[ $tool == /* ]] || tool="$PWD/$tool"
+        ln -s "$tool" "$work/bin/$name"
+    done
+    XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}" HOME="$PWD/$work/home" PATH="$work/bin" \
+        bash release/glb.sh --viewer "$work/with page"
+    cmp "$work/first/$package.tar.gz" "$work/with page/$package.tar.gz"
+    (umask 077; TMPDIR="$work/tmp" bash release/glb.sh --viewer "$work/rebuilt")
+    diff -r "$work/with page" "$work/rebuilt"
+    # The verifier changes directories. Every build tool is on a relative PATH.
+    python=$(type -P python3)
+    PATH="$work/bin" "$python" -B release/verify_glb.py --viewer "$work/with page"
+
+    reject_viewer() {
+        if python3 -B release/verify_glb.py --viewer "$work/rebuilt" 2>"$work/error"; then exit 1; fi
+        grep -Fq "$1" "$work/error"
+    }
+    mv "$work/rebuilt/deck.html" "$work/saved"
+    ln -s ../saved "$work/rebuilt/deck.html"
+    reject_viewer 'Expected only SHA256SUMS'
+    mv -T "$work/saved" "$work/rebuilt/deck.html"
+    (cd "$work/rebuilt"; sha256sum deck.html "$package.tar.gz" > SHA256SUMS)
+    reject_viewer 'Invalid SHA256SUMS'
+    (cd "$work/rebuilt"; printf . >> deck.html; sha256sum "$package.tar.gz" deck.html > SHA256SUMS)
+    reject_viewer 'deck.html differs from the source build'
+    echo 'The viewer reproduced offline. Verification rejected a link, a reordered manifest and a rehashed edit.'
+fi

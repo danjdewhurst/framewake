@@ -34,14 +34,16 @@ def require(condition, message):
         raise SystemExit(message)
 
 
-def unpack_kit(output, root, package, binaries, samples, guide_path, label):
+def unpack_kit(output, root, package, binaries, samples, guide_path, label, *, verify_viewer=None):
     archive_name = package + ".tar.gz"
+    downloads = (archive_name, "deck.html") if verify_viewer else (archive_name,)
     paths = list(output.iterdir())
-    require({p.name for p in paths} == {"SHA256SUMS", archive_name}
+    require({p.name for p in paths} == {"SHA256SUMS", *downloads}
             and all(p.is_file() and not p.is_symlink() for p in paths),
-            "Expected only SHA256SUMS and " + archive_name)
-    data = (output / archive_name).read_bytes()
-    checksum = f"{hashlib.sha256(data).hexdigest()}  {archive_name}\n"
+            "Expected only SHA256SUMS and " + ", ".join(downloads))
+    contents = {name: (output / name).read_bytes() for name in downloads}
+    checksum = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n"
+                       for name, data in contents.items())
     require((output / "SHA256SUMS").read_bytes() == checksum.encode(), "Invalid SHA256SUMS")
 
     # Only the fixed allowlist supplied by the verifier can name a local file.
@@ -49,7 +51,7 @@ def unpack_kit(output, root, package, binaries, samples, guide_path, label):
     directories = {str(Path(name).parent) for name in files}
     remaining = directories.union(files)
     originals = {}
-    payload = gzip.decompress(data)
+    payload = gzip.decompress(contents[archive_name])
     with tarfile.open(fileobj=io.BytesIO(payload), mode="r:") as archive:
         for member in archive:
             name = member.name
@@ -85,4 +87,6 @@ def unpack_kit(output, root, package, binaries, samples, guide_path, label):
                 f"Wrong Blood notice: {name}")
     for binary in binaries:
         check_binary(root / binary)
+    if verify_viewer:
+        verify_viewer(head.decode("ascii"), contents["deck.html"])
     return originals

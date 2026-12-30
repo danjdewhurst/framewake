@@ -4,6 +4,10 @@ Check a small static model, build a Framewake FWA1 pack and render a PNG
 offline. These experimental tools need glibc 2.34 or later. You can use
 an existing export without Python, Blender, Blood or a game installation.
 
+The separate `deck.html` download opens in Chrome without a server or a
+Linux installation. The page contains its own renderer, two parcel decks
+and the licences. It reads Framewake packs. Convert a GLB first.
+
 ## Try the lighthouse
 
 Extract the archive in a new private directory. Open a terminal in
@@ -14,6 +18,10 @@ Extract the archive in a new private directory. Open a terminal in
 ./glb build fixtures/beacon.glb light.pack
 ./asset-preview preview light.pack light.png
 ```
+
+To inspect the model in the browser, open `deck.html`, choose **Open pack** and select `light.pack`.
+Toggle **Fit** to compare the fitted and fixed views. **Parcel deck**
+returns to the examples. Opening a pack leaves the file unchanged.
 
 The two `glb` commands print the same JSON report. The first does all the work in
 memory. The second also saves the pack. Look for 17 draw IDs, 11 meshes,

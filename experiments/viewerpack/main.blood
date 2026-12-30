@@ -20,10 +20,10 @@ priv fn encoded(path: str, signature: [u8]) -> str needs { std.sys.Fs } fails { 
     std.enc.base64_str(data, .Standard)
 }
 
-priv fn notices(here: str, fonts: str, compiler: str, native: bool) -> str needs { std.sys.Fs } fails { Problem } {
+priv fn notices(here: str, fonts: str, compiler: str) -> str needs { std.sys.Fs } fails { Problem } {
     let result = "Framewake\n\n"
     result.push(read("$here/../../LICENSE")?)
-    if !native {
+    if !fonts.is_empty() {
         result.push("\n\nInter\n\n")
         result.push(read("$fonts/inter-license.txt")?)
     }
@@ -161,7 +161,8 @@ priv fn pack(args: [str]) needs { std.sys.Fs } fails { Problem } {
         if args.len != 5 || !args[4].starts_with("/") {
             fail Problem { message: "expected absolute directory with view.wasm and both packs" }
         }
-        return assets3d(args[1], args[2], args[4])?
+        let page = asset_page(args[1], args[3], args[4])?
+        return write("${args[2]}/deck.html", page, 0o666)?
     }
     if app == "gantry" {
         if args.len > 5 { fail Problem { message: "unknown viewer option" } }
@@ -175,7 +176,7 @@ priv fn pack(args: [str]) needs { std.sys.Fs } fails { Problem } {
     if app == "instances" || app == "render3d" { return probe(app, here, work)? }
     let spec = viewer(app)?
     let fonts = "$here/../../site/public"
-    let credits = notices(here, fonts, args[3], native)?
+    let credits = notices(here, if native { "" } else { fonts.clone() }, args[3])?
     let (vert, frag) = shaders(here, app, spec.define)?
     let prefix = spec.prefix
     // Keep the original owner-only Blood Rush outputs. Other viewers use the host umask.

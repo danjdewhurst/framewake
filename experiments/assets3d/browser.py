@@ -1,7 +1,9 @@
 """Compare Wasm images to native framebuffers. No requests except the HTML."""
 import base64
 import hashlib
+import html
 from pathlib import Path
+import shutil
 import sys
 
 from playwright.sync_api import sync_playwright
@@ -183,10 +185,15 @@ def local_files(page, out, lib, expected, edits):
 
 
 out = Path(sys.argv[1]).resolve()
-# Use the original page format as an independent check of the Blood packer.
+# Reconstruct the complete offline page independently of the Blood packer.
+compiler = Path(shutil.which("blood")).resolve().parent
+notices = "Framewake\n\n" + (Path(__file__).resolve().parents[2]/"LICENSE").read_text(encoding="utf-8")
+for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
+    notices += f"\n\nBlood 0.0.25 / {name}\n\n" + (compiler/name).read_text(encoding="utf-8")
 page_source = Path(__file__).with_name("page.html").read_text(encoding="utf-8")
 for key, name in [("WASM", "view.wasm"), ("ORIGINAL", "original.pack"), ("VISUAL", "visual.pack")]:
     page_source = page_source.replace("@" + key + "@", base64.b64encode((out/name).read_bytes()).decode("ascii"))
+page_source = page_source.replace("@LICENSE@", html.escape(notices))
 assert (out/"deck.html").read_bytes() == page_source.encode("utf-8")
 
 lib = load(out)
@@ -228,6 +235,16 @@ with sync_playwright() as playwright:
             page.wait_for_function("t => performance.now()-t >= 500", arg=page.evaluate("performance.now()"))
         if index in (0, 3):
             page.screenshot(path=out / ("chrome.png" if index == 0 else "mobile.png"))
+    summary = page.locator("summary")
+    summary.press("Enter")
+    credits = page.locator("details[open] pre")
+    assert credits.is_visible() and credits.text_content() == notices
+    page.evaluate("scrollTo(0,document.documentElement.scrollHeight)")
+    assert page.evaluate("scrollY > 0 && document.documentElement.scrollWidth <= innerWidth")
+    assert credits.evaluate("e => e.getBoundingClientRect().bottom <= innerHeight + 1")
+    summary.tap()
+    assert not credits.is_visible()
+    assert read_rgba(page, canvas=True) == expected[1]
     local_files(page, out, lib, expected, edits)
     fixtures = dict(original=original, visual=visual, trial=trial, beacon=beacon, **edits)
     encoded = {name: base64.b64encode(data).decode() for name, data in fixtures.items()}
