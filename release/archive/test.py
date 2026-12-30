@@ -151,14 +151,20 @@ def check_samples(root):
             raise SystemExit("A missing or failed command supplied sample bytes")
         flight.unlink()
     # The first command must succeed before a later process can fail.
-    wake.write_text('#!/bin/sh\n[ "$1" = demo ] || exit 1\nprintf harbour\n')
+    wake.write_text("""#!/bin/sh
+if [ "$#" = 1 ] && [ "$1" = demo ]; then printf harbour; exit 0; fi
+printf '%s\\n' "$@" > attempted
+exit 1
+""")
     refuse()
-    if output.read_bytes() != b"harbour" or (kit / "fall.json").exists():
+    if (output.read_bytes() != b"harbour" or (kit / "fall.json").exists()
+            or (kit / "attempted").read_bytes() != b"set\nharbour.json\ngrace\n0\n"):
         raise SystemExit("Did not stop at the failed follow-up command")
     flight.unlink()
+    (kit / "attempted").unlink()
     output.write_bytes(b"keep")
     refuse()
-    if output.read_bytes() != b"keep":
+    if output.read_bytes() != b"keep" or (kit / "attempted").exists():
         raise SystemExit("Overwrote a sample")
 
 
