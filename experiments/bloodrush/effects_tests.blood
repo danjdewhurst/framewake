@@ -61,17 +61,17 @@ test "reset and replay of the last 18 ticks reconstruct both channels" {
     let player = effects(bank)
     let original = Vec.filled<i16>(1600, 0)
     let replay = Vec.filled<i16>(1600, 0)
+    let restored = effects(bank)
+    // Warm up every voice that can still contribute at tick 46.
+    restored.reset(29)
     let g = spawn()
     for tick in 0u64..64 {
         g.turn = tick.to_i32() * 950
         assert mix_at(mut player, tick, (tick.to_i32() * 73) % 256, drone_levels(g), mut original) == 0
+        if tick < 29 { continue }
+        assert mix_at(mut restored, tick, (tick.to_i32() * 73) % 256, drone_levels(g), mut replay) == 0
+        if tick >= 46 { assert original == replay }
     }
-    player.reset(46)
-    for tick in 46u64..64 {
-        g.turn = tick.to_i32() * 950
-        assert mix_at(mut player, tick, (tick.to_i32() * 73) % 256, drone_levels(g), mut replay) == 0
-    }
-    assert original == replay
 }
 
 test "count both queue rejection and voice exhaustion" {

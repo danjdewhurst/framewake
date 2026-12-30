@@ -122,8 +122,11 @@ function createPlayback(engine, canvas, changed, failed, onCue) {
         get run() { return run }, get tick() { return boundary },
         get live() { return live }, get playing() { return playing }, get armed() { return armed },
         setRate(value) { sound.quiet(); rate = value },
-        draw, load, pause, resume, seek, controls, ended, toggleSound: confirmation => sound.toggle({confirmation}),
-        preview(index) { sound.quiet(); sound.play(index) }
+        draw, load, pause, resume, seek, controls, ended, toggleSound: () => sound.toggle(),
+        preview(index) {
+            sound.quiet()
+            return sound.toggle({enable: true, confirmation: index})
+        }
     }
 }
 

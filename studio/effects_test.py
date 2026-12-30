@@ -216,7 +216,24 @@ def studio(browser):
     page.locator("#audioTab").click()
     page.locator("#firstCueDiff").click()
     assert page.evaluate("sources.length === 0")
-    page.locator("#cuePair button").click()
+    # Two requests during startup should play only the latest clip. An
+    # explicit mute must still win over a pending Listen request.
+    for mute in (True, False):
+        page.locator("#cuePair button").evaluate("""async (button, mute) => {
+            const resume = device.resume
+            let finish
+            const pending = new Promise(resolve => { finish = resolve })
+            device.resume = () => pending
+            button.click()
+            button.click()
+            if (mute) document.getElementById("soundToggle").click()
+            device.resume = resume
+            finish(device.resume())
+            await pending
+        }""", mute)
+        assert page.locator("#soundToggle").get_attribute("aria-pressed") == str(not mute).lower()
+        if mute:
+            assert page.evaluate("sources.length === 0")
     assert page.evaluate("sources.length === 1 && sources[0].buffer.id === 0")
     assert page.locator("#tick").input_value() == "29"
     page.locator("#nextCue").click()

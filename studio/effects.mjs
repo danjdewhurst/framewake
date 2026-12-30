@@ -48,9 +48,9 @@ export function createEffects(game, count, sampleRate = 48000) {
 
     // A second click can mute a pending resume. Only the newest click
     // updates the button or plays confirmation, even on device failure.
-    async function toggle({suspend = false, confirmation = -1} = {}) {
+    async function toggle({suspend = false, confirmation = -1, enable = !enabled} = {}) {
         const id = ++change, before = resets
-        enabled = !enabled
+        enabled = enable
         try {
             if (enabled) {
                 prepare()

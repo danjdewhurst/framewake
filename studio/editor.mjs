@@ -287,13 +287,12 @@ async function startStudio() {
     on("ghost", () => { showGhost = !showGhost; setPressed("ghost", showGhost); draw() })
     function preview(index) {
         if (player.playing || player.live) return
-        if (el("soundToggle").getAttribute("aria-pressed") === "true") player.preview(index)
-        else toggleSound(index)
+        updateSound(player.preview(index))
     }
-    on("soundToggle", () => toggleSound())
-    async function toggleSound(confirmation = -1) {
+    on("soundToggle", () => updateSound(player.toggleSound()))
+    async function updateSound(request) {
         try {
-            const enabled = await player.toggleSound(confirmation)
+            const enabled = await request
             if (enabled === undefined) return
             const button = el("soundToggle")
             button.title = enabled ? "Mute sound" : "Enable sound"
