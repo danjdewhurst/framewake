@@ -142,6 +142,33 @@ accepted inputs under one revision of the rules and arena. It does not
 preserve discarded futures, the exact fork tick, unconsumed inputs,
 device state or historical poses for comparison after a rules change.
 
+### Test one rule on the same inputs
+
+Call `rush_retune(id, source, tick, field, value, out, capacity)` to get
+a separate FWRU pair. Use `rush_max_bytes()` for capacity. Choose the
+original (0) or retry (1) as the source. The tick must identify a command
+in that run. Tick 0 changes the first command. Field 0 sets speed
+(400–1400) and field 1 sets damage (10–50). Both ranges are inclusive.
+
+The selected run becomes A. B keeps the prefix before the tick, applies
+the new value from that tick onward and replays the same controls. The
+other setting keeps its recorded value on each tick. B stops at death or
+when the saved commands run out. A longer life does not create new
+commands. Use the comparison below to distinguish extra ticks from
+differences in the shared interval.
+
+The return value is the number of bytes written. A stale handle, missing
+retry, invalid request or short buffer returns zero without writing.
+Neither outcome changes the running game, preview, saved histories or
+pending time. To inspect the pair, load it into a second game. Close that
+game to discard the edit.
+
+Blood callers can use `Session.decode`, `Session.retuned_tape` and
+`Session.compare` directly. For example, if a stationary player fires
+the shotgun at the first incoming shot on tick 120, raising damage from
+25 to 50 defeats the drone before it fires. At boundary 121, A has 75 HP
+and no points. B has 100 HP and 100 points.
+
 ### Compare a retry with the original
 
 After `rush_load` or a rewind and takeover, call `rush_compare(id, ptr, 14)`

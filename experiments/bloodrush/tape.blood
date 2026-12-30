@@ -7,7 +7,7 @@ priv const TAPE_SIMULATION: u32 = 1
 priv const TAPE_RATE: u32 = 60
 priv const TAPE_HEADER: u64 = 28
 priv const COMMAND_BYTES: u64 = 24
-const TAPE_LIMIT: u64 = TAPE_HEADER + 2*LIMIT*COMMAND_BYTES + 4
+pub const TAPE_LIMIT: u64 = TAPE_HEADER + 2*LIMIT*COMMAND_BYTES + 4
 
 priv fn write_inputs(mut out: Vec<u8>, run: Run) {
     // A second rewind can leave obsolete inputs in storage until the next step.
@@ -19,16 +19,20 @@ priv fn write_inputs(mut out: Vec<u8>, run: Run) {
 }
 
 fn Session.encode(s: Session) -> Vec<u8> {
-    let count = s.original.end() + s.trial.end()
+    encode_runs(s.original,s.trial,s.branched)
+}
+
+fn encode_runs(original: Run, trial: Run, branched: bool) -> Vec<u8> {
+    let count = original.end() + trial.end()
     let out: Vec<u8> = Vec.with_capacity(TAPE_HEADER + count*COMMAND_BYTES + 4)
     out.append_copy(b"FWRU")
     for word in [TAPE_FORMAT, TAPE_SIMULATION, TAPE_RATE] { out.push_u32_le(word) }
     // An empty retry is distinct from a new game with no retry.
-    out.push_u32_le(if s.branched { 1 } else { 0 })
-    out.push_u32_le(s.original.end().to_u32())
-    out.push_u32_le(s.trial.end().to_u32())
-    write_inputs(mut out,s.original)
-    write_inputs(mut out,s.trial)
+    out.push_u32_le(if branched { 1 } else { 0 })
+    out.push_u32_le(original.end().to_u32())
+    out.push_u32_le(trial.end().to_u32())
+    write_inputs(mut out,original)
+    write_inputs(mut out,trial)
     let crc = std.hash.crc32(out.view_of())
     out.push_u32_le(crc)
     out
@@ -48,7 +52,7 @@ priv fn read_inputs(mut src: std.bytes.Reader, mut run: Run, count: u64) -> Opti
     .Some(())
 }
 
-fn Session.decode(data: [u8]) -> Option<Session> {
+pub fn Session.decode(data: [u8]) -> Option<Session> {
     if data.len() < TAPE_HEADER+4 || data.len() > TAPE_LIMIT { return .None }
     let end = data.len()-4
     let src = std.bytes.Reader.new(data[..end])

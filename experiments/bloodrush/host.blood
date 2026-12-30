@@ -31,7 +31,31 @@ pub fn max_bytes() -> i32 { TAPE_LIMIT.to_i32() }
 pub fn save(id: u64, mut out: [u8]) -> i32 {
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
-    let bytes = d.game.encode()
+    write_tape(d.game.encode(),mut out)
+}
+
+// Produce a separate comparison. This desk retains both histories, the
+// selected preview and any time owed to the live game.
+@export("rush_retune")
+pub fn retune(id: u64, source: i32, tick: i32, field: i32, value: i32, mut out: [u8]) -> i32 {
+    if tick < 0 { return 0 }
+    let history: History = match source {
+        0 => .Original
+        1 => .Retry
+        _ => { return 0 }
+    }
+    let rule: RuleEdit = match field {
+        0 => .Speed { value }
+        1 => .Damage { value }
+        _ => { return 0 }
+    }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
+    defer std.hot.box_put(id, move d)
+    let .Some(bytes) = d.game.retuned_tape(history,tick.to_u64(),rule) else { return 0 }
+    write_tape(bytes,mut out)
+}
+
+priv fn write_tape(bytes: Vec<u8>, mut out: [u8]) -> i32 {
     if out.len() < bytes.len() { return 0 }
     for i in 0u64..bytes.len() { out[i] = bytes[i] }
     bytes.len().to_i32()

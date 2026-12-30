@@ -48,6 +48,18 @@ function fixture(original, trial) {
     return tape
 }
 
+function retune(id, source, tick, field, value, expected) {
+    bytes(expected.length).fill(42)
+    assert.equal(api.rush_retune(id, source, tick, field, value, ptr, expected.length), expected.length)
+    assert.deepEqual(bytes(expected.length), expected)
+}
+
+function rejectRetune(id, source, tick, field, value, length = capacity) {
+    bytes(capacity).fill(42)
+    assert.equal(api.rush_retune(id, source, tick, field, value, ptr, length), 0)
+    assert.deepEqual(bytes(capacity), Buffer.alloc(capacity, 42))
+}
+
 function futures(id) {
     const frames = []
     for (const seek of [api.rush_watch, api.rush_scrub]) {
@@ -76,9 +88,30 @@ assert.equal(api.rush_branch(source, 121), 1)
 const live = pose(source)
 const frames = futures(source)
 assert.notDeepEqual(frames[1], frames[4])
+assert.equal(api.rush_elapsed(source, 25_000_000n), 122)
 assert.equal(api.rush_watch(source, 119), 1)
 const preview = pose(source)
 const tape = fixture(original, trial)
+
+// Select the shortened retry even while watching the original.
+const slower = fixture(trial, trial.map((c, t) => t < 117 ? c : c.with(4, 400)))
+for (const args of [
+    [-1, 0, 0, 850], [2, 0, 0, 850], [0, -1, 0, 850],
+    [0, original.length, 0, 850], [1, trial.length, 0, 850],
+    [0, 0, -1, 850], [0, 0, 2, 25],
+    [0, 0, 0, 399], [0, 0, 0, 1401], [0, 0, 1, 9], [0, 0, 1, 51],
+    [1, 117, 0, 400, slower.length - 1],
+]) rejectRetune(source, ...args)
+assert.deepEqual(pose(source), preview)
+retune(source, 1, 117, 0, 400, slower)
+assert.deepEqual(pose(source), preview)
+retune(source, 0, 0, 0, 1400, fixture(original, original.map(c => c.with(4, 1400))))
+assert.deepEqual(pose(source), preview)
+assert.equal(api.rush_audio_tick(source), 122.5)
+assert.deepEqual(futures(source), frames)
+assert.deepEqual(pose(source), live)
+assert.equal(api.rush_watch(source, 119), 1)
+
 bytes(tape.length).fill(42)
 assert.equal(api.rush_save(source, ptr, tape.length - 1), 0)
 assert.deepEqual(bytes(tape.length), Buffer.alloc(tape.length, 42))
@@ -109,11 +142,11 @@ for (const bad of [invalid, tape.subarray(0, -1)]) {
     assert.deepEqual(pose(id), live)
 }
 assert.equal(api.rush_watch(source, -1), 1)
-assert.equal(api.rush_elapsed(source, 25_000_000n), 122)
 for (const desk of [source, id]) assert.ok(api.rush_step(desk, ...fork) >= 0)
 assert.deepEqual(pose(id), pose(source))
 api.rush_drop(id)
 rejectComparison(id, 14)
+rejectRetune(id, 0, 0, 0, 850)
 assert.equal(api.rush_save(id, ptr, capacity), 0)
 assert.equal(api.rush_load(id, ptr, tape.length), 0)
 api.rush_drop(source)
@@ -121,6 +154,21 @@ api.rush_drop(source)
 const desk = api.rush_open()
 assert.ok(desk)
 const idle = [0, 0, 0, 0, 850, 25]
+// A stronger shotgun blast cancels the strike on the final recorded tick.
+const shot = [...Array(120).fill(idle), [32, 0, 0, 1, 850, 25]]
+assert.equal(api.rush_elapsed(desk, 2_025_000_000n), 121)
+for (const command of shot) assert.ok(api.rush_step(desk, ...command) >= 0)
+rejectRetune(desk, 1, 0, 1, 50)
+const blast = fixture(shot, [...shot.slice(0, 120), [32, 0, 0, 1, 850, 50]])
+retune(desk, 0, 120, 1, 50, blast)
+const replay = api.rush_open()
+assert.ok(replay && replay !== desk)
+assert.equal(api.rush_load(replay, ptr, blast.length), 1)
+compare(replay, [121, 0, 0, 120, 121, 121, 1, 121, 75, 100, 121, 0, 100, 32])
+api.rush_drop(replay)
+rejectComparison(desk, 14)
+assert.equal(api.rush_audio_tick(desk), 121.5)
+
 const death = Array(409).fill(idle)
 // Reproduce the exact foundry-retry.fwru published with Blood Rush 0.2.
 const rail = Array(409).fill(idle)
@@ -132,6 +180,12 @@ assert.equal(createHash("sha256").update(sample).digest("hex"),
 bytes(sample.length).set(sample)
 assert.equal(api.rush_load(desk, ptr, sample.length), 1)
 compare(desk, [409, 0, 0, 229, 230, 409, 180, 313, 25, 50, 230, 0, 100, 9])
+
+// With a weaker rail shot the drone survives and kills the player at 409.
+const extended = [...rail, idle]
+assert.equal(api.rush_elapsed(desk, 20_000_000n), 410)
+assert.ok(api.rush_step(desk, ...idle) >= 0)
+retune(desk, 1, 229, 1, 10, fixture(extended, rail.map((c, t) => t < 229 ? c : c.with(5, 10))))
 
 // Change the speed and damage settings as well on the firing tick.
 const retry = death.slice()
@@ -188,5 +242,8 @@ assert.equal(api.memory.buffer.byteLength, fullMemory)
 assert.deepEqual(pose(long), finish)
 assert.equal(api.rush_save(long, ptr, capacity), capacity)
 assert.deepEqual(bytes(capacity), maximum)
+// An unchanged edit still produces two complete timelines.
+const run = Array(18000).fill([1, 1024, 0, 0, 850, 25])
+retune(long, 0, 0, 0, 850, fixture(run, run))
 api.rush_drop(long)
 api.blood_free(ptr, capacity)

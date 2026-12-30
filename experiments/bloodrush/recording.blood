@@ -39,10 +39,10 @@ fn Run.at(r: Run, boundary: u64) -> Option<World> {
     .Some(move candidate)
 }
 
-struct Session {
-    original: Run
-    trial: Run
-    branched: bool = false
+pub struct Session {
+    priv original: Run
+    priv trial: Run
+    priv branched: bool = false
 }
 
 fn Session.new() -> Option<Session> {
@@ -72,4 +72,45 @@ fn Session.branch(mut s: Session, at: u64) -> bool {
     s.trial.state = move pose
     s.branched = true
     true
+}
+
+@derive(Copy)
+pub enum RuleEdit {
+    Speed { value: i32 }
+    Damage { value: i32 }
+}
+
+@derive(Copy)
+pub enum History {
+    Original
+    Retry
+}
+
+/// Write the selected run and a new trial as an independent FWRU pair.
+/// The source remains available for inspection or another experiment.
+pub fn Session.retuned_tape(s: Session, source: History, at: u64, rule: RuleEdit) -> Option<Vec<u8>> {
+    match source {
+        .Original => s.original.retuned_tape(at,rule)
+        .Retry => if s.branched { s.trial.retuned_tape(at,rule) } else { .None }
+    }
+}
+
+// Start at a live input, never the discarded tail left by a second rewind.
+// Each command keeps its other setting, even if that setting changes later.
+priv fn Run.retuned_tape(r: Run, at: u64, rule: RuleEdit) -> Option<Vec<u8>> {
+    if at >= r.end() { return .None }
+    let trial = Run.new()?
+    trial.state = r.at(at)?
+    if !trial.tape.copy_prefix(r.tape,at,{ dst, src => dst = src.clone() }) { return .None }
+    let inputs = r.tape.inputs()
+    for t in at..r.end() {
+        let command = inputs[t]
+        match rule {
+            .Speed { value } => { command.rules.speed = value }
+            .Damage { value } => { command.rules.damage = value }
+        }
+        if !trial.append(command) { return .None }
+        if trial.state.finished() { break }
+    }
+    .Some(encode_runs(r,trial,true))
 }
