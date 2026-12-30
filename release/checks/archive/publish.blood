@@ -1,0 +1,70 @@
+namespace packcheck
+
+// Command.args carries UTF-8. Use only shell builtins to supply byte FF,
+// keeping the child on an empty PATH even for a non-UTF-8 argument.
+priv fn raw_publish(script: str, names: [str]) -> std.sys.Command {
+    let cmd = std.sys.command("/bin/sh")
+    cmd.args = ["-c", script.clone(), "publish"]
+    for name in names { cmd.args.push(name.clone()) }
+    move cmd
+}
+
+priv fn publish(dest: str, names: [str], expect: Expect) needs { std.sys.Process }
+    fails { Problem, std.sys.IoError } {
+    let args: Vec<str> = ["--publish", "--", dest.clone()]
+    for name in names { args.push(name.clone()) }
+    let _ = run(packer(args), expect)?
+}
+
+priv fn contents(dest: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let listing = std.sys.Fs.list_lossless(dest)?
+    require(listing.entries.len() == 4 && listing.invalid.is_empty(), "Unexpected files in $dest")?
+    // SHA-256 of the three literal fixtures, in caller order.
+    let manifest = r#"897ea6785e09267119db47c1f48db7a8f9bcb8d5b0656e69bf7c1f7e7b62f67d  z.html
+40aff2e9d2d8922e47afd4648e6967497158785fbd1da870e7110266bf944880  a kit
+e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  empty
+"#
+    require(std.sys.Fs.read("$dest/z.html")? == b"<title>Game</title>" &&
+            std.sys.Fs.read("$dest/a kit")? == sequence(1) &&
+            std.sys.Fs.read("$dest/empty")?.is_empty() &&
+            std.sys.Fs.read("$dest/SHA256SUMS")? == std.bytes.of_str(manifest),
+        "Files or manifest order changed in $dest")?
+}
+
+priv fn publication() needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let files: Vec<str> = ["z.html", "a kit", "empty"]
+    std.sys.Fs.write("z.html", b"<title>Game</title>")?
+    std.sys.Fs.write("a kit", sequence(1))?
+    std.sys.Fs.symlink("z.html", "alias")?
+    for name in ["empty", "SHA256SUMS", "a\nb", "�"] { std.sys.Fs.write(name, [])? }
+    for bad in ["no-file", "alias", "kit", "z.html", "SHA256SUMS", "../file", "a\nb"] {
+        publish("unused", ["z.html", bad.clone()], .Rejected)?
+        require(!std.sys.Fs.exists("unused")?, "Invalid input reserved the destination: $bad")?
+    }
+    let invalid = r#"exec ./releasepack --publish -- unused z.html "$(printf '\377')""#
+    let _ = run(raw_publish(invalid, []), .Rejected)?
+    require(!std.sys.Fs.exists("unused")?, "Invalid bytes reserved the destination")?
+    publish("unused", [], .Rejected)?
+    publish("missing-parent/output", files, .Rejected)?
+    require(!std.sys.Fs.exists("unused")? && !std.sys.Fs.exists("missing-parent")?,
+        "Created an empty set or a missing parent")?
+    std.sys.Fs.make_dir_all("occupied")?
+    publish("occupied", files, .Rejected)?
+    std.sys.Fs.symlink("absent", "link")?
+    publish("link", files, .Rejected)?
+    require(!std.sys.Fs.exists("absent")? && std.sys.Fs.lstat("link")?.kind == .Symlink &&
+            std.sys.Fs.list("occupied")?.is_empty(), "Touched an existing destination")?
+
+    let raw = r#"exec ./releasepack --publish -- "raw-$(printf '\377')" "$@""#
+    let _ = run(raw_publish(raw, files), .Published)?
+    let _ = run(raw_publish(raw, ["z.html"]), .Rejected)?
+    for dest in ["new downloads", "raw-�"] {
+        publish(dest, files, .Published)?
+        publish(dest, ["z.html"], .Rejected)?
+        contents(dest)?
+    }
+    // Keep both names in place until we know the replacement character did
+    // not collide with the raw byte. Listing requires a UTF-8 directory path.
+    std.sys.Fs.rename_os(std.path.OsPath.from_bytes(b"raw-\xff"), std.path.OsPath.from_str("renamed"))?
+    contents("renamed")?
+}

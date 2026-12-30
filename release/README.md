@@ -97,7 +97,7 @@ After provisioning, run these checks offline.
     blood check --frozen
     blood lint --frozen
     blood test --engine native --frozen
-    python3 -IB test.py
+    bash test.sh
 )
 ```
 
@@ -105,9 +105,12 @@ The [writer](archive/src/main.blood) reads a private staging directory,
 sorts each directory and writes a USTAR archive with the commit timestamp
 and fixed file modes. It keeps the archive in memory. Blood compresses
 it with gzip. The archive and checksum operations run with an empty search path.
-The independent test runs it with an empty search path and checks the
-uncompressed bytes against Python’s release format. Compression can change
-the download digest. Verify the published `SHA256SUMS` for each release.
+The Blood tests run it with an empty search path. They construct USTAR
+headers directly and check the entire uncompressed stream against two
+fixtures with known reference digests. Run `python3 -IB test.py` from
+`release/archive` for the independent Python comparison. Compression can
+change the download digest. Verify the published `SHA256SUMS` for each
+release.
 
 The same program [publishes the downloads](archive/src/publish.blood).
 It reads each named file once, computes the SHA-256 digest in Blood,
@@ -916,10 +919,17 @@ If publication fails, use a new directory. A partial set without
 The converter and verifier use Python 3.11+. To build with only Python
 and Git, use `python3 -B release/assets3d.py build target/reference-kit`.
 Both builders produce identical tar data. The gzip encoding can differ.
-Run `bash release/test_assets3d_native.sh` to compare them offline.
-Run `bash release/test_assets3d.sh` for the independent converter checks.
-The tests also use diff, grep, gzip, cmp and a temporary filesystem that
-supports hard links and symbolic links.
+Run `bash release/test_assets3d_native.sh` on Linux to check the download
+manifest and every USTAR byte against the committed files. The test passes
+the verified fixtures to the native importer. It uses `strace` to test
+failed staging and replacement, and a file size limit to test short writes.
+The test host must permit tracing child processes. You also need diff,
+grep, cmp and a temporary filesystem that supports hard links and symbolic
+links. These tools stay out of the downloads.
+
+Add `--python-reference` to exercise the portable Python converter and
+compare the uncompressed archives with gzip. Run
+`bash release/test_assets3d.sh` for the independent converter checks.
 
 Verify trusted local builds against the same commit. The verifier checks
 the download set, checksum, archive members and exact contents before

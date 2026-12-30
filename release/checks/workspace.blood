@@ -1,1 +1,1 @@
-Workspace { toolchain: "0.0.25", members: ["inventory", "flights", "flight_cli"] }
+Workspace { toolchain: "0.0.25", members: ["inventory", "flights", "flight_cli", "archive", "converter"] }

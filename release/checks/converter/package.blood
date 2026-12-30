@@ -1,0 +1,5 @@
+Package {
+    name: "glbcheck"
+    entry: "glbcheck.main"
+    caps: [.Fs, .Process, .Stdio]
+}

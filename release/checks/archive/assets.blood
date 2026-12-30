@@ -1,0 +1,61 @@
+namespace packcheck
+
+priv const PACKAGE: str = "framewake-assets3d-experimental"
+priv const LIMIT: u64 = 1024 * 1024
+
+priv fn blob(commit: str, path: str) -> Vec<u8>
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.command("git")
+    cmd.args = ["-C", "source", "cat-file", "blob", "$commit:$path"]
+    cmd.timeout_ns = 10_000_000_000
+    let result = std.sys.run_bytes(cmd, LIMIT)?
+    require(!result.truncated && !result.timed_out && result.status == (.Code { code: 0 }),
+            "Cannot read committed $path")?
+    move result.stdout
+}
+
+priv fn check_download(expected: [u8], packed: [u8], sums: [u8])
+    fails { Problem } {
+    let digest = std.enc.hex_32(std.crypto.sha256(packed))
+    require(sums == std.bytes.of_str("$digest  $PACKAGE.tar.gz\n"), "Checksum mismatch")?
+    let payload = std.compress.gzip.decompress(packed, LIMIT - 1) ?? fail Problem { message: "Invalid converter gzip" }
+    require(payload == expected, "Converter kit differs from committed sources or USTAR metadata")?
+}
+
+// Compare every byte of the uncompressed archive with a separately assembled
+// USTAR stream. This includes headers, path order, padding and the end marker.
+// Only pass the known fixture bytes on to the importer after a complete match.
+priv fn assets(commit: str, epoch: u64)
+    needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let archive = "$PACKAGE.tar.gz"
+    let files = std.sys.Fs.list_lossless("first")?
+    require(files.invalid.is_empty() && files.entries.len() == 2, "Unexpected download set")?
+    for file in files.entries {
+        require(file.kind == .File && (file.name == archive || file.name == "SHA256SUMS"),
+                "Unexpected download ${file.name}")?
+    }
+    let packed = std.sys.Fs.read_regular_bounded("first/$archive", LIMIT - 1)?
+    let sums = std.sys.Fs.read_regular_bounded("first/SHA256SUMS", 256)?
+    let tar: Vec<u8> = []
+    member(mut tar, "$PACKAGE/", [], epoch)
+    member(mut tar, "$PACKAGE/LICENSE", blob(commit, "LICENSE")?, epoch)
+    let readme = blob(commit, "release/assets3d.md")?
+    for byte in std.bytes.of_str("\nBuilt from `$commit`.\n") { readme.push(byte) }
+    member(mut tar, "$PACKAGE/README.md", readme, epoch)
+    member(mut tar, "$PACKAGE/convert.py", blob(commit, "experiments/assets3d/convert.py")?, epoch)
+    member(mut tar, "$PACKAGE/fixtures/", [], epoch)
+    let names = ["SHA256SUMS", "beacon.glb", "grid.png", "original.glb", "trial.glb", "visual.glb"]
+    let fixtures: Vec<Vec<u8>> = []
+    for name in names {
+        let data = blob(commit, "experiments/assets3d/fixtures/$name")?
+        member(mut tar, "$PACKAGE/fixtures/$name", data, epoch)
+        fixtures.push(move data)
+    }
+    member(mut tar, "$PACKAGE/test_convert.py", blob(commit, "experiments/assets3d/test_convert.py")?, epoch)
+    pad(mut tar)
+    check_download(tar, packed, sums)?
+    std.sys.Fs.create_dir_mode("fixtures", 0o700)?
+    for i in 0..names.len() {
+        std.sys.Fs.write("fixtures/${names[i]}", fixtures[i])?
+    }
+}

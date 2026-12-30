@@ -1,0 +1,41 @@
+namespace packcheck
+
+const KIT: str = "framewake-linux-x86_64"
+
+priv fn script(name: str, body: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("$KIT/$name", "#!/bin/sh\n$body\n")?
+    chmod("$KIT/$name", 0o755)?
+}
+
+priv fn refuse(profile: str) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let _ = run(packer(["--downloads", "--", std.text.repeat("a", 40), "1", ".", profile.clone(), "out"]), .Rejected)?
+}
+
+priv fn samples() needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    std.sys.Fs.make_dir_all(KIT)?
+    let flight = "$KIT/fall.fwmr"
+    let output = "$KIT/harbour.json"
+    let attempted = "$KIT/attempted"
+    script("motion", r#"printf jump > "$2""#)?
+    refuse("unknown")?
+    require(!std.sys.Fs.exists(flight)?, "Ran programs before checking the requested profile")?
+    for body in ["printf short; exit 1", "exit 0"] {
+        script("wake", body)?
+        refuse("2d")?
+        require(std.sys.Fs.read(flight)? == b"jump" && !std.sys.Fs.exists(output)?,
+            "A missing or failed command supplied sample bytes")?
+        std.sys.Fs.remove(flight)?
+    }
+    script("wake", r#"if [ "$#" = 1 ] && [ "$1" = demo ]; then printf harbour; exit 0; fi
+printf '%s\n' "$@" > attempted
+exit 1"#)?
+    refuse("2d")?
+    require(std.sys.Fs.read(output)? == b"harbour" && !std.sys.Fs.exists("$KIT/fall.json")? &&
+            std.sys.Fs.read(attempted)? == b"set\nharbour.json\ngrace\n0\n",
+        "Did not stop at the failed follow-up command")?
+    std.sys.Fs.remove(flight)?
+    std.sys.Fs.remove(attempted)?
+    std.sys.Fs.write(output, b"keep")?
+    refuse("2d")?
+    require(std.sys.Fs.read(output)? == b"keep" && !std.sys.Fs.exists(attempted)?, "Overwrote a sample")?
+}

@@ -1,0 +1,138 @@
+namespace glbcheck
+
+priv const OTHER: str = "fixtures/visual.glb"
+priv const PUBLISH: str = "cannot publish pack"
+
+priv fn names() -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let result: Vec<str> = []
+    for entry in std.sys.Fs.list(".")? { result.push(entry.name.clone()) }
+    result.sort_by(|a, b| a.cmp(b))
+    move result
+}
+
+priv fn unchanged(before: Vec<str>) needs { std.sys.Fs } fails { std.sys.IoError, Problem } {
+    require(names()? == before, "Output directory changed")?
+    require(std.sys.Fs.read(TARGET)? == std.sys.Fs.read("original.pack")?, "Previous pack changed")?
+    require(std.sys.Fs.read(SOURCE)? == std.sys.Fs.read("fixtures/original.glb")?, "Source changed")?
+}
+
+priv fn reject(args: Vec<str>, error: str)
+    needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let before = names()?
+    let _ = invoke("../glb", args, error)?
+    unchanged(before)?
+}
+
+priv fn replace_first(mut data: Vec<u8>, old: str, new: str) fails { Problem } {
+    let at = std.bytes.find(data, 0, data.len(), std.bytes.of_str(old))
+    require(at < data.len() && old.len() == new.len(), "Cannot mutate $old")?
+    for i in 0..new.len() { data[at+i] = new.byte(i) }
+}
+
+priv fn malformed() needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let original = std.sys.Fs.read(SOURCE)?
+    let linear = original.clone()
+    replace_first(mut linear, "\"magFilter\":9728", "\"magFilter\":9729")?
+    replace_first(mut linear, "\"minFilter\":9984", "\"minFilter\":9987")?
+    std.sys.Fs.write("linear.glb", linear)?
+    reject(["check", "linear.glb"], "interpolation set to Closest")?
+    reject(["build", "linear.glb", TARGET], "interpolation set to Closest")?
+
+    let bad = original.clone()
+    replace_first(mut bad, "\"fw_id\"", "\"fw_no\"")?
+    std.sys.Fs.write("broken.glb", bad)?
+    reject(["check", "broken.glb"], "fw_id")?
+    reject(["build", "broken.glb", TARGET], "fw_id")?
+    original.truncate(original.len()-1)
+    std.sys.Fs.write("broken.glb", original)?
+    reject(["broken.glb", TARGET], "length")?
+}
+
+priv fn paths() needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, Problem } {
+    std.sys.Fs.link_os(std.path.OsPath.from_str(SOURCE), std.path.OsPath.from_str("hardlink.pack"))?
+    std.sys.Fs.symlink(TARGET, "alias.pack")?
+    reject(["build", SOURCE, SOURCE], PUBLISH)?
+    reject(["build", SOURCE, "hardlink.pack"], PUBLISH)?
+    reject([SOURCE, "alias.pack"], PUBLISH)?
+    reject(["build", SOURCE, "fixtures"], PUBLISH)?
+    reject(["build", SOURCE, "missing/out.pack"], PUBLISH)?
+    reject(["build", OTHER, "$SOURCE/../$TARGET"], PUBLISH)?
+    reject([OTHER, "$SOURCE/../$TARGET"], PUBLISH)?
+    for suffix in ["/", "/.", "/.."] {
+        reject(["check", "$SOURCE$suffix"], "regular GLB")?
+        reject(["build", OTHER, "$TARGET$suffix"], PUBLISH)?
+        reject([OTHER, "$TARGET$suffix"], PUBLISH)?
+    }
+    reject(["check", "missing"], "regular GLB")?
+    reject(["build", SOURCE], "Usage")?
+    reject([], "Usage")?
+    let id = std.sys.Fs.lstat(SOURCE)?.file_id()
+    require(id is .Some(_) && std.sys.Fs.lstat("hardlink.pack")?.file_id() == id &&
+        std.sys.Fs.read_link("alias.pack")? == TARGET, "Source or output aliases changed")?
+}
+
+// Trace only the child. Keep the trace outside the directory checked for leaks.
+priv fn trace(args: Vec<str>, error: str) -> str
+    needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, Problem } {
+    let flags: Vec<str> = ["-qq", "-o", "../trace"]
+    for arg in args { flags.push(arg.clone()) }
+    let before = names()?
+    let _ = invoke("../strace", flags, error)?
+    unchanged(before)?
+    std.sys.Fs.read_text("../trace") ?? fail Problem { message: "Missing syscall trace" }
+}
+
+priv fn injected(log: str, operation: str) -> bool {
+    for line in std.text.lines(log) {
+        if line.contains(operation) && line.contains(" = -1 ENOSPC") && line.contains("(INJECTED)") {
+            return true
+        }
+    }
+    false
+}
+
+priv fn publication() needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, Problem } {
+    // Follow the link before "..". A lexical collapse would overwrite TARGET.
+    std.sys.Fs.make_dir_all("nested/child")?
+    std.sys.Fs.symlink("nested/child", "link")?
+    let via = trace(["-e", "trace=openat", "../glb", "build", OTHER, "link/../$TARGET"], "")?
+    require(std.sys.Fs.read("nested/$TARGET")? == std.sys.Fs.read("visual.pack")?,
+        "Expected publication under nested")?
+
+    // Count loader opens on this host before injecting a staging failure.
+    let opens = 0u64
+    let stage = 0u64
+    for line in std.text.lines(via) {
+        if line.starts_with("openat(") { opens += 1 }
+        if line.contains("link/../") && line.contains("O_CREAT") { stage = opens }
+    }
+    require(stage != 0, "Expected staging under nested")?
+    let create = trace(["-e", "trace=openat", "-e", "inject=openat:error=ENOSPC:when=$stage",
+        "../glb", "build", OTHER, TARGET], PUBLISH)?
+    require(injected(create, "O_CREAT"), "Expected a failed staging open")?
+
+    // A partial write followed by EFBIG exercises abort rather than signal death.
+    // Depending on /bin/sh, ulimit -f counts units of 512 or 1024 bytes.
+    let write = trace(["-e", "trace=write", "/bin/sh", "-c",
+        "trap '' XFSZ; ulimit -f 1; exec \"$@\"", "sh", "../glb", "build", OTHER, TARGET], PUBLISH)?
+    require(write.contains("EFBIG") && (write.contains(" = 512\n") || write.contains(" = 1024\n")),
+        "Expected a short pack write followed by EFBIG")?
+    let commit = trace(["-e", "trace=renameat", "-e", "inject=renameat:error=ENOSPC",
+        "../glb", "build", OTHER, TARGET], PUBLISH)?
+    require(injected(commit, "renameat("), "Expected a failed pack commit")?
+}
+
+fn failures() needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, Problem } {
+    require(run([SOURCE, TARGET])?.is_empty() && std.sys.Fs.read(TARGET)? == std.sys.Fs.read("original.pack")?,
+        "Legacy replacement failed")?
+    malformed()?
+    paths()?
+    publication()?
+}
+
+test "a trace must show the requested fault on the intended call" {
+    let error = " = -1 ENOSPC (No space left on device) (INJECTED)"
+    assert injected("renameat(...)$error", "renameat(")
+    assert !injected("renameat(...) = 0\nopenat(...)$error", "renameat(")
+    assert !injected("renameat(...) = -1 ENOSPC (No space left on device)", "renameat(")
+}
