@@ -61,8 +61,9 @@ priv fn movement_writer(map: TileMap, size: Vec2, rules: Movement,
     let pose = run.poses[run.inputs.len()]
     let world = World.new(1)
     let runner = world.spawn(pose.at, .Some(pose.control.motion.velocity))?
-    // Only future steps use this index. A long prefix can have a short suffix.
-    let counts: Vec<TileCount> = if ticks - run.inputs.len() >= 64 && map.columns() * map.rows() > 256 {
+    // Keep the same index policy after branching. Even a short suffix
+    // can scan the whole map on each step when the body spans many cells.
+    let counts: Vec<TileCount> = if ticks >= 64 && ticks > run.inputs.len() && map.columns() * map.rows() > 256 {
         count_tiles(map)
     } else { [] }
     .Some(MovementWriter {
