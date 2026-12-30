@@ -1,0 +1,122 @@
+namespace glbcheck
+
+const SOURCE: str = "my deck.glb"
+const TARGET: str = "active.pack"
+
+struct Problem { message: str }
+
+fn require(ok: bool, message: str) fails { Problem } {
+    if !ok { fail Problem { message: message.clone() } }
+}
+
+fn invoke(program: str, args: Vec<str>, error: str) -> str
+    needs { std.sys.Process } fails { std.sys.IoError, Problem } {
+    let cmd = std.sys.command(program)
+    cmd.args = args.clone()
+    cmd.timeout_ns = 10000000000
+    let result = std.sys.Process.run_status(cmd)?
+    let ok = if error.is_empty() {
+        result.status == (.Code { code: 0 }) && result.stderr.is_empty()
+    } else {
+        result.status == (.Code { code: 1 }) && result.stdout.is_empty() &&
+            result.stderr.contains(error) && !result.stderr.contains("Traceback")
+    }
+    if result.timed_out || !ok {
+        fail Problem { message: "$program ${std.text.join(args, " ")} returned ${result.status} (expected stderr '$error'): ${result.stderr}" }
+    }
+    move result.stdout
+}
+
+fn run(args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, Problem } {
+    invoke("../glb", args, "")?
+}
+
+fn digest(data: [u8]) -> str {
+    std.enc.hex_32(std.crypto.sha256(data))
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct Stamp { bytes: u64, sha256: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields: true)
+priv struct Collision { id: i32, units_per_metre: i32, min: Vec<i32>, max: Vec<i32> }
+
+@derive(std.Json)
+priv struct Report {
+    source: Stamp
+    pack: Stamp
+    format: str
+    node_ids: Vec<i32>
+    draw_ids: Vec<i32>
+    meshes: u64
+    vertices: u64
+    submitted_triangles: u64
+    textured_draws: u64
+    collision: Collision
+}
+
+priv fn verify(stem: str, report: str, data: [u8], pack: [u8]) fails { Problem } {
+    let .Ok(r) = try std.json.decode<Report>(report)
+        else { fail Problem { message: "Invalid report for $stem" } }
+    require(r.format == "FWA1" && r.source.bytes == data.len() && r.source.sha256 == digest(data) &&
+        r.pack.bytes == pack.len() && r.pack.sha256 == digest(pack), "Wrong stamps for $stem")?
+    let c = r.collision
+    if stem == "original" {
+        require(r.node_ids == [10,20,21,22,31,32,33,40,90] && r.draw_ids == [10,21,22,31,32,33,40] &&
+            r.meshes == 4 && r.vertices == 96 && r.submitted_triangles == 84 && r.textured_draws == 1,
+            "Wrong parcel geometry")?
+        require(c.id == 90 && c.units_per_metre == 36000 && c.min == [-140400,-18000,-104400] &&
+            c.max == [140400,0,104400], "Wrong parcel collision")?
+    }
+    if stem == "beacon" {
+        require(pack.len() == 18156 && r.draw_ids.len() == 17 && r.meshes == 11 && r.vertices == 336 &&
+            r.submitted_triangles == 250 && r.textured_draws == 0 && c.id == 190 &&
+            c.max.len() == 3 && c.max[1] == 0, "Wrong lighthouse report")?
+    }
+}
+
+priv fn fixtures() needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Problem } {
+    let sums = ""
+    for name in ["grid.png", "original.glb", "visual.glb", "trial.glb", "beacon.glb"] {
+        sums.push("${digest(std.sys.Fs.read("fixtures/$name")?)}  $name\n")
+    }
+    for stem in ["beacon", "original", "visual", "trial"] {
+        let input = "fixtures/$stem.glb"
+        let legacy = "$stem.pack"
+        let data = std.sys.Fs.read(input)?
+        let source = if stem == "original" { SOURCE } else { input.clone() }
+        if stem == "original" { std.sys.Fs.write(source, data)? }
+        std.sys.Fs.write(TARGET, std.bytes.of_str("previous"))?
+        let report = run(["check", source.clone()])?
+        require(std.sys.Fs.read(TARGET)? == std.bytes.of_str("previous"), "check changed $TARGET")?
+        require(run(["build", source, TARGET])? == report, "Reports differ for $stem")?
+        let pack = std.sys.Fs.read(TARGET)?
+        verify(stem, report, data, pack)?
+        if stem == "original" {
+            require(run([SOURCE, TARGET])?.is_empty() && std.sys.Fs.read(TARGET)? == pack,
+                "Legacy rebuild changed the parcel")?
+        }
+        require(run([input, legacy.clone()])?.is_empty() && std.sys.Fs.read(legacy)? == pack,
+            "Legacy invocation changed for $stem")?
+        sums.push("${digest(pack)}  $legacy\n")
+    }
+    require(std.sys.Fs.read("fixtures/SHA256SUMS")? == std.bytes.of_str(sums), "Fixture or pack digest mismatch")?
+}
+
+pub fn main() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    try {
+        let files = std.sys.Fs.list_lossless(".")?
+        require(files.invalid.is_empty() && files.entries.len() == 1 &&
+                files.entries[0].kind == .Dir && files.entries[0].name == "fixtures",
+                "Expected a clean directory containing just the fixtures")?
+        fixtures()?
+        failures()?
+        std.sys.Stdio.write_out("GLB reports, packs, aliases and publication failures passed\n")?
+    } catch {
+        Problem { message } => { std.sys.Stdio.eprintln(message); return 1 }
+        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("I/O error at $path: $kind"); return 1 }
+    }
+    0
+}

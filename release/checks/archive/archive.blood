@@ -1,0 +1,93 @@
+namespace packcheck
+
+// Build only the fields of this USTAR fixture, independent of tar.Writer.
+// All unspecified bytes, including numeric terminators and padding, are zero.
+priv fn put(mut raw: Vec<u8>, offset: u64, data: [u8]) {
+    for i in 0..data.len { raw[offset + i] = data[i] }
+}
+
+priv fn octal(mut raw: Vec<u8>, offset: u64, digits: u64, value: u64) {
+    for i in 0..digits { raw[offset + digits - i - 1] = 48 + ((value >> (3 * i)) & 7).to_u8() }
+}
+
+priv fn member(mut raw: Vec<u8>, path: str, data: [u8], epoch: u64) {
+    let start = raw.len()
+    for _ in 0..512 { raw.push(0) }
+    let dir = path.ends_with("/")
+    put(mut raw, start, path)
+    octal(mut raw, start + 100, 7, if dir || path.ends_with("/tool") { 0o755 } else { 0o644 })
+    octal(mut raw, start + 108, 7, 0)
+    octal(mut raw, start + 116, 7, 0)
+    octal(mut raw, start + 124, 11, data.len)
+    octal(mut raw, start + 136, 11, epoch)
+    put(mut raw, start + 148, b"        ")
+    put(mut raw, start + 156, if dir { b"5" } else { b"0" })
+    put(mut raw, start + 257, b"ustar")
+    put(mut raw, start + 263, b"00")
+    put(mut raw, start + 265, b"root")
+    put(mut raw, start + 297, b"root")
+    let sum = 0u64
+    for i in start..raw.len() { sum += raw[i].to_u64() }
+    octal(mut raw, start + 148, 6, sum)
+    raw[start + 154] = 0
+    for byte in data { raw.push(byte) }
+    while raw.len() % 512 != 0 { raw.push(0) }
+}
+
+priv fn reference(root: str) -> Vec<u8> {
+    let expected: Vec<u8> = []
+    member(mut expected, "$root/", [], 16909060)
+    if root == "kit" {
+        for size in 511u64..514 { member(mut expected, "kit/$size", std.text.repeat("a", size), 16909060) }
+        member(mut expected, "kit/empty/", [], 16909060)
+        member(mut expected, "kit/sub folder/", [], 16909060)
+        member(mut expected, "kit/sub folder/tool", [], 16909060)
+        member(mut expected, "kit/tool", sequence(40), 16909060)
+    }
+    pad(mut expected)
+    move expected
+}
+
+priv fn pad(mut expected: Vec<u8>) {
+    for _ in 0..1024 { expected.push(0) }
+    while expected.len() % 10240 != 0 { expected.push(0) }
+}
+
+test "the fixture matches the original tarfile USTAR_FORMAT reference" {
+    let digest = std.enc.hex_32(std.crypto.sha256(reference("kit")))
+    assert digest == "14c3e7c3e085a71f1ced47ac6f2028b3369605a8a254e5126b7160bb2c85ad9f"
+    let named = std.enc.hex_32(std.crypto.sha256(reference("--publish")))
+    assert named == "7619adbeaf6facdb68aa6436286b58956a25b6dfb3ea719410ca7f067be39cc4"
+}
+
+priv fn verify(packed: Vec<u8>, root: str) fails { Problem, std.compress.gzip.Error } {
+    require(packed.len() >= 10 && packed[..10] == b"\x1f\x8b\x08\x00\x04\x03\x02\x01\x02\xff",
+        "Unexpected portable gzip header")?
+    let expected = reference(root)
+    require(std.compress.gzip.decompress(packed, expected.len())? == expected, "USTAR bytes changed")?
+}
+
+priv fn archives() needs { std.sys.Fs, std.sys.Process }
+    fails { Problem, std.sys.IoError, std.compress.gzip.Error } {
+    std.sys.Fs.make_dir_all("kit/empty")?
+    std.sys.Fs.make_dir_all("kit/sub folder")?
+    std.sys.Fs.write("kit/tool", sequence(40))?
+    std.sys.Fs.write("kit/sub folder/tool", [])?
+    for size in [513u64, 512, 511] { std.sys.write_text("kit/$size", std.text.repeat("a", size))? }
+
+    let cmd = packer(["kit", "16909060", "tool"])
+    let packed = run(cmd, .Archive)?
+    verify(packed, "kit")?
+    chmod("kit/511", 0o755)?
+    chmod("kit/tool", 0o600)?
+    require(run(cmd, .Archive)? == packed, "File permissions changed the release")?
+
+    std.sys.Fs.make_dir_all("--publish")?
+    verify(run(packer(["--publish", "16909060"]), .Archive)?, "--publish")?
+
+    std.sys.Fs.symlink("tool", "kit/alias")?
+    let _ = run(cmd, .Rejected)?
+    std.sys.Fs.remove("kit/alias")?
+    std.sys.Fs.write_os(std.path.OsPath.from_bytes(b"kit/\xff"), [])?
+    let _ = run(cmd, .Rejected)?
+}

@@ -36,7 +36,7 @@ jobs:
           # Only the sdl2 group opens the library. Require both groups.
           (
             sudo apt-get update
-            sudo apt-get install -y --no-install-recommends libsdl2-2.0-0
+            sudo apt-get install -y --no-install-recommends libsdl2-2.0-0 strace
             echo "SDL2 ready"
           ) &
           sdl=$!
@@ -77,8 +77,9 @@ jobs:
           blood check --frozen
           blood lint --frozen
           blood test --engine native --frozen
+          bash test.sh
           python3 -IB test.py
-          bash ../test_assets3d_native.sh
+          bash ../test_assets3d_native.sh --python-reference
       - name: Check paired Firefly benchmark reports
         env:
           BLOOD_THREADS: "4"

@@ -1,0 +1,4 @@
+Package {
+    name: "packcheck"
+    entry: "packcheck.main"
+}
