@@ -14,7 +14,7 @@ priv fn write_new(path: std.path.OsPath, data: [u8]) needs { std.sys.Fs } fails 
 // bytes written, even if the input directory changes during publication.
 priv fn publish(dest: std.path.OsPath, names: [str]) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     if dest.is_empty() || names.len() == 0 {
-        fail Problem { message: "usage: releasepack --publish NEW-DIRECTORY FILE ..." }
+        fail Problem { message: "usage: releasepack --publish -- NEW-DIRECTORY FILE ..." }
     }
     let downloads: Vec<Download> = []
     let sums = ""

@@ -60,6 +60,13 @@ def check(root):
     if pack() != packed:
         raise SystemExit("File permissions changed the release")
 
+    named = root / "--publish"
+    named.mkdir()
+    result = subprocess.run([exe, named.name, str(EPOCH)], env={"PATH": ""}, cwd=root,
+                            capture_output=True, timeout=10, check=True)
+    if gzip.decompress(result.stdout) != reference(named):
+        raise SystemExit("An archive root named after a command changed the output")
+
     link = kit / "alias"
     link.symlink_to("tool")
     pack(reject=True)
@@ -73,7 +80,7 @@ def check_publish(root):
     exe = root / "releasepack"
 
     def run(dest, *names, reject=False):
-        result = subprocess.run([exe, "--publish", dest, *names], env={"PATH": ""}, cwd=root,
+        result = subprocess.run([exe, "--publish", "--", dest, *names], env={"PATH": ""}, cwd=root,
                                 capture_output=True, timeout=10)
         if result.stdout:
             raise SystemExit("Unexpected publication output")

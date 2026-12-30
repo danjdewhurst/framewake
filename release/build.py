@@ -203,7 +203,7 @@ def release_tree(description, extra_tools, *, allow_2d=False):
 
 
 def publish(dest, target, downloads):
-    run("./releasepack", "--publish", dest, *downloads, cwd=target)
+    run("./releasepack", "--publish", "--", dest, *downloads, cwd=target)
 
 
 def main():
