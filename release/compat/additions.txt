@@ -74,6 +74,8 @@ pub enum JumpResolution {
     Replaced { tick: u64 }
     Accepted { tick: u64, source: JumpSource, landing: JumpLanding }
 }
+[fn] framewake.MovementRecording.retime_jump
+pub fn MovementRecording.retime_jump(r: MovementRecording, press_tick: u64, new_tick: u64) -> Option<MovementRecording>
 [fn] framewake.MovementRun.jump_attempt
 pub fn MovementRun.jump_attempt(r: MovementRun, tick: u64) -> Option<JumpAttempt>
 [fn] framewake.Replay.can_record

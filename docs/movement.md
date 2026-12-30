@@ -164,6 +164,22 @@ one-way surface counts. This bounds the work of checking wide bodies
 and long sweeps. The table uses `8 × (columns + 1) × (rows + 1)` bytes,
 at most 1,048,592 bytes in addition to the run. It stays out of the file.
 
+## Move one jump press
+
+Call `recording.retime_jump(press_tick, new_tick)` on a verified
+`MovementRecording` or a recording from your own game. Both arguments are
+zero-based input ticks. The first must contain a press and the second must
+have no press. The end boundary has no input. Adjacent presses are legal.
+
+The engine replays from spawn with the same map, body and rules. It changes
+only the two jump bits. Other presses and both direction bits stay on their
+own ticks. The new timing can change which press uses a buffered jump.
+Check `trial.run().jump_attempt(new_tick)` to see what happened.
+A successful edit can still miss the platform.
+
+Do this outside the game tick. The call returns a new recording or
+`None` if the edit or replay fails. Keep the original to undo the trial.
+
 ## Record a live controller
 
 Use `MovementRecorder` when the next input depends on what the player
@@ -304,6 +320,18 @@ At earlier boundaries, `next` describes the input, support and jump
 decision for the outgoing tick. `requested` and `resolved` show its motion
 before and after collision handling.
 
+To test a different input with the original rules, move the press one
+tick earlier. The runner now jumps from the ground on tick 11. The first
+pose difference is at boundary 12. The runner lands at boundary 19.
+
+```sh
+target/motion --retime fall.fwmr 12 11 early.fwmr
+target/motion --jump early.fwmr 11
+target/motion --compare fall.fwmr early.fwmr
+```
+
+- `--retime FILE FROM TO OUT` [moves one press](#move-one-jump-press).
+  Choose an unused path. Discard a partial file if writing fails.
 - `--record` saves the original 20 ticks of this example. You can also
   inspect, retry and compare FWMR files made by your own game.
 - `--retry` replaces one of `grace` or `buffer` for the whole run. Use an
