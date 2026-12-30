@@ -1,0 +1,80 @@
+namespace mesh3d
+
+test "a moving patch leaves the same grid as regeneration, including vertices it just vacated" {
+    let .Some(full) = Net.new(2) else { assert false }
+    let .Some(live) = Net.new(3) else { assert false }
+    for z in [0.7f64,0.68,0.10,-1.7,-2.9,-5.0,-6.0,0.7] {
+        let p = camera3d.vec(3.04,1.8,z)
+        let .Some(all) = full.generate(p,false) else { assert false }
+        let .Some(changed) = live.generate(p,true) else { assert false }
+        assert all.first == 0 && all.count == POINTS && all.elements == ELEMENTS
+        if z == 0.68 {
+            assert changed.first > 0 && changed.count < POINTS && changed.elements == 0
+        }
+        if z == -6.0 { assert changed.count == 0 && changed.elements == 0 }
+        assert full.matches(live)
+    }
+}
+
+test "real selections exercise both draw forms and retain their previous meshes on rejection" {
+    let id = open()
+    assert id != 0
+    let state = [0i32; 4]
+    let frame_data = Vec.filled(gantryart.WORDS,0.0f32)
+    let vertices = Vec.filled(POINTS*PACKED,0u32)
+    let elements = Vec.filled(ELEMENTS,0u32)
+    let change = [0u32; 3]
+    assert !select(id,0,35,mut state[..3]) && !select(id,2,35,mut state)
+    assert frame(id,true,mut frame_data,mut vertices,mut elements,mut change) == 0
+    for game in 0i32..2 {
+        let first = if game == 0 { 35u32 } else { 265u32 }
+        for tick in first..first+2 {
+            assert select(id,game,tick,mut state) && state[0] == tick.to_i32()
+            assert frame(id,false,mut frame_data,mut vertices,mut elements,mut change[..2]) == 0
+            let a = frame(id,false,mut frame_data,mut vertices,mut elements,mut change)
+            assert a > 0 && a%3 == 0
+            let b = frame(id,true,mut frame_data,mut vertices,mut elements,mut change)
+            assert a == b && verify(id,frame_data[..32+a.to_u64()*geometry3d.STRIDE])
+            if game == 0 { assert change == [0u32; 3] }
+            if game == 1 && tick == first { assert change[2].to_u64() == ELEMENTS }
+            if game == 1 && tick > first {
+                assert change[0] > 0 && change[1].to_u64() < POINTS && change[2] == 0
+            }
+        }
+    }
+    assert close(id) && !close(id)
+    let replacement = open()
+    assert replacement != 0 && replacement != id && !select(id,0,36,mut state)
+    assert frame(id,true,mut frame_data,mut vertices,mut elements,mut change) == 0
+    assert close(replacement)
+}
+
+test "a partial pack changes only the reported rows and never resends topology" {
+    let .Some(n) = Net.new(11) else { assert false }
+    let .Some(first) = n.generate(camera3d.vec(2.0,2.0,0.0),true) else { assert false }
+    assert first.elements == ELEMENTS
+    let .Some(change) = n.generate(camera3d.vec(3.0,2.0,-0.25),true) else { assert false }
+    assert change.first > 0 && change.first+change.count < POINTS && change.elements == 0
+    let data = Vec.filled(POINTS*PACKED,0xffffffffu32)
+    let indices = Vec.filled(ELEMENTS,0xffffffffu32)
+    assert n.pack(change,mut data,mut indices)
+    for word in indices { assert word == 0xffffffff }
+    for i in 0u64..POINTS {
+        if i < change.first || i >= change.first+change.count {
+            for j in 0u64..PACKED { assert data[i*PACKED+j] == 0xffffffff }
+        } else {
+            assert data[i*PACKED+12] == (0x81000000u32 | ((i/SIDE+i%SIDE)/6%2).to_u32())
+        }
+    }
+}
+
+test "an untouched flat row keeps the exact same normal bits across a column crossing" {
+    let .Some(n) = Net.new(5) else { assert false }
+    let data = Vec.filled(POINTS*PACKED,0u32)
+    let indices = Vec.filled(ELEMENTS,0u32)
+    for x in [1.4f64,1.6] {
+        let .Some(all) = n.generate(camera3d.vec(x,2.0,0.0),false) else { assert false }
+        assert n.pack(all,mut data,mut indices)
+        assert data[PACKED+3] == 0 && data[PACKED+5] == 0
+    }
+}

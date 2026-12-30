@@ -1,0 +1,198 @@
+namespace geometry3d
+
+/// A triangle vertex. The two custom channels belong to the game. The
+/// writer uses the float channel for its material number. Keep integer
+/// attributes separate so an ID above 2^24 survives a trip to the GPU.
+pub struct Vertex {
+    position: camera3d.Vec3
+    normal: camera3d.Vec3 = camera3d.vec(0.0,1.0,0.0)
+    colour: camera3d.Vec3 = camera3d.vec(1.0,1.0,1.0)
+    uv: [f32; 2] = [0.0f32; 2]
+    custom_f32: f32 = 0.0
+    custom_u32: u32 = 0
+}
+
+@derive(Copy)
+pub struct Bounds { min: camera3d.Vec3, max: camera3d.Vec3 }
+
+@derive(Copy, Eq)
+pub struct MeshHandle { priv owner: u64, priv generation: u64 }
+
+/// One reusable slot. Only the owner may replace the whole mesh. An
+/// in-place edit keeps the handle, replacement invalidates it.
+pub struct Mesh {
+    priv key: MeshHandle
+    priv revision: u64 = 0
+    priv count: u64 = 0
+    priv elements: u64 = 0
+    priv bounds: Bounds
+    priv words: Vec<f32>
+    priv uv: Vec<[f32; 2]>
+    priv tags: Vec<u32>
+    priv indices: Vec<u32>
+}
+
+/// Issue a fresh nonzero owner ID for each slot, even after dropping it.
+/// Limit the combined reservation to 2 GiB minus one byte on both
+/// targets. The caller still needs enough available memory.
+pub fn Mesh.new(owner: u64, vertices: u64, indices: u64) -> Option<Mesh> {
+    let bytes = 4*(STRIDE+3)
+    if owner == 0 || vertices == 0 || vertices > 0x7fffffff/bytes ||
+       indices > (0x7fffffff-vertices*bytes)/4 { return .None }
+    let zero = camera3d.vec(0.0,0.0,0.0)
+    .Some(Mesh {
+        key: MeshHandle { owner, generation: 0 }
+        bounds: Bounds { min: zero, max: zero }
+        words: Vec.filled(vertices*STRIDE,0.0f32)
+        uv: Vec.filled(vertices,[0.0f32; 2])
+        tags: Vec.filled(vertices,0u32)
+        indices: Vec.filled(indices,0u32)
+    })
+}
+
+priv fn Mesh.live(m: Mesh, key: MeshHandle) -> bool { m.count != 0 && key == m.key }
+
+/// Retain the reservation for another publication. Dropping the slot
+/// releases its CPU storage. A host owns and releases its GPU buffers.
+pub fn Mesh.dispose(mut m: Mesh, key: MeshHandle) -> bool {
+    if !m.live(key) { return false }
+    m.count = 0
+    true
+}
+
+priv fn Vertex.valid(v: Vertex) -> bool {
+    fits(v.position) && fits(v.normal) && fits(v.colour) &&
+    v.uv[0].is_finite() && v.uv[1].is_finite() && v.custom_f32.is_finite()
+}
+
+priv fn Mesh.store_vertices(mut m: Mesh, first: u64, vertices: [Vertex]) {
+    for j in 0u64..vertices.len() {
+        let i = first+j
+        let v = vertices[j]
+        store(mut m.words,i*STRIDE,v.position,v.normal,v.colour,v.custom_f32)
+        m.uv[i] = v.uv
+        m.tags[i] = v.custom_u32
+    }
+}
+
+priv fn triple(words: [f32], at: u64) -> camera3d.Vec3 {
+    camera3d.vec(words[at].to_f64(),words[at+1].to_f64(),words[at+2].to_f64())
+}
+
+// Use the exact f32 positions drawn and picked, including unreferenced
+// vertices. Rescan after an edit so a previous extremum can move inward.
+priv fn Mesh.measure(mut m: Mesh) {
+    let lo = triple(m.words,0)
+    let hi = lo
+    for i in 1u64..m.count {
+        let p = triple(m.words,i*STRIDE)
+        lo.x = std.num.min(lo.x,p.x)
+        lo.y = std.num.min(lo.y,p.y)
+        lo.z = std.num.min(lo.z,p.z)
+        hi.x = std.num.max(hi.x,p.x)
+        hi.y = std.num.max(hi.y,p.y)
+        hi.z = std.num.max(hi.z,p.z)
+    }
+    m.bounds = Bounds { min: lo, max: hi }
+}
+
+priv fn Mesh.commit(mut m: Mesh, count: u64, elements: u64) -> MeshHandle {
+    m.count = count
+    m.elements = elements
+    m.measure()
+    m.key.generation += 1
+    m.revision = 1
+    m.key
+}
+
+/// Empty indices select consecutive triples. Validate every input before
+/// writing the first word, including vertices outside the index list.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Mesh.publish(mut m: Mesh, vertices: [Vertex], indices: [u32]) -> Option<MeshHandle> {
+    let count = vertices.len()
+    let n = indices.len()
+    if count == 0 || count > m.tags.len() || n > m.indices.len() ||
+       n%3 != 0 || (n == 0 && count%3 != 0) || m.key.generation == std.u64.MAX { return .None }
+    for i in indices { if i.to_u64() >= count { return .None } }
+    for v in vertices { if !v.valid() { return .None } }
+    m.store_vertices(0,vertices)
+    m.indices.items.copy_from_slice(0,indices,0,n)
+    .Some(m.commit(count,n))
+}
+
+/// Pass only the completed writer prefix, without a camera header. The
+/// stream has no UVs or integer tags. Supply zero for both on every reuse.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Mesh.publish_stream(mut m: Mesh, words: [f32]) -> Option<MeshHandle> {
+    let n = words.len()
+    if n == 0 || n > m.words.len() || n%(3*STRIDE) != 0 ||
+       m.key.generation == std.u64.MAX { return .None }
+    for x in words { if !x.is_finite() { return .None } }
+    m.words.items.copy_from_slice(0,words,0,n)
+    let count = n/STRIDE
+    for i in 0u64..count {
+        m.uv[i] = [0.0f32; 2]
+        m.tags[i] = 0
+    }
+    .Some(m.commit(count,0))
+}
+
+/// Replace a nonempty vertex range. The topology and handle stay live.
+/// On rejection the revision, bounds and all attributes stay unchanged.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Mesh.update(mut m: Mesh, key: MeshHandle, first: u64, vertices: [Vertex]) -> bool {
+    if !m.live(key) || first >= m.count || vertices.len() == 0 ||
+       vertices.len() > m.count-first || m.revision == std.u64.MAX { return false }
+    for v in vertices { if !v.valid() { return false } }
+    m.store_vertices(first,vertices)
+    m.measure()
+    m.revision += 1
+    true
+}
+
+/// A read-only loan ends before mutation. The handle is checked once for
+/// a whole draw or pick, including access to the packed upload slices.
+@derive(Copy)
+pub struct MeshView { priv mesh: view Mesh }
+
+pub fn Mesh.view(m: Mesh, key: MeshHandle) -> Option<MeshView> {
+    if !m.live(key) { return .None }
+    .Some(MeshView { mesh: m })
+}
+
+pub fn MeshView.bounds(v: MeshView) -> Bounds { v.mesh.bounds }
+pub fn MeshView.revision(v: MeshView) -> u64 { v.mesh.revision }
+pub fn MeshView.vertex_count(v: MeshView) -> u64 { v.mesh.count }
+pub fn MeshView.words(v: MeshView) -> [f32] { v.mesh.words[..v.mesh.count*STRIDE] }
+pub fn MeshView.uvs(v: MeshView) -> [[f32; 2]] { v.mesh.uv[..v.mesh.count] }
+pub fn MeshView.tags(v: MeshView) -> [u32] { v.mesh.tags[..v.mesh.count] }
+pub fn MeshView.indices(v: MeshView) -> [u32] { v.mesh.indices[..v.mesh.elements] }
+
+pub fn MeshView.corner_count(v: MeshView) -> u64 {
+    if v.mesh.elements == 0 { v.mesh.count } else { v.mesh.elements }
+}
+
+/// Resolve a triangle corner to a vertex number in either representation.
+pub fn MeshView.index(v: MeshView, corner: u64) -> Option<u64> {
+    if corner >= v.corner_count() { return .None }
+    if v.mesh.elements == 0 { return .Some(corner) }
+    .Some(v.mesh.indices[corner].to_u64())
+}
+
+pub fn MeshView.position(v: MeshView, index: u64) -> Option<camera3d.Vec3> {
+    if index >= v.mesh.count { return .None }
+    .Some(triple(v.mesh.words,index*STRIDE))
+}
+
+pub fn MeshView.vertex(v: MeshView, index: u64) -> Option<Vertex> {
+    let p = v.position(index)?
+    let i = index*STRIDE
+    .Some(Vertex {
+        position: p, normal: triple(v.mesh.words,i+3), colour: triple(v.mesh.words,i+6)
+        uv: v.mesh.uv[index], custom_f32: v.mesh.words[i+9], custom_u32: v.mesh.tags[index]
+    })
+}
+
+pub fn MeshView.corner(v: MeshView, corner: u64) -> Option<Vertex> {
+    v.vertex(v.index(corner)?)
+}

@@ -1,0 +1,8 @@
+Package {
+    name: "mesh3d"
+    deps: [Dep { name: "camera3d" }, Dep { name: "geometry3d" },
+           Dep { name: "gantry" }, Dep { name: "gantryart" },
+           Dep { name: "skyhook" }, Dep { name: "skyview" }]
+    caps: []
+    ffi: Ffi { symbols: ["mesh_*"] }
+}

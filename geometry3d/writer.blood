@@ -63,7 +63,7 @@ priv fn fits(a: camera3d.Vec3) -> bool {
 }
 
 priv fn store(mut out: [f32], i: u64, a: camera3d.Vec3, n: camera3d.Vec3,
-              colour: camera3d.Vec3, mat: i32) {
+              colour: camera3d.Vec3, mat: f32) {
     out[i] = a.x.to_f32()
     out[i+1] = a.y.to_f32()
     out[i+2] = a.z.to_f32()
@@ -73,14 +73,14 @@ priv fn store(mut out: [f32], i: u64, a: camera3d.Vec3, n: camera3d.Vec3,
     out[i+6] = colour.x.to_f32()
     out[i+7] = colour.y.to_f32()
     out[i+8] = colour.z.to_f32()
-    out[i+9] = mat.to_f32()
+    out[i+9] = mat
 }
 
 /// Append one imported vertex at a word offset. Leave the buffer untouched on failure.
 pub fn write_vertex(mut out: [f32], i: u64, a: camera3d.Vec3, n: camera3d.Vec3,
                     colour: camera3d.Vec3, mat: i32) -> bool {
     if i > out.len() || out.len()-i < STRIDE || !fits(a) || !fits(n) || !fits(colour) { return false }
-    store(mut out,i,a,n,colour,mat)
+    store(mut out,i,a,n,colour,mat.to_f32())
     true
 }
 
@@ -105,12 +105,13 @@ priv fn Writer.face(mut p: Writer, mut out: [f32], a: camera3d.Vec3, b: camera3d
     }
     let i = p.at
     p.at += 6*STRIDE
-    store(mut out,i,a,n,colour,p.mat)
-    store(mut out,i+10,b,n,colour,p.mat)
-    store(mut out,i+20,c,n,colour,p.mat)
-    store(mut out,i+30,a,n,colour,p.mat)
-    store(mut out,i+40,c,n,colour,p.mat)
-    store(mut out,i+50,d,n,colour,p.mat)
+    let mat = p.mat.to_f32()
+    store(mut out,i,a,n,colour,mat)
+    store(mut out,i+10,b,n,colour,mat)
+    store(mut out,i+20,c,n,colour,mat)
+    store(mut out,i+30,a,n,colour,mat)
+    store(mut out,i+40,c,n,colour,mat)
+    store(mut out,i+50,d,n,colour,mat)
 }
 
 /// World-space centre and three orthogonal, right-handed full edge vectors.
