@@ -88,6 +88,22 @@ pub fn tick(s: State, rules: Rules, input: Input, scene: [Body]) -> Option<Trace
 
 priv fn supported_tick(s: State, rules: Rules, input: Input, scene: [Body],
                        support: Support) -> Option<Trace> {
+    let plan = plan_tick(s, rules, input, support)?
+    let motion = resolve(s.bounds, rules.filter, scene, plan.requested)?
+    .Some(finish_tick(s, rules, input, support, plan, move motion))
+}
+
+// Terrain and flat levels share input integration and contact response.
+@derive(Copy)
+priv struct Plan {
+    jump: Jump
+    acceleration: V3
+    velocity: V3
+    carry: V3
+    requested: V3
+}
+
+priv fn plan_tick(s: State, rules: Rules, input: Input, support: Support) -> Option<Plan> {
     // Ground contact clears vertical carry. A launch must leave its own
     // support by at least one grid unit on the first midpoint step.
     if rules.speed < 0 || rules.acceleration < 0 || rules.gravity < 0 ||
@@ -119,7 +135,15 @@ priv fn supported_tick(s: State, rules: Rules, input: Input, scene: [Body],
         y: integrate(vy.to_i64() + velocity.y.to_i64(), 120, support.delta.y, mut carry.y)?,
         z: integrate(velocity.z.to_i64(), 60, support.delta.z, mut carry.z)?
     }
-    let motion = resolve(s.bounds, rules.filter, scene, requested)?
+    .Some(Plan { jump, acceleration, velocity, carry, requested })
+}
+
+priv fn finish_tick(s: State, rules: Rules, input: Input, support: Support,
+                    plan: Plan, move motion: Motion) -> Trace {
+    let velocity = plan.velocity
+    let carry = plan.carry
+    let grounded = support.id != 0
+    let launch = plan.jump != .None
     // The midpoint step may still move upward after gravity has reversed
     // the velocity. Remove only the components pointing into a contact.
     if blocked(motion.x, velocity.x) { velocity.x = 0 }
@@ -137,8 +161,9 @@ priv fn supported_tick(s: State, rules: Rules, input: Input, scene: [Body],
         if input.jump { next.pending = rules.buffer }
         else if s.pending > 0 { next.pending = s.pending - 1 }
     }
-    .Some(Trace { before: s, rules, input, support, eligible, jump, acceleration,
-                  requested, motion: move motion, walked_off, next })
+    Trace { before: s, rules, input, support, eligible: grounded || s.grace > 0,
+            jump: plan.jump, acceleration: plan.acceleration, requested: plan.requested,
+            motion: move motion, walked_off, next }
 }
 
 priv fn vector(v: V3, mut out: [u32]) {

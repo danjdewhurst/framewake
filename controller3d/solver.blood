@@ -16,7 +16,7 @@ pub struct Bounds { pub lo: V3, pub hi: V3 }
 @derive(Copy, Eq)
 pub struct Filter { pub layer: u32 = 1, pub mask: u32 = std.u32.MAX }
 
-priv fn Filter.accepts(a: Filter, b: Filter) -> bool {
+fn Filter.accepts(a: Filter, b: Filter) -> bool {
     (a.layer & b.mask) != 0 && (b.layer & a.mask) != 0
 }
 
@@ -66,7 +66,7 @@ fn Bounds.valid(b: Bounds) -> bool {
         b.shift(V3 {}) is .Some(_)
 }
 
-priv fn Bounds.crosses(a: Bounds, b: Bounds, axis: Axis) -> bool {
+fn Bounds.crosses(a: Bounds, b: Bounds, axis: Axis) -> bool {
     (axis == .X || (a.lo.x < b.hi.x && a.hi.x > b.lo.x)) &&
     (axis == .Z || (a.lo.z < b.hi.z && a.hi.z > b.lo.z)) &&
     (axis == .Y || (a.lo.y < b.hi.y && a.hi.y > b.lo.y))
