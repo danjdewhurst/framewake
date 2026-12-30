@@ -96,6 +96,10 @@ priv fn triangle(a: Vertex, b: Vertex, c: Vertex, colour: i32, tex: [i32],
 }
 
 @export("asset_view")
+pub fn asset_view(p: [i32], mut image: [u32], mut depth: [f64]) -> bool {
+    view_pack(p,mut image,mut depth)
+}
+
 pub fn view_pack(p: [i32], mut image: [u32], mut depth: [f64]) -> bool {
     if validate(p) != 0 || image.len() != 640*448 || depth.len() != image.len() { return false }
     for i in 0u64..image.len() {

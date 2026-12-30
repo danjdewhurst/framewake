@@ -56,8 +56,15 @@ done
 (cd probe && time run blood build glbprobe --release --emit cdylib -o "$out/probe.so")
 time run blood build assets3d --release --emit cdylib -o "$out/view.so"
 time run blood build assets3d --release --emit cdylib --target wasm32-unknown-unknown -o "$out/view.wasm"
-python3 verify.py "$out"
-python3 host.py offline "$out"
+run python3 verify.py "$out"
+(
+    staging=$(mktemp -d "$out/.preview-test.XXXXXXXX")
+    trap 'rm -rf "$staging"' EXIT
+    bash preview.sh --check "$staging/preview"
+    mv -fT -- "$staging/preview" "$out/preview"
+)
+run python3 test_preview.py "$out"
+run "$out/preview" offline "$out"
 python3 host.py bundle "$out"
 modes=(blood convert validate replace)
 if [[ -f "$D/cgltf.h" ]]; then

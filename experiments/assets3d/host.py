@@ -1,11 +1,9 @@
-"""Native Linux loader and HTML packager. Python standard library only."""
+"""Independent Linux test loader, HTML packager and compatibility commands."""
 import base64
 import ctypes as c
 import os
 from pathlib import Path
-import struct
 import sys
-import zlib
 
 PIXELS = 640*448
 WORDS = 47037
@@ -24,14 +22,6 @@ def render(lib, live):
     if not lib.asset_view(live, live[1], image, PIXELS, depth, PIXELS) or lib.blood_last_trap_code():
         raise ValueError("invalid pack or more than 256 submitted triangles")
     return bytes(image)
-
-
-def png(image):
-    def chunk(kind, data):
-        return struct.pack(">I", len(data))+kind+data+struct.pack(">I", zlib.crc32(kind+data))
-    rows = b"".join(b"\0"+image[i:i+2560] for i in range(0, len(image), 2560))
-    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 640, 448, 8, 6, 0, 0, 0))
-            + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
 
 
 def load(out):
@@ -55,26 +45,6 @@ def replace(lib, live, candidate):
         raise ValueError(f"rejected pack, code {code}, trap {lib.blood_last_trap_code()}")
 
 
-def offline(out):
-    lib = load(out)
-    live = (c.c_int32*WORDS)()
-    for stem in ("original", "visual"):
-        replace(lib, live, pack(out / (stem + ".pack")))
-        (out / (stem + ".png")).write_bytes(png(render(lib, live)))
-
-
-def preview(out, source, target):
-    if not source.is_file():
-        raise ValueError("expected a regular FWA1 file")
-    lib = load(out)
-    live = (c.c_int32*WORDS)()
-    replace(lib, live, pack(source))
-    image = png(render(lib, live))
-    # Never overwrite an artist's file, even if the preview path aliases the input.
-    with target.open("xb") as stream:
-        stream.write(image)
-
-
 def bundle(out):
     page = Path(__file__).with_name("page.html").read_text()
     for key, name in [("WASM", "view.wasm"), ("ORIGINAL", "original.pack"), ("VISUAL", "visual.pack")]:
@@ -83,16 +53,17 @@ def bundle(out):
 
 
 def main(args):
-    # Path("") means the current directory, which can contain an unrelated
-    # view.so. Require "." when the user wants the current directory.
     if len(args) >= 2 and not args[1]:
         raise ValueError("expected a nonempty build directory")
-    if len(args) == 4 and args[0] == "preview":
-        if any(os.path.basename(path) in ("", ".", "..") for path in args[2:]):
-            raise ValueError("expected file paths for the pack and the new PNG")
-        preview(*map(Path, args[1:]))
-    elif len(args) == 2 and args[0] in ("offline", "bundle"):
-        {"offline": offline, "bundle": bundle}[args[0]](Path(args[1]))
+    if len(args) == 2 and args[0] == "bundle":
+        bundle(Path(args[1]))
+    elif (len(args) == 4 and args[0] == "preview") or (len(args) == 2 and args[0] == "offline"):
+        # Require a local build even if the directory is ".".
+        tool = (Path(args[1]) / "preview").absolute()
+        if not tool.is_file():
+            raise ValueError(f"build the Blood previewer first with bash preview.sh {tool}")
+        paths = args[2:] if args[0] == "preview" else args[1:]
+        os.execv(tool, [tool, args[0], *paths])
     else:
         sys.exit("Usage: host.py (offline|bundle) DIR | preview DIR SOURCE.pack NEW.png")
 

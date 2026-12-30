@@ -9,7 +9,7 @@ from unittest.mock import patch
 import zlib
 
 from convert import LIMIT, build, chunks, collision_axis, compose, convert, local, texture
-from host import WORDS, c, load, main as host_main, pack, png, preview, render, replace
+from host import WORDS, c, load, pack, render, replace
 
 
 if not __debug__:
@@ -46,7 +46,7 @@ def check_beacon_export(out, beacon):
             assert beacon[uv:uv+2] == [0, 0]
 
 
-def check_preview(out, pixels):
+def check_library(out):
     # Both invalid directories can normalize to the real library directory.
     for name in ("missing-folder", "beacon.pack"):
         with patch.object(c, "CDLL") as loader:
@@ -55,37 +55,8 @@ def check_preview(out, pixels):
             except (ValueError, OSError):
                 pass
             else:
-                raise AssertionError("preview accepted an invalid library directory")
+                raise AssertionError("accepted an invalid library directory")
             loader.assert_not_called()
-    with tempfile.TemporaryDirectory() as temp:
-        source, target = Path(temp)/"quay.pack", Path(temp)/"quay.png"
-        data = (out/"beacon.pack").read_bytes()
-        source.write_bytes(data[:-4])
-        try:
-            preview(out, source, target)
-        except ValueError:
-            pass
-        else:
-            raise AssertionError("preview accepted a truncated pack")
-        assert not target.exists()
-        source.write_bytes(data)
-        with patch.object(c, "CDLL") as loader:
-            try:
-                host_main(["preview", "", str(source), str(target)])
-            except ValueError as error:
-                assert "nonempty build directory" in str(error)
-            else:
-                raise AssertionError("preview accepted an empty directory argument")
-            loader.assert_not_called()
-        preview(out, source, target)
-        assert target.read_bytes() == png(pixels)
-        for used in (target, source):
-            try:
-                preview(out, source, used)
-            except FileExistsError:
-                continue
-            raise AssertionError("preview should refuse an existing file")
-        assert source.read_bytes() == data and target.read_bytes() == png(pixels)
 
 
 def check_export(out, original, visual, trial):
@@ -387,6 +358,6 @@ if __name__ == "__main__":
     check_export(out, original, visual, trial)
     beacon = pack(out/"beacon.pack")
     check_beacon_export(out, beacon)
-    _, pixels = check_reimport(load(out), original, visual, trial, identity_edits(out), beacon)
-    check_preview(out, pixels)
+    check_reimport(load(out), original, visual, trial, identity_edits(out), beacon)
+    check_library(out)
     print("Reimport, hostile GLB/pack, parcel and beacon landmarks and all 600 ticks passed")

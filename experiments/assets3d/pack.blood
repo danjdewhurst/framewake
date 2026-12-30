@@ -93,6 +93,8 @@ pub fn validate(p: [i32]) -> i32 {
 // The caller owns two disjoint buffers. Only zeroed storage denotes initial load.
 // A trial starts with empty storage, keeping the original run and its collision box intact.
 @export("asset_replace")
+pub fn asset_replace(mut live: [i32], candidate: [i32]) -> i32 { replace(mut live,candidate) }
+
 pub fn replace(mut live: [i32], candidate: [i32]) -> i32 {
     let error = validate(candidate)
     if error != 0 { return error }
