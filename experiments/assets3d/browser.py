@@ -6,9 +6,18 @@ import sys
 
 from playwright.sync_api import sync_playwright
 
-from host import WORDS, c, load, pack, render, replace
+from host import PIXELS, WORDS, c, load, pack, render, replace
 from test_preview import FITTED_BEACON
 from verify import check_reimport, identity_edits
+
+
+def fitted_buffers(lib, data):
+    lib.asset_view_fit.argtypes = lib.asset_view.argtypes
+    lib.asset_view_fit.restype = c.c_bool
+    pixels, depth = (c.c_uint32*PIXELS)(), (c.c_double*PIXELS)()
+    assert lib.asset_view_fit(data, len(data), pixels, PIXELS, depth, PIXELS)
+    assert not lib.blood_last_trap_code()
+    return bytes(pixels), bytes(depth)
 
 
 def read_rgba(page, *, canvas):
@@ -147,14 +156,24 @@ with sync_playwright() as playwright:
     }""", {"encoded": encoded, "size": WORDS})
     assert read_rgba(page, canvas=False) == beacon_image, "beacon"
     assert read_rgba(page, canvas=True) == beacon_image, "beacon canvas"
-    # Exercise the optional camera with the same pack as the native PNG test.
-    assert page.evaluate("""text => {
+    # Compare both buffers. A failed call must keep the last good view.
+    fitted, z = fitted_buffers(lib, beacon)
+    assert hashlib.sha256(fitted).hexdigest() == FITTED_BEACON
+    assert page.evaluate("""({text, z}) => {
         const data = bytes(text)
         const ptr = allocate(data.length)
         new Uint8Array(api.memory.buffer,ptr,data.length).set(data)
-        return api.asset_view_fit(ptr,data.length/4,image,count,depth,count)
-    }""", encoded["beacon"])
-    assert hashlib.sha256(read_rgba(page, canvas=False)).hexdigest() == FITTED_BEACON
+        const draw = n => api.asset_view_fit(ptr,data.length/4,image,count,depth,n)
+        const expected = bytes(z)
+        function sameDepth() {
+            const actual = new Uint8Array(api.memory.buffer,depth,count*8)
+            return actual.every((byte,i) => byte === expected[i])
+        }
+        if (!draw(count) || !sameDepth() || draw(count-1)) return false
+        new Int32Array(api.memory.buffer,ptr,data.length/4)[data.length/4-1] = -1
+        return !draw(count) && sameDepth()
+    }""", {"text": encoded["beacon"], "z": base64.b64encode(z).decode()})
+    assert read_rgba(page, canvas=False) == fitted, "fitted beacon after rejected edits"
     for name, wasm, reference in zip(("original","visual","trial","beacon"), actual, native, strict=True):
         for tick, (got, want) in enumerate(zip(wasm, reference, strict=True), 1):
             assert got == want, (name, tick, got, want)
