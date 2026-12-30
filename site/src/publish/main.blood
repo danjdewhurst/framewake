@@ -184,10 +184,10 @@ priv fn deploy(account: str, token: str)
         let result = repeatable("$project/deployments/$id", token, [])?
         let stage = result.get("latest_stage") ?? .Null
         let status = field(stage, "status")?
-        if status == "failure" { fail Failure { message: "Cloudflare deployment $id failed." } }
+        if status == "failure" { fail Failure { message: "Cloudflare reported a failed deployment." } }
         if status == "success" && field(stage, "name")? == "deploy" { return }
     }
-    fail Failure { message: "Check the status of Cloudflare deployment $id." }
+    fail Failure { message: "Cloudflare has not confirmed the deployment. Check Pages before retrying." }
 }
 
 pub fn main() -> u8 fails { std.sys.IoError } {
