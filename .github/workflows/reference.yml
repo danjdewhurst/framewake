@@ -1,0 +1,39 @@
+name: Python reference checks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reference:
+    name: Compare with Python
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BLOOD_THREADS: "4"
+      BLOOD_NO_VERDICT_CACHE: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - name: Install Blood and the GLB fault injection tool
+        run: |
+          bash .github/install-blood.sh
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends strace
+      - name: Fetch locked archive dependencies
+        working-directory: release/archive
+        run: |
+          blood pkg fetch
+          git diff --exit-code -- package.lock
+      - name: Check the package map, archives, converter, flights and assist recording
+        env:
+          BLOOD_OFFLINE: "1"
+        run: |
+          python3 -IB release/test_workspace.py --inventory
+          (cd release/archive && python3 -IB test.py)
+          bash release/test_assets3d_native.sh --python-reference
+          python3 -IB release/test_flights.py
+          bash release/assist/test.sh --python-reference
