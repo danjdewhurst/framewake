@@ -164,9 +164,10 @@ priv fn pack(args: [str]) needs { std.sys.Fs } fails { Problem } {
     }
     let native = args.len == 5 && args[4] == "--native" && app == "skyview"
     if args.len != 4 && !native { fail Problem { message: "unknown viewer option" } }
-    let spec = viewer(app)?
     let here = args[1]
     let work = args[2]
+    if app == "instances" || app == "render3d" { return probe(app, here, work)? }
+    let spec = viewer(app)?
     let fonts = "$here/../../site/public"
     let credits = notices(here, fonts, args[3], native)?
     let (vert, frag) = shaders(here, app, spec.define)?

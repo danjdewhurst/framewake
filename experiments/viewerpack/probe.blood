@@ -1,0 +1,32 @@
+namespace viewerpack
+
+// Both hosts use exactly the same JSON string literals.
+priv fn probe_shader(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let code = std.bytes.Bytes.new()
+    let opts = std.json.PutStrOptions { escape_non_ascii: true, escape_del: true }
+    std.json.push_str_with(mut code, read(path)?, opts)
+    let .Ok(shader) = try code.to_str() else { fail Problem { message: "invalid shader encoding" } }
+    move shader
+}
+
+priv fn probe(app: str, here: str, work: str) needs { std.sys.Fs } fails { Problem } {
+    let vertex = probe_shader("$here/vertex.glsl")?
+    let fragment = probe_shader("$here/fragment.glsl")?
+    let shaders = "{\"vertex\": $vertex, \"fragment\": $fragment}"
+    let script = read("$here/web.js")?
+    let instances = app == "instances"
+    let module_name = if instances { "tiles" } else { "deck" }
+    let wasm = encoded("$work/$module_name.wasm", b"\x00asm\x01\x00\x00\x00")?
+
+    // Hangar's native host supplies its own version directive.
+    let prefix = if instances { "\"#version 330 core\\n\" " } else { "" }
+    let header = "static const char *vertex = $prefix$vertex;\nstatic const char *fragment = $prefix$fragment;\n"
+    let page = if instances {
+        "<!doctype html><meta charset=\"utf-8\"><title>Instance probe</title><script>\nconst shaders = $shaders, encoded = \"$wasm\"\n$script</script>\n"
+    } else {
+        read("$here/page.html")?.replace("@SCRIPT@", script).replace("@SHADERS@", shaders).replace("@WASM@", wasm)
+    }
+    let name = if instances { "instances" } else { "hangar" }
+    write("$work/shaders.h", header, 0o666)?
+    write("$work/$name.html", page, 0o666)?
+}
