@@ -8,7 +8,7 @@ import {createMotion} from "./engine.mjs"
 
 const target = fileURLToPath(new URL("../../target/", import.meta.url))
 const binary = resolve(process.argv[2] ?? join(target, "motion"))
-const {open, retry, compare, comparePair} = await createMotion(readFileSync(join(target, "motion.wasm")))
+const {open, retry, retime, compare, comparePair} = await createMotion(readFileSync(join(target, "motion.wasm")))
 const root = mkdtempSync(join(tmpdir(), "motion-"))
 
 function run(...args) {
@@ -47,6 +47,18 @@ try {
     inspect("buffered", retry(bytes, "buffer", 0xffffffff))
     assert.deepEqual(retry(trial.bytes, "grace", 0), original)
 
+    run("--retime", "original", 12, 11, "early")
+    const early = retime(bytes, 12, 11)
+    inspect("early", early)
+    assert.deepEqual(retime(early.bytes, 11, 12), original)
+    for (const [from, to] of [[0, 11], [12, 12], [12, ticks], [ticks, 12]])
+        assert.throws(() => retime(bytes, from, to), /Cannot replay/)
+    assert.throws(() => retime(bytes, 12, 11, 0), RangeError)
+    for (const n of [-1, 36_000, 0x100000000 + 12, 1.5, NaN, Infinity, "12", true, null, 1n]) {
+        assert.throws(() => retime(bytes, n, 11), RangeError)
+        assert.throws(() => retime(bytes, 12, n), RangeError)
+    }
+
     // Keep only the spawn to exercise a run with no outgoing decisions.
     const inputs = 52 + load("original").readUInt32LE(8)
     const poses = inputs + ticks
@@ -54,7 +66,7 @@ try {
     spawn.writeUInt32LE(0, 12)
     writeFileSync(join(root, "spawn"), spawn)
     inspect("spawn", open(spawn))
-    for (const [a, b] of [["original", "trial"], ["trial", "trial"], ["buffered", "original"],
+    for (const [a, b] of [["original", "trial"], ["trial", "trial"], ["buffered", "original"], ["original", "early"],
         ["original", "spawn"], ["spawn", "trial"]]) {
         const comparison = JSON.parse(run("--compare", a, b))
         const decisions = JSON.parse(run("--compare-jumps", a, b))
@@ -68,6 +80,7 @@ try {
     compare(bytes, bytes)
     assert.throws(() => open(short), /Invalid movement recording/)
     assert.throws(() => retry(short, "grace", 1), /Invalid movement recording/)
+    assert.throws(() => retime(short, 12, 11), /Invalid movement recording/)
     assert.throws(() => compare(bytes, short), /Invalid movement recording/)
 
     for (const bad of [null, [], "FWMR", bytes.buffer, new Int8Array(bytes), new Uint8Array(),
@@ -93,6 +106,7 @@ try {
         const error = {message: `Replay differs at boundary ${boundary} in ${field}.`}
         assert.throws(() => open(corrupt), error)
         assert.throws(() => retry(corrupt, "grace", 1), error)
+        assert.throws(() => retime(corrupt, 12, 11), error)
         assert.throws(() => compare(bytes, corrupt), error)
         assert.throws(() => compare(corrupt, bytes), error)
         corrupt[corrupt.length - 1] |= 16

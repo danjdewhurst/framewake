@@ -25,6 +25,30 @@ test "walk off and press during grace, then remove grace" {
     assert report == [2, 0, 0, 2, 1, 2, 8]
 }
 
+test "moving a jump changes only its two input bits and replays the new run" {
+    let walk = framewake.Buttons { right: true }
+    let press = framewake.Buttons { jump: true }
+    let data = platform([walk, press, press])
+    let expected = platform([framewake.Buttons { right: true, jump: true }, framewake.Buttons {}, press])
+    let bytes = Vec.filled(data.len(), 99u8)
+    let bad = data.clone()
+    bad[bad.len() - 25] = bad[bad.len() - 25] ^ 1
+    assert retime(bad, 1, 0, mut bytes) == -1
+    assert retime(data, 1, 0, mut bytes[..data.len() - 1]) == -1
+    assert retime(data, 1, 2, mut bytes) == -1
+    assert retime(data, 1, 1, mut bytes) == -1
+    assert retime(data, 0, 1, mut bytes) == -1
+    assert retime(data, 3, 0, mut bytes) == -1
+    assert retime(data, 2, std.u32.MAX, mut bytes) == -1
+    for byte in bytes { assert byte == 99 }
+
+    assert retime(data, 1, 0, mut bytes) == data.len().to_i32()
+    assert bytes == expected
+    let restored = Vec.filled(data.len(), 0u8)
+    assert retime(bytes, 0, 1, mut restored) == data.len().to_i32()
+    assert restored == data
+}
+
 test "a press on landing is consumed from the buffer next tick" {
     let size = framewake.Vec2 { x: 1, y: 1 }
     let .Some(map) = framewake.TileMap.new(1, 2, size, framewake.Vec2 {}, 0) else { assert false }

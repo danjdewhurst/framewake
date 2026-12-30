@@ -92,8 +92,9 @@
         </div>
         <form class="retry panel">
             <div><h2>Retry original</h2><p id="hint"></p></div>
-            <label>Rule<select id="rule"><option value="grace">Grace</option><option value="buffer">Buffer</option></select></label>
-            <label>Ticks<input id="ticks" type="text" inputmode="numeric" value="1" autocomplete="off" spellcheck="false"></label>
+            <label>Change<select id="rule"><option value="grace">Grace</option><option value="buffer">Buffer</option><option value="retime">Move press</option></select></label>
+            <label id="source" hidden>From tick<input id="from" type="text" inputmode="numeric" autocomplete="off" spellcheck="false"></label>
+            <label><span id="units">Ticks</span><input id="ticks" type="text" inputmode="numeric" value="1" autocomplete="off" spellcheck="false"></label>
             <button type="submit" id="retry">Run trial</button>
             <p role="alert" id="invalid" hidden></p>
         </form>
