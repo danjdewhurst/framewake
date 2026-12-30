@@ -133,6 +133,8 @@ other threads and driver work separately when measured.
   Four sensors in separate movement chunks produce ordered contact events.
   Each active pair draws damage from a seeded random stream. The test
   compares events, stream state and accumulated damage on each tick.
+  It also checks the damage and stream against the number of hits
+  expected from the four paths.
   At boundary 7 the game restores its contact history and stream alongside
   the movement branch. Tick 7 must report Start, Stay and End in order.
   Starting fresh would report two Starts and change the damage.

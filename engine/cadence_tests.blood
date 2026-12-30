@@ -41,6 +41,17 @@ priv fn check_movement_tick(mut serial: Timeline, mut parallel: Timeline, sensor
     left.scan(serial.world(), sensors)
     right.scan(parallel.world(), sensors)
     check_hits(left, right)
+    // The continuing pair hits every tick. The other two hit on 5..6
+    // and 7..8 inclusive. Count rolls from the paths, independent of scan.
+    let rolls = tick + 1
+    if tick >= 5 { rolls += std.num.min(4u64, tick - 4) }
+    let expected = Random.new(0)
+    let damage = 0u32
+    for _ in 0u64..rolls {
+        let .Some(roll) = expected.below(10) else { assert false; return }
+        damage += 1 + roll
+    }
+    assert left.random.state == expected.state && left.damage == damage
     if tick == 7 {
         let events = left.contacts.events()
         assert events.len() == 3
