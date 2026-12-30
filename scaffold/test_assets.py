@@ -1,11 +1,13 @@
 """Run with python3 -IB scaffold/test_assets.py FRAMEWAKE POST LOGBOOK."""
 
+import json
 import os
 from pathlib import Path
 import struct
 import subprocess
 import sys
 import tempfile
+import wave
 import zlib
 
 
@@ -59,6 +61,22 @@ def exercise(framewake, profile, oracle, other):
     pack = fixture("原版 pack", data)
     atlas, clips = export(pack)
     if wind:
+        # Same independent 128-frame emitter as the Windpost shell smoke test.
+        with wave.open("Emitter-1.wav", "wb") as wav:
+            wav.setparams((1, 2, 48000, 128, "NONE", ""))
+            wav.writeframes(struct.pack("<hh", 4096, -4096) + bytes(252))
+        digest = "6978f7f5efae1f31aff185d22bcfdffbef1aa9683039d12cd4ba8230cd8aaa2d"
+        fixture("Manifest.json", json.dumps({
+            "schema": 1, "rate": 48000,
+            "events": [{"id": "hard tap", "file": "Emitter-1.wav", "frames": 128}],
+            "assets": [{"file": "Emitter-1.wav", "bytes": 300, "blake3": digest}] +
+                      [{"file": name, "bytes": 1, "blake3": ""} for name in
+                       ("Stereo.wav", "Surround.wav", "AmbiX.wav", "Contacts.mid", "Layout.json", "Bloodsynth.tscn")],
+        }).encode())
+        imported = compare("import-bloodsynth", pack, ".", "jump", "hard tap", "tile", "hard tap")
+        if compare("effect", fixture("imported", imported), "tile") != Path("Emitter-1.wav").read_bytes():
+            raise AssertionError("Bloodsynth emitter did not round-trip")
+        run(*cli, "import-bloodsynth", pack, ".", "jump", "missing", reject=True)
         replacement, _ = export(fixture("dusk", compare("pack", "dusk")))
     else:
         run(*cli, "pack", "dusk", reject=True)

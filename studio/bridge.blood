@@ -237,11 +237,21 @@ pub fn png(pixels: [u32], mut out: [u8]) -> i32 {
     copy(data, mut out)
 }
 
+priv fn effect_at(index: u32) -> Option<crossing.Effect> {
+    match index {
+        0 => .Some(.Jump), 1 => .Some(.Land), 2 => .Some(.Splash), 3 => .Some(.Beacon), _ => .None
+    }
+}
+
+@export("fw_recipe")
+pub fn sound_recipe(index: u32, mut out: [u8]) -> i32 {
+    let .Some(effect) = effect_at(index) else { return -1 }
+    copy(std.json.encode(effect.recipe()), mut out)
+}
+
 @export("fw_sound")
 pub fn sound_clip(index: u32, mut out: [i16]) -> i32 {
-    let effect: crossing.Effect = match index {
-        0 => .Jump, 1 => .Land, 2 => .Splash, 3 => .Beacon, _ => { return -1 }
-    }
+    let .Some(effect) = effect_at(index) else { return -1 }
     let clip = effect.samples()
     if out.len < clip.len() { return -1 }
     for i in 0..clip.len() { out[i] = clip[i] }

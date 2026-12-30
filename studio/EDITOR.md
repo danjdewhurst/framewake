@@ -31,6 +31,27 @@ Here the courier differs at 12 of the 40 shared boundaries. Choose **Last at 39*
 
 Select **Trial**. Change **Jump grace** to 0 in **Inspector**. Both recordings now fall. Undo restores the successful trial. Rule, input and scene edits replay the whole recording from spawn. They keep any inputs after an early fall.
 
+## Inspect a sound
+
+In the harbour demo, choose **Audio** and **First sound difference**.
+Tick 29 starts at audio frame 23,200. Original has no new sound. Trial
+starts the courier's jump. Choose **Listen** to enable sound and play
+that clip in isolation. The playhead stays at 29. Choose **Next sound**
+to inspect the wooden landing at tick 49. Original has ended by then.
+
+**Previous sound** and **Next sound** follow the selected run. The first
+difference compares the effect triggered on each tick played by both runs.
+A tick with no new event can still contain an earlier sound's tail. The
+waveform scales each mono clip to its own peak. Compare the dBFS values
+for absolute sample peaks before mixing. The inspector reads
+the [synthesis settings](../docs/foley.md) used to make it.
+
+**Playback** shows the last attempt to schedule this event during replay.
+A late start can skip the attack or the entire clip. A scheduled sound can
+still be cancelled by a seek or pause. Studio cannot tell what reached the
+speakers. Listening to one clip leaves the replay observations unchanged.
+These observations stay in memory and reset when Studio rebuilds the runs.
+
 ## Try your own controls
 
 Choose a run. Drag its timeline or enter a boundary. **Take control** keeps all completed inputs through that point. If the chosen run has ended in a fall, arrival or the time limit, a take starts at the spawn.

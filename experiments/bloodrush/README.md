@@ -149,6 +149,24 @@ Pause to change run speed or shot damage. The next input records the
 new settings. A recording uses the settings from its own inputs, even
 if the retry uses different ones.
 
+## Listen for the drone
+
+Use stereo headphones. Start a run and turn right by a quarter turn.
+The warning comes from your left. Face the drone again and walk towards it
+to hear the next warning closer to the centre and louder.
+
+The warning, metal hit and burst use the drone position and player view
+at the start of each sound. The level is full within six metres and halves
+at 18 metres. Turning after a sound starts leaves its tail in place.
+Your gun, jump and damage sounds stay centred. Forward replay uses the
+selected recording's positions. Dragging the timeline stays silent.
+
+For custom hosts, `rush_clip` now returns dry dual-mono PCM. Call
+`rush_route(id, clip, out, 2)` on the desk showing the cue to read its
+two linear float32 gains, left then right. Apply them once at onset.
+The call returns false for a stale handle, an unknown clip or a wrong
+output length. Existing recordings need no conversion.
+
 ## Check the recording
 
 Run the native and WebAssembly checks with Node.js 24. The browser

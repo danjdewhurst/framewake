@@ -507,7 +507,7 @@ export async function startRush(assets) {
             const end = Math.min(until,startTick+ticks,s.tick+8)
             while (s.tick < end) {
                 select(s.tick+1)
-                if (s.cues) audio.play(s.tick,s.cues)
+                if (s.cues) audio.play(s.tick,s.cues,viewed())
             }
             if (s.tick === until) stopPreview(true)
         }

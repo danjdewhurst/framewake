@@ -48,9 +48,9 @@ export function createEffects(game, count, sampleRate = 48000) {
 
     // A second click can mute a pending resume. Only the newest click
     // updates the button or plays confirmation, even on device failure.
-    async function toggle({suspend = false, confirmation = -1} = {}) {
+    async function toggle({suspend = false, confirmation = -1, enable = !enabled} = {}) {
         const id = ++change, before = resets
-        enabled = !enabled
+        enabled = enable
         try {
             if (enabled) {
                 prepare()
@@ -93,17 +93,20 @@ export function createEffects(game, count, sampleRate = 48000) {
         return when
     }
     function play(index, when) {
-        if (!enabled || context.state !== "running" || index < 0) return
+        if (index < 0) return
+        if (!enabled) return "Muted"
+        if (context.state !== "running") return "Device paused"
         // Late ticks keep their original deadlines. Skip only samples
         // already missed, so a later effect in this batch stays on time.
         const late = when === undefined ? 0 : Math.max(0, context.currentTime - when)
-        if (late >= clips[index].duration) return
+        if (late >= clips[index].duration) return "Skipped late"
         const voice = context.createBufferSource()
         voice.buffer = clips[index]
         voice.connect(context.destination)
         voice.onended = () => voices.delete(voice)
         voice.start((when ?? 0) + late, late)
         voices.add(voice)
+        return late ? "Scheduled late" : "Scheduled"
     }
     return {toggle, quiet, reload, frame, tick, play}
 }

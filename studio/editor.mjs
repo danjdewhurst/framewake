@@ -31,9 +31,14 @@ async function startStudio() {
     let side = "trial", tab = "inspect", showGhost = false, returnTo = null, loading = false
     const ghost = el("other").getContext("2d")
     const ghostImage = ghost.createImageData(WIDTH, HEIGHT)
-    const player = createPlayback(engine, el("view"), changed, failure)
+    // Device observations are local to the current pair of reconstructed runs.
+    const attempts = new WeakMap()
+    const player = createPlayback(engine, el("view"), changed, failure, (run, tick, status) => {
+        if (!attempts.has(run)) attempts.set(run, new Map())
+        attempts.get(run).set(tick, status)
+    })
     const editor = {
-        project, player, draw, toggle, seek, select, edit,
+        project, player, draw, toggle, seek, select, edit, preview, attempts,
         get side() { return side }, get tab() { return tab },
         get editable() { return side === "trial" && !player.live }
     }
@@ -60,10 +65,10 @@ async function startStudio() {
         el("unsaved").hidden = !project.dirty
         el("undo").disabled = player.live || !project.canUndo
         el("redo").disabled = player.live || !project.canRedo
-        for (const id of ["projectMenu", "open", "save", "exportMenu", "original", "trial", "take", "sceneTab", "inputTab"])
+        for (const id of ["projectMenu", "open", "save", "exportMenu", "original", "trial", "take", "sceneTab", "inputTab", "audioTab"])
             el(id).disabled = player.live
         for (const id of ["original", "trial"]) setPressed(id, side === id)
-        for (const id of ["inspect", "scene", "input"]) {
+        for (const id of ["inspect", "scene", "input", "audio"]) {
             setPressed(id + "Tab", id === tab)
             el(id + "Panel").hidden = id !== tab
         }
@@ -280,9 +285,14 @@ async function startStudio() {
     on("original", () => select("original"))
     on("trial", () => select("trial"))
     on("ghost", () => { showGhost = !showGhost; setPressed("ghost", showGhost); draw() })
-    on("soundToggle", async () => {
+    function preview(index) {
+        if (player.playing || player.live) return
+        updateSound(player.preview(index))
+    }
+    on("soundToggle", () => updateSound(player.toggleSound()))
+    async function updateSound(request) {
         try {
-            const enabled = await player.toggleSound()
+            const enabled = await request
             if (enabled === undefined) return
             const button = el("soundToggle")
             button.title = enabled ? "Mute sound" : "Enable sound"
@@ -290,8 +300,8 @@ async function startStudio() {
             setPressed("soundToggle", enabled)
             button.querySelector("use").setAttribute("href", enabled ? "#sound" : "#mute")
         } catch { notice("Sound is unavailable. Playback can continue.", true) }
-    })
-    for (const name of ["inspect", "scene", "input"]) on(name + "Tab", () => switchTab(name))
+    }
+    for (const name of ["inspect", "scene", "input", "audio"]) on(name + "Tab", () => switchTab(name))
     on("take", take)
     on("livePause", toggle)
     on("keep", () => finish(true))

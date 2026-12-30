@@ -11,7 +11,7 @@ function download(data, type, name) {
     link.click()
     setTimeout(() => URL.revokeObjectURL(url), 30000)
 }
-function createPlayback(engine, canvas, changed, failed) {
+function createPlayback(engine, canvas, changed, failed, onCue) {
     const context = canvas.getContext("2d", {alpha: false})
     const image = context.createImageData(WIDTH, HEIGHT)
     const held = new Map()
@@ -66,7 +66,9 @@ function createPlayback(engine, canvas, changed, failed) {
             sound.frame(due, rate)
             for (let i = 0; i < due && !ended(); ++i) {
                 if (live && !run.append(consume())) throw new Error("Cannot advance this recording.")
-                sound.play(run.at(++boundary)[12], sound.tick())
+                const index = run.at(++boundary)[12]
+                const status = sound.play(index, sound.tick())
+                if (index >= 0 && !live) onCue?.(run, boundary - 1, status)
             }
             if (ended()) {
                 stop()
@@ -83,6 +85,7 @@ function createPlayback(engine, canvas, changed, failed) {
     }
     function resume() {
         if (playing || ended()) return false
+        if (onCue && !live) sound.quiet()
         armed = false
         last = Math.round(performance.now() * 1e6)
         playing = true
@@ -119,7 +122,11 @@ function createPlayback(engine, canvas, changed, failed) {
         get run() { return run }, get tick() { return boundary },
         get live() { return live }, get playing() { return playing }, get armed() { return armed },
         setRate(value) { sound.quiet(); rate = value },
-        draw, load, pause, resume, seek, controls, ended, toggleSound: () => sound.toggle()
+        draw, load, pause, resume, seek, controls, ended, toggleSound: () => sound.toggle(),
+        preview(index) {
+            sound.quiet()
+            return sound.toggle({enable: true, confirmation: index})
+        }
     }
 }
 

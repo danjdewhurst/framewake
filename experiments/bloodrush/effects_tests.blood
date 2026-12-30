@@ -28,8 +28,9 @@ test "every flag starts a distinct repeatable clip with quiet edges" {
         for tick in 0..(size / 800) {
             let flags = if tick == 0 { 1i32 << id.to_i32() } else { 0 }
             assert mix_effects(mut player, tick, flags, mut block) == 0
-            let channel = if id == 3 || id == 7 { 1u64 } else { 0u64 }
-            for i in 0..800 { assert block[2*i+channel] == clip[tick*800+i] }
+            for i in 0..800 {
+                assert block[2*i] == clip[tick*800+i] && block[2*i+1] == block[2*i]
+            }
         }
         assert !player.pending()
         assert mix_effects(mut player, size / 800, 0, mut block) == 0
@@ -44,11 +45,11 @@ test "overlap and sustained fire keep headroom without allocation or lost starts
     assert mix_effects(mut player, 0, 255, mut block) == 0
     let peak = block_peak(block)
     // All eight clips start together. Pin the mixed level as well as headroom.
-    assert peak == 13889
+    assert peak == 13896
     let heaps = std.perf.heap_allocs()
     let copies = std.perf.buffer_copies()
     for tick in 1u64..40 {
-        assert mix_effects(mut player, tick, 255, mut block) == 0
+        assert mix_at(mut player, tick, 255, drone_levels(spawn()), mut block) == 0
         peak = std.num.max(peak, block_peak(block))
     }
     assert std.perf.heap_allocs() == heaps && std.perf.buffer_copies() == copies
@@ -60,14 +61,17 @@ test "reset and replay of the last 18 ticks reconstruct both channels" {
     let player = effects(bank)
     let original = Vec.filled<i16>(1600, 0)
     let replay = Vec.filled<i16>(1600, 0)
+    let restored = effects(bank)
+    // Warm up every voice that can still contribute at tick 46.
+    restored.reset(29)
+    let g = spawn()
     for tick in 0u64..64 {
-        assert mix_effects(mut player, tick, (tick.to_i32() * 73) % 256, mut original) == 0
+        g.turn = tick.to_i32() * 950
+        assert mix_at(mut player, tick, (tick.to_i32() * 73) % 256, drone_levels(g), mut original) == 0
+        if tick < 29 { continue }
+        assert mix_at(mut restored, tick, (tick.to_i32() * 73) % 256, drone_levels(g), mut replay) == 0
+        if tick >= 46 { assert original == replay }
     }
-    player.reset(46)
-    for tick in 46u64..64 {
-        assert mix_effects(mut player, tick, (tick.to_i32() * 73) % 256, mut replay) == 0
-    }
-    assert original == replay
 }
 
 test "count both queue rejection and voice exhaustion" {
@@ -80,4 +84,37 @@ test "count both queue rejection and voice exhaustion" {
     assert !player.pending()
     assert mix_effects(mut player, 17999, 0, mut block) == 0
     assert block_peak(block) == 0
+}
+
+test "the drone follows listener yaw and distance while local sounds stay centred" {
+    let g = spawn()
+    assert drone_levels(g).pan == 0
+    g.bot.pos.x = 9*M
+    let far = drone_levels(g)
+    assert far.gain == 128
+    g.bot.pos.x = -9*M
+    assert drone_levels(g) == Levels {}
+    g.bot.pos.x = -3*M
+    g.turn = 16384
+    let left = drone_levels(g)
+    assert left.pan == -192 && left.gain == 256
+    g.turn = 49152
+    let right = drone_levels(g)
+    assert right.pan == 192 && right.gain == 256
+    let bank = effect_bank()
+    let player = effects(bank)
+    let block = Vec.filled<i16>(1600, 0)
+    for bit in 0i32..8 {
+        let spatial = bit == 3 || bit == 4 || bit == 7
+        for levels in [left, right, far] {
+            player.reset(0)
+            assert mix_at(mut player, 0, 1i32 << bit, levels, mut block) == 0
+            for i in 0..800 {
+                let dry = bank[bit.to_u64()][i].to_i32()
+                let near = if spatial && levels == far { dry/2 } else { dry }
+                assert block[2*i].to_i32() == (if spatial && levels == right { dry/4 } else { near })
+                assert block[2*i+1].to_i32() == (if spatial && levels == left { dry/4 } else { near })
+            }
+        }
+    }
 }

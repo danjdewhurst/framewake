@@ -242,8 +242,21 @@ pub fn read(id: u64, mut out: [i32]) -> bool {
     true
 }
 
-// Render each isolated clip once at load time with the same routing and
-// pan as the headless mixer. The browser owns the audio device timeline.
+// Use the viewed desk, including trial replays with no clip bank of their own.
+@export("rush_route")
+pub fn route(id: u64, index: i32, mut out: [f32]) -> bool {
+    if index < 0 || index >= 8 || out.len() != 2 { return false }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id, move d)
+    let levels = cue_levels(index, drone_levels(d.shown()))
+    let pan = levels.pan.to_i32()
+    let gain = levels.gain.to_f32() / 65536.0f32
+    out[0] = gain * (256 - std.num.max(0, pan)).to_f32()
+    out[1] = gain * (256 + std.num.min(0, pan)).to_f32()
+    true
+}
+
+// Cache each dry clip once. Keep the interleaved stereo host format.
 @export("rush_clip")
 pub fn clip(id: u64, index: i32, mut out: [i16]) -> i32 {
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }

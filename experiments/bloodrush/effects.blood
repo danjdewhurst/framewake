@@ -95,16 +95,47 @@ pub fn effects(bank: [Vec<i16>]) -> sound.Cues {
     sound.Cues.new(bank, voices.to_u16(), bank.len().to_u16(), 0)
 }
 
+@derive(Copy, Eq)
+struct Levels {
+    gain: u16 = 256
+    pan: i16 = 0
+}
+
+// Sample the drone and the listener at the cue boundary. Even a destroyed
+// drone keeps its position through the burst. Never follow a later respawn.
+fn drone_levels(g: World) -> Levels {
+    let offset = metres(g.bot.pos).sub(eye(g.actor))
+    let distance = offset.dot(offset).sqrt()
+    let facing = aim(g.turn, 0)
+    let side = facing.x*offset.z - facing.z*offset.x
+    // Smooth the pan within one metre. Keep some signal in the far ear.
+    let pan = (192.0 * side / std.num.max(1.0, distance)).round()
+    // Full gain to 6 m, half gain at 18 m. Preserve distant warnings.
+    let gain = 256.0 * 12.0 / (6.0 + std.num.max(6.0, distance))
+    Levels { gain: gain.round().to_u16(), pan: pan.to_i16() }
+}
+
+fn cue_levels(bit: i32, drone: Levels) -> Levels {
+    if bit == 3 || bit == 4 || bit == 7 { return drone }
+    Levels {}
+}
+
 /// Submit this tick's flags and overwrite 800 stereo frames. Count both
 /// rejected submissions and starts lost at render time.
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
-pub fn mix_effects(mut player: sound.Cues, tick: u64, flags: i32, mut out: [i16]) -> u64 {
+fn mix_at(mut player: sound.Cues, tick: u64, flags: i32, drone: Levels, mut out: [i16]) -> u64 {
     let lost = 0u64
     for bit in 0i32..8 {
         if flags & (1i32 << bit) == 0 { continue }
-        let pan = match bit { 3 => 36i16, 4 => -48, 7 => 48, _ => 0 }
-        if !player.submit(tick, bit.to_u64(), 256, pan) { lost += 1 }
+        let levels = cue_levels(bit, drone)
+        if !player.submit(tick, bit.to_u64(), levels.gain, levels.pan) { lost += 1 }
     }
     let .Some(dropped) = player.render(mut out) else { return lost }
     lost + dropped
+}
+
+/// Render dry clips. The browser applies the selected pose when each voice starts.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn mix_effects(mut player: sound.Cues, tick: u64, flags: i32, mut out: [i16]) -> u64 {
+    mix_at(mut player, tick, flags, Levels {}, mut out)
 }

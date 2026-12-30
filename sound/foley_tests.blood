@@ -1,0 +1,88 @@
+namespace sound
+
+priv fn energy(samples: [i16]) -> i64 {
+    let sum = 0i64
+    for sample in samples { sum += sample.to_i64() * sample.to_i64() }
+    sum
+}
+
+priv fn check_envelope(samples: [i16]) {
+    let n = samples.len()
+    assert samples[0] == 0 && samples[n - 1] == 0
+    let early = energy(samples[96..608])
+    assert early > 512 * 1000 * 1000
+    assert energy(samples[..32]) * 16 < early / 4
+    assert energy(samples[n - 512..]) < early / 1000
+    for i in 1..n {
+        assert std.i32.abs(samples[i].to_i32()) <= 17000
+        // A single-sample spike can hide in an otherwise quiet window.
+        assert std.i32.abs(samples[i].to_i32() - samples[i-1].to_i32()) < 5000
+    }
+}
+
+test "full-force Foley starts and ends quietly without clipping or abrupt steps" {
+    for seed in [0u64, 4769, std.u64.MAX] {
+        check_envelope(jump(255, seed))
+        for material in [Material.Wood, .Stone, .Metal, .Glass] {
+            check_envelope(impact(material, 255, seed))
+        }
+    }
+}
+
+test "Foley force and seed are explicit and zero force produces digital silence" {
+    assert energy(impact(.Wood, 0, 7)) == 0 && energy(jump(0, 7)) == 0
+    let hit = impact(.Wood, 210, 4769)
+    let leap = jump(210, 4769)
+    assert hit.len() == 4096 && leap.len() == 6144
+    // Pin representative samples from the Crossing recipes across builds.
+    assert hit[96] == 5896 && hit[512] == -1682 && hit[2048] == 1158
+    assert leap[96] == -2799 && leap[512] == 2921 && leap[2048] == 39
+    assert hit == impact(.Wood, 210, 4769) && leap == jump(210, 4769)
+    assert hit != impact(.Wood, 210, 4770) && leap != jump(210, 4770)
+    assert energy(hit) > 4 * energy(impact(.Wood, 90, 4769))
+    assert energy(leap) > 4 * energy(jump(90, 4769))
+}
+
+// Project onto a single frequency, independent of phase.
+priv fn power(samples: [i16], hz: f64) -> f64 {
+    let x = 0.0f64
+    let y = 0.0f64
+    for i in 0..samples.len() {
+        let phase = 6.283185307179586 * hz * i.to_f64() / 48000.0
+        x += samples[i].to_f64() * phase.cos()
+        y += samples[i].to_f64() * phase.sin()
+    }
+    x*x + y*y
+}
+
+test "material body tones stay distinct and a jump rises through its attack" {
+    let tones = [145.0f64, 288.0, 612.0, 1340.0]
+    let materials = [Material.Wood, .Stone, .Metal, .Glass]
+    for i in 0..materials.len() {
+        let hit = impact(materials[i], 255, 0)
+        let body = power(hit, tones[i])
+        for j in 0..tones.len() {
+            if i != j { assert body > 20.0 * power(hit, tones[j]) }
+        }
+    }
+    let leap = jump(255, 0)
+    assert power(leap[..1024], 338.0) > 20.0 * power(leap[..1024], 628.0)
+    assert power(leap[3072..4096], 628.0) > 20.0 * power(leap[3072..4096], 338.0)
+}
+
+test "overlapping movement and contact tails survive split rendering and reset" {
+    let clips = [jump(210, 4769), impact(.Wood, 210, 4769)]
+    let cues = Cues.new(clips, 2, 2, 0)
+    let whole = Vec.filled<i16>(12288, 0)
+    let split = Vec.filled<i16>(12288, 1)
+    assert cues.submit(0, 0, 256, 0) && cues.submit(1, 1, 256, 0)
+    assert cues.render(mut whole) == .Some(0) && !cues.pending()
+    cues.reset(0)
+    assert cues.submit(0, 0, 256, 0) && cues.submit(1, 1, 256, 0)
+    let start = 0u64
+    for end in [2u64, 192, 1600, 1602, 9790, 9794, 12288] {
+        assert cues.render(mut split[start..end]) == .Some(0)
+        start = end
+    }
+    assert whole == split && !cues.pending()
+}

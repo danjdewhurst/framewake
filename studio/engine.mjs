@@ -197,6 +197,9 @@ export async function createEngine(wasm) {
             const n = ok(fw.fw_archive(source, put(pack(doc)), output, OUTPUT))
             return bytes(output, n).slice()
         },
+        recipe(index) {
+            return result(fw.fw_recipe(index, output, OUTPUT))
+        },
         sound(index) {
             const n = ok(fw.fw_sound(index, output, 17408))
             return Float32Array.from(new Int16Array(fw.memory.buffer, output, n), value => value / 32768)

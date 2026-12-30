@@ -237,6 +237,40 @@ or [build an offline workshop](web/README.md#use-a-different-pack).
 A route stores the simulation inputs separately. Send the pack with the
 route to reproduce the same look and sound.
 
+## Import Bloodsynth sound effects
+
+Use a [Bloodsynth game export](https://github.com/LordEmonad/bloodsynth/blob/dee673e5ee1f8ddbce69034b3a476ea050fd155a/docs/Game.md)
+as a bank of one-shot sounds. In Bloodsynth, choose **Game · 5.1** in
+Cues or run `bloodsynth game export Cues.json Game`. Keep the export
+folder intact. Copy it to your offline machine. Windpost needs neither
+Bloodsynth nor a Mac to read the files.
+
+Open `Game/Manifest.json` and find the `id` of each event you want.
+For example, if two IDs are `leap` and `paper tap`, start with the
+daytime pack from [Change the courier and sound](#change-the-courier-and-sound).
+
+```sh
+target/post import-bloodsynth "$route/day.wpap" Game jump leap stamp "paper tap" > "${route:?}/game.wpap"
+target/post check-assets "$route/game.wpap"
+target/post --assets "$route/game.wpap" audio "$route/trial.fwtm" "$route/route.keys" > "${route:?}/game.wav"
+```
+
+Each pair names a Windpost effect and a case-sensitive event ID. Assign
+each effect at most once. The same emitter can fill several slots. The
+importer preserves the sprite sheet and unselected effects. It emits no
+pack if any mapping fails. Always redirect to a fresh file. To undo the
+change, use the previous pack.
+
+The importer reads the schema 1 event index and verifies each selected
+emitter’s name, byte count, BLAKE3 digest, frame count and WAV format.
+Use mono 48 kHz PCM16 emitters up to 24,960 samples (520 ms). Shorten
+longer cues before export. This operation uses the rendered waveform
+with gain and trimming already applied. Windpost plays its first sample
+at the triggering tick. Scene offsets, contact markers, trajectories and
+surround mixes stay in Bloodsynth. For a full package check, run
+`bloodsynth game verify Game` on the authoring machine. Keep the original
+credits with the project when using recorded sounds.
+
 ## File formats
 
 Maps are [FWTM version 1](../docs/tile-archive.md) with 80 columns, 15 rows,

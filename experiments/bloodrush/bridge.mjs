@@ -63,7 +63,12 @@ export async function loadArena(encoded) {
         }
         function watch(t) { return Number.isInteger(t) && t>=-1 && t<=info.original && a.rush_watch(desk.id,t) ? read() : null }
         function scrub(t) { return Number.isInteger(t) && t>=-1 && t<=info.end && a.rush_scrub(desk.id,t) ? read() : null }
-        return {info, read, draw, save, compare, watch, scrub}
+        function route(index) {
+            if (!a.rush_route(desk.id,index,data,2)) throw Error("Audio pose unavailable")
+            bind()
+            return [vertices[0], vertices[1]]
+        }
+        return {info, read, draw, save, compare, watch, scrub, route}
     }
 
     const live = {id:0n}

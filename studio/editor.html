@@ -155,6 +155,7 @@
         <div class="bar tabs" role="group" aria-label="Editing tools">
             <button id="inspectTab" aria-pressed="true"><svg><use href="#sliders"/></svg>Inspector</button>
             <button id="sceneTab" aria-pressed="false"><svg><use href="#layers"/></svg>Scene</button>
+            <button id="audioTab" aria-pressed="false"><svg><use href="#sound"/></svg>Audio</button>
             <button id="inputTab" aria-pressed="false"><svg><use href="#keys"/></svg>Inputs</button>
         </div>
         <section id="inspectPanel">
@@ -176,6 +177,13 @@
                 <div id="rules"></div>
                 <p id="ruleHint"></p>
             </div>
+        </section>
+        <section id="audioPanel" class="group" hidden>
+            <div class="bar sectionTitle"><h2>Sound events</h2><span class="pill" id="cueTick"></span></div>
+            <div class="bar logNav"><button class="small" id="prevCue">Previous sound</button><button class="small" id="nextCue">Next sound</button></div>
+            <div id="cuePair"></div>
+            <button class="wide" id="firstCueDiff"></button>
+            <p id="cueHint"></p>
         </section>
         <section id="scenePanel" hidden>
             <div class="group">

@@ -308,3 +308,41 @@ test "reducing a jump preserves the header, custom rules, map and complete futur
         assert (try command(["reduce-jump", "/route", "59", "4097"])) is .Err(_)
     }
 }
+
+test "Bloodsynth resolves event IDs independently of slot order and rejects ambiguous exports" {
+    provide { std.sys.MemFs } {
+        let pack = command(["pack"])?
+        std.sys.Fs.write("/pack", pack)?
+        let first = command(["sound", "0"])?
+        let second = command(["sound", "1"])?
+        std.sys.Fs.write("/Emitter-1.wav", first)?
+        std.sys.Fs.write("/Emitter-2.wav", second)?
+        let files: Vec<ExportFile> = []
+        for (i, data) in [(0u64, first.view_of()), (1, second.view_of())] {
+            files.push(ExportFile { file: "Emitter-${i+1}.wav", bytes: data.len(),
+                blake3: std.enc.hex_32(std.hash.blake3(data)) })
+        }
+        for name in ["Stereo.wav", "Surround.wav", "AmbiX.wav", "Contacts.mid", "Layout.json", "Bloodsynth.tscn"] {
+            files.push(ExportFile { file: name.clone(), bytes: 1, blake3: "" })
+        }
+        let manifest = GameExport { schema: 1, rate: 48000, assets: move files, events: [
+            Emitter { id: "up", file: "Emitter-1.wav", frames: (first.len()-44)/2 },
+            Emitter { id: "tap", file: "Emitter-2.wav", frames: (second.len()-44)/2 }
+        ] }
+        let args = ["import-bloodsynth", "/pack", "/", "jump", "tap", "stamp", "up"]
+        let text = std.json.encode(manifest)
+        std.sys.write_text("/Manifest.json", text)?
+        std.sys.Fs.write("/result", command(args)?)?
+        assert command(["effect", "/result", "jump"])? == second
+        assert command(["effect", "/result", "stamp"])? == first
+        for bad in ["{}", text.replace("tap", "up"), text.replace("48000", "44100"),
+                    text.replace("Emitter-1.wav", "../Emitter-1.wav"), text.replace("Emitter-2.wav", "Emitter-1.wav")] {
+            std.sys.write_text("/Manifest.json", bad)?
+            assert (try command(args)) is .Err(_)
+        }
+        manifest.events[0].frames = postscene.MAX_EFFECT_SAMPLES + 1
+        std.sys.write_text("/Manifest.json", std.json.encode(manifest))?
+        assert (try command(args)) is .Err(_)
+        assert std.sys.Fs.read("/pack")? == pack
+    }
+}

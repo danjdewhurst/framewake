@@ -1,0 +1,45 @@
+namespace sound
+
+/// Surface struck by an impact. Each has a body tone and a higher resonance.
+@derive(Copy, std.Json)
+pub enum Material { Wood, Stone, Metal, Glass }
+
+/// Render a 4096-frame mono 48 kHz impact before playback. Force 0 is
+/// silent. A harder strike increases both the level and the bright attack.
+pub fn impact(material: Material, force: u8, seed: u64) -> Vec<i16> {
+    let (body, ring) = match material {
+        .Wood => (145.0f64, 511.0f64)
+        .Stone => (288.0f64, 1207.0f64)
+        .Metal => (612.0f64, 1723.0f64)
+        .Glass => (1340.0f64, 2813.0f64)
+    }
+    synthesize(4096, body, 0.0, ring, force, seed)
+}
+
+/// Render a rising 6144-frame mono 48 kHz jump. Force 0 is silent.
+/// Reuse a seed for identical air noise or precompute a bank of variants.
+pub fn jump(force: u8, seed: u64) -> Vec<i16> {
+    synthesize(6144, 290.0, 580.0, 0.0, force, seed)
+}
+
+priv fn synthesize(frames: u64, body: f64, sweep: f64, ring: f64, force: u8, seed: u64) -> Vec<i16> {
+    let clip = Vec.with_capacity<i16>(frames)
+    let strength = force.to_f64() / 255.0
+    let phase = 0.0f64
+    let noise = 0.0f64
+    let step = 6.283185307179586 / 48000.0
+    for i in 0..frames {
+        let t = i.to_f64() / (frames - 1).to_f64()
+        let decay = 1.0 - t
+        let envelope = std.num.min(1.0, i.to_f64() / 96.0) * decay * decay
+        let white = (std.rand.splitmix_word(seed, i) >> 48).to_f64() / 32768.0 - 1.0
+        noise = 0.84 * noise + 0.16 * white
+        phase += (body + sweep * t) * step
+        let overtone = (ring * i.to_f64() * step).sin()
+        // The filtered noise and both tones stay within +/-1, so even a
+        // full-force strike fits within +/-17000 before mixing.
+        let attack = (0.3 * overtone + 0.7 * noise) * strength * decay
+        clip.push(((0.7 * phase.sin() + attack) * envelope * strength * 10000.0).to_i16())
+    }
+    move clip
+}

@@ -59,6 +59,12 @@ window.renderIdle = async function () {
             frame()
             frame()
         }
+        // Rotate in place for the first two locks. Return to centre for the rest.
+        for (const [start,end,code] of [[30,74,"ArrowRight"],[81,169,"ArrowLeft"],[180,224,"ArrowRight"]]) {
+            if (tick === start || tick === end) {
+                window.dispatchEvent(new KeyboardEvent(tick === start ? "keydown" : "keyup", {code}))
+            }
+        }
         if (document.body.dataset.mode === "end") {
             events.push([tick, document.querySelector("#heading").textContent])
         } else {
@@ -80,7 +86,20 @@ window.renderIdle = async function () {
         }
         await continueMix()
     }
-    const samples = (await result).getChannelData(0)
+    const rendered = await result
+    const samples = rendered.getChannelData(0)
+    const other = rendered.getChannelData(1)
+    for (const channel of [samples,other]) {
+        // Different context start times can leave tiny interpolation residuals
+        // at zero crossings. Require agreement well below one PCM16 step.
+        const mismatch = channel.subarray(0,restart*800)
+            .findIndex((v,i)=>!(Math.abs(v-channel[restart*800+i])<=1e-8))
+        if (mismatch !== -1) throw Error("Replay audio differs at frame "+mismatch)
+    }
+    const balance = events.map(([tick]) => {
+        const peak = ch => ch.subarray(tick*800,(tick+1)*800).reduce((v,x)=>Math.max(v,Math.abs(x)),0)
+        return Math.sign(peak(samples)-peak(other))
+    })
     const onsets = start => events.map(([tick]) => {
         tick += start
         // Look one tick either side. Allow the quantum delay and clip attack.
@@ -88,7 +107,7 @@ window.renderIdle = async function () {
             .findIndex(value => Math.abs(value) > 0.001)
         return offset < 0 ? null : offset - 800
     })
-    return {events, onsets:onsets(0), replay:onsets(restart)}
+    return {events, balance, onsets:onsets(0), replay:onsets(restart)}
 }
 """
 
@@ -123,7 +142,8 @@ def check_audio(result):
         print(f"{tick} {label}: {delay} samples" if delay is not None else f"{tick} {label}: silent")
     assert all(delay is not None and 0 <= delay < 256 for delay in result["onsets"]), result
     assert result["onsets"] == result["replay"], result
-    print("All eight onsets match in the original and replay")
+    assert result["balance"] == [1, 0, -1, 0, 0, 0, 0, 0], result
+    print("Matched both channels within 1e-8 through 432 ticks, including left, right and centre warnings")
 
 
 if not __debug__:

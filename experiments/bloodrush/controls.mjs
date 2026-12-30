@@ -70,7 +70,7 @@ export function makeInputs(game, sound) {
     return {send, resume, pump, reset}
 }
 
-// Convert the Blood mixer's stereo PCM once, after the first user gesture.
+// The dry stereo channels are identical. Cache a mono source per effect.
 // Audio output is optional. Device timing never feeds back into simulation.
 export function makeAudio(game) {
     let context, bus, clips, origin
@@ -87,11 +87,9 @@ export function makeAudio(game) {
                 context = new AudioContext()
                 clips = Array.from({length:8}, (_,i) => {
                     const pcm = game.clip(i)
-                    const clip = context.createBuffer(2,pcm.length/2,48000)
-                    for (let ch=0;ch<2;ch++) {
-                        const samples = clip.getChannelData(ch)
-                        for (let j=0;j<samples.length;j++) samples[j] = pcm[j*2+ch]/32768
-                    }
+                    const clip = context.createBuffer(1,pcm.length/2,48000)
+                    const samples = clip.getChannelData(0)
+                    for (let j=0;j<samples.length;j++) samples[j] = pcm[j*2]/32768
                     return clip
                 })
             }
@@ -105,7 +103,7 @@ export function makeAudio(game) {
             context = null
         }
     }
-    function play(tick,cues) {
+    function play(tick,cues,source=game) {
         if (!bus) return
         const when = origin+tick/60
         // Skip elapsed samples after a delayed frame, not the simulation.
@@ -114,7 +112,17 @@ export function makeAudio(game) {
             if (!(cues & (1<<i)) || skip >= clips[i].duration) continue
             const voice = context.createBufferSource()
             voice.buffer = clips[i]
-            voice.connect(bus)
+            const levels = source.route(i)
+            if (levels[0] === 1 && levels[1] === 1) voice.connect(bus)
+            else {
+                const stereo = context.createChannelMerger(2)
+                for (let ch=0;ch<2;ch++) {
+                    const ear = context.createGain()
+                    ear.gain.value = levels[ch]
+                    voice.connect(ear).connect(stereo,0,ch)
+                }
+                stereo.connect(bus)
+            }
             voice.start(Math.max(0,when),skip)
         }
     }

@@ -293,6 +293,7 @@ priv fn load_assets(path: str) -> postscene.Assets needs { std.sys.Fs } fails { 
 pub fn asset_command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     if args.len == 0 { fail Problem { message: "expected a WPAP command" } }
     let op = args[0]
+    if op == "import-bloodsynth" { return import_bloodsynth(args)? }
     if op == "pack" && (args.len == 1 || (args.len == 2 && args[1] == "dusk")) {
         let preset = if args.len == 1 { postscene.Assets.defaults() } else { postscene.Assets.dusk() }
         let .Some(bank) = preset else { fail Problem { message: "cannot build WPAP" } }
@@ -388,6 +389,7 @@ priv fn command(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
   post effect PACK NAME
   post set-atlas PACK SHEET.png
   post set-effect PACK NAME SOUND.wav
+  post import-bloodsynth PACK FOLDER NAME EVENT_ID [NAME EVENT_ID ...]
   post --assets PACK frame MAP BOUNDARY [INPUTS]
   post --assets PACK frame ROUTE BOUNDARY
   post --assets PACK audio MAP [INPUTS]
@@ -406,7 +408,7 @@ Reduce-jump writes a route preserving an expired press after walking off.
 It tries 1 to 4096 replays (default 4096) and keeps all inputs after expiry.
 Compare-jumps reports accepted jump sources on shared ticks as JSON.
 Audio writes a stereo WAV of all played ticks and their effect tails.
-Pack and set commands write a complete WPAP. Redirect to a new file.
+Pack, set and import commands write a complete WPAP. Redirect to a new file.
 Effect names are jump, stamp, fall, delivery and tile.
 Run without arguments to check a repair. Redirect maps, routes, recordings,
 PNG frames and WAV effects to separate new files. Use mask bits 1 for left,
