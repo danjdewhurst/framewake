@@ -31,6 +31,50 @@ interval one. Escape, closing the window, loss of
 focus or a changed drawable cancels the run. Discard redirected output
 if the command fails.
 
+### Repeated 1080p playback
+
+Run this separately from the asynchronous benchmark. Use a Linux desktop
+with a 1920 × 1080 drawable and readable `/proc/self/statm`. The argument
+sets a minimum of 1 to 28,800 seconds of active playback. Every run
+finishes at least two complete deliveries. Use `1` for a smoke test of
+about 43 seconds. For eight hours, run
+
+```sh
+./gantry-display --soak-1080p 28800 > soak.json && python3 display_report.py soak.json
+```
+
+One process keeps the player, GL context and the original reference
+views. Each delivery reloads the same demo and verifies all 1,286 ticks
+and the saved recording. Playback uses the host clock. The soak waits
+for `glFinish` after every swap to bound queued rendering, even when an
+offscreen driver reports interval one. This limits overlap between CPU
+and GPU. Use the ordinary display probe to measure asynchronous playback.
+
+Each delivery has its own 90-second watchdog and 32,768-frame limit.
+The host reuses that storage and flushes a JSON summary row after each
+delivery. Only a successful exit produces a complete report. A failure
+or interruption can leave partial output. No recording is written.
+
+The `kind: soak` report includes startup frames. Each row reports the
+following measurements.
+
+- `active_ms` runs from the first frame start through the final GPU wait.
+  The top-level elapsed time also includes reference preparation, restarts
+  and reporting between deliveries. Allow extra time for the final delivery.
+- Frame intervals include the gap when restarting. The first frame in
+  the process has no prior interval. Each row counts intervals above
+  1000/60 ms and stalls of at least 100 ms. The summary shows the worst
+  per-delivery p95 and the longest frame through the GPU wait.
+- `gpu_samples` counts accepted asynchronous timer queries. A software
+  driver can return valid samples. The renderer class flags common
+  software names and marks other devices unverified. Check the vendor,
+  renderer, context and SDL driver. No report qualifies hardware.
+- Process RSS in KiB is sampled before the first delivery and after each
+  delivery. The reported peak takes the largest of those estimates and
+  Linux `ru_maxrss`. Review the series after warmup. These values include
+  driver memory in the process and exclude dedicated GPU memory. A stable
+  sample or a short run cannot establish the absence of leaks.
+
 ## Browser
 
 Open `display.html` in a browser with WebGL 2. Set the window size before
@@ -59,7 +103,7 @@ status 3. The saved bytes must still match. This checks playback against
 the same build's reference. Use a retained observation for comparison
 across builds.
 
-Version 1 stores each frame as an array in `frames`. Times are milliseconds.
+The single-delivery version 1 report stores each frame as an array in `frames`. Times are milliseconds.
 An unavailable measurement is `null`. The `samples` field is GL's
 multisample count for the default drawing buffer. Only Linux reports
 `double_buffer`. The browser handles buffering itself.
@@ -85,7 +129,7 @@ above 1000/60 ms measures uneven host pacing against a 60 Hz budget.
 Host, swap and GPU work can overlap. Do not add these columns or compare
 different resolutions as if the workloads were identical.
 
-The probes stop after 32,768 frames or 90 seconds. A stalled browser
+Each single-delivery probe stops after 32,768 frames or 90 seconds. A stalled browser
 can handle its timeout only when it next runs JavaScript. They cannot
 measure light from a panel, actual presentation time or input latency.
 Use a synchronized external input and optical measurement on physical
