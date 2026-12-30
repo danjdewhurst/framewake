@@ -49,6 +49,12 @@ by Relay's native observer.
 | 22–23 | Remaining grace and jump buffer |
 | 24–71 | Lower and upper XYZ for each of the eight boxes in ID order |
 
+Version 1 accepts status codes 0–3, relay counts 0–2, floor IDs 0–5
+and jump codes 0–2. Departure and press are −1 or an earlier input index.
+Only the last row may have a terminal status. A trial shorter than the
+original must have one. These checks apply even after a difference.
+They cannot prove the original build produced every recorded value.
+
 The limit is 18,000 inputs per track, 520,424 project bytes and
 10,889,084 evidence bytes. An active track can run out of recorded
 input. The tool makes no claims about the missing future, graphics,

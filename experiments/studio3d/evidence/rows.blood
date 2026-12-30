@@ -48,7 +48,7 @@ struct Report { text: str, changed: bool }
 priv struct Change { boundary: u64, index: u64, before: i32, after: i32 }
 
 priv fn Report.scan(mut r: Report, label: str, past: [u8], now: [u8],
-                    start: u64, end: u64) -> Option<u64> {
+                    start: u64, end: u64, shortened: bool) -> Option<u64> {
     let at = start
     let first: Option<Change> = .None
     for t in 0u64..end+1 {
@@ -58,7 +58,15 @@ priv fn Report.scan(mut r: Report, label: str, past: [u8], now: [u8],
             // These columns identify the row and its input in the embedded
             // recipe. Validate even beyond the first reported difference.
             if (i == 0 || i == 1 || i == 8 || i == 9) && before != after { return .None }
-            if i == 2 && (before < 0 || before > 3 || (t < end && before != 0)) { return .None }
+            if i == 2 {
+                if before < 0 || before > 3 || (t < end && before != 0) { return .None }
+                if t == end && shortened && before == 0 { return .None }
+            }
+            // SOBS v1 records two relays, five solid bodies, three jump
+            // decisions and input indices preceding the current boundary.
+            if (i == 3 || i == 5) && (before < 0 || before > 2) { return .None }
+            if i == 4 && (before < 0 || before > 5) { return .None }
+            if (i == 6 || i == 7) && (before < -1 || before >= t.to_i32()) { return .None }
             if before != after && first is .None {
                 first = .Some(Change { boundary: t, index: i, before, after })
             }
@@ -95,11 +103,11 @@ fn compare(bytes: [u8]) -> Option<Report> {
     if now.len() != bytes.len() { return .None }
     let r = Report { text: "Recorded sources $source\nCurrent sources  $SOURCES\n", changed: false }
     let end = std.bytes.load_u32_le(project,(4+12)*4).to_u64()
-    let at = r.scan("Original",bytes,now,HEADER+size,end)?
+    let at = r.scan("Original",bytes,now,HEADER+size,end,false)?
     if std.bytes.load_u32_le(project,8) != 0 {
         let trial = (4+std.bytes.load_u32_le(project,4).to_u64())*4
         let other = std.bytes.load_u32_le(project,trial+12*4).to_u64()
-        at = r.scan("Trial",bytes,now,at,other)?
+        at = r.scan("Trial",bytes,now,at,other,other < end)?
     }
     if at != last { return .None }
     .Some(move r)

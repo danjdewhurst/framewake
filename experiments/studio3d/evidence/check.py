@@ -79,7 +79,20 @@ first = 80+len(content)
 # A single field differs only at spawn. Matching final rows cannot hide it.
 early = replace(saved,first+4*24,(-144001)&0xffffffff)
 assert "boundary 0 (spawn), field=body[1].bounds.lo.x" in run(tool,"compare",write("early",early),code=1)
+# A centred plate lifts the original bridge. The trial misses its
+# offset plate and falls on boundary 99, before the original ends.
+crossing = recipe([4]*100,3)
+crossing[5] = 0
+_, fallen = capture("fallen",project(crossing,recipe([4]*99,3)))
+short = fallen.read_bytes()
+last = len(short)-4-72*4
+assert unpack_from("<3i", short, last) == (99,99,1)
 for invalid in [
+    replace(short,last+4*2,0),  # Active trial with a missing suffix.
+    replace(saved,first+4*3,3), replace(saved,first+4*4,6),
+    replace(saved,first+4*6,0), replace(saved,first+4*7,0),
+    replace(saved,first+4*5,3),  # Undefined jump code at spawn.
+    replace(early,len(early)-4-72*4+4*5,3),  # Malformed after a divergence.
     b"", saved[:-1], saved+b"!", saved[:-1]+bytes([saved[-1]^1]),
     seal(saved[:-8]), seal(saved[:-4]+bytes(4)), replace(saved,4,2),
     replace(saved,8,71), replace(saved,12,0xffffffff), replace(saved,80,0),
