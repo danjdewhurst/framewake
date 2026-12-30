@@ -30,7 +30,10 @@ if [[ -z $input ]]; then
 fi
 timeout 360 "${queue[@]}" bash ../viewerpack/build.sh assets3d "$work" "$input"
 if [[ $1 == --bundle && ( -e $page || -L $page ) ]]; then
-    [[ ! -L $page && -f $page && -w $page ]] || { echo "Cannot replace $page" >&2; exit 1; }
+    [[ ! -L $page && -f $page ]] || { echo "Cannot replace $page" >&2; exit 1; }
+    # Effective write access can override 0444 in a privileged build.
+    mode=$(stat -c %a -- "$page")
+    (( 8#$mode & 0222 )) && [[ -w $page ]] || { echo "Cannot write $page" >&2; exit 1; }
     chmod --reference="$page" "$work/deck.html"
     mv -T -- "$work/deck.html" "$page"
 else

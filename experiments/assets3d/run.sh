@@ -65,7 +65,19 @@ run python3 verify.py "$out"
 )
 run python3 test_preview.py "$out"
 run "$out/preview" offline "$out"
-VIEWERPACK_DB="$D/viewerpack-db" bash viewer.sh --bundle "$out"
+(
+    export VIEWERPACK_DB="$D/viewerpack-db"
+    bash viewer.sh --bundle "$out"
+    # Use valid inputs so it is the protected output that stops publication.
+    locked=$(mktemp -d "$D/page-test.XXXXXXXX")
+    trap 'rm -rf "$locked"' EXIT
+    cp "$out/"{view.wasm,original.pack,visual.pack} "$locked/"
+    printf 'keep' > "$locked/deck.html"
+    chmod 0444 "$locked/deck.html"
+    if bash viewer.sh --bundle "$locked" 2>"$locked/reason"; then exit 1; fi
+    grep -F 'Cannot write ' "$locked/reason"
+    [[ $(cat "$locked/deck.html") == keep && $(stat -c %a "$locked/deck.html") == 444 ]]
+)
 modes=(blood convert validate replace)
 if [[ -f "$D/cgltf.h" ]]; then
     echo "e378a21c084bf1f288bb799de827bb26906efb024255f1ecf1705ea13f11c6ec  $D/cgltf.h" | sha256sum -c -
