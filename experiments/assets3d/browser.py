@@ -81,6 +81,15 @@ def local_files(page, out, lib, expected, edits):
     bad = bytearray((out/"visual.pack").read_bytes())
     bad[-4:] = b"\xff"*4
     refuses("Try edit", raw("index.pack", bytes(bad)), "Invalid FWA1")
+    # Fail presentation after Blood accepted and rendered a compatible edit.
+    page.evaluate("""() => {
+        context.putImageData = () => {
+            delete context.putImageData
+            throw Error("Presentation failed")
+        }
+    }""")
+    refuses("Try edit", out/"visual.pack", "Presentation failed")
+    page.get_by_role("heading", name="original.pack", exact=True).wait_for()
     button("Undo").press("Enter")
     check("Parcel deck", expected[1], False, False)
 
@@ -124,6 +133,16 @@ def local_files(page, out, lib, expected, edits):
         button("Undo").tap()
         check("original.pack", original_fit, True, False)
     assert page.evaluate("api.memory.buffer.byteLength") == memory
+
+    # A second accepted edit replaces the undo slot with the immediate parent.
+    pick("Try edit", out/"visual.pack")
+    check("visual.pack", visual_fit, True, True)
+    pick("Try edit", out/"original.pack")
+    check("original.pack", original_fit, True, True)
+    button("Undo").tap()
+    check("visual.pack", visual_fit, True, False)
+    pick("Open pack", out/"original.pack")
+    check("original.pack", original_fit, True, False)
 
     # Delayed success and failure both lose to newer actions. A cancelled
     # chooser is newer too. Resolve the stale read only after the action.
