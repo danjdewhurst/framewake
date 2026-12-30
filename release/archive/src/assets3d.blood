@@ -1,0 +1,27 @@
+namespace releasepack
+
+// This source-only kit contains no Blood executable or runtime files.
+// Git export attributes must not change the converter or its reference data.
+priv fn assets3d_kit(args: [std.bytes.Bytes])
+    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError, tar.Error } {
+    if args.len() != 3 { fail Problem { message: "Expected commit, epoch and destination." } }
+    let fields = words(args[0..2])?
+    let commit = fields[0]
+    let directory = "framewake-assets3d-experimental"
+    std.sys.Fs.create_dir_mode(directory, 0o755)?
+    std.sys.Fs.create_dir_mode("$directory/fixtures", 0o755)?
+    for name in ["convert.py", "test_convert.py", "fixtures/beacon.glb", "fixtures/original.glb",
+                  "fixtures/visual.glb", "fixtures/trial.glb", "fixtures/grid.png", "fixtures/SHA256SUMS", "LICENSE"] {
+        let path = if name == "LICENSE" { name.clone() } else { "experiments/assets3d/$name" }
+        let data = capture(".", "git", ["cat-file", "blob", "$commit:$path"])?
+        write_new(std.path.OsPath.from_str("$directory/$name"), data)?
+    }
+    let raw = capture(".", "git", ["cat-file", "blob", "$commit:release/assets3d.md"])?
+    let .Ok(guide) = try std.bytes.to_str(raw) else {
+        fail Problem { message: "Expected UTF-8 in release/assets3d.md." }
+    }
+    write_new(std.path.OsPath.from_str("$directory/README.md"), "$guide\nBuilt from `$commit`.\n")?
+    let bundle = "$directory.tar.gz"
+    write_new(std.path.OsPath.from_str(bundle), pack([directory.clone(), fields[1].clone()])?)?
+    publish(std.path.OsPath.from_bytes(args[2]), [bundle])?
+}

@@ -85,6 +85,8 @@ pub fn main() -> u8 fails { std.sys.IoError, tar.Error } {
             } else { "" }
             if command == "--gantry" || command == "--glb" || command == "--glb-viewer" {
                 terminal_kit(command, raw[2..])?
+            } else if command == "--assets3d" {
+                assets3d_kit(raw[2..])?
             } else if command == "--linux" && raw.len() == 3 {
                 linux_programs(is_2d(raw[2].to_str() ?? "")?)?
             } else if command == "--downloads" {
