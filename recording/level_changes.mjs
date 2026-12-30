@@ -152,6 +152,7 @@ for (const [name, game, first, end] of [["mote", 1, 40, 137], ["crossing", 2, 56
                         ["fork", first, 2, "load", "cancel", "commit"], ["fork", first, 2, "load"]])
         native(name, args, file, true)
     assert.throws(() => open(game, new Uint8Array()))
+    assert.throws(() => open(game, new Uint8Array(4 * 1024 * 1024 + 1)))
     assert.throws(() => open(game, file.subarray(0, -1)))
     assert(s.branch() && s.restart() && !s.move(1.2))
     // After reservation and one restart, repeated retirement must not
@@ -167,17 +168,19 @@ for (const [name, game, first, end] of [["mote", 1, 40, 137], ["crossing", 2, 56
     assert(reopened.seek(limit) && !reopened.branch() && !reopened.step())
     assert(bytes(reopened.save()).equals(full) && reopened.close())
     assert.equal(JSON.parse(native(name, ["seek", limit], full)).at.boundary, limit)
-    assert(s.discard() && bytes(s.save()).equals(file))
-    // A callback surviving both discard and destruction of its host must
-    // never target a new request, even when the Wasm box slot is reused.
-    assert(s.seek(first) && s.branch())
-    const orphan = s.load(first)
-    assert(orphan.complete(orphan.layout) && s.close())
+    assert(s.discard() && bytes(s.save()).equals(file) && s.close())
+    // Use the first ticket in two consecutive hosts. Both requests have
+    // identical game, tick, keys and ticket. Only the host ID differs.
+    const previous = open(game)
+    assert(previous.seek(first) && previous.branch())
+    const orphan = previous.load(first)
+    assert(orphan.complete(orphan.layout) && previous.close())
     const other = open(game)
     assert(other.seek(first) && other.branch())
     const pending = other.load(first)
     assert(!orphan.complete(orphan.art) && !orphan.cancel() && !orphan.commit())
-    assert(!s.restart() && pending.complete(pending.art) && !pending.commit())
+    assert.throws(() => previous.query())
+    assert(!previous.discard() && pending.complete(pending.art) && !pending.commit())
     assert(pending.complete(pending.layout) && pending.commit() && other.close())
     console.log(name, "native/Wasm original 0–" + end + ", fork 0–" + (trial.length-1),
         "matched. Compared", frames.length * 2 - 1, "frames.", limit-end,
