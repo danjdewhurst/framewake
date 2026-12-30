@@ -2,16 +2,6 @@ namespace releasepack
 
 const GANTRY: str = "gantry-cli-experimental-linux-x86_64"
 
-priv fn tool(program: str, args: Vec<str>) -> str
-    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
-    let cmd = std.sys.command(program)
-    cmd.args = args.clone()
-    cmd.stderr = .Inherit
-    let result = std.sys.Process.run_status(cmd)?
-    if result.status != (.Code { code: 0 }) { fail Problem { message: "Failed to run $program." } }
-    result.stdout.clone()
-}
-
 priv fn check_binary(path: str) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
     let _ = tool("strip", [path.clone()])?
     let versions = tool("readelf", ["--version-info", path.clone()])?
@@ -25,53 +15,38 @@ priv fn check_binary(path: str) needs { std.sys.Process } fails { Problem, std.s
     }
 }
 
-priv fn save(name: str, program: str, args: Vec<str>)
-    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
-    let cmd = std.sys.command("./$program")
-    cmd.args = args.clone()
-    cmd.cwd = GANTRY
-    cmd.timeout_ns = 15000000000
-    // The tools write binary recordings directly to stdout.
-    let result = std.sys.run_bytes(cmd, 8 * 1024 * 1024)?
-    if result.status != (.Code { code: 0 }) || result.truncated || result.timed_out ||
-       result.stdout.is_empty() {
-        fail Problem { message: "$program could not produce $name." }
-    }
-    write_new(std.path.OsPath.from_str("$GANTRY/$name"), result.stdout)?
-}
-
 priv fn examples() needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
-    save("fall.gtry", "yardcli", ["--record", "3"])?
-    save("held.gscn", "yardcli", ["--record-scene", "12", "3"])?
-    save("win.gtry", "yardcli", ["--retry", "fall.gtry", "4"])?
-    save("delivered.gscn", "yardcli", ["--retry", "held.gscn", "4"])?
+    save(GANTRY, "fall.gtry", "yardcli", ["--record", "3"])?
+    save(GANTRY, "held.gscn", "yardcli", ["--record-scene", "12", "3"])?
+    save(GANTRY, "win.gtry", "yardcli", ["--retry", "fall.gtry", "4"])?
+    save(GANTRY, "delivered.gscn", "yardcli", ["--retry", "held.gscn", "4"])?
     for name in ["fall.gtry", "held.gscn", "win.gtry"] {
         if std.sys.Fs.read("$GANTRY/$name")? != std.sys.Fs.read("../experiments/gantry/samples/$name")? {
             fail Problem { message: "Recording differs from the checked sample: $name" }
         }
     }
-    save("original.gscn", "deckcli", ["--record", "original.pack"])?
-    save("trial.gscn", "deckcli", ["--revise", "original.gscn", "trial.pack"])?
-    save("early.gtry", "yardcli", ["--move-jump", "fall.gtry", "36", "35"])?
-    save("held-early.gscn", "yardcli", ["--move-jump", "held.gscn", "36", "35"])?
-    save("landing.gscn", "yardcli", ["--move-jump", "trial.gscn", "0", "1"])?
-    save("catch.gscn", "yardcli", ["--edit", "fall.gtry", "32", "shift-cm", "2", "-150", "-50", "0"])?
+    save(GANTRY, "original.gscn", "deckcli", ["--record", "original.pack"])?
+    save(GANTRY, "trial.gscn", "deckcli", ["--revise", "original.gscn", "trial.pack"])?
+    save(GANTRY, "early.gtry", "yardcli", ["--move-jump", "fall.gtry", "36", "35"])?
+    save(GANTRY, "held-early.gscn", "yardcli", ["--move-jump", "held.gscn", "36", "35"])?
+    save(GANTRY, "landing.gscn", "yardcli", ["--move-jump", "trial.gscn", "0", "1"])?
+    save(GANTRY, "catch.gscn", "yardcli", ["--edit", "fall.gtry", "32", "shift-cm", "2", "-150", "-50", "0"])?
     // Walk in +X from input 32 through 49. Both variants land on deck 2.
     let forward: Vec<u8> = []
     for _ in 0..18 { forward.push(1) }
     std.sys.Fs.write("$GANTRY/forward.bin", forward)?
     forward[4] = 0x11 // Keep the jump at input 36.
     std.sys.Fs.write("$GANTRY/to-deck2.bin", forward)?
-    save("touchdown.gscn", "yardcli", ["--drive", "catch.gscn", "32", "to-deck2.bin"])?
-    save("no-jump.gscn", "yardcli", ["--drive", "catch.gscn", "32", "forward.bin"])?
-    save("edge.fjmp", "deckcli", ["--study", "59", "original.pack", "trial.pack", "--later"])?
+    save(GANTRY, "touchdown.gscn", "yardcli", ["--drive", "catch.gscn", "32", "to-deck2.bin"])?
+    save(GANTRY, "no-jump.gscn", "yardcli", ["--drive", "catch.gscn", "32", "forward.bin"])?
+    save(GANTRY, "edge.fjmp", "deckcli", ["--study", "59", "original.pack", "trial.pack", "--later"])?
     let files = std.sys.Fs.list(GANTRY)?
     files.sort_by(|a, b| a.name.cmp(b.name))
     for file in files {
         let name = file.name
         if name.ends_with(".gtry") || name.ends_with(".gscn") {
             let stem = name[0..name.len() - 5]
-            save("$stem.gobs", "yardcli", ["--observe", name.clone()])?
+            save(GANTRY, "$stem.gobs", "yardcli", ["--observe", name.clone()])?
         }
     }
 }
@@ -93,15 +68,8 @@ priv fn gantry(args: [std.bytes.Bytes])
     }
     for name in ["yardcli", "deckcli"] { check_binary("$GANTRY/$name")? }
     examples()?
-    std.sys.Fs.write("$GANTRY/LICENSE", std.sys.Fs.read("../LICENSE")?)?
-    std.sys.Fs.create_dir_mode("$GANTRY/blood", 0o755)?
-    for name in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] {
-        std.sys.Fs.write("$GANTRY/blood/$name", std.sys.Fs.read_os(notices.join_str(name))?)?
-    }
-    let source = std.sys.Fs.read("../release/gantry.md")?
-    let .Ok(guide) = try std.bytes.to_str(source) else {
-        fail Problem { message: "Expected a UTF-8 Gantry guide." }
-    }
+    copy_notices(GANTRY, notices)?
+    let guide = text_file("../release/gantry.md")?
     write_new(std.path.OsPath.from_str("$GANTRY/README.md"), "$guide\nBuilt from `$commit`.\n")?
     let bundle = "$GANTRY.tar.gz"
     let data = pack([GANTRY, epoch.clone(), "yardcli", "deckcli"])?

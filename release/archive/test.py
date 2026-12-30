@@ -1,4 +1,4 @@
-"""Check Linux archive compatibility and publication with no external tools on PATH."""
+"""Check release packing, publication and sample failures with an empty PATH."""
 
 import gzip
 import hashlib
@@ -122,7 +122,43 @@ def check_publish(root):
             raise SystemExit("Files, names or manifest order changed")
 
 
+def check_samples(root):
+    # Motion supplies a file. Wake supplies bytes on stdout. Reject partial
+    # or missing samples before the packer can proceed to the next command.
+    kit = root / "framewake-linux-x86_64"
+    kit.mkdir()
+    motion = kit / "motion"
+    wake = kit / "wake"
+    flight = kit / "fall.fwmr"
+    output = kit / "harbour.json"
+
+    def refuse(profile="2d"):
+        result = subprocess.run([root / "releasepack", "--samples", "--", "a" * 40, ".", profile],
+                                env={"PATH": ""}, cwd=root, capture_output=True, timeout=10)
+        if not result.returncode or result.stdout:
+            raise SystemExit("Expected failure during private sample staging")
+
+    motion.write_text('#!/bin/sh\nprintf jump > "$2"\n')
+    motion.chmod(0o755)
+    refuse("unknown")
+    if flight.exists():
+        raise SystemExit("Ran programs before checking the requested profile")
+    for script in ("printf short; exit 1", "exit 0"):
+        wake.write_text("#!/bin/sh\n" + script + "\n")
+        wake.chmod(0o755)
+        refuse()
+        if flight.read_bytes() != b"jump" or output.exists():
+            raise SystemExit("A missing or failed command supplied sample bytes")
+        flight.unlink()
+    wake.write_text("#!/bin/sh\nprintf harbour\n")
+    output.write_bytes(b"keep")
+    refuse()
+    if output.read_bytes() != b"keep":
+        raise SystemExit("Overwrote a sample")
+
+
 with tempfile.TemporaryDirectory() as tmp:
     root = Path(tmp).resolve()
     check(root)
     check_publish(root)
+    check_samples(root)

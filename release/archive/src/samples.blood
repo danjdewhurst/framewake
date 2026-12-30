@@ -1,0 +1,67 @@
+namespace releasepack
+
+const LINUX: str = "framewake-linux-x86_64"
+
+priv fn linux_guide(source: str, revision: str, commit: str, two_d: bool) -> str fails { Problem } {
+    let guide = source.replace("](../docs/", "](")
+    if two_d {
+        let parts = guide.split("\n## Experimental 3D\n")
+        if parts.len() != 2 || parts[1].contains("\n## ") {
+            fail Problem { message: "Expected Experimental 3D to be the final Linux guide section." }
+        }
+        guide = parts[0].clone()
+    }
+    "$guide\n[Source revision $commit](${revision}README.md)\n"
+}
+
+priv fn guides(commit: str, two_d: bool) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let revision = "https://github.com/danjdewhurst/framewake/blob/$commit/"
+    let guide = linux_guide(text_file("../release/linux.md")?, revision, commit, two_d)?
+    write_new(std.path.OsPath.from_str("$LINUX/README.md"), guide)?
+    for name in ["compare.md", "draw-tiles.md", "edits.md", "movement.md", "recordings.md",
+                 "sheets.md", "tile-archive.md", "tile-history.md", "tiles.md"] {
+        let text = text_file("../docs/$name")?.replace("](../", "]($revision")
+        write_new(std.path.OsPath.from_str("$LINUX/$name"), text)?
+    }
+    for name in ["resize-before.png", "resize-after.png", "ledges-contact.png", "ledges-phone.png", "ledges-retry.png"] {
+        write_new(std.path.OsPath.from_str("$LINUX/$name"), std.sys.Fs.read("../docs/$name")?)?
+    }
+}
+
+// Run the packaged programs in the order their samples depend on each other.
+// Motion creates its own file. The other programs write to stdout.
+priv fn linux_samples() needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let _ = capture(LINUX, "./motion", ["--record", "fall.fwmr"])?
+    if std.sys.Fs.read_regular_bounded_nofollow("$LINUX/fall.fwmr", 8 * 1024 * 1024)?.is_empty() {
+        fail Problem { message: "Missing fall recording." }
+    }
+    save(LINUX, "harbour.json", "wake", ["demo"])?
+    save(LINUX, "fall.json", "wake", ["set", "harbour.json", "grace", "0"])?
+    save(LINUX, "jump.fw.json", "wake", ["pair", "fall.json", "harbour.json", "38"])?
+    save(LINUX, "climb.json", "firefly", ["--demo"])?
+    save(LINUX, "glide.json", "firefly", ["--straight"])?
+    save(LINUX, "thorn.png", "firefly-player", ["--resume", "glide.json", "143", "--boxes", "--png"])?
+    save(LINUX, "original.fwtm", "post", ["generate", "42"])?
+    save(LINUX, "repaired.fwtm", "post", ["paint", "original.fwtm", "9", "10", "1"])?
+    save(LINUX, "demo.keys", "post", ["demo"])?
+    save(LINUX, "dusk.wpap", "framewake", ["assets", "windpost", "pack", "dusk"])?
+    save(LINUX, "original.fwpr", "post", ["route", "original.fwtm", "demo.keys"])?
+    save(LINUX, "grace.fwpr", "post", ["tune", "original.fwpr", "grace", "5"])?
+    save(LINUX, "jump.png", "post", ["frame", "repaired.fwtm", "58"])?
+    save(LINUX, "gull-haven.json", "logbook", ["demo", "0"])?
+    save(LINUX, "default.twap", "framewake", ["assets", "tidewatch", "pack"])?
+    save(LINUX, "tidewatch.png", "framewake", ["assets", "tidewatch", "atlas", "default.twap"])?
+    save(LINUX, "gull-haven.png", "logbook", ["frame", "gull-haven.json", "2", "default.twap"])?
+    save(LINUX, "paddle.wav", "framewake", ["assets", "tidewatch", "effect", "default.twap", "0"])?
+}
+
+priv fn samples(args: [std.bytes.Bytes]) needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    if args.len() != 3 { fail Problem { message: "Expected revision, notices and profile." } }
+    let .Ok(commit) = try args[0].to_str() else { fail Problem { message: "Expected a revision." } }
+    let profile = args[2].to_str() ?? ""
+    if profile != "2d" && profile != "full" { fail Problem { message: "Expected 2d or full." } }
+    linux_samples()?
+    guides(commit, profile == "2d")?
+    copy_notices(LINUX, std.path.OsPath.from_bytes(args[1]))?
+    lantern()?
+}

@@ -2,7 +2,6 @@
 
 import argparse
 from contextlib import contextmanager
-import json
 import os
 from pathlib import Path
 import platform
@@ -73,71 +72,8 @@ def build_linux(package, compiler, commit, two_d):
         check_glibc(binary)
         binary.rename(package / name)
 
-    def sample(name, *command):
-        with (package / name).open("xb") as stream:
-            run(*command, cwd=package, stdout=stream, timeout=15)
-
-    run("./motion", "--record", "fall.fwmr", cwd=package, timeout=15)
-    sample("harbour.json", "./wake", "demo")
-    sample("fall.json", "./wake", "set", "harbour.json", "grace", "0")
-    sample("jump.fw.json", "./wake", "pair", "fall.json", "harbour.json", "38")
-    sample("climb.json", "./firefly", "--demo")
-    # A neutral flight reaches the first lower thorn at boundary 144.
-    with (package / "glide.json").open("x") as stream:
-        print(json.dumps({"firefly": 1, "inputs": "." * 144}, separators=(",", ":")), file=stream)
-    sample("thorn.png", "./firefly-player", "--resume", "glide.json", "143", "--boxes", "--png")
-    sample("original.fwtm", "./post", "generate", "42")
-    sample("repaired.fwtm", "./post", "paint", "original.fwtm", "9", "10", "1")
-    sample("demo.keys", "./post", "demo")
-    sample("dusk.wpap", "./framewake", "assets", "windpost", "pack", "dusk")
-    sample("original.fwpr", "./post", "route", "original.fwtm", "demo.keys")
-    sample("grace.fwpr", "./post", "tune", "original.fwpr", "grace", "5")
-    sample("jump.png", "./post", "frame", "repaired.fwtm", "58")
-    sample("gull-haven.json", "./logbook", "demo", "0")
-    sample("default.twap", "./framewake", "assets", "tidewatch", "pack")
-    sample("tidewatch.png", "./framewake", "assets", "tidewatch", "atlas", "default.twap")
-    sample("gull-haven.png", "./logbook", "frame", "gull-haven.json", "2", "default.twap")
-    sample("paddle.wav", "./framewake", "assets", "tidewatch", "effect", "default.twap", "0")
-
-    source = f"https://github.com/danjdewhurst/framewake/blob/{commit}/"
-    guide = Path("release/linux.md").read_text().replace("](../docs/", "](")
-    if two_d:
-        guide, heading, experiments = guide.partition("\n## Experimental 3D\n")
-        if not heading or "\n## " in experiments:
-            raise SystemExit("Expected Experimental 3D to be the final Linux guide section")
-    (package / "README.md").write_text(guide + f"\n[Source revision {commit}]({source}README.md)\n")
-    for name in ("compare.md", "draw-tiles.md", "edits.md", "movement.md", "recordings.md",
-                 "sheets.md", "tile-archive.md", "tile-history.md", "tiles.md"):
-        text = (Path("docs") / name).read_text().replace("](../", f"]({source}")
-        (package / name).write_text(text)
-    for name in ("resize-before.png", "resize-after.png", "ledges-contact.png", "ledges-phone.png", "ledges-retry.png"):
-        shutil.copyfile(Path("docs") / name, package / name)
-    copy_notices(package, compiler)
-
-
-def copy_notices(package, compiler):
-    shutil.copyfile("LICENSE", package / "LICENSE")
-    (package / "blood").mkdir()
-    for name in ("LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"):
-        shutil.copyfile(compiler.parent / name, package / "blood" / name)
-
-
-def record_far_lantern(generator, path):
-    with tempfile.TemporaryDirectory() as tmp:
-        project = Path(tmp) / "pond"
-        run(generator, "new", project, "--template", "minimal")
-        game = project / "game/game.blood"
-        source = game.read_text()
-        for old, new in [("x: 280, y: 48", "x: 284, y: 48"),
-                         ("DEMO_TICKS: u64 = 124", "DEMO_TICKS: u64 = 126")]:
-            if source.count(old) != 1:
-                raise SystemExit(f"Expected one occurrence of {old} in {game}")
-            source = source.replace(old, new)
-        game.write_text(source)
-        demo = Path(tmp) / "demo"
-        run("blood", "build", "demo.main", "--release", "-o", demo, cwd=project)
-        with path.open("xb") as stream:
-            run(demo, "--record", cwd=project, stdout=stream, timeout=15)
+    run("./releasepack", "--samples", "--", commit, compiler.parent, "2d" if two_d else "full",
+        cwd=package.parent)
 
 
 def archive(package, path, epoch, executables=PROGRAMS):
@@ -231,9 +167,7 @@ def main():
         evidence = "firefly-assist.json"
         with (target / evidence).open("xb") as stream:
             run("bash", "release/assist/build.sh", stdout=stream)
-        recording = "far-lantern.mote"
-        record_far_lantern(package / "framewake", target / recording)
-        publish(dest, target, (*PAGES, bundle, evidence, recording))
+        publish(dest, target, (*PAGES, bundle, evidence, "far-lantern.mote"))
 
 
 if __name__ == "__main__":

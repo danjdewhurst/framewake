@@ -1,0 +1,32 @@
+namespace releasepack
+
+priv fn edit_lantern(path: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let source = text_file(path)?
+    // Check both edits before changing the generated game.
+    for marker in ["x: 280, y: 48", "DEMO_TICKS: u64 = 124"] {
+        if source.split(marker).len() != 2 {
+            fail Problem { message: "Expected one occurrence of $marker in $path." }
+        }
+    }
+    let edited = source.replace("x: 280, y: 48", "x: 284, y: 48")
+        .replace("DEMO_TICKS: u64 = 124", "DEMO_TICKS: u64 = 126")
+    std.sys.Fs.write(path, std.bytes.of_str(edited))?
+}
+
+priv fn lantern() needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    std.sys.Fs.create_dir_mode("lantern", 0o700)?
+    let _ = tool("./$LINUX/framewake", ["new", "lantern/pond", "--template", "minimal"])?
+    edit_lantern("lantern/pond/game/game.blood")?
+
+    let build = std.sys.command("blood")
+    build.cwd = "lantern/pond"
+    build.args = ["build", "demo.main", "--release", "-o", "../demo"]
+    build.stderr = .Inherit
+    if std.sys.Process.run_status(build)?.status != (.Code { code: 0 }) {
+        fail Problem { message: "Could not build the far lantern demo." }
+    }
+
+    let data = capture("lantern/pond", "../demo", ["--record"])?
+    if data.is_empty() { fail Problem { message: "Missing Far Lantern recording." } }
+    write_new(std.path.OsPath.from_str("far-lantern.mote"), data)?
+}
