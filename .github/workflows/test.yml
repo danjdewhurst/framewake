@@ -81,11 +81,7 @@ jobs:
           BLOOD_THREADS: "4"
           BLOOD_NO_VERDICT_CACHE: "1"
           BLOOD_OFFLINE: "1"
-        run: |
-          bash release/assist/build.sh --check
-          bash release/assist/build.sh > "$RUNNER_TEMP/assist.json"
-          python3 -IB starter/retry.py --save "$RUNNER_TEMP/reference.json" starter/assist.blood.example
-          cmp "$RUNNER_TEMP/reference.json" "$RUNNER_TEMP/assist.json"
+        run: bash release/assist/test.sh
       # Main always builds cold. Only a successful main run can seed PRs.
       - name: Save Blood objects for pull requests
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

@@ -5,8 +5,12 @@ set -euo pipefail
 unset CDPATH
 source "$(dirname -- "$0")/../paths.sh"
 framewake_anchor_paths
-cd "$(dirname "$0")/../.."
-[[ $(blood --version) == 'blood 0.0.25 '* ]]
+cd -P -- "$(dirname -- "$0")/../.."
+version=$(blood --version) || { echo "cannot read Blood version" >&2; exit 2; }
+[[ $version == 'blood 0.0.25 '* || $version == 'blood 0.0.25' ]] || {
+    echo "use Blood 0.0.25" >&2
+    exit 2
+}
 export BLOOD_OFFLINE=1
 scratch=$(mktemp -d "${TMPDIR:-/tmp}/firefly-assist.XXXXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
