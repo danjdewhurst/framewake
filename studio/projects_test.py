@@ -196,6 +196,16 @@ def keyboard(page):
     expect(find("#deskGames")).to_have_value("file2")
     expect(at).to_have_value("0")
     assert recording(page, "DownloadOriginal") == trial
+    for slot in range(3, 9):
+        upload(page, file)
+        expect(find("#deskGames")).to_have_value(f"file{slot}")
+    upload(page, original)
+    expect(find("#deskNotice")).to_contain_text("Eight files are open")
+    expect(find("#deskGames")).to_have_value("file8")
+    assert recording(page, "Save") == file
+    find("#deskGames").select_option("file1")
+    expect(find("#deskSave")).to_be_disabled()
+    expect(find("#deskPending")).to_contain_text("Staged")
 
 
 def harbour(page):
@@ -394,8 +404,19 @@ def main():
                 if touch:
                     touch_controls(page)
                 else:
+                    # Leave a dirty edit behind the modal. Shortcuts in either
+                    # game must not save or undo the existing editor project.
+                    grace = page.locator("#rule-grace")
+                    grace.fill("4")
+                    grace.press("Enter")
+                    expect(page.locator("#unsaved")).to_be_visible()
                     keyboard(page)
                     harbour(page)
+                    expect(grace).to_have_value("4")
+                    expect(page.locator("#unsaved")).to_be_visible()
+                    page.locator("#undo").click()
+                    expect(grace).to_have_value("3")
+                    expect(page.locator("#unsaved")).to_be_hidden()
                 assert not errors, errors
                 print(width, height, "touch" if touch else "keyboard", "passed", flush=True)
             finally:
