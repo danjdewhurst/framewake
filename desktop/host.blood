@@ -28,49 +28,96 @@ layer Host.SDL2: Host needs { SDL, std.sys.Stdio } {
         slot.open(title, width, height)
     }
     fn close() { shutdown(slot) }
-    fn now() -> u64 {
-        let .Some(s) = slot.controls.get() else { return 0 }
-        SDL.ticks(s.ticks)
+    fn now() -> u64 { slot.now() }
+    fn delay(ms: u32) { slot.delay(ms) }
+    fn title(text: std.ffi.CStr) { slot.title(text) }
+    fn present(pixels: [u32]) -> i32 { slot.present(pixels) }
+    fn poll() -> i32 { slot.poll(false) }
+    fn poll_game() -> i32 { slot.poll(true) }
+    fn key(scan: i32) -> i32 { slot.key(scan) }
+    fn pause(paused: i32) { slot.pause(paused) }
+    fn clear() { slot.clear() }
+    fn queued() -> u32 { slot.queued() }
+    fn queue(samples: [i16]) -> i32 { slot.queue(samples) }
+}
+
+// The separate provider keeps device queries out of ordinary players.
+// Both services use the exact session opened by Host, even without focus.
+pub service Observation {
+    fn device() -> Option<Device>;
+}
+
+pub bundle Measured = { SDL, Probe, Host.Measured }
+
+priv layer Host.Measured: Host, Observation needs { SDL, Probe, std.sys.Stdio } {
+    let slot: Session = Session {}
+    defer shutdown(slot)
+
+    fn open(title: std.ffi.CStr, width: i32, height: i32) -> i32 {
+        slot.open(title, width, height)
     }
-    fn delay(ms: u32) {
-        if slot.controls.get() is .Some(s) { SDL.delay(s.delay, ms) }
-    }
-    fn title(text: std.ffi.CStr) {
-        if slot.controls.get() is .Some(s) { SDL.title(s.title, s.window, text) }
-    }
-    fn present(pixels: [u32]) -> i32 {
-        let .Some(s) = slot.stream.get() else { return -1 }
-        if !s.draw(pixels) { return -1 }
-        SDL.present(s.present, s.renderer)
-        0
-    }
-    fn poll() -> i32 {
-        let .Some(s) = slot.controls.get() else { return 0 }
-        s.poll(false)
-    }
-    fn poll_game() -> i32 {
-        let .Some(s) = slot.controls.get() else { return 0 }
-        s.poll(true)
-    }
-    fn key(scan: i32) -> i32 {
-        let .Some(s) = slot.controls.get() else { return -1 }
-        s.key(scan)
-    }
-    fn pause(paused: i32) {
-        let .Some(s) = slot.audio.get() else { return }
-        SDL.pause(s.pause, s.device, paused)
-    }
-    fn clear() {
-        let .Some(s) = slot.audio.get() else { return }
-        SDL.device(s.clear_audio, s.device)
-    }
-    fn queued() -> u32 {
-        let .Some(s) = slot.audio.get() else { return 0 }
-        SDL.queued(s.queued, s.device)
-    }
-    fn queue(samples: [i16]) -> i32 {
-        let .Some(s) = slot.audio.get() else { return -1 }
-        if samples.len() != 1600 { return -1 }
-        SDL.queue(s.queue, s.device, samples, 3200)
-    }
+    fn close() { shutdown(slot) }
+    fn now() -> u64 { slot.now() }
+    fn delay(ms: u32) { slot.delay(ms) }
+    fn title(text: std.ffi.CStr) { slot.title(text) }
+    fn present(pixels: [u32]) -> i32 { slot.present(pixels) }
+    fn poll() -> i32 { slot.poll(false) }
+    fn poll_game() -> i32 { slot.poll(true) }
+    fn key(scan: i32) -> i32 { slot.key(scan) }
+    fn pause(paused: i32) { slot.pause(paused) }
+    fn clear() { slot.clear() }
+    fn queued() -> u32 { slot.queued() }
+    fn queue(samples: [i16]) -> i32 { slot.queue(samples) }
+    fn device() -> Option<Device> { snapshot(slot) }
+}
+
+priv fn Session.now(slot: Session) -> u64 needs { SDL } {
+    let .Some(s) = slot.controls.get() else { return 0 }
+    SDL.ticks(s.ticks)
+}
+
+priv fn Session.delay(slot: Session, ms: u32) needs { SDL } {
+    if slot.controls.get() is .Some(s) { SDL.delay(s.delay, ms) }
+}
+
+priv fn Session.title(slot: Session, text: std.ffi.CStr) needs { SDL } {
+    if slot.controls.get() is .Some(s) { SDL.title(s.title, s.window, text) }
+}
+
+priv fn Session.present(slot: Session, pixels: [u32]) -> i32 needs { SDL, std.sys.Stdio } {
+    let .Some(s) = slot.stream.get() else { return -1 }
+    if !s.draw(pixels) { return -1 }
+    SDL.present(s.present, s.renderer)
+    0
+}
+
+priv fn Session.poll(slot: Session, plain: bool) -> i32 needs { SDL } {
+    let .Some(s) = slot.controls.get() else { return 0 }
+    s.poll(plain)
+}
+
+priv fn Session.key(slot: Session, scan: i32) -> i32 needs { SDL } {
+    let .Some(s) = slot.controls.get() else { return -1 }
+    s.key(scan)
+}
+
+priv fn Session.pause(slot: Session, paused: i32) needs { SDL } {
+    let .Some(s) = slot.audio.get() else { return }
+    SDL.pause(s.pause, s.device, paused)
+}
+
+priv fn Session.clear(slot: Session) needs { SDL } {
+    let .Some(s) = slot.audio.get() else { return }
+    SDL.device(s.clear_audio, s.device)
+}
+
+priv fn Session.queued(slot: Session) -> u32 needs { SDL } {
+    let .Some(s) = slot.audio.get() else { return 0 }
+    SDL.queued(s.queued, s.device)
+}
+
+priv fn Session.queue(slot: Session, samples: [i16]) -> i32 needs { SDL } {
+    let .Some(s) = slot.audio.get() else { return -1 }
+    if samples.len() != 1600 { return -1 }
+    SDL.queue(s.queue, s.device, samples, 3200)
 }

@@ -103,8 +103,9 @@ one build. Keep its log with the source revision and archive digests.
 - **G1, partial.** The [API inventory](../release/README.md#inspect-the-2d-public-api)
   checks all 290 public declarations, 34 implementations and five package
   manifests from 0.38.0. The [additions](../release/compat/additions.txt)
-  cover `Clock.advance_hz`, `Replay.can_record`, `Track.pump_counted` and the
-  [jump press query](movement.md#follow-a-jump-press).
+  cover `Clock.advance_hz`, `Replay.can_record`, `Track.pump_counted`, the
+  [jump press query](movement.md#follow-a-jump-press) and
+  [desktop device observations](../desktop/README.md#inspect-the-active-device).
   The external consumer checks the five public
   constant values. The [command comparison](../release/README.md#compare-the-2d-command-line)
   checks 69 requests per generator, including generated entry points,

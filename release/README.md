@@ -252,7 +252,10 @@ The [upgrade test](#test-a-2d-file-upgrade) checks the same inventory
 against the published 0.38.0 packages. It expects all 290 declarations
 and 34 implementations, plus the [reviewed additions](compat/additions.txt).
 The additions include the three jump types, their equality implementations
-and the generated JSON implementation for the private report.
+and the generated JSON implementation for the private report. The optional
+[desktop observation service](../desktop/README.md#inspect-the-active-device)
+adds the `Measured` bundle, `Observation`, `Device` and its equality and
+JSON implementations. The existing `Live` bundle still provides `Host`.
 
 | New method | Effect on existing games |
 | --- | --- |

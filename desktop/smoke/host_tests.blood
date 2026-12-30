@@ -57,7 +57,7 @@ priv fn check_pixels(lib: u64, stream: Stream, pixels: [u32], scale: i32)
     SDL.present(stream.present, renderer)
 }
 
-priv fn resize(lib: u64, w: i32, h: i32, audio: i32) needs { SDL, Inspect, std.sys.Stdio } {
+priv fn resize(lib: u64, w: i32, h: i32, audio: i32) needs { SDL, Inspect, std.sys.Stdio, Probe } {
     let slot = Session {}
     defer shutdown(slot)
     assert slot.open(c"Smoke", w, h) == audio
@@ -91,6 +91,9 @@ priv fn resize(lib: u64, w: i32, h: i32, audio: i32) needs { SDL, Inspect, std.s
         }
         assert redraw
         check_pixels(lib, stream, pixels, scale)
+        let .Some(d) = snapshot(slot) else { assert false; return }
+        assert d.window_width == .Some(w*scale+24) && d.window_height == .Some(h*scale+12)
+        assert d.output_width == d.window_width && d.output_height == d.window_height
     }
 }
 
@@ -136,7 +139,7 @@ priv fn closed() needs { Host } {
     assert Host.key(44) == -1 && Host.present([]) == -1 && Host.queue([]) == -1
 }
 
-priv fn exercise(lib: u64, w: i32, h: i32, audio: i32) needs { SDL, Inspect, std.sys.Stdio, Host } {
+priv fn exercise(lib: u64, w: i32, h: i32, audio: i32) needs { SDL, Inspect, std.sys.Stdio, Host, Probe } {
     assert Host.open(c"Window", w, h) == audio
     assert Host.open(c"Duplicate", w, h) == -1
     let n = (w*h).to_u64()
@@ -174,10 +177,14 @@ priv fn exercise(lib: u64, w: i32, h: i32, audio: i32) needs { SDL, Inspect, std
 @tag("sdl2")
 @timeout(ms: 30000)
 test "SDL2 lifetimes, events, software scaling and buffered audio" {
+    assert std.mem.size_of<SdlVersion>() == 3
+    assert std.mem.size_of<RendererInfo>() == 88 && std.mem.align_of<RendererInfo>() == 8
+    assert std.mem.size_of<DisplayMode>() == 24 && std.mem.align_of<DisplayMode>() == 8
+    assert positive(0) is .None && positive(-1) is .None && positive(60) == .Some(60)
     assert std.mem.size_of<Event>() == 56 && std.mem.align_of<Event>() == 8
     assert std.mem.size_of<AudioSpec>() == 32 && std.mem.align_of<AudioSpec>() == 8
     provide { std.Unsafe } {
-        provide { std.sys.SystemStdio, SDL, Inspect } {
+        provide { std.sys.SystemStdio, SDL, Inspect, Probe } {
             let lib = SDL.load(c"libSDL2-2.0.so.0", 2)
             assert lib != 0
             defer { let _ = SDL.unload(lib) }
@@ -202,6 +209,29 @@ test "SDL2 lifetimes, events, software scaling and buffered audio" {
                     assert Host.open(c"Nested", 64, 64) == -1
                 }
                 assert Host.key(1) == 1
+            }
+            assert SDL.was_init(symbol(lib, c"SDL_WasInit"), 0) == 0
+            provide { Measured } {
+                assert Observation.device() is .None
+                assert Host.open(c"Bad size", 0, 1) == -1 && Observation.device() is .None
+                exercise(lib, 384, 216, 1)
+                assert Observation.device() is .None
+                assert Host.open(c"First", 384, 216) == 1
+                let .Some(first) = Observation.device() else { assert false; return }
+                assert first.window_width == .Some(768) && first.window_height == .Some(432)
+                assert first.output_width == .Some(768) && first.output_height == .Some(432)
+                assert first.display_index == .Some(0)
+                assert first.display_width is .Some && first.display_height is .Some
+                assert first.sdl_version is .Some && first.renderer == .Some("software")
+                assert Observation.device() == .Some(first.clone())
+                Host.close()
+                assert Observation.device() is .None
+                assert Inspect.set(set, c"SDL_AUDIODRIVER", c"missing", 1) == 0
+                assert Host.open(c"Silent", 456, 264) == 0
+                let .Some(silent) = Observation.device() else { assert false; return }
+                assert silent.window_width == .Some(912) && silent.audio_driver is .None
+                assert first.video_driver == .Some("dummy") && first.audio_driver == .Some("dummy")
+                Host.close()
             }
             assert SDL.was_init(symbol(lib, c"SDL_WasInit"), 0) == 0
         }

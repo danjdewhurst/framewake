@@ -34,6 +34,31 @@ Use one window on the main thread. Make every call on that thread. The host owns
 - Use `poll_game()` for a game that should ignore shortcuts. It skips presses with Ctrl, Alt or a GUI key held. Shift is allowed. Releases still arrive so a modifier change cannot leave an action stuck. Both polling calls drain the same queue.
 - Audio starts paused. Use `pause(0)` to play and `pause(1)` to suspend. `queue(samples)` accepts exactly 1,600 interleaved i16 samples (800 left/right frames at 48 kHz). It returns 0 on success or -1 on error, including absent audio. `queued()` counts bytes. `clear()` discards pending sound. The caller limits queue depth. Device hot swapping is unsupported.
 
+## Inspect the active device
+
+To record a benchmark environment, provide `desktop.Measured` in place
+of `desktop.Live`. It provides the same `desktop.Host` operations and
+`desktop.Observation.device()`. The observation reads the window and
+renderer owned by that host. It needs no window ID or keyboard focus.
+
+```blood
+// Call after a successful Host.open, outside the measured interval.
+if desktop.Observation.device() is .Some(info) {
+    std.sys.Stdio.eprintln(std.json.encode(info))
+}
+```
+
+The result is `.None` before opening, after a failed initial open and
+after closing. An open session returns an owned `desktop.Device`.
+Its strings remain valid after closing. Missing queries, invalid sizes and
+a zero refresh rate give `.None` for the affected fields (`null` in JSON).
+Window size, renderer output pixels and display mode can differ.
+The driver names come from SDL. A dummy display may report 60 Hz.
+
+Reading device details looks up optional SDL symbols and copies names.
+Keep this work outside the frame loop. Treat a snapshot as a record of
+that instant. It cannot establish physical display or audio delivery.
+
 ## Tick-based playback
 
 Crossing, Firefly and Windpost use `desktop.Track` with [sound.Cues](../docs/cues.md).

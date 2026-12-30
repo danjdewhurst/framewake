@@ -1,3 +1,35 @@
+[struct] desktop.Device
+pub struct Device
+namespace desktop;
+@derive(Eq, std.Json)
+pub struct Device {
+    pub sdl_version: Option<str> = .None
+    pub video_driver: Option<str> = .None
+    pub audio_driver: Option<str> = .None
+    pub renderer: Option<str> = .None
+    pub window_width: Option<i32> = .None
+    pub window_height: Option<i32> = .None
+    pub output_width: Option<i32> = .None
+    pub output_height: Option<i32> = .None
+    pub display_index: Option<i32> = .None
+    pub display_width: Option<i32> = .None
+    pub display_height: Option<i32> = .None
+    pub refresh_hz: Option<i32> = .None
+}
+[impl] desktop.Eq_for_Device
+impl Eq for desktop.Device
+[impl] desktop.Json_for_Device
+impl std.Json for desktop.Device
+[bundle] desktop.Measured
+pub bundle Measured
+namespace desktop;
+pub bundle Measured = { SDL, Probe, Host.Measured }
+[service] desktop.Observation
+pub service Observation
+namespace desktop;
+pub service Observation {
+    fn device() -> Option<Device>;
+}
 [fn] desktop.Track.pump_counted
 pub fn Track.pump_counted(mut t: Track, stopped: bool, mut overflows: u64) -> bool needs { Host }
 [fn] framewake.Clock.advance_hz
