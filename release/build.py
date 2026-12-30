@@ -2,7 +2,6 @@
 
 import argparse
 from contextlib import contextmanager
-import gzip
 import hashlib
 import json
 import os
@@ -11,7 +10,6 @@ import platform
 import re
 import shutil
 import subprocess
-import tarfile
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,16 +142,8 @@ def record_far_lantern(generator, path):
 
 
 def archive(package, path, epoch, executables=PROGRAMS):
-    def normalize(member):
-        member.uid = member.gid = 0
-        member.uname = member.gname = "root"
-        member.mode = 0o755 if member.isdir() or Path(member.name).name in executables else 0o644
-        member.mtime = epoch
-        return member
-
-    with path.open("xb") as raw, gzip.GzipFile("", "wb", fileobj=raw, mtime=epoch) as compressed:
-        with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
-            tar.add(package, arcname=package.name, filter=normalize)
+    with path.open("xb") as stream:
+        run("./releasepack", package.name, str(epoch), *executables, cwd=package.parent, stdout=stream)
 
 
 @contextmanager
@@ -195,13 +185,18 @@ def release_tree(description, extra_tools, *, allow_2d=False):
 
     with tempfile.TemporaryDirectory() as tmp:
         os.chdir(tmp)
-        # A new source path would otherwise leave a new workspace cache on every run.
-        os.environ["XDG_CACHE_HOME"] = str(Path.cwd() / ".cache")
         profile = ["--2d"] if two_d else []
         run("bash", ROOT / "release/source.sh", *profile, commit, "source")
         os.chdir("source")
         target = Path("target")
         target.mkdir()
+        # Use the provisioned package cache, with a disposable compiler store.
+        # Build from this commit and fail before starting any game builds.
+        run("blood", "build", "releasepack.main", "--release", "--frozen",
+            "--db", target.absolute() / "pack-db", "-o", target.absolute() / "releasepack",
+            cwd="release/archive")
+        # A new source path would otherwise leave a new workspace cache on every run.
+        os.environ["XDG_CACHE_HOME"] = str(Path.cwd().parent / ".cache")
         try:
             yield dest, compiler, commit, int(timestamp), target, two_d
         finally:

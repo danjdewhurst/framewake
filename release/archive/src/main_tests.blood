@@ -1,0 +1,65 @@
+namespace releasepack
+
+test "sorted files and directories keep release metadata in the gzip and tar headers" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("kit/empty")?
+        std.sys.Fs.write("kit/tool", b"run")?
+        std.sys.Fs.write("kit/LICENSE", b"")?
+        let packed = pack(["kit", "16909060", "tool"])?
+        assert packed == pack(["kit", "16909060", "tool"])?
+        assert packed[4] == 4 && packed[5] == 3 && packed[6] == 2 && packed[7] == 1
+        assert packed[9] == 255
+        let bytes = std.compress.gzip.decompress(packed, 10240)?
+        assert bytes.len() == 10240
+        // Inspect the literal directory names before the reader normalises them.
+        let reader = tar.Reader.with_options(tar.Options.raw())
+        reader.push(bytes)
+        reader.finish()
+        let names: Vec<str> = []
+        let modes: Vec<u32> = []
+        loop {
+            match reader.next()? {
+                .Entry { header } => {
+                    assert header.mtime == 16909060
+                    assert header.uid == 0 && header.gid == 0
+                    assert header.uname == "root" && header.gname == "root"
+                    names.push(header.path.clone())
+                    modes.push(header.mode)
+                },
+                .End => break,
+                .NeedMore => { assert false; break },
+                _ => {},
+            }
+        }
+        assert names == ["kit/", "kit/LICENSE", "kit/empty/", "kit/tool"]
+        assert modes == [0o755, 0o644, 0o755, 0o755]
+    }
+}
+
+priv fn refused(args: Vec<str>) -> bool needs { std.sys.Fs } fails { std.sys.IoError, tar.Error } {
+    try { let _ = pack(args)? } catch {
+        Problem { .. } => { return true },
+        _ => ?,
+    }
+    false
+}
+
+test "invalid roots, timestamps, tool names and links fail before output" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("kit")?
+        assert refused([])?
+        for name in ["", ".", "..", "kit/file", "/kit"] {
+            assert refused([name.clone(), "0"])?
+            assert refused(["kit", "0", name.clone()])?
+        }
+        for stamp in ["", "-1", "4294967296", "2.5"] {
+            assert refused(["kit", stamp.clone()])?
+        }
+        let max = pack(["kit", "4294967295"])?
+        assert max[4] == 255 && max[7] == 255
+        std.sys.Fs.symlink("kit", "alias")?
+        assert refused(["alias", "0"])?
+        std.sys.Fs.symlink("missing", "kit/link")?
+        assert refused(["kit", "0"])?
+    }
+}

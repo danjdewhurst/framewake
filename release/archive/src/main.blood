@@ -1,0 +1,79 @@
+namespace releasepack
+
+priv struct Problem { message: str }
+
+priv fn component(name: str) -> bool {
+    !name.is_empty() && name != "." && name != ".." && !name.contains("/") && !name.contains("\\")
+}
+
+// The input is a private staging tree. Never follow links or skip a name the
+// archive cannot represent. Traversal order must not depend on the filesystem.
+priv fn add_directory(mut writer: tar.Writer, mut raw: Vec<u8>, path: str, epoch: i64, tools: Vec<str>)
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError, tar.Error } {
+    let dir = tar.Header.dir("$path/")
+    dir.mtime = epoch
+    dir.uname = "root"
+    dir.gname = "root"
+    writer.write_entry(dir, [], mut raw)?
+    let children = std.sys.Fs.list_lossless(path)?
+    if !children.invalid.is_empty() { fail Problem { message: "Non-UTF-8 name under $path." } }
+    children.entries.sort_by(|a, b| a.name.cmp(b.name))
+    for entry in children.entries {
+        let child = "$path/${entry.name}"
+        if !component(entry.name) { fail Problem { message: "Invalid entry in $path." } }
+        if entry.kind == .Dir {
+            add_directory(mut writer, mut raw, child, epoch, tools)?
+            continue
+        }
+        if entry.kind != .File { fail Problem { message: "Expected a regular file at $child." } }
+        let data = std.sys.Fs.read(child)?
+        let file = tar.Header.file(child, data.len())
+        file.mtime = epoch
+        file.uname = "root"
+        file.gname = "root"
+        if tools.contains(entry.name) { file.mode = 0o755 }
+        writer.write_entry(file, data, mut raw)?
+    }
+}
+
+priv fn pack(args: Vec<str>) -> Vec<u8>
+    needs { std.sys.Fs } fails { Problem, std.sys.IoError, tar.Error } {
+    if args.len() < 2 || !component(args[0]) {
+        fail Problem { message: "usage: releasepack DIRECTORY EPOCH [EXECUTABLE ...]" }
+    }
+    let parsed: Option<u64> = try std.num.parse_u64(args[1])
+    let .Some(seconds) = parsed else { fail Problem { message: "Expected a gzip timestamp." } }
+    if seconds > std.u32.MAX.to_u64() { fail Problem { message: "Timestamp exceeds the gzip limit." } }
+    let path = args[0]
+    if std.sys.Fs.lstat(path)?.kind != .Dir { fail Problem { message: "Expected a package directory." } }
+    let tools: Vec<str> = []
+    for i in 2..args.len() {
+        if !component(args[i]) { fail Problem { message: "Expected an executable name." } }
+        tools.push(args[i].clone())
+    }
+    let raw: Vec<u8> = []
+    let writer = tar.Writer.for_format(.Ustar, tar.Options.standard())
+    add_directory(mut writer, mut raw, path, seconds.to_i64(), tools)?
+    writer.finish(mut raw)?
+    // Keep the 20-block records used by the existing release archives.
+    while raw.len() % 10240 != 0 { raw.push(0) }
+    let packed = std.compress.gzip.compress_level(raw, 9)
+    // gzip MTIME is little endian. The release format carries the commit
+    // time and a portable OS marker, independent of the build host.
+    for i in 0..4 { packed[4 + i] = ((seconds >> (8 * i)) & 255).to_u8() }
+    packed[9] = 255
+    move packed
+}
+
+pub fn main() -> u8 fails { std.sys.IoError, tar.Error } {
+    provide { std.sys.Host } {
+        try { std.sys.Stdio.write_out(pack(std.os.args())?)? } catch {
+            Problem { message } => {
+                std.sys.Stdio.eprintln(message)
+                return 1
+            },
+            _ => ?,
+        }
+        0
+    }
+}

@@ -7,6 +7,15 @@ Install the following tools in advance.
 - Blood 0.0.25 with its standard library and notices beside the compiler
 - Clang, LLVM LLD including `wasm-ld`, and Node.js on PATH
 
+Before going offline, provision the locked official Blood `tar` package
+for the [Linux archive writer](archive/package.lock). Run this once per
+Blood cache for 2D, full and Gantry builds. The engine workspace, shipped
+games and Python-only converter kit do not need this package.
+
+```sh
+(cd release/archive && blood pkg fetch)
+```
+
 Use a new output directory under an existing parent. Set `TMPDIR` to a
 filesystem that allows executables and hard links. Both the builder and
 verifier publish a temporary trial with a hard link to protect existing
@@ -58,6 +67,29 @@ The builder saves the Firefly comparison with
 It records the same neutral inputs on both sides. The assist starts at tick
 137 and avoids the loss at boundary 144.
 
+## Check the Linux archive writer
+
+After provisioning, run these checks offline.
+
+```sh
+(
+    cd release/archive
+    export BLOOD_OFFLINE=1
+    blood check --frozen
+    blood lint --frozen
+    blood test --engine native --frozen
+    python3 -IB test.py
+)
+```
+
+The [writer](archive/src/main.blood) reads a private staging directory,
+sorts each directory and writes a USTAR archive with the commit timestamp
+and fixed file modes. It keeps the archive in memory. Blood compresses
+it with gzip. The executable needs no Python or external tools.
+The independent test runs it with an empty search path and checks the
+uncompressed bytes against Python’s release format. Compression can change
+the download digest. Verify the published `SHA256SUMS` for each release.
+
 ## When you need Python
 
 You can play the released HTML, run the Linux games and create a
@@ -68,9 +100,9 @@ font and notices. Node.js 24 runs its optional replay and control checks.
 
 | Workflow | Python use |
 | --- | --- |
-| Stable 2D and full download sets | `release/build.py` prepares the source tree, runs the builds, generates examples and packages the archives. Both sets use `starter/retry.py` for the Firefly comparison. |
+| Stable 2D and full download sets | `release/build.py` prepares the source tree, runs the builds, generates examples and publishes the downloads. Blood writes the Linux archive. Both sets use `starter/retry.py` for the Firefly comparison. |
 | Project generation | `scaffoldbuild.main` builds the generator in Blood. `scaffold/build.py` is a compatibility launcher. Some templates include Python tests. Firefly uses Python to compare two builds of its rules. |
-| Experimental viewers | Deck, Jump and Skyhook viewers use `experiments/gantryart/pack_viewer.py`. Gantry, Instances and Render3D have separate Python packers. `release/gantry.py` packages the Gantry tools. |
+| Experimental viewers | Deck, Jump and Skyhook viewers use `experiments/gantryart/pack_viewer.py`. Gantry, Instances and Render3D have separate Python packers. `release/gantry.py` builds the Gantry examples and calls the Blood archive writer. |
 | Asset conversion | The full CLI runs `framewake assets glb` in Blood. The standalone converter kit uses Python. The asset preview and bundle host uses Python. Regenerating the Blender fixtures uses Blender’s Python interface. |
 | Physics comparison | The optional Rapier reference build uses Python to check and extract its pinned source archive. |
 | Verification and measurement | The release verifier, browser tests, frame inspection and independent reference checks use Python. These tools stay outside the game loop. |
@@ -94,10 +126,11 @@ This command checks and lints a fresh 2D source archive offline. It compares
 the compiler's package map with the tracked package manifests. Then it lists
 the tests and requires every case to run in development, release and guarded
 release with no cached verdicts. A missing package, a skipped test or a
-changed test selection fails the check. The site, reload example and
-compatibility fixtures use separate workspaces. Run their checks separately.
+changed test selection fails the check. The site, reload example, Linux archive
+writer and compatibility fixtures use separate workspaces. Run their checks separately.
 
-Build and verify the downloads from the same commit.
+[Provision the archive writer](#build-the-offline-downloads) before going
+offline. Build and verify the downloads from the same commit.
 
 ```sh
 python3 release/build.py --2d target/downloads-2d
@@ -607,7 +640,8 @@ study preserves the deck comparison and the delayed jump at boundary
 checked GLB files with the offline importer and verifies their digests.
 Use a clean checkout on Linux x86-64 with Python 3.11+, Git, tar, Bash,
 GNU coreutils, Blood 0.0.25 and its notices, Clang with its native
-linker, `readelf` and `strip`. The terminal build skips Node.js,
+linker, `readelf` and `strip`. [Provision the archive writer](#build-the-offline-downloads)
+before going offline. The terminal build skips Node.js,
 `wasm-ld`, SDL and OpenGL.
 
 ```sh
