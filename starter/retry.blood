@@ -174,11 +174,18 @@ priv fn record(base: Tools, fork: str, flight: str) -> str
     move evidence
 }
 
-priv fn prepare(base: Tools, trial: Trial) -> str
+// Take the supplied flight before compiling. A later edit must not change
+// the input to this comparison or to a single saved trial.
+priv fn supplied_flight(trial: Trial) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Problem } {
+    if trial.flight.is_empty() { return .None }
+    .Some(read(trial.flight, LIMIT)?)
+}
+
+priv fn prepare(base: Tools, supplied: Option<Vec<u8>>) -> str
     needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     let binary = "${base.cwd}/retry"
     let flight = "${base.cwd}/flight.json"
-    if !trial.flight.is_empty() { std.sys.Fs.write_atomic(flight, read(trial.flight, LIMIT)?)? }
+    if supplied is .Some(bytes) { std.sys.Fs.write_atomic(flight, bytes)? }
     else {
         let straight = run(base, binary, ["--straight"], LIMIT)?
         let inputs = std.json.Cursor.new(straight).field("inputs") ?? fail Problem { message: "invalid straight flight" }
@@ -207,8 +214,9 @@ priv fn save(trial: Trial)
         if (try tmp.close()) is .Err(_) { std.sys.Stdio.eprintln("Warning: could not remove $stage") }
     }
     let cwd = std.path.resolve(".")?
+    let supplied = supplied_flight(trial)?
     let base = build(cwd, stage, snapshot(cwd)?, read(trial.rules[0], LIMIT)?)?
-    let evidence = record(base, trial.fork, prepare(base, trial)?)?
+    let evidence = record(base, trial.fork, prepare(base, supplied)?)?
     let report = show(base, evidence)?
     // Only the launcher publishes. A child failure cannot leave an ambiguous
     // result, and a competing writer always keeps its file.
@@ -280,9 +288,10 @@ priv fn batch(trial: Trial) -> u8
     }
     let stage = std.path.resolve(path)?
     let cwd = std.path.resolve(".")?
+    let supplied = supplied_flight(trial)?
     let files = snapshot(cwd)?
     let reference = build(cwd, stage, files, std.bytes.of_str(IDENTITY))?
-    let flight = prepare(reference, trial)?
+    let flight = prepare(reference, supplied)?
     let evidence = record(reference, trial.fork, flight)?
     let original = read(evidence, 2 * OUTPUT_LIMIT)?
     let text = report(reference, evidence)?

@@ -873,6 +873,22 @@ assert.deepEqual(game.pairPixels("left", 0), a)
             self.assertIn(b"use a new output name", occupied.stderr)
             self.assertEqual((project / "target/demo.json").read_bytes(), demo)
 
+            # A missing supplied recording must fail before either mode starts a build.
+            tools = project / "target/preflight"
+            tools.mkdir()
+            compiler = tools / "blood"
+            compiler.write_text('#!/bin/sh\n: > "$0.called"\nexit 1\n', encoding="utf-8")
+            compiler.chmod(0o700)
+            for args in ([], ["--save", "target/missing-trial.json"]):
+                refused = subprocess.run(
+                    [shutil.which("blood"), *retry[1:], *args, "--flight", "target/missing.json",
+                     "assist.blood.example"], cwd=project, capture_output=True, timeout=180,
+                    env={**env, "PATH": str(tools) + os.pathsep + env["PATH"]})
+                self.assertEqual(refused.returncode, 1, refused.stderr)
+                self.assertIn(b"target/missing.json", refused.stderr)
+                self.assertFalse((tools / "blood.called").exists())
+                self.assertFalse((project / "target/missing-trial.json").exists())
+
             failed = subprocess.run([*launcher, "target/invalid.json", "--fork", "0",
                                      "--flight", "target/demo.json", "target/rule1.blood"],
                                     cwd=project, env=env, capture_output=True, timeout=420)
