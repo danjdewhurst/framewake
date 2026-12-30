@@ -511,6 +511,22 @@ def change_input(page, files, waited, trimmed, extended, touch):
     loc("#ticks").fill("12")
     expect(loc("#press")).to_have_attribute("aria-pressed", "true")
     expect(loc("#right")).to_have_attribute("aria-pressed", "true")
+    # Make the next worker receive an unreadable copy of A. The form is
+    # valid and the request reaches the real worker and Blood verifier.
+    page.evaluate("""() => {
+        const send = Worker.prototype.postMessage
+        Worker.prototype.postMessage = function(request) {
+            Worker.prototype.postMessage = send
+            send.call(this, {...request, original: request.original.slice(0, 4)})
+        }
+    }""")
+    activate("retry")
+    expect(loc("#error")).to_contain_text("Invalid movement recording.")
+    expect(loc("#now")).to_have_text("11")
+    check_saved(page, "B", waited, touch)
+    activate("a")
+    check_saved(page, "A", fall, touch)
+    activate("b")
     # B can have a different future. Trim the original from the displayed pose.
     loc("#rule").select_option("truncate")
     expect(loc("#keys")).to_be_hidden()
