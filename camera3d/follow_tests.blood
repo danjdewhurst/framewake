@@ -104,3 +104,17 @@ test "sampling a follow shot, switching lenses and picking require no heap or bu
     assert next.pick(at.x,at.y,400,800) is .Some(_)
     assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
 }
+
+test "a half-turn and its two neighbours all have a defined shortest arc" {
+    let pi = std.f64.PI
+    let low = std.f64.from_bits(pi.to_bits()-1)
+    let high = std.f64.from_bits(pi.to_bits()+1)
+    for yaw in [low,pi,high,-low,-pi,-high,pi*3.0,-pi*3.0] {
+        let to = Orbit { yaw, ..chase() }
+        let .Some(mid) = blend(chase(),to,0,2,1) else { assert false }
+        // Exact ties turn in the negative direction.
+        let positive = yaw == low || yaw == -high
+        assert (mid.yaw > 0.0) == positive && (mid.yaw.abs()-pi/2.0).abs() < 1.0e-14
+        assert blend(chase(),to,0,2,2) is .Some(last) && last.yaw == yaw
+    }
+}

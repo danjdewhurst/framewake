@@ -94,7 +94,7 @@ def check(lib, device, page, width, height, shots, baseline):
     largest = 0
     drift = 0
     first = None
-    for at in (0, 28, 48, 56, 62, 64, 90, 110, 150, 56):
+    for at in (0, 5, 28, 48, 56, 62, 64, 90, 110, 150, 56):
         if at == 56:
             previous = bytes(data)
             assert lib.door_frame(at, 6, width, height, data, WORDS) == 0
@@ -124,7 +124,7 @@ def check(lib, device, page, width, height, shots, baseline):
                       for i in range(0, len(a), 4))
         assert changed <= width*height*0.005, (at, "different pixels", changed)
         largest = max(largest, changed)
-    print(f"{width}x{height} matched ticks 0..149, boundaries 0..150, 9 draws and a backward seek. "
+    print(f"{width}x{height} matched ticks 0..149, boundaries 0..150, 10 draws and a backward seek. "
           f"Peak framing delta {peak:g}, actor bounds drift {drift} px. "
           f"At most {largest} pixels differed by more than 2 in RGB.")
     return baseline

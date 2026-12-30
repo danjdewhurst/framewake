@@ -5,6 +5,12 @@ switch to an overhead spectator during a jump. The same [Blood route](route.bloo
 runs headless, with OpenGL on Linux and with WebGL 2 in offline Chrome.
 This is a bounded comparison for the experimental [camera API](../../camera3d/README.md).
 
+| Orthographic view at boundary 5 | Perspective view at boundary 56 |
+| --- | --- |
+| ![After, runner approaching the gate in Chrome](overview.png) | ![After, runner passing through the gate on Linux](turn-linux.png) |
+
+[Compare the same turn in Chrome](turn-web.png).
+
 ## Run
 
 Use Linux x86-64, Blood 0.0.25, Clang, a C11 compiler, wasm-ld, SDL2
@@ -37,9 +43,9 @@ boundary 150. The course uses metres after conversion from the controller
 grid. The arm sweeps a cube with half-width 0.18 m. The runner is a
 collision candidate and the camera excludes it by lifetime ID.
 The native tests check the eye clearance and all four near-plane corners
-on all 113 perspective boundaries. The overhead eye stays beyond the pier
-on each axis. Here the box writer's face choices agree with parallel rays.
-For general orthographic views use the common view direction for culling.
+on all 113 perspective boundaries. On the 38 overhead boundaries they check
+that the box writer selects faces along parallel rays. At boundary 5, a
+leg away from the optical axis makes an eye-based test choose the wrong face.
 
 | Boundary | Expected observation |
 | --- | --- |
@@ -62,7 +68,7 @@ eye, arm length, target, blocker, screen position, lens type and pick
 direction and length. The actor centre must lie on the bounded ray
 within 1e−8 m.
 
-Both hosts draw boundaries 0, 28, 48, 56, 62, 64, 90, 110 and 150, then
+Both hosts draw boundaries 0, 5, 28, 48, 56, 62, 64, 90, 110 and 150, then
 seek back to 56. A seek must reproduce its host's earlier camera record
 and every pixel of the repeated draw. Check the matching
 `After-native-640x360-056.png` and `After-web-640x360-056.png` files.

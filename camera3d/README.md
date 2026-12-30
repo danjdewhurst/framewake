@@ -69,7 +69,8 @@ let .Some(end) = ray.at(ray.length) else { return }
   in `[0, ray.length]`. Perspective rays diverge and can travel farther than
   `far - near`. Orthographic rays are parallel and have different origins.
   Both endpoints must project back within 1e−7 NDC and 1e−7 relative axial
-  depth. Use `view.is_orthographic()` to select parallel face culling.
+  depth. Use `geometry3d.Writer.for_camera` for boxes. For your own
+  geometry, select parallel face culling with `view.is_orthographic()`.
 
 ## Follow a moving body
 
@@ -96,6 +97,7 @@ let .Some(shot) = camera3d.orbit(arm.target,arm.pose,follow_lens) else { return 
 
 `blend(from, to, start, end, at)` uses absolute u64 boundaries. It interpolates
 the shorter yaw arc and linearly interpolates pitch, distance and height.
+An exact half-turn takes the negative yaw direction.
 Outside the interval it holds the endpoint pose. Equal endpoints in time
 make an immediate cut. A reversed interval fails.
 

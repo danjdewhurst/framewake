@@ -10,10 +10,13 @@ pub fn blend(from: Orbit, to: Orbit, start: u64, end: u64, at: u64) -> Option<Or
     if at == start { return .Some(from) }
     // Subtract in integer time so adjacent ticks above 2^53 stay distinct.
     let t = (at-start).to_f64()/(end-start).to_f64()
-    let turn = 6.283185307179586
-    let delta = to.yaw-from.yaw
-    delta -= turn*(delta/turn+0.5).floor()
-    if !delta.is_finite() || delta.abs() > turn*0.5 { return .None }
+    // Reduce whole turns before handling a half-turn. Rounding the turn
+    // count with +0.5 can turn the predecessor of pi into an invalid arc.
+    let turn = 2.0*std.f64.PI
+    let delta = (to.yaw-from.yaw)%turn
+    if !delta.is_finite() { return .None }
+    if delta >= std.f64.PI { delta -= turn }
+    else if delta < -std.f64.PI { delta += turn }
     let pose = Orbit {
         yaw: from.yaw+delta*t, pitch: from.pitch*(1.0-t)+to.pitch*t,
         distance: from.distance*(1.0-t)+to.distance*t, height: from.height*(1.0-t)+to.height*t

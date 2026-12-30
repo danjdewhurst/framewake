@@ -68,3 +68,20 @@ test "the swept cube clears every solid and contains the complete perspective ne
     }
     assert checked == 113
 }
+
+test "the runner and pier use parallel face selection even away from the optical axis" {
+    let out = Vec.filled(40000u64,0.0f32)
+    // At boundary five an oblique leg faces the parallel ray but points
+    // away from a ray drawn from the centre of the orthographic camera.
+    for at in 0i32..122 {
+        if at >= 16 && at < 100 { continue }
+        let count = frame(at,RUNNER,640,360,mut out)
+        assert count > 0 && out[27] == 1.0
+        let forward = v(out[28].to_f64(),out[29].to_f64(),out[30].to_f64())
+        for i in 0u64..count.to_u64() {
+            let j = HEADER+i*geometry3d.STRIDE+3
+            let n = v(out[j].to_f64(),out[j+1].to_f64(),out[j+2].to_f64())
+            assert n.dot(forward) <= 1.0e-6
+        }
+    }
+}

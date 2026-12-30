@@ -64,7 +64,7 @@ pub fn frame(at: i32, occupant: u32, width: i32, height: i32, mut out: [f32]) ->
     }
     let subject = controller3d.Body { id: occupant, bounds: actor.bounds }
     let c = observe(subject,scene,at,width,height,mut out) ?? return 0
-    let w = geometry3d.Writer.new(out,HEADER,c.eye(),c.forward(),c.near()) ?? return 0
+    let w = geometry3d.Writer.for_camera(out,HEADER,c) ?? return 0
     pier(mut w,mut out,scene)
     runner(mut w,mut out,metres(actor.bounds.lo).add(metres(actor.bounds.hi)).mul(0.5),at)
     let count = w.count() ?? return 0
