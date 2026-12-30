@@ -366,6 +366,32 @@ cmp edited.mote edited-replay.mote
 cd ../my-game
 blood test --release --guard --engine native
 blood run headless.main --release -- --straight > original.json
+```
+
+The stock `web/parity.mjs` checks nine selected frames. To compare
+every boundary of a neutral flight, reuse its PNG reader and RGBA
+comparison in a temporary script. Run it before and after the edit.
+This needs Node.js and `wasm-ld` on the search path.
+
+```sh
+mkdir -p target
+sed '/^const flight = /,$d' web/parity.mjs > web/neutral.mjs
+cat >> web/neutral.mjs <<'JS'
+const file = process.argv[4]
+assert.ok(game.open(readFileSync(file)))
+const last = game.state().tick
+for (let tick = 0; tick <= last; tick++) {
+    assert.ok(game.seek(tick))
+    compare("tick " + tick, "--resume", file, String(tick))
+}
+console.log(checked, "matching frames")
+JS
+compare_frames() {
+    blood build play.main --release -o target/play
+    BLOOD_WASM_LD="$(command -v wasm-ld)" blood build firefly_web --target wasm32-unknown-unknown --emit cdylib --release -o target/firefly.wasm
+    node web/neutral.mjs target/play target/firefly.wasm "$1"
+}
+compare_frames original.json
 sed -i 's/(150, 68, 32)/(150, 68, 48)/' game/game.blood
 cat >> game/game_tests.blood <<'BLOOD'
 
@@ -383,6 +409,7 @@ BLOOD
 blood test --release --guard --engine native -k 'widened opening'
 blood run headless.main --release -- --inspect original.json
 blood run headless.main --release -- --straight > longer.json
+compare_frames longer.json
 blood run play.main --release -- --replay longer.json --record > saved.json
 blood run play.main --release -- --replay saved.json --record > reopened.json
 cmp longer.json saved.json
@@ -392,18 +419,17 @@ blood run headless.main --release -- --compare-all longer.json reopened.json
 
 **Firefly.** All 89 stock tests passed before the edit. After the edit,
 only the new test ran. It passed. Widening the opening kept the
-pilot alive at 144. The neutral flight ended at 279. Native and Wasm frames matched at
-all 145 original and 280 edited boundaries. The SDL player
+pilot alive at 144. The neutral flight ended at 279. Native and Wasm
+frames matched at all 145 original and 280 edited boundaries. The SDL player
 saved and reopened the edited run byte for byte. The comparison found
 no differences in status, score or actor slots at boundaries 0 through
 279. Keep the old build to replay the old course. Firefly saves inputs,
 so the edited game applies its new rules to the original file.
 
-In `my-game`, [build the edited browser game](../starter/README.md#share-a-browser-game).
+In `my-game`, [build the browser page](../starter/README.md#share-a-browser-game)
+from the edited Wasm that `compare_frames` just checked.
 
 ```sh
-mkdir -p target
-BLOOD_WASM_LD="$(command -v wasm-ld)" blood build firefly_web --target wasm32-unknown-unknown --emit cdylib --release -o target/firefly.wasm
 node web/build.mjs
 ```
 
