@@ -1,6 +1,7 @@
 """Play the built release from dist/ in Chrome, offline and without a server."""
 
 import mimetypes
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -126,6 +127,16 @@ def reopen_sample(frame, touch):
     picker.value.set_files({"name": name,
                             "mimeType": "application/octet-stream", "buffer": original})
     expect(frame.locator("#context")).to_have_text("Take 02 / tick 409 / 100 pts")
+    activate(frame.locator("#compare"))
+    expect(frame.locator("#scope")).to_have_text("Compared boundaries 0–409. 180 states differ.")
+    activate(frame.locator("#healthChange"))
+    expect(frame.locator("#which")).to_have_text("Original")
+    expect(frame.locator("#boundary")).to_have_text("Boundary 313 · 25 HP")
+    activate(frame.locator("#switchLane"))
+    expect(frame.locator("#which")).to_have_text("Take 02")
+    expect(frame.locator("#boundary")).to_have_text("Boundary 313 · 50 HP")
+    activate(frame.locator("#back"))
+    activate(frame.locator("#dismiss"))
     activate(frame.locator("#watch"))
     frame.evaluate("advance(69)")
     expect(frame.locator("#boundary")).to_have_text("Tick 409 / 409 · 0 HP")
@@ -185,9 +196,13 @@ def test_browser(browser, touch):
                 if (location.pathname.startsWith("/play/blood-rush/") && parent !== window) {
                     let n = 0, frames = []
                     performance.now = () => n
+                    const present = window.requestAnimationFrame.bind(window)
                     window.requestAnimationFrame = fn => frames.push(fn)
-                    window.advance = count => {
+                    window.advance = async count => {
                         while (count-- > 0) {
+                            // Let Chrome present each frame. Queuing the whole replay
+                            // can stall the next page on a software renderer.
+                            await new Promise(present)
                             n += 100
                             for (const fn of frames.splice(0)) fn(n)
                         }
@@ -224,7 +239,8 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable Python assertions")
     with sync_playwright() as p:
-        chrome = p.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        options = ["--use-angle=swiftshader"] if "--swiftshader" in sys.argv[1:] else []
+        chrome = p.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True, args=options)
         for touch in (False, True):
             test_browser(chrome, touch)
         chrome.close()

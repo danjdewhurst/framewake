@@ -2,7 +2,7 @@ namespace sitegen
 
 // The preview advances separately from the stable engine. These are the
 // only release files that can supply executable HTML to the site.
-priv const PREVIEW: str = "bloodrush-v0.2.0"
+priv const PREVIEW: str = "bloodrush-v0.3.0"
 priv const SAMPLE_RUN: str = "foundry-retry.fwru"
 
 priv struct Sources {

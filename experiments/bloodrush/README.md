@@ -7,16 +7,16 @@ comes back from another angle. The clock runs for five minutes.
 ## Play offline
 
 Download `bloodrush.html` and `foundry-retry.fwru` from the
-[0.2.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.2.0).
+[0.3.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.3.0).
 Open the HTML in Chrome. Choose **Open run** and select the
 `.fwru` file. At tick 409 the retry has
 50 HP and 100 points. Choose **Watch original** to see the first
 attempt end with zero HP, then **Back** to return to the retry.
 
-### Compare two runs in a local build
+### Compare two runs
 
-Open the same recording in the page you [build from source](#build-from-source).
-Choose **Compare runs**. The first button and weapon changes occur at
+With the sample open, choose **Compare runs**.
+The first button and weapon changes occur at
 tick 229. The first state and score changes follow at boundary 230.
 Select the health change to see the original with 25 HP at boundary 313.
 Choose **View take 02** to see 50 HP at the same boundary.

@@ -11,7 +11,8 @@ released HTML. Help explains the controls and links to the source,
 licence or notices and offline download. Fill window keeps the same
 game running. Choose Exit above the game to return. Press P first if
 Blood Rush has locked the mouse. In Blood Rush, download the sample from
-Help and select **Open run** on the title screen to compare both attempts.
+Help and select **Open run** on the title screen. Choose **Compare runs**
+to jump to the first change in input, state, score or health.
 Use F11 to enter or leave fullscreen in desktop Chrome. Crossing also
 has a fullscreen button.
 
@@ -73,8 +74,9 @@ uses the built site in `dist/` with the network disabled. No server is
 needed. It opens all nine games at desktop and phone sizes, checks
 navigation, exercises each game on desktop and retries Blood Rush
 with touch input. It reads the sample link from the local build, opens
-the recording in the sandboxed player and checks that saving it
-preserves every byte.
+the recording in the sandboxed player, compares health at the same
+boundary and checks that saving preserves every byte. On a test host
+without WebGL 2 hardware, add `--swiftshader` to use software rendering.
 
 ```sh
 python3 -EB play_test.py
