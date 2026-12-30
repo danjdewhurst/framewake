@@ -11,7 +11,7 @@ test "the host can advance without resimulating the history" {
     for i in 0u64..341 {
         let offset = 1+i*STRIDE
         let input = if crossing.demonstration(i).jump { 6u32 } else { 2u32 }
-        assert step(scene, rows[offset..offset+STRIDE], input, mut next) == 0
+        assert step(scene, rows[offset..offset+STRIDE], input, mut next) == flag(i == 27)
         for word in 0..STRIDE { assert rows[offset+STRIDE+word] == next[word] }
     }
     assert next[6] == 2 && next[12] == 3

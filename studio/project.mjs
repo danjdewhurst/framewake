@@ -13,17 +13,10 @@ function lockedDocument(doc) {
     return Object.freeze(doc)
 }
 
-export function projectName(text) {
-    if (typeof text !== "string") throw new Error("Invalid project name.")
-    const name = text.trim()
-    if (!name || [...name].length > 60 || /[\u0000-\u001f\u007f\ud800-\udfff]/u.test(name))
-        throw new Error("Use a project name of 1 to 60 characters.")
-    return name
-}
-
 export function createProject(engine) {
-    const past = [], future = []
-    let state, original, trial, comparison, saved
+    const versions = []
+    let state, original, trial, comparison, plan
+    function markSaved() { plan = engine.history(plan.history, "save") }
     function prepare(next) {
         if (next.original === original?.doc && next.trial === trial?.doc)
             return {left: original, right: trial, report: comparison}
@@ -38,18 +31,20 @@ export function createProject(engine) {
     function change(next, runs) {
         if (state && JSON.stringify(state) === JSON.stringify(next)) return false
         const prepared = runs ?? prepare(next)
-        if (state) past.push(state)
-        if (past.length > 32) past.shift()
-        future.length = 0
+        const proposed = state ? engine.history(plan.history, "edit") :
+            engine.history({cursor: 0, last: 0, saved: 0}, "save")
+        if (proposed.evict) versions.shift()
+        versions.splice(proposed.history.cursor, Infinity, next)
+        plan = proposed
         install(next, prepared)
         return true
     }
-    function travel(from, to) {
-        if (!from.length) return false
-        const next = from.at(-1)
+    function travel(direction) {
+        const proposed = engine.history(plan.history, direction)
+        if (!proposed) return false
+        const next = versions[proposed.history.cursor]
         const prepared = prepare(next)
-        from.pop()
-        to.push(state)
+        plan = proposed
         install(next, prepared)
         return true
     }
@@ -81,42 +76,38 @@ export function createProject(engine) {
             // format and cannot validate duplicate fields or integer tokens.
             const {project: checked, ...runs} = engine.prepareProject(bytes)
             change({
-                name: projectName(checked.name), original: lockedDocument(checked.original),
+                name: engine.projectName(checked.name), original: lockedDocument(checked.original),
                 trial: lockedDocument(checked.trial)
             }, runs)
-            saved = state
+            markSaved()
             return {view: checked.view, boundary: checked.boundary}
         }
         const doc = lockedDocument(engine.open(bytes))
-        change({name: projectName(name), original: doc, trial: doc})
-        saved = state
+        change({name: engine.projectName(name), original: doc, trial: doc})
+        markSaved()
         return {view: "trial", boundary: 0}
     }
     demo()
-    saved = state
     return {
         get name() { return state.name },
         get original() { return original },
         get trial() { return trial },
         get report() { return comparison.world },
         get samples() { return comparison.samples },
-        get dirty() { return saved !== state },
-        get canUndo() { return past.length > 0 },
-        get canRedo() { return future.length > 0 },
+        get dirty() { return plan.dirty },
+        get canUndo() { return plan.canUndo },
+        get canRedo() { return plan.canRedo },
         demo, blank, open,
-        rename: name => change({...state, name: projectName(name)}),
-        undo: () => travel(past, future),
-        redo: () => travel(future, past),
+        rename: name => change({...state, name: engine.projectName(name)}),
+        undo: () => travel("undo"),
+        redo: () => travel("redo"),
         reset: () => change({...state, trial: state.original}),
         pin: () => change({...state, original: state.trial}),
         keep: doc => change({...state, trial: normalize(doc)}),
         edit: edits => change({...state, trial: lockedDocument(engine.edit(state.trial, edits))}),
         save(view, boundary) {
-            if (!["trial", "original"].includes(view)) throw new Error("Choose a recording.")
-            const run = view === "trial" ? trial : original
-            run.at(boundary)
-            return new TextEncoder().encode(JSON.stringify({framewake_studio: 1, ...state, view, boundary}))
+            return engine.saveProject(state, view, boundary, original.end, trial.end)
         },
-        markSaved() { saved = state }
+        markSaved
     }
 }

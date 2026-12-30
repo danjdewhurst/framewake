@@ -121,11 +121,14 @@ pub fn Run.retry(r: Run, boundary: u64, rules: framewake.Movement) -> Option<Run
     .Some(move branch)
 }
 
+pub fn Sample.walked_off(before: Sample, after: Sample) -> bool {
+    before.controller.motion.grounded && !after.controller.motion.grounded && !after.controller.jumped
+}
+
 /// Tick of the first walk off a ledge. A deliberate jump does not count.
 pub fn Run.first_slip(r: Run) -> Option<u64> {
     for tick in 0..r.ticks() {
-        let next = r.samples[tick+1].controller
-        if r.samples[tick].controller.motion.grounded && !next.motion.grounded && !next.jumped {
+        if r.samples[tick].walked_off(r.samples[tick+1]) {
             return .Some(tick)
         }
     }

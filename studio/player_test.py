@@ -123,6 +123,11 @@ def main():
         page.evaluate("window.dispatchEvent(new Event('blur'))")
         expect(page.locator("#result")).to_have_text("Paused")
         expect(page.locator("#message")).to_be_empty()
+        page.locator("#primary").click()
+        expect(page.locator("#primary")).to_have_text("Pause")
+        page.reload()
+        expect(page.locator("#primary")).to_have_text("Start run")
+        assert json.loads(path.read_bytes())["inputs"] == masks
         page.context.close()
         for width, height in [(280, 210), (320, 568), (390, 844), (844, 390), (640, 360), (768, 1024)]:
             page = load_game(browser, width, height, True, errors)

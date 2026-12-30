@@ -1,5 +1,5 @@
 // Shared by the small exported player and the editor. Only animation timing,
-// input edges, device audio and the canvas live on this side of the ABI.
+// input devices, device audio and the canvas live on this side of the ABI.
 function unpack64(text) {
     return Uint8Array.from(atob(text), ch => ch.charCodeAt(0))
 }
@@ -22,14 +22,17 @@ function createPlayback(engine, canvas, changed, failed) {
         if (!mask) return held.delete(id)
         if (armed) resume()
         if (!playing || !live || held.has(id)) return
-        if ((mask & 4) && ![...held.values()].some(value => value & 4)) pressed |= 4
-        if (pulse) pressed |= mask & 3
-        else held.set(id, mask)
+        pressed = engine.press(heldMask(), pressed, mask, pulse)
+        if (!pulse) held.set(id, mask)
+    }
+    function heldMask() {
+        let input = 0
+        for (const mask of held.values()) input |= mask
+        return input
     }
     function consume() {
-        let input = pressed
+        const input = engine.consume(heldMask(), pressed)
         pressed = 0
-        for (const mask of held.values()) input |= mask & 3
         return input
     }
     function draw(camera) {
@@ -50,7 +53,7 @@ function createPlayback(engine, canvas, changed, failed) {
         changed("pause")
     }
     function ended() {
-        return run.at(boundary)[6] !== 0 || boundary >= (live ? LIMIT : run.end)
+        return engine.ended(run, boundary, live)
     }
     function animate(timestamp) {
         if (!playing) return
