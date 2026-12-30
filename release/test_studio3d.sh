@@ -9,7 +9,16 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir "$work/tmp" "$work/unpacked"
 package=framewake-studio3d-experimental-linux-x86_64
 
-bash release/studio3d.sh "$work/first"
+# The packer must work without Python, Node or browser tooling.
+mkdir "$work/bin" "$work/home"
+for name in bash sh env cat cp dirname git mkdir mktemp mv realpath rm sed tar uname \
+            blood clang ld ld.lld strip readelf wasm-ld sha256sum readlink base64 find sort xargs cut; do
+    tool=$(type -P "$name")
+    [[ $tool == /* ]] || tool="$PWD/$tool"
+    ln -s "$tool" "$work/bin/$name"
+done
+XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}" HOME="$PWD/$work/home" PATH="$work/bin" \
+    bash release/studio3d.sh "$work/first"
 if bash release/studio3d.sh "$work/first" 2>"$work/error"; then
     echo 'Replaced an existing directory' >&2
     exit 1
