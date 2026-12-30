@@ -1,0 +1,148 @@
+namespace assetindex
+
+pub const MAX_PROJECT_BYTES: u64 = 131072
+pub struct Problem { pub message: str }
+
+/// Supply the layout from the game, never from the source files or cache.
+pub struct Layout {
+    pub magic: str
+    pub width: i32
+    pub height: i32
+    pub effects: u64
+    pub max_samples: u64
+}
+
+@derive(Copy, Eq, std.Json)
+@std.Json(tag: "type", rename_all: "lowercase", deny_unknown_fields)
+pub enum Settings {
+    Png { opacity: u32 }
+    Wav { gain: u32 }
+}
+
+@derive(Eq, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Source {
+    pub id: u64
+    pub path: str
+    pub settings: Settings
+    pub source: str
+    pub licence: str
+    pub attribution: str
+}
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Licence { pub name: str, pub text: str }
+
+/// The first input is the sheet. The rest follow the game's effect order.
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Target { pub name: str, pub inputs: Vec<u64> }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Project {
+    pub schema: u32
+    pub project: u64
+    pub game: str
+    pub licences: Vec<Licence>
+    pub files: Vec<Source>
+    pub packs: Vec<Target>
+}
+
+pub fn Project.decode(bytes: [u8]) -> Project fails { Problem } {
+    if bytes.len() > MAX_PROJECT_BYTES { fail Problem { message: "project.json exceeds $MAX_PROJECT_BYTES bytes" } }
+    match try std.json.decode_bytes<Project>(bytes) {
+        .Ok(project) => move project
+        .Err(error) => fail Problem { message: "invalid project.json (${error.format()})" }
+    }
+}
+
+priv fn label(value: str) -> bool {
+    if value.len() > 512 || value.trim().is_empty() { return false }
+    for c in value.chars() { if c < 32 || c == 127 { return false } }
+    true
+}
+
+priv fn component(value: str) -> bool {
+    if value.is_empty() || value.len() > 80 || value.starts_with(".") || value.ends_with(".") ||
+       value.starts_with(" ") || value.ends_with(" ") { return false }
+    for i in 0..value.len() {
+        let c = value.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '-' && c != '_' && c != '.' && c != ' ' { return false }
+    }
+    true
+}
+
+priv fn valid_path(path: str) -> bool {
+    if path.len() > 240 { return false }
+    let parts = path.split("/")
+    if parts.len() > 8 { return false }
+    for part in parts { if !component(part) { return false } }
+    true
+}
+
+pub fn Project.users(p: Project, id: u64) -> Vec<str> {
+    [target.name.clone() for target in p.packs if target.inputs.contains(id)]
+}
+
+pub fn Project.describe(p: Project, file: Source) -> str {
+    let users = p.users(file.id)
+    let name = "asset ${file.id} (${file.path})"
+    if users.is_empty() { return name }
+    "$name used by ${std.text.join(users, ", ")}"
+}
+
+priv fn check_file(p: Project, file: Source) fails { Problem } {
+    if !valid_path(file.path) { fail Problem { message: "invalid relative path for asset ${file.id}" } }
+    let path = std.text.ascii_lower_str(file.path)
+    let ok = match file.settings {
+        .Png { opacity } => path.ends_with(".png") && opacity <= 100
+        .Wav { gain } => path.ends_with(".wav") && gain <= 200
+    }
+    if !ok { fail Problem { message: "${file.path} needs PNG opacity 0–100 or WAV gain 0–200" } }
+    if !label(file.source) || !label(file.attribution) || !label(file.licence) {
+        fail Problem { message: "${file.path} needs source, licence and attribution" }
+    }
+    for l in p.licences { if l.name == file.licence { return } }
+    fail Problem { message: "${file.path} needs missing licence ${file.licence}" }
+}
+
+priv fn validate(p: Project, layout: Layout) fails { Problem } {
+    if p.schema != 1 || p.project == 0 || !label(p.game) || p.files.is_empty() || p.files.len() > 32 ||
+       p.packs.is_empty() || p.packs.len() > 8 || p.licences.is_empty() || p.licences.len() > 16 {
+        fail Problem { message: "expected schema 1, a nonzero project ID, game, 1–32 files, 1–8 packs and 1–16 licences" }
+    }
+    let names = Set.new<str>()
+    for l in p.licences {
+        if !label(l.name) || l.text.len() > 32768 || l.text.trim().is_empty() || l.text.contains("\0") ||
+           !names.insert(l.name.clone()) { fail Problem { message: "invalid or duplicate licence" } }
+    }
+    let paths = Set.new<str>()
+    let ids = Set.new<u64>()
+    let images = Set.new<u64>()
+    for file in p.files {
+        if file.id == 0 || !ids.insert(file.id) { fail Problem { message: "zero or duplicate asset ID ${file.id}" } }
+        check_file(p, file)?
+        if !paths.insert(std.text.ascii_lower_str(file.path)) { fail Problem { message: "duplicate path ${file.path}" } }
+        if file.settings is .Png { let _ = images.insert(file.id) }
+    }
+    let packs = Set.new<str>()
+    for target in p.packs {
+        if !component(target.name) || !packs.insert(std.text.ascii_lower_str(target.name)) {
+            fail Problem { message: "invalid or duplicate pack name" }
+        }
+        if target.inputs.len() != layout.effects + 1 {
+            fail Problem { message: "${target.name} needs one sheet and ${layout.effects} effects" }
+        }
+        let used = Set.new<u64>()
+        for i in 0..target.inputs.len() {
+            let id = target.inputs[i]
+            if !ids.contains(id) { fail Problem { message: "${target.name} input $i needs missing asset $id" } }
+            if !used.insert(id) { fail Problem { message: "${target.name} repeats asset $id" } }
+            if images.contains(id) != (i == 0) {
+                fail Problem { message: "${target.name} input $i has the wrong type (asset $id)" }
+            }
+        }
+    }
+}

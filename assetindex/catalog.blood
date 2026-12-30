@@ -1,0 +1,180 @@
+namespace assetindex
+
+@derive(std.Json)
+pub struct Entry {
+    pub key: inspection.Asset
+    pub file: Source
+    pub bytes: u64
+    pub blake3: str
+    pub used_by: Vec<str>
+}
+
+@derive(std.Json)
+pub struct Output { pub name: str, pub inputs: Vec<inspection.Asset> }
+
+@derive(std.Json)
+pub struct Index {
+    pub schema: u32
+    pub project: u64
+    pub game: str
+    pub entries: Vec<Entry>
+    pub packs: Vec<Output>
+}
+
+pub fn Index.find(index: Index, id: u64) -> Option<view Entry> {
+    for i in 0..index.entries.len() {
+        if index.entries[i].key.id == id { return .Some(index.entries[i]) }
+    }
+    .None
+}
+
+/// A file at the right path or an ID in a different project cannot satisfy
+/// a reference from a recorded run.
+pub fn Index.resolve(index: Index, key: inspection.Asset) -> view Entry fails { Problem } {
+    if key.project != index.project { fail Problem { message: "expected project ${index.project}, got ${key.project}" } }
+    let .Some(entry) = index.find(key.id) else { fail Problem { message: "missing asset ${key.id}" } }
+    if entry.key != key {
+        fail Problem { message: "stale asset ${key.id} (${entry.file.path}), expected revision ${key.revision}, found ${entry.key.revision}" }
+    }
+    entry
+}
+
+priv enum Media { Image(Vec<u32>), Audio(Vec<i16>) }
+priv struct Imported { entry: Entry, media: Media }
+
+pub struct Catalog {
+    priv layout: Layout
+    priv format: assets.Format
+    priv project: Project
+    priv items: Vec<Imported>
+}
+
+pub fn Catalog.new(move layout: Layout, move project: Project) -> Catalog fails { Problem } {
+    let format = assets.Format.with_limit(layout.magic, layout.width, layout.height, layout.effects, layout.max_samples)
+        ?? fail Problem { message: "invalid game pack layout" }
+    validate(project, layout)?
+    Catalog { layout, format, project, items: [] }
+}
+
+pub fn Catalog.project(c: Catalog) -> view Project { c.project }
+pub fn Catalog.max_pack_bytes(c: Catalog) -> u64 { c.format.max_pack_bytes() }
+
+priv fn convert(layout: Layout, file: Source, bytes: [u8]) -> Media fails { Problem } {
+    if bytes.len() > assets.MAX_ASSET_BYTES { fail Problem { message: "${file.path} exceeds 1 MiB" } }
+    match file.settings {
+        .Png { opacity } => {
+            let size = "${layout.width} x ${layout.height}"
+            let image = draw.decode_png(bytes, layout.width.to_u64() * layout.height.to_u64())
+                ?? fail Problem { message: "${file.path} needs a $size RGB8 or RGBA8 PNG" }
+            if image.width != layout.width || image.height != layout.height {
+                fail Problem { message: "${file.path} needs a $size sheet" }
+            }
+            // Straight alpha. RGB remains meaningful even in transparent cells.
+            for i in 0..image.pixels.len() {
+                let pixel = image.pixels[i]
+                let alpha = ((pixel >> 24) * opacity + 50) / 100
+                image.pixels[i] = (pixel & 0xffffff) | (alpha << 24)
+            }
+            .Image(move image.pixels)
+        }
+        .Wav { gain } => {
+            let clip = sound.decode_wav(bytes, layout.max_samples) ??
+                fail Problem { message: "${file.path} needs mono 48 kHz PCM16 WAV, 1–${layout.max_samples} samples" }
+            for i in 0..clip.len() {
+                let value = clip[i].to_i32() * gain.to_i32() / 100
+                clip[i] = std.num.clamp(value, -32768, 32767).to_i16()
+            }
+            .Audio(move clip)
+        }
+    }
+}
+
+priv fn Catalog.item(c: Catalog, id: u64) -> Option<view Imported> {
+    for i in 0..c.items.len() {
+        if c.items[i].entry.key.id == id { return .Some(c.items[i]) }
+    }
+    .None
+}
+
+/// Import each ID once. Neither its path nor its credits are a content change.
+/// Bump the domain version when conversion semantics change.
+pub fn Catalog.add(mut c: Catalog, id: u64, bytes: [u8]) -> inspection.Asset fails { Problem } {
+    if c.item(id).is_some() { fail Problem { message: "duplicate import of asset $id" } }
+    for file in c.project.files {
+        if file.id != id { continue }
+        let media = convert(c.layout, file, bytes)?
+        let digest = std.enc.hex_32(std.hash.blake3(bytes))
+        let hash = std.hash.blake3("framewake/import/1/$digest/${std.json.encode(file.settings)}")
+        let revision = std.num.max(1u64, std.bytes.load_u64_le(hash, 0))
+        let key = inspection.Asset { project: c.project.project, id, revision }
+        let entry = Entry { key, file: file.clone(), bytes: bytes.len(), blake3: move digest, used_by: c.project.users(id) }
+        c.items.push(Imported { entry, media })
+        return key
+    }
+    fail Problem { message: "unknown asset $id" }
+}
+
+pub fn Catalog.preview(c: Catalog, key: inspection.Asset) -> Vec<u8> fails { Problem } {
+    let .Some(item) = c.item(key.id) else { fail Problem { message: "missing asset ${key.id}" } }
+    if item.entry.key != key { fail Problem { message: "stale preview for asset ${key.id}" } }
+    let data = match item.media {
+        .Image(pixels) => draw.encode_png(c.layout.width, c.layout.height, pixels)
+        .Audio(clip) => sound.mono_wav(clip)
+    }
+    data ?? fail Problem { message: "cannot encode preview for ${key.id}" }
+}
+
+pub fn Catalog.index(c: Catalog) -> Index fails { Problem } {
+    let entries: Vec<Entry> = []
+    for f in c.project.files {
+        let .Some(item) = c.item(f.id) else { fail Problem { message: "missing ${c.project.describe(f)}" } }
+        entries.push(item.entry.clone())
+    }
+    let packs: Vec<Output> = []
+    for target in c.project.packs {
+        let inputs: Vec<inspection.Asset> = []
+        for id in target.inputs {
+            let .Some(item) = c.item(id) else { fail Problem { message: "missing asset $id" } }
+            inputs.push(item.entry.key)
+        }
+        packs.push(Output { name: target.name.clone(), inputs: move inputs })
+    }
+    Index { schema: 1, project: c.project.project, game: c.project.game.clone(), entries, packs }
+}
+
+pub struct Product { pub bytes: Vec<u8>, pub reused: bool }
+
+/// Compare decoded data with the intended inputs. A valid but unrelated
+/// pack or a damaged index cannot make stale media look current.
+pub fn Catalog.pack(c: Catalog, name: str, previous: [u8]) -> Product fails { Problem } {
+    for target in c.project.packs {
+        if target.name != name { continue }
+        let pixels: Vec<u32> = []
+        let bank: Vec<Vec<i16>> = []
+        for id in target.inputs {
+            let .Some(item) = c.item(id) else { fail Problem { message: "$name needs missing asset $id" } }
+            match item.media {
+                .Image(sheet) => pixels = sheet.clone()
+                .Audio(clip) => bank.push(clip.clone())
+            }
+        }
+        if assets.Pack.decode(c.format, previous) is .Some(old) {
+            if old.atlas() == pixels.view_of() && old.clips() == bank.view_of() {
+                return Product { bytes: previous.to_vec(), reused: true }
+            }
+        }
+        let pack = assets.Pack.new(c.format, move pixels, move bank) ?? fail Problem { message: "invalid pack $name" }
+        return Product { bytes: pack.encode(), reused: false }
+    }
+    fail Problem { message: "unknown pack $name" }
+}
+
+/// The browser includes spare files too. Credit every file available in it.
+pub fn Project.notices(p: Project) -> str {
+    let text = "${p.game} · project ${p.project}\n"
+    for file in p.files {
+        text.push("\n${file.path} (asset ${file.id})\nSource: ${file.source}\nAttribution: ${file.attribution}\nLicence: ${file.licence}\n")
+    }
+    for licence in p.licences { text.push("\n${licence.name}\n${licence.text}\n") }
+    text
+}

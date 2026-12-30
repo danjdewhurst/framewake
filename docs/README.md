@@ -61,6 +61,8 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 [Inspect the first sound difference in Studio](../studio/EDITOR.md#inspect-a-sound),
 [generate jumps and impacts](foley.md) or
 [import Bloodsynth effects into Windpost](../windpost/README.md#import-bloodsynth-sound-effects).
+[Browse and reimport project assets](../assettool/README.md) to see which
+packs use a file and keep its credits when you move it.
 
 ## Rewind a flight
 

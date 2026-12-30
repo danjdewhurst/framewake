@@ -1,0 +1,91 @@
+namespace assettool
+
+priv fn read_project(dir: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { assetindex.Problem } {
+    std.sys.Fs.read_regular_bounded_nofollow("$dir/project.json", assetindex.MAX_PROJECT_BYTES) ??
+        fail assetindex.Problem { message: "expected a regular project.json of at most ${assetindex.MAX_PROJECT_BYTES} bytes" }
+}
+
+priv fn write_project(dir: str, p: assetindex.Project)
+    needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    let body = std.json.format_pretty(std.json.encode(p)) ?? fail assetindex.Problem { message: "cannot encode project" }
+    body.push("\n")
+    if body.len() > assetindex.MAX_PROJECT_BYTES {
+        fail assetindex.Problem { message: "new project.json exceeds ${assetindex.MAX_PROJECT_BYTES} bytes" }
+    }
+    std.sys.Fs.write_atomic("$dir/project.json", body)?
+}
+
+// The manifest has already passed the component, depth and length checks.
+// NoFollow protects only the last component. Check all parents under the root.
+priv fn read_source(dir: str, path: str, mut seen: Vec<std.sys.FileId>) -> std.bytes.Bytes
+    needs { std.sys.Fs } fails { assetindex.Problem } {
+    let name = "sources/$path"
+    for i in 0..name.len() {
+        if name.byte(i) == '/' {
+            let parent = std.sys.Fs.lstat("$dir/${name[..i]}") ?? fail assetindex.Problem { message: "missing directory" }
+            if parent.kind != .Dir { fail assetindex.Problem { message: "expected real directories under sources" } }
+        }
+    }
+    let stat = std.sys.Fs.lstat("$dir/$name") ?? fail assetindex.Problem { message: "missing source" }
+    if stat.kind != .File { fail assetindex.Problem { message: "expected a regular source file" } }
+    if stat.len > assets.MAX_ASSET_BYTES { fail assetindex.Problem { message: "source exceeds 1 MiB" } }
+    if stat.file_id() is .Some(id) {
+        if seen.contains(id) { fail assetindex.Problem { message: "duplicate source file" } }
+        seen.push(id)
+    }
+    std.sys.Fs.read_regular_bounded_nofollow("$dir/$name", assets.MAX_ASSET_BYTES) ??
+        fail assetindex.Problem { message: "cannot read bounded source" }
+}
+
+priv fn load(dir: str, p: assetindex.Project) -> assetindex.Catalog needs { std.sys.Fs } fails { assetindex.Problem } {
+    let c = assetindex.Catalog.new(layout(p.game)?, p.clone())?
+    let seen: Vec<std.sys.FileId> = []
+    for file in p.files {
+        try {
+            let data = read_source(dir, file.path, mut seen)?
+            let _ = c.add(file.id, data.view_of())?
+        } catch {
+            assetindex.Problem { message } => fail assetindex.Problem { message: "${p.describe(file)} · $message" }
+        }
+    }
+    c
+}
+
+priv fn setting(path: str, scale: str) -> assetindex.Settings fails { assetindex.Problem } {
+    let percent = number(scale)?
+    if percent > 200 { fail assetindex.Problem { message: "percentage exceeds 200" } }
+    if std.text.ascii_lower_str(path).ends_with(".png") { .Png { opacity: percent.to_u32() } }
+    else { .Wav { gain: percent.to_u32() } }
+}
+
+// An edit commits only authored metadata. A watcher can pick it up as one
+// change. Sources, including any file the developer moved, stay untouched.
+priv fn edit(dir: str, args: [str]) needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    let raw = read_project(dir)?
+    let p = assetindex.Project.decode(raw.view_of())?
+    if args[0] == "set-pack" {
+        let inputs: Vec<u64> = []
+        for word in args[3..] { inputs.push(number(word)?) }
+        for target in mut p.packs {
+            if target.name != args[2] { continue }
+            target.inputs = move inputs
+            break
+        } else { p.packs.push(assetindex.Target { name: args[2].clone(), inputs }) }
+    } else if args[0] == "import" {
+        p.files.push(assetindex.Source { id: number(args[2])?, path: args[3].clone(), settings: setting(args[3], args[4])?,
+            source: args[5].clone(), licence: args[6].clone(), attribution: args[7].clone() })
+    } else {
+        let id = number(args[2])?
+        for file in mut p.files {
+            if file.id != id { continue }
+            if args[0] == "relink" { file.path = args[3].clone() }
+            else { file.settings = setting(file.path, args[3])? }
+            break
+        } else { fail assetindex.Problem { message: "missing asset $id" } }
+    }
+    let _ = load(dir, p)?
+    if read_project(dir)?.view_of() != raw.view_of() {
+        fail assetindex.Problem { message: "project.json changed during the edit" }
+    }
+    write_project(dir, p)?
+}

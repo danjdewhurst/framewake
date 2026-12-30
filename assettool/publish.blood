@@ -1,0 +1,86 @@
+namespace assettool
+
+priv fn unused(path: str) needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    match try std.sys.Fs.lstat(path) {
+        .Ok(_) => fail assetindex.Problem { message: "destination already exists: $path" }
+        .Err(e) => if e.kind != .NotFound { fail e }
+    }
+}
+
+priv fn current(dir: str) -> str needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    let path = "$dir/current"
+    let invalid = assetindex.Problem { message: "expected current to point to a local asset build" }
+    match try std.sys.Fs.lstat(path) {
+        .Ok(stat) => if stat.kind != .Symlink { fail invalid }
+        .Err(e) => { if e.kind == .NotFound { return "" }; fail e }
+    }
+    let leaf = std.sys.Fs.read_link(path)?
+    if !(leaf.starts_with(".assets.a.blood-tmp-") || leaf.starts_with(".assets.b.blood-tmp-")) ||
+       leaf.contains("/") || leaf.contains("\\") { fail invalid }
+    // If an old build directory was removed, treat every product as missing.
+    // An intermediate symlink must never redirect cache reads outside the root.
+    match try std.sys.Fs.lstat("$dir/$leaf") {
+        .Ok(stat) => if stat.kind != .Dir { fail invalid }
+        .Err(e) => if e.kind != .NotFound { fail e }
+    }
+    leaf
+}
+
+priv fn stage(path: str, result: Build, browser: bool) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for file in result.files {
+        if !browser && file.name == "index.html" { continue }
+        std.sys.Fs.write_atomic("$path/${file.name}", file.data)?
+    }
+}
+
+// Keep the previous complete tree. Only the final rename changes what
+// games see through current/ and it cannot expose half a pack or old credits.
+priv fn publish(dir: str, result: Build) needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    // A dangling current link must not expose the staging directory if
+    // the filesystem reissues the previous temporary name.
+    let prefix = if result.previous.starts_with(".assets.a.") { "assets.b" } else { "assets.a" }
+    let tmp = std.r#test.TempDir.new_in(dir, prefix)?
+    errdefer { tmp.close_quiet() }
+    let path = tmp.path()
+    let leaf = std.path.file_name(path) ?? fail assetindex.Problem { message: "expected a local build path" }
+    stage(path, result, true)?
+    std.sys.Fs.symlink(leaf, "$path/next")?
+    recheck(dir, result)?
+    std.sys.Fs.rename("$path/next", "$dir/current")?
+    let _ = tmp.keep()
+}
+
+priv fn new_dir(target: str) -> std.r#test.TempDir
+    needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    if target.is_empty() || target.ends_with("/") || target.ends_with("/.") || target.ends_with("/..") {
+        fail assetindex.Problem { message: "expected a new directory name" }
+    }
+    unused(target)?
+    let parent = std.path.parent(target) ?? "."
+    let dir = std.sys.Fs.resolve(if parent.is_empty() { "." } else { parent })?
+    std.r#test.TempDir.new_in(dir, "assettool")?
+}
+
+priv fn init(game: str, id: u64, target: str) needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    let licence = std.sys.Fs.read_regular_bounded_nofollow("LICENSE", 32768)?.to_str()
+        ?? fail assetindex.Problem { message: "invalid Framewake licence" }
+    let tmp = new_dir(target)?
+    defer { tmp.close_quiet() }
+    let path = tmp.join("project")?
+    std.sys.Fs.create_dir_mode(path, 0o700)?
+    seed(path, game, id, licence)?
+    unused(target)?
+    std.sys.Fs.rename(path, target)?
+}
+
+priv fn export_files(dir: str, result: Build, target: str)
+    needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    let tmp = new_dir(target)?
+    defer { tmp.close_quiet() }
+    let path = tmp.join("export")?
+    std.sys.Fs.create_dir_mode(path, 0o700)?
+    stage(path, result, false)?
+    recheck(dir, result)?
+    unused(target)?
+    std.sys.Fs.rename(path, target)?
+}
