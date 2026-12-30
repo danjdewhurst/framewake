@@ -70,6 +70,20 @@ priv struct Comparison {
     unmatched: u64
 }
 
+priv fn comparison(summary: framewake.ReplayReport<Heights>, fork: u64) -> Option<Comparison> {
+    let facts = Comparison { unmatched: summary.unmatched_a }
+    if summary.differences is .Some(d) {
+        if d.first <= fork || d.field.left == d.field.right { return .None }
+        facts.first = .Some(d.first)
+        facts.last = .Some(d.last)
+        facts.field = .Some("after.position.y")
+        facts.left = .Some(d.field.left)
+        facts.right = .Some(d.field.right)
+        facts.differing = d.count
+    }
+    .Some(move facts)
+}
+
 priv fn outcome(g: Game) -> str {
     let status = match g.status() { .Playing => "playing", .Lost => "lost", .Won => "won" }
     "$status at boundary ${g.ticks()}, score ${g.score()}"
@@ -117,16 +131,9 @@ pub fn show_evidence(bytes: [u8]) -> Option<str> {
     }
     if trial.ticks() < inputs.len() && trial.status() == .Playing { return .None }
     let summary = scan.report()?
-    let facts = Comparison { unmatched: summary.unmatched_a }
+    let facts = comparison(summary, fork.to_u64())?
     let detail = ""
     if summary.differences is .Some(d) {
-        if d.first <= fork.to_u64() || d.field.left == d.field.right { return .None }
-        facts.first = .Some(d.first)
-        facts.last = .Some(d.last)
-        facts.field = .Some("after.position.y")
-        facts.left = .Some(d.field.left)
-        facts.right = .Some(d.field.right)
-        facts.differing = d.count
         detail = "\n  first change at boundary ${d.first} (after.position.y ${d.field.left} -> ${d.field.right}), last at ${d.last}"
     }
     let .Ok(comparison) = try std.json.Value.parse(std.json.encode(facts)) else { return .None }
@@ -134,5 +141,61 @@ pub fn show_evidence(bytes: [u8]) -> Option<str> {
     let text = "Baseline (fork $fork): ${outcome(original)}\nCandidate: ${outcome(trial)}"
     text.push("\n  $fork pre-fork traces matched, trace boundaries 1..${trial.ticks()}, ")
     text.push("${facts.differing} differing, ${facts.unmatched} unmatched baseline$detail")
+    .Some(move text)
+}
+
+// The source can be paused at any boundary. Replay its full active
+// recording in scratch games, leaving its cursor and alternate branch alone.
+pub fn retry_evidence(source: Session, fork: u64) -> Option<str> {
+    let end = source.end()
+    if fork >= end { return .None }
+    let original = Game.new()?
+    let normal = Trace.new(EVENT_LIMIT)
+    let edited = Trace.new(EVENT_LIMIT)
+    let baseline = ""
+    for tick in 0u64..fork {
+        let input = source.input(tick)?
+        if original.step_traced(input, mut normal) != .Ready { return .None }
+        if tick != 0 { baseline.push(",") }
+        baseline.push(normal.report_json(.Ready))
+    }
+    let trial = original.checkpoint().resume()?
+    if !trial.same(original) { return .None }
+    let candidate = baseline.clone()
+    // An early collision can shorten the trial. Buffer one observation
+    // per boundary until the scan knows how many reports overlap.
+    let equal: Option<Heights> = .None
+    let changes = Vec.filled(end+1, equal)
+    let first = true
+    for tick in fork..end {
+        let input = source.input(tick)?
+        if original.step_traced(input, mut normal) != .Ready { return .None }
+        let left = normal.report_json(.Ready)
+        if tick != 0 { baseline.push(",") }
+        baseline.push(left)
+        if trial.status() != .Playing { continue }
+        if trial.retry_traced(input, mut edited) != .Ready { return .None }
+        let right = edited.report_json(.Ready)
+        if tick != 0 { candidate.push(",") }
+        candidate.push(right)
+        if left != right {
+            let a = normal.tick()?
+            let b = edited.tick()?
+            if first && (a.tick != b.tick || a.input != b.input || a.before != b.before ||
+               a.after.kind != b.after.kind || a.after.position.x != b.after.position.x) { return .None }
+            changes[tick+1] = .Some(Heights { left: a.after.position.y, right: b.after.position.y })
+            first = false
+        }
+    }
+    if source.current().ticks() == end && !original.same(source.current()) { return .None }
+    let scan = framewake.ReplayComparison.new<Heights>(end, trial.ticks())?
+    for boundary in 0u64..trial.ticks()+1 {
+        if !scan.observe(boundary, changes[boundary]) { return .None }
+    }
+    let facts = comparison(scan.report()?, fork)?
+    let text = "{\"evidence\":1,\"course\":1,\"flight\":${source.encode()},\"fork\":$fork,"
+    text.push("\"baseline\":[$baseline],\"candidate\":[$candidate],")
+    text.push("\"comparison\":${std.json.encode(facts)}}\n")
+    if text.len() > EVIDENCE_LIMIT { return .None }
     .Some(move text)
 }

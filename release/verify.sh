@@ -705,6 +705,7 @@ JS
     env -i PATH= "$pkg/firefly" --show "$out/firefly-assist.json" | cmp "$tmp/shown" -
     "$tmp/play" --resume "$pkg/glide.json" 143 --boxes --png | cmp "$pkg/thorn.png" -
 )
+python3 -IB release/test_record_retry.py "$pkg/firefly"
 python3 -IB release/test_show.py "$pkg/firefly" "$out/firefly-assist.json"
 (
     cd "$tmp/fresh route"

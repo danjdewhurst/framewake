@@ -851,6 +851,49 @@ assert.deepEqual(game.pairPixels("left", 0), a)
         self.assertEqual((project / "target/demo.json").read_bytes(), demo)
         self.assertEqual(rule.read_bytes(), original)
 
+        # Once the chosen rule has been compiled, move the executable
+        # away from the sources and run it without build tools.
+        def compiled(path):
+            player = self.cwd / "test retry"
+            try:
+                rule.write_bytes((project / path).read_bytes())
+                subprocess.run(["blood", "build", "headless.main", "--release", "-o", player],
+                               cwd=project, env=env, check=True, timeout=180)
+            finally:
+                rule.write_bytes(original)
+            return player
+
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+
+            def native(*args, error=False):
+                result = subprocess.run([player, *args], cwd=work, env={"PATH": ""},
+                                        capture_output=True, timeout=10)
+                self.assertEqual(result.returncode, int(error), result.stderr)
+                return result.stdout
+
+            player = compiled("assist.blood.example")
+            (work / "flight").write_bytes(native("--straight"))
+            self.assertEqual(native("--record-retry", "flight", "137", "assist"), b"")
+            self.assertEqual((work / "assist").read_bytes(), (project / trial).read_bytes())
+            self.assertEqual(native("--show", "assist"), shown)
+
+            player = compiled("target/rule1.blood")
+            (work / "demo").write_bytes(demo)
+            self.assertEqual(native("--record-retry", "demo", "0", "invalid", error=True), b"")
+            self.assertFalse((work / "invalid").exists())
+            # A saved trial replays its recorded moves, even in a build
+            # whose local rule cannot advance one tick.
+            self.assertEqual(native("--show", "assist"), shown)
+
+            player = compiled("target/rule0.blood")
+            native("--record-retry", "demo", "0", "early")
+            self.assertIn(b"1056 unmatched baseline", native("--show", "early"))
+            reference = subprocess.check_output([*command, "--show", work / "early"],
+                                                cwd=project, env={**env, "PATH": ""}, timeout=10)
+            self.assertEqual(native("--show", "early"), reference)
+            self.assertEqual((work / "demo").read_bytes(), demo)
+
 
 if __name__ == "__main__":
     unittest.main(argv=[sys.argv[0], *sys.argv[2:]] if TWO_D else None)

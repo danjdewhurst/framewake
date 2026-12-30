@@ -9,10 +9,9 @@ test "the neutral trial records the first change after the shared fork" {
     assert text.ends_with("$comparison\n")
 }
 
-test "unchanged ticks cannot be reported as a vertical edit" {
+test "a fork after the last input cannot produce evidence" {
     let .Some(flight) = game.Session.new() else { assert false; return }
-    let trace = game.Trace.new(game.EVENT_LIMIT)
-    assert (try heights(trace, trace)) is .Err(_)
-    let _ = straight(mut flight, mut trace)?
-    assert (try heights(trace, trace)) is .Err(_)
+    assert game.retry_evidence(flight, 0) is .None
+    assert flight.step(game.Input {})
+    assert game.retry_evidence(flight, 1) is .None
 }

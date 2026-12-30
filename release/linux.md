@@ -216,7 +216,21 @@ contacts and summary. Use a regular file up to 8 MiB. The command
 rejects symbolic links. It needs no Python or compiler. It cannot tell
 which rule produced the recorded moves.
 
-To reproduce the comparison, use the Firefly project created above.
+To save a comparison with the compiled rule, use a fresh output name.
+
+```sh
+./firefly --record-retry glide.json 137 equal.json &&
+    ./firefly --show equal.json
+```
+
+The stock rule leaves movement unchanged. Expect two losses at boundary
+144 and zero differing boundaries. The flight must be a regular file
+up to 65,536 bytes with an input at the fork. A save requires hard links
+within the destination directory. The command refuses to replace a file
+or link. To use your own rule, edit `game/rule.blood` in a generated
+project and rebuild its headless executable. See the project's `RETRY.md`.
+
+To reproduce the assist without editing the project, use the Firefly project created above.
 You also need Python 3.9 or later. Run these commands from that project
 with a fresh output name. Use only trusted projects and rules. Both
 temporary builds run with your permissions.
