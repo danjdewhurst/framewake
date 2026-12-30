@@ -231,6 +231,7 @@ def inspect(page, files):
     # Make the file read finish after cancellation and after a replacement.
     page.evaluate("""() => {
         const read = File.prototype.arrayBuffer
+        window.restoreRead = () => { File.prototype.arrayBuffer = read }
         File.prototype.arrayBuffer = function () {
             if (this.name !== "late.fwmr") return read.call(this)
             return new Promise(resolve => { window.finish = async () => resolve(await read.call(this)) })
@@ -253,6 +254,7 @@ def inspect(page, files):
     expect(loc("#compare")).to_be_disabled()
     page.evaluate("window.finish()")
     expect(loc("#filename")).to_have_text("late.fwmr")
+    page.evaluate("window.restoreRead()")
     expect(loc("#compare")).to_be_enabled()
     load(page, "open", spawn, "spawn.fwmr")
     expect(loc("#filename")).to_have_text("spawn.fwmr")
