@@ -62,3 +62,66 @@ test "a delayed demo waits for pending audio with a bounded device timeout" {
     assert !playback_done(920, true) && playback_done(921, false)
     assert !playback_done(2999, true) && playback_done(3000, true)
 }
+
+// A stalled device accepts PCM but never consumes it.
+layer Host.Stalled: Host {
+    let bytes: std.cell.Cell<u32> = std.cell.Cell.new<u32>(0)
+    let recovery: std.cell.Cell<bool> = std.cell.Cell.new<bool>(false)
+    fn clear() {
+        recovery.set(bytes.get() == 6 * 3200)
+        bytes.set(0)
+    }
+    fn queued() -> u32 { bytes.get() }
+    fn queue(samples: [i16]) -> i32 {
+        assert samples.len() == 1600
+        // After the discard, the buffered cue must precede the new one.
+        if recovery.get() {
+            let expected = if bytes.get() == 0 { 42i16 } else { 77i16 }
+            assert samples[0] == expected && samples[1] == expected
+        }
+        bytes.set(bytes.get() + 3200)
+        0
+    }
+    fn pause(paused: i32) {}
+    fn open(title: std.ffi.CStr, width: i32, height: i32) -> i32 { -1 }
+    fn close() {}
+    fn now() -> u64 { 0 }
+    fn delay(ms: u32) {}
+    fn title(text: std.ffi.CStr) {}
+    fn present(pixels: [u32]) -> i32 { -1 }
+    fn poll() -> i32 { 0 }
+    fn poll_game() -> i32 { 0 }
+    fn key(scan: i32) -> i32 { -1 }
+}
+
+test "count only forced device discards and saturate at u64 maximum" {
+    provide { Host.Stalled } {
+        let clips: Vec<Vec<i16>> = [[42], [77]]
+        let track = Track.new(clips, 1)
+        let overflows = std.u64.MAX - 2
+        for expected in [std.u64.MAX - 1, std.u64.MAX, std.u64.MAX] {
+            let before = overflows
+            for _ in 0..6 {
+                track.advance(0)
+                assert track.pump_counted(false, mut overflows)
+            }
+            assert Host.queued() == 6 * 3200 && overflows == before
+
+            // The seventh block fits in the mixer. An idle pump leaves it there.
+            track.advance(1)
+            assert track.pump_counted(false, mut overflows)
+            assert Host.queued() == 6 * 3200 && overflows == before
+            assert track.pump_counted(false, mut overflows)
+            assert Host.queued() == 6 * 3200 && overflows == before
+
+            // The eighth forces a discard. Both recent blocks must survive.
+            track.advance(2)
+            assert track.pump_counted(false, mut overflows)
+            assert Host.queued() == 2 * 3200 && overflows == expected
+            track.reset()
+            assert !track.pending()
+            assert track.pump_counted(false, mut overflows)
+            assert overflows == expected
+        }
+    }
+}
