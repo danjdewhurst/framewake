@@ -327,6 +327,24 @@ and builds the edited games in temporary copies using `release/cc`.
 bash release/test_minimum.sh "$sysroot" "$kit/../framewake-linux-x86_64.tar.gz" "$kit"
 ```
 
+For a clean release candidate, start with the [verified downloads](../release/README.md#check-one-release-candidate).
+Set `digest` to the trusted SHA-256 of the Linux tarball from that build.
+Pass the directory of downloads. Use `--2d` before `--candidate` for
+the 2D build. Keep the matching `far-lantern.mote` and
+`firefly-assist.json` with the archive.
+
+```sh
+bash release/test_minimum.sh --candidate "$digest" "$sysroot" "$downloads"
+```
+
+The candidate command creates both projects with the supplied generator.
+It moves the lantern, checks the two extra inputs against the downloaded
+recording and widens Firefly's first opening. The edited flight must end
+after 279 neutral inputs. The test also opens the saved assist and checks
+that the stock rule saves an identical flight at the same fork.
+Both commands use the same isolated runtime.
+The full kit includes an additional Skyhook command. The 2D kit must omit it.
+
 Only the programs ran with the older libraries. The compiler and Chrome
 ran on the current system. These checks do not measure physical display
 timing, audio output or hardware input.
