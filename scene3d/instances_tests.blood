@@ -81,3 +81,21 @@ test "a retired body hides attached instances through slot reuse" {
     assert f.sync(w,false) == 2 && f.draw_at(1) is .None
     assert !f.transform(w,root,offset(5.0)) && f.pose(root) is .None && !f.shown(tip)
 }
+
+test "virtual parents also check descendant poses against the shared vertex format" {
+    let w = World.new(1,0)
+    let f = Forest.create(1,4)
+    let place = Placement { first: 1 }
+    assert f.instantiate(w,place,[Part {},Part { parent: 1, local: offset(1e40) }]) is .None
+    let .Some(child) = f.instantiate(w,place,[Part { local: offset(1e30),mesh: .Some(0) }]) else { assert false }
+    let scale = Affine { x: Vector { x: 1e10 } }
+    let .Some(parent) = f.instantiate(w,Placement { first: 2 },[Part { local: scale.clone() }]) else { assert false }
+    let .Some(root) = f.instantiate(w,Placement { first: 3 },[Part {}]) else { assert false }
+    assert f.adopt(w,child,.Some(root),.Local)
+    assert f.sync(w,false) == 3
+    assert !f.adopt(w,root,.Some(parent),.Local)
+    assert !f.transform(w,root,move scale)
+    assert !f.transform(w,parent,Affine { x: Vector { x: 1e19 } })
+    assert f.ready() && f.sync(w,false) == 0
+    assert f.pose(child) is .Some(p) && p.t.x == 1e30
+}

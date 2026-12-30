@@ -64,9 +64,9 @@ priv fn compare(a: Forest, b: Forest, sparse: bool) {
     assert a.len() == b.len()
     for i in 0u64..a.len() {
         let id = NodeId { value: (i+1).to_u32() }
-        assert a.at(i) == .Some(id) && b.at(i) == .Some(id) && a.visible(id) && b.visible(id)
-        let .Some(x) = a.matrix(id) else { assert false; return }
-        let .Some(y) = b.matrix(id) else { assert false; return }
+        assert ordered_node(a, i) == .Some(id) && ordered_node(b, i) == .Some(id) && node_visible(a, id) && node_visible(b, id)
+        let .Some(x) = node_matrix(a, id) else { assert false; return }
+        let .Some(y) = node_matrix(b, id) else { assert false; return }
         assert equal(x.x,y.x) && equal(x.y,y.y) && equal(x.z,y.z) && equal(x.t,y.t)
         let expected = if sparse {
             if i%100 == 99 { 1.0 } else { 0.0 }

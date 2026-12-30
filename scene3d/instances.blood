@@ -36,13 +36,13 @@ pub struct Draw {
 /// Issue a fresh nonzero session number for each independent visual forest.
 pub fn Forest.create(session: u64, capacity: u32) -> Forest {
     assert session != 0
-    let f = Forest.new(capacity)
+    let f = reserve_forest(capacity)
     f.session = session
     move f
 }
 
 pub fn Forest.resolve(f: Forest, address: u32) -> Option<Instance> {
-    let i = f.lookup(NodeId { value: address })?
+    let i = lookup_node(f, NodeId { value: address })?
     .Some(Instance { session: f.session, serial: f.rows[i].serial, address })
 }
 
@@ -62,7 +62,7 @@ priv fn Forest.anchor(mut f: Forest, w: World, parent: NodeId, body: Option<Hand
         let b = w.body(h)?
         return .Some(Affine { t: b.position.metres() })
     }
-    f.product(w,parent)
+    ancestor_product(mut f, w,parent)
 }
 
 /// Reserve an uninterrupted range of authored addresses. Validate the whole
@@ -78,7 +78,7 @@ pub fn Forest.instantiate(mut f: Forest, w: World, placement: Placement, parts: 
         if (p == 0) != (i == 0) || p > i || f.resolve((first+i).to_u32()).is_some() { return .None }
         let a = if p == 0 { base.compose(parts[i].local) }
                 else { f.scratch[p-1].compose(parts[i].local) }
-        if a.inverse() is .None { return .None }
+        if !drawable(a) { return .None }
         f.scratch[i] = move a
     }
     for i in 0u64..parts.len() {
@@ -89,7 +89,7 @@ pub fn Forest.instantiate(mut f: Forest, w: World, placement: Placement, parts: 
             attachment: if i == 0 { placement.attachment } else { .None }
             local: parts[i].local.clone(), mesh: parts[i].mesh, visible: parts[i].visible
         }
-        let added = f.add(w,move visual)
+        let added = add_node(mut f, w,move visual)
         assert added
     }
     f.resolve(placement.first)
@@ -99,17 +99,17 @@ pub fn Forest.instantiate(mut f: Forest, w: World, placement: Placement, parts: 
 // each moving object would make an ordinary full-scene update quadratic.
 // Each queued child receives its new parent product before it is visited.
 priv fn Forest.accepts(mut f: Forest, row: u64, move next: Affine) -> bool {
-    if f.topology_dirty { f.rebuild() }
-    if f.rows[row].child.value == 0 { return next.inverse().is_some() }
+    if f.topology_dirty { rebuild(mut f) }
+    if f.rows[row].child.value == 0 { return drawable(next) }
     f.path.clear()
     f.path.push(row)
     f.scratch[row] = move next
     while f.path.len() > 0 {
         let i = f.path.pop() ?? return false
-        if f.scratch[i].inverse() is .None { return false }
+        if !drawable(f.scratch[i]) { return false }
         let id = f.rows[i].child
         while id.value != 0 {
-            let j = f.lookup(id) ?? return false
+            let j = lookup_node(f, id) ?? return false
             f.scratch[j] = f.scratch[i].compose(f.rows[j].spec.local)
             f.path.push(j)
             id = f.rows[j].sibling
@@ -120,50 +120,50 @@ priv fn Forest.accepts(mut f: Forest, row: u64, move next: Affine) -> bool {
 
 pub fn Forest.transform(mut f: Forest, w: World, h: Instance, move local: Affine) -> bool {
     let id = f.checked(h) ?? return false
-    let i = f.lookup(id) ?? return false
+    let i = lookup_node(f, id) ?? return false
     let parent = f.rows[i].spec.parent
     let body = f.rows[i].spec.attachment
     let base = f.anchor(w,parent,body) ?? return false
     if !f.accepts(i,base.compose(local)) { return false }
-    f.set_local(id,move local)
+    set_local(mut f, id,move local)
 }
 
 pub fn Forest.adopt(mut f: Forest, w: World, h: Instance, parent: Option<Instance>, keep: Keep) -> bool {
     let id = f.checked(h) ?? return false
     let to = f.parent_id(parent) ?? return false
-    let i = f.lookup(id) ?? return false
-    let base = f.product(w,to) ?? return false
+    let i = lookup_node(f, id) ?? return false
+    let base = ancestor_product(mut f, w,to) ?? return false
     if keep == .Local {
         let next = base.compose(f.rows[i].spec.local)
         if !f.accepts(i,move next) { return false }
     }
-    f.reparent(w,id,to,keep)
+    reparent(mut f, w,id,to,keep)
 }
 
 pub fn Forest.display(mut f: Forest, h: Instance, visible: bool) -> bool {
     let id = f.checked(h) ?? return false
-    f.show(id,visible)
+    show_node(mut f, id,visible)
 }
 
 /// Remove leaves first. A failed removal preserves selections and published poses.
 pub fn Forest.release(mut f: Forest, h: Instance) -> bool {
     let id = f.checked(h) ?? return false
-    f.remove(id)
+    remove_leaf(mut f, id)
 }
 
 pub fn Forest.pose(f: Forest, h: Instance) -> Option<Affine> {
-    f.matrix(f.checked(h)?)
+    node_matrix(f, f.checked(h)?)
 }
 
 pub fn Forest.ready(f: Forest) -> bool { f.ready }
 
-/// Enumerate 0..len() after sync. A hidden or non-mesh node has no draw.
+/// Enumerate 0..len() in ascending authored address order after sync. A hidden or non-mesh node has no draw.
 pub fn Forest.draw_at(f: Forest, index: u64) -> Option<Draw> {
-    let id = f.at(index)?
-    if !f.visible(id) { return .None }
-    let i = f.lookup(id)?
+    if !f.ready || index >= f.order.len() { return .None }
+    let i = f.order[index].draw
+    if !f.rows[i].visible { return .None }
     let mesh = f.rows[i].spec.mesh?
-    let instance = f.resolve(id.value)?
+    let instance = Instance { session: f.session, serial: f.rows[i].serial, address: f.rows[i].spec.id.value }
     .Some(Draw { instance, mesh, transform: f.rows[i].matrix.clone() })
 }
 
@@ -172,7 +172,7 @@ pub fn Forest.draw_at(f: Forest, index: u64) -> Option<Draw> {
 pub fn Forest.subject(f: Forest, w: World, h: Instance) -> Option<Recording> {
     let id = f.checked(h)?
     while id.value != 0 {
-        let i = f.lookup(id)?
+        let i = lookup_node(f, id)?
         if f.rows[i].spec.attachment is .Some(body) { return w.recording(body) }
         id = f.rows[i].spec.parent
     }
@@ -181,5 +181,5 @@ pub fn Forest.subject(f: Forest, w: World, h: Instance) -> Option<Recording> {
 
 pub fn Forest.shown(f: Forest, h: Instance) -> bool {
     let id = f.checked(h) ?? return false
-    f.visible(id)
+    node_visible(f, id)
 }

@@ -99,3 +99,68 @@ test "clear an empty scene and apply clipping, normal transforms and stable over
     assert pick(f,camera,meshes,models,1.01,0.0) is .None
     assert render(f,camera,meshes,[],mut out) is .None
 }
+
+test "reparenting coincident surfaces preserves the first opaque draw and the picked identity" {
+    let w = scene3d.World.new(1,0)
+    let f = scene3d.Forest.create(1,2)
+    let .Some(mesh) = geometry3d.Mesh.new(9,3,0) else { assert false }
+    let .Some(key) = mesh.publish([vertex(-1.0,-1.0),vertex(0.0,1.0),vertex(1.0,-1.0)],[]) else { assert false }
+    let models = [Model {slot: 0,key,tint: 0xff0000},Model {slot: 0,key,tint: 0x0000ff}]
+    let meshes = [move mesh]
+    let .Some(blue) = f.instantiate(w,scene3d.Placement {first: 2},[scene3d.Part {mesh: .Some(1)}]) else { assert false }
+    let .Some(red) = f.instantiate(w,scene3d.Placement {first: 1},[scene3d.Part {mesh: .Some(0)}]) else { assert false }
+    let out = [0.0f32;92]
+    for parent in [Option<scene3d.Instance>.None,.Some(blue),.None] {
+        assert f.adopt(w,red,parent,.World)
+        f.sync(w,false)
+        for parallel in [false,true] {
+            let .Some(c) = view(parallel) else { assert false }
+            assert render(f,c,meshes,models,mut out) == .Some(6)
+            assert out[38] == 1.0 && out[40] == 0.0
+            assert out[68] == 0.0 && out[70] == 1.0
+            let .Some(p) = pick(f,c,meshes,models,0.0,0.0) else { assert false }
+            assert p.hit is .Some(h) && h.instance == red
+        }
+    }
+}
+
+test "a finite translation outside the device format preserves the previous frame and pick" {
+    let w = scene3d.World.new(1,0)
+    let f = scene3d.Forest.create(1,2)
+    let .Some(mesh) = geometry3d.Mesh.new(9,3,0) else { assert false }
+    let .Some(key) = mesh.publish([vertex(-1.0,-1.0),vertex(0.0,1.0),vertex(1.0,-1.0)],[]) else { assert false }
+    let models = [Model {slot: 0,key}]
+    let meshes = [move mesh]
+    let .Some(h) = f.instantiate(w,scene3d.Placement {first: 1},[scene3d.Part {mesh: .Some(0)}]) else { assert false }
+    let .Some(c) = view(false) else { assert false }
+    let out = [0.0f32;62]
+    f.sync(w,false)
+    assert render(f,c,meshes,models,mut out) == .Some(3)
+    let previous = out
+    assert !f.transform(w,h,offset(1e40,0.0))
+    assert f.sync(w,false) == 0 && render(f,c,meshes,models,mut out) == .Some(3)
+    assert previous == out
+    let .Some(p) = pick(f,c,meshes,models,0.0,0.0) else { assert false }
+    assert p.hit is .Some(hit) && hit.instance == h
+}
+
+test "the renderer enforces the local mesh envelope after a dynamic update" {
+    let w = scene3d.World.new(1,0)
+    let f = scene3d.Forest.create(1,1)
+    let .Some(mesh) = geometry3d.Mesh.new(13,3,0) else { assert false }
+    let .Some(key) = mesh.publish([vertex(-1.0,-1.0),vertex(0.0,1.0),vertex(1.0,-1.0)],[]) else { assert false }
+    let models = [Model {slot: 0,key}]
+    let meshes = [move mesh]
+    assert f.instantiate(w,scene3d.Placement {first: 1},[scene3d.Part {mesh: .Some(0)}]) is .Some(_)
+    let .Some(c) = view(false) else { assert false }
+    let out = [0.0f32;62]
+    f.sync(w,false)
+    for sign in [-1.0f64,1.0] {
+        assert meshes[0].update(key,1,[vertex(0.0,sign*1e20)])
+        assert render(f,c,meshes,models,mut out) is .None
+        assert pick(f,c,meshes,models,0.0,0.0) is .None
+        assert meshes[0].update(key,1,[vertex(0.0,1.0)])
+        assert render(f,c,meshes,models,mut out) == .Some(3)
+        assert pick(f,c,meshes,models,0.0,0.0) is .Some(r) && r.hit.is_some()
+    }
+}

@@ -27,6 +27,18 @@ cp ./*.blood "$work/src/"
 cd "$work/src"
 run blood check
 run blood lint
+# A missing priv on the unchecked helpers would bypass every generation check.
+run blood map --sig --in scene3d --limit 1000 --json > "$work/api.json"
+python3 -IB - "$work/api.json" <<'CHECK'
+import json, sys
+from pathlib import Path
+
+entries = json.loads(Path(sys.argv[1]).read_text())["sigs"]
+api = {entry["name"].removeprefix("scene3d.") for entry in entries if entry["visibility"] == "pub"}
+assert {"Forest.create", "Forest.resolve", "Forest.transform"} <= api
+assert not api.intersection({"Visual", "Node", "NodeId", "Forest.new", "Forest.add", "Forest.set_local",
+                             "reserve_forest", "add_node", "remove_leaf", "set_local", "show_node", "reparent"})
+CHECK
 for mode in dev release; do
     run blood test --engine native "--$mode"
     run blood build scene3d "--$mode" --emit cdylib --target wasm32-unknown-unknown -o "$work/$mode.wasm"

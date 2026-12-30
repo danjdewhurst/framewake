@@ -47,7 +47,8 @@ priv fn corner(mesh: geometry3d.MeshView, at: u64, pose: scene3d.Affine,
 pub fn pick(f: scene3d.Forest, camera: camera3d.Camera, meshes: [geometry3d.Mesh],
             models: [Model], x: f64, y: f64) -> Option<Pick> {
     let header = [0.0f32;32]
-    if !f.ready() || !geometry3d.write_view(mut header,camera,geometry3d.Uniforms {}) { return .None }
+    if !f.ready() || !within(camera.eye(),scene3d.ORIGIN_LIMIT) ||
+       !geometry3d.write_view(mut header,camera,geometry3d.Uniforms {}) { return .None }
     let ray = camera.ray(x,y)?
     let origin = ray.origin.sub(camera.eye())
     let result = Pick {}
@@ -55,7 +56,7 @@ pub fn pick(f: scene3d.Forest, camera: camera3d.Camera, meshes: [geometry3d.Mesh
         let draw = f.draw_at(i) ?? continue
         let index = draw.mesh.to_u64()
         if index >= models.len() { return .None }
-        let mesh = models[index].borrow(meshes)?
+        let mesh = borrow_model(models[index],meshes)?
         for triangle in 0u64..mesh.corner_count()/3 {
             let a = corner(mesh,triangle*3,draw.transform,camera.eye(),origin)?
             let b = corner(mesh,triangle*3+1,draw.transform,camera.eye(),origin)?

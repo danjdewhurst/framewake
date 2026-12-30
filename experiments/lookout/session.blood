@@ -101,9 +101,13 @@ pub fn seek(id: u64, tick: i32) -> bool {
 }
 
 fn Viewer.camera(d: Viewer, aspect: f64, parallel: bool, yaw: f64) -> Option<camera3d.Camera> {
-    let target = d.focus
+    // On a narrow drawable crop the edges around the character. Backing
+    // away indefinitely would lose even the focal plane to fog and clipping.
+    let target = if aspect < 0.5 && d.source != 0 {
+        point(d.state,if d.source == 1 { 4 } else { 11 }).add(v(0.3,0.78,0.3))
+    } else { d.focus }
     let radius = if d.source == 2 { 10.5 } else { 8.8 }
-    let half = radius/std.num.min(1.4,std.num.max(0.1,aspect))
+    let half = radius/std.num.min(1.4,std.num.max(0.5,aspect))
     let orbit = camera3d.Orbit { yaw, pitch: 0.56, distance: half*2.22 }
     if parallel {
         return camera3d.orthographic(target,orbit,camera3d.Orthographic { aspect,half_height: half,near: 0.08,far: 160.0 })

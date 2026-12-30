@@ -227,7 +227,7 @@ pub fn Session.snapshot(s: Session, tick: u64, mut out: [i32]) -> bool {
     s.write_view(g,true,mut out)
 }
 
-fn Session.write_view(s: Session, g: World, previewing: bool, mut out: [i32]) -> bool {
+priv fn Session.write_view(s: Session, g: World, previewing: bool, mut out: [i32]) -> bool {
     out[0] = g.tick.to_i32()
     out[1] = g.hp
     out[2] = g.score

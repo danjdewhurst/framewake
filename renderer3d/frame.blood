@@ -10,17 +10,24 @@ pub struct Model {
     surface: i32 = 0
 }
 
-fn Model.borrow(model: Model, meshes: [geometry3d.Mesh]) -> Option<geometry3d.MeshView> {
-    if model.slot >= meshes.len() || model.surface < 0 || model.surface > 0xffffff ||
-       model.tint > 0xffffff { return .None }
-    meshes[model.slot].view(model.key)
+priv fn within(v: camera3d.Vec3, limit: f64) -> bool {
+    v.x.abs() <= limit && v.y.abs() <= limit && v.z.abs() <= limit
 }
 
-fn vector(v: scene3d.Vector) -> camera3d.Vec3 { camera3d.vec(v.x,v.y,v.z) }
+priv fn borrow_model(model: Model, meshes: [geometry3d.Mesh]) -> Option<geometry3d.MeshView> {
+    if model.slot >= meshes.len() || model.surface < 0 || model.surface > 0xffffff ||
+       model.tint > 0xffffff { return .None }
+    let mesh = meshes[model.slot].view(model.key)?
+    let bounds = mesh.bounds()
+    if !within(bounds.min,scene3d.BASIS_LIMIT) || !within(bounds.max,scene3d.BASIS_LIMIT) { return .None }
+    .Some(mesh)
+}
+
+priv fn vector(v: scene3d.Vector) -> camera3d.Vec3 { camera3d.vec(v.x,v.y,v.z) }
 
 // The two origins may be many kilometres apart in authored coordinates.
 // Subtract in f64 before narrowing to the host's vertex format.
-fn relative(m: scene3d.Affine, p: camera3d.Vec3, eye: camera3d.Vec3) -> camera3d.Vec3 {
+priv fn relative(m: scene3d.Affine, p: camera3d.Vec3, eye: camera3d.Vec3) -> camera3d.Vec3 {
     let local = scene3d.Vector { x: p.x, y: p.y, z: p.z }
     vector(m.t).sub(eye).add(vector(m.direction(local)))
 }
@@ -35,14 +42,15 @@ priv fn normal(inv: scene3d.Affine, n: camera3d.Vec3) -> camera3d.Vec3 {
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 pub fn render(f: scene3d.Forest, camera: camera3d.Camera, meshes: [geometry3d.Mesh],
               models: [Model], mut out: [f32], data: geometry3d.Uniforms = geometry3d.Uniforms {}) -> Option<u64> {
-    if !f.ready() || !geometry3d.write_view(mut out,camera,data) { return .None }
+    if !f.ready() || !within(camera.eye(),scene3d.ORIGIN_LIMIT) ||
+       !geometry3d.write_view(mut out,camera,data) { return .None }
     let at = geometry3d.HEADER
     for i in 0u64..f.len() {
         let draw = f.draw_at(i) ?? continue
         let index = draw.mesh.to_u64()
         if index >= models.len() { return .None }
         let model = models[index]
-        let mesh = model.borrow(meshes)?
+        let mesh = borrow_model(model,meshes)?
         let count = mesh.corner_count()
         if count > (out.len()-at)/geometry3d.STRIDE { return .None }
         let inv = draw.transform.inverse()?

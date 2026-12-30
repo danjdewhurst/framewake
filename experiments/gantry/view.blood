@@ -99,7 +99,7 @@ fn read_view(id: u64, mut out: [i32], mut tiles: [i32]) -> i32 {
     1
 }
 
-fn Run.write_view(r: Run, sim: Sim, layout: [Tile], original: Summary, mut out: [i32], mut tiles: [i32]) -> bool {
+priv fn Run.write_view(r: Run, sim: Sim, layout: [Tile], original: Summary, mut out: [i32], mut tiles: [i32]) -> bool {
     if !actor_view(sim,direction(r),r.summary(),original,layout,mut out) { return false }
     if r.trace() is .Some(row) { incoming(row,mut out) }
     write_tiles(layout,mut tiles)

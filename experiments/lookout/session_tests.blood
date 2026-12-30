@@ -53,3 +53,14 @@ test "drawing and picking the two prepared scenes do not allocate or copy buffer
         assert copies == std.perf.buffer_copies()
     }
 }
+
+test "a tall drawable keeps the focal plane visible and selectable with either lens" {
+    let id = open(2)
+    defer close(id)
+    let out = Vec.filled(32+10*8192,0.0f32)
+    for parallel in [false,true] {
+        let aspect = 0.10f64
+        assert frame(id,aspect,parallel,0.96,mut out) > 0
+        assert pick(id,aspect,parallel,0.96,0.0,0.0) > 0
+    }
+}
