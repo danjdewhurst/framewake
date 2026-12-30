@@ -61,9 +61,14 @@ pub fn Course.valid(course: Course) -> bool {
     start.grounded && goal.grounded
 }
 
+/// Shared with tools that describe editable movement rules.
+pub const MAX_MOVEMENT: i32 = 64
+pub const MAX_JUMP_TICKS: u32 = 120
+
 priv fn valid_rules(r: framewake.Movement) -> bool {
-    r.speed > 0 && r.speed <= 64 && r.gravity > 0 && r.gravity <= 64 &&
-    r.jump_speed > 0 && r.jump_speed <= 64 && r.grace <= 120 && r.buffer <= 120
+    r.speed > 0 && r.speed <= MAX_MOVEMENT && r.gravity > 0 && r.gravity <= MAX_MOVEMENT &&
+    r.jump_speed > 0 && r.jump_speed <= MAX_MOVEMENT &&
+    r.grace <= MAX_JUMP_TICKS && r.buffer <= MAX_JUMP_TICKS
 }
 
 /// The byte cap bounds the typed parser before it allocates either array.

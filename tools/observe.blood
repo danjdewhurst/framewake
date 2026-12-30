@@ -1,0 +1,91 @@
+namespace wake
+
+@derive(std.Json)
+priv struct Control { name: str, mask: u8, mode: str }
+
+@derive(std.Json)
+priv struct Rule { name: str, value: i32, min: i32, max: i32, unit: str }
+
+@derive(std.Json)
+priv struct Goal { name: str, target: str, reached: bool }
+
+@derive(std.Json)
+priv struct Entity { id: str, kind: str, x: i32, y: i32, width: i32, height: i32 }
+
+@derive(Copy, std.Json)
+priv struct Courier {
+    vx: i32
+    vy: i32
+    grounded: bool
+    wall: bool
+    ceiling: bool
+    jumped: bool
+    grace: u32
+    pending: u32
+}
+
+@derive(std.Json)
+priv struct Observation {
+    version: u32
+    game: str
+    boundary: u64
+    through: u64
+    inputs: u64
+    outcome: str
+    previous_input: Option<u8>
+    next_input: Option<u8>
+    controls: Vec<Control>
+    goals: Vec<Goal>
+    entities: Vec<Entity>
+    courier: Courier
+    fall_y: i32
+    rules: Vec<Rule>
+}
+
+// Use played samples for both masks. The document can contain unused
+// inputs after a terminal boundary, and spawn has no preceding input.
+priv fn observe(doc: crossing.Document, run: crossing.Run, boundary: u64) -> str {
+    let sample = run.history()[boundary]
+    let c = sample.controller
+    let m = c.motion
+    let previous: Option<u8> = .None
+    let next: Option<u8> = .None
+    if boundary > 0 { previous = .Some(sample.buttons.mask()) }
+    if boundary < run.ticks() { next = .Some(run.history()[boundary+1].buttons.mask()) }
+    let course = doc.course
+    let entities: Vec<Entity> = Vec.with_capacity(course.solids.len()+2)
+    entities.push(Entity { id: "courier", kind: "player", x: sample.position.x, y: sample.position.y,
+                           width: course.size.x, height: course.size.y })
+    entities.push(Entity { id: "beacon", kind: "point", x: course.beacon.x, y: course.beacon.y,
+                           width: 0, height: 0 })
+    for i in 0u64..course.solids.len() {
+        let pier = course.solids[i]
+        entities.push(Entity { id: "pier-$i", kind: "solid", x: pier.position.x, y: pier.position.y,
+                               width: pier.size.x, height: pier.size.y })
+    }
+    let r = doc.rules
+    let limit = crossing.MAX_JUMP_TICKS.to_i32()
+    std.json.encode(Observation {
+        version: 1, game: "crossing", boundary, through: run.ticks(), inputs: doc.inputs.len()
+        outcome: "${sample.outcome}", previous_input: previous, next_input: next
+        controls: [
+            Control { name: "left", mask: framewake.Buttons { left: true }.mask(), mode: "held" },
+            Control { name: "right", mask: framewake.Buttons { right: true }.mask(), mode: "held" },
+            Control { name: "jump", mask: framewake.Buttons { jump: true }.mask(), mode: "press" }
+        ]
+        goals: [Goal { name: "arrive", target: "beacon", reached: sample.outcome == .Arrived }]
+        entities: move entities
+        courier: Courier {
+            vx: m.velocity.x, vy: m.velocity.y, grounded: m.grounded, wall: m.wall, ceiling: m.ceiling
+            jumped: c.jumped, grace: c.grace, pending: c.pending
+        }
+        fall_y: course.fall_y
+        rules: [
+            Rule { name: "speed", value: r.speed, min: 1, max: crossing.MAX_MOVEMENT, unit: "px/tick" },
+            Rule { name: "gravity", value: r.gravity, min: 1, max: crossing.MAX_MOVEMENT, unit: "px/tick^2" },
+            Rule { name: "jump_speed", value: r.jump_speed, min: 1, max: crossing.MAX_MOVEMENT, unit: "px/tick" },
+            Rule { name: "grace", value: r.grace.to_i32(), min: 0, max: limit, unit: "ticks" },
+            Rule { name: "buffer", value: r.buffer.to_i32(), min: 0, max: limit, unit: "ticks" }
+        ]
+    })
+}

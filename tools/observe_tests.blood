@@ -1,0 +1,72 @@
+namespace wake
+
+test "observe describes the selected sample and connects the goal to the beacon" {
+    provide { std.sys.MemFs } {
+        let scene = demo()?
+        std.sys.write_text("/scene", scene)?
+        let .Text(json) = command(["observe", "/scene", "29"])? else { assert false; return }
+        let o = std.json.decode<Observation>(json)?
+        assert o.game == "crossing" && o.version == 1 && o.boundary == 29 && o.through == 341
+        assert o.outcome == "Outcome.Playing" && !o.goals[0].reached
+        assert o.previous_input == .Some(2) && o.next_input == .Some(6)
+        assert o.controls.len() == 3 && o.controls[0].mask == 1 && o.controls[1].mask == 2
+        assert o.controls[1].mode == "held" && o.controls[2].mode == "press" && o.controls[2].mask == 4
+        assert o.entities.len() == 10 && o.entities[0].id == "courier" && o.entities[0].x == 135
+        assert o.entities[0].y == 187 && o.entities[0].height == 16 && o.entities[0].width == 12
+        assert o.entities[1].id == o.goals[0].target && o.entities[1].x == 1080
+        assert o.entities[2].id == "pier-0" && o.entities[2].width == 132 && o.fall_y == 260
+        assert !o.courier.grounded && o.courier.grace == 2 && o.courier.vy == 2
+        let .Text(end) = command(["observe", "/scene"])? else { assert false; return }
+        let last = std.json.decode<Observation>(end)?
+        assert last.boundary == 341 && last.goals[0].reached && last.next_input is .None
+        assert read_text("/scene", 262_144)? == scene
+    }
+}
+
+test "observation names drive set and playtest and a fall hides unused buttons" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/scene", demo()?)?
+        let .Text(json) = command(["observe", "/scene", "0"])? else { assert false; return }
+        let o = std.json.decode<Observation>(json)?
+        assert o.previous_input is .None && o.next_input == .Some(2) && o.courier.grounded
+        assert o.rules.len() == 5 && o.rules[3].name == "grace" && o.rules[3].value == 3
+        for r in o.rules {
+            for value in [r.min, r.max] {
+                let .Text(text) = command(["set", "/scene", r.name.clone(), "$value"])? else { assert false; return }
+                assert crossing.Document.decode(text) is .Some(_)
+            }
+            assert (try command(["set", "/scene", r.name.clone(), "${r.max+1}"])) is .Err(_)
+        }
+        let .Text(fall) = command(["set", "/scene", o.rules[3].name.clone(), "${o.rules[3].min}"])?
+            else { assert false; return }
+        std.sys.write_text("/fall", fall)?
+        let .Text(end) = command(["observe", "/fall"])? else { assert false; return }
+        let last = std.json.decode<Observation>(end)?
+        assert last.rules[3].value == 0 && last.inputs == 341 && last.boundary == 39
+        assert last.outcome == "Outcome.Fell" && last.next_input is .None && !last.goals[0].reached
+        assert (try command(["observe", "/fall", "40"])) is .Err(_)
+        assert (try command(["observe", "/fall", "-1"])) is .Err(_)
+        let .Text(result) = command(["playtest", "/fall", "--goal", last.goals[0].name.clone(),
+                                     "--vary", last.controls[2].name.clone()])? else { assert false; return }
+        assert std.json.decode<Playtest>(result)?.status == "repaired"
+    }
+}
+
+test "observe distinguishes an empty recording from neutral input and reads edited geometry" {
+    provide { std.sys.MemFs } {
+        let doc = load_demo()?
+        doc.inputs.clear()
+        doc.course.beacon.x = 1075
+        let .Some(text) = doc.encode() else { assert false; return }
+        std.sys.write_text("/empty", text)?
+        let .Text(json) = command(["observe", "/empty"])? else { assert false; return }
+        let o = std.json.decode<Observation>(json)?
+        assert o.previous_input is .None && o.next_input is .None && o.boundary == 0
+        assert o.entities[1].x == 1075 && o.outcome == "Outcome.Playing"
+        doc.inputs.push(framewake.Buttons {})
+        let .Some(idle) = doc.encode() else { assert false; return }
+        std.sys.write_text("/idle", idle)?
+        let .Text(end) = command(["observe", "/idle"])? else { assert false; return }
+        assert std.json.decode<Observation>(end)?.previous_input == .Some(0)
+    }
+}

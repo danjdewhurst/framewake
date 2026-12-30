@@ -1,0 +1,19 @@
+namespace wake
+
+// Commands run inside the bundle. No user-supplied paths enter shell text.
+// Write reproduce.txt last so an interrupted export is distinguishable.
+priv fn save_failure(dir: str, source: str, course: crossing.Course, original: crossing.Run,
+                     report: Playtest) needs { std.sys.Fs } fails { Problem } {
+    let boundary = original.ticks()
+    let png = frame_png(course, original.current(), boundary)?
+    let commands = "wake inspect scene.json $boundary\nwake playtest scene.json --goal arrive --vary jump --radius ${report.radius}\n"
+    if (try std.sys.Fs.create_dir_mode(dir, 0o700)) is .Err(_) {
+        fail Problem { message: "cannot create $dir (use a new directory with an existing parent)" }
+    }
+    if (try std.sys.write_text("$dir/scene.json", source)) is .Err(_) ||
+       (try std.sys.Fs.write("$dir/failure.png", png)) is .Err(_) ||
+       (try std.sys.write_text("$dir/report.json", "${std.json.encode(report)}\n")) is .Err(_) ||
+       (try std.sys.write_text("$dir/reproduce.txt", commands)) is .Err(_) {
+        fail Problem { message: "incomplete failure export in $dir" }
+    }
+}

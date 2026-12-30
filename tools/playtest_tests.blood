@@ -1,0 +1,87 @@
+namespace wake
+
+test "playtest finds the nearest repair and keeps the source and unused inputs" {
+    provide { std.sys.MemFs } {
+        let fall = change_rule(load_demo()?, "grace", "0")?
+        std.sys.write_text("/fall", fall)?
+        let .Text(json) = command(["playtest", "/fall", "--goal", "arrive", "--vary", "jump", "--radius", "6"])?
+            else { assert false; return }
+        let report = std.json.decode<Playtest>(json)?
+        assert report.status == "repaired" && report.attempts == 3
+        assert report.original_through == 39 && report.original_outcome == "Outcome.Fell"
+        assert report.arrived_at == .Some(341)
+        let .Some(shift) = report.shift else { assert false; return }
+        assert shift.from_tick == 29 && shift.to_tick == 27
+        let .Some(comparison) = report.comparison else { assert false; return }
+        let .Some(first) = comparison.first_difference else { assert false; return }
+        assert first.boundary == 28 && first.field == "SampleField.PositionY"
+        assert comparison.compared_through == 39 && comparison.unmatched_b == 302
+        let .Text(text) = command(["playtest", "/fall", "--recording"])? else { assert false; return }
+        let .Some(trial) = crossing.Document.decode(text) else { assert false; return }
+        assert play(trial)?.current().outcome == .Arrived
+        assert read_text("/fall", 262_144)? == fall
+        let expected = load("/fall")?
+        expected.inputs[29].jump = false
+        expected.inputs[27].jump = true
+        assert expected.encode() == .Some(text)
+    }
+}
+
+priv fn load_demo() -> crossing.Document fails { Problem } {
+    let .Some(doc) = crossing.Document.demo() else { fail Problem { message: "missing demo" } }
+    move doc
+}
+
+test "a later press can repair an early jump and an interrupted trial is unknown" {
+    let doc = load_demo()?
+    doc.rules.grace = 0
+    doc.inputs[29].jump = false
+    doc.inputs[20].jump = true
+    let original = play(doc)?
+    let .Some(partial) = search(doc, original, 1, 1) else { assert false; return }
+    assert partial.status == "budget_exhausted" && partial.steps == 1 && partial.shift is .None
+    let .Some(result) = search(doc, original, 1, 1000) else { assert false; return }
+    let .Some(shift) = result.shift else { assert false; return }
+    assert shift.from_tick == 20 && shift.to_tick == 21 && result.arrived_at == .Some(341)
+}
+
+test "playtest distinguishes success, empty input, adjacent presses and a radius too small" {
+    provide { std.sys.MemFs } {
+        let scene = demo()?
+        std.sys.write_text("/scene", scene)?
+        let .Text(text) = command(["playtest", "/scene", "--recording"])? else { assert false; return }
+        assert text == scene
+        let .Text(json) = command(["playtest", "/scene"])? else { assert false; return }
+        let won = std.json.decode<Playtest>(json)?
+        assert won.status == "already_arrived" && won.attempts == 0 && won.arrived_at == .Some(341)
+        std.sys.write_text("/fall", change_rule(load("/scene")?, "grace", "0")?)?
+        let .Text(miss) = command(["playtest", "/fall", "--radius", "1"])? else { assert false; return }
+        let result = std.json.decode<Playtest>(miss)?
+        assert result.status == "no_match" && result.attempts == 2 && result.arrived_at is .None
+        assert (try command(["playtest", "/fall", "--radius", "1", "--recording"])) is .Err(_)
+        for value in ["0", "61", "-1", "x"] {
+            assert (try command(["playtest", "/fall", "--radius", value.clone()])) is .Err(_)
+        }
+        assert (try command(["playtest", "/fall", "--goal", "fall"])) is .Err(_)
+        assert (try command(["playtest", "/fall", "--vary", "speed"])) is .Err(_)
+        assert (try command(["playtest", "/fall", "--radius"])) is .Err(_)
+        let doc = load("/scene")?
+        doc.inputs.clear()
+        for _ in 0..3 {
+            let .Some(r) = search(doc, play(doc)?, 60, 100) else { assert false; return }
+            assert r.status == "no_match" && r.attempts == 0
+            doc.inputs.push(framewake.Buttons { jump: true })
+        }
+    }
+}
+
+test "a budget spent exactly on one failed shift does not count the next shift" {
+    let doc = load_demo()?
+    doc.rules.grace = 0
+    let original = play(doc)?
+    // Moving 29 to 28 plays ticks 28 through 38 before the fall.
+    let .Some(partial) = search(doc, original, 1, 11) else { assert false; return }
+    assert partial.status == "budget_exhausted" && partial.attempts == 1 && partial.steps == 11
+    let .Some(full) = search(doc, original, 1, 21) else { assert false; return }
+    assert full.status == "no_match" && full.attempts == 2 && full.steps == 21
+}

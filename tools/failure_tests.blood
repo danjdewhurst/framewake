@@ -1,0 +1,51 @@
+namespace wake
+
+test "failure export keeps the exact failed source when recording a winning repair" {
+    provide { std.sys.MemFs } {
+        let scene = change_rule(load_demo()?, "grace", "0")?
+        let source = "  $scene\n"
+        std.sys.write_text("/fall", source)?
+        let .Text(win) = command(["playtest", "/fall", "--failure-dir", "/case", "--recording"])?
+            else { assert false; return }
+        let .Some(trial) = crossing.Document.decode(win) else { assert false; return }
+        assert play(trial)?.current().outcome == .Arrived
+        assert read_text("/case/scene.json", 262_144)? == source
+        assert read_text("/fall", 262_144)? == source
+        let original = play(load("/case/scene.json")?)?
+        assert original.current().outcome == .Fell && original.ticks() == 39
+        let .Binary(expected) = command(["frame", "/fall", "39"])? else { assert false; return }
+        assert std.sys.Fs.read("/case/failure.png")? == expected
+        let .Text(report) = command(["playtest", "/case/scene.json"])? else { assert false; return }
+        assert read_text("/case/report.json", 4096)? == "$report\n"
+        assert (try command(["playtest", "/fall", "--radius", "1", "--failure-dir", "/case"])) is .Err(_)
+        assert read_text("/case/report.json", 4096)? == "$report\n"
+    }
+}
+
+test "an unfinished recording exports boundary zero and the requested radius" {
+    provide { std.sys.MemFs } {
+        let doc = load_demo()?
+        doc.inputs.clear()
+        let .Some(text) = doc.encode() else { assert false; return }
+        std.sys.write_text("/empty", text)?
+        let .Text(json) = command(["playtest", "/empty", "--radius", "1", "--failure-dir", "/case"])?
+            else { assert false; return }
+        let report = std.json.decode<Playtest>(json)?
+        assert report.status == "no_match" && report.original_outcome == "Outcome.Playing"
+        assert read_text("/case/reproduce.txt", 4096)? ==
+            "wake inspect scene.json 0\nwake playtest scene.json --goal arrive --vary jump --radius 1\n"
+    }
+}
+
+test "a win or an invalid request leaves no failure directory" {
+    provide { std.sys.MemFs } {
+        std.sys.write_text("/win", demo()?)?
+        let .Text(json) = command(["playtest", "/win", "--failure-dir", "/case"])? else { assert false; return }
+        assert std.json.decode<Playtest>(json)?.status == "already_arrived"
+        assert (try command(["playtest", "/win", "--failure-dir"])) is .Err(_)
+        assert (try command(["playtest", "/win", "--failure-dir", "--recording"])) is .Err(_)
+        assert (try command(["playtest", "/win", "--failure-dir", "/case", "--failure-dir", "/other"])) is .Err(_)
+        assert (try command(["playtest", "/missing", "--failure-dir", "/case"])) is .Err(_)
+        assert !std.sys.Fs.exists("/case")?
+    }
+}
