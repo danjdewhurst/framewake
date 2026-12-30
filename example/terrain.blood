@@ -193,6 +193,8 @@ priv fn command(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
   motion --inspect FILE [BOUNDARY]           Show a pose and the next input as JSON
   motion --jump FILE TICK                    Trace a played jump press as JSON
   motion --jump-options FILE TICK            Find earlier and later launches for a miss
+  motion --set FILE TICK MASK OUT           Replace one input or append at the end
+  motion --truncate FILE BOUNDARY OUT       Finish at a saved boundary
   motion --retime FILE FROM TO OUT           Move one jump press to an unused tick
   motion --retry FILE grace|buffer TICKS OUT Replay a rule change to a new file
   motion --from-lab JSON A|B OUT             Save one runner from Ledge lab
@@ -201,6 +203,7 @@ priv fn command(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 
 Use FWMR recordings. Inspection defaults to the last boundary. Boundary zero
 is the spawn. Jump sources come from replaying the files with this build.
+MASK adds left (1), right (2) and jump press (4). Zero releases all buttons.
 FROM and TO are recorded input ticks. TO cannot already contain a press.
 TICKS is an integer between 0 and 4294967295. The original file stays unchanged.
 "#) ?? return 2
@@ -264,6 +267,28 @@ TICKS is an integer between 0 and 4294967295. The original file stays unchanged.
         } else { compare(a, b) }
         std.sys.Stdio.write_out("$report\n") ?? return 2
         return 0
+    }
+    if (args.len == 5 && args[0] == "--set") || (args.len == 4 && args[0] == "--truncate") {
+        let boundary = std.num.parse_u64(args[2]) ?? {
+            std.sys.Stdio.eprintln("Choose a nonnegative integer boundary.")
+            return 1
+        }
+        let edit = framewake.ButtonEdit.Truncate { boundary }
+        if args[0] == "--set" {
+            let mask: Option<u64> = try std.num.parse_u64(args[3])
+            if mask is .Some(bits) && framewake.Buttons.from_mask(bits) is .Some(buttons) {
+                edit = .Set { tick: boundary, buttons }
+            } else {
+                std.sys.Stdio.eprintln("Choose a button mask from 0 to 7.")
+                return 1
+            }
+        }
+        let .Some(saved) = load_run(args[1]) else { return 1 }
+        let .Some(trial) = saved.edit_input(edit) else {
+            std.sys.Stdio.eprintln("Choose a saved boundary. A recording can hold up to 36000 inputs.")
+            return 1
+        }
+        return save(trial, args[args.len - 1])
     }
     if args.len == 5 && args[0] == "--retime" {
         let press: Option<u64> = try std.num.parse_u64(args[2])

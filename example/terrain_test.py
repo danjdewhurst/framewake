@@ -28,6 +28,7 @@ def exercise(binary, root):
         "Undo and redo matched all 21 boundaries\n"
     )
     usage = run("--help")
+    assert "--set FILE TICK MASK OUT" in usage and "--truncate FILE BOUNDARY OUT" in usage
     assert "--jump-options FILE TICK" in usage
     assert "--jump FILE TICK" in usage and "--retime FILE FROM TO OUT" in usage
     assert "--compare A B" in usage and "--compare-jumps A B" in usage
@@ -132,6 +133,33 @@ def exercise(binary, root):
         "first_difference": None, "last_difference": None, "different_ticks": 0,
     }
 
+    # Waiting one tick keeps the same jump press on the platform.
+    paused = root / "wait here.fwmr"
+    run("--set", original, 11, 0, paused)
+    assert inspect(paused, 12)["next"]["input"] == press["input"]
+    assert json.loads(run("--jump", paused, 12))["landing_boundary"] == 20
+    assert compare(original, paused)["differences"]["first"] == 12
+    resumed = root / "resumed.fwmr"
+    run("--set", paused, 11, 2, resumed)
+    assert resumed.read_bytes() == data
+
+    cut = root / "cut.fwmr"
+    run("--truncate", original, 19, cut)
+    assert cut.read_bytes() == prefix
+    continued = root / "continued.fwmr"
+    run("--set", cut, 19, 2, continued)
+    assert continued.read_bytes() == data
+    start = root / "spawn.fwmr"
+    run("--truncate", original, 0, start)
+    assert start.read_bytes() == spawn
+    for mask in range(8):
+        first = root / f"tick-{mask}.fwmr"
+        run("--set", start, 0, mask, first)
+        assert inspect(first)["ticks"] == 1
+        assert inspect(first, 0)["next"]["input"] == {
+            "left": bool(mask & 1), "right": bool(mask & 2), "jump": bool(mask & 4),
+        }
+
     moved = root / "jump moved.fwmr"
     run("--retime", original, 12, 11, moved)
     edited = moved.read_bytes()
@@ -161,6 +189,17 @@ def exercise(binary, root):
     run("--compare-jumps", original, reject=True)
     run("--retry", bad, "grace", 1, output, reject=True)
     run("--retime", bad, 12, 11, output, reject=True)
+    for command in (("--set", bad, 11, 0), ("--truncate", bad, 0),
+                    ("--set", original, 0), ("--truncate", original, 0, 1)):
+        run(*command, output, reject=True)
+    for invalid in (-1, "right", 8, 255, 2**64):
+        run("--set", original, 0, invalid, output, reject=True)
+    for invalid in (-1, "end", 21, 2**64):
+        run("--set", original, invalid, 1, output, reject=True)
+        run("--truncate", original, invalid, output, reject=True)
+    assert not output.exists()
+    run("--set", original, 0, 0, original, reject=True)
+    run("--truncate", original, 0, original, reject=True)
     for src, dest in [(11, 13), (12, 12), (12, 20), (20, 0), (-1, 0), (12, "no"), (12, 2**64)]:
         run("--retime", original, src, dest, output, reject=True)
         assert not output.exists()
@@ -186,6 +225,8 @@ def exercise(binary, root):
     link.symlink_to(output)
     run("--retry", original, "grace", 1, link, reject=True)
     run("--retime", original, 12, 11, link, reject=True)
+    run("--set", original, 0, 0, link, reject=True)
+    run("--truncate", original, 0, link, reject=True)
     assert link.is_symlink() and not output.exists()
     run("--retry", original, "grace", 1, original, reject=True)
     run("--record", bad, reject=True)

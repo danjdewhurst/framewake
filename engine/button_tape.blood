@@ -21,22 +21,27 @@ pub enum ButtonEdit {
     Truncate { boundary: u64 }
 }
 
+// A live edit and a saved recording must accept exactly the same boundaries.
+priv fn button_edit_fits(edit: ButtonEdit, n: u64, limit: u64) -> bool {
+    if n > limit { return false }
+    match edit {
+        .Set { tick, buttons: _ } => tick <= n && tick < limit
+        .Truncate { boundary } => boundary <= n
+    }
+}
+
 /// Set replaces one tick or appends at the end. Truncate keeps ticks before
 /// the boundary. The tape must fit the limit before and after each edit.
 /// On failure the tape is unchanged.
 pub fn ButtonEdit.apply(edit: ButtonEdit, mut tape: Vec<Buttons>, limit: u64) -> bool {
     let n = tape.len()
-    if n > limit { return false }
+    if !button_edit_fits(edit, n, limit) { return false }
     match edit {
         .Set { tick, buttons } => {
-            if tick > n || tick >= limit { return false }
             if tick == n { tape.push(buttons) }
             else { tape[tick] = buttons }
         }
-        .Truncate { boundary } => {
-            if boundary > n { return false }
-            tape.truncate(boundary)
-        }
+        .Truncate { boundary } => tape.truncate(boundary)
     }
     true
 }
