@@ -495,7 +495,16 @@ def change_input(page, files, waited, trimmed, extended, touch):
     expect(loc("#right")).to_have_attribute("aria-pressed", "true")
     activate("right")
     expect(loc("#hint")).to_contain_text("B · None")
-    check_width(page)
+    size = page.viewport_size
+    for width in [size["width"], 741, 960, 961, 1040, 1041]:
+        page.set_viewport_size({"width": width, "height": size["height"]})
+        check_width(page)
+        assert loc("#retry").evaluate("""button => {
+            const form = button.closest(".retry")
+            const space = form.getBoundingClientRect().right - button.getBoundingClientRect().right
+            return space >= parseFloat(getComputedStyle(form).paddingRight)
+        }""")
+    page.set_viewport_size(size)
     activate("retry")
     expect(loc("#filename")).to_have_text("set-11.fwmr")
     expect(loc("#result")).to_have_text("Position X changes at boundary 12")
