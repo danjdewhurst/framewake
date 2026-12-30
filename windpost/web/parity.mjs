@@ -156,6 +156,54 @@ function retry(original, trial, fall, repaired) {
     restore()
 }
 
+function reduceJump(map, demo) {
+    const original = native("route", map, demo)
+    const noisy = save("noisy", Buffer.concat([Buffer.from("12333333"), readFileSync(demo)]))
+    const late = native("route", map, noisy)
+    const source = save("late.fwpr", late)
+    assert.ok(w.openRoute(original) && w.loadRoute(late))
+    const tape = w.keys(1)
+    assert.equal(w.state(1, 0).end, 68)
+    assert.equal(tape.length, 591)
+    for (const args of [[58], [131], [59.5], [59, 0], [59, 4097], [59, 1.5]]) {
+        assert.equal(w.reduceJump(...args), null)
+        assert.deepEqual(Buffer.from(w.route(1)), late)
+    }
+    assert.ok(w.take(49))
+    assert.equal(w.reduceJump(59), null)
+    assert.ok(w.finish(false))
+    assert.deepEqual(Buffer.from(w.route(1)), late)
+
+    // Map redo must survive even when the recording changes.
+    assert.ok(w.stroke(Uint8Array.of(9, 10, 1)) && w.undo())
+    for (const args of [[1], [16], []]) {
+        assert.ok(w.record(tape))
+        const [budget] = args
+        const expected = native("reduce-jump", source, 59, ...args)
+        const {attempts, ...result} = w.reduceJump(59, ...args)
+        const keys = w.keys(1)
+        const remaining = keys.slice(0, 64).filter(key => key !== 48).length
+        assert.deepEqual(result, {end: 64, initial: 64, remaining, complete: budget === undefined})
+        if (budget) assert.equal(attempts, budget)
+        else assert.ok(Number.isInteger(attempts) && attempts > 16 && attempts <= 4096)
+        if (budget === 1) assert.equal(remaining, 64)
+        else if (budget === 16) assert.ok(remaining < 64)
+        else assert.equal(remaining, 48)
+        assert.deepEqual(keys.subarray(64), tape.subarray(64))
+        assert.deepEqual(Buffer.from(w.route(1)), expected)
+        assert.deepEqual(Buffer.from(w.route(0)), original)
+    }
+    assert.ok(w.redo() && w.undo())
+
+    const custom = save("custom.fwpr", native("tune", source, "buffer", 2))
+    assert.ok(w.loadRoute(readFileSync(custom)))
+    assert.equal(w.reduceJump(59).end, 62)
+    assert.deepEqual(Buffer.from(w.route(1)), native("reduce-jump", custom, 59))
+    assert.ok(w.retune({...w.rules(1), grace: 5}))
+    assert.equal(w.reduceJump(59), null)
+    assert.deepEqual(Buffer.from(w.route(0)), original)
+}
+
 function routes(map, keys, held) {
     const fall = native("route", map, keys)
     assert.ok(w.openRoute(fall))
@@ -292,6 +340,7 @@ try {
     assert.ok(w.finish(true))
     assert.deepEqual(Buffer.from(w.keys(1)), readFileSync(live).subarray(0, -1))
     frame(1, 55, native("frame", original, 55, live))
+    reduceJump(original, demo)
     routes(original, demo, held)
 } finally {
     rmSync(dir, {recursive: true, force: true})

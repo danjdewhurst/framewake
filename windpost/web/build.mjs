@@ -34,9 +34,6 @@ const wasm = readFileSync("target/windpost.wasm")
 const module = new WebAssembly.Module(wasm)
 if (WebAssembly.Module.imports(module).length)
     throw new Error("Windpost must work without host imports.")
-// Older builds still read historical routes but cannot power this inspector.
-if (!WebAssembly.Module.exports(module).some(e => e.kind === "function" && e.name === "post_jump"))
-    throw new Error("Rebuild Windpost WebAssembly for jump reports.")
 const game = await createWorkshop(wasm)
 let assets = null
 if (path) {
