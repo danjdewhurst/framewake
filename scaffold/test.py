@@ -29,21 +29,7 @@ def supports_sdl():
     return hasattr(sdl, "SDL_GetTicks64")
 
 
-class Scaffold(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        tmp = tempfile.TemporaryDirectory()
-        cls.addClassCleanup(tmp.cleanup)
-        builder = Path(tmp.name).resolve() / ("builder.exe" if os.name == "nt" else "builder")
-        subprocess.run(["blood", "build", "scaffoldbuild.main", "--release", "-o", builder],
-                       cwd=HERE.parent, env={**os.environ, "BLOOD_OFFLINE": "1"}, check=True, timeout=180)
-        cls.builder = [builder, "--2d"] if TWO_D else [builder]
-
-    def setUp(self):
-        tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(tmp.cleanup)
-        self.cwd = Path(tmp.name)
-
+class SourceInventory(unittest.TestCase):
     def test_source_inventory(self):
         root = HERE.parent
         sources = dict(line.split() for line in (HERE / "files.txt").read_text().splitlines())
@@ -114,6 +100,22 @@ class Scaffold(unittest.TestCase):
             if source.name == "package.blood":
                 name = "scaffold/asset_glb.in"
             self.assertEqual(profile.get(name), "glb/" + source.name)
+
+
+class Scaffold(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        builder = Path(tmp.name).resolve() / ("builder.exe" if os.name == "nt" else "builder")
+        subprocess.run(["blood", "build", "scaffoldbuild.main", "--release", "-o", builder],
+                       cwd=HERE.parent, env={**os.environ, "BLOOD_OFFLINE": "1"}, check=True, timeout=180)
+        cls.builder = [builder, "--2d"] if TWO_D else [builder]
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.cwd = Path(tmp.name)
 
     def test_generated_source(self):
         reference = runpy.run_path(str(HERE / "reference.py"))
