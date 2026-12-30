@@ -1,0 +1,38 @@
+namespace viewerpack
+
+test "Gantry shares both modules and embeds the same display recording in both hosts" {
+    provide { std.sys.MemFs } {
+        let here = "/a/gantry"
+        for dir in ["/a/gantryart", "/a/gantry/bench", "/a/gantry/samples", "/game", "/both"] {
+            std.sys.Fs.make_dir_all(dir)?
+        }
+        for dir in ["/game", "/both"] {
+            std.sys.Fs.write("$dir/yard.wasm", b"\x00asm\x01\x00\x00\x00")?
+            std.sys.Fs.write("$dir/art.wasm", b"\x00asm\x01\x00\x00\x00\xff")?
+        }
+        for path in ["../gantryart/vert.glsl", "../gantryart/frag.glsl", "../gantryart/viewer.mjs",
+                     "engine.mjs", "timeline.mjs", "comparison.mjs", "game.mjs", "game.css"] {
+            std.sys.write_text("$here/$path", "$path\n")?
+        }
+        std.sys.write_text("$here/index.html", "@@CSS@@@@APP@@")?
+        assert (try pack(["gantry", here.clone(), "/game", "/compiler", "invalid"])) is .Err(_)
+        pack(["gantry", here.clone(), "/game", "/compiler"])?
+        let game = std.sys.Fs.read_text("/game/gantry.html")?
+        assert game.starts_with("game.css\n../gantryart/viewer.mjs\nengine.mjs\ntimeline.mjs\ncomparison.mjs\ngame.mjs\n")
+        assert game.contains("\n\nstartGantry({\n    simulation: decode(\"AGFzbQEAAAA=\"),\n    art: decode(\"AGFzbQEAAAD/\"),")
+        let header = std.sys.Fs.read_text("/game/shaders.h")?
+        assert !header.contains("delivery")
+        assert (try std.sys.Fs.read("/game/display.html")) is .Err(_)
+
+        std.sys.Fs.write("$here/samples/win.gtry", b"\x00\x80\xff")?
+        std.sys.write_text("$here/bench/display.html", "@@APP@@")?
+        std.sys.write_text("$here/bench/display_timer.mjs", "timer")?
+        std.sys.write_text("$here/bench/display.mjs", "display")?
+        pack(["gantry", here, "/both", "/compiler", "both"])?
+        assert std.sys.Fs.read_text("/both/gantry.html")? == game
+        let display = std.sys.Fs.read_text("/both/display.html")?
+        assert display.contains("timeline.mjs\ntimer\ndisplay\nconst decode")
+        assert display.ends_with("}, decode(\"AID/\")).catch(displayError)")
+        assert std.sys.Fs.read_text("/both/shaders.h")? == "$header#ifdef GANTRY_DISPLAY_PROBE\nstatic const unsigned char delivery[] = {0,128,255};\n#endif\n"
+    }
+}

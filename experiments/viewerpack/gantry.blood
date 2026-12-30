@@ -1,0 +1,82 @@
+namespace viewerpack
+
+priv fn gantry_assets(work: str, vert: str, frag: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let code = std.bytes.Bytes.new()
+    let opts = std.json.PutStrOptions { escape_non_ascii: true, escape_del: true }
+    code.push_str("{\n    simulation: decode(\"")
+    code.push_str(encoded("$work/yard.wasm", b"\x00asm\x01\x00\x00\x00")?)
+    code.push_str("\"),\n    art: decode(\"")
+    code.push_str(encoded("$work/art.wasm", b"\x00asm\x01\x00\x00\x00")?)
+    code.push_str("\"),\n    vertex: ")
+    std.json.push_str_with(mut code, vert, opts)
+    code.push_str(", fragment: ")
+    std.json.push_str_with(mut code, frag, opts)
+    code.push_str("\n}")
+    let .Ok(assets) = try code.to_str() else { fail Problem { message: "invalid assets encoding" } }
+    move assets
+}
+
+priv fn gantry_page(here: str, work: str, assets: str, delivery: Option<str>)
+    needs { std.sys.Fs } fails { Problem } {
+    let code = std.bytes.Bytes.new()
+    for name in ["../gantryart/viewer", "engine", "timeline"] {
+        module(mut code, read("$here/$name.mjs")?)
+    }
+    let template = ""
+    let name = if delivery is .Some(_) { "display" } else { "gantry" }
+    if delivery is .Some(_) {
+        template = read("$here/bench/display.html")?
+        module(mut code, read("$here/bench/display_timer.mjs")?)
+        module(mut code, read("$here/bench/display.mjs")?)
+    } else {
+        template = read("$here/index.html")?
+        if !template.contains("@@CSS@@") { fail Problem { message: "missing Gantry CSS marker" } }
+        template = template.replace("@@CSS@@", read("$here/game.css")?)
+        module(mut code, read("$here/comparison.mjs")?)
+        module(mut code, read("$here/game.mjs")?)
+    }
+    if !template.contains("@@APP@@") { fail Problem { message: "missing Gantry app marker" } }
+    code.push_str("const decode = text => Uint8Array.from(atob(text), ch => ch.charCodeAt(0))\n")
+    if delivery is .Some(sample) {
+        code.push_str("startDisplay(")
+        code.push_str(assets)
+        code.push_str(", decode(\"$sample\")).catch(displayError)")
+    } else {
+        code.push_str("\nstartGantry(")
+        code.push_str(assets)
+        code.push_str(r#").catch(error => {
+    document.getElementById("headline").textContent = "Cannot start Gantry"
+    document.getElementById("subhead").textContent = error.message
+    document.getElementById("action").hidden = true
+    document.getElementById("callout").hidden = false
+    console.error(error)
+})
+"#)
+    }
+    write("$work/$name.html", template.replace("@@APP@@", checked_script(mut code)?), 0o666)?
+}
+
+priv fn gantry(here: str, work: str, pages: str) needs { std.sys.Fs } fails { Problem } {
+    if pages != "game" && pages != "display" && pages != "both" {
+        fail Problem { message: "expected game, display or both" }
+    }
+    let vert = read("$here/../gantryart/vert.glsl")?
+    let frag = read("$here/../gantryart/frag.glsl")?
+    let header = shader_header("yard", vert, frag)
+    let delivery = ""
+    if pages != "game" {
+        let .Ok(raw) = try std.sys.Fs.read("$here/samples/win.gtry")
+            else { fail Problem { message: "cannot read samples/win.gtry" } }
+        header.push("#ifdef GANTRY_DISPLAY_PROBE\nstatic const unsigned char delivery[] = {")
+        for i in 0..raw.len() {
+            if i != 0 { header.push(",") }
+            std.text.push_i64(mut header, raw[i].to_i64())
+        }
+        header.push("};\n#endif\n")
+        delivery = std.enc.base64_str(raw, .Standard)
+    }
+    let assets = gantry_assets(work, vert, frag)?
+    write("$work/shaders.h", header, 0o666)?
+    if pages != "display" { gantry_page(here, work, assets, .None)? }
+    if pages != "game" { gantry_page(here, work, assets, .Some(delivery))? }
+}

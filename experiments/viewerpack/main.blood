@@ -62,6 +62,10 @@ priv fn finish(mut code: std.bytes.Bytes, vert: str, frag: str, wasm: str) -> st
     code.push_str(", \"wasm\": \"")
     code.push_str(wasm)
     code.push_str("\"}).catch(showFailure)\n")
+    checked_script(mut code)?
+}
+
+priv fn checked_script(mut code: std.bytes.Bytes) -> str fails { Problem } {
     let .Ok(script) = try code.to_str() else { fail Problem { message: "invalid script encoding" } }
     if std.text.lower(script).contains("</script") {
         fail Problem { message: "unexpected script terminator" }
@@ -153,6 +157,11 @@ priv fn pack(args: [str]) needs { std.sys.Fs } fails { Problem } {
         fail Problem { message: "expected viewer and absolute paths: SOURCE_DIR WORK_DIR COMPILER_ROOT" }
     }
     let app = args[0]
+    if app == "gantry" {
+        if args.len > 5 { fail Problem { message: "unknown viewer option" } }
+        let pages = if args.len == 5 { args[4].clone() } else { "game" }
+        return gantry(args[1], args[2], pages)?
+    }
     let native = args.len == 5 && args[4] == "--native" && app == "skyview"
     if args.len != 4 && !native { fail Problem { message: "unknown viewer option" } }
     let spec = viewer(app)?

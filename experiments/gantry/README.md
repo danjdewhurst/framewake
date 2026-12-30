@@ -39,10 +39,12 @@ courier from a chosen boundary. Use
 to find the first input, courier, trace and collider differences.
 
 On Linux x86-64, use Blood 0.0.25, Clang, a C11 compiler, LLVM's
-`wasm-ld`, Python 3, GNU coreutils, Bash and the SDL2 and libGL runtimes.
+`wasm-ld`, GNU coreutils, Bash and the SDL2 and libGL runtimes.
 Use SDL 2.0.18 or later in the 2.x series. Run from the repository root.
 Choose a new output directory. The script builds inside a temporary
 workspace under `$HOME/.cache` and leaves the 2D workspace alone.
+Blood packs both the game and the display test without Python. The
+separate report tools and the full `--check` suite still use Python.
 
 ```sh
 bash experiments/gantry/build.sh ./gantry-out
