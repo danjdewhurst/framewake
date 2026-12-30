@@ -240,6 +240,20 @@ priv fn report(base: Tools, evidence: str) -> Report
     Report { baseline: move baseline, candidate: move candidate }
 }
 
+// Match the Python report labels without resolving symlinks or collapsing
+// '..' across them. Always open the path exactly as supplied.
+priv fn rule_label(path: str) -> str {
+    let root = if path.starts_with("//") && !path.starts_with("///") { "//" }
+        else if path.starts_with("/") { "/" } else { "" }
+    let parts: Vec<str> = []
+    for part in path.split("/") {
+        if part != "." && !part.is_empty() { parts.push(part.clone()) }
+    }
+    if parts.is_empty() && root.is_empty() { return "." }
+    let rest = std.text.join(parts, "/")
+    "$root$rest"
+}
+
 priv fn candidate(files: [File], reference: Tools, original: [u8], fork: str, rule: str)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
     let tmp = std.r#test.TempDir.with_prefix("firefly")?
@@ -254,7 +268,7 @@ priv fn candidate(files: [File], reference: Tools, original: [u8], fork: str, ru
     if !(same_origin(original, data) ?? false) { fail Problem { message: "baseline mismatch" } }
     // Replay with the reference executable. The rule cannot grade itself.
     let text = report(reference, evidence)?
-    std.sys.Stdio.write_out(std.bytes.of_str("$rule: ${text.candidate}"))?
+    std.sys.Stdio.write_out(std.bytes.of_str("${rule_label(rule)}: ${text.candidate}"))?
 }
 
 priv fn batch(trial: Trial) -> u8
@@ -276,8 +290,8 @@ priv fn batch(trial: Trial) -> u8
     let result = 0u8
     for rule in trial.rules {
         try { candidate(files, reference, original, trial.fork, rule)? } catch {
-            Problem { message } => { std.sys.Stdio.eprintln("$rule: failed: $message"); result = 1 }
-            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("$rule: failed: $kind at $path"); result = 1 }
+            Problem { message } => { std.sys.Stdio.eprintln("${rule_label(rule)}: failed: $message"); result = 1 }
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("${rule_label(rule)}: failed: $kind at $path"); result = 1 }
         }
     }
     result

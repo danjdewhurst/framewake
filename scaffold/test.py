@@ -848,7 +848,7 @@ assert.deepEqual(game.pairPixels("left", 0), a)
         rules = ["target/rule1.blood", "target/rule0.blood"]
         if sys.platform == "linux":
             # Put a valid rule on each side of the rejected one for the launcher comparison.
-            rules.insert(0, "assist.blood.example")
+            rules.insert(0, "./assist.blood.example")
         batch = ["--fork", "0", "--flight", "target/demo.json", *rules]
         result = subprocess.run([*command, *batch], cwd=project, env=env, capture_output=True, timeout=840)
         self.assertEqual(result.returncode, 1)
@@ -892,11 +892,13 @@ assert.deepEqual(game.pairPixels("left", 0), a)
 
             self.assertIn(b"assist.blood.example:", result.stdout)
             self.assertIn(b"target/rule0.blood:", result.stdout)
-            mixed = subprocess.run([*retry, *batch], cwd=project, env=env, capture_output=True, timeout=840)
+            (project / "target/unfinished.blood").write_bytes(unfinished)
+            mixed = subprocess.run([*retry, *batch[:-1], "target/unfinished.blood", batch[-1]],
+                                   cwd=project, env=env, capture_output=True, timeout=840)
             self.assertEqual(mixed.returncode, 1, mixed.stderr)
             self.assertEqual(mixed.stdout, result.stdout)
             self.assertIn(b"target/rule1.blood", mixed.stderr)
-            self.assertIn(b"failed", mixed.stderr)
+            self.assertIn(b"target/unfinished.blood: failed", mixed.stderr)
             self.assertEqual(rule.read_bytes(), original)
 
             multiple = subprocess.run(
