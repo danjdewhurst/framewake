@@ -62,7 +62,8 @@ def test(folder):
             path.write_text(source)
 
     expect(0, "normal flight=3 redraw_requests=3")
-    expect(1, "paced failed", "paced.status", "0", "1")
+    expect(1, "paced exited 1", "paced.status", "0", "1")
+    expect(1, "invalid normal.status", "normal.status", "0", "256")
     expect(1, "normal.err", "normal.err", "", "Warm-up audio_overflows=1\n")
     expect(1, "unmodified", "input", "..", "BB")
     expect(1, "normal header", "normal.out", DIGEST, "0" * 64)
@@ -81,7 +82,18 @@ def test(folder):
     expect(1, "over-budget", "paced.out", "over_budget=12", "over_budget=13")
     expect(1, "work p99", "paced.out", "16670000 max_ns=31670000 max_boundary=1 over_budget=12",
            "16670001 max_ns=31670000 max_boundary=1 over_budget=13")
-    expect(1, "deadline", "paced.out", "missed_deadlines=22", "missed_deadlines=11")
+    expect(1, "deadline", "paced.out", "missed_deadlines=22", "missed_deadlines=12")
+    expect(0, "normal flight=3", "paced.out", "missed_deadlines=22", "missed_deadlines=13")
+    expect(1, "redraw count", "normal.out", "presentations=501 ticks_per_present=0:1",
+           "presentations=503 ticks_per_present=0:3")
+    expect(0, "normal flight=3", "normal.out", "presentations=501 ticks_per_present=0:1",
+           "presentations=502 ticks_per_present=0:2")
+    for version in ("2.0.16", "3.0.0", "2.0", "2.256.1"):
+        expect(1, "SDL", "normal.out", "2.32.10", version)
+    for name in ("paced.out", "normal.out"):
+        path = folder / name
+        path.write_text(path.read_text().replace("2.32.10", "2.0.18"))
+    expect(0, "normal flight=3")
     expect(1, "median", "paced.out", "median_ns=16666000", "median_ns=18200000")
     expect(1, "peak boundary", "paced.out", "max_boundary=1200", "max_boundary=1")
     expect(1, "sample count", "paced.out", "samples=1199", "samples=1200")
@@ -91,7 +103,8 @@ def test(folder):
     expect(1, "histogram", "normal.out", "2:300,3:200", "2:299,3:201")
     expect(1, "successful flight", "normal.out", "heap_allocs=0", "heap_allocs=1")
     expect(1, "observations", "normal.out", "device flight=2", "device flight=1")
-    expect(1, "extra", "paced.out", report("paced"), report("paced") + "extra\n")
+    current = (folder / "paced.out").read_text()
+    expect(1, "extra", "paced.out", current, current + "extra\n")
     (folder / "normal.status").unlink()
     expect(1, "missing file")
 

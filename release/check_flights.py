@@ -69,11 +69,16 @@ def timing(line, flight, work):
     if 2 * over != n:
         require((median > LIMIT_NS) == (2 * over > n), f"inconsistent {label} median")
     if work:
-        require(over <= missed[0] <= n, "inconsistent deadline count")
+        # Starts cannot be early. Even the longest slot at 60 Hz is shorter
+        # than the rounded work budget. A late start can add further misses.
+        slot = (1_000_000_000 + 59) // 60
+        minimum = max(over, n // 2 if median > slot else 0,
+                      n // 100 + 1 if p99 > slot else 0, int(peak > slot))
+        require(minimum <= missed[0] <= n, "inconsistent deadline count")
         require(p99 <= LIMIT_NS, "work p99 exceeds 16.67 ms")
 
 
-def summary(line, flight, paced):
+def summary(line, flight, paced, redraws):
     counts = re.fullmatch(
         rf"flight={flight} ticks=1200 presentations=([0-9]+) ticks_per_present="
         r"0:([0-9]+),1:([0-9]+),2:([0-9]+),3:([0-9]+),4:([0-9]+) "
@@ -86,7 +91,7 @@ def summary(line, flight, paced):
     if paced:
         require(frames == bins[1] == 1200, "expected one tick per paced presentation")
     else:
-        require(bins[0] > 0, "missing normal player's initial draw")
+        require(1 <= bins[0] <= 1 + redraws, "inconsistent initial draw or redraw count")
 
 
 def observation(line, flight, known, unknown):
@@ -115,6 +120,12 @@ def observation(line, flight, known, unknown):
                 continue
             if name in NAMES:
                 require(type(value) is str and value.strip(), f"invalid {name}")
+                if name == "sdl_version":
+                    version = re.fullmatch(r"2\.([0-9]{1,3})\.([0-9]{1,3})", value)
+                    require(version, "expected an SDL 2.x version")
+                    minor, patch = map(number, version.groups())
+                    require(max(minor, patch) <= 255 and (minor, patch) >= (0, 18),
+                            "expected SDL 2.0.18 or later in the 2.x series")
                 if name in {"audio_driver", "video_driver"}:
                     require(value.strip().lower() not in {"dummy", "offscreen", "disk"}, f"non-device {name}")
             else:
@@ -131,8 +142,11 @@ def inspect(folder):
     for mode in ("paced", "normal"):
         # A warm-up overflow can fail the process despite three passing rows.
         status = read(folder / f"{mode}.status")
-        require(status == b"0\n", f"{mode} failed or invalid exit status. Check {mode}.err")
+        require(re.fullmatch(rb"(0|[1-9][0-9]{0,2})\n", status) and int(status) < 256,
+                f"invalid {mode}.status")
+        require(int(status) == 0, f"{mode} exited {int(status)}. Check {mode}.err")
         require(not read(folder / f"{mode}.err", allow_empty=True), f"inspect {mode}.err before retrying")
+    for mode in ("paced", "normal"):
         rows = iter(read(folder / f"{mode}.out").decode().split("\n"))
         expected = f"mode={mode} sha256={DEMO} warmup=1 flights=3"
         require(next(rows) == expected, f"{mode} header or recording digest mismatch")
@@ -148,7 +162,7 @@ def inspect(folder):
                         timing(line, flight, work)
                         print(line)
                 line = next(rows, "")
-                summary(line, flight, mode == "paced")
+                summary(line, flight, mode == "paced", redraws)
                 print(line)
             except (ValueError, RecursionError) as error:
                 raise ValueError(f"{mode} flight {flight}: {error}") from error
