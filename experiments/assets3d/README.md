@@ -14,7 +14,7 @@ includes the three parcel exports and the lighthouse.
 
 ## Try a pack
 
-On Linux x86-64 the [native converter kit](../../release/README.md#native-glb-converter)
+On Linux x86-64 the [native converter kit](https://github.com/danjdewhurst/framewake/releases/tag/glb-v0.1.0)
 contains `glb`, an [offline guide](../../release/glb.md) and four examples.
 It uses the same importer as the commands below.
 
@@ -68,17 +68,19 @@ reports, rejected input, aliases and failed publication.
 
 ## Preview with Blood
 
-Conversion checks the export profile. Use a local Blood 0.0.25 release
-build on little-endian Linux x86-64 to validate the resulting pack and
-draw it. Use a library you built yourself. The first argument after
-`preview` is the directory containing that library.
+Continue in `experiments/assets3d` after building `light.pack` above.
+On Linux x86-64, use Blood 0.0.25, Bash and GNU coreutils to build
+the standalone previewer from the checkout. It uses the engine’s PNG
+encoder. It needs no Python interpreter or shared `view.so` library.
 
 ```sh
-blood build assets3d --release --emit cdylib -o "$D/view.so"
-python3 host.py preview "$D" "$D/light.pack" "$D/light.png"
+bash preview.sh "$D/preview"
+"$D/preview" preview "$D/light.pack" "$D/light.png"
 ```
 
-The preview creates a new 640 × 448 PNG. It refuses to overwrite a file.
+The preview creates a new 640 × 448 PNG. Both commands require a new
+output name on a filesystem that supports hard links. The previewer
+refuses existing files and symbolic links at the output path.
 It uses a fixed view of the origin, so a distant mesh can be off screen.
 The pack reader checks the layout and loads a fresh scene before drawing.
 A valid image alone cannot confirm where a character will land.
@@ -126,10 +128,12 @@ bash run.sh
 
 The script uses `$D/out` for all test products. It checks source and pack
 digests against [the reference list](fixtures/SHA256SUMS), checks and lints
-all three Blood packages, runs native tests in development, release and guarded
-release, compares the two hosts and runs the benchmarks. It uses aiq when
-installed. Use normal Python assertion settings. For an optional C11
-comparison, put [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15)
+the importer, pack reader, probe and staged preview workspace. It runs
+native tests in development, release and guarded release, compares all
+four decoded PNGs with the native renderer and checks Wasm against native
+output. The benchmarks and builds use aiq when installed.
+Use normal Python assertion settings. For an optional C11 comparison,
+put [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15)
 `cgltf.h` in `$D` before running. The script checks its hash before compiling.
 
 ### Optional Blender regeneration
@@ -168,9 +172,18 @@ exporter changes before repinning.
 
 After the full test, open `$D/out/deck.html` directly. It embeds the original
 and revised parcel packs and Wasm. Click, tap or press Enter on **Swap pointer**.
-To repeat the Linux rendering, run `python3 host.py offline "$D/out"`.
-These two examples use the parcel packs by name. The lighthouse runs
-separately in the offline browser test.
+To repeat the Linux rendering, run `"$D/out/preview" offline "$D/out"`.
+Use a private working directory with one writer. This updates
+`original.png` first. The tool refuses read-only targets and retains
+existing file permission bits. It replaces `visual.png` only if the
+second pack keeps the same object IDs and collision data. If that step
+fails, the updated original stays in place. Fix the second pack and
+rerun the command. The lighthouse runs separately in the browser test.
+
+The old `python3 host.py preview DIR SOURCE.pack NEW.png` and
+`python3 host.py offline DIR` commands now start the native tool at
+`DIR/preview`. Use your own trusted build directory. For example, run
+`bash preview.sh "$D/preview"` and use `"$D"` as `DIR`.
 
 ## Authoring and compatibility
 

@@ -1,0 +1,88 @@
+namespace preview
+
+priv struct Problem { message: str }
+
+priv fn render(mut live: [i32], path: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path, assets3d.MAX_WORDS*4)
+        else { fail Problem { message: "expected a regular FWA1 file of at most ${assets3d.MAX_WORDS*4} bytes" } }
+    if bytes.len()%4 != 0 { fail Problem { message: "partial FWA1 word" } }
+    let words: Vec<i32> = Vec.with_capacity(bytes.len()/4)
+    for j in 0u64..bytes.len()/4 { words.push(std.bytes.load_u32_le(bytes.view_of(), 4*j).to_i32()) }
+    let error = assets3d.replace(mut live, words)
+    if error != 0 { fail Problem { message: "rejected FWA1 pack (code $error)" } }
+
+    let image = Vec.filled(640*448, 0u32)
+    let depth = Vec.filled(640*448, 0.0f64)
+    if !assets3d.view_pack(live[..words.len()], mut image, mut depth) {
+        fail Problem { message: "cannot draw pack" }
+    }
+    let .Some(png) = draw.encode_png(640, 448, image)
+        else { fail Problem { message: "cannot encode PNG" } }
+    move png
+}
+
+// Only expose a complete PNG. link fails if any entry already owns the name.
+priv fn create_png(path: str, png: [u8]) -> bool needs { std.sys.Fs } {
+    if path.ends_with("/") { return false }
+    let dir = std.path.parent(path) ?? return false
+    let (pid, seed) = std.sys.Fs.temp_seed(path)
+    let tmp = std.path.OsPath.from_str(std.path.join(dir, ".preview-$pid-$seed"))
+    let fd = std.sys.Fs.open_mode_os(tmp, .CreateNew, 0o666) ?? return false
+    let written = try std.sys.Fs.write_all(fd, png)
+    let closed = try std.sys.Fs.close(move fd)
+    let ok = written is .Ok(_) && closed is .Ok(_) &&
+        (try std.sys.Fs.link_os(tmp, std.path.OsPath.from_str(path))) is .Ok(_)
+    std.sys.Fs.remove_os(tmp) ?? return false
+    ok
+}
+
+priv fn command(args: [str]) needs { std.sys.Fs } fails { Problem } {
+    let live = Vec.filled(assets3d.MAX_WORDS, 0i32)
+    if args.len() == 3 && args[0] == "preview" {
+        let png = render(mut live, args[1])?
+        if !create_png(args[2], png) { fail Problem { message: "cannot create new PNG" } }
+    } else if args.len() == 2 && args[0] == "offline" && args[1] != "" {
+        let dir = args[1]
+        for stem in ["original", "visual"] {
+            let png = render(mut live, "$dir/$stem.pack")?
+            let target = "$dir/$stem.png"
+            match try std.sys.Fs.lstat(target) {
+                .Ok(info) => {
+                    if info.kind != .File || (info.mode & 0o222) == 0 {
+                        fail Problem { message: "expected a writable regular file at $target" }
+                    }
+                    // Rename only needs directory permission. Check the file too,
+                    // without truncating it. Fs.write preserves existing mode bits.
+                    let fd = std.sys.Fs.open(target, .WriteOnlyNoFollow)
+                        ?? fail Problem { message: "cannot open $target for writing" }
+                    std.sys.Fs.close(move fd) ?? fail Problem { message: "cannot close $target" }
+                }
+                .Err(e) => {
+                    if e.kind != .NotFound { fail Problem { message: "cannot inspect PNG target" } }
+                    if !create_png(target, png) { fail Problem { message: "cannot create $stem.png" } }
+                    continue
+                }
+            }
+            if (try std.sys.Fs.write(target, png)) is .Err(_) {
+                fail Problem { message: "cannot write $stem.png" }
+            }
+        }
+    } else {
+        fail Problem { message: "usage: preview SOURCE.pack NEW.png | offline DIR" }
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = []
+    for raw in std.os.args_bytes() {
+        let .Ok(arg) = try raw.to_str() else {
+            std.sys.Stdio.eprintln("expected UTF-8 arguments and file paths")
+            return 1
+        }
+        args.push(move arg)
+    }
+    try { command(args)? } catch {
+        Problem { message } => { std.sys.Stdio.eprintln(message); return 1 }
+    }
+    0
+}

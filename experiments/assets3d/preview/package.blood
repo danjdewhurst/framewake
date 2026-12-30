@@ -1,0 +1,6 @@
+Package {
+    name: "preview"
+    entry: "preview.main"
+    deps: [Dep { name: "assets3d" }, Dep { name: "draw" }]
+    caps: [.Env, .Fs, .Stdio]
+}
