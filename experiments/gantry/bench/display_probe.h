@@ -68,7 +68,7 @@ static int display_ready(void *context) {
         }
     }
     CHECK(SDL_GL_GetCurrentContext()==context);
-    CHECK(drawable() && width==1280 && height==720);
+    CHECK(drawable() && width==initial_width && height==initial_height);
     return 1;
 }
 

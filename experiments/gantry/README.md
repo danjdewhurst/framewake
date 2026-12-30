@@ -341,3 +341,22 @@ and readback time. The [interval test](bench/README.md#checkpoint-spacing-in-a-c
 compares four checkpoint spacings through 256 lift replacements.
 These experiments do not establish a physical GPU
 requirement or a production frame rate.
+
+## Check playback without a display
+
+Run `bash experiments/gantry/build.sh --regression` from the repository
+root with Blood 0.0.25, Clang, wasm-ld, Node and Python 3.10 or later.
+This is a separate CI job. It runs native tests in both build modes and
+checks the complete v1 observation files for the stopped lift against
+commit 263abf9. The fall ends at 92 and the delivery at 1,286. A digest
+failure needs investigation before changing a baseline. Use the
+[observation tools](headless/README.md#save-a-changed-scene) with the
+old build to locate the first difference.
+
+The Wasm test reuses one session for six deliveries. It checks the
+courier and tile views at every boundary against the same build, including
+catch-up after a half-second stall at 30, 60 and 144 Hz. Set
+`GANTRY_RUNS=1344` for just over eight hours of simulated playback.
+This accelerated check excludes rendering, real-time memory stability
+and input latency. Measure a device separately with the
+[display probe](bench/DISPLAY.md).

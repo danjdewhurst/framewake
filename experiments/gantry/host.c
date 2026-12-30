@@ -870,6 +870,7 @@ static int benchmark(void) {
     return 1;
 }
 
+static int initial_width=1280, initial_height=720;
 #ifdef GANTRY_DISPLAY_PROBE
 #include "bench/display_probe.h"
 #endif
@@ -877,9 +878,13 @@ static int benchmark(void) {
 int main(int argc, char **argv) {
     U flags=OPENGL|RESIZABLE|HIGHDPI;
 #ifdef GANTRY_DISPLAY_PROBE
-    displaying=argc==2 && !strcmp(argv[1],"--display-probe");
+    if (argc==2 && !strcmp(argv[1],"--display-1080p")) {
+        initial_width=1920;
+        initial_height=1080;
+        displaying=1;
+    } else displaying=argc==2 && !strcmp(argv[1],"--display-probe");
     if (!displaying) {
-        fprintf(stderr,"usage: gantry-display --display-probe\n");
+        fprintf(stderr,"usage: gantry-display --display-probe | --display-1080p\n");
         return 2;
     }
     if (!display_deadline()) return 1;
@@ -918,7 +923,7 @@ int main(int argc, char **argv) {
         SDL_GL_SetAttribute(GL_MAJOR,3) || SDL_GL_SetAttribute(GL_MINOR,3) ||
         SDL_GL_SetAttribute(GL_RED_SIZE,8) || SDL_GL_SetAttribute(GL_GREEN_SIZE,8) ||
         SDL_GL_SetAttribute(GL_BLUE_SIZE,8) || SDL_GL_SetAttribute(GL_DEPTH_SIZE,24)) goto end;
-    window=SDL_CreateWindow("Framewake | Gantry",CENTERED,CENTERED,1280,720,flags);
+    window=SDL_CreateWindow("Framewake | Gantry",CENTERED,CENTERED,initial_width,initial_height,flags);
     if (!window || !(context=SDL_GL_CreateContext(window))) goto end;
     // A single SDL pump can queue M, Tab and a minus before dispatch
     // opens the form. Only the form consumes the resulting text.
