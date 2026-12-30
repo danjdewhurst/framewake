@@ -1,0 +1,159 @@
+namespace signal
+
+// Test-only chart. The cameras and mesh instances use the public renderer.
+// A tile at d metres covers exactly one quarter of the width and half the
+// height. Draw a black occluder behind them last to exercise depth testing.
+priv fn tile(y: f64, z: f64) -> geometry3d.Vertex {
+    geometry3d.Vertex { position: camera3d.vec(0.0,y,z) }
+}
+
+priv fn panels(mut words: [f32]) -> Option<u64> {
+    let eye = camera3d.Orbit { yaw: 0.0, pitch: 0.0, distance: 5.0 }
+    let camera = camera3d.orbit(camera3d.vec(0.0,0.0,0.0),eye,camera3d.Perspective {
+        scale: 1.0, aspect: 1.0, near: 1.0, far: 12.0
+    })?
+    let world = scene3d.World.new(10,0)
+    let forest = scene3d.Forest.create(10,9)
+    let shape = geometry3d.Mesh.new(std.sync.next_unique_id(),4,6)?
+    let vertices = [tile(-1.0,-1.0),tile(-1.0,1.0),tile(1.0,1.0),tile(1.0,-1.0)]
+    let key = shape.publish(vertices,[0u32,1,2,2,3,0])?
+    let tints = [0x185035u32,0x347959,0x499c80,0x65b7a2,0x7a2bc1,0x9d48d2,0xc06941,0xde8a86,0]
+    let models: Vec<renderer3d.Model> = []
+    for i in 0u32..9 {
+        // Some samples are exactly on a quarter-metre contour.
+        let d = 2.0+i.to_f64()+0.109375*(i%3).to_f64()
+        let half = if i == 8 { 1.0 } else { 0.5 }
+        let width = if i == 8 { 1.0 } else { 0.25 }
+        let y = if i == 8 { 0.0 } else if i < 4 { -0.5 } else { 0.5 }
+        let z = if i == 8 { 0.0 } else { 0.5*(i%4).to_f64()-0.75 }
+        let pose = scene3d.Affine {
+            y: scene3d.Vector { y: half*d }, z: scene3d.Vector { z: width*d }
+            t: scene3d.Vector { x: d-5.0, y: y*d, z: z*d }
+        }
+        let part = scene3d.Part { mesh: .Some(i), local: move pose }
+        let _ = forest.instantiate(world,scene3d.Placement { first: i+1 },[move part])?
+        models.push(renderer3d.Model { slot: 0, key, tint: tints[i.to_u64()], surface: i.to_i32()+1 })
+    }
+    forest.sync(world,false)
+    renderer3d.render(forest,camera,[move shape],models,mut words)
+}
+
+priv const CHART_VERTEX: str = r#"in vec3 position;
+in vec3 normal;
+in vec3 colour;
+in float material;
+uniform mat4 uVP;
+uniform vec4 uData[4];
+flat out vec3 rgb;
+void main() {
+    gl_Position = uVP * vec4(position,1.0);
+    rgb = colour + vec3(material,normal.y,uData[3].w) / 255.0;
+}"#
+
+priv const CHART_FRAGMENT: str = r#"flat in vec3 rgb;
+out vec4 pixel;
+void main() { pixel = vec4(rgb,1.0); }"#
+
+priv fn render_chart(game: u32, width: u32, channel: i32) needs { effects3d.GL } fails { effects3d.Error } {
+    let size = effects3d.Size { width, height: 256 }
+    let .Some(v) = Views.new(size) else { fail effects3d.Error { message: "No chart monitor" } }
+    let .Some(n) = panels(mut v.second) else { fail effects3d.Error { message: "No chart geometry" } }
+    let effect = if game == 0 { Freight.effect(true,CLEARANCE) } else { Flight.effect(true,TIDELINES) }
+    let chart = effects3d.scene("Chart",CHART_VERTEX.clone(),CHART_FRAGMENT.clone())
+    effect.passes[0].draws[0] = chart.clone()
+    effect.passes[1].draws[0] = move chart
+    let r = effects3d.Renderer.open(move effect,size)?
+    defer {
+        assert r.close() && !r.close()
+        assert (try r.texture_bytes()) is .Err(_)
+    }
+    let lens = Lens { main: 0, second: n, near: 1.0, far: 12.0, focus: 5.3, channel }
+    let _ = v.present(r,lens)?
+}
+
+@export("signal_chart")
+pub fn chart(game: u32, width: u32, channel: i32, mut log: [u8]) -> bool needs { effects3d.GL } {
+    if (try render_chart(game,width,channel)) is .Err(e) { return reject(e.message,mut log) }
+    true
+}
+
+// Each invalid change goes through the live renderer. The comparison
+// checks the previous pixels after each refusal, including driver errors.
+@export("signal_bad")
+pub fn bad(id: u64, kind: u32, mut log: [u8]) -> bool needs { effects3d.GL } {
+    let v = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move v)
+    let r = v.renderer ?? return false
+    let e = Freight.effect(true,CLEARANCE)
+    match kind {
+        0 => e.passes[1].draws[1].vertex = "invalid vertex",
+        1 => e.passes[1].draws[1].attributes[1].field = .Colour,
+        2 => e.passes[1].draws[1].uniforms[0].binding = .Vector,
+        3 => e.passes[1].draws[1].uniforms[1].binding = .Sample(.Depth(1)),
+        4 => e.passes[1].draws[1].uniforms[2].name = "missingDepth",
+        5 => e.passes[1].draws[1].uniforms[3].binding = .Int,
+        6 => e.passes[1].draws[1].fragment = r#"in vec3 coord; out vec4 pixel; void main(){pixel=vec4(coord,1.0);}"#,
+        7 => e.passes[1].draws[1].uniforms.push(effects3d.Uniform { name: "unused", binding: .Float }),
+        8 | 9 => {
+            let words = [0.0f32;32]
+            let one = effects3d.Batch { geometry: .Stream(words) }
+            let .Some(mesh) = v.views.mesh.view(v.views.key) else { return false }
+            let args = [
+                effects3d.Argument { name: "focus", value: .Int(1) },
+                effects3d.Argument { name: "channel", value: .Int(0) },
+                effects3d.Argument { name: "camera", value: .Vector([0.0f32;4]) },
+                effects3d.Argument { name: "placement", value: .Matrix([0.0f32;16]) }
+            ]
+            let bad = effects3d.Batch { geometry: .Mesh(mesh), arguments: args }
+            let last = if kind == 8 { one } else { bad }
+            if (try r.draw([one,one,last])) is .Err(error) { return reject(error.message,mut log) }
+            return true
+        },
+        10 => {
+            let d = effects3d.scene("Chart",r#"in vec3 position; in vec3 normal;
+                in vec3 colour; in float material;
+                uniform mat4 uVP; uniform vec4 uData[3];
+                flat out vec3 rgb;
+                void main() {
+                    gl_Position = uVP * vec4(position,1.0);
+                    rgb = colour + vec3(material,normal.y,uData[2].w);
+                }"#,CHART_FRAGMENT.clone())
+            e.passes[0].draws[0] = move d
+        },
+        11 => {
+            let wrong = r#"flat in vec3 rgb;
+                layout(location=1) out vec4 pixel;
+                void main() { pixel = vec4(rgb,1.0); }"#
+            e.passes[0].draws[0] = effects3d.scene("Chart",CHART_VERTEX.clone(),wrong)
+        },
+        12 | 13 => {
+            let wrong = r#"flat in vec3 rgb;
+                layout(location=0) out ivec4 pixel;
+                void main() { pixel = ivec4(rgb,1.0); }"#
+            if kind == 13 {
+                wrong.push(r#"
+                    vec4 staging;
+                    #define pixel staging
+                "#)
+            }
+            e.passes[0].draws[0] = effects3d.scene("Chart",CHART_VERTEX.clone(),wrong)
+        },
+        _ => return false
+    }
+    if (try r.replace(move e)) is .Err(error) { return reject(error.message,mut log) }
+    true
+}
+
+@export("signal_counters")
+pub fn counters(control: bool, mut out: [u64]) -> bool {
+    if out.len() != 3 { return false }
+    if control {
+        let x = Vec.filled(4096,7u8)
+        let y = x.clone()
+        if x[42].black_box() != y[42].black_box() { return false }
+    }
+    out[0] = std.perf.heap_allocs()
+    out[1] = std.perf.heap_bytes()
+    out[2] = std.perf.buffer_copies()
+    true
+}

@@ -1,0 +1,184 @@
+namespace effects3d
+
+// Shared device contract for GL 3.3 core and WebGL 2. Slices are borrowed
+// for one call. A program owns [program, VAO, vertex, UV, tag, index].
+// Locations belong to one linked program. Zero object names mean failure.
+pub extern service GL {
+    fn compile(vertex: [u8], fragment: [u8], mesh: bool, mut objects: [u32], mut log: [u8]) -> bool = "fwfx_compile";
+    fn input(program: u32, attribute: bool, index: u32, mut name: [u8], mut shape: [i32]) -> i32 = "fwfx_input";
+    fn attribute(objects: [u32], location: i32, buffer: u32, components: u32, stride: u32, offset: u32, integer: bool) = "fwfx_attribute";
+    fn free_program(objects: [u32]) = "fwfx_free_program";
+    fn texture(width: u32, height: u32, depth: bool, pixels: [u8]) -> u32 = "fwfx_texture";
+    fn target(colour: u32, depth: u32) -> u32 = "fwfx_target";
+    fn free_texture(texture: u32) = "fwfx_free_texture";
+    fn free_target(target: u32) = "fwfx_free_target";
+    fn begin(target: u32, width: u32, height: u32) = "fwfx_begin";
+    fn bind(objects: [u32], depth: bool) = "fwfx_bind";
+    fn numbers(location: i32, kind: i32, values: [f32]) = "fwfx_numbers";
+    fn integer(location: i32, value: i32) = "fwfx_integer";
+    fn sample(location: i32, unit: u32, texture: u32) = "fwfx_sample";
+    fn draw(objects: [u32], vertices: u32, words: [f32], uv: [[f32;2]], tags: [u32], indices: [u32]) = "fwfx_draw";
+    fn error() -> u32 = "fwfx_error";
+}
+
+// The two GL versions use the same numeric reflection types.
+const FLOAT: i32 = 0x1406
+const INT: i32 = 0x1404
+const UINT: i32 = 0x1405
+const VEC2: i32 = 0x8b50
+const VEC3: i32 = 0x8b51
+const VEC4: i32 = 0x8b52
+const MAT4: i32 = 0x8b5c
+const SAMPLER: i32 = 0x8b5e
+
+fn device_error(code: u32) -> str {
+    match code {
+        0 => "",
+        0x0500 => " (invalid GL enum)",
+        0x0501 => " (invalid GL value)",
+        0x0502 => " (invalid GL operation)",
+        0x0505 => " (GL out of memory)",
+        0x0506 => " (incomplete framebuffer)",
+        0x0507 | 0x9242 => " (graphics context lost)",
+        _ => " (GL error $code)"
+    }
+}
+
+@derive(Copy)
+struct Format { kind: i32, count: i32 = 1 }
+
+fn Format.label(f: Format) -> str {
+    let name = match f.kind {
+        FLOAT => "float", INT => "int", UINT => "uint", VEC2 => "vec2",
+        VEC3 => "vec3", VEC4 => "vec4", MAT4 => "mat4", SAMPLER => "sampler2D",
+        _ => "GL type ${f.kind}"
+    }
+    if f.count == 1 { name } else { "$name[${f.count}]" }
+}
+
+fn Binding.format(b: Binding) -> Format {
+    match b {
+        .Matrix | .Projection => Format { kind: MAT4 },
+        .Vector => Format { kind: VEC4 },
+        .Data => Format { kind: VEC4, count: 4 },
+        .Int => Format { kind: INT },
+        .Float => Format { kind: FLOAT },
+        .Sample(_) => Format { kind: SAMPLER }
+    }
+}
+
+priv fn stream_stride() -> u32 { geometry3d.STRIDE.to_u32()*4 }
+
+@derive(Copy)
+priv struct Channel {
+    kind: i32
+    components: u32
+    offset: u32 = 0
+    buffer: u32 = 2
+    stride: u32 = stream_stride()
+}
+
+priv fn Field.channel(f: Field) -> Channel {
+    match f {
+        .Position => Channel { kind: VEC3, components: 3 },
+        .Normal => Channel { kind: VEC3, components: 3, offset: 12 },
+        .Colour => Channel { kind: VEC3, components: 3, offset: 24 },
+        .Custom => Channel { kind: FLOAT, components: 1, offset: 36 },
+        .UV => Channel { kind: VEC2, components: 2, buffer: 3, stride: 8 },
+        .Tag => Channel { kind: UINT, components: 1, buffer: 4, stride: 4 }
+    }
+}
+
+struct Program {
+    objects: [u32;6] = [0u32;6]
+    locations: Vec<i32>
+}
+
+priv fn expect(draw: str, name: str, required: Format, actual: Format) fails { Error } {
+    if required.kind != actual.kind || required.count != actual.count {
+        fail Error { message: "$draw.$name expects ${required.label()}, shader uses ${actual.label()}" }
+    }
+}
+
+// Reflect active inputs instead of trusting source text, layout numbers,
+// or link success. Check both directions before accepting the candidate.
+priv fn Program.reflect(mut p: Program, d: Draw, attribute: bool) needs { GL } fails { Error } {
+    let bytes = [0u8;128]
+    let shape = [0i32;3]
+    let seen = [false;64]
+    let slot = 0u32
+    loop {
+        let n = GL.input(p.objects[0],attribute,slot,mut bytes,mut shape)
+        if n == 0 { break }
+        if n < 0 || n.to_u64() >= bytes.len() || shape[2] < 0 {
+            fail Error { message: "${d.name} cannot resolve active input $slot (check name length or uniform blocks)" }
+        }
+        let name = std.text.from_utf8_lossy(bytes[..n.to_u64()])
+        let actual = Format { kind: shape[0], count: shape[1] }
+        let found = false
+        if attribute {
+            for i in 0u64..d.attributes.len() {
+                let a = d.attributes[i]
+                if a.name != name { continue }
+                let c = a.field.channel()
+                expect(d.name,name,Format { kind: c.kind },actual)?
+                GL.attribute(p.objects,shape[2],c.buffer,c.components,c.stride,c.offset,c.kind == UINT)
+                seen[i] = true
+                found = true
+                break
+            }
+        } else {
+            for i in 0u64..d.uniforms.len() {
+                let u = d.uniforms[i]
+                if u.name != name && !(u.binding == .Data && "${u.name}[0]" == name) { continue }
+                expect(d.name,name,u.binding.format(),actual)?
+                p.locations[i] = shape[2]
+                seen[i] = true
+                found = true
+                break
+            }
+        }
+        if !found {
+            let what = if attribute { "attribute" } else { "uniform" }
+            fail Error { message: "${d.name} has no binding for active $what '$name' (${actual.label()})" }
+        }
+        slot += 1
+    }
+    let count = if attribute { d.attributes.len() } else { d.uniforms.len() }
+    for i in 0u64..count {
+        if seen[i] { continue }
+        let name = if attribute { d.attributes[i].name.clone() } else { d.uniforms[i].name.clone() }
+        fail Error { message: "${d.name} cannot find '$name' in the linked shader. Check spelling and unused inputs" }
+    }
+}
+
+fn link(d: Draw) -> Program needs { GL } fails { Error } {
+    let p = Program { locations: Vec.filled(d.uniforms.len(),-1i32) }
+    errdefer GL.free_program(p.objects)
+    let log = [0u8;2048]
+    // GL 3.3 and WebGL 2 expose the location but not the output type.
+    // A float vector cannot be assigned to an integer output. Compile
+    // that assignment before dead code elimination, outside user macros.
+    let fragment = d.fragment.clone()
+    fragment.push(r#"
+
+#undef pixel
+#undef vec4
+#undef void
+#undef fwfxCheckOutput
+void fwfxCheckOutput() { pixel = vec4(0.0); }
+"#)
+    let ok = GL.compile(d.vertex,fragment,d.layout == .Mesh,mut p.objects,mut log)
+    let code = GL.error()
+    if !ok || code != 0 {
+        let end = std.bytes.find_byte(log,0,log.len(),0)
+        let reason = std.text.from_utf8_lossy(log[..end])
+        if reason != "" { fail Error { message: "${d.name} $reason${device_error(code)}" } }
+        fail Error { message: "${d.name} could not create a shader or its buffers${device_error(code)}" }
+    }
+    p.reflect(d,true)?
+    p.reflect(d,false)?
+    let error = GL.error()
+    if error != 0 { fail Error { message: "${d.name} could not bind shader inputs${device_error(error)}" } }
+    move p
+}

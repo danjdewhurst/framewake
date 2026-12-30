@@ -1,0 +1,179 @@
+namespace effects3d
+
+@derive(Copy)
+struct Target { size: Size, id: u32 = 0, colour: u32 = 0, depth: u32 = 0 }
+
+struct Bank {
+    targets: Vec<Target> = []
+    images: Vec<u32> = []
+    programs: Vec<Program> = []
+}
+
+priv fn Target.release(t: Target) needs { GL } {
+    if t.id != 0 { GL.free_target(t.id) }
+    if t.depth != 0 { GL.free_texture(t.depth) }
+    if t.colour != 0 { GL.free_texture(t.colour) }
+}
+
+priv fn Bank.release(b: Bank) needs { GL } {
+    for p in b.programs { GL.free_program(p.objects) }
+    for t in b.targets { t.release() }
+    for id in b.images { GL.free_texture(id) }
+}
+
+priv fn make_texture(size: Size, depth: bool, data: [u8], label: str) -> u32 needs { GL } fails { Error } {
+    let id = GL.texture(size.width,size.height,depth,data)
+    let code = GL.error()
+    if id == 0 || code != 0 {
+        if id != 0 { GL.free_texture(id) }
+        let kind = if depth { "depth24" } else { "RGBA8" }
+        fail Error { message: "$label cannot allocate ${size.width}x${size.height} $kind${device_error(code)}" }
+    }
+    id
+}
+
+priv fn make_target(output: Output, extent: Size, index: u64) -> Target needs { GL } fails { Error } {
+    let .Some(size) = output.extent(extent) else { fail Error { message: "Invalid size for pass $index" } }
+    if output == .Screen { return Target { size } }
+    let t = Target { size }
+    errdefer t.release()
+    t.colour = make_texture(size,false,[],"Pass $index")?
+    t.depth = make_texture(size,true,[],"Pass $index")?
+    t.id = GL.target(t.colour,t.depth)
+    let code = GL.error()
+    if t.id == 0 || code != 0 {
+        fail Error { message: "Pass $index cannot create a ${size.width}x${size.height} RGBA8 and depth24 framebuffer${device_error(code)}. Check attachment support or try a smaller target." }
+    }
+    t
+}
+
+priv fn targets(e: Effect, size: Size) -> Vec<Target> needs { GL } fails { Error } {
+    let result: Vec<Target> = Vec.with_capacity(e.passes.len())
+    errdefer { for t in result { t.release() } }
+    for i in 0u64..e.passes.len() { result.push(make_target(e.passes[i].output,size,i)?) }
+    move result
+}
+
+priv fn build(e: Effect, extent: Size) -> Bank needs { GL } fails { Error } {
+    if !extent.valid() { fail Error { message: "Drawable width and height must be in 1..16384" } }
+    let b = Bank {}
+    errdefer b.release()
+    for i in 0u64..e.passes.len() {
+        for draw in e.passes[i].draws {
+            match try link(draw) {
+                .Ok(p) => b.programs.push(move p),
+                .Err(error) => fail Error { message: "Pass $i ${error.message}" }
+            }
+        }
+    }
+    for i in 0u64..e.images.len() {
+        let image = e.images[i]
+        b.images.push(make_texture(image.size,false,image.pixels,"Image $i")?)
+    }
+    b.targets = targets(e,extent)?
+    move b
+}
+
+/// The descriptor survives context loss. No GL name escapes this session.
+struct Session {
+    effect: Effect
+    bank: Bank
+    size: Size
+    lost: bool = false
+}
+
+/// Copies share the same lifetime. Closing one retires all copies.
+@derive(Copy)
+pub struct Renderer { priv token: u64 }
+
+priv fn Renderer.take(r: Renderer) -> Session fails { Error } {
+    let .Some(s) = std.hot.try_box_take<Session>(r.token) else {
+        fail Error { message: "Renderer is closed or busy" }
+    }
+    move s
+}
+
+pub fn Renderer.open(move e: Effect, size: Size) -> Renderer needs { GL } fails { Error } {
+    e.validate()?
+    let bank = build(e,size)?
+    let session = Session { effect: move e, bank: move bank, size }
+    match std.hot.try_box_new(move session) {
+        .Ok(token) => Renderer { token },
+        .Err(s) => {
+            s.bank.release()
+            fail Error { message: "No free renderer handle. Close an unused renderer before retrying." }
+        }
+    }
+}
+
+priv fn Session.ready(s: Session) fails { Error } {
+    if s.lost { fail Error { message: "Restore the graphics context before drawing or editing" } }
+}
+
+/// Keep all live programs, images and attachments until their replacements
+/// have linked, reflected and allocated successfully.
+pub fn Renderer.replace(r: Renderer, move e: Effect) needs { GL } fails { Error } {
+    let s = r.take()?
+    defer std.hot.box_put(r.token,move s)
+    s.ready()?
+    e.validate()?
+    let bank = build(e,s.size)?
+    s.bank.release()
+    s.bank = move bank
+    s.effect = move e
+}
+
+pub fn Renderer.resize(r: Renderer, size: Size) needs { GL } fails { Error } {
+    let s = r.take()?
+    defer std.hot.box_put(r.token,move s)
+    s.ready()?
+    if size == s.size { return }
+    if !size.valid() { fail Error { message: "Drawable width and height must be in 1..16384" } }
+    let fresh = targets(s.effect,size)?
+    for t in s.bank.targets { t.release() }
+    s.bank.targets = move fresh
+    s.size = size
+}
+
+/// Return the number of vertex and index bytes submitted to the device.
+pub fn Renderer.draw(r: Renderer, batches: [Batch]) -> u64 needs { GL } fails { Error } {
+    let s = r.take()?
+    defer std.hot.box_put(r.token,move s)
+    s.ready()?
+    s.bank.draw(s.effect,batches)?
+}
+
+/// Call after the old context has been lost. Never delete its names in
+/// the new context. The device must forget any remaining name mappings.
+pub fn Renderer.lost(r: Renderer) fails { Error } {
+    let s = r.take()?
+    s.bank = Bank {}
+    s.lost = true
+    std.hot.box_put(r.token,move s)
+}
+
+pub fn Renderer.restore(r: Renderer, size: Size) needs { GL } fails { Error } {
+    let s = r.take()?
+    defer std.hot.box_put(r.token,move s)
+    if !s.lost { fail Error { message: "Renderer still has a live context" } }
+    s.bank = build(s.effect,size)?
+    s.size = size
+    s.lost = false
+}
+
+/// Count nominal texture payload only. Drivers can pad depth or keep
+/// more copies. The default framebuffer belongs to the window.
+pub fn Renderer.texture_bytes(r: Renderer) -> u64 fails { Error } {
+    let s = r.take()?
+    defer std.hot.box_put(r.token,move s)
+    let bytes = 0u64
+    for t in s.bank.targets { if t.id != 0 { bytes += t.size.area()*7 } }
+    if !s.lost { for image in s.effect.images { bytes += image.pixels.len() } }
+    bytes
+}
+
+pub fn Renderer.close(r: Renderer) -> bool needs { GL } {
+    let .Some(s) = std.hot.try_box_into_inner<Session>(r.token) else { return false }
+    s.bank.release()
+    true
+}

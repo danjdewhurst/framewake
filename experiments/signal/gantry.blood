@@ -1,0 +1,62 @@
+namespace signal
+
+const REVERSE: Instrument = Instrument {
+    title: "Clearance", camera: "reverse camera", preset: [42,60,0]
+}
+
+// Gantry looks back at the courier from the next landing. Half-metre
+// depth bands cut through the warm foreground. The palette belongs to
+// the game, as does the function exposed in the editor.
+const CLEARANCE: str = r#"vec3 shade(vec3 colour, float metres,
+           vec2 uv) {
+    float near = clamp(
+        0.5 + (focus - metres) * 0.22,
+        0.0, 1.0);
+    float light = dot(colour,
+        vec3(0.25, 0.6, 0.15));
+    vec3 tint = ink(near * 0.74
+                  + light * 0.24);
+
+    float band = fract(metres * 2.0);
+    float line = 1.0 - smoothstep(
+        0.02, 0.09, abs(band - 0.5));
+    return tint * (0.63 + 0.51 * light)
+         + line * near * 0.26;
+}"#
+
+struct Freight {
+    run: gantry.Run
+    state: [i32;64] = [0i32;64]
+    tiles: [i32;207] = [0i32;207]
+}
+
+fn Freight.effect(enabled: bool, code: str) -> effects3d.Effect {
+    let scene = effects3d.scene("Gantry",YARD_VERTEX.clone(),YARD_FRAGMENT.clone())
+    if !enabled { return direct(move scene) }
+    let lens = monitor(REVERSE.title.clone(),code)
+    two_pass(move scene,move lens,[0x112435u32,0x143953,0x186679,0x36a998,0x90edbc,0xffde68,0xff8a41,0xff5240])
+}
+
+fn Freight.seek(mut g: Freight, tick: u64) -> bool {
+    g.run.seek(tick) && g.run.snapshot(mut g.state,mut g.tiles)
+}
+
+fn Freight.camera(g: Freight, second: bool, aspect: f64, mut out: [f32]) -> u64 fails { effects3d.Error } {
+    let feet = gantryart.point(g.state,4).add(camera3d.vec(0.3,0.0,0.3))
+    let centre = if second { feet.add(camera3d.vec(0.0,0.95,0.0)) } else { feet.add(camera3d.vec(1.1,1.0,0.3)) }
+    let pose = if second { [2.42f32,0.36,6.0,aspect.to_f32()] } else { [0.72f32,0.38,7.8,aspect.to_f32()] }
+    let .Some(view) = gantryart.orbit_scene(g.state[..24],g.tiles,pose,centre,2.0,mut out) else {
+        fail effects3d.Error { message: "Gantry could not draw the selected platform" }
+    }
+    // The colour-only main view can blend the final additive billboards.
+    // Their transparent corners must never contribute to sampled depth.
+    if second { view.opaque_vertices } else { view.vertices.to_u64() }
+}
+
+fn Freight.draw(g: Freight, mut views: Views, r: effects3d.Renderer, enabled: bool,
+                focus: f32, channel: i32) -> u64 needs { effects3d.GL } fails { effects3d.Error } {
+    let main = g.camera(false,views.aspect(false),mut views.main)?
+    if !enabled { return r.draw([stream(views.main,main)])? }
+    let second = g.camera(true,views.aspect(true),mut views.second)?
+    views.present(r,Lens { main, second, near: gantryart.NEAR.to_f32(), far: 210.0, focus, channel })?
+}

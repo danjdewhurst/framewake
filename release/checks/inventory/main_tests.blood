@@ -4,14 +4,14 @@ priv const MAP: str = "{\"modules\":[{\"name\":\"a/b\",\"defs\":2}],\"skipped\":
 priv const TREE: str = "release/assist/package.blood\0a/b/package.blood\0"
 
 test "match Git packages against the compiler, ignoring unrelated trees and non-packages" {
-    let files = "site/package.blood\0release/archive/package.blood\0release/checks/inventory/package.blood\0camera3d/package.blood\0renderer3d/package.blood\0experiments/x/package.blood\0"
+    let files = "site/package.blood\0release/archive/package.blood\0release/checks/inventory/package.blood\0camera3d/package.blood\0renderer3d/package.blood\0effects3d/package.blood\0experiments/x/package.blood\0"
     let more = "docs/a.blood\0second/package.blood\0"
     let data = MAP.replace("]", ",{\"name\":\"second\"}]")
     assert verify("$files$TREE$more", data)? == "2 packages in the 2D workspace"
 }
 
 test "keep checking packages below the special cases and beside separate workspaces" {
-    for name in ["site2", "camera3d/child", "renderer3d/child", "release/assist/new", "release/archived", "a\nb"] {
+    for name in ["site2", "camera3d/child", "renderer3d/child", "effects3d/child", "release/assist/new", "release/archived", "a\nb"] {
         assert (try verify("$TREE$name/package.blood\0", MAP)) is .Err(_)
     }
     assert (try verify("a/b/package.blood\0", MAP)) is .Err(_)

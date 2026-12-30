@@ -1,0 +1,139 @@
+namespace effects3d
+
+priv fn example() -> Effect {
+    let base = scene("Camera","vert","frag")
+    let edge = Draw {
+        name: "Edge", vertex: "vert", fragment: "frag", layout: .Mesh
+        attributes: [Attribute { name: "uv", field: .UV },Attribute { name: "id", field: .Tag }]
+        uniforms: [
+            Uniform { name: "ink", binding: .Sample(.Image(0)) },
+            Uniform { name: "map", binding: .Sample(.Colour(0)) },
+            Uniform { name: "range", binding: .Sample(.Depth(0)) }
+        ]
+    }
+    let tile = Image { size: Size { width: 1, height: 1 }, pixels: [1,2,3,255] }
+    Effect {
+        images: [move tile]
+        passes: [
+            Pass { output: .Offscreen(2), draws: [base.clone()] },
+            Pass { output: .Screen, draws: [move base,move edge] }
+        ]
+    }
+}
+
+priv fn rejected(e: Effect, needle: str) -> bool {
+    let .Err(problem) = try e.validate() else { return false }
+    problem.message.contains(needle)
+}
+
+test "the last pass presents and all samples come from earlier passes" {
+    let e = example()
+    e.validate()?
+    for source in [Texture.Colour(1),Texture.Depth(1)] {
+        e.passes[1].draws[1].uniforms[1].binding = .Sample(source)
+        assert rejected(e,"feedback")
+    }
+    e.passes[1].draws[1].uniforms[1].binding = .Sample(.Colour(2))
+    assert rejected(e,"before pass 1")
+    e.passes[1].draws[1].uniforms[1].binding = .Sample(.Colour(0))
+    e.passes[0].draws[0].uniforms.push(Uniform { name: "cycle", binding: .Sample(.Depth(1)) })
+    assert rejected(e,"before pass 0")
+    e.passes[0].output = .Screen
+    assert rejected(e,"screen")
+    e.passes[0].output = .Offscreen(0)
+    assert rejected(e,"divisor")
+    let empty = Effect { passes: [] }
+    assert rejected(empty,"screen")
+    let other = example()
+    other.passes[1].output = .Offscreen(2)
+    assert rejected(other,"screen")
+    other.passes[1].output = .Screen
+    other.passes[1].draws.clear()
+    assert rejected(other,"draw")
+}
+
+test "resize never makes a zero-sized target" {
+    let size = Size { width: 7, height: 1 }
+    assert size.valid()
+    assert Output.Offscreen(2).extent(size) == .Some(Size { width: 3, height: 1 })
+    assert Output.Offscreen(std.u32.MAX).extent(size) == .Some(Size { width: 1, height: 1 })
+    assert Output.Offscreen(0).extent(size) is .None
+    assert Output.Screen.extent(size) == .Some(size)
+    assert !(Size { width: 0, height: 1 }).valid()
+    assert !(Size { width: std.u32.MAX, height: 1 }).valid()
+}
+
+test "reject absent textures, bad byte counts and truncated shader inputs" {
+    let e = example()
+    e.images[0].pixels.push(0)
+    assert rejected(e,"four bytes")
+    e.images.clear()
+    assert rejected(e,"missing image 0")
+    let b = example()
+    b.passes[0].draws[0].fragment = "first\0second"
+    assert rejected(b,"NUL")
+    for bad in ["","0field","gl_builtin","not.legal","a\0b","café"] {
+        let d = example()
+        d.passes[1].draws[1].uniforms[0].name = bad.clone()
+        assert rejected(d,"invalid uniform")
+    }
+}
+
+test "duplicate names, wrong stream fields and missing camera headers" {
+    let e = example()
+    e.passes[0].draws[0].attributes[1].name = "position"
+    assert rejected(e,"repeats attribute")
+    e.passes[0].draws[0].attributes[1].name = "normal"
+    e.passes[0].draws[0].attributes[1].field = .Tag
+    assert rejected(e,"needs a mesh")
+    e.passes[0].draws[0].attributes[1].field = .Normal
+    e.passes[1].draws[1].uniforms[0].name = "range"
+    assert rejected(e,"repeats uniform")
+    e.passes[1].draws[1].uniforms[0].name = "id"
+    assert rejected(e,"attribute and uniform")
+    e.passes[1].draws[1].uniforms[0].name = "camera"
+    e.passes[1].draws[1].uniforms[0].binding = .Data
+    assert rejected(e,"camera header")
+}
+
+priv fn layered() -> Effect {
+    let draw = scene("Scene","v","f")
+    draw.uniforms.push(Uniform { name: "strength", binding: .Float })
+    draw.uniforms.push(Uniform { name: "mode", binding: .Int })
+    Effect { passes: [Pass { output: .Screen, draws: [scene("Base","v","f"),move draw] }] }
+}
+
+test "validate the last batch and reject bad arguments before drawing" {
+    let e = layered()
+    let header = [0.0f32;32]
+    let first = Batch { geometry: .Stream(header) }
+    let words = [0.0f32;62]
+    let args = [Argument { name: "mode", value: .Int(2) }, Argument { name: "strength", value: .Float(0.5) }]
+    let second = Batch { geometry: .Stream(words), arguments: args }
+    e.validate()?
+    e.check_frame([first,second])?
+    assert (try e.check_frame([first])) is .Err(_)
+    assert (try e.check_frame([first,second,first])) is .Err(_)
+    assert (try e.check_frame([first,first])) is .Err(_)
+    assert (try e.check_frame([first,Batch { geometry: .Stream(words[..61]), arguments: args }])) is .Err(_)
+    words[61] = std.f32.NAN
+    assert (try e.check_frame([first,Batch { geometry: .Stream(words), arguments: args }])) is .Err(_)
+    for wrong in [Value.Int(1),Value.Float(std.f32.INFINITY),Value.Vector([0.0f32;4])] {
+        args[1].value = wrong
+        let invalid = Batch { geometry: .Stream(header), arguments: args }
+        let .Err(problem) = try e.check_frame([first,invalid]) else { assert false }
+        assert problem.message.contains("Scene.strength") && problem.message.contains("float")
+    }
+}
+
+test "validate limits on both input kinds before indexing the reflection table" {
+    let e = example()
+    for i in 0u64..17 {
+        e.passes[0].draws[0].uniforms.push(Uniform { name: "texture$i", binding: .Sample(.Image(0)) })
+    }
+    assert rejected(e,"texture units")
+    for i in 0u64..16 {
+        e.passes[0].draws[0].attributes.push(Attribute { name: "slot$i", field: .Colour })
+    }
+    assert rejected(e,"attributes")
+}
