@@ -62,6 +62,24 @@ pub fn MovementRecording.retry(r: MovementRecording, rules: Movement) -> Option<
     MovementRecording.record(r.terrain, r.history.poses()[0].at, r.body, rules, r.history.inputs())
 }
 
+/// Move one recorded jump press to a played tick without a press. Keep
+/// both direction bits at their own ticks, even if they cancel. Rebuild
+/// the whole run so queued jumps and contacts follow the edited inputs.
+pub fn MovementRecording.retime_jump(r: MovementRecording, press_tick: u64, new_tick: u64) -> Option<MovementRecording> {
+    let inputs = r.history.inputs()
+    if press_tick >= inputs.len || new_tick >= inputs.len { return .None }
+    if !inputs[press_tick].jump || inputs[new_tick].jump { return .None }
+
+    let next = MovementRecorder.start(r.terrain, r.history.poses()[0].at, r.body, r.settings, inputs.len)?
+    for tick in 0..inputs.len {
+        let keys = inputs[tick]
+        if tick == press_tick { keys.jump = false }
+        if tick == new_tick { keys.jump = true }
+        next.step(keys)?
+    }
+    .Some(MovementRecorder.finish(move next))
+}
+
 /// FWMR v1, little endian. Magic, u32 version, u32 map bytes, u32 ticks,
 /// start and size (i32 pairs), i32 speed, gravity and jump speed, u32 grace
 /// and buffer. Append FWTM, one Buttons mask per tick, then all boundaries

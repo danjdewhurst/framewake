@@ -151,12 +151,16 @@ test "movement recording reaches the exact byte limit with maximum terrain and t
     let .Some(map) = TileMap.new(256, 256, size, Vec2 {}, 0) else { assert false; return }
     let rules = Movement { speed: 1, gravity: 0, jump_speed: 1 }
     let inputs = Vec.filled(36000, Buttons { right: true })
+    inputs[35999].jump = true
     let .Some(run) = MovementRecording.record(map, Vec2 {}, size, rules, inputs)
         else { assert false; return }
     let data = run.serialize()
     assert data.len() == MOVEMENT_RECORDING_LIMIT && data.len() == 1132721
     let .Verified { recording } = MovementRecording.verify(data) else { assert false; return }
     assert recording.run() == run.run()
+    let .Some(early) = recording.retime_jump(35999, 0) else { assert false; return }
+    assert early.run().inputs()[0].jump && !early.run().inputs()[35999].jump
+    assert early.run().poses().len == 36001 && early.serialize().len() == data.len()
     data.push(0)
     assert MovementRecording.verify(data) is .Invalid
     inputs.push(Buttons {})
@@ -340,4 +344,29 @@ test "a short recorded prefix on indexed terrain verifies with direct sweeps" {
     let end = recording.run().poses()[8]
     assert end.at == xy(21, 2)
     assert end.control.motion.grounded && end.control.motion.wall
+}
+test "moving a press preserves the other controls and derives all poses again" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(1, 7, size, Vec2 {}, 0) else { assert false; return }
+    for y in [3i32, 6] { assert map.set(xy(0, y), Tile { ledge: true }) }
+    let rules = Movement { speed: 1, gravity: 2, jump_speed: 3, buffer: 1 }
+    let press = Buttons { jump: true }
+    let both = Buttons { left: true, right: true }
+    let inputs = [press, Buttons {}, Buttons { jump: true, ..both }, Buttons {}]
+    let .Some(source) = MovementRecording.record(map, xy(0, 5), size, rules, inputs)
+        else { assert false; return }
+    let data = source.serialize()
+    let .Some(moved) = source.retime_jump(2, 3) else { assert false; return }
+    let .Some(expected) = MovementRecording.record(map, xy(0, 5), size, rules, [press, Buttons {}, both, press])
+        else { assert false; return }
+    assert moved.serialize() == expected.serialize()
+    assert source.run().traces()[3].jump == .Buffer && moved.run().traces()[3].jump == .Press
+    let .Some(back) = moved.retime_jump(3, 2) else { assert false; return }
+    assert back.serialize() == data && source.serialize() == data
+
+    for bad in [0u64, 2, 4, std.u64.MAX] { assert source.retime_jump(0, bad) is .None }
+    for bad in [1u64, 3, 4, std.u64.MAX] { assert source.retime_jump(bad, 1) is .None }
+    let .Some(empty) = MovementRecording.record(map, xy(0, 5), size, rules, [])
+        else { assert false; return }
+    assert empty.retime_jump(0, 1) is .None && source.serialize() == data
 }

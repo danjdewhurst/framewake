@@ -192,6 +192,7 @@ priv fn command(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
   motion --record FILE                       Save the original jump to a new file
   motion --inspect FILE [BOUNDARY]           Show a pose and the next input as JSON
   motion --jump FILE TICK                    Trace a played jump press as JSON
+  motion --retime FILE FROM TO OUT          Move one jump press to an unused tick
   motion --retry FILE grace|buffer TICKS OUT Replay a rule change to a new file
   motion --from-lab JSON A|B OUT             Save one runner from Ledge lab
   motion --compare A B                       Compare shared poses as JSON
@@ -199,6 +200,7 @@ priv fn command(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
 
 Use FWMR recordings. Inspection defaults to the last boundary. Boundary zero
 is the spawn. Jump sources come from replaying the files with this build.
+FROM and TO are recorded input ticks. TO cannot already contain a press.
 TICKS is an integer between 0 and 4294967295. The original file stays unchanged.
 "#) ?? return 2
         return 0
@@ -253,6 +255,20 @@ TICKS is an integer between 0 and 4294967295. The original file stays unchanged.
         } else { compare(a, b) }
         std.sys.Stdio.write_out("$report\n") ?? return 2
         return 0
+    }
+    if args.len == 5 && args[0] == "--retime" {
+        let press: Option<u64> = try std.num.parse_u64(args[2])
+        let target: Option<u64> = try std.num.parse_u64(args[3])
+        if press is .Some(at) && target is .Some(to) {
+            let .Some(saved) = load_run(args[1]) else { return 1 }
+            let .Some(trial) = saved.retime_jump(at, to) else {
+                std.sys.Stdio.eprintln("Choose a recorded jump press and a tick without a press.")
+                return 1
+            }
+            return save(trial, args[4])
+        }
+        std.sys.Stdio.eprintln("Choose two nonnegative integer ticks.")
+        return 1
     }
     if args.len == 5 && args[0] == "--retry" {
         let ticks: Option<u64> = try std.num.parse_u64(args[3])

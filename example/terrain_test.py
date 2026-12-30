@@ -28,7 +28,7 @@ def exercise(binary, root):
         "Undo and redo matched all 21 boundaries\n"
     )
     usage = run("--help")
-    assert "--jump FILE TICK" in usage
+    assert "--jump FILE TICK" in usage and "--retime FILE FROM TO OUT" in usage
     assert "--compare A B" in usage and "--compare-jumps A B" in usage
     original = root / "original.fwmr"
     trial = root / "trial.fwmr"
@@ -124,6 +124,19 @@ def exercise(binary, root):
         "first_difference": None, "last_difference": None, "different_ticks": 0,
     }
 
+    moved = root / "jump moved.fwmr"
+    run("--retime", original, 12, 11, moved)
+    edited = moved.read_bytes()
+    assert edited[:52 + map_size] == data[:52 + map_size]
+    assert edited[52 + map_size:poses] == bytes([2] * 11 + [6] + [2] * 8)
+    assert edited[poses:poses + 12 * 25] == data[poses:poses + 12 * 25]
+    assert compare(original, moved)["differences"]["first"] == 12
+    assert json.loads(run("--jump", moved, 11))["result"] == "press"
+    run("--jump", moved, 12, reject=True)
+    undone = root / "undone.fwmr"
+    run("--retime", moved, 11, 12, undone)
+    assert undone.read_bytes() == original.read_bytes() == data
+
     bad = root / "bad.fwmr"
     output = root / "unused.fwmr"
     altered = bytearray(data)
@@ -137,6 +150,11 @@ def exercise(binary, root):
     run("--compare-jumps", bad, trial, reject=True)
     run("--compare-jumps", original, reject=True)
     run("--retry", bad, "grace", 1, output, reject=True)
+    run("--retime", bad, 12, 11, output, reject=True)
+    for src, dest in [(11, 13), (12, 12), (12, 20), (20, 0), (-1, 0), (12, "no"), (12, 2**64)]:
+        run("--retime", original, src, dest, output, reject=True)
+        assert not output.exists()
+    run("--retime", original, 12, 11, original, reject=True)
     altered[poses + ticks * 25 + 24] = 16
     bad.write_bytes(altered)
     assert "Invalid" in run("--inspect", bad, reject=True)
@@ -157,6 +175,7 @@ def exercise(binary, root):
     link = root / "link"
     link.symlink_to(output)
     run("--retry", original, "grace", 1, link, reject=True)
+    run("--retime", original, 12, 11, link, reject=True)
     assert link.is_symlink() and not output.exists()
     run("--retry", original, "grace", 1, original, reject=True)
     run("--record", bad, reject=True)
