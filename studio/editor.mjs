@@ -17,6 +17,11 @@ function notice(text, error = false) {
     noticeTimer = setTimeout(() => { box.hidden = true }, error ? 5500 : 2300)
 }
 function failure(error) { notice(error.message, true) }
+// Decode Studio's embedded modules directly when possible. Keep the
+// existing offline player decoder for browsers without typed-array Base64.
+function studioBytes(text) {
+    return Uint8Array.fromBase64 ? Uint8Array.fromBase64(text) : unpack64(text)
+}
 function base64(data) {
     let raw = ""
     for (let offset = 0; offset < data.length; offset += 8192)
@@ -26,7 +31,7 @@ function base64(data) {
 
 async function startStudio() {
     const moduleText = el("wasm").textContent
-    const engine = await createEngine(unpack64(moduleText))
+    const engine = await createEngine(studioBytes(moduleText))
     const project = createProject(engine)
     let side = "trial", tab = "inspect", showGhost = false, returnTo = null, loading = false
     const ghost = el("other").getContext("2d")
@@ -42,6 +47,7 @@ async function startStudio() {
         get side() { return side }, get tab() { return tab },
         get editable() { return side === "trial" && !player.live }
     }
+    const gameProjects = setupGameProjects(player)
     const tracks = setupTracks(editor), inspector = setupInspector(editor, engine)
     const inputs = setupInputs(editor), scene = setupScene(editor)
     function draw() {
@@ -65,7 +71,7 @@ async function startStudio() {
         el("unsaved").hidden = !project.dirty
         el("undo").disabled = player.live || !project.canUndo
         el("redo").disabled = player.live || !project.canRedo
-        for (const id of ["projectMenu", "open", "save", "exportMenu", "original", "trial", "take", "sceneTab", "inputTab", "audioTab"])
+        for (const id of ["projectMenu", "browseProjects", "open", "save", "exportMenu", "original", "trial", "take", "sceneTab", "inputTab", "audioTab"])
             el(id).disabled = player.live
         for (const id of ["original", "trial"]) setPressed(id, side === id)
         for (const id of ["inspect", "scene", "input", "audio"]) {
@@ -214,7 +220,7 @@ async function startStudio() {
         notice("Project download started.")
     }
     function exportGame() {
-        const template = new TextDecoder().decode(unpack64(el("playerTemplate").textContent))
+        const template = new TextDecoder().decode(studioBytes(el("playerTemplate").textContent))
         const html = template.replace("@@ENGINE@@", moduleText).replace("@@DOCUMENT@@", base64(engine.save(player.run.doc)))
         download(html, "text/html", stem() + ".html")
     }
@@ -226,16 +232,20 @@ async function startStudio() {
         if (player.live || loading) return
         player.pause()
         const file = el("file")
+        file.accept = asTrial ? ".json,application/json" : ".json,.fwrn,.fwtrial,application/json"
         file.value = ""
         file.onchange = async () => {
             const item = file.files[0]
             if (!item) return
             try {
                 loading = true
-                if (item.size > (asTrial ? BYTES : PROJECT_BYTES)) throw new Error("File exceeds the size limit.")
+                const binary = !asTrial && /\.(fwrn|fwtrial)$/i.test(item.name)
+                const limit = asTrial ? BYTES : binary ? PROJECT_FILE_LIMIT : PROJECT_BYTES
+                if (item.size > limit) throw new Error("File exceeds the size limit.")
                 const data = new Uint8Array(await item.arrayBuffer())
                 if (player.live) throw new Error("Finish the take before opening a file.")
                 if (el("clipDialog").open) throw new Error("Close the clip before opening a file.")
+                if (binary) return await gameProjects(data)
                 if (asTrial) {
                     const doc = engine.open(data)
                     project.keep(doc)
@@ -339,6 +349,7 @@ async function startStudio() {
     on("discard", () => finish(false))
 
     bindGameKeys(player, el("pad"), code => {
+        if (el("projectDesk").open) return false
         if (code === "Escape") { closeMenus(); finish(false) }
         else if (code === "KeyP") toggle()
         else if (player.live) return false
@@ -353,7 +364,7 @@ async function startStudio() {
         return true
     })
     window.addEventListener("keydown", event => {
-        if (!(event.metaKey || event.ctrlKey) || player.live || event.target.closest("dialog")) return
+        if (!(event.metaKey || event.ctrlKey) || player.live || el("projectDesk").open || event.target.closest("dialog")) return
         if (event.code === "KeyS") { event.preventDefault(); save() }
         if (event.code === "KeyZ" && !event.target.closest("input,textarea")) {
             event.preventDefault()

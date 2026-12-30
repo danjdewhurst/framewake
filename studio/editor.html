@@ -5,7 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
 <title>Framewake Studio</title>
-<style>@@CSS@@</style>
+<style>@@CSS@@
+@@PROJECT_CSS@@</style>
 </head>
 <body>
 <svg class="icons" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -46,6 +47,8 @@
                 <span id="name">Harbour crossing</span><i id="unsaved" title="Unsaved changes" hidden></i><svg><use href="#down"/></svg>
             </button>
             <div id="files" class="menu" hidden>
+                <button id="menuProjects"><svg><use href="#layers"/></svg>Game projects</button>
+                <hr>
                 <button id="rename">Rename project</button>
                 <button id="new">New scene</button>
                 <button id="demo">Load harbour demo</button>
@@ -56,6 +59,7 @@
                 <button id="mobileHelp">Help and shortcuts</button>
             </div>
         </div>
+        <button id="browseProjects" class="flat"><svg><use href="#layers"/></svg>Game projects</button>
         <div class="space"></div>
         <div class="bar history">
             <button class="icon flat" id="undo" title="Undo (Ctrl Z)" aria-label="Undo"><svg><use href="#undoIcon"/></svg></button>
@@ -64,7 +68,7 @@
         <span class="separator"></span>
         <button class="flat file" id="open" title="Open a project or recording" aria-label="Open"><svg><use href="#folder"/></svg><span>Open</span></button>
         <button class="flat file" id="save" title="Save both runs as a project" aria-label="Save project"><svg><use href="#disk"/></svg><span>Save</span></button>
-        <input id="file" type="file" hidden accept=".json,application/json">
+        <input id="file" type="file" hidden accept=".json,.fwrn,.fwtrial,application/json">
         <div class="dropdown">
             <button id="exportMenu" class="accent" aria-expanded="false" aria-controls="exports"><svg><use href="#export"/></svg><span>Export</span><svg><use href="#down"/></svg></button>
             <div class="menu right" id="exports" hidden>
@@ -293,6 +297,8 @@
         <div class="bar"><div class="space"></div><button type="button" id="cancelName">Cancel</button><button class="accent">Rename</button></div>
     </form>
 </dialog>
+@@PROJECT_VIEW@@
+<script type="application/octet-stream" id="projectWasm">@@PROJECTS@@</script>
 <script type="application/octet-stream" id="wasm">@@ENGINE@@</script>
 <script type="application/octet-stream" id="playerTemplate">@@TEMPLATE@@</script>
 <script type="text/plain" id="licenses">@@NOTICES@@</script>

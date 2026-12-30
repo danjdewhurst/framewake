@@ -35,6 +35,20 @@ priv fn notices(root: str) -> str needs { std.sys.Fs, std.sys.Env } fails { Prob
     move credits
 }
 
+priv fn compile(work: str, entry: str, limit: u64) -> std.bytes.Bytes
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let temp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("$work/target")?, "webexport")?
+    defer { temp.close_quiet() }
+    let fresh = "${temp.path()}/check.wasm"
+    let cmd = std.sys.command(compiler_path() ?? fail Problem { message: "Add Blood to PATH" })
+    cmd.args = ["build", entry.clone(), "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "--release", "-o", fresh.clone()]
+    cmd.stderr = .Inherit
+    cmd.timeout_ns = 180000000000
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status != (.Code { code: 0 }) { fail Problem { message: "Cannot build $entry for the browser" } }
+    std.sys.Fs.read_regular_bounded(fresh, limit)?
+}
+
 // Require the exact module produced by this workspace and toolchain. This
 // catches a stale ABI and damaged code bodies without running untrusted Wasm.
 // Blood can reuse its build cache. Never write to the supplied module.
@@ -45,15 +59,7 @@ priv fn module(work: str, game: str, entry: str) -> str
     if data.len() < 8 || data.view_range(0, 8) != b"\x00asm\x01\x00\x00\x00" {
         fail Problem { message: "Invalid Wasm header at $path" }
     }
-    let temp = std.r#test.TempDir.new_in(std.sys.Fs.resolve("$work/target")?, "webexport")?
-    defer { temp.close_quiet() }
-    let fresh = "${temp.path()}/check.wasm"
-    let cmd = std.sys.command(compiler_path() ?? fail Problem { message: "Add Blood to PATH" })
-    cmd.args = ["build", entry.clone(), "--target", "wasm32-unknown-unknown", "--emit", "cdylib", "--release", "-o", fresh.clone()]
-    cmd.stderr = .Inherit
-    cmd.timeout_ns = 180000000000
-    let result = std.sys.Process.run_status(cmd)?
-    if result.status != (.Code { code: 0 }) || data.view_of() != std.sys.Fs.read_regular_bounded(fresh, data.len())?.view_of() {
+    if data.view_of() != compile(work, entry, data.len())?.view_of() {
         fail Problem { message: "Rebuild $path from the current sources in release mode" }
     }
     bridge(data.view_of(), required_exports(game)?)?
@@ -78,12 +84,16 @@ priv fn fill(page: str, key: str, value: str) -> str fails { Problem } {
     page.replace(marker, value)
 }
 
+priv fn stylesheet(path: str) -> str needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+    let style = read(path)?
+    if std.text.ascii_lower_str(style).contains("</style") { fail Problem { message: "Invalid stylesheet" } }
+    move style
+}
+
 priv fn shell(dir: str, files: (str, str), credits: str) -> str
     needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     let (html, css) = files
-    let style = read("$dir/$css.css")?
-    if std.text.ascii_lower_str(style).contains("</style") { fail Problem { message: "Invalid stylesheet" } }
-    let page = fill(read("$dir/$html.html")?, "CSS", style)?
+    let page = fill(read("$dir/$html.html")?, "CSS", stylesheet("$dir/$css.css")?)?
     fill(page, "NOTICES", credits)?
 }
 
