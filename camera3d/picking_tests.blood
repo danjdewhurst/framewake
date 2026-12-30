@@ -1,0 +1,177 @@
+namespace camera3d
+
+priv fn same_point(a: Vec3, b: Vec3) -> bool {
+    (a.x-b.x).abs() < 1.0e-9 && (a.y-b.y).abs() < 1.0e-9 && (a.z-b.z).abs() < 1.0e-9
+}
+
+priv fn flat_lens() -> Orthographic {
+    Orthographic { aspect: 2.0, half_height: 2.0, near: 1.0, far: 17.0, lead: 0.25, rise: -0.125 }
+}
+
+test "orthographic depth, constant shifts and parallel picks on two known planes" {
+    let pose = Orbit { yaw: 0.0, pitch: 0.0, distance: 8.0, height: 1.5 }
+    let .Some(c) = orthographic(vec(8.0,-1.5,0.0),pose,flat_lens()) else { assert false }
+    assert c.is_orthographic() && same_point(c.eye(),vec(0.0,0.0,0.0))
+    let m = c.matrix()
+    assert m[2] == 0.125 && m[3] == 0.0 && m[5] == 0.5 && m[8] == 0.25
+    assert m[12] == -0.25 && m[13] == 0.125 && m[14] == -1.125 && m[15] == 1.0
+    let .Some(gpu) = c.matrix_f32() else { assert false }
+    for i in 0u64..16 { assert m[i].to_f32() == gpu[i] }
+    let .Some(front) = c.screen(vec(1.0,0.75,2.0),800,400) else { assert false }
+    let .Some(back) = c.screen(vec(17.0,0.75,2.0),800,400) else { assert false }
+    assert same_point(front,vec(500.0,100.0,-1.0)) && same_point(back,vec(500.0,100.0,1.0))
+    let .Some(ray) = c.pick(front.x,front.y,800,400) else { assert false }
+    let .Some(centre) = c.ray(0.0,0.0) else { assert false }
+    assert same_point(centre.origin,vec(1.0,-0.25,1.0))
+    assert same_point(ray.origin,vec(1.0,0.75,2.0))
+    assert same_point(ray.direction,centre.direction) && same_point(ray.direction,c.forward())
+    assert ray.length == 16.0
+    let .Some(behind) = c.project(vec(-1.0,0.0,0.0)) else { assert false }
+    assert behind.z < -1.0 && c.screen(vec(-1.0,0.0,0.0),800,400) is .None
+}
+
+test "an oblique parallel view agrees with a 3-4-5 triangle in world and shader coordinates" {
+    // Right = +X, forward = (0,-3/5,-4/5), up = (0,4/5,-3/5).
+    // The point is 1 right, 2 down and 9 forward from the eye.
+    let pose = Orbit { yaw: 1.5707963267948966, pitch: 0.6435011087932844, distance: 10.0, height: 2.0 }
+    let frame = Orthographic { aspect: 1.5, half_height: 4.0, near: 1.0, far: 17.0, lead: -0.125, rise: 0.25 }
+    let .Some(c) = orthographic(vec(3.0,4.0,-5.0),pose,frame) else { assert false }
+    assert same_point(c.eye(),vec(3.0,12.0,3.0))
+    let world = vec(4.0,5.0,-3.0)
+    let .Some(p) = c.screen(world,1200,800) else { assert false }
+    assert same_point(p,vec(775.0,700.0,0.0))
+    let .Some(m) = c.matrix_f32() else { assert false }
+    let expected = [7.0f32/24.0,-0.75,0.0,1.0]
+    for i in 0u64..4 {
+        let clip = m[i]-7.0*m[4+i]-6.0*m[8+i]+m[12+i]
+        assert (clip-expected[i]).abs() < 1.0e-6
+    }
+    let .Some(r) = c.pick(775.0,700.0,1200,800) else { assert false }
+    assert same_point(r.origin,vec(4.0,9.8,3.4)) && same_point(r.direction,vec(0.0,-0.6,-0.8))
+    let .Some(hit) = r.at(8.0) else { assert false }
+    assert same_point(hit,world)
+}
+
+test "shifted perspective picks measure the diagonal distance between clipping planes" {
+    let pose = Orbit { yaw: 0.0, pitch: 0.0, distance: 8.0 }
+    let frame = Perspective { aspect: 2.0, scale: 2.0, near: 1.0, far: 17.0, lead: 0.25, rise: 0.5 }
+    let .Some(c) = orbit(vec(8.0,0.0,0.0),pose,frame) else { assert false }
+    assert !c.is_orthographic()
+    let .Some(r) = c.pick(700.0,100.0,800,400) else { assert false }
+    assert same_point(r.origin,vec(1.0,0.5,1.0)) && r.length == 24.0
+    assert same_point(r.direction,vec(2.0/3.0,1.0/3.0,2.0/3.0))
+    let .Some(first) = r.at(0.0) else { assert false }
+    let .Some(last) = r.at(r.length) else { assert false }
+    assert same_point(first,r.origin) && same_point(last,vec(17.0,8.5,17.0))
+    for t in [-0.01f64,24.01,std.f64.INFINITY,std.f64.from_bits(0x7ff8000000000000)] {
+        assert r.at(t) is .None
+    }
+    let .Some(axis) = c.ray(-0.25,-0.5) else { assert false }
+    assert same_point(axis.direction,c.forward()) && axis.length == 16.0
+    assert same_point(axis.origin,vec(1.0,0.0,0.0))
+}
+
+priv fn check_view(c: Camera) {
+    for size in [0i32,-1] {
+        assert c.resize(size,10) is .None && c.resize(10,size) is .None
+        assert c.screen(vec(2.0,0.0,0.0),size,10) is .None
+        assert c.pick(0.0,0.0,10,size) is .None
+    }
+    for bad in [std.f64.from_bits(0x7ff8000000000000),std.f64.INFINITY,-std.f64.INFINITY,-1.01,1.01] {
+        assert c.ray(0.0,bad) is .None && c.ray(bad,0.0) is .None
+        assert c.pick(1.0,bad*800.0,800,400) is .None && c.pick(bad*800.0,1.0,800,400) is .None
+    }
+    for outside in [vec(0.99,0.0,0.0),vec(17.01,0.0,0.0),vec(2.0,9.0,0.0),
+                    vec(2.0,-9.0,0.0),vec(2.0,0.0,-9.0),vec(2.0,0.0,9.0)] {
+        assert c.project(outside) is .Some(_) && c.screen(outside,800,400) is .None
+    }
+    let .Some(wide) = c.resize(1600,400) else { assert false }
+    let .Some(tall) = wide.resize(400,800) else { assert false }
+    assert same_point(wide.eye(),c.eye()) && same_point(tall.forward(),c.forward())
+    assert wide.near() == 1.0 && tall.far() == 17.0
+    assert wide.is_orthographic() == c.is_orthographic() && tall.is_orthographic() == c.is_orthographic()
+    let point = vec(4.0,0.75,2.0)
+    let .Some(a) = c.screen(point,800,400) else { assert false }
+    let .Some(b) = wide.screen(point,1600,400) else { assert false }
+    assert a.x == 500.0 && b.x == 800.0 && a.y == b.y && a.z == b.z
+    assert tall.screen(point,400,800) is .None
+    assert tall.matrix_f32() is .Some(_) && c.screen(point,800,400) is .Some(_)
+}
+
+test "resizing both lenses preserves vertical framing and clips all four edges and planes" {
+    let target = vec(8.0,0.0,0.0)
+    let pose = Orbit { yaw: 0.0, pitch: 0.0, distance: 8.0 }
+    let frame = Perspective { aspect: 2.0, scale: 2.0, near: 1.0, far: 17.0, lead: 0.25, rise: -0.125 }
+    let .Some(a) = orbit(target,pose,frame) else { assert false }
+    let .Some(b) = orthographic(target,pose,flat_lens()) else { assert false }
+    check_view(a)
+    check_view(b)
+    let .Some(distant) = orbit(target,pose,Perspective { far: 1.0e18, ..frame }) else { assert false }
+    let beyond = vec(2.0e18,0.0,0.0)
+    let .Some(ndc) = distant.project(beyond) else { assert false }
+    assert ndc.z == 1.0 && distant.screen(beyond,800,400) is .None
+}
+
+priv fn round_trip(c: Camera) {
+    for pixel in [vec(0.0,0.0,0.0),vec(800.0,400.0,0.0),vec(217.5,293.5,0.0)] {
+        let .Some(r) = c.pick(pixel.x,pixel.y,800,400) else { assert false }
+        assert (r.direction.dot(r.direction)-1.0).abs() < 1.0e-12
+        for t in [0.0f64,0.5,1.0] {
+            let world = r.origin.add(r.direction.mul(t*r.length))
+            let .Some(at) = c.screen(world,800,400) else { assert false; return }
+            assert (at.x-pixel.x).abs() < 1.0e-7 && (at.y-pixel.y).abs() < 1.0e-7
+            if t == 0.0 || t == 1.0 { assert (at.z-(2.0*t-1.0)).abs() < 1.0e-9 }
+        }
+    }
+}
+
+test "corners and pixel centres round-trip at both poles and the world limits" {
+    for sign in [-1.0f64,1.0] {
+        let target = vec(50000.0*sign,3.0,-50000.0*sign)
+        for pitch in [0.31f64,sign*1.5707963267948966] {
+            let pose = Orbit { yaw: -0.54, pitch, distance: 8.0, height: 2.0 }
+            let frame = Perspective { aspect: 2.0, scale: 2.0, near: 1.0, far: 17.0, lead: 0.25, rise: -0.125 }
+            let .Some(a) = orbit(target,pose,frame) else { assert false }
+            let .Some(b) = orthographic(target,pose,flat_lens()) else { assert false }
+            round_trip(a)
+            round_trip(b)
+        }
+    }
+}
+
+test "a centimetre near plane stays pickable after translation to a 50 km eye" {
+    let target = vec(50000.0,50000.0,-50000.0)
+    let frame = Perspective { aspect: 16.0/9.0, scale: 1.7, near: 0.01, far: 120.0, lead: 0.17 }
+    for yaw in [0.0f64,0.36,0.84,2.1,-3.0] {
+        let pose = Orbit { yaw, pitch: 0.37, distance: 7.0, height: 1.0 }
+        let .Some(c) = orbit(target,pose,frame) else { assert false }
+        for x in [-1.0f64,0.0,1.0] {
+            for y in [-1.0f64,0.0,1.0] {
+                let .Some(ray) = c.ray(x,y) else { assert false }
+                let .Some(p) = c.screen(ray.origin,1280,720) else { assert false }
+                assert (p.x-640.0*(1.0+x)).abs() < 1.0e-6 && (p.y-360.0*(1.0-y)).abs() < 1.0e-6
+                assert c.screen(ray.origin.sub(ray.direction.mul(0.000001)),1280,720) is .None
+            }
+        }
+    }
+}
+
+test "invalid orthographic lenses and unrepresentable rays fail closed" {
+    let target = vec(8.0,0.0,0.0)
+    let pose = Orbit { yaw: 0.0, pitch: 0.0, distance: 8.0 }
+    let f = flat_lens()
+    for bad in [0.0f64,-1.0,std.f64.INFINITY,std.f64.from_bits(0x7ff8000000000000)] {
+        assert orthographic(target,pose,Orthographic { half_height: bad, ..f }) is .None
+        assert orthographic(target,pose,Orthographic { near: bad, ..f }) is .None
+        assert orthographic(target,pose,Orthographic { aspect: bad, ..f }) is .None
+        assert orthographic(target,pose,Orthographic { far: bad, ..f }) is .None
+    }
+    assert orthographic(target,pose,Orthographic { far: f.near, ..f }) is .None
+    assert orthographic(target,pose,Orthographic { lead: std.f64.INFINITY, ..f }) is .None
+    let .Some(huge) = orthographic(target,pose,Orthographic { half_height: 1.0e50, ..f }) else { assert false }
+    assert huge.matrix_f32() is .None
+    let .Some(tiny) = orthographic(target,pose,Orthographic { half_height: 1.0e-300, ..f }) else { assert false }
+    assert tiny.resize(1,std.i32.MAX) is .None && tiny.screen(target,800,400) is .Some(_)
+    let .Some(c) = orthographic(vec(8.0,0.0,1.0e20),pose,f) else { assert false }
+    assert c.ray(0.5,0.0) is .None
+}

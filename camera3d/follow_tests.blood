@@ -1,0 +1,106 @@
+namespace camera3d
+
+priv fn actor(x: f64, z: f64) -> Collider {
+    Collider { id: 10, lo: vec(x-0.25,0.0,z-0.25), hi: vec(x+0.25,2.0,z+0.25) }
+}
+
+priv fn chase() -> Orbit { Orbit { yaw: 0.0, pitch: 0.0, distance: 4.0, height: 0.25 } }
+
+test "cross a doorway, move behind a jamb, shorten the arm and recover the full distance" {
+    let left = Collider { id: 1, lo: vec(-0.25,0.0,-8.0), hi: vec(0.25,3.0,-1.0) }
+    let right = Collider { id: 2, lo: vec(-0.25,0.0,1.0), hi: vec(0.25,3.0,8.0) }
+    let top = Collider { id: 3, lo: vec(-0.25,2.5,-1.0), hi: vec(0.25,3.0,1.0) }
+    let scene = [left,right,top,actor(-1.0,0.0)]
+    for x in [-1.0f64,0.0,1.0] {
+        scene[3] = actor(x,0.0)
+        let .Some(arm) = follow(10,chase(),scene,0.125) else { assert false }
+        assert arm.blocker is .None && arm.pose.distance == 4.0 && arm.target.x == x
+    }
+    for x in [1.0f64,2.0,4.0,5.0] {
+        scene[3] = actor(x,2.0)
+        let .Some(arm) = follow(10,chase(),scene,0.125) else { assert false }
+        let lens = Perspective { aspect: 1.0, scale: 1.0, near: 0.05, far: 20.0 }
+        let .Some(camera) = orbit(arm.target,arm.pose,lens) else { assert false }
+        assert camera.eye().y == 1.25 && camera.eye().z == 2.0
+        if x < 5.0 {
+            assert arm.blocker == .Some(2) && arm.pose.distance == x-0.375
+            assert camera.eye().x == 0.375
+        } else {
+            assert arm.blocker is .None && arm.pose.distance == 4.0 && camera.eye().x == 1.0
+        }
+    }
+}
+
+test "a grazing box, a thin wall and equal contacts use the nearest stable ID" {
+    let hero = actor(0.0,0.0)
+    let far = Collider { id: 2, lo: vec(-3.0,0.0,-2.0), hi: vec(-2.5,3.0,2.0) }
+    let edge = Collider { id: 17, lo: vec(-1.00001,0.0,0.125), hi: vec(-1.0,3.0,2.0) }
+    let wall = Collider { id: 24, lo: vec(-1.1,0.0,-2.0), hi: vec(-1.0,3.0,0.0) }
+    let .Some(a) = follow(10,chase(),[hero,far,edge,wall],0.125) else { assert false }
+    let .Some(b) = follow(10,chase(),[wall,edge,hero,far],0.125) else { assert false }
+    assert a.blocker == .Some(17) && b.blocker == a.blocker
+    assert a.pose.distance == 0.875 && b.pose.distance == a.pose.distance
+    let .Some(c) = follow(10,chase(),[hero,edge,far],0.124) else { assert false }
+    assert c.blocker == .Some(2)
+    let roof = Collider { id: 99, lo: vec(-2.0,3.0,-2.0), hi: vec(2.0,3.1,2.0) }
+    let up = Orbit { pitch: 1.5707963267948966, ..chase() }
+    let .Some(d) = follow(10,up,[hero,roof],0.25) else { assert false }
+    assert d.blocker == .Some(99) && d.pose.distance == 1.5
+}
+
+test "removing or replacing a target never follows the new occupant" {
+    let hero = actor(0.0,0.0)
+    let scene = [hero]
+    assert follow(10,chase(),scene,0.1) is .Some(_)
+    assert follow(10,chase(),[],0.1) is .None
+    scene[0] = Collider { id: 11, ..hero }
+    assert follow(10,chase(),scene,0.1) is .None
+    assert follow(11,chase(),scene,0.1) is .Some(_)
+    assert follow(10,chase(),[hero,hero],0.1) is .None
+    assert follow(10,chase(),[hero,scene[0]],0.1) is .None
+    assert follow(10,chase(),[hero,Collider { id: 0, ..hero }],0.1) is .None
+    assert follow(10,chase(),[hero,Collider { id: 2, lo: hero.hi, ..hero }],0.1) is .None
+    assert follow(10,Orbit { distance: -1.0, ..chase() },[hero],0.1) is .None
+    for bad in [0.0f64,-1.0,std.f64.INFINITY,std.f64.from_bits(0x7ff8000000000000)] {
+        assert follow(10,chase(),[hero],bad) is .None
+    }
+}
+
+test "absolute blend seeks take the short yaw arc and resolve collision at the selected boundary" {
+    let a = Orbit { yaw: 3.0, pitch: 0.1, distance: 3.0 }
+    let b = Orbit { yaw: -3.0, pitch: -0.1, distance: 7.0, height: 1.0 }
+    let first = 9007199254740993u64
+    let last = first+8
+    let scene = [actor(0.0,0.0),Collider { id: 1, lo: vec(2.125,0.0,-2.0), hi: vec(2.2,3.0,2.0) }]
+    for offset in [4u64,8,0,11,4] {
+        let .Some(p) = blend(a,b,first,last,first+offset) else { assert false }
+        if offset == 4 {
+            assert p.yaw == 3.141592653589793 && p.pitch == 0.0 && p.distance == 5.0 && p.height == 0.5
+            let .Some(arm) = follow(10,p,scene,0.125) else { assert false }
+            assert arm.pose.distance == 2.0 && arm.blocker == .Some(1)
+        } else {
+            if offset == 0 { assert p.yaw == a.yaw } else { assert p.yaw == b.yaw }
+        }
+    }
+    let .Some(before) = blend(a,b,first,first,first-1) else { assert false }
+    let .Some(cut) = blend(a,b,first,first,first) else { assert false }
+    assert before.yaw == a.yaw && cut.yaw == b.yaw
+    assert blend(a,b,last,first,first) is .None
+    assert blend(a,Orbit { yaw: std.f64.INFINITY, ..b },first,last,0) is .None
+}
+
+test "sampling a follow shot, switching lenses and picking require no heap or buffer copies" {
+    let scene = Vec.filled(4096u64,Collider { id: 13, lo: vec(2.0,0.0,0.0), hi: vec(3.0,1.0,1.0) })
+    for i in 0u64..4095 { scene[i].id = 13+i }
+    scene[4095] = actor(0.0,0.0)
+    let allocations = std.perf.heap_allocs()
+    let copies = std.perf.buffer_copies()
+    let .Some(p) = blend(chase(),Orbit { yaw: 0.5, ..chase() },0,12,6) else { assert false }
+    let .Some(arm) = follow(10,p,scene,0.1) else { assert false }
+    let lens = Orthographic { aspect: 2.0, half_height: 1.0, near: 0.1, far: 20.0 }
+    let .Some(c) = orthographic(arm.target,arm.pose,lens) else { assert false }
+    let .Some(next) = c.resize(400,800) else { assert false }
+    let .Some(at) = next.screen(arm.target,400,800) else { assert false }
+    assert next.pick(at.x,at.y,400,800) is .Some(_)
+    assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+}

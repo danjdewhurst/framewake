@@ -1,0 +1,72 @@
+namespace doorway
+
+// Only the floor, doorway and runner have colliders. The paint, lights
+// and handrails are landmarks for comparing the two views.
+priv fn pier(mut w: geometry3d.Writer, mut out: [f32], scene: [controller3d.Body]) {
+    for item in scene {
+        let box = collider(item)
+        let colour: u32 = match item.id { 1 => 0x415970, 4 => 0xfad57b, _ => 0x248b93 }
+        w.block(mut out,box.lo.add(box.hi).mul(0.5),box.hi.sub(box.lo),colour)
+    }
+    for side in [-1.0f64,1.0] {
+        w.block(mut out,v(1.5,0.01,side*0.9),v(21.0,0.018,0.06),0xffdb82)
+        w.block(mut out,v(1.5,0.01,side*4.23),v(21.0,0.018,0.12),0x96d8d5)
+        w.block(mut out,v(0.0,1.4,side*1.4),v(0.46,2.8,0.14),0xf3f4d8)
+        w.block(mut out,v(0.0,1.45,side*3.98),v(0.5,2.9,0.28),0x183f5a)
+        w.block(mut out,v(0.0,1.35,side*2.67),v(0.43,2.3,1.95),0x206478)
+        for i in 0..4 {
+            w.block(mut out,v(0.0,2.13-i.to_f64()*0.2,side*2.67),v(0.47,0.08,1.52),0x5cbabe)
+        }
+        for i in 0..11 {
+            let x = i.to_f64()*2.0-8.5
+            w.block(mut out,v(x,0.43,side*4.33),v(0.1,0.86,0.1),0x153248)
+            w.block(mut out,v(x,0.9,side*4.33),v(0.14,0.1,0.14),0xffcb68)
+        }
+        w.block(mut out,v(1.5,0.77,side*4.33),v(21.0,0.09,0.08),0xc1eee7)
+    }
+    w.block(mut out,v(0.0,2.83,0.0),v(0.49,0.13,2.92),0xfff3c9)
+    for i in 0..20 {
+        let x = i.to_f64()-8.0
+        w.block(mut out,v(x,0.006,0.0),v(0.43,0.01,0.085),0xffe4a1)
+    }
+}
+
+priv fn runner(mut w: geometry3d.Writer, mut out: [f32], centre: camera3d.Vec3, at: i32) {
+    w.reset(v(centre.x,0.0,centre.z))
+    w.block(mut out,v(0.0,0.018,0.0),v(0.81,0.01,0.63),0x23374e)
+    w.reset(centre)
+    let stride = if at < 115 { 0.18*(at.to_f64()*0.31).sin() } else { 0.0 }
+    for side in [-1.0f64,1.0] {
+        let dx = stride*side
+        w.beam(mut out,v(0.0,-0.18,side*0.13),v(dx,-0.78,side*0.13),0.18,0x16263e)
+        w.block(mut out,v(dx+0.04,-0.82,side*0.13),v(0.31,0.16,0.21),0xff7044)
+        w.beam(mut out,v(0.0,0.25,side*0.28),v(-dx,-0.13,side*0.35),0.145,0xff8549)
+    }
+    w.block(mut out,v(0.0,0.06,0.0),v(0.4,0.63,0.48),0xff542e)
+    w.block(mut out,v(-0.21,0.12,0.0),v(0.11,0.35,0.32),0xd93924)
+    w.block(mut out,v(0.0,0.42,0.0),v(0.31,0.1,0.34),0x132941)
+    w.block(mut out,v(0.0,0.65,0.0),v(0.46,0.45,0.47),0xff743e)
+    w.block(mut out,v(0.09,0.64,0.0),v(0.34,0.18,0.5),0x173854)
+    w.block(mut out,v(0.0,0.89,0.0),v(0.4,0.03,0.11),0xfff2d2)
+}
+
+/// Seek from spawn with the same input and turn schedule used by door_run.
+/// A different occupant simulates replacement of the tracked body in
+/// the same row. A zero result invalidates the complete frame.
+@export("door_frame")
+pub fn frame(at: i32, occupant: u32, width: i32, height: i32, mut out: [f32]) -> i32 {
+    if at < 0 || at > TICKS || width <= 0 || height <= 0 || out.len() < HEADER { return 0 }
+    let scene = course()
+    let actor = start()
+    for i in 0..at {
+        let row = step(actor,i,scene) ?? return 0
+        actor = row.next
+    }
+    let subject = controller3d.Body { id: occupant, bounds: actor.bounds }
+    let c = observe(subject,scene,at,width,height,mut out) ?? return 0
+    let w = geometry3d.Writer.new(out,HEADER,c.eye(),c.forward(),c.near()) ?? return 0
+    pier(mut w,mut out,scene)
+    runner(mut w,mut out,metres(actor.bounds.lo).add(metres(actor.bounds.hi)).mul(0.5),at)
+    let count = w.count() ?? return 0
+    count.to_i32()
+}

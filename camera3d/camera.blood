@@ -37,6 +37,11 @@ pub struct Orbit {
     height: f64 = 0.0
 }
 
+priv fn valid_pose(pose: Orbit) -> bool {
+    pose.yaw.is_finite() && pose.pitch.is_finite() && pose.height.is_finite() &&
+    pose.distance.is_finite() && pose.distance > 0.0
+}
+
 /// Width over height and vertical focal scale (cotangent of half the field
 /// of view). The pivot appears at (-lead, -rise) in normalized coordinates.
 @derive(Copy)
@@ -49,11 +54,25 @@ pub struct Perspective {
     rise: f64 = 0.0
 }
 
+/// Parallel rays. half_height is the vertical half-span in world units
+/// at every depth. Shifts and clipping conventions match Perspective.
+@derive(Copy)
+pub struct Orthographic {
+    aspect: f64
+    half_height: f64
+    near: f64
+    far: f64
+    lead: f64 = 0.0
+    rise: f64 = 0.0
+}
+
 pub struct Camera {
     priv eye: Vec3
-    priv pivot_offset: Vec3
+    priv pivot: Vec3
     priv right: Vec3
     priv forward: Vec3
+    // Both lenses use the same focal coefficients. For parallel rays
+    // scale is 1 / half_height and the homogeneous divisor is constant.
     priv lens: Perspective
     priv clip: [f64; 16]
 }
@@ -61,6 +80,9 @@ pub struct Camera {
 pub fn Camera.eye(c: Camera) -> Vec3 { c.eye }
 pub fn Camera.right(c: Camera) -> Vec3 { c.right }
 pub fn Camera.forward(c: Camera) -> Vec3 { c.forward }
+pub fn Camera.near(c: Camera) -> f64 { c.lens.near }
+pub fn Camera.far(c: Camera) -> f64 { c.lens.far }
+pub fn Camera.is_orthographic(c: Camera) -> bool { c.clip[15] == 1.0 }
 
 /// The column-major transform consumes (world - eye, 1). Subtract in f64
 /// before narrowing vertex data to keep small movements at large offsets.
@@ -92,10 +114,10 @@ priv fn axis_depth(m: [f32], p: Vec3, lens: Perspective) -> Option<f32> {
     let x = p.x.to_f32()
     let y = p.y.to_f32()
     let z = p.z.to_f32()
-    let w = m[3]*x+m[7]*y+m[11]*z
+    let w = m[3]*x+m[7]*y+m[11]*z+m[15]
     if !w.is_finite() || w <= 0.0 { return .None }
-    let u = (m[0]*x+m[4]*y+m[8]*z)/w
-    let v = (m[1]*x+m[5]*y+m[9]*z)/w
+    let u = (m[0]*x+m[4]*y+m[8]*z+m[12])/w
+    let v = (m[1]*x+m[5]*y+m[9]*z+m[13])/w
     let depth = (m[2]*x+m[6]*y+m[10]*z+m[14])/w
     if !depth.is_finite() || !centred(u.to_f64(),v.to_f64(),lens,1.0e-4) { return .None }
     .Some(depth)
@@ -113,7 +135,7 @@ pub fn Camera.matrix_f32(c: Camera) -> Option<[f32; 16]> {
     let x = vec(m[0].to_f64(), m[4].to_f64(), m[8].to_f64())
     let y = vec(m[1].to_f64(), m[5].to_f64(), m[9].to_f64())
     let w = vec(m[3].to_f64(), m[7].to_f64(), m[11].to_f64())
-    let _ = axis_depth(m,c.pivot_offset,c.lens)?
+    let _ = axis_depth(m,c.pivot.sub(c.eye),c.lens)?
     // Match the renderer. Round each world point before subtracting the eye.
     let near = c.eye.add(c.forward.mul(c.lens.near)).sub(c.eye)
     let far = c.eye.add(c.forward.mul(c.lens.far)).sub(c.eye)
@@ -127,7 +149,29 @@ pub fn Camera.matrix_f32(c: Camera) -> Option<[f32; 16]> {
 @budget(max_heap_allocs: 0, max_buffer_copies: 0)
 pub fn orbit(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Camera> {
     let basis = orbit_basis(target,pose,lens)?
-    build(target,pose,lens,basis,pose.distance)
+    build(target,pose,lens,basis,pose.distance,false)
+}
+
+/// Build a parallel view from the same raised pivot and angles as orbit.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn orthographic(target: Vec3, pose: Orbit, lens: Orthographic) -> Option<Camera> {
+    if !lens.half_height.is_finite() || lens.half_height <= 0.0 { return .None }
+    let frame = Perspective { aspect: lens.aspect, scale: 1.0/lens.half_height,
+                              near: lens.near, far: lens.far, lead: lens.lead, rise: lens.rise }
+    let basis = orbit_basis(target,pose,frame)?
+    build(target,pose,frame,basis,pose.distance,true)
+}
+
+/// Return a new view with the same vertical span, shifts, eye and planes.
+/// A zero-sized drawable has no view. Keep the old camera until success.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Camera.resize(c: Camera, width: i32, height: i32) -> Option<Camera> {
+    if width <= 0 || height <= 0 { return .None }
+    let lens = c.lens
+    lens.aspect = width.to_f64()/height.to_f64()
+    let basis = Basis { pivot: c.pivot, right: c.right, forward: c.forward,
+                        up: c.right.cross(c.forward) }
+    assemble(c.eye,lens,basis,c.is_orthographic())
 }
 
 priv struct Basis {
@@ -135,21 +179,21 @@ priv struct Basis {
     right: Vec3
     forward: Vec3
     up: Vec3
-    horizontal: f64
 }
 
 priv fn orbit_basis(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Basis> {
     let near = lens.near
     let far = lens.far
-    let distance = pose.distance
-    if !target.finite() || !pose.yaw.is_finite() || !pose.pitch.is_finite() ||
-       !pose.height.is_finite() || !distance.is_finite() || distance <= 0.0 ||
-       !lens.aspect.is_finite() || lens.aspect <= 0.0 || !lens.scale.is_finite() || lens.scale <= 0.0 ||
+    if !lens.aspect.is_finite() || lens.aspect <= 0.0 || !lens.scale.is_finite() || lens.scale <= 0.0 ||
        !lens.lead.is_finite() || !lens.rise.is_finite() ||
        !near.is_finite() || !far.is_finite() || near <= 0.0 || far <= near { return .None }
     let horizontal = lens.scale/lens.aspect
     if !horizontal.is_finite() || horizontal <= 0.0 { return .None }
+    pose_basis(target,pose)
+}
 
+priv fn pose_basis(target: Vec3, pose: Orbit) -> Option<Basis> {
+    if !target.finite() || !valid_pose(pose) { return .None }
     // Deriving right from yaw keeps the basis defined at both poles.
     let right = vec(pose.yaw.sin(), 0.0, pose.yaw.cos())
     let axis = vec(right.z, 0.0, -right.x)
@@ -157,7 +201,7 @@ priv fn orbit_basis(target: Vec3, pose: Orbit, lens: Perspective) -> Option<Basi
     let forward = axis.mul(pose.pitch.cos()).sub(vertical.mul(pose.pitch.sin()))
     let pivot = target.add(vertical.mul(pose.height))
     if pose.height != 0.0 && !follows(pivot.sub(target),vertical,pose.height,1.0e-9) { return .None }
-    .Some(Basis { pivot, right, forward, up: right.cross(forward), horizontal })
+    .Some(Basis { pivot, right, forward, up: right.cross(forward) })
 }
 
 // At depth d the shifted coordinate is lateral/d - shift. The sign
@@ -176,11 +220,12 @@ pub fn fit(target: Vec3, pose: Orbit, lens: Perspective, points: [Vec3], fill: f
     if points.len() == 0 || !fill.is_finite() || fill <= 0.0 || fill > 1.0 ||
        lens.lead.abs() >= fill || lens.rise.abs() >= fill { return .None }
     let basis = orbit_basis(target,pose,lens)?
+    let horizontal = lens.scale/lens.aspect
     let distance = pose.distance
     let furthest = std.f64.INFINITY
     for point in points {
         let offset = point.sub(basis.pivot)
-        let x = required_depth(offset.dot(basis.right),basis.horizontal,lens.lead,fill)?
+        let x = required_depth(offset.dot(basis.right),horizontal,lens.lead,fill)?
         let y = required_depth(offset.dot(basis.up),lens.scale,lens.rise,fill)?
         let along = offset.dot(basis.forward)
         if !along.is_finite() { return .None }
@@ -201,7 +246,7 @@ pub fn fit(target: Vec3, pose: Orbit, lens: Perspective, points: [Vec3], fill: f
     // large terms can cancel even when the raised pivot is at the origin.
     let vertical = std.num.max(p.y.abs(),std.num.max(target.y.abs(),pose.height.abs()))
     let magnitude = std.num.max(std.num.max(p.x.abs(),vertical),std.num.max(p.z.abs(),distance))
-    let lateral = std.num.max(basis.horizontal/(fill-lens.lead.abs()),lens.scale/(fill-lens.rise.abs()))
+    let lateral = std.num.max(horizontal/(fill-lens.lead.abs()),lens.scale/(fill-lens.rise.abs()))
     let padding = std.num.min(distance*1.0e-8,magnitude*4.44e-16*std.num.max(1.0,lateral))
     let farther = std.num.min(furthest,distance+padding)
     if !farther.is_finite() || farther <= distance { return .None }
@@ -210,44 +255,46 @@ pub fn fit(target: Vec3, pose: Orbit, lens: Perspective, points: [Vec3], fill: f
 
 priv fn checked_fit(target: Vec3, pose: Orbit, lens: Perspective, basis: Basis, distance: f64,
                     points: [Vec3], fill: f64) -> Option<Camera> {
-    let camera = build(target,pose,lens,basis,distance)?
-    // Check the rounded eye and actual projection. NDC depth alone loses
-    // precision near a distant far plane.
-    let tolerance = 1.0e-10
-    for point in points {
-        let depth = point.sub(camera.eye).dot(camera.forward)
-        let p = camera.project(point)?
-        if depth < lens.near*(1.0-tolerance) || depth > lens.far*(1.0+tolerance) ||
-           p.x.abs() > fill*(1.0+tolerance) || p.y.abs() > fill*(1.0+tolerance) ||
-           p.z.abs() > 1.0+tolerance { return .None }
-    }
+    let camera = build(target,pose,lens,basis,distance,false)?
+    for point in points { let _ = clipped_projection(camera,point,fill,1.0e-10)? }
     .Some(move camera)
 }
 
-priv fn build(target: Vec3, pose: Orbit, lens: Perspective, basis: Basis, distance: f64) -> Option<Camera> {
+priv fn build(target: Vec3, pose: Orbit, lens: Perspective, basis: Basis, distance: f64,
+              parallel: bool) -> Option<Camera> {
+    let right = basis.right
+    let axis = vec(right.z,0.0,-right.x)
+    let vertical = vec(0.0,1.0,0.0)
+    let eye = target.add(vertical.mul(pose.height+distance*pose.pitch.sin())).sub(axis.mul(distance*pose.pitch.cos()))
+    if !follows(basis.pivot.sub(eye),basis.forward,distance,1.0e-9) { return .None }
+    assemble(eye,lens,basis,parallel)
+}
+
+priv fn assemble(eye: Vec3, lens: Perspective, basis: Basis, parallel: bool) -> Option<Camera> {
     let near = lens.near
     let far = lens.far
     let pivot = basis.pivot
     let right = basis.right
     let forward = basis.forward
     let up = basis.up
-    let axis = vec(right.z,0.0,-right.x)
-    let vertical = vec(0.0,1.0,0.0)
-    let eye = target.add(vertical.mul(pose.height+distance*pose.pitch.sin())).sub(axis.mul(distance*pose.pitch.cos()))
-    let delta = pivot.sub(eye)
-    if !follows(delta,forward,distance,1.0e-9) { return .None }
-    let x = right.mul(basis.horizontal).sub(forward.mul(lens.lead))
-    let y = up.mul(lens.scale).sub(forward.mul(lens.rise))
-    if !preserves_axes(lens,right,up,x,y,forward,1.0e-9) { return .None }
-    let z = forward.mul((far+near)/(far-near))
-    let bias = -2.0*near*far/(far-near)
+    let horizontal = lens.scale/lens.aspect
+    if !horizontal.is_finite() || horizontal <= 0.0 { return .None }
+    // Subtract each lens shift times W, including its constant term.
+    let w = if parallel { vec(0.0,0.0,0.0) } else { forward }
+    let x = right.mul(horizontal).sub(w.mul(lens.lead))
+    let y = up.mul(lens.scale).sub(w.mul(lens.rise))
+    if !preserves_axes(lens,right,up,x,y,w,1.0e-9) { return .None }
+    let z = forward.mul(if parallel { 2.0/(far-near) } else { (far+near)/(far-near) })
+    let bias = if parallel { -(far+near)/(far-near) } else { -2.0*near*far/(far-near) }
     if !eye.finite() || !x.finite() || !y.finite() || !z.finite() ||
        !bias.is_finite() || bias >= 0.0 { return .None }
-    let clip = [x.x, y.x, z.x, forward.x,
-                x.y, y.y, z.y, forward.y,
-                x.z, y.z, z.z, forward.z,
-                0.0, 0.0, bias, 0.0]
-    let camera = Camera { eye, pivot_offset: delta, right, forward, lens, clip }
+    let clip = [x.x, y.x, z.x, w.x,
+                x.y, y.y, z.y, w.y,
+                x.z, y.z, z.z, w.z,
+                if parallel { -lens.lead } else { 0.0 },
+                if parallel { -lens.rise } else { 0.0 },
+                bias, if parallel { 1.0 } else { 0.0 }]
+    let camera = Camera { eye, pivot, right, forward, lens, clip }
     let focus = camera.project(pivot)?
     let front = camera.project(eye.add(forward.mul(near)))?
     let back = camera.project(eye.add(forward.mul(far)))?
@@ -273,4 +320,15 @@ pub fn Camera.project(c: Camera, world: Vec3) -> Option<Vec3> {
     let ndc = vec(row(c.clip, 0, p)/depth, row(c.clip, 1, p)/depth, row(c.clip, 2, p)/depth)
     if !ndc.finite() { return .None }
     .Some(ndc)
+}
+
+// Test axial distance too. NDC can round to +1 beyond a distant perspective
+// far plane. Fit needs a tighter margin than a world-space ray endpoint.
+priv fn clipped_projection(c: Camera, world: Vec3, fill: f64, tolerance: f64) -> Option<Vec3> {
+    let p = c.project(world)?
+    let depth = world.sub(c.eye).dot(c.forward)
+    let limit = fill*(1.0+tolerance)
+    if !depth.is_finite() || depth < c.lens.near*(1.0-tolerance) || depth > c.lens.far*(1.0+tolerance) ||
+       p.x.abs() > limit || p.y.abs() > limit || p.z.abs() > 1.0+tolerance { return .None }
+    .Some(p)
 }

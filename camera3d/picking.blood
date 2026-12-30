@@ -1,0 +1,69 @@
+namespace camera3d
+
+/// A world-space segment. The origin is on the near plane. For a hit
+/// origin + direction*t, accept only 0 <= t <= length in world units.
+@derive(Copy)
+pub struct Ray { origin: Vec3, direction: Vec3, length: f64 }
+
+/// Convert a hit distance from the near-plane origin to a world point.
+/// Reject hits before the near plane or beyond the far plane.
+pub fn Ray.at(ray: Ray, distance: f64) -> Option<Vec3> {
+    if !ray.length.is_finite() || ray.length <= 0.0 || !distance.is_finite() ||
+       distance < 0.0 || distance > ray.length { return .None }
+    let point = ray.origin.add(ray.direction.mul(distance))
+    if !point.finite() { return .None }
+    .Some(point)
+}
+
+priv fn clip_axis(value: f64) -> f64 { std.num.max(-1.0,std.num.min(1.0,value)) }
+
+// Adding a centimetre-scale near-plane offset to an eye 50 km away can
+// lose 1e-9 NDC. Use the same error limit as the camera's axis probes.
+priv const SCREEN_ERROR: f64 = 1.0e-7
+
+/// Clip a point to the frustum, then map it to continuous drawable pixels
+/// from the top left. Z stays in [-1,1]. Occlusion is a separate query.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Camera.screen(c: Camera, world: Vec3, width: i32, height: i32) -> Option<Vec3> {
+    if width <= 0 || height <= 0 { return .None }
+    let p = clipped_projection(c,world,1.0,SCREEN_ERROR)?
+    .Some(vec((1.0+clip_axis(p.x))*0.5*width.to_f64(),
+              (1.0-clip_axis(p.y))*0.5*height.to_f64(),clip_axis(p.z)))
+}
+
+// Reject rays that lost their offset when translated to a large world.
+// Check axial depth too. Projection can lose depth precision near far.
+priv fn endpoint(c: Camera, world: Vec3, x: f64, y: f64, depth: f64, z: f64) -> bool {
+    let .Some(p) = c.project(world) else { return false }
+    (p.x-x).abs() <= SCREEN_ERROR && (p.y-y).abs() <= SCREEN_ERROR && (p.z-z).abs() <= SCREEN_ERROR &&
+    (world.sub(c.eye).dot(c.forward)/depth-1.0).abs() <= SCREEN_ERROR
+}
+
+/// Unproject normalized device coordinates in [-1,1] through both clip
+/// planes. Perspective edge rays travel farther than the axial span.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Camera.ray(c: Camera, x: f64, y: f64) -> Option<Ray> {
+    if !x.is_finite() || !y.is_finite() || x.abs() > 1.0 || y.abs() > 1.0 { return .None }
+    let lens = c.lens
+    let up = c.right.cross(c.forward)
+    let side = c.right.mul((x+lens.lead)/(lens.scale/lens.aspect)).add(up.mul((y+lens.rise)/lens.scale))
+    let parallel = c.is_orthographic()
+    let step = if parallel { c.forward } else { c.forward.add(side) }
+    let offset = if parallel { side } else { vec(0.0,0.0,0.0) }
+    let origin = c.eye.add(offset.add(step.mul(lens.near)))
+    let direction = step.unit()
+    let length = (lens.far-lens.near)*step.dot(direction)
+    if !length.is_finite() || length <= 0.0 ||
+       !endpoint(c,origin,x,y,lens.near,-1.0) ||
+       !endpoint(c,origin.add(direction.mul(length)),x,y,lens.far,1.0) { return .None }
+    .Some(Ray { origin, direction, length })
+}
+
+/// Inverse of screen for a drawable pixel location. The four edges are
+/// included. Add 0.5 to integer pixel indices to sample their centres.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn Camera.pick(c: Camera, x: f64, y: f64, width: i32, height: i32) -> Option<Ray> {
+    if width <= 0 || height <= 0 || x < 0.0 || x > width.to_f64() ||
+       y < 0.0 || y > height.to_f64() { return .None }
+    c.ray(2.0*x/width.to_f64()-1.0,1.0-2.0*y/height.to_f64())
+}
