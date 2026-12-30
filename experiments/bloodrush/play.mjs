@@ -12,7 +12,7 @@ function timecode(t) {
 }
 function showFailure(error) {
     document.body.dataset.mode = "error"
-    for (const name of ["bar","title","corner","panel","files","changes","hud","helpPage","replay"]) el(name).hidden = true
+    for (const name of ["bar","title","corner","panel","files","changes","ruleEditor","hud","helpPage","replay"]) el(name).hidden = true
     el("status").hidden = false
     el("status").textContent = "The arena needs WebAssembly and WebGL 2. "+error.message
 }
@@ -47,7 +47,7 @@ export async function startRush(assets) {
     const input = makeInputs(game,audio.play)
     let renderer = createRushRenderer(canvas,assets,game)
     let mode, previous, beforeHelp, startTick, until, playing, started, lost = false
-    let inspecting = null
+    let inspecting = null, trial = null
     let enabled = true, touch = matchMedia("(pointer: coarse)").matches
     const down = new Set()
     const fingers = new Map()
@@ -94,6 +94,7 @@ export async function startRush(assets) {
         el("panel").hidden = !["pause","end","confirm"].includes(mode)
         el("helpPage").hidden = mode !== "help"
         el("changes").hidden = mode !== "changes"
+        el("ruleEditor").hidden = mode !== "rules"
         el("files").hidden = mode !== "files"
         el("replay").hidden = !replay
         el("touch").hidden = mode !== "play" || !touch
@@ -111,11 +112,12 @@ export async function startRush(assets) {
             canvas.height = h
         }
         const title = mode === "title" || (mode === "help" && beforeHelp === "title")
-        game.draw(renderer,Math.max(.25,Math.min(6,w/h)),title)
+        const s = viewed().info
+        viewed().draw(renderer,Math.max(.25,Math.min(6,w/h)),title)
         if (el("hud").hidden) return
-        const trial = s.branched && mode !== "watch"
-        el("hud").toggleAttribute("data-retry",trial)
-        el("lane").textContent = trial ? "Take 02" : "Original"
+        const retry = s.branched && mode !== "watch"
+        el("hud").toggleAttribute("data-retry",retry)
+        el("lane").textContent = retry ? retryName() : sourceName()
         el("score").textContent = String(s.score).padStart(6,"0")
         el("clock").textContent = timecode(s.limit-s.tick)
         el("hp").textContent = s.hp
@@ -175,6 +177,7 @@ export async function startRush(assets) {
         el("resume").textContent = confirm ? "Cancel" : "Resume"
         el("rewind").hidden = confirm || !s.end
         el("compare").hidden = confirm || !s.branched
+        el("testRule").hidden = confirm || (!s.original && !s.end)
         el("watch").hidden = confirm || !s.original
         el("help").hidden = el("recordings").hidden = confirm
         el("restart").textContent = confirm ? "Clear and start" : "New run"
@@ -230,19 +233,24 @@ export async function startRush(assets) {
         }
     }
     function saveRun() {
-        if (lost || mode !== "files") return
+        if (lost || (mode !== "files" && !(mode === "changes" && trial))) return
+        const notice = el(trial ? "trialNotice" : "fileNotice")
         try {
             const link = document.createElement("a")
-            link.download = "blood-rush-"+(s.branched ? "take-02-" : "")+s.tick+".fwru"
-            const file = new Blob([game.save()],{type:"application/octet-stream"})
+            link.download = trial ? "blood-rush-trial-"+tick.valueAsNumber+".fwru" :
+                "blood-rush-"+(s.branched ? "take-02-" : "")+s.tick+".fwru"
+            const file = new Blob([viewed().save()],{type:"application/octet-stream"})
             const url = URL.createObjectURL(file)
             link.href = url
             setTimeout(()=>URL.revokeObjectURL(url),30000)
             link.click()
-            fileStatus("Download requested. Check your browser’s downloads.")
+            notice.textContent = trial ?
+                "Download requested. Reopen the file to see the source as Original and the trial as Take 02." :
+                "Download requested. Check your browser’s downloads."
         } catch {
-            fileStatus("Could not download the run. Try again.")
+            notice.textContent = "Could not download the run. Try again."
         }
+        notice.scrollIntoView({block:"nearest"})
     }
     function restoreRun(bytes) {
         if (lost || !bytes) return
@@ -303,17 +311,76 @@ export async function startRush(assets) {
         if (mode === "help") closeHelp()
         else if (mode === "files") closeFiles()
         else if (mode === "changes") closeChanges()
+        else if (mode === "rules") closeEditor()
         else if (mode === "confirm") panel(previous)
         else if (mode === "pause") play()
         else if (mode === "watch" || mode === "scrub") back()
         else pause()
     }
+    const source = el("sourceRun"), tick = el("startTick")
+    const field = el("rule"), value = el("newValue")
+    function refreshRule() {
+        const speed = field.value === "0"
+        const ticks = source.value === "1" ? s.end : s.original
+        tick.max = ticks-1
+        value.min = speed ? 400 : 10
+        value.max = speed ? 1400 : 50
+        el("tickRange").textContent = "0–"+tick.max
+        el("valueRange").textContent = value.min+"–"+value.max
+        el("ruleNotice").textContent = ""
+        const rules = game.tuning(Number(source.value),tick.valueAsNumber)
+        el("recorded").textContent = rules ?
+            "Recorded at tick "+tick.valueAsNumber+" · "+(speed ? rules.speed+" cm/s" : rules.damage+" damage") :
+            "Choose a whole tick from 0 to "+tick.max+"."
+    }
+    function editRule() {
+        if (lost || (!s.original && !s.end)) return
+        previous = mode
+        source.options[0].disabled = !s.original
+        source.options[1].disabled = !s.branched || !s.end
+        source.value = source.options[1].disabled ? "0" : "1"
+        const diff = s.branched && game.compare()
+        tick.value = diff && diff.input >= 0 ? diff.input : 0
+        field.value = 1
+        value.value = 10
+        change("rules")
+        refreshRule()
+        el("ruleEditor").scrollTop = 0
+        el("ruleHeading").focus({preventScroll:true})
+    }
+    function closeEditor() {
+        panel(previous)
+        el("testRule").focus()
+    }
+    function testRule(event) {
+        event.preventDefault()
+        if (lost || mode !== "rules") return
+        const next = game.retune(Number(source.value),tick.valueAsNumber,Number(field.value),value.valueAsNumber)
+        if (!next) {
+            el("ruleNotice").textContent = "Could not create a trial. Your runs are unchanged."
+            el("ruleNotice").scrollIntoView({block:"nearest"})
+            return
+        }
+        trial = next
+        compareRuns()
+        render()
+    }
+    function sourceName() {
+        return trial && source.value === "1" ? "Take 02" : "Original"
+    }
+    function retryName() { return trial ? "Trial" : "Take 02" }
+    function viewed() { return trial || game }
     // Run the comparison only when requested. The unchanged report can be
     // revisited until we leave the two read-only histories.
     function compareRuns() {
-        if (lost || !s.branched) return
-        previous = mode
-        const c = game.compare()
+        if (lost || (!trial && !s.branched)) return
+        if (!trial) previous = mode
+        const c = viewed().compare()
+        el("pair").textContent = sourceName()+"  /  "+retryName()
+        el("diffHeading").textContent = trial ? "Trial results" : "Compare runs"
+        el("saveTrial").hidden = !trial || !c
+        el("dismiss").textContent = trial ? "Discard" : "Back"
+        el("trialNotice").textContent = ""
         const events = el("events")
         events.replaceChildren()
         el("tail").hidden = true
@@ -323,10 +390,14 @@ export async function startRush(assets) {
             el("scope").textContent = c.through === 0 ? "Only the starting state is shared. There are no ticks to compare." :
                 "Compared boundaries 0–"+c.through+". "+(c.count ?
                 c.count+(c.count === 1 ? " state differs." : " states differ.") :
-                c.input >= 0 ? "Different controls produced identical states." : "Inputs and states match.")
+                c.input >= 0 ? "Different inputs produced identical states." : "Inputs and states match.")
+            if (trial) {
+                const unit = field.value === "0" ? " cm/s" : " damage"
+                el("scope").prepend(value.valueAsNumber+unit+" from tick "+tick.valueAsNumber+". ")
+            }
             const extra = c.originalExtra || c.retryExtra
             if (extra) {
-                const lane = c.originalExtra ? "Original" : "Take 02"
+                const lane = c.originalExtra ? sourceName() : retryName()
                 el("tail").hidden = false
                 el("tail").textContent = "Unknown after "+c.through+". "+lane+" has "+extra+(extra === 1 ? " extra tick." : " extra ticks.")
             }
@@ -346,6 +417,9 @@ export async function startRush(assets) {
                 }
                 events.append(button)
             }
+            if (trial && c.input < 0 && !c.count) {
+                event("inspectMatch","Inspect both runs","Before the chosen input",tick.valueAsNumber)
+            }
             if (c.input >= 0) {
                 const controls = ["Buttons","Turn","Pitch","Weapon","Speed","Damage"]
                 event("inputChange","First input change",controls.filter((_,i)=>c.mask & (1<<i)).join(" · "),c.input)
@@ -360,6 +434,14 @@ export async function startRush(assets) {
         el("diffHeading").focus({preventScroll:true})
     }
     function closeChanges() {
+        if (trial) {
+            trial.dispose()
+            trial = null
+            change("rules")
+            render()
+            el("runTest").focus()
+            return
+        }
         panel(previous)
         el("compare").focus()
     }
@@ -368,8 +450,8 @@ export async function startRush(assets) {
         change(next)
         select(tick)
         stopPreview()
-        el("which").textContent = next === "watch" ? "Original" : "Take 02"
-        el("switchLane").textContent = next === "watch" ? "View take 02" : "View original"
+        el("which").textContent = next === "watch" ? sourceName() : retryName()
+        el("switchLane").textContent = "View "+(next === "watch" ? retryName() : sourceName()).toLowerCase()
         el("seek").setAttribute("aria-label","Shared boundary")
         el("switchLane").hidden = false
         el("take").hidden = true
@@ -378,14 +460,15 @@ export async function startRush(assets) {
         el("switchLane").focus()
     }
     function select(tick) {
-        if (!(mode === "watch" ? game.watch(tick) : game.scrub(tick))) throw Error("Recording unavailable")
+        if (!(mode === "watch" ? viewed().watch(tick) : viewed().scrub(tick))) throw Error("Recording unavailable")
     }
     function stopPreview(finished = false) {
         playing = 0
         if (!finished) audio.stop()
-        el("review").textContent = s.tick === until ? "Replay" : "Play"
+        el("review").textContent = viewed().info.tick === until ? "Replay" : "Play"
     }
     function runPreview(direction) {
+        const s = viewed().info
         if (lost) return
         if (direction === 1 && s.tick === until) select(0)
         playing = direction
@@ -414,6 +497,7 @@ export async function startRush(assets) {
         render()
     }
     function advancePreview() {
+        const s = viewed().info
         const ticks = Math.floor((performance.now()-started)*.06)
         if (playing < 0) {
             const target = Math.max(0,until-180)
@@ -430,7 +514,7 @@ export async function startRush(assets) {
     }
     function back() {
         stopPreview()
-        game.watch(-1)
+        viewed().watch(-1)
         if (inspecting) {
             change("changes")
             render()
@@ -440,7 +524,7 @@ export async function startRush(assets) {
     }
     function take() {
         const tick = s.tick
-        if (s.finished || lost || inspecting) return
+        if (s.finished || lost || inspecting || trial) return
         stopPreview()
         game.watch(-1)
         if (!game.branch(tick)) { select(tick); render(); return }
@@ -466,11 +550,19 @@ export async function startRush(assets) {
         catch (error) { audio.stop(); showFailure(error); return }
         requestAnimationFrame(loop)
     }
+    el("testRule").onclick = editRule
+    el("ruleBack").onclick = closeEditor
+    source.onchange = tick.oninput = refreshRule
+    field.onchange = () => {
+        value.value = field.value === "0" ? 1000 : 10
+        refreshRule()
+    }
+    el("ruleEditor").onsubmit = testRule
     el("compare").onclick = compareRuns
     el("dismiss").onclick = closeChanges
-    el("switchLane").onclick = () => inspect(mode === "watch" ? "scrub" : "watch",s.tick)
+    el("switchLane").onclick = () => inspect(mode === "watch" ? "scrub" : "watch",viewed().info.tick)
     el("recordings").onclick = files
-    el("saveRun").onclick = saveRun
+    el("saveRun").onclick = el("saveTrial").onclick = saveRun
     el("openRun").onclick = el("chooseRun").onclick = openRun
     el("replaceRun").onclick = () => restoreRun(candidate)
     el("fileBack").onclick = closeFiles
@@ -606,7 +698,7 @@ export async function startRush(assets) {
     window.addEventListener("resize",render)
     function disableTransport(disabled) {
         for (const button of el("events").children) button.disabled = disabled
-        for (const id of ["compare","switchLane","start","resume","restart","rewind","watch","seek","review","openRun","recordings","saveRun","chooseRun","replaceRun"]) {
+        for (const id of ["testRule","runTest","saveTrial","compare","switchLane","start","resume","restart","rewind","watch","seek","review","openRun","recordings","saveRun","chooseRun","replaceRun"]) {
             el(id).disabled = disabled
         }
     }

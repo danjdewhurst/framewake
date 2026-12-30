@@ -127,6 +127,9 @@ def play(page):
     assert page.locator("#audio").get_attribute("aria-pressed") == "false"
     tap("start")
     check("play", lane="Original", hp="100", gun="Pulse")
+    tap("pause")
+    expect(page.locator("#testRule")).to_be_hidden()
+    tap("resume")
     tap("cycle")
     # Sample the canvas before Chrome discards the WebGL drawing buffer.
     assert page.evaluate("""() => {
@@ -163,6 +166,16 @@ def play(page):
     assert page.locator("#retryLength").is_hidden()
     ended = save(page)
     tap("fileBack")
+    check("end", heading="Signal lost")
+    tap("testRule")
+    page.locator("#sourceRun").press("ArrowDown")
+    expect(page.locator("#sourceRun")).to_have_value("0")
+    expect(page.locator("#sourceRun option[value='1']")).to_have_js_property("disabled", True)
+    expect(page.locator("#startTick")).to_have_value("0")
+    tap("runTest")
+    expect(page.locator("#pair")).to_have_text("Original / Trial")
+    tap("dismiss")
+    tap("ruleBack")
     check("end", heading="Signal lost")
     tap("rewind")
     check("scrub", boundary="Tick 409 / 409 · 0 HP")
@@ -223,14 +236,18 @@ def play(page):
     check("end", heading="Signal lost", context="Original / tick 409 / 0 pts")
 
 
+def paired_tape(original, retry):
+    header = struct.pack("<4s6I", b"FWRU", 1, 1, 60, 1, len(original), len(retry))
+    data = header + b"".join(struct.pack("<6i", *cmd) for cmd in original + retry)
+    return data + struct.pack("<I", zlib.crc32(data))
+
+
 def compare(page):
     def box(name):
         return page.locator("#" + name)
 
     def load(original, retry, first=False):
-        header = struct.pack("<4s6I", b"FWRU", 1, 1, 60, 1, len(original), len(retry))
-        data = header + b"".join(struct.pack("<6i", *cmd) for cmd in original + retry)
-        tape = data + struct.pack("<I", zlib.crc32(data))
+        tape = paired_tape(original, retry)
         if first:
             choose(page, "openRun", tape)
         else:
@@ -339,6 +356,102 @@ def compare(page):
     expect(box("events")).to_be_empty()
 
 
+def rules(page):
+    def box(name):
+        return page.locator("#" + name)
+
+    idle = (0, 0, 0, 0, 850, 25)
+    rail = (0, 0, 0, 2, 850, 25)
+    shot = (32, 0, 0, 2, 850, 25)
+    source = [idle] * 229 + [shot] + [rail] * 180
+    tape = paired_tape([idle] * 409, source)
+    choose(page, "openRun", tape)
+    expect(box("damage")).to_be_visible()
+    box("damage").press("ArrowLeft")
+    expect(box("damage")).to_have_value("24")
+    box("testRule").tap()
+    expect(box("ruleHeading")).to_be_focused()
+    expect(box("startTick")).to_have_value("229")
+    expect(box("recorded")).to_contain_text("25 damage")
+    expect(box("sourceRun")).to_have_value("1")
+    for name, invalid, valid in (("startTick", "410", "229"), ("newValue", "10.5", "10")):
+        box(name).fill(invalid)
+        box("runTest").tap()
+        expect(box("ruleEditor")).to_be_visible()
+        box(name).fill(valid)
+    box("newValue").press("Enter")
+    expect(box("pair")).to_have_text("Take 02 / Trial")
+    expect(box("scope")).to_contain_text("10 damage from tick 229. Compared boundaries 0–409. 180 states differ.")
+    expect(box("inputChange").locator("span")).to_have_text("Damage")
+    expect(box("tail")).to_contain_text("Take 02 has 1 extra tick.")
+    box("healthChange").tap()
+    expect(box("which")).to_have_text("Take 02")
+    expect(box("boundary")).to_have_text("Boundary 313 · 50 HP")
+    box("switchLane").tap()
+    expect(box("which")).to_have_text("Trial")
+    expect(box("boundary")).to_have_text("Boundary 313 · 25 HP")
+    expect(box("take")).to_be_hidden()
+    box("review").tap()
+    page.evaluate("advance(16)")
+    expect(box("boundary")).to_have_text("Boundary 409 · 0 HP")
+    page.keyboard.press("Escape")
+    expect(box("healthChange")).to_be_focused()
+
+    with page.expect_download() as downloaded:
+        box("saveTrial").tap()
+    saved = downloaded.value.path().read_bytes()
+    changed = [cmd[:-1] + (10,) for cmd in source[229:409]]
+    assert saved == paired_tape(source, source[:229] + changed)
+    box("dismiss").tap()
+    expect(box("runTest")).to_be_focused()
+
+    page.set_viewport_size({"width": 640, "height": 320})
+    box("startTick").fill("409")
+    box("sourceRun").select_option("0")
+    expect(box("recorded")).to_contain_text("0 to 408")
+    box("runTest").tap()
+    expect(box("startTick")).to_be_focused()
+    box("startTick").fill("0")
+    box("rule").select_option("0")
+    expect(box("recorded")).to_contain_text("850 cm/s")
+    box("newValue").fill("871")
+    box("runTest").tap()
+    expect(box("pair")).to_have_text("Original / Trial")
+    expect(box("inputChange").locator("span")).to_have_text("Speed")
+    box("saveTrial").tap()
+    expect(box("trialNotice")).to_be_in_viewport(ratio=0.99)
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    expect(box("testRule")).to_be_focused()
+    expect(box("damage")).to_have_value("24")
+    box("recordings").tap()
+    assert save(page) == tape
+    choose(page, "chooseRun", saved)
+    box("replaceRun").tap()
+    expect(box("heading")).to_have_text("Signal lost")
+    box("testRule").tap()
+    expect(box("recorded")).to_contain_text("10 damage")
+    # Setting the existing damage still lets us inspect both recordings.
+    box("runTest").tap()
+    expect(box("scope")).to_contain_text("Inputs and states match.")
+    box("inspectMatch").tap()
+    expect(box("boundary")).to_contain_text("Boundary 229")
+    expect(box("which")).to_have_text("Take 02")
+    box("switchLane").tap()
+    expect(box("boundary")).to_contain_text("Boundary 229")
+    expect(box("which")).to_have_text("Trial")
+    box("back").tap()
+    expect(box("inspectMatch")).to_be_focused()
+    box("dismiss").tap()
+    box("newValue").fill("25")
+    box("runTest").tap()
+    expect(box("trialNotice")).to_be_empty()
+    expect(box("scoreChange").locator("span")).to_have_text("0 → 100 pts")
+    box("dismiss").tap()
+    box("ruleBack").tap()
+    expect(box("heading")).to_have_text("Signal lost")
+
+
 def recover(page):
     def interrupt():
         page.evaluate("""() => {
@@ -406,6 +519,18 @@ def recover(page):
     page.keyboard.press("Escape")
     page.keyboard.press("Escape")
     expect(page.locator("#context")).to_have_text("Take 02 / tick 6 / 0 pts")
+    try_while_lost("testRule")
+    page.locator("#testRule").click()
+    try_while_lost("runTest")
+    page.locator("#runTest").click()
+    try_while_lost("saveTrial")
+    page.locator("#inputChange").click()
+    page.locator("#switchLane").click()
+    try_while_lost("switchLane")
+    expect(page.locator("#which")).to_have_text("Trial")
+    for _ in range(3):
+        page.keyboard.press("Escape")
+    expect(page.locator("#context")).to_have_text("Take 02 / tick 6 / 0 pts")
     try_while_lost("recordings")
     page.locator("#recordings").click()
     try_while_lost("chooseRun")
@@ -428,7 +553,7 @@ url = Path(sys.argv[1]).as_uri()
 with sync_playwright() as playwright:
     options = ["--use-angle=swiftshader"] if "--swiftshader" in sys.argv[2:] else []
     browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True, args=options)
-    for check, width, height in ((files, 740, 360), (play, 390, 844), (compare, 390, 844), (recover, 1280, 720)):
+    for check, width, height in ((files, 740, 360), (play, 390, 844), (compare, 390, 844), (rules, 390, 844), (recover, 1280, 720)):
         page = browser.new_page(offline=True, has_touch=check is not recover, reduced_motion="no-preference",
                                 viewport={"width": width, "height": height})
         page.set_default_timeout(10000)

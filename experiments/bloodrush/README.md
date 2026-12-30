@@ -41,6 +41,27 @@ Open `../foundry/bloodrush.html` in Chrome with WebGL 2 and WebAssembly
 enabled. You can disconnect before opening the file. It includes the
 game, effects, font and credits. Keep `NOTICES.txt` with it when sharing.
 
+### Try a rule in the browser
+
+Use the local build above. Open the sample and choose **Test a rule**.
+The editor selects **Take 02** and the first changed input, tick 229.
+Its recorded damage is 25. Leave **Damage** at 10 and choose **Run test**.
+
+The score changes at boundary 230. Select **First health change** to
+see 50 HP at boundary 313. Choose **View trial** to see 25 HP instead.
+The weaker shot leaves the drone alive. The trial ends with zero HP
+at boundary 409.
+
+Choose **Back** to return to the results. **Save trial** downloads a
+new recording with the selected source as Original and the experiment
+as Take 02. **Discard** returns to the editor. **Back** there restores
+your paused run, including any speed or damage changes you had queued.
+
+You can use any recorded input tick, even without a retry. **Speed**
+takes whole centimetres per second. The trial fixes just the selected
+setting from that tick onward. If it ends sooner, the remaining ticks
+are unknown. No input is added if the player survives longer.
+
 ### Replay one rule on Linux
 
 Use Bash, Blood 0.0.25 and Clang with an executable cache. This build

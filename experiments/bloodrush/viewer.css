@@ -19,7 +19,7 @@ button{border:0;border-radius:0;color:var(--paper);padding:.96em 1.35em;backgrou
   letter-spacing:.055em;text-transform:uppercase;pointer-events:auto;touch-action:manipulation}
 button:enabled:hover{background:#2f3742}
 button:disabled{opacity:.42;cursor:default}
-button:focus-visible,summary:focus-visible,input:focus-visible{outline:3px solid var(--mint);outline-offset:3px}
+button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid var(--mint);outline-offset:3px}
 button.hot{background:var(--amber);color:#111821;box-shadow:none}
 button.hot:enabled:hover{background:var(--paper)}
 button.hot b{font-size:1.8em;line-height:.45;margin-left:1.4em;font-weight:950}
@@ -49,14 +49,23 @@ p{color:#fff5e2;font-size:1rem;line-height:1.48;margin:0 0 1.6em}
 h2{font:950 clamp(31px,4.4vw,71px)/1 Inter,sans-serif;letter-spacing:-.065em;transform:skewX(-9deg);text-transform:uppercase;margin:.22em 0 .32em}
 #helpPage h2{font-size:2.3rem}
 #helpPage p,.dialog p{font-size:.95rem;margin-bottom:1rem}
-#compare{flex:0 0 100%;display:flex;align-items:center;justify-content:space-between;color:var(--mint);
+#experiments{display:flex;flex-wrap:wrap;gap:.72rem}
+#experiments button{flex:1 0 auto;margin-bottom:.72rem;gap:.65em;display:flex;align-items:center;justify-content:space-between;color:var(--mint);
   background:#152e36;box-shadow:inset 0 0 0 1px #81fbe668}
-#compare:enabled:hover,#events button:enabled:hover{background:#23474e}
-#compare b{font:800 1.3em/1 sans-serif}
-#changes{border-color:var(--mint)}
-#changes .label,#events b{color:var(--mint)}
-#changes .label i{background:var(--mint)}
-#diffHeading{font-size:clamp(1.8rem,3.3vw,2.5rem);letter-spacing:-.05em;word-spacing:.14em;outline:none}
+#experiments button:enabled:hover,#events button:enabled:hover{background:#23474e}
+#experiments b{font:800 1.3em/1 sans-serif}
+#ruleEditor,#changes{border-color:var(--mint)}
+#ruleEditor .label,#changes .label,#events b{color:var(--mint)}
+#ruleEditor .label i,#changes .label i{background:var(--mint)}
+#ruleHeading,#diffHeading{font-size:clamp(1.8rem,3.3vw,2.5rem);letter-spacing:-.05em;word-spacing:.14em;outline:none}
+#fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:.95em .85em}
+#fields label{display:flex;align-content:end;align-items:baseline;flex-wrap:wrap;column-gap:.35em}
+#fields span{margin-left:auto;color:var(--mint);font-size:.94em;font-weight:580}
+#fields input,#fields select{display:block;border:1px solid #71828a;border-radius:0;
+  height:44px;width:100%;min-width:0;margin:.38rem 0 0;padding:0 .6em;background:#1a2733;color:var(--paper);
+  font:680 max(16px,1rem) Inter,sans-serif}
+#fields input{cursor:text}
+#recorded{margin:1.05rem 0 1.25rem;color:var(--mint);font-size:.92rem}
 #events{display:grid;gap:.48rem}
 #events button{display:grid;grid-template-columns:1fr auto;align-items:center;gap:.24em .72em;
   text-align:left;letter-spacing:0;text-transform:none;font-size:.98rem;padding:.78em 1em;
@@ -64,7 +73,7 @@ h2{font:950 clamp(31px,4.4vw,71px)/1 Inter,sans-serif;letter-spacing:-.065em;tra
 #events b{font-size:.85em;letter-spacing:.03em;text-align:right}
 #events span{font-weight:560;color:#d2d9dc;font-size:.9em;grid-column:1/-1}
 #changes #tail{margin:1rem 0 0;color:var(--amber)}
-#dismiss{margin-top:1.15rem}
+#resultActions{margin-top:1.15rem}
 #switchLane{min-width:10em}
 #settings{display:grid;gap:.65em;margin:1.22em 0 1.55em}
 label{display:block;font-size:.92em;font-weight:650}
@@ -137,10 +146,12 @@ body:is([data-mode="watch"],[data-mode="scrub"]) :is(#pause,#loadout,#vitals){di
   #start b{margin-left:.7em}
   #title .actions,#panel .actions{gap:.5rem}
   #panel{padding-block:12px}
-  #changes{padding-block:12px}
+  #ruleEditor,#changes{padding-block:12px}
+  #fields{gap:.5rem}
+  #recorded{margin:.65rem 0}
   #diffHeading{margin-block:.12em .2em}
   #changes #scope{margin-bottom:.58rem}
-  #dismiss{margin-top:.65rem}
+  #resultActions{margin-top:.65rem}
   #panel h2{margin:.12em 0 .18em}
   #panel p{margin-bottom:.45rem}
   #settings{gap:.3rem;margin:.5rem 0 .8rem}
@@ -151,8 +162,13 @@ body:is([data-mode="watch"],[data-mode="scrub"]) :is(#pause,#loadout,#vitals){di
   #seek{margin:.18em 0}
 }
 @media (max-height:530px) and (min-width:640px) and (min-aspect-ratio:11/10){
-  #changes{width:min(44rem,74vw)}
+  #ruleEditor,#changes{width:min(44rem,74vw)}
+  #ruleEditor p{margin:.45rem 0 .65rem}
+  #ruleHeading{margin:.12em 0 .2em}
+  #fields{grid-template-columns:repeat(4,minmax(0,1fr))}
+  #fields input,#fields select{padding:0 .38em}
   #events{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #inspectMatch{grid-column:1/-1}
   #events button{font-size:.9rem;gap:.34em}
 }
 @media (max-width:430px){
