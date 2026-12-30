@@ -8,7 +8,8 @@ This [architecture review](https://github.com/danjdewhurst/framewake/issues/81)
 sets out the work below. The [character controller](../controller3d/README.md),
 [scene store](../scene3d/README.md) and [collision stage](../stage3d/README.md)
 are available as optional Blood packages. Supported 3D platforms, a production release and
-minimum hardware requirements remain open.
+minimum hardware requirements remain open. See the
+[current checks and limitations](qualification.md) for the offline preview.
 
 ## What the jump proves
 
@@ -87,10 +88,12 @@ native API or measured bottleneck warrants the build and support cost.
 Support uses the lowest eligible ID. Record the support displacement,
 press eligibility, buffer and grace with each decision. Advance actor,
 body bounds and input cursor together on success. Reject a failed tick
-without publishing any of them. Limit this contract to axis-aligned
-solids and translating platforms. Reject more than 32 bodies or a fifth
-distinct trigger hit in one tick.
-Slopes, rotating colliders and interacting actors need new evidence.
+without publishing any of them. The flat solver accepts up to 32 bodies
+and rejects a fifth distinct trigger hit in one tick. A
+[collision map](../controller3d/README.md#add-a-large-static-level)
+indexes static geometry separately. Choose the [movement API](qualification.md#choose-a-movement-model)
+for the level. Group movement, terrain and a rotating disk have different
+collision and restore contracts.
 
 The [scene prototype](scene3d/README.md) distinguishes authored IDs,
 live run/slot/generation handles and birth identities that survive a
@@ -138,6 +141,10 @@ observations with its own run on the same inputs and edits. It can
 [name the first changed field](gantry/OBSERVATIONS.md#read-the-first-change)
 and show both values for each group. A checksum
 cannot establish which rules executed.
+
+[Studio 3D](studio3d/README.md) saves a Relay project with its controls,
+selected boundary and any trial. Capture [SOBS](studio3d/evidence/README.md)
+before changing code to compare native observations from both builds.
 
 - **Reject solver callbacks as jump authority.** In the
   [lift trial](physics3d/README.md) Jolt and both Rapier bindings
