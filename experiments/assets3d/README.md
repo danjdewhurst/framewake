@@ -71,8 +71,8 @@ reports, rejected input, aliases and failed publication.
 
 Use the source build above and a private directory with one writer.
 The published 0.2.0 kit predates this command. Keep the source GLBs
-and the output on local storage. Replacing a pack requires hard links
-in its output directory.
+and the output on local storage. The converter copies a changed pack to an independent
+backup before replacing it.
 
 ```sh
 "$D/glb" reimport fixtures/original.glb "$D/parcel.pack"

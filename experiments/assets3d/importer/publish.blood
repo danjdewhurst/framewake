@@ -60,15 +60,16 @@ priv fn receipt(input: Stamp, output: Stamp) -> Vec<u8> {
     std.bytes.of_str("$EPOCH ${input.sha256} ${output.sha256}\n")
 }
 
-// link refuses an occupied name. Replacement uses rename, so the previous
-// inode survives under its content digest. Never replace an older revision.
+// Keep an independent copy. An in-place write through another name for
+// the old active file must not change the rollback bytes.
 priv fn preserve(target: str, backup: str, old: [u8]) -> bool needs { std.sys.Fs } fails { Problem } {
     if optional_file(backup, MAX_PACK)? is .Some(existing) {
         if existing.view_of() != old { fail Problem { message: "different bytes at rollback path $backup" } }
         return false
     }
-    std.sys.Fs.link_os(std.path.OsPath.from_str(target), std.path.OsPath.from_str(backup))
-        ?? fail Problem { message: "cannot preserve the previous pack at $backup" }
+    if !publish(target, backup, old) {
+        fail Problem { message: "cannot preserve the previous pack at $backup" }
+    }
     true
 }
 

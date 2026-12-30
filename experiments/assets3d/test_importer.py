@@ -500,9 +500,16 @@ def reimport(run, folder):
             signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
             resource.setrlimit(resource.RLIMIT_FSIZE, (512, 512))
 
-        # Both the backup and receipt are new. Roll them back with the failed write.
+        # A failed backup write must leave the directory unchanged.
         run("reimport", source, target, reject=True, preexec_fn=limit_output)
+    alias = folder / "previous.pack"
+    if os.name == "posix":
+        os.link(target, alias)
     second = update("updated", first)
+    if os.name == "posix":
+        alias.write_bytes(b"external change")
+        assert backup.read_bytes() == first
+        alias.unlink()
     assert second != first
     source.write_bytes(original)
     update("updated", second)

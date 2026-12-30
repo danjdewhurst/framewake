@@ -66,7 +66,7 @@ can truncate that file before validation.
 ## Update an export
 
 Run `./glb reimport SOURCE.glb OUTPUT.pack` in a private, single-writer
-directory with hard link support. A matching source and pack receipt
+directory. A matching source and pack receipt
 skips conversion. Keep only trusted receipts from your own builds.
 When the pack changes, `backup` gives the path to the old bytes.
 Reimport the previous GLB to undo. The `collision` field compares
