@@ -91,10 +91,15 @@ Exclude deliberate pacing sleeps. Report display cadence separately.
 Also run the normal player and report ticks per presentation. Its
 [scheduler](../starter/play/window.blood) can batch ticks after a stall.
 Keep stalls in the samples. Report median, nearest-rank p99, maximum,
-missed frames and dropped ticks for each flight. Each p99 must be at most
-16.67 ms with no missing work or dropped ticks. Check the simulation
-thread for zero steady-state heap allocations and buffer copies. Report
-other threads and driver work separately when measured.
+missed frames and dropped ticks for each flight. The p99 of paced work
+for each flight must be at most 16.67 ms with no missing work or dropped
+ticks. Check the simulation thread for zero steady-state heap allocations
+and buffer copies. Report other threads and driver work separately when
+measured.
+
+[Save and check both benchmark reports](../release/README.md#check-the-firefly-device-reports)
+before reviewing the physical setup. A successful check covers only the
+reported measurements.
 
 ## Evidence so far
 

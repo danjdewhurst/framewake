@@ -222,6 +222,55 @@ A pass leaves the native workspace matrix, second reproducible build,
 physical device checks and public download verification as separate steps.
 See the [stability checklist](../docs/stability.md).
 
+## Check the Firefly device reports
+
+Use this on the [physical test system](../docs/stability.md#frame-budget)
+with the extracted Linux kit. Keep the original `climb.json`. Record the
+machine and build details separately. Keep the window focused for both
+commands. Do not run a profiler or another benchmark alongside them.
+
+Start in the extracted kit directory. The commands take about three minutes.
+
+```sh
+logs=$(mktemp -d) || exit 1
+printf 'Flight logs in %s\n' "$logs"
+for mode in paced normal
+do
+    option=--benchmark
+    if [ "$mode" = normal ]; then option=--benchmark-normal; fi
+    status=0
+    ./firefly-player "$option" climb.json --device \
+        > "$logs/$mode.out" 2> "$logs/$mode.err" || status=$?
+    printf '%s\n' "$status" > "$logs/$mode.status"
+done
+```
+
+Keep all six files. A warm-up audio overflow can fail the command even
+when the three measured flights pass. Read the logs on any machine with
+a Framewake source checkout and Python 3.10 or later. From the checkout,
+supply the paths to the kit recording and the directory printed above.
+
+```sh
+python3 -IB release/check_flights.py /path/to/climb.json "$logs"
+```
+
+The reader checks the packaged recording digest, observed SDL setup, tick
+and presentation totals, work budget and failure counters. It reports
+intervals between presentations and missed deadlines separately. It
+checks sample counts, percentile order and bounds from the 60 Hz schedule.
+These checks can flag inconsistent totals. The logs lack the individual
+timings needed to prove a timeline was possible or recalculate percentiles.
+
+- **Exit 0** means the reports agree and the recorded work meets the budget.
+- **Exit 1** means a measurement failed or the evidence is invalid. Inspect
+  both error logs. Repeat the pair in a new directory after fixing the cause.
+- **Exit 3** means a device observation needs independent verification.
+  A missing focus sample is unknown. A sample without focus requires a repeat.
+
+Even exit 0 leaves physical hardware, continuous focus, keyboard handling,
+resize, visible presentation, audible sound and the offline Chrome run
+to check. A dummy driver cannot supply hardware evidence.
+
 ## Reproduce the Mote recording
 
 The builder uses the packaged generator to create a disposable minimal
