@@ -1,0 +1,161 @@
+namespace projects
+
+pub struct Harbour {
+    priv course: crossing.Course
+    priv rules: framewake.Movement
+    priv poses: Vec<crossing.Sample>
+}
+
+priv fn counter(field: u32, move name: str, editable: bool) -> inspection.Field {
+    inspection.Field {
+        id: field, component: if editable { "Rules" } else { "Controller" }, name: move name, unit: "ticks"
+        kind: .U32 { min: 0, max: crossing.MAX_JUMP_TICKS }, editable
+    }
+}
+
+priv fn pier(serial: u64, move name: str) -> inspection.Subject {
+    subject(serial, move name, [
+        number(1, "Level", "Position X", "px", 0, 16383, true),
+        number(2, "Level", "Position Y", "px", 0, 260, true),
+        number(3, "Level", "Width", "px", 1, 16384, true),
+        number(4, "Level", "Height", "px", 1, 270, true)
+    ])
+}
+
+pub fn harbour_scene() -> workbench.Scene {
+    let courier = subject(1, "Courier", [
+        axis(1, "Position X"), axis(2, "Position Y"),
+        number(6, "Motion", "Velocity X", "px/tick", std.i32.MIN, std.i32.MAX),
+        number(7, "Motion", "Velocity Y", "px/tick", std.i32.MIN, std.i32.MAX),
+        counter(3, "Grace left", false), counter(8, "Buffered jump", false),
+        flag(4, "Controller", "Grounded"), flag(5, "Controller", "Jumped"),
+        flag(9, "Controller", "Fell"), flag(10, "Controller", "Arrived"),
+        counter(11, "Jump grace", true),
+        number(12, "Rules", "Jump speed", "px/tick", 1, crossing.MAX_MOVEMENT, true),
+        number(13, "Rules", "Run speed", "px/tick", 1, crossing.MAX_MOVEMENT, true),
+        counter(14, "Jump buffer", true)
+    ])
+    // Authored keys for this content revision. Moving a pier retains its key.
+    let piers = workbench.Group { name: "Piers", hint: "Keep the spawn and beacon on a pier with room for the courier.", subjects: [
+        pier(21, "Departure pier"), pier(22, "Landing pier"), pier(23, "Pier 3"), pier(24, "Pier 4"),
+        pier(25, "Pier 5"), pier(26, "Pier 6"), pier(27, "Pier 7"), pier(28, "Beacon pier")
+    ] }
+    let beacon = subject(30, "Beacon", [
+        number(1, "Level", "Position X", "px", 0, 16383, true),
+        number(2, "Level", "Position Y", "px", 0, 260, true)
+    ])
+    workbench.Scene {
+        version: inspection.Version { game: 2, build: 1, schema: 2, content: 1 }
+        game: "Crossing", name: "Sunset harbour", width: 480, height: 270
+        buttons: ["Left", "Right", "Jump"], events: ["Left platform", "Jump", "Landing", "Splash", "Arrival"]
+        groups: [
+            workbench.Group { name: "Player", subjects: [move courier], hint: "Jump grace extends the time to jump after leaving a pier." },
+            move piers,
+            workbench.Group { name: "Goal", subjects: [move beacon], hint: "Place the beacon on a pier with room for the courier." }
+        ]
+    }
+}
+
+pub fn harbour_source() -> Option<workbench.Source> {
+    let doc = crossing.Document.demo()?
+    if doc.course.solids.len() != 8 { return .None }
+    let settings: Vec<inspection.Row> = [
+        inspection.Row { entity: id(1), field: 11, value: .U32(doc.rules.grace) },
+        setting(1, 12, doc.rules.jump_speed), setting(1, 13, doc.rules.speed),
+        inspection.Row { entity: id(1), field: 14, value: .U32(doc.rules.buffer) }
+    ]
+    for i in 0u64..doc.course.solids.len() {
+        let solid = doc.course.solids[i]
+        settings.push(setting(21+i, 1, solid.position.x))
+        settings.push(setting(21+i, 2, solid.position.y))
+        settings.push(setting(21+i, 3, solid.size.x))
+        settings.push(setting(21+i, 4, solid.size.y))
+    }
+    settings.push(setting(30, 1, doc.course.beacon.x))
+    settings.push(setting(30, 2, doc.course.beacon.y))
+    let inputs: Vec<u8> = Vec.with_capacity(doc.inputs.len())
+    for button in doc.inputs { inputs.push(button.mask()) }
+    .Some(workbench.Source { settings: move settings, inputs: move inputs })
+}
+
+priv fn current(g: Harbour) -> crossing.Sample { g.poses[g.poses.len()-1] }
+
+priv fn point(data: workbench.Source, serial: u64, field: u32) -> Option<framewake.Vec2> {
+    .Some(framewake.Vec2 { x: integer(data, serial, field)?, y: integer(data, serial, field+1)? })
+}
+
+impl workbench.Game for Harbour {
+    fn start(data: workbench.Source) -> Option<Self> {
+        let course = crossing.Course.harbour()
+        if course.solids.len() != 8 { return .None }
+        for i in 0u64..course.solids.len() {
+            course.solids[i] = framewake.Solid { position: point(data, 21+i, 1)?, size: point(data, 21+i, 3)? }
+        }
+        course.beacon = point(data, 30, 1)?
+        if !course.valid() { return .None }
+        let .U32(grace) = data.get(id(1), 11)? else { return .None }
+        let .U32(buffer) = data.get(id(1), 14)? else { return .None }
+        let rules = crossing.movement(grace)
+        rules.jump_speed = integer(data, 1, 12)?
+        rules.speed = integer(data, 1, 13)?
+        rules.buffer = buffer
+        let poses: Vec<crossing.Sample> = Vec.with_capacity(data.inputs.len()+1)
+        poses.push(course.initial()?)
+        .Some(Harbour { course: move course, rules, poses: move poses })
+    }
+
+    fn step(mut g: Self, mask: u8, mut events: Vec<recording.Fact>) -> bool {
+        let .Some(buttons) = framewake.Buttons.from_mask(mask.to_u64()) else { return false }
+        let before = current(g)
+        let .Some(after) = g.course.advance(before, g.rules, buttons) else { return false }
+        if before.walked_off(after) { events.push(event(1, 1)) }
+        if before.effect(after) is .Some(effect) { events.push(event(2+effect.index().to_u32(), 1)) }
+        g.poses.push(after)
+        true
+    }
+
+    fn ended(g: Self) -> bool { current(g).outcome != .Playing }
+
+    fn read(g: Self, entity: inspection.Entity, field: u32) -> Option<inspection.Value> {
+        if entity.serial != 1 { return .None }
+        let pose = current(g)
+        let control = pose.controller
+        match field {
+            1 => .Some(.I32(pose.position.x))
+            2 => .Some(.I32(pose.position.y))
+            3 => .Some(.U32(control.grace))
+            4 => .Some(.Bool(control.motion.grounded))
+            5 => .Some(.Bool(control.jumped))
+            6 => .Some(.I32(control.motion.velocity.x))
+            7 => .Some(.I32(control.motion.velocity.y))
+            8 => .Some(.U32(control.pending))
+            9 => .Some(.Bool(pose.outcome == .Fell))
+            10 => .Some(.Bool(pose.outcome == .Arrived))
+            _ => .None
+        }
+    }
+
+    fn bounds(g: Self, at: u64, entity: inspection.Entity) -> Option<workbench.Rect> {
+        let pose = g.poses[at]
+        let camera = g.course.camera(pose.position)
+        if entity.serial == 30 {
+            let p = g.course.beacon
+            return .Some(workbench.Rect { x: p.x-camera-12, y: p.y-48, width: 24, height: 48 })
+        }
+        let solid = if entity.serial == 1 {
+            framewake.Solid { position: pose.position, size: g.course.size }
+        } else { g.course.solids[entity.serial-21] }
+        .Some(workbench.Rect { x: solid.position.x-camera, y: solid.position.y, width: solid.size.x, height: solid.size.y })
+    }
+
+    fn paint(g: Self, at: u64, mut pixels: [u32]) -> bool { g.course.paint(g.poses[at], at, mut pixels) }
+
+    fn status(g: Self, at: u64, mut out: str) {
+        let pose = g.poses[at]
+        out.push(match pose.outcome {
+            .Arrived => "Arrived"
+            .Fell => "Fell"
+            .Playing => if pose.controller.motion.grounded { "Grounded" } else { "Airborne" }
+        })
+    }
+}

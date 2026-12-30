@@ -71,11 +71,18 @@ pub fn State.step(mut s: State, input: Input) -> bool {
 
 pub fn State.step_with(mut s: State, input: Input, change: Option<LanternMove>) -> bool {
     let empty: [Step; 0] = []
-    s.advance(input, change, mut empty)
+    s.advance(input, change, THRESHOLD_SQUARED, mut empty)
+}
+
+/// Test a different lighting radius without changing the shipped pond.
+pub fn State.step_with_radius(mut s: State, input: Input, change: Option<LanternMove>, radius: i32) -> bool {
+    if radius < 1 || radius > 64 { return false }
+    let empty: [Step; 0] = []
+    s.advance(input, change, radius*radius, mut empty)
 }
 
 // An empty slice omits diagnostics. Only trace supplies a slot for evidence.
-priv fn State.advance(mut s: State, input: Input, change: Option<LanternMove>, mut evidence: [Step]) -> bool {
+priv fn State.advance(mut s: State, input: Input, change: Option<LanternMove>, threshold: i32, mut evidence: [Step]) -> bool {
     if s.won() || s.tick == std.u64.MAX { return false }
     let origin = s.position
     let requested = framewake.Vec2 {
@@ -98,7 +105,6 @@ priv fn State.advance(mut s: State, input: Input, change: Option<LanternMove>, m
         let dx = at.x.to_i64() - position.x.to_i64()
         let dy = at.y.to_i64() - position.y.to_i64()
         let distance = dx*dx + dy*dy
-        let threshold = THRESHOLD_SQUARED
         let before = s.lit
         let mask = 1u64 << i
         if distance <= threshold.to_i64() { s.lit |= mask }
@@ -140,7 +146,7 @@ pub fn State.trace_with(s: State, input: Input, change: Option<LanternMove>) -> 
     let evidence = [Step { requested: framewake.Vec2 {}, clamped: framewake.Vec2 {}, result: s }]
     // Blood requires a literal array length. Reject a course that outgrows it.
     if LAMPS > evidence[0].checks.len() { return .None }
-    if !after.advance(input, change, mut evidence) { return .None }
+    if !after.advance(input, change, THRESHOLD_SQUARED, mut evidence) { return .None }
     evidence[0].result = after
     .Some(evidence[0].clone())
 }

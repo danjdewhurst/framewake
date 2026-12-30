@@ -11,6 +11,7 @@ Workspace {
         "minimal/controls", "minimal/play", "minimal/web", "minimal/recording",
         "assetindex", "assettool",
         "scaffold/builder", "author", "webexport", "live", "rebuild",
-        "inspection", "inspector", "inspector/cli"
+        "inspection", "inspector", "inspector/cli",
+        "studio/session", "studio/projects"
     ]
 }

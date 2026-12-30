@@ -1,0 +1,119 @@
+namespace workbench
+
+/// One authored scene. Keys belong to the game's fixed roster, never to a
+/// position in its tree. An editable field is a setting applied before spawn.
+/// Read-only fields are observations of the running game.
+@derive(std.Json)
+pub struct Group { pub name: str, pub subjects: Vec<inspection.Subject>, pub hint: str = "" }
+
+@derive(std.Json)
+pub struct Scene {
+    pub version: inspection.Version
+    pub game: str
+    pub name: str
+    pub width: u32
+    pub height: u32
+    pub groups: Vec<Group>
+    // Button i has mask 1 << i. Event i has kind i + 1.
+    pub buttons: Vec<str>
+    pub events: Vec<str>
+}
+
+/// Authored data includes the whole future, even after a terminal outcome.
+@derive(Eq, std.Json)
+pub struct Source { pub settings: Vec<inspection.Row>, pub inputs: Vec<u8> }
+
+@derive(Copy, std.Json)
+pub struct Rect { pub x: i32, pub y: i32, pub width: i32, pub height: i32 }
+
+/// Implement this interface in a game package. Start checks joint invariants
+/// and reserves pose storage. Step appends one pose and ordered events. The
+/// editor queries only complete takes, so painting and picking cannot tick.
+pub trait Game {
+    fn start(data: Source) -> Option<Self> from {}
+    fn step(mut game: Self, input: u8, mut events: Vec<recording.Fact>) -> bool
+    fn ended(game: Self) -> bool
+    fn read(game: Self, entity: inspection.Entity, field: u32) -> Option<inspection.Value>
+    fn bounds(game: Self, boundary: u64, entity: inspection.Entity) -> Option<Rect>
+    fn paint(game: Self, boundary: u64, mut pixels: [u32]) -> bool
+    fn status(game: Self, boundary: u64, mut out: str)
+}
+
+pub const MAX_TICKS: u64 = 1024
+pub const MAX_FILE: u64 = 4194304
+const MAX_EVENTS: u64 = 8
+const MAX_FIELDS: u64 = 24
+
+struct Layout {
+    scene: Scene
+    all: inspection.Schema
+    observed: inspection.Schema
+    mask: u8
+}
+
+// FWRN rows and authored settings are ordered by birth and field. Keep
+// the declaration order for the hierarchy and inspector.
+fn Layout.new(move scene: Scene, instance: u64) -> Option<Layout> {
+    if scene.width == 0 || scene.height == 0 || scene.width.to_u64()*scene.height.to_u64() > 480*270 ||
+        scene.name.trim().is_empty() || scene.game.trim().is_empty() ||
+        scene.buttons.is_empty() || scene.buttons.len() > 8 { return .None }
+    for button in scene.buttons { if button.trim().is_empty() { return .None } }
+    for event in scene.events { if event.trim().is_empty() { return .None } }
+    let mask = ((1u64 << scene.buttons.len())-1).to_u8()
+    let all: Vec<inspection.Subject> = []
+    let observed: Vec<inspection.Subject> = []
+    for group in scene.groups {
+        if group.name.trim().is_empty() || group.subjects.is_empty() { return .None }
+        for item in group.subjects {
+            if item.id.birth_run != 1 { return .None }
+            let sorted = item.clone()
+            sorted.fields.sort_by { a, b => a.id.cmp(b.id) }
+            let fields: Vec<inspection.Field> = []
+            for field in sorted.fields { if !field.editable { fields.push(field.clone()) } }
+            if !fields.is_empty() {
+                observed.push(inspection.Subject { id: item.id, name: item.name.clone(), fields: move fields })
+            }
+            all.push(move sorted)
+        }
+    }
+    all.sort_by { a, b => a.id.serial.cmp(b.id.serial) }
+    observed.sort_by { a, b => a.id.serial.cmp(b.id.serial) }
+    let schema = inspection.Schema.new(scene.version, instance, move all)?
+    let probe = inspection.Schema.new(scene.version, instance, move observed)?
+    if schema.count() > 64 || probe.count() == 0 || probe.count() > MAX_FIELDS { return .None }
+    .Some(Layout { scene: move scene, all: move schema, observed: move probe, mask })
+}
+
+fn Layout.valid(layout: Layout, data: Source) -> bool {
+    if data.inputs.len() > MAX_TICKS { return false }
+    for input in data.inputs { if input > layout.mask { return false } }
+    let i = 0u64
+    for subject in layout.all.subjects() {
+        for field in subject.fields {
+            if !field.editable { continue }
+            if i == data.settings.len() { return false }
+            let row = data.settings[i]
+            if row.entity != subject.id || row.field != field.id || field.kind.check(row.value) is .Some { return false }
+            i += 1
+        }
+    }
+    i == data.settings.len()
+}
+
+pub fn Source.get(data: Source, id: inspection.Entity, field: u32) -> Option<inspection.Value> {
+    for row in data.settings {
+        if row.entity == id && row.field == field { return .Some(row.value) }
+    }
+    .None
+}
+
+fn replace_setting(mut data: Source, edit: inspection.Row) -> bool {
+    for i in 0u64..data.settings.len() {
+        let row = data.settings[i]
+        if row.entity == edit.entity && row.field == edit.field {
+            data.settings[i] = edit
+            return true
+        }
+    }
+    false
+}

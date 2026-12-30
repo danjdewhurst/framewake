@@ -1,0 +1,75 @@
+namespace workbench
+
+@derive(std.Json)
+priv struct Bookmarks { origin: Selection, current: Selection }
+
+priv struct File {
+    original: [u8]
+    trial: [u8]
+    marks: Option<Bookmarks>
+}
+
+priv fn split(bytes: [u8]) -> Option<File> {
+    if bytes.len() > MAX_FILE || bytes.len() < 20 { return .None }
+    if bytes[..4] == b"FWRN" { return .Some(File { original: bytes, trial: b"", marks: .None }) }
+    let end = bytes.len()-4
+    if bytes[..4] != b"FWTR" || std.hash.crc32(bytes[..end]) != std.bytes.load_u32_le(bytes, end) { return .None }
+    if std.bytes.load_u32_le(bytes, 4) != 1 { return .None }
+    let a = 16+std.bytes.load_u32_le(bytes, 8).to_u64()
+    let b = a+std.bytes.load_u32_le(bytes, 12).to_u64()
+    if b > end || end-b > 4096 { return .None }
+    let original = bytes[16..a]
+    let trial = bytes[a..b]
+    let .Ok(text) = try std.text.from_utf8_slice(bytes[b..end]) else { return .None }
+    let .Ok(marks) = try std.json.decode<Bookmarks>(text) else { return .None }
+    if std.json.encode(marks) != text { return .None }
+    .Some(File { original, trial, marks: .Some(move marks) })
+}
+
+/// A dispatch hint only. Open always checks both complete recordings.
+pub fn file_game(bytes: [u8]) -> Option<u32> {
+    let original = split(bytes)?.original
+    if original.len() < 12 || original[..4] != b"FWRN" { return .None }
+    .Some(std.bytes.load_u32_le(original, 8))
+}
+
+/// Save a pair with both selections. Reopening supports discard and one undo
+/// back to the original. Transient intermediate undo entries are not saved.
+pub fn Session.save_trial<G>(s: Session<G>) -> Option<Vec<u8>> {
+    let .Some(trial) = s.trial else { return .None }
+    let a = s.original.run.encode()
+    let b = trial.run.encode()
+    let text = std.json.encode(Bookmarks { origin: s.origin, current: s.selected })
+    let len = 20+a.len()+b.len()+text.len()
+    if len > MAX_FILE || text.len() > 4096 { return .None }
+    let out: Vec<u8> = Vec.with_capacity(len)
+    out.push_bytes(b"FWTR")
+    out.push_u32_le(1)
+    out.push_u32_le(a.len().to_u32())
+    out.push_u32_le(b.len().to_u32())
+    out.push_bytes(a)
+    out.push_bytes(b)
+    out.push_bytes(text)
+    let checksum = std.hash.crc32(out.view_of())
+    out.push_u32_le(checksum)
+    .Some(move out)
+}
+
+/// Build a separate candidate. The caller keeps its previous session on failure.
+pub fn Session.open<G: Game>(move scene: Scene, bytes: [u8], instance: u64) -> Option<Session<G>> {
+    let file = split(bytes)?
+    let layout = Layout.new(move scene, instance)?
+    let original = Take.open<G>(layout, file.original)?
+    let start = Selection { entity: layout.scene.groups[0].subjects[0].id, boundary: 0 }
+    let session = Session { layout: move layout, original: move original, selected: start, origin: start }
+    if file.marks is .Some(marks) {
+        if !session.valid(marks.origin) { return .None }
+        let trial = Take.open<G>(session.layout, file.trial)?
+        let result = compare(session.original, trial)?
+        session.origin = marks.origin
+        session.past.push(Entry { source: .None, selected: marks.origin })
+        session.install(move trial, move result, marks.current)
+        if !session.valid(marks.current) { return .None }
+    }
+    .Some(move session)
+}

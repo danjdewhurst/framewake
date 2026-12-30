@@ -1,0 +1,144 @@
+namespace projects
+
+priv fn act<G: workbench.Game>(mut s: workbench.Session<G>, move action: workbench.Action) -> bool {
+    let request = workbench.Command { at: s.stamp(), action: move action }
+    s.apply(request) is .None
+}
+
+priv fn jump(grace: u32) -> workbench.Action {
+    .Edit { rows: [inspection.Row { entity: id(1), field: 11, value: .U32(grace) }] }
+}
+
+test "a late frame stops at the first watched event or field and a manual seek ignores it" {
+    let .Some(source) = pond_source() else { assert false; return }
+    let start = workbench.Selection { entity: id(1), boundary: 18 }
+    let .Some(s) = workbench.Session.new<Pond>(pond_scene(), move source, start, 6) else { assert false; return }
+    let bytes = s.active().encode()
+    assert act(mut s, .Watch { stop: .Event { kind: 1 } })
+    assert s.next_stop(25) is .None && s.next_stop(26) == .Some(26)
+    assert act(mut s, .Advance { ticks: std.u64.MAX }) && s.selection().boundary == 26
+    assert act(mut s, .Advance { ticks: 100 }) && s.selection().boundary == 72
+    assert act(mut s, .Watch { stop: .Change { entity: id(13), field: 3 } })
+    assert act(mut s, .Advance { ticks: 100 }) && s.selection().boundary == 124
+    assert !act(mut s, .Advance { ticks: 1 }) && !act(mut s, .Stage { mask: 1 })
+    assert !act(mut s, .Watch { stop: .Change { entity: id(13), field: 1 } })
+    assert !act(mut s, .Watch { stop: .Event { kind: 0 } })
+    assert act(mut s, .Seek { boundary: 0 }) && s.next_stop(124) == .Some(124)
+    assert act(mut s, .Seek { boundary: 50 }) && s.selection().boundary == 50
+    assert s.active().encode() == bytes
+}
+
+test "discard and undo recover the branch point, pending input and exact future after a short trial" {
+    let .Some(data) = harbour_source() else { assert false; return }
+    let start = workbench.Selection { entity: id(22), boundary: 29, pending: .Some(0), stop: .Event { kind: 2 } }
+    let .Some(s) = workbench.Session.new<Harbour>(harbour_scene(), move data, start, 8) else { assert false; return }
+    let original = s.active().encode()
+    let .Some(copy) = Project.open(original, 20) else { assert false; return }
+    assert copy.recording(false) == .Some(original.clone())
+    assert act(mut s, jump(0))
+    assert s.selection().pending == .Some(0)
+    assert s.active().end() == 39
+    let .Some(result) = s.comparison() else { assert false; return }
+    let counts = result.observed.fields
+    assert result.observed.common_through == 39 && result.observed.unmatched_left == 302
+    assert counts.same == 28 && counts.first == .Some(28) && counts.last == .Some(39)
+    assert counts.changed == 12 && counts.unknown == 302 && result.observed.facts.first == .Some(30)
+    let .Some(events) = result.first_events else { assert false; return }
+    assert events.before.len() == 1 && events.before[0] == event(2, 1) && events.after.is_empty()
+    let .Some(delta) = result.first else { assert false; return }
+    assert delta.before.entity == id(1) && delta.before.field == 3
+    assert delta.before.value == .U32(3) && delta.after == .U32(0)
+    assert result.first_input is .None && result.settings.len() == 1
+    let .Some(b) = s.active().at(30) else { assert false; return }
+    assert workbench.lookup(b.observed.fields, id(1), 8) == .Some(.U32(3))
+    assert act(mut s, .Select { entity: id(1) }) && act(mut s, .Seek { boundary: 38 })
+    let trial = s.active().encode()
+    let .Some(file) = s.save_trial() else { assert false; return }
+    let .Some(reopened) = workbench.Session.open<Harbour>(harbour_scene(), file, 9) else { assert false; return }
+    assert reopened.save_trial() == .Some(file.clone()) && reopened.selection() == s.selection()
+    assert reopened.active().encode() == trial
+    assert act(mut reopened, .Discard) && reopened.selection() == start && reopened.active().encode() == original
+    assert act(mut s, .Undo) && s.selection() == start && s.active().encode() == original
+    assert !act(mut s, jump(121)) && !act(mut s, .Seek { boundary: 342 })
+    assert act(mut s, .Redo) && s.selection().boundary == 38 && s.active().encode() == trial
+    assert act(mut s, .View { trial: false }) && act(mut s, .Seek { boundary: 341 })
+    assert !act(mut s, jump(9))
+    assert act(mut s, .Discard) && s.selection() == start && s.active().encode() == original
+    assert !act(mut s, .Redo) && !act(mut s, .Undo)
+    assert act(mut s, .Advance { ticks: 20 }) && s.selection().boundary == 30
+    assert act(mut s, .Seek { boundary: 341 }) && s.active().encode() == original
+}
+
+test "a stale request, invalid composite geometry or second moved lantern cannot leak a partial change" {
+    let .Some(data) = pond_source() else { assert false; return }
+    let start = workbench.Selection { entity: id(12), boundary: 71 }
+    let .Some(s) = workbench.Session.new<Pond>(pond_scene(), move data, start, 9) else { assert false; return }
+    let stale = workbench.Command { at: s.stamp(), action: .Edit { rows: [setting(12, 1, 196)] } }
+    assert act(mut s, .Stage { mask: 1 })
+    let prior = s.report()
+    let bytes = s.active().encode()
+    assert s.apply(stale) == .Some(.Stale)
+    assert !act(mut s, .Select { entity: id(99) }) && !act(mut s, .Stage { mask: 16 })
+    assert !act(mut s, .Edit { rows: [setting(12, 1, 188), setting(11, 1, 90)] })
+    assert !act(mut s, .Edit { rows: [setting(12, 1, 188), setting(12, 1, 189)] })
+    assert !act(mut s, .Edit { rows: [setting(12, 1, 188), setting(12, 2, 180)] })
+    assert !act(mut s, .Edit { rows: [setting(1, 1, 99)] })
+    assert s.report() == prior && s.active().encode() == bytes
+    assert act(mut s, .ApplyInput)
+    let .Some(diff) = s.comparison() else { assert false; return }
+    assert diff.first_input == .Some(workbench.InputDifference { tick: 71, before: 2, after: 1 })
+    assert diff.observed.fields.first == .Some(72)
+    assert diff.observed.fields.changed == 53 && diff.observed.fields.last == .Some(124)
+    let .Some(delta) = diff.first else { assert false; return }
+    assert delta.before.value == .I32(168) && delta.after == .I32(164)
+    let saved = s.save_trial()
+    assert !act(mut s, .Edit { rows: [setting(1, 11, 65)] })
+    assert s.save_trial() == saved
+    assert act(mut s, .Discard) && s.active().encode() == bytes && s.selection().pending == .Some(1)
+    assert act(mut s, .Edit { rows: [setting(1, 11, 1)] })
+    let .Some(radius) = s.comparison() else { assert false; return }
+    assert radius.first_input is .None && radius.observed.fields.first == .Some(26)
+    assert act(mut s, .Discard) && act(mut s, .Edit { rows: [setting(12, 1, 220)] })
+    let .Some(level) = s.comparison() else { assert false; return }
+    assert level.settings.len() == 1 && level.observed.fields.first == .Some(72)
+    assert s.selection().pending == .Some(1)
+    assert act(mut s, .Discard) && s.active().encode() == bytes
+}
+
+test "a host can open other game data, apply a typed request and preserve an unplayed future" {
+    let .Some(data) = harbour_source() else { assert false; return }
+    data.settings[0].value = .U32(0)
+    data.inputs[330] = 0
+    let initial = workbench.Selection { entity: id(1), boundary: 0 }
+    let .Some(custom) = workbench.Session.new<Harbour>(harbour_scene(), data.clone(), initial, 1) else { assert false; return }
+    assert custom.active().end() == 39
+    let file = custom.active().encode()
+    let .Some(p) = Project.open(file, 7) else { assert false; return }
+    assert p.selection() == initial && p.comparison() is .None
+    assert p.apply(workbench.Command { at: p.stamp(), action: jump(3) }) is .None
+    let .Some(summary) = p.comparison() else { assert false; return }
+    assert summary.observed.unmatched_right > 290 && summary.first_input is .None
+    let .Some(trial) = p.recording(true) else { assert false; return }
+    let .Some(after) = workbench.Session.open<Harbour>(harbour_scene(), trial, 8) else { assert false; return }
+    let .Some(b) = after.active().at(331) else { assert false; return }
+    assert b.inputs.len() == 1 && b.inputs[0] == 0
+    assert p.apply(workbench.Command { at: p.stamp(), action: .Discard }) is .None
+    assert p.selection() == initial && p.recording(false) == .Some(move file)
+    data.inputs[330] = 8
+    assert workbench.Session.new<Harbour>(harbour_scene(), move data, initial, 9) is .None
+}
+
+test "joint level validation rejects unsupported spawn without clearing staged input or redo" {
+    let .Some(p) = Project.new(2, 12) else { assert false; return }
+    assert p.apply(workbench.Command { at: p.stamp(), action: .Stage { mask: 6 } }) is .None
+    let bytes = p.recording(false)
+    assert p.apply(workbench.Command { at: p.stamp(), action: jump(0) }) is .None
+    let pair = p.save_trial()
+    assert p.apply(workbench.Command { at: p.stamp(), action: .Undo }) is .None
+    let before = p.report()
+    let invalid = workbench.Action.Edit { rows: [setting(21, 2, 201), setting(21, 3, 10)] }
+    assert p.apply(workbench.Command { at: p.stamp(), action: move invalid }) == .Some(.Invalid)
+    assert p.report() == before && p.recording(false) == bytes
+    assert p.apply(workbench.Command { at: p.stamp(), action: .Redo }) is .None
+    assert p.save_trial() == pair
+}

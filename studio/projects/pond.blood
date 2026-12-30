@@ -1,0 +1,114 @@
+namespace projects
+
+pub struct Pond {
+    priv poses: Vec<mote.State>
+    priv radius: i32
+    priv change: Option<mote.LanternMove>
+}
+
+pub fn pond_scene() -> workbench.Scene {
+    let spirit = subject(1, "Spirit", [
+        axis(1, "Position X"), axis(2, "Position Y"), flag(3, "Goal", "All lit"),
+        number(11, "Rules", "Lighting radius", "px", 1, 64, true)
+    ])
+    let lamps: Vec<inspection.Subject> = []
+    for i in 0u64..mote.LAMPS {
+        lamps.push(subject(11+i, "Lantern ${i+1}", [
+            number(1, "Level", "Centre X", "px", 0, mote.WIDTH-1, true),
+            number(2, "Level", "Centre Y", "px", 0, mote.HEIGHT-1, true),
+            flag(3, "Lantern", "Lit")
+        ]))
+    }
+    workbench.Scene {
+        version: inspection.Version { game: 1, build: 1, schema: 2, content: 1 }
+        game: "Mote", name: "Moonlit pond", width: mote.WIDTH.to_u32(), height: mote.HEIGHT.to_u32()
+        buttons: ["Left", "Right", "Up", "Down"], events: ["Lantern lit", "All lit"]
+        groups: [
+            workbench.Group { name: "Player", subjects: [move spirit], hint: "A lantern lights when the spirit reaches this distance from its centre." },
+            workbench.Group { name: "Lanterns", subjects: move lamps, hint: "Move one lantern at a time. Return it to its original position to move another." }
+        ]
+    }
+}
+
+pub fn pond_source() -> Option<workbench.Source> {
+    let settings = [setting(1, 11, 8)].to_vec()
+    for i in 0u64..mote.LAMPS {
+        let lamp = mote.lamp(i)?
+        settings.push(setting(11+i, 1, lamp.x))
+        settings.push(setting(11+i, 2, lamp.y))
+    }
+    let inputs: Vec<u8> = Vec.with_capacity(mote.DEMO_TICKS)
+    for tick in 0u64..mote.DEMO_TICKS {
+        let buttons = mote.demo(tick)
+        let mask = 0u8
+        if buttons.left { mask |= 1 }
+        if buttons.right { mask |= 2 }
+        if buttons.up { mask |= 4 }
+        if buttons.down { mask |= 8 }
+        inputs.push(mask)
+    }
+    .Some(workbench.Source { settings: move settings, inputs: move inputs })
+}
+
+priv fn latest(g: Pond) -> mote.State { g.poses[g.poses.len()-1] }
+
+impl workbench.Game for Pond {
+    fn start(data: workbench.Source) -> Option<Self> {
+        let radius = integer(data, 1, 11)?
+        let change: Option<mote.LanternMove> = .None
+        for i in 0u64..mote.LAMPS {
+            let x = integer(data, 11+i, 1)?
+            let y = integer(data, 11+i, 2)?
+            if (framewake.Vec2 { x, y }) == mote.lamp(i)? { continue }
+            // The production renderer and simulation accept one moved lamp.
+            if change is .Some { return .None }
+            change = .Some(mote.LanternMove.new(i, x, y)?)
+        }
+        let poses: Vec<mote.State> = Vec.with_capacity(data.inputs.len()+1)
+        poses.push(mote.start())
+        .Some(Pond { poses: move poses, radius, change })
+    }
+
+    fn step(mut g: Self, mask: u8, mut events: Vec<recording.Fact>) -> bool {
+        let input = mote.Input { left: mask & 1 != 0, right: mask & 2 != 0, up: mask & 4 != 0, down: mask & 8 != 0 }
+        let after = latest(g)
+        let before = after.lit
+        if !after.step_with_radius(input, g.change, g.radius) { return false }
+        for i in 0u64..mote.LAMPS {
+            if (after.lit ^ before) & (1u64 << i) != 0 { events.push(event(1, 11+i)) }
+        }
+        if after.won() { events.push(event(2, 1)) }
+        g.poses.push(after)
+        true
+    }
+
+    fn ended(g: Self) -> bool { latest(g).won() }
+
+    fn read(g: Self, entity: inspection.Entity, field: u32) -> Option<inspection.Value> {
+        let state = latest(g)
+        if entity.serial == 1 {
+            if field == 1 { return .Some(.I32(state.position.x)) }
+            if field == 2 { return .Some(.I32(state.position.y)) }
+            if field == 3 { return .Some(.Bool(state.won())) }
+        }
+        if entity.serial >= 11 && entity.serial < 11+mote.LAMPS && field == 3 {
+            return .Some(.Bool(state.lit & (1u64 << (entity.serial-11)) != 0))
+        }
+        .None
+    }
+
+    fn bounds(g: Self, at: u64, entity: inspection.Entity) -> Option<workbench.Rect> {
+        let actor = entity.serial == 1
+        let p = if actor { g.poses[at].position } else { mote.lamp_with(entity.serial-11, g.change)? }
+        let h = if actor { 9i32 } else { 14i32 }
+        .Some(workbench.Rect { x: p.x-8, y: p.y-h, width: 16, height: h*2 })
+    }
+
+    fn paint(g: Self, at: u64, mut pixels: [u32]) -> bool {
+        motescene.paint_with(g.poses[at], g.change, mut pixels)
+    }
+
+    fn status(g: Self, at: u64, mut out: str) {
+        out.push(if g.poses[at].won() { "All lit" } else { "Flying" })
+    }
+}
