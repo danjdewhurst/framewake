@@ -36,20 +36,39 @@ priv struct Span { start: u64, end: u64, skip: u64 }
 // Subtract and add in i64 even when opposite ends of the i32 grid meet.
 priv fn clip(position: i32, camera: i32, extent: i32, limit: i32) -> Span {
     let origin = position.to_i64() - camera.to_i64()
-    let start = std.num.clamp(origin, 0, limit.to_i64())
-    let end = std.num.clamp(origin + extent.to_i64(), 0, limit.to_i64())
-    let skip = if origin < 0 { -origin } else { 0 }
-    Span { start: start.to_u64(), end: end.to_u64(), skip: skip.to_u64() }
+    let end = origin + extent.to_i64()
+    if origin >= limit.to_i64() || end <= 0 {
+        return Span { start: 0, end: 0, skip: 0 }
+    }
+    // With a nonempty intersection only the near side of start and the
+    // far side of end still need clipping. skip measures the source offset.
+    let start = std.num.max(origin, 0)
+    Span {
+        start: start.to_u64(), end: std.num.min(end, limit.to_i64()).to_u64(),
+        skip: (start - origin).to_u64()
+    }
 }
 
 priv fn channel(src: u32, dst: u32, s: u32, d: u32) -> u32 {
     ((src & 255) * s + (dst & 255) * d + (s + d) / 2) / (s + d)
 }
 
-// Keep both alpha weights on a 255² scale until the last division.
+// Over an opaque pixel the output stays opaque. The weights share a
+// factor of 255, so each channel rounds once with a constant divisor.
+priv fn opaque_channel(src: u32, dst: u32, alpha: u32) -> u32 {
+    ((src & 255) * alpha + (dst & 255) * (255 - alpha) + 127) / 255
+}
+
+// For other destinations keep the 255² scale until the last division.
 // Callers handle transparent and opaque spans separately, so s is positive.
 priv fn over(src: u32, dst: u32) -> u32 {
     let a = src >> 24
+    if dst >> 24 == 255 {
+        let r = opaque_channel(src, dst, a)
+        let g = opaque_channel(src >> 8, dst >> 8, a)
+        let b = opaque_channel(src >> 16, dst >> 16, a)
+        return r | (g << 8) | (b << 16) | 0xff000000
+    }
     let s = a * 255
     let d = (dst >> 24) * (255 - a)
     let r = channel(src, dst, s, d)
