@@ -225,6 +225,17 @@ played tick. A final boundary or an unused input raises a `RangeError`.
 [report as the command line](../route.md). Here the failed press expires
 at tick 55. The trial lands at boundary 69.
 
+`reduceJump(tick, budget = 4096)` clears controls in Trial that the game
+can remove while preserving an [expired jump](../route.md#isolate-a-missed-jump).
+Save `w.keys(1)` before calling it. Restore those inputs with `w.record(saved)`.
+The result gives the exclusive expiry boundary `end`, counts of active
+samples through expiry (`initial`, `remaining`), `attempts` and `complete`.
+A partial result can still change Trial. Compare the counts to detect an
+edit. Everything after expiry stays intact. Invalid ticks, ineligible
+presses, noninteger budgets or budgets outside 1 to 4096, and calls during
+a live take return `null` without changing the workshop. This call runs
+synchronously. Run long searches in a worker.
+
 `route(side)` returns a copy of the [route bytes](../route.md).
 `openRoute(bytes)` starts both sides from the same route and clears
 history. `loadRoute(bytes)` replaces only Trial. Its terrain changes

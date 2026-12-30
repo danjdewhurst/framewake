@@ -150,6 +150,28 @@ pub fn record(id: u64, bytes: [u8]) -> bool {
     }
 }
 
+// Report expiry boundary, initial and remaining active ticks, attempts and
+// completion. Never replace a trial or write a partial report on failure.
+@export("post_reduce_jump")
+pub fn reduce_jump(id: u64, tick: u32, budget: u32, mut out: [u32]) -> bool {
+    if out.len != 5 || budget == 0 || budget > 4096 { return false }
+    edit(id) { work =>
+        let .Ok(result) = try work.trial().reduce_jump(tick.to_u64(), budget.to_u64()) else { return false }
+        let end = result.inputs.len()
+        if result.remaining < result.initial {
+            let tape = work.inputs().to_vec()
+            for i in 0u64..end { tape[i] = result.inputs[i] }
+            if !work.record(tape) { return false }
+        }
+        out[0] = end.to_u32()
+        out[1] = result.initial.to_u32()
+        out[2] = result.remaining.to_u32()
+        out[3] = result.attempts.to_u32()
+        out[4] = if result.complete { 1 } else { 0 }
+        true
+    }
+}
+
 // The editor, like post input, replaces existing samples only. Validate
 // the entire batch before replaying so a later error cannot lose a take.
 @export("post_revise")

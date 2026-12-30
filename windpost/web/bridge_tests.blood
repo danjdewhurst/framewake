@@ -244,6 +244,30 @@ test "jump reports use only played presses and never copy a partial result" {
     assert finish(id, false) && jump(id, 2, 51, mut out) == -1
 }
 
+test "jump reduction commits the prefix and the report together" {
+    let id = new()
+    defer std.hot.box_drop<Session>(id)
+    let out = Vec.filled(5, 99u32)
+    let before = Vec.filled(windpost.ROUTE_LIMIT, 0u8)
+    let after = before.clone()
+    let n = route(id, 1, mut before)
+    assert n > 0
+    assert !reduce_jump(0, 51, 40, mut out)
+    assert !reduce_jump(id, 51, 0, mut out)
+    assert !reduce_jump(id, 51, 4097, mut out)
+    assert !reduce_jump(id, 51, 40, mut out[..4])
+    assert !reduce_jump(id, std.u32.MAX, 40, mut out)
+    assert !reduce_jump(id, 50, 40, mut out)
+    assert take(id, 46) && !reduce_jump(id, 51, 40, mut out) && finish(id, false)
+    assert out == Vec.filled(5, 99u32)
+    assert reduce_jump(id, 51, 1, mut out) && out == [56u32, 56, 56, 1, 0]
+    assert route(id, 1, mut after) == n && after == before
+    assert reduce_jump(id, 51, 4096, mut out)
+    assert out[0] == 56 && out[1] == 56 && out[2] < 56 && out[3] > 1 && out[4] == 1
+    assert route(id, 1, mut after) == n && after != before
+    assert route(id, 0, mut after) == n && after == before
+}
+
 test "session assets fit the frame buffer and failed reads leave it intact" {
     let id = new()
     defer std.hot.box_drop<Session>(id)

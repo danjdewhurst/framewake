@@ -10,7 +10,8 @@ export async function createWorkshop(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
     // Reject stale builds before embedding them in an offline workshop.
     for (const name of ["post_assets", "post_load_assets", "post_session_sound",
-        "post_atlas", "post_effect", "post_load_atlas", "post_load_effect", "post_preset"]) {
+        "post_atlas", "post_effect", "post_load_atlas", "post_load_effect", "post_preset",
+        "post_jump", "post_reduce_jump"]) {
         if (typeof api[name] !== "function") throw new Error("Rebuild Windpost WebAssembly. Missing " + name)
     }
     api.__wasm_call_ctors()
@@ -122,6 +123,12 @@ export async function createWorkshop(wasm) {
         record(keys) {
             const size = copy(keys, LIMIT + 2)
             return size >= 0 && !!api.post_record(id, scratch, size)
+        },
+        reduceJump(tick, budget = 4096) {
+            if (!valid(tick, LIMIT - 1) || !valid(budget, 4096) || !budget ||
+                !api.post_reduce_jump(id, tick, budget, scratch, 5)) return null
+            const [end, initial, remaining, attempts, complete] = new Uint32Array(api.memory.buffer, scratch, 5)
+            return {end, initial, remaining, attempts, complete: !!complete}
         },
         revise(...pairs) {
             if (!pairs.length || pairs.length % 2 || pairs.length > LIMIT * 2) return false
