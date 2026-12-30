@@ -138,3 +138,5 @@ jobs:
       - run: bash .github/install-blood.sh
       - name: Compare Studio recordings across two native builds
         run: bash experiments/studio3d/build.sh --check-evidence
+      - name: Check the release scaffold generator against the Python reference
+        run: python3 -IB scaffold/test.py Scaffold.test_generated_source
