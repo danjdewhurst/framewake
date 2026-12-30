@@ -1,0 +1,115 @@
+namespace doors
+
+priv fn selected(game: u32) -> Option<Session> {
+    let s = Session.new(game, 42)?
+    if !s.seek(departure(game)) || !s.branch() { return .None }
+    .Some(move s)
+}
+
+test "reject missing, incompatible and malformed content then keep playing the old level" {
+    for game in [MOTE, CROSSING] {
+        let .Some(s) = selected(game) else { assert false; return }
+        let original = s.original().encode()
+        let trial = s.run().encode()
+        let .Some(old) = s.active() else { assert false; return }
+        let now = s.boundary()
+        let .Some(h) = s.load(now, .Travel) else { assert false; return }
+        let key = asset(game, 2)
+        let art = artwork(key)
+        assert !s.commit(h) && s.complete(h, art) && !s.commit(h)
+        assert !s.complete(h, asset(game, 99)) && !s.complete(h, asset(3-game, 2))
+        assert !s.complete(h, inspection.Asset { revision: 2, ..key })
+        let .Some(.Layout(bad)) = fetch(key) else { assert false; return }
+        bad.door = framewake.Vec2 {}
+        assert !s.current.resources.complete(h, key, .Layout(move bad))
+        assert !s.commit(h) && s.cancel(h) && !s.commit(h)
+        let .Some(retry) = s.load(now, .Travel) else { assert false; return }
+        assert !s.complete(h, key) && !s.cancel(h) && !s.commit(h)
+        assert !s.current.resources.complete(retry, art, .Arch { key: art, pixels: [] })
+        assert s.complete(retry, key) && !s.commit(retry)
+        assert s.active() == .Some(old) && s.boundary() == now && s.can_enter()
+        assert trial == s.run().encode() && agrees(s.current, s.run())
+        assert s.move_player(2) && s.boundary() == now+1
+        assert s.complete(retry, art) && !s.commit(retry) && s.cancel(retry)
+        assert s.active() == .Some(old) && s.original().encode() == original
+        assert s.discard() && s.boundary() == now
+        while s.boundary() < s.original().end() {
+            assert s.step() && agrees(s.current, s.original())
+        }
+        assert s.original().encode() == original
+    }
+}
+
+test "preload while moving, fork across both doors, seek the trial and discard to the exact original future" {
+    for game in [MOTE, CROSSING] {
+        let .Some(s) = Session.new(game, 31) else { assert false; return }
+        let first = departure(game)
+        let start = first-4
+        let original = s.original().encode()
+        assert !s.discard() && !s.seek(std.u64.MAX) && !s.move_player(2)
+        assert !s.enter(.Restart, false) && s.load(first, .Travel) is .None
+        assert s.seek(start) && s.branch() && !s.branch() && !s.seek(0)
+        let .Some(old) = s.active() else { assert false; return }
+        let entity = local(s.current.state, 3)
+        let .Some(h) = s.load(first, .Travel) else { assert false; return }
+        assert s.complete(h, asset(game, 12)) && !s.commit(h)
+        for t in start..first {
+            if t == first-2 { assert s.complete(h, asset(game, 2)) && !s.commit(h) }
+            assert s.move_player(route(game, t))
+        }
+        assert s.commit(h) && !s.commit(h) && s.active() == .Some(h)
+        assert s.current.resources.get(old, asset(game, 1)) is .None && s.current.roster.subject(entity) is .None
+        assert s.current.live.snapshot.get(entity, 1) is .None
+        assert s.current.live.snapshot.get(player_id(), 1) is .Some
+        for t in first+1..duration(game) {
+            let op = route(game, t)
+            if op == ENTER { assert s.enter(.Travel, false) }
+            else if op == RESTART { assert s.enter(.Restart, true) }
+            else { assert s.move_player(op) }
+        }
+        let .Some(trial) = open(s.run(), game) else { assert false; return }
+        let .Some(original_cursor) = open(s.original(), game) else { assert false; return }
+        for n in 0u64..=duration(game) {
+            let i = duration(game)-n
+            assert trial.seek(i) && original_cursor.seek(i)
+            let a = trial.game().state
+            let b = original_cursor.game().state
+            assert a.player == b.player && a.scene == b.scene && a.entered == b.entered
+            assert a.birth_run == (if i <= first { 1u64 } else { 2 }) && b.birth_run == 1
+            assert agrees(trial.game(), s.run()) && agrees(original_cursor.game(), s.original())
+        }
+        let .Some(diff) = s.original().compare(s.run()) else { assert false; return }
+        assert diff.inputs.same == duration(game) && diff.fields.first == .Some(first+1)
+        assert diff.facts.first == .Some(first+1) && diff.lifecycle.first == .Some(first+1)
+        assert diff.facts.unknown == 0 && diff.fields.unknown == 0
+        let .Some(current) = s.active() else { assert false; return }
+        let .Some(pending) = s.load(s.boundary(), .Restart) else { assert false; return }
+        assert s.discard() && s.boundary() == start && s.active() != .Some(current)
+        assert !s.commit(pending) && !s.cancel(pending) && !s.complete(pending, asset(game, 1))
+        assert s.run().encode() == original && agrees(s.current, s.original())
+        while s.boundary() < duration(game) { assert s.step() && agrees(s.current, s.original()) }
+        assert s.run().encode() == original && s.seek(first) && s.branch()
+        assert s.enter(.Travel, true) && s.current.state.birth_run == 3
+    }
+}
+
+test "a different branch can stay in the old room and restart after a fall" {
+    for game in [MOTE, CROSSING] {
+        let .Some(s) = selected(game) else { assert false; return }
+        let n = departure(game)
+        assert s.move_player(0)
+        let .Some(diff) = s.original().compare(s.run()) else { assert false; return }
+        assert diff.inputs.first == .Some(n) && diff.fields.first == .Some(n+1)
+        assert diff.facts.first == .Some(n+1) && diff.lifecycle.first == .Some(n+1)
+        assert s.discard() && s.seek(0) && s.branch()
+        let bytes = s.run().encode()
+        assert !s.enter(.Travel, true) && !s.enter(.Open, false) && !s.move_player(255)
+        assert s.run().encode() == bytes && s.pending() is .None && s.boundary() == 0
+        if game == CROSSING {
+            for _ in 0u64..39 { assert s.move_player(2) }
+            assert s.current.state.player is .Courier { sample, .. } && sample.outcome == .Fell
+            assert !s.move_player(1) && s.enter(.Restart, true) && s.move_player(1)
+        }
+        assert open(s.run(), game) is .Some
+    }
+}

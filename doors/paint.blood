@@ -1,0 +1,63 @@
+namespace doors
+
+priv const ARCH_WIDTH: i32 = 38
+priv const ARCH_HEIGHT: i32 = 46
+priv const ARCH_PIXELS: u64 = 38*46
+
+// Transparent centre. The spirit and courier remain visible in the doorway.
+priv fn arch(back: bool) -> Vec<u32> {
+    let pixels: Vec<u32> = Vec.with_capacity(ARCH_PIXELS)
+    for _ in 0u64..ARCH_PIXELS { pixels.push(0) }
+    let v = draw.View { width: ARCH_WIDTH, height: ARCH_HEIGHT }
+    let dark = draw.rgba(23, 20, 61, 255)
+    let glow = if back { draw.rgba(255, 185, 81, 255) } else { draw.rgba(86, 246, 224, 255) }
+    let edge = draw.rgba(255, 248, 192, 255)
+    for i in 0i32..=14 {
+        let top = 9+std.num.max(0, i-5)/2+std.num.max(0, i-11)
+        for x in [18-i, 19+i] {
+            let _ = v.fill(mut pixels, draw.Rect { x, y: top, width: 1, height: 6 }, dark)
+            let _ = v.fill(mut pixels, draw.Rect { x, y: top+2, width: 1, height: 2 }, glow)
+        }
+    }
+    for x in [3i32, 30] {
+        let _ = v.fill(mut pixels, draw.Rect { x, y: 15, width: 5, height: 30 }, dark)
+        let _ = v.fill(mut pixels, draw.Rect { x: x+1, y: 17, width: 3, height: 26 }, glow)
+        let _ = v.fill(mut pixels, draw.Rect { x: x+2, y: 17, width: 1, height: 26 }, edge)
+        for y in [16i32, 39, 43] {
+            let _ = v.fill(mut pixels, draw.Rect { x: x-1, y, width: 7, height: 3 }, dark)
+            let _ = v.fill(mut pixels, draw.Rect { x, y: y+1, width: 5, height: 1 }, edge)
+        }
+    }
+    for i in -5i32..=5 {
+        let radius = 5-std.i32.abs(i)
+        let _ = v.fill(mut pixels, draw.Rect { x: 18-radius, y: 7+i, width: 2+radius*2, height: 1 }, dark)
+        let _ = v.fill(mut pixels, draw.Rect { x: 19-radius, y: 7+i, width: 2*radius, height: 1 }, glow)
+    }
+    let _ = v.fill(mut pixels, draw.Rect { x: 18, y: 5, width: 2, height: 5 }, edge)
+    move pixels
+}
+
+priv fn paint(s: State, r: scenes.Runtime<Part>, mut pixels: [u32]) -> bool {
+    let .Some(h) = r.active() else { return false }
+    let .Some(level) = layout(r, h) else { return false }
+    let .Some(.Arch { pixels: image, .. }) = r.get(h, artwork(s.scene)) else { return false }
+    let view = match level.map {
+        .Pond(change) => {
+            let .Spirit(p) = s.player else { return false }
+            if !motescene.paint_with(p, change, mut pixels) { return false }
+            draw.View { width: mote.WIDTH, height: mote.HEIGHT }
+        }
+        .Harbour(c) => {
+            let .Courier { sample, .. } = s.player else { return false }
+            if !c.paint(sample, s.tick, mut pixels) { return false }
+            draw.View { width: 480, height: 270, camera: framewake.Vec2 { x: c.camera(sample.position) } }
+        }
+    }
+    // Exchange the sunset's red and blue channels on the far side.
+    if s.scene.id == 2 {
+        for p in mut pixels { p = (p & 0xff00ff00) | ((p & 255) << 16) | ((p >> 16) & 255) }
+    }
+    let source = draw.Rect { x: 0, y: 0, width: ARCH_WIDTH, height: ARCH_HEIGHT }
+    let base = level.door.plus(framewake.Vec2 { x: -19, y: -38 })
+    view.sprite(mut pixels, image, ARCH_WIDTH, ARCH_HEIGHT, source, base, false)
+}

@@ -1,0 +1,107 @@
+namespace doors
+
+priv fn agrees(g: Game, r: recording.Run) -> bool {
+    let .Some(b) = r.at(g.state.tick) else { return false }
+    let actual = observed(g.live)
+    let expected = b.observed
+    // A checkpoint load cannot reconstruct the incoming event. Opening
+    // checked it by uninterrupted replay. The archive still supplies it.
+    let restored = g.state.tick != 0 && expected.snapshot.len() > 0
+    actual.fields == expected.fields && actual.snapshot == expected.snapshot &&
+        (if actual.coverage.events { actual.facts == expected.facts } else { restored && actual.facts.len() == 0 })
+}
+
+priv fn progress(s: State) -> u32 {
+    match s.player { .Spirit(p) => p.lit.to_u32(), .Courier { jumps, .. } => jumps }
+}
+
+test "level changes survive both completion orders, every seek and every recorded fact" {
+    for game in [MOTE, CROSSING] {
+        let ticks = duration(game)
+        let .Some(a) = demo(game, false) else { assert false; return }
+        let .Some(b) = demo(game, true) else { assert false; return }
+        let bytes = a.encode()
+        assert bytes == b.encode() && a.end() == ticks
+        let .Some(compare) = a.compare(b) else { assert false; return }
+        assert compare.inputs.same == ticks && compare.facts.same == ticks+1
+        assert compare.lifecycle.same == ticks+1 && compare.fields.same == ticks+1
+        assert compare.snapshots.same == ticks/16+1 && compare.snapshots.changed == 0
+        let .Some(copy) = recording.Run.decode(bytes, limits(LIMIT)) else { assert false; return }
+        let .Some(cursor) = open(copy, game) else { assert false; return }
+        let .Some(s) = Session.decode(game, 9, bytes) else { assert false; return }
+        let first = departure(game)
+        for i in 0u64..=ticks {
+            assert s.boundary() == i && agrees(s.current, a)
+            assert cursor.seek(i) && cursor.game().state == s.current.state && agrees(cursor.game(), copy)
+            let state = s.current.state
+            let entered = if i <= first { 0u64 } else if i < first+56 { first+1 }
+                          else if i <= first+64 { first+56 } else { first+65 }
+            assert state.entered == entered && state.birth_run == 1
+            assert state.scene == asset(game, if entered == first+1 { 2 } else { 1 })
+            assert s.current.roster.subject(player_id()) is .Some
+            assert s.current.roster.subject(local(state, 3)) is .Some
+            if i == first || i == first+55 { assert s.can_enter() }
+            if i == first || i == first+1 { assert progress(state) == 1 }
+            if i == first+55 || i == first+56 {
+                assert progress(state) == (if game == MOTE { 3u32 } else { 2 })
+            }
+            if i == first+65 {
+                assert progress(state) == 0
+                if state.player is .Spirit(p) { assert p.position == mote.start().position }
+                if state.player is .Courier { sample, .. } {
+                    assert crossing.Course.harbour().initial() == .Some(sample)
+                }
+            }
+            if i == first+1 || i == first+56 || i == first+65 {
+                let .Some(boundary) = a.at(i) else { assert false; return }
+                let facts = boundary.observed.facts
+                let transition = if i == first+65 { 102u32 } else { 101 }
+                assert facts[0] is .Event { kind, value, .. } && kind == transition && value == state.scene.id.to_i64()
+                assert facts[1] is .Event { kind, .. } && kind == 103
+                assert facts[facts.len()-1] == (.Event { kind: 100, entity: .Some(local(state, 2)), value: state.scene.id.to_i64() })
+                for fact in facts {
+                    if fact is .Removed(id) { assert id != player_id() && s.current.roster.subject(id) is .None }
+                }
+                if i == first+56 { assert !cursor.game().live.incoming && facts.len() > 3 }
+            }
+            assert s.step() == (i < ticks)
+        }
+        assert !cursor.seek(ticks+1) && cursor.boundary() == ticks
+        assert s.original().encode() == bytes && s.run().encode() == bytes
+    }
+}
+
+test "doorless inputs keep production movement, including the missed edge, contacts and win" {
+    let .Some((g, r)) = start(MOTE, mote.DEMO_TICKS, INTERVAL) else { assert false; return }
+    let spirit = mote.start()
+    for tick in 0u64..mote.DEMO_TICKS {
+        assert spirit.step(mote.demo(tick)) && record(mut g, mut r, [flight(tick)], .None)
+        assert g.state.player == .Spirit(spirit)
+    }
+    assert spirit.won() && !record(mut g, mut r, [0u8], .None)
+    let .Some(demo) = crossing.Document.demo() else { assert false; return }
+    let .Some(reference) = demo.play() else { assert false; return }
+    let .Some((c, archive)) = start(CROSSING, 400, INTERVAL) else { assert false; return }
+    for i in 0u64..demo.inputs.len() {
+        assert record(mut c, mut archive, [demo.inputs[i].mask()], .None)
+        assert c.state.player is .Courier { sample, .. } && sample == reference.history()[i+1]
+    }
+    assert reference.current().outcome == .Arrived && open(archive, CROSSING) is .Some
+}
+
+test "a full recorder refuses both an ordinary step and a prepared switch atomically" {
+    for game in [MOTE, CROSSING] {
+        let first = departure(game)
+        let .Some((g, r)) = start(game, first, INTERVAL) else { assert false; return }
+        for _ in 0u64..first { assert demo_step(mut g, mut r, false) }
+        let old = g.resources.active()
+        let before = g.state.clone()
+        let bytes = r.encode()
+        assert !record(mut g, mut r, [0u8], .None)
+        let .Some(q) = request(g.state, ENTER, first) else { assert false; return }
+        let .Some(h) = prepare(mut g.resources, q, true) else { assert false; return }
+        assert !record(mut g, mut r, command(q), .Some(h))
+        assert g.resources.active() == old && g.resources.ready(h)
+        assert g.state == before && agrees(g, r) && r.encode() == bytes && g.resources.cancel(h)
+    }
+}

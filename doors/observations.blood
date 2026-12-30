@@ -1,0 +1,193 @@
+namespace doors
+
+priv const MAX_FIELDS: u64 = 53
+priv const MAX_FACTS: u64 = 23
+
+priv fn field(id: u32, move name: str, kind: inspection.Kind, unit: str = "") -> inspection.Field {
+    inspection.Field { id, name: move name, component: "Scene", unit: unit.clone(), kind }
+}
+
+priv fn axis(id: u32, move name: str) -> inspection.Field {
+    field(id, move name, .I32 { min: std.i32.MIN, max: std.i32.MAX }, "px")
+}
+
+priv fn coordinates() -> Vec<inspection.Field> { [axis(1, "X"), axis(2, "Y")] }
+
+priv fn subject(id: inspection.Entity, move name: str, move fields: Vec<inspection.Field>) -> inspection.Subject {
+    inspection.Subject { id, name: move name, fields: move fields }
+}
+
+// The declaration order is also FWRN key order. Build it only when the
+// roster or its owning run changes. A scene records all its live subjects.
+priv fn schema(s: State, level: Level, run: u64) -> Option<inspection.Schema> {
+    let ticks = inspection.Kind.U32 { min: 0, max: LIMIT.to_u32() }
+    let key = inspection.Kind.Asset { project: s.scene.project }
+    let player = coordinates()
+    let name = match s.player {
+        .Spirit(_) => {
+            player.push(field(3, "All lit", .Bool))
+            "Spirit"
+        }
+        .Courier { .. } => {
+            player.push(field(3, "Grace left", ticks, "ticks"))
+            player.push(field(4, "Grounded", .Bool))
+            player.push(field(5, "Jumped", .Bool))
+            let speed = inspection.Kind.I32 { min: -64, max: 64 }
+            player.push(field(6, "Velocity X", speed, "px/tick"))
+            player.push(field(7, "Velocity Y", speed, "px/tick"))
+            player.push(field(8, "Ceiling", .Bool))
+            player.push(field(9, "Wall", .Bool))
+            player.push(field(10, "Buffered press", ticks, "ticks"))
+            player.push(field(11, "Jump grace", ticks, "ticks"))
+            player.push(field(12, "Jump speed", speed, "px/tick"))
+            player.push(field(13, "Buttons", .U32 { min: 0, max: 7 }))
+            player.push(field(14, "Outcome", .U32 { min: 0, max: 2 }))
+            player.push(field(15, "Jumps", ticks))
+            "Courier"
+        }
+    }
+    let subjects: Vec<inspection.Subject> = [
+        subject(player_id(), move name, move player),
+        subject(local(s, 2), "Level", [field(1, "Layout", key), field(2, "Entered", ticks, "ticks")]),
+        subject(local(s, 3), "Door", [axis(1, "X"), axis(2, "Y"), field(3, "Destination", key), field(4, "Art", key)])
+    ]
+    match level.map {
+        .Pond(_) => {
+            for i in 0u64..mote.LAMPS {
+                subjects.push(subject(local(s, 11+i), "Lantern ${i+1}", [axis(1, "X"), axis(2, "Y"), field(3, "Lit", .Bool)]))
+            }
+        }
+        .Harbour(c) => {
+            for i in 0u64..c.solids.len() {
+                subjects.push(subject(local(s, 21+i), "Pier ${i+1}", [
+                    axis(1, "X"), axis(2, "Y"), axis(3, "Width"), axis(4, "Height")
+                ]))
+            }
+        }
+    }
+    inspection.Schema.new(version(s.scene.project.to_u32()), run, move subjects)
+}
+
+priv fn coordinate(p: framewake.Vec2, id: u32) -> Option<inspection.Value> {
+    if id == 1 { return .Some(.I32(p.x)) }
+    if id == 2 { return .Some(.I32(p.y)) }
+    .None
+}
+
+priv fn outcome(sample: crossing.Sample) -> u32 {
+    match sample.outcome { .Playing => 0, .Fell => 1, .Arrived => 2 }
+}
+
+priv fn read(s: State, level: Level, entity: inspection.Entity, id: u32) -> Option<inspection.Value> {
+    if entity == player_id() {
+        if id <= 2 { return coordinate(position(s), id) }
+        if s.player is .Spirit(p) && id == 3 { return .Some(.Bool(p.won())) }
+        let .Courier { sample, jumps } = s.player else { return .None }
+        let c = sample.controller
+        let rules = crossing.movement(3)
+        return match id {
+            3 => .Some(.U32(c.grace))
+            4 => .Some(.Bool(c.motion.grounded))
+            5 => .Some(.Bool(c.jumped))
+            6 => .Some(.I32(c.motion.velocity.x))
+            7 => .Some(.I32(c.motion.velocity.y))
+            8 => .Some(.Bool(c.motion.ceiling))
+            9 => .Some(.Bool(c.motion.wall))
+            10 => .Some(.U32(c.pending))
+            11 => .Some(.U32(rules.grace))
+            12 => .Some(.I32(rules.jump_speed))
+            13 => .Some(.U32(sample.buttons.mask().to_u32()))
+            14 => .Some(.U32(outcome(sample)))
+            15 => .Some(.U32(jumps))
+            _ => .None
+        }
+    }
+    if entity == local(s, 2) {
+        if id == 1 { return .Some(.Asset(s.scene)) }
+        if id == 2 { return .Some(.U32(s.entered.to_u32())) }
+        return .None
+    }
+    if entity == local(s, 3) {
+        if id == 3 { return .Some(.Asset(asset(s.scene.project.to_u32(), 3-s.scene.id))) }
+        if id == 4 { return .Some(.Asset(artwork(s.scene))) }
+        return coordinate(level.door, id)
+    }
+    if entity.birth_run != s.birth_run || entity.serial < 32*s.entered { return .None }
+    let n = entity.serial-32*s.entered
+    match level.map {
+        .Pond(change) => {
+            if n < 11 || n-11 >= mote.LAMPS { return .None }
+            let .Spirit(p) = s.player else { return .None }
+            if id == 3 { return .Some(.Bool(p.lit & (1u64 << (n-11)) != 0)) }
+            coordinate(mote.lamp_with(n-11, change)?, id)
+        }
+        .Harbour(c) => {
+            if n < 21 || n-21 >= c.solids.len() { return .None }
+            let solid = c.solids[n-21]
+            if id == 3 { return .Some(.I32(solid.size.x)) }
+            if id == 4 { return .Some(.I32(solid.size.y)) }
+            coordinate(solid.position, id)
+        }
+    }
+}
+
+priv struct Evidence {
+    snapshot: inspection.Snapshot = inspection.Snapshot.new(MAX_FIELDS)
+    facts: Vec<recording.Fact> = Vec.with_capacity(MAX_FACTS)
+    bytes: Vec<u8> = Vec.with_capacity(64)
+    incoming: bool = false
+}
+
+priv fn capture(mut e: Evidence, s: State, level: Level, roster: inspection.Schema, save: bool) -> bool {
+    if !e.snapshot.capture(roster, roster.stamp(s.tick, 0), { entity, id => read(s, level, entity, id) }) {
+        return false
+    }
+    e.bytes.clear()
+    if save { checkpoint(mut e.bytes, s) }
+    true
+}
+
+priv fn observed(e: Evidence) -> recording.Observation {
+    recording.Observation {
+        coverage: recording.Coverage { fields: true, events: e.incoming }
+        facts: e.facts.view_of(), fields: e.snapshot.rows(), snapshot: e.bytes.view_of()
+    }
+}
+
+priv fn event(mut e: Evidence, kind: u32, entity: inspection.Entity, value: i64) {
+    e.facts.push(.Event { kind, entity: .Some(entity), value })
+}
+
+priv fn created(mut e: Evidence, s: State, roster: inspection.Schema) {
+    for item in roster.subjects() {
+        if item.id != player_id() || s.tick == 0 { e.facts.push(.Created(item.id)) }
+    }
+    event(mut e, 100, local(s, 2), s.scene.id.to_i64())
+}
+
+priv fn leaving(mut e: Evidence, old: State, roster: inspection.Schema, next: State, restart: bool) {
+    if restart { event(mut e, 102, local(old, 2), old.scene.id.to_i64()) }
+    else { event(mut e, 101, local(old, 3), next.scene.id.to_i64()) }
+    event(mut e, 103, local(old, 2), old.scene.id.to_i64())
+    for item in roster.subjects() {
+        if item.id != player_id() { e.facts.push(.Removed(item.id)) }
+    }
+}
+
+priv fn played(mut e: Evidence, before: State, after: State) {
+    match after.player {
+        .Spirit(p) => {
+            let .Spirit(old) = before.player else { return }
+            for i in 0u64..mote.LAMPS {
+                if (old.lit ^ p.lit) & (1u64 << i) != 0 { event(mut e, 1, local(after, 11+i), 1) }
+            }
+            if p.won() { event(mut e, 2, player_id(), 1) }
+        }
+        .Courier { sample, jumps } => {
+            let .Courier { sample: old, .. } = before.player else { return }
+            if sample.controller.jumped { event(mut e, 3, player_id(), jumps.to_i64()) }
+            if sample.controller.motion.landed_from(old.controller.motion) { event(mut e, 4, player_id(), sample.position.y.to_i64()) }
+            if sample.outcome != .Playing { event(mut e, 5, player_id(), outcome(sample).to_i64()) }
+        }
+    }
+}

@@ -1,0 +1,53 @@
+namespace doors
+
+// These fixtures have a correct FWRN envelope, lifetimes and CRC. The game
+// must still refuse a false history, even when selecting an earlier tick.
+priv fn changed(src: recording.Run, at: u64, fault: u8) -> Option<recording.Run> {
+    let h = src.header()
+    let dst = recording.Run.start(h, [], limits(src.end()), src.at(0)?.observed)?
+    for i in 1u64..=src.end() {
+        let b = src.at(i)?
+        if i != at {
+            if !dst.record(i-1, b.inputs, b.observed) { return .None }
+            continue
+        }
+        let facts = b.observed.facts.to_vec()
+        let rows = b.observed.fields.to_vec()
+        let bytes = b.observed.snapshot.to_vec()
+        let input = b.inputs.to_vec()
+        let coverage = b.observed.coverage
+        match fault {
+            1 => input[1] = 3
+            2 => input[2] = 9
+            3 => input.push(0)
+            4 => facts[0] = .Event { kind: 102, entity: .Some(player_id()), value: 1 }
+            5 => rows[0].value = .I32(0)
+            6 => { rows.clear(); coverage.fields = false }
+            7 => bytes[24] = 2
+            8 => bytes[25] = 3
+            9 => bytes.push(0)
+            10 => { facts.clear(); coverage.events = false }
+            _ => return .None
+        }
+        let o = recording.Observation { coverage, facts: facts.view_of(), fields: rows.view_of(), snapshot: bytes.view_of() }
+        if !dst.record(i-1, input, o) { return .None }
+    }
+    .Some(move dst)
+}
+
+test "do not open a missing or incompatible level, unknown evidence or altered transition tail" {
+    for id in [MOTE, CROSSING] {
+        let .Some(src) = demo(id, true) else { assert false; return }
+        let bytes = src.encode()
+        assert Session.decode(3-id, 2, bytes) is .None
+        assert Session.decode(id, 0, bytes) is .None
+        for fault in 1u8..=10 {
+            let at = if fault == 10 { 1u64 } else if fault >= 7 { departure(id)+56 } else { departure(id)+1 }
+            let .Some(edited) = changed(src, at, fault) else { assert false; return }
+            let altered = edited.encode()
+            assert recording.Run.decode(altered, limits(LIMIT)) is .Some
+            assert Session.decode(id, 2, altered) is .None
+        }
+        assert src.encode() == bytes && Session.decode(id, 2, bytes) is .Some
+    }
+}

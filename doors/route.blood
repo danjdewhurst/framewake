@@ -1,0 +1,59 @@
+namespace doors
+
+priv fn limits(ticks: u64) -> recording.Limits {
+    recording.Limits { ticks, data: 67*(ticks+1), facts: MAX_FACTS*(ticks+1), fields: MAX_FIELDS*(ticks+1) }
+}
+
+priv fn start(game: u32, ticks: u64, interval: u32) -> Option<(Game, recording.Run)> {
+    let g = initial(game, 1)?
+    let header = recording.Header { version: version(game), run: 1, interval }
+    let r = recording.Run.start(header, [], limits(ticks), observed(g.live))?
+    .Some((move g, move r))
+}
+
+priv fn record(mut g: Game, mut r: recording.Run, inputs: [u8], staged: Option<scenes.Handle>) -> bool {
+    let tick = g.state.tick
+    let header = r.header()
+    let save = (tick+1)%header.interval.to_u64() == 0
+    apply(mut g, header.run, inputs, save, staged) { observation => r.record(tick, inputs, observation) }
+}
+
+priv fn open(r: recording.Run, game: u32) -> Option<recording.Playback<Game>> {
+    if r.end() > LIMIT || r.header().interval != INTERVAL { return .None }
+    let unknown = r.unknown()
+    if unknown.events != 0 || unknown.fields != 0 { return .None }
+    r.open<Game>(version(game)) { _ => false }
+}
+
+pub fn departure(game: u32) -> u64 { if game == MOTE { 40 } else { 56 } }
+pub fn duration(game: u32) -> u64 { if game == MOTE { 137 } else { 177 } }
+
+// Start and end with actual demo inputs. The second path flies left past
+// the relocated lantern or runs left and jumps the causeway gap.
+priv fn route(game: u32, tick: u64) -> u8 {
+    let first = departure(game)
+    if tick == first || tick == first+55 { return ENTER }
+    if tick == first+64 { return RESTART }
+    if tick > first && tick < first+55 {
+        if game == CROSSING && tick == first+15 { return 5 }
+        return 1
+    }
+    if tick > first+55 && tick < first+64 { return 2 }
+    let t = if tick > first+64 { tick-first-65 } else { tick }
+    if game == MOTE { flight(t) } else { crossing.demonstration(t).mask() }
+}
+
+priv fn demo_step(mut g: Game, mut r: recording.Run, art_first: bool) -> bool {
+    let op = route(g.state.scene.project.to_u32(), g.state.tick)
+    if op < ENTER { return record(mut g, mut r, [op], .None) }
+    let .Some(q) = request(g.state, op, g.state.tick) else { return false }
+    let .Some(h) = prepare(mut g.resources, q, art_first) else { return false }
+    record(mut g, mut r, command(q), .Some(h))
+}
+
+pub fn demo(game: u32, art_first: bool) -> Option<recording.Run> {
+    let n = duration(game)
+    let (g, r) = start(game, n, INTERVAL)?
+    for _ in 0u64..n { if !demo_step(mut g, mut r, art_first) { return .None } }
+    .Some(move r)
+}

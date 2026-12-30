@@ -1,0 +1,141 @@
+namespace doors
+
+pub const MOTE: u32 = 1
+pub const CROSSING: u32 = 2
+pub const LIMIT: u64 = 1200
+priv const INTERVAL: u32 = 16
+priv const ENTER: u8 = 16
+priv const RESTART: u8 = 17
+
+// Keep the game IDs and common field IDs from inspector. This schema has a
+// different input codec and an explicit two-level content catalogue.
+priv fn version(game: u32) -> inspection.Version {
+    inspection.Version { game, build: 1, schema: 2, content: 2 }
+}
+
+priv fn asset(game: u32, id: u64) -> inspection.Asset {
+    inspection.Asset { project: game.to_u64(), id, revision: 1 }
+}
+
+priv fn artwork(key: inspection.Asset) -> inspection.Asset {
+    inspection.Asset { id: key.id+10, ..key }
+}
+
+priv fn known(key: inspection.Asset) -> bool {
+    (key.project == 1 || key.project == 2) && (key.id == 1 || key.id == 2) && key.revision == 1
+}
+
+priv enum Map { Pond(Option<mote.LanternMove>), Harbour(crossing.Course) }
+
+priv struct Level {
+    key: inspection.Asset
+    door: framewake.Vec2
+    map: Map
+}
+
+priv enum Part {
+    Layout(Level)
+    Arch { key: inspection.Asset, pixels: Vec<u32> }
+}
+
+impl scenes.Resource for Part {
+    fn valid(part: Self, expected: inspection.Asset) -> bool {
+        match part {
+            .Layout(level) => {
+                if level.key != expected || !known(expected) { return false }
+                match level.map {
+                    .Pond(change) => expected.project == 1 && valid_pond(expected.id, level.door, change)
+                    .Harbour(c) => expected.project == 2 && valid_piers(expected.id, level.door, c)
+                }
+            }
+            .Arch { key, pixels } => key == expected && key.revision == 1 &&
+                (key.id == 11 || key.id == 12) && pixels.len() == ARCH_PIXELS
+        }
+    }
+}
+
+// Embedded content works with no host imports. Each completion has its own
+// key and can arrive first. A missing key supplies no object.
+priv fn fetch(key: inspection.Asset) -> Option<Part> {
+    if key.revision != 1 || (key.project != 1 && key.project != 2) { return .None }
+    if key.id == 11 || key.id == 12 { return .Some(.Arch { key, pixels: arch(key.id == 12) }) }
+    if !known(key) { return .None }
+    let level = if key.project == 1 { pond(key)? } else { piers(key) }
+    .Some(.Layout(move level))
+}
+
+priv fn layout(r: scenes.Runtime<Part>, h: scenes.Handle) -> Option<view Level> {
+    let key = r.request(h)?.scene
+    let .Layout(level) = r.get(h, key)? else { return .None }
+    .Some(level)
+}
+
+priv fn supply(mut r: scenes.Runtime<Part>, h: scenes.Handle, key: inspection.Asset) -> bool {
+    let .Some(part) = fetch(key) else { return false }
+    r.complete(h, key, move part)
+}
+
+priv fn prepare(mut r: scenes.Runtime<Part>, request: scenes.Request, art_first: bool) -> Option<scenes.Handle> {
+    let map = request.scene
+    if !known(map) { return .None }
+    let art = artwork(map)
+    let h = r.load(r.active(), request, [art])?
+    let first = if art_first { art } else { map }
+    let last = if art_first { map } else { art }
+    if !supply(mut r, h, first) || !supply(mut r, h, last) {
+        let _ = r.cancel(h)
+        return .None
+    }
+    .Some(h)
+}
+
+@derive(Copy, Eq)
+priv enum Player { Spirit(mote.State), Courier { sample: crossing.Sample, jumps: u32 } }
+
+@derive(Eq)
+priv struct State {
+    tick: u64
+    scene: inspection.Asset
+    entered: u64
+    birth_run: u64
+    player: Player
+}
+
+priv fn player_id() -> inspection.Entity { inspection.Entity { birth_run: 1, serial: 1 } }
+
+// Allocate a disjoint block per activation. A retained prefix keeps its
+// original keys. New births use the producer of the actual commit tick.
+priv fn local(s: State, number: u64) -> inspection.Entity {
+    inspection.Entity { birth_run: s.birth_run, serial: 32*s.entered+number }
+}
+
+priv fn position(s: State) -> framewake.Vec2 {
+    match s.player { .Spirit(p) => p.position, .Courier { sample, .. } => sample.position }
+}
+
+priv fn at_door(s: State, level: Level) -> bool {
+    let centre = match s.player {
+        .Spirit(p) => { if p.won() { return false }; p.position }
+        .Courier { sample, .. } => {
+            if sample.outcome != .Playing || !sample.controller.motion.grounded { return false }
+            sample.position.plus(framewake.Vec2 { x: 6, y: 8 })
+        }
+    }
+    std.i32.abs(centre.x-level.door.x) <= 9 && std.i32.abs(centre.y-level.door.y) <= 10
+}
+
+priv fn spawn(level: Level, tick: u64, run: u64, carried: Option<Player>) -> Option<State> {
+    let player = match level.map {
+        .Pond(_) => spawn_spirit(level.key.id, tick, carried)?
+        .Harbour(c) => spawn_courier(level.key.id, c, carried)?
+    }
+    .Some(State { tick, scene: level.key, entered: tick, birth_run: run, player })
+}
+
+priv fn movement(s: State, level: Level, mask: u8) -> Option<State> {
+    let player = match level.map {
+        .Pond(change) => fly(s.player, change, mask)?
+        .Harbour(c) => run_courier(s.player, c, mask)?
+    }
+    .Some(State { tick: s.tick+1, player, ..s })
+}
