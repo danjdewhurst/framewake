@@ -86,6 +86,54 @@ def test(firefly, root):
     assert sorted(codes) == [0, 1, 1, 1], codes
     assert snapshot(root) == {**before, "race": expected}
 
+    noisy = "UDB" * 20 + "." * 30 + "U" * 6 + "B" * 54 + "D"
+    original = flight.replace(b"." * 144, noisy.encode())
+    (root / "noisy").write_bytes(original)
+
+    def check_loss(source):
+        hit = json.loads(output("--explain", source, "150"))
+        assert (hit["tick"], hit["status"]) == (150, "lost"), hit
+        loss, = (event for event in hit["events"] if event["kind"] == "loss")
+        target = loss["target"]
+        assert (target["actor"]["kind"], target["index"]) == ("thorn", 4), hit
+
+    check_loss("noisy")
+    for dest, budget, remaining in (("partial", ["1"], 121), ("reduced", [], 7),
+                                    ("maximum", ["4096"], 7)):
+        line, = output("--reduce-loss", "noisy", dest, *budget).splitlines()
+        report = json.loads(line)
+        attempts = report["attempts"]
+        assert type(attempts) is int and 1 <= attempts <= 4096, report
+        assert report == dict(tick=150, thorn=4, initial=121, remaining=remaining,
+                              attempts=attempts, complete=remaining == 7), report
+        path = root / dest
+        assert stat.S_IMODE(path.lstat().st_mode) == 0o600
+        saved = json.loads(path.read_bytes())
+        controls = saved["inputs"]
+        assert saved == {"firefly": 1, "inputs": controls}
+        assert all(new in (old, ".") for old, new in zip(noisy, controls, strict=True))
+        assert len(controls) - controls.count(".") == remaining
+        if dest == "partial":
+            assert attempts == 1 and controls == noisy
+        assert (root / "noisy").read_bytes() == original
+        check_loss(dest)
+
+    (root / "unfinished").write_bytes(original.replace(noisy.encode(), b"U"))
+    (root / "unsupported").write_bytes(original.replace(b'"firefly":1', b'"firefly":2'))
+    before = snapshot(root)
+
+    def reject(source="noisy", dest="rejected", *budget):
+        result = run("--reduce-loss", source, dest, *budget)
+        assert result.returncode == 1 and result.stderr.strip(), result
+        assert snapshot(root) == before, result.args
+
+    for source in ("invalid", "long", "unsupported", "unfinished", "missing", "alias"):
+        reject(source)
+    for dest in ("noisy", "existing", "link", "dangling", "partial"):
+        reject(dest=dest)
+    for budget in ("", "-1", "0", "1x", "4097", "18446744073709551617"):
+        reject("noisy", "rejected", budget)
+
 
 if __name__ == "__main__":
     if not __debug__:

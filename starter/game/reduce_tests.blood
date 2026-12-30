@@ -1,0 +1,47 @@
+namespace game
+
+test "reduce the recorded loss ahead of the cursor without changing either future" {
+    let .Some(s) = Session.demo() else { assert false; return }
+    let win = s.encode()
+    assert s.seek(0)
+    // The first 90 inputs do nothing. This flight hits upper thorn 3.
+    // A straight flight also loses at 143 with one light, but hits thorn 4.
+    for i in 0u64..144 {
+        assert s.step(Input { up: i < 125, down: i < 90 || i == 143 })
+    }
+    let loss = s.encode()
+    assert s.current().status() == .Lost && s.has_spare()
+    assert s.seek(12)
+    let .Ok(result) = try s.reduce_loss(4096) else { assert false; return }
+    assert result.thorn == 3 && result.search.complete
+    assert result.search.inputs.len() == 144 && result.search.initial == 126
+    assert result.search.remaining > 0 && result.search.remaining < 126
+    let tape = result.search.inputs.view_of()
+    assert hits_thorn(tape, 3) == .Some(true)
+    let neutral = [Input {} for _ in 0u64..144]
+    assert hits_thorn(neutral.view_of(), 4) == .Some(true)
+    assert hits_thorn(neutral.view_of(), 3) == .Some(false)
+    for i in 0u64..144 {
+        if tape[i] == (Input {}) { continue }
+        assert s.input(i) == .Some(tape[i])
+        let probe = tape.to_vec()
+        probe[i] = Input {}
+        assert hits_thorn(probe.view_of(), 3) == .Some(false)
+    }
+    assert s.current().ticks() == 12 && s.encode() == loss
+    assert s.swap() && s.encode() == win
+    assert (try s.reduce_loss(4096)) is .Err(.NotReproduced)
+    assert s.swap() && s.current().ticks() == 12 && s.encode() == loss
+}
+
+test "a loss search needs a budget and a terminal collision" {
+    let .Some(s) = Session.new() else { assert false; return }
+    assert (try s.reduce_loss(1)) is .Err(.NotReproduced)
+    assert s.step(Input {})
+    assert (try s.reduce_loss(0)) is .Err(.NoBudget)
+    assert (try s.reduce_loss(1)) is .Err(.NotReproduced)
+    for _ in 1u64..144 { assert s.step(Input {}) }
+    let .Ok(result) = try s.reduce_loss(1) else { assert false; return }
+    assert result.thorn == 4 && result.search.complete && result.search.attempts == 1
+    assert result.search.remaining == 0 && result.search.inputs.len() == 144
+}

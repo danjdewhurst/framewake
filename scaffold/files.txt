@@ -55,6 +55,8 @@ starter/game/evidence.blood game/evidence.blood
 starter/game/game.blood game/game.blood
 starter/game/game_tests.blood game/game_tests.blood
 starter/game/package.blood game/package.blood
+starter/game/reduce.blood game/reduce.blood
+starter/game/reduce_tests.blood game/reduce_tests.blood
 starter/game/report.blood game/report.blood
 starter/game/rule.blood game/rule.blood
 starter/game/session.blood game/session.blood

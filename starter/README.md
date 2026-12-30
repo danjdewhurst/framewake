@@ -138,6 +138,47 @@ Resume the same flight with `game.ticks(0)` to collect pending work
 without counting time spent paused. Call `game.resetClock()` after a
 seek, swap, replacement or change between live play and replay.
 
+## Isolate the controls that reproduce a loss
+
+A long recording can hide the few inputs that matter. Build the headless
+player and try this 151-tick example in a fresh project on Linux.
+
+```sh
+mkdir -p target
+blood build headless.main --release -o target/headless
+{
+    printf '{"firefly":1,"inputs":"'
+    printf 'UDB%.0s' $(seq 20)
+    printf '%.0s.' $(seq 30)
+    printf 'UUUUUU'
+    printf 'B%.0s' $(seq 54)
+    printf 'D"}\n'
+} > target/noisy.json
+target/headless --reduce-loss target/noisy.json target/small.json
+target/headless --explain target/noisy.json 150
+target/headless --explain target/small.json 150
+```
+
+The search leaves seven of the 121 active inputs. Both recordings hit thorn
+4 on tick 150. Each cleared sample becomes `.` so later controls keep their
+tick numbers. A press of both buttons counts as one active sample. Earlier
+motion, other events and score can change. Use `--compare-all` to see where.
+
+`--reduce-loss FILE NEW_FILE [BUDGET]` reads a regular two-field flight
+ending in a thorn collision. Use a fresh output name. It saves a playable
+flight without replacing an existing file, then prints one JSON line with
+the tick, thorn index, active counts (`initial`, `remaining`), `attempts`
+and `complete`. If printing fails, check the file before trying again.
+The budget limits replay attempts (1 to 4096, default 4096), including
+the original. A partial result still reproduces the loss. When complete,
+clearing any one remaining sample changes the outcome. A different
+combination might use fewer inputs.
+
+From Blood, `Session.reduce_loss(budget)` works on the whole active flight.
+It returns the thorn index and search result without moving the cursor or
+replacing the spare flight. To test a fix, use the saved flight with
+[`--flight` and your rule](RETRY.md).
+
 ## Share a browser game
 
 With Blood 0.0.25, LLVM's `wasm-ld` and Node.js, build one HTML file.
