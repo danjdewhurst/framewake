@@ -352,9 +352,9 @@ export async function startRush(assets) {
         panel(previous)
         el("testRule").focus()
     }
-    function testRule(event) {
-        event.preventDefault()
+    function testRule() {
         if (lost || mode !== "rules") return
+        if (!tick.reportValidity() || !value.reportValidity()) return
         const next = game.retune(Number(source.value),tick.valueAsNumber,Number(field.value),value.valueAsNumber)
         if (!next) {
             el("ruleNotice").textContent = "Could not create a trial. Your runs are unchanged."
@@ -557,7 +557,13 @@ export async function startRush(assets) {
         value.value = field.value === "0" ? 1000 : 10
         refreshRule()
     }
-    el("ruleEditor").onsubmit = testRule
+    // Embedded games can run scripts but cannot submit a form.
+    el("runTest").onclick = testRule
+    tick.onkeydown = value.onkeydown = event => {
+        if (event.key !== "Enter" || event.isComposing || event.repeat) return
+        event.preventDefault()
+        testRule()
+    }
     el("compare").onclick = compareRuns
     el("dismiss").onclick = closeChanges
     el("switchLane").onclick = () => inspect(mode === "watch" ? "scrub" : "watch",viewed().info.tick)

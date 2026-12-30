@@ -553,7 +553,10 @@ url = Path(sys.argv[1]).as_uri()
 with sync_playwright() as playwright:
     options = ["--use-angle=swiftshader"] if "--swiftshader" in sys.argv[2:] else []
     browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True, args=options)
-    for check, width, height in ((files, 740, 360), (play, 390, 844), (compare, 390, 844), (rules, 390, 844), (recover, 1280, 720)):
+    for check, width, height, sandbox in (
+        (files, 740, 360, False), (play, 390, 844, False), (compare, 390, 844, False),
+        (rules, 390, 844, False), (rules, 390, 844, True), (recover, 1280, 720, False),
+    ):
         page = browser.new_page(offline=True, has_touch=check is not recover, reduced_motion="no-preference",
                                 viewport={"width": width, "height": height})
         page.set_default_timeout(10000)
@@ -562,14 +565,21 @@ with sync_playwright() as playwright:
         page.on("console", lambda msg: errors.append(msg.text) if msg.type == "error" else None)
         page.on("request", lambda request: requests.append(request.url))
         page.add_init_script(CLOCK)
-        page.goto(url)
+        target = url
+        if sandbox:
+            # Apply the hosted player's restrictions to the same offline bytes.
+            target = "https://framewake.test/bloodrush.html"
+            page.route(target, lambda route: route.fulfill(
+                path=sys.argv[1], content_type="text/html",
+                headers={"Content-Security-Policy": "sandbox allow-scripts allow-downloads allow-modals allow-pointer-lock"}))
+        page.goto(target)
         try:
             check(page)
         except Exception:
             print(page.locator("body").inner_text(), errors, requests, file=sys.stderr)
             raise
         assert not errors, errors
-        assert requests == ([url, url] if check is play else [url]), requests
-        print("Chrome", browser.version, "offline", check.__name__, "passed")
+        assert requests == ([target, target] if check is play else [target]), requests
+        print("Chrome", browser.version, "sandbox" if sandbox else "offline", check.__name__, "passed")
         page.close()
     browser.close()
