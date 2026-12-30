@@ -217,7 +217,7 @@ priv fn command(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
         let b = load(args[2])?
         return compare(a, b, args[0] == "--compare-all")?
     }
-    fail Problem { message: "usage: headless [--demo | --straight | --baseline FILE BOUNDARY | --retry FILE BOUNDARY | --record-retry FILE BOUNDARY NEW_FILE | --show FILE | --audio FILE | --inspect FILE [TURN] | --compare A B | --compare-all A B | --explain FILE TICK | --previous FILE BOUNDARY FILTER | --next FILE BOUNDARY FILTER]" }
+    fail Problem { message: "usage: headless [--demo | --straight | --baseline FILE BOUNDARY | --retry FILE BOUNDARY | --record-retry FILE BOUNDARY NEW_FILE | --reduce-loss FILE NEW_FILE [BUDGET] | --show FILE | --audio FILE | --inspect FILE [TURN] | --compare A B | --compare-all A B | --explain FILE TICK | --previous FILE BOUNDARY FILTER | --next FILE BOUNDARY FILTER]" }
 }
 
 // Write and close a private sibling before competing for the final name.
@@ -239,8 +239,8 @@ priv fn save_trial(path: str, text: str) needs { std.sys.Fs } fails { Problem } 
     if !saved { fail Problem { message: "cannot link evidence to $path, use a new name" } }
 }
 
-priv fn record_retry(args: [str]) needs { std.sys.Fs } fails { Problem } {
-    let flight = std.sys.Fs.read_regular_bounded_nofollow(args[1], 65536)
+priv fn trial_source(path: str) -> game.Session needs { std.sys.Fs } fails { Problem } {
+    let flight = std.sys.Fs.read_regular_bounded_nofollow(path, 65536)
         ?? fail Problem { message: "expected a regular flight of at most 65536 bytes" }
     // Match the launcher’s two-field flight format. Ordinary playback
     // can ignore unknown fields. A trial must not silently discard them.
@@ -248,6 +248,11 @@ priv fn record_retry(args: [str]) needs { std.sys.Fs } fails { Problem } {
     if doc.root().len() != 2 { fail Problem { message: "expected only firefly and inputs" } }
     let text = flight.into_str() ?? fail Problem { message: "invalid UTF-8 flight" }
     let .Some(source) = game.Session.decode(text) else { fail Problem { message: "invalid flight" } }
+    move source
+}
+
+priv fn record_retry(args: [str]) needs { std.sys.Fs } fails { Problem } {
+    let source = trial_source(args[1])?
     let fork = std.num.parse_u64(args[2]) ?? fail Problem { message: "expected a nonnegative fork boundary" }
     if fork >= source.end() { fail Problem { message: "fork must precede flight end" } }
     let .Some(evidence) = game.retry_evidence(source, fork)
@@ -255,7 +260,26 @@ priv fn record_retry(args: [str]) needs { std.sys.Fs } fails { Problem } {
     save_trial(args[3], evidence)?
 }
 
+priv fn reduce_loss(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
+    let budget = if args.len == 4 { std.num.parse_u64(args[3]) ?? 0 } else { 4096u64 }
+    if budget == 0 || budget > 4096 { fail Problem { message: "expected a budget of 1 to 4096 replays" } }
+    let source = trial_source(args[1])?
+    let result = try { source.reduce_loss(budget)? } catch {
+        framewake.ReductionError.NotReproduced => { fail Problem { message: "expected a flight ending in a thorn collision" } }
+        _ => { fail Problem { message: "cannot replay a loss trial" } }
+    }
+    let .Some(reduced) = game.Session.new() else { fail Problem { message: "cannot start a new flight" } }
+    for input in result.search.inputs.view_of() {
+        if !reduced.step(input) { fail Problem { message: "cannot rebuild reduced flight" } }
+    }
+    save_trial(args[2], reduced.encode())?
+    "{\"tick\":${source.end() - 1},\"thorn\":${result.thorn},\"initial\":${result.search.initial},\"remaining\":${result.search.remaining},\"attempts\":${result.search.attempts},\"complete\":${result.search.complete}}"
+}
+
 priv fn output_bytes(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if (args.len == 3 || args.len == 4) && args[0] == "--reduce-loss" {
+        return std.bytes.of_str("${reduce_loss(args)?}\n")
+    }
     if args.len() == 4 && args[0] == "--record-retry" {
         record_retry(args)?
         return Vec.new<u8>()

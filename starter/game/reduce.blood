@@ -1,0 +1,44 @@
+namespace game
+
+/// A trial can move the player or change the score. The same course slot
+/// must still cause the loss on the last recorded tick.
+pub struct ReducedLoss {
+    pub thorn: u64
+    pub search: framewake.InputReduction<Input>
+}
+
+priv fn loss_thorn(trace: Trace) -> Option<u64> {
+    for e in trace.events() {
+        if e.kind != .Loss { continue }
+        let target = e.target?
+        if target.actor.kind != .Thorn { return .None }
+        return .Some(target.index)
+    }
+    .None
+}
+
+priv fn hits_thorn(inputs: [Input], thorn: u64) -> Option<bool> {
+    let g = Game.new()?
+    let tick = inputs.len - 1
+    for i in 0u64..tick {
+        if !g.step(inputs[i]) { return .None }
+        if g.status() != .Playing { return .Some(false) }
+    }
+    let trace = Trace.new(EVENT_LIMIT)
+    if g.step_traced(inputs[tick], mut trace) != .Ready { return .None }
+    if g.status() != .Lost { return .Some(false) }
+    .Some(loss_thorn(trace)? == thorn)
+}
+
+/// Use the whole active flight, even when the cursor is on an earlier tick.
+pub fn Session.reduce_loss(s: Session, budget: u64) -> ReducedLoss fails { framewake.ReductionError } {
+    if budget == 0 { fail .NoBudget }
+    if s.end() == 0 { fail .NotReproduced }
+    let trace = Trace.new(EVENT_LIMIT)
+    if s.inspect(s.end() - 1, mut trace) != .Ready { fail .ReplayFailed }
+    let .Some(thorn) = loss_thorn(trace) else { fail .NotReproduced }
+    let inputs = [sample.input for sample in s.active.inputs()]
+    let search = framewake.reduce_inputs(inputs.view_of(), Input {}, budget,
+        { tape => hits_thorn(tape, thorn) })?
+    ReducedLoss { thorn, search: move search }
+}
