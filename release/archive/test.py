@@ -150,7 +150,12 @@ def check_samples(root):
         if flight.read_bytes() != b"jump" or output.exists():
             raise SystemExit("A missing or failed command supplied sample bytes")
         flight.unlink()
-    wake.write_text("#!/bin/sh\nprintf harbour\n")
+    # The first command must succeed before a later process can fail.
+    wake.write_text('#!/bin/sh\n[ "$1" = demo ] || exit 1\nprintf harbour\n')
+    refuse()
+    if output.read_bytes() != b"harbour" or (kit / "fall.json").exists():
+        raise SystemExit("Did not stop at the failed follow-up command")
+    flight.unlink()
     output.write_bytes(b"keep")
     refuse()
     if output.read_bytes() != b"keep":
