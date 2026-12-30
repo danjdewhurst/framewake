@@ -8,7 +8,7 @@ rule and keep the original recording. You can also fly the course yourself.
 ## Build the offline viewer
 
 From the repository root, use Bash, Blood 0.0.25 with its licence files,
-`wasm-ld` and Python 3. Choose an output directory that does not exist.
+Clang and `wasm-ld`. Choose an output directory that does not exist.
 
 ```sh
 bash experiments/skyview/build.sh --web ../skyhook-player
@@ -20,7 +20,7 @@ without a server or network. Keep `NOTICES.txt` with copies.
 
 ## Build the Linux player
 
-For Linux x86-64 use Bash, Python 3, Blood 0.0.25, a native C toolchain
+For Linux x86-64 use Bash, Blood 0.0.25, a native C toolchain
 and the SDL2 (2.0.18 or later) and OpenGL runtime libraries. Run from the repository root.
 The output directory must be new. A desktop session needs a GL 3.3 core
 context with unsigned normalized RGB channels of at least 8 bits each
@@ -101,7 +101,7 @@ bash experiments/skyview/build.sh --check
 ```
 
 Use the prerequisites for both builds, SDL2 offscreen, Mesa software GL,
-Chrome with WebGL2, `uv` and a cached Playwright Python package.
+Chrome with WebGL2, Python 3, `uv` and a cached Playwright Python package.
 The command checks and lints a temporary offline workspace and runs
 development, release and guarded release tests.
 It tests the shipping Linux executable. A separate build pushes events through

@@ -9,7 +9,7 @@ the delay after reopening it on another machine. This experiment uses the
 ## Run offline
 
 Build on Linux with Bash, Blood 0.0.25, its native compiler and linker,
-`wasm-ld`, Python 3.11 or later and the usual GNU command line tools.
+`wasm-ld` and the usual GNU command line tools.
 Even a web-only build runs the
 [Blood importer](../assets3d/README.md) under `~/.cache`.
 Start at the repository root with a new output directory.
@@ -189,8 +189,8 @@ past the orbit surfaces.
 ## Verify
 
 `bash experiments/jumpview/build.sh --check` needs the desktop build
-tools, SDL2 with the offscreen video driver, Mesa, Node.js, Chrome and
-a locally cached `uv` Playwright package.
+tools, SDL2 with the offscreen video driver, Mesa, Node.js, Chrome,
+Python 3.11 or later and a locally cached `uv` Playwright package.
 It runs check, lint, native development, release and guarded release
 tests. It builds both headless tools and compares GSCN bytes, reads all
 40 fields at 642 boundaries against GOBS and compares selected native

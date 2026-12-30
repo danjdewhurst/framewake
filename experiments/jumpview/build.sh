@@ -34,7 +34,7 @@ if [[ $mode == check ]]; then
     run blood test --engine native --release --guard
 fi
 run blood build jumpview --release --target wasm32-unknown-unknown --emit cdylib -o "$bin/jump.wasm"
-python3 -EB "$here/../gantryart/pack_viewer.py" jumpview "$bin"
+run bash "$here/../viewerpack/build.sh" jumpview "$bin"
 if [[ $mode != web ]]; then
     run blood build jumpview --release --emit cdylib --emit-header "$bin/jump.h" -o "$bin/jump.so"
     run cc -std=c11 -O2 -Wall -Wextra -Werror -I"$bin" "$here/host.c" -L"$bin" \

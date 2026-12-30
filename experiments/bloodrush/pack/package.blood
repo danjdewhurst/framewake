@@ -1,6 +1,0 @@
-Package {
-    name: "rushpack"
-    entry: "rushpack.main"
-    deps: []
-    caps: [.Env, .Fs, .Stdio]
-}

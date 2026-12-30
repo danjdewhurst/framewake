@@ -1,4 +1,4 @@
-namespace rushpack
+namespace viewerpack
 
 test "read normalises universal newlines and rejects missing, empty or invalid UTF-8 text" {
     provide { std.sys.MemFs } {
@@ -25,6 +25,7 @@ test "join modules in order removing only column-zero imports and keeping blank 
 
 test "bootstrap has exact JSON escaping, separators and final newline" {
     let code = std.bytes.Bytes.new()
+    code.push_str("startRush({")
     let result = finish(mut code, "é😀\x7f", "\"\n\\\t", "AA==")?
     let expected = r#"startRush({"vert": "\u00e9\ud83d\ude00\u007f", "frag": "\"\n\\\t", "wasm": "AA=="}).catch(showFailure)"#
     assert result == "$expected\n"
@@ -49,7 +50,8 @@ test "binary assets require their signature and use padded standard base64" {
 
 test "invalid paths fail before reading inputs" {
     provide { std.sys.MemFs } {
-        for args in [["src", "/out", "/compiler"], ["/src", "out", "/compiler"], ["/src", "/out", "compiler"]] {
+        for args in [["bloodrush", "src", "/out", "/compiler"], ["bloodrush", "/src", "out", "/compiler"],
+                     ["bloodrush", "/src", "/out", "compiler"]] {
             let .Err(problem) = try pack(args) else { assert false; return }
             assert problem.message.contains("absolute paths")
         }
@@ -76,7 +78,7 @@ test "pack embeds local assets and keeps unescaped notices separate" {
         std.sys.write_text("$here/viewer.css", "font:@@FONT@@")?
         std.sys.Fs.write("$here/../../site/public/inter.woff2", b"wOF2")?
         std.sys.Fs.write("/out/rush.wasm", b"\x00asm\x01\x00\x00\x00")?
-        pack([here, "/out", "/compiler"])?
+        pack(["bloodrush", here, "/out", "/compiler"])?
         let credits = std.sys.Fs.read_text("/out/NOTICES.txt")?
         assert credits.starts_with("Framewake\n\n../../LICENSE\n\n\nInter\n\n")
         assert credits.ends_with("Blood 0.0.25 / UNICODE-LICENSE.txt\n\n<UNICODE-LICENSE.txt>")
@@ -84,5 +86,58 @@ test "pack embeds local assets and keeps unescaped notices separate" {
         assert page.contains("&lt;UNICODE-LICENSE.txt&gt;|font:d09GMg==|../gantryart/viewer.mjs\n")
         assert page.contains("../material3d/shadow.mjs\nbridge.mjs\ncontrols.mjs\nplay.mjs\nstartRush(")
         assert page.contains(r#""frag": "../material3d/tonemap.glsl\n\n../material3d/steel.glsl\n\n../material3d/shadow.glsl\n\n#define RUSH_SCENE\nfrag.glsl\n", "wasm": "AGFzbQEAAAA=""#)
+    }
+}
+
+test "native mode is specific to Skyhook and does not need web assets" {
+    provide { std.sys.MemFs } {
+        for app in ["deckview", "jumpview", "bloodrush"] {
+            let .Err(problem) = try pack([app.clone(), "/here", "/out", "/compiler", "--native"])
+                else { assert false; return }
+            assert problem.message == "unknown viewer option"
+        }
+        assert (try pack(["unknown", "/here", "/out", "/compiler"])) is .Err(_)
+        for dir in ["/a/skyview", "/out", "/compiler"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("/LICENSE", "A")?
+        for name in ["LICENSE", "THIRD-PARTY-NOTICES.md", "UNICODE-LICENSE.txt"] {
+            std.sys.write_text("/compiler/$name", "B")?
+        }
+        std.sys.write_text("/a/skyview/vert.glsl", "vertex")?
+        std.sys.write_text("/a/skyview/frag.glsl", "fragment")?
+        let args = ["skyview", "/a/skyview", "/out", "/compiler", "--native"]
+        std.sys.write_text("/out/sky_assets.h", "keep")?
+        assert (try pack(args)) is .Err(_)
+        assert std.sys.Fs.read_text("/out/sky_assets.h")? == "keep"
+        std.sys.Fs.remove("/out/sky_assets.h")?
+        pack(args)?
+        let header = std.sys.Fs.read_text("/out/sky_assets.h")?
+        assert header == shader_header("sky", "#define SKY_SCENE\nvertex", "#define SKY_SCENE\nfragment")
+        assert !std.sys.Fs.read_text("/out/NOTICES.txt")?.contains("Inter")
+        assert (try std.sys.Fs.read("/out/skyview.html")) is .Err(_)
+    }
+}
+
+test "Deck and Jump share the packed bytes between the native arrays and web bootstrap" {
+    provide { std.sys.MemFs } {
+        for dir in ["/a/gantryart", "/a/view", "/out"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("/a/gantryart/viewer.mjs", "shared")?
+        for file in ["deck", "flight", "readout", "inspect"] {
+            std.sys.write_text("/a/view/$file.mjs", file)?
+        }
+        for file in ["deck", "jump"] { std.sys.Fs.write("/out/$file.wasm", b"\x00asm\x01\x00\x00\x00")? }
+        std.sys.Fs.write("/out/beacon.pack", b"\xff\xff\xff\xff")?
+        std.sys.Fs.write("/out/original.pack", b"\x01\x00\x00\x00")?
+        std.sys.Fs.write("/out/visual.pack", b"\x02\x00\x00\x00")?
+        std.sys.Fs.write("/out/trial.pack", b"\x03\x00\x00\x00")?
+        let header = ""
+        let deck = script("/a/view", "/out", viewer("deckview")?, "v", "f", mut header)?
+        assert deck.starts_with("shared\ndeck\ninspect\nstartViewer(")
+        assert deck.contains(r#"{"beacon": "/////w==", "parcel": "AQAAAA==", "vert": "v""#)
+        assert header == "static const int32_t beacon_words[] = {-1};\nstatic const int32_t parcel_words[] = {1};\n"
+        header = ""
+        let jump = script("/a/view", "/out", viewer("jumpview")?, "v", "f", mut header)?
+        assert jump.starts_with("shared\nflight\nreadout\ninspect\nstartInspector(")
+        assert jump.contains(r#"{"original": "AQAAAA==", "visual": "AgAAAA==", "trial": "AwAAAA==", "vert": "v""#)
+        assert header.ends_with("static const int32_t trial_words[] = {3};\n")
     }
 }

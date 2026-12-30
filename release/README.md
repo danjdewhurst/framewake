@@ -109,7 +109,7 @@ font and notices. Node.js 24 runs its optional replay and control checks.
 | --- | --- |
 | Stable 2D and full download sets | `release/build.py` prepares the source tree, runs the builds and generates examples. Blood writes the Linux archive, download set and checksums. Both sets use `starter/retry.py` for the Firefly comparison. |
 | Project generation | `scaffoldbuild.main` builds the generator in Blood. `scaffold/build.py` is a compatibility launcher. Some templates include Python tests. Firefly uses Python to compare two builds of its rules. |
-| Experimental viewers | Deck, Jump and Skyhook viewers use `experiments/gantryart/pack_viewer.py`. Gantry, Instances and Render3D have separate Python packers. The [Gantry terminal kit](#gantry-terminal-preview) builds without Python. |
+| Experimental viewers | [Deck](../experiments/deckview/README.md), [Jump](../experiments/jumpview/README.md) and [Skyhook](../experiments/skyview/README.md) share the Blood Rush packer in [viewerpack](../experiments/viewerpack/main.blood). Building them and the [Gantry terminal kit](#gantry-terminal-preview) needs no Python. Their independent checks and the Gantry, Instances and Render3D web packers still use Python. |
 | Asset conversion | The full CLI runs `framewake assets glb` in Blood. The standalone converter kit uses Python. The asset preview and bundle host uses Python. Regenerating the Blender fixtures uses Blender’s Python interface. |
 | Physics comparison | The optional Rapier reference build uses Python to check and extract its pinned source archive. |
 | Verification and measurement | The release verifier, browser tests, frame inspection and independent reference checks use Python. These tools stay outside the game loop. |
