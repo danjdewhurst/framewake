@@ -876,18 +876,24 @@ static int benchmark(void) {
 static int initial_width=1280, initial_height=720;
 #ifdef GANTRY_DISPLAY_PROBE
 #include "bench/display_probe.h"
+#include "bench/soak_probe.h"
 #endif
 
 int main(int argc, char **argv) {
     U flags=OPENGL|RESIZABLE|HIGHDPI;
 #ifdef GANTRY_DISPLAY_PROBE
-    if (argc==2 && !strcmp(argv[1],"--display-1080p")) {
+    int soak=0;
+    if (argc==3 && !strcmp(argv[1],"--soak-1080p")) {
+        long n=strtol(argv[2],NULL,10);
+        if (n>0 && n<=28800 && argv[2][strspn(argv[2],"0123456789")]==0) soak=(int)n;
+    }
+    if (soak || (argc==2 && !strcmp(argv[1],"--display-1080p"))) {
         initial_width=1920;
         initial_height=1080;
         displaying=1;
     } else displaying=argc==2 && !strcmp(argv[1],"--display-probe");
     if (!displaying) {
-        fprintf(stderr,"usage: gantry-display --display-probe | --display-1080p\n");
+        fprintf(stderr,"usage: gantry-display --display-probe | --display-1080p | --soak-1080p SECONDS\n");
         return 2;
     }
     if (!display_deadline()) return 1;
@@ -901,7 +907,7 @@ int main(int argc, char **argv) {
     int bench=argc==2 && !strcmp(argv[1],"--bench");
     const char *prefix=NULL, *reject=NULL;
     int interactive=!test && !scene_test && !pair_test && !bench && !displaying;
-    int i=interactive?1:2;
+    int i=displaying?argc:(interactive?1:2);
     if ((test || scene_test || pair_test) && i<argc && strncmp(argv[i],"--",2)) prefix=argv[i++];
     for (;i<argc;i+=2) {
         if (i+1<argc && !strcmp(argv[i],"--open")) open_path=argv[i+1];
@@ -944,7 +950,7 @@ int main(int argc, char **argv) {
         else if (pair_test) ok=pair_probe(prefix,reject);
         else if (bench) ok=benchmark();
 #ifdef GANTRY_DISPLAY_PROBE
-        else if (displaying) ok=display_probe(context);
+        else if (displaying) ok=soak?soak_probe(context,soak):display_probe(context,0);
 #endif
         else if (!open_path || replacement(STARTUP,load(open_path))) ok=run();
     }
@@ -955,7 +961,8 @@ int main(int argc, char **argv) {
     if (glGetError()) ok=0;
 #ifdef GANTRY_DISPLAY_PROBE
     if (displaying && ok) {
-        display_report();
+        if (soak) soak_finish();
+        else display_report();
         if (fflush(stdout) || ferror(stdout)) ok=0;
     }
 #endif

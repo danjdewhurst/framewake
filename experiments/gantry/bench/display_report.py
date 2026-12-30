@@ -86,7 +86,73 @@ def validate(report):
         raise ValueError("implausible elapsed time for 1286 ticks at 60 Hz")
 
 
+def summarize_soak(report):
+    def count(data, key, minimum=0):
+        value = data.get(key)
+        if type(value) is not int or value < minimum:
+            raise ValueError(f"invalid {key}")
+        return value
+
+    def duration(data, key):
+        value = data.get(key)
+        if type(value) not in (int, float) or not math.isfinite(value) or value <= 0:
+            raise ValueError(f"invalid {key}")
+        return value
+
+    if (count(report, "version") != 1 or report.get("host") != "linux" or
+            (count(report, "width"), count(report, "height")) != (1920, 1080) or
+            report.get("finish_each_frame") is not True or report.get("hardware_qualified") is not False or
+            report.get("renderer_class") not in ("software", "unverified")):
+        raise ValueError("expected a synchronized 1080p Linux soak")
+    if (type(report.get("double_buffer")) is not bool or
+            (report.get("swap_interval") is not None and type(report["swap_interval"]) is not int)):
+        raise ValueError("invalid buffering or swap interval")
+    count(report, "samples")
+    for name in ("video_driver", "vendor", "renderer", "context"):
+        if not isinstance(report.get(name), str) or not report[name].strip():
+            raise ValueError(f"missing {name}")
+    seconds = count(report, "requested_seconds", 1)
+    rows = report.get("deliveries")
+    if (seconds > 28800 or not isinstance(rows, list) or not 2 <= len(rows) <= max(2, math.ceil(seconds / 21)) or
+            len(rows) != count(report, "completed_deliveries")):
+        raise ValueError("invalid soak duration or delivery count")
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict):
+            raise ValueError("expected a delivery")
+        n = count(row, "frames", math.ceil(TICKS / 8))
+        if (n > MAX_FRAMES or count(row, "intervals") != n - int(i == 0) or
+                count(row, "verified_ticks") != TICKS or count(row, "gpu_samples") > n or
+                not count(row, "stalls_100ms") <= count(row, "over_budget") <= row["intervals"] or
+                not 21000 <= duration(row, "active_ms") <= 90000 or
+                duration(row, "max_through_finish_ms") > row["active_ms"] + 0.001 or
+                duration(row, "p95_interval_ms") > duration(row, "max_interval_ms")):
+            raise ValueError(f"invalid delivery {i+1}")
+        count(row, "rss_kib", 1)
+    for key in ("frames", "verified_ticks", "over_budget", "stalls_100ms"):
+        if count(report, key) != sum(r[key] for r in rows):
+            raise ValueError(f"inconsistent {key}")
+    active = duration(report, "active_ms")
+    elapsed = count(report, "elapsed_ms")
+    if (active < seconds * 1000 or elapsed + 2 < active or
+            (len(rows) > 2 and active - rows[-1]["active_ms"] > seconds * 1000 + 0.001) or
+            abs(sum(r["active_ms"] for r in rows) - active) > 0.0005 * (len(rows)+1) + 1e-6):
+        raise ValueError("incomplete or inconsistent playback duration")
+    initial = count(report, "initial_rss_kib", 1)
+    peak = count(report, "peak_rss_kib", max(initial, max(r["rss_kib"] for r in rows)))
+    print("Synchronized Linux 1920x1080 soak. No physical display or GPU qualification.")
+    print(report["video_driver"], report["renderer_class"], report["vendor"], report["renderer"], report["context"])
+    print(f"{len(rows)} deliveries, {report['verified_ticks']} verified ticks, {report['frames']} frames")
+    print(f"active {active/1000:.3f} s, elapsed {elapsed/1000:.3f} s")
+    print(f"RSS KiB initial {initial}, after first {rows[0]['rss_kib']}, final {rows[-1]['rss_kib']}, peak {peak}")
+    print(f"intervals over 1000/60 ms {report['over_budget']}, at least 100 ms {report['stalls_100ms']}")
+    print(f"worst delivery p95 interval {max(r['p95_interval_ms'] for r in rows):.3f} ms, "
+          f"longest interval {max(r['max_interval_ms'] for r in rows):.3f} ms, "
+          f"longest frame through finish {max(r['max_through_finish_ms'] for r in rows):.3f} ms")
+
+
 def summarize(report):
+    if isinstance(report, dict) and report.get("kind") == "soak":
+        return summarize_soak(report)
     validate(report)
     frames = report["frames"]
     measured = frames[WARMUP:]

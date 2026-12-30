@@ -194,10 +194,11 @@ if [[ $mode == --check ]]; then
     run node bench/display_playback_test.mjs "$bin"
     run python3 -B bench/display_report_test.py
     if run "$bin/gantry-display" --bench > "$bin/refused" 2>"$bin/usage"; then exit 1; fi
-    grep -Fx 'usage: gantry-display --display-probe | --display-1080p' "$bin/usage"
+    grep -Fx 'usage: gantry-display --display-probe | --display-1080p | --soak-1080p SECONDS' "$bin/usage"
     test ! -s "$bin/refused"
     run "$bin/gantry-display" --display-probe > "$bin/display.json"
     run python3 -B bench/display_report.py "$bin/display.json"
+    run python3 -B bench/soak_test.py "$bin/gantry-display"
     browser bench/display_test.py "$bin"
 
     # Change both revision numbers in a private release build. An old

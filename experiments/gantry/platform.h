@@ -171,7 +171,8 @@ void glGetQueryObjectui64v(U,U,uint64_t *);
 void glDeleteQueries(int,const U *);
 
 #ifdef GANTRY_DISPLAY_PROBE
-enum { VERSION=0x1f02, GL_SAMPLES=0x80a9, QUERY_RESULT_AVAILABLE=0x8867, WINDOW_CLOSE=14 };
+enum { GL_VENDOR=0x1f00, VERSION=0x1f02, GL_SAMPLES=0x80a9, QUERY_RESULT_AVAILABLE=0x8867, WINDOW_CLOSE=14 };
+const char *SDL_GetCurrentVideoDriver(void);
 int SDL_GL_GetSwapInterval(void);
 void *SDL_GL_GetCurrentContext(void);
 void SDL_ClearError(void);

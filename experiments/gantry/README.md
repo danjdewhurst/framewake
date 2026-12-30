@@ -70,6 +70,8 @@ bash experiments/gantry/build.sh --display-test ./display-out
 Open `display-out/display.html` or follow the
 [Linux and browser test guide](bench/DISPLAY.md). The probes verify
 every tick of the same delivery and report missing GPU samples.
+The [Linux soak](bench/DISPLAY.md#repeated-1080p-playback) repeats the
+delivery for up to eight requested hours and tracks memory and stalls.
 They measure the host and graphics API. Measuring when an image reaches
 the panel requires external equipment.
 

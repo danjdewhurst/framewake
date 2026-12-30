@@ -92,7 +92,14 @@ static U available_timer(int slot) {
     return timers[slot];
 }
 
-static int display_probe(void *context) {
+// Pass zero is the original asynchronous display benchmark. The soak
+// numbers complete deliveries starting at one, retaining the first reference.
+static int display_probe(void *context, int soak_pass) {
+    // Query objects are deleted after each delivery. An unresolved owner
+    // must never receive a timer from a later pass through the same buffer.
+    frame_count=next_boundary=0;
+    memset(pending,0,sizeof pending);
+    memset(timers,0,sizeof timers);
     uint8_t demo[TAPE_SIZE], saved[TAPE_SIZE];
     CHECK(glGetString(RENDERER) && glGetString(VERSION));
     glGetIntegerv(DOUBLEBUFFER,&back_buffer);
@@ -102,7 +109,8 @@ static int display_probe(void *context) {
     CHECK(yard_save(yard,0,demo,sizeof demo)==TAPE_SIZE);
     _Static_assert(sizeof delivery == TAPE_SIZE, "incorrect win.gtry size");
     CHECK(!memcmp(demo,delivery,TAPE_SIZE));
-    CHECK(build_reference(delivery) && verify_boundary());
+    if (soak_pass<=1) CHECK(build_reference(delivery));
+    CHECK(verify_boundary());
     int bits=0;
     glGetQueryiv(TIME_ELAPSED,QUERY_COUNTER_BITS,&bits);
     if (bits>=32) glGenQueries(TIMER_COUNT,timers);
@@ -118,6 +126,7 @@ static int display_probe(void *context) {
     while (playing) {
         CHECK(frame_count<MAX_FRAMES);
         DisplayFrame *row=&frames[frame_count];
+        row->measured=0;
         row->start=SDL_GetPerformanceCounter();
         CHECK(row->start>=(frame_count?frames[frame_count-1].swapped:after));
         CHECK(display_ready(context));
@@ -145,6 +154,10 @@ static int display_probe(void *context) {
         SDL_ClearError();
         row->submitted=SDL_GetPerformanceCounter();
         SDL_GL_SwapWindow(window);
+        // Even a reported swap interval of one can leave thousands of
+        // frames queued on a single-buffer software driver. Bound the soak
+        // to one in-flight frame and include the wait in its measurements.
+        if (soak_pass) glFinish();
         row->swapped=SDL_GetPerformanceCounter();
         CHECK(!*SDL_GetError() && !glGetError());
         CHECK(row->submitted>=sampled && row->swapped>=row->submitted);
@@ -170,7 +183,7 @@ static void json_string(const uint8_t *s) {
     putchar('"');
 }
 
-static void display_report(void) {
+static void display_identity(void) {
     printf("{\"version\":1,\"host\":\"linux\",\"renderer\":");
     json_string(glGetString(RENDERER));
     printf(",\"context\":");
@@ -181,6 +194,10 @@ static void display_report(void) {
     int interval=SDL_GL_GetSwapInterval();
     if (*SDL_GetError()) printf("null");
     else printf("%d",interval);
+}
+
+static void display_report(void) {
+    display_identity();
     printf(",\"verified_ticks\":%d,\"cells\":%d,\"status\":%d,\"frames\":[",
            next_boundary-1,v[1],v[2]);
     for (int i=0;i<frame_count;i++) {

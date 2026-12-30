@@ -66,6 +66,33 @@ class DisplayReportTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             display.validate(report | dict(width=1920))
 
+    def test_eight_hour_soak_summary(self):
+        # Synthetic coverage of the reporting limit, with a stall at each
+        # restart. The first frame has no previous start to compare against.
+        row = dict(frames=1287, intervals=1287, verified_ticks=1286, active_ms=21434,
+                   over_budget=3, stalls_100ms=1, p95_interval_ms=16.5, max_interval_ms=101,
+                   max_through_finish_ms=15, gpu_samples=1240, rss_kib=150000)
+        n = 1344
+        rows = [row | dict(intervals=1286)] + [row] * (n-1)
+        report = dict(version=1, kind="soak", host="linux", width=1920, height=1080,
+                      renderer="llvmpipe", vendor="Mesa", context="GL test", video_driver="offscreen",
+                      double_buffer=False, swap_interval=1, samples=0, renderer_class="software",
+                      requested_seconds=28800, finish_each_frame=True, hardware_qualified=False,
+                      completed_deliveries=n, deliveries=rows, initial_rss_kib=90000, peak_rss_kib=160000,
+                      elapsed_ms=n*21600, active_ms=n*21434, frames=n*1287, verified_ticks=n*1286,
+                      over_budget=n*3, stalls_100ms=n)
+        result = self.run_cli(json.dumps(report).encode())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for text in ("1344 deliveries", "offscreen software", "final 150000", "at least 100 ms 1344"):
+            self.assertIn(text, result.stdout)
+        for changes in (dict(requested_seconds=28801), dict(deliveries=rows[:-1]),
+                        dict(hardware_qualified=True), dict(active_ms=28799999),
+                        dict(verified_ticks=1), dict(peak_rss_kib=1),
+                        dict(deliveries=[row] * n), dict(stalls_100ms=n+1),
+                        dict(deliveries=rows[:-1] + [row | dict(p95_interval_ms=float("nan"))])):
+            with self.assertRaises(ValueError):
+                display.summarize(report | changes)
+
     def test_schema(self):
         report = sample()
         for changes in (dict(version=True), dict(version=2), dict(extra=1),
