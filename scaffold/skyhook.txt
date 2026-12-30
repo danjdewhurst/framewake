@@ -4,6 +4,8 @@ scaffold/skyhook.in workspace.blood
 scaffold/skyhook.md README.md
 experiments/skyhook/blood-lint.json blood-lint.json
 controller3d/controller.blood vendor/controller3d/controller.blood
+controller3d/group.blood vendor/controller3d/group.blood
+controller3d/map.blood vendor/controller3d/map.blood
 controller3d/package.blood vendor/controller3d/package.blood
 controller3d/path.blood vendor/controller3d/path.blood
 controller3d/solver.blood vendor/controller3d/solver.blood
