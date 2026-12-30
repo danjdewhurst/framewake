@@ -6,6 +6,12 @@ comes back from another angle. The clock runs for five minutes.
 
 ## Play offline
 
+Download `bloodrush.html` from the [0.1.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.1.0)
+and open it in Chrome. The release includes notices, checksums and a
+ten-second clip of a retry.
+
+### Build from source
+
 Build on Linux with Bash, Blood 0.0.25, Clang, `wasm-ld` and an
 executable cache directory. The Blood packer bundles the shaders, code,
 font and notices offline. Choose a new output directory and run this
