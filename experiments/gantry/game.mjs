@@ -708,11 +708,7 @@ export async function startGantry(data) {
     document.addEventListener("visibilitychange",()=>{ if (document.hidden) pause() })
 
     function draw() {
-        const ratio = Math.min(devicePixelRatio||1, 2, 1920/sky.clientWidth, 1080/sky.clientHeight)
-        const width = Math.max(1,Math.round(sky.clientWidth*ratio))
-        const height = Math.max(1,Math.round(sky.clientHeight*ratio))
-        if (sky.width!==width || sky.height!==height) { sky.width=width; sky.height=height }
-        pose[3] = width/height
+        pose[3] = renderer.resize(Math.min(devicePixelRatio||1,2),1920,1080)
         scene.draw(renderer,course,pose,inspector && $("boxes").checked)
         dirty = false
     }
@@ -721,6 +717,7 @@ export async function startGantry(data) {
     sky.addEventListener("webglcontextlost", event => {
         event.preventDefault()
         lost=true
+        renderer.destroy()
         if (editor.open) editor.close()
         cancel()
         pause()

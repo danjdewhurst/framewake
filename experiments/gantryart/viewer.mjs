@@ -15,16 +15,55 @@ export function linkViewerProgram(gl, program, vertexSource, fragmentSource) {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program))
 }
 
-// A dedicated WebGL2 context. The caller owns sizing, timing and context recovery.
+// Shared across the two steel maps and any live and pending deck textures.
+// These are logical RGBA8 bytes including mipmaps, independent of driver packing.
+const textureLimit = 1024*1024, deckBytes = 32*32*4
+function mipBytes(size) {
+    let bytes = 0
+    for (;size;size=Math.floor(size/2)) bytes += size*size*4
+    return bytes
+}
+
+// A dedicated WebGL2 context. The caller owns timing and context recovery.
 export function createRenderer(canvas, vertexSource, fragmentSource, maps = []) {
     const gl = canvas.getContext("webgl2", { alpha: false, antialias: true })
     if (!gl) throw new Error("WebGL2 unavailable")
     const program = gl.createProgram()
     const vao = gl.createVertexArray()
     const vertices = gl.createBuffer()
-    let texture = null
+    let texture = null, pending = null, disposed = false
+    let materialBytes = 0, peakTextureBytes = 0, pixelLimit = null
+    // Query only on demand. Reading GL state in the render loop can stall.
+    function memory() {
+        const lost = gl.isContextLost()
+        const live = !disposed && !lost
+        const maps = live ? materialBytes : 0
+        const active = live && texture ? deckBytes : 0
+        const staged = live && pending ? deckBytes : 0
+        return {lost, disposed, materialBytes:maps, deckBytes:active, stagedBytes:staged,
+            textureBytes:maps+active+staged, peakTextureBytes, textureLimit, pixelLimit,
+            drawingPixels:live ? gl.drawingBufferWidth*gl.drawingBufferHeight : 0}
+    }
+    function resize(ratio, maxWidth, maxHeight, pixels=maxWidth*maxHeight) {
+        pixelLimit = pixels
+        const w = canvas.clientWidth, h = canvas.clientHeight
+        const scale = Math.min(ratio,maxWidth/w,maxHeight/h,Math.sqrt(pixels/(w*h)))
+        const width = Math.max(1,Math.round(w*scale))
+        // Rounding both axes up can exceed the pixel budget.
+        const height = Math.min(Math.floor(pixels/width), Math.max(1,Math.round(h*scale)))
+        // Shrink before growing to avoid a large intermediate drawing buffer.
+        if (height < canvas.height) canvas.height = height
+        if (canvas.width !== width) canvas.width = width
+        if (canvas.height !== height) canvas.height = height
+        return width/height
+    }
     const materials = []
     function destroy() {
+        if (disposed) return
+        disposed = true
+        if (canvas.framewakeMemory === memory) delete canvas.framewakeMemory
+        if (pending) gl.deleteTexture(pending)
+        pending = null
         gl.useProgram(null)
         gl.bindVertexArray(null)
         gl.deleteBuffer(vertices)
@@ -46,11 +85,23 @@ export function createRenderer(canvas, vertexSource, fragmentSource, maps = []) 
         // Unit zero belongs to the editable deck. The other maps are immutable
         // for the life of this device. Convert sRGB before filtering colour.
         if (maps.length) {
+            if (maps.length >= gl.getParameter(gl.MAX_TEXTURE_IMAGE_UNITS))
+                throw RangeError("Material maps exceed available texture units")
+            const maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE)
+            // Validate the whole set before allocating the first texture.
+            for (const {name,rgba} of maps) {
+                const size = Math.sqrt(rgba?.length / 4)
+                if (!(rgba instanceof Uint8Array) || !Number.isInteger(size) || size < 1 || size > maxSize)
+                    throw Error("Invalid material map "+name)
+                materialBytes += mipBytes(size)
+                if (materialBytes > textureLimit)
+                    throw RangeError("Material textures require "+materialBytes+" bytes, limit "+textureLimit)
+            }
             gl.useProgram(program)
             for (const {name, rgba, srgb} of maps) {
                 const location = gl.getUniformLocation(program,name)
                 const size = Math.sqrt(rgba.length / 4)
-                if (!location || !(rgba instanceof Uint8Array) || !Number.isInteger(size) || size < 1)
+                if (!location)
                     throw Error("Invalid material map "+name)
                 const map = gl.createTexture()
                 if (!map) throw Error("Cannot allocate "+name)
@@ -74,25 +125,36 @@ export function createRenderer(canvas, vertexSource, fragmentSource, maps = []) 
         // Keep the bound texture live until every pane in a comparison
         // has a replacement. The caller must accept or discard the upload.
         function stageTexture(rgba) {
-            if (!sampler || !(rgba instanceof Uint8Array) || rgba.length !== 4096)
+            if (!sampler || !(rgba instanceof Uint8Array) || rgba.length !== deckBytes)
                 throw new Error("Expected a 32 × 32 RGBA deck texture")
+            if (disposed || gl.isContextLost()) throw Error("Deck renderer unavailable")
+            if (pending) throw Error("Deck texture replacement already staged")
+            const required = materialBytes + (texture ? 2 : 1)*deckBytes
+            if (required > textureLimit)
+                throw RangeError("Deck replacement exceeds texture budget of "+textureLimit+" bytes")
             const next = gl.createTexture()
             if (!next) throw new Error("Cannot allocate deck texture")
-            gl.useProgram(program)
-            gl.uniform1i(sampler,0)
-            gl.bindTexture(gl.TEXTURE_2D,next)
-            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
-            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
-            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
-            gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
-            gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,32,32,0,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
-            gl.bindTexture(gl.TEXTURE_2D,texture)
-            if (gl.getError() !== gl.NO_ERROR || gl.isContextLost()) {
+            try {
+                gl.useProgram(program)
+                gl.uniform1i(sampler,0)
+                gl.bindTexture(gl.TEXTURE_2D,next)
+                gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST)
+                gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST)
+                gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE)
+                gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE)
+                gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA8,32,32,0,gl.RGBA,gl.UNSIGNED_BYTE,rgba)
+                if (gl.getError() !== gl.NO_ERROR || gl.isContextLost())
+                    throw new Error("Cannot upload deck texture")
+            } catch (error) {
                 gl.deleteTexture(next)
-                throw new Error("Cannot upload deck texture")
-            }
+                throw error
+            } finally { gl.bindTexture(gl.TEXTURE_2D,texture) }
+            peakTextureBytes = Math.max(peakTextureBytes,required)
+            pending = next
             return accept => {
-                if (!accept) return gl.deleteTexture(next)
+                if (pending !== next) return
+                pending = null
+                if (!accept || gl.isContextLost()) return gl.deleteTexture(next)
                 gl.bindTexture(gl.TEXTURE_2D,next)
                 if (texture) gl.deleteTexture(texture)
                 texture = next
@@ -124,7 +186,9 @@ export function createRenderer(canvas, vertexSource, fragmentSource, maps = []) 
                 gl.uniform1i(backdrop,0)
             }
         }
-        return { program, draw, upload, stageTexture, destroy }
+        peakTextureBytes = materialBytes
+        canvas.framewakeMemory = memory
+        return { program, draw, upload, stageTexture, resize, memory, destroy }
     } catch (error) {
         destroy()
         throw error

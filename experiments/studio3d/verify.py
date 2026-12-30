@@ -202,6 +202,25 @@ def edit(page):
     overview(page)
     initial = save(page, "example")
     parity(page, initial)
+    # Refuse only the second pane after the first staged a replacement.
+    page.evaluate("""() => {
+        const [left,right]=document.querySelectorAll("canvas")
+        const gl=right.getContext("webgl2")
+        window.textureBefore=left.getContext("webgl2").getParameter(gl.TEXTURE_BINDING_2D)
+        gl.createTexture=()=>{
+            delete gl.createTexture
+            window.staged=left.framewakeMemory().textureBytes
+            return null
+        }
+    }""")
+    page.click("#sample")
+    assert "Cannot allocate deck texture" in page.inner_text("#notice")
+    assert page.evaluate("""() => {
+        const left=document.querySelector("canvas"), gl=left.getContext("webgl2")
+        return staged===8192 && left.framewakeMemory().textureBytes===4096 &&
+            gl.getParameter(gl.TEXTURE_BINDING_2D)===textureBefore
+    }""")
+    assert save(page,"rollback").read_bytes() == initial.read_bytes()
     short = root / "short.fws"
     values = list(struct.unpack("<770i",initial.read_bytes()))
     values[2] -= 1
@@ -255,12 +274,20 @@ def edit(page):
     assert "valid converted" in page.inner_text("#notice")
     assert save(page,"still").read_bytes() == project.read_bytes()
     page.evaluate("""()=>{
-        window.loss=document.querySelector('#right canvas').getContext('webgl2').getExtension('WEBGL_lose_context')
+        const canvas=document.querySelector('#right canvas')
+        window.oldMemory=canvas.framewakeMemory
+        window.loss=canvas.getContext('webgl2').getExtension('WEBGL_lose_context')
         loss.loseContext()
     }""")
     page.wait_for_function("run.disabled")
+    assert page.evaluate("oldMemory().lost && oldMemory().textureBytes===0")
     page.evaluate("loss.restoreContext()")
     page.wait_for_function("!run.disabled")
+    assert page.evaluate("""oldMemory().disposed && [...document.querySelectorAll('canvas')].every(c=>{
+        const memory=c.framewakeMemory()
+        return memory.textureBytes===4096 && memory.pixelLimit===3840*2160 &&
+            memory.drawingPixels<=memory.pixelLimit
+    })""")
     assert save(page,"restored").read_bytes() == project.read_bytes()
     page.click("#discard")
     assert page.inner_text("#cursor") == "Tick 350 / 369"
@@ -331,6 +358,8 @@ with sync_playwright() as pw:
             return draw.call(this,mode,start,count)
         }""")
     page.goto((root/"studio3d.html").as_uri())
+    art = Path(__file__).resolve().parent.parent / "gantryart"
+    page.evaluate((art/"viewer_test.js").read_text(), (art/"viewer.mjs").read_text())
     edit(page)
     play(page)
     assert not errors, errors

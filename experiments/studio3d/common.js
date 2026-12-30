@@ -48,11 +48,9 @@ function safely(fn) {
     }
 }
 function drawWorld(pane,run) {
-    const {canvas,renderer}=pane
-    const ratio=Math.min(1.5,devicePixelRatio)
-    const w=Math.max(1,Math.round(canvas.clientWidth*ratio)),h=Math.max(1,Math.round(canvas.clientHeight*ratio))
-    if(canvas.width!==w||canvas.height!==h){ canvas.width=w;canvas.height=h }
-    new Float32Array(api.memory.buffer,lens,8).set(camera(w/h))
+    const {renderer}=pane
+    const aspect=renderer.resize(Math.min(1.5,devicePixelRatio),8192,8192,3840*2160)
+    new Float32Array(api.memory.buffer,lens,8).set(camera(aspect))
     place(run.level)
     const n=api.studio_frame(run.id,data,run.level.length,lens,8,stream,FRAME)
     if(!n) throw Error("Cannot draw the selected boundary.")

@@ -153,3 +153,40 @@ For WebGL2, pass the raw shader strings to
 Call `draw(float32Array, vertexCount)` with the uniforms and vertices together.
 The caller sets the canvas dimensions and owns context recovery. Call
 `destroy()` when done.
+
+## Inspect WebGL memory
+
+In the browser console, run this after Gantry or Studio has drawn a frame.
+Each canvas reports a fresh snapshot. During recovery a canvas can have no
+renderer. A new renderer starts a new peak.
+
+```js
+Array.from(document.querySelectorAll("canvas"), c => c.framewakeMemory?.())
+```
+
+Each dedicated renderer limits sampled RGBA8 and sRGB material and deck
+textures to **1 MiB**. It checks dimensions, texture units and all mip
+levels before uploading the maps. Blood Rush's two 256 × 256 steel maps
+use 699,048 bytes with their mip chains. Gantry uses zero sampled textures.
+Each Studio pane and the exported game can retain a 4,096-byte deck plus
+one pending replacement. Both panes together can reach 16,384 bytes.
+Cancelling a replacement keeps the previous deck bound. Destroying a
+renderer cancels any pending replacement.
+
+`textureBytes` adds `materialBytes`, `deckBytes` and `stagedBytes`.
+`peakTextureBytes` includes successfully staged uploads even after rollback.
+These logical sizes exclude driver padding, uploads in flight, CPU copies,
+vertex buffers, the separate Blood Rush shadow and exposure passes and
+the browser's drawing buffer. WebGL cannot report physical GPU residency.
+
+`drawingPixels` reports the actual buffer area separately. Gantry retains
+its 1,920 × 1,080 limit. Each Studio canvas, including an exported game,
+allows up to 8,294,400 pixels and 8,192 per axis. Larger views scale down
+at the same aspect ratio within pixel rounding. A 4K RGBA8 colour image
+alone needs 33,177,600 bytes. Depth, multisampling and compositor storage
+can cost more. Hosts that size their own buffers report a null `pixelLimit`.
+
+Run `bash experiments/studio3d/build.sh --check` from the repository root
+with the [Studio prerequisites](../studio3d/README.md). The offline Chrome
+checks exercise mip sizes, allocation failure, two-pane rollback, resize,
+context recovery and teardown.
