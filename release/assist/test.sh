@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 # Compare the packaged example with independently compiled game rules.
 set -euo pipefail
+if [[ $# != 0 && ( $# != 1 || $1 != --python-reference ) ]]; then
+    echo "usage: bash release/assist/test.sh [--python-reference]" >&2
+    exit 2
+fi
 unset CDPATH
 cd -P -- "$(dirname -- "$0")/../.."
 root=$PWD
@@ -29,5 +33,9 @@ chmod +x "$work/bin/blood"
     test -z "$(ls -A tmp)"
     test -z "$(ls -A cache)"
 )
-python3 -IB starter/retry.py --save "$work/reference.json" starter/assist.blood.example
+timeout 600 blood run starter/retry.blood -- --save "$work/reference.json" starter/assist.blood.example
 cmp "$work/reference.json" "$work/assist.json"
+if [[ ${1-} == --python-reference ]]; then
+    python3 -IB starter/retry.py --save "$work/python.json" starter/assist.blood.example
+    cmp "$work/python.json" "$work/assist.json"
+fi
