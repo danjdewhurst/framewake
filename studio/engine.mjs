@@ -122,6 +122,24 @@ export async function createEngine(wasm) {
                 throw new Error("Use a project name of 1 to 60 characters.")
             return name
         },
+        clip(file) {
+            const data = file instanceof Uint8Array ? file : pack({clip: file})
+            const n = fw.fw_clip(source, putProject(data), output, OUTPUT)
+            if (n < 0) throw new Error("Invalid clip. Check trim, camera positions and key order.")
+            return result(n)
+        },
+        camera(keys, tick, follow) {
+            if (!keys.length) return follow
+            const i = keys.findIndex(key => key.tick >= tick)
+            if (i === -1) return keys.at(-1).x
+            if (!i) return keys[0].x
+            const a = keys[i-1], b = keys[i]
+            return ok(fw.fw_camera(tick, a.tick, a.x, b.tick, b.x, Number(b.cut)))
+        },
+        clipFrame(index, count) {
+            const n = ok(fw.fw_clip_frame(pixels, PIXELS, index, count, output, OUTPUT))
+            return bytes(output, n).slice()
+        },
         saveProject(state, view, boundary, originalEnd, trialEnd) {
             if (typeof view !== "string" || boundary !== (boundary >>> 0) ||
                 fw.fw_selection(source, put(encode.encode(view)), boundary, originalEnd, trialEnd) < 0)

@@ -1,6 +1,11 @@
 """Offline product test. Run from the repository root after building Studio."""
 
+import hashlib
 import json
+import struct
+import subprocess
+import sys
+import zlib
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -139,6 +144,193 @@ def test_comparison(page, tmp):
     expect(summary).to_have_text("Courier states match")
     expect(events.locator("button span")).to_have_text(["Worlds match"])
     expect(page.locator("#coverage")).to_have_text("Boundaries 0–4")
+
+
+def verify_clip(data):
+    # Independently check chunk integrity, order, timing and raw RGBA data.
+    assert data[:8] == b"\x89PNG\r\n\x1a\n"
+    cursor = 8
+    sequence = 0
+    frames = []
+    while cursor < len(data):
+        size, tag = struct.unpack_from(">I4s", data, cursor)
+        payload = data[cursor+8:cursor+8+size]
+        assert zlib.crc32(tag + payload) == struct.unpack_from(">I", data, cursor+8+size)[0]
+        cursor += 12 + size
+        if tag == b"acTL":
+            assert struct.unpack(">II", payload) == (5, 0)
+        elif tag == b"fcTL":
+            assert struct.unpack(">IIIIIHHBB", payload) == (sequence, 480, 270, 0, 0, 1, 60, 0, 0)
+            sequence += 1
+        elif tag in (b"IDAT", b"fdAT"):
+            if tag == b"fdAT":
+                assert struct.unpack_from(">I", payload)[0] == sequence
+                sequence += 1
+                payload = payload[4:]
+            raw = zlib.decompress(payload)
+            stride = 480 * 4 + 1
+            assert len(raw) == 270 * stride and not any(raw[::stride])
+            rgba = b"".join(raw[i+1:i+stride] for i in range(0, len(raw), stride))
+            frames.append(hashlib.sha256(rgba).hexdigest())
+    assert tag == b"IEND" and len(frames) == 5 and sequence == 9
+    return frames
+
+
+def test_clip(page, tmp):
+    def click(name):
+        page.locator("#" + name).click()
+
+    initial = fetch(page, "save", tmp / "before.json")
+    png = fetch(page, "picture", tmp / "before.png")
+    click("exportMenu")
+    click("clip")
+    click("clipIn")
+    click("keyAdd")
+    number(page, "#clipTick", 42)
+    click("clipOut")
+    page.locator("#cameraX").fill("88")
+    click("keyAdd")
+    hashes = []
+    for i, camera in enumerate([8, 21, 48, 76, 88]):
+        number(page, "#clipTick", 38 + i)
+        expect(page.locator("#cameraX")).to_have_value(str(camera))
+        hashes.append(page.locator("#clipView").evaluate("""async canvas => {
+            const rgba = canvas.getContext("2d").getImageData(0, 0, 480, 270).data
+            const hash = await crypto.subtle.digest("SHA-256", rgba)
+            return Array.from(new Uint8Array(hash), x => x.toString(16).padStart(2, "0")).join("")
+        }"""))
+    click("clipPlay")
+    expect(page.locator("#clipPlay")).to_have_text("Play clip")
+    expect(page.locator("#clipTick")).to_have_value("42")
+    with page.expect_download(timeout=15000) as download:
+        click("clipExport")
+    file = tmp / "clip.apng"
+    download.value.save_as(file)
+    assert verify_clip(file.read_bytes()) == hashes
+    click("clipApply")
+    expect(page.locator("#tick")).to_have_value("38")
+    expect(page.locator("#unsaved")).to_be_visible()
+    assert fetch(page, "picture", tmp / "after.png") == png
+    project = json.loads(fetch(page, "save", tmp / "clip.json"))
+    assert project.pop("clip") == {"first": 38, "last": 42, "keys": [
+        {"tick": 38, "x": 8, "cut": False}, {"tick": 42, "x": 88, "cut": False},
+    ]}
+    assert project == json.loads(initial)
+    click("undo")
+    assert fetch(page, "save", tmp / "undo.json") == initial
+    click("redo")
+    click("exportMenu")
+    click("clip")
+    expect(page.locator("#clipOut")).to_have_text("Set out · 42")
+    page.locator("#clipKeys").select_option("42")
+    page.locator("#keyMode").select_option("cut")
+    click("keyAdd")
+    click("clipPrev")
+    expect(page.locator("#cameraX")).to_have_value("8")
+    click("clipFollow")
+    number(page, "#clipTick", 341)
+    click("clipOut")
+    click("clipExport")
+    click("clipExport")
+    expect(page.locator("#clipStatus")).to_have_text("Export cancelled.")
+    page.keyboard.press("Escape")
+    assert fetch(page, "save", tmp / "closed.json") == (tmp / "clip.json").read_bytes()
+
+
+def test_clip_touch(page):
+    def tap(name):
+        page.locator("#" + name).tap()
+
+    tap("exportMenu")
+    tap("clip")
+    dialog = page.locator("#clipDialog")
+    assert dialog.evaluate("d => d.scrollWidth <= d.clientWidth")
+    tap("keyAdd")
+    tap("clipApply")
+    expect(dialog).not_to_be_visible()
+    expect(page.locator("#unsaved")).to_be_visible()
+    tap("undo")
+    expect(page.locator("#unsaved")).not_to_be_visible()
+
+
+def test_review(page, tmp):
+    def report():
+        page.locator("#exportMenu").click()
+        page.locator("#review").click()
+        expect(page.locator("#reviewDialog")).to_be_visible()
+        return page.locator("#reviewSummary")
+
+    page.get_by_role("button", name="Jump pressed Tick 29").click()
+    page.locator("#original").click()
+    summary = report()
+    expect(summary).to_contain_text("No ground or grace · No jump")
+    expect(summary).to_contain_text("2 ticks of grace · Jumped on press")
+    expect(summary).to_contain_text("Grace at boundary 28")
+    expect(summary).to_contain_text("Position Y at boundary 30")
+    note = 'Expected a jump.\n"Right + Jump" 🐦'
+    page.locator("#reviewNote").fill(note)
+    # Keep synthetic data off the system clipboard.
+    page.evaluate("""Object.defineProperty(navigator, 'clipboard', {
+        value: {writeText: async text => { window.copied = text }}
+    })""")
+    page.locator("#copyReview").click()
+    expect(page.locator("#reviewStatus")).to_contain_text("Summary copied")
+    copied = page.evaluate("window.copied")
+    assert summary.text_content() in copied and "wake review review.json" in copied
+    assert json.loads(copied.split("User note: ")[1]) == note
+    page.evaluate("() => { navigator.clipboard.writeText = async () => { throw Error() } }")
+    page.locator("#copyReview").click()
+    expect(page.locator("#reviewStatus")).to_contain_text("Clipboard unavailable")
+    with page.expect_download() as download:
+        page.locator("#downloadReview").click()
+    assert download.value.suggested_filename == "review.json"
+    path = tmp / "review.json"
+    download.value.save_as(path)
+    data = json.loads(path.read_bytes())
+    assert data.pop("review") == {"note": note, "summary": summary.text_content()}
+    page.keyboard.press("Escape")
+    assert data == json.loads(fetch(page, "save", tmp / "plain.json"))
+    page.locator("#trial").click()
+    number(page, "#rule-grace", 0)
+    expect(report()).to_contain_text("Courier matches through boundary 39")
+    expect(page.locator("#reviewNote")).to_have_value("")
+    page.keyboard.press("Escape")
+    expect(page.locator("#unsaved")).to_be_visible()
+    page.locator("#undo").click()
+    page.keyboard.press("End")
+    expect(report()).to_contain_text("No sample. Run ended at boundary 39.")
+    expect(summary).to_contain_text("No next tick.")
+    page.keyboard.press("Escape")
+    with page.expect_file_chooser() as chooser:
+        page.locator("#open").click()
+    chooser.value.set_files(path)
+    expect(page.locator("#tick")).to_have_value("29")
+    expect(page.locator("#original")).to_have_attribute("aria-pressed", "true")
+    assert data == json.loads(fetch(page, "save", tmp / "reopened.json"))
+
+
+def review_round_trip(page, tmp, live, wake):
+    source = tmp / "review.json"
+    saved = source.read_bytes()
+    trial = tmp / "retry.json"
+    session = subprocess.run(
+        [live, "--studio", source], check=True, capture_output=True, text=True, timeout=10,
+        input=f"inspect\nbranch\ngrace 3\nstep 1\ncompare\nsave {trial}\ndiscard\nquit\n",
+    )
+    replies = [json.loads(line) for line in session.stdout.splitlines()]
+    assert len(replies) == 8 and all(reply["ok"] for reply in replies)
+    assert replies[0]["state"] == replies[6]["state"] and source.read_bytes() == saved
+    report = json.loads(subprocess.check_output(
+        [wake, "review", trial, "--frames", tmp / "frames"], timeout=10,
+    ))
+    assert report["visual"]["changed_pixels"] == 355
+    assert report["samples"] == replies[4]["comparison"]["samples"]
+    with page.expect_file_chooser() as chooser:
+        page.locator("#open").click()
+    chooser.value.set_files(trial)
+    expect(page.locator("#tick")).to_have_value("30")
+    expect(page.locator("#trial")).to_have_attribute("aria-pressed", "true")
+    expect(page.locator("#rule-grace")).to_have_value("3")
 
 
 def test_explanation(page):
@@ -577,6 +769,12 @@ def main():
         page = open_studio(1440, 900)
         test_audio(page)
         page.reload()
+        test_clip(page, Path(tmp))
+        page.reload()
+        test_review(page, Path(tmp))
+        if sys.argv[1:]:
+            review_round_trip(page, Path(tmp), *sys.argv[1:])
+        page.reload()
         test_comparison(page, Path(tmp))
         page.reload()
         test_explanation(page)
@@ -593,6 +791,8 @@ def main():
         page.context.close()
         for w, h in [(320, 568), (390, 844), (768, 1024), (568, 320), (844, 390), (1280, 720)]:
             page = open_studio(w, h, True)
+            test_clip_touch(page)
+            page.reload()
             if w == 320:
                 test_late_arrival(page, Path(tmp))
                 page.reload()

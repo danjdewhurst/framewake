@@ -39,7 +39,14 @@ export function createRushRenderer(canvas, assets, arena, shadowSize=512) {
     }
 }
 
+// Compile one variant per player, including after context recovery.
+// Lighting is a display preference and never enters the command stream.
+function coatedLighting(assets) {
+    return {...assets,frag:"#define RUSH_COATED\n"+assets.frag}
+}
+
 export async function startRush(assets) {
+    if (new URLSearchParams(location.search).get("lighting")==="coated") assets = coatedLighting(assets)
     const canvas = el("arena")
     const game = await loadArena(assets.wasm)
     const s = game.info

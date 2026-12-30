@@ -200,5 +200,33 @@ function checkFinish(arena, canvas, assets, gl) {
             throw Error("The polished floor lost the sunset highlight")
         }
     }
+    if (assets.frag.includes("#define RUSH_COATED")) {
+        // The foreground weapon would otherwise mask the floor and keep
+        // changing after the drone's death. Compare world passes alone.
+        function world(source) {
+            const view = createRushRenderer(canvas,source,arena)
+            return read({...view, draw(buffer,count,gun) {
+                if (!gun) view.draw(buffer,count,false)
+            }})
+        }
+        const plain = {...assets,frag:assets.frag.replace("#define RUSH_COATED","")}
+        for (const t of [43,44]) {
+            if (!arena.scrub(t)) throw Error("Cannot seek lighting probe")
+            const a = world(plain), b = world(assets)
+            let red = 0, blue = 0
+            for (let y=0; y<height; y++) for (let x=0; x<width; x++) {
+                const i = 4*(y*width+x)
+                if (t===44 && [0,1,2].some(c=>Math.abs(b[i+c]-a[i+c])>1))
+                    throw Error("Drone lighting remained after a kill")
+                // The front mask fills the central 10% of the image at 43.
+                if (Math.abs(x-width/2)<width/20 && Math.abs(y-height/2)<height/20 && b[i]-a[i]>30) red++
+                if (y<height/5 && b[i+2]-a[i+2]>10) blue++
+            }
+            if (t===43) {
+                if (red<100 || blue<100) throw Error("Missing lens or jet illumination "+red+"/"+blue)
+                report.coated = {red,blue}
+            }
+        }
+    }
     return report
 }

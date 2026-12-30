@@ -1,0 +1,30 @@
+namespace draw
+
+/// Paint a sprite sheet in frame order. Each call gets a transparent local
+/// view, a frame index and an independent stream. Return false to reject
+/// the atlas. At most 2^24 pixels, the same limit as encode_png.
+pub fn Sheet.generate(s: Sheet, seed: u64,
+                      paint: (u64, mut framewake.Random, View, mut [u32]) -> bool) -> Option<Vec<u32>> {
+    if s.frame(0) is .None { return .None }
+    let area = s.width.to_u64() * s.height.to_u64()
+    if area > PNG_MAX_PIXELS { return .None }
+    let stride = s.width.to_u64()
+    let width = s.frame_width.to_u64()
+    let height = s.frame_height.to_u64()
+    let view = View { width: s.frame_width, height: s.frame_height }
+    let atlas = Vec.filled<u32>(area, 0)
+    let cell = Vec.filled<u32>(width * height, 0)
+    let seeds = framewake.Random.new(seed)
+    for frame in 0u64..area / cell.len() {
+        let source = s.frame(frame)?
+        // Drawing extra detail on one frame must not alter any later frame.
+        let stream = framewake.Random.new(seeds.next())
+        std.slice.fill(mut cell, 0)
+        if !paint(frame, mut stream, view, mut cell) { return .None }
+        for y in 0u64..height {
+            let dest = (source.y.to_u64() + y) * stride + source.x.to_u64()
+            for x in 0u64..width { atlas[dest+x] = cell[y*width+x] }
+        }
+    }
+    .Some(move atlas)
+}

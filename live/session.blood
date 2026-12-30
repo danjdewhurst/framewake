@@ -1,0 +1,139 @@
+namespace live
+
+enum Recording { Motion(framewake.MovementRecording), Crossing(Take) }
+
+/// A paused recording session. The recorded future survives every trial.
+/// An unedited branch shares the original until an edit has replayed successfully.
+pub struct Session {
+    priv original: Recording
+    priv trial: Option<Recording> = .None
+    priv selected: u64 = 0
+    priv restore: Option<u64> = .None
+}
+
+pub fn Session.open(move saved: framewake.MovementRecording) -> Session {
+    Session { original: .Motion(move saved) }
+}
+
+pub fn Session.boundary(s: Session) -> u64 { s.selected }
+pub fn Session.branched(s: Session) -> bool { s.restore is .Some(_) }
+
+fn Session.active(s: Session) -> view Recording {
+    if s.trial is .Some(t) { return t }
+    s.original
+}
+
+pub fn Session.branch(mut s: Session) -> bool {
+    if s.branched() { return false }
+    s.restore = .Some(s.selected)
+    true
+}
+
+pub fn Session.discard(mut s: Session) -> bool {
+    let .Some(boundary) = s.restore else { return false }
+    s.trial = .None
+    s.selected = boundary
+    s.restore = .None
+    true
+}
+
+pub fn Session.rewind(mut s: Session, ticks: u64) -> bool {
+    if ticks == 0 || ticks > s.selected { return false }
+    s.selected -= ticks
+    true
+}
+
+/// Resume with the controller contacts at the selected boundary. Commit
+/// only after the production recorder reproduces every requested pose.
+pub fn Session.step(mut s: Session, ticks: u64) -> bool {
+    let r = s.active()
+    if ticks == 0 || ticks > r.end() - s.selected { return false }
+    let end = s.selected + ticks
+    match r {
+        .Motion(run) => {
+            let .Some(player) = run.branch(s.selected, end) else { return false }
+            for i in s.selected..end {
+                if player.step(run.run().inputs()[i]) != .Some(run.run().poses()[i + 1]) { return false }
+            }
+        }
+        .Crossing(take) => if !take.verify(s.selected, end) { return false }
+    }
+    s.selected = end
+    true
+}
+
+fn Recording.end(r: Recording) -> u64 {
+    match r { .Motion(m) => m.run().inputs().len, .Crossing(t) => t.run.ticks() }
+}
+
+fn Session.inspect(s: Session) -> str {
+    match s.active() {
+        .Motion(m) => flight.terrain.inspect(m, s.selected)
+        .Crossing(t) => wake.observe(t.doc, t.run, s.selected)
+    }
+}
+
+fn Session.load(s: Session, path: str) -> Option<Recording> needs { std.sys.Fs, std.sys.Stdio } {
+    match s.original {
+        .Motion(_) => .Some(.Motion(flight.terrain.load_run(path)?))
+        .Crossing(_) => .Some(.Crossing(Take.load(path)?))
+    }
+}
+
+/// Only publish an edit once replay has reached the requested boundary.
+fn Session.replace(mut s: Session, move candidate: Recording, at: u64) -> bool {
+    if !s.branched() || at > candidate.end() { return false }
+    s.trial = .Some(move candidate)
+    s.selected = at
+    true
+}
+
+pub fn Session.grace(mut s: Session, ticks: u32) -> bool {
+    if !s.branched() { return false }
+    let candidate: Recording = match s.active() {
+        .Motion(m) => {
+            let rules = m.rules()
+            rules.grace = ticks
+            let .Some(run) = m.retry(rules) else { return false }
+            .Motion(move run)
+        }
+        .Crossing(t) => {
+            let doc = t.doc.clone()
+            doc.rules.grace = ticks
+            let .Some(take) = Take.play(move doc) else { return false }
+            .Crossing(move take)
+        }
+    }
+    s.replace(move candidate, s.selected)
+}
+
+pub fn Session.input(mut s: Session, buttons: framewake.Buttons) -> bool {
+    if !s.branched() { return false }
+    let candidate: Recording = match s.active() {
+        .Motion(m) => {
+            let .Some(run) = m.edit_input(.Set { tick: s.selected, buttons }) else { return false }
+            .Motion(move run)
+        }
+        .Crossing(t) => {
+            let doc = t.doc.clone()
+            if s.selected == doc.inputs.len() { doc.inputs.push(buttons) }
+            else { doc.inputs[s.selected] = buttons }
+            let .Some(take) = Take.play(move doc) else { return false }
+            .Crossing(move take)
+        }
+    }
+    s.replace(move candidate, s.selected+1)
+}
+
+pub fn Session.compare(s: Session) -> Option<str> {
+    match s.original {
+        .Motion(m) => {
+            let .Motion(t) = s.active() else { return .None }
+            .Some(flight.terrain.explain(m, t))
+        }
+        .Crossing(a) => {
+            let .Crossing(b) = s.active() else { return .None }
+            wake.compare_recordings(a.doc, a.run, b.doc, b.run)
+        }
+    }
+}

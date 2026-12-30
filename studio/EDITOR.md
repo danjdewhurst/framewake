@@ -81,13 +81,73 @@ In **Inputs**, select a tick and toggle Left, Right or Jump. Opposite directions
 | Action | Result |
 | --- | --- |
 | Open | Read a project or use one Crossing recording for both sides. |
-| Save | Download a project with both recordings, the active side, project name and selected boundary. Undo history is excluded. |
+| Save | Download a project with both recordings, the active side, project name, selected boundary and any applied clip. Undo history is excluded. |
 | Export → Playable game | Download a standalone HTML game with the selected scene and recording. Anyone with the file can read its inputs. |
 | Export → Recording | Download the selected [Crossing JSON](../docs/recordings.md), including unused inputs. |
 | Export → Current frame | Save the game view as a 480 × 270 PNG without the ghost, guides or controls. |
+| Export → Edit clip | Trim a replay, set camera keys and download a silent animated PNG. |
 | Export → World timeline | Save resolved movement in [FWTL](../docs/recordings.md#framewake-timeline-version-1). The archive lacks raw buttons and scenery. It cannot reopen the project. |
+| Export → Problem report | Download both recordings at the selected boundary with a note and a comparison summary. |
 
 Save starts a browser download. Check that the file arrived before closing. Keep older downloads to recover work after a reload. Open a saved project with **Open** inside Studio.
+
+### Direct a replay
+
+Choose **Trial** in the harbour demo. Open **Export → Edit clip**.
+The clip starts with the courier's usual follow camera. Use the slider,
+step buttons or boundary field to select a shot.
+
+1. Enter boundary 10. Choose **Set in**. Set camera X to 0 and choose **Add key**.
+2. Enter 58. Set X to 50 and add another key. **Smooth pan** eases into this key.
+3. At 121 add a key at X 260. At 159 choose **Set out** and add a key at X 355.
+4. Choose **Play clip** from the end to preview all 150 frames.
+5. Choose **Export APNG** to download the animation. Choose **Apply to project** to keep the edit. Then save the project.
+
+X is the left edge of the camera in world pixels. One key holds a fixed
+shot. A **Cut** holds the previous shot until the selected key. Select a
+diamond by boundary in **Go to key** to update or remove it. Use **Reset
+to follow** to remove all keys. Add or update the key before seeking
+elsewhere. The clip can hold 128 keys.
+
+The track and trim apply to both runs. Opening a shorter take limits the
+trim to its last playable boundary. Keys outside that take are retained.
+Close or press Escape to discard the draft. An applied edit is one undo
+step. Neither action moves the game's selection. The track does not change
+inputs, poses, the normal follow camera or a playable game export.
+
+The animation loops at 480 × 270 with one image per boundary, including
+both endpoints. Each frame requests 1/60 second. Viewers may play it more
+slowly. Preview speed and display refresh do not affect the exported frames.
+Choose up to 600 frames per download. Export stops if the compressed data
+would exceed 64 MiB. **Cancel** stops rendering and keeps the draft open.
+
+#### Optional MP4 with game audio
+
+To add sound to the example above, install FFmpeg with H.264 and AAC
+encoding and [build wake](#use-a-project-from-the-command-line). Use an
+empty directory for the outputs. Name the downloaded project
+`harbour.fw.json` and the animation `harbour.apng`. Run these commands
+with `wake` on the path. They use only local data.
+
+```sh
+wake extract harbour.fw.json trial > harbour.json
+wake audio harbour.json > harbour.wav
+ffmpeg -nostdin -n -ignore_loop 1 -i harbour.apng -i harbour.wav \
+  -vf 'setpts=N/(60*TB)' -r 60 \
+  -af 'atrim=start_sample=8000:end_sample=128000,asetpts=PTS-STARTPTS' \
+  -c:v libx264 -pix_fmt yuv420p -threads 2 -c:a aac harbour.mp4
+```
+
+For another trim, use the same recording and side as the exported frames.
+At 48 kHz each tick lasts 800 sample frames. Multiply the first boundary
+by 800 for the start. Add one to the last boundary before multiplying by
+800 for the exclusive end.
+
+### Report a missed jump
+
+Choose **Jump pressed** in the harbour demo. Select **Export → Problem report** and describe the expected jump. **Download** saves `review.json` with both complete recordings, including unused inputs, rules and scenery. **Copy for agent** copies the summary, note and reproduction commands. Attach the downloaded file when sharing the text. If the clipboard is unavailable, the file alone contains the evidence. Check the project name, recordings and note before sharing.
+
+Open the file in Studio to replay the selection, or run `wake review review.json` with the [command-line tool](#use-a-project-from-the-command-line). Studio recomputes the comparison. The optional `review` object contains `note` and `summary` for readers. Reopening and saving the project discards that object. Keep the downloaded report if you need the note. Reporting leaves the undo history and unsaved changes intact.
 
 On a phone, scroll to the tools below the game. The game stays visible above the controls in portrait. Help is in the project menu on small screens.
 

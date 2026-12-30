@@ -56,7 +56,7 @@ priv fn required_exports(game: str) -> str fails { Problem } {
     let names = "__wasm_call_ctors blood_alloc"
     match game {
         "studio" => {
-            names.push(" fw_actor fw_archive fw_clock fw_compare fw_compare_all fw_consume fw_demo fw_edit fw_ended")
+            names.push(" fw_actor fw_archive fw_camera fw_clip fw_clip_frame fw_clock fw_compare fw_compare_all fw_consume fw_demo fw_edit fw_ended")
             names.push(" fw_explain fw_finish fw_frame fw_history fw_name fw_normalize fw_png fw_prepare")
             names.push(" fw_prepare_project fw_press fw_project fw_selection fw_simulate fw_sound fw_step")
         }

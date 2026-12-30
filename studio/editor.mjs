@@ -235,6 +235,7 @@ async function startStudio() {
                 if (item.size > (asTrial ? BYTES : PROJECT_BYTES)) throw new Error("File exceeds the size limit.")
                 const data = new Uint8Array(await item.arrayBuffer())
                 if (player.live) throw new Error("Finish the take before opening a file.")
+                if (el("clipDialog").open) throw new Error("Close the clip before opening a file.")
                 if (asTrial) {
                     const doc = engine.open(data)
                     project.keep(doc)
@@ -279,6 +280,36 @@ async function startStudio() {
     on("timelineFile", () => download(engine.archive(player.run.doc), "application/octet-stream", stem() + "-" + side + ".fwtl"))
     on("picture", picture)
     on("capture", picture)
+    setupClip(editor, engine, stem, clip => apply(() => project.setClip(clip), player.tick, side))
+    on("review", () => {
+        try {
+            // Keep both actions on the same selection even if a pending file finishes loading.
+            const snapshot = JSON.parse(new TextDecoder().decode(project.save(side, player.tick)))
+            const summary = inspector.review()
+            const note = el("reviewNote"), status = el("reviewStatus")
+            el("reviewSummary").textContent = summary
+            note.value = status.textContent = ""
+            note.oninput = () => { status.textContent = "" }
+            el("downloadReview").onclick = () => {
+                const review = {note: note.value, summary}
+                download(JSON.stringify({...snapshot, review}), "application/json", "review.json")
+                status.textContent = "Report download started."
+            }
+            el("copyReview").onclick = async () => {
+                const text = ["Framewake Studio · Crossing", summary,
+                    "Open review.json in Studio or run wake review review.json.",
+                    "To export frames, use a new output path with wake review review.json --frames NEW_DIR",
+                    "User note: " + JSON.stringify(note.value)].join("\n")
+                try {
+                    await navigator.clipboard.writeText(text)
+                    status.textContent = "Summary copied. Attach review.json to reproduce the run."
+                } catch {
+                    status.textContent = "Clipboard unavailable. Download the report to share the summary and both runs."
+                }
+            }
+            el("reviewDialog").showModal()
+        } catch (error) { failure(error) }
+    })
     function help() { player.pause(); el("instructions").showModal() }
     on("help", help)
     on("mobileHelp", help)

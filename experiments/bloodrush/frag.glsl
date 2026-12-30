@@ -79,6 +79,27 @@ vec3 foundryLight(Finish m, vec3 ray, float visibility) {
     return fill + specular + visibility * directLight(m,-ray,sun,vec3(3.4,1.45,0.48));
 }
 
+#ifdef RUSH_COATED
+// Same horizontal basis as live_drone and Writer.rotate. At coincident
+// XZ the pilot can look down on the craft, so a zero vector is valid.
+vec2 droneFacing() {
+    vec2 toEye = uData[0].xz - uData[1].xz;
+    return dot(toEye,toEye) < 1e-12 ? vec2(-1,0) : normalize(toEye);
+}
+
+// Small downward lamps. Fold the source cosine and the receiving
+// floor cosine into inverse-square attenuation. A broad reflected lobe
+// approximates the finite width of a jet on the rough brushed finish.
+float jetLight(vec3 delta, vec3 reflected) {
+    float d2 = dot(delta,delta);
+    float projected = delta.y*delta.y/(d2*d2);
+    float glint = max(0.0,dot(delta,reflected))*inversesqrt(d2);
+    glint *= glint;
+    glint *= glint;
+    return projected * (1.0-smoothstep(5.0,16.0,d2)) * (0.14+glint*glint);
+}
+#endif
+
 vec3 yard(vec2 p, vec3 ray) {
     vec2 edge = vec2(15.0,13.0) - abs(p);
     float wall = min(edge.x,edge.y);
@@ -107,7 +128,19 @@ vec3 yard(vec2 p, vec3 ray) {
     c *= (1.0-0.70*joint) * (0.35+0.65*smoothstep(0.0,2.4,wall));
     vec2 offset = (p - uData[1].xz) * vec2(1.18,0.86);
     float shadow = 1.0 - smoothstep(0.07,1.32,dot(offset,offset));
-    return steelColour(c * (1.0 - 0.80*uData[1].w*shadow));
+    c *= 1.0 - 0.80*uData[1].w*shadow;
+#ifdef RUSH_COATED
+    vec2 delta = uData[1].xz-p;
+    if (uData[1].w>0.0 && dot(delta,delta)<21.0) {
+        vec2 forward = droneFacing();
+        vec3 hub = vec3(delta.x,uData[1].y,delta.y) - vec3(0.051*forward.x,0.172,0.051*forward.y);
+        vec3 wing = vec3(-forward.y,0.0,forward.x)*0.508;
+        vec3 r = reflect(ray,floorMat.normal);
+        float flux = jetLight(hub+wing,r) + jetLight(hub-wing,r);
+        c += vec3(0.004,0.56,0.89) * flux * (1.0-0.70*joint) * (1.0-0.77*paint);
+    }
+#endif
+    return steelColour(c);
 }
 
 vec3 plate(vec3 p, vec3 ray) {
@@ -139,6 +172,42 @@ vec3 plate(vec3 p, vec3 ray) {
     return steelColour(c);
 }
 
+#ifdef RUSH_COATED
+// Coated armour keeps a dielectric highlight over the painted base.
+// A broad skylight and the warm horizon reflect in the chamfers. The
+// first-person weapon is lit in its own camera space.
+vec3 armour(vec3 paint, vec3 p, vec3 ray, bool gun) {
+    Finish finish = Finish(axis,linearRGB(paint),0.39,0.10);
+    vec3 light = gun ? normalize(vec3(-0.42,0.81,-0.45)) : sun;
+    vec3 r = reflect(ray,axis);
+    float sky = smoothstep(-0.1,0.6,r.y);
+    vec3 environment = mix(vec3(0.023,0.045,0.072),vec3(0.58,0.91,1.33),sky);
+    environment += vec3(1.35,0.33,0.035)*(1.0-smoothstep(0.0,0.09,abs(r.y-0.32)));
+    vec3 f = fresnel(vec3(0.04),dot(axis,-ray));
+    vec3 c = mix(finish.base*vec3(0.65,0.76,0.91)*(1.0+0.52*axis.y),environment,f);
+    c += directLight(finish,-ray,light,vec3(4.6,2.4,1.08));
+    // Below the roof line the yard occludes most of the reflected sky.
+    c *= 0.64+0.36*smoothstep(-0.29,0.42,r.y);
+    if (!gun) {
+        vec2 facing = droneFacing();
+        vec3 offset = p-uData[1].xyz;
+        vec3 local = vec3(dot(offset.xz,facing),offset.y,dot(offset.xz,vec2(-facing.y,facing.x)));
+        // Finite lens and jet radii bound the falloff on adjacent panels.
+        vec3 eye = local-vec3(0.376,0.052,0.0);
+        vec3 jet = vec3(local.xy,abs(local.z))-vec3(-0.051,-0.122,0.508);
+        float eyeD = dot(eye,eye);
+        // A machined groove surrounds the lens on the dark mask.
+        float groove = length(eye.yz);
+        float ring = ink(abs(groove-0.110)-0.004);
+        c *= 1.0-0.57*ring*smoothstep(0.29,0.36,local.x);
+        c += (1.0-smoothstep(0.02,0.12,eyeD))*vec3(0.009,0.00014,0.000025)/(0.002+eyeD);
+        float jetD = dot(jet,jet);
+        c += (1.0-smoothstep(0.01,0.06,jetD))*vec3(0.00005,0.0048,0.0064)/(0.003+jetD);
+    }
+    return steelColour(c);
+}
+#endif
+
 vec3 metal(vec3 p, vec3 ray, bool gun) {
     if (surface == 5 && !gun) return plate(p,ray);
     vec3 paint = tint;
@@ -154,6 +223,12 @@ vec3 metal(vec3 p, vec3 ray, bool gun) {
         paint *= 1.0 + 0.21 * ink(d - 0.031) - 0.66 * ink(d - 0.017);
     }
 
+#ifdef RUSH_COATED
+    // The live drone is the only solid within this radius above the
+    // floor. Explosions use their own materials after it disappears.
+    vec3 offset = p-uData[1].xyz;
+    if (gun || (uData[1].w>0.0 && dot(offset,offset)<0.90)) return armour(paint,p,ray,gun);
+#endif
     vec3 key = gun ? normalize(vec3(-0.42,0.81,-0.45)) : sun;
     float lit = max(0.0,dot(axis,key));
     float up = max(axis.y,0.0);

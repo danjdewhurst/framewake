@@ -1,0 +1,27 @@
+namespace live
+
+// Finish validation and serialization before creating the destination.
+// A partial write can leave only the new file. The branch stays open.
+priv fn save(s: Session, path: str) -> str needs { std.sys.Fs } {
+    if !s.branched() { return "no_trial" }
+    match s.active() {
+        .Motion(run) => write_new(path, run.serialize())
+        .Crossing(t) => {
+            let .Crossing(a) = s.original else { return "invalid_pair" }
+            let project = crossing.Project {
+                name: "Crossing trial", original: a.doc.clone(), trial: t.doc.clone()
+                selected_trial: true, boundary: s.boundary()
+            }
+            let .Some(text) = project.encode() else { return "invalid_pair" }
+            write_new(path, text)
+        }
+    }
+}
+
+priv fn write_new(path: str, data: [u8]) -> str needs { std.sys.Fs } {
+    let .Ok(file) = try std.sys.Fs.open(path, .CreateNew) else { return "cannot_create" }
+    let written = try std.sys.Fs.write_all(file, data)
+    let closed = try std.sys.Fs.close(move file)
+    if written is .Err(_) || closed is .Err(_) { return "incomplete_save" }
+    ""
+}

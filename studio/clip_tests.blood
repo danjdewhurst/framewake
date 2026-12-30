@@ -1,0 +1,37 @@
+namespace studio
+
+test "smooth pans, reverse pans and cuts land at exact key boundaries" {
+    assert camera(5, 10, 20, 20, 120, 0) == 20
+    assert camera(15, 10, 20, 20, 120, 0) == 70
+    assert camera(15, 10, 120, 20, 20, 0) == 70
+    assert camera(19, 10, 20, 20, 120, 1) == 20
+    assert camera(20, 10, 20, 20, 120, 1) == 120
+    assert camera(18_000, 0, 16_384, 36_000, 0, 0) == 8192
+    assert camera(1, 1, 2, 1, 2, 0) == -1
+    assert camera(1, 0, 2, 1, 16_385, 0) == -1
+}
+
+test "clip metadata rejects unplayable trims, duplicate keys and invalid coordinates" {
+    let out = Vec.filled<u8>(1024, 0)
+    assert clip(r#"{"clip":{"first":0,"last":0,"keys":[]}}"#, mut out) > 0
+    for text in [
+        r#"{"clip":{"first":2,"last":1,"keys":[]}}"#,
+        r#"{"clip":{"first":0,"last":36001,"keys":[]}}"#,
+        r#"{"clip":{"first":0,"last":0,"keys":[{"tick":0,"x":16385,"cut":false}]}}"#,
+        r#"{"clip":{"first":0,"last":1,"keys":[{"tick":1,"x":1,"cut":true},{"tick":1,"x":2,"cut":true}]}}"#
+    ] { assert clip(text, mut out) == -1 }
+}
+
+test "a one-frame clip has a readable fallback image and rejects out-of-range requests" {
+    let pixels = Vec.filled<u32>(480*270, 0xff102030)
+    let data = Vec.filled<u8>(1_200_000, 0)
+    assert clip_frame(pixels, 0, 0, mut data) == -1
+    assert clip_frame(pixels, 0, 601, mut data) == -1
+    assert clip_frame(pixels, 2, 2, mut data) == -1
+    assert clip_frame(pixels, 0, 1, mut data[..10]) == -1
+    assert data[0] == 0
+    let n = clip_frame(pixels, 0, 1, mut data)
+    assert n > 0
+    let .Some(image) = draw.decode_png(data[..n.to_u64()], 480*270) else { assert false; return }
+    assert image.width == 480 && image.height == 270 && image.pixels == pixels
+}

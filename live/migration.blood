@@ -1,0 +1,178 @@
+namespace live
+
+// Migration replays the same source with a new executable. Ordinary FWMR
+// imports must still verify the entire file, including the future.
+@derive(std.Json)
+priv enum Source {
+    Crossing { scene: str }
+    Motion {
+        terrain: Vec<u8>, x: i32, y: i32, width: i32, height: i32
+        speed: i32, gravity: i32, jump_speed: i32, grace: u32, buffer: u32
+        masks: Vec<u8>
+    }
+}
+
+@derive(Copy, Eq, std.Json)
+priv struct State {
+    x: i32, y: i32, vx: i32, vy: i32, grace: u32, pending: u32
+    grounded: bool, ceiling: bool, wall: bool, jumped: bool, outcome: u8
+}
+
+priv fn state(p: framewake.Vec2, c: framewake.Controller, outcome: u8) -> State {
+    let m = c.motion
+    State {
+        x: p.x, y: p.y, vx: m.velocity.x, vy: m.velocity.y
+        grace: c.grace, pending: c.pending, grounded: m.grounded
+        ceiling: m.ceiling, wall: m.wall, jumped: c.jumped, outcome
+    }
+}
+
+priv fn sample(r: Recording, at: u64) -> State {
+    match r {
+        .Crossing(t) => {
+            let s = t.run.history()[at]
+            state(s.position, s.controller, match s.outcome { .Playing => 0, .Fell => 1, .Arrived => 2 })
+        }
+        .Motion(m) => {
+            let s = m.run().poses()[at]
+            state(s.at, s.control, 0)
+        }
+    }
+}
+
+@derive(std.Json)
+priv struct Track { source: Source, history: Vec<State> }
+
+priv fn track(r: Recording) -> Option<Track> {
+    let source: Source = match r {
+        .Crossing(t) => .Crossing { scene: t.doc.encode()? }
+        .Motion(m) => {
+            let start = m.run().poses()[0].at
+            let rules = m.rules()
+            let masks: Vec<u8> = Vec.with_capacity(r.end())
+            for b in m.run().inputs() { masks.push(b.mask()) }
+            .Motion {
+                terrain: m.map().serialize(), x: start.x, y: start.y, width: m.size().x, height: m.size().y
+                speed: rules.speed, gravity: rules.gravity, jump_speed: rules.jump_speed
+                grace: rules.grace, buffer: rules.buffer, masks: move masks
+            }
+        }
+    }
+    let history: Vec<State> = Vec.with_capacity(r.end()+1)
+    for at in 0u64..=r.end() { history.push(sample(r, at)) }
+    .Some(Track { source: move source, history: move history })
+}
+
+priv fn reconstruct(source: Source) -> Option<Recording> {
+    match source {
+        .Crossing { scene } => {
+            let doc = crossing.Document.decode(scene)?
+            .Some(.Crossing(Take.play(move doc)?))
+        }
+        .Motion { terrain, x, y, width, height, speed, gravity, jump_speed, grace, buffer, masks } => {
+            if masks.len() > 36_000 { return .None }
+            let map = framewake.TileMap.deserialize(terrain)?
+            let inputs: Vec<framewake.Buttons> = Vec.with_capacity(masks.len())
+            for mask in masks { inputs.push(framewake.Buttons.from_mask(mask.to_u64())?) }
+            let rules = framewake.Movement { speed, gravity, jump_speed, grace, buffer }
+            let m = framewake.MovementRecording.record(map, framewake.Vec2 { x, y },
+                framewake.Vec2 { x: width, y: height }, rules, inputs)?
+            .Some(.Motion(move m))
+        }
+    }
+}
+
+@derive(std.Json)
+priv struct Checkpoint {
+    version: u32
+    selected: u64
+    restore: Option<u64>
+    original: Track
+    trial: Option<Track>
+}
+
+fn checkpoint(s: Session, path: str) -> str needs { std.sys.Fs } {
+    let .Some(original) = track(s.original) else { return "invalid_original" }
+    let trial: Option<Track> = .None
+    if s.trial is .Some(t) {
+        let .Some(saved) = track(t) else { return "invalid_trial" }
+        trial = .Some(move saved)
+    }
+    let saved = Checkpoint {
+        version: 1, selected: s.selected, restore: s.restore
+        original: move original, trial: move trial
+    }
+    write_new(path, std.json.encode(saved))
+}
+
+@derive(Copy, std.Json)
+priv struct Change {
+    checked_through: u64
+    first_difference: Option<u64>
+    previous_end: u64
+    current_end: u64
+}
+
+// The old build owns all played samples up to the cursor. Only the
+// remaining input suffix may produce different results in a new build.
+priv fn migrate(saved: Track, cursor: u64) -> Option<(Recording, Change)> {
+    if saved.history.len() > 36_001 || cursor >= saved.history.len() { return .None }
+    let run = reconstruct(saved.source)?
+    if cursor > run.end() { return .None }
+    // Motion always consumes its entire input. Crossing may stop early
+    // only at a terminal outcome. Do not mistake a truncated history for
+    // a valid, shorter observation.
+    match run {
+        .Motion(m) => if saved.history.len() != m.run().inputs().len+1 { return .None }
+        .Crossing(t) => {
+            let last = saved.history.len()-1
+            if last > t.doc.inputs.len() || (last < t.doc.inputs.len() && saved.history[last].outcome == 0) {
+                return .None
+            }
+        }
+    }
+    let prev = saved.history.len()-1
+    let through = std.num.min(prev, run.end())
+    let first: Option<u64> = .None
+    for i in 0u64..=through {
+        if sample(run, i) != saved.history[i] {
+            if i <= cursor { return .None }
+            if first is .None { first = .Some(i) }
+        }
+    }
+    let report = Change {
+        checked_through: through, first_difference: first, previous_end: prev, current_end: run.end()
+    }
+    .Some((move run, report))
+}
+
+@derive(std.Json)
+struct Migration {
+    pub version: u32
+    pub selected: u64
+    restore: Option<u64>
+    original: Change
+    trial: Option<Change>
+}
+
+fn resume(path: str) -> Option<(Session, Migration)> needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read_regular_bounded(path, 24_000_000) ?? return .None
+    let text = bytes.into_str() ?? return .None
+    let p = std.json.decode<Checkpoint>(text) ?? return .None
+    if p.version != 1 { return .None }
+    let before = p.restore ?? p.selected
+    let cursor = if p.trial is .None { std.num.max(before, p.selected) } else { before }
+    let (original, change) = migrate(p.original, cursor)?
+    let report = Migration {
+        version: 1, selected: p.selected, restore: p.restore, original: change, trial: .None
+    }
+    let s = Session { original: move original, selected: p.selected, restore: p.restore }
+    if p.trial is .Some(t) {
+        if p.restore is .None { return .None }
+        let (trial, diff) = migrate(t, p.selected)?
+        if (s.original is .Motion(_)) != (trial is .Motion(_)) { return .None }
+        s.trial = .Some(move trial)
+        report.trial = .Some(diff)
+    }
+    .Some((move s, report))
+}

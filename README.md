@@ -30,6 +30,8 @@ Set **Jump grace** to `0` in **Trial**. Press Enter and both players fall. Choos
 
 To try a different input under the same rules, open [Motion](https://framewake.ddewhurst.com/play/motion/). Choose **Example**. [Stop moving for one tick](docs/movement.md#change-the-approach) before the jump. See why the player can now launch from the edge.
 
+From a [local Studio build](studio/README.md#build), choose **Export → Problem report** to [reproduce both runs offline](docs/authoring.md#review-a-studio-problem-report). Use [live control](live/README.md) to step through a recording or [try a new game build](rebuild/README.md) without losing the paused process.
+
 For a 3D jump, [open Studio 3D offline](experiments/studio3d/README.md).
 Compare two runs of Relay, replace a deck and export a playable level.
 See [3D compatibility and release checks](experiments/qualification.md)

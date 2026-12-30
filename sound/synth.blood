@@ -1,0 +1,57 @@
+namespace sound
+
+/// One 48 kHz mono effect. Interpolate pitch in whole hertz. Fade in and
+/// out over the specified sample intervals. Peak is a positive PCM magnitude.
+/// Noise mixes in 0..256 parts of white noise, with 256 replacing the tone.
+@derive(Copy)
+pub struct Tone {
+    pub samples: u32
+    pub start_hz: u16
+    pub end_hz: u16
+    pub attack: u32
+    pub release: u32
+    pub peak: u16 = 8192
+    pub noise: u16 = 0
+}
+
+// A parabolic half-cycle gives a soft attack without a platform math library.
+// Intermediates stay within 144,000,000 * 32,767 before division.
+priv fn oscillator(phase: i64) -> i64 {
+    let x = phase % 24_000
+    let value = x * (24_000-x) * 32_767 / 144_000_000
+    if phase < 24_000 { value } else { -value }
+}
+
+/// Build a clip once before playback. A seed affects only the noise layer.
+/// Require 3..48000 samples, 1..23999 Hz and two non-overlapping ramps
+/// of at least one interval each. Both endpoints are silent.
+pub fn Tone.synthesize(t: Tone, seed: u32) -> Option<Vec<i16>> {
+    if t.samples < 3 || t.samples > 48_000 || t.attack == 0 || t.release == 0 ||
+       t.attack >= t.samples || t.release >= t.samples - t.attack ||
+       t.start_hz == 0 || t.end_hz == 0 || t.start_hz >= 24_000 || t.end_hz >= 24_000 ||
+       t.peak == 0 || t.peak > 32_767 || t.noise > 256 { return .None }
+
+    let clip = Vec.with_capacity<i16>(t.samples.to_u64())
+    let attack = t.attack.to_i64()
+    let release = t.release.to_i64()
+    let last = t.samples.to_i64() - 1
+    let phase = 0i64
+    let noise = t.noise.to_i64()
+    let state = seed.to_u64()
+    for i in 0i64..=last {
+        let wave = oscillator(phase)
+        if noise > 0 {
+            // The low 32 bits are the next state. Use only the high 16
+            // bits for the noise sample. Widen before multiply and add.
+            state = (state * 1_664_525 + 1_013_904_223) & 0xffffffff
+            let white = (state >> 16).to_i64() - 32_768
+            wave = (wave * (256-noise) + white * noise) / 256
+        }
+        let level = t.peak.to_i64()
+        if i < attack { level = level * i / attack }
+        if last-i < release { level = level * (last-i) / release }
+        clip.push((wave * level / 32_768).to_i16())
+        phase = (phase + (t.start_hz.to_i64() * (last-i) + t.end_hz.to_i64() * i) / last) % 48_000
+    }
+    .Some(move clip)
+}

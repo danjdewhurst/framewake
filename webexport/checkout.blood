@@ -30,7 +30,7 @@ priv fn studio(work: str, paths: [str])
     let crossing_page = prepare(work, "crossing", html, paths[std.num.min(1u64, paths.len)..])?
     if paths.len == 0 {
         let editor = shell("studio", ("editor", "editor"), credits)?
-        let code = scripts("studio", ["engine", "effects", "runtime", "project", "tracks", "movement", "inspector", "scene", "inputs", "editor"])?
+        let code = scripts("studio", ["engine", "effects", "runtime", "project", "tracks", "movement", "inspector", "scene", "inputs", "clip", "editor"])?
         let page = fill(fill(editor, "ENGINE", wasm)?, "TEMPLATE", std.enc.base64_str(template, .Standard))?
         publish(prepare(work, "framewake", fill(page, "SCRIPT", code)?, [])?)?
     }

@@ -86,13 +86,17 @@ def measurements(run, measure, *, legacy=False):
     return stats
 
 
-def capture(player, width, measure, check_light, swiftshader=False):
+def capture(player, width, measure, check_light, swiftshader=False, coated=False):
     from playwright.sync_api import Error, sync_playwright
 
     raw = player.read_bytes()
     library, assets = unpack(raw.decode())
     timer = (HERE.parent/"gantry/bench/display_timer.mjs").read_text()
     test = (HERE/"frames.mjs").read_text()
+    if coated:
+        if "#ifdef RUSH_COATED" not in assets["frag"]:
+            raise ValueError("Rebuild the player with coated lighting")
+        test += "\nwindow.coatedLighting = coatedLighting"
     if check_light:
         test += "\n" + (HERE/"shadow_test.mjs").read_text()
     height = width * 9 // 16
@@ -107,7 +111,10 @@ def capture(player, width, measure, check_light, swiftshader=False):
         page.set_content(f'<canvas width="{width}" height="{height}"></canvas>')
         page.add_script_tag(type="module", content="\n".join([library, timer, test]))
         page.wait_for_function("typeof window.captureFrames === 'function'", timeout=5000)
+        if coated:
+            assets["frag"] = page.evaluate("frag => window.coatedLighting({frag}).frag", assets["frag"])
         result = page.evaluate("args => window.captureFrames(...args)", [assets, measure])
+        result["lighting"] = "coated" if coated else "standard"
         if check_light:
             result["receivers"] = page.evaluate("a => window.checkSearchlight(a)", assets)
         device = result["device"]
@@ -147,6 +154,7 @@ def main():
     parser.add_argument("player", type=Path)
     parser.add_argument("output", type=Path)
     parser.add_argument("--width", type=int, default=640, choices=[640, 1280])
+    parser.add_argument("--coated", action="store_true", help="use coated armour and jet lights")
     parser.add_argument("--measure", action="store_true", help="measure all 108 draws in order")
     parser.add_argument("--swiftshader", action="store_true", help="request Chrome's software renderer")
     parser.add_argument("--baseline", action="store_true", help="expect the original unmapped player")
@@ -155,7 +163,7 @@ def main():
     args = parser.parse_args()
     if args.output.exists() or args.output.is_symlink():
         parser.error("Choose a new output directory")
-    run = capture(args.player, args.width, args.measure, args.check_light, args.swiftshader)
+    run = capture(args.player, args.width, args.measure, args.check_light, args.swiftshader, args.coated)
     run["timing_ms"] = measurements(run, args.measure)
     if (run["materials"] is None) != args.baseline:
         raise ValueError("Expected the unmapped player only with --baseline")

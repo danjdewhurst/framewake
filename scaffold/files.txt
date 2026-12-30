@@ -5,6 +5,7 @@ desktop/sdl.blood vendor/desktop/sdl.blood
 desktop/session.blood vendor/desktop/session.blood
 desktop/track.blood vendor/desktop/track.blood
 desktop/video.blood vendor/desktop/video.blood
+draw/generate.blood vendor/draw/generate.blood
 draw/label.blood vendor/draw/label.blood
 draw/package.blood vendor/draw/package.blood
 draw/png.blood vendor/draw/png.blood
@@ -43,6 +44,7 @@ sound/cues.blood vendor/sound/cues.blood
 sound/foley.blood vendor/sound/foley.blood
 sound/lib.blood vendor/sound/lib.blood
 sound/package.blood vendor/sound/package.blood
+sound/synth.blood vendor/sound/synth.blood
 sound/wav.blood vendor/sound/wav.blood
 starter/.gitignore .gitignore
 starter/README.md README.md

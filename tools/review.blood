@@ -1,0 +1,154 @@
+namespace wake
+
+@derive(std.Json)
+priv struct RuleEdit { rule: str, original: i32, trial: i32 }
+
+@derive(std.Json)
+priv struct Authored {
+    rules: Vec<RuleEdit>
+    course_changed: bool
+    first_input_tick: Option<u64>
+}
+
+priv fn authored(a: crossing.Document, b: crossing.Document) -> Authored {
+    let left = a.rules
+    let right = b.rules
+    let changes: Vec<RuleEdit> = Vec.with_capacity(5)
+    for edit in [
+        RuleEdit { rule: "speed", original: left.speed, trial: right.speed },
+        RuleEdit { rule: "gravity", original: left.gravity, trial: right.gravity },
+        RuleEdit { rule: "jump_speed", original: left.jump_speed, trial: right.jump_speed },
+        RuleEdit { rule: "grace", original: left.grace.to_i32(), trial: right.grace.to_i32() },
+        RuleEdit { rule: "buffer", original: left.buffer.to_i32(), trial: right.buffer.to_i32() }
+    ] {
+        if edit.original != edit.trial { changes.push(edit.clone()) }
+    }
+    let x = a.course
+    let y = b.course
+    let course_changed = x.spawn != y.spawn || x.size != y.size || x.beacon != y.beacon ||
+                         x.fall_y != y.fall_y || x.solids != y.solids
+    // Include unused inputs. A trial may reach a suffix that a fall hid.
+    let end = std.num.min(a.inputs.len(), b.inputs.len())
+    let tick = 0u64
+    while tick < end && a.inputs[tick] == b.inputs[tick] { tick += 1 }
+    let first_input_tick: Option<u64> = if tick < end || a.inputs.len() != b.inputs.len() {
+        .Some(tick)
+    } else { .None }
+    Authored { rules: move changes, course_changed, first_input_tick }
+}
+
+@derive(std.Json)
+priv struct Decision {
+    tick: u64
+    support: str
+    jump: str
+    next_x: i32
+    next_y: i32
+}
+
+@derive(std.Json)
+priv struct ReviewedRun {
+    through: u64
+    outcome: str
+    selected: Option<Observation>
+    decision: Option<Decision>
+}
+
+priv fn reviewed(doc: crossing.Document, run: crossing.Run, at: u64) -> ReviewedRun fails { Problem } {
+    let decision: Option<Decision> = .None
+    if at < run.ticks() {
+        let after = run.history()[at+1]
+        let .Some(step) = doc.course.explain_step(run.history()[at], doc.rules, after.buttons)
+            else { fail Problem { message: "cannot explain tick $at" } }
+        if step.after != after { fail Problem { message: "trace differs from replay at tick $at" } }
+        decision = .Some(Decision {
+            tick: at
+            support: match step.trace.support { .Ground => "ground", .Grace => "grace", .Unsupported => "unsupported" }
+            jump: match step.trace.jump { .None => "none", .Press => "press", .Buffer => "buffer" }
+            next_x: after.position.x, next_y: after.position.y
+        })
+    }
+    let selected: Option<Observation> = if at <= run.ticks() {
+        .Some(observation(doc, run, at))
+    } else { .None }
+    ReviewedRun { through: run.ticks(), outcome: "${run.current().outcome}", selected: move selected, decision: move decision }
+}
+
+@derive(Copy, std.Json)
+priv struct Visual { camera_x: i32, changed_pixels: u64 }
+
+@derive(std.Json)
+priv struct Review {
+    version: u32
+    view: str
+    boundary: u64
+    authored: Authored
+    samples: crossing.SampleComparison
+    world: crossing.Comparison
+    original: ReviewedRun
+    trial: ReviewedRun
+    visual: Option<Visual>
+}
+
+/// Compare two recordings already played by a headless session.
+pub fn compare_recordings(a: crossing.Document, left: crossing.Run,
+                          b: crossing.Document, right: crossing.Run) -> Option<str> {
+    let samples = left.compare_all(right)?
+    .Some("{\"authored\":${std.json.encode(authored(a, b))},\"samples\":${std.json.encode(samples)},\"jumps\":${left.compare_jumps(right).report()}}")
+}
+
+priv fn review(path: str, frames: Option<str>) -> str needs { std.sys.Fs } fails { Problem } {
+    let .Some(p) = crossing.Project.decode(read_text(path, 526_336)?)
+        else { fail Problem { message: "invalid Studio project in $path" } }
+    let .Some(pair) = p.original.play_pair(p.trial)
+        else { fail Problem { message: "cannot replay project" } }
+    let .Some(samples) = pair.first.compare_all(pair.second)
+        else { fail Problem { message: "sample comparison unavailable" } }
+    let original = reviewed(p.original, pair.first, p.boundary)?
+    let trial = reviewed(p.trial, pair.second, p.boundary)?
+    let visual: Option<Visual> = .None
+    if frames is .Some(dir) {
+        if p.boundary > samples.common_through {
+            fail Problem { message: "both runs must reach the selected boundary to export frames" }
+        }
+        visual = .Some(review_frames(dir, p, pair.first.history()[p.boundary], pair.second.history()[p.boundary])?)
+    }
+    std.json.encode(Review {
+        version: 1, view: if p.selected_trial { "trial" } else { "original" }, boundary: p.boundary
+        authored: authored(p.original, p.trial), samples: move samples
+        original: move original, trial: move trial
+        world: move pair.world, visual
+    })
+}
+
+priv fn review_frames(dir: str, p: crossing.Project, a: crossing.Sample, b: crossing.Sample)
+    -> Visual needs { std.sys.Fs } fails { Problem } {
+    let camera = if p.selected_trial { p.trial.course.camera(b.position) }
+                 else { p.original.course.camera(a.position) }
+    let left = Vec.filled<u32>(480*270, 0)
+    let right = Vec.filled<u32>(480*270, 0)
+    if !p.original.course.paint_at(a, p.boundary, camera, mut left) ||
+       !p.trial.course.paint_at(b, p.boundary, camera, mut right) {
+        fail Problem { message: "cannot render comparison" }
+    }
+    let mask = Vec.filled<u32>(480*270, 0)
+    let changed = 0u64
+    for i in 0u64..mask.len() {
+        if left[i] != right[i] { mask[i] = 0xffffff; changed += 1 }
+    }
+    if (try std.sys.Fs.create_dir_mode(dir, 0o700)) is .Err(_) {
+        fail Problem { message: "cannot create $dir (choose a new directory)" }
+    }
+    save_frame(dir, "original", left)?
+    save_frame(dir, "trial", right)?
+    save_frame(dir, "difference", mask)?
+    Visual { camera_x: camera, changed_pixels: changed }
+}
+
+priv fn save_frame(dir: str, name: str, pixels: [u32]) needs { std.sys.Fs } fails { Problem } {
+    let .Some(png) = draw.encode_png(480, 270, pixels)
+        else { fail Problem { message: "cannot encode $name" } }
+    if (try std.sys.Fs.write("$dir/$name.png", png)) is .Err(_) {
+        fail Problem { message: "incomplete frame export in $dir" }
+    }
+}

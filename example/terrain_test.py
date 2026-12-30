@@ -21,6 +21,12 @@ def exercise(binary, root):
     def compare(a, b):
         return json.loads(run("--compare", a, b))
 
+    def explain(a, b):
+        report = json.loads(run("--explain", a, b))
+        assert report["poses"] == compare(a, b)
+        assert report["jumps"] == json.loads(run("--compare-jumps", a, b))
+        return report
+
     assert run() == (
         "Boundary 12 | original lost support | trial grounded\n"
         "Tick 12 | same jump press | only the trial jumped\n"
@@ -32,6 +38,7 @@ def exercise(binary, root):
     assert "--jump-options FILE TICK" in usage
     assert "--jump FILE TICK" in usage and "--retime FILE FROM TO OUT" in usage
     assert "--compare A B" in usage and "--compare-jumps A B" in usage
+    assert "--explain A B" in usage
     original = root / "original.fwmr"
     trial = root / "trial.fwmr"
     buffered = root / "buffered.fwmr"
@@ -99,6 +106,38 @@ def exercise(binary, root):
         "first_difference": {"tick": 12, "a": "none", "b": "press"},
         "last_difference": 12, "different_ticks": 1,
     }
+    effects = explain(original, trial)
+    assert effects["authored"] == {
+        "rules": [{"rule": "grace", "original": 0, "trial": 1}],
+        "terrain_changed": False, "spawn_changed": False, "size_changed": False,
+        "ticks_a": 20, "ticks_b": 20, "first_input": None, "changed_inputs": 0,
+    }
+    assert effects["first_position_boundary"] == 13
+    assert effects["first_landing"] == {"boundary": 19, "a": False, "b": True}
+    assert effects["rejoined_from"] is None
+
+    # Truncation masks the jump, motion and landing, but not the grace change.
+    partial = root / "through-12.fwmr"
+    run("--truncate", trial, 12, partial)
+    effects = explain(original, partial)
+    assert effects["authored"]["ticks_b"] == 12
+    assert effects["poses"]["unmatched_a"] == 8
+    assert effects["poses"]["differences"]["first"] == 12
+    assert effects["jumps"]["first_difference"] is None
+    assert effects["first_position_boundary"] is effects["first_landing"] is effects["rejoined_from"] is None
+
+    # An expired press changes no pose. One extra buffer tick changes only the controller.
+    no_press = root / "no-press.fwmr"
+    run("--set", original, 12, 2, no_press)
+    effects = explain(original, no_press)
+    assert effects["authored"]["first_input"] == {"tick": 12, "a": 6, "b": 2}
+    assert effects["authored"]["changed_inputs"] == 1 and not effects["authored"]["rules"]
+    assert effects["poses"]["differences"] is effects["rejoined_from"] is None
+    brief = root / "brief.fwmr"
+    run("--retry", original, "buffer", 1, brief)
+    effects = explain(original, brief)
+    assert effects["poses"]["differences"] == {"first": 13, "last": 13, "field": "pending", "count": 1}
+    assert effects["rejoined_from"] == 14 and effects["first_position_boundary"] is None
 
     restored = root / "restored.fwmr"
     run("--retry", trial, "grace", 0, restored)
@@ -107,6 +146,9 @@ def exercise(binary, root):
     assert report["common_through"] == 20 and report["differences"] is None
 
     run("--retry", original, "buffer", 4294967295, buffered)
+    assert explain(original, buffered)["authored"]["rules"] == [
+        {"rule": "buffer", "original": 0, "trial": 4294967295},
+    ]
     waiting = inspect(buffered, 13)
     assert waiting["rules"]["buffer"] == waiting["pending"] == 4294967295
     assert waiting["jumped"] is False
@@ -128,6 +170,22 @@ def exercise(binary, root):
     spawn = bytearray(data[:poses - ticks] + data[poses:poses + 25])
     struct.pack_into("<I", spawn, 12, 0)
     empty.write_bytes(spawn)
+    assert explain(empty, original)["poses"]["common_through"] == 0
+    # A decorative tile edit changes the map even if no pose differs.
+    altered = bytearray(spawn)
+    struct.pack_into("<H", altered, 52 + 36, 1)
+    painted = root / "painted.fwmr"
+    painted.write_bytes(altered)
+    effects = explain(empty, painted)
+    assert effects["authored"]["terrain_changed"] and effects["poses"]["differences"] is None
+    # Change both the recorded spawn and its reference pose on the same floor.
+    struct.pack_into("<iii", altered, 16, 10, 10, 5)
+    struct.pack_into("<i", altered, 52 + map_size, 10)
+    shifted = root / "shifted.fwmr"
+    shifted.write_bytes(altered)
+    effects = explain(painted, shifted)
+    assert effects["authored"]["spawn_changed"] and effects["authored"]["size_changed"]
+    assert effects["first_position_boundary"] == 0 and effects["first_landing"] is None
     assert json.loads(run("--compare-jumps", original, empty)) == {
         "compared_ticks": 0, "unmatched_a": 20, "unmatched_b": 0,
         "first_difference": None, "last_difference": None, "different_ticks": 0,
@@ -184,6 +242,9 @@ def exercise(binary, root):
     assert "boundary 12" in run("--jump-options", bad, 12, reject=True)
     assert "boundary 12" in run("--jump", bad, 12, reject=True)
     run("--compare", original, bad, reject=True)
+    run("--explain", original, bad, reject=True)
+    run("--explain", bad, trial, reject=True)
+    run("--explain", original, reject=True)
     run("--compare-jumps", original, bad, reject=True)
     run("--compare-jumps", bad, trial, reject=True)
     run("--compare-jumps", original, reject=True)

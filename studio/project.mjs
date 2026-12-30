@@ -65,6 +65,12 @@ export function createProject(engine) {
     function normalize(doc) {
         return lockedDocument(engine.open(engine.save(doc)))
     }
+    function lockedClip(data) {
+        const clip = engine.clip(data)
+        for (const key of clip.keys) Object.freeze(key)
+        Object.freeze(clip.keys)
+        return Object.freeze(clip)
+    }
     function open(bytes, name = "Imported crossing") {
         if (bytes.length > PROJECT_BYTES) throw new Error("The project exceeds the file size limit.")
         let file
@@ -77,7 +83,8 @@ export function createProject(engine) {
             const {project: checked, ...runs} = engine.prepareProject(bytes)
             change({
                 name: engine.projectName(checked.name), original: lockedDocument(checked.original),
-                trial: lockedDocument(checked.trial)
+                trial: lockedDocument(checked.trial),
+                clip: Object.hasOwn(file, "clip") ? lockedClip(bytes) : undefined
             }, runs)
             markSaved()
             return {view: checked.view, boundary: checked.boundary}
@@ -90,6 +97,8 @@ export function createProject(engine) {
     demo()
     return {
         get name() { return state.name },
+        get clip() { return state.clip },
+        setClip: clip => change({...state, clip: lockedClip(clip)}),
         get original() { return original },
         get trial() { return trial },
         get report() { return comparison.world },

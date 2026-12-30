@@ -1,0 +1,79 @@
+namespace flight.terrain
+
+@derive(std.Json)
+priv struct RuleChange { rule: str, original: i64, trial: i64 }
+
+@derive(Copy, std.Json)
+priv struct InputChange { tick: u64, a: u8, b: u8 }
+
+@derive(std.Json)
+priv struct Authored {
+    rules: Vec<RuleChange>
+    terrain_changed: bool
+    spawn_changed: bool
+    size_changed: bool
+    ticks_a: u64
+    ticks_b: u64
+    first_input: Option<InputChange> = .None
+    changed_inputs: u64 = 0
+}
+
+priv fn authored(a: framewake.MovementRecording, b: framewake.MovementRecording) -> Authored {
+    let left = a.run().inputs()
+    let right = b.run().inputs()
+    let report = Authored {
+        rules: [], terrain_changed: a.map().serialize() != b.map().serialize()
+        spawn_changed: a.run().poses()[0].at != b.run().poses()[0].at
+        size_changed: a.size() != b.size()
+        ticks_a: left.len, ticks_b: right.len
+    }
+    let x = a.rules()
+    let y = b.rules()
+    for edit in [
+        RuleChange { rule: "speed", original: x.speed.to_i64(), trial: y.speed.to_i64() },
+        RuleChange { rule: "gravity", original: x.gravity.to_i64(), trial: y.gravity.to_i64() },
+        RuleChange { rule: "jump_speed", original: x.jump_speed.to_i64(), trial: y.jump_speed.to_i64() },
+        RuleChange { rule: "grace", original: x.grace.to_i64(), trial: y.grace.to_i64() },
+        RuleChange { rule: "buffer", original: x.buffer.to_i64(), trial: y.buffer.to_i64() }
+    ] {
+        if edit.original != edit.trial { report.rules.push(edit.clone()) }
+    }
+    for tick in 0u64..std.num.min(left.len, right.len) {
+        if left[tick] == right[tick] { continue }
+        if report.changed_inputs == 0 {
+            report.first_input = .Some(InputChange { tick, a: left[tick].mask(), b: right[tick].mask() })
+        }
+        report.changed_inputs += 1
+    }
+    move report
+}
+
+@derive(Copy, std.Json)
+priv struct LandingChange { boundary: u64, a: bool, b: bool }
+
+/// Compare verified recordings over their shared interval. Observed differences
+/// cannot establish which edit caused an effect when several things changed.
+pub fn explain(a: framewake.MovementRecording, b: framewake.MovementRecording) -> str {
+    let poses = a.run().compare(b.run())
+    let jumps = a.run().compare_jumps(b.run())
+    let left = a.run().poses()
+    let right = b.run().poses()
+    let position: Option<u64> = .None
+    let landing: Option<LandingChange> = .None
+    let rejoined: Option<u64> = .None
+    if poses.differences is .Some(d) && d.last < poses.common_through {
+        rejoined = .Some(d.last + 1)
+    }
+    for i in 0u64..=poses.common_through {
+        if position is .None && left[i].at != right[i].at { position = .Some(i) }
+        if i == 0 || landing is .Some { continue }
+        let x = left[i].control.motion.landed_from(left[i - 1].control.motion)
+        let y = right[i].control.motion.landed_from(right[i - 1].control.motion)
+        if x != y { landing = .Some(LandingChange { boundary: i, a: x, b: y }) }
+    }
+    // Embed the two existing JSON reports verbatim to preserve their schemas.
+    let text = "{\"authored\":${std.json.encode(authored(a, b))},\"poses\":${compare(poses)},\"jumps\":${jumps.report()}"
+    text.push(",\"first_position_boundary\":${std.json.encode(position)},\"first_landing\":${std.json.encode(landing)}")
+    text.push(",\"rejoined_from\":${std.json.encode(rejoined)}}")
+    move text
+}

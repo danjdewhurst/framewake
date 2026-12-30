@@ -1,0 +1,91 @@
+namespace studio
+
+@derive(Copy, std.Json)
+priv struct Key { tick: u32, x: u32, cut: bool }
+
+@derive(std.Json)
+priv struct Clip { first: u32, last: u32, keys: Vec<Key> }
+
+@derive(std.Json)
+priv struct ClipFile { clip: Clip }
+
+// The camera track belongs to the project. Both takes can use the same
+// composition, even when one run ends before the final key.
+priv fn Clip.valid(c: Clip) -> bool {
+    if c.first > c.last || c.last > 36_000 || c.keys.len() > 128 { return false }
+    for i in 0u64..c.keys.len() {
+        let key = c.keys[i]
+        if key.tick > 36_000 || key.x > 16_384 || (i > 0 && c.keys[i-1].tick >= key.tick) { return false }
+    }
+    true
+}
+
+// Parse the original project bytes to reject duplicate keys and non-integer
+// values before the host publishes an edit or adds it to undo history.
+@export("fw_clip")
+pub fn clip(bytes: [u8], mut out: [u8]) -> i32 {
+    if bytes.len > 526_336 { return -1 }
+    let .Ok(text) = try std.text.from_utf8_slice(bytes) else { return -1 }
+    let .Ok(file) = try std.json.decode<ClipFile>(text) else { return -1 }
+    if !file.clip.valid() { return -1 }
+    copy(std.json.encode(file.clip), mut out)
+}
+
+// A cut holds the preceding composition until the new key is reached.
+// Integer smoothstep with round-to-nearest keeps pans stable on both targets.
+// The largest weighted sum is 16384 * 36000^3, which fits in u64.
+@export("fw_camera")
+pub fn camera(tick: u32, start: u32, left: u32, end: u32, right: u32, cut: u32) -> i32 {
+    if tick > 36_000 || start >= end || end > 36_000 || left > 16_384 || right > 16_384 || cut > 1 {
+        return -1
+    }
+    if tick >= end { return right.to_i32() }
+    if tick <= start || cut == 1 { return left.to_i32() }
+    let n = (end-start).to_u64()
+    let t = (tick-start).to_u64()
+    let scale = n*n*n
+    let weight = t*t*(3*n-2*t)
+    ((left.to_u64()*(scale-weight) + right.to_u64()*weight + scale/2) / scale).to_i32()
+}
+
+priv fn chunk(mut out: std.bytes.Bytes, tag: [u8], data: [u8]) {
+    out.push_u32_be(data.len.to_u32())
+    let start = out.len()
+    out.push_bytes(tag)
+    out.push_bytes(data)
+    out.push_u32_be(std.hash.crc32(out.view_of()[start..]))
+}
+
+// Feed one complete frame at a time to the host. This bounds Wasm scratch
+// memory regardless of the clip duration. Every frame replaces the canvas.
+@export("fw_clip_frame")
+pub fn clip_frame(pixels: [u32], index: u32, count: u32, mut out: [u8]) -> i32 {
+    if count > 600 || index >= count { return -1 }
+    let .Some(png) = draw.encode_png(480, 270, pixels) else { return -1 }
+    // draw.encode_png emits IHDR, a single IDAT and IEND.
+    if png.len() < 57 || std.bytes.load_u32_be(png, 33).to_u64() != png.len()-57 { return -1 }
+    let part = std.bytes.Bytes.with_capacity(png.len()+64)
+    let data = std.bytes.Bytes.new()
+    if index == 0 {
+        part.push_bytes(png[..33])
+        data.push_u32_be(count)
+        data.push_u32_be(0)
+        chunk(mut part, b"acTL", data.view_of())
+        data.clear()
+    }
+    data.push_u32_be(if index == 0 { 0 } else { 2*index-1 })
+    data.push_u32_be(480)
+    data.push_u32_be(270)
+    data.push_bytes([0,0,0,0, 0,0,0,0, 0,1, 0,60, 0,0])
+    chunk(mut part, b"fcTL", data.view_of())
+    if index == 0 {
+        part.push_bytes(png[33..png.len()-12])
+    } else {
+        data.clear()
+        data.push_u32_be(2*index)
+        data.push_bytes(png[41..png.len()-16])
+        chunk(mut part, b"fdAT", data.view_of())
+    }
+    if index+1 == count { part.push_bytes(png[png.len()-12..]) }
+    copy(part.view_of(), mut out)
+}

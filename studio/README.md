@@ -46,6 +46,9 @@ node studio/build_test.mjs
 node studio/project_test.mjs
 python3 studio/player_test.py
 python3 studio/editor_test.py
+# Also round-trip an offline report through a live trial and native frame comparison.
+blood build live.main --release -o target/live
+python3 studio/editor_test.py target/live target/wake
 ```
 
 The Node tests check the compiled module, live and recorded poses, the fixed clock, effects, native PNG equality, safe file creation and project history. The second command also compares [movement reports](../docs/movement.md) with the native `wake` executable built above. It checks native `wake observe` against Wasm live input and replay at each boundary of the harbour, fall and buffered jump fixtures. It checks the played input, position, velocity, contacts, jump state, counters and outcome. It prints the inclusive interval or stops at the first difference. Native observations exclude camera and sound. The optional Python tests need Playwright and installed Chrome. They open the two HTML files with the network disabled and exercise keyboard, touch, recording, edits, undo, save and export.
@@ -63,6 +66,10 @@ python3 studio/effects_test.py --render
 
 Run `node studio/stress.mjs` for a longer check. It paints 36,000 frames with 128 solids and compares each new pose to a separate replay. After 600 warmup ticks it reports the 50th, 95th and 99th percentile times in milliseconds for appending input, painting into an RGBA buffer and explaining a tick. These include calls across the JavaScript and WebAssembly boundary. They exclude browser presentation and audio. Memory counts cover WebAssembly linear memory only.
 
+The editor test also reconstructs a five-frame [animated clip](EDITOR.md#direct-a-replay)
+and checks every pixel against the preview. It covers trim, camera keys,
+undo, cancellation and returning to the same selected frame.
+
 ## Boundaries
 
 [Studio application rules](application.blood) run in Blood on native and Wasm targets. Blood checks names and the selected recording and boundary. It plans undo, redo, saved state and eviction after 32 edits. JavaScript keeps frozen document references and publishes the proposed history only after both runs and reports are ready. A rejected import leaves the current selection, recordings and undo history intact.
@@ -78,6 +85,14 @@ Use `engine.explain(run, tick)` on a played tick. The host keeps three bytes per
 Use `engine.prepare(original, trial)` on two documents to get the playable runs and both [comparison reports](../docs/compare.md). The `world` report stops at the first changed world field. The `samples` report covers every shared boundary. Studio replays each document once to produce both reports and the poses. It reuses them during playback, seeks and renames. The first call reserves a second replay buffer of about 1.8 MiB in WebAssembly.
 
 When Studio opens a saved pair, `engine.prepareProject(bytes)` parses the original bytes and checks the selected boundary against the same two runs. A fall or arrival can end a run before its last input. The import keeps all inputs and returns the normalized project, both runs and both reports together. Use `engine.openProject(bytes)` for the normalized project alone.
+
+The optional project `clip` object holds inclusive `first` and `last`
+boundaries and a sorted `keys` array. Each key stores `tick`, `x` and
+`cut`. [Blood](clip.blood) validates the original bytes and computes
+integer smoothstep camera positions. Studio stores applied edits in the
+same history as scene changes. The normal Crossing decoder ignores this
+presentation metadata. Keep the Studio project to retain it. The browser
+downloads the APNG chunks that Blood emits one frame at a time.
 
 Rendering reads the chosen sample. An explicit camera offset changes the view without advancing the simulation. The browser plays the four synthesized effects through Web Audio. At normal speed the browser schedules the first tick’s effects 20 ms ahead of the audio clock. Effects on one tick share a start time. Each tick advances that time by 1/60 second, including silent ticks. Studio scales these intervals with replay speed.
 

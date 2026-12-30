@@ -1,0 +1,12 @@
+namespace rebuild
+
+test "long input drains through newline and EOF preserves the last command" {
+    provide { std.sys.Stdio.Capture } {
+        for _ in 0..4097 { std.sys.Stdio.Capture.feed_text(" ") }
+        std.sys.Stdio.Capture.feed_text("accept\n  rollback\r\ninspect")
+        assert next_line()? == .Some("")
+        assert next_line()? == .Some("rollback")
+        assert next_line()? == .Some("inspect")
+        assert next_line()? is .None
+    }
+}
