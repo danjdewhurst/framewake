@@ -7,7 +7,9 @@ page=$3
 work=$(mktemp -d "$PWD/target/.viewerpack.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 cp "target/$wasm" "$work/"
-bash ../viewerpack/build.sh "$app" "$work"
+# Reuse compiler work across incremental builds. Each invocation still
+# builds the packer from source and writes fresh output files.
+VIEWERPACK_DB="$PWD/target/.viewerpack-db" bash ../viewerpack/build.sh "$app" "$work"
 for name in shaders.h "$page"; do
     dest="target/$name"
     if [[ -L $dest || ( -e $dest && ( ! -f $dest || ! -w $dest ) ) ]]; then
