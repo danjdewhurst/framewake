@@ -129,6 +129,9 @@ static int display_probe(void *context, int soak_pass) {
         row->measured=0;
         row->start=SDL_GetPerformanceCounter();
         CHECK(row->start>=(frame_count?frames[frame_count-1].swapped:after));
+        // Include the simulation clock sample in the first soak frame.
+        // A preemption after sampling last must count toward active time.
+        if (soak_pass && !frame_count) row->start=origin;
         CHECK(display_ready(context));
         uint64_t now=SDL_GetTicks64();
         uint64_t sampled=SDL_GetPerformanceCounter();
@@ -136,7 +139,7 @@ static int display_probe(void *context, int soak_pass) {
         // Allow 1 ms of rounding per endpoint and preemption around either
         // clock read. Long real frames are valid and retain their tick debt.
         double elapsed=now-started;
-        CHECK(elapsed+2>=(row->start-after)*counter_ms &&
+        CHECK((row->start<=after || elapsed+2>=(row->start-after)*counter_ms) &&
               elapsed<=(sampled-origin)*counter_ms+2);
         int budget=8;
         CHECK(advance(now,&budget));

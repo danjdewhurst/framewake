@@ -127,6 +127,13 @@ def summarize_soak(report):
                 duration(row, "max_through_finish_ms") > row["active_ms"] + 0.001 or
                 duration(row, "p95_interval_ms") > duration(row, "max_interval_ms")):
             raise ValueError(f"invalid delivery {i+1}")
+        # The nearest-rank p95 has floor(n/20) samples above its rank.
+        # Counts use unrounded timings. The two values print six decimals.
+        for key, cutoff in (("over_budget", TICK_MS), ("stalls_100ms", 100)):
+            for field, higher in (("max_interval_ms", 0), ("p95_interval_ms", row["intervals"] // 20)):
+                value = row[field]
+                if abs(value - cutoff) > 0.0000005 and (value > cutoff) != (row[key] > higher):
+                    raise ValueError(f"inconsistent {key} and {field} in delivery {i+1}")
         count(row, "rss_kib", 1)
     for key in ("frames", "verified_ticks", "over_budget", "stalls_100ms"):
         if count(report, key) != sum(r[key] for r in rows):

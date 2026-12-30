@@ -85,6 +85,23 @@ class DisplayReportTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for text in ("1344 deliveries", "offscreen software", "final 150000", "at least 100 ms 1344"):
             self.assertIn(text, result.stdout)
+        # Keep totals consistent so only the interval statistics can fail.
+        for changes in (dict(max_interval_ms=17), dict(p95_interval_ms=17),
+                        dict(stalls_100ms=0), dict(over_budget=65),
+                        dict(stalls_100ms=65, over_budget=65, p95_interval_ms=99)):
+            bad = rows[:-1] + [row | changes]
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                display.summarize(report | dict(deliveries=bad,
+                    over_budget=sum(r["over_budget"] for r in bad),
+                    stalls_100ms=sum(r["stalls_100ms"] for r in bad)))
+        # Six-decimal output can round to a threshold from either side.
+        rounded = row | dict(max_interval_ms=100, p95_interval_ms=16.666667)
+        for stalls, late in [(0,64), (1,65)]:
+            last = rounded | dict(stalls_100ms=stalls, over_budget=late)
+            sample = report | dict(deliveries=rows[:-1]+[last],
+                                   stalls_100ms=n-1+stalls, over_budget=(n-1)*3+late)
+            result = self.run_cli(json.dumps(sample).encode())
+            self.assertEqual(result.returncode, 0, result.stderr)
         for changes in (dict(requested_seconds=28801), dict(deliveries=rows[:-1]),
                         dict(hardware_qualified=True), dict(active_ms=28799999),
                         dict(verified_ticks=1), dict(peak_rss_kib=1),
