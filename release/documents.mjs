@@ -127,7 +127,16 @@ function invalidPacks(pack, effects, limit) {
     for (const bytes of [version, audio]) {
         bytes.writeUInt32LE(crc32(bytes.subarray(0, -4)), bytes.length - 4)
     }
-    return [["version", version], ["audio", audio]]
+    return [["short", pack.subarray(0, -1)], ["version", version], ["audio", audio]]
+}
+
+// The 0.38 tools export a 44-byte header and mono PCM16 samples.
+function playback(clip) {
+    assert.equal(clip.readUInt32LE(40), clip.length - 44)
+    const samples = new Float32Array((clip.length - 44) / 2)
+    for (let i = 0; i < samples.length; ++i) samples[i] = clip.readInt16LE(44 + 2 * i) / 32768
+    assert.ok(samples.some(sample => sample !== 0))
+    return samples
 }
 
 function silentWAV(clip, count) {
@@ -195,6 +204,7 @@ export async function tidewatch({prior, tool, read, json, save, wasm, run}) {
     assert.notDeepEqual(modified, read(base))
     game.replaceEffect(5, read(clip))
     assert.deepEqual(Buffer.from(game.effectWAV(5)), read(clip))
+    assert.deepEqual(game.effect(5), playback(read(clip)))
     assert.deepEqual(Buffer.from(game.pack()), modified)
     const trialPack = save("paddle.twap", modified)
     assert.deepEqual(run(logbook, ["set-atlas", trialPack, atlas]), modified)
@@ -364,6 +374,7 @@ export async function windpost({prior, tool, read, save, wasm, run}) {
     assert.notDeepEqual(recolored, day)
     assert.notDeepEqual(modified, recolored)
     assert.ok(w.loadEffect(0, clip))
+    assert.deepEqual(w.sound(0), playback(clip))
     assert.deepEqual(Buffer.from(w.assets()), modified)
     const shortPNG = atlas.subarray(0, -1), shortWAV = clip.subarray(0, -1)
     const effects = () => Array.from({length: 5}, (_, i) => w.sound(i))
