@@ -210,3 +210,30 @@ test "a ramp joined to a stair replays every saved boundary in reserved storage"
     let q = t.query()
     replay_walk(t, mut q)
 }
+
+test "slow walkers accumulate a stride at a ramp toe and exact interior contacts" {
+    let .Some(t) = Terrain.build([floor()], [incline()]) else { assert false }
+    let q = t.query()
+    let slow = Rules { speed: 30, acceleration: 30, ..pace() }
+    let right = Input { x: 1 }
+    let s = hiker()
+    for i in 1i32..13 {
+        let .Some(row) = t.tick(mut q, s, slow, right, 50) else { assert false }
+        s = row.trace.next
+        assert s.bounds.lo == point(i/2, (i/2+1)/2, 0)
+    }
+    let .Some(stopped) = t.tick(mut q, hiker(), slow, right, 0) else { assert false }
+    assert stopped.trace.next == hiker()
+    let .Some(wall) = Terrain.build([floor(), step_box()], []) else { assert false }
+    let w = wall.query()
+    let .Some(hit) = wall.tick(mut w, hiker(), slow, right, 49) else { assert false }
+    assert hit.trace.next == hiker()
+    let .Some(start) = wall.tick(mut w, hiker(), slow, right, 50) else { assert false }
+    let .Some(up) = wall.tick(mut w, start.trace.next, slow, right, 50) else { assert false }
+    assert up.trace.next.bounds.lo == point(1, 50, 0)
+    let tall = block(20, point(100, 50, 0), point(200, 300, 100))
+    let .Some(both) = Terrain.build([floor(), step_box(), tall], []) else { assert false }
+    let query = both.query()
+    let .Some(blocked) = both.tick(mut query, hiker(), slow, right, 50) else { assert false }
+    assert blocked.trace.next == hiker() && blocked.trace.motion.x.high == 20
+}

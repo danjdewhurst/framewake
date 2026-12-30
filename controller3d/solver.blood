@@ -144,6 +144,11 @@ priv fn Motion.record(mut m: Motion, id: u32) -> bool {
 }
 
 priv fn sweep(mut m: Motion, filter: Filter, scene: [Body], request: V3, axis: Axis) -> Option<Contacts> {
+    sweep_leg(mut m, filter, scene, request, axis, 0)
+}
+
+priv fn sweep_leg(mut m: Motion, filter: Filter, scene: [Body], request: V3, axis: Axis,
+                  clearance: i32) -> Option<Contacts> {
     let a = m.bounds
     let low = Limit { value: std.i64.MIN }
     let high = Limit { value: std.i64.MAX }
@@ -151,6 +156,9 @@ priv fn sweep(mut m: Motion, filter: Filter, scene: [Body], request: V3, axis: A
         if b.trigger || !filter.accepts(b.filter) { continue }
         let other = b.phase(axis)?
         if !a.crosses(other, axis) { continue }
+        // A static stair touching an idle horizontal axis must not
+        // erase fractional travel. Higher walls still participate.
+        if clearance > 0 && other.hi.y.to_i64()-a.lo.y.to_i64() <= clearance.to_i64() { continue }
         // Starting disjoint and ending on the same side implies no penetration
         // anywhere along this linear leg, even for a fast moving obstacle.
         if a.lo.at(axis) >= other.hi.at(axis) {

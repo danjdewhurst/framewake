@@ -185,8 +185,8 @@ the surface. Larger drops start a fall with the usual grace period.
 
 Read `row.attempted_rise` and `row.blocked_by` to identify a ceiling or
 wall on the raised path. Zero means no blocking ID was recorded.
-`row.climbed` reports success. `row.snap_down` is the positive distance
-of a downward adjustment beyond ordinary gravity. `row.trace.motion`
+`row.climbed` reports success. `row.snap_down` is the total downward
+distance when a snap replaces the ordinary gravity displacement. `row.trace.motion`
 records net movement and contacts for the accepted path. Invalid input,
 out-of-range movement or a fifth distinct trigger on a tested path
 rejects the tick. Keep the actor and input cursor unchanged on failure.
