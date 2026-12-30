@@ -46,7 +46,7 @@ static float frame[32+65536*10];
 static const float home[4]={1.92f,.18f,1.12f,1};
 static float camera[4];
 static const U modes[]={0,1,4,5};
-static int at, mode, wide, playing, fraction, tracing, scrubbing;
+static int at, mode, wide, playing, wait_ms, tracing, scrubbing;
 static const char *notice;
 static char *dropped;
 static int rejected;
@@ -55,21 +55,20 @@ static int last(void) {
     return source.row[1]>trial.row[1]?source.row[1]:trial.row[1];
 }
 
-static void seek(int boundary) {
-    playing=fraction=0;
-    at=boundary<0?0:boundary>last()?last():boundary;
+enum { ADVANCE, SEEK_TO, TOGGLE, PAUSE };
+static void timeline(U action, int boundary, uint64_t ms) {
+    static int32_t row[4];
+    if (!jump_timeline(row,LEN(row),last(),action,boundary,ms)) {
+        notice="PLAYBACK REFUSED";
+        return;
+    }
+    at=row[0];
+    playing=row[1];
+    wait_ms=row[3];
 }
 
-// Milliseconds times 60. Keep the fractional boundary across presentation
-// frames and pauses. A long stall can consume the whole remaining clip.
-static void advance(uint64_t ms) {
-    if (!playing) return;
-    if (ms>=3000) { seek(last()); return; }
-    fraction+=(int)ms*60;
-    at+=fraction/1000;
-    fraction%=1000;
-    if (at>=last()) seek(last());
-}
+static void seek(int boundary) { timeline(SEEK_TO,boundary,0); }
+static void advance(uint64_t ms) { timeline(ADVANCE,0,ms); }
 
 static void release(Pane *p) {
     if (p->texture) glDeleteTextures(1,&p->texture);
@@ -192,7 +191,7 @@ static int load(const char *path) {
     size_t limit=opening?sizeof study:sizeof words;
     notice=opening?"STUDY REJECTED":"PACK REJECTED";
     if (!opening) {
-        playing=0;
+        timeline(PAUSE,0,0);
         if (parked.id) { notice="UNDO WITH J FIRST"; return 0; }
     }
     struct stat st;
@@ -257,11 +256,7 @@ static void clear_drop(void) {
 }
 
 static int first(void) {
-    if (!trial.id) return -1;
-    const int32_t *v=trial.row;
-    if (v[8]>=0) return v[8];
-    for (int i=4;i<8;i++) if (v[i]>=0) return v[i];
-    return -1;
+    return trial.id?jump_first(trial.row,LEN(trial.row)):-1;
 }
 
 #include "native/display.h"
@@ -270,7 +265,7 @@ static int handle(const Event *e) {
     switch (e->type) {
     case QUIT: return 0;
     case WINDOW:
-        if (e->window.event==FOCUS_LOST) { scrubbing=0; playing=0; }
+        if (e->window.event==FOCUS_LOST) { scrubbing=0; timeline(PAUSE,0,0); }
         return e->window.event!=CLOSE;
     case MOUSEDOWN:
         if (e->mouse.button==1) scrubbing=scrub(e->mouse.x,e->mouse.y,0);
@@ -326,22 +321,21 @@ static int handle(const Event *e) {
             else seek(marker);
             break;
         }
-        case S: playing=0; save_study(); break;
-        case A: playing=0; save(&source,parked.id?"before.gscn":"original.gscn"); break;
-        case B: playing=0; save(&trial,parked.id?"later.gscn":"revision.gscn"); break;
+        case S: timeline(PAUSE,0,0); save_study(); break;
+        case A: timeline(PAUSE,0,0); save(&source,parked.id?"before.gscn":"original.gscn"); break;
+        case B: timeline(PAUSE,0,0); save(&trial,parked.id?"later.gscn":"revision.gscn"); break;
         case RIGHT: seek(at+1); break;
         case LEFT: seek(at-1); break;
         case HOME: seek(0); break;
         case END: seek(last()); break;
         case SPACE:
-            if (at==last()) seek(0);
-            playing=!playing;
+            timeline(TOGGLE,0,0);
             break;
         case F:
             if (first()>=0) seek(first());
             else notice=trial.id?"NO MARKERS":"NO REVISION";
             break;
-        case T: playing=0; tracing=!tracing; break;
+        case T: timeline(PAUSE,0,0); tracing=!tracing; break;
         case C: tracing=0; mode=(mode+1)%LEN(modes); break;
         case W: wide^=2; break;
         case R: memcpy(camera,home,sizeof camera); wide=0; break;
@@ -363,7 +357,7 @@ static int interactive(void) {
         Event e;
         // Include draw and swap time when waiting for the next boundary.
         uint64_t elapsed=SDL_GetTicks64()-then;
-        U wait=(1000-fraction+59)/60;
+        U wait=wait_ms;
         int event=playing?SDL_WaitEventTimeout(&e,elapsed<wait?wait-elapsed:0):SDL_WaitEvent(&e);
         if (!event && !playing) return 0;
         uint64_t now=SDL_GetTicks64();

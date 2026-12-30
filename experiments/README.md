@@ -110,3 +110,36 @@ Keep the scene runnable without either host.
 
 These experiments have their own manifests. They add no graphics
 dependency to a 2D build and keep rendering resources out of recordings.
+
+## Native player boundaries
+
+[Gantry’s player](gantry/player.blood) runs without SDL. Use `yard_player`
+for interactive seek, record, pause, resume, jump, keep and discard.
+`yard_trial` applies a relative grace, support or timing request at the
+selected boundary. A scene candidate still uses `yard_pump` and
+`yard_cancel`. Only publication parks the source clock. Discard restores
+its queued presses and fractional tick. A failed open leaves it paused.
+
+Pass elapsed milliseconds and a tick budget to `yard_due`. Call `yard_step`
+once per returned tick while playing. Read each resulting boundary before
+the next step when checking a replay. Defer the next SDL event while a
+whole tick remains unpaid. The [jump inspector](jumpview/timeline.blood)
+uses the same 60 Hz conversion to select an already captured pose.
+[Kestrel](render3d/scene.blood) advances its own three-word simulation
+from active milliseconds. [Skyview](skyview/native/main.blood) already
+orders input and advances its player in Blood. Deck displays a static pack.
+
+The Linux hosts keep the following device work in C.
+
+- SDL supplies event order, timestamps, focus, window size and pointer
+  coordinates. The hosts translate keys and drags, draw local controls
+  and notices, and wait for the next event or presentation.
+- File descriptors and dropped paths belong to the OS. The host checks
+  file type and size, reads bounded bytes and creates saves exclusively.
+  Blood validates recording contents and builds replacement histories.
+- OpenGL owns texture names, buffers, shaders and the current context.
+  Deck and Jump stage uploads before retiring the old textures. Jump
+  keeps each texture paired with its clip handle, including the hidden
+  pair needed for undo. A failed upload must leave the old pair drawable.
+- The instance benchmark and native probes need driver timers, framebuffer
+  readback and synthetic SDL events. They do not advance a separate game.

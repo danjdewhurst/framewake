@@ -123,7 +123,7 @@ static int drive_probe(const char *prefix, const uint8_t *original, int size) {
     CHECK(!building && v[61] && v[26]==3 && !jump_targets());
     CHECK(press(LEFT) && !live && tiles[1]==1 && v[0]==12);
     // Force an append away from the tip to exercise a refused live tick.
-    live=playing=1;
+    CHECK(press(END) && press(P) && yard_command(yard,SEEK,12) && view());
     int budget=8;
     CHECK(press(SPACE) && advance(last+100,&budget) && budget==7);
     CHECK(!playing && !jumps && !debt && view() && v[0]==12 && v[24]==13);
@@ -178,7 +178,7 @@ static int scene_probe(const char *prefix) {
     memcpy(miss,v,sizeof miss);
     memcpy(before,tiles,sizeof before);
     CHECK(press(P));
-    debt=600;
+    CHECK(advance(last+10,&(int){8}));
     CHECK(press(RBRACKET) && building==RETRYING && !playing && debt==600);
     CHECK(update() && building && completed==480 && capture(prefix,"progress"));
     CHECK(press(P) && press(LEFT) && press(R) && press(G) && press(C) && press(F9));
@@ -201,7 +201,7 @@ static int scene_probe(const char *prefix) {
     CHECK(!v[27] && v[0]==37 && v[26]==4 && press(F5) && open_path==save_path);
     CHECK(!save(save_path) && press(R) && !v[62] && press(SPACE) && jumps==1);
     CHECK(press(P) && press(M) && !form.mask && press(H) && !building && live && jumps==1 && press(P));
-    debt=600;
+    CHECK(advance(last+10,&(int){8}));
     open_path="";
     int budget=8;
     CHECK(press(F9) && !building && !playing && live && advance(last+100,&budget));

@@ -15,7 +15,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-enum { SEEK=1, APPEND, NEW_RUN, DEMO, EDIT, DISCARD, CONTROL, KEEP };
+enum { SEEK=1, APPEND, NEW_RUN, DEMO, EDIT, DISCARD, CONTROL, KEEP, PAUSE, TOGGLE, JUMP };
 enum { LIMIT=36000, MAX_FILE=68800, BUILD_BUDGET=480 };
 static uint64_t yard;
 static int32_t v[64], tiles[207];
@@ -30,10 +30,6 @@ static Pair pair;
 static int building, completed;
 static uint8_t held[230];
 static uint64_t last, debt;
-static struct {
-    int live, jumps;
-    uint64_t debt;
-} source_clock;
 static const char *save_path, *open_path, *notice;
 static const char *compare_path, *save_source_path;
 static uint64_t expires;
@@ -153,13 +149,20 @@ static int view(void) {
     return yard_view(yard,v,64,tiles,207);
 }
 
-// Called on publication, before view() replaces the previous selection.
-// Further edits and seeks in the trial must leave its source clock alone.
-static void retain_clock(void) {
-    if (v[27]) return;
-    source_clock.live=live;
-    source_clock.jumps=jumps;
-    source_clock.debt=debt;
+// Read-only snapshot for the HUD and SDL wait policy.
+static int schedule(uint64_t elapsed, int budget) {
+    uint64_t transport[4];
+    int n=yard_due(yard,elapsed,budget,transport,4);
+    if (n<0) return -1;
+    playing=transport[0];
+    live=transport[1];
+    jumps=transport[2];
+    debt=transport[3];
+    return n;
+}
+
+static int pause_player(void) {
+    return yard_player(yard,PAUSE,0) && schedule(0,0)==0;
 }
 
 // Publication is the only point at which a candidate changes the view.
@@ -167,7 +170,8 @@ static void retain_clock(void) {
 static int replacement(int kind, int status) {
     // A rejected file must leave the same paused selection whether it
     // fails during the read, during validation or after several updates.
-    playing=drag=building=0;
+    drag=building=0;
+    if (!pause_player()) return 0;
     if (!status) {
         if (kind==STARTUP) {
             fprintf(stderr,"Unable to open recording: %s\n",open_path);
@@ -184,14 +188,10 @@ static int replacement(int kind, int status) {
         building=kind;
         completed=status-2;
     } else {
-        // Dispatch has already paid whole ticks up to this event. Preserve
-        // the fractional time and queued presses until the load commits.
         if (kind==COMPARING) {
             if (!read_pair(yard,&pair)) return 0;
             inspect=1;
         }
-        if (kind!=STARTUP && kind!=OPENING) retain_clock();
-        live=jumps=debt=0;
         if (!view()) return 0;
         // GTRY can publish immediately. A GSCN source must finish its
         // own pump before we even read the second recording.
@@ -203,30 +203,17 @@ static int replacement(int kind, int status) {
     return 1;
 }
 
-// A manual trial may continue from its playable tail after inspection.
-static int manual_tail(void) {
-    return v[61] && !v[2] && v[0]==v[24] && v[0]<LIMIT;
-}
-
 static int change(int op, int value) {
-    if (value<0 || (op==SEEK && value>v[24]) || !yard_command(yard,op,value)) {
+    if (value<0 || !yard_player(yard,op,value)) {
         tell("UNAVAILABLE AT THIS TICK");
         return 1;
     }
     if (op==DISCARD) {
-        // A drag on the trial must not seek the restored recording.
-        playing=drag=0;
+        drag=0;
         pair.active=0;
-        live=source_clock.live;
-        jumps=source_clock.jumps;
-        debt=source_clock.debt;
-    } else {
-        if (op==CONTROL) retain_clock();
-        jumps=debt=0;
-        live=playing=op==CONTROL || op==NEW_RUN;
     }
     notice=NULL;
-    return view();
+    return schedule(0,0)==0 && view();
 }
 
 static void play_hint(void) {
@@ -237,13 +224,8 @@ static void play_hint(void) {
 }
 
 static int toggle(void) {
-    if (!playing && manual_tail()) live=1;
-    if (!playing && !live && v[0]==v[24]) {
-        if (!v[24]) { play_hint(); return 1; }
-        if (!change(SEEK,0)) return 0;
-    }
-    playing=!playing;
-    return 1;
+    if (!yard_player(yard,TOGGLE,0)) { play_hint(); return 1; }
+    return schedule(0,0)==0 && view();
 }
 
 static int form_key(int k) {
@@ -264,8 +246,22 @@ static int form_key(int k) {
     return 1;
 }
 
+static int trial(int kind, U action) {
+    int status=yard_trial(yard,action,inspect);
+    switch (status) {
+    case -1: tell("KEEP OR DISCARD TRIAL FIRST"); break;
+    case -2: tell("GRACE RANGE 0-8"); break;
+    case -3: tell("PAUSE TO HOLD A DECK"); break;
+    case -4: tell("NO HOLD AT THIS BOUNDARY"); break;
+    case -5: tell("END RECORDING FIRST"); break;
+    case -6: tell("PAUSE AND INSPECT A JUMP PRESS"); break;
+    case -7: tell("NO MOVE FOR THIS INPUT"); break;
+    default: return replacement(kind,status);
+    }
+    return 1;
+}
+
 static int key(int k) {
-    uint32_t moved[2];
     int timing=k==KEY_Q || k==KEY_E;
     int rule=k==LBRACKET || k==RBRACKET;
     int replace=k==C || k==R || k==G || k==H || k==M || k==F9;
@@ -295,17 +291,17 @@ static int key(int k) {
         else return replacement(COMPARING,read_recording(compare_path,1));
         return 1;
     }
-    if (v[27] && (replace ||
-        ((timing || rule) && (v[61] || yard_trial_jump(yard,moved,2))))) {
+    if (v[27] && replace) {
         tell("KEEP OR DISCARD TRIAL FIRST");
         return 1;
     }
     switch (k) {
     case SPACE:
-        if (!playing || !live) play_hint();
-        else if (jumps<LIMIT-v[0]) jumps++;
-        else tell("RECORDING FULL");
-        break;
+        switch (yard_player(yard,JUMP,0)) {
+        case 0: play_hint(); break;
+        case 2: tell("RECORDING FULL"); break;
+        }
+        return schedule(0,0)==0;
     case P: return toggle();
     case LEFT: return change(SEEK,v[0]>0?v[0]-1:0);
     case RIGHT: return change(SEEK,v[0]<v[24]?v[0]+1:v[24]);
@@ -321,15 +317,8 @@ static int key(int k) {
     case R: return change(NEW_RUN,v[26]);
     case G: return change(DEMO,3);
     case I: inspect=!inspect; break;
-    case KEY_Q:
-    case KEY_E: {
-        uint32_t direction=k==KEY_Q?1:2;
-        if (live) tell("END RECORDING FIRST");
-        else if (playing || !inspect) tell("PAUSE AND INSPECT A JUMP PRESS");
-        else if (!(jump_targets()&direction)) tell("NO MOVE FOR THIS INPUT");
-        else return replacement(MOVING_JUMP,yard_move_jump(yard,v[0],direction));
-        break;
-    }
+    case KEY_Q: return trial(MOVING_JUMP,4);
+    case KEY_E: return trial(MOVING_JUMP,5);
     case M:
         if (live) tell("END RECORDING FIRST");
         else if (playing) tell("PAUSE TO MOVE A DECK");
@@ -343,17 +332,9 @@ static int key(int k) {
             }
         }
         break;
-    case H: {
-        if (playing) { tell("PAUSE TO HOLD A DECK"); break; }
-        uint32_t deck=yard_moving_support(yard);
-        if (!deck) { tell("NO HOLD AT THIS BOUNDARY"); break; }
-        return replacement(HOLDING,yard_hold(yard,v[0],deck));
-    }
-    case RBRACKET:
-    case LBRACKET:
-        if (v[26]==(k==RBRACKET?8:0)) tell("GRACE RANGE 0-8");
-        else return replacement(RETRYING,yard_retry(yard,v[26]+(k==RBRACKET?1:-1)));
-        break;
+    case H: return trial(HOLDING,3);
+    case LBRACKET: return trial(RETRYING,1);
+    case RBRACKET: return trial(RETRYING,2);
     case BACKSPACE: return change(DISCARD,0);
     case K: return change(KEEP,0);
     case F5:
@@ -375,34 +356,24 @@ static int verify_boundary(void);
 
 static int step(void) {
     U bits=held[W] | (held[S]<<1) | (held[A]<<2) | (held[D]<<3) |
-           ((jumps>0)<<4) | ((held[LSHIFT] || held[RSHIFT])<<5);
-    if (!yard_command(yard,live?APPEND:SEEK,live?bits:(U)v[0]+1)) {
-        if (!live) return 0;
-        // A refused input leaves the last good boundary available for
-        // inspection. Do not retry the same press or drain more ticks.
-        playing=live=jumps=debt=0;
-        tell("INPUT REFUSED / RUN PAUSED");
-        return 1;
-    }
+           ((held[LSHIFT] || held[RSHIFT])<<5);
+    int status=yard_step(yard,bits);
+    if (!status || schedule(0,0)<0) return 0;
+    if (status==2) { tell("INPUT REFUSED / RUN PAUSED"); return 1; }
+    if (status==3) tell("RECORDING FULL");
     if (!view()) return 0;
 #ifdef GANTRY_DISPLAY_PROBE
     if (displaying && !verify_boundary()) return 0;
 #endif
-    if (live && jumps) jumps--;
-    if (v[2] || v[0]==LIMIT || (!live && v[0]==v[24])) {
-        if (live && v[0]==LIMIT) tell("RECORDING FULL");
-        playing=live=jumps=debt=0;
-    }
     return 1;
 }
 
-// 1 ms = 60 units, 1 tick = 1000 units. Retain whole ticks as well as
-// fractions. Defer an input until all ticks preceding its timestamp ran.
+// Observe every paid tick, even when several precede one SDL event.
 static int advance(uint64_t now, int *budget) {
-    if (playing) debt+=(now-last)*60;
+    int count=schedule(now-last,*budget);
     last=now;
-    while (debt>=1000 && *budget) {
-        debt-=1000;
+    if (count<0) return 0;
+    for (int i=0;i<count && playing;i++) {
         --*budget;
         if (!step()) return 0;
     }
@@ -456,7 +427,8 @@ static int dispatch(Event e) {
     if (e.type==QUIT) quit=1;
     if (e.type==WINDOW && e.window.event==FOCUS_LOST) {
         memset(held,0,sizeof held);
-        playing=drag=0;
+        drag=0;
+        if (!pause_player()) return 0;
     }
     if (e.type==KEYUP && (unsigned)e.key.scan<sizeof held) held[e.key.scan]=0;
     if (form.mask && e.type==TEXTINPUT) edit_text(&form,e.text.value);
@@ -867,7 +839,7 @@ static int benchmark(void) {
         held[A]=(b>>2)&1;
         held[D]=(b>>3)&1;
         held[LSHIFT]=(b>>5)&1;
-        jumps=(b>>4)&1;
+        if (b&16) CHECK(press(SPACE));
         start=SDL_GetPerformanceCounter();
         double a=cpu_ms();
         CHECK(step());

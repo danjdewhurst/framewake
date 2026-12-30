@@ -3,6 +3,9 @@ namespace gantry
 // Both histories own their checkpoints. A second cursor follows the ghost.
 // Remember the original selection independently so discard can return to it.
 struct Desk {
+    clock: Transport = Transport {}
+    parked: Transport = Transport {}
+    playing: bool = false
     active: Run
     original: Run
     trial: bool = false
@@ -47,6 +50,7 @@ fn Desk.compare_live(mut d: Desk, at: u64, original_end: u64, same: bool) {
 fn Desk.try_run(mut d: Desk, move candidate: Run, manual: bool, shift: Option<PressMove>) -> bool {
     let at = d.active.actor().tick
     if !candidate.seek(trial_cursor(shift, at, candidate.end())) { return false }
+    d.replaced(true)
     if !d.trial {
         d.selection = at
         std.mem.swap(mut d.active, mut d.original)
@@ -144,6 +148,7 @@ fn Desk.open_script(mut d: Desk, data: [u8]) -> i32 {
     if d.trial || d.pending is .Some(_) { return 0 }
     let .Some(next) = Run.decode(data) else { return 0 }
     if !next.seek(0) { return 0 }
+    d.replaced(false)
     d.scenes.clear()
     d.active = move next
     1

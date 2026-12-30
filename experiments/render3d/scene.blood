@@ -188,3 +188,22 @@ pub fn pick(state: [i32], width: i32, height: i32, ortho: bool, x: i32, y: i32) 
     }
     object == CARGO
 }
+
+// SDL timestamps are unwrapped by the host. Stop at the last representable
+// millisecond even when a slow frame straddles the limit.
+@export("deck_elapsed")
+pub fn elapsed(previous: i32, delta: u64, paused: bool) -> i32 {
+    if previous < 0 { return -1 }
+    if paused { return previous }
+    previous + std.num.min(delta, (std.i32.MAX-previous).to_u64()).to_i32()
+}
+
+@export("deck_advance")
+pub fn advance(mut state: [i32], ms: i32) -> bool {
+    let target = ticks(ms)
+    if state.len() != 3 || state[0] < 0 || target < state[0] { return false }
+    while state[0] < target {
+        if !step(mut state) { return false }
+    }
+    true
+}

@@ -66,6 +66,7 @@ fn Desk.queue(mut d: Desk, move build: SceneBuild, action: SceneAction, shift: O
     let track: Vec<Pose> = Vec.with_capacity(build.length()+1)
     let next = Opening { build: move build, track: move track, action, shift }
     if action is .Compare(_) && !next.begin_comparison(mut d.ids) { return 0 }
+    d.playing = false
     d.pending = .Some(Box.new(move next))
     2
 }
@@ -76,6 +77,7 @@ fn Desk.queue(mut d: Desk, move build: SceneBuild, action: SceneAction, shift: O
 pub fn prepare(id: u64, data: [u8]) -> i32 {
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
+    d.playing = false
     if data.len() < 4 || std.bytes.cmp(data[..4], b"GSCN") != .Equal {
         return d.open_script(data)
     }
@@ -89,6 +91,10 @@ pub fn prepare(id: u64, data: [u8]) -> i32 {
 pub fn retry(id: u64, grace: u32) -> i32 {
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
+    d.retry(grace)
+}
+
+fn Desk.retry(mut d: Desk, grace: u32) -> i32 {
     if d.pending is .Some(_) || d.shift is .Some(_) || d.manual || d.comparing() { return 0 }
     if d.scenes.len() == 0 { return if d.edit(5, grace) { 1 } else { 0 } }
     // Reuse every edit in the visible recipe, including a new hold.
@@ -104,6 +110,10 @@ pub fn retry(id: u64, grace: u32) -> i32 {
 pub fn moving_support(id: u64) -> u32 {
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
+    d.moving_support()
+}
+
+fn Desk.moving_support(d: Desk) -> u32 {
     if d.trial || d.pending is .Some(_) { return 0 }
     if d.scenes.len() == 0 { return d.active.moving_support() ?? 0 }
     d.scenes[0].run.moving_support() ?? 0
@@ -115,6 +125,10 @@ pub fn moving_support(id: u64) -> u32 {
 pub fn hold(id: u64, at: u32, deck: u32) -> i32 {
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
+    d.hold(at, deck)
+}
+
+fn Desk.hold(mut d: Desk, at: u32, deck: u32) -> i32 {
     if d.trial || d.pending is .Some(_) { return 0 }
     let candidate = if d.scenes.len() == 0 {
         if d.active.actor().tick != at.to_u64() { return 0 }
@@ -259,6 +273,7 @@ fn Desk.publish(mut d: Desk, move p: Opening) -> bool {
         run: move run, track: move p.track, markers: move p.markers, action: p.action,
         pair: move p.pair
     })
+    d.replaced(trial)
     d.trial = trial
     d.shift = p.shift
     d.change = p.change
