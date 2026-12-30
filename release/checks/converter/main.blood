@@ -78,10 +78,8 @@ priv fn verify(stem: str, report: str, data: [u8], pack: [u8]) fails { Problem }
 }
 
 priv fn fixtures() needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, Problem } {
-    let sums = ""
-    for name in ["grid.png", "original.glb", "visual.glb", "trial.glb", "beacon.glb"] {
-        sums.push("${digest(std.sys.Fs.read("fixtures/$name")?)}  $name\n")
-    }
+    let expected = std.sys.Fs.read("fixtures/SHA256SUMS")?
+    let packs = ""
     for stem in ["beacon", "original", "visual", "trial"] {
         let input = "fixtures/$stem.glb"
         let legacy = "$stem.pack"
@@ -91,18 +89,26 @@ priv fn fixtures() needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError
         std.sys.Fs.write(TARGET, std.bytes.of_str("previous"))?
         let report = run(["check", source.clone()])?
         require(std.sys.Fs.read(TARGET)? == std.bytes.of_str("previous"), "check changed $TARGET")?
-        require(run(["build", source, TARGET])? == report, "Reports differ for $stem")?
+        require(std.sys.Fs.read(source)? == data, "check changed $source")?
+        require(run(["build", source.clone(), TARGET])? == report, "Reports differ for $stem")?
+        require(std.sys.Fs.read(source)? == data, "build changed $source")?
         let pack = std.sys.Fs.read(TARGET)?
         verify(stem, report, data, pack)?
         if stem == "original" {
             require(run([SOURCE, TARGET])?.is_empty() && std.sys.Fs.read(TARGET)? == pack,
                 "Legacy rebuild changed the parcel")?
+            require(std.sys.Fs.read(SOURCE)? == data, "Legacy rebuild changed $SOURCE")?
         }
-        require(run([input, legacy.clone()])?.is_empty() && std.sys.Fs.read(legacy)? == pack,
+        require(run([input.clone(), legacy.clone()])?.is_empty() && std.sys.Fs.read(legacy)? == pack,
             "Legacy invocation changed for $stem")?
-        sums.push("${digest(pack)}  $legacy\n")
+        require(std.sys.Fs.read(input)? == data, "Legacy invocation changed $input")?
+        packs.push("${digest(pack)}  $legacy\n")
     }
-    require(std.sys.Fs.read("fixtures/SHA256SUMS")? == std.bytes.of_str(sums), "Fixture or pack digest mismatch")?
+    let sums = ""
+    for name in ["grid.png", "original.glb", "visual.glb", "trial.glb", "beacon.glb"] {
+        sums.push("${digest(std.sys.Fs.read("fixtures/$name")?)}  $name\n")
+    }
+    require(expected == std.bytes.of_str("$sums$packs"), "Fixture or pack digest mismatch")?
 }
 
 pub fn main() -> u8 needs { std.sys.Fs, std.sys.Process, std.sys.Stdio } {
