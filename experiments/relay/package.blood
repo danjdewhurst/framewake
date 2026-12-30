@@ -1,0 +1,6 @@
+Package {
+    name: "relay"
+    deps: [Dep { name: "framewake" }, Dep { name: "controller3d" }, Dep { name: "stage3d" }]
+    caps: []
+    ffi: Ffi { symbols: ["relay_*"] }
+}

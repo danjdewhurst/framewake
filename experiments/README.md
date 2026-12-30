@@ -1,5 +1,8 @@
 # 3D experiments
 
+In [Relay](relay/README.md), restore power to a tidal station. Rewind a
+missed jump, take control or replay the same inputs with more grace.
+
 In [Blood Rush](bloodrush/README.md), fight a drone in a first-person
 arena. Rewind a death, take control and watch the original run again.
 The experimental player runs offline in a browser.

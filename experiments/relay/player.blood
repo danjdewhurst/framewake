@@ -1,0 +1,205 @@
+namespace relay
+
+struct Mark { stage: stage3d.Checkpoint, signal: Signal }
+
+struct Player {
+    game: Game
+    scratch: Game
+    history: framewake.Replay<i32, Mark>
+    grace: u32
+    run: u64 = 2
+    clock: framewake.Clock = framewake.Clock {}
+    pending: bool = false
+    queued: Vec<i32>
+    through: u64 = 0
+    first_position: i32 = -1
+}
+
+fn Player.new(grace: u32) -> Option<Player> {
+    let game = Game.new(1)?
+    let scratch = Game.new(2)?
+    let n = LIMIT/framewake.REPLAY_INTERVAL + 1
+    let marks: Vec<Mark> = Vec.with_capacity(n)
+    for _ in 0u64..n {
+        marks.push(Mark { stage: game.stage.checkpoint(), signal: game.signal })
+    }
+    let history = framewake.Replay.new<i32, Mark>(LIMIT, move marks)?
+    .Some(Player { game: move game, scratch: move scratch, history: move history, grace, queued: Vec.filled(LIMIT, 0) })
+}
+
+fn Player.end(p: Player) -> u64 { p.history.inputs().len() }
+
+priv fn record(mut history: framewake.Replay<i32, Mark>, game: Game, mask: i32) {
+    let ok = history.record(game.stage.tick()-1, mask) { slot =>
+        slot.stage.capture(game.stage)
+        slot.signal = game.signal
+    }
+    assert ok
+}
+
+fn Player.advance(mut p: Player, mask: i32) -> bool {
+    let t = p.game.stage.tick()
+    if t < p.end() { return p.game.step(p.history.inputs()[t], p.grace) }
+    if !p.history.can_record(t) || !p.game.step(mask, p.grace) { return false }
+    record(mut p.history, p.game, mask)
+    true
+}
+
+fn Player.seek(mut p: Player, at: u64) -> bool {
+    let .Some(w) = p.history.seek(at) else { return false }
+    if p.run == std.u64.MAX { return false }
+    p.run += 1
+    if !w.saved.stage.restore(mut p.scratch.stage, p.run) { return false }
+    p.scratch.signal = w.saved.signal
+    for mask in w.inputs {
+        if !p.scratch.step(mask, p.grace) { return false }
+    }
+    std.mem.swap(mut p.game, mut p.scratch)
+    p.clock = framewake.Clock {}
+    p.pending = false
+    p.through = at
+    true
+}
+
+// A trial has its own history. Rebuild with the new rule to avoid mixing
+// checkpoints. No body handle ever crosses the ABI or a player boundary.
+fn Player.trial(p: Player, grace: u32) -> Option<Player> {
+    let q = Player.new(grace)?
+    for mask in p.history.inputs() {
+        if q.game.signal.status != .Active { break }
+        if !q.advance(mask) { return .None }
+        // Compare at every reached boundary up to the first changed
+        // position. Neither an earlier grace change nor a tail counts.
+        if q.first_position < 0 {
+            if !q.scratch.step(mask, p.grace) { return .None }
+            if q.scratch.stage.actor().bounds.lo != q.game.stage.actor().bounds.lo {
+                q.first_position = q.game.stage.tick().to_i32()
+            }
+        }
+    }
+    q.through = q.game.stage.tick()
+    .Some(move q)
+}
+
+@export("relay_open")
+pub fn open(mode: i32) -> u64 {
+    if mode < 0 || mode > 2 { return 0 }
+    let .Some(p) = Player.new(3) else { return 0 }
+    if mode > 0 {
+        for t in 0u64..450 {
+            if p.game.signal.status != .Active { break }
+            if !p.advance(route(t, mode == 2)) { return 0 }
+        }
+    }
+    p.through = p.game.stage.tick()
+    std.hot.box_new(move p)
+}
+
+@export("relay_trial")
+pub fn trial(id: u64, grace: i32) -> u64 {
+    if grace < 0 || grace > 8 { return 0 }
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return 0 }
+    defer std.hot.box_put(id, move p)
+    let .Some(q) = p.trial(grace.to_u32()) else { return 0 }
+    std.hot.box_new(move q)
+}
+
+// Take control of a copy at the current boundary. Only this player owns
+// the new future. Discard by dropping the copy.
+@export("relay_fork")
+pub fn fork(id: u64) -> u64 {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return 0 }
+    defer std.hot.box_put(id, move p)
+    if p.game.signal.status != .Active { return 0 }
+    let t = p.game.stage.tick()
+    branch(p.grace, t) { dst =>
+        dst.copy_prefix(p.history, t) { slot, src => slot = src.clone() }
+    }
+}
+
+priv fn branch(grace: u32, t: u64, copy: (mut framewake.Replay<i32, Mark>) -> bool) -> u64 {
+    let .Some(q) = Player.new(grace) else { return 0 }
+    if !copy(mut q.history) || !q.seek(t) { return 0 }
+    std.hot.box_new(move q)
+}
+
+@export("relay_first_position")
+pub fn first_position(id: u64) -> i32 {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return -1 }
+    defer std.hot.box_put(id, move p)
+    p.first_position
+}
+
+@export("relay_drop")
+pub fn close(id: u64) { std.hot.box_drop<Player>(id) }
+
+@export("relay_seek")
+pub fn seek(id: u64, at: i32) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id, move p)
+    at >= 0 && p.seek(at.to_u64())
+}
+
+// Replaying stops at the recorded tip. Start again to extend the run.
+// A negative mask clears queued input on pause without advancing time.
+@export("relay_pump")
+pub fn pump(id: u64, ns: u64, mask: i32) -> i32 {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return -1 }
+    defer std.hot.box_put(id, move p)
+    if mask == -1 { p.pending = false; return 0 }
+    if mask < 0 || mask > 31 { return -1 }
+    let replay = p.game.stage.tick() < p.end()
+    if mask&16 != 0 && !replay { p.pending = true }
+    // Bind each elapsed tick to its controls before applying the eight-tick
+    // work budget. Input that arrives during catch-up cannot rewrite the past.
+    let arrived = p.clock.advance(ns, LIMIT)
+    let end = std.num.min(p.through + arrived, if replay { p.end() } else { LIMIT })
+    if !replay {
+        for t in p.through..end {
+            p.queued[t] = (mask&15) + (if p.pending { 16 } else { 0 })
+            p.pending = false
+        }
+    }
+    p.through = end
+    for t in p.game.stage.tick()..std.num.min(end, p.game.stage.tick()+8) {
+        let input = p.queued[t]
+        if !p.advance(input) { return -1 }
+        if p.game.signal.status != .Active || (replay && p.game.stage.tick() == p.end()) {
+            p.clock = framewake.Clock {}
+            return 1
+        }
+    }
+    0
+}
+
+@export("relay_read")
+pub fn read(id: u64, mut out: [i32]) -> bool {
+    if out.len() != 72 { return false }
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id, move p)
+    let g = p.game
+    out[0] = g.stage.tick().to_i32()
+    out[1] = p.end().to_i32()
+    out[2] = match g.signal.status { .Active => 0, .Fell => 1, .Delivered => 2, .Timeout => 3 }
+    out[3] = g.signal.relays
+    out[4] = g.signal.floor.to_i32()
+    out[5] = match g.signal.jump { .None => 0, .Press => 1, .Buffer => 2 }
+    out[6] = g.signal.departure
+    out[7] = g.signal.press
+    out[8] = p.grace.to_i32()
+    out[9] = if out[0] > 0 { p.history.inputs()[g.stage.tick()-1] } else { 0 }
+    let words = [0u32; 14]
+    if !g.stage.actor().save(mut words) { return false }
+    for i in 0u64..14 { out[i+10] = words[i].to_i32() }
+    for i in 0u64..8 {
+        let .Some(b) = g.bounds(i.to_u32()+1) else { return false }
+        let at = 24+i*6
+        out[at] = b.lo.x
+        out[at+1] = b.lo.y
+        out[at+2] = b.lo.z
+        out[at+3] = b.hi.x
+        out[at+4] = b.hi.y
+        out[at+5] = b.hi.z
+    }
+    true
+}
