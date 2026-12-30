@@ -25,6 +25,9 @@ def verify_viewer(commit, page):
         env = dict(os.environ, BLOOD_OFFLINE="1", XDG_CACHE_HOME=str(work / "cache"),
                    TMPDIR=str(work), VIEWERPACK_DB=str(work / "viewerpack-db"))
         env.pop("BLOOD_CPU", None)
+        # Keep the caller's tools when the rebuild enters its own source tree.
+        # Let the OS follow symlinks before any subsequent ".." component.
+        env["PATH"] = os.pathsep.join(os.path.join(os.getcwd(), p) for p in os.get_exec_path())
         subprocess.run(["bash", "release/source.sh", commit, source],
                        env=env, check=True, timeout=60)
         subprocess.run(["bash", SOURCE / "viewer.sh", rebuilt], cwd=source,

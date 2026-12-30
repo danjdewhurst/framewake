@@ -97,7 +97,9 @@ if (( viewer )); then
     cmp "$work/first/$package.tar.gz" "$work/with page/$package.tar.gz"
     (umask 077; TMPDIR="$work/tmp" bash release/glb.sh --viewer "$work/rebuilt")
     diff -r "$work/with page" "$work/rebuilt"
-    python3 -B release/verify_glb.py --viewer "$work/with page"
+    # The verifier changes directories. Every build tool is on a relative PATH.
+    python=$(type -P python3)
+    PATH="$work/bin" "$python" -B release/verify_glb.py --viewer "$work/with page"
 
     reject_viewer() {
         if python3 -B release/verify_glb.py --viewer "$work/rebuilt" 2>"$work/error"; then exit 1; fi
