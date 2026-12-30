@@ -293,6 +293,27 @@ def compare(page):
     assert save(page) == tape
     box("fileBack").tap()
 
+    # Moving between recorded states must not replace pending live settings.
+    box("speed").press("ArrowRight")
+    box("damage").press("ArrowLeft")
+    box("compare").tap()
+    box("worldChange").tap()
+    check(230, "Original", 50, 0)
+    box("switchLane").tap()
+    check(230, "Take 02", 50, 100)
+    box("back").tap()
+    box("dismiss").tap()
+    expect(box("speed")).to_have_value("900")
+    expect(box("damage")).to_have_value("24")
+    box("resume").tap()
+    page.evaluate("advance(1)")
+    box("pause").tap()
+    box("recordings").tap()
+    resumed = save(page)
+    assert resumed[28:len(tape)-4] == tape[28:-4]
+    assert resumed[len(tape)-4:-4] == struct.pack("<6i", 0, 0, 0, 2, 900, 24) * 6
+    box("fileBack").tap()
+
     # A changed control can be clamped away. Unknown tails must not
     # contribute values or extend the paired slider.
     page.set_viewport_size({"width": 640, "height": 320})
