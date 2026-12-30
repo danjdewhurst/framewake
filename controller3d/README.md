@@ -6,9 +6,10 @@ uses it for the courier on a descending lift. [Skyhook](../experiments/skyhook/R
 uses it for a rider who must come to rest in a docking beacon.
 
 The package needs Blood 0.0.25. It has no dependencies, device calls or
-display requirements. The 2D engine does not depend on it. It handles
-translation only. The game supplies each body's motion and decides what a
-trigger means. There is no rotation, friction or rigid body simulation.
+display requirements. The 2D engine does not depend on it. The game supplies
+box translations and decides what a trigger means. A [rotating disk](#ride-a-rotating-disk)
+can carry one upright actor around a fixed axis. The controller does
+not simulate friction or general rigid bodies.
 
 ## Ride a lift
 

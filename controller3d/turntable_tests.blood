@@ -222,3 +222,32 @@ test "full-radius chord and corner calculations fit signed intermediates" {
     let .Some(hit) = start.advance(map, mut q, table_rules(), Input { x: -1 }) else { assert false }
     assert hit.trace.motion.x.low == t.id && hit.trace.next.bounds.lo.x == 1080000000
 }
+
+test "walking clipped to the exact carry resets the turntable anchor" {
+    let wall = block(3, point(900, 0, -40), point(945, 200, 40))
+    let .Some(map) = CollisionMap.build([wall]) else { assert false }
+    let q = map.query()
+    let t = disk()
+    let .Some(r) = t.start(map, mut q, rider(1000, 0, 0), Filter {}, 0) else { assert false }
+    let .Some(hit) = r.advance(map, mut q, table_rules(), Input { x: -1 }) else { assert false }
+    assert hit.trace.motion.x.low == 3 && hit.trace.motion.resolved == hit.trace.support.delta
+    let .Some(next) = hit.next.advance(map, mut q, table_rules(), Input {}) else { assert false }
+    assert next.next.actor().bounds.lo.x == 979-50
+}
+
+test "continuous carry rejects an impossible landing state but fresh starts allow it" {
+    let .Some(map) = CollisionMap.build([]) else { assert false }
+    let q = map.query()
+    let t = disk()
+    let .Some(r) = t.start(map, mut q, rider(1000, 0, 0), Filter {}, 0) else { assert false }
+    let .Some(row) = r.advance(map, mut q, table_rules(), Input {}) else { assert false }
+    for index in [13u64, 12, 7, 10] {
+        let words = [0u32;30]
+        assert r.save(mut words)
+        words[index] = 1
+        assert t.restore(map, mut q, words, Filter {}) is .Some(_)
+        assert row.next.save(mut words)
+        words[index] = 1
+        assert t.restore(map, mut q, words, Filter {}) is .None
+    }
+}

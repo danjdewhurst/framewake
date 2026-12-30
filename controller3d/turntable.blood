@@ -176,7 +176,9 @@ pub fn Ride.advance(r: Ride, map: CollisionMap, mut q: Query, rules: Rules,
     m.y = sweep(mut m, rules.filter, q.candidates, d, .Y)?
     let trace = finish_tick(r.actor, rules, input, support, plan, move m)
     let next = anchor(t, trace.next, r.tick+1)
-    if support.id == t.id && trace.motion.y.low == t.id && trace.motion.resolved == support.delta {
+    // A wall may clip the walking request to exactly the carry distance.
+    if support.id == t.id && trace.motion.y.low == t.id &&
+       d.x == support.delta.x && d.z == support.delta.z && trace.motion.resolved == support.delta {
         next.since = r.since
         next.x = r.x
         next.z = r.z
@@ -221,6 +223,11 @@ pub fn Turntable.restore(t: Turntable, map: CollisionMap, mut q: Query,
     let b = actor.bounds
     let now = ride_support(t, map, mut q, b, filter)?
     if since < tick {
+        // Retaining the anchor requires starting and ending the last
+        // tick on this disk. A landing alone need not clear a buffered jump.
+        if actor.pending != 0 || actor.grace != 0 || actor.velocity.y != 0 || actor.carry.y != 0 {
+            return .None
+        }
         let start = b
         start.lo.x = r.x
         start.lo.z = r.z
