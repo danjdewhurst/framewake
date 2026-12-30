@@ -70,6 +70,15 @@ reading `pose`, `shown`, `draw_at`, drawing or picking. A visual edit
 invalidates publication until sync. A simulation change needs an explicit
 sync even when `ready()` is true. Passing true recomputes every pose.
 
+The shared stream uses f32 positions. Instance edits check every derived
+world basis component against ±1e18 and each translation against ±1e38.
+Render and pick check local mesh bounds against ±1e18 and the eye against
+±1e38. Three products and two origins then fit in one f32 value. These
+limits prevent overflow. For precision use local coordinates near zero
+and place the camera close to the action. A mesh patch can exceed this
+renderer’s range even when the standalone mesh accepts it. Check the
+local bounds before publishing such a patch.
+
 ## Draw one frame
 
 Build a [camera](../camera3d/README.md) for the actual drawable aspect.
@@ -77,7 +86,8 @@ Reserve `32 + 10 * maximum_corners` f32 words before the first frame.
 Call `renderer3d.render(scene,camera,meshes,models,mut out)`. On `.None`
 discard the entire scratch buffer. It may contain a partial draw.
 `.Some(0)` is a successful clear. Otherwise submit the returned vertex
-count in order. Each index expands to one corner. Reflected transforms
+count in ascending authored address order. Keep the first opaque surface
+on a depth tie with the default `LESS` test. Each index expands to one corner. Reflected transforms
 reverse winding and normals use the inverse transpose.
 
 The first 16 words hold the column-major eye-relative matrix. The next

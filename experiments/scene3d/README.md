@@ -35,8 +35,9 @@ reading `pose`, `shown` or `draw_at`. A successful visual edit invalidates
 published results. Simulation changes require an explicit sync.
 Missing attachments hide the subtree and suppress its matrices. Rebuild
 attachments from recording IDs after restore. [Traversal](../../scene3d/visuals.blood)
-visits ascending addresses. It emits each unvisited ancestor first with
-a bounded iterative stack. Topology changes rebuild the order. Ordinary
+visits ascending addresses. A bounded iterative stack places ancestors
+before children in the update order. A separate index keeps draw order
+independent of parents. Topology changes rebuild both orders. Ordinary
 updates scan it once and recompute dirty nodes, moved anchors and affected
 descendants.
 
@@ -60,7 +61,8 @@ as indeterminate. Only a negative sign outside that tolerance gives
 Keep-world uses temporary space proportional to the number of nodes.
 This is an edit operation outside the timed update and simulation paths.
 The renderer reverses mirrored winding and subtracts the camera position
-before conversion to f32. Nonfinite derived poses are hidden.
+before conversion to f32. Check the [position limits](../../renderer3d/README.md#change-a-pose)
+before placing a model. Nonfinite derived poses are hidden.
 
 `release` accepts leaves only. Reparent children explicitly before removal.
 A failed edit leaves topology, local values and published results intact.
@@ -86,12 +88,13 @@ uses aiq when installed and deletes temporary builds on exit. It runs
 `blood build scene3d --emit cdylib --target wasm32-unknown-unknown`
 with the corresponding mode and a temporary output. Node instantiates
 each import-free module and calls the same smoke check as the native
-driver. The script also runs the native tests with `--release --guard`.
+driver. The script checks the exported names for unchecked setters and runs
+the native tests with `--release --guard`.
 The final command builds `blood build scene3d.main --release`
 and runs it through [summarize.py](summarize.py). Each build, test or
 benchmark has a 120 s limit. Each Wasm invocation has a 30 s limit.
 
-On 2026-12-30, check and lint were clean. All 20 native tests passed in
+On 2026-12-30, check and lint were clean. All 21 native tests passed in
 dev, release and guarded release. They cover a reverse-ID 10,000-deep
 chain, reordered packed rows, invalid edits and divergent forks. Both
 Wasm smoke checks passed.
@@ -110,17 +113,17 @@ The final column shows the 10,000-node baseline from `1b1ddfd`.
 
 | Operation | 100 | 1,000 | 10,000 | 10,000 before |
 | --- | ---: | ---: | ---: | ---: |
-| World reserve and spawn N | 764 | 6,735 | 67,776 | 69,722 |
-| Forest reserve, add N and first sync | 5,785 | 63,610 | 687,329 | 496,806 |
-| Edit 1% of nodes (leaves) and sync | 550 | 5,565 | 116,506 | 105,912 |
-| Same sparse edits, force every matrix | 1,580 | 16,086 | 181,733 | 179,712 |
-| Edit all nodes and sync | 8,415 | 94,971 | 1,050,074 | 276,128 |
-| Same full edits, force every matrix | 8,395 | 91,186 | 1,142,444 | 264,397 |
-| Reserve one empty checkpoint | 120 | 425 | 1,475 | 790 |
-| Capture full world into reserved checkpoint | 380 | 3,800 | 89,906 | 78,101 |
-| Restore into reserved world with new run | 395 | 3,469 | 48,395 | 47,906 |
-| Remove N in original spawn order | 800 | 7,740 | 98,722 | 112,491 |
-| Spawn N into recycled slots | 535 | 5,160 | 58,786 | 57,161 |
+| World reserve and spawn N | 746 | 6,470 | 65,350 | 62,406 |
+| Forest reserve, add N and first sync | 6,370 | 67,121 | 745,905 | 413,400 |
+| Edit 1% of nodes (leaves) and sync | 520 | 5,335 | 171,842 | 154,647 |
+| Same sparse edits, force every matrix | 1,571 | 15,715 | 188,648 | 166,822 |
+| Edit all nodes and sync | 9,285 | 95,402 | 1,295,231 | 230,773 |
+| Same full edits, force every matrix | 9,270 | 101,831 | 1,369,228 | 218,728 |
+| Reserve one empty checkpoint | 120 | 455 | 1,505 | 1,035 |
+| Capture full world into reserved checkpoint | 370 | 3,695 | 106,402 | 97,021 |
+| Restore into reserved world with new run | 371 | 3,560 | 44,841 | 46,531 |
+| Remove N in original spawn order | 790 | 7,940 | 89,292 | 84,051 |
+| Spawn N into recycled slots | 535 | 5,140 | 53,461 | 51,551 |
 
 N bodies and N nodes form groups of one attached root and nine children.
 All nodes share one mesh. Sparse edits change the Y translation of every
@@ -135,8 +138,8 @@ The baseline used the experiment's internal address setter. The public
 operation resolves a live handle and checks the derived transform of
 each affected node before changing the tree. An edit to a root checks
 all nine children, even when another edit will move each one again.
-At 10,000 nodes, editing every node and syncing took 1.05 ms against
-0.28 ms before. The sparse pass took 0.117 ms against 0.106 ms.
+At 10,000 nodes, editing every node and syncing took 1.30 ms against
+0.23 ms before. The sparse pass took 0.172 ms against 0.155 ms.
 The checked path costs more. Editing an ancestor of a long chain can
 visit every descendant. Use actual game trees before setting budgets.
 
@@ -148,9 +151,9 @@ Spawn results are checked against every input body.
 
 | Capacity | World bytes/entity | Forest bytes/node | Checkpoint bytes/entity |
 | --- | ---: | ---: | ---: |
-| 100 | 134.96 | 412.88 | 134.96 |
-| 1,000 | 128.024 | 408.040 | 128.024 |
-| 10,000 | 128.0024 | 408.0040 | 128.0024 |
+| 100 | 134.96 | 423.12 | 134.96 |
+| 1,000 | 128.024 | 416.040 | 128.024 |
+| 10,000 | 128.0024 | 416.0040 | 128.0024 |
 
 These are cumulative `std.perf.heap_bytes()` deltas divided by capacity,
 including reserved scratch space and allocator rounding. They exclude
@@ -160,7 +163,8 @@ allocations, 1,840 bytes and one buffer copy before measurement.
 `heap_allocs()` registered three allocations for each world or checkpoint
 reservation and five for forest construction. The earlier forest
 used four and reserved 296.0032 bytes per node at 10,000 nodes. The new
-forest keeps space for validating edits, links and lifetime IDs. Every other measured interval
+forest reserves scratch space, two orders, links and lifetime IDs.
+Every other measured interval
 reported zero heap allocations and zero bytes. All intervals reported zero
 `buffer_copies()` on the calling thread. Explicit row and slot writes still
 move data during capture and restore. The counters do not count those

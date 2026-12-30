@@ -4,6 +4,10 @@ Blood Rush is an experimental first-person game in a foundry. One drone
 locks onto your position. Shoot it or dodge its shot. A replacement
 comes back from another angle. The clock runs for five minutes.
 
+The optional [foundryview](foundryview/package.blood) package presents a live
+game session in the [shared 3D viewer](../lookout/README.md#use-the-game-interfaces).
+It supports both camera projections and object picking.
+
 ## Play offline
 
 Download `bloodrush.html` and `foundry-retry.fwru` from the

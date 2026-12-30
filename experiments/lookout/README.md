@@ -43,14 +43,29 @@ display can skip presentations. Losing focus pauses playback.
 
 ## Use the game interfaces
 
-[Session](session.blood) opens `gantry.Run.example(4)` or a
-`bloodrush.Session.idle()`. It reads the games' own snapshots. The
-[levels](levels.blood) place models in a [visual forest](../../scene3d/README.md)
-and reuse the same [courier](models.blood) in both worlds. A moving parent
-carries the courier's parts. A patch changes just the tip of the indexed
-flag. The blocks use a consecutive mesh shared by several materials.
-The scene, camera and draw buffers are presentation data. The recordings
-contain no device objects.
+The [viewer](session.blood) selects an independent game presentation.
+The simulation and recording stay with the game. Each presentation takes
+a live Blood run. The viewer is optional. See the two executable examples.
+
+- [Gantry](../gantry/freightview/course_tests.blood) calls
+  `freightview.open(run, session)` once. Call
+  `freightview.present(mut stage, run, mut words)` with 64 i32 words
+  after advancing or seeking. The [course](../gantry/freightview/course.blood)
+  follows the three moving decks and hides collected cells.
+- [Blood Rush](../bloodrush/foundryview/arena_tests.blood) starts with
+  `foundryview.open(session)`. Pass 30 i32 words to
+  `foundryview.present(mut stage, run, boundary, mut words)`. The
+  [arena](../bloodrush/foundryview/arena.blood) hides the defeated drone
+  and its shadow. Seek back to see them again.
+
+Give each stage an independent nonzero session. Add the game's view
+package, [diorama](diorama/stage.blood) and its dependencies to the game
+workspace. Both games use the same `stage.frame` and `stage.pick` calls.
+They reuse a [courier](diorama/models.blood) with 15 children. A moving
+parent carries all the parts. A patch changes the tip of the indexed
+flag. Several materials share a block mesh. The camera centres on the
+character when a drawable narrower than 1:2 would lose the action.
+The recordings contain no device objects.
 
 The [renderer](../../renderer3d/README.md) transforms and picks the same
 geometry. The native and web hosts own their respective GL objects.
@@ -80,8 +95,11 @@ bash experiments/lookout/build.sh --check "$original"
 
 - [Recordings](recordings.mjs) checks 64 Gantry words at boundaries
   0–1,286 and 30 Blood Rush words at 0–409. It compares Wasm against the
-  separate game, draws both lenses across the run, picks every 30 ticks,
-  checks the observations again and seeks backwards. The complete forward
+  separate game, draws both lenses across the run and checks the
+  observations again before seeking backwards. [Landmark checks](landmarks.mjs)
+  compare the submitted vertices with the original course bounds, cell
+  mask, player and drone positions. They check both flag tip corners,
+  independently project the torso and require a player hit at every boundary. The complete forward
   traces must also match the saved digests from `1b1ddfd`. Native Blood
   checks every forward boundary against those traces. These are visible
   game observations. They do not cover every private simulation field.
@@ -89,13 +107,14 @@ bash experiments/lookout/build.sh --check "$original"
   games' uniforms and vertices against the optional reference. It uses
   the same poses, camera inputs and drawable aspect in each game pair.
 - [Host comparison](verify.py) draws all three sources at their middle
-  boundary. Each Linux image must match exactly after releasing the
-  buffer, vertex array and program and rebuilding the context. It compares
-  each draw to offline Chrome at 480 × 270 in perspective and 270 × 480
-  in orthographic mode. Multisampling differs. Mean absolute channel
+  boundary. Linux must recover the same pixels after a GL draw error or
+  detached context with an active selection in each game. It must also
+  roll back a failed replacement and release the buffer, vertex array and
+  program. Compare with offline Chrome at 480 × 270 in perspective, 270 ×
+  480 in orthographic mode and 100 × 1,000 with both lenses. Multisampling differs. Mean absolute channel
   error must stay below 3 levels out of 255. Fewer than 4% of RGB samples
   may differ by more than 24 levels.
-- The Linux test injects SDL key events. Chrome checks playback, seeking,
+- The Linux test injects SDL key and mouse events. Chrome checks playback, seeking,
   picking, touch controls, notices, resizing and disposal. WebGL loss must
   pause playback. Recovery must restore selection and the exact image.
   Native tests also cover rejected edits, invalid picks, expired handles,
@@ -103,34 +122,36 @@ bash experiments/lookout/build.sh --check "$original"
 
 ## Measured costs
 
-On 2026-12-30 the six host comparisons reached a maximum mean channel
-error of 1.119 and at most 1.6% of samples over 24. Linux used Mesa
+On 2026-12-30 the twelve host comparisons reached a maximum mean channel
+error of 1.118 and at most 1.59% of samples over 24. Linux used Mesa
 llvmpipe and Chrome 159 used SwiftShader. No physical GPU was tested.
 
 On the same shared Linux VM (12 virtual CPUs reporting Ryzen 7 3800X,
 23 GiB RAM), Node 26.15.1 ran Blood 0.0.25 release Wasm at 16:9. The
-timer starts at frame construction and ends at the last triangle stream
-return. It excludes seeking, input copies, GL and readback. Each path
-had 16 warmups. The order rotated for 97 evenly spaced boundaries including
-both endpoints. All original and current game outputs matched byte for
-byte on this route.
+test runs the actual Gantry and Blood Rush JS bridges. It measures the
+frame call through the last CPU submission. The second timing starts
+before seeking, including state reads, scene updates and input copies.
+Both exclude GL, readback and comparison. After 16 warmups the order
+rotates for 97 evenly spaced boundaries including both endpoints. A
+separate draw copies each pass before reuse. All original game streams
+matched the updated players byte for byte at these boundaries.
 
-| Workload | Median ms | p95 ms | Peak vertex bytes | Linear memory bytes |
+| Workload | Frame median / p95 ms | Seek + frame median / p95 ms | Peak vertex bytes | Linear memory bytes |
 | --- | ---: | ---: | ---: | ---: |
-| Gantry at `1b1ddfd` | 0.1604 | 0.2509 | 633,600 | 5,111,808 |
-| Gantry with shared header | 0.1576 | 0.2356 | 633,600 | 5,111,808 |
-| Gantry in Lookout | 0.1968 | 0.2650 | 175,920 | 1,638,400 |
-| Blood Rush at `1b1ddfd` | 0.1280 | 0.1632 | 318,480 | 7,471,104 |
-| Blood Rush with shared header | 0.1220 | 0.1583 | 318,480 | 7,471,104 |
-| Blood Rush in Lookout | 0.1670 | 0.1955 | 109,680 | 2,490,368 |
+| Gantry at `1b1ddfd` | 0.1445 / 0.1924 | 0.2330 / 0.3475 | 633,600 | 5,177,344 |
+| Gantry with shared header | 0.1420 / 0.1782 | 0.2332 / 0.3302 | 633,600 | 5,177,344 |
+| Gantry in Lookout | 0.1838 / 0.2462 | 0.2834 / 0.3828 | 175,920 | 1,638,400 |
+| Blood Rush at `1b1ddfd` | 0.1557 / 0.2262 | 0.1982 / 0.2820 | 637,680 | 4,849,664 |
+| Blood Rush with shared header | 0.1534 / 0.2210 | 0.1992 / 0.2765 | 637,680 | 4,849,664 |
+| Blood Rush in Lookout | 0.1168 / 0.1757 | 0.1553 / 0.2313 | 109,680 | 2,424,832 |
 
-Lookout took more CPU time despite emitting fewer vertices. It uses a
-different composition and checks model bindings and transforms.
-Linear memory includes the Wasm modules and their reserved outputs.
-The harness keeps two 65,536-vertex outputs for Blood Rush so it can
-check the world and weapon separately. Gantry has one such output and
-two modules. Lookout has one 8,192-vertex output. These totals exclude
-the JS heap, process overhead and GPU storage.
+Lookout's Gantry path used more CPU time despite emitting fewer vertices.
+The Blood Rush overview has less work than the original shadow, world and
+weapon passes. The compositions differ. Use these figures to budget each
+view. Linear memory includes both Gantry modules and the players' reserved
+storage. Each original player reuses a single 65,536-vertex buffer.
+Lookout reserves 8,192 vertices. The byte counts exclude JS heap, process
+overhead and GPU storage.
 
 After preparation and a warm draw, [native tests](session_tests.blood)
 saw zero additional Blood heap allocations, bytes or buffer copies on

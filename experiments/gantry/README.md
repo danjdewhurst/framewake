@@ -26,6 +26,10 @@ on the new build even if the original recording is gone.
 Gantry needs no external art, model,
 server or rigid-body solver.
 
+The optional [freightview](freightview/package.blood) package presents a live
+game session in the [shared 3D viewer](../lookout/README.md#use-the-game-interfaces).
+It supports both camera projections and object picking.
+
 ## Build and run
 
 To investigate a jump in a terminal, use the
