@@ -76,3 +76,52 @@ Save and copy callbacks must complete the entire snapshot. Use
 Each rejects a capacity mismatch before modifying its destination.
 Keep [the world and its stores](components.md) together when replacing
 state, including any handles kept by the game.
+## Reduce a failing recording
+
+Use [`reduce_inputs`](../engine/reduce.blood) when a long recording contains
+a failure you can identify in code. The reducer replaces unnecessary
+controls with the neutral value you supply. It keeps every tick, so you
+can compare the result with the original at the same boundary.
+
+This test uses a cart that hits a wall when its position reaches three.
+The first two moves cancel each other. Removing either one alone changes
+the outcome. Clearing both leaves the collision on tick four.
+
+```blood
+test "strip unnecessary steering before hitting the wall on tick 4" {
+    let controls: Vec<i32> = [-1, 1, 1, 1, 1]
+    let reduced = framewake.reduce_inputs(controls.view_of(), 0, 32, { tape =>
+        let x = 0i32
+        for tick in 0u64..tape.len {
+            x += tape[tick]
+            if x >= 3 { return .Some(tick == 4) }
+        }
+        .Some(false)
+    })?
+    assert reduced.complete && reduced.initial == 5 && reduced.remaining == 3
+    assert reduced.inputs[0] == 0 && reduced.inputs[1] == 0
+    assert reduced.inputs.len() == 5 && controls[0] == -1
+}
+```
+
+Each probe calls your predicate with a borrowed tape. Start a fresh
+simulation with the same map, rules and random seed. Return `.Some(true)`
+only for the same failure. Check the event, tick and target when they
+matter. Return `.Some(false)` for other outcomes, including an earlier
+collision. Return `.None` if you could not run the test.
+
+The budget counts predicate calls, starting with the unmodified input.
+Zero gives `NoBudget`. If the source lacks the failure, the call fails
+with `NotReproduced`. A replay error at any point gives `ReplayFailed`.
+The reducer never writes to the source. Keep your live state outside the
+predicate and save a successful result to a new file.
+
+The reducer tries the whole tape, then shorter contiguous ranges from left
+to right. It skips empty ranges and repeats single-tick probes after
+successful removals. It keeps two counts of non-neutral samples,
+`initial` and `remaining`. A sample with two buttons counts once.
+
+If the budget runs out, `complete` can be false. The returned tape
+still reproduces the failure. When `complete` is true and the predicate
+is deterministic, clearing any one remaining sample loses the failure.
+A different combination of removals could produce a smaller case.

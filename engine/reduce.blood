@@ -1,0 +1,71 @@
+namespace framewake
+
+@derive(Copy, Eq)
+pub enum ReductionError { NoBudget, NotReproduced, ReplayFailed }
+
+/// Each attempt is a full call to the game's predicate, including the source.
+/// Complete means no single remaining input can be cleared in isolation.
+pub struct InputReduction<I: Copy> {
+    pub inputs: Vec<I>
+    pub attempts: u64
+    pub initial: u64
+    pub remaining: u64
+    pub complete: bool
+}
+
+/// Replay from the same initial state on every call. Return Some(true) for
+/// the selected failure, Some(false) for any other outcome, None on error.
+/// Replace whole samples with neutral, never shift or delete a tick.
+pub fn reduce_inputs<I: Copy + Eq>(source: [I], neutral: I, budget: u64,
+    reproduces: [I] -> Option<bool>) -> InputReduction<I> fails { ReductionError } {
+    if budget == 0 { fail .NoBudget }
+    let .Some(found) = reproduces(source) else { fail .ReplayFailed }
+    if !found { fail .NotReproduced }
+
+    let active = 0u64
+    for input in source {
+        if input != neutral { active += 1 }
+    }
+    let best = InputReduction {
+        inputs: source.to_vec(), attempts: 1,
+        initial: active, remaining: active, complete: false
+    }
+    // Store only the indices cleared by this probe. A rejected range can
+    // overlap earlier accepted ranges, which must stay neutral.
+    let cleared: Vec<u64> = Vec.with_capacity(active)
+    let width = source.len
+    while width > 0 && best.remaining > 0 {
+        let before = best.remaining
+        let start = 0u64
+        while start < source.len {
+            let end = start + std.num.min(width, source.len - start)
+            cleared.clear()
+            for i in start..end {
+                if best.inputs[i] == neutral { continue }
+                if best.attempts == budget { return move best }
+                best.inputs[i] = neutral
+                cleared.push(i)
+            }
+            start = end
+            if cleared.is_empty() { continue }
+            best.attempts += 1
+            let .Some(keep) = reproduces(best.inputs.view_of()) else { fail .ReplayFailed }
+            if keep {
+                best.remaining -= cleared.len()
+            } else {
+                for i in cleared.view_of() { best.inputs[i] = source[i] }
+            }
+            // The first probe tried the all-neutral tape. With one active
+            // sample left, its only possible removal has already failed.
+            if best.remaining <= 1 {
+                best.complete = true
+                return move best
+            }
+        }
+        // A later success can make an earlier failed removal possible.
+        if width == 1 && best.remaining < before { continue }
+        width /= 2
+    }
+    best.complete = true
+    move best
+}

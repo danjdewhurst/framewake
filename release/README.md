@@ -272,6 +272,7 @@ JSON implementations. The existing `Live` bundle still provides `Host`.
 | --- | --- |
 | [Clock.advance_hz](../engine/clock.blood) | Chooses a tick rate explicitly. `Clock.advance` still uses 60 Hz. |
 | [Track.pump_counted](../desktop/track.blood) | Counts forced audio queue discards up to the maximum `u64`. A reset leaves the count alone. `Track.pump` still works without a counter. |
+| [reduce_inputs](../docs/replay.md#reduce-a-failing-recording) | Returns a separate input tape that still reproduces a selected failure. The callback and replay budget come from the game. |
 | [Replay.can_record](../engine/replay.blood) | Checks the tick and available space without changing the replay. `Replay.record` still checks before saving. |
 | [jump_attempt and MovementRun.jump_attempt](../docs/movement.md#follow-a-jump-press) | Trace a played press from the current airborne interval through expiry, replacement or landing. |
 | [MovementRecording.branch](../docs/movement.md#resume-at-a-saved-boundary) | Keep part of a run, then play new inputs from the saved controller state. The original keeps its full history. |

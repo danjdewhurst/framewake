@@ -1,0 +1,101 @@
+namespace framewake
+
+test "a reducer must reproduce the source first and never accept a replay error" {
+    let src: Vec<u8> = [1, 1]
+    assert (try reduce_inputs(src.view_of(), 0, 0, { t => .Some(t.len == 2) })) is .Err(.NoBudget)
+    assert (try reduce_inputs(src.view_of(), 0, 4, { t => .Some(t[0] == 0) })) is .Err(.NotReproduced)
+    assert (try reduce_inputs(src.view_of(), 0, 4, { _ => .None })) is .Err(.ReplayFailed)
+    assert (try reduce_inputs(src.view_of(), 0, 8, { t =>
+        if t[0] == 0 && t[1] != 0 { return .None }
+        .Some(t[1] != 0)
+    })) is .Err(.ReplayFailed)
+    assert src[0] == 1 && src[1] == 1
+}
+
+test "empty and silent tapes still need an observation" {
+    for n in [0u64, 19] {
+        let src = Vec.filled(n, 7i32)
+        let result = reduce_inputs(src.view_of(), 7, 1, { t => .Some(t.len == n) })?
+        assert result.complete && result.attempts == 1
+        assert result.initial == 0 && result.remaining == 0 && result.inputs == src
+    }
+}
+
+test "partial results keep the last successful probe and preserve all tick numbers" {
+    let idle = Buttons {}
+    let walk = Buttons { right: true }
+    let press = Buttons { right: true, jump: true }
+    let src: Vec<Buttons> = [walk, walk, press, idle]
+    let original = src.clone()
+    // Source, all idle, clear 0..2, then reuse the all-idle rejection.
+    for budget in 1u64..7 {
+        let result = reduce_inputs(src.view_of(), idle, budget, { t =>
+            assert t.len == 4
+            .Some(t[2] == press)
+        })?
+        assert result.initial == 3 && result.attempts <= budget
+        assert result.remaining == (if budget < 3 { 3u64 } else { 1u64 })
+        assert result.complete == (budget >= 3)
+        assert result.inputs.len() == 4 && result.inputs[2] == press && result.inputs[3] == idle
+        if budget < 3 { assert result.inputs == original }
+        else { assert result.inputs[0] == idle && result.inputs[1] == idle }
+    }
+    assert src == original
+}
+
+test "an odd width rejection rolls back only the newly cleared controls" {
+    let src = Vec.filled(11, 3i32)
+    // The first five controls were cleared when the range 4..6 fails.
+    let result = reduce_inputs(src.view_of(), 0, 64, { t => .Some(t[5] == 3) })?
+    assert result.complete && result.remaining == 1
+    for i in 0u64..11 {
+        assert result.inputs[i] == (if i == 5 { 3 } else { 0 })
+        assert src[i] == 3
+    }
+}
+
+test "neutralising a later control can make an earlier one dispensable" {
+    let src: Vec<i32> = [1, 2, 3]
+    let result = reduce_inputs(src.view_of(), 0, 32, { t =>
+        .Some(t[2] == 3 && (t[0] == 1 || t[1] == 0))
+    })?
+    assert result.complete && result.remaining == 1
+    assert result.inputs[0] == 0 && result.inputs[1] == 0 && result.inputs[2] == 3
+}
+test "two probes decide a sparse tape even at the budget limit" {
+    let src = Vec.filled(1800, 0i32)
+    src[117] = -42
+    let one = reduce_inputs(src.view_of(), 0, 2, { t => .Some(t[117] != 0) })?
+    assert one.complete && one.attempts == 2 && one.remaining == 1 && one.inputs == src
+    let none = reduce_inputs(src.view_of(), 0, 2, { t => .Some(t.len == 1800) })?
+    assert none.complete && none.attempts == 2 && none.remaining == 0 && none.inputs[117] == 0
+}
+
+priv fn witnesses(table: u64, t: [u64]) -> bool {
+    (table & (1u64 << (t[0] + 2 * t[1] + 4 * t[2]))) != 0
+}
+
+test "every predicate on three toggles preserves the failure and proves each final toggle" {
+    let source: Vec<u64> = [1, 1, 1]
+    // Each bit records the result for one possible tape. Bit 7 admits the source.
+    for table in 128u64..256 {
+        let done = reduce_inputs(source.view_of(), 0, 32, { t => .Some(witnesses(table, t)) })?
+        assert done.complete && done.attempts <= 32
+        assert witnesses(table, done.inputs.view_of())
+        let active = 0u64
+        for i in 0u64..3 {
+            if done.inputs[i] != 0 {
+                active += 1
+                let trial = done.inputs.clone()
+                trial[i] = 0
+                assert !witnesses(table, trial.view_of())
+            }
+        }
+        assert done.remaining == active
+        for limit in 1u64..done.attempts {
+            let part = reduce_inputs(source.view_of(), 0, limit, { t => .Some(witnesses(table, t)) })?
+            assert !part.complete && part.attempts == limit
+            assert witnesses(table, part.inputs.view_of())
+        }
+    }
+}
