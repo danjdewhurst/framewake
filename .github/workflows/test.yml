@@ -52,6 +52,7 @@ jobs:
           )
           export PATH="$RUNNER_TEMP/blood:$PATH"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          bash release/check_inventory.sh
           python3 -IB release/test_workspace.py --inventory
           blood check
           blood lint
@@ -85,7 +86,17 @@ jobs:
           BLOOD_THREADS: "4"
           BLOOD_NO_VERDICT_CACHE: "1"
           BLOOD_OFFLINE: "1"
-        run: bash release/assist/test.sh
+        run: bash release/assist/test.sh --python-reference
+      - name: Test the native release checks
+        working-directory: release/checks
+        env:
+          BLOOD_THREADS: "4"
+          BLOOD_NO_VERDICT_CACHE: "1"
+          BLOOD_OFFLINE: "1"
+        run: |
+          blood check --frozen
+          blood lint --frozen
+          blood test --engine native --frozen
       # Main always builds cold. Only a successful main run can seed PRs.
       - name: Save Blood objects for pull requests
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

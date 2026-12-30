@@ -159,10 +159,14 @@ changed test selection fails the check. It also runs the Firefly assist
 tests in all three modes in a separate workspace. That workspace installs
 the example rule in place of the stock movement rule.
 
-Use `python3 -IB release/test_workspace.py --inventory` to check just
-the package list. CI runs this check before the native tests and tests
-the recorder separately. The site, reload example, Linux archive writer
-and compatibility fixtures use separate workspaces. Run their checks separately.
+Run `bash release/check_inventory.sh` on a clean checkout to check just
+the package list in Blood. It compares the Git tree with the compiler
+map of a fresh 2D source archive. The assist recorder has its own build.
+`bash release/assist/test.sh` compares the packaged example with an
+independent build from the Blood trial launcher. Add `--python-reference`
+to check the Python launcher's output too. The site, reload example,
+archive writer, release checks and compatibility fixtures use separate
+workspaces.
 
 [Provision the archive writer](#build-the-offline-downloads) before going
 offline. Build and verify the downloads from the same commit.

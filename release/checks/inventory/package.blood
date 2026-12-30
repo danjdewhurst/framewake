@@ -1,0 +1,5 @@
+Package {
+    name: "inventory"
+    entry: "inventory.main"
+    caps: [.Env, .Fs, .Stdio]
+}

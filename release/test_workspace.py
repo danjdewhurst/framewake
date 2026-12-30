@@ -11,7 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 # These have their own workspaces. Neither their contents nor the experimental
 # 3D members of the main workspace need to build to release the 2D engine.
-SEPARATE = {"experiments", "reload", "site", "release/archive", "release/compat"}
+SEPARATE = {"experiments", "reload", "site", "release/archive", "release/compat", "release/checks"}
 ASSIST = "release/assist"
 THREE_D = {"camera3d", "controller3d", "geometry3d", "scene3d", "stage3d"}
 SDL = "desktop.SDL2 lifetimes, events, software scaling and buffered audio"

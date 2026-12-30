@@ -1,0 +1,63 @@
+namespace inventory
+
+@derive(std.Json)
+priv struct Member { name: str }
+
+@derive(std.Json)
+priv struct Report { modules: Vec<Member>, skipped: u64 }
+
+// Use the package paths in Git, not a second list of the packages we
+// hope to release. Only the assist itself is built in a temporary workspace.
+priv fn separate(path: str) -> bool {
+    for root in ["experiments", "reload", "site", "release/archive", "release/compat", "release/checks"] {
+        if path == root || path.starts_with("$root/") { return true }
+    }
+    for name in ["camera3d", "controller3d", "geometry3d", "scene3d", "stage3d"] {
+        if path == name { return true }
+    }
+    false
+}
+
+priv fn verify(tree: str, data: str) -> str fails { Invalid } {
+    let .Ok(report) = try std.json.decode<Report>(data) else {
+        fail Invalid { why: "Invalid compiler module report" }
+    }
+    if report.skipped != 0 || report.modules.is_empty() {
+        fail Invalid { why: "Empty or incomplete 2D workspace (${report.skipped} skipped)" }
+    }
+    let expected: Vec<str> = []
+    let assist = false
+    for file in tree.split("\0") {
+        if !file.ends_with("/package.blood") { continue }
+        let .Ok(path) = try std.path.parent(file) else { fail Invalid { why: "Missing package path" } }
+        if path == "release/assist" { assist = true }
+        else if !separate(path) { expected.push(path) }
+    }
+    if !assist { fail Invalid { why: "Missing Firefly assist package" } }
+    let actual: Vec<str> = []
+    for item in report.modules {
+        if !expected.contains(item.name) { fail Invalid { why: "Unexpected 2D package: ${item.name}" } }
+        if actual.contains(item.name) { fail Invalid { why: "Duplicate 2D package: ${item.name}" } }
+        actual.push(item.name.clone())
+    }
+    for name in expected {
+        if !actual.contains(name) { fail Invalid { why: "Missing 2D package: $name" } }
+    }
+    "${actual.len()} packages in the 2D workspace"
+}
+
+priv struct Invalid { why: str }
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args = std.os.args()
+    if args.len() != 2 { std.sys.Stdio.eprintln("usage: inventory GIT-TREE COMPILER-MAP"); return 2 }
+    let result = try {
+        verify(std.sys.Fs.read_text(args[0])?, std.sys.Fs.read_text(args[1])?)?
+    } catch {
+        Invalid { why } => { std.sys.Stdio.eprintln(why); return 1 },
+        std.Malformed {} => { std.sys.Stdio.eprintln("Expected UTF-8 input"); return 1 },
+        std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("$kind at $path"); return 1 }
+    }
+    std.sys.Stdio.write_out("$result\n") ?? return 1
+    0
+}
