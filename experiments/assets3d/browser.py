@@ -169,9 +169,16 @@ with sync_playwright() as playwright:
             const actual = new Uint8Array(api.memory.buffer,depth,count*8)
             return actual.every((byte,i) => byte === expected[i])
         }
-        if (!draw(count) || !sameDepth() || draw(count-1)) return false
+        if (!draw(count) || !sameDepth()) return false
+        const rgba = new Uint8Array(api.memory.buffer,image,count*4).slice()
+        function rejected(n) {
+            if (draw(n) || !sameDepth()) return false
+            const current = new Uint8Array(api.memory.buffer,image,count*4)
+            return current.every((byte,i) => byte === rgba[i])
+        }
+        if (!rejected(count-1)) return false
         new Int32Array(api.memory.buffer,ptr,data.length/4)[data.length/4-1] = -1
-        return !draw(count) && sameDepth()
+        return rejected(count)
     }""", {"text": encoded["beacon"], "z": base64.b64encode(z).decode()})
     assert read_rgba(page, canvas=False) == fitted, "fitted beacon after rejected edits"
     for name, wasm, reference in zip(("original","visual","trial","beacon"), actual, native, strict=True):
