@@ -1,0 +1,63 @@
+namespace controller3d
+
+priv fn pair() -> [Actor; 2] {
+    let s = spawn(8)
+    let .Some(bounds) = s.bounds.shift(V3 { x: 18800 }) else { assert false }
+    [Actor { id: 1, state: s, input: Input { x: 1 } },
+     Actor { id: 2, state: State { bounds }, input: Input { x: -1 } }]
+}
+
+test "opposing actors stop at contact and late rejection preserves the group" {
+    let .Some(map) = CollisionMap.build([floor()]) else { assert false }
+    let q = map.query()
+    let group = Group.new()
+    let actors = pair()
+    assert group.tick(map, mut q, actors, [])
+    let first = group.traces()[0].clone()
+    let second = group.traces()[1].clone()
+    assert first.motion.resolved.x == 600 && second.motion.resolved.x == -200
+    assert first.next.bounds.hi.x == second.next.bounds.lo.x && second.motion.x.low == 1
+    actors[0].input.x = -1
+    actors[1].input.x = -2
+    assert !group.tick(map, mut q, actors, [])
+    assert group.traces()[0] == first && group.traces()[1] == second
+    actors[1].input.x = 0
+    assert !group.tick(map, mut q, [actors[1].clone(), actors[0].clone()], [])
+    assert !group.tick(map, mut q, [actors[0].clone(), actors[0].clone()], [])
+    assert !group.tick(map, mut q, [], [])
+    assert !group.tick(map, mut q, actors, [Body { id: 2, ..floor() }])
+    actors[1].id = floor().id
+    assert !group.tick(map, mut q, actors, [])
+    assert group.traces()[0] == first && group.traces()[1] == second
+}
+
+test "an earlier moving actor carries a rider and collision filters work both ways" {
+    let .Some(map) = CollisionMap.build([floor()]) else { assert false }
+    let q = map.query()
+    let group = Group.new()
+    let actors = pair()
+    let .Some(top) = actors[0].state.bounds.shift(V3 { y: 64800 }) else { assert false }
+    actors[1].state.bounds = top
+    actors[1].input.x = 0
+    assert group.tick(map, mut q, actors, [])
+    assert group.traces()[1].support.id == 1 && group.traces()[1].motion.resolved.x == 600
+    actors[0].rules.filter.mask = 0
+    assert group.tick(map, mut q, actors, [])
+    assert group.traces()[1].support.id == 0 && group.traces()[1].motion.resolved.x == 0
+}
+
+test "every actor can see thirty-two peers but no actor is dropped on overflow" {
+    let .Some(map) = CollisionMap.build([]) else { assert false }
+    let q = map.query()
+    let group = Group.new()
+    let actors = Vec.filled(34, Actor { id: 1, state: spawn(8) })
+    for i in 0u64..actors.len() {
+        actors[i].id = i.to_u32()+1
+        let .Some(bounds) = spawn(8).bounds.shift(V3 { x: 20000*i.to_i32() }) else { assert false }
+        actors[i].state.bounds = bounds
+    }
+    assert group.tick(map, mut q, actors[..33], [])
+    assert !group.tick(map, mut q, actors[..33], [floor()])
+    assert !group.tick(map, mut q, actors, [])
+    assert group.traces().len() == 33
+}

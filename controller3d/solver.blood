@@ -61,7 +61,7 @@ pub fn Bounds.shift(b: Bounds, d: V3) -> Option<Bounds> {
     .Some(Bounds { lo: b.lo.shift(d)?, hi: b.hi.shift(d)? })
 }
 
-priv fn Bounds.valid(b: Bounds) -> bool {
+fn Bounds.valid(b: Bounds) -> bool {
     b.lo.x < b.hi.x && b.lo.y < b.hi.y && b.lo.z < b.hi.z &&
         b.shift(V3 {}) is .Some(_)
 }
@@ -74,13 +74,21 @@ priv fn Bounds.crosses(a: Bounds, b: Bounds, axis: Axis) -> bool {
 
 /// Validate even masked bodies so a later mask change cannot reveal bad geometry.
 pub fn inspect(actor: Bounds, filter: Filter, scene: [Body]) -> Option<Support> {
-    if !actor.valid() || scene.len() > 32 { return .None }
+    if scene.len() > 32 { return .None }
+    support_in(actor, filter, scene, false)
+}
+
+// A map validates static geometry once and its moving set on each call.
+priv fn support_in(actor: Bounds, filter: Filter, scene: [Body], validated: bool) -> Option<Support> {
+    if !actor.valid() { return .None }
     let support = Support {}
     for i in 0u64..scene.len() {
         let b = scene[i]
-        if b.id == 0 || !b.bounds.valid() || b.bounds.shift(b.delta) is .None { return .None }
-        for j in 0u64..i {
-            if b.id == scene[j].id { return .None }
+        if !validated {
+            if b.id == 0 || !b.bounds.valid() || b.bounds.shift(b.delta) is .None { return .None }
+            for j in 0u64..i {
+                if b.id == scene[j].id { return .None }
+            }
         }
         if b.trigger || !filter.accepts(b.filter) || !actor.crosses(b.bounds, .Y) { continue }
         if actor.lo.y < b.bounds.hi.y && actor.hi.y > b.bounds.lo.y { return .None }
@@ -92,9 +100,9 @@ pub fn inspect(actor: Bounds, filter: Filter, scene: [Body]) -> Option<Support> 
 }
 
 @derive(Copy, Eq)
-priv enum Axis { X, Z, Y }
+enum Axis { X, Z, Y }
 
-priv fn V3.at(v: V3, axis: Axis) -> i64 {
+fn V3.at(v: V3, axis: Axis) -> i64 {
     match axis { .X => v.x, .Z => v.z, .Y => v.y }.to_i64()
 }
 

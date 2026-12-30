@@ -1,0 +1,100 @@
+namespace controller3d
+
+test "map rejects invalid geometry and ID aliases even outside the search" {
+    let far = block(7, point(999999, 1, 1), point(1000000, 2, 2))
+    assert CollisionMap.build([far, far]) is .None
+    assert CollisionMap.build([Body { id: 0, ..far }]) is .None
+    assert CollisionMap.build([Body { delta: V3 { x: 1 }, ..far }]) is .None
+    assert CollisionMap.build([block(1, V3 {}, V3 {})]) is .None
+    let .Some(map) = CollisionMap.build([far]) else { assert false }
+    let .Some(empty) = CollisionMap.build([]) else { assert false }
+    let q = map.query()
+    let small = empty.query()
+    let s = spawn(8)
+    let rules = Rules {}
+    let idle = Input {}
+    assert map.tick(mut q, s, rules, idle, [far]) is .None
+    assert map.tick(mut small, s, rules, idle, []) is .None
+    assert empty.tick(mut q, s, rules, idle, []) == tick(s, rules, idle, [])
+}
+
+test "all fixture traces match the flat solver including fast pushes and moving support" {
+    for kind in 0i32..20 {
+        let s = spawn(kind)
+        for t in 0u64..180 {
+            let scene = [floor(); 8]
+            let sample = fixture(kind, t, mut scene)
+            let fixed = Vec.new<Body>()
+            let moving = Vec.new<Body>()
+            for b in scene[..sample.count] {
+                if b.delta == (V3 {}) { fixed.push(b) } else { moving.push(b) }
+            }
+            let .Some(map) = CollisionMap.build(fixed) else { assert false }
+            let q = map.query()
+            let expected = tick(s, sample.rules, sample.input, scene[..sample.count])
+            let actual = map.tick(mut q, s, sample.rules, sample.input, moving)
+            assert expected == actual
+            let .Some(row) = actual else { break }
+            s = row.next
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_map(map: CollisionMap, mut q: Query) {
+    let s = spawn(8)
+    let rules = Rules {}
+    for t in 0u64..600 {
+        let input = Input { x: if t % 120 < 60 { 1 } else { -1 }, jump: t % 90 == 0 }
+        let .Some(actual) = map.tick(mut q, s, rules, input, []) else { assert false; return }
+        assert tick(s, rules, input, [floor()]) == .Some(actual.clone())
+        assert q.candidates.len() <= 1
+        s = actual.next
+    }
+}
+
+test "large sparse maps prune distant bodies and reuse storage across ticks" {
+    let scene = Vec.new<Body>()
+    for i in 0i32..4096 {
+        let x = (i-2048)*10000
+        scene.push(block(i.to_u32()+100, point(x, 0, 900000), point(x+1, 5, 900001)))
+    }
+    scene.push(floor())
+    let .Some(map) = CollisionMap.build(scene) else { assert false }
+    let q = map.query()
+    check_map(map, mut q)
+}
+
+test "dense coincidence preserves lowest ID even above thirty-two candidates" {
+    let scene = [floor(); 100]
+    for i in 0u64..100 { scene[i].id = 100-i.to_u32() }
+    let .Some(map) = CollisionMap.build(scene) else { assert false }
+    let q = map.query()
+    let .Some(row) = map.tick(mut q, spawn(8), Rules {}, Input {}, []) else { assert false }
+    assert row.support.id == 1 && row.motion.y.low == 1
+}
+
+test "signed carry plus lift travel reaches the exact endpoint of an indexed wall" {
+    let s = spawn(8)
+    s.velocity.x = -61
+    s.carry.x = -59
+    let rules = Rules { speed: 0, acceleration: 0, gravity: 0, jump_speed: 60 }
+    let wall = block(99, point(-4, 0, 0), point(-3, 1, 1))
+    let slab = Body { delta: V3 { x: -1 }, ..floor() }
+    let .Some(map) = CollisionMap.build([wall]) else { assert false }
+    let q = map.query()
+    let .Some(row) = map.tick(mut q, s, rules, Input {}, [slab]) else { assert false }
+    assert row.requested.x == -3 && row.motion.x.low == 99 && row.next.velocity.x == 0
+    assert tick(s, rules, Input {}, [wall, slab]) == .Some(move row)
+}
+
+test "a fifth indexed trigger rejects instead of publishing a partial event list" {
+    let overlap = Body { id: 1, bounds: spawn(8).bounds, trigger: true }
+    let scene = [overlap; 5]
+    for i in 0u64..5 { scene[i].id = i.to_u32()+1 }
+    let .Some(map) = CollisionMap.build(scene) else { assert false }
+    let q = map.query()
+    assert map.tick(mut q, spawn(8), Rules {}, Input {}, []) is .None
+    let masked = Rules { filter: Filter { mask: 0 } }
+    assert map.tick(mut q, spawn(8), masked, Input {}, []) is .Some(_)
+}

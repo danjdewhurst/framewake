@@ -265,3 +265,28 @@ test "a changing lift carries once with reserved tick and checkpoint storage" {
     assert s.tick() == 360 && s.actor() == start()
     assert dst.tick() == 300 && dst.actor().bounds.lo.y == 16030
 }
+
+test "shared level blocks a lift atomically and survives replay with fresh handles" {
+    let s = stage(1)
+    let .Some(h) = s.place(floor(9)) else { assert false }
+    let cp = s.checkpoint()
+    let ceiling = trigger(1)
+    ceiling.trigger = false
+    ceiling.bounds.lo.y = start().bounds.hi.y+300
+    ceiling.bounds.hi.y = ceiling.bounds.lo.y+1
+    let .Some(map) = controller3d.CollisionMap.build([ceiling]) else { assert false }
+    let q = map.query()
+    let rules = controller3d.Rules {}
+    let idle = controller3d.Input {}
+    let edit = Move { handle: h, delta: controller3d.V3 { y: 301 } }
+    assert s.advance_on(map, mut q, rules, idle, [edit]) is .None
+    assert s.tick() == 0 && s.actor() == start() && s.body(h) == .Some(floor(9))
+    edit.delta.y = 300
+    let .Some(row) = s.advance_on(map, mut q, rules, idle, [edit]) else { assert false }
+    assert row.motion.y.high == 1 && row.motion.y.low == 9
+    assert cp.restore(mut s, 2)
+    assert s.advance_on(map, mut q, rules, idle, [edit]) is .None
+    let .Some(local) = s.find(9) else { assert false }
+    edit.handle = local
+    assert s.advance_on(map, mut q, rules, idle, [edit]) == .Some(move row)
+}

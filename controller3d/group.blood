@@ -1,0 +1,54 @@
+namespace controller3d
+
+/// One tick's command for a solid actor. IDs share the collision namespace.
+pub struct Actor {
+    pub id: u32
+    pub state: State
+    pub input: Input = Input {}
+    pub rules: Rules = Rules {}
+}
+
+/// One reusable output pair. A rejected group preserves the last traces.
+pub struct Group {
+    priv traces: Vec<Trace>
+    priv pending: Vec<Trace>
+}
+
+pub fn Group.new() -> Group {
+    Group { traces: Vec.with_capacity(33), pending: Vec.with_capacity(33) }
+}
+
+pub fn Group.traces(g: Group) -> [Trace] { g.traces.view_of() }
+
+/// Actors take priority in ascending ID order. Each actor sweeps against
+/// resolved paths for earlier IDs, and the starting boxes of later IDs.
+/// The latter may block an earlier actor even when they intend to move away.
+/// Publish all next states and move the platforms only after success.
+pub fn Group.tick(mut g: Group, map: CollisionMap, mut query: Query,
+                  actors: [Actor], moving: [Body]) -> bool {
+    if actors.len() == 0 || actors.len() > 33 || moving.len() > 33-actors.len() { return false }
+    let previous = 0u32
+    for a in actors {
+        if a.id <= previous || map.ids.contains(a.id) { return false }
+        for b in moving { if b.id == a.id { return false } }
+        previous = a.id
+    }
+    let bodies = [Body { id: 0, bounds: actors[0].state.bounds }; 32]
+    for i in 0u64..moving.len() { bodies[i] = moving[i] }
+    g.pending.clear()
+    for i in 0u64..actors.len() {
+        let n = moving.len()
+        for j in 0u64..actors.len() {
+            if j == i { continue }
+            let other = actors[j]
+            let delta = if j < i { g.pending[j].motion.resolved } else { V3 {} }
+            bodies[n] = Body { id: other.id, bounds: other.state.bounds, filter: other.rules.filter, delta }
+            n += 1
+        }
+        let a = actors[i]
+        let .Some(row) = map.tick(mut query, a.state, a.rules, a.input, bodies[..n]) else { return false }
+        g.pending.push(move row)
+    }
+    std.mem.swap(mut g.traces, mut g.pending)
+    true
+}
