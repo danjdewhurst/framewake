@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; worker-src blob:; style-src 'unsafe-inline'; img-src data: blob:; base-uri 'none'; form-action 'none'">
 <meta name="theme-color" content="#faf6e9">
 <title>Windpost · Framewake</title>
 <style>@@CSS@@</style>
@@ -192,6 +192,10 @@
                     <button id="resetKeys">Use original</button>
                 </div>
                 <p class="description" id="inputNote">Switch a button to change one recorded tick.</p>
+                <div id="reduction" hidden>
+                    <button id="reduceJump" aria-describedby="reductionNote">Isolate missed jump</button>
+                    <p id="reductionNote" class="description" role="status"></p>
+                </div>
             </div>
             <div id="rules" hidden>
                 <div id="ruleFields"></div>
@@ -306,6 +310,7 @@
     <h3>Edit the trial</h3>
     <p>Pause on Trial. Select a brush with <kbd>1</kbd> to <kbd>5</kbd> or erase with <kbd>0</kbd>. Drag to paint one stroke. With the route focused, use the arrows and <kbd>Enter</kbd>. Pan along the small map to reach other islands.</p>
     <p>Keep the courier and mailbox cells clear, the ground below each solid and at most 32 stamps. Undo and redo change only terrain. Save a workshop to start with more history space.</p>
+    <p>In Inputs, select an expired jump after walking off a ledge. Isolate missed jump clears extra inputs on Trial. The same press still expires. Later movement can change. Use Swap inputs to undo.</p>
     <p>In Inputs, switch a button on or off at one tick. Swap inputs exchanges the last two recordings. Use original copies the original buttons to the trial.</p>
     <p>In Rules, jump grace allows a late press after leaving a platform. Jump buffer keeps an early press for a limited time. Both count extra ticks. Swap rules restores the last settings. Use original copies the original rules.</p>
     <p>Save a route to replay it on Linux or open it in Trial. Restore only what changed. Undo restores terrain, Swap inputs restores buttons and Swap rules restores movement. Save the offline workshop to keep both sides together.</p>

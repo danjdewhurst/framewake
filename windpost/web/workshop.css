@@ -252,6 +252,10 @@ aside section { padding: 16px }
 }
 .description, #inputLabel { color: var(--muted); font-size: 13px; margin-top: 12px }
 #inputLabel { margin-bottom: 8px; margin-top: 0; font-weight: 600 }
+#reduction { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px }
+#reduceJump { width: 100%; background: #eff9f3; border-color: #a5cdc1; color: var(--deep) }
+#reduceJump:hover { background: #c2ebdd }
+#reductionNote { margin-top: 6px }
 #masks { gap: 7px }
 #masks button { flex: 1 }
 .row { gap: 5px; margin-top: 8px }

@@ -47,7 +47,9 @@ const escaped = notices.replaceAll("&", "&amp;").replaceAll("<", "&lt;")
 const page = read("index.html")
     .replace("@@CSS@@", () => read("workshop.css"))
     .replace("@@NOTICES@@", () => escaped)
+// The local page and its classic worker use the same embedded code.
+// Module workers can fail to load from an offline file in Chrome.
 const code = ["engine.mjs", "../../studio/effects.mjs", "../../studio/movement.mjs",
-    "pack.mjs", "rules.mjs", "art.mjs", "app.mjs"].map(read).join("\n")
+    "pack.mjs", "rules.mjs", "art.mjs", "app.mjs"].map(read).join("\n").replace(/^export /gm, "")
 if (/<\/script\b/i.test(code)) throw new Error("Invalid inline script.")
 savePage("target/windpost.html", pack(page, wasm.toString("base64"), code, null, assets), destination)

@@ -442,6 +442,70 @@ def jump_events(page, tape):
     page.context.close()
 
 
+def reduce_jump(page, tape):
+    control, note = page.locator("#reduceJump"), page.locator("#reductionNote")
+    original = save(page, "Route")
+    page.locator("#keysTab").click()
+    expect(control).to_be_hidden()
+    boundary(page, 51)
+    expect(control).to_be_visible()
+    page.locator("#original").click()
+    expect(control).to_be_hidden()
+    page.locator("#trial").click()
+    fit(page)
+
+    # Control completion order without relying on how fast a CPU replays.
+    page.evaluate("""() => {
+        window.realWorker = Worker
+        window.Worker = class {
+            postMessage() { window.job = this }
+            terminate() { this.closed = true }
+        }
+    }""")
+    control.click()
+    expect(control).to_have_text("Cancel search")
+    control.click()
+    expect(note).to_contain_text("cancelled")
+    assert page.evaluate("job.closed")
+    control.click()
+    page.evaluate("job.onerror()")
+    expect(note).to_contain_text("Both runs are intact")
+    control.click()
+    boundary(page, 50)
+    assert page.evaluate("job.closed")
+    boundary(page, 51)
+    page.evaluate("""() => {
+        job.onmessage({data: {result: {initial: 56, remaining: 1}, inputs: new Uint8Array([48])}})
+        window.Worker = realWorker
+    }""")
+    assert save(page, "Route") == original
+    expect(page.locator("#previousKeys")).to_be_disabled()
+
+    # The real worker must run in a local, offline, re-exported page too.
+    with TemporaryDirectory() as folder:
+        saved = Path(folder) / "offline.html"
+        saved.write_bytes(save(page, "Page"))
+        page.goto(saved.as_uri())
+        page.locator("#keysTab").click()
+        control.press("Enter")
+        expect(note).to_contain_text("Cleared 8 of 56 active inputs through tick 55")
+        expect(page.locator("#tick")).to_have_text("51")
+        expect(page.locator("#resolution")).to_have_text("Press expired Tick 55")
+        reduced = save(page, "Route")
+        expected = tape[:47] + b"0000" + tape[51:52] + b"0000" + tape[56:]
+        assert save(page, "Keys") == expected
+        assert reduced != original and reduced[:-583] == original[:-583]
+        control.click()
+        expect(note).to_contain_text("No inputs cleared")
+        page.locator("#previousKeys").click()
+        assert save(page, "Route") == original
+        page.locator("#previousKeys").click()
+        assert save(page, "Route") == reduced
+        page.locator("#original").click()
+        assert save(page, "Route") == original
+    page.context.close()
+
+
 def movement(page, original, fixed, tape):
     def field(name, value):
         control = page.locator("#rule-" + name)
@@ -657,6 +721,9 @@ def touch_and_layout(page, tape):
     for w, h in [(320, 568), (360, 740), (390, 844), (540, 740), (768, 1024),
                  (971, 720), (1024, 768), (1280, 720), (1440, 900)]:
         page.set_viewport_size({"width": w, "height": h})
+        fit(page)
+        page.locator("#keysTab").tap()
+        expect(page.locator("#reduceJump")).to_be_visible()
         fit(page)
         page.locator("#rulesTab").tap()
         fit(page)
@@ -915,6 +982,7 @@ def main():
         original, fixed, tape = terrain(page)
         recordings(page, original, fixed, tape)
         jump_events(load(browser, errors), tape)
+        reduce_jump(load(browser, errors), tape)
         movement(load(browser, errors), original, fixed, tape)
         playback(load(browser, errors), tape)
         touch_and_layout(load(browser, errors, touch=True), tape)
