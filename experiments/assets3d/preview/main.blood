@@ -47,10 +47,23 @@ priv fn command(args: [str]) needs { std.sys.Fs } fails { Problem } {
             let png = render(mut live, "$dir/$stem.pack")?
             let target = "$dir/$stem.png"
             match try std.sys.Fs.lstat(target) {
-                .Ok(info) => if info.kind != .File { fail Problem { message: "expected a regular PNG target" } }
-                .Err(e) => if e.kind != .NotFound { fail Problem { message: "cannot inspect PNG target" } }
+                .Ok(info) => {
+                    if info.kind != .File || (info.mode & 0o222) == 0 {
+                        fail Problem { message: "expected a writable regular file at $target" }
+                    }
+                    // Rename only needs directory permission. Check the file too,
+                    // without truncating it. Fs.write preserves existing mode bits.
+                    let fd = std.sys.Fs.open(target, .WriteOnlyNoFollow)
+                        ?? fail Problem { message: "cannot open $target for writing" }
+                    std.sys.Fs.close(move fd) ?? fail Problem { message: "cannot close $target" }
+                }
+                .Err(e) => {
+                    if e.kind != .NotFound { fail Problem { message: "cannot inspect PNG target" } }
+                    if !create_png(target, png) { fail Problem { message: "cannot create $stem.png" } }
+                    continue
+                }
             }
-            if (try std.sys.Fs.write_atomic(target, png)) is .Err(_) {
+            if (try std.sys.Fs.write(target, png)) is .Err(_) {
                 fail Problem { message: "cannot write $stem.png" }
             }
         }

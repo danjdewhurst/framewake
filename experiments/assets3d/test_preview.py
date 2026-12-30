@@ -41,7 +41,7 @@ def check_png(path, pixels):
 
 
 def run(exe, *args, reject=False):
-    result = subprocess.run([exe, *args], capture_output=True, timeout=10)
+    result = subprocess.run([exe, *args], capture_output=True, timeout=10, umask=0o022)
     assert result.returncode == int(reject), (args, result)
     if reject:
         assert result.stderr, args
@@ -128,6 +128,20 @@ def check(out, work):
         for stem in ("original", "visual"):
             target = work/(stem + ".png")
             check_png(target, expected[stem])
+
+    first.write_bytes(b"locked")
+    first.chmod(0o444)
+    second.write_bytes(b"unfinished")
+    run(exe, "offline", work, reject=True)
+    assert first.read_bytes() == b"locked" and second.read_bytes() == b"unfinished"
+    assert first.stat().st_mode & 0o777 == 0o444
+    first.chmod(0o600)
+    second.chmod(0o660)
+    run(exe, "offline", work)
+    assert first.stat().st_mode & 0o777 == 0o600
+    assert second.stat().st_mode & 0o777 == 0o660
+    check_png(first, expected["original"])
+    check_png(second, expected["visual"])
 
     (work/"preview").symlink_to(exe.absolute())
     run(sys.executable, "-EB", script, "offline", work)

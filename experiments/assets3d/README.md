@@ -173,7 +173,9 @@ exporter changes before repinning.
 After the full test, open `$D/out/deck.html` directly. It embeds the original
 and revised parcel packs and Wasm. Click, tap or press Enter on **Swap pointer**.
 To repeat the Linux rendering, run `"$D/out/preview" offline "$D/out"`.
-This updates `original.png` first. It replaces `visual.png` only if the
+Use a private working directory with one writer. This updates
+`original.png` first. The tool refuses read-only targets and retains
+existing file permission bits. It replaces `visual.png` only if the
 second pack keeps the same object IDs and collision data. If that step
 fails, the updated original stays in place. Fix the second pack and
 rerun the command. The lighthouse runs separately in the browser test.
