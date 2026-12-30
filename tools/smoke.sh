@@ -18,6 +18,29 @@ wake set "$scene" grace 0 >"$tmp/fall.json"
 wake inspect "$tmp/fall.json" >"$tmp/report"
 grep -Fq 'Outcome.Fell' "$tmp/report"
 
+cp "$tmp/fall.json" "$tmp/before.json"
+bundle="$tmp/failed crossing"
+wake playtest "$tmp/fall.json" --goal arrive --vary jump --radius 6 --failure-dir "$bundle" >"$tmp/report"
+cmp "$tmp/before.json" "$bundle/scene.json"
+cmp "$tmp/report" "$bundle/report.json"
+wake frame "$bundle/scene.json" 39 >"$tmp/expected.png"
+cmp "$tmp/expected.png" "$bundle/failure.png"
+cmp "$bundle/reproduce.txt" - <<'COMMANDS'
+wake inspect scene.json 39
+wake playtest scene.json --goal arrive --vary jump --radius 6
+COMMANDS
+wake playtest "$tmp/fall.json" --failure-dir "$bundle" >"$tmp/out" 2>"$tmp/err" && exit 1
+test ! -s "$tmp/out"
+cmp "$tmp/report" "$bundle/report.json"
+grep -Fq '"shift":{"from_tick":29,"to_tick":27},"arrived_at":341' "$tmp/report"
+wake playtest "$tmp/fall.json" --recording >"$tmp/repaired.json"
+cmp "$tmp/before.json" "$tmp/fall.json"
+wake inspect "$tmp/repaired.json" >"$tmp/report"
+grep -Fq '"through":341,"outcome":"Outcome.Arrived"' "$tmp/report"
+wake playtest "$tmp/fall.json" --radius 1 --recording >"$tmp/out" 2>"$tmp/err" && exit 1
+test ! -s "$tmp/out"
+grep -Fq 'no_match' "$tmp/err"
+
 wake explain "$scene" 27 >"$tmp/report"
 grep -Fq '"before":{"boundary":27,"x":129,"y":184,"grounded":true,"wall":false,"ceiling":false' "$tmp/report"
 grep -Fq '"after":{"boundary":28,"x":132,"y":185,"grounded":false,"wall":true,"ceiling":false' "$tmp/report"

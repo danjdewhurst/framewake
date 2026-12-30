@@ -1,0 +1,124 @@
+namespace wake
+
+@derive(Copy, std.Json)
+priv struct Shift { from_tick: u64, to_tick: u64 }
+
+@derive(std.Json)
+priv struct Playtest {
+    status: str
+    radius: u64
+    attempts: u64
+    steps: u64
+    original_outcome: str
+    original_through: u64
+    shift: Option<Shift>
+    arrived_at: Option<u64>
+    comparison: Option<crossing.SampleComparison>
+}
+
+// Resume at the first changed input. A repair can use the entire unplayed
+// tail, including jumps after the original fall. Only the winner needs a Run.
+priv fn search(doc: crossing.Document, original: crossing.Run, radius: u64,
+               budget: u64) -> Option<Playtest> {
+    let report = Playtest {
+        status: "no_match", radius, attempts: 0, steps: 0
+        original_outcome: "${original.current().outcome}", original_through: original.ticks()
+        shift: .None, arrived_at: .None, comparison: .None
+    }
+    if original.current().outcome == .Arrived {
+        report.status = "already_arrived"
+        report.arrived_at = .Some(original.ticks())
+        return .Some(move report)
+    }
+    for distance in 1u64..=radius {
+        for source in 0u64..doc.inputs.len() {
+            if !doc.inputs[source].jump { continue }
+            for earlier in [true, false] {
+                if earlier && source < distance { continue }
+                let target = if earlier { source-distance } else { source+distance }
+                let start = std.num.min(source, target)
+                if start >= original.ticks() || target >= doc.inputs.len() { continue }
+                // Keep presses distinct and in their recorded order.
+                let blocked = for offset in 1u64..=distance {
+                    let index = if earlier { source-offset } else { source+offset }
+                    if doc.inputs[index].jump { break true }
+                } else { false }
+                if blocked { continue }
+                let sample = original.history()[start]
+                report.attempts += 1
+                for tick in start..doc.inputs.len() {
+                    if report.steps == budget {
+                        report.status = "budget_exhausted"
+                        return .Some(move report)
+                    }
+                    let buttons = doc.inputs[tick]
+                    if tick == source { buttons.jump = false }
+                    if tick == target { buttons.jump = true }
+                    sample = doc.course.advance(sample, doc.rules, buttons)?
+                    report.steps += 1
+                    if sample.outcome == .Fell { break }
+                    if sample.outcome == .Arrived {
+                        report.status = "repaired"
+                        report.shift = .Some(Shift { from_tick: source, to_tick: target })
+                        report.arrived_at = .Some(tick+1)
+                        return .Some(move report)
+                    }
+                }
+            }
+        }
+    }
+    .Some(move report)
+}
+
+priv fn playtest(args: [str]) -> str needs { std.sys.Fs } fails { Problem } {
+    let radius = 6u64
+    let recording = false
+    let failure_dir: Option<str> = .None
+    let i = 2u64
+    while i < args.len() {
+        if args[i] == "--recording" { recording = true; i += 1; continue }
+        if i+1 >= args.len() { fail Problem { message: "missing playtest option value" } }
+        if args[i] == "--failure-dir" {
+            if failure_dir is .Some(_) || args[i+1].len() == 0 || args[i+1].starts_with("--") {
+                fail Problem { message: "expected one new failure directory" }
+            }
+            failure_dir = .Some(args[i+1].clone())
+        } else if args[i] == "--radius" {
+            let parsed: Option<u64> = try std.num.parse_u64(args[i+1])
+            let .Some(n) = parsed else { fail Problem { message: "expected radius 1 to 60" } }
+            if n == 0 || n > 60 { fail Problem { message: "expected radius 1 to 60" } }
+            radius = n
+        } else if !(args[i] == "--goal" && args[i+1] == "arrive") &&
+                  !(args[i] == "--vary" && args[i+1] == "jump") {
+            fail Problem { message: "expected --goal arrive, --vary jump, --radius N, --failure-dir DIR or --recording" }
+        }
+        i += 2
+    }
+    // Keep exactly the bytes that were simulated, even if the source changes during search.
+    let source = read_text(args[1], 262_144)?
+    let doc = decode_scene(args[1], source)?
+    let original = play(doc)?
+    let .Some(report) = search(doc, original, radius, 1_000_000)
+        else { fail Problem { message: "cannot simulate playtest" } }
+    if report.shift is .Some(shift) {
+        doc.inputs[shift.from_tick].jump = false
+        doc.inputs[shift.to_tick].jump = true
+        let trial = play(doc)?
+        if trial.current().outcome != .Arrived || report.arrived_at != .Some(trial.ticks()) {
+            fail Problem { message: "cannot reproduce playtest arrival" }
+        }
+        report.comparison = original.compare_all(trial)
+        if report.comparison is .None { fail Problem { message: "sample comparison unavailable" } }
+    }
+    if failure_dir is .Some(dir) {
+        if original.current().outcome != .Arrived {
+            save_failure(dir, source, doc.course, original, report)?
+        }
+    }
+    if recording {
+        if report.arrived_at is .None { fail Problem { message: "no winning recording (${report.status})" } }
+        let .Some(text) = doc.encode() else { fail Problem { message: "cannot encode winning recording" } }
+        return move text
+    }
+    std.json.encode(report)
+}

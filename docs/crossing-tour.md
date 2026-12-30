@@ -66,6 +66,81 @@ Use [`compare-jumps`](recordings.md#find-the-first-different-jump) to find that 
 
 Open `target/jump.fw.json` in Studio to compare both runs. Keep the JSON to replay buttons under new rules. Use the binary timeline to restore world motion, allocation state and pending time. See [recording formats and limits](recordings.md).
 
+### Observe a recording from a tool
+
+Use `wake observe SCENE [BOUNDARY]` to read one JSON object offline. Omit the boundary to select the last played state. These examples use the recordings above.
+
+```sh
+target/wake observe target/harbour.json 29
+target/wake observe target/fall.json
+```
+
+At boundary 29 the courier has two grace ticks left in the harbour demo. The next input is 6 (Right and Jump). The goal is still open. In the second command the courier has fallen at boundary 39. The next input is null even though the document contains 341 inputs.
+
+| Version 1 field | What a tool can use |
+| --- | --- |
+| `game`, `version` | Identify the Crossing observation format with `crossing` and `1`. |
+| `boundary`, `outcome` | Selected state and its outcome. A boundary past the last played state is an error. |
+| `through`, `inputs` | Last played boundary and total recorded button count. |
+| `previous_input`, `next_input` | Played masks at ticks B−1 and B for boundary B. A missing tick gives null. Zero means neutral input. |
+| `controls` | Combine masks for held directions and single jump presses. Use `jump` with `playtest --vary`. |
+| `goals` | Use `arrive` with `playtest --goal`. Its target references the beacon by ID. The courier must stand over that point to reach it. |
+| `entities` | Courier and pier rectangles use top-left pixel coordinates with Y increasing downwards. The beacon is a zero-size point. Pier IDs follow the zero-based solid order and can change after a terrain edit. |
+| `courier`, `fall_y` | Velocity in pixels per tick, contacts, jump state, remaining grace and pending press ticks, and the fall threshold for the courier's top edge. |
+| `rules` | Use each name with `wake set`. Values are integers with inclusive minimum and maximum and a unit. |
+
+The observation includes the full course and replay information. It can reveal objects outside the player's view.
+
+### Find a winning jump with the same rules
+
+Use the zero-grace recording from the commands above. Redirect output to fresh paths. The shell truncates an existing destination before `wake` starts.
+
+```sh
+target/wake playtest target/fall.json --goal arrive --vary jump --radius 6
+target/wake playtest target/fall.json --recording > target/repaired.json
+target/wake inspect target/repaired.json
+target/wake pair target/fall.json target/repaired.json 28 > target/repair.fw.json
+```
+
+The third attempt moves Jump from tick 29 to 27. The courier jumps from solid ground and reaches the beacon at boundary 341. Open the pair in Studio at boundary 28 to see the first change in Y position. The report compares every shared boundary through 39 and counts 302 more boundaries in the repaired run.
+
+`arrive` and `jump` are the only supported goal and input. The default radius is 6 ticks, with a range of 1 to 60. The search moves one press within the recorded inputs. It keeps horizontal controls, rules and the order of presses intact. It tries smaller shifts first, then earlier source ticks, then earlier destinations. It skips edits that start after playback stops. A trial can use inputs beyond the original fall.
+
+The JSON report counts attempted shifts and simulated steps from the first changed input. It excludes the original playback and the full replay that verifies a winner.
+
+| Status | Meaning |
+| --- | --- |
+| `already_arrived` | The original reaches the beacon. |
+| `repaired` | A single shift reaches the beacon. |
+| `no_match` | No eligible shift within this radius succeeded. Other routes may work. |
+| `budget_exhausted` | The search stopped at one million simulated steps with trials unfinished. |
+
+All four reports exit successfully. With `--recording`, a win writes the complete Crossing document to stdout. A miss or exhausted budget exits with status 1 and writes only a diagnostic to stderr.
+
+### Reproduce a missed goal
+
+Add `--failure-dir` to save the original attempt when it misses the beacon. Choose a new directory under an existing parent. The command refuses to overwrite an existing directory.
+
+```sh
+target/wake playtest target/fall.json --failure-dir target/missed-jump
+```
+
+The directory contains the original bytes in `scene.json`, the last played frame in `failure.png`, the search result in `report.json` and two commands in `reproduce.txt`. Run those commands inside the directory with the same build of `wake` on your path. The following example also inspects the failed press.
+
+```sh
+export PATH="$PWD/target:$PATH"
+cd target/missed-jump
+wake inspect scene.json 39
+wake playtest scene.json --goal arrive --vary jump --radius 6
+wake explain scene.json 29
+```
+
+The first command after `cd` reproduces the fall. The second repeats the search. The extra `explain` command shows why the earlier press failed. The screenshot captures the fall at boundary 39, when the courier is almost out of view.
+
+A repair leaves the failed attempt intact. With `--recording`, stdout still carries the winner. If the search finds no winner, the export completes before `--recording` exits with status 1. An unfinished scene reports `Outcome.Playing` at the end of the inputs. An original win creates no directory. Search candidates are internal trials and get no separate exports.
+
+An export error exits with status 1. It can leave a partial directory. Check the exit diagnostic before using it. The exporter writes `reproduce.txt` last. Review the original scene before sharing it, as it includes unused inputs and any extra JSON fields.
+
 ### Capture a frame and sound effects
 
 ![The courier jumps between two piers in a sunset harbour](crossing.png)

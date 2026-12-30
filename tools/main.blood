@@ -4,7 +4,9 @@ priv fn help() -> str {
     r#"Usage
   wake demo                         Write the harbour scene as JSON
   wake inspect SCENE [BOUNDARY]     Report the run and selected position as JSON
+  wake observe SCENE [BOUNDARY]     Report controls, goal, entities and rules as JSON
   wake explain SCENE TICK           Report movement from TICK to TICK+1 as JSON
+  wake playtest SCENE [OPTIONS]     Search for a jump timing that reaches the beacon
   wake set SCENE RULE VALUE         Write a copy with one movement rule changed
   wake edit SCENE PATCH             Write a copy with a batch of edits applied
   wake pair A B [BOUNDARY]          Make a Studio project with trial B selected
@@ -24,6 +26,10 @@ RULE is speed, gravity, jump_speed, grace or buffer. VALUE is a whole number.
 Boundary 0 is the spawn. Input n advances boundary n to n+1.
 Playback stops at arrival, a fall or the end of the inputs.
 Inspect reports the final outcome and the position at BOUNDARY (default last).
+Observe reports state at BOUNDARY (default last played boundary).
+Playtest defaults to --goal arrive --vary jump --radius 6 (1 to 60 ticks).
+Use --failure-dir DIR to save a missed goal in a new directory.
+Use --recording for the winning scene instead of the JSON search report.
 Compare includes both endpoints and counts unmatched boundaries on each side.
 Only compare-all includes controller state and outcome. Both exclude raw buttons.
 Compare-jumps checks none, press or buffer for each shared tick of play.
@@ -50,6 +56,10 @@ priv fn read_text(path: str, limit: u64) -> str needs { std.sys.Fs } fails { Pro
 
 priv fn load(path: str) -> crossing.Document needs { std.sys.Fs } fails { Problem } {
     let text = read_text(path, 262_144)?
+    decode_scene(path, text)?
+}
+
+priv fn decode_scene(path: str, text: str) -> crossing.Document fails { Problem } {
     let .Some(doc) = crossing.Document.decode(text)
         else { fail Problem { message: "invalid Crossing document in $path" } }
     move doc
@@ -130,6 +140,13 @@ priv fn extract(path: str, side: str) -> str needs { std.sys.Fs } fails { Proble
     output
 }
 
+priv fn frame_png(course: crossing.Course, sample: crossing.Sample, boundary: u64) -> Vec<u8> fails { Problem } {
+    let pixels = Vec.filled<u32>(480*270, 0)
+    if !course.paint(sample, boundary, mut pixels) { fail Problem { message: "cannot paint frame" } }
+    let .Some(png) = draw.encode_png(480, 270, pixels) else { fail Problem { message: "cannot encode PNG" } }
+    move png
+}
+
 priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
     if args.len() == 1 {
         if args[0] == "--help" || args[0] == "-h" || args[0] == "help" { return .Text(help()) }
@@ -148,6 +165,7 @@ priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
         return .Text(move text)
     }
     if args.len() == 2 && args[0] == "archive-info" { return .Text(archive_info(args[1])?) }
+    if args.len() >= 2 && args[0] == "playtest" { return .Text(playtest(args)?) }
     if args.len() == 3 && args[0] == "explain" { return .Text(explain(load(args[1])?, args[2])?) }
     if args.len() == 3 && (args[0] == "compare" || args[0] == "compare-all" || args[0] == "compare-jumps") {
         let a = play(load(args[1])?)?
@@ -161,26 +179,24 @@ priv fn command(args: [str]) -> Output needs { std.sys.Fs } fails { Problem } {
         return .Text(std.json.encode(report))
     }
     if args.len() == 2 && args[0] == "audio" { return .Audio(play(load(args[1])?)?) }
-    if !((args.len() == 2 && (args[0] == "inspect" || args[0] == "archive")) ||
-         (args.len() == 3 && (args[0] == "inspect" || args[0] == "frame"))) {
+    let snapshot = (args.len() == 2 || args.len() == 3) && (args[0] == "inspect" || args[0] == "observe")
+    let archive = args.len() == 2 && args[0] == "archive"
+    let frame = args.len() == 3 && args[0] == "frame"
+    if !snapshot && !archive && !frame {
         fail Problem { message: "invalid arguments\n${help()}" }
     }
     let doc = load(args[1])?
     let run = play(doc)?
-    if args[0] == "archive" { return .Binary(run.timeline().serialize()) }
+    if archive { return .Binary(run.timeline().serialize()) }
     let boundary = run.ticks()
     if args.len() == 3 {
         let n = parse_boundary(args[2])?
         if n > run.ticks() { fail Problem { message: "boundary $n exceeds last played boundary ${run.ticks()}" } }
         boundary = n
     }
+    if args[0] == "observe" { return .Text(observe(doc, run, boundary)) }
     let sample = run.history()[boundary]
-    if args[0] == "frame" {
-        let pixels = Vec.filled<u32>(480*270, 0)
-        if !doc.course.paint(sample, boundary, mut pixels) { fail Problem { message: "cannot paint frame" } }
-        let .Some(png) = draw.encode_png(480, 270, pixels) else { fail Problem { message: "cannot encode PNG" } }
-        return .Binary(move png)
-    }
+    if frame { return .Binary(frame_png(doc.course, sample, boundary)?) }
     .Text(std.json.encode(Summary {
         inputs: doc.inputs.len(), first: 0, through: run.ticks(), outcome: "${run.current().outcome}"
         unused_inputs: doc.inputs.len()-run.ticks(), boundary, x: sample.position.x, y: sample.position.y
