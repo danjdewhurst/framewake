@@ -20,6 +20,14 @@ pub fn open() -> u64 {
     std.hot.box_new(Desk { game: move game, bank: effect_bank() })
 }
 
+// The replay host uses the live player's clips. Decode the pair directly
+// instead of allocating two empty histories and synthesizing audio first.
+@export("rush_open_replay")
+pub fn open_replay(data: [u8]) -> u64 {
+    let .Some(game) = Session.decode(data) else { return 0 }
+    std.hot.box_new(Desk { game: move game, bank: Vec.new<Vec<i16>>() })
+}
+
 @export("rush_drop")
 pub fn close(id: u64) { std.hot.box_drop<Desk>(id) }
 

@@ -116,14 +116,13 @@ export async function loadArena(encoded) {
         if (![source,tick,field,value].every(n=>n === (n|0))) return null
         const size = a.rush_retune(live.id,source,tick,field,value,data,maxBytes)
         if (!size) return null
-        const desk = {id:a.rush_open()}
+        const desk = {id:a.rush_open_replay(data,size)}
         if (!desk.id) return null
         function dispose() {
             if (desk.id) a.rush_drop(desk.id)
             desk.id = 0n
         }
         try {
-            if (!a.rush_load(desk.id,data,size)) { dispose(); return null }
             const trial = view(desk)
             trial.read()
             return {...trial, dispose}

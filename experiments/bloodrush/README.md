@@ -202,8 +202,10 @@ differences in the shared interval.
 The return value is the number of bytes written. A stale handle, missing
 retry, invalid request or short buffer returns zero without writing.
 Neither outcome changes the running game, preview, saved histories or
-pending time. To inspect the pair, load it into a second game. Close that
-game to discard the edit.
+pending time. To inspect a trial, call `rush_open_replay(out, length)`
+on the returned bytes. This gives you a separate handle or zero if
+decoding fails. The replay has no sound bank. Use the live game's clips
+and call `rush_drop` on the replay handle to discard it.
 
 Blood callers can use `Session.decode`, `Session.retuned_tape` and
 `Session.compare` directly. For example, if a stationary player fires
