@@ -1,0 +1,98 @@
+namespace relay
+
+// Shift the station into the centre of Gantry's decorative district only
+// for rendering. Both cameras, the imported mesh and the collision lines
+// receive exactly the same translation.
+priv const OFFSET: i32 = 19*M
+
+priv fn point(v: controller3d.V3) -> camera3d.Vec3 {
+    camera3d.vec(v.x.to_f64(),v.y.to_f64(),(v.z+OFFSET).to_f64()).mul(1.0/36000.0)
+}
+
+priv fn corners(b: controller3d.Bounds, mut row: [i32]) {
+    row[0] = b.lo.x
+    row[1] = b.lo.y
+    row[2] = b.lo.z+OFFSET
+    row[3] = b.hi.x
+    row[4] = b.hi.y
+    row[5] = b.hi.z+OFFSET
+}
+
+priv fn render(p: Player, design_words: [i32], camera: [f32], mut out: [f32]) -> Option<i32> {
+    if design_words.len() < HEADER || !design(design_words[..HEADER]) ||
+       camera.len() != 8 || out.len() < gantryart.WORDS { return .None }
+    for value in camera { if !value.is_finite() { return .None } }
+    let pack = design_words[HEADER..]
+    let state = [0i32;24]
+    let actor = p.game.stage.actor()
+    let tick = p.game.stage.tick()
+    state[0] = tick.to_i32()
+    state[1] = if p.game.signal.relays == 2 { 3 } else { p.game.signal.relays }
+    let mask = if tick == 0 { 0 } else { p.history.inputs()[tick-1] }
+    state[3] = ((mask&1)<<1) | ((mask&2)>>1) | (mask&12)
+    corners(actor.bounds,mut state[4..])
+    state[15] = p.game.signal.floor.to_i32()
+    let tiles = [0i32;207]
+    for i in 0u64..7 {
+        if i == 4 || (i == 2 && pack.len() > 0) { continue }
+        let j = i*9
+        let id = i.to_u32()+1
+        tiles[j] = id.to_i32()
+        tiles[j+1] = if id >= 6 { 2 } else if id == 2 { 1 } else { 0 }
+        tiles[j+2] = if id == 7 { 1 } else { 0 }
+        corners(p.game.bounds(id)?,mut tiles[j+3..])
+    }
+    let target = camera3d.vec(camera[4].to_f64(),camera[5].to_f64(),camera[6].to_f64()+19.0)
+    let scale = std.num.min(2.1,1.85*camera[3].to_f64())
+    let scene = gantryart.orbit_scene(state,tiles,camera[..4],target,scale,mut out)?
+    let pen = geometry3d.Writer.new(out,32+scene.vertices.to_u64()*10,scene.eye,
+                                    target.sub(scene.eye),gantryart.NEAR)?
+    for id in [5u32,6,7,8] {
+        let b = p.game.bounds(id)?
+        let lo = point(b.lo)
+        let hi = point(b.hi)
+        let centre = lo.add(hi).mul(0.5)
+        let extent = hi.sub(lo)
+        pen.reset(camera3d.vec(0.0,0.0,0.0))
+        if id == 5 {
+            pen.mat = 6
+            pen.block(mut out,centre,extent,0xf96f3d)
+        } else {
+            pen.mat = 2
+            let lit = id == 8 || p.game.signal.relays >= id.to_i32()-5
+            pen.block(mut out,camera3d.vec(centre.x,lo.y+0.015,centre.z),
+                camera3d.vec(extent.x,0.025,extent.z),if lit { 0x29edc8 } else { 0xffbc42 })
+        }
+    }
+    // Studio must show the entire level even outside Gantry's 30 m
+    // diagnostics radius. Draw every collider here, including the player.
+    if camera[7] > 0.0 {
+        gantryart.bounds(mut pen,mut out,point(actor.bounds.lo),point(actor.bounds.hi),0xff54cd)
+        for id in 1u32..9 {
+            let b = p.game.bounds(id)?
+            let tint = if id == p.game.signal.floor { 0x7eff60 } else { 0x20eafe }
+            gantryart.bounds(mut pen,mut out,point(b.lo),point(b.hi),tint)
+        }
+    }
+    let count = scene.vertices+pen.count()?.to_i32()
+    if pack.len() > 0 {
+        let origin = point(cm(design_words[7],design_words[8],design_words[9]))
+        let mesh = deckview.append_world(pack,origin,scene.eye,32+count.to_u64()*10,mut out)
+        if mesh <= 0 { return .None }
+        count += mesh
+    }
+    if count.to_u64() > gantryart.MAX_VERTICES { return .None }
+    .Some(count)
+}
+
+@export("studio_frame")
+pub fn studio_frame(id: u64, level: [i32], camera: [f32], mut out: [f32]) -> i32 {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return 0 }
+    defer std.hot.box_put(id,move p)
+    render(p,level,camera,mut out) ?? 0
+}
+
+@export("studio_texels")
+pub fn studio_texels(pack: [i32], mut rgba: [u32]) -> bool {
+    deckview.texels(pack,mut rgba)
+}
