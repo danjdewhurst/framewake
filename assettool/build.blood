@@ -30,9 +30,7 @@ priv fn changes(index: assetindex.Index, bytes: [u8]) -> Vec<str> {
     let reasons: Vec<str> = []
     for entry in index.entries {
         let file = entry.file
-        let users = std.text.join(entry.used_by, ", ")
-        let label = "asset ${file.id} (${file.path})"
-        if users != "" { label.push(" used by $users") }
+        let label = file.describe(entry.used_by)
         let .Some(before) = old.find(file.id) else { reasons.push("$label added"); continue }
         if before.blake3 != entry.blake3 { reasons.push("$label has changed source bytes") }
         if before.file.settings != file.settings { reasons.push("$label has changed settings") }
@@ -107,9 +105,15 @@ priv fn recheck(dir: str, result: Build) needs { std.sys.Fs } fails { assetindex
     }
     let seen: Vec<std.sys.FileId> = []
     for entry in result.index.entries {
-        let data = read_source(dir, entry.file.path, mut seen)?
-        if std.enc.hex_32(std.hash.blake3(data.view_of())) != entry.blake3 {
-            fail assetindex.Problem { message: "${entry.file.path} changed during import" }
+        try {
+            let data = read_source(dir, entry.file.path, mut seen)?
+            if std.enc.hex_32(std.hash.blake3(data.view_of())) != entry.blake3 {
+                fail assetindex.Problem { message: "source changed during import" }
+            }
+        } catch {
+            assetindex.Problem { message } => fail assetindex.Problem {
+                message: "${entry.file.describe(entry.used_by)} · $message"
+            }
         }
     }
 }

@@ -9,6 +9,7 @@ import signal
 import subprocess
 import sys
 import tempfile
+import time
 
 
 TOOL, POST, LOGBOOK = (Path(arg).resolve() for arg in sys.argv[1:])
@@ -27,6 +28,37 @@ def run(*args, error=None, **kwargs):
 
 def snapshot(folder):
     return {f.name: f.read_bytes() for f in folder.iterdir()}
+
+
+def destinations(root):
+    project = root / "boundaries"
+    run(TOOL, "init", "windpost", "83", project)
+    alias = root / "alias"
+    alias.symlink_to(project)
+    link = project / "current"
+    for path in (link, alias / "current", project / "sources" / ".." / "current"):
+        run(TOOL, "export", project, path, error="outside managed asset builds")
+        assert not link.exists()
+    run(TOOL, "sync", project)
+    original = link.resolve()
+    before = snapshot(original)
+    alternate = root / "alternate"
+    alternate.symlink_to(original)
+    for parent in (link, original, alias / "current", alternate):
+        run(TOOL, "export", project, parent / "delivery", error="outside managed asset builds")
+    assert original == link.resolve() and before == snapshot(original)
+    run(TOOL, "export", project, alias / "current-copy")
+    assert snapshot(project / "current-copy") == {k: v for k, v in before.items() if k != "index.html"}
+
+    # Linux preserves both names. A lossy argument conversion addresses the wrong one.
+    other = root / "project-\ufffd"
+    run(TOOL, "init", "windpost", "84", other)
+    invalid = os.fsencode(root) + b"/project-\xff"
+    os.mkdir(invalid)
+    run(TOOL, "sync", invalid, error="expected UTF-8")
+    run(TOOL, "export", project, invalid + b"/copy", error="expected UTF-8")
+    assert not (other / "current").exists() and not (other / "copy").exists()
+    assert os.listdir(invalid) == []
 
 
 def default_assets(root, game, tool, suffix, key):
@@ -186,11 +218,36 @@ def watch(project, audio):
     assert (current / "windpost.wpap").read_bytes() == before["windpost.wpap"]
 
 
+def retention(project):
+    current = project / "current"
+    existing = set(project.iterdir())
+    seen = [current.resolve()]
+    run(TOOL, "set", project, "2", "40")
+    with subprocess.Popen([TOOL, "watch", project, "4"], **OFFLINE,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+        for gain in (50, 60, 70, None):
+            assert select.select([process.stdout], [], [], 5)[0]
+            assert json.loads(process.stdout.readline())["state"] == "stale"
+            deadline = time.monotonic() + 4
+            while current.resolve() == seen[-1]:
+                assert time.monotonic() < deadline
+                time.sleep(0.01)
+            seen.append(current.resolve())
+            if gain is not None:
+                run(TOOL, "set", project, "2", str(gain))
+        output, errors = process.communicate(timeout=5)
+        assert process.returncode == 0 and not output and not errors, (output, errors)
+    assert set(project.iterdir()) == existing | set(seen[-2:])
+    assert seen[0].is_dir() and len(set(seen)) == 5
+
+
 with tempfile.TemporaryDirectory(prefix="framewake-assets-") as folder:
     root = Path(folder)
+    destinations(root)
     default_assets(root, "tidewatch", LOGBOOK, "twap", "706")
     windpost = default_assets(root, "windpost", POST, "wpap", "905")
     clip = reimport(root, windpost)
     failures(windpost, clip)
     watch(windpost, clip)
+    retention(windpost)
     print("Both default renders and exports reproduced. Relink, recovery and offline watch passed.")

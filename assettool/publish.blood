@@ -35,7 +35,7 @@ priv fn stage(path: str, result: Build, browser: bool) needs { std.sys.Fs } fail
 
 // Keep the previous complete tree. Only the final rename changes what
 // games see through current/ and it cannot expose half a pack or old credits.
-priv fn publish(dir: str, result: Build) needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+priv fn publish(dir: str, result: Build) -> str needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
     // A dangling current link must not expose the staging directory if
     // the filesystem reissues the previous temporary name.
     let prefix = if result.previous.starts_with(".assets.a.") { "assets.b" } else { "assets.a" }
@@ -48,6 +48,7 @@ priv fn publish(dir: str, result: Build) needs { std.sys.Fs } fails { assetindex
     recheck(dir, result)?
     std.sys.Fs.rename("$path/next", "$dir/current")?
     let _ = tmp.keep()
+    leaf
 }
 
 priv fn new_dir(target: str) -> std.r#test.TempDir
@@ -75,6 +76,13 @@ priv fn init(game: str, id: u64, target: str) needs { std.sys.Fs } fails { asset
 
 priv fn export_files(dir: str, result: Build, target: str)
     needs { std.sys.Fs } fails { assetindex.Problem, std.sys.IoError } {
+    // Resolve parent aliases too. A delivery must never become the current
+    // link or disappear when that link moves to a new generation.
+    let resolved = std.sys.Fs.resolve(target)?
+    if resolved == "$dir/current" || resolved.starts_with("$dir/current/") ||
+       resolved.starts_with("$dir/.assets.a.blood-tmp-") || resolved.starts_with("$dir/.assets.b.blood-tmp-") {
+        fail assetindex.Problem { message: "choose an export destination outside managed asset builds" }
+    }
     let tmp = new_dir(target)?
     defer { tmp.close_quiet() }
     let path = tmp.join("export")?

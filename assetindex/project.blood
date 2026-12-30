@@ -87,7 +87,10 @@ pub fn Project.users(p: Project, id: u64) -> Vec<str> {
 }
 
 pub fn Project.describe(p: Project, file: Source) -> str {
-    let users = p.users(file.id)
+    file.describe(p.users(file.id))
+}
+
+pub fn Source.describe(file: Source, users: Vec<str>) -> str {
     let name = "asset ${file.id} (${file.path})"
     if users.is_empty() { return name }
     "$name used by ${std.text.join(users, ", ")}"

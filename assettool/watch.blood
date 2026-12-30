@@ -1,0 +1,43 @@
+namespace assettool
+
+priv struct Product { name: str, size: u64, digest: [u8; 32] }
+priv struct Generation { leaf: str, id: std.sys.FileId, files: Vec<Product> }
+priv struct Watch {
+    clean: Option<Build> = .None
+    recent: Vec<Generation> = []
+}
+
+// Only retire unchanged outputs made by this process. A previous session's
+// builds, files added by an author and names reused by another directory
+// are never candidates. The project has one publisher.
+priv fn retire(dir: str, old: Generation, active: str) needs { std.sys.Fs }
+    fails { assetindex.Problem, std.sys.IoError } {
+    if old.leaf == active || current(dir)? != active { return }
+    let path = "$dir/${old.leaf}"
+    let stat = std.sys.Fs.lstat(path)?
+    if stat.kind != .Dir || stat.file_id() != .Some(old.id) { return }
+    if std.sys.Fs.list(path)?.len() != old.files.len() { return }
+    for file in old.files {
+        let bytes = std.sys.Fs.read_regular_bounded_nofollow("$path/${file.name}", file.size)?
+        if bytes.len() != file.size || std.hash.blake3(bytes.view_of()) != file.digest { return }
+    }
+    std.sys.Fs.remove_tree(path)?
+}
+
+// Cleanup is best effort and cannot turn a published import into a failure.
+priv fn remember(dir: str, mut watch: Watch, leaf: str, result: Build) needs { std.sys.Fs, std.sys.Stdio } {
+    let stat = std.sys.Fs.lstat("$dir/$leaf") ?? return
+    let .Some(id) = stat.file_id() else { return }
+    if watch.recent.len() == 2 {
+        let old = watch.recent.remove(0) ?? return
+        try { retire(dir, old, leaf)? } catch {
+            assetindex.Problem { message } => std.sys.Stdio.eprintln("assettool: kept ${old.leaf} · $message")
+            std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("assettool: cleanup skipped · $kind at $path")
+        }
+    }
+    let files: Vec<Product> = []
+    for file in result.files {
+        files.push(Product { name: file.name.clone(), size: file.data.len(), digest: std.hash.blake3(file.data) })
+    }
+    watch.recent.push(Generation { leaf: leaf.clone(), id, files })
+}

@@ -91,8 +91,11 @@ a complete build in a private directory under the project. It rechecks
 the manifest and sources before switching the relative `current` link.
 A failed import or write leaves the previous build available.
 Use one publisher per project. There is no locking or power-loss guarantee.
-Old `.assets.*` directories remain available for comparison. When
-clearing old builds, keep the one named by `readlink "$post/current"`.
+Each watcher keeps its last two complete builds and leaves earlier
+sessions alone. It skips cleanup if it cannot verify the directory identity
+and the bytes of every file. Extra files also prevent cleanup. A separate
+`sync` retains prior builds. When clearing old `.assets.*` directories,
+keep the one named by `readlink "$post/current"`.
 
 <img src="../docs/assets-audio-after.png" width="320" alt="After · Windpost fall waveform and credits on a narrow screen">
 
@@ -108,8 +111,9 @@ blood build logbook.main --release -o "$work/logbook"
 ```
 
 `export` validates the current sources and writes the packs,
-`index.json` and `NOTICES.txt` to a **new** directory. It leaves
-`current` alone. Check the credits for every project entry, including
+`index.json` and `NOTICES.txt` to a **new** directory. Choose a UTF-8
+path outside `current` and the managed build directories. The command
+checks the destination after resolving symbolic links. Check the credits for every project entry, including
 spares. Add the full terms in `licences` before importing a file under
 a different licence. Keep the notices with the packs. WPAP and TWAP
 carry only pixels and samples.

@@ -19,17 +19,20 @@ priv fn number(value: str) -> u64 fails { assetindex.Problem } {
     std.num.parse_u64(value) ?? fail assetindex.Problem { message: "expected an unsigned decimal integer" }
 }
 
-priv fn refresh(dir: str, template: str, args: [str], mut last: Option<Build>) needs { std.sys.Fs, std.sys.Stdio }
+priv fn refresh(dir: str, template: str, args: [str], mut watch: Watch) needs { std.sys.Fs, std.sys.Stdio }
     fails { assetindex.Problem, std.sys.IoError } {
-    if last is .Some(previous) {
+    if watch.clean is .Some(previous) {
         if unchanged(dir, previous) { std.sys.Stdio.write_out("${std.json.encode(previous.report)}\n")?; return }
     }
     let candidate = build(dir, template)?
     // Report the plan before changing any output, including on stdout errors.
     std.sys.Stdio.write_out("${std.json.encode(candidate.report)}\n")?
     if args[0] == "export" { export_files(dir, candidate, args[2])? }
-    else if args[0] != "status" && candidate.report.state == "stale" { publish(dir, candidate)?; last = .None }
-    else if args[0] == "watch" { last = .Some(move candidate) }
+    else if args[0] != "status" && candidate.report.state == "stale" {
+        let leaf = publish(dir, candidate)?
+        watch.clean = .None
+        if args[0] == "watch" { remember(dir, mut watch, leaf, candidate) }
+    } else if args[0] == "watch" { watch.clean = .Some(move candidate) }
 }
 
 priv fn run(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock }
@@ -53,16 +56,16 @@ priv fn run(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock 
     if cmd == "relink" || cmd == "set" || cmd == "import" || cmd == "set-pack" { edit(dir, args)?; return 0 }
     let template = std.sys.Fs.read_regular_bounded_nofollow("assettool/browser.html", 65536)?.to_str()
         ?? fail assetindex.Problem { message: "invalid browser template" }
-    let last: Option<Build> = .None
-    if cmd != "watch" { refresh(dir, template, args, mut last)?; return 0 }
+    let watch = Watch {}
+    if cmd != "watch" { refresh(dir, template, args, mut watch)?; return 0 }
     let passes = number(args[2])?
     if passes == 0 || passes > 86400 { fail assetindex.Problem { message: "expected 1–86400 passes" } }
     // A file can be briefly absent or incomplete while an editor saves it.
     // Retry the entire transaction on the next pass. Report the last result.
     for i in 0..passes {
         if i > 0 { std.time.sleep(std.time.seconds(1)) }
-        if i + 1 == passes { refresh(dir, template, args, mut last)?; break }
-        try { refresh(dir, template, args, mut last)? } catch {
+        if i + 1 == passes { refresh(dir, template, args, mut watch)?; break }
+        try { refresh(dir, template, args, mut watch)? } catch {
             assetindex.Problem { message } => std.sys.Stdio.eprintln("assettool: $message")
             std.sys.IoError { kind, path } => std.sys.Stdio.eprintln("assettool: $kind at $path")
         }
@@ -71,7 +74,13 @@ priv fn run(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.sys.Clock 
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Clock } {
-    try { run(std.os.args())? } catch {
+    // A replacement character could redirect a write to a different project.
+    let args: Vec<str> = []
+    for raw in std.os.args_bytes() {
+        let .Ok(arg) = try raw.to_str() else { std.sys.Stdio.eprintln("assettool: expected UTF-8 arguments"); return 1 }
+        args.push(move arg)
+    }
+    try { run(args)? } catch {
         assetindex.Problem { message } => { std.sys.Stdio.eprintln("assettool: $message"); 1 }
         std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("assettool: $kind at $path"); 1 }
     }
