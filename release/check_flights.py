@@ -52,7 +52,8 @@ def fields(line, prefix, names):
         yield number(value)
 
 
-def timing(line, flight, work):
+def timing(line, flight, reference=None):
+    work = reference is None
     label = "work" if work else "present_intervals"
     names = ["samples", "median_ns", "p99_ns", "max_ns", "max_boundary", "over_budget"]
     if work:
@@ -68,14 +69,28 @@ def timing(line, flight, work):
     # of the median, because the player averages the two central samples.
     if 2 * over != n:
         require((median > LIMIT_NS) == (2 * over > n), f"inconsistent {label} median")
+    # The peak cannot finish before the corresponding scheduled start plus
+    # its duration. Every subsequent return also misses any earlier deadline.
+    # Interval i starts at return i-1, no earlier than slot i-1's release.
+    start = (boundary - (1 if work else 2)) * 1_000_000_000 // 60
+    last = min(1200, (60 * (start + peak) - 1) // 1_000_000_000)
+    late = max(0, last - boundary + 1)
     if work:
         # Starts cannot be early. Even the longest slot at 60 Hz is shorter
         # than the rounded work budget. A late start can add further misses.
         slot = (1_000_000_000 + 59) // 60
-        minimum = max(over, n // 2 if median > slot else 0,
+        minimum = max(late, over, n // 2 if median > slot else 0,
                       n // 100 + 1 if p99 > slot else 0, int(peak > slot))
         require(minimum <= missed[0] <= n, "inconsistent deadline count")
         require(p99 <= LIMIT_NS, "work p99 exceeds 16.67 ms")
+        return peak, boundary, p99, over, missed[0]
+
+    # Each gap includes work on the ending boundary. Only the first work
+    # sample has no matching gap. Both nearest-rank p99s use rank 1188.
+    work_peak, first_peak, work_p99, work_over, misses = reference
+    require(first_peak == 1 or peak >= work_peak, "work peak exceeds presentation intervals")
+    require(p99 >= work_p99 and over + 1 >= work_over, "intervals exclude measured work")
+    require(late <= misses, "interval peak exceeds reported deadline misses")
 
 
 def summary(line, flight, paced, redraws):
@@ -157,10 +172,11 @@ def inspect(folder):
                 if flight == 0:
                     continue
                 if mode == "paced":
-                    for work in (True, False):
-                        line = next(rows, "")
-                        timing(line, flight, work)
-                        print(line)
+                    work, gaps = next(rows, ""), next(rows, "")
+                    measured = timing(work, flight)
+                    timing(gaps, flight, measured)
+                    print(work)
+                    print(gaps)
                 line = next(rows, "")
                 summary(line, flight, mode == "paced", redraws)
                 print(line)
