@@ -1,6 +1,7 @@
 """Play the built release from dist/ in Chrome, offline and without a server."""
 
 import mimetypes
+import sys
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -126,6 +127,14 @@ def reopen_sample(frame, touch):
     picker.value.set_files({"name": name,
                             "mimeType": "application/octet-stream", "buffer": original})
     expect(frame.locator("#context")).to_have_text("Take 02 / tick 409 / 100 pts")
+    activate(frame.locator("#compare"))
+    expect(frame.locator("#scope")).to_have_text("Compared boundaries 0–409. 180 states differ.")
+    activate(frame.locator("#healthChange"))
+    expect(frame.locator("#boundary")).to_have_text("Boundary 313 · 25 HP")
+    activate(frame.locator("#switchLane"))
+    expect(frame.locator("#boundary")).to_have_text("Boundary 313 · 50 HP")
+    activate(frame.locator("#back"))
+    activate(frame.locator("#dismiss"))
     activate(frame.locator("#watch"))
     frame.evaluate("advance(69)")
     expect(frame.locator("#boundary")).to_have_text("Tick 409 / 409 · 0 HP")
@@ -167,7 +176,9 @@ def test_browser(browser, touch):
                                   offline=True, reduced_motion="no-preference")
     context.route("**/*", local)
     page = context.new_page()
-    page.set_default_timeout(12000)
+    # Replaying 409 ticks in one call queues 69 draws before Chrome can
+    # present the next interactive frame on the software renderer.
+    page.set_default_timeout(60000 if "--swiftshader" in sys.argv[1:] else 12000)
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     page.on("requestfailed", lambda r: errors.append((r.url, r.failure)))
@@ -224,7 +235,8 @@ if __name__ == "__main__":
     if not __debug__:
         raise SystemExit("Enable Python assertions")
     with sync_playwright() as p:
-        chrome = p.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+        options = ["--use-angle=swiftshader"] if "--swiftshader" in sys.argv[1:] else []
+        chrome = p.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True, args=options)
         for touch in (False, True):
             test_browser(chrome, touch)
         chrome.close()
