@@ -1,0 +1,132 @@
+namespace trials
+
+priv const USAGE: str = r#"Usage
+  trials --compare FILE
+  trials --retune FILE original|retry TICK speed|damage VALUE NEW_FILE
+Set speed (400..1400) or damage (10..50) starting at a recorded command.
+Save the selected history and the new trial together. Keep the input file."#
+
+@derive(Copy, std.Json)
+priv struct FirstInput {
+    tick: u64
+    mask: i32
+}
+
+@derive(Copy, std.Json)
+priv struct Divergence {
+    first: u64
+    last: u64
+    count: u64
+}
+
+@derive(Copy, std.Json)
+priv struct FirstValue {
+    boundary: u64
+    original: i32
+    retry: i32
+}
+
+@derive(std.Json)
+priv struct Report {
+    compared_through: u64
+    unmatched_a: u64
+    unmatched_b: u64
+    input: Option<FirstInput>
+    worlds: Option<Divergence>
+    hp: Option<FirstValue>
+    score: Option<FirstValue>
+}
+
+priv fn change(diff: Option<bloodrush.ValueChange>) -> Option<FirstValue> {
+    let .Some(v) = diff else { return .None }
+    .Some(FirstValue { boundary: v.boundary, original: v.original, retry: v.retry })
+}
+
+priv fn report(c: bloodrush.Comparison) -> str {
+    let input: Option<FirstInput> = match c.input {
+        .Some(v) => .Some(FirstInput { tick: v.tick, mask: v.mask })
+        .None => .None
+    }
+    let worlds: Option<Divergence> = match c.worlds.differences {
+        .Some(d) => .Some(Divergence { first: d.first, last: d.last, count: d.count })
+        .None => .None
+    }
+    std.json.encode(Report {
+        compared_through: c.worlds.compared_through
+        unmatched_a: c.worlds.unmatched_a, unmatched_b: c.worlds.unmatched_b
+        input, worlds, hp: change(c.hp), score: change(c.score)
+    })
+}
+
+priv fn save(path: str, data: [u8]) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    let .Ok(fd) = try std.sys.Fs.open(path, .CreateNew) else {
+        std.sys.Stdio.eprintln("Cannot create trial. Choose an unused output path.")
+        return 1
+    }
+    let written = try std.sys.Fs.write_all(fd,data)
+    let closed = try std.sys.Fs.close(move fd)
+    if written is .Err(_) || closed is .Err(_) {
+        std.sys.Stdio.eprintln("Write failed. The new file may be incomplete.")
+        return 1
+    }
+    0
+}
+
+priv fn load(path: str) -> Option<bloodrush.Session> needs { std.sys.Fs, std.sys.Stdio } {
+    let .Ok(bytes) = try std.sys.Fs.read_regular_bounded(path,bloodrush.TAPE_LIMIT) else {
+        std.sys.Stdio.eprintln("Cannot read recording. Use a regular file up to ${bloodrush.TAPE_LIMIT} bytes.")
+        return .None
+    }
+    let .Some(game) = bloodrush.Session.decode(bytes) else {
+        std.sys.Stdio.eprintln("Invalid Blood Rush recording.")
+        return .None
+    }
+    .Some(move game)
+}
+
+priv fn usage() -> u8 needs { std.sys.Stdio } {
+    std.sys.Stdio.eprintln(USAGE)
+    2
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = []
+    for raw in std.os.args_bytes() {
+        let .Ok(arg) = try raw.to_str() else { return usage() }
+        if arg.is_empty() { return usage() }
+        args.push(move arg)
+    }
+    if args.len() == 1 && args[0] == "--help" {
+        std.sys.Stdio.write_out("$USAGE\n") ?? return 1
+        return 0
+    }
+    if args.len() == 2 && args[0] == "--compare" {
+        let .Some(game) = load(args[1]) else { return 1 }
+        let .Some(c) = game.compare() else {
+            std.sys.Stdio.eprintln("No retry to compare. Create one with --retune.")
+            return 1
+        }
+        std.sys.Stdio.write_out("${report(c)}\n") ?? return 1
+        return 0
+    }
+    if args.len() != 7 || args[0] != "--retune" { return usage() }
+    let source: bloodrush.History = match args[2] {
+        "original" => .Original
+        "retry" => .Retry
+        _ => { return usage() }
+    }
+    let tick = std.num.parse_u64(args[3]) ?? return usage()
+    let n = std.num.parse_u64(args[5]) ?? return usage()
+    if n > 2147483647 { return usage() }
+    let rule: bloodrush.RuleEdit = match args[4] {
+        "speed" => .Speed { value: n.to_i32() }
+        "damage" => .Damage { value: n.to_i32() }
+        _ => { return usage() }
+    }
+    let .Some(game) = load(args[1]) else { return 1 }
+    let .Some(bytes) = game.retuned_tape(source,tick,rule) else {
+        std.sys.Stdio.eprintln("Cannot make trial. Check the run, tick and rule range.")
+        return 1
+    }
+    save(args[6],bytes)
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "trials"
+    entry: "trials.main"
+    deps: [Dep { name: "bloodrush" }]
+    caps: [.Env, .Fs, .Stdio]
+}
