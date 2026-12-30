@@ -109,6 +109,8 @@ jobs:
         with:
           persist-credentials: false
       - run: bash .github/install-blood.sh
+      - name: Check the Skyhook project source inventory
+        run: python3 -IB scaffold/test.py Scaffold.test_source_inventory
       - name: Check recorded 3D observations and playback without a display
         run: |
           if ! command -v wasm-ld; then
