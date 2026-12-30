@@ -1,0 +1,61 @@
+namespace framewake
+
+// Replay from spawn so the oracle never reuses the edited run's saved poses.
+priv fn check_input_edit(source: MovementRecording, edit: ButtonEdit) {
+    let bytes = source.serialize()
+    let .Some(inputs) = edited_buttons(source.run().inputs(), [edit], 36000)
+        else { assert false; return }
+    let start = source.run().poses()[0].at
+    let .Some(expected) = MovementRecording.record(source.map(), start, source.size(), source.rules(), inputs)
+        else { assert false; return }
+    let .Some(actual) = source.edit_input(edit) else { assert false; return }
+    assert actual.run() == expected.run()
+    assert actual.serialize() == expected.serialize()
+    assert source.serialize() == bytes
+}
+
+test "input edits replay the complete future across one-way ledges" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(1, 7, size, Vec2 {}, 0) else { assert false; return }
+    for y in [3i32, 6] { assert map.set(xy(0, y), Tile { ledge: true }) }
+    let rules = Movement { speed: 1, gravity: 2, jump_speed: 3, grace: 1, buffer: 1 }
+    let press = Buttons { jump: true }
+    let idle = Buttons {}
+    let inputs = [press, idle, press, idle]
+    let .Some(source) = MovementRecording.record(map, xy(0, 5), size, rules, inputs)
+        else { assert false; return }
+    let bytes = source.serialize()
+    let .Verified { recording } = MovementRecording.verify(bytes) else { assert false; return }
+    assert recording.run().poses()[3].control.pending == 1
+    for tick in 0u64..5 {
+        for mask in 0u64..8 {
+            let .Some(buttons) = Buttons.from_mask(mask) else { assert false; return }
+            check_input_edit(recording, .Set { tick, buttons })
+        }
+        check_input_edit(recording, .Truncate { boundary: tick })
+    }
+    for index in [5u64, std.u64.MAX] {
+        assert recording.edit_input(.Set { tick: index, buttons: idle }) is .None
+        assert recording.edit_input(.Truncate { boundary: index }) is .None
+    }
+    let .Some(empty) = recording.edit_input(.Truncate { boundary: 0 }) else { assert false; return }
+    check_input_edit(empty, .Truncate { boundary: 0 })
+    check_input_edit(empty, .Set { tick: 0, buttons: press })
+    let walk = ButtonEdit.Set { tick: 0, buttons: Buttons { right: true } }
+    let .Some(fall) = recording.edit_input(walk) else { assert false; return }
+    assert fall.run().poses()[1].control.grace == 1
+    check_input_edit(fall, .Set { tick: 1, buttons: press })
+    assert recording.run() == source.run() && recording.serialize() == bytes
+}
+
+test "a full movement recording refuses an append without losing its future" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(1, 1, size, Vec2 {}, 0) else { assert false; return }
+    let rules = Movement { speed: 1, gravity: 0, jump_speed: 1 }
+    let inputs = Vec.filled(36000, Buttons {})
+    let .Some(full) = MovementRecording.record(map, Vec2 {}, size, rules, inputs)
+        else { assert false; return }
+    let bytes = full.serialize()
+    assert full.edit_input(.Set { tick: 36000, buttons: Buttons { right: true } }) is .None
+    assert full.serialize() == bytes
+}

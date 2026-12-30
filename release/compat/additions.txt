@@ -105,6 +105,8 @@ pub struct JumpTiming {
 }
 [fn] framewake.MovementRecording.branch
 pub fn MovementRecording.branch(r: MovementRecording, boundary: u64, limit: u64) -> Option<MovementRecorder>
+[fn] framewake.MovementRecording.edit_input
+pub fn MovementRecording.edit_input(r: MovementRecording, edit: ButtonEdit) -> Option<MovementRecording>
 [fn] framewake.MovementRecording.jump_options
 pub fn MovementRecording.jump_options(r: MovementRecording, press_tick: u64) -> Option<JumpOptions>
 [fn] framewake.MovementRecording.retime_jump

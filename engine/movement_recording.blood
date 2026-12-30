@@ -70,6 +70,26 @@ pub fn MovementRecording.branch(r: MovementRecording, boundary: u64, limit: u64)
     .Some(MovementRecorder { terrain: r.terrain.fork(), writer: move writer, limit })
 }
 
+/// Replace a tick and replay its future, append at the last boundary, or
+/// finish at any saved boundary. The source keeps its original inputs.
+pub fn MovementRecording.edit_input(r: MovementRecording, edit: ButtonEdit) -> Option<MovementRecording> {
+    let inputs = r.history.inputs()
+    if !button_edit_fits(edit, inputs.len, MAX_MOVEMENT_TICKS) { return .None }
+    match edit {
+        .Truncate { boundary } => {
+            let next = r.branch(boundary, boundary)?
+            .Some(MovementRecorder.finish(move next))
+        }
+        .Set { tick, buttons } => {
+            let end = std.num.max(inputs.len, tick + 1)
+            let next = r.branch(tick, end)?
+            next.step(buttons)?
+            for i in (tick + 1)..end { next.step(inputs[i])? }
+            .Some(MovementRecorder.finish(move next))
+        }
+    }
+}
+
 /// Replay from rest on the original terrain. Keep both runs independent.
 pub fn MovementRecording.retry(r: MovementRecording, rules: Movement) -> Option<MovementRecording> {
     MovementRecording.record(r.terrain, r.history.poses()[0].at, r.body, rules, r.history.inputs())

@@ -264,6 +264,26 @@ or invalid limit returns `.None`. Reserve the branch outside the tick.
 Discard it to return to the original run. Changing the rules still
 requires a full replay from spawn with `recording.retry(rules)`.
 
+## Edit a recorded input
+
+Call `recording.edit_input(edit)` to try one change. Use `.Set` to
+replace the buttons on one tick. The trial starts at the pose before
+that input and replays all later inputs. Use the last boundary to add
+one more tick. Use `.Truncate` to stop after a prefix instead.
+
+```blood
+let .Some(wait) = recording.edit_input(.Set { tick: 11, buttons: framewake.Buttons {} })
+    else { return 1 }
+let .Some(prefix) = wait.edit_input(.Truncate { boundary: 12 })
+    else { return 1 }
+```
+
+Both calls produce independent recordings. A missing boundary or an
+append past 36,000 inputs returns `.None`. Trimming to zero leaves the
+spawn pose. To undo a change, discard its recording. For several new
+ticks, [resume once](#resume-at-a-saved-boundary) and call `step` for
+each input.
+
 ## Inspect a jump offline
 
 Open `motion.html` in a browser with WebAssembly and local web workers.
@@ -403,6 +423,24 @@ target/motion --jump early.fwmr 11
 target/motion --compare fall.fwmr early.fwmr
 ```
 
+You can also leave the jump on tick 12. Release Right on tick 11.
+The runner stays on the platform, jumps on tick 12 and lands at
+boundary 20. Trim the trial just before the press. Append Right and
+Jump together to play the press again.
+
+```sh
+target/motion --set fall.fwmr 11 0 wait.fwmr
+target/motion --jump wait.fwmr 12
+target/motion --truncate wait.fwmr 12 ready.fwmr
+target/motion --set ready.fwmr 12 6 takeoff.fwmr
+target/motion --compare wait.fwmr takeoff.fwmr
+```
+
+- `--set FILE TICK MASK OUT` [sets one input](#edit-a-recorded-input).
+  Add Left (1), Right (2) and Jump (4). Zero clears all three. The
+  jump bit records a new press. Both direction bits can be present.
+- `--truncate FILE BOUNDARY OUT` keeps all inputs before the boundary.
+  Each command requires a new file. Discard the output if writing fails.
 - `--jump-options FILE TICK` [finds a new time](#find-another-time-to-jump)
   for an expired or replaced press. A missing direction is `null`.
 - `--retime FILE FROM TO OUT` [moves one press](#move-one-jump-press).
