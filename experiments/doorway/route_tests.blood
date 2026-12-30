@@ -1,0 +1,87 @@
+namespace doorway
+
+test "switching spectator views preserves every controller trace through the jump and landing" {
+    let before = Vec.filled(TICKS.to_u64()*71,0u32)
+    let after = Vec.filled(TICKS.to_u64()*71,0u32)
+    let views = Vec.filled((TICKS.to_u64()+1)*HEADER,0.0f32)
+    assert run(false,640,360,mut before,mut views)
+    assert run(true,640,360,mut after,mut views)
+    for i in 0u64..before.len() { assert before[i] == after[i] }
+    assert views[47*HEADER+20] < 0.0 && views[48*HEADER+20] > 0.0
+    assert after[86*71+22] == 1 && views[110*HEADER+21] > 2.0 && views[150*HEADER+21] == 0.9f32
+    for i in 0u64..151 {
+        let flat = i < 16 || (i >= 100 && i < 122)
+        assert (views[i*HEADER+27] == 1.0) == flat
+        assert (views[i*HEADER+23] == 3.0) == (i >= 62 && i < 90)
+    }
+    assert views[64*HEADER+19] < 1.87 && views[90*HEADER+19] == 5.2f32
+}
+
+test "seeking inside the turn returns to the same framing with either aspect" {
+    let trace = Vec.filled(TICKS.to_u64()*71,0u32)
+    let views = Vec.filled((TICKS.to_u64()+1)*HEADER,0.0f32)
+    let out = Vec.filled(40000u64,0.0f32)
+    for width in [640i32,360] {
+        let height = 1000-width
+        assert run(true,width,height,mut trace,mut views)
+        for at in [0i32,56,64,100,150,56,62] {
+            assert frame(at,RUNNER,width,height,mut out) > 0
+            for i in 0u64..HEADER { assert out[i] == views[at.to_u64()*HEADER+i] }
+        }
+    }
+    assert frame(56,6,640,360,mut out) == 0
+    for bad in [-1i32,151] { assert frame(bad,RUNNER,640,360,mut out) == 0 }
+    assert frame(0,RUNNER,0,360,mut out) == 0
+    assert frame(0,RUNNER,640,360,mut out[..32]) == 0
+    assert !run(true,640,360,mut trace[..71],mut views)
+}
+
+test "the swept cube clears every solid and contains the complete perspective near plane" {
+    let scene = course()
+    let actor = start()
+    let out = [0.0f32; 32]
+    let checked = 0i32
+    for at in 0..(TICKS+1) {
+        let subject = controller3d.Body { id: RUNNER, bounds: actor.bounds }
+        let .Some(c) = observe(subject,scene,at,640,360,mut out) else { assert false }
+        if !c.is_orthographic() {
+            checked += 1
+            let eye = c.eye()
+            for item in scene {
+                let box = collider(item)
+                let r = CLEARANCE-1.0e-9
+                assert eye.x <= box.lo.x-r || eye.x >= box.hi.x+r ||
+                       eye.y <= box.lo.y-r || eye.y >= box.hi.y+r ||
+                       eye.z <= box.lo.z-r || eye.z >= box.hi.z+r
+            }
+            for x in [-1.0f64,1.0] {
+                for y in [-1.0f64,1.0] {
+                    let .Some(ray) = c.ray(x,y) else { assert false }
+                    let corner = ray.origin.sub(eye)
+                    assert corner.dot(corner) < CLEARANCE*CLEARANCE
+                }
+            }
+        }
+        if at == TICKS { break }
+        let .Some(row) = step(actor,at,scene) else { assert false }
+        actor = row.next
+    }
+    assert checked == 113
+}
+
+test "the runner and pier use parallel face selection even away from the optical axis" {
+    let out = Vec.filled(40000u64,0.0f32)
+    // At boundary five an oblique leg faces the parallel ray but points
+    // away from a ray drawn from the centre of the orthographic camera.
+    for at in 0i32..122 {
+        if at >= 16 && at < 100 { continue }
+        let count = frame(at,RUNNER,640,360,mut out)
+        assert count > 0 && out[27] == 1.0
+        let forward = v(out[28].to_f64(),out[29].to_f64(),out[30].to_f64())
+        for i in 0u64..count.to_u64() {
+            let j = HEADER+i*geometry3d.STRIDE+3
+            let n = v(out[j].to_f64(),out[j+1].to_f64(),out[j+2].to_f64())
+            assert n.dot(forward) <= 1.0e-6
+        }
+    }
+}

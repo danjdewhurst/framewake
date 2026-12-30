@@ -17,6 +17,7 @@ pub struct Writer {
     priv eye: camera3d.Vec3
     priv forward: camera3d.Vec3
     priv near: f64
+    priv parallel: bool = false
     priv base: camera3d.Vec3
     priv axis: camera3d.Vec3
     mat: i32 = 0
@@ -30,6 +31,14 @@ pub fn Writer.new(out: [f32], start: u64, eye: camera3d.Vec3,
     if direction.dot(direction) == 0.0 { return .None }
     .Some(Writer { first: start, at: start, limit: out.len(), eye, forward: direction, near,
                    base: camera3d.vec(0.0,0.0,0.0), axis: camera3d.vec(1.0,0.0,0.0) })
+}
+
+/// Use the lens to select the visible faces of each solid. A parallel
+/// camera has a single view direction even for off-axis objects.
+pub fn Writer.for_camera(out: [f32], start: u64, camera: camera3d.Camera) -> Option<Writer> {
+    let p = Writer.new(out,start,camera.eye(),camera.forward(),camera.near())?
+    p.parallel = camera.is_orthographic()
+    .Some(move p)
 }
 
 pub fn Writer.count(p: Writer) -> Option<u64> {
@@ -134,9 +143,10 @@ pub fn Writer.solid(mut p: Writer, mut out: [f32], centre: camera3d.Vec3, x: cam
     // The face farther from the eye is hidden unless clipping exposes
     // the interior. Keep all six within a millimetre of the near plane.
     let full = depth-reach <= p.near+0.001
-    let dx = relative.dot(x)
-    let dy = relative.dot(y)
-    let dz = relative.dot(z)
+    let ray = if p.parallel { p.forward } else { relative }
+    let dx = ray.dot(x)
+    let dy = ray.dot(y)
+    let dz = ray.dot(z)
     let col = rgb(tint)
     let a = relative.sub(x.add(y).add(z).mul(0.5))
     let b = a.add(x)

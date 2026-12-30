@@ -90,6 +90,8 @@ Keep the scene runnable without either host.
 
 - [Kestrel 07](render3d/README.md) checks the same indexed geometry,
   lighting, picking and simulation on both hosts.
+- [Doorway](doorway/README.md) follows a runner past a wall, switches to
+  an orthographic view and compares the camera and gameplay on both hosts.
 - [Instance measurements](instances/README.md) compare one draw per tile
   with one instanced draw. At one million triangles even the faster
   through-read medians exceeded 90 ms on these software renderers.

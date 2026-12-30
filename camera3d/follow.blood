@@ -1,0 +1,91 @@
+namespace camera3d
+
+/// Sample a transition from absolute simulation boundaries. Interpolate
+/// yaw along the shorter arc and cut at start when start == end.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn blend(from: Orbit, to: Orbit, start: u64, end: u64, at: u64) -> Option<Orbit> {
+    if end < start || !valid_pose(from) || !valid_pose(to) { return .None }
+    if at < start { return .Some(from) }
+    if at >= end { return .Some(to) }
+    if at == start { return .Some(from) }
+    // Subtract in integer time so adjacent ticks above 2^53 stay distinct.
+    let t = (at-start).to_f64()/(end-start).to_f64()
+    // Reduce whole turns before handling a half-turn. Rounding the turn
+    // count with +0.5 can turn the predecessor of pi into an invalid arc.
+    let turn = 2.0*std.f64.PI
+    let delta = (to.yaw-from.yaw)%turn
+    if !delta.is_finite() { return .None }
+    if delta >= std.f64.PI { delta -= turn }
+    else if delta < -std.f64.PI { delta += turn }
+    let pose = Orbit {
+        yaw: from.yaw+delta*t, pitch: from.pitch*(1.0-t)+to.pitch*t,
+        distance: from.distance*(1.0-t)+to.distance*t, height: from.height*(1.0-t)+to.height*t
+    }
+    if !valid_pose(pose) { return .None }
+    .Some(pose)
+}
+
+/// Axis-aligned world bounds at one boundary. Give each body a nonzero
+/// lifetime ID. Reusing a storage slot must not reuse its former ID.
+@derive(Copy)
+pub struct Collider { id: u64, lo: Vec3, hi: Vec3 }
+
+/// Feed target and pose into orbit or orthographic. Keep the requested
+/// pose for the next boundary so the arm can extend again in open space.
+pub struct Arm { target: Vec3, pose: Orbit, blocker: Option<u64> }
+
+@derive(Copy)
+priv struct Interval { enter: f64, leave: f64 }
+
+// Intersect the arm's distance interval with one axis of the expanded
+// box. A ray parallel to a face can still graze its edge.
+priv fn Interval.slab(mut interval: Interval, point: f64, direction: f64, lo: f64, hi: f64) -> bool {
+    if direction == 0.0 { return point >= lo && point <= hi }
+    let a = (lo-point)/direction
+    let b = (hi-point)/direction
+    interval.enter = std.num.max(interval.enter,std.num.min(a,b))
+    interval.leave = std.num.min(interval.leave,std.num.max(a,b))
+    interval.enter <= interval.leave
+}
+
+/// Follow one box centre plus pose.height. Sweep a cube of positive
+/// half-width clearance from that pivot towards the requested eye.
+/// Missing or ambiguous targets and obstructed pivots have no valid arm.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn follow(id: u64, pose: Orbit, scene: [Collider], clearance: f64) -> Option<Arm> {
+    if id == 0 || !clearance.is_finite() || clearance <= 0.0 { return .None }
+    let found: Option<Vec3> = .None
+    for body in scene {
+        let lo = body.lo
+        let hi = body.hi
+        if body.id == 0 || !lo.finite() || !hi.finite() ||
+           lo.x >= hi.x || lo.y >= hi.y || lo.z >= hi.z { return .None }
+        if body.id == id {
+            if found is .Some(_) { return .None }
+            found = .Some(lo.mul(0.5).add(hi.mul(0.5)))
+        }
+    }
+    let target = found?
+    let basis = pose_basis(target,pose)?
+    let p = basis.pivot
+    let d = basis.forward.mul(-1.0)
+    let pad = vec(clearance,clearance,clearance)
+    let result = Arm { target, pose, blocker: .None }
+    for body in scene {
+        if body.id == id { continue }
+        let lo = body.lo.sub(pad)
+        let hi = body.hi.add(pad)
+        if !lo.finite() || !hi.finite() { return .None }
+        let span = Interval { enter: 0.0, leave: result.pose.distance }
+        if !span.slab(p.x,d.x,lo.x,hi.x) || !span.slab(p.y,d.y,lo.y,hi.y) ||
+           !span.slab(p.z,d.z,lo.z,hi.z) { continue }
+        if span.enter <= 0.0 { return .None }
+        // Ties must not depend on packed row order.
+        if span.enter == result.pose.distance {
+            if result.blocker is .Some(previous) { if previous <= body.id { continue } }
+        }
+        result.pose.distance = span.enter
+        result.blocker = .Some(body.id)
+    }
+    .Some(move result)
+}

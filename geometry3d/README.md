@@ -97,7 +97,7 @@ for reference comparisons.
 
 ```blood
 pub fn draw(mut words: [f32], camera: camera3d.Camera) -> Option<u64> {
-    let w = geometry3d.Writer.new(words,0,camera.eye(),camera.forward(),0.08)?
+    let w = geometry3d.Writer.for_camera(words,0,camera)?
     w.reset(camera3d.vec(2.0,0.0,0.0))
     w.block(mut words,camera3d.vec(0.0,0.0,0.0),
             camera3d.vec(1.5,0.2,0.8),0x217758)
@@ -113,8 +113,11 @@ header when the writer starts at a nonzero offset. This adapter preserves
 the material in `custom_f32` and clears UV and integer tags. Skip a successful
 empty draw. Discard a failed draw.
 
-Use the same near distance as the projection. This example uses 0.08 metres.
-Use a perspective camera for opaque face selection. The writer normalises
+`for_camera` uses the camera's clipping distance. It selects opaque faces
+with parallel rays in an orthographic view and rays from the eye in a
+perspective view. For a perspective view you can also call
+`Writer.new(words,0,eye,forward,near)`. Use the projection's near distance.
+The writer normalises
 the supplied view direction. It rejects a zero direction, a nonfinite eye or
 direction, a nonpositive or nonfinite near distance and offsets past the end.
 

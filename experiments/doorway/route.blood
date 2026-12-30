@@ -1,0 +1,116 @@
+namespace doorway
+
+priv const TICKS: i32 = 150
+priv const HEADER: u64 = 32
+priv const NEAR: f64 = 0.08
+priv const CLEARANCE: f64 = 0.18
+priv const RUNNER: u32 = 5
+
+priv fn v(x: f64, y: f64, z: f64) -> camera3d.Vec3 { camera3d.vec(x,y,z) }
+
+priv fn grid(x: i32, y: i32, z: i32) -> controller3d.V3 {
+    controller3d.V3 { x: x*360, y: y*360, z: z*360 }
+}
+
+priv fn body(id: u32, lo: controller3d.V3, hi: controller3d.V3) -> controller3d.Body {
+    controller3d.Body { id, bounds: controller3d.Bounds { lo, hi } }
+}
+
+// Author once in centimetres. Movement, collision queries and the draw
+// all read the same floor, jambs and lintel.
+priv fn course() -> [controller3d.Body; 4] {
+    [body(1,grid(-900,-40,-440),grid(1200,0,440)),
+     body(2,grid(-20,0,-440),grid(20,330,-130)),
+     body(3,grid(-20,0,130),grid(20,330,440)),
+     body(4,grid(-20,280,-130),grid(20,330,130))]
+}
+
+priv fn start() -> controller3d.State {
+    controller3d.State { bounds: controller3d.Bounds { lo: grid(-480,0,-30), hi: grid(-420,180,30) } }
+}
+
+priv fn step(state: controller3d.State, tick: i32, scene: [controller3d.Body]) -> Option<controller3d.Trace> {
+    let input = controller3d.Input { x: if tick < 110 { 1 } else { 0 }, jump: tick == 86 }
+    controller3d.tick(state,controller3d.Rules {},input,scene)
+}
+
+priv fn metres(p: controller3d.V3) -> camera3d.Vec3 {
+    v(p.x.to_f64(),p.y.to_f64(),p.z.to_f64()).mul(1.0/36000.0)
+}
+
+priv fn collider(item: controller3d.Body) -> camera3d.Collider {
+    camera3d.Collider { id: item.id.to_u64(), lo: metres(item.bounds.lo), hi: metres(item.bounds.hi) }
+}
+
+priv fn chase(actor: controller3d.Body, scene: [controller3d.Body; 4], at: u64) -> Option<camera3d.Arm> {
+    let direct = camera3d.Orbit { yaw: 0.0, pitch: 0.22, distance: 5.2, height: 0.1 }
+    let turn = camera3d.Orbit { yaw: 0.68, pitch: 0.3, ..direct }
+    let side = camera3d.Orbit { yaw: -0.48, pitch: 0.32, distance: 6.0, height: 0.25 }
+    let requested = if at < 98 { camera3d.blend(direct,turn,48,64,at)? }
+                    else { camera3d.blend(turn,side,98,120,at)? }
+    let boxes = [collider(scene[0]),collider(scene[1]),collider(scene[2]),collider(scene[3]),collider(actor)]
+    camera3d.follow(RUNNER.to_u64(),requested,boxes,CLEARANCE)
+}
+
+priv fn camera(arm: camera3d.Arm, flat: bool, width: i32, height: i32) -> Option<camera3d.Camera> {
+    if flat {
+        let pose = camera3d.Orbit { yaw: 1.06, pitch: 0.82, distance: 36.0 }
+        let half = std.num.max(8.0,12.5*height.to_f64()/width.to_f64())
+        let lens = camera3d.Orthographic { aspect: 1.0, half_height: half, near: NEAR, far: 60.0 }
+        let c = camera3d.orthographic(v(1.5,0.4,0.0),pose,lens)?
+        return c.resize(width,height)
+    }
+    let lens = camera3d.Perspective { aspect: 1.0, scale: 1.65, near: NEAR, far: 60.0, lead: 0.08 }
+    let c = camera3d.orbit(arm.target,arm.pose,lens)?
+    c.resize(width,height)
+}
+
+priv fn record(mut out: [f32], i: u64, p: camera3d.Vec3, w: f64) {
+    out[i] = p.x.to_f32()
+    out[i+1] = p.y.to_f32()
+    out[i+2] = p.z.to_f32()
+    out[i+3] = w.to_f32()
+}
+
+// The GL header doubles as a per-boundary framing record. Verify the
+// actor's centre is inside the picked segment before publishing it.
+priv fn observe(actor: controller3d.Body, scene: [controller3d.Body; 4], at: i32, width: i32, height: i32,
+           mut out: [f32]) -> Option<camera3d.Camera> {
+    let arm = chase(actor,scene,at.to_u64())?
+    let flat = at < 16 || (at >= 100 && at < 122)
+    let c = camera(arm,flat,width,height)?
+    let m = c.matrix_f32()?
+    let point = c.screen(arm.target,width,height)?
+    let ray = c.pick(point.x,point.y,width,height)?
+    let t = arm.target.sub(ray.origin).dot(ray.direction)
+    let hit = ray.at(t)?
+    let error = arm.target.sub(hit)
+    if error.dot(error) > 1.0e-16 { return .None }
+    for i in 0u64..16 { out[i] = m[i] }
+    record(mut out,16,c.eye(),arm.pose.distance)
+    record(mut out,20,arm.target,(arm.blocker ?? 0).to_f64())
+    record(mut out,24,point,if c.is_orthographic() { 1.0 } else { 0.0 })
+    record(mut out,28,ray.direction,ray.length)
+    .Some(move c)
+}
+
+/// Compare every tick with and without the spectator sampling the world.
+@export("door_run")
+pub fn run(spectator: bool, width: i32, height: i32, mut trace: [u32], mut views: [f32]) -> bool {
+    if width <= 0 || height <= 0 || trace.len() != TICKS.to_u64()*71 ||
+       views.len() != (TICKS.to_u64()+1)*HEADER { return false }
+    let scene = course()
+    let actor = start()
+    for at in 0..(TICKS+1) {
+        let offset = at.to_u64()
+        if spectator {
+            let subject = controller3d.Body { id: RUNNER, bounds: actor.bounds }
+            if observe(subject,scene,at,width,height,mut views[offset*HEADER..]) is .None { return false }
+        }
+        if at == TICKS { break }
+        let row = step(actor,at,scene) ?? return false
+        if !row.save(mut trace[offset*71..(offset+1)*71]) { return false }
+        actor = row.next
+    }
+    true
+}
