@@ -150,9 +150,12 @@ restore the full recording before you test a fix on the rest of the level.
 This action appears for an unsupported press that expired after a
 walk-off. It uses the [same search as the command line](../route.md#isolate-a-missed-jump)
 with up to 4096 attempts. It reports when the budget runs out.
-An edit replaces the previous **Swap inputs** recording. Save a copy
-first to keep that recording too. A cancelled, rejected or unchanged
-search leaves the swap available as before.
+A successful edit moves the current Trial recording into the single
+**Swap inputs** slot. To keep the recording already in that slot,
+choose **Swap inputs**, then **Save → Recording**. Swap back and
+select the missed press again before starting the search. **Save →
+Offline workshop** omits the spare recording. A cancelled, rejected or
+unchanged search leaves the slot intact.
 
 ## Play and edit
 
