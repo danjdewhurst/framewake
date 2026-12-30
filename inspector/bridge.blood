@@ -1,0 +1,59 @@
+namespace inspector
+
+@export("inspect_open")
+pub fn open(game: u32, run: u64) -> u64 {
+    let name = match game { 1 => "mote", 2 => "crossing", _ => return 0 }
+    let .Some(s) = Session.new(name, run) else { return 0 }
+    std.hot.box_new(move s)
+}
+
+@export("inspect_close")
+pub fn close(id: u64) -> bool { std.hot.try_box_drop<Session>(id) }
+
+@export("inspect_query")
+pub fn query(id: u64, mut out: [u8]) -> i32 {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return -1 }
+    defer std.hot.box_put(id, move s)
+    let .Some(report) = s.report() else { return -1 }
+    let bytes: [u8] = report
+    if bytes.len() > out.len() { return -1 }
+    for i in 0u64..bytes.len() { out[i] = bytes[i] }
+    bytes.len().to_i32()
+}
+
+@export("inspect_paint")
+pub fn paint(id: u64, mut pixels: [u32]) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.paint(mut pixels)
+}
+
+@export("inspect_edit")
+pub fn edit(id: u64, bytes: [u8]) -> bool {
+    if bytes.len() > inspection.MAX_BYTES { return false }
+    let text = bytes.to_str() ?? return false
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.edit(text) is .None
+}
+
+@export("inspect_step")
+pub fn step(id: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.step()
+}
+
+@export("inspect_seek")
+pub fn seek(id: u64, boundary: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.seek(boundary.to_u64())
+}
+
+@export("inspect_discard")
+pub fn discard(id: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<Session>(id) else { return false }
+    defer std.hot.box_put(id, move s)
+    s.discard()
+}

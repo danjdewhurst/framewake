@@ -55,6 +55,9 @@ priv fn bridge(data: [u8], required: str) fails { Problem } {
 priv fn required_exports(game: str) -> str fails { Problem } {
     let names = "__wasm_call_ctors blood_alloc"
     match game {
+        "inspector" => {
+            names.push(" inspect_open inspect_close inspect_query inspect_edit inspect_step inspect_seek inspect_discard inspect_paint")
+        }
         "studio" => {
             names.push(" fw_actor fw_archive fw_camera fw_clip fw_clip_frame fw_clock fw_compare fw_compare_all fw_consume fw_demo fw_edit fw_ended")
             names.push(" fw_explain fw_finish fw_frame fw_history fw_name fw_normalize fw_png fw_prepare")

@@ -90,6 +90,11 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 
 [Rebuild a trusted local movement rule](engine-guide.md#try-a-code-change-without-restarting) in a paused flight on Linux.
 
+## Inspect game-owned state
+
+[Inspect Mote and Crossing](inspection.md) with the same offline tool.
+Pick an entity, apply several edits together and compare the next tick.
+
 ## Search the 2D API
 
 [Find a name or a working example](authoring.md#search-the-2d-api) in the checkout. Try a fixed clock, a replay branch, drawing or stale entity handles.

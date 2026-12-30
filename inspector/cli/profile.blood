@@ -1,0 +1,111 @@
+namespace inspect
+
+// Use the production stepping functions without an inspector as the reference.
+// All paths append exactly the same complete states to preallocated storage.
+priv fn bare(demo: Option<crossing.Document>, spawn: inspector.State, mut trace: Vec<inspector.State>) -> bool {
+    if demo is .Some(route) {
+        let .Crossing { sample: start, .. } = spawn else { return false }
+        let sample = start
+        for buttons in route.inputs {
+            let .Some(after) = route.course.advance(sample, route.rules, buttons) else { return false }
+            sample = after
+            trace.push(.Crossing { sample, rules: route.rules })
+        }
+    } else {
+        let .Mote(initial) = spawn else { return false }
+        let state = initial
+        for tick in 0u64..mote.DEMO_TICKS {
+            if !state.step(mote.demo(tick)) { return false }
+            trace.push(.Mote(state))
+        }
+    }
+    true
+}
+
+priv fn observed(mut s: inspector.Session, mut snapshot: inspection.Snapshot,
+                 mode: u64, mut trace: Vec<inspector.State>) -> bool {
+    for _ in 0u64..s.limit() {
+        if !s.step() { return false }
+        if mode == 2 && !s.observe(mut snapshot) { return false }
+        if mode == 3 {
+            let .Some(report) = s.report() else { return false }
+            if report.is_empty() { return false }
+        }
+        trace.push(s.state())
+    }
+    true
+}
+
+@derive(Copy, std.Json)
+priv struct Reading { median_run_ns: u64 = 0, max_allocations: u64 = 0, max_buffer_copies: u64 = 0 }
+
+@derive(std.Json)
+priv struct Profile {
+    game: str
+    ticks: u64
+    fields: u64
+    baseline: Reading
+    disabled: Reading
+    enabled: Reading
+    with_json: Reading
+}
+
+priv fn measure(game: str) -> Option<Profile> {
+    let s = inspector.Session.new(game, 1)?
+    let ticks = s.limit()
+    let fields = s.schema().count()
+    let snapshot = inspection.Snapshot.new(fields)
+    let demo: Option<crossing.Document> = if game == "crossing" { .Some(crossing.Document.demo()?) } else { .None }
+    let spawn = if demo is .Some(route) {
+        inspector.State.Crossing { sample: route.course.initial()?, rules: route.rules }
+    } else { inspector.State.Mote(mote.start()) }
+    if spawn != s.state() { return .None }
+    let reference: Vec<inspector.State> = Vec.with_capacity(ticks)
+    if !bare(demo, spawn, mut reference) || reference.len() != ticks { return .None }
+    if !verify_rows(mut s, demo, spawn, reference.view_of()) { return .None }
+    let trace: Vec<inspector.State> = Vec.with_capacity(ticks)
+    let times: [Vec<u64>; 4] = [Vec.with_capacity(9), Vec.with_capacity(9), Vec.with_capacity(9), Vec.with_capacity(9)]
+    let readings = [Reading {}; 4]
+    // Rotate the starting mode. Exclude reset and comparison from each timed
+    // run. Compare every post-tick sample, including both warmup rounds.
+    let repeats = 64u64
+    for pass in 0u64..11 {
+        for offset in 0u64..4 {
+            let mode = (pass+offset)%4
+            let ns = 0u64
+            for _ in 0u64..repeats {
+                trace.clear()
+                if !s.seek(0) { return .None }
+                let allocations = std.perf.heap_allocs()
+                let copies = std.perf.buffer_copies()
+                let start = std.perf.now_ns()
+                let ok = if mode == 0 { bare(demo, spawn, mut trace) }
+                         else { observed(mut s, mut snapshot, mode, mut trace) }
+                let elapsed = std.perf.now_ns()-start
+                let allocated = std.perf.heap_allocs()-allocations
+                let copied = std.perf.buffer_copies()-copies
+                if !ok || trace != reference { return .None }
+                if mode == 2 && (snapshot.stamp() != .Some(s.stamp()) || snapshot.rows().len() != fields) {
+                    return .None
+                }
+                if pass >= 2 {
+                    ns += elapsed
+                    readings[mode].max_allocations = std.num.max(allocated, readings[mode].max_allocations)
+                    readings[mode].max_buffer_copies = std.num.max(copied, readings[mode].max_buffer_copies)
+                }
+            }
+            if pass >= 2 { times[mode].push(ns/repeats) }
+        }
+    }
+    for i in 0u64..4 {
+        times[i].sort()
+        readings[i].median_run_ns = times[i][4]
+    }
+    .Some(Profile { game: game.clone(), ticks, fields,
+                    baseline: readings[0], disabled: readings[1], enabled: readings[2], with_json: readings[3] })
+}
+
+fn profile() -> Option<str> {
+    let results: Vec<Profile> = [measure("mote")?, measure("crossing")?]
+    .Some(std.json.encode(results))
+}

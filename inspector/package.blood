@@ -1,0 +1,10 @@
+Package {
+    name: "inspector"
+    deps: [
+        Dep { name: "inspection" }, Dep { name: "framewake" }
+        Dep { name: "crossing", caps: [.Stdio] }
+        Dep { name: "mote" }, Dep { name: "motescene" }
+    ]
+    caps: [.Stdio]
+    ffi: Ffi { symbols: ["inspect_*"] }
+}

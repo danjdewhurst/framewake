@@ -1,0 +1,177 @@
+namespace inspection
+
+priv fn version() -> Version { Version { game: 8, build: 2, schema: 1, content: 7 } }
+priv fn rider() -> Entity { Entity { birth_run: 1, serial: 7 } }
+
+priv fn subject(id: Entity) -> Subject {
+    Subject { id, name: "Rider", fields: [
+        Field { component: "Bounds", id: 1, name: "Left", unit: "px", kind: .I32 { min: -10, max: 10 }, editable: true },
+        Field { component: "Bounds", id: 2, name: "Right", unit: "px", kind: .I32 { min: -10, max: 10 }, editable: true },
+        Field { component: "Bounds", id: 3, name: "Grounded", unit: "", kind: .Bool }
+    ] }
+}
+
+@derive(Copy, Eq)
+priv struct Edges { left: i32 = -1, right: i32 = 1 }
+
+priv fn set(mut e: Edges, row: Row) -> bool {
+    let .I32(n) = row.value else { return false }
+    if row.field == 1 { e.left = n }
+    if row.field == 2 { e.right = n }
+    n != 9
+}
+
+priv fn valid(e: Edges) -> bool { e.left < e.right }
+
+priv fn change(field: u32, value: Value) -> Row { Row { entity: rider(), field, value } }
+
+test "validate the complete batch before publication, including setter and final invariant failures" {
+    let .Some(s) = Schema.new(version(), 1, [subject(rider())]) else { assert false; return }
+    let at = s.stamp(32, 5)
+    let current = at
+    let state = Edges {}
+    let first = change(1, .I32(4))
+    for (row, why) in [
+        (change(2, .I32(11)), Rejection.Range),
+        (change(2, .I32(-11)), .Range),
+        (change(2, .U32(6)), .Type),
+        (change(3, .Bool(true)), .ReadOnly),
+        (change(99, .I32(6)), .UnknownField),
+        (first, .Duplicate),
+        (change(2, .I32(9)), .InvalidState),
+        (change(2, .I32(3)), .InvalidState)
+    ] {
+        assert s.apply(mut current, mut state, at, [first, row], set, valid) == .Some(why)
+        assert state == Edges {} && current == at
+    }
+    let many = Vec.filled(257, first)
+    assert s.apply(mut current, mut state, at, many, set, valid) == .Some(.Size)
+    assert s.apply(mut current, mut state, at, [], set, valid) == .Some(.Size)
+    assert state == Edges {} && current == at
+    // The intermediate [4, 1] is invalid. Only the final pair matters.
+    assert s.apply(mut current, mut state, at, [first, change(2, .I32(10))], set, valid) is .None
+    assert state == Edges { left: 4, right: 10 } && current == s.stamp(32, 6)
+    assert s.apply(mut current, mut state, at, [change(1, .I32(0))], set, valid) == .Some(.Stale)
+    assert state.left == 4 && current == s.stamp(32, 6)
+}
+
+test "a removed birth, a fork and an incompatible version cannot address the replacement" {
+    let .Some(old) = Schema.new(version(), 1, [subject(rider())]) else { assert false; return }
+    let replacement = Entity { birth_run: 2, serial: 7 }
+    let .Some(next) = Schema.new(version(), 2, [subject(replacement)]) else { assert false; return }
+    assert next.subject(rider()) is .None
+    let .Some(item) = next.subject(replacement) else { assert false; return }
+    let .Some(f) = item.field(3) else { assert false; return }
+    assert f.name == "Grounded" && !f.editable && f.kind == .Bool && item.field(4) is .None
+    let current = next.stamp(12, 1)
+    let state = Edges {}
+    let edit = change(1, .I32(-5))
+    assert next.apply(mut current, mut state, old.stamp(12, 1), [edit], set, valid) == .Some(.Stale)
+    let now = current
+    assert next.apply(mut current, mut state, now, [edit], set, valid) == .Some(.Stale)
+    edit.entity = replacement
+    assert next.apply(mut current, mut state, next.stamp(11, 1), [edit], set, valid) == .Some(.Stale)
+    for v in [Version { game: 9, ..version() }, Version { build: 4, ..version() },
+              Version { schema: 2, ..version() }, Version { content: 8, ..version() }] {
+        let other = Stamp { version: v, ..now }
+        assert next.apply(mut current, mut state, other, [edit], set, valid) == .Some(.Version)
+    }
+    assert current == now && state == Edges {}
+    current.revision = std.u64.MAX
+    let exhausted = current
+    assert next.apply(mut current, mut state, exhausted, [edit], set, valid) == .Some(.InvalidState)
+    assert current == exhausted && state == Edges {}
+}
+
+test "an empty world is valid, ambiguous declarations and impossible identities are refused" {
+    let .Some(empty) = Schema.new(version(), 2, []) else { assert false; return }
+    let out = Snapshot.new(0)
+    assert out.capture(empty, empty.stamp(0, 0)) { _, _ => .None }
+    assert out.rows().is_empty()
+    assert Schema.new(version(), 0, []) is .None
+    assert Schema.new(Version { schema: 0, ..version() }, 1, []) is .None
+    assert Schema.new(version(), 1, [subject(rider()), subject(rider())]) is .None
+    assert Schema.new(version(), 1, [subject(Entity { birth_run: 2, serial: 1 })]) is .None
+    assert Schema.new(version(), 1, [subject(Entity { birth_run: 1, serial: 0 })]) is .None
+    let duplicate = subject(rider())
+    duplicate.fields[1].id = 1
+    assert Schema.new(version(), 1, [move duplicate]) is .None
+    let bad = subject(rider())
+    bad.fields[0].kind = .U32 { min: 9, max: 2 }
+    assert Schema.new(version(), 1, [move bad]) is .None
+}
+
+test "an incomplete, oversized, mistyped or mismatched observation preserves the previous boundary" {
+    let .Some(s) = Schema.new(version(), 1, [subject(rider())]) else { assert false; return }
+    let short = Snapshot.new(2)
+    let at = s.stamp(0, 0)
+    assert !short.capture(s, at) { _, _ => .None }
+    assert short.stamp() is .None
+    let out = Snapshot.new(s.count())
+    assert out.capture(s, at) { _, id => if id == 3 { .Some(.Bool(true)) } else { .Some(.I32(3)) } }
+    let before = out.rows().to_vec()
+    for tail in [Option<Value>.None, .Some(.I32(1))] {
+        assert !out.capture(s, s.stamp(1, 0)) { _, id => if id == 3 { tail } else { .Some(.I32(5)) } }
+        assert out.rows() == before.view_of() && out.stamp() == .Some(at)
+    }
+    assert !out.capture(s, s.stamp(1, 0)) { _, _ => .Some(.I32(11)) }
+    assert !out.capture(s, Stamp { run: 2, ..at }) { _, _ => .None }
+    assert out.get(rider(), 3) == .Some(.Bool(true)) && out.get(rider(), 7) is .None
+    assert out.rows() == before.view_of() && out.stamp() == .Some(at)
+}
+
+test "asset identity and revision stay exact outside JavaScript's safe integer range" {
+    let a = Asset { project: 7, id: std.u64.MAX, revision: 12 }
+    let row = change(1, .Asset(a))
+    assert std.json.decode<Row>(std.json.encode(row))? == row
+    let kind = Kind.Asset { project: 7 }
+    assert kind.check(row.value) is .None
+    assert kind.check(.Asset(Asset { id: 0, ..a })) == .Some(.Range)
+    assert kind.check(.Asset(Asset { project: 8, ..a })) == .Some(.Range)
+    assert kind.check(.Asset(Asset { revision: 0, ..a })) == .Some(.Range)
+    assert kind.check(.Bool(true)) == .Some(.Type)
+}
+
+test "version one accepts both exact batch limits and refuses the next byte or row" {
+    let at = Stamp { version: version(), run: 1, boundary: 0, revision: 0 }
+    let batch = Batch { format: FORMAT, at, edits: [] }
+    for i in 1u64..=MAX_EDITS { batch.edits.push(change(i.to_u32(), .I32(3))) }
+    let padded = std.json.encode(batch)
+    let spaces = MAX_BYTES-padded.len()
+    padded.push(std.text.repeat(" ", spaces))
+    let .Some(decoded) = Batch.decode(padded) else { assert false; return }
+    assert decoded.at == at && decoded.edits == batch.edits
+    padded.push(" ")
+    assert Batch.decode(padded) is .None
+    batch.edits.push(change(257, .I32(4)))
+    assert Batch.decode(std.json.encode(batch)) is .None
+}
+
+test "compare by recording identity, ignoring field order but distinguishing absent evidence" {
+    let a = Snapshot.new(3)
+    let b = Snapshot.new(3)
+    assert a.compare(b) == .Unknown
+    let .Some(first) = Schema.new(version(), 1, [subject(rider())]) else { assert false; return }
+    let order = subject(rider())
+    order.fields.swap(0, 1)
+    let .Some(fork) = Schema.new(version(), 2, [move order]) else { assert false; return }
+    let .Some(empty) = Schema.new(version(), 3, []) else { assert false; return }
+    let .Some(other) = Schema.new(Version { build: 8, ..version() }, 4, []) else { assert false; return }
+    assert a.capture(first, first.stamp(8, 0)) { _, id =>
+        if id == 3 { .Some(.Bool(false)) } else { .Some(.I32(id.to_i32())) }
+    }
+    assert b.capture(fork, fork.stamp(8, 1)) { _, id =>
+        if id == 3 { .Some(.Bool(false)) } else { .Some(.I32(id.to_i32())) }
+    }
+    assert a.compare(b) == .Same
+    assert b.capture(fork, fork.stamp(8, 1)) { _, id =>
+        if id == 3 { .Some(.Bool(true)) } else { .Some(.I32(id.to_i32())) }
+    }
+    assert a.compare(b) == .Changed { before: change(3, .Bool(false)), after: .Bool(true) }
+    assert b.capture(empty, empty.stamp(7, 0)) { _, _ => .None }
+    assert a.compare(b) == .Unknown
+    assert b.capture(empty, empty.stamp(8, 0)) { _, _ => .None }
+    assert a.compare(b) is .Removed && b.compare(a) is .Added
+    assert b.capture(other, other.stamp(8, 0)) { _, _ => .None }
+    assert a.compare(b) == .Incompatible
+}

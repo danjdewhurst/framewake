@@ -1,0 +1,68 @@
+namespace inspection
+
+/// Two reserved buffers keep the last complete observation on a failed read.
+pub struct Snapshot {
+    priv limit: u64
+    priv at: Option<Stamp> = .None
+    priv rows: Vec<Row>
+    priv scratch: Vec<Row>
+}
+
+pub fn Snapshot.new(limit: u64) -> Snapshot {
+    Snapshot { limit, rows: Vec.with_capacity(limit), scratch: Vec.with_capacity(limit) }
+}
+
+pub fn Snapshot.stamp(s: Snapshot) -> Option<Stamp> { s.at }
+pub fn Snapshot.rows(s: Snapshot) -> [Row] { s.rows.view_of() }
+
+pub fn Snapshot.get(s: Snapshot, entity: Entity, field: u32) -> Option<Value> {
+    for row in s.rows {
+        if row.entity == entity && row.field == field { return .Some(row.value) }
+    }
+    .None
+}
+
+pub fn Snapshot.capture(mut s: Snapshot, schema: Schema, at: Stamp,
+                        read: (Entity, u32) -> Option<Value>) -> bool {
+    if schema.count() > s.limit || at != schema.stamp(at.boundary, at.revision) { return false }
+    s.scratch.clear()
+    for item in schema.subjects() {
+        for f in item.fields {
+            let .Some(value) = read(item.id, f.id) else { return false }
+            if f.kind.check(value) is .Some { return false }
+            s.scratch.push(Row { entity: item.id, field: f.id, value })
+        }
+    }
+    std.mem.swap(mut s.rows, mut s.scratch)
+    s.at = .Some(at)
+    true
+}
+
+/// Compare one boundary in declaration order by birth and field ID. A missing
+/// field is distinct from a changed value, even when a new birth has its name.
+@derive(Copy, Eq, std.Json)
+pub enum Comparison {
+    Unknown
+    Incompatible
+    Same
+    Changed { before: Row, after: Value }
+    Removed(Row)
+    Added(Row)
+}
+
+pub fn Snapshot.compare(a: Snapshot, b: Snapshot) -> Comparison {
+    let .Some(left) = a.at else { return .Unknown }
+    let .Some(right) = b.at else { return .Unknown }
+    if left.version != right.version { return .Incompatible }
+    if left.boundary != right.boundary { return .Unknown }
+    for row in a.rows {
+        let .Some(value) = b.get(row.entity, row.field) else { return .Removed(row) }
+        if value != row.value { return .Changed { before: row, after: value } }
+    }
+    if a.rows.len() != b.rows.len() {
+        for row in b.rows {
+            if a.get(row.entity, row.field) is .None { return .Added(row) }
+        }
+    }
+    .Same
+}

@@ -1,0 +1,168 @@
+namespace inspection
+
+/// A recording identity survives a fork. Use the two words of scene3d.Recording
+/// directly. Never infer birth from a packed row, a placement or a slot.
+@derive(Copy, Eq, std.Json)
+pub struct Entity { pub birth_run: u64, pub serial: u64 }
+
+/// A project key survives a rename. A reimport changes the revision.
+@derive(Copy, Eq, std.Json)
+pub struct Asset { pub project: u64, pub id: u64, pub revision: u64 }
+
+@derive(Copy, Eq, std.Json)
+pub struct Version { pub game: u32, pub build: u32, pub schema: u32, pub content: u32 }
+
+/// The live run changes on restore. Revision distinguishes edits at one boundary.
+@derive(Copy, Eq, std.Json)
+pub struct Stamp {
+    pub version: Version
+    pub run: u64
+    pub boundary: u64
+    pub revision: u64
+}
+
+@derive(Copy, Eq, std.Json)
+pub enum Value { I32(i32), U32(u32), Bool(bool), Asset(Asset) }
+
+@derive(Copy, Eq, std.Json)
+pub enum Kind {
+    I32 { min: i32, max: i32 }
+    U32 { min: u32, max: u32 }
+    Bool
+    Asset { project: u64 }
+}
+
+@derive(std.Json)
+pub struct Field {
+    pub id: u32
+    pub component: str
+    pub name: str
+    pub unit: str
+    pub kind: Kind
+    pub editable: bool = false
+}
+
+@derive(std.Json)
+pub struct Subject { pub id: Entity, pub name: str, pub fields: Vec<Field> }
+
+/// An edit and an observation address exactly the same value.
+@derive(Copy, Eq, std.Json)
+pub struct Row { pub entity: Entity, pub field: u32, pub value: Value }
+
+@derive(Copy, Eq, Show)
+pub enum Rejection {
+    Version, Stale, UnknownField, ReadOnly, Type, Range, Duplicate, Size, InvalidState, Malformed
+}
+
+priv fn Kind.valid(k: Kind) -> bool {
+    match k {
+        .I32 { min, max } => min <= max
+        .U32 { min, max } => min <= max
+        .Bool => true
+        .Asset { project } => project != 0
+    }
+}
+
+pub fn Kind.check(k: Kind, value: Value) -> Option<Rejection> {
+    let valid = match k {
+        .I32 { min, max } => {
+            let .I32(n) = value else { return .Some(.Type) }
+            n >= min && n <= max
+        }
+        .U32 { min, max } => {
+            let .U32(n) = value else { return .Some(.Type) }
+            n >= min && n <= max
+        }
+        .Bool => {
+            if !(value is .Bool(_)) { return .Some(.Type) }
+            true
+        }
+        .Asset { project } => {
+            let .Asset(a) = value else { return .Some(.Type) }
+            project != 0 && a.project == project && a.id != 0 && a.revision != 0
+        }
+    }
+    if valid { .None } else { .Some(.Range) }
+}
+
+/// Declare the current live roster once, outside the tick. Replace it after
+/// spawn, deletion or restore. The owner issues fresh nonzero run numbers.
+pub struct Schema {
+    priv version: Version
+    priv run: u64
+    priv subjects: Vec<Subject>
+    priv count: u64
+}
+
+pub fn Schema.new(version: Version, run: u64, move subjects: Vec<Subject>) -> Option<Schema> {
+    if version.game == 0 || version.build == 0 || version.schema == 0 || version.content == 0 || run == 0 { return .None }
+    let count = 0u64
+    for i in 0u64..subjects.len() {
+        let item = subjects[i]
+        let id = item.id
+        if id.birth_run == 0 || id.birth_run > run || id.serial == 0 ||
+            item.name.trim().is_empty() || item.fields.is_empty() { return .None }
+        for prev in subjects[..i] { if prev.id == id { return .None } }
+        for j in 0u64..item.fields.len() {
+            let f = item.fields[j]
+            if f.id == 0 || f.component.trim().is_empty() || f.name.trim().is_empty() || !f.kind.valid() { return .None }
+            for prev in item.fields[..j] {
+                if prev.id == f.id || (prev.component == f.component && prev.name == f.name) { return .None }
+            }
+            count += 1
+        }
+    }
+    .Some(Schema { version, run, subjects: move subjects, count })
+}
+
+pub fn Schema.subjects(s: Schema) -> [Subject] { s.subjects.view_of() }
+pub fn Schema.count(s: Schema) -> u64 { s.count }
+
+pub fn Schema.stamp(s: Schema, boundary: u64, revision: u64) -> Stamp {
+    Stamp { version: s.version, run: s.run, boundary, revision }
+}
+
+pub fn Schema.subject(s: Schema, id: Entity) -> Option<view Subject> {
+    for i in 0u64..s.subjects.len() {
+        if s.subjects[i].id == id { return .Some(s.subjects[i]) }
+    }
+    .None
+}
+
+pub fn Subject.field(s: Subject, id: u32) -> Option<view Field> {
+    for i in 0u64..s.fields.len() {
+        if s.fields[i].id == id { return .Some(s.fields[i]) }
+    }
+    .None
+}
+
+priv fn Schema.check(s: Schema, row: Row) -> Option<Rejection> {
+    let .Some(subject) = s.subject(row.entity) else { return .Some(.Stale) }
+    let .Some(f) = subject.field(row.field) else { return .Some(.UnknownField) }
+    if !f.editable { return .Some(.ReadOnly) }
+    f.kind.check(row.value)
+}
+
+/// Reject duplicate destinations and validate every edit before invoking any
+/// setter. Setters only change the candidate. Check cross-field rules last.
+pub fn Schema.apply<T: Clone>(s: Schema, mut current: Stamp, mut state: T,
+                             expected: Stamp, edits: [Row],
+                             write: (mut T, Row) -> bool, valid: (T) -> bool) -> Option<Rejection> {
+    if current.version != s.version || expected.version != s.version { return .Some(.Version) }
+    if current.run != s.run || current != expected { return .Some(.Stale) }
+    if edits.len() == 0 || edits.len() > MAX_EDITS { return .Some(.Size) }
+    if current.revision == std.u64.MAX { return .Some(.InvalidState) }
+    for i in 0u64..edits.len() {
+        let row = edits[i]
+        if s.check(row) is .Some(reason) { return .Some(reason) }
+        for prev in edits[..i] {
+            if prev.entity == row.entity && prev.field == row.field { return .Some(.Duplicate) }
+        }
+    }
+    let candidate = state.clone()
+    for i in 0u64..edits.len() { if !write(mut candidate, edits[i]) { return .Some(.InvalidState) } }
+    if !valid(candidate) { return .Some(.InvalidState) }
+    state = move candidate
+    current.revision += 1
+    .None
+}

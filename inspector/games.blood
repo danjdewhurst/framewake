@@ -1,0 +1,306 @@
+namespace inspector
+
+// IDs belong to the authored demos. The lamp number identifies a bit in
+// mote.State.lit. The two named piers belong to this fixed harbour revision.
+priv const PLAYER: u64 = 1
+priv const FIRST_LAMP: u64 = 11
+priv const DEPARTURE: u64 = 21
+priv const LANDING: u64 = 22
+
+priv fn subject(run: u64, serial: u64, move name: str, move fields: Vec<inspection.Field>) -> inspection.Subject {
+    let id = inspection.Entity { birth_run: run, serial }
+    inspection.Subject { id, name: move name, fields: move fields }
+}
+
+priv fn pixel(id: u32, move name: str, min: i32, max: i32, editable: bool) -> inspection.Field {
+    let kind = inspection.Kind.I32 { min, max }
+    inspection.Field { id, component: "Transform", name: move name, unit: "px", kind, editable }
+}
+
+priv fn flag(id: u32, move component: str, move name: str, editable: bool) -> inspection.Field {
+    inspection.Field { id, component: move component, name: move name, unit: "", kind: .Bool, editable }
+}
+
+priv fn pond(run: u64) -> Option<inspection.Schema> {
+    let version = inspection.Version { game: 1, build: 1, schema: 1, content: 1 }
+    let subjects: Vec<inspection.Subject> = [subject(run, PLAYER, "Spirit", [
+        pixel(1, "Position X", mote.INSET, mote.WIDTH-mote.INSET, true),
+        pixel(2, "Position Y", mote.INSET, mote.HEIGHT-mote.INSET, true),
+        flag(3, "Goal", "All lit", false)
+    ])]
+    for i in 0u64..mote.LAMPS {
+        subjects.push(subject(run, FIRST_LAMP+i, "Lantern ${i+1}", [
+            flag(3, "Lantern", "Lit", true), pixel(1, "Centre X", 0, mote.WIDTH-1, false),
+            pixel(2, "Centre Y", 0, mote.HEIGHT-1, false)
+        ]))
+    }
+    inspection.Schema.new(version, run, move subjects)
+}
+
+priv fn pier(run: u64, serial: u64, move name: str) -> inspection.Subject {
+    subject(run, serial, move name, [
+        pixel(1, "Position X", 0, 16384, false), pixel(2, "Position Y", 0, 270, false),
+        pixel(3, "Width", 0, 16384, false), pixel(4, "Height", 0, 270, false)
+    ])
+}
+
+priv fn harbour(run: u64) -> Option<inspection.Schema> {
+    let version = inspection.Version { game: 2, build: 1, schema: 1, content: 1 }
+    let ticks = inspection.Kind.U32 { min: 0, max: crossing.MAX_JUMP_TICKS }
+    let speed = inspection.Kind.I32 { min: 1, max: crossing.MAX_MOVEMENT }
+    let axis = inspection.Kind.I32 { min: std.i32.MIN, max: std.i32.MAX }
+    let courier = subject(run, PLAYER, "Courier", [
+        inspection.Field { id: 11, component: "Movement", name: "Jump grace", unit: "ticks", kind: ticks, editable: true },
+        inspection.Field { id: 12, component: "Movement", name: "Jump speed", unit: "px/tick", kind: speed, editable: true },
+        inspection.Field { id: 1, component: "Transform", name: "Position X", unit: "px", kind: axis },
+        inspection.Field { id: 2, component: "Transform", name: "Position Y", unit: "px", kind: axis },
+        inspection.Field { id: 3, component: "Controller", name: "Grace left", unit: "ticks", kind: ticks },
+        flag(4, "Controller", "Grounded", false), flag(5, "Controller", "Jumped", false)
+    ])
+    inspection.Schema.new(version, run, [
+        move courier, pier(run, DEPARTURE, "Departure pier"), pier(run, LANDING, "Landing pier")
+    ])
+}
+
+@derive(Copy, Eq)
+pub enum State {
+    Mote(mote.State)
+    Crossing { sample: crossing.Sample, rules: framewake.Movement }
+}
+
+pub struct Session {
+    priv demo: Option<crossing.Document>
+    priv spawn: State
+    priv schema: inspection.Schema
+    priv state: State
+    priv at: inspection.Stamp
+    priv original: Option<(State, inspection.Stamp)> = .None
+}
+
+/// The owner gives each independent session a fresh nonzero run number.
+pub fn Session.new(game: str, run: u64) -> Option<Session> {
+    if game == "mote" {
+        let schema = pond(run)?
+        let at = schema.stamp(0, 0)
+        return .Some(Session { demo: .None, schema: move schema, spawn: .Mote(mote.start()), state: .Mote(mote.start()), at })
+    }
+    if game != "crossing" { return .None }
+    let demo = crossing.Document.demo()?
+    if demo.course.solids.len() < 2 { return .None }
+    let sample = demo.course.initial()?
+    let spawn = State.Crossing { sample, rules: demo.rules }
+    let schema = harbour(run)?
+    let at = schema.stamp(0, 0)
+    .Some(Session { demo: .Some(move demo), schema: move schema, at, spawn, state: spawn })
+}
+
+pub fn Session.schema(s: Session) -> view inspection.Schema { s.schema }
+pub fn Session.stamp(s: Session) -> inspection.Stamp { s.at }
+pub fn Session.state(s: Session) -> State { s.state }
+pub fn Session.trial(s: Session) -> bool { s.original is .Some }
+
+pub fn Session.limit(s: Session) -> u64 {
+    if s.demo is .Some(demo) { demo.inputs.len() } else { mote.DEMO_TICKS }
+}
+
+pub fn Session.ended(s: Session) -> bool {
+    if s.at.boundary >= s.limit() { return true }
+    match s.state {
+        .Mote(p) => p.won()
+        .Crossing { sample, .. } => sample.outcome != .Playing
+    }
+}
+
+// The live step, original seek and read-only comparison consume the same inputs.
+// Inlining avoids materializing a second tagged State on the ordinary step.
+@inline(always)
+priv fn Session.advance(s: Session, state: State, tick: u64) -> Option<State> {
+    if tick >= s.limit() { return .None }
+    match state {
+        .Mote(p) => {
+            let after = p
+            if !after.step(mote.demo(tick)) { return .None }
+            .Some(.Mote(after))
+        }
+        .Crossing { sample, rules } => {
+            let .Some(demo) = s.demo else { return .None }
+            let after = demo.course.advance(sample, rules, demo.inputs[tick])?
+            .Some(.Crossing { sample: after, rules })
+        }
+    }
+}
+
+/// Consume one demonstration input. Observation is entirely opt-in.
+pub fn Session.step(mut s: Session) -> bool {
+    let .Some(next) = s.advance(s.state, s.at.boundary) else { return false }
+    s.state = next
+    s.at.boundary += 1
+    true
+}
+
+/// Seek only the original demonstration. A trial must be discarded explicitly.
+pub fn Session.seek(mut s: Session, boundary: u64) -> bool {
+    if s.trial() || boundary > s.limit() || s.at.revision == std.u64.MAX { return false }
+    let candidate = s.spawn
+    for tick in 0u64..boundary {
+        let .Some(after) = s.advance(candidate, tick) else { return false }
+        candidate = after
+    }
+    s.state = candidate
+    s.at.boundary = boundary
+    s.at.revision += 1
+    true
+}
+
+priv fn Session.solid(s: Session, serial: u64) -> Option<framewake.Solid> {
+    let .Some(demo) = s.demo else { return .None }
+    if serial == DEPARTURE { return .Some(demo.course.solids[0]) }
+    if serial == LANDING { return .Some(demo.course.solids[1]) }
+    .None
+}
+
+priv fn coordinate(p: framewake.Vec2, field: u32) -> Option<inspection.Value> {
+    if field == 1 { return .Some(.I32(p.x)) }
+    if field == 2 { return .Some(.I32(p.y)) }
+    .None
+}
+
+priv fn Session.read(s: Session, state: State, serial: u64, field: u32) -> Option<inspection.Value> {
+    match state {
+        .Mote(p) => {
+            if serial == PLAYER {
+                if field == 3 { return .Some(.Bool(p.won())) }
+                return coordinate(p.position, field)
+            }
+            if serial < FIRST_LAMP { return .None }
+            let index = serial-FIRST_LAMP
+            let at = mote.lamp(index)?
+            if field == 3 { return .Some(.Bool(p.lit & (1u64 << index) != 0)) }
+            coordinate(at, field)
+        }
+        .Crossing { sample, rules } => {
+            if serial == PLAYER {
+                return match field {
+                    11 => .Some(.U32(rules.grace))
+                    12 => .Some(.I32(rules.jump_speed))
+                    3 => .Some(.U32(sample.controller.grace))
+                    4 => .Some(.Bool(sample.controller.motion.grounded))
+                    5 => .Some(.Bool(sample.controller.jumped))
+                    _ => coordinate(sample.position, field)
+                }
+            }
+            let solid = s.solid(serial)?
+            if field == 3 { return .Some(.I32(solid.size.x)) }
+            if field == 4 { return .Some(.I32(solid.size.y)) }
+            coordinate(solid.position, field)
+        }
+    }
+}
+
+pub fn Session.observe(s: Session, mut out: inspection.Snapshot) -> bool {
+    out.capture(s.schema, s.at) { entity, field => s.read(s.state, entity.serial, field) }
+}
+
+// Reconstruct only the matching original boundary on demand. The stored
+// discard point never moves and capture never advances the live session.
+fn Session.original_at(s: Session, mut out: inspection.Snapshot) -> bool {
+    let .Some((saved, origin)) = s.original else { return false }
+    let state = saved
+    for tick in origin.boundary..s.at.boundary {
+        let .Some(next) = s.advance(state, tick) else { return false }
+        state = next
+    }
+    let stamp = inspection.Stamp { boundary: s.at.boundary, ..origin }
+    out.capture(s.schema, stamp) { entity, field => s.read(state, entity.serial, field) }
+}
+
+priv fn write(mut state: State, row: inspection.Row) -> bool {
+    let serial = row.entity.serial
+    match state {
+        .Mote(p) => {
+            let next = p
+            if serial == PLAYER {
+                let .I32(n) = row.value else { return false }
+                if row.field == 1 { next.position.x = n }
+                else if row.field == 2 { next.position.y = n }
+                else { return false }
+            } else {
+                let .Bool(lit) = row.value else { return false }
+                if row.field != 3 || serial < FIRST_LAMP || serial-FIRST_LAMP >= mote.LAMPS { return false }
+                let mask = 1u64 << (serial-FIRST_LAMP)
+                if lit { next.lit |= mask } else { next.lit &= ~mask }
+            }
+            state = .Mote(next)
+        }
+        .Crossing { sample, rules } => {
+            let next = rules
+            if serial != PLAYER { return false }
+            if row.field == 11 && row.value is .U32(n) { next.grace = n }
+            else if row.field == 12 && row.value is .I32(n) { next.jump_speed = n }
+            else { return false }
+            state = .Crossing { sample, rules: next }
+        }
+    }
+    true
+}
+
+priv fn valid(state: State) -> bool {
+    match state {
+        .Mote(p) => p.lit < (1u64 << mote.LAMPS)
+        .Crossing { sample, .. } => sample.outcome == .Playing
+    }
+}
+
+/// Keep the first unedited boundary through all later edits and steps.
+pub fn Session.apply(mut s: Session, at: inspection.Stamp, edits: [inspection.Row]) -> Option<inspection.Rejection> {
+    if s.ended() || s.at.revision >= std.u64.MAX-1 { return .Some(.InvalidState) }
+    let before = (s.state, s.at)
+    let reason = s.schema.apply(mut s.at, mut s.state, at, edits, write, valid)
+    if reason is .None && !s.trial() { s.original = .Some(before) }
+    reason
+}
+
+pub fn Session.discard(mut s: Session) -> bool {
+    let .Some((state, origin)) = s.original else { return false }
+    if s.at.revision == std.u64.MAX { return false }
+    s.state = state
+    s.at.boundary = origin.boundary
+    s.at.revision += 1
+    s.original = .None
+    true
+}
+
+pub fn Session.paint(s: Session, mut pixels: [u32]) -> bool {
+    match s.state {
+        .Mote(p) => motescene.paint(p, mut pixels)
+        .Crossing { sample, .. } => {
+            let .Some(demo) = s.demo else { return false }
+            demo.course.paint(sample, s.at.boundary, mut pixels)
+        }
+    }
+}
+
+/// Frame coordinates used for picking. Off-screen subjects remain queryable.
+@derive(Copy, std.Json)
+struct Bounds { entity: inspection.Entity, x: i32, y: i32, width: i32, height: i32 }
+
+fn Session.bounds(s: Session, entity: inspection.Entity) -> Option<Bounds> {
+    if s.schema.subject(entity) is .None { return .None }
+    match s.state {
+        .Mote(p) => {
+            let player = entity.serial == PLAYER
+            let position = if player { p.position } else { mote.lamp(entity.serial-FIRST_LAMP)? }
+            let h = if player { 9i32 } else { 14i32 }
+            .Some(Bounds { entity, x: position.x-8, y: position.y-h, width: 16, height: h*2 })
+        }
+        .Crossing { sample, .. } => {
+            let .Some(demo) = s.demo else { return .None }
+            let camera = demo.course.camera(sample.position)
+            let solid = if entity.serial == PLAYER {
+                framewake.Solid { position: sample.position, size: demo.course.size }
+            } else { s.solid(entity.serial)? }
+            .Some(Bounds { entity, x: solid.position.x-camera, y: solid.position.y,
+                           width: solid.size.x, height: solid.size.y })
+        }
+    }
+}
