@@ -150,8 +150,14 @@ This command checks and lints a fresh 2D source archive offline. It compares
 the compiler's package map with the tracked package manifests. Then it lists
 the tests and requires every case to run in development, release and guarded
 release with no cached verdicts. A missing package, a skipped test or a
-changed test selection fails the check. The site, reload example, Linux archive
-writer and compatibility fixtures use separate workspaces. Run their checks separately.
+changed test selection fails the check. It also runs the Firefly assist
+tests in all three modes in a separate workspace. That workspace installs
+the example rule in place of the stock movement rule.
+
+Use `python3 -IB release/test_workspace.py --inventory` to check just
+the package list. CI runs this check before the native tests and tests
+the recorder separately. The site, reload example, Linux archive writer
+and compatibility fixtures use separate workspaces. Run their checks separately.
 
 [Provision the archive writer](#build-the-offline-downloads) before going
 offline. Build and verify the downloads from the same commit.

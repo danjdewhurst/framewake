@@ -52,6 +52,7 @@ jobs:
           )
           export PATH="$RUNNER_TEMP/blood:$PATH"
           echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          python3 -IB release/test_workspace.py --inventory
           blood check
           blood lint
           blood test --engine native --skip-tag sdl2
