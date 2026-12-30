@@ -135,3 +135,26 @@ li.arrival { color: var(--ink); font-weight: 600 }
     #branch { font-size: 12px }
     #trial .controls:first-child button { padding-inline: 6px }
 }
+/* In phone landscape, keep movement and jump within reach of the frame. */
+@media (min-width: 560px) and (max-height: 520px) and (orientation: landscape) {
+    .bar, main { width: min(1080px, 98%); max-width: none }
+    .bar { min-height: 48px }
+    h1, h2 { font-size: 16px }
+    .games { padding: 2px }
+    main { grid-template-columns: 1fr; padding-top: 6px; gap: 12px }
+    .stage { display: grid; grid-template-columns: minmax(0, 1fr) 308px; grid-template-rows: auto 1fr }
+    .screen { grid-row: span 2; border-right: 1px solid var(--line); background: #10141e }
+    .screen .caption { padding: 8px 12px; min-height: 40px; background: var(--panel) }
+    canvas { max-width: calc((100svh - 98px) * 16 / 9); margin: 0 auto }
+    .transport, .route { padding: 8px 10px; display: block }
+    .transport .controls { margin-top: 4px }
+    .timeline { gap: 10px }
+    .timeline input { height: 30px }
+    #trial { display: grid; grid-template-columns: 1fr; gap: 8px }
+    .controls { gap: 6px }
+    .stage button { font-size: 12px; padding: 0 8px; min-height: 42px }
+    #play { min-width: 72px }
+    #trial button { flex: 1 0 auto }
+    #pad button { min-height: 48px }
+    #hint { margin-top: 8px; font-size: 12px }
+}

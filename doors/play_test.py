@@ -37,11 +37,26 @@ def play(browser, width, height, touch, captures):
     def pixels():
         return page.locator("canvas").evaluate("c => c.toDataURL()")
 
+    def play_until(boundary):
+        # An animation frame can fall on either side of a clock interval.
+        # Press and capture on the same simulation tick in every viewport.
+        for _ in range(40):
+            if at() >= boundary:
+                break
+            page.clock.run_for(8)
+        assert at() == boundary
+
     def check(name):
         page.evaluate("window.scrollTo(0, 0)")
         assert page.evaluate("""() => document.documentElement.scrollWidth <= innerWidth &&
             Array.from(document.querySelectorAll("button, dl div, p, .timeline, .controls"))
             .every(e => e.scrollWidth <= e.clientWidth + 1)"""), (width, name)
+        if touch and name != "Mote":
+            # Both the playfield and touch pad must fit without scrolling.
+            assert page.evaluate("""() => ["canvas", "#pad"].every(selector => {
+                const {top, bottom, width} = document.querySelector(selector).getBoundingClientRect()
+                return top >= 0 && bottom <= innerHeight && width > 0
+            })"""), (width, height, name)
         if captures:
             page.screenshot(path=captures / f"After-{name}-{width}.png", full_page=True)
 
@@ -156,12 +171,12 @@ def play(browser, width, height, touch, captures):
     assert at() == 57
     expect(page.locator("#level")).to_have_text("West Causeway")
     left()
-    page.clock.run_for(240)
-    assert 70 <= at() <= 71
+    play_until(70)
     jump()
-    page.clock.run_for(150)
+    play_until(80)
     release()
     expect(page.locator("#score")).to_have_text("2")
+    expect(page.locator("#events")).to_contain_text("71Jump 2")
     choose("Pause")
     check("Crossing")
     left()
@@ -232,6 +247,7 @@ if __name__ == "__main__":
         dest.mkdir()
     with sync_playwright() as driver:
         chrome = driver.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
-        for view in [(1366, 850, False), (390, 844, True), (320, 660, True), (812, 375, True)]:
+        for view in [(1366, 850, False), (390, 844, True), (320, 660, True),
+                     (812, 375, True), (667, 320, True), (568, 320, True)]:
             play(chrome, *view, dest)
         chrome.close()
