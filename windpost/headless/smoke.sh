@@ -36,6 +36,7 @@ for flag in --help -h; do
     grep -Fq 'post compare ORIGINAL TRIAL' "$tmp/help"
     grep -Fq 'post jump MAP TICK [INPUTS]' "$tmp/help"
     grep -Fq 'post jump ROUTE TICK' "$tmp/help"
+    grep -Fq 'post reduce-jump ROUTE TICK [BUDGET]' "$tmp/help"
 done
 reject --help demo
 a=$tmp/original
@@ -79,6 +80,30 @@ cmp "$a" "$tmp/restored"
 success paint "$a" 3 10 0 9 10 1 3 10 1 >"$tmp/batch"
 success paint "$b" 3 10 1 >"$tmp/single"
 cmp "$tmp/batch" "$tmp/single"
+
+# Reduce a walk-off through expiry. The fix lands but the rest of this
+# simplified flight still needs testing against the full recording.
+{ printf '12333333'; cat "$keys"; } >"$tmp/noisy"
+success route "$a" "$tmp/noisy" >"$tmp/late"
+success reduce-jump "$tmp/late" 59 >"$tmp/reduced"
+matches "$tmp/late" reduce-jump "$tmp/late" 59 1
+matches "$tmp/reduced" reduce-jump "$tmp/late" 59 4096
+success jump "$tmp/late" 59 >"$report"
+grep -Fq '"result":"expired","resolved_tick":63' "$report"
+matches "$report" jump "$tmp/reduced" 59
+success keys "$tmp/reduced" >"$tmp/clean"
+[ "$(cut -c1-64 "$tmp/clean" | tr -d '0\n' | wc -c)" -eq 48 ]
+cut -c65- "$tmp/noisy" >"$tmp/future"
+cut -c65- "$tmp/clean" | cmp - "$tmp/future"
+success tune "$tmp/reduced" grace 5 >"$tmp/assisted"
+success jump "$tmp/assisted" 59 >"$report"
+grep -Fq '"landing":"landed","landing_boundary":77' "$report"
+success inspect "$tmp/assisted" 166 >"$report"
+grep -Fq 'Boundary 166: Status.Fell' "$report"
+reject reduce-jump "$tmp/assisted" 59
+reject reduce-jump "$tmp/late" 58
+reject reduce-jump "$tmp/late" 59 0
+reject reduce-jump "$tmp/late" 59 4097
 
 original=$tmp/original-route
 trial=$tmp/trial-route

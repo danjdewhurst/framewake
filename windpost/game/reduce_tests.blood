@@ -1,0 +1,74 @@
+namespace windpost
+
+test "reduce the expired press through tick 63 and prove each remaining input necessary" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let .Some(tape) = decode(b"12333333") else { assert false; return }
+    for keys in demo() { tape.push(keys) }
+    let .Some(run) = Run.replay(move map, tape) else { assert false; return }
+    let poses = run.poses.clone()
+    let before = route_bytes(run, tape)
+    assert before is .Some && run.end() == 68
+    let target = framewake.JumpAttempt {
+        tick: 59, played_ticks: 64, support: .Unsupported
+        walked_off_tick: .Some(54), first_unsupported_tick: .Some(58)
+        resolution: .Expired { tick: 63 }
+    }
+
+    let part = run.reduce_jump(59, 16)?
+    assert !part.complete && part.attempts == 16 && part.remaining < part.initial
+    let .Some(partial) = Run.replay(run.map().fork(), part.inputs) else { assert false; return }
+    let .Some(miss) = partial.jump_attempt(59) else { assert false; return }
+    assert miss == target
+
+    let done = run.reduce_jump(59, 512)?
+    assert done.complete && done.inputs.len() == 64 && done.initial == 64
+    assert done.remaining < done.initial && done.attempts <= 512
+    let again = run.reduce_jump(59, 512)?
+    assert again.complete && again.inputs == done.inputs && again.attempts == done.attempts
+    let .Some(reduced) = Run.replay(run.map().fork(), done.inputs) else { assert false; return }
+    let .Some(result) = reduced.jump_attempt(59) else { assert false; return }
+    assert result == target
+    let active = 0u64
+    for i in 0u64..done.inputs.len() {
+        if done.inputs[i] == (framewake.Buttons {}) { continue }
+        assert done.inputs[i] == tape[i]
+        active += 1
+        let trial = done.inputs.clone()
+        trial[i] = framewake.Buttons {}
+        let .Some(probe) = Run.replay(run.map().fork(), trial) else { assert false; return }
+        if probe.jump_attempt(59) is .Some(attempt) { assert attempt != target }
+    }
+    assert active == done.remaining
+    assert run.poses == poses && run.played() == tape.view_of()[..68]
+    assert route_bytes(run, tape) == before
+}
+
+test "reduction replays custom rules and distinguishes replay errors from a different outcome" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let rules = framewake.Movement { buffer: 2, ..default_rules() }
+    let tape = demo()
+    let .Some(run) = Run.replay_with(move map, tape, rules) else { assert false; return }
+    let part = run.reduce_jump(51, 1)?
+    assert part.inputs.len() == 54 && part.attempts == 1 && !part.complete
+    assert (try run.reduce_jump(51, 0)) is .Err(.NoBudget)
+    assert (try run.reduce_jump(50, 1)) is .Err(.NotReproduced)
+    assert (try run.reduce_jump(131, 1)) is .Err(.NotReproduced)
+    run.rules.speed = 0
+    assert (try run.reduce_jump(51, 1)) is .Err(.ReplayFailed)
+}
+
+test "a pending, replaced or accepted press and an airborne second press cannot qualify" {
+    let .Some(map) = generate(42) else { assert false; return }
+    let tape = demo()
+    let .Some(run) = Run.replay(map.fork(), tape.view_of()[..52]) else { assert false; return }
+    assert (try run.reduce_jump(51, 1)) is .Err(.NotReproduced)
+    assert run.step(framewake.Buttons { jump: true })
+    assert (try run.reduce_jump(51, 1)) is .Err(.NotReproduced)
+
+    let .Some(double) = decode(b"4040000") else { assert false; return }
+    let .Some(air) = Run.replay(move map, double) else { assert false; return }
+    assert (try air.reduce_jump(0, 1)) is .Err(.NotReproduced)
+    let .Some(second) = air.jump_attempt(2) else { assert false; return }
+    assert second.walked_off_tick is .None && second.resolution == framewake.JumpResolution.Expired { tick: 6 }
+    assert (try air.reduce_jump(2, 1)) is .Err(.NotReproduced)
+}

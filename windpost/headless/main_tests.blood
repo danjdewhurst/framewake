@@ -281,3 +281,30 @@ test "WPAP edits affect only the selected replay media and leave the source pack
         assert load_assets("/bank")?.encode() == original
     }
 }
+
+test "reducing a jump preserves the header, custom rules, map and complete future" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/map", command(["generate", "42"])?)?
+        let keys = std.bytes.of_str("12333333")
+        keys.append_copy(command(["demo"])?)
+        std.sys.Fs.write("/keys", keys)?
+        std.sys.Fs.write("/original", command(["route", "/map", "/keys"])?)?
+        let source = command(["tune", "/original", "buffer", "2"])?
+        std.sys.Fs.write("/route", source)?
+        assert command(["reduce-jump", "/route", "59", "1"])? == source
+        let out = command(["reduce-jump", "/route", "59"])?
+        let start = source.len() - 591
+        assert out[..start] == source[..start] && out != source
+        // With two buffered ticks the press expires at 61.
+        assert out[start+62..] == source[start+62..]
+        std.sys.Fs.write("/reduced", out)?
+        assert command(["jump", "/route", "59"])? == command(["jump", "/reduced", "59"])?
+        assert read("/route", windpost.ROUTE_LIMIT)? == source
+        assert (try command(["reduce-jump", "/route", "58"])) is .Err(_)
+        assert (try command(["reduce-jump", "/route", "131"])) is .Err(_)
+        assert (try command(["reduce-jump", "/map", "59"])) is .Err(_)
+        assert (try command(["reduce-jump", "/route", "-1"])) is .Err(_)
+        assert (try command(["reduce-jump", "/route", "59", "0"])) is .Err(_)
+        assert (try command(["reduce-jump", "/route", "59", "4097"])) is .Err(_)
+    }
+}

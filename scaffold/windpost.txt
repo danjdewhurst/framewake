@@ -14,6 +14,8 @@ windpost/game/explain_tests.blood windpost/game/explain_tests.blood
 windpost/game/islands.blood windpost/game/islands.blood
 windpost/game/islands_tests.blood windpost/game/islands_tests.blood
 windpost/game/package.blood windpost/game/package.blood
+windpost/game/reduce.blood windpost/game/reduce.blood
+windpost/game/reduce_tests.blood windpost/game/reduce_tests.blood
 windpost/game/route.blood windpost/game/route.blood
 windpost/game/route_tests.blood windpost/game/route_tests.blood
 windpost/game/run.blood windpost/game/run.blood

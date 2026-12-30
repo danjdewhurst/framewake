@@ -107,6 +107,11 @@ complete route. The Linux player accepts `--route FILE` and writes the
 active route with `--save-route`. A `.fwpr` file contains one run. Keep
 the original to undo a change.
 
+To find which controls reproduce an expired press after a walk-off, use
+[`post reduce-jump`](route.md#isolate-a-missed-jump). It writes a new route
+and keeps every input after the press expires. Retest the full route
+after fixing the jump.
+
 ## Change the controls
 
 Keep the map unchanged. Move the first jump from tick 51 to tick 49 on a

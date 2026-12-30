@@ -1,0 +1,19 @@
+namespace windpost
+
+/// Clear whole inputs through the selected press's expiry. The caller keeps
+/// the original suffix, including any inputs past the end of this run.
+pub fn Run.reduce_jump(r: Run, tick: u64, budget: u64) -> framewake.InputReduction<framewake.Buttons>
+    fails { framewake.ReductionError } {
+    let .Some(target) = r.jump_attempt(tick) else { fail .NotReproduced }
+    let .Expired { tick: expiry } = target.resolution else { fail .NotReproduced }
+    if target.support != .Unsupported || target.walked_off_tick is .None ||
+       target.first_unsupported_tick is .None { fail .NotReproduced }
+
+    // Compare the entire attempt at the same observation boundary.
+    target.played_ticks = expiry + 1
+    framewake.reduce_inputs(r.played()[..target.played_ticks], framewake.Buttons {}, budget, { inputs =>
+        let trial = Run.replay_with(r.map().fork(), inputs, r.rules())?
+        let .Some(attempt) = trial.jump_attempt(tick) else { return .Some(false) }
+        .Some(attempt == target)
+    })?
+}
