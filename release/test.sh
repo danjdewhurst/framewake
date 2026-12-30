@@ -36,14 +36,39 @@ if python3 release/check_guides.py "$scratch/guides" >"$scratch/log" 2>&1; then
 fi
 grep -Fx 'tiles.md links outside the offline files: ../outside.md' "$scratch/log"
 
-# No absolute fallback paths. The first file named blood is not executable.
+# Keep the caller's locked package cache, but give the builder only local
+# relative PATH entries. The first file named blood is not executable.
+search="$scratch/shadow:$scratch/missing/../bin:$scratch/current/../bin"
+mkdir "$scratch/tools"
+for name in bash sh env cat cp dirname git mkdir mktemp mv realpath rm sed sha256sum tar timeout uname \
+            clang ld ld.lld strip readelf wasm-ld; do
+    tool=$(type -P "$name")
+    [[ $tool == /* ]] || tool="$PWD/$tool"
+    ln -s "$tool" "$scratch/tools/$name"
+done
+build_path="$search:$scratch/tools"
+if PATH="$build_path" bash release/build.sh "${profile[@]}" "$scratch/unused" 2>"$scratch/log"; then
+    echo "accepted a missing Node runtime" >&2
+    exit 1
+fi
+grep -F 'missing tool: node' "$scratch/log"
+[[ ! -e $scratch/unused && ! -L $scratch/unused ]]
+
+# A version manager's shim can need other tools. Link the selected runtime.
+runtime=$(node -p 'process.execPath')
+ln -s "$runtime" "$scratch/tools/node"
 (
-    relative=$(python3 -c 'import os; print(os.pathsep.join(os.path.relpath(p or ".") for p in os.get_exec_path()))')
-    export PATH="$scratch/shadow:$scratch/missing/../bin:$scratch/current/../bin:$relative"
+    export PATH="$build_path"
+    if command -v python || command -v python3; then
+        echo "unexpected Python on the build PATH" >&2
+        exit 1
+    fi
     node studio/bundle.mjs
-    python3 release/build.py "${profile[@]}" "$scratch/first"
-    BLOOD_CPU=generic release/verify.sh "${profile[@]}" "$scratch/first"
+    bash release/build.sh "${profile[@]}" "$scratch/first"
 )
+# The independent verifier still needs Python and the same compiler lookup.
+relative=$(python3 -c 'import os; print(os.pathsep.join(os.path.relpath(p or ".") for p in os.get_exec_path()))')
+PATH="$search:$relative" BLOOD_CPU=generic release/verify.sh "${profile[@]}" "$scratch/first"
 (umask 077; TMPDIR="$scratch" python3 release/build.py "${profile[@]}" "$scratch/second")
 diff -r "$scratch/first" "$scratch/second"
 

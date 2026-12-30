@@ -1,0 +1,47 @@
+namespace releasepack
+
+// Use one list to select the builds and to mark the executables in the archive.
+priv fn programs(two_d: bool) -> Vec<(str, str)> {
+    let entries: Vec<(str, str)> = [
+        ("framewake", "scaffoldbuild.main"),
+        ("firefly", "headless.main"),
+        ("firefly-player", "play.main"),
+        ("post", "post.main"),
+        ("windpost-player", "postplay.main"),
+        ("motion", "flight.terrain.main"),
+        ("wake", "wake.main"),
+        ("logbook", "logbook.main"),
+        ("crossing-player", "player.main"),
+        ("tidewatch-player", "tidewatch_player.main"),
+    ]
+    if !two_d { entries.push(("skyhook", "skyhookcli.main")) }
+    move entries
+}
+
+priv fn is_2d(profile: str) -> bool fails { Problem } {
+    if profile == "2d" { return true }
+    if profile == "full" { return false }
+    fail Problem { message: "Expected 2d or full." }
+}
+
+// Called from target/ with the generic CPU and Linux linker wrapper.
+// The browser builds and the generated Mote project use the host defaults.
+priv fn linux_programs(two_d: bool) needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
+    std.sys.Fs.create_dir_mode(LINUX, 0o755)?
+    for (name, entry) in programs(two_d) {
+        if name == "framewake" {
+            let args: Vec<str> = ["run", entry.clone(), "--release", "--"]
+            if two_d { args.push("--2d") }
+            args.push("target/$name")
+            run_build("..", "blood", args)?
+        } else if name == "skyhook" {
+            // Compile the standalone project a developer receives.
+            let _ = capture(".", "./$LINUX/framewake", ["new", "lift", "--template", "skyhook"])?
+            run_build("lift", "blood", ["build", entry.clone(), "--release", "-o", "../$name"])?
+        } else {
+            run_build("..", "blood", ["build", entry.clone(), "--release", "-o", "target/$name"])?
+        }
+        strip_linux(name)?
+        std.sys.Fs.rename(name, "$LINUX/$name")?
+    }
+}

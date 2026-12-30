@@ -18,14 +18,7 @@ priv fn lantern() needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys
     let _ = tool("./$LINUX/framewake", ["new", "lantern/pond", "--template", "minimal"])?
     edit_lantern("lantern/pond/game/game.blood")?
 
-    let build = std.sys.command("blood")
-    build.cwd = "lantern/pond"
-    build.args = ["build", "demo.main", "--release", "-o", "../demo"]
-    build.stderr = .Inherit
-    if std.sys.Process.run_status(build)?.status != (.Code { code: 0 }) {
-        fail Problem { message: "Could not build the far lantern demo." }
-    }
-
+    run_build("lantern/pond", "blood", ["build", "demo.main", "--release", "-o", "../demo"])?
     let data = capture("lantern/pond", "../demo", ["--record"])?
     if data.is_empty() { fail Problem { message: "Missing Far Lantern recording." } }
     write_new(std.path.OsPath.from_str("far-lantern.mote"), data)?

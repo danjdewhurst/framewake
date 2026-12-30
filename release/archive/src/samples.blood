@@ -54,14 +54,3 @@ priv fn linux_samples() needs { std.sys.Process, std.sys.Fs } fails { Problem, s
     save(LINUX, "gull-haven.png", "logbook", ["frame", "gull-haven.json", "2", "default.twap"])?
     save(LINUX, "paddle.wav", "framewake", ["assets", "tidewatch", "effect", "default.twap", "0"])?
 }
-
-priv fn samples(args: [std.bytes.Bytes]) needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError } {
-    if args.len() != 3 { fail Problem { message: "Expected revision, notices and profile." } }
-    let .Ok(commit) = try args[0].to_str() else { fail Problem { message: "Expected a revision." } }
-    let profile = args[2].to_str() ?? ""
-    if profile != "2d" && profile != "full" { fail Problem { message: "Expected 2d or full." } }
-    linux_samples()?
-    guides(commit, profile == "2d")?
-    copy_notices(LINUX, std.path.OsPath.from_bytes(args[1]))?
-    lantern()?
-}

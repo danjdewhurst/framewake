@@ -3,11 +3,7 @@ namespace releasepack
 const GANTRY: str = "gantry-cli-experimental-linux-x86_64"
 
 priv fn check_binary(path: str) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
-    let _ = tool("strip", [path.clone()])?
-    let versions = tool("readelf", ["--version-info", path.clone()])?
-    if !compatible_glibc(versions) {
-        fail Problem { message: "Expected glibc 2.34 or earlier for $path." }
-    }
+    strip_linux(path)?
     let header = tool("readelf", ["-hW", path.clone()])?
     let dynamic = tool("readelf", ["-dW", path.clone()])?
     if !gantry_elf(header, dynamic) {

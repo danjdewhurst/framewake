@@ -1,0 +1,19 @@
+namespace releasepack
+
+test "only the full Linux profile builds and marks Skyhook executable" {
+    assert is_2d("2d")?
+    assert !is_2d("full")?
+    assert (try is_2d("2D")) is .Err(_)
+    let full = programs(false)
+    let stable = programs(true)
+    assert full.len() == 11 && stable.len() == 10
+    assert full[0] == ("framewake", "scaffoldbuild.main")
+    assert full[10] == ("skyhook", "skyhookcli.main")
+    let names = Set.new<str>()
+    for i in 0..stable.len() {
+        let (name, entry) = stable[i]
+        assert stable[i] == full[i]
+        assert !names.contains(name) && name != "skyhook" && !entry.is_empty()
+        names.insert(name.clone())
+    }
+}

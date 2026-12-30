@@ -15,7 +15,7 @@ package=framewake-linux-x86_64
 
 # A second invocation must refuse even an empty existing directory.
 mkdir "$tmp/existing"
-if python3 release/build.py "${profile[@]}" "$tmp/existing" 2>"$tmp/error"; then exit 1; fi
+if bash release/build.sh "${profile[@]}" "$tmp/existing" 2>"$tmp/error"; then exit 1; fi
 grep -q 'destination already exists' "$tmp/error"
 test -z "$(ls -A "$tmp/existing")"
 

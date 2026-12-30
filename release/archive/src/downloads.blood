@@ -1,0 +1,42 @@
+namespace releasepack
+
+priv fn page(entry: str, wasm: str, builder: str)
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    run_build("..", "blood", ["build", entry.clone(), "--target", "wasm32-unknown-unknown",
+        "--emit", "cdylib", "--release", "-o", "target/$wasm.wasm"])?
+    let args: Vec<str> = ["$builder/build.mjs"]
+    if wasm == "motion" { args.push("target/$LINUX/fall.fwmr") }
+    run_build("..", "node", args)?
+}
+
+// Run in target/ after the native programs have been stripped. The output
+// directory is first touched by publish(), once every file is ready.
+priv fn downloads(args: [std.bytes.Bytes])
+    needs { std.sys.Process, std.sys.Fs } fails { Problem, std.sys.IoError, tar.Error } {
+    if args.len() != 5 { fail Problem { message: "Expected revision, epoch, notices, profile and destination." } }
+    let fields = words(args[0..2])?
+    let commit = fields[0]
+    let notices = std.path.OsPath.from_bytes(args[2])
+    let two_d = is_2d(args[3].to_str() ?? "")?
+    let dest = std.path.OsPath.from_bytes(args[4])
+
+    linux_samples()?
+    guides(commit, two_d)?
+    copy_notices(LINUX, notices)?
+    lantern()?
+
+    page("studio", "studio", "studio")?
+    page("tidewatch_web", "tidewatch", "tidewatch-web")?
+    page("firefly_web", "firefly", "starter/web")?
+    page("postweb", "windpost", "windpost/web")?
+    page("moteweb", "mote", "minimal/web")?
+    page("ledgeweb", "ledges", "ledges/web")?
+    page("motionweb", "motion", "motion/web")?
+
+    let archive: Vec<str> = [LINUX, fields[1].clone()]
+    for (name, _) in programs(two_d) { archive.push(name.clone()) }
+    let bundle = "$LINUX.tar.gz"
+    write_new(std.path.OsPath.from_str(bundle), pack(archive)?)?
+    publish(dest, ["framewake.html", "crossing.html", "tidewatch.html", "firefly.html", "windpost.html",
+                   "mote.html", "ledges.html", "motion.html", bundle.clone(), "firefly-assist.json", "far-lantern.mote"])?
+}
