@@ -836,6 +836,7 @@ static int benchmark(void) {
     glGetQueryiv(TIME_ELAPSED,QUERY_COUNTER_BITS,&bits);
     if (bits>=32) glGenQueries(1,&query);
     Timing rows[SAMPLES];
+    unsigned long long scene_vertices=0;
     for (int i=0;i<TICKS;i++) {
         int b=demo[24+i];
         held[W]=b&1;
@@ -859,12 +860,14 @@ static int benchmark(void) {
         double c=cpu_ms();
         if (query) glGetQueryObjectui64v(query,QUERY_RESULT,&ns);
         if (i>=WARM) {
+            scene_vertices+=vertices;
             rows[i-WARM]=(Timing){t-a,p-t,c-a,(stop-start)*ms,ns/1e6};
         }
     }
     if (query) glDeleteQueries(1,&query);
     CHECK(!memcmp(expected,v,sizeof expected) && v[0]==TICKS && !glGetError());
     printf("%dx%d, grace 4, %d warm + %d live ticks, cell mask %d\n",width,height,WARM,SAMPLES,v[1]);
+    printf("Scene stream: %llu vertices, %llu bytes after warmup\n",scene_vertices,scene_vertices*40);
     if (!query) puts("GL_TIME_ELAPSED unavailable");
     timings(rows,query!=0);
     return 1;

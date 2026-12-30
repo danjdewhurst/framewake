@@ -3,7 +3,7 @@
 (() => {
     const wall = performance.now.bind(performance)
     const present = requestAnimationFrame.bind(window)
-    let now = 0, callback = null, prep, tick, draws
+    let now = 0, callback = null, prep, tick, draws, vertices
     performance.now = () => now
     window.requestAnimationFrame = fn => {
         if (callback) throw Error("Unexpected second frame loop")
@@ -24,6 +24,7 @@
                 if (name === "art_frame") {
                     draws++
                     prep += wall()-start
+                    vertices = value
                 } else tick += wall()-start
                 return value
             }
@@ -45,7 +46,7 @@
         key("BracketRight")
         key("KeyK")
         key("KeyR")
-        let previous = 0
+        let previous = 0, sceneVertices = 0
         for (let i=0;i<controls.length;i++) {
             const mask = controls[i]
             now = (i+.25)*1000/60
@@ -69,10 +70,13 @@
             if (draws!==1 || gl.getError() || !pixel[3] || Number(label.textContent)!==i+1) {
                 throw Error("Unexpected frame at "+(i+1))
             }
-            if (i>=60) rows.push([i+1, tick, prep, submitted-start, end-start])
+            if (i>=60) {
+                sceneVertices += vertices
+                rows.push([i+1, tick, prep, submitted-start, end-start])
+            }
         }
         if (document.getElementById("headline").textContent!=="Delivery complete" ||
             document.getElementById("total").textContent!=="5 / 5") throw Error("Did not finish")
-        return {renderer, timer, rows, width:canvas.width, height:canvas.height}
+        return {renderer, timer, rows, sceneVertices, width:canvas.width, height:canvas.height}
     }
 })()

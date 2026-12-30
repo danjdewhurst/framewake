@@ -178,7 +178,9 @@ priv fn build_frame(state: [i32], tiles: [i32], camera: [f32], origin: [i32], fo
         bounds(mut p,mut out,lo,hi,0xff54cd)
         vectors(mut p,mut out,state,lo.add(hi).mul(0.5))
     }
-    district(mut p,mut out,eye)
+    let clip = [0.0f32;16]
+    for i in 0u64..16 { clip[i] = out[i] }
+    draw_district(mut p,mut out,eye,clip)
     p.mat = 1
     p.quad(mut out,v(-1.0,-1.0,0.0),v(1.0,-1.0,0.0),v(1.0,1.0,0.0),v(-1.0,1.0,0.0),zero,zero)
     // Additive billboards need the final opaque depth buffer, including sky.

@@ -120,6 +120,14 @@ material. Sky corners use clip space. The normal slot carries the
 eye-relative XZ centre and heading for decks and the eye-relative XYZ
 centre for glow quads.
 
+Before building the district, Blood checks each tower, cable span and
+crane against the six clip planes in the packed camera matrix. A prop
+stays in the batch if it touches a plane. Keep the bounds in
+[district.blood](district.blood) large enough for all details, including
+wires and masts. The [projection test](projection_tests.blood) checks
+the original triangle order and verifies each omission against the
+unculled vertices. This pass leaves gameplay and inspection geometry alone.
+
 The mesh builder omits far faces of closed, opaque boxes. It keeps the
 whole box when the near plane might expose its interior. The vertex
 count can change as the camera moves. Use the returned count on each
