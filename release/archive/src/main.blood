@@ -65,21 +65,24 @@ priv fn pack(args: Vec<str>) -> Vec<u8>
     move packed
 }
 
+priv fn words(args: [std.bytes.Bytes]) -> Vec<str> fails { Problem } {
+    let fields: Vec<str> = []
+    for raw in args {
+        let .Ok(field) = try raw.to_str() else { fail Problem { message: "Expected UTF-8 arguments." } }
+        fields.push(move field)
+    }
+    move fields
+}
+
 pub fn main() -> u8 fails { std.sys.IoError, tar.Error } {
     provide { std.sys.Host } {
-        let args: Vec<str> = []
-        for raw in std.os.args_bytes() {
-            let .Ok(arg) = try raw.to_str() else {
-                std.sys.Stdio.eprintln("Expected UTF-8 arguments.")
-                return 1
-            }
-            args.push(move arg)
-        }
+        let raw = std.os.args_bytes()
         try {
-            if args.len() >= 2 && args[0] == "--publish" {
-                publish(args[1], args[2..])?
+            if raw.len() >= 2 && (raw[0].to_str() ?? "") == "--publish" {
+                // Only the download names appear in the UTF-8 manifest.
+                publish(std.path.OsPath.from_bytes(raw[1]), words(raw[2..])?)?
             } else {
-                std.sys.Stdio.write_out(pack(args)?)?
+                std.sys.Stdio.write_out(pack(words(raw)?)?)?
             }
         } catch {
             Problem { message } => {

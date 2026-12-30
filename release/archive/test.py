@@ -3,6 +3,7 @@
 import gzip
 import hashlib
 import io
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -105,12 +106,13 @@ def check_publish(root):
             or list((root / "occupied").iterdir())):
         raise SystemExit("Touched an existing destination")
 
-    out = root / "new downloads"
-    run(out, *files)
-    run(out, "z.html", reject=True)
     manifest = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in files.items())
-    if {p.name: p.read_bytes() for p in out.iterdir()} != {**files, "SHA256SUMS": manifest.encode()}:
-        raise SystemExit("Files, names or manifest order changed")
+    for dest in ("new downloads", b"raw-\xff", "raw-\ufffd"):
+        out = root / os.fsdecode(dest)
+        run(dest, *files)
+        run(dest, "z.html", reject=True)
+        if {p.name: p.read_bytes() for p in out.iterdir()} != {**files, "SHA256SUMS": manifest.encode()}:
+            raise SystemExit("Files, names or manifest order changed")
 
 
 with tempfile.TemporaryDirectory() as tmp:
