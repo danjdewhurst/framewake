@@ -72,6 +72,9 @@ failures and the exact build revision with the test results.
 
 ### Physical devices
 
+The [M4 Pro Chrome baseline](qualification/2026-12-30-m4-pro.md) records
+six 1080p deliveries and the limits of that short browser test.
+
 Install the [Linux build prerequisites](gantry/README.md#build-and-run).
 Choose a new output directory. Build the probes from the repository root.
 
