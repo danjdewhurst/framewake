@@ -4,9 +4,11 @@ set -euo pipefail
 profile=()
 if [[ ${1-} == --2d ]]; then profile=(--2d); shift; fi
 [[ $# == 1 ]] || { echo "usage: $0 [--2d] DIRECTORY" >&2; exit 1; }
-out=$(realpath -e -- "$1")
+# A trailing newline is part of the directory name. Match the caller's
+# download even when another directory differs by that one byte.
+IFS= read -r -d '' out < <(realpath -ez -- "$1")
 PATH=$(python3 -c 'import os; print(os.pathsep.join(os.path.join(os.getcwd(), p) for p in os.get_exec_path()))')
-TMPDIR=$(realpath -e -- "${TMPDIR:-/tmp}")
+IFS= read -r -d '' TMPDIR < <(realpath -ez -- "${TMPDIR:-/tmp}")
 export TMPDIR GIT_NO_REPLACE_OBJECTS=1 GIT_NO_LAZY_FETCH=1
 cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)

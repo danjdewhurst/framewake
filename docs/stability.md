@@ -89,6 +89,10 @@ other threads and driver work separately when measured.
 
 ## Evidence so far
 
+Use the [candidate check](../release/README.md#check-one-release-candidate)
+to repeat the package, 2D compatibility, migration and replay checks on
+one build. Keep its log with the source revision and archive digests.
+
 - [0.38 downloads](https://github.com/danjdewhurst/framewake/releases/tag/v0.38.0)
   provide a published baseline. The Linux archive has SHA-256
   `4726b2022571fc17691143aaff73d3183f59a0f21bb353333cc39d113e57258e`.
