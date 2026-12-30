@@ -118,3 +118,5 @@ jobs:
             sudo apt-get install -y --no-install-recommends lld
           fi
           bash experiments/gantry/build.sh --regression
+      - name: Compare Studio recordings across two native builds
+        run: bash experiments/studio3d/build.sh --check-evidence
