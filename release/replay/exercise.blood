@@ -98,7 +98,7 @@ priv fn scheduled(win: bool, ticks: u64, hz: u64, limit: u64, mut out: Vec<u8>) 
             assert plain.step(input)
             assert plain.current().same(s.current())
             // Both buttons and neither button produce the same motion.
-            assert plain.input(tick) == .Some(input)
+            assert plain.input(tick) == .Some(input) && s.input(tick) == .Some(input)
             transition(trace, s.current(), stream, a, b, mut out)
         }
         served += count
@@ -119,12 +119,12 @@ priv fn scheduled(win: bool, ticks: u64, hz: u64, limit: u64, mut out: Vec<u8>) 
     stream = framewake.Random.new(saved)
     for tick in framewake.REPLAY_INTERVAL..seek {
         let (input, _, _) = sample(tick, win, mut stream)
-        assert s.input(tick) == .Some(input)
+        assert plain.input(tick) == .Some(input) && s.input(tick) == .Some(input)
     }
     boundary(s.current(), stream, mut out)
     for tick in seek..ticks {
         let (input, a, b) = sample(tick, win, mut stream)
-        assert s.input(tick) == .Some(input)
+        assert plain.input(tick) == .Some(input) && s.input(tick) == .Some(input)
         assert s.step_traced(input, mut trace) == .Ready
         assert plain.replay_one()
         assert plain.current().same(s.current())
