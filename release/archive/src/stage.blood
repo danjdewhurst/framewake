@@ -47,3 +47,24 @@ priv fn copy_notices(directory: str, notices: std.path.OsPath) needs { std.sys.F
         write_new(std.path.OsPath.from_str("$directory/blood/$name"), data)?
     }
 }
+
+priv fn strip_linux(path: str) needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let _ = tool("strip", [path.clone()])?
+    let versions = tool("readelf", ["--version-info", path.clone()])?
+    if !compatible_glibc(versions) {
+        fail Problem { message: "Expected glibc 2.34 or earlier for $path." }
+    }
+}
+
+// Inherit the build logs. Only the programs that generate data go through
+// the bounded binary capture path.
+priv fn run_build(directory: str, program: str, args: Vec<str>) needs { std.sys.Process }
+    fails { Problem, std.sys.IoError } {
+    let cmd = std.sys.command(program)
+    cmd.cwd = directory.clone()
+    cmd.args = args.clone()
+    cmd.stdout = .Inherit
+    cmd.stderr = .Inherit
+    let result = std.sys.Process.run_status(cmd)?
+    if result.status != (.Code { code: 0 }) { fail Problem { message: "Failed to run $program in $directory." } }
+}

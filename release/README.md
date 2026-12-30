@@ -3,9 +3,9 @@
 Use a clean local checkout on Linux x86-64. Run from the repository root.
 Install the following tools in advance.
 
-- Python 3.10 or newer, Bash, Git, tar, GNU binutils (`strip` and `readelf`)
+- Bash, Git, tar, GNU coreutils and GNU binutils (`strip` and `readelf`)
 - Blood 0.0.25 with its standard library and notices beside the compiler
-- Clang, LLVM LLD including `wasm-ld`, and Node.js on PATH
+- Clang, LLVM LLD including `wasm-ld`, and Node.js on PATH (tested with Node.js 24)
 
 Before going offline, provision the locked official Blood `tar` package
 for the [Linux archive writer](archive/package.lock). Run this once per
@@ -24,9 +24,15 @@ existing file. The final download directory only needs ordinary file creation.
 ```sh
 export BLOOD_THREADS=2
 mkdir -p target
-python3 release/build.py target/downloads
+bash release/build.sh target/downloads
 (cd target/downloads && sha256sum -c SHA256SUMS)
 ```
+
+Both profiles build without Python. Bash checks the tools and prepares
+the source tree. The [Blood packer](archive/src/downloads.blood) builds
+and packages the games. `python3 release/build.py` still accepts the same
+arguments and starts the Bash command. The independent verifier and test
+scripts need Python 3.10 or newer.
 
 The builder prints the commit and unpacks a local Git archive in temporary
 storage. It sets `BLOOD_OFFLINE=1` and uses `BLOOD_CPU=generic` for Linux only.
@@ -96,7 +102,7 @@ After provisioning, run these checks offline.
 The [writer](archive/src/main.blood) reads a private staging directory,
 sorts each directory and writes a USTAR archive with the commit timestamp
 and fixed file modes. It keeps the archive in memory. Blood compresses
-it with gzip. The executable needs no Python or external tools.
+it with gzip. The archive and checksum operations run with an empty search path.
 The independent test runs it with an empty search path and checks the
 uncompressed bytes against Python’s release format. Compression can change
 the download digest. Verify the published `SHA256SUMS` for each release.
@@ -118,7 +124,7 @@ font and notices. Node.js 24 runs its optional replay and control checks.
 
 | Workflow | Python use |
 | --- | --- |
-| Stable 2D and full download sets | `release/build.py` prepares the source tree and runs the builds. Blood generates the examples, guides and Firefly comparison. It writes the Linux archive, download set and checksums. |
+| Stable 2D and full download sets | `bash release/build.sh` builds both profiles without Python. The compatibility launcher, verification and comparison tests still use Python. |
 | Project generation | `scaffoldbuild.main` builds the generator in Blood. `scaffold/build.py` is a compatibility launcher. Some templates include Python tests. Firefly uses Python to compare two builds of its rules. |
 | Experimental viewers | [Deck](../experiments/deckview/README.md), [Jump](../experiments/jumpview/README.md) and [Skyhook](../experiments/skyview/README.md) share the Blood Rush packer in [viewerpack](../experiments/viewerpack/main.blood). Building them and the [Gantry terminal kit](#gantry-terminal-preview) needs no Python. Their independent checks and the Gantry, Instances and Render3D web packers still use Python. |
 | Asset conversion | The full CLI runs `framewake assets glb` in Blood. The standalone converter kit uses Python. The asset preview and bundle host uses Python. Regenerating the Blender fixtures uses Blender’s Python interface. |
@@ -151,7 +157,7 @@ writer and compatibility fixtures use separate workspaces. Run their checks sepa
 offline. Build and verify the downloads from the same commit.
 
 ```sh
-python3 release/build.py --2d target/downloads-2d
+bash release/build.sh --2d target/downloads-2d
 release/verify.sh --2d target/downloads-2d
 release/test.sh --2d
 ```
@@ -630,6 +636,7 @@ release/test.sh
 ```
 
 This test builds twice with different temporary paths and permissions.
+The first build has no Python on PATH. The second uses the Python launcher.
 It replaces Skyhook in the full build or the generator in the 2D build
 with an unrelated executable. The verifier must detect the substitution.
 It disables the Crossing, Firefly, Windpost, Mote, Ledge lab and Motion startup

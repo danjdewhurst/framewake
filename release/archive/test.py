@@ -133,7 +133,7 @@ def check_samples(root):
     output = kit / "harbour.json"
 
     def refuse(profile="2d"):
-        result = subprocess.run([root / "releasepack", "--samples", "--", "a" * 40, ".", profile],
+        result = subprocess.run([root / "releasepack", "--downloads", "--", "a" * 40, "1", ".", profile, "out"],
                                 env={"PATH": ""}, cwd=root, capture_output=True, timeout=10)
         if not result.returncode or result.stdout:
             raise SystemExit("Expected failure during private sample staging")
