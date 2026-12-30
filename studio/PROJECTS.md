@@ -174,9 +174,9 @@ observation the edit was based on.
 
 The [Wasm wrapper](project_engine.mjs) exposes the same operations in
 JavaScript. `createProjects(bytes)` returns `games` and `open(idOrBytes)`.
-A handle provides `scene`, `state`, `send(action, at)`, `recording(trial)`,
-`save()`, `paint(rgba)` and `close()`. The wrapper checks exact integer
-representation. Release closed handles. A fresh session has a distinct
+A handle provides `scene`, `state`, `query()`, `send(action, at)`, `recording(trial)`,
+`save()`, `paint(rgba)` and `close()`. Use `query()` for a fresh report from Blood.
+The wrapper checks exact integer representation. Release closed handles. A fresh session has a distinct
 stamp even when its recording bytes match another session.
 
 ### Data and limits

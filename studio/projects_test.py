@@ -426,6 +426,20 @@ def delayed_open(browser):
     page.evaluate("loadProjects()")
     expect(page.locator("#projectDesk")).to_be_visible()
     expect(page.locator("#play")).to_have_attribute("aria-label", "Play")
+
+    # The user switches projects before a local recording finishes reading.
+    data = recording(page, "DownloadOriginal")
+    page.evaluate("""data => {
+        const bytes = Uint8Array.from(data)
+        const slow = {size: bytes.length, arrayBuffer: () => new Promise(resolve => {
+            window.acceptRead = () => resolve(bytes.buffer)
+        })}
+        window.slowFile = document.querySelector("#deskFile").onchange({target: {files: [slow]}})
+    }""", list(data))
+    page.locator("#deskGames").select_option("2")
+    page.evaluate("() => { window.acceptRead(); return window.slowFile }")
+    expect(page.locator("#deskGames")).to_have_value("2")
+    expect(page.locator("#deskGames option")).to_have_count(2)
     page.close()
 
 

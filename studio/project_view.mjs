@@ -205,7 +205,9 @@ function setupGameProjects(player) {
         if (desk.open && !desk.contains(document.activeElement)) el("deskScrub").focus({preventScroll: true})
     }
 
+    let loadingFile
     function display(key) {
+        loadingFile = null
         pause()
         const candidate = sessions.get(key) ?? engine.open(Number(key))
         sessions.set(key, candidate)
@@ -265,6 +267,7 @@ function setupGameProjects(player) {
         }
     }
     desk.onclose = () => {
+        loadingFile = null
         pause()
         document.title = previousTitle
         if (document.activeElement === document.body) el("projectMenu").focus()
@@ -277,11 +280,18 @@ function setupGameProjects(player) {
     el("deskFile").onchange = async event => {
         const item = event.target.files[0]
         if (!item) return
+        // A later file selection, project switch or close supersedes
+        // this read. A stale result must not open a tab or raise an error.
+        loadingFile = item
         try {
             if (item.size > PROJECT_FILE_LIMIT) throw new Error("Choose a file up to 4 MiB.")
             const data = new Uint8Array(await item.arrayBuffer())
-            if (desk.open) importFile(data)
-        } catch (error) { failed(error) }
+            if (desk.open && loadingFile === item) importFile(data)
+        } catch (error) {
+            if (desk.open && loadingFile === item) failed(error)
+        } finally {
+            if (loadingFile === item) loadingFile = null
+        }
     }
     function save(pair, trial = false) {
         pause()
