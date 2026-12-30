@@ -47,6 +47,23 @@ def check_replay(exe, data, i, old, build):
     assert reconstructed["boundary"] == i and reconstructed["reconstructed"] == old["rows"]
 
 
+def expected_facts():
+    def change(kind, serial):
+        return {kind: {"0": dict(birth_run=1, serial=serial)}}
+
+    def event(kind, serial):
+        return {"Event": dict(kind=kind, entity=dict(birth_run=1, serial=serial), value=1)}
+
+    return {
+        0: [change("Created", serial) for serial in (1, 11, 12, 13)],
+        26: [event(1, 11), change("Created", 14)],
+        40: [change("Removed", 14)],
+        72: [event(1, 12), change("Created", 15)],
+        92: [change("Removed", 15)],
+        124: [event(1, 13), change("Created", 16), event(2, 1)],
+    }
+
+
 def check(first, second, inspect, out):
     original = invoke(first, "record")
     current = invoke(second, "record")
@@ -54,6 +71,7 @@ def check(first, second, inspect, out):
     (out / "original.fwrn").write_bytes(original)
     end = read(first, original, 0)["end"]
     assert end == 124
+    facts = expected_facts()
     changes = {}
     snapshots = []
     for i in range(end + 1):
@@ -70,6 +88,7 @@ def check(first, second, inspect, out):
         ordered = sorted(expected["rows"], key=lambda row: (
             row["entity"]["birth_run"], row["entity"]["serial"], row["field"]))
         assert len(ordered) == 12 and old["rows"][:12] == ordered, i
+        assert old["facts"] == facts.get(i, []), (i, old["facts"])
         check_replay(second, original, i, old, 2)
         if old["snapshot"]:
             snapshots.append(i)
@@ -77,9 +96,6 @@ def check(first, second, inspect, out):
             for kind in ("Created", "Removed"):
                 if kind in fact:
                     changes.setdefault(i, []).append((kind, fact[kind]["0"]["serial"]))
-    assert changes[26] == [("Created", 14)] and changes[40] == [("Removed", 14)]
-    assert changes[72] == [("Created", 15)] and changes[92] == [("Removed", 15)]
-    assert changes[124] == [("Created", 16)]
 
     # Both trials turn left once. Only the second executable moves left
     # one pixel instead of two. Its original-route replay never turns left.

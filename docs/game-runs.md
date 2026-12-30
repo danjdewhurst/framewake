@@ -120,6 +120,9 @@ and [order-sensitive counter](../recording/run_tests.blood).
    producer stamp, ordered controls and a save flag. Execute the real
    step. `observe` returns the result. These calls must have no external
    side effects. Never copy an expected result into the candidate.
+   A nonzero checkpoint can restore state without replaying the incoming
+   tick. In that case, report event coverage as unknown until the next
+   step. Read the original facts with `run.at(n)` at any boundary.
 8. Call `run.open<MyGame>(current_version, allow_old_build)`. Game,
    schema and content must match. Explicitly allow every other producer
    build, including ancestors. Opening compares every recorded domain on

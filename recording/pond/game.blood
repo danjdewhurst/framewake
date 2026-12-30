@@ -40,6 +40,7 @@ priv struct Pond {
     random: framewake.Random
     world: framewake.World
     pulse: Option<Pulse> = .None
+    incoming_observed: bool = false
     facts: Vec<recording.Fact>
     rows: Vec<inspection.Row>
     saved: Vec<u8>
@@ -53,6 +54,7 @@ priv fn fresh(player: mote.State, origin: u64, state: u64) -> Pond {
 }
 
 priv fn created(mut g: Pond) {
+    g.incoming_observed = true
     g.facts.push(.Created(key(g.origin, 1)))
     for i in 0u64..mote.LAMPS { g.facts.push(.Created(key(g.origin, FIRST_LAMP+i))) }
 }
@@ -74,6 +76,7 @@ priv fn step(mut g: Pond, run: u64, input: mote.Input) -> bool {
     let before = g.player.lit
     if !g.player.step(input) { return false }
     g.facts.clear()
+    g.incoming_observed = true
     if g.pulse is .Some(p) && (g.player.tick >= p.expires || g.player.lit != before) {
         if !remove(mut g, p) { return false }
     }
@@ -147,7 +150,7 @@ priv fn buttons(mut batch: Vec<u8>, input: mote.Input) {
 
 priv fn observed(g: Pond) -> recording.Observation {
     recording.Observation {
-        coverage: recording.Coverage { fields: true, events: true }
+        coverage: recording.Coverage { fields: true, events: g.incoming_observed }
         facts: g.facts.view_of(), fields: g.rows.view_of(), snapshot: g.saved.view_of()
     }
 }

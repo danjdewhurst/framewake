@@ -88,3 +88,19 @@ test "a different producer needs permission for every build in the prefix" {
     assert trial.open<Pond>(current, { b => b == 1 }) is .Some
     assert history(trial, 72) is .Some && open(trial) is .None
 }
+
+test "loading a checkpoint cannot turn unobserved incoming events into an empty tick" {
+    let .Some(r) = demo(1) else { assert false; return }
+    let .Some(p) = open(r) else { assert false; return }
+    let .Some(last) = r.at(124) else { assert false; return }
+    assert last.observed.coverage.events && last.observed.facts.len() == 3
+    assert observed(p.game()).coverage.events && observed(p.game()).facts == last.observed.facts
+    assert p.seek(124)
+    assert !observed(p.game()).coverage.events && observed(p.game()).facts.is_empty()
+    assert observed(p.game()).coverage.fields && observed(p.game()).fields == last.observed.fields
+    assert p.seek(0) && observed(p.game()).coverage.events && observed(p.game()).facts.len() == 4
+    assert p.seek(123) && !observed(p.game()).coverage.events
+    let g = p.into_game()
+    assert step(mut g, 1, mote.demo(123))
+    assert observed(g).coverage.events && observed(g).facts == last.observed.facts
+}
