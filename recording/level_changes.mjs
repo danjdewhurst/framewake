@@ -156,10 +156,30 @@ for (const [name, game, first, end] of [["mote", 1, 40, 137], ["crossing", 2, 56
     assert(s.branch() && s.restart() && !s.move(1.2))
     // After reservation and one restart, repeated retirement must not
     // grow Wasm linear memory. This is a high-water check, not a leak proof.
+    const limit = s.query().limit
     const reserved = s.paint().buffer.byteLength
-    for (let i = 0; i < 512; i++) assert(s.restart())
+    for (let i = end+1; i < limit; i++) assert(s.restart())
     assert.equal(s.paint().buffer.byteLength, reserved)
-    assert(s.discard() && bytes(s.save()).equals(file) && s.close())
+    const full = bytes(s.save())
+    assert.equal(s.query().at.boundary, limit)
+    assert(!s.restart() && !s.move(0) && !s.load(limit, true) && bytes(s.save()).equals(full))
+    const reopened = open(game, full)
+    assert(reopened.seek(limit) && !reopened.branch() && !reopened.step())
+    assert(bytes(reopened.save()).equals(full) && reopened.close())
+    assert.equal(JSON.parse(native(name, ["seek", limit], full)).at.boundary, limit)
+    assert(s.discard() && bytes(s.save()).equals(file))
+    // A callback surviving both discard and destruction of its host must
+    // never target a new request, even when the Wasm box slot is reused.
+    assert(s.seek(first) && s.branch())
+    const orphan = s.load(first)
+    assert(orphan.complete(orphan.layout) && s.close())
+    const other = open(game)
+    assert(other.seek(first) && other.branch())
+    const pending = other.load(first)
+    assert(!orphan.complete(orphan.art) && !orphan.cancel() && !orphan.commit())
+    assert(!s.restart() && pending.complete(pending.art) && !pending.commit())
+    assert(pending.complete(pending.layout) && pending.commit() && other.close())
     console.log(name, "native/Wasm original 0–" + end + ", fork 0–" + (trial.length-1),
-        "matched. Compared", frames.length * 2 - 1, "frames. 512 restarts at", reserved, "Wasm bytes.")
+        "matched. Compared", frames.length * 2 - 1, "frames.", limit-end,
+        "restarts at", reserved, "Wasm bytes. Full recording", full.length, "bytes.")
 }

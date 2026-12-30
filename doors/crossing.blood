@@ -18,8 +18,13 @@ priv fn piers(key: inspection.Asset) -> Level {
 }
 
 priv fn valid_piers(id: u64, door: framewake.Vec2, c: crossing.Course) -> bool {
-    if !c.valid() || c.size != (framewake.Vec2 { x: 12, y: 16 }) ||
-        c.solids.len() != (if id == 1 { 8u64 } else { 2 }) { return false }
+    // Compatibility includes exact geometry. A different but playable
+    // course cannot stand in for the revision used by a recording.
+    let canonical = piers(asset(CROSSING, id))
+    let .Harbour(reference) = canonical.map else { return false }
+    if door != canonical.door || c.size != reference.size || c.spawn != reference.spawn ||
+        c.beacon != reference.beacon || c.fall_y != reference.fall_y ||
+        c.solids != reference.solids || !c.valid() { return false }
     let p = door.plus(framewake.Vec2 { x: -6, y: -8 })
     let .Some(at) = framewake.Controller.start(p, c.size, c.solids) else { return false }
     at.motion.grounded

@@ -20,7 +20,8 @@ test "reject missing, incompatible and malformed content then keep playing the o
         assert !s.complete(h, asset(game, 99)) && !s.complete(h, asset(3-game, 2))
         assert !s.complete(h, inspection.Asset { revision: 2, ..key })
         let .Some(.Layout(bad)) = fetch(key) else { assert false; return }
-        bad.door = framewake.Vec2 {}
+        // Even a supported door one pixel away is not this revision.
+        bad.door.x += 1
         assert !s.current.resources.complete(h, key, .Layout(move bad))
         assert !s.commit(h) && s.cancel(h) && !s.commit(h)
         let .Some(retry) = s.load(now, .Travel) else { assert false; return }

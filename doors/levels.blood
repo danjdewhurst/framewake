@@ -71,6 +71,7 @@ priv fn layout(r: scenes.Runtime<Part>, h: scenes.Handle) -> Option<view Level> 
 }
 
 priv fn supply(mut r: scenes.Runtime<Part>, h: scenes.Handle, key: inspection.Asset) -> bool {
+    if r.pending() != .Some(h) { return false }
     let .Some(part) = fetch(key) else { return false }
     r.complete(h, key, move part)
 }
@@ -80,13 +81,18 @@ priv fn prepare(mut r: scenes.Runtime<Part>, request: scenes.Request, art_first:
     if !known(map) { return .None }
     let art = artwork(map)
     let h = r.load(r.active(), request, [art])?
+    if fill(mut r, h, art_first) { return .Some(h) }
+    let _ = r.cancel(h)
+    .None
+}
+
+priv fn fill(mut r: scenes.Runtime<Part>, h: scenes.Handle, art_first: bool) -> bool {
+    let .Some(q) = r.request(h) else { return false }
+    let map = q.scene
+    let art = artwork(map)
     let first = if art_first { art } else { map }
     let last = if art_first { map } else { art }
-    if !supply(mut r, h, first) || !supply(mut r, h, last) {
-        let _ = r.cancel(h)
-        return .None
-    }
-    .Some(h)
+    supply(mut r, h, first) && supply(mut r, h, last)
 }
 
 @derive(Copy, Eq)

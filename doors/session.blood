@@ -175,11 +175,7 @@ pub fn Session.commit(mut s: Session, h: scenes.Handle) -> bool {
 /// allow the host to prepare a future tick while the old game keeps moving.
 pub fn Session.enter(mut s: Session, kind: scenes.Kind, art_first: bool) -> bool {
     let .Some(h) = s.load(s.boundary(), kind) else { return false }
-    let .Some(q) = s.loading(h) else { return false }
-    let art = artwork(q.scene)
-    let first = if art_first { art } else { q.scene }
-    let second = if art_first { q.scene } else { art }
-    if s.complete(h, first) && s.complete(h, second) && s.commit(h) { return true }
+    if fill(mut s.current.resources, h, art_first) && s.commit(h) { return true }
     let _ = s.cancel(h)
     false
 }
