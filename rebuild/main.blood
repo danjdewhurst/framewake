@@ -108,7 +108,10 @@ priv fn preview(mut current: std.sys.IoChild, mut candidate: std.sys.IoChild, ol
             return true
         }
         if line == "rebuild" { reject("preview_active")?; continue }
-        let .Some(output) = request(mut candidate, line) else { reject("candidate_lost")?; return true }
+        let .Some(output) = request(mut candidate, line) else {
+            reject("candidate_lost")?
+            return line != "quit"
+        }
         say(output)?
         if line == "quit" { return false }
     }
@@ -149,6 +152,10 @@ priv fn run(args: [str]) -> u8
     if !build(program) { return 1 }
     let current = launch(program, args)?
     defer current.abort()
+    // A successful spawn does not mean the recording loaded.
+    let startup = request(mut current, "inspect") ?? return 1
+    let .Ok(ready) = try std.json.decode<Answer>(startup) else { return 1 }
+    if !ready.ok { return 1 }
     while next_line()? is .Some(line) {
         if line == "rebuild" {
             let .Some(keep) = replace(mut current)? else { return 1 }

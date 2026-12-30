@@ -38,6 +38,9 @@ def exercise(binary, root):
     old = source.read_text()
     new = old.replace("if jump { -rules.jump_speed }", "if jump { -rules.jump_speed + 1 }")
     assert new != old
+    invalid = subprocess.run([binary, root / "missing.fwmr"], cwd=root, env=env,
+                             stdin=subprocess.DEVNULL, timeout=140)
+    assert invalid.returncode == 1
     for args, at in [(["--studio", project], 29), ([motion], 12)]:
         source.write_text(old)
         original_bytes = args[-1].read_bytes()
@@ -95,7 +98,16 @@ def exercise(binary, root):
                 ask("rollback", "no_preview")
                 assert ask("discard")["state"]["boundary"] == at
                 assert not ask("inspect")["trial"]
-                ask("quit")
+                if at == 29:
+                    # The candidate exits before acknowledging quit. Keep stdin open
+                    # to prove the supervisor exits without waiting for another line.
+                    worker.write_text(normal.replace('let error = if bytes.len()',
+                                                     'if command == "quit" { return true }\n    let error = if bytes.len()'))
+                    ask("rebuild")
+                    worker.write_text(normal)
+                    ask("quit", "candidate_lost")
+                else:
+                    ask("quit")
                 assert proc.wait(timeout=10) == 0
             finally:
                 if proc.poll() is None:
