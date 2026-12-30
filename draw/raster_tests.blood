@@ -19,6 +19,54 @@ test "straight alpha rounds once and preserves hidden destination RGB" {
     assert pixels[2] == rgba(255, 0, 0, 128)
 }
 
+// Round the exact fraction to nearest, with ties up.
+fn nearest(n: u32, d: u32) -> u32 {
+    (2 * n + d) / (2 * d)
+}
+
+fn reference_over(src: u32, dst: u32) -> u32 {
+    let a = src >> 24
+    let b = dst >> 24
+    let coverage = 255 * (a + b) - a * b
+    if coverage == 0 { return dst }
+    let result = nearest(coverage, 255) << 24
+    for channel_index in 0u32..3 {
+        let shift = channel_index * 8
+        let s = (src >> shift) & 255
+        let d = (dst >> shift) & 255
+        let weighted = s * a * 255 + d * b * (255 - a)
+        result = result | (nearest(weighted, coverage) << shift)
+    }
+    result
+}
+
+test "fill and sprite round source over mixed destinations for every source alpha" {
+    // At source alpha 102 and destination alpha 170 the weights are equal.
+    let dst: Vec<u32> = [
+        rgba(0, 255, 193, 255), rgba(241, 7, 129, 1), rgba(17, 192, 252, 170),
+        rgba(254, 33, 1, 254), rgba(9, 8, 7, 0),
+    ]
+    let v = View { width: 5, height: 1 }
+    let row = rect(0, 0, 5, 1)
+    let atlas = Vec.filled(5, 0u32)
+    let buf = Vec.filled(5, 0u32)
+    let pixels = buf.view_of_mut()
+    for a in 0u32..256 {
+        let color = rgba(255, 0, 71, a.to_u8())
+        for i in 0u64..5 {
+            pixels[i] = dst[i]
+            atlas[i] = rgba(3, 251, 164, ((a + i.to_u32()) % 256).to_u8())
+        }
+        assert v.fill(mut pixels, row, color)
+        for i in 0u64..5 {
+            assert pixels[i] == reference_over(color, dst[i])
+            pixels[i] = dst[i]
+        }
+        assert v.sprite(mut pixels, atlas.view_of(), 5, 1, row, framewake.Vec2 {}, false)
+        for i in 0u64..5 { assert pixels[i] == reference_over(atlas[i], dst[i]) }
+    }
+}
+
 test "clipped rectangles agree with per pixel world coordinates" {
     let v = View { width: 5, height: 4, camera: framewake.Vec2 { x: -3, y: 2 } }
     let buf = Vec.filled(20, 0u32)
