@@ -717,7 +717,6 @@ export async function startGantry(data) {
     sky.addEventListener("webglcontextlost", event => {
         event.preventDefault()
         lost=true
-        renderer.destroy()
         if (editor.open) editor.close()
         cancel()
         pause()

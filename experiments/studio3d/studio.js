@@ -333,7 +333,6 @@ for(const pane of panes) {
     canvas.addEventListener("webglcontextlost",safely(e=>{
         e.preventDefault()
         pane.lost=true
-        pane.renderer.destroy()
         if(running) pause()
         sync()
     }))

@@ -53,11 +53,31 @@ async source => {
     view.upload(deck)
     check(!live.has(original) && live.size===4,"Deck replacement")
 
-    Object.defineProperties(canvas,{clientWidth:{value:301},clientHeight:{value:203}})
+    Object.defineProperties(canvas,{clientWidth:{value:301,configurable:true},clientHeight:{value:203,configurable:true}})
     view.resize(1.5,8192,8192,1024)
     check(view.memory().drawingPixels<=1024 && view.memory().deckBytes===4096,"Pixel limit")
+    Object.defineProperties(canvas,{clientWidth:{value:4096},clientHeight:{value:1}})
+    const aspect = view.resize(1,8192,8192,1024)
+    check(Number.isFinite(aspect) && canvas.width===1024 && canvas.height===1,"Narrow canvas")
     const abandoned = view.stageTexture(deck)
     view.destroy()
     abandoned(true)
     check(!live.size && !view.memory().textureBytes && gl.getError()===gl.NO_ERROR,"Teardown")
+
+    const prior = make(steel.slice(0,2))
+    const saved = canvas.framewakeMemory
+    const loss = gl.getExtension("WEBGL_lose_context")
+    const restored = new Promise(resolve=>canvas.addEventListener("webglcontextrestored",resolve,{once:true}))
+    canvas.addEventListener("webglcontextlost",event=>{
+        event.preventDefault()
+        setTimeout(()=>loss.restoreContext(),0)
+    },{once:true})
+    loss.loseContext()
+    await restored
+    reject(()=>make([...steel,odd]),"limit")
+    check(!canvas.framewakeMemory && !saved().textureBytes && saved().disposed,"Failed recovery")
+    const replacement = make([odd])
+    prior.destroy()
+    check(canvas.framewakeMemory().textureBytes===40 && !saved().textureBytes,"Stale memory hook")
+    replacement.destroy()
 }

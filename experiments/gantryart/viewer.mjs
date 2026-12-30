@@ -48,7 +48,7 @@ export function createRenderer(canvas, vertexSource, fragmentSource, maps = []) 
         pixelLimit = pixels
         const w = canvas.clientWidth, h = canvas.clientHeight
         const scale = Math.min(ratio,maxWidth/w,maxHeight/h,Math.sqrt(pixels/(w*h)))
-        const width = Math.max(1,Math.round(w*scale))
+        const width = Math.min(pixels,Math.max(1,Math.round(w*scale)))
         // Rounding both axes up can exceed the pixel budget.
         const height = Math.min(Math.floor(pixels/width), Math.max(1,Math.round(h*scale)))
         // Shrink before growing to avoid a large intermediate drawing buffer.
@@ -61,6 +61,7 @@ export function createRenderer(canvas, vertexSource, fragmentSource, maps = []) 
     function destroy() {
         if (disposed) return
         disposed = true
+        canvas.removeEventListener("webglcontextlost",destroy)
         if (canvas.framewakeMemory === memory) delete canvas.framewakeMemory
         if (pending) gl.deleteTexture(pending)
         pending = null
@@ -187,6 +188,9 @@ export function createRenderer(canvas, vertexSource, fragmentSource, maps = []) 
             }
         }
         peakTextureBytes = materialBytes
+        // Restoring a context invalidates its old textures permanently,
+        // even if the host cannot create the next renderer.
+        canvas.addEventListener("webglcontextlost",destroy)
         canvas.framewakeMemory = memory
         return { program, draw, upload, stageTexture, resize, memory, destroy }
     } catch (error) {
