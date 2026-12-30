@@ -59,11 +59,13 @@ priv fn headless(win: bool, ticks: u64, mut out: Vec<u8>) {
     finish(g, win)
 }
 
-priv fn scheduled(win: bool, ticks: u64, hz: u64, mut out: Vec<u8>) {
+priv fn scheduled(win: bool, ticks: u64, hz: u64, limit: u64, mut out: Vec<u8>) {
     let .Some(s) = Session.new() else { assert false; return }
+    let .Some(plain) = Session.new() else { assert false; return }
     let stream = framewake.Random.new(0)
     let saved = 0u64
     let trace = Trace.new(EVENT_LIMIT)
+    assert plain.current().same(s.current())
     boundary(s.current(), stream, mut out)
     let clock = framewake.Clock {}
     let second = 1_000_000_000u64
@@ -81,18 +83,22 @@ priv fn scheduled(win: bool, ticks: u64, hz: u64, mut out: Vec<u8>) {
             now = std.num.min(end, frame * second / hz)
         }
         let due = now * 60 / second
-        let count = clock.advance(now - last, 8)
-        assert count == std.num.min(8u64, due - served)
+        let count = clock.advance(now - last, limit)
+        assert count == std.num.min(limit, due - served)
         assert clock.debt == due - served - count
         assert clock.fraction == now * 60 % second
         if now - last >= second {
-            assert now == end && count == 8 && clock.debt == 52
+            assert now == end && count == limit && clock.debt == 60 - limit
             stalled = true
         }
         for tick in served..(served + count) {
             if tick == framewake.REPLAY_INTERVAL { saved = stream.state }
             let (input, a, b) = sample(tick, win, mut stream)
             assert s.step_traced(input, mut trace) == .Ready
+            assert plain.step(input)
+            assert plain.current().same(s.current())
+            // Both buttons and neither button produce the same motion.
+            assert plain.input(tick) == .Some(input) && s.input(tick) == .Some(input)
             transition(trace, s.current(), stream, a, b, mut out)
         }
         served += count
@@ -108,30 +114,36 @@ priv fn scheduled(win: bool, ticks: u64, hz: u64, mut out: Vec<u8>) {
     // the intervening controls while the session restores its own state.
     let seek = 137u64
     assert framewake.REPLAY_INTERVAL == 120 && s.seek(seek)
+    assert plain.seek(seek)
+    assert plain.current().same(s.current())
     stream = framewake.Random.new(saved)
     for tick in framewake.REPLAY_INTERVAL..seek {
         let (input, _, _) = sample(tick, win, mut stream)
-        assert s.input(tick) == .Some(input)
+        assert plain.input(tick) == .Some(input) && s.input(tick) == .Some(input)
     }
     boundary(s.current(), stream, mut out)
     for tick in seek..ticks {
         let (input, a, b) = sample(tick, win, mut stream)
-        assert s.input(tick) == .Some(input)
+        assert plain.input(tick) == .Some(input) && s.input(tick) == .Some(input)
         assert s.step_traced(input, mut trace) == .Ready
+        assert plain.replay_one()
+        assert plain.current().same(s.current())
         transition(trace, s.current(), stream, a, b, mut out)
     }
     assert !s.has_spare() && s.end() == ticks
+    assert !plain.has_spare() && plain.end() == ticks
     finish(s.current(), win)
 }
 
-pub fn exercise(win: bool, hz: u64) -> Vec<u8> {
+pub fn exercise(win: bool, hz: u64, limit: u64) -> Vec<u8> {
+    assert limit == 4 || limit == 8
     let out = Vec.with_capacity<u8>(6 * 1024 * 1024)
     let ticks = if win { FINISH } else { 144u64 }
     if hz == 0 {
         headless(win, ticks, mut out)
     } else {
         assert hz == 1 || hz == 30 || hz == 60 || hz == 144
-        scheduled(win, ticks, hz, mut out)
+        scheduled(win, ticks, hz, limit, mut out)
     }
     move out
 }

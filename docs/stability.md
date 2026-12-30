@@ -124,7 +124,8 @@ other threads and driver work separately when measured.
   also passes with 0.38.0 files and a local 2D build. It uses the pages'
   open and save controls, checks displayed results and compares downloads
   after rejected imports. Repeat both checks with the release candidate.
-- **G3, partial.** The [movement test](../engine/cadence_tests.blood)
+- **G3, partial.** Run `bash release/test_replay.sh` once for both
+  native movement and Firefly. The [movement test](../engine/cadence_tests.blood)
   compares the serial and parallel worlds at every boundary from 0 to 15,
   then branches at 7 and compares through 15 again. It starts with 32,771
   moving bodies. Three ordered changes per tick stop one body, set a second
@@ -140,8 +141,9 @@ other threads and driver work separately when measured.
   Starting fresh would report two Starts and change the damage.
   On Linux x86-64 the test passed with two and four workers in development,
   release and guarded release.
-- **G3, partial.** Run [the Firefly test](../release/README.md#compare-every-firefly-tick)
-  with `bash release/test_replay.sh`. On Linux x86-64 with Blood 0.0.25
+- **G3, partial.** The [Firefly test](../release/README.md#compare-every-firefly-tick)
+  compares a normal session with a traced one, including playback after
+  a seek. On Linux x86-64 with Blood 0.0.25
   and Node.js 24.24.0, native and Wasm development and release builds
   matched the headless reference through boundaries 1,200 and 144,
   including every boundary after a seek to 137. The test compares the
