@@ -24,7 +24,6 @@ for p in ../../engine ../../controller3d ../../scene3d ../../stage3d ../../camer
     mkdir "$work/${p##*/}"
     cp "$p"/*.blood "$work/${p##*/}/"
 done
-cp adapters/gantry.blood "$work/gantry/mesh_snapshot.blood"
 cp adapters/gantryart.blood "$work/gantryart/mesh_frame.blood"
 cat > "$work/workspace.blood" <<'WORKSPACE'
 Workspace {

@@ -34,9 +34,9 @@ timeout 180 uv run --offline --no-project --with playwright python -IB \
 
 The build checks and lints the temporary workspace and runs the mesh
 and host tests in development, release and guarded release builds.
-[Two adapters](adapters/) join the Gantry packages in that workspace
-only. They call the same Blood snapshot and frame functions as the
-host-only exports. All game code, shaders and test inputs come from
+The probe reads [Gantry's snapshot](../gantry/view.blood) directly.
+[One adapter](adapters/gantryart.blood) joins the art package in this
+workspace and calls the same frame function as the host-only export. All game code, shaders and test inputs come from
 the checkout.
 
 Open `build/meshes.html` directly to see the two WebGL 2 results without
