@@ -1,0 +1,115 @@
+namespace recording
+
+/// Restore a fresh candidate from canonical game data. At zero, publish the
+/// initial roster too. For later loads only state is available. Advance one
+/// tick from the ordered input batch and expose the actual result, including
+/// a fresh save when requested. Do not run host effects in either operation.
+pub trait Game {
+    fn load(at: inspection.Stamp, seeds: [Seed], snapshot: [u8]) -> Option<Self> from {}
+    fn advance(mut g: Self, at: inspection.Stamp, inputs: [u8], save: bool) -> bool
+    fn observe(g: Self) -> Observation
+}
+
+@derive(Copy)
+pub struct Playback<G> {
+    priv source: view Run
+    priv target: inspection.Version
+    priv boundary: u64
+    priv game: G
+}
+
+pub fn Playback.game<G>(p: Playback<G>) -> view G { p.game }
+pub fn Playback.boundary<G>(p: Playback<G>) -> u64 { p.boundary }
+pub fn Playback.into_game<G>(move p: Playback<G>) -> G { move p.game }
+
+priv fn compatible(a: inspection.Version, b: inspection.Version) -> bool {
+    a.game == b.game && a.schema == b.schema && a.content == b.content
+}
+
+priv fn next_change(facts: [Fact], mut i: u64) -> Option<Fact> {
+    while i < facts.len() {
+        let fact = facts[i]
+        i += 1
+        if !(fact is .Event { .. }) { return .Some(fact) }
+    }
+    .None
+}
+
+priv fn same_changes(a: [Fact], b: [Fact]) -> bool {
+    let i = 0u64
+    let j = 0u64
+    while i < a.len() || j < b.len() {
+        if next_change(a, mut i) != next_change(b, mut j) { return false }
+    }
+    true
+}
+
+priv fn matches(saved: Observation, actual: Observation, incoming: bool) -> bool {
+    if saved.snapshot != actual.snapshot { return false }
+    if saved.coverage.fields && (!actual.coverage.fields || saved.fields != actual.fields) { return false }
+    if !incoming { return true }
+    if saved.coverage.events { return actual.coverage.events && saved.facts == actual.facts }
+    same_changes(saved.facts, actual.facts)
+}
+
+priv fn load_game<G: Game>(r: Run, b: Boundary) -> Option<G> {
+    let loaded: Option<G> = Game.load(b.at, r.seeds(), b.observed.snapshot)
+    let g = loaded?
+    if !matches(b.observed, Game.observe(g), b.at.boundary == 0) { return .None }
+    .Some(move g)
+}
+
+priv fn replay<G: Game>(r: Run, start: u64, through: u64, verify: bool) -> Option<G> {
+    let g = load_game<G>(r, r.at(start)?)?
+    for i in start+1..=through {
+        let b = r.at(i)?
+        let save = b.observed.snapshot.len() != 0
+        if !Game.advance(mut g, b.at, b.inputs, save) ||
+            !matches(b.observed, Game.observe(g), true) { return .None }
+        // Even checkpoints after a requested selection must load cleanly.
+        // Keep advancing the uninterrupted candidate, never the test load.
+        if verify && save && load_game<G>(r, b) is .None { return .None }
+    }
+    .Some(move g)
+}
+
+/// Require exact game, schema and content. The caller explicitly allows
+/// other producer builds. Verify every known result before returning a
+/// cursor, even if the next operation will seek to the very first tick.
+pub fn Run.open<G: Game>(r: Run, target: inspection.Version, allow: (u32) -> bool) -> Option<Playback<G>> {
+    let v = r.header.version
+    if !compatible(v, target) || target.build == 0 ||
+        (v.build != target.build && !allow(v.build)) { return .None }
+    let prior = v.build
+    for mark in r.marks {
+        if mark.build != prior && mark.build != target.build && !allow(mark.build) { return .None }
+        prior = mark.build
+    }
+    let game = replay<G>(r, 0, r.end(), true)?
+    .Some(Playback { source: r, target, boundary: r.end(), game: move game })
+}
+
+/// Loads the closest checkpoint and compares the suffix. On refusal the
+/// selection, previous game and original observations are untouched.
+pub fn Playback.seek<G: Game>(mut p: Playback<G>, boundary: u64) -> bool {
+    if boundary > p.source.end() { return false }
+    let start = boundary-boundary%p.source.header.interval.to_u64()
+    let .Some(candidate) = replay<G>(p.source, start, boundary, false) else { return false }
+    p.game = move candidate
+    p.boundary = boundary
+    true
+}
+
+/// The prefix retains its own build and birth IDs. Only subsequent ticks
+/// are credited to the new run. Use into_game to resume the selected game.
+pub fn Playback.fork<G>(p: Playback<G>, fresh: u64, limit: Limits) -> Option<Run> {
+    let src = p.source
+    if fresh <= src.header.run || limit.ticks < p.boundary { return .None }
+    let h = Header { version: p.target, run: fresh, interval: src.header.interval }
+    let trial = reserve(h, src.seeds(), limit)?
+    for i in 0u64..=p.boundary {
+        let b = src.at(i)?
+        if !append(mut trial, b.at.run, b.at.version.build, b.inputs, b.observed) { return .None }
+    }
+    .Some(move trial)
+}

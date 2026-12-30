@@ -1,0 +1,90 @@
+namespace pond
+
+@derive(Copy, Eq)
+priv enum Edit { Seed, Origin, Input, Event, Row, Snapshot, Gap, MissingBirth }
+
+// Re-encode a structurally valid envelope. The generic reader can retain it
+// for inspection even when Mote cannot reproduce one of its claims.
+priv fn edited(source: recording.Run, edit: Edit) -> Option<recording.Run> {
+    let initial = source.at(0)?.observed
+    let saved = initial.snapshot.to_vec()
+    if edit == .Origin { saved[0] = 1 }
+    let seeds = source.seeds().to_vec()
+    if edit == .Seed { seeds[0].state += 1 }
+    let r = recording.Run.start(source.header(), seeds, limits(124),
+                                recording.Observation { snapshot: saved.view_of(), ..initial })?
+    for i in 1u64..=source.end() {
+        let b = source.at(i)?
+        let controls = b.inputs.to_vec()
+        let facts = b.observed.facts.to_vec()
+        let rows = b.observed.fields.to_vec()
+        let snapshot = b.observed.snapshot.to_vec()
+        let coverage = b.observed.coverage
+        if edit == .Snapshot && i == 112 { snapshot[32] ^= 1 }
+        if i == source.end() {
+            if edit == .Input { controls.push(5) }
+            if edit == .Event { facts[0] = .Event { kind: 99, entity: .None, value: 0 } }
+            if edit == .Row { rows[0].value = .I32(199) }
+            if edit == .Gap || edit == .MissingBirth {
+                coverage = recording.Coverage { fields: false, events: false }
+                rows.clear()
+                facts.clear()
+                if edit == .Gap { facts.push(.Created(key(1, 16))) }
+            }
+        }
+        if !r.record(i-1, controls, recording.Observation {
+            coverage, facts: facts.view_of(), fields: rows.view_of(), snapshot: snapshot.view_of()
+        }) { return .None }
+    }
+    recording.Run.decode(r.encode(), limits(124))
+}
+
+test "reject a corrupt late input, event, row or hidden random word before publishing even an early seek" {
+    let .Some(original) = demo(INTERVAL) else { assert false; return }
+    let bytes = original.encode()
+    let .Some(p) = open(original) else { assert false; return }
+    assert p.seek(27)
+    for edit in [Edit.Seed, .Origin, .Input, .Event, .Row, .Snapshot, .MissingBirth] {
+        let .Some(bad) = edited(original, edit) else { assert false; return }
+        assert history(bad, 124) is .Some && seek(bad, 1) is .None && branch(bad, 1, 3) is .None
+        assert p.boundary() == 27 && p.game().player.tick == 27 && original.encode() == bytes
+    }
+    assert p.seek(124) && p.game().player.won()
+}
+
+test "unknown events and fields still require the exact lifecycle" {
+    let .Some(r) = demo(INTERVAL) else { assert false; return }
+    let .Some(partial) = edited(r, .Gap) else { assert false; return }
+    let .Some(hist) = history(partial, 124) else { assert false; return }
+    assert hist.contains(r#""fields":"unknown""#) && hist.contains(r#""events":"unknown""#)
+    assert partial.unknown() == recording.Unknown { fields: 1, events: 1, snapshots: 117 }
+    let .Some(diff) = r.compare(partial) else { assert false; return }
+    assert diff.lifecycle.same == 125 && diff.fields.same == 124 && diff.facts.same == 124
+    assert diff.fields.unknown == 1 && diff.facts.unknown == 1
+    let .Some(p) = open(partial) else { assert false; return }
+    assert p.seek(124) && p.game().player.won() && !p.game().rows.is_empty()
+}
+
+test "a different producer needs permission for every build in the prefix" {
+    let .Some(r) = demo(INTERVAL) else { assert false; return }
+    let v = version()
+    for incompatible in [
+        inspection.Version { content: 2, ..v }, inspection.Version { game: 2, ..v },
+        inspection.Version { schema: 2, ..v }, inspection.Version { build: 0, ..v }
+    ] {
+        assert r.open<Pond>(incompatible, { _ => true }) is .None
+    }
+    let current = inspection.Version { build: 2, ..v }
+    assert r.open<Pond>(current, { _ => false }) is .None
+    let .Some(p) = r.open<Pond>(current, { b => b == 1 }) else { assert false; return }
+    assert p.seek(71)
+    let .Some(trial) = p.fork(2, limits(124)) else { assert false; return }
+    let g = p.into_game()
+    assert record(mut g, mut trial, [2u8])
+    let .Some(old) = trial.at(71) else { assert false; return }
+    let .Some(next) = trial.at(72) else { assert false; return }
+    assert old.at.version == v && old.at.run == 1 && next.at.version == current && next.at.run == 2
+    assert trial.open<Pond>(current, { _ => false }) is .None
+    assert trial.open<Pond>(current, { b => b == 1 }) is .Some
+    assert history(trial, 72) is .Some && open(trial) is .None
+}

@@ -1,0 +1,107 @@
+namespace pond
+
+priv fn same(a: Pond, b: Pond) -> bool {
+    a.player == b.player && a.origin == b.origin && a.random.state == b.random.state &&
+        a.world.difference(b.world) is .None && a.pulse == b.pulse && a.rows == b.rows
+}
+
+test "each seek matches uninterrupted Mote, including random state and recycled handles" {
+    let .Some(source) = demo(INTERVAL) else { assert false; return }
+    let data = source.encode()
+    let .Some(r) = recording.Run.decode(data, limits(mote.DEMO_TICKS)) else { assert false; return }
+    let .Some(p) = open(r) else { assert false; return }
+    assert p.game().player.won() && p.boundary() == 124
+    let direct = mote.start()
+    let g = fresh(direct, 1, SEED)
+    created(mut g)
+    let batch: Vec<u8> = Vec.with_capacity(4)
+    let first: Option<Pulse> = .None
+    for i in 0u64..=r.end() {
+        if i > 0 {
+            let input = mote.demo(i-1)
+            buttons(mut batch, input)
+            assert direct.step(input) && step(mut g, 1, input)
+        }
+        assert capture(mut g, i%INTERVAL.to_u64() == 0)
+        let .Some(b) = r.at(i) else { assert false; return }
+        assert b.inputs == batch.view_of() && b.observed.facts == g.facts.view_of()
+        assert b.observed.fields == g.rows.view_of() && b.observed.snapshot == g.saved.view_of()
+        assert p.seek(i) && p.boundary() == i && same(g, p.game()) && direct == p.game().player
+        if i == 26 { first = g.pulse }
+        if i == 40 || i == 72 {
+            let .Some(old) = first else { assert false; return }
+            assert old.id == key(1, 14) && p.game().world.position(old.handle) is .None
+            if i == 40 { assert p.game().pulse is .None && p.game().world.len() == 0 }
+            else {
+                let .Some(reused) = p.game().pulse else { assert false; return }
+                assert p.game().world.capacity() == 1 && reused.handle != old.handle
+                assert reused.id == key(1, 15) && p.game().world.position(reused.handle) == mote.lamp(1)
+            }
+        }
+    }
+    assert p.seek(32) && !p.seek(125) && !p.seek(std.u64.MAX)
+    assert p.boundary() == 32 && p.game().player.tick == 32 && p.game().pulse == first
+    assert r.encode() == data
+}
+
+test "resume before and after each birth, removal and checkpoint without changing the original future" {
+    let .Some(source) = demo(INTERVAL) else { assert false; return }
+    let before = source.encode()
+    for at in [0u64, 25, 26, 31, 32, 33, 39, 40, 41, 64, 71, 72, 80, 91, 92, 123, 124] {
+        let .Some(play) = open(source) else { assert false; return }
+        let .Some(reference) = open(source) else { assert false; return }
+        assert play.seek(at)
+        assert play.fork(1, limits(124)) is .None
+        assert play.fork(2, limits(0)) is .None || at == 0
+        let fresh_run = at+2
+        let .Some(trial) = play.fork(fresh_run, limits(124)) else { assert false; return }
+        let g = play.into_game()
+        for tick in at..source.end() {
+            let .Some(b) = source.at(tick+1) else { assert false; return }
+            assert record(mut g, mut trial, b.inputs) && reference.seek(tick+1)
+            let expected = reference.game()
+            assert g.player == expected.player && g.random.state == expected.random.state
+            assert g.world.difference(expected.world) is .None
+            if g.pulse is .Some(actual) {
+                let .Some(want) = expected.pulse else { assert false; return }
+                assert actual.handle == want.handle && actual.id.serial == want.id.serial
+                assert actual.expires == want.expires && actual.lamp == want.lamp
+                let born = if actual.lamp == 0 { 26u64 } else if actual.lamp == 1 { 72u64 } else { 124u64 }
+                assert actual.id.birth_run == (if born > at { fresh_run } else { 1 })
+            } else { assert expected.pulse is .None }
+        }
+        let .Some(reloaded) = recording.Run.decode(trial.encode(), limits(124)) else { assert false; return }
+        let .Some(report) = source.compare(reloaded) else { assert false; return }
+        assert report.inputs.same == 124 && report.fields.unknown == 0
+        assert report.fields.same+report.fields.changed == 125 && report.snapshots.unknown == 117
+        assert open(reloaded) is .Some && source.encode() == before
+    }
+}
+
+test "a branch records an earlier difference even if the same state is reached later" {
+    let .Some(r) = demo(INTERVAL) else { assert false; return }
+    let source = r.encode()
+    let .Some(p) = open(r) else { assert false; return }
+    assert p.seek(58)
+    let .Some(trial) = p.fork(2, limits(124)) else { assert false; return }
+    let .Some(origin) = trial.at(0) else { assert false; return }
+    assert origin.at.run == 1
+    let g = p.into_game()
+    assert record(mut g, mut trial, [2u8, 3]) && record(mut g, mut trial, [4u8, 2])
+    let .Some(diff) = r.compare(trial) else { assert false; return }
+    assert diff.inputs.first == .Some(58) && diff.inputs.last == .Some(59)
+    assert diff.fields.first == .Some(59) && diff.fields.last == .Some(59) && diff.fields.same == 60
+    assert diff.unmatched_left == 64 && diff.fields.unknown == 64
+    assert open(trial) is .Some && r.encode() == source
+}
+
+test "a nondefault origin and ordered opposing buttons survive restore" {
+    let custom = mote.State { position: framewake.Vec2 { x: 50, y: 44 } }
+    let .Some((g, r)) = start(INTERVAL, custom) else { assert false; return }
+    assert record(mut g, mut r, [4u8, 3, 2, 1])
+    let .Some(b) = r.at(1) else { assert false; return }
+    assert b.inputs == [4u8, 3, 2, 1] && g.player.position == custom.position
+    let .Some(p) = open(r) else { assert false; return }
+    assert p.seek(0) && p.game().player == custom
+    assert p.seek(1) && same(g, p.game())
+}

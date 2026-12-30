@@ -1,0 +1,61 @@
+namespace recording
+
+/// Unknown includes missing captures and the unpaired tail. A changed count
+/// of zero by itself is insufficient evidence of agreement.
+@derive(Copy, Eq, std.Json)
+pub struct Counts {
+    pub same: u64 = 0
+    pub unknown: u64 = 0
+    pub changed: u64 = 0
+    pub first: Option<u64> = .None
+    pub last: Option<u64> = .None
+}
+
+@derive(Eq, std.Json)
+pub struct Comparison {
+    pub same_seeds: bool
+    pub common_through: u64
+    pub unmatched_left: u64
+    pub unmatched_right: u64
+    pub inputs: Counts
+    pub lifecycle: Counts
+    pub facts: Counts
+    pub fields: Counts
+    pub snapshots: Counts
+}
+
+priv fn count(mut c: Counts, at: u64, known: bool, equal: bool) {
+    if !known { c.unknown += 1 }
+    else if equal { c.same += 1 }
+    else {
+        if c.first is .None { c.first = .Some(at) }
+        c.last = .Some(at)
+        c.changed += 1
+    }
+}
+
+/// Compare original observations directly. Inputs use tick numbers. All
+/// other domains use boundaries. Facts include event order relative to
+/// births and removals. No executable from either game is needed.
+pub fn Run.compare(a: Run, b: Run) -> Option<Comparison> {
+    if !compatible(a.header.version, b.header.version) { return .None }
+    let end = std.num.min(a.end(), b.end())
+    let counts = Counts { unknown: std.num.max(a.end(), b.end())-end }
+    let report = Comparison {
+        same_seeds: a.seeds == b.seeds, common_through: end
+        unmatched_left: a.end()-end, unmatched_right: b.end()-end
+        inputs: counts, lifecycle: counts, facts: counts, fields: counts, snapshots: counts
+    }
+    for i in 0u64..=end {
+        let left = a.at(i)?
+        let right = b.at(i)?
+        let x = left.observed
+        let y = right.observed
+        if i > 0 { count(mut report.inputs, i-1, true, left.inputs == right.inputs) }
+        count(mut report.lifecycle, i, true, same_changes(x.facts, y.facts))
+        count(mut report.facts, i, x.coverage.events && y.coverage.events, x.facts == y.facts)
+        count(mut report.fields, i, x.coverage.fields && y.coverage.fields, x.fields == y.fields)
+        count(mut report.snapshots, i, x.snapshot.len() != 0 && y.snapshot.len() != 0, x.snapshot == y.snapshot)
+    }
+    .Some(report)
+}

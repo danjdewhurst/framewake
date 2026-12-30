@@ -5,6 +5,10 @@ and a snapshot every 120 ticks. The game owns the simulation and defines
 what a snapshot must contain. A seek returns a borrowed snapshot and
 the inputs needed to reach the requested boundary.
 
+To save those inputs with game-owned checkpoints, ordered events and
+original field observations, [keep a game run across builds](game-runs.md).
+The offline example seeks through a spawn, deletion and slot reuse.
+
 ## Try a seek
 
 Add this test to a package that depends on `framewake`. A cart moves by
@@ -76,6 +80,7 @@ Save and copy callbacks must complete the entire snapshot. Use
 Each rejects a capacity mismatch before modifying its destination.
 Keep [the world and its stores](components.md) together when replacing
 state, including any handles kept by the game.
+
 ## Reduce a failing recording
 
 Use [`reduce_inputs`](../engine/reduce.blood) when a long recording contains

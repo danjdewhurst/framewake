@@ -1,0 +1,169 @@
+namespace pond
+
+// Keep Mote's field IDs and entity keys from inspector/games.blood. The
+// example owns one extra effect. Each pickup starts a seeded pulse in the
+// same one-slot world. A pulse has no effect on movement or winning.
+priv const BUILD: u32 = 1
+priv const INTERVAL: u32 = 16
+priv const MAX_TICKS: u64 = 36_000
+priv const SEED: u64 = 712
+priv const FIRST_LAMP: u64 = 11
+priv const LAST_LAMP: u64 = FIRST_LAMP+mote.LAMPS-1
+priv const LIT: u32 = 1
+priv const WON: u32 = 2
+
+priv fn version() -> inspection.Version {
+    inspection.Version { game: 1, build: BUILD, schema: 1, content: 1 }
+}
+
+priv fn limits(ticks: u64) -> recording.Limits {
+    // At most four held directions and one 73-byte save per boundary.
+    // The four initial subjects, three pickups, three pulses and a win.
+    recording.Limits { ticks, data: 77*(ticks+1), facts: 14, fields: 16*(ticks+1) }
+}
+
+priv fn key(run: u64, serial: u64) -> inspection.Entity {
+    inspection.Entity { birth_run: run, serial }
+}
+
+@derive(Copy, Eq)
+priv struct Pulse {
+    handle: framewake.Entity
+    id: inspection.Entity
+    lamp: u64
+    expires: u64
+}
+
+priv struct Pond {
+    player: mote.State
+    origin: u64
+    random: framewake.Random
+    world: framewake.World
+    pulse: Option<Pulse> = .None
+    facts: Vec<recording.Fact>
+    rows: Vec<inspection.Row>
+    saved: Vec<u8>
+}
+
+priv fn fresh(player: mote.State, origin: u64, state: u64) -> Pond {
+    Pond {
+        player, origin, random: framewake.Random.new(state), world: framewake.World.new(1)
+        facts: Vec.with_capacity(8), rows: Vec.with_capacity(16), saved: Vec.with_capacity(73)
+    }
+}
+
+priv fn created(mut g: Pond) {
+    g.facts.push(.Created(key(g.origin, 1)))
+    for i in 0u64..mote.LAMPS { g.facts.push(.Created(key(g.origin, FIRST_LAMP+i))) }
+}
+
+priv fn collected(lit: u64) -> u64 {
+    let count = 0u64
+    for i in 0u64..mote.LAMPS { if lit & (1u64 << i) != 0 { count += 1 } }
+    count
+}
+
+priv fn remove(mut g: Pond, p: Pulse) -> bool {
+    if !g.world.despawn(p.handle) { return false }
+    g.facts.push(.Removed(p.id))
+    g.pulse = .None
+    true
+}
+
+priv fn step(mut g: Pond, run: u64, input: mote.Input) -> bool {
+    let before = g.player.lit
+    if !g.player.step(input) { return false }
+    g.facts.clear()
+    if g.pulse is .Some(p) && (g.player.tick >= p.expires || g.player.lit != before) {
+        if !remove(mut g, p) { return false }
+    }
+    if g.player.lit == before { return true }
+    for i in 0u64..mote.LAMPS {
+        if (g.player.lit ^ before) & (1u64 << i) == 0 { continue }
+        let .Some(position) = mote.lamp(i) else { return false }
+        let .Some(handle) = g.world.spawn(position, .None) else { return false }
+        let .Some(extra) = g.random.below(9) else { return false }
+        let expires = g.player.tick+12+extra.to_u64()
+        let id = key(run, LAST_LAMP+collected(g.player.lit))
+        g.pulse = .Some(Pulse { handle, id, lamp: i, expires })
+        g.facts.push(.Event { kind: LIT, entity: .Some(key(g.origin, FIRST_LAMP+i)), value: 1 })
+        g.facts.push(.Created(id))
+    }
+    if g.player.won() { g.facts.push(.Event { kind: WON, entity: .Some(key(g.origin, 1)), value: 1 }) }
+    true
+}
+
+priv fn coordinates(mut rows: Vec<inspection.Row>, entity: inspection.Entity, p: framewake.Vec2) {
+    rows.push(inspection.Row { entity, field: 1, value: .I32(p.x) })
+    rows.push(inspection.Row { entity, field: 2, value: .I32(p.y) })
+}
+
+priv fn capture(mut g: Pond, save: bool) -> bool {
+    g.rows.clear()
+    let spirit = key(g.origin, 1)
+    coordinates(mut g.rows, spirit, g.player.position)
+    g.rows.push(inspection.Row { entity: spirit, field: 3, value: .Bool(g.player.won()) })
+    for i in 0u64..mote.LAMPS {
+        let .Some(position) = mote.lamp(i) else { return false }
+        let entity = key(g.origin, FIRST_LAMP+i)
+        coordinates(mut g.rows, entity, position)
+        let lit = g.player.lit & (1u64 << i) != 0
+        g.rows.push(inspection.Row { entity, field: 3, value: .Bool(lit) })
+    }
+    if g.pulse is .Some(p) {
+        let .Some(position) = g.world.position(p.handle) else { return false }
+        coordinates(mut g.rows, p.id, position)
+        let left = (p.expires-g.player.tick).to_u32()
+        g.rows.push(inspection.Row { entity: p.id, field: 3, value: .U32(left) })
+    }
+    g.saved.clear()
+    if save { snapshot(mut g) }
+    true
+}
+
+// One byte per pressed direction, in arrival order. An empty batch is a
+// neutral tick. Preserve opposing directions even though they cancel.
+priv fn controls(batch: [u8]) -> Option<mote.Input> {
+    let input = mote.Input {}
+    for button in batch {
+        match button {
+            1 if !input.left => input.left = true
+            2 if !input.right => input.right = true
+            3 if !input.up => input.up = true
+            4 if !input.down => input.down = true
+            _ => return .None
+        }
+    }
+    .Some(input)
+}
+
+priv fn buttons(mut batch: Vec<u8>, input: mote.Input) {
+    batch.clear()
+    if input.left { batch.push(1) }
+    if input.right { batch.push(2) }
+    if input.up { batch.push(3) }
+    if input.down { batch.push(4) }
+}
+
+priv fn observed(g: Pond) -> recording.Observation {
+    recording.Observation {
+        coverage: recording.Coverage { fields: true, events: true }
+        facts: g.facts.view_of(), fields: g.rows.view_of(), snapshot: g.saved.view_of()
+    }
+}
+
+impl recording.Game for Pond {
+    fn load(at: inspection.Stamp, seeds: [recording.Seed], bytes: [u8]) -> Option<Self> {
+        restore(at, seeds, bytes)
+    }
+    fn advance(mut g: Self, at: inspection.Stamp, inputs: [u8], save: bool) -> bool {
+        let .Some(input) = controls(inputs) else { return false }
+        at.boundary == g.player.tick+1 && at.boundary <= MAX_TICKS &&
+            step(mut g, at.run, input) && capture(mut g, save)
+    }
+    fn observe(g: Self) -> recording.Observation { observed(g) }
+}
+
+priv fn open(r: recording.Run) -> Option<recording.Playback<Pond>> {
+    r.open<Pond>(version()) { old => old == 1 }
+}
