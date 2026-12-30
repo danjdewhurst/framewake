@@ -311,7 +311,7 @@ def check(exe, folder, framewake=False):
         return result.stdout
 
     name = "framewake assets glb" if framewake else "glb"
-    usage = f"Usage: {name} check SOURCE.glb | build SOURCE.glb OUTPUT.pack | pack SOURCE.glb"
+    usage = f"Usage: {name} check SOURCE.glb | build SOURCE.glb OUTPUT.pack | reimport SOURCE.glb OUTPUT.pack | pack SOURCE.glb"
     if not framewake:
         usage += " | SOURCE.glb OUTPUT.pack"
     for flag in ("-h", "--help"):
@@ -442,6 +442,107 @@ def check(exe, folder, framewake=False):
 
             run("build", source, target, reject=True, preexec_fn=limit_output)
     print("Native CLI, aliases and publication checks passed")
+    reimport(run, folder / "updates")
+
+
+def reimport(run, folder):
+    folder.mkdir()
+    source = folder / "parcel.glb"
+    target = folder / "active parcel.pack"
+    original, visual, trial = [(FIXTURES / (name + ".glb")).read_bytes()
+                               for name in ("original", "visual", "trial")]
+
+    def update(status, previous=None):
+        incoming = target.read_bytes() if target.exists() else None
+        data = source.read_bytes()
+        output = convert(*chunks(data))
+        report = json.loads(run("reimport", source, target))
+        assert report["status"] == status, report
+        assert report["collision"] == ("new" if incoming is None else
+                                       "same" if output[8:36] == incoming[8:36] else "changed")
+        assert target.read_bytes() == output and source.read_bytes() == data
+        for key, content in (("source", data), ("pack", output)):
+            assert report[key] == {"bytes": len(content), "sha256": hashlib.sha256(content).hexdigest()}
+        if previous is None:
+            assert report["backup"] == ""
+        else:
+            backup = Path(report["backup"])
+            assert backup == Path(f"{target}.{hashlib.sha256(previous).hexdigest()}.pack")
+            assert backup.read_bytes() == previous
+        return output
+
+    source.write_bytes(original)
+    first = update("created")
+    before = snapshot(folder)
+    update("cached")
+    assert snapshot(folder) == before
+    timestamp = source.stat().st_mtime_ns
+    assert len(visual) == len(original)
+    source.write_bytes(visual)
+    os.utime(source, ns=(timestamp, timestamp))
+    backup = Path(f"{target}.{hashlib.sha256(first).hexdigest()}.pack")
+    backup.write_bytes(b"occupied")
+    run("reimport", source, target, reject=True)
+    backup.unlink()
+    if os.name == "posix":
+        backup.symlink_to(target)
+        run("reimport", source, target, reject=True)
+        backup.unlink()
+        link = folder / "linked.pack"
+        link.symlink_to(target)
+        run("reimport", source, link, reject=True)
+        os.link(source, folder / "alias.pack")
+        run("reimport", source, folder / "alias.pack", reject=True)
+    if sys.platform == "linux":
+        import resource
+
+        def limit_output():
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+            resource.setrlimit(resource.RLIMIT_FSIZE, (512, 512))
+
+        # Both the backup and receipt are new. Roll them back with the failed write.
+        run("reimport", source, target, reject=True, preexec_fn=limit_output)
+    second = update("updated", first)
+    assert second != first
+    source.write_bytes(original)
+    update("updated", second)
+    source.write_bytes(visual)
+    update("updated", first)
+    assert backup.read_bytes() == first
+
+    # Changes to authoring metadata can leave the emitted FWA1 bytes intact.
+    doc, binary = chunks(visual)
+    doc["nodes"][0]["name"] = "new display name"
+    source.write_bytes(glb(doc, binary))
+    identity = target.stat().st_ino
+    assert update("unchanged") == second and target.stat().st_ino == identity
+    update("cached")
+    receipt = Path(f"{target}.glb-v1-{hashlib.sha256(source.read_bytes()).hexdigest()}")
+    receipt.write_bytes(b"damaged")
+    run("reimport", source, target, reject=True)
+    receipt.unlink()
+    if os.name == "posix":
+        receipt.symlink_to(source)
+        run("reimport", source, target, reject=True)
+        receipt.unlink()
+    update("unchanged")
+    # A matching source alone is insufficient to trust the pack.
+    damaged = second[:-1] + bytes([second[-1] ^ 1])
+    target.write_bytes(damaged)
+    update("updated", damaged)
+    source.write_bytes(trial[:-1])
+    run("reimport", source, target, reject=True)
+    source.write_bytes(trial)
+    if sys.platform == "linux":
+        # The existing rollback file must survive the failed write too.
+        run("reimport", source, target, reject=True, preexec_fn=limit_output)
+    last = update("updated", second)
+    assert first != last and second != last and backup.read_bytes() == first
+    target.write_bytes(last[:-4])
+    run("reimport", source, target, reject=True)
+    target.unlink()
+    update("created")
+    print("Incremental reimport, rollback, content changes and failed publication passed")
 
 
 if __name__ == "__main__":

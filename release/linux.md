@@ -616,3 +616,9 @@ to true. The importer accepts GLB files up to 524,288 bytes.
 Run `./framewake assets glb build SOURCE.glb OUTPUT.pack` to write FWA1 to a
 separate file and print the JSON report. A successful build replaces an
 existing regular output file. Keep the original pack if you want to compare.
+
+For repeated exports, use `./framewake assets glb reimport SOURCE.glb OUTPUT.pack`.
+Use a private directory with one writer and hard link support. The command
+reuses a conversion when both file digests match its receipt. A changed
+pack keeps the previous bytes at the reported `backup` path. Reimport the
+earlier source to undo. Keep only receipts from your own trusted builds.

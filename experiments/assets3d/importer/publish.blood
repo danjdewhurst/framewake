@@ -1,6 +1,6 @@
 namespace glb
 
-fn publish(source: str, target: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+priv fn destination(source: str, target: str) -> bool needs { std.sys.Fs } {
     if target == "" || target == "." || target == ".." ||
        target.ends_with("/") || target.ends_with("/.") || target.ends_with("/..") { return false }
 
@@ -15,7 +15,11 @@ fn publish(source: str, target: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
         }
         .Err(e) => if e.kind != .NotFound { return false }
     }
+    true
+}
 
+fn publish(source: str, target: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
+    if !destination(source, target) { return false }
     // Create a private sibling (0600). A missing parent fails here.
     let staged = std.sys.AtomicFile.create(target, 384u32) ?? return false
     if (try staged.write_all(bytes)) is .Err(_) {
@@ -24,4 +28,99 @@ fn publish(source: str, target: str, bytes: [u8]) -> bool needs { std.sys.Fs } {
     }
     staged.commit() ?? return false
     true
+}
+
+// The cache stores no geometry. A hit certifies that this converter has
+// already produced the exact active bytes from the exact GLB in this
+// private build directory. Bump the epoch when conversion rules change.
+priv const EPOCH: str = "glb-v1"
+priv const MAX_PACK: u64 = 47037*4
+
+@derive(std.Json)
+priv struct Update { status: str, source: Stamp, pack: Stamp, collision: str, backup: str }
+
+priv fn update_report(status: str, move source: Stamp, move pack: Stamp, collision: str, backup: str) -> Vec<u8> {
+    let json = std.json.encode(Update { status: status.clone(), source: move source,
+                                        pack: move pack, collision: collision.clone(), backup: backup.clone() })
+    json.push("\n")
+    std.bytes.of_str(json)
+}
+
+priv fn optional_file(path: str, limit: u64) -> Option<std.bytes.Bytes> needs { std.sys.Fs } fails { Problem } {
+    match try std.sys.Fs.read_regular_bounded_nofollow(path, limit) {
+        .Ok(data) => .Some(move data),
+        .Err(error) => {
+            if error.kind == .NotFound { return .None }
+            fail Problem { message: "expected a separate regular file of at most $limit bytes at $path" }
+        }
+    }
+}
+
+priv fn receipt(input: Stamp, output: Stamp) -> Vec<u8> {
+    std.bytes.of_str("$EPOCH ${input.sha256} ${output.sha256}\n")
+}
+
+// link refuses an occupied name. Replacement uses rename, so the previous
+// inode survives under its content digest. Never replace an older revision.
+priv fn preserve(target: str, backup: str, old: [u8]) -> bool needs { std.sys.Fs } fails { Problem } {
+    if optional_file(backup, MAX_PACK)? is .Some(existing) {
+        if existing.view_of() != old { fail Problem { message: "different bytes at rollback path $backup" } }
+        return false
+    }
+    std.sys.Fs.link_os(std.path.OsPath.from_str(target), std.path.OsPath.from_str(backup))
+        ?? fail Problem { message: "cannot preserve the previous pack at $backup" }
+    true
+}
+
+priv fn reimport(source: str, data: [u8], target: str) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if !destination(source, target) {
+        fail Problem { message: "use a separate regular file for the active pack" }
+    }
+    let input = stamp(data)
+    let record = "$target.$EPOCH-${input.sha256}"
+    let saved = optional_file(record, 160)?
+    let active = optional_file(target, MAX_PACK)?
+    let backup = ""
+    if active is .Some(old) {
+        // Check the envelope before preserving any previous bytes.
+        if old.len() < 1035*4 || old.len()%4 != 0 || std.bytes.load_u32_le(old.view_of(), 0) != 0x31415746 ||
+           std.bytes.load_u32_le(old.view_of(), 4).to_u64() != old.len()/4 {
+            fail Problem { message: "expected an FWA1 header and complete word count in the active pack" }
+        }
+        let current = stamp(old)
+        if saved is .Some(bytes) && bytes == receipt(input, current) {
+            return update_report("cached", move input, move current, "same", "")
+        }
+        backup = "$target.${current.sha256}.pack"
+    }
+    let product = convert(data)?
+    let output = stamp(product.bytes)
+    let expected = receipt(input, output)
+    if saved is .Some(bytes) && bytes != expected {
+        fail Problem { message: "conflicting import receipt at $record. Move it aside and retry" }
+    }
+
+    let created_backup = false
+    let changed = true
+    let collision = "new"
+    if active is .Some(old) {
+        // FWA1 words 2..9 are the support ID and six box coordinates.
+        collision = if old.view_of()[8..36] == product.bytes[8..36] { "same" } else { "changed" }
+        changed = old != product.bytes
+        if changed { created_backup = preserve(target, backup, old)? }
+        else { backup = "" }
+    }
+    let create_record = saved is .None
+    let ready = !create_record || publish(source, record, expected)
+    if !ready || (changed && !publish(source, target, product.bytes)) {
+        let backup_error = created_backup && (try std.sys.Fs.remove(backup)) is .Err(_)
+        let record_error = ready && create_record && (try std.sys.Fs.remove(record)) is .Err(_)
+        if backup_error || record_error {
+            fail Problem { message: "pack unchanged. Could not remove all new receipt or backup files" }
+        }
+        if !ready { fail Problem { message: "cannot write the import receipt at $record" } }
+        fail Problem { message: "cannot publish pack. Active path unchanged" }
+    }
+    let status = if !changed { "unchanged" } else if active is .None { "created" } else { "updated" }
+    update_report(status, move input, move output, collision, backup)
 }

@@ -1,0 +1,26 @@
+namespace glb
+
+test "a receipt depends on source and pack contents, even at the same lengths" {
+    let input = stamp(b"left")
+    let output = stamp(b"deck")
+    let expected = receipt(input, output)
+    assert receipt(stamp(b"lift"), output) != expected
+    assert receipt(input, stamp(b"dock")) != expected
+    assert receipt(stamp(b"left"), stamp(b"deck")) == expected
+}
+
+test "reimport leaves an invalid source and active pack untouched" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("/in.glb", b"bad")?
+        std.sys.Fs.write("/active.pack", b"previous")?
+        for standalone in [true, false] {
+            assert (try command(["reimport","/in.glb","/active.pack"], standalone)) is .Err(_)
+            assert (try command(["reimport","/in.glb","/fresh.pack"], standalone)) is .Err(_)
+            assert (try command(["reimport","/in.glb"], standalone)) is .Err(_)
+            assert (try command(["reimport","/in.glb","/in.glb"], standalone)) is .Err(_)
+            assert std.sys.Fs.read("/in.glb")? == b"bad"
+            assert std.sys.Fs.read("/active.pack")? == b"previous"
+            assert std.sys.Fs.list("/")?.len() == 2
+        }
+    }
+}

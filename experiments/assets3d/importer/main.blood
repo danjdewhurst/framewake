@@ -43,9 +43,9 @@ priv fn describe(source: [u8], move p: Product) -> Vec<u8> {
     std.bytes.of_str(json)
 }
 
-priv const USAGE: str = "Usage: glb check SOURCE.glb | build SOURCE.glb OUTPUT.pack | pack SOURCE.glb | SOURCE.glb OUTPUT.pack"
+priv const USAGE: str = "Usage: glb check SOURCE.glb | build SOURCE.glb OUTPUT.pack | reimport SOURCE.glb OUTPUT.pack | pack SOURCE.glb | SOURCE.glb OUTPUT.pack"
 
-priv const CLI_USAGE: str = "Usage: framewake assets glb check SOURCE.glb | build SOURCE.glb OUTPUT.pack | pack SOURCE.glb"
+priv const CLI_USAGE: str = "Usage: framewake assets glb check SOURCE.glb | build SOURCE.glb OUTPUT.pack | reimport SOURCE.glb OUTPUT.pack | pack SOURCE.glb"
 
 priv fn command(args: [str], standalone: bool) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
     let usage = if standalone { USAGE } else { CLI_USAGE }
@@ -55,13 +55,15 @@ priv fn command(args: [str], standalone: bool) -> Vec<u8> needs { std.sys.Fs } f
     if args.len() < 2 { fail Problem { message: usage } }
     let check = args[0] == "check"
     let raw = args[0] == "pack"
-    let build = args[0] == "build"
+    let incremental = args[0] == "reimport"
+    let build = args[0] == "build" || incremental
     if args.len() != (if build { 3 } else { 2 }) { fail Problem { message: usage } }
     let shorthand = !check && !raw && !build
     if shorthand && !standalone { fail Problem { message: usage } }
     let source = args[if !shorthand { 1 } else { 0 }]
     let .Ok(data) = try std.sys.Fs.read_regular_bounded(source, 524288)
         else { fail Problem { message: "expected a regular GLB file of at most 524288 bytes" } }
+    if incremental { return reimport(source, data, args[2])? }
     let p = convert(data)?
     if raw { return move p.bytes }
     if !check {
