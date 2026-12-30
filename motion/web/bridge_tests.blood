@@ -132,3 +132,18 @@ test "spawn divergence uses the ABI field order for every pose component" {
         assert out == [0, i.to_i32()]
     }
 }
+
+test "timing index appends only misses and leaves short output untouched" {
+    let walk = framewake.Buttons { right: true }
+    let press = framewake.Buttons { jump: true }
+    let data = platform([walk, framewake.Buttons {}, press, press])
+    let out = Vec.filled(38, 99i32)
+    assert inspect(data, mut out[..37]) == -1
+    assert out == Vec.filled(38, 99i32)
+    assert inspect(data, mut out) == 1
+    assert out[0] == 4 && out[1] == 2
+    assert out[22] == 2 && out[23] == 1 && out[24] == -1 && out[25] == -1
+    assert out[26] == 3 && out[27] == -1 && out[28] == -1 && out[29] == -1
+    assert inspect(platform([walk, press]), mut out) == 1
+    assert out[0] == 2 && out[1] == 0
+}

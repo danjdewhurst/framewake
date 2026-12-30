@@ -1,5 +1,5 @@
 const capacity = 1_132_721 // MOVEMENT_RECORDING_LIMIT
-const traceWords = 2 + 5 * 36_000
+const traceWords = 2 + (5 + 4) * 36_000
 const fields = ["position.x", "position.y", "velocity.x", "velocity.y",
     "grounded", "ceiling", "wall", "jumped", "grace", "pending"]
 // An own length property can hide a short view. TypedArray.set copies the
@@ -38,8 +38,20 @@ function decode(bytes, trace) {
             }
         })
     }
+    // Reuse one empty result across back-to-back misses. The worker can
+    // otherwise copy 36,000 identical objects before displaying a recording.
+    const blocked = Object.freeze({earlier: null, later: null})
+    const timings = new Map()
+    for (let i = 0; i < trace(1); i++) {
+        const row = 2 + ticks * 5 + i * 4
+        const earlier = trace(row + 1), later = trace(row + 2), launch = trace(row + 3)
+        timings.set(trace(row), earlier < 0 && later < 0 ? blocked : {
+            earlier: earlier < 0 ? null : {press_tick: earlier, launch_tick: earlier, source: "press"},
+            later: later < 0 ? null : {press_tick: later, launch_tick: launch, source: later === launch ? "press" : "buffer"}
+        })
+    }
     return {
-        bytes, ticks, size: pair(24),
+        bytes, ticks, timings, size: pair(24),
         terrain: {
             columns: unsigned(map + 8), rows: unsigned(map + 12),
             cell: pair(map + 16), origin: pair(map + 24), frames: data.getUint16(map + 32, true)
@@ -54,7 +66,7 @@ function decode(bytes, trace) {
 
 export async function createMotion(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
-    if (["motion_check", "motion_retry", "motion_retime", "motion_compare"].some(k => typeof api[k] !== "function"))
+    if (["motion_inspect", "motion_retry", "motion_retime", "motion_compare"].some(k => typeof api[k] !== "function"))
         throw new Error("Rebuild motion.wasm.")
     api.__wasm_call_ctors()
 
@@ -74,7 +86,7 @@ export async function createMotion(wasm) {
     }
 
     function check(address, length) {
-        const status = api.motion_check(address, length, output, traceWords)
+        const status = api.motion_inspect(address, length, output, traceWords)
         const data = new DataView(api.memory.buffer, output, 4 * traceWords)
         const trace = index => data.getInt32(4 * index, true)
         if (status === 0)

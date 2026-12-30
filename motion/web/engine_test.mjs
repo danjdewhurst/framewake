@@ -8,7 +8,8 @@ import {createMotion} from "./engine.mjs"
 
 const target = fileURLToPath(new URL("../../target/", import.meta.url))
 const binary = resolve(process.argv[2] ?? join(target, "motion"))
-const {open, retry, retime, compare, comparePair} = await createMotion(readFileSync(join(target, "motion.wasm")))
+const wasm = readFileSync(join(target, "motion.wasm"))
+const {open, retry, retime, compare, comparePair} = await createMotion(wasm)
 const root = mkdtempSync(join(tmpdir(), "motion-"))
 
 function run(...args) {
@@ -19,14 +20,39 @@ function load(name) {
     return readFileSync(join(root, name))
 }
 
+async function checkLegacy(bytes, ticks) {
+    // Existing readers reserve only the five trace words per input.
+    const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
+    api.__wasm_call_ctors()
+    const words = 2 + ticks * 5
+    const out = api.blood_alloc(4 * words + bytes.length, 16)
+    assert.ok(out)
+    const input = out + 4 * words
+    new Uint8Array(api.memory.buffer, input, bytes.length).set(bytes)
+    assert.equal(api.motion_check(input, bytes.length, out, words), 1)
+    const legacy = new DataView(api.memory.buffer, out, 4 * words)
+    const word = i => legacy.getInt32(4 * i, true)
+    assert.deepEqual([word(0), word(1)], [20, 0])
+    assert.deepEqual(Array.from({length: 5}, (_, i) => word(2 + 12 * 5 + i)), [0, 0, 2, 2, 0])
+    assert.deepEqual(new Uint8Array(api.memory.buffer, input, bytes.length), bytes)
+}
+
 function inspect(name, report) {
-    const {bytes, poses, ...metadata} = report
+    const {bytes, poses, timings, ...metadata} = report
     assert.equal(bytes.constructor, Uint8Array)
     assert.deepEqual(bytes, new Uint8Array(load(name)))
     assert.equal(poses.length, metadata.ticks + 1)
     for (const [i, pose] of poses.entries()) {
         assert.deepEqual({...metadata, ...pose}, JSON.parse(run("--inspect", name, i)))
     }
+    const misses = new Map()
+    for (const {boundary, next} of poses) {
+        if (!next?.input.jump) continue
+        const {result} = JSON.parse(run("--jump", name, boundary))
+        if (result === "expired" || result === "replaced")
+            misses.set(boundary, JSON.parse(run("--jump-options", name, boundary)))
+    }
+    assert.deepEqual(timings, misses)
     assert.deepEqual(structuredClone(report), report)
 }
 
@@ -38,6 +64,8 @@ try {
     inspect("original", original)
     const saved = structuredClone(original)
     const {bytes, ticks} = original
+
+    await checkLegacy(bytes, ticks)
 
     run("--retry", "original", "grace", 1, "trial")
     const trial = retry(bytes, "grace", 1)
@@ -128,6 +156,18 @@ try {
     assert.deepEqual(retry(full, "buffer", 0).bytes, new Uint8Array(full))
     assert.deepEqual(compare(full, full), JSON.parse(run("--compare", "full", "full")))
     assert.deepEqual(comparePair(full, full).decisions, JSON.parse(run("--compare-jumps", "full", "full")))
+    // All presses miss in zero gravity over empty space. Every slot is
+    // occupied and the choices for each miss must survive worker transfer.
+    const blocked = Buffer.from(full)
+    blocked.fill(0, 16, 52)
+    for (const at of [24, 28, 32, 40]) blocked.writeUInt32LE(1, at)
+    blocked.fill(0, 52 + 36)
+    blocked.fill(4, 52 + mapSize, 52 + mapSize + 36_000)
+    const misses = structuredClone(open(blocked).timings)
+    assert.equal(misses.size, 36_000)
+    for (const index of [0, 17_999, 35_999])
+        assert.deepEqual(misses.get(index), {earlier: null, later: null})
+    assert.equal(open(full).timings.size, 0)
     full[full.length - 25] ^= 1
     assert.throws(() => open(full), /boundary 36000 in position.x/)
     assert.deepEqual(original, saved)

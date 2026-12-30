@@ -44,6 +44,19 @@ def two_hops(press_again):
     return header + terrain + inputs + poses
 
 
+def missed_on_drop():
+    # Step off the top, lose grace, then press too soon for the lower platform.
+    cells = [b"\x00\x00\x00"] * 24
+    cells[2] = cells[23] = b"\x01\x00\x01"
+    terrain = pack("<4sIIIiiiiH2x", b"FWTM", 1, 2, 12, 1, 1, 0, 0, 1) + b"".join(cells)
+    inputs = bytes([2, 0, 4, 0, 0])
+    header = pack("<4sIII7iII", b"FWMR", 1, len(terrain), len(inputs), 0, 0, 1, 1, 1, 1, 1, 1, 1)
+    states = [(0, 0, 0, 0, 0, 0, 1), (1, 1, 1, 1, 1, 0, 4),
+              (1, 3, 0, 2, 0, 0, 0), (1, 6, 0, 3, 0, 1, 0),
+              (1, 10, 0, 4, 0, 0, 1), (1, 10, 0, 0, 0, 0, 1)]
+    return header + terrain + inputs + b"".join(pack("<iiiiIIB", *p) for p in states)
+
+
 def examples(root, native):
     def generate(*args):
         run([native, *args], cwd=root, check=True, timeout=10, capture_output=True)
@@ -308,6 +321,61 @@ def touch_controls(page, files):
     check_saved(page, "A", files[0], touch=True)
 
 
+def choose_timing(page, drop, buffered, touch):
+    loc = page.locator
+    if touch:
+        page.set_viewport_size({"width": 320, "height": 568})
+    load(page, "open", drop, "drop.fwmr")
+    expect(loc("#filename")).to_have_text("drop.fwmr")
+    loc("#rule").select_option("retime")
+    expect(loc("#from")).to_have_value("2")
+    expect(loc("#ticks")).to_have_value("1")
+    choices = loc("#timings button")
+    expect(choices).to_have_text(["Jump at 1", "Press at 3 · Jump at 4"])
+    expect(choices.first).to_have_attribute("aria-pressed", "true")
+    check_width(page)
+
+    loc("#from").fill("4")
+    expect(loc("#timings")).to_be_hidden()
+    loc("#from").fill("2")
+    loc("#ticks").fill("2")
+    expect(choices.first).to_have_attribute("aria-pressed", "false")
+    if touch:
+        choices.last.tap()
+    else:
+        choices.last.press("Enter")
+    expect(loc("#ticks")).to_have_value("3")
+    expect(choices.last).to_have_attribute("aria-pressed", "true")
+    expect(loc("#b")).to_be_hidden()
+    check_saved(page, "A", drop, touch)
+    if touch:
+        loc("#retry").tap()
+    else:
+        loc("#retry").press("Enter")
+    expect(loc("#filename")).to_have_text("jump-2-to-3.fwmr")
+    expect(loc("#from")).to_have_value("2")
+    expect(loc("#ticks")).to_have_value("3")
+    expect(choices.last).to_have_attribute("aria-pressed", "true")
+    loc("#cursor").press("End")
+    expect(loc("#now")).to_have_text("5")
+    if touch:
+        choices.first.tap()
+    else:
+        choices.first.press("Enter")
+    expect(loc("#ticks")).to_have_value("1")
+    expect(loc("#b")).to_have_attribute("aria-pressed", "true")
+    expect(loc("#now")).to_have_text("5")
+    expect(loc("#filename")).to_have_text("jump-2-to-3.fwmr")
+    check_saved(page, "B", buffered, touch)
+    loc("#rule").select_option("buffer")
+    expect(loc("#timings")).to_be_hidden()
+    load(page, "open", buffered, "accepted.fwmr")
+    expect(loc("#filename")).to_have_text("accepted.fwmr")
+    loc("#rule").select_option("retime")
+    expect(loc("#timings")).to_be_hidden()
+    check_width(page)
+
+
 def move_press(page, files, early, late, touch):
     loc = page.locator
 
@@ -472,6 +540,11 @@ def main():
             return (Path(tmp) / name).read_bytes()
 
         early, late = moved(11), moved(13)
+        drop = missed_on_drop()
+        (Path(tmp) / "drop.fwmr").write_bytes(drop)
+        run([native, "--retime", "drop.fwmr", "2", "3", "buffered.fwmr"], cwd=tmp,
+            check=True, timeout=10, capture_output=True)
+        buffered = (Path(tmp) / "buffered.fwmr").read_bytes()
         browser = pw.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         for mobile, check in [(False, inspect), (True, touch_controls)]:
             errors = []
@@ -484,6 +557,7 @@ def main():
             check(page, files)
             jump_changes(page, files[-1], mobile)
             move_press(page, files, early, late, mobile)
+            choose_timing(page, drop, buffered, mobile)
             if not mobile:
                 collisions(page, files[0])
                 full_recording(page, files[0])
