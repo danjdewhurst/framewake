@@ -115,6 +115,38 @@ export async function crossing({prior, tool, read, json, save, wasm, run}) {
     assert.deepEqual(snapshot(), saved)
 }
 
+// TWAP and WPAP v1 end with PCM16 clips and a CRC. Extend the last
+// clip so the payload still matches the counts when only its limit fails.
+function invalidPacks(pack, effects, limit) {
+    const version = Buffer.from(pack)
+    version.writeUInt32LE(2, 4)
+    const last = 16 + 4 * (effects - 1)
+    const extra = limit + 1 - pack.readUInt32LE(last)
+    const audio = Buffer.concat([pack.subarray(0, -4), Buffer.alloc(2 * extra + 4)])
+    audio.writeUInt32LE(limit + 1, last)
+    for (const bytes of [version, audio]) {
+        bytes.writeUInt32LE(crc32(bytes.subarray(0, -4)), bytes.length - 4)
+    }
+    return [["short", pack.subarray(0, -1)], ["version", version], ["audio", audio]]
+}
+
+// The 0.38 tools export a 44-byte header and mono PCM16 samples.
+function playback(clip) {
+    assert.equal(clip.readUInt32LE(40), clip.length - 44)
+    const samples = new Float32Array((clip.length - 44) / 2)
+    for (let i = 0; i < samples.length; ++i) samples[i] = clip.readInt16LE(44 + 2 * i) / 32768
+    assert.ok(samples.some(sample => sample !== 0))
+    return samples
+}
+
+function silentWAV(clip, count) {
+    assert.equal(clip.toString("ascii", 36, 40), "data")
+    const wav = Buffer.concat([clip.subarray(0, 44), Buffer.alloc(2 * count)])
+    wav.writeUInt32LE(wav.length - 8, 4)
+    wav.writeUInt32LE(wav.length - 44, 40)
+    return wav
+}
+
 export async function tidewatch({prior, tool, read, json, save, wasm, run}) {
     assert.equal(MAX_BYTES, 4096)
     const game = await createGame(wasm("tidewatch"))
@@ -161,20 +193,48 @@ export async function tidewatch({prior, tool, read, json, save, wasm, run}) {
     assert.deepEqual(Buffer.from(game.atlasPNG()), read(atlas))
     assert.deepEqual(Buffer.from(game.pack()), read(base))
     assert.deepEqual(run(logbook, ["set-atlas", variant, atlas]), read(base))
+    const atLimit = silentWAV(read(clip), 24000)
+    const largest = run(logbook, ["set-effect", base, "5", save("limit-tide.wav", atLimit)])
+    game.replaceEffect(5, atLimit)
+    assert.deepEqual(Buffer.from(game.pack()), largest)
+    game.usePack(largest)
+    assert.deepEqual(Buffer.from(game.effectWAV(5)), atLimit)
+    assert.deepEqual(game.effect(5), new Float32Array(24000))
     const modified = run(logbook, ["set-effect", base, "5", clip])
     assert.notDeepEqual(modified, read(base))
     game.replaceEffect(5, read(clip))
     assert.deepEqual(Buffer.from(game.effectWAV(5)), read(clip))
+    assert.deepEqual(game.effect(5), playback(read(clip)))
     assert.deepEqual(Buffer.from(game.pack()), modified)
     const trialPack = save("paddle.twap", modified)
     assert.deepEqual(run(logbook, ["set-atlas", trialPack, atlas]), modified)
     const shortPNG = read(atlas).subarray(0, -1), shortWAV = read(clip).subarray(0, -1)
+    // Playback reads the decoded bank separately from the exportable pack.
+    const effects = () => Array.from({length: 6}, (_, i) => game.effect(i))
+    const active = effects()
+    const check = () => {
+        assert.deepEqual(Buffer.from(game.pack()), modified)
+        assert.deepEqual(effects(), active)
+        assert.deepEqual(voyage.at(2), selected)
+        assert.deepEqual(trial.at(3), waiting)
+        pageBytes(game.save(voyage), bytes)
+        pageBytes(game.save(trial), branch)
+    }
     run(logbook, ["set-atlas", trialPack, save("short-tide.png", shortPNG)], {reject: /invalid atlas PNG/})
-    run(logbook, ["set-effect", trialPack, "5", save("short-tide.wav", shortWAV)], {reject: /invalid effect WAV/})
     assert.throws(() => game.replaceAtlas(shortPNG), /Invalid Tidewatch asset/)
-    assert.throws(() => game.replaceEffect(5, shortWAV), /Invalid Tidewatch asset/)
+    check()
+    for (const [name, wav] of [["short", shortWAV], ["long", silentWAV(read(clip), 24001)]]) {
+        run(logbook, ["set-effect", trialPack, "5", save(name + "-tide.wav", wav)], {reject: /invalid effect WAV/})
+        assert.throws(() => game.replaceEffect(5, wav), /Invalid Tidewatch asset/)
+        check()
+    }
     assert.throws(() => game.usePack(read(prior("dusk.wpap"))), /Invalid Tidewatch pack/)
-    assert.deepEqual(Buffer.from(game.pack()), modified)
+    check()
+    for (const [name, pack] of invalidPacks(read(base), 6, 24000)) {
+        run(logbook, ["check-assets", save(name + ".twap", pack)], {reject: /invalid Tidewatch pack/})
+        assert.throws(() => game.usePack(pack), /Invalid Tidewatch pack/)
+        check()
+    }
     const original = JSON.parse(bytes)
     for (const [name, invalid, reject] of [
         ["tail", json({...original, orders: voyage.orders.slice(0, -1) + "X"}), /invalid voyage/],
@@ -184,11 +244,9 @@ export async function tidewatch({prior, tool, read, json, save, wasm, run}) {
         run(logbook, ["explain", save("voyage-" + name + ".json", invalid), "1"], {reject})
         const failure = name === "size" ? /Invalid file size/ : /Invalid Tidewatch voyage/
         assert.throws(() => game.open(invalid), failure)
+        check()
         assert.throws(() => game.explain(invalid, 1), failure)
-        assert.deepEqual(voyage.at(2), selected)
-        assert.deepEqual(trial.at(3), waiting)
-        pageBytes(game.save(voyage), bytes)
-        pageBytes(game.save(trial), branch)
+        check()
     }
 }
 
@@ -255,7 +313,9 @@ export async function windpost({prior, tool, read, save, wasm, run}) {
     }
 
     // Leave a terrain edit on the redo stack during every failed import.
-    assert.ok(w.loadMap(read(fixed)) && w.undo())
+    assert.ok(w.loadMap(read(fixed)))
+    const repaired = Buffer.from(w.route(1))
+    assert.ok(w.undo())
     const check = () => {
         assert.deepEqual(Buffer.from(w.route(0)), route)
         assert.deepEqual(Buffer.from(w.route(1)), tuned)
@@ -302,17 +362,45 @@ export async function windpost({prior, tool, read, save, wasm, run}) {
     assert.deepEqual(Buffer.from(w.effect(2)), clip)
     assert.ok(w.loadAssets(day))
     const recolored = run(post, ["set-atlas", save("day.wpap", day), save("dusk.png", atlas)])
-    const modified = run(post, ["set-effect", save("recolored.wpap", recolored), "jump", save("fall.wav", clip)])
+    const packFile = save("recolored.wpap", recolored)
+    const atLimit = silentWAV(clip, 24960)
+    const largest = run(post, ["set-effect", packFile, "jump", save("limit-wind.wav", atLimit)])
+    assert.ok(w.loadAtlas(atlas) && w.loadEffect(0, atLimit))
+    assert.deepEqual(Buffer.from(w.assets()), largest)
+    assert.ok(w.loadAssets(largest))
+    assert.deepEqual(Buffer.from(w.effect(0)), atLimit)
+    assert.deepEqual(w.sound(0), new Float32Array(24960))
+    const modified = run(post, ["set-effect", packFile, "jump", save("fall.wav", clip)])
     assert.notDeepEqual(recolored, day)
     assert.notDeepEqual(modified, recolored)
-    assert.ok(w.loadAtlas(atlas) && w.loadEffect(0, clip))
+    assert.ok(w.loadEffect(0, clip))
+    assert.deepEqual(w.sound(0), playback(clip))
     assert.deepEqual(Buffer.from(w.assets()), modified)
     const shortPNG = atlas.subarray(0, -1), shortWAV = clip.subarray(0, -1)
+    const effects = () => Array.from({length: 5}, (_, i) => w.sound(i))
+    const active = effects()
+    const checkAssets = () => {
+        assert.deepEqual(Buffer.from(w.assets()), modified)
+        assert.deepEqual(effects(), active)
+        check()
+        assert.ok(w.redo())
+        assert.deepEqual(Buffer.from(w.route(1)), repaired)
+        assert.ok(w.undo())
+        check()
+    }
     run(post, ["set-atlas", dusk, save("short-wind.png", shortPNG)], {reject: /expected a 240x24 PNG/})
-    run(post, ["set-effect", dusk, "jump", save("short-wind.wav", shortWAV)], {reject: /expected mono 48 kHz PCM16 WAV/})
     assert.equal(w.loadAtlas(shortPNG), false)
-    assert.equal(w.loadEffect(0, shortWAV), false)
+    checkAssets()
+    for (const [name, wav] of [["short", shortWAV], ["long", silentWAV(clip, 24961)]]) {
+        run(post, ["set-effect", dusk, "jump", save(name + "-wind.wav", wav)], {reject: /expected mono 48 kHz PCM16 WAV/})
+        assert.equal(w.loadEffect(0, wav), false)
+        checkAssets()
+    }
     assert.equal(w.loadAssets(read(prior("default.twap"))), false)
-    assert.deepEqual(Buffer.from(w.assets()), modified)
-    check()
+    checkAssets()
+    for (const [name, pack] of invalidPacks(day, 5, 24960)) {
+        run(post, ["check-assets", save(name + ".wpap", pack)], {reject: /invalid WPAP/})
+        assert.equal(w.loadAssets(pack), false)
+        checkAssets()
+    }
 }
