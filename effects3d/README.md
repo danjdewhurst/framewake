@@ -66,8 +66,10 @@ the context. Use `try` to catch an `.Err(problem)` and show
 
 Supply GLSL bodies without a version directive. Use the common subset
 of GLSL 330 core and GLSL ES 300. The device prepends the version, ES
-high precision defaults and `#line 1`. Use one `vec4` colour output
-with premultiplied alpha. Compile only trusted local code. This API
+high precision defaults and `#line 1`. Use a single `out vec4 pixel;`
+with premultiplied alpha. Both devices check that the linker assigns
+`pixel` to location zero. They cannot verify its type or guarantee a
+write on every path. Compile only trusted local code. This API
 cannot sandbox a driver or stop an expensive shader.
 
 Declare every active shader input exactly once. Names are ASCII GLSL

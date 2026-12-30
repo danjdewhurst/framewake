@@ -23,6 +23,19 @@ test "Gantry with no graphics device matches independent sequential gameplay at 
     assert v.seek(42) && v.read(mut state) && state[0] == 42
 }
 
+test "Gantry excludes the entire glow billboard from sampled depth" {
+    let .Some(v) = Viewer.new(0,SIZE) else { assert false }
+    assert v.seek(100)
+    let .Gantry(game) = v.game else { assert false }
+    let words = Vec.filled(gantryart.WORDS,0.0f32)
+    let .Ok(count) = try game.camera(true,1.6,mut words) else { assert false }
+    let end = geometry3d.HEADER+geometry3d.STRIDE*count
+    assert words[end-1] == 1.0 && words[end+9] == 5.0
+    for i in 0u64..count {
+        assert words[geometry3d.HEADER+geometry3d.STRIDE*i+9] != 5.0
+    }
+}
+
 test "Skyhook with no graphics device matches every sequential pilot and lift" {
     let .Some(v) = Viewer.new(1,SIZE) else { assert false }
     let ids = skyhook.Runs.new()

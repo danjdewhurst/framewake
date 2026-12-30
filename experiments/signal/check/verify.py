@@ -39,16 +39,17 @@ def compare_probes(work, evidence, web):
             report["frames"][key] = compare(a, b)
             png(evidence/("native-"+key+".png"), a)
             png(evidence/("web-"+key+".png"), b)
-        for mode in range(3):
-            key = f"chart-{g}-{mode}"
-            a = (linux/(key+".rgba")).read_bytes()
-            b = base64.b64decode(frames[key], validate=True)
-            report["chart"][key] = {"native": chart(a, g, mode), "web": chart(b, g, mode)}
+        for width in (160, 256):
+            for mode in range(3):
+                key = f"chart-{g}-{width}-{mode}"
+                a = (linux/(key+".rgba")).read_bytes()
+                b = base64.b64decode(frames[key], validate=True)
+                report["chart"][key] = {"native": chart(a, g, mode, width), "web": chart(b, g, mode, width)}
     # Prove the comparison catches a local error even if the devices agree.
     changed = bytearray(a)
     changed[4*(256*130+202)] ^= 128
     try:
-        chart(changed, g, mode)
+        chart(changed, g, mode, width)
     except ValueError:
         return report
     raise ValueError("reference accepted a corrupted pixel")
@@ -75,7 +76,7 @@ def main(work):
     report["release"] = {name: digest((work/"bin"/name).read_bytes())
                          for name in ("signal", "signal.html")}
     (evidence/"report.json").write_text(json.dumps(report, indent=2, allow_nan=False)+"\n")
-    print("Checked 1,639 boundaries, both games and all six charts on Linux and Chrome", web["chrome"])
+    print("Checked 1,639 boundaries, both games and all twelve charts on Linux and Chrome", web["chrome"])
     print(web["renderer"])
     for device in ("native", "web"):
         for key, values in report[device]["summary"].items():

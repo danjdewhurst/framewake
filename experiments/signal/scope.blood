@@ -35,7 +35,9 @@ void main() {
     float r = length(p);
     float aa = max(fwidth(r), 0.001);
     if (r > 1.0 || key != 0x81000015u) discard;
-    vec2 uv = 0.5 + p * vec2(0.51 / camera.z, 0.51);
+    // Centre the largest square that fits inside either orientation.
+    vec2 crop = min(vec2(1.0), vec2(1.0 / camera.z, camera.z));
+    vec2 uv = 0.5 + p * 0.51 * crop;
     float z = texture(distanceMap, uv).r;
     float metres = camera.x * camera.y / (camera.y - z * (camera.y - camera.x));
     vec3 colour = texture(feed, uv).rgb;

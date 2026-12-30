@@ -14,6 +14,7 @@ enum { ACTIVE_ATTRIBUTES=0x8b89, ACTIVE_UNIFORMS=0x8b86, ELEMENTS=0x8893,
 void glGetActiveAttrib(U,U,int,int *,int *,U *,char *);
 void glGetActiveUniform(U,U,int,int *,int *,U *,char *);
 int glGetAttribLocation(U,const char *);
+int glGetFragDataLocation(U,const char *);
 void glGenTextures(int,U *);
 void glBindTexture(U,U);
 void glActiveTexture(U);
@@ -59,6 +60,10 @@ bool fwfx_compile(const uint8_t *vs,size_t nv,const uint8_t *fs,size_t nf,bool m
     if (!linked) {
         memcpy(log,"link: ",6);
         glGetProgramInfoLog(o[0],(int)room-6,NULL,log+6);
+        return false;
+    }
+    if (glGetFragDataLocation(o[0],"pixel")!=0) {
+        snprintf(log,room,"fragment: declare out vec4 pixel at location 0");
         return false;
     }
     glGenVertexArrays(1,o+1);

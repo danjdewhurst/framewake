@@ -51,6 +51,8 @@ export function webGL(gl, memory) {
                 gl.linkProgram(program)
                 if (!gl.getProgramParameter(program,gl.LINK_STATUS))
                     throw Error("link: "+gl.getProgramInfoLog(program))
+                if (gl.getFragDataLocation(program,"pixel")!==0)
+                    throw Error("fragment: declare out vec4 pixel at location 0")
                 o[1] = keep(gl.createVertexArray())
                 const end = mesh ? 6 : 3
                 for (let i=2;i<end;i++) o[i] = keep(gl.createBuffer())

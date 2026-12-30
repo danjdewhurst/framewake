@@ -155,7 +155,7 @@ async function runCheck() {
         const frame = () => { last.draw(focus,0,game); return pixels() }
         const before = frame()
         for (const [i,label] of ["vertex","texCoord","placement","feedback","distanceMap",
-                                 "palette","link","unused","mesh","focus","vec4[3]"].entries()) {
+                                 "palette","link","unused","mesh","focus","vec4[3]","location 0"].entries()) {
             expect(!api.signal_bad(last.id,i,scratch,4096) && error().includes(label),"bad "+label+" "+error())
             same(before,pixels(),"refusal cleared previous frame "+i)
             same(before,frame(),"failed edit "+i)
@@ -185,9 +185,9 @@ async function runCheck() {
         same(before,frame(),"resize back")
         last.close()
         expect(!api.signal_seek(last.id,0) && !record.live.size,"disposal")
-        for (let mode=0;mode<3;mode++) {
-            expect(api.signal_chart(game,mode,scratch,4096),"chart "+error())
-            report.images["chart-"+game+"-"+mode] = pixels(256,256).toBase64()
+        for (const width of [160,256]) for (let mode=0;mode<3;mode++) {
+            expect(api.signal_chart(game,width,mode,scratch,4096),"chart "+error())
+            report.images["chart-"+game+"-"+width+"-"+mode] = pixels(width,256).toBase64()
             expect(!record.live.size,"chart cleanup")
         }
     }

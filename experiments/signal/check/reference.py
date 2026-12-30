@@ -58,27 +58,30 @@ def reference(game, mode, u, v):
     return tuple(round(255*clamp(x/255*gain+offset)) for x in ink)
 
 
-def chart(image, game, mode):
-    check(len(image) == 256*256*4, "chart size")
+def chart(image, game, mode, width):
+    height = 256
+    check(len(image) == width*height*4, "chart size")
     maximum, samples, seen = 0, 0, set()
-    for y in range(256):
-        for x in range(256):
+    radius = .175 * width
+    for y in range(height):
+        for x in range(width):
             # Pixel centres inside the monitor, clear of its decorative rim.
-            dx = (x+.5 - 1.58*128)/(.35*128)
-            dy = (y+.5 - 1.02*128)/(.35*128)
-            if dx*dx + dy*dy > .83**2:
+            dx = (x+.5 - .79*width)/radius
+            dy = (y+.5 - .51*height)/radius
+            # Stay at least 1.75 pixels clear of the rim, including its derivative width.
+            if dx*dx + dy*dy > min(.83, .869 - 1.75/radius)**2:
                 continue
-            u, v = .5+dx*.51, .5+dy*.51
+            u, v = .5+dx*.51, .5+dy*.51*width/height
             seen.add((int(4*u), int(2*v)))
             expected = reference(game, mode, u, v)
-            at = (256*y+x)*4
+            at = (width*y+x)*4
             actual = image[at:at+3]
             error = max(abs(a-b) for a, b in zip(expected, actual))
             check(error <= 1 and image[at+3] == 255,
                   ("chart", game, mode, x, y, list(actual), expected))
             maximum = max(maximum, error)
             samples += 1
-    check(len(seen) == 8 and samples > 4000, "incomplete chart")
+    check(len(seen) == 8 and samples > width*width*.06, "incomplete chart")
     return {"pixels": samples, "max_error": maximum}
 
 

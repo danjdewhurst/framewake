@@ -54,8 +54,8 @@ priv const CHART_FRAGMENT: str = r#"flat in vec3 rgb;
 out vec4 pixel;
 void main() { pixel = vec4(rgb,1.0); }"#
 
-priv fn render_chart(game: u32, channel: i32) needs { effects3d.GL } fails { effects3d.Error } {
-    let size = effects3d.Size { width: 256, height: 256 }
+priv fn render_chart(game: u32, width: u32, channel: i32) needs { effects3d.GL } fails { effects3d.Error } {
+    let size = effects3d.Size { width, height: 256 }
     let .Some(v) = Views.new(size) else { fail effects3d.Error { message: "No chart monitor" } }
     let .Some(n) = panels(mut v.second) else { fail effects3d.Error { message: "No chart geometry" } }
     let effect = if game == 0 { Freight.effect(true,CLEARANCE) } else { Flight.effect(true,TIDELINES) }
@@ -72,8 +72,8 @@ priv fn render_chart(game: u32, channel: i32) needs { effects3d.GL } fails { eff
 }
 
 @export("signal_chart")
-pub fn chart(game: u32, channel: i32, mut log: [u8]) -> bool needs { effects3d.GL } {
-    if (try render_chart(game,channel)) is .Err(e) { return reject(e.message,mut log) }
+pub fn chart(game: u32, width: u32, channel: i32, mut log: [u8]) -> bool needs { effects3d.GL } {
+    if (try render_chart(game,width,channel)) is .Err(e) { return reject(e.message,mut log) }
     true
 }
 
@@ -119,6 +119,12 @@ pub fn bad(id: u64, kind: u32, mut log: [u8]) -> bool needs { effects3d.GL } {
                     rgb = colour + vec3(material,normal.y,uData[2].w);
                 }"#,CHART_FRAGMENT.clone())
             e.passes[0].draws[0] = move d
+        },
+        11 => {
+            let wrong = r#"flat in vec3 rgb;
+                layout(location=1) out vec4 pixel;
+                void main() { pixel = vec4(rgb,1.0); }"#
+            e.passes[0].draws[0] = effects3d.scene("Chart",CHART_VERTEX.clone(),wrong)
         },
         _ => return false
     }

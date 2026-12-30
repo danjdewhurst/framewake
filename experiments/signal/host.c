@@ -2,6 +2,8 @@
 #include "linux.h"
 
 void SDL_SetWindowTitle(void *,const char *);
+uint8_t SDL_EventState(U,int);
+enum { EDIT_EXT=0x305, DROP_FILE=0x1000, DROP_TEXT=0x1001 };
 static const char *modes[]={"Effect","Colour","Depth","Off"};
 typedef struct {
     uint64_t id, since;
@@ -144,6 +146,13 @@ int main(int argc,char **argv) {
     bool smoke=argc==2 && !strcmp(argv[1],"--smoke");
     if (argc!=1 && !smoke) { fprintf(stderr,"usage: signal [--smoke]\n"); return 2; }
     start(smoke?640:1280,smoke?360:720,smoke);
+    // The viewer accepts no dropped files or text. Disable these events
+    // before polling so SDL does not transfer an allocated string to us.
+    const U unused[]={DROP_FILE,DROP_TEXT,EDIT_EXT};
+    for (size_t i=0;i<sizeof unused/sizeof *unused;i++) {
+        SDL_EventState(unused[i],0);
+        if (smoke) require(!SDL_EventState(unused[i],-1),"disabled text events");
+    }
     SDL_GL_SetSwapInterval(1);
     SDL_SetWindowMinimumSize(window,320,180);
     Player p={.w=smoke?640:1280,.h=smoke?360:720};

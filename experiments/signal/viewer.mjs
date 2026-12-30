@@ -13,7 +13,6 @@ function report(message="",action=null) {
 async function start() {
     const gl = canvas.getContext("webgl2",{alpha:false,antialias:false,preserveDrawingBuffer:true})
     if (!gl) throw Error("Signal needs WebGL 2. Check hardware acceleration in your browser.")
-    const device = await player(gl,encoded)
     const controls = document.querySelectorAll("[data-mode]")
     const games = document.querySelectorAll("[data-game]")
     const play = byId("play"), tape = byId("tape"), focus = byId("focus")
@@ -160,7 +159,25 @@ async function start() {
             report()
         } catch (error) { report(error.message,recover) }
     }
+    // The context can be lost while the Wasm module is compiling. During
+    // initialisation there is no descriptor to restore until choose succeeds.
+    let resume
+    canvas.addEventListener("webglcontextlost",event => {
+        event.preventDefault()
+        pause()
+        lost = true
+        view?.lost()
+        report("Graphics context lost. Playback paused.")
+    })
+    canvas.addEventListener("webglcontextrestored",() => {
+        if (view) return recover()
+        lost = false
+        report()
+        resume?.()
+    })
+    const device = await player(gl,encoded)
     try {
+        if (lost || gl.isContextLost()) await new Promise(resolve => { resume = resolve })
         resize()
         choose(games[0])
     } catch (error) {
@@ -168,14 +185,6 @@ async function start() {
         device.close()
         throw error
     }
-    canvas.addEventListener("webglcontextlost",event => {
-        event.preventDefault()
-        pause()
-        lost = true
-        view.lost()
-        report("Graphics context lost. Playback paused.")
-    })
-    canvas.addEventListener("webglcontextrestored",recover)
     const observer = new ResizeObserver(guarded(() => { if (resize()) draw() }))
     observer.observe(canvas)
     for (const button of games) button.onclick = guarded(() => {
@@ -184,7 +193,15 @@ async function start() {
     for (const button of controls) button.onclick = guarded(() => {
         const next = +button.dataset.mode
         if ((next!==3) !== active()) {
-            view.install(next!==3,saved.get(selected))
+            try { view.install(next!==3,saved.get(selected)) }
+            catch (error) {
+                pause()
+                if (!gl.isContextLost()) report(error.message,() => {
+                    report()
+                    button.click()
+                })
+                return
+            }
             if (next!==3 && source.value===(saved.get(selected) || view.source())) {
                 feedback.className = ""
                 feedback.textContent = ""

@@ -87,7 +87,9 @@ Blood and rebuild.
 
 The two draws of the world use the existing Gantry and Skyhook scene
 writers and their own vertex and fragment sources. The game supplies
-the corresponding near and far planes to reconstruct depth. Keep them
+the corresponding near and far planes to reconstruct depth. Gantry
+omits the additive glow billboards from the reverse camera. Their
+transparent corners would otherwise hide the real depth. Keep the planes
 in sync if you change a game's lens. See the [effect API](../../effects3d/README.md)
 to add a draw or change the binding layout.
 
@@ -114,8 +116,9 @@ This builds both shipping players, runs native development, release and
 guarded release tests for the two new packages, and checks and lints the
 staged workspace. It drives the shipping SDL event loop and offline
 HTML, including seeking, keyboard and touch-sized layouts, editor
-scrolling, focus loss, compilation errors, resize, fallback and a real
-WebGL context loss with an initially refused restore. It uses separate
+scrolling, focus loss, compilation errors, resize, fallback and a failed
+mode switch followed by Retry. It loses WebGL during Wasm startup and
+during a shader edit with an initially refused restore. It uses separate
 release builds for the [device probes](check). Those builds add test
 exports for a chart, deliberately invalid bindings and counters.
 The shipping players contain none of those exports.
@@ -143,19 +146,20 @@ only the local game assets and a synthetic chart.
   depths with a black surface behind them. The public scene renderer
   draws them into the actual first pass. The game monitor reads both
   textures. An [independent scalar reference](check/reference.py)
-  checks 4,343 interior pixels per game, channel and device. All eight
-  tiles contribute. The antialiased rim is excluded. Across 52,116
-  pixels, Linux matched exactly and Chrome differed by at most one
-  8-bit level. A deliberately corrupted pixel failed the check.
+  checks 4,343 interior pixels in a 256 × 256 viewport and 1,602 in a
+  160 × 256 portrait viewport per game, channel and device. All eight
+  tiles contribute. The antialiased rim is excluded. Across 71,340
+  pixels, the largest difference on either device was one 8-bit level.
+  A deliberately corrupted pixel failed the check.
 - Real game frames can differ at triangle edges. At the two illustrated
   ticks, with the monitor on and off, the largest mean absolute native
   versus web RGB error was below 0.179 levels. At most 0.123% of RGB components
   differed by more than 24 levels. The maximum single difference was
   239. The check requires a mean below 2 and less than 2% above 24.
 - Both devices refused bad vertex, fragment and link inputs, wrong
-  types, missing or unused bindings, feedback and a malformed last
-  batch. The previous pixels survived. The probes also refused a
-  framebuffer during replacement and resize, counted creation and
+  types, a colour output at location one, missing or unused bindings,
+  feedback and a malformed last batch. The previous pixels survived. The probes
+  also refused a framebuffer during replacement and resize, counted creation and
   deletion, and reproduced an accepted edit after rebuilding a lost
   context. Linux deleted and recreated the SDL context. Chrome used
   `WEBGL_lose_context`. Physical device removal was untested.
@@ -175,10 +179,10 @@ Effect**.
 
 | Device and game | Submit | Through readback | Elapsed query |
 | --- | ---: | ---: | ---: |
-| Linux · Gantry | 1.84 → 2.75 | 5.86 → 7.07 | 0.07 → 6.48 |
-| Linux · Skyhook | 0.59 → 1.14 | 4.18 → 5.37 | 0.15 → 5.05 |
-| Chrome · Gantry | 3.15 → 4.75 | 34.55 → 44.95 | 30.35 → 40.16 |
-| Chrome · Skyhook | 3.45 → 5.45 | 18.40 → 24.85 | 14.09 → 20.20 |
+| Linux · Gantry | 1.66 → 2.52 | 6.10 → 7.34 | 0.08 → 6.77 |
+| Linux · Skyhook | 0.76 → 1.28 | 4.95 → 6.34 | 0.13 → 5.84 |
+| Chrome · Gantry | 3.45 → 5.20 | 35.30 → 44.05 | 31.39 → 39.60 |
+| Chrome · Skyhook | 3.25 → 6.10 | 21.65 → 25.95 | 16.83 → 21.26 |
 
 Submission includes scene generation, input validation, geometry
 uploads, all draws and query calls. Through readback uses the same
@@ -196,7 +200,7 @@ Host load varies. Physical GPU time and resident VRAM are unknown.
 | Payload in bytes | Off | Effect |
 | --- | ---: | ---: |
 | Nominal texture storage per game | 0 | 403,232 |
-| Median Gantry vertex and index upload | 548,880 | 793,792 |
+| Median Gantry vertex and index upload | 548,880 | 792,592 |
 | Median Skyhook vertex and index upload | 173,040 | 342,712 |
 
 The 320 × 180 target uses four colour and three depth bytes per texel.

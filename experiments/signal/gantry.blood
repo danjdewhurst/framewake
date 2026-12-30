@@ -41,14 +41,16 @@ fn Freight.seek(mut g: Freight, tick: u64) -> bool {
     g.run.seek(tick) && g.run.snapshot(mut g.state,mut g.tiles)
 }
 
-priv fn Freight.camera(g: Freight, second: bool, aspect: f64, mut out: [f32]) -> u64 fails { effects3d.Error } {
+fn Freight.camera(g: Freight, second: bool, aspect: f64, mut out: [f32]) -> u64 fails { effects3d.Error } {
     let feet = gantryart.point(g.state,4).add(camera3d.vec(0.3,0.0,0.3))
     let centre = if second { feet.add(camera3d.vec(0.0,0.95,0.0)) } else { feet.add(camera3d.vec(1.1,1.0,0.3)) }
     let pose = if second { [2.42f32,0.36,6.0,aspect.to_f32()] } else { [0.72f32,0.38,7.8,aspect.to_f32()] }
     let .Some(view) = gantryart.orbit_scene(g.state[..24],g.tiles,pose,centre,2.0,mut out) else {
         fail effects3d.Error { message: "Gantry could not draw the selected platform" }
     }
-    view.vertices.to_u64()
+    // The colour-only main view can blend the final additive billboards.
+    // Their transparent corners must never contribute to sampled depth.
+    if second { view.opaque_vertices } else { view.vertices.to_u64() }
 }
 
 fn Freight.draw(g: Freight, mut views: Views, r: effects3d.Renderer, enabled: bool,

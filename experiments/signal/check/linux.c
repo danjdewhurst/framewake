@@ -82,7 +82,7 @@ static void measure(uint64_t id,int game,int tick,int mode) {
 
 static void recovery(uint64_t id,int game) {
     static const char *errors[]={"vertex","texCoord","placement","feedback","distanceMap",
-                                 "palette","link","unused","mesh","focus","vec4[3]"};
+                                 "palette","link","unused","mesh","focus","vec4[3]","location 0"};
     const int count=live;
     same(id,game,"repeat last enabled frame");
     for (U i=0;i<sizeof errors/sizeof errors[0];i++) {
@@ -181,12 +181,14 @@ int main(void) {
     require(b[0]>a[0] && b[1]>a[1] && b[2]>a[2],"counter control");
     for (int game=0;game<2;game++) {
         play(game);
-        for (int mode=0;mode<3;mode++) {
-            require(signal_chart(game,mode,message,sizeof message) && !live,"chart");
-            glReadPixels(0,0,256,256,RGBA,UNSIGNED_BYTE,image[0]);
+        const int widths[]={160,256};
+        for (int i=0;i<2;i++) for (int mode=0;mode<3;mode++) {
+            int width=widths[i];
+            require(signal_chart(game,width,mode,message,sizeof message) && !live,"chart");
+            glReadPixels(0,0,width,256,RGBA,UNSIGNED_BYTE,image[0]);
             char path[32];
-            snprintf(path,sizeof path,"chart-%d-%d.rgba",game,mode);
-            save(path,image[0],256*256*4);
+            snprintf(path,sizeof path,"chart-%d-%d-%d.rgba",game,width,mode);
+            save(path,image[0],width*256*4);
         }
     }
     require(!glGetError(),"end");

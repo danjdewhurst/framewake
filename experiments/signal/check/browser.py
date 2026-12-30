@@ -3,7 +3,7 @@
 from reference import check
 
 
-def offline(browser, path, issues, refuse=False):
+def offline(browser, path, issues, refuse=False, early_loss=False):
     page = browser.new_page(offline=True, viewport={"width": 1440, "height": 926})
     page.set_default_timeout(15000)
     uri = path.as_uri()
@@ -21,6 +21,23 @@ def offline(browser, path, issues, refuse=False):
         }
         window.refuseTarget = %s
     """ % ("true" if refuse else "false"))
+    if early_loss:
+        page.add_init_script("""
+            const instantiate = WebAssembly.instantiate
+            WebAssembly.instantiate = async function(...args) {
+                const c = document.querySelector("canvas")
+                const loss = c.getContext("webgl2").getExtension("WEBGL_lose_context")
+                await new Promise(resolve => {
+                    c.addEventListener("webglcontextlost",event => {
+                        window.handled = event.defaultPrevented
+                        if (window.handled) setTimeout(() => loss.restoreContext(),25)
+                        resolve()
+                    },{once:true})
+                    loss.loseContext()
+                })
+                return instantiate.apply(this,args)
+            }
+        """)
     page.goto(uri)
     return page
 
@@ -63,8 +80,12 @@ def exercise(browser, path, evidence, issues):
     mode(3)
     check("Single pass" in page.inner_text("#resources") and page.is_disabled("#side"), "Off")
     capture("gantry-before")
+    page.evaluate("window.refuseTarget = true")
     mode(0)
-    check(frame() == original, "restore monitor")
+    page.wait_for_selector("#retry")
+    check(selected(3), "failed enable changed selected mode")
+    page.click("#retry")
+    check(selected(0) and frame() == original, "retry did not restore monitor")
     capture("gantry-after")
     page.click("#next")
     check(tick() == 43 and frame() != original, "next tick")
@@ -168,4 +189,11 @@ def exercise(browser, path, evidence, issues):
     mode(0)
     check(selected(0) and "Target" in page.inner_text("#resources"), "re-enable after fallback")
     check(not page.inner_text("#feedback"), "stale allocation error")
+    page.close()
+
+    page = offline(browser, path, issues, early_loss=True)
+    page.wait_for_function("window.handled !== undefined")
+    check(page.evaluate("window.handled"), "lost context during Wasm startup")
+    page.wait_for_function("document.body.dataset.ready")
+    check(tick() == 42 and selected(0) and frame() == original, "first view after early loss")
     page.close()
