@@ -130,9 +130,14 @@ other threads and driver work separately when measured.
   moving bodies. Three ordered changes per tick stop one body, set a second
   body's velocity and override it. The test checks the clock after every
   frame at 30, 60 and 144 Hz and after a stall.
+  Four sensors in separate movement chunks produce ordered contact events.
+  Each active pair draws damage from a seeded random stream. The test
+  compares events, stream state and accumulated damage on each tick.
+  At boundary 7 the game restores its contact history and stream alongside
+  the movement branch. Tick 7 must report Start, Stay and End in order.
+  Starting fresh would report two Starts and change the damage.
   On Linux x86-64 the test passed with two and four workers in development,
-  release and guarded release. This world uses no random stream or event
-  queue.
+  release and guarded release.
 - **G3, partial.** Run [the Firefly test](../release/README.md#compare-every-firefly-tick)
   with `bash release/test_replay.sh`. On Linux x86-64 with Blood 0.0.25
   and Node.js 24.24.0, native and Wasm development and release builds
