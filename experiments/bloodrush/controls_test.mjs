@@ -111,3 +111,37 @@ test("frame partitions preserve every command, Wasm snapshot and sound cue", asy
     const smooth = await run(Array.from({length:40}, (_, i) => (i+1)*10))
     assert.deepEqual(await run([400, 400, 400]), smooth)
 })
+
+test("retuning leaves the selected pose, recording and partial tick intact", async () => {
+    const {game, input} = await session()
+    input.send(0, {buttons:forward, speed:850})
+    assert.equal(input.pump(125), 7)
+    assert.equal(game.watch(2).tick, 2)
+    const selected = {...game.info}, tape = game.save()
+    function unchanged() {
+        assert.deepEqual(game.info, selected)
+        assert.deepEqual(game.read(), selected)
+        assert.deepEqual(game.save(), tape)
+        assert.equal(game.audioTick(), 7.5)
+    }
+
+    // Wasm would truncate the fractional tick to a valid command.
+    assert.equal(game.retune(0, 3.5, 0, 400), null)
+    assert.equal(game.retune(0, 2**32, 0, 400), null)
+    assert.equal(game.tuning(0, 3.5), null)
+    assert.deepEqual(game.tuning(0, 3), {speed:850, damage:25})
+    unchanged()
+    const trial = game.retune(0, 3, 0, 400)
+    assert.notEqual(trial.info, game.info)
+    assert.equal(trial.watch(7).speed, 850)
+    assert.equal(trial.scrub(7).speed, 400)
+    assert.equal(trial.compare().input, 3)
+    assert.notDeepEqual(trial.save(), tape)
+    trial.draw({draw() {}}, 16/9)
+    unchanged()
+    trial.dispose()
+    trial.dispose()
+    unchanged()
+    assert.equal(game.watch(-1).tick, 7)
+    assert.equal(input.pump(134), 1)
+})

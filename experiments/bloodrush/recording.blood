@@ -29,6 +29,11 @@ fn Run.append(mut r: Run, cmd: Command) -> bool {
     true
 }
 
+fn Run.tuning(r: Run, at: u64) -> Option<Tuning> {
+    if at >= r.end() { return .None }
+    .Some(r.tape.inputs()[at].rules)
+}
+
 fn Run.at(r: Run, boundary: u64) -> Option<World> {
     if boundary > r.end() { return .None }
     let window = r.tape.seek(boundary)?

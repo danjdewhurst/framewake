@@ -72,6 +72,12 @@ function futures(id) {
     return frames
 }
 
+function noTuning(id, source, tick, length=2) {
+    bytes(12).fill(42)
+    assert.equal(api.rush_tuning(id,source,tick,ptr,length), 0)
+    assert.deepEqual(bytes(12), Buffer.alloc(12,42))
+}
+
 const source = api.rush_open()
 assert.ok(source)
 rejectComparison(source, 14)
@@ -80,6 +86,7 @@ const fork = [32, 32768, -32768, 2, 1400, 50]
 const trial = [...original.slice(0, 119), fork, [4, -37, 71, 1, 900, 17]]
 assert.equal(api.rush_elapsed(source, 3_000_000_000n), 180)
 for (const command of original) assert.ok(api.rush_step(source, ...command) >= 0)
+noTuning(source, 1, 0)
 assert.equal(api.rush_branch(source, 119), 1)
 assert.equal(api.rush_elapsed(source, 50_000_000n), 122)
 for (const command of [...trial.slice(119), fork]) assert.ok(api.rush_step(source, ...command) >= 0)
@@ -91,6 +98,19 @@ assert.notDeepEqual(frames[1], frames[4])
 assert.equal(api.rush_elapsed(source, 25_000_000n), 122)
 assert.equal(api.rush_watch(source, 119), 1)
 const preview = pose(source)
+for (const [lane, commands] of [original, trial].entries()) {
+    for (const [tick, command] of commands.entries()) {
+        assert.equal(api.rush_tuning(source,lane,tick,ptr,2), 1)
+        assert.deepEqual(Array.from(new Int32Array(api.memory.buffer,ptr,2)), command.slice(4))
+    }
+    noTuning(source, lane, commands.length)
+}
+noTuning(0n, 0, 0)
+noTuning(source, 2, 0)
+noTuning(source, 0, -1)
+noTuning(source, 0, 0, 1)
+noTuning(source, 0, 0, 3)
+assert.deepEqual(pose(source), preview)
 const tape = fixture(original, trial)
 
 // Select the shortened retry even while watching the original.
