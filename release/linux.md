@@ -238,16 +238,17 @@ within the destination directory. The command refuses to replace a file
 or link. To use your own rule, edit `game/rule.blood` in a generated
 project and rebuild its headless executable. See the project's `RETRY.md`.
 
-To reproduce the assist without editing the project, use the Firefly project created above.
-You also need Python 3.9 or later. Run these commands from that project
-with a fresh output name. Use only trusted projects and rules. Both
-temporary builds run with your permissions.
+To reproduce the assist without editing your project, use Blood 0.0.25
+and Clang in the generated Firefly project. Choose a new output name.
+Use only trusted projects and rules. The build and the rule run with
+your permissions.
 
 ```sh
 mkdir -p target
-python3 retry.py --save target/trial.json assist.blood.example &&
-    python3 retry.py --show target/trial.json
+blood run retry.blood -- --save target/trial.json assist.blood.example
 ```
+
+See `RETRY.md` for other recordings and the Python comparison tool.
 
 **Find the collision offline.** Tick 143 takes the flight from boundary
 143 to 144. The first two commands give the same JSON report.

@@ -81,8 +81,10 @@ ordinary flight hits a thorn at 144. The assisted flight stays in play.
 
 Run `bash release/assist/build.sh --check` to test the recorder. Run
 `bash release/assist/build.sh` to write the complete evidence to stdout
-without Python. The release verifier uses the general Python trial launcher
-to build the two versions separately and compare every byte.
+without Python. The release verifier also reproduces the example with the
+[Linux trial launcher](../starter/RETRY.md#try-one-rule-without-editing-your-project)
+and the independent Python comparison tool. The saved files must agree
+byte for byte.
 
 ## Check the Linux archive writer
 
@@ -125,7 +127,7 @@ font and notices. Node.js 24 runs its optional replay and control checks.
 | Workflow | Python use |
 | --- | --- |
 | Stable 2D and full download sets | `bash release/build.sh` builds both profiles without Python. The compatibility launcher, verification and comparison tests still use Python. |
-| Project generation | `scaffoldbuild.main` builds the generator in Blood. `scaffold/build.py` is a compatibility launcher. Some templates include Python tests. Firefly uses Python to compare two builds of its rules. |
+| Project generation | `scaffoldbuild.main` builds the generator in Blood. `scaffold/build.py` is a compatibility launcher. Some templates include Python tests. Firefly can try a single trusted rule in Blood on Linux. Its Python tool also compares multiple builds. |
 | Experimental viewers | Blood Rush, [Deck](../experiments/deckview/README.md), [Jump](../experiments/jumpview/README.md), [Skyhook](../experiments/skyview/README.md) and [Gantry](../experiments/gantry/README.md) share the Blood packer in [viewerpack](../experiments/viewerpack/main.blood). All five viewers, Gantry’s display test and the [Gantry terminal kit](#gantry-terminal-preview) build without Python. The [Instances](../experiments/instances/README.md) and [Kestrel](../experiments/render3d/README.md) probes use that packer too. Independent checks, measurements and reports still use Python. |
 | Asset conversion | The full CLI runs `framewake assets glb` in Blood. The [Linux converter kit](#native-glb-converter) also builds and runs without Python. The portable source kit retains the Python reference. The [standalone previewer](../experiments/assets3d/README.md#preview-with-blood) renders PNGs in Blood. The [parcel viewer](../experiments/assets3d/README.md#open-the-parcel-viewer-offline) builds a single HTML file with the same Blood packer as the other experiments. Regenerating the Blender fixtures uses Blender’s Python interface. |
 | Physics comparison | The optional Rapier reference build uses Python to check and extract its pinned source archive. |
