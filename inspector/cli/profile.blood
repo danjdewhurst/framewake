@@ -62,6 +62,7 @@ priv fn measure(game: str) -> Option<Profile> {
     if spawn != s.state() { return .None }
     let reference: Vec<inspector.State> = Vec.with_capacity(ticks)
     if !bare(demo, spawn, mut reference) || reference.len() != ticks { return .None }
+    if !verify_rows(mut s, demo, spawn, reference.view_of()) { return .None }
     let trace: Vec<inspector.State> = Vec.with_capacity(ticks)
     let times: [Vec<u64>; 4] = [Vec.with_capacity(9), Vec.with_capacity(9), Vec.with_capacity(9), Vec.with_capacity(9)]
     let readings = [Reading {}; 4]

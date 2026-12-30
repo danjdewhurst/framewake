@@ -92,6 +92,8 @@ input[type=range] { flex: 1; accent-color: var(--mint); height: 28px; cursor: ew
 h3 { margin: 16px 0 6px; color: var(--mint); font-size: 13px; font-weight: 640 }
 .row { min-height: 48px; padding-block: 8px; border-bottom: 1px solid var(--line) }
 .row:last-child { border-bottom: 0 }
+.asset, .asset .value { flex-direction: column; align-items: flex-start; overflow-wrap: anywhere }
+.asset .original { white-space: normal }
 .row strong { display: block; font-weight: 550; line-height: 1.35 }
 .row small { color: var(--muted); font-size: 12px }
 .value { color: var(--soft); font-size: 12px; gap: 7px }

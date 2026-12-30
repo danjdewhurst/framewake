@@ -15,6 +15,13 @@ function notice(message, error = false) {
     byId("notice").classList.toggle("error", error)
 }
 
+const kindOf = field => typeof field.kind === "string" ? field.kind : Object.keys(field.kind)[0]
+// A project catalogue must resolve an asset before a game can accept it.
+// These two fixtures have no catalogue, so show the complete key read-only.
+const editable = field => field.editable && kindOf(field) !== "Asset"
+const display = (type, v) => type === "Asset"
+    ? "Project " + v.project + " · Asset " + v.id + " · Revision " + v.revision : String(v)
+
 function controls() {
     const {report, pending, selected} = active
     const count = pending.size
@@ -29,7 +36,7 @@ function controls() {
         button.classList.toggle("dirty", [...pending.values()].some(d => identity(d.entity) === button.value))
     }
     const item = report.subjects.find(s => identity(s.id) === selected)
-    byId("commit").hidden = !count && (report.ended || !item.fields.some(f => f.editable))
+    byId("commit").hidden = !count && (report.ended || !item.fields.some(editable))
 }
 
 function highlight() {
@@ -50,13 +57,13 @@ function property(subject, field) {
     const {report, pending} = active
     const entity = subject.id, key = address(entity, field.id)
     const row = report.rows.find(r => address(r.entity, r.field) === key)
-    const type = typeof field.kind === "string" ? field.kind : Object.keys(field.kind)[0]
+    const type = kindOf(field)
     // Blood encodes the payload of a single-value enum at key "0".
     const initial = row.value[type][0]
     const original = report.original.find(r => address(r.entity, r.field) === key)
-    const canEdit = field.editable && !report.ended
+    const canEdit = editable(field) && !report.ended
     const label = element("label"), description = element("span"), value = element("span")
-    label.className = "row"
+    label.className = type === "Asset" ? "row asset" : "row"
     value.className = "value"
     const interval = field.kind[type]
     const range = canEdit && interval ? " · " + interval.min + "–" + interval.max : ""
@@ -65,7 +72,7 @@ function property(subject, field) {
     description.append(element("strong", field.name), detail)
     label.append(description, value)
     if (original) {
-        const old = original.value[type][0]
+        const old = display(type, original.value[type][0])
         const mark = element("span", old + " →")
         mark.className = "original"
         mark.setAttribute("aria-label", "Original " + old)
@@ -73,7 +80,7 @@ function property(subject, field) {
         value.append(mark)
     }
     if (!canEdit) {
-        const output = element("output", String(initial))
+        const output = element("output", display(type, initial))
         output.setAttribute("aria-label", field.name)
         value.append(output)
     } else {
@@ -137,7 +144,7 @@ function select(key) {
         else if (!n) notice("All observed values match the original at this boundary.")
         else notice(n + (n === 1 ? " field differs" : " fields differ") + " from the original at this boundary.")
     }
-    else if (!subject.fields.some(f => f.editable)) notice("This entity has no editable fields.")
+    else if (!subject.fields.some(editable)) notice("This entity has no editable fields.")
     else notice("Edits start a trial at this boundary. You can discard it at any time.")
 }
 

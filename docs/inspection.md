@@ -9,6 +9,10 @@ paint functions. The command and offline page read the same Blood report.
 These are two built-in demonstrations. A report describes one observation.
 It cannot restore a run. World checkpoints still exclude game-owned data.
 
+![After, the edited courier misses a jump at boundary 30](inspection-crossing.png)
+
+[After, inspect a Mote trial on a narrow screen](inspection-mote.png).
+
 ## Try an edit offline
 
 From the checkout root with Blood 0.0.25 and Clang, run
@@ -160,7 +164,10 @@ Blood encodes a single enum payload at key `"0"`. Copy `format` and `at`
 unchanged into a [batch](../inspection/batch.blood) with an `edits` array.
 JSON input is limited to 65,536 UTF-8 bytes. Preserve full 64-bit integers
 when reading identities. The browser example rejects unsafe JavaScript
-integers. Edits require an editable field and an unfinished session.
+integers. The page edits integers and flags. It shows asset keys as
+read-only because these fixtures have no catalogue for resolving a new
+revision. Blood callers can edit a declared asset with a catalogue check.
+Edits require an editable field and an unfinished session.
 
 In a trial, `comparison` describes the first difference from the reconstructed
 original at this boundary. `original` contains only the old values for changed
@@ -189,6 +196,9 @@ steps directly for the baseline. It also runs the demo session with no
 observation, with a reserved snapshot after every step and with a complete
 JSON report after every step. All four paths append the complete game state
 to reserved storage. Every post-tick sample must match the direct run.
+Before timing, the [reference check](../inspector/cli/reference.blood)
+reads each value directly from the two games. Every typed snapshot and
+decoded report must match that table at every boundary, including zero.
 The timer excludes setup, reset, verification, comparison, edits and drawing.
 The order rotates. After two warmup rounds each result is the median of
 nine rounds of 64 runs, in nanoseconds per complete run.
@@ -201,8 +211,8 @@ Timings can vary with load and compiler inlining.
 
 | Demo | Ticks | Fields | Direct (ns) | Session off (ns) | Session on (ns) | Full JSON (ns) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Mote | 124 | 12 | 1,403 | 2,549 | 25,090 | 527,317 |
-| Crossing | 341 | 15 | 25,425 | 19,666 | 96,446 | 1,647,323 |
+| Mote | 124 | 12 | 1,287 | 4,140 | 26,209 | 496,397 |
+| Crossing | 341 | 15 | 32,311 | 35,454 | 122,504 | 2,120,512 |
 
 The first three paths recorded zero heap allocations and buffer copies
 after warmup. The maximum per run for JSON was 1,240 allocations and 496
