@@ -10,6 +10,7 @@ terminal=0
 case $profile in
     2d) source_flags=(--2d) ;;
     full) ;;
+    assets3d) terminal=1 ;;
     gantry) terminal=1; extra=(sha256sum) ;;
     glb) terminal=1; extra=(sed) ;;
     glb-viewer) terminal=1; extra=(sed wasm-ld sha256sum timeout readlink ln) ;;
@@ -26,7 +27,8 @@ dest=$2
 
 export LC_ALL=C BLOOD_OFFLINE=1 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
 if (( ! terminal )); then extra=(wasm-ld node); fi
-for command in bash git tar blood clang strip readelf "${extra[@]}"; do
+if [[ $profile != assets3d ]]; then extra+=(strip readelf); fi
+for command in bash git tar blood clang "${extra[@]}"; do
     type -P "$command" >/dev/null || error "missing tool: $command"
 done
 if (( ! terminal )); then
@@ -41,6 +43,7 @@ changes=$(git status --porcelain --untracked-files=normal)
 [[ -z $changes ]] || error "commit or set aside local changes first"
 revision=$(git log -1 --format='%H %ct') || error "cannot read source revision"
 read -r commit epoch <<< "$revision"
+if [[ $profile == assets3d ]]; then git_dir=$(git rev-parse --absolute-git-dir); fi
 export SOURCE_DATE_EPOCH=$epoch
 echo "Building $commit"
 
@@ -52,6 +55,12 @@ mkdir target
 (cd release/archive && blood build releasepack.main --release --frozen \
     --db "$work/source/target/pack-db" -o "$work/source/target/releasepack")
 
+if [[ $profile == assets3d ]]; then
+    # Read the selected Git blobs directly, even with export attributes.
+    cd target
+    GIT_DIR="$git_dir" ./releasepack --assets3d -- "$commit" "$epoch" "$dest"
+    exit
+fi
 if [[ $profile == glb-viewer ]]; then
     # The viewer builds its own importer. Keep its cache and CPU settings
     # separate from the generic Linux binaries in the archive.

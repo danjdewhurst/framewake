@@ -77,6 +77,7 @@ jobs:
           blood lint --frozen
           blood test --engine native --frozen
           python3 -IB test.py
+          bash ../test_assets3d_native.sh
       - name: Compare the release recording with separate Firefly builds
         env:
           BLOOD_THREADS: "4"

@@ -835,19 +835,29 @@ the latest release.
 
 This [experimental source kit](assets3d.md) includes a Python converter,
 four GLBs, their test data and a self-contained guide. It has no viewer
-or compiled code. Use Python 3.11+ and Git from a clean checkout.
-The release test also uses Bash, GNU coreutils, diff, grep and tar.
-Use a temporary filesystem that supports hard links and symbolic links.
+or compiled code. Build it on Linux x86-64 with the same cached Blood
+0.0.25 archive writer as the other kits. Use a clean checkout with
+Bash, Git, Clang, GNU coreutils and tar. The build does not run Python.
 
 ```sh
 mkdir -p target
-python3 -B release/assets3d.py build target/deck-kit
+bash release/assets3d.sh target/deck-kit
 python3 -B release/assets3d.py verify target/deck-kit
-bash release/test_assets3d.sh
 ```
 
 Use a new output directory under an existing parent. The builder reads
 the selected blobs at HEAD and appends that revision to the guide.
+If publication fails, use a new directory. A partial set without
+`SHA256SUMS` is incomplete.
+
+The converter and verifier use Python 3.11+. To build with only Python
+and Git, use `python3 -B release/assets3d.py build target/reference-kit`.
+Both builders produce identical tar data. The gzip encoding can differ.
+Run `bash release/test_assets3d_native.sh` to compare them offline.
+Run `bash release/test_assets3d.sh` for the independent converter checks.
+The tests also use diff, grep, gzip, cmp and a temporary filesystem that
+supports hard links and symbolic links.
+
 Verify trusted local builds against the same commit. The verifier checks
 the download set, checksum, archive members and exact contents before
 running the extracted commands with an empty search path. The test builds
