@@ -138,8 +138,10 @@ try {
     }
     grace.onchange=read
     seek.oninput=()=>{
+        // Stopping can reach the replay tip and refresh the slider.
+        const selected=Number(seek.value)
         stop()
-        if(!api.relay_seek(id(),Number(seek.value))) throw Error("Cannot find this tick.")
+        if(!api.relay_seek(id(),selected)) throw Error("Cannot find this tick.")
         read()
     }
     function hold(key,bit) {

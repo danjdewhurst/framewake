@@ -148,5 +148,19 @@ with sync_playwright() as pw:
             run.click()
             return tick.textContent
         }""", split) == "Tick 6 / 6"
+    # Pausing can complete playback before the next animation frame.
+    # A scrub at that instant must still use the selected boundary.
+    assert tab.evaluate("""()=>{
+        let now=0
+        performance.now=()=>now
+        miss.click()
+        seek.value=368
+        seek.dispatchEvent(new Event('input'))
+        run.click()
+        now=20
+        seek.value=325
+        seek.dispatchEvent(new Event('input'))
+        return tick.textContent
+    }""") == "Tick 325 / 369"
     assert not errors, errors
     browser.close()
