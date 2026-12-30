@@ -223,6 +223,101 @@ def play(page):
     check("end", heading="Signal lost", context="Original / tick 409 / 0 pts")
 
 
+def compare(page):
+    def box(name):
+        return page.locator("#" + name)
+
+    def load(original, retry, first=False):
+        header = struct.pack("<4s6I", b"FWRU", 1, 1, 60, 1, len(original), len(retry))
+        data = header + b"".join(struct.pack("<6i", *cmd) for cmd in original + retry)
+        tape = data + struct.pack("<I", zlib.crc32(data))
+        if first:
+            choose(page, "openRun", tape)
+        else:
+            box("recordings").tap()
+            choose(page, "chooseRun", tape)
+            box("replaceRun").tap()
+        expect(box("compare")).to_be_visible()
+        box("compare").tap()
+        expect(box("diffHeading")).to_be_focused()
+        return tape
+
+    def check(boundary, lane, hp, points, *, end=False):
+        expect(box("which")).to_have_text(lane)
+        expect(box("boundary")).to_have_text(f"Boundary {boundary} · {hp} HP")
+        expect(box("score")).to_have_text(f"{points:06}")
+        expect(box("take")).to_be_hidden()
+        expect(box("review")).to_have_text("Replay" if end else "Play")
+
+    idle = (0, 0, 0, 0, 850, 25)
+    rail = (0, 0, 0, 2, 850, 25)
+    shot = (32, 0, 0, 2, 850, 25)
+    tape = load([idle] * 409, [idle] * 229 + [shot] + [rail] * 179, first=True)
+    expect(box("scope")).to_have_text("Compared boundaries 0–409. 180 states differ.")
+    expect(box("tail")).to_be_hidden()
+    for event, at, text in (("input", "Tick 229", "Buttons · Weapon"),
+                            ("world", "Boundary 230", "Last difference at 409"),
+                            ("score", "Boundary 230", "0 → 100 pts"),
+                            ("health", "Boundary 313", "25 → 50 HP")):
+        row = box(event + "Change")
+        expect(row.locator("b")).to_have_text(at)
+        expect(row.locator("span")).to_have_text(text)
+    box("inputChange").tap()
+    check(229, "Original", 50, 0)
+    box("switchLane").press("Enter")
+    check(229, "Take 02", 50, 0)
+    box("seek").press("ArrowRight")
+    check(230, "Take 02", 50, 100)
+    box("switchLane").tap()
+    check(230, "Original", 50, 0)
+    page.keyboard.press("Escape")
+    expect(box("inputChange")).to_be_focused()
+
+    page.set_viewport_size({"width": 320, "height": 480})
+    box("healthChange").tap()
+    check(313, "Original", 25, 0)
+    box("review").tap()
+    page.evaluate("advance(1)")
+    box("switchLane").tap()
+    page.evaluate("advance(2)")
+    check(319, "Take 02", 50, 100)
+    box("seek").press("End")
+    box("switchLane").tap()
+    check(409, "Original", 0, 0, end=True)
+    box("back").tap()
+    expect(box("healthChange")).to_be_focused()
+    page.keyboard.press("Escape")
+    expect(box("compare")).to_be_focused()
+    expect(box("context")).to_have_text("Take 02 / tick 409 / 100 pts")
+    box("recordings").tap()
+    assert save(page) == tape
+    box("fileBack").tap()
+
+    # A changed control can be clamped away. Unknown tails must not
+    # contribute values or extend the paired slider.
+    page.set_viewport_size({"width": 640, "height": 320})
+    load([(0, 0, 15000, 0, 850, 25)], [(0, 0, 15001, 0, 850, 25), shot])
+    expect(box("scope")).to_contain_text("identical states")
+    expect(box("events").locator("button")).to_have_count(1)
+    expect(box("tail")).to_contain_text("Unknown after 1. Take 02 has 1 extra tick.")
+    box("inputChange").tap()
+    expect(box("seek")).to_have_attribute("max", "1")
+    box("seek").press("End")
+    box("switchLane").tap()
+    check(1, "Take 02", 100, 0, end=True)
+    box("back").tap()
+    box("dismiss").tap()
+    load([idle], [])
+    expect(box("scope")).to_contain_text("no ticks to compare")
+    expect(box("tail")).to_contain_text("Unknown after 0. Original has 1 extra tick.")
+    expect(box("events")).to_be_empty()
+    box("dismiss").tap()
+    load([idle], [idle])
+    expect(box("scope")).to_contain_text("Inputs and states match.")
+    expect(box("tail")).to_be_hidden()
+    expect(box("events")).to_be_empty()
+
+
 def recover(page):
     def interrupt():
         page.evaluate("""() => {
@@ -257,6 +352,7 @@ def recover(page):
     expect(page.locator("#score")).to_have_text("000100")
     interrupt()
     expect(page.locator("#context")).to_have_text("Original / tick 6 / 100 pts")
+    expect(page.locator("#compare")).to_be_hidden()
     restore()
     page.evaluate("advance(60)")
     expect(page.locator("body")).to_have_attribute("data-mode", "pause")
@@ -277,6 +373,18 @@ def recover(page):
     expect(page.locator("#context")).to_have_text("Take 02 / tick 6 / 0 pts")
     # Neither entering replay nor resuming it should consume the time the
     # device was unavailable. Use the keyboard on a previously focused button.
+    try_while_lost("compare")
+    page.locator("#compare").click()
+    page.locator("#scoreChange").click()
+    try_while_lost("switchLane")
+    expect(page.locator("#which")).to_have_text("Original")
+    expect(page.locator("#score")).to_have_text("000100")
+    page.locator("#switchLane").click()
+    expect(page.locator("#which")).to_have_text("Take 02")
+    expect(page.locator("#score")).to_have_text("000000")
+    page.keyboard.press("Escape")
+    page.keyboard.press("Escape")
+    expect(page.locator("#context")).to_have_text("Take 02 / tick 6 / 0 pts")
     try_while_lost("recordings")
     page.locator("#recordings").click()
     try_while_lost("chooseRun")
@@ -297,8 +405,9 @@ if not __debug__:
     raise SystemExit("Assertions must be enabled")
 url = Path(sys.argv[1]).as_uri()
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
-    for check, width, height in ((files, 740, 360), (play, 390, 844), (recover, 1280, 720)):
+    options = ["--use-angle=swiftshader"] if "--swiftshader" in sys.argv[2:] else []
+    browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True, args=options)
+    for check, width, height in ((files, 740, 360), (play, 390, 844), (compare, 390, 844), (recover, 1280, 720)):
         page = browser.new_page(offline=True, has_touch=check is not recover, reduced_motion="no-preference",
                                 viewport={"width": width, "height": height})
         page.set_default_timeout(10000)
