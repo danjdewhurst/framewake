@@ -375,18 +375,18 @@ where the current game can still advance and record another tick.
 
 ## Share a browser game
 
-Add LLVM's `wasm-ld` and Node.js to your build tools. From the generated
+Add LLVM's `wasm-ld` to your build tools. From the generated
 project root, run
 
 ```sh
 mkdir -p target
 BLOOD_WASM_LD="$(command -v wasm-ld)" blood build moteweb --target wasm32-unknown-unknown --emit cdylib --release -o target/mote.wasm
-node web/build.mjs
+blood run webexport.main -- mote
 ```
 
 Open `target/mote.html` in a browser with WebAssembly. Send just that
 file to a friend. It works offline without a server. To keep a copy under
-a new name, run `node web/build.mjs first-pond.html` with an unused path.
+a new name, run `blood run webexport.main -- mote first-pond.html` with an unused path.
 
 Hold a lantern to guide the spirit to it. Drag to steer or use the arrow
 keys, WASD or the touch pad. Press P or Escape to pause and R to restart.

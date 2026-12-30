@@ -69,8 +69,7 @@ After editing the game, run
 The generated guide explains how to save a flight with the SDL player
 and inspect the first changed boundary.
 
-To share Firefly or Windpost as one offline web page, install LLVM's `wasm-ld`
-and Node.js. Follow the browser build instructions in the new project's
+To share Firefly or Windpost as one offline web page, install LLVM's `wasm-ld`. Follow the browser build instructions in the new project's
 `README.md`. Share `target/firefly.html` or `target/windpost.html`.
 
 Open the separate `mote.html` download in a WebAssembly browser to play
@@ -80,7 +79,7 @@ and run these commands inside `../my-pond`.
 ```sh
 mkdir -p target
 blood build moteweb --target wasm32-unknown-unknown --emit cdylib --release -o target/mote.wasm
-node web/build.mjs
+blood run webexport.main -- mote
 ```
 
 Share `target/mote.html` on its own.

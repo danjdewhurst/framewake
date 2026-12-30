@@ -5,7 +5,6 @@ scaffold/windpost.in workspace.blood
 assets/pack.blood vendor/assets/pack.blood
 assets/pack_tests.blood vendor/assets/pack_tests.blood
 assets/package.blood vendor/assets/package.blood
-studio/bundle.mjs studio/bundle.mjs
 studio/effects.mjs studio/effects.mjs
 studio/movement.mjs studio/movement.mjs
 windpost/game/compare.blood windpost/game/compare.blood
@@ -52,7 +51,6 @@ windpost/web/app.mjs windpost/web/app.mjs
 windpost/web/art.mjs windpost/web/art.mjs
 windpost/web/bridge.blood windpost/web/bridge.blood
 windpost/web/bridge_tests.blood windpost/web/bridge_tests.blood
-windpost/web/build.mjs windpost/web/build.mjs
 windpost/web/build_test.mjs windpost/web/build_test.mjs
 windpost/web/engine.mjs windpost/web/engine.mjs
 windpost/web/index.html windpost/web/index.html
@@ -64,3 +62,9 @@ windpost/web/rules.mjs windpost/web/rules.mjs
 windpost/web/test.mjs windpost/web/test.mjs
 windpost/web/test_pack.mjs windpost/web/test_pack.mjs
 windpost/web/workshop.css windpost/web/workshop.css
+webexport/main.blood vendor/webexport/main.blood
+webexport/output.blood vendor/webexport/output.blood
+webexport/wasm.blood vendor/webexport/wasm.blood
+webexport/windpost.blood vendor/webexport/windpost.blood
+scaffold/postexport.in vendor/webexport/package.blood
+scaffold/windpost_export.in vendor/webexport/project.blood

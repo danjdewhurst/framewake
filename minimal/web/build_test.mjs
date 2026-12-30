@@ -3,14 +3,12 @@ import assert from "node:assert/strict"
 import {spawnSync} from "node:child_process"
 import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from "node:fs"
 import {join} from "node:path"
-import {fileURLToPath} from "node:url"
 
 const wasm = readFileSync("target/mote.wasm")
 const cwd = mkdtempSync("target/mote-build-")
-const script = fileURLToPath(new URL("build.mjs", import.meta.url))
 const input = join(cwd, "target/mote.wasm"), output = join(cwd, "target/mote.html")
 function build(ok, ...args) {
-    const result = spawnSync(process.execPath, [script, ...args], {cwd, timeout: 10000, encoding: "utf8"})
+    const result = spawnSync("blood", ["run", "webexport.main", "--", "--in", cwd, "mote", ...args], {timeout: 180000, encoding: "utf8"})
     assert.equal(result.status, ok ? 0 : 1, result.stderr)
 }
 try {

@@ -76,6 +76,6 @@ blood run post.main --release
 
 Edit `windpost/game/islands.blood` to change the terrain. Run `blood run postplay.main --release` on Linux with SDL2 to play the result.
 
-To share an offline browser game, add LLVM's `wasm-ld` and Node.js. Follow the [Firefly](../starter/README.md#share-a-browser-game), [Mote](../minimal/README.md#share-a-browser-game) or [Windpost](../scaffold/windpost.md#build-the-offline-browser-workshop) guide in the project. Share the generated HTML file on its own.
+To share an offline browser game, add LLVM's `wasm-ld`. Follow the [Firefly](../starter/README.md#share-a-browser-game), [Mote](../minimal/README.md#share-a-browser-game) or [Windpost](../scaffold/windpost.md#build-the-offline-browser-workshop) guide in the project. Share the generated HTML file on its own.
 
 [All guides](README.md) · [Play the offline examples](play.md) · [Record and edit a Crossing run](crossing-tour.md) · [Use the engine from Blood](engine-guide.md)

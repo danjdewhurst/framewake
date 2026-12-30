@@ -1,0 +1,28 @@
+namespace webexport
+
+priv fn simple(work: str, game: str, dest: [str], dir: str, shared: str)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let studio = "$shared/studio"
+    let firefly = game == "firefly"
+    let wasm = module(work, game, if firefly { "firefly_web" } else { "moteweb" })?
+    let credits = notices(shared)?
+    let page = if firefly { shell(dir, ("player", "player"), credits)? } else { shell(dir, ("index", "pond"), credits)? }
+    let code = scripts(dir, ["engine"])?
+    code.push("\n")
+    if firefly {
+        let evidence = scripts(dir, ["evidence"])?
+        let import_line = "import {createGame} from \"./engine.mjs\""
+        if !evidence.starts_with(import_line) { fail Problem { message: "Expected Firefly engine import" } }
+        code.push(evidence.replace("$import_line\r\n", "").replace("$import_line\n", ""))
+        code.push("\n")
+        code.push(scripts(studio, ["effects", "frames"])?)
+        code.push("\n")
+        code.push(scripts(dir, ["inspector", "comparison", "player"])?)
+    } else {
+        code.push(scripts(studio, ["frames"])?)
+        code.push("\n")
+        code.push(scripts(dir, ["runs", "pond"])?)
+    }
+    let html = fill(fill(page, "WASM", wasm)?, "SCRIPT", code)?
+    publish(prepare(work, game, html, dest)?)?
+}

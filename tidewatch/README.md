@@ -49,12 +49,12 @@ Use mono, 48 kHz, signed 16-bit PCM WAV with a 16-byte format chunk and 1 to 24,
 
 ## Build from source
 
-Use Blood 0.0.25, LLVM's `wasm-ld` and Node.js. Run from the repository root.
+Use Blood 0.0.25, Clang and LLVM's `wasm-ld`. Run from the repository root.
 
 ```sh
 mkdir -p target
 BLOOD_WASM_LD="$(command -v wasm-ld)" blood build tidewatch_web --target wasm32-unknown-unknown --emit cdylib --release -o target/tidewatch.wasm
-node tidewatch-web/build.mjs
+blood run webexport.main -- tidewatch
 ```
 
 Open `target/tidewatch.html` in a browser with WebAssembly support. It contains the engine, maps, sprites, sound effects and licence notices. The default build can replace its own marked output. Pass a new output path to the builder to save a separate copy.
@@ -62,7 +62,7 @@ Open `target/tidewatch.html` in a browser with WebAssembly support. It contains 
 To ship your own [Logbook pack](../logbook/README.md#tidewatch-assets) or one saved from the browser, supply a new destination followed by the pack.
 
 ```sh
-node tidewatch-web/build.mjs target/my-game.html my-art.twap
+blood run webexport.main -- tidewatch target/my-game.html my-art.twap
 ```
 
 ## Check a recording

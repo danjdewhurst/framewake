@@ -88,13 +88,13 @@ target/windpost-player --route "$route/jump.fwpr" --at 52 --boxes
 
 ## Build the offline browser workshop
 
-Put Node.js, LLVM's `wasm-ld` and Blood with its license files on PATH.
+Put LLVM's `wasm-ld` and Blood with its license files on PATH.
 
 ```sh
 mkdir -p target
 export BLOOD_WASM_LD="$(command -v wasm-ld)"
 blood build postweb --target wasm32-unknown-unknown --emit cdylib --release -o target/windpost.wasm
-node windpost/web/build.mjs
+blood run webexport.main -- windpost
 ```
 
 Open `target/windpost.html` directly in a WebAssembly browser. Choose
@@ -130,7 +130,7 @@ and movement rules.
 target/post pack dusk > "${route:?}/dusk.wpap"
 target/post check-assets "$route/dusk.wpap"
 target/post --assets "$route/dusk.wpap" frame "$route/jump.fwpr" 52 > "${route:?}/dusk.png"
-node windpost/web/build.mjs "$route/dusk.html" "$route/dusk.wpap"
+blood run webexport.main -- windpost "$route/dusk.html" "$route/dusk.wpap"
 ```
 
 Open `dusk.html` directly. To use the same pack on Linux, run

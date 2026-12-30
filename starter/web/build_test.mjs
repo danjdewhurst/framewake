@@ -3,15 +3,13 @@ import assert from "node:assert/strict"
 import {spawnSync} from "node:child_process"
 import {mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync} from "node:fs"
 import {join} from "node:path"
-import {fileURLToPath} from "node:url"
 import {createGame} from "./engine.mjs"
 
 const wasm = readFileSync("target/firefly.wasm")
 const cwd = mkdtempSync("target/firefly-build-")
-const script = fileURLToPath(new URL("build.mjs", import.meta.url))
 const module = join(cwd, "target/firefly.wasm"), page = join(cwd, "target/firefly.html")
 function build(success, ...args) {
-    const result = spawnSync(process.execPath, [script, ...args], {cwd, encoding: "utf8", timeout: 10000})
+    const result = spawnSync("blood", ["run", "webexport.main", "--", "--in", cwd, "firefly", ...args], {encoding: "utf8", timeout: 180000})
     assert.equal(result.status, success ? 0 : 1, result.stderr)
 }
 try {
@@ -49,9 +47,14 @@ try {
         build(false)
         assert.equal(readFileSync(page, "utf8"), html)
     }
-    writeFileSync(module, "not a module")
-    build(false)
-    assert.equal(readFileSync(page, "utf8"), html)
+    // Keep the Wasm header and export names while damaging the last section.
+    const truncated = wasm.subarray(0, -1)
+    assert(!WebAssembly.validate(truncated))
+    for (const broken of [Buffer.from("not a module"), truncated, wasm.subarray(0, 8)]) {
+        writeFileSync(module, broken)
+        build(false)
+        assert.equal(readFileSync(page, "utf8"), html)
+    }
     assert.deepEqual(readdirSync(cwd).sort(), ["Flying 夜.html", "target"])
     console.log("Firefly page rebuild, custom destination, notices and file protection passed.")
 } finally {

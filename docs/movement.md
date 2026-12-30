@@ -382,7 +382,7 @@ disk never changes.
 
 ### Build the inspector
 
-Use Blood 0.0.25, `wasm-ld` and Node.js 24 from the repository root.
+Use Blood 0.0.25, Clang and `wasm-ld` from the repository root.
 Choose an unused name for the example.
 
 ```sh
@@ -391,8 +391,9 @@ blood build flight.terrain.main --release -o target/motion
 target/motion --record target/fall.fwmr
 BLOOD_WASM_LD="$(command -v wasm-ld)" blood build motionweb \
   --target wasm32-unknown-unknown --emit cdylib --release -o target/motion.wasm
-node motion/web/engine_test.mjs
-node motion/web/build.mjs target/fall.fwmr
+# Optional check with Node.js 24
+# node motion/web/engine_test.mjs
+blood run webexport.main -- motion target/fall.fwmr
 ```
 
 Open `target/motion.html` from disk. The page contains the example,
@@ -569,15 +570,16 @@ for **both** runs. Changing the width leaves the original run intact.
 ### Inspect the landing in Ledge lab
 
 Build the offline page from the repository root. Use Blood 0.0.25,
-LLVM’s `wasm-ld` and Node.js 24. If Blood cannot locate the linker,
+Clang and LLVM’s `wasm-ld`. If Blood cannot locate the linker,
 set `BLOOD_WASM_LD` to its full path.
 
 ```sh
 mkdir -p target
 blood build flight.ledges.main --release -o target/ledges
 blood build ledgeweb --target wasm32-unknown-unknown --emit cdylib --release -o target/ledges.wasm
-node ledges/web/test.mjs
-node ledges/web/build.mjs
+# Optional check with Node.js 24
+# node ledges/web/test.mjs
+blood run webexport.main -- ledges
 ```
 
 The test checks all 336 WebAssembly reports and all 28 terrain maps

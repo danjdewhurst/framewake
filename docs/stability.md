@@ -304,6 +304,9 @@ output path omits the comment that identifies a generated page.
 
 ### Repeat the two edits
 
+These commands use the Node.js builders bundled with 0.42.0. For new
+projects from this checkout, use the Blood exporter in the generated guide.
+
 Use a new directory with the verified Linux archive and
 `far-lantern.mote` and `firefly-assist.json`. These commands change only
 the two new projects. They use Bash, GNU sed and the SDL dummy drivers. Run each block in

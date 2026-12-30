@@ -6,7 +6,7 @@ Download [the standalone game](https://github.com/danjdewhurst/framewake/release
 
 ![Crossing in the browser](web-player.png)
 
-[Build your own game file](../studio/README.md) from a Crossing recording with Blood, wasm-ld and Node.js. Everything runs locally.
+[Build your own game file](../studio/README.md) from a Crossing recording with Blood, Clang and wasm-ld. Everything runs locally.
 
 ## Play Crossing on Linux
 

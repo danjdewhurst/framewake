@@ -1,0 +1,7 @@
+namespace webexport
+
+priv fn render(work: str, game: str, paths: [str])
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    if game != "mote" { fail Problem { message: "Expected mote" } }
+    simple(work, game, paths, "web", "vendor")?
+}

@@ -112,6 +112,7 @@ node --input-type=module - "$out" "$pkg" "$tmp/site/target" <<'JS'
 import assert from "node:assert/strict"
 import {spawn, spawnSync} from "node:child_process"
 import {once} from "node:events"
+import {Script} from "node:vm"
 import {readFileSync, writeFileSync} from "node:fs"
 import {createEngine} from "./studio/engine.mjs"
 import {createGame} from "./tidewatch-web/engine.mjs"
@@ -267,6 +268,7 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost",
     assert(html.includes("Blood 0.0.25"))
     const data = id => Buffer.from(html.match(new RegExp('id="' + id + '">([^<]+)</script>'))[1], "base64")
     const wasm = data(name === "framewake" || name === "windpost" ? "wasm" : "module")
+    assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
     if (name === "windpost") {
         const game = await createWorkshop(wasm)
         const original = readFileSync(pkg + "/original.fwtm")
@@ -311,7 +313,7 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost",
         writeFileSync(target + "/" + module + ".wasm", wasm, {flag: "wx"})
     }
     if (name === "motion") {
-        assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
+        new Script(html.match(/id="worker">([\s\S]+?)<\/script>/)[1])
         writeFileSync(target + "/fall.fwmr", data("sample"), {flag: "wx"})
         continue
     }
@@ -398,27 +400,26 @@ for (const name of ["crossing", "framewake", "tidewatch", "firefly", "windpost",
 JS
 (
     cd "$tmp/site"
-    node studio/build.mjs
-    node tidewatch-web/build.mjs
-    node starter/web/build.mjs
-    node windpost/web/build.mjs
+    unset BLOOD_CPU
+    export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/site-cache" BLOOD_WASM_LD="$(command -v wasm-ld)"
+    blood run webexport.main -- studio
+    blood run webexport.main -- tidewatch
+    blood run webexport.main -- firefly
+    blood run webexport.main -- windpost
     node minimal/web/test.mjs
-    node minimal/web/build.mjs
-    node ledges/web/build.mjs
+    blood run webexport.main -- mote
+    blood run webexport.main -- ledges
     if ! cmp target/fall.fwmr "$pkg/fall.fwmr"; then
         echo "Motion page sample differs from the packaged fall" >&2
         exit 1
     fi
-    node motion/web/build.mjs target/fall.fwmr
+    blood run webexport.main -- motion target/fall.fwmr
     for page in framewake.html crossing.html tidewatch.html firefly.html windpost.html mote.html ledges.html motion.html; do
         if ! cmp "target/$page" "$out/$page"; then
             echo "Bundled page differs from the source build: $page" >&2
             exit 1
         fi
     done
-    # Match the builder, even if the caller normally targets a generic native CPU.
-    unset BLOOD_CPU
-    export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/site-cache"
     blood build flight.ledges.main --release -o target/ledges
     node ledges/web/test.mjs
     timeout 90 node ledges/web/recording_test.mjs "$pkg/motion"
@@ -520,7 +521,7 @@ fi
     BLOOD_WASM_LD="$(command -v wasm-ld)" blood build moteweb \
         --target wasm32-unknown-unknown --emit cdylib --release -o target/mote.wasm
     cmp target/mote.wasm "$tmp/site/target/mote.wasm"
-    node web/build.mjs
+    blood run webexport.main -- mote
     cmp target/mote.html "$out/mote.html"
     TMPDIR="$tmp" node web/parity.mjs "$out/far-lantern.mote"
     blood build demo.main --release -o "$tmp/demo"
@@ -703,7 +704,7 @@ JS
     BLOOD_WASM_LD="$(command -v wasm-ld)" blood build firefly_web \
         --target wasm32-unknown-unknown --emit cdylib --release -o target/firefly.wasm
     cmp target/firefly.wasm "$tmp/site/target/firefly.wasm"
-    node web/build.mjs
+    blood run webexport.main -- firefly
     cmp target/firefly.html "$out/firefly.html"
     blood build headless.main --release -o "$tmp/headless"
     blood build play.main --release -o "$tmp/play"
@@ -723,7 +724,7 @@ python3 -IB release/test_show.py "$pkg/firefly" "$out/firefly-assist.json"
     BLOOD_WASM_LD="$(command -v wasm-ld)" blood build postweb \
         --target wasm32-unknown-unknown --emit cdylib --release -o target/windpost.wasm
     cmp target/windpost.wasm "$tmp/site/target/windpost.wasm"
-    node windpost/web/build.mjs
+    blood run webexport.main -- windpost
     cmp target/windpost.html "$out/windpost.html"
     blood build post.main --release -o target/post
     blood build postplay.main --release -o target/windpost-player
@@ -731,7 +732,7 @@ python3 -IB release/test_show.py "$pkg/firefly" "$out/firefly-assist.json"
     target/post demo | cmp "$pkg/demo.keys" -
     target/post pack | cmp <("$pkg/post" pack) -
     target/post pack dusk | cmp "$pkg/dusk.wpap" -
-    node windpost/web/build.mjs "$tmp/dusk.html" "$pkg/dusk.wpap"
+    blood run webexport.main -- windpost "$tmp/dusk.html" "$pkg/dusk.wpap"
     target/post frame "$pkg/repaired.fwtm" 58 "$pkg/demo.keys" | cmp "$pkg/jump.png" -
     target/windpost-player --demo --at 52 --boxes --png > "$tmp/airborne.png"
     "$pkg/windpost-player" --demo --at 52 --boxes --png | cmp "$tmp/airborne.png" -

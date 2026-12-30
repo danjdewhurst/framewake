@@ -5,7 +5,7 @@ Install the following tools in advance.
 
 - Bash, Git, tar, GNU coreutils and GNU binutils (`strip` and `readelf`)
 - Blood 0.0.25 with its standard library and notices beside the compiler
-- Clang, LLVM LLD including `wasm-ld`, and Node.js on PATH (tested with Node.js 24)
+- Clang and LLVM LLD including `wasm-ld` on PATH
 
 Before going offline, provision the locked official Blood `tar` package
 for the [Linux archive writer](archive/package.lock). Run this once per
@@ -28,14 +28,25 @@ bash release/build.sh target/downloads
 (cd target/downloads && sha256sum -c SHA256SUMS)
 ```
 
-Both profiles build without Python. Bash checks the tools, anchors
+Both profiles build without Python or Node.js. Bash checks the tools, anchors
 relative paths and extracts a clean Git snapshot. It builds the locked
 packer from that snapshot and removes the temporary tree on exit.
 The [Blood packer](archive/src/build.blood) selects the build stages.
 It uses GNU `env` to isolate native compiler settings from the browser
 builds. It publishes the downloads after all stages succeed. `python3 release/build.py` still accepts the same
 arguments and starts the Bash command. The independent verifier and test
-scripts need Python 3.10 or newer.
+scripts need Python 3.10 or newer and Node.js 24.
+
+The [Blood exporter](../webexport/main.blood) compares each supplied Wasm
+module byte for byte with a release build from the same workspace. Keep
+the compiler, linker and build settings the same for both steps. This
+rejects stale or damaged modules, including valid modules built from
+other sources. The exporter rejects host imports and checks the names and
+kinds of required exports against the browser bridge. It trusts the local
+toolchain and sources. It does not run
+JavaScript or instantiate Wasm. Native Blood code validates the recordings,
+example runs and asset packs. Use the independent verifier and offline
+Chrome tests to check the browser ABI, rendering and classic workers.
 
 The builder prints the commit and unpacks a local Git archive in temporary
 storage. It sets `BLOOD_OFFLINE=1` and uses `BLOOD_CPU=generic` for Linux only.
@@ -593,7 +604,9 @@ blood run scaffoldbuild.main --release -- --2d --verify target/framewake-2d &&
 The [helper](upgrade_038.sh) checks the old archive digest. It generates
 clean old and new templates in private scratch space. It compares the
 original workspace and libraries with the old template before replacing
-`vendor` in the copy. For Windpost this also updates the top-level
+`vendor` in the copy. It adds only `vendor/webexport` to the workspace.
+It keeps the old bundling helper for the project's existing Node.js build
+script. Fresh projects use the Blood exporter alone. For Windpost this also updates the top-level
 `studio` and `LICENSE`. It keeps game files, local tests, web sources,
 recordings and hidden files. It skips top-level `.git`, `.blood` and
 `target`. Save anything you want to bring over outside those paths.

@@ -181,14 +181,14 @@ replacing the spare flight. To test a fix, use the saved flight with
 
 ## Share a browser game
 
-With Blood 0.0.25, LLVM's `wasm-ld` and Node.js, build one HTML file.
+With Blood 0.0.25, Clang and LLVM's `wasm-ld`, build one HTML file.
 These commands run in a generated project. In the Framewake checkout,
 use `starter/web/` in place of `web/` in all commands below.
 
 ```sh
 mkdir -p target
 BLOOD_WASM_LD="$(command -v wasm-ld)" blood build firefly_web --target wasm32-unknown-unknown --emit cdylib --release -o target/firefly.wasm
-node web/build.mjs
+blood run webexport.main -- firefly
 ```
 
 Open `target/firefly.html` locally. Share that file on its own. It contains
@@ -257,7 +257,7 @@ recordings intact.
 After changing the course, rerun both build commands. The demo may no
 longer finish. Update `game.demo` to fit your rules. The default output
 can replace a previous marked build. Keep hand edits elsewhere. To write
-a separate copy, pass a new filename as in `node web/build.mjs target/dusk.html`.
+a separate copy, pass a new filename as in `blood run webexport.main -- firefly target/dusk.html`.
 
 ## Play on Linux
 

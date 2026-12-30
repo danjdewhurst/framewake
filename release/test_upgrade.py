@@ -71,6 +71,8 @@ def build(folder, name):
     run(folder, "blood", "build", wasm, "--target", "wasm32-unknown-unknown",
         "--emit", "cdylib", "--release", "-o", f"target/{stem}.wasm")
     run(folder, "node", f"{web}/build.mjs")
+    if (folder / "vendor/webexport").is_dir():
+        run(folder, "blood", "run", "webexport.main", "--", stem)
     assert (folder / f"target/{stem}.html").stat().st_size > 0
 
 
@@ -202,9 +204,12 @@ def check_game(root, archive, old, new, name):
             saved.chmod(0o755)
         shutil.rmtree(saved)
     upgrade()
+    shared.add("workspace.blood")
     expected = {p: digest for p, digest in original.items()
                 if p.parts[0] not in shared | {".git", ".blood", "target"}}
     expected.update({p: digest for p, digest in snapshot(fresh).items() if p.parts[0] in shared})
+    bundle = Path("studio/bundle.mjs" if name == "windpost" else "vendor/studio/bundle.mjs")
+    expected[bundle] = original[bundle]
     assert expected[Path("vendor/engine/clock.blood")] != original[Path("vendor/engine/clock.blood")]
     assert snapshot(trial) == expected
     upgrade(reject=b"Destination already exists")

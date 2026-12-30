@@ -69,11 +69,18 @@ for part in workspace.blood "${shared[@]}"; do
         exit 1
     fi
 done
-cmp "$tmp/old/workspace.blood" "$tmp/new/workspace.blood" || {
+# The only workspace change supported by this migration is the exporter.
+sed '/^    members: \[$/a\        "vendor/webexport",' "$tmp/old/workspace.blood" > "$tmp/expected"
+cmp "$tmp/expected" "$tmp/new/workspace.blood" || {
     echo "The new template needs a different workspace. Review it manually." >&2
     exit 1
 }
 
+# Preserve the dependency of the project's own 0.38 web/build.mjs.
+bundle=vendor/studio/bundle.mjs
+if [[ $3 == windpost ]]; then bundle=studio/bundle.mjs; fi
+cp -- "$tmp/old/$bundle" "$tmp/new/$bundle"
+shared+=(workspace.blood)
 mkdir -m 700 "$tmp/game"
 while IFS= read -r -d '' entry; do
     name=${entry##*/}

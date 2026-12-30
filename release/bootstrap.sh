@@ -6,7 +6,7 @@ error() { printf '%s\n' "$1" >&2; exit 2; }
 profile=$1
 source_flags=()
 case $profile in
-    full|2d) extra=(wasm-ld node) ;;
+    full|2d) extra=(wasm-ld) ;;
     assets3d) extra=() ;;
     gantry) extra=(sha256sum) ;;
     glb) extra=(sed) ;;

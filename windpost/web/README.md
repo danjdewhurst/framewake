@@ -6,14 +6,14 @@ run in WebAssembly. The page needs no server, account or network.
 
 ## Build
 
-Use Blood 0.0.25, LLVM's `wasm-ld` and Node.js on your path. From the
+Put Blood 0.0.25, Clang and LLVM's `wasm-ld` on your path. From the
 repository root, run
 
 ```sh
 mkdir -p target
 export BLOOD_WASM_LD="$(command -v wasm-ld)"
 blood build postweb --target wasm32-unknown-unknown --emit cdylib --release -o target/windpost.wasm
-node windpost/web/build.mjs
+blood run webexport.main -- windpost
 ```
 
 Open `target/windpost.html` in a current WebAssembly browser. The default
@@ -52,7 +52,7 @@ with the page. Choose a new output path.
 ```sh
 folder=$(mktemp -d) || exit 1
 blood run post.main --release -- pack dusk > "${folder:?}/dusk.wpap"
-node windpost/web/build.mjs "$folder/dusk.html" "$folder/dusk.wpap"
+blood run webexport.main -- windpost "$folder/dusk.html" "$folder/dusk.wpap"
 ```
 
 Open `dusk.html` offline. Both runs use the new art and effects. **Save →
