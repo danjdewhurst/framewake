@@ -31,6 +31,9 @@ with sync_playwright() as pw:
 
 rows = data["rows"]
 assert len(rows) == 1226
+vertices = data["sceneVertices"]
+assert 0 < vertices <= 65536 * len(rows) and vertices % 3 == 0
+print(f"Scene stream: {vertices} vertices, {vertices * 40} bytes after warmup")
 print("Chrome ms                          n      p50      p95      p99      max")
 for name, sample in (("all", rows), ("ordinary", [x for x in rows if x[0] % 120]),
                      ("checkpoint", [x for x in rows if x[0] % 120 == 0])):

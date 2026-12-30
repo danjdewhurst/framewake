@@ -78,12 +78,50 @@ priv fn span(mut p: geometry3d.Writer, mut out: [f32], start: camera3d.Vec3, wir
         }
     }
 }
+
+// Keep the standalone writer usable without an art_frame header.
 pub fn district(mut p: geometry3d.Writer, mut out: [f32], eye: camera3d.Vec3) {
+    draw_district(mut p,mut out,eye,[])
+}
+
+// The shader accepts -w <= x,y,z <= w. Reject a whole prop only when
+// the corner furthest inside a plane still lies outside it. Work from
+// the packed matrix so an off-centre lens uses the same six planes.
+priv fn visible(clip: [f32], centre: camera3d.Vec3, half: camera3d.Vec3) -> bool {
+    if clip.len() == 0 { return true }
+    let w = v(clip[3].to_f64(),clip[7].to_f64(),clip[11].to_f64())
+    let reach = v(centre.x.abs(),centre.y.abs(),centre.z.abs()).add(half)
+    for axis in 0u64..3 {
+        let row = v(clip[axis].to_f64(),clip[axis+4].to_f64(),clip[axis+8].to_f64())
+        let bias = clip[axis+12].to_f64()
+        // Allow for f32 position packing and shader rounding, including
+        // cancellation between w and z near the far plane.
+        let error = 1e-6*(1.0+bias.abs()+v(w.x.abs()+row.x.abs(),
+            w.y.abs()+row.y.abs(),w.z.abs()+row.z.abs()).dot(reach))
+        for sign in [-1.0f64,1.0] {
+            let normal = w.add(row.mul(sign))
+            let radius = v(normal.x.abs(),normal.y.abs(),normal.z.abs()).dot(half)
+            if normal.dot(centre)+bias*sign+radius < -error { return false }
+        }
+    }
+    true
+}
+
+priv fn tower_visible(clip: [f32], delta: camera3d.Vec3) -> bool {
+    // 58 m walls below the roof, plus a mast up to 6.105 m above it.
+    visible(clip,delta.add(v(0.0,-25.5,0.0)),v(6.0,32.5,5.0))
+}
+
+priv fn draw_district(mut p: geometry3d.Writer, mut out: [f32], eye: camera3d.Vec3, clip: [f32]) {
     for side in [-1.0f64,1.0] {
         for i in 0i32..7 {
             let x = (i-1).to_f64()*32.0
             if x-eye.x < 92.0 && eye.x-x < 90.0 {
-                span(mut p,mut out,v(x,-2.4,4.5+side*16.5),i < 6 && x-eye.x < 60.0)
+                let pole = v(x,-2.4,4.5+side*16.5)
+                // Include the full 32 m cable even if its pole is off screen.
+                if visible(clip,pole.sub(eye).add(v(16.0,-17.0,0.0)),v(17.0,18.0,2.0)) {
+                    span(mut p,mut out,pole,i < 6 && x-eye.x < 60.0)
+                }
             }
         }
     }
@@ -97,18 +135,24 @@ pub fn district(mut p: geometry3d.Writer, mut out: [f32], eye: camera3d.Vec3) {
             let y = if far { (seed%29).to_f64()-3.0 } else { (seed%19).to_f64()-12.0 }
             let roof = v(x,y,z)
             let delta = roof.sub(eye)
-            if delta.dot(delta) < 12996.0 { tower(mut p,mut out,roof,6.6+(seed%5).to_f64(),seed,!far) }
+            if delta.dot(delta) < 12996.0 && tower_visible(clip,delta) {
+                tower(mut p,mut out,roof,6.6+(seed%5).to_f64(),seed,!far)
+            }
         }
     }
     for x in [-25.0f64,164.0] {
         for i in 0i32..5 {
-            tower(mut p,mut out,v(x,(i*9%16).to_f64()-7.0,11.0*(i-2).to_f64()),8.0,i,false)
+            let roof = v(x,(i*9%16).to_f64()-7.0,11.0*(i-2).to_f64())
+            if tower_visible(clip,roof.sub(eye)) { tower(mut p,mut out,roof,8.0,i,false) }
         }
     }
     for i in 0i32..6 {
         let s = if i%2 == 0 { -1.0 } else { 1.0 }
         let origin = v(16.0+i.to_f64()*25.0,5.8+(i%3).to_f64()*2.4,4.0+19.5*s)
         let delta = origin.sub(eye)
-        if delta.dot(delta) < 6400.0 { crane(mut p,mut out,origin,v(0.8,0.0,-0.6*s)) }
+        // Both jib rotations fit inside a 12 m horizontal radius.
+        if delta.dot(delta) < 6400.0 && visible(clip,delta.add(v(0.0,-19.0,0.0)),v(12.0,23.0,12.0)) {
+            crane(mut p,mut out,origin,v(0.8,0.0,-0.6*s))
+        }
     }
 }

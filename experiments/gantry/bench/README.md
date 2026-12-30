@@ -18,6 +18,12 @@ harness alone adds measurement exports. Its driver accepts `--quick` as the
 last argument to `measure.py` for one warmup and one smoke pass. The build
 script runs the full workload.
 
+Both frame benchmarks print the total scene vertices and upload bytes
+after warmup. Each of the 1,226 measured frames submits one scene batch
+with 40 bytes per vertex. These totals exclude uniforms, the HUD and
+driver copies. The hosts use different aspect ratios, so compare each
+host with its own baseline.
+
 ## Method
 
 The simulation test discards two passes and pools ten. Chrome runs

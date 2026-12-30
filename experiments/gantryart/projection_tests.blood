@@ -92,3 +92,58 @@ test "deck projection preserves millimetre moves at signed 50 km offsets" {
         }
     }
 }
+
+// Independent of the prop bounds. Use the shader's f32 transform on every
+// submitted corner and require one common rejecting plane for a triangle.
+priv fn clipped_triangle(frame: [f32], start: u64) -> bool {
+    for axis in 0u64..3 {
+        for sign in [-1.0f32,1.0] {
+            let outside = true
+            for j in 0u64..3 {
+                let i = start+10*j
+                if clip_row(frame,i,3)+sign*clip_row(frame,i,axis) >= 0.0 { outside = false }
+            }
+            if outside { return true }
+        }
+    }
+    false
+}
+
+test "district culling keeps the original triangles in order unless a clip plane excludes them" {
+    let full = Vec.filled(WORDS,0.0f32)
+    let kept = Vec.filled(WORDS,0.0f32)
+    let removed = 0u64
+    let retained = 0u64
+    for view in 0i32..24 {
+        let target = v((view%5).to_f64()*32.0,0.95,4.0)
+        let lens = Orbit { yaw: 0.28+view.to_f64()*0.69, pitch: (view%7-3).to_f64()*0.42,
+            distance: 7.5, aspect: if view%2 == 0 { 1.78 } else { 0.56 }, scale: 2.0,
+            lead: if view%3 == 0 { 0.0 } else { 0.12 }, rise: 0.34 }
+        let .Some(eye) = lens.write(mut full,target,0.0,0) else { assert false }
+        let .Some(a) = geometry3d.Writer.new(full,32,eye,target.sub(eye),NEAR) else { assert false }
+        let .Some(b) = geometry3d.Writer.new(kept,32,eye,target.sub(eye),NEAR) else { assert false }
+        district(mut a,mut full,eye)
+        draw_district(mut b,mut kept,eye,full[..16])
+        let .Some(n) = a.count() else { assert false }
+        let .Some(m) = b.count() else { assert false }
+        assert n >= m && n%3 == 0
+        removed += n-m
+        retained += m
+        let j = 32u64
+        for t in 0u64..n/3 {
+            let i = 32+t*30
+            let same = j < 32+m*10
+            if same {
+                for k in 0u64..30 {
+                    if full[i+k] != kept[j+k] {
+                        same = false
+                        break
+                    }
+                }
+            }
+            if same { j += 30 } else { assert clipped_triangle(full,i) }
+        }
+        assert j == 32+m*10
+    }
+    assert removed > 0 && retained > 0
+}
