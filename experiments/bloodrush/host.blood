@@ -20,6 +20,14 @@ pub fn open() -> u64 {
     std.hot.box_new(Desk { game: move game, bank: effect_bank() })
 }
 
+// The replay host uses the live player's clips. Decode the pair directly
+// instead of allocating two empty histories and synthesizing audio first.
+@export("rush_open_replay")
+pub fn open_replay(data: [u8]) -> u64 {
+    let .Some(game) = Session.decode(data) else { return 0 }
+    std.hot.box_new(Desk { game: move game, bank: Vec.new<Vec<i16>>() })
+}
+
 @export("rush_drop")
 pub fn close(id: u64) { std.hot.box_drop<Desk>(id) }
 
@@ -32,6 +40,25 @@ pub fn save(id: u64, mut out: [u8]) -> i32 {
     let .Some(d) = std.hot.try_box_take<Desk>(id) else { return 0 }
     defer std.hot.box_put(id, move d)
     write_tape(d.game.encode(),mut out)
+}
+
+// A command describes the tick ahead of its boundary. Looking at the
+// world at that boundary would give the settings of the previous tick.
+@export("rush_tuning")
+pub fn tuning(id: u64, source: i32, tick: i32, mut out: [i32]) -> bool {
+    if tick < 0 || out.len() != 2 { return false }
+    let .Some(d) = std.hot.try_box_take<Desk>(id) else { return false }
+    defer std.hot.box_put(id, move d)
+    let at = tick.to_u64()
+    let rules = match source {
+        0 => d.game.original.tuning(at)
+        1 => if d.game.branched { d.game.trial.tuning(at) } else { return false }
+        _ => { return false }
+    }
+    let .Some(r) = rules else { return false }
+    out[0] = r.speed
+    out[1] = r.damage
+    true
 }
 
 // Produce a separate comparison. This desk retains both histories, the

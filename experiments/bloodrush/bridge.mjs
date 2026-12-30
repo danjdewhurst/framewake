@@ -13,69 +13,80 @@ export async function loadArena(encoded) {
     const ptr = a.blood_alloc(4*(capacity+fields.length),16) >>> 0
     if (!ptr) throw Error("No room for the arena")
     const data = ptr+4*fields.length
-    const info = {}
-    let memory, snapshot, vertices, id = 0n
+    let memory, snapshot, vertices
     function bind() {
         if (memory === a.memory.buffer) return
         memory = a.memory.buffer
         snapshot = new Int32Array(memory,ptr,fields.length)
         vertices = new Float32Array(memory,data,capacity)
     }
-    function read() {
-        if (!a.rush_read(id,ptr,fields.length)) throw Error("Cannot read the current run")
-        bind()
-        for (let i=0;i<fields.length;i++) info[fields[i]]=snapshot[i]
-        return info
+    const maxBytes = a.rush_max_bytes()
+    if (maxBytes <= 0 || maxBytes > capacity*4) throw Error("Recording buffer too small")
+    // Synchronous views share Wasm scratch buffers, never simulation
+    // state. Keep a separate pose when looking around a trial.
+    function view(desk) {
+        const info = {}
+        function read() {
+            if (!a.rush_read(desk.id,ptr,fields.length)) throw Error("Cannot read the current run")
+            bind()
+            for (let i=0;i<fields.length;i++) info[fields[i]]=snapshot[i]
+            return info
+        }
+        function draw(renderer, aspect, title=false) {
+            if (renderer.cast) {
+                const count = a.rush_frame(desk.id,aspect,title ? 4 : 3,data,capacity)
+                if (!count) throw Error("Cannot project the searchlight")
+                bind()
+                renderer.cast(vertices,count)
+            }
+            const project = renderer.inspect && !title ? a.rush_inspect : a.rush_frame
+            for (let layer=title ? 2 : 0;layer<(title ? 3 : 2);layer++) {
+                const count = project(desk.id,aspect,layer,data,capacity)
+                if (!count) throw Error("Cannot project the current state")
+                bind()
+                renderer.draw(vertices,count,layer===1)
+            }
+        }
+        function save() {
+            const n = a.rush_save(desk.id,data,maxBytes)
+            if (!n) throw Error("Recording unavailable")
+            return new Uint8Array(a.memory.buffer,data,n).slice()
+        }
+        function compare() {
+            // The report fits in the pose buffer. Keep the live pose in info.
+            if (!a.rush_compare(desk.id,ptr,14)) return null
+            bind()
+            const [through,originalExtra,retryExtra,input,first,last,count,
+                hp,originalHp,retryHp,score,originalScore,retryScore,mask] = snapshot
+            return {through,originalExtra,retryExtra,input,first,last,count,
+                hp,originalHp,retryHp,score,originalScore,retryScore,mask}
+        }
+        function watch(t) { return Number.isInteger(t) && t>=-1 && t<=info.original && a.rush_watch(desk.id,t) ? read() : null }
+        function scrub(t) { return Number.isInteger(t) && t>=-1 && t<=info.end && a.rush_scrub(desk.id,t) ? read() : null }
+        return {info, read, draw, save, compare, watch, scrub}
     }
+
+    const live = {id:0n}
+    const game = view(live)
+    const {read,info} = game
     function reset() {
         const next = a.rush_open()
         if (!next) throw Error("No space for a recording")
-        if (id) a.rush_drop(id)
-        id = next
+        if (live.id) a.rush_drop(live.id)
+        live.id = next
         return read()
     }
-    function draw(renderer, aspect, title=false) {
-        if (renderer.cast) {
-            const count = a.rush_frame(id,aspect,title ? 4 : 3,data,capacity)
-            if (!count) throw Error("Cannot project the searchlight")
-            bind()
-            renderer.cast(vertices,count)
-        }
-        const project = renderer.inspect && !title ? a.rush_inspect : a.rush_frame
-        for (let layer=title ? 2 : 0;layer<(title ? 3 : 2);layer++) {
-            const count = project(id,aspect,layer,data,capacity)
-            if (!count) throw Error("Cannot project the current state")
-            bind()
-            renderer.draw(vertices,count,layer===1)
-        }
-    }
     function clip(index) {
-        const n = a.rush_clip(id,index,data,capacity*2)
+        const n = a.rush_clip(live.id,index,data,capacity*2)
         if (!n) throw Error("Audio clip unavailable")
         return new Int16Array(a.memory.buffer,data,n).slice()
-    }
-    const maxBytes = a.rush_max_bytes()
-    if (maxBytes <= 0 || maxBytes > capacity*4) throw Error("Recording buffer too small")
-    function save() {
-        const n = a.rush_save(id,data,maxBytes)
-        if (!n) throw Error("Recording unavailable")
-        return new Uint8Array(a.memory.buffer,data,n).slice()
     }
     function load(bytes) {
         if (!(bytes instanceof Uint8Array) || !bytes.length || bytes.length>maxBytes) return false
         new Uint8Array(a.memory.buffer,data,bytes.length).set(bytes)
-        if (!a.rush_load(id,data,bytes.length)) return false
+        if (!a.rush_load(live.id,data,bytes.length)) return false
         read()
         return true
-    }
-    function compare() {
-        // The report fits in the pose buffer. Keep the live pose in info.
-        if (!a.rush_compare(id,ptr,14)) return null
-        bind()
-        const [through,originalExtra,retryExtra,input,first,last,count,
-            hp,originalHp,retryHp,score,originalScore,retryScore,mask] = snapshot
-        return {through,originalExtra,retryExtra,input,first,last,count,
-            hp,originalHp,retryHp,score,originalScore,retryScore,mask}
     }
     // The frame buffer is scratch space. Copy both maps before the first draw.
     function steel() {
@@ -87,15 +98,39 @@ export async function loadArena(encoded) {
         return {detail, albedo}
     }
     function step(c) {
-        const flags = a.rush_step(id,c.buttons,c.turn,c.look,c.weapon,c.speed,c.damage)
+        const flags = a.rush_step(live.id,c.buttons,c.turn,c.look,c.weapon,c.speed,c.damage)
         if (flags < 0) throw Error("Input refused")
         return read()
     }
-    function elapsed(ns) { return a.rush_elapsed(id,BigInt(ns)) }
-    function audioTick() { return a.rush_audio_tick(id) }
-    function watch(t) { return Number.isInteger(t) && t>=-1 && t<=info.original && a.rush_watch(id,t) ? read() : null }
-    function scrub(t) { return Number.isInteger(t) && t>=-1 && t<=info.end && a.rush_scrub(id,t) ? read() : null }
-    function branch(t) { return Number.isInteger(t) && t>=0 && t<=info.end && a.rush_branch(id,t) ? read() : null }
+    function elapsed(ns) { return a.rush_elapsed(live.id,BigInt(ns)) }
+    function audioTick() { return a.rush_audio_tick(live.id) }
+    function branch(t) { return Number.isInteger(t) && t>=0 && t<=info.end && a.rush_branch(live.id,t) ? read() : null }
+
+    function tuning(source,tick) {
+        if (source !== (source|0) || tick !== (tick|0) || !a.rush_tuning(live.id,source,tick,ptr,2)) return null
+        bind()
+        return {speed:snapshot[0], damage:snapshot[1]}
+    }
+    function retune(source,tick,field,value) {
+        // Reject values that would wrap or truncate at the Wasm boundary.
+        if (![source,tick,field,value].every(n=>n === (n|0))) return null
+        const size = a.rush_retune(live.id,source,tick,field,value,data,maxBytes)
+        if (!size) return null
+        const desk = {id:a.rush_open_replay(data,size)}
+        if (!desk.id) return null
+        function dispose() {
+            if (desk.id) a.rush_drop(desk.id)
+            desk.id = 0n
+        }
+        try {
+            const trial = view(desk)
+            trial.read()
+            return {...trial, dispose}
+        } catch (error) {
+            dispose()
+            throw error
+        }
+    }
     reset()
-    return {info, read, reset, draw, clip, steel, step, elapsed, audioTick, watch, scrub, branch, compare, maxBytes, save, load}
+    return {...game, reset, clip, steel, step, elapsed, audioTick, branch, tuning, retune, maxBytes, load}
 }

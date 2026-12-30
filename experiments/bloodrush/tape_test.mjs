@@ -72,6 +72,12 @@ function futures(id) {
     return frames
 }
 
+function noTuning(id, source, tick, length=2) {
+    bytes(12).fill(42)
+    assert.equal(api.rush_tuning(id,source,tick,ptr,length), 0)
+    assert.deepEqual(bytes(12), Buffer.alloc(12,42))
+}
+
 const source = api.rush_open()
 assert.ok(source)
 rejectComparison(source, 14)
@@ -80,6 +86,7 @@ const fork = [32, 32768, -32768, 2, 1400, 50]
 const trial = [...original.slice(0, 119), fork, [4, -37, 71, 1, 900, 17]]
 assert.equal(api.rush_elapsed(source, 3_000_000_000n), 180)
 for (const command of original) assert.ok(api.rush_step(source, ...command) >= 0)
+noTuning(source, 1, 0)
 assert.equal(api.rush_branch(source, 119), 1)
 assert.equal(api.rush_elapsed(source, 50_000_000n), 122)
 for (const command of [...trial.slice(119), fork]) assert.ok(api.rush_step(source, ...command) >= 0)
@@ -91,6 +98,19 @@ assert.notDeepEqual(frames[1], frames[4])
 assert.equal(api.rush_elapsed(source, 25_000_000n), 122)
 assert.equal(api.rush_watch(source, 119), 1)
 const preview = pose(source)
+for (const [lane, commands] of [original, trial].entries()) {
+    for (const [tick, command] of commands.entries()) {
+        assert.equal(api.rush_tuning(source,lane,tick,ptr,2), 1)
+        assert.deepEqual(Array.from(new Int32Array(api.memory.buffer,ptr,2)), command.slice(4))
+    }
+    noTuning(source, lane, commands.length)
+}
+noTuning(0n, 0, 0)
+noTuning(source, 2, 0)
+noTuning(source, 0, -1)
+noTuning(source, 0, 0, 1)
+noTuning(source, 0, 0, 3)
+assert.deepEqual(pose(source), preview)
 const tape = fixture(original, trial)
 
 // Select the shortened retry even while watching the original.
@@ -158,12 +178,14 @@ const idle = [0, 0, 0, 0, 850, 25]
 const shot = [...Array(120).fill(idle), [32, 0, 0, 1, 850, 25]]
 assert.equal(api.rush_elapsed(desk, 2_025_000_000n), 121)
 for (const command of shot) assert.ok(api.rush_step(desk, ...command) >= 0)
+noTuning(id, 0, 0)
 rejectRetune(desk, 1, 0, 1, 50)
 const blast = fixture(shot, [...shot.slice(0, 120), [32, 0, 0, 1, 850, 50]])
 retune(desk, 0, 120, 1, 50, blast)
-const replay = api.rush_open()
+assert.equal(api.rush_open_replay(ptr, blast.length-1), 0n)
+const replay = api.rush_open_replay(ptr, blast.length)
 assert.ok(replay && replay !== desk)
-assert.equal(api.rush_load(replay, ptr, blast.length), 1)
+assert.equal(api.rush_clip(replay, 0, ptr, capacity/2), 0)
 compare(replay, [121, 0, 0, 120, 121, 121, 1, 121, 75, 100, 121, 0, 100, 32])
 api.rush_drop(replay)
 rejectComparison(desk, 14)
@@ -247,7 +269,12 @@ assert.deepEqual(bytes(capacity), maximum)
 const run = Array(18000).fill([1, 1024, 0, 0, 850, 25])
 const unchanged = fixture(run, run)
 retune(long, 0, 0, 0, 850, unchanged)
+const pair = api.rush_open_replay(ptr, capacity)
+assert.ok(pair)
 api.rush_drop(long)
+assert.equal(api.rush_save(pair, ptr, capacity), capacity)
+assert.deepEqual(bytes(capacity), unchanged)
+api.rush_drop(pair)
 api.blood_free(ptr, capacity)
 
 if (process.argv[3]) {

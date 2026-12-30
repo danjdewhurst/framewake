@@ -179,6 +179,13 @@ device state or historical poses for comparison after a rules change.
 
 ### Test one rule on the same inputs
 
+Use `rush_tuning(id, source, tick, out, 2)` to read the recorded speed
+in cm/s and shot damage as two signed 32-bit integers. Tick 0 gives the
+first command. The state before a tick can still show the preceding
+command's values. This query leaves the selected view and clock alone.
+It returns false without writing for a stale handle, missing run, tick
+outside the recording or length other than two.
+
 Call `rush_retune(id, source, tick, field, value, out, capacity)` to get
 a separate FWRU pair. Use `rush_max_bytes()` for capacity. Choose the
 original (0) or retry (1) as the source. The tick must identify a command
@@ -195,8 +202,12 @@ differences in the shared interval.
 The return value is the number of bytes written. A stale handle, missing
 retry, invalid request or short buffer returns zero without writing.
 Neither outcome changes the running game, preview, saved histories or
-pending time. To inspect the pair, load it into a second game. Close that
-game to discard the edit.
+pending time. To inspect a trial, call `rush_open_replay(out, length)`
+on the returned bytes. This gives you a separate handle or zero if
+decoding fails. The replay has no sound bank. Use the live game's clips
+and call `rush_drop` on the replay handle to discard it. The raw handle
+accepts the usual game operations. The browser bridge exposes only
+inspection, playback, saving and disposal on the trial.
 
 Blood callers can use `Session.decode`, `Session.retuned_tape` and
 `Session.compare` directly. For example, if a stationary player fires
