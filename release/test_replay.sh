@@ -44,6 +44,17 @@ for package in framewake game flightcheck flightwasm; do
     blood check "$package"
     blood lint "$package"
 done
+# Blood creates the worker pool when the process starts. A missing test
+# is an error for -k in the pinned compiler.
+for width in 2 4; do
+    for mode in dev release guarded; do
+        flags=("--$mode")
+        if [[ $mode == guarded ]]; then flags=(--release --guard); fi
+        echo "Native movement, $width workers, $mode"
+        BLOOD_THREADS=$width blood test framewake --engine native "${flags[@]}" \
+            -k 'parallel movement follows every headless tick across display rates, stalls and seeks'
+    done
+done
 for mode in dev release; do
     blood build flightcheck.main "--$mode" -o "$work/$mode"
     blood build flightwasm "--$mode" --emit cdylib --target wasm32-unknown-unknown -o "$work/$mode.wasm"

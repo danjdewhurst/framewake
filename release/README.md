@@ -367,18 +367,27 @@ directory. No display or network connection is needed.
 bash release/test_replay.sh
 ```
 
-The [test](test_replay.sh) builds temporary copies of the engine and
-Firefly game with [state observers](replay/observe.blood). It adds no
-exports to shipped builds. A development build of `Game.step_traced`
+The [test](test_replay.sh) runs the [native movement test](../engine/cadence_tests.blood)
+with two and four workers in development, release and guarded release.
+Each process compares parallel movement to its own serial reference.
+It then builds temporary copies of the engine and Firefly game with
+[state observers](replay/observe.blood). It adds no exports to shipped
+builds. A development build of `Game.step_traced`
 supplies a native headless reference for two flights. One collects all
 12 lights in 1,200 ticks. The other hits a thorn at tick 143.
 
-Run each flight headless and through `Session.step_traced` in native and
-Wasm development and release builds. The [scheduled runs](replay/exercise.blood)
-use 30, 60 and 144 Hz and a 60 Hz schedule with a one-second stall.
-Each finishes seven nanoseconds beyond the last tick. Check the clock
-after every frame. The stall serves eight ticks and leaves 52 to drain
-without advancing time. Seek to boundary 137 and repeat the suffix.
+Each flight runs headless and on four [display schedules](replay/exercise.blood)
+in native and Wasm development and release builds. The schedules use 30,
+60 and 144 Hz and a 60 Hz run with a one-second stall. Each ends seven
+nanoseconds beyond the final tick. The test checks the clock after every
+frame. The stall serves four ticks on native and eight on Wasm, matching
+the two players. The clock drains the remaining 56 or 52 ticks without
+advancing time.
+
+At every scheduled boundary the test compares `Session.step` with
+`Session.step_traced` and checks the recorded input. It seeks both
+sessions to boundary 137 and compares `replay_one` with traced stepping
+through the last tick.
 
 The test drives neutral inputs with a seeded engine random stream.
 Firefly itself needs no random state. Save the stream at boundary 120
