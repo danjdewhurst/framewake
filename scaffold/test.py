@@ -845,9 +845,12 @@ assert.deepEqual(game.pairPixels("left", 0), a)
             (project / f"target/rule{speed}.blood").write_text(
                 "namespace game\nfn retry_motion(fly: Actor, input: Input, normal: i32) -> i32 "
                 f"{{ {speed} }}\n", encoding="utf-8")
-        result = subprocess.run([*command, "--fork", "0", "--flight", "target/demo.json",
-                                 "target/rule1.blood", "target/rule0.blood"],
-                                cwd=project, env=env, capture_output=True, timeout=630)
+        rules = ["target/rule1.blood", "target/rule0.blood"]
+        if sys.platform == "linux":
+            # Put a valid rule on each side of the rejected one for the launcher comparison.
+            rules.insert(0, "./assist.blood.example")
+        batch = ["--fork", "0", "--flight", "target/demo.json", *rules]
+        result = subprocess.run([*command, *batch], cwd=project, env=env, capture_output=True, timeout=840)
         self.assertEqual(result.returncode, 1)
         self.assertIn(b"invalid motion or failed tick 0", result.stderr)
         self.assertIn(b"won at boundary 1200, score 12", result.stdout)
@@ -856,7 +859,8 @@ assert.deepEqual(game.pairPixels("left", 0), a)
         self.assertIn(b"1056 unmatched baseline", result.stdout)
 
         if sys.platform == "linux":
-            launcher = ["blood", "run", "retry.blood", "--", "--save"]
+            retry = ["blood", "run", "retry.blood", "--"]
+            launcher = [*retry, "--save"]
             report = subprocess.check_output(
                 [*launcher, "target/native.json", "assist.blood.example"], cwd=project, env=env, timeout=420)
             self.assertEqual((project / "target/native.json").read_bytes(), saved)
@@ -869,6 +873,22 @@ assert.deepEqual(game.pairPixels("left", 0), a)
             self.assertIn(b"use a new output name", occupied.stderr)
             self.assertEqual((project / "target/demo.json").read_bytes(), demo)
 
+            # A missing supplied recording must fail before either mode starts a build.
+            tools = project / "target/preflight"
+            tools.mkdir()
+            compiler = tools / "blood"
+            compiler.write_text('#!/bin/sh\n: > "$0.called"\nexit 1\n', encoding="utf-8")
+            compiler.chmod(0o700)
+            for args in ([], ["--save", "target/missing-trial.json"]):
+                refused = subprocess.run(
+                    [shutil.which("blood"), *retry[1:], *args, "--flight", "target/missing.json",
+                     "assist.blood.example"], cwd=project, capture_output=True, timeout=180,
+                    env={**env, "PATH": str(tools) + os.pathsep + env["PATH"]})
+                self.assertEqual(refused.returncode, 1, refused.stderr)
+                self.assertIn(b"target/missing.json", refused.stderr)
+                self.assertFalse((tools / "blood.called").exists())
+                self.assertFalse((project / "target/missing-trial.json").exists())
+
             failed = subprocess.run([*launcher, "target/invalid.json", "--fork", "0",
                                      "--flight", "target/demo.json", "target/rule1.blood"],
                                     cwd=project, env=env, capture_output=True, timeout=420)
@@ -876,6 +896,32 @@ assert.deepEqual(game.pairPixels("left", 0), a)
             self.assertIn(b"invalid motion or incomplete replay", failed.stderr)
             self.assertFalse((project / "target/invalid.json").exists())
             self.assertEqual((project / trial).read_bytes(), saved)
+
+            try:
+                rule.write_bytes(unfinished)
+                default = subprocess.check_output(
+                    [*retry, "assist.blood.example"], cwd=project, env=env, timeout=420)
+                self.assertEqual(default, output)
+                self.assertEqual(rule.read_bytes(), unfinished)
+            finally:
+                rule.write_bytes(original)
+
+            self.assertIn(b"assist.blood.example:", result.stdout)
+            self.assertIn(b"target/rule0.blood:", result.stdout)
+            (project / "target/unfinished.blood").write_bytes(unfinished)
+            mixed = subprocess.run([*retry, *batch[:-1], "target/unfinished.blood", batch[-1]],
+                                   cwd=project, env=env, capture_output=True, timeout=840)
+            self.assertEqual(mixed.returncode, 1, mixed.stderr)
+            self.assertEqual(mixed.stdout, result.stdout)
+            self.assertIn(b"target/rule1.blood", mixed.stderr)
+            self.assertIn(b"target/unfinished.blood: failed", mixed.stderr)
+            self.assertEqual(rule.read_bytes(), original)
+
+            multiple = subprocess.run(
+                [*launcher, "target/multiple.json", "assist.blood.example", "target/rule0.blood"],
+                cwd=project, env=env, capture_output=True, timeout=180)
+            self.assertNotEqual(multiple.returncode, 0, multiple.stderr)
+            self.assertFalse((project / "target/multiple.json").exists())
 
         self.assertEqual((project / "target/demo.json").read_bytes(), demo)
         self.assertEqual(rule.read_bytes(), original)

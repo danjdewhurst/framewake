@@ -72,20 +72,21 @@ to read it again. Delete the trial to discard the experiment.
 
 ## Compare several rules without editing your project
 
-The launcher below uses Python 3.9 or later. It builds each candidate in
-a temporary workspace. This does not isolate untrusted code.
-
-From a generated Firefly project, run
-
-```sh
-python3 retry.py assist.blood.example
-```
-
-From the Framewake checkout, run
+On Linux, run this in a generated project. The first rule keeps the
+original movement. The second tries the assist. Use trusted rules only.
+Each rule runs with your permissions.
 
 ```sh
-python3 starter/retry.py starter/assist.blood.example
+blood run retry.blood -- game/rule.blood assist.blood.example
 ```
+
+From the Framewake checkout, prefix the launcher and both rules with
+`starter/`. The launcher needs a temporary directory that permits
+executables and hard links. It does not change the project or keep
+any trial files.
+
+On macOS, or for an independent comparison on Linux, use Python 3.9 or
+later. Replace `blood run retry.blood --` with `python3 retry.py`.
 
 The default flight has 144 neutral inputs. The original rule runs through
 tick 136. The example starts assisting at tick 137. Look for the first
@@ -106,17 +107,19 @@ Both runs use the same contact, pickup and loss code.
 To try the baseline and the example rule on an existing recording, run
 
 ```sh
-python3 retry.py --flight target/first.json --fork 90 game/rule.blood assist.blood.example
+blood run retry.blood -- --flight target/first.json --fork 90 game/rule.blood assist.blood.example
 ```
 
 Each build uses a fresh copy of the same six headless packages. Only
 `game/rule.blood` changes. The baseline build supplies a rule that returns
 normal motion so an unfinished local rule cannot break that build.
 The baseline uses ordinary gameplay throughout. The candidate uses
-`retry_motion` from the fork onwards. The launcher keeps the recording bytes and
-validated baseline in memory and prints the baseline before running
-candidates. By default it writes no result files. A failed candidate leaves
-the other trials available. Any failure gives a nonzero exit status.
+`retry_motion` from the fork onwards. The launcher reads the flight once and prints
+the baseline before running candidates. The Blood launcher checks each
+recorded baseline against the original trace and replays each trial
+with the baseline executable. If a candidate fails, the launcher reports
+the rule on standard error and continues. Any failure gives a nonzero
+exit status. A failed baseline stops the whole batch.
 
 The comparison checks the initial firefly and every pre-fork trace. It
 counts each differing boundary once across all shared tick reports,
@@ -126,14 +129,15 @@ boundaries. Equal traces say nothing about hidden state or future inputs.
 
 Recordings and rules are limited to 65,536 bytes each. The source snapshot
 allows 256 files, 1 MiB each and 4 MiB total. Each build has 180 seconds.
-Each replay has 10 seconds. Both have a 4 MiB output limit.
+Each replay has 10 seconds. Each command can print up to 4 MiB. A private
+comparison file can contain up to 8 MiB.
 
 To inspect a native report directly, build the headless tool and run
 `target/headless --baseline target/straight.json 137`. The corresponding
 `--retry` command runs the rule compiled into that binary. Both return
 the original flight, fork, actual end and a complete array of tick reports.
 
-To check the launcher without a compiler, run `python3 -B retry_tests.py`.
+To check the Python launcher without a compiler, run `python3 -B retry_tests.py`.
 
 ## Save and inspect one comparison
 

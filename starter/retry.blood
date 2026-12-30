@@ -2,12 +2,12 @@
 // workspace keeps edits out of the project but does not sandbox native code.
 namespace retry
 
-priv const USAGE: str = "usage: retry --save NEW_FILE [--flight RECORDING] [--fork TICK] RULE"
+priv const USAGE: str = "usage: retry [--flight RECORDING] [--fork TICK] [--save NEW_FILE] RULE [RULE ...]"
 priv const LIMIT: u64 = 65536
 priv const OUTPUT_LIMIT: u64 = 4 * 1024 * 1024
 priv const VERSION: str = "0.0.25"
 priv struct Problem { message: str }
-priv struct Trial { save: str = "", flight: str = "", fork: str = "", rule: str = "" }
+priv struct Trial { save: str = "", flight: str = "", fork: str = "", rules: Vec<str> = [] }
 
 priv fn parse(args: [str]) -> Trial fails { Problem } {
     let trial = Trial {}
@@ -16,8 +16,8 @@ priv fn parse(args: [str]) -> Trial fails { Problem } {
         let arg = args[i]
         i += 1
         if arg.is_empty() { fail Problem { message: USAGE } }
-        if !arg.starts_with("-") && trial.rule.is_empty() {
-            trial.rule = arg.clone()
+        if !arg.starts_with("-") {
+            trial.rules.push(arg.clone())
             continue
         }
         if i == args.len() || args[i].is_empty() || args[i].starts_with("-") { fail Problem { message: USAGE } }
@@ -29,7 +29,8 @@ priv fn parse(args: [str]) -> Trial fails { Problem } {
         } else { fail Problem { message: USAGE } }
         i += 1
     }
-    if trial.save.is_empty() || trial.save.ends_with("/") || trial.rule.is_empty() { fail Problem { message: USAGE } }
+    if trial.rules.is_empty() || trial.save.ends_with("/") ||
+       (!trial.save.is_empty() && trial.rules.len() != 1) { fail Problem { message: USAGE } }
     if trial.fork.is_empty() { trial.fork = "137" }
     move trial
 }
@@ -54,14 +55,23 @@ priv fn pinned(manifest: str) -> bool {
     found
 }
 
-priv fn snapshot(cwd: str, workspace: str, rule: str) needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
+priv struct File { path: str, data: Vec<u8> }
+priv const IDENTITY: str = "namespace game\nfn retry_motion(fly: Actor, input: Input, normal: i32) -> i32 { normal }\n"
+
+priv fn packages() -> Vec<str> {
+    ["engine", "draw", "sound", "game", "scene", "headless"]
+}
+
+// All builds use one snapshot, including the untouched reference build.
+priv fn snapshot(cwd: str) -> Vec<File> needs { std.sys.Fs } fails { Problem, std.sys.IoError } {
     let manifest = std.bytes.to_str(read("workspace.blood", LIMIT)?)
         ?? fail Problem { message: "expected a UTF-8 workspace.blood" }
     if !pinned(manifest) { fail Problem { message: "workspace must pin Blood $VERSION" } }
     let checkout = manifest.contains("\"starter/game\"")
-    let members: Vec<str> = ["engine", "draw", "sound", "game", "scene", "headless"]
+    let members = packages()
     let remaining = 4u64 * 1024 * 1024
-    let count = 0u64
+    let files: Vec<File> = []
+    let has_rule = false
     for name in members {
         let library = name == "engine" || name == "draw" || name == "sound"
         let member = if checkout && !library { "starter/$name" }
@@ -72,24 +82,25 @@ priv fn snapshot(cwd: str, workspace: str, rule: str) needs { std.sys.Fs } fails
         }
         let listing = std.sys.Fs.list_lossless(folder)?
         if !listing.invalid.is_empty() { fail Problem { message: "non-UTF-8 name in $member" } }
-        std.sys.Fs.create_dir_mode("$workspace/$name", 0o700)?
+        let has_manifest = false
         for entry in listing.entries {
             let leaf = entry.name
             if leaf.starts_with(".") || !leaf.ends_with(".blood") || leaf.ends_with("_tests.blood") { continue }
-            if count == 256 { fail Problem { message: "too many source files" } }
+            if files.len() == 256 { fail Problem { message: "too many source files" } }
             let data = read("$folder/$leaf", std.num.min(remaining, 1024u64 * 1024))?
-            count += 1
             remaining -= data.len()
-            std.sys.Fs.write_atomic("$workspace/$name/$leaf", data)?
+            if leaf == "package.blood" { has_manifest = true }
+            if name == "game" && leaf == "rule.blood" { has_rule = true }
+            files.push(File { path: "$name/$leaf", data: move data })
         }
-        if !std.sys.Fs.exists("$workspace/$name/package.blood")? {
+        if !has_manifest {
             fail Problem { message: "missing package in $member" }
         }
     }
-    if !std.sys.Fs.exists("$workspace/game/rule.blood")? { fail Problem { message: "missing game/rule.blood" } }
-    std.sys.Fs.write_atomic("$workspace/game/rule.blood", read(rule, LIMIT)?)?
-    std.sys.write_text("$workspace/workspace.blood",
-        "Workspace { toolchain: \"$VERSION\", members: ${std.json.encode(members)} }\n")?
+    if !has_rule { fail Problem { message: "missing game/rule.blood" } }
+    let text = "Workspace { toolchain: \"$VERSION\", members: ${std.json.encode(members)} }\n"
+    files.push(File { path: "workspace.blood", data: std.bytes.of_str(text) })
+    move files
 }
 
 priv struct Tools { blood: str, cwd: str, env: Vec<str> }
@@ -135,30 +146,78 @@ priv fn run(base: Tools, program: str, args: Vec<str>, limit: u64) -> Vec<u8>
     move result.stdout
 }
 
-priv fn compare(trial: Trial, stage: str)
-    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
-    let cwd = std.path.resolve(".")?
+priv fn build(cwd: str, stage: str, files: [File], rule: [u8]) -> Tools
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
     let workspace = "$stage/workspace"
     std.sys.Fs.create_dir_mode(workspace, 0o700)?
-    snapshot(cwd, workspace, trial.rule)?
+    for name in packages() {
+        std.sys.Fs.create_dir_mode("$workspace/$name", 0o700)?
+    }
+    for file in files {
+        let path = "$workspace/${file.path}"
+        if file.path == "game/rule.blood" { std.sys.Fs.write_atomic(path, rule)? }
+        else { std.sys.Fs.write_atomic(path, file.data)? }
+    }
     let base = tools(cwd, stage, workspace)?
-    let flight = "$workspace/flight.json"
-    if !trial.flight.is_empty() { std.sys.Fs.write_atomic(flight, read(trial.flight, LIMIT)?)? }
     let version = std.bytes.to_str(run(base, base.blood, ["--version"], 4096)?) ?? ""
     if version.trim() != "blood $VERSION" && !version.starts_with("blood $VERSION ") {
         fail Problem { message: "expected Blood $VERSION" }
     }
-    let binary = "$workspace/retry"
     run(base, base.blood, ["build", "headless.main", "--release", "-o", "retry"], OUTPUT_LIMIT)?
-    if trial.flight.is_empty() {
+    move base
+}
+
+priv fn record(base: Tools, fork: str, flight: str) -> str
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let evidence = "${base.cwd}/trial.json"
+    run(base, "${base.cwd}/retry", ["--record-retry", flight.clone(), fork.clone(), evidence.clone()], OUTPUT_LIMIT)?
+    move evidence
+}
+
+// Take the supplied flight before compiling. A later edit must not change
+// the input to this comparison or to a single saved trial.
+priv fn supplied_flight(trial: Trial) -> Option<Vec<u8>> needs { std.sys.Fs } fails { Problem } {
+    if trial.flight.is_empty() { return .None }
+    .Some(read(trial.flight, LIMIT)?)
+}
+
+priv fn prepare(base: Tools, supplied: Option<Vec<u8>>) -> str
+    needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let binary = "${base.cwd}/retry"
+    let flight = "${base.cwd}/flight.json"
+    if supplied is .Some(bytes) { std.sys.Fs.write_atomic(flight, bytes)? }
+    else {
         let straight = run(base, binary, ["--straight"], LIMIT)?
         let inputs = std.json.Cursor.new(straight).field("inputs") ?? fail Problem { message: "invalid straight flight" }
         if (inputs.as_str() ?? "") != std.text.repeat(".", 144) { fail Problem { message: "invalid straight flight" } }
         std.sys.Fs.write_atomic(flight, straight)?
     }
-    let evidence = "$workspace/trial.json"
-    run(base, binary, ["--record-retry", flight.clone(), trial.fork.clone(), evidence.clone()], OUTPUT_LIMIT)?
-    let report = run(base, binary, ["--show", evidence.clone()], OUTPUT_LIMIT)?
+    move flight
+}
+
+priv fn show(base: Tools, evidence: str) -> Vec<u8>
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    run(base, "${base.cwd}/retry", ["--show", evidence.clone()], OUTPUT_LIMIT)?
+}
+
+priv fn save(trial: Trial)
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    match try std.sys.Fs.lstat(trial.save) {
+        .Ok(_) => fail Problem { message: "use a new output name: ${trial.save}" }
+        .Err(e) => if e.kind != .NotFound { fail e }
+    }
+    let parent = std.path.parent(trial.save) ?? ""
+    let folder = std.path.resolve(if parent.is_empty() { "." } else { parent })?
+    let tmp = std.r#test.TempDir.new_in(folder, "firefly")?
+    let stage = tmp.path()
+    defer {
+        if (try tmp.close()) is .Err(_) { std.sys.Stdio.eprintln("Warning: could not remove $stage") }
+    }
+    let cwd = std.path.resolve(".")?
+    let supplied = supplied_flight(trial)?
+    let base = build(cwd, stage, snapshot(cwd)?, read(trial.rules[0], LIMIT)?)?
+    let evidence = record(base, trial.fork, prepare(base, supplied)?)?
+    let report = show(base, evidence)?
     // Only the launcher publishes. A child failure cannot leave an ambiguous
     // result, and a competing writer always keeps its file.
     std.sys.Fs.link_os(std.path.OsPath.from_str(evidence), std.path.OsPath.from_str(trial.save))?
@@ -166,20 +225,85 @@ priv fn compare(trial: Trial, stage: str)
     std.sys.Stdio.write_out(report)?
 }
 
-priv fn retry(trial: Trial)
+// Both records come from the same canonical encoder. Compare the whole
+// reference trace before attributing any difference to the new rule.
+priv fn same_origin(original: [u8], edited: [u8]) -> Option<bool> {
+    let .Ok(a) = try std.json.Doc.parse_bytes(original) else { return .None }
+    let .Ok(b) = try std.json.Doc.parse_bytes(edited) else { return .None }
+    for field in ["flight", "fork", "baseline"] {
+        if a.root().get(field)?.raw_bytes() != b.root().get(field)?.raw_bytes() { return .Some(false) }
+    }
+    .Some(true)
+}
+
+priv struct Report { baseline: str, candidate: str }
+
+priv fn report(base: Tools, evidence: str) -> Report
+    needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    let text = std.bytes.to_str(show(base, evidence)?) ?? fail Problem { message: "invalid trial report" }
+    let label = "\nCandidate: "
+    let cut = text.find(label) ?? fail Problem { message: "invalid trial report" }
+    let baseline = text[..cut].clone()
+    let candidate = text[cut+label.len()..].clone()
+    Report { baseline: move baseline, candidate: move candidate }
+}
+
+// Match the Python report labels without resolving symlinks or collapsing
+// '..' across them. Always open the path exactly as supplied.
+priv fn rule_label(path: str) -> str {
+    let root = if path.starts_with("//") && !path.starts_with("///") { "//" }
+        else if path.starts_with("/") { "/" } else { "" }
+    let parts: Vec<str> = []
+    for part in path.split("/") {
+        if part != "." && !part.is_empty() { parts.push(part.clone()) }
+    }
+    if parts.is_empty() && root.is_empty() { return "." }
+    let rest = std.text.join(parts, "/")
+    "$root$rest"
+}
+
+priv fn candidate(files: [File], reference: Tools, original: [u8], fork: str, rule: str)
     needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
-    match try std.sys.Fs.lstat(trial.save) {
-        .Ok(_) => fail Problem { message: "use a new output name: ${trial.save}" }
-        .Err(e) => if e.kind != .NotFound { fail e }
-    }
-    let parent = std.path.parent(trial.save) ?? ""
-    let base = std.path.resolve(if parent.is_empty() { "." } else { parent })?
-    let tmp = std.r#test.TempDir.new_in(base, "firefly")?
-    let stage = tmp.path()
+    let tmp = std.r#test.TempDir.with_prefix("firefly")?
+    let path = tmp.path()
     defer {
-        if (try tmp.close()) is .Err(_) { std.sys.Stdio.eprintln("Warning: could not remove $stage") }
+        if (try tmp.close()) is .Err(_) { std.sys.Stdio.eprintln("Warning: could not remove $path") }
     }
-    compare(trial, stage)?
+    let stage = std.path.resolve(path)?
+    let next = build(std.path.resolve(".")?, stage, files, read(rule, LIMIT)?)?
+    let evidence = record(next, fork, "${reference.cwd}/flight.json")?
+    let data = read(evidence, 2 * OUTPUT_LIMIT)?
+    if !(same_origin(original, data) ?? false) { fail Problem { message: "baseline mismatch" } }
+    // Replay with the reference executable. The rule cannot grade itself.
+    let text = report(reference, evidence)?
+    std.sys.Stdio.write_out(std.bytes.of_str("${rule_label(rule)}: ${text.candidate}"))?
+}
+
+priv fn batch(trial: Trial) -> u8
+    needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } fails { Problem, std.sys.IoError } {
+    let tmp = std.r#test.TempDir.with_prefix("firefly")?
+    let path = tmp.path()
+    defer {
+        if (try tmp.close()) is .Err(_) { std.sys.Stdio.eprintln("Warning: could not remove $path") }
+    }
+    let stage = std.path.resolve(path)?
+    let cwd = std.path.resolve(".")?
+    let supplied = supplied_flight(trial)?
+    let files = snapshot(cwd)?
+    let reference = build(cwd, stage, files, std.bytes.of_str(IDENTITY))?
+    let flight = prepare(reference, supplied)?
+    let evidence = record(reference, trial.fork, flight)?
+    let original = read(evidence, 2 * OUTPUT_LIMIT)?
+    let text = report(reference, evidence)?
+    std.sys.Stdio.write_out(std.bytes.of_str("${text.baseline}\n"))?
+    let result = 0u8
+    for rule in trial.rules {
+        try { candidate(files, reference, original, trial.fork, rule)? } catch {
+            Problem { message } => { std.sys.Stdio.eprintln("${rule_label(rule)}: failed: $message"); result = 1 }
+            std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("${rule_label(rule)}: failed: $kind at $path"); result = 1 }
+        }
+    }
+    result
 }
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
@@ -188,7 +312,11 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.St
         let .Ok(arg) = try raw.to_str() else { std.sys.Stdio.eprintln("expected UTF-8 arguments"); return 1 }
         args.push(move arg)
     }
-    try { retry(parse(args)?)? } catch {
+    try {
+        let trial = parse(args)?
+        if trial.save.is_empty() { return batch(trial)? }
+        save(trial)?
+    } catch {
         Problem { message } => { std.sys.Stdio.eprintln(message); return 1 }
         std.sys.IoError { kind, path } => { std.sys.Stdio.eprintln("retry: $kind at $path"); return 1 }
     }

@@ -42,6 +42,11 @@ Use a new filename each time. The first change is at boundary 138.
 With the same buttons, the original loses at 144 and the assisted
 firefly is still flying. Your source files stay unchanged.
 
+To compare both rules without saving, run
+`blood run retry.blood -- game/rule.blood assist.blood.example`
+in the generated project. The launcher prints one baseline and a
+result for each valid rule.
+
 See [Try a movement rule offline](RETRY.md) for your own recordings,
 the macOS commands, multiple candidates and the limits of the check.
 
