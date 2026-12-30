@@ -136,8 +136,10 @@ def retry(page):
     upload(page, b'{"firefly":1,"inputs":"U?"}')
     page.locator("#replace").click()
     expect(page.locator("#message")).to_contain_text("Invalid")
-    upload(page, b" " * 65537)
-    expect(page.locator("#message")).to_contain_text("65,536")
+    for data in (b" " * 65537, b'{"firefly":1,"inputs":""}'.ljust(65537)):
+        upload(page, data)
+        expect(page.locator("#message")).to_contain_text("65,536")
+        expect(page.locator("#message")).not_to_contain_text("Invalid Firefly comparison")
     assert save(page) == trial
     page.locator("#swap").click()
     assert save(page) == "." * 144
@@ -561,8 +563,11 @@ def compare_rules(page, native=None):
 
     # Neither a damaged file nor a second comparison may touch either slot.
     examples["assist"]["baseline"][-1]["events"][0]["target"]["index"] += 1
-    upload(page, json.dumps(examples["assist"]).encode())
+    damaged = json.dumps(examples["assist"]).encode()
+    assert 65536 < len(damaged) <= 8 * 1024 * 1024
+    upload(page, damaged)
     expect(box("#message")).to_contain_text("Invalid Firefly comparison")
+    expect(box("#message")).not_to_contain_text("65,536")
     expect(dialog).to_be_hidden()
     upload(page, b" " * (8 * 1024 * 1024 + 1))
     expect(box("#message")).to_contain_text("8 MiB")
