@@ -65,3 +65,15 @@ test "reject malformed or overlapping layouts before creating a player" {
     let view = [0i32;72]
     assert read(ok,mut view) && view[0] == 0
 }
+
+test "a pause accounts for elapsed controls before a seek" {
+    let id = studio_open(template(),false)
+    assert id != 0
+    defer close(id)
+    assert pump(id,500000000,4) == 0
+    assert pump(id,100000000,2) == 0
+    assert studio_pause(id) && seek(id,1)
+    let inputs = [0i32;36]
+    assert studio_controls(id,mut inputs)
+    for i in 0u64..36 { assert inputs[i] == (if i < 30 { 4 } else { 2 }) }
+}

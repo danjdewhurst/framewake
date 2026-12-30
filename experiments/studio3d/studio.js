@@ -14,7 +14,7 @@ function record(run) {
     return result
 }
 function compare(a,b) {
-    if(!api.studio_compare(a.id,b.id,info,5)) throw Error("The runs do not share the same controls.")
+    if(!api.studio_compare(a.id,b.id,info,5)) throw Error("Invalid project or trial controls.")
     return words(info,5).slice()
 }
 function authored(level,source) {
@@ -276,7 +276,10 @@ function pause() {
     pump()
     running=false
     pressed.clear()
-    api.relay_pump(driver().id,0n,-1)
+    if(test) {
+        if(!api.studio_pause(test.id)) throw Error("Could not finish queued inputs.")
+        read(test)
+    } else api.relay_pump(driver().id,0n,-1)
 }
 function toggle() {
     if(running) pause()

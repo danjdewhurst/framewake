@@ -31,7 +31,6 @@ priv fn render(p: Player, design_words: [i32], camera: [f32], mut out: [f32]) ->
     let mask = if tick == 0 { 0 } else { p.history.inputs()[tick-1] }
     state[3] = ((mask&1)<<1) | ((mask&2)>>1) | (mask&12)
     corners(actor.bounds,mut state[4..])
-    state[14] = if camera[7] > 0.0 { 1 } else { 0 }
     state[15] = p.game.signal.floor.to_i32()
     let tiles = [0i32;207]
     for i in 0u64..7 {
@@ -64,13 +63,16 @@ priv fn render(p: Player, design_words: [i32], camera: [f32], mut out: [f32]) ->
             pen.block(mut out,camera3d.vec(centre.x,lo.y+0.015,centre.z),
                 camera3d.vec(extent.x,0.025,extent.z),if lit { 0x29edc8 } else { 0xffbc42 })
         }
-        if state[14] != 0 && (id == 5 || id == 8) {
-            gantryart.bounds(mut pen,mut out,lo,hi,0x20eafe)
-        }
     }
-    if pack.len() > 0 && state[14] != 0 {
-        let pad = p.game.bounds(3)?
-        gantryart.bounds(mut pen,mut out,point(pad.lo),point(pad.hi),0x20eafe)
+    // Studio must show the entire level even outside Gantry's 30 m
+    // diagnostics radius. Draw every collider here, including the player.
+    if camera[7] > 0.0 {
+        gantryart.bounds(mut pen,mut out,point(actor.bounds.lo),point(actor.bounds.hi),0xff54cd)
+        for id in 1u32..9 {
+            let b = p.game.bounds(id)?
+            let tint = if id == p.game.signal.floor { 0x7eff60 } else { 0x20eafe }
+            gantryart.bounds(mut pen,mut out,point(b.lo),point(b.hi),tint)
+        }
     }
     let count = scene.vertices+pen.count()?.to_i32()
     if pack.len() > 0 {

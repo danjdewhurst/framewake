@@ -156,11 +156,53 @@ def complete_game(page):
     assert not errors, errors
 
 
+def stalled(page):
+    game = page.context.new_page()
+    game.add_init_script("window.now=0;performance.now=()=>window.now")
+    game.goto(page.url)
+    game.wait_for_function("cursor.textContent==='Tick 350 / 369'")
+    game.evaluate("""()=>{
+        document.getElementById('play').click()
+        document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyW'}))
+        window.now=500
+        document.getElementById('run').click()
+    }""")
+    assert game.inner_text("#cursor") == "Tick 30 / 30"
+    game.click("#prev")
+    game.click("#keep")
+    data = save(game, "stall").read_bytes()
+    assert struct.unpack("<32i",data[64:]) == (30,29)+(4,)*30
+    game.close()
+    page.bring_to_front()
+
+
+def overview(page):
+    page.select_option("#focus","all")
+    page.uncheck("#boxes")
+    before = page.evaluate("counts.slice()")
+    page.check("#boxes")
+    after = page.evaluate("counts.slice()")
+    # Each of nine boxes emits twelve rectangular beams.
+    assert [a-b for a,b in zip(after,before)] == [9*12*18]*2, (before,after)
+    page.uncheck("#boxes")
+    page.select_option("#focus","follow")
+
+
 def edit(page):
     page.wait_for_function("cursor.textContent==='Tick 350 / 369'")
+    stalled(page)
     complete_game(page)
+    overview(page)
     initial = save(page, "example")
     parity(page, initial)
+    short = root / "short.fws"
+    values = list(struct.unpack("<770i",initial.read_bytes()))
+    values[2] -= 1
+    values[4+values[1]+12] -= 1
+    short.write_bytes(struct.pack("<769i",*values[:-1]))
+    upload(page,"#upload",short)
+    assert "Invalid project" in page.inner_text("#notice")
+    assert save(page,"intact").read_bytes() == initial.read_bytes()
     page.locator("#changes button").nth(0).click()
     assert "Grace left 3" in page.inner_text("#left")
     assert "Grace left 5" in page.inner_text("#right")
@@ -184,6 +226,7 @@ def edit(page):
     page.click("#apply")
     assert page.inner_text("#cursor") == "Tick 249 / 249"
     assert "120 unpaired" in page.inner_text("#notice")
+    overview(page)
     page.select_option("#focus", "deck")
     page.check("#boxes")
     page.click("#prev")
@@ -274,6 +317,12 @@ with sync_playwright() as pw:
     page.set_default_timeout(8000)
     errors = []
     page.on("pageerror", lambda exc: errors.append(str(exc)))
+    page.add_init_script("""window.counts=[]
+        const gl=WebGL2RenderingContext.prototype, draw=gl.drawArrays
+        gl.drawArrays=function(mode,start,count){
+            if(count>3) counts[this.canvas.parentElement.id==='left'?0:1]=count
+            return draw.call(this,mode,start,count)
+        }""")
     page.goto((root/"studio3d.html").as_uri())
     edit(page)
     play(page)

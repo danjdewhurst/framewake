@@ -99,6 +99,20 @@ pub fn studio_open(data: [i32], trial_mode: bool) -> u64 {
     std.hot.box_new(move p)
 }
 
+// A pause is a recording boundary. Finish inputs already scheduled by
+// the frame budget before a seek can clear them. At most LIMIT ticks exist.
+@export("studio_pause")
+pub fn studio_pause(id: u64) -> bool {
+    let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
+    defer std.hot.box_put(id,move p)
+    p.pending = false
+    while p.game.stage.tick() < p.through && p.game.signal.status == .Active {
+        let mask = p.queued[p.game.stage.tick()]
+        if !p.advance(mask) { return false }
+    }
+    true
+}
+
 @export("studio_controls")
 pub fn studio_controls(id: u64, mut out: [i32]) -> bool {
     let .Some(p) = std.hot.try_box_take<Player>(id) else { return false }
@@ -143,6 +157,8 @@ pub fn studio_compare(a: u64, b: u64, mut out: [i32]) -> bool {
                !right.scratch.step(mask,right.grace) { return false }
         }
     }
+    // An active trial must account for every original control.
+    if right.end() < left.end() && right.scratch.signal.status == .Active { return false }
     for i in 0u64..5 { out[i] = first[i] }
     true
 }
