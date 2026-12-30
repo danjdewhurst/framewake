@@ -32,6 +32,17 @@ static bool create_context(void) {
     return context && supported();
 }
 
+// The drawable can shrink between a refused restore and the next retry.
+// Keep the last good dimensions until every attachment has been rebuilt.
+static bool restore(uint64_t id,int *width,int *height) {
+    int w,h;
+    SDL_GL_GetDrawableSize(window,&w,&h);
+    if (!signal_resize(id,w,h,true,message,sizeof message)) return false;
+    *width=w;
+    *height=h;
+    return true;
+}
+
 static void start(int w,int h,bool hidden) {
     require(!SDL_Init(SDL_VIDEO),"SDL2 video");
     require(!SDL_GL_SetAttribute(GL_PROFILE,CORE) && !SDL_GL_SetAttribute(GL_MAJOR,3) &&

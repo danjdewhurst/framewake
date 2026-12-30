@@ -233,4 +233,16 @@ def exercise(browser, path, evidence, issues):
     page.click("#retry")
     size(page, 390, 750)
     check(selected(0) and not page.is_visible("#notice"), "retry ignored smaller viewport")
+    page.evaluate("""() => {
+        const proto = WebGL2RenderingContext.prototype, create = proto.createProgram
+        proto.createProgram = function() { proto.createProgram = create; return null }
+    }""")
+    mode(3)
+    page.wait_for_selector("#retry")
+    page.set_viewport_size({"width": 540, "height": 750})
+    # Allow the blocked resize observer to run before retrying.
+    page.evaluate("new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))")
+    page.click("#retry")
+    size(page, 540, 750)
+    check(selected(3) and not page.is_visible("#notice"), "single pass kept stale dimensions")
     page.close()

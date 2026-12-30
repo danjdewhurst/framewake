@@ -126,10 +126,16 @@ pub fn bad(id: u64, kind: u32, mut log: [u8]) -> bool needs { effects3d.GL } {
                 void main() { pixel = vec4(rgb,1.0); }"#
             e.passes[0].draws[0] = effects3d.scene("Chart",CHART_VERTEX.clone(),wrong)
         },
-        12 => {
+        12 | 13 => {
             let wrong = r#"flat in vec3 rgb;
                 layout(location=0) out ivec4 pixel;
                 void main() { pixel = ivec4(rgb,1.0); }"#
+            if kind == 13 {
+                wrong.push(r#"
+                    vec4 staging;
+                    #define pixel staging
+                "#)
+            }
             e.passes[0].draws[0] = effects3d.scene("Chart",CHART_VERTEX.clone(),wrong)
         },
         _ => return false

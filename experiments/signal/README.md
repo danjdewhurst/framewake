@@ -166,7 +166,7 @@ only the local game assets and a synthetic chart.
   differed by more than 24 levels. The maximum single difference was
   239. The check requires a mean below 2 and less than 2% above 24.
 - Both devices refused bad vertex, fragment and link inputs, wrong
-  types, an integer colour output, a colour output at location one,
+  types, integer colour outputs with and without a trailing macro, a colour output at location one,
   missing or unused bindings, feedback and a malformed last batch. The
   previous pixels survived. The probes also refused a framebuffer
   during replacement and resize, counted creation and

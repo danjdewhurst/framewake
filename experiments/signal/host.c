@@ -54,7 +54,7 @@ static void reset(Player *p) {
     drop_context();
     if (!create_context()) {
         fprintf(stderr,"Cannot restore GL 3.3 core. %s\n",SDL_GetError());
-    } else if (!signal_resize(p->id,p->w,p->h,true,message,sizeof message)) {
+    } else if (!restore(p->id,&p->w,&p->h)) {
         require(!blood_last_trap_code(),"restore");
         fprintf(stderr,"Cannot restore effect. %s\n",message);
     } else {

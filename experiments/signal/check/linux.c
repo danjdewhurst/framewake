@@ -82,7 +82,7 @@ static void measure(uint64_t id,int game,int tick,int mode) {
 
 static void recovery(uint64_t id,int game) {
     static const char *errors[]={"vertex","texCoord","placement","feedback","distanceMap",
-                                 "palette","link","unused","mesh","focus","vec4[3]","location 0","fragment"};
+                                 "palette","link","unused","mesh","focus","vec4[3]","location 0","fragment","fragment"};
     const int count=live;
     same(id,game,"repeat last enabled frame");
     for (U i=0;i<sizeof errors/sizeof errors[0];i++) {
@@ -123,8 +123,9 @@ static void recovery(uint64_t id,int game) {
     live=0;
     require(create_context(),"replace context");
     refuse=1;
-    require(!signal_resize(id,WIDTH,HEIGHT,true,message,sizeof message) && !refuse && !live,"failed restore");
-    require(signal_resize(id,WIDTH,HEIGHT,true,message,sizeof message) && live==count,"restore");
+    int w=2*WIDTH,h=2*HEIGHT;
+    require(!restore(id,&w,&h) && !refuse && !live && w==2*WIDTH && h==2*HEIGHT,"failed restore");
+    require(restore(id,&w,&h) && live==count && w==WIDTH && h==HEIGHT,"retry at drawable size");
     same(id,game,"restored edited shader");
 }
 

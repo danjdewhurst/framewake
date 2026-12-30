@@ -157,12 +157,16 @@ fn link(d: Draw) -> Program needs { GL } fails { Error } {
     errdefer GL.free_program(p.objects)
     let log = [0u8;2048]
     // GL 3.3 and WebGL 2 expose the location but not the output type.
-    // Ask the GLSL compiler to resolve an exact vec4 parameter. The
-    // unused function is checked before dead code is eliminated.
+    // A float vector cannot be assigned to an integer output. Compile
+    // that assignment before dead code elimination, outside user macros.
     let fragment = d.fragment.clone()
     fragment.push(r#"
-void fwfxRequireVec4(inout vec4 colour) {}
-void fwfxCheckOutput() { fwfxRequireVec4(pixel); }
+
+#undef pixel
+#undef vec4
+#undef void
+#undef fwfxCheckOutput
+void fwfxCheckOutput() { pixel = vec4(0.0); }
 "#)
     let ok = GL.compile(d.vertex,fragment,d.layout == .Mesh,mut p.objects,mut log)
     let code = GL.error()

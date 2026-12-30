@@ -222,6 +222,8 @@ async function start() {
             }
         }
         mode = next
+        // The observer also pauses on a failed switch to single pass.
+        if (!active()) resize()
         draw()
     })
     tape.oninput = guarded(() => { pause(); seek(tape.valueAsNumber) })
