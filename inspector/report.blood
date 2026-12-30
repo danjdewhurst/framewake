@@ -1,0 +1,57 @@
+namespace inspector
+
+@derive(std.Json)
+priv struct Report {
+    format: u32
+    game: str
+    at: inspection.Stamp
+    limit: u64
+    trial: bool
+    ended: bool
+    outcome: str
+    width: i32
+    height: i32
+    subjects: Vec<inspection.Subject>
+    rows: Vec<inspection.Row>
+    bounds: Vec<Bounds>
+    comparison: Option<inspection.Comparison>
+    original: Vec<inspection.Row>
+}
+
+/// JSON is a cold operation. Both the command and the Wasm bridge use this
+/// projector. Native callers can observe into a reserved Snapshot instead.
+pub fn Session.report(s: Session) -> Option<str> {
+    let schema = s.schema()
+    let snapshot = inspection.Snapshot.new(schema.count())
+    if !s.observe(mut snapshot) { return .None }
+    let bounds: Vec<Bounds> = Vec.with_capacity(schema.subjects().len())
+    for subject in schema.subjects() { bounds.push(s.bounds(subject.id)?) }
+    let comparison: Option<inspection.Comparison> = .None
+    let original: Vec<inspection.Row> = []
+    if s.trial() {
+        let base = inspection.Snapshot.new(schema.count())
+        if s.original_at(mut base) {
+            comparison = .Some(base.compare(snapshot))
+            for row in base.rows() {
+                if snapshot.get(row.entity, row.field) != .Some(row.value) { original.push(row) }
+            }
+        } else { comparison = .Some(.Unknown) }
+    }
+    let (game, width, height, outcome) = match s.state() {
+        .Mote(p) => ("Mote", mote.WIDTH, mote.HEIGHT, if p.won() { "All lit" } else { "Flying" })
+        .Crossing { sample, .. } => {
+            let result = match sample.outcome { .Playing => "Running", .Arrived => "Arrived", .Fell => "Fell" }
+            ("Crossing", 480i32, 270i32, move result)
+        }
+    }
+    .Some(std.json.encode(Report {
+        format: inspection.FORMAT, game, at: s.stamp(), limit: s.limit(), trial: s.trial(), ended: s.ended()
+        outcome, width, height, subjects: schema.subjects().to_vec(), rows: snapshot.rows().to_vec()
+        bounds: move bounds, comparison, original: move original
+    }))
+}
+
+pub fn Session.edit(mut s: Session, text: str) -> Option<inspection.Rejection> {
+    let .Some(batch) = inspection.Batch.decode(text) else { return .Some(.Malformed) }
+    s.apply(batch.at, batch.edits)
+}

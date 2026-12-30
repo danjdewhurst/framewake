@@ -1,0 +1,25 @@
+namespace inspection
+
+pub const FORMAT: u32 = 1
+pub const MAX_EDITS: u64 = 256
+pub const MAX_BYTES: u64 = 65536
+
+@derive(std.Json)
+pub struct Batch { pub format: u32, pub at: Stamp, pub edits: Vec<Row> }
+
+// The typed decoder permits extra keys. No valid v1 key or value contains
+// a colon, so a duplicate or unknown member adds at least one to this count.
+priv fn members(text: str) -> u64 {
+    let bytes: [u8] = text
+    let count = 0u64
+    for byte in bytes { if byte == ':' { count += 1 } }
+    count
+}
+
+pub fn Batch.decode(text: str) -> Option<Batch> {
+    if text.len() > MAX_BYTES { return .None }
+    let .Ok(b) = try std.json.decode<Batch>(text) else { return .None }
+    if b.format != FORMAT || b.edits.is_empty() || b.edits.len() > MAX_EDITS ||
+       members(text) != members(std.json.encode(b)) { return .None }
+    .Some(move b)
+}

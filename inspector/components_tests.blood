@@ -1,0 +1,67 @@
+namespace inspector
+
+// A game can commit multiple owned component stores together. Resolve the
+// opaque live handle again at the write, even if the roster is out of date.
+priv struct Stores {
+    health: framewake.Components<i32>
+    art: framewake.Components<inspection.Asset>
+}
+
+priv fn set(mut stores: Stores, world: framewake.World, pilot: framewake.Entity,
+            prop: framewake.Entity, row: inspection.Row) -> bool {
+    if row.entity.serial == 1 && row.value is .I32(n) {
+        return stores.health.set(world, pilot, n)
+    }
+    if row.entity.serial == 2 && row.value is .Asset(key) {
+        // The game also verifies the requested revision in its own catalogue.
+        if key.id != 8 || key.revision != 2 { return false }
+        return stores.art.set(world, prop, key)
+    }
+    false
+}
+
+test "a stale component or missing asset refuses the entire batch even after slot reuse" {
+    let world = framewake.World.new(2)
+    let .Some(pilot) = world.spawn(framewake.Vec2 {}, .None) else { assert false; return }
+    let .Some(prop) = world.spawn(framewake.Vec2 {}, .None) else { assert false; return }
+    let stores = Stores { health: framewake.Components.new(world), art: framewake.Components.new(world) }
+    let old = inspection.Asset { project: 4, id: 8, revision: 1 }
+    let new = inspection.Asset { revision: 2, ..old }
+    assert stores.health.set(world, pilot, 10) && stores.art.set(world, prop, old)
+    let ship = inspection.Entity { birth_run: 1, serial: 1 }
+    let sign = inspection.Entity { birth_run: 1, serial: 2 }
+    let v = inspection.Version { game: 9, build: 1, schema: 1, content: 1 }
+    let .Some(schema) = inspection.Schema.new(v, 1, [
+        inspection.Subject { id: ship, name: "Ship", fields: [
+            inspection.Field { id: 1, component: "Health", name: "Hull", unit: "hp",
+                               kind: .I32 { min: 0, max: 10 }, editable: true }
+        ] },
+        inspection.Subject { id: sign, name: "Sign", fields: [
+            inspection.Field { id: 1, component: "Art", name: "Sprite", unit: "",
+                               kind: .Asset { project: 4 }, editable: true }
+        ] }
+    ]) else { assert false; return }
+    let at = schema.stamp(0, 0)
+    let stamp = at
+    let edits = [inspection.Row { entity: ship, field: 1, value: .I32(8) },
+                 inspection.Row { entity: sign, field: 1, value: .Asset(old) }]
+    assert schema.apply(mut stamp, mut stores, at, edits,
+        { data, row => set(mut data, world, pilot, prop, row) },
+        { data => data.health.valid(world) && data.art.valid(world) }) == .Some(.InvalidState)
+    assert stamp == at && stores.health.get(world, pilot) == .Some(10)
+    edits[1].value = .Asset(new)
+    assert schema.apply(mut stamp, mut stores, at, edits,
+        { data, row => set(mut data, world, pilot, prop, row) },
+        { data => data.health.valid(world) && data.art.valid(world) }) is .None
+    assert stores.health.get(world, pilot) == .Some(8) && stores.art.get(world, prop) == .Some(new)
+    assert world.despawn(prop)
+    let .Some(replacement) = world.spawn(framewake.Vec2 {}, .None) else { assert false; return }
+    assert stores.art.set(world, replacement, old)
+    let after = stamp
+    edits[0].value = .I32(1)
+    assert schema.apply(mut stamp, mut stores, after, edits,
+        { data, row => set(mut data, world, pilot, prop, row) },
+        { data => data.health.valid(world) && data.art.valid(world) }) == .Some(.InvalidState)
+    assert stamp == after && stores.health.get(world, pilot) == .Some(8)
+    assert stores.art.get(world, replacement) == .Some(old)
+}

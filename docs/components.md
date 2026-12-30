@@ -24,6 +24,10 @@ Create the store once with
 `let health: framewake.Components<Health> = framewake.Components.new(world)`.
 Use `health.set(world, pilot, Health { points: 3 })` to initialize the pilot.
 
+To expose selected values to a tool, [declare inspectable fields](inspection.md).
+Use the same declarations in a native query and an offline inspector.
+A rejected batch leaves the original component stores intact.
+
 ## Storage and lifetime
 
 - `new` reserves and initializes one optional entry per world slot. `fork`

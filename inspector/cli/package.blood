@@ -1,0 +1,9 @@
+Package {
+    name: "inspect"
+    entry: "inspect.main"
+    deps: [
+        Dep { name: "inspector", caps: [.Stdio] }, Dep { name: "inspection" }
+        Dep { name: "crossing", caps: [.Stdio] }, Dep { name: "mote" }
+    ]
+    caps: [.Env, .Stdio]
+}
