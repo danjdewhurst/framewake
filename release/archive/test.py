@@ -1,7 +1,9 @@
-"""Compare the Blood packer with the original Linux release format."""
+"""Check Linux archive compatibility and publication with no external tools on PATH."""
 
 import gzip
+import hashlib
 import io
+import os
 from pathlib import Path
 import subprocess
 import tarfile
@@ -58,6 +60,13 @@ def check(root):
     if pack() != packed:
         raise SystemExit("File permissions changed the release")
 
+    named = root / "--publish"
+    named.mkdir()
+    result = subprocess.run([exe, named.name, str(EPOCH)], env={"PATH": ""}, cwd=root,
+                            capture_output=True, timeout=10, check=True)
+    if gzip.decompress(result.stdout) != reference(named):
+        raise SystemExit("An archive root named after a command changed the output")
+
     link = kit / "alias"
     link.symlink_to("tool")
     pack(reject=True)
@@ -67,5 +76,53 @@ def check(root):
     pack(reject=True)
 
 
+def check_publish(root):
+    exe = root / "releasepack"
+
+    def run(dest, *names, reject=False):
+        result = subprocess.run([exe, "--publish", "--", dest, *names], env={"PATH": ""}, cwd=root,
+                                capture_output=True, timeout=10)
+        if result.stdout:
+            raise SystemExit("Unexpected publication output")
+        if reject:
+            if not result.returncode:
+                raise SystemExit("Unexpected publication")
+        else:
+            result.check_returncode()
+
+    files = {"z.html": b"<title>Game</title>", "a kit": bytes(range(256)), "empty": b""}
+    for name, data in files.items():
+        (root / name).write_bytes(data)
+    (root / "alias").symlink_to("z.html")
+    (root / "SHA256SUMS").touch()
+    (root / "a\nb").touch()
+    (root / "\ufffd").touch()
+    for bad in ("no-file", "alias", "kit", "z.html", "SHA256SUMS", "../file", "a\nb", b"\xff"):
+        run("unused", "z.html", bad, reject=True)
+        if (root / "unused").exists():
+            raise SystemExit("An invalid input reserved the destination")
+    run("unused", reject=True)
+    run("missing-parent/output", *files, reject=True)
+    if (root / "unused").exists() or (root / "missing-parent").exists():
+        raise SystemExit("Created an empty set or a missing parent")
+    (root / "occupied").mkdir()
+    run("occupied", *files, reject=True)
+    (root / "link").symlink_to("absent")
+    run("link", *files, reject=True)
+    if ((root / "absent").exists() or not (root / "link").is_symlink()
+            or list((root / "occupied").iterdir())):
+        raise SystemExit("Touched an existing destination")
+
+    manifest = "".join(f"{hashlib.sha256(data).hexdigest()}  {name}\n" for name, data in files.items())
+    for dest in ("new downloads", b"raw-\xff", "raw-\ufffd"):
+        out = root / os.fsdecode(dest)
+        run(dest, *files)
+        run(dest, "z.html", reject=True)
+        if {p.name: p.read_bytes() for p in out.iterdir()} != {**files, "SHA256SUMS": manifest.encode()}:
+            raise SystemExit("Files, names or manifest order changed")
+
+
 with tempfile.TemporaryDirectory() as tmp:
-    check(Path(tmp).resolve())
+    root = Path(tmp).resolve()
+    check(root)
+    check_publish(root)

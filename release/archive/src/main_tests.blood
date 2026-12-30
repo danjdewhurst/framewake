@@ -63,3 +63,27 @@ test "invalid roots, timestamps, tool names and links fail before output" {
         assert refused(["kit", "0"])?
     }
 }
+
+test "publication creates a new set and lists files in caller order" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.write("z", b"abc")?
+        std.sys.Fs.write("a", b"")?
+        publish(std.path.OsPath.from_str("kit"), ["z", "a"])?
+        let first = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  z\n"
+        let last = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  a\n"
+        let sums = "$first$last"
+        assert std.sys.Fs.read_text("kit/SHA256SUMS")? == sums
+        assert std.sys.Fs.read("kit/z")? == b"abc"
+        assert std.sys.Fs.read("kit/a")?.is_empty()
+        try { publish(std.path.OsPath.from_str("kit"), ["a"])?; assert false } catch {
+            std.sys.IoError { kind, .. } => assert kind == .Exists,
+            _ => ?,
+        }
+        assert std.sys.Fs.read_text("kit/SHA256SUMS")? == sums
+        try { publish(std.path.OsPath.from_str("bad"), ["z", "missing"])?; assert false } catch {
+            std.sys.IoError { kind, .. } => assert kind == .NotFound,
+            _ => ?,
+        }
+        assert !std.sys.Fs.exists("bad")?
+    }
+}

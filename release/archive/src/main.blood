@@ -65,9 +65,28 @@ priv fn pack(args: Vec<str>) -> Vec<u8>
     move packed
 }
 
+priv fn words(args: [std.bytes.Bytes]) -> Vec<str> fails { Problem } {
+    let fields: Vec<str> = []
+    for raw in args {
+        let .Ok(field) = try raw.to_str() else { fail Problem { message: "Expected UTF-8 arguments." } }
+        fields.push(move field)
+    }
+    move fields
+}
+
 pub fn main() -> u8 fails { std.sys.IoError, tar.Error } {
     provide { std.sys.Host } {
-        try { std.sys.Stdio.write_out(pack(std.os.args())?)? } catch {
+        let raw = std.os.args_bytes()
+        try {
+            // An archive root can itself be called "--publish". Its
+            // second argument is always a timestamp and never "--".
+            if raw.len() >= 3 && (raw[0].to_str() ?? "") == "--publish" && (raw[1].to_str() ?? "") == "--" {
+                // Only the download names appear in the UTF-8 manifest.
+                publish(std.path.OsPath.from_bytes(raw[2]), words(raw[3..])?)?
+            } else {
+                std.sys.Stdio.write_out(pack(words(raw)?)?)?
+            }
+        } catch {
             Problem { message } => {
                 std.sys.Stdio.eprintln(message)
                 return 1
