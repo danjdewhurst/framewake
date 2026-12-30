@@ -8,9 +8,19 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/tmp" "$work/unpacked"
 package=gantry-cli-experimental-linux-x86_64
 
-python3 -B release/gantry.py "$work/first"
+# Exercise the documented build with only the compiler and OS tools on
+# PATH. Use a private home so user scripts cannot supply missing tools.
+mkdir "$work/bin" "$work/home"
+for name in bash sh env cat cp dirname git mkdir mktemp mv realpath rm sed sha256sum tar timeout uname \
+            blood clang ld ld.lld strip readelf; do
+    tool=$(type -P "$name")
+    [[ $tool == /* ]] || tool="$PWD/$tool"
+    ln -s "$tool" "$work/bin/$name"
+done
+XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}" HOME="$PWD/$work/home" PATH="$PWD/$work/bin" \
+    bash release/gantry.sh "$work/first"
 python3 -B release/verify_gantry.py "$work/first"
-if python3 -B release/gantry.py "$work/first" 2>"$work/refusal"; then
+if bash release/gantry.sh "$work/first" 2>"$work/refusal"; then
     echo 'Replaced a published directory' >&2
     exit 1
 fi

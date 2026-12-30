@@ -7,13 +7,14 @@ import hashlib
 import io
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
 import tempfile
 import zlib
 
-from gantry import check_binary
+import build
 
 PACKAGE = "gantry-cli-experimental-linux-x86_64"
 ARCHIVE = PACKAGE + ".tar.gz"
@@ -31,6 +32,18 @@ FILES = (
     "catch.gscn", "catch.gobs", "to-deck2.bin", "touchdown.gscn", "touchdown.gobs",
     "forward.bin", "no-jump.gscn", "no-jump.gobs",
 )
+
+
+def check_binary(binary):
+    build.check_glibc(binary)
+    header = build.output("readelf", "-hW", binary)
+    if not re.search(r"Class:\s+ELF64", header) or not re.search(
+            r"Machine:\s+Advanced Micro Devices X86-64", header):
+        raise SystemExit("Expected a Linux x86-64 binary")
+    dynamic = build.output("readelf", "-dW", binary)
+    needed = set(re.findall(r"\(NEEDED\).*?\[(.*?)\]", dynamic))
+    if not needed or needed - {"libc.so.6", "libm.so.6"} or re.search(r"\((RUNPATH|RPATH)\)", dynamic):
+        raise SystemExit(f"Unexpected Gantry library requirements or search paths: {needed}")
 
 
 def require(condition, message):

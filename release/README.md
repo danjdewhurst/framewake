@@ -109,7 +109,7 @@ font and notices. Node.js 24 runs its optional replay and control checks.
 | --- | --- |
 | Stable 2D and full download sets | `release/build.py` prepares the source tree, runs the builds and generates examples. Blood writes the Linux archive, download set and checksums. Both sets use `starter/retry.py` for the Firefly comparison. |
 | Project generation | `scaffoldbuild.main` builds the generator in Blood. `scaffold/build.py` is a compatibility launcher. Some templates include Python tests. Firefly uses Python to compare two builds of its rules. |
-| Experimental viewers | Deck, Jump and Skyhook viewers use `experiments/gantryart/pack_viewer.py`. Gantry, Instances and Render3D have separate Python packers. `release/gantry.py` builds the Gantry examples and calls Blood to package and publish them. |
+| Experimental viewers | Deck, Jump and Skyhook viewers use `experiments/gantryart/pack_viewer.py`. Gantry, Instances and Render3D have separate Python packers. The [Gantry terminal kit](#gantry-terminal-preview) builds without Python. |
 | Asset conversion | The full CLI runs `framewake assets glb` in Blood. The standalone converter kit uses Python. The asset preview and bundle host uses Python. Regenerating the Blender fixtures uses Blender’s Python interface. |
 | Physics comparison | The optional Rapier reference build uses Python to check and extract its pinned source archive. |
 | Verification and measurement | The release verifier, browser tests, frame inspection and independent reference checks use Python. These tools stay outside the game loop. |
@@ -645,15 +645,17 @@ bytes to stop at contact. The `edge.fjmp`
 study preserves the deck comparison and the delayed jump at boundary
 59. The build converts the
 checked GLB files with the offline importer and verifies their digests.
-Use a clean checkout on Linux x86-64 with Python 3.11+, Git, tar, Bash,
-GNU coreutils, Blood 0.0.25 and its notices, Clang with its native
+Use a clean checkout on Linux x86-64 with Git, tar, Bash, sed, GNU
+coreutils, Blood 0.0.25 and its notices, Clang with its native
 linker, `readelf` and `strip`. [Provision the archive writer](#build-the-offline-downloads)
-before going offline. The terminal build skips Node.js,
-`wasm-ld`, SDL and OpenGL.
+before going offline. The terminal build needs no Python, Node.js,
+`wasm-ld`, SDL or OpenGL. Bash stages the commit and compiles the
+[Blood builder](archive/src/gantry.blood). The independent verifier and
+the test script require Python 3.11 or later.
 
 ```sh
 mkdir -p target
-python3 -B release/gantry.py target/gantry-preview
+bash release/gantry.sh target/gantry-preview
 python3 -B release/verify_gantry.py target/gantry-preview
 bash release/test_gantry.sh
 ```
