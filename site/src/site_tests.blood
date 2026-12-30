@@ -63,3 +63,15 @@ test "stylesheet URLs change with CSS even for the same engine release" {
     assert url == stylesheet_url(".hero { display: grid }")
     assert url != stylesheet_url(".hero { display: block }")
 }
+test "guide downloads stay in their own release even when the engine tag advances" {
+    let links = Links { tag: "v1.2.3", docs: [], downloads: ["firefly.html"], images: Set.new<str>() }
+    let page = "experiments/bloodrush/README.md"
+    let old = "$REPO/releases/download/bloodrush-v0.4.1"
+    let sample = download(PREVIEW, SAMPLE_RUN)
+    assert resolve(mut links, page, "$old/foundry-retry.fwru?raw=1#run")? == "$sample?raw=1#run"
+    assert resolve(mut links, page, "$old/bloodrush.html")? == download(PREVIEW, "bloodrush.html")
+    for url in ["$old/firefly.html", "$REPO/releases/download/v1.2.3/$SAMPLE_RUN"] {
+        let invalid: Option<str> = try resolve(mut links, page, url)
+        assert invalid.is_none()
+    }
+}

@@ -108,7 +108,7 @@ priv fn validate(root: str, tag: str, downloads: Vec<str>, programs: Vec<Program
         urls.insert(url.clone())
     }
     let captures = Set.new<str>()
-    urls.insert(download(PREVIEW, "bloodrush.html"))
+    for name in release_files(true) { urls.insert(download(PREVIEW, name)) }
     for game in games() {
         if !files.contains("/play/${game.slug}/index.html") { fail invalid("Missing player for ${game.slug}") }
     }

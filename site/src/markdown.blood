@@ -22,8 +22,12 @@ priv fn resolve(mut links: Links, file: str, href: str) -> str fails { redweft.D
         let name = ""
         let parts = path.split("/")
         std.url.decode_segment(parts[parts.len() - 1], mut name)?
-        if !links.downloads.contains(name) { fail invalid("Missing download $href") }
-        return "${download(links.tag, name)}${href[end..href.len()]}"
+        // Stable guides also link to the separately released Blood Rush sample.
+        let preview = path.starts_with("$REPO/releases/download/bloodrush-v")
+        let available = if preview { release_files(true).contains(name) } else { links.downloads.contains(name) }
+        if !available { fail invalid("Missing download $href") }
+        let tag = if preview { PREVIEW } else { links.tag.clone() }
+        return "${download(tag, name)}${href[end..href.len()]}"
     }
     if path.starts_with(source) { path = "/${path[source.len()..path.len()]}" }
     else if href.starts_with("#") || href.starts_with("//") || path.contains(":") { return href.clone() }
