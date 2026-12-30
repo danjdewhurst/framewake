@@ -59,6 +59,17 @@ pub fn retry(bytes: [u8], rule: u32, ticks: u32, mut out: [u8]) -> i32 {
         _ => { return -1 }
     }
     let .Some(next) = source.retry(rules) else { return -1 }
+    write_trial(next, mut out)
+}
+
+@export("motion_retime")
+pub fn retime(bytes: [u8], source_tick: u32, target_tick: u32, mut out: [u8]) -> i32 {
+    let .Some(source) = verified(bytes) else { return -1 }
+    let .Some(next) = source.retime_jump(source_tick.to_u64(), target_tick.to_u64()) else { return -1 }
+    write_trial(next, mut out)
+}
+
+priv fn write_trial(next: framewake.MovementRecording, mut out: [u8]) -> i32 {
     let data = next.serialize()
     if out.len < data.len() { return -1 }
     for i in 0u64..data.len() { out[i] = data[i] }

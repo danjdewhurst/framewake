@@ -236,6 +236,21 @@ The example loads the fall in A and retries it with one tick of grace in B.
    from A again. Buffering can retain a press for a later landing.
    It cannot grant a jump in midair.
 
+To change the input instead, choose **Move press** under **Retry original**.
+In the example, set **From tick** to 12 and **To tick** to 11.
+Select **Run trial**. B now jumps from the ground with zero grace.
+The first different pose is at boundary 12. **Go to tick 11** shows
+the press that caused it. Set **To tick** to 13 and run again. Both
+presses now expire. The inputs differ even though the poses and jump
+decisions match.
+
+Every trial starts from A. Motion suggests the first press in A at or
+after the current boundary, wrapping to the first press. It looks for
+a free tick before that press, then after it. You can enter either tick
+yourself. A tick can contain only one press. If A has no press or no
+free tick, choose a different change. A rejected move leaves both runs
+in place. [The command line](#move-one-jump-press) uses the same operation.
+
 **Open recording** replaces the view with one verified FWMR file.
 Try a run from [your game](#record-a-live-controller) or either runner
 from [Ledge lab](#try-the-same-press-with-a-different-rule). **Compare**

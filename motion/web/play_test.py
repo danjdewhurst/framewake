@@ -76,7 +76,9 @@ def check_saved(page, side, data, touch=False):
             button.press("Enter")
     download = event.value
     assert download.suggested_filename == f"motion-{side}.fwmr"
-    assert download.path().read_bytes() == data
+    saved = download.path().read_bytes()
+    assert saved == data
+    return saved
 
 
 def check_width(page):
@@ -229,6 +231,7 @@ def inspect(page, files):
     # Make the file read finish after cancellation and after a replacement.
     page.evaluate("""() => {
         const read = File.prototype.arrayBuffer
+        window.restoreRead = () => { File.prototype.arrayBuffer = read }
         File.prototype.arrayBuffer = function () {
             if (this.name !== "late.fwmr") return read.call(this)
             return new Promise(resolve => { window.finish = async () => resolve(await read.call(this)) })
@@ -251,6 +254,7 @@ def inspect(page, files):
     expect(loc("#compare")).to_be_disabled()
     page.evaluate("window.finish()")
     expect(loc("#filename")).to_have_text("late.fwmr")
+    page.evaluate("window.restoreRead()")
     expect(loc("#compare")).to_be_enabled()
     load(page, "open", spawn, "spawn.fwmr")
     expect(loc("#filename")).to_have_text("spawn.fwmr")
@@ -302,6 +306,103 @@ def touch_controls(page, files):
         expect(loc("#cause")).to_contain_text("no support")
         check_width(page)
     check_saved(page, "A", files[0], touch=True)
+
+
+def move_press(page, files, early, late, touch):
+    loc = page.locator
+
+    def activate(key):
+        button = loc("#" + key)
+        if touch:
+            button.tap()
+        else:
+            button.press("Enter")
+
+    fall, trial, _, spawn, _ = files
+    if touch:
+        page.set_viewport_size({"width": 320, "height": 568})
+    activate("demo")
+    expect(loc("#filename")).to_have_text("grace-1.fwmr")
+    loc("#rule").select_option("retime")
+    expect(loc("#from")).to_have_value("12")
+    expect(loc("#ticks")).to_have_value("11")
+    check_width(page)
+    for key, value in [("from", "11"), ("from", ""), ("ticks", "12"), ("ticks", "1.5"),
+                       ("ticks", "20"), ("ticks", "-1"), ("ticks", "4294967307")]:
+        loc("#" + key).fill(value)
+        activate("retry")
+        expect(loc("#invalid")).to_be_visible()
+        expect(loc("#" + key)).to_be_focused()
+        loc("#" + key).fill("12" if key == "from" else "11")
+    check_saved(page, "B", trial, touch)
+    activate("retry")
+    expect(loc("#filename")).to_have_text("jump-12-to-11.fwmr")
+    expect(loc("#result")).to_have_text("Position Y changes at boundary 12")
+    expect(loc("#now")).to_have_text("12")
+    expect(loc("#from")).to_have_value("12")
+    expect(loc("#ticks")).to_have_value("11")
+    expect(loc("#pose tr").first.locator("td")).to_have_text(["(32, 11)", "(32, 7)"])
+    check_width(page)
+    check_saved(page, "B", early, touch)
+    activate("jumpChange")
+    expect(loc("#now")).to_have_text("11")
+    expect(loc("#cause")).to_contain_text("ground supports")
+    # An expired press moved one tick later still expires. Neither poses
+    # nor decisions differ. Show the changed input, even after seeking away.
+    activate("next")
+    activate("next")
+    loc("#ticks").fill("13")
+    activate("retry")
+    expect(loc("#filename")).to_have_text("jump-12-to-13.fwmr")
+    expect(loc("#result")).to_have_text("All shared poses match")
+    expect(loc("#detail")).to_contain_text("from tick 12 to 13")
+    expect(loc("#now")).to_have_text("12")
+    expect(loc("#decision tr").first.locator("td")).to_have_text(["Right + Jump", "Right"])
+    downloaded = check_saved(page, "B", late, touch)
+    activate("discard")
+    expect(loc("#now")).to_have_text("12")
+    expect(loc("#b")).to_be_hidden()
+    check_saved(page, "A", fall, touch)
+
+    load(page, "open", downloaded, "late.fwmr")
+    expect(loc("#filename")).to_have_text("late.fwmr")
+    activate("jump")
+    expect(loc("#now")).to_have_text("13")
+
+    # A moved press can be moved back after reopening the actual trial.
+    load(page, "open", early, "early.fwmr")
+    expect(loc("#filename")).to_have_text("early.fwmr")
+    loc("#rule").select_option("retime")
+    expect(loc("#from")).to_have_value("11")
+    loc("#ticks").fill("12")
+    activate("retry")
+    expect(loc("#filename")).to_have_text("jump-11-to-12.fwmr")
+    check_saved(page, "B", fall, touch)
+
+    if touch:
+        page.set_viewport_size({"width": 568, "height": 320})
+    load(page, "open", two_hops(True), "adjacent.fwmr")
+    expect(loc("#filename")).to_have_text("adjacent.fwmr")
+    loc("#rule").select_option("retime")
+    expect(loc("#from")).to_have_value("0")
+    expect(loc("#ticks")).to_have_value("2")
+    loc("#ticks").fill("1")
+    activate("retry")
+    expect(loc("#invalid")).to_contain_text("without a jump press")
+    expect(loc("#b")).to_be_hidden()
+    check_width(page)
+    for data, hint in [(spawn, "no jump presses"), (one_tick(fall, True), "Every tick")]:
+        load(page, "open", data, "single.fwmr")
+        expect(loc("#rule")).to_have_value("grace")
+        expect(loc("#filename")).to_have_text("single.fwmr")
+        loc("#rule").select_option("retime")
+        expect(loc("#hint")).to_contain_text(hint)
+        expect(loc("#retry")).to_be_disabled()
+        loc("#rule").select_option("buffer")
+        expect(loc("#retry")).to_be_enabled()
+        expect(loc("#ticks")).to_be_enabled()
+        expect(loc("#source")).to_be_hidden()
+        check_width(page)
 
 
 def full_recording(page, fall):
@@ -363,6 +464,14 @@ def main():
     native = Path(sys.argv[2]).resolve()
     with TemporaryDirectory() as tmp, sync_playwright() as pw:
         files = examples(Path(tmp), native)
+
+        def moved(tick):
+            name = f"moved-{tick}.fwmr"
+            run([native, "--retime", "fall.fwmr", "12", str(tick), name], cwd=tmp,
+                check=True, timeout=10, capture_output=True)
+            return (Path(tmp) / name).read_bytes()
+
+        early, late = moved(11), moved(13)
         browser = pw.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         for mobile, check in [(False, inspect), (True, touch_controls)]:
             errors = []
@@ -374,6 +483,7 @@ def main():
             expect(page.locator("main")).to_be_visible()
             check(page, files)
             jump_changes(page, files[-1], mobile)
+            move_press(page, files, early, late, mobile)
             if not mobile:
                 collisions(page, files[0])
                 full_recording(page, files[0])

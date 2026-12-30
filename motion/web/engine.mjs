@@ -54,7 +54,7 @@ function decode(bytes, trace) {
 
 export async function createMotion(wasm) {
     const {instance: {exports: api}} = await WebAssembly.instantiate(wasm)
-    if (["motion_check", "motion_retry", "motion_compare"].some(k => typeof api[k] !== "function"))
+    if (["motion_check", "motion_retry", "motion_retime", "motion_compare"].some(k => typeof api[k] !== "function"))
         throw new Error("Rebuild motion.wasm.")
     api.__wasm_call_ctors()
 
@@ -93,18 +93,29 @@ export async function createMotion(wasm) {
         return read(left, upload(left, bytes))
     }
 
-    function retry(bytes, rule, ticks) {
-        if (arguments.length !== 3 || (rule !== "grace" && rule !== "buffer") ||
-            !Number.isInteger(ticks) || ticks < 0 || ticks > 0xffffffff)
-            throw new RangeError("Choose grace or buffer and 0 to 4294967295 ticks.")
+    function trial(bytes, operation, a, b) {
         const length = upload(left, bytes)
-        const written = api.motion_retry(left, length, Number(rule === "buffer"), ticks, right, capacity)
+        const written = operation(left, length, a, b, right, capacity)
         if (written <= 0 || written > capacity) {
-            // Retry and compare return only a failure code. Ask the verifier for details.
+            // Verify again to distinguish a bad recording from a rejected edit.
             check(left, length)
             throw new Error("Cannot replay that change.")
         }
         return read(right, written)
+    }
+
+    function retry(bytes, rule, ticks) {
+        if (arguments.length !== 3 || (rule !== "grace" && rule !== "buffer") ||
+            !Number.isInteger(ticks) || ticks < 0 || ticks > 0xffffffff)
+            throw new RangeError("Choose grace or buffer and 0 to 4294967295 ticks.")
+        return trial(bytes, api.motion_retry, Number(rule === "buffer"), ticks)
+    }
+
+    function retime(bytes, from, to) {
+        // Wasm i32 parameters would otherwise truncate or wrap invalid ticks.
+        if (arguments.length !== 3 || ![from, to].every(n => Number.isInteger(n) && n >= 0 && n < 36_000))
+            throw new RangeError("Choose two recorded ticks.")
+        return trial(bytes, api.motion_retime, from, to)
     }
 
     function comparePair(leftBytes, rightBytes) {
@@ -134,5 +145,5 @@ export async function createMotion(wasm) {
         return {comparison, decisions}
     }
     const compare = (...args) => comparePair(...args).comparison
-    return {open, retry, compare, comparePair}
+    return {open, retry, retime, compare, comparePair}
 }

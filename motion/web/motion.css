@@ -34,7 +34,7 @@ h2 { font-size: 1.04rem; letter-spacing: -.015em; font-weight: 660 }
 .symbols { position: absolute; width: 0; height: 0 }
 nav, .steps, .seek { gap: 8px }
 button, input, select, summary { font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; touch-action: manipulation }
-button, select, #ticks {
+button, select, .retry input {
     border-radius: 9px;
     border: 1px solid #41506b;
     background: var(--control);
@@ -110,10 +110,11 @@ p, footer { color: var(--muted); line-height: 1.5; font-size: .89rem }
 #jumpSources b { width: 19px; height: 19px; border-radius: 5px; margin-right: 2px; font-size: .74rem }
 #jumpChange { color: var(--b) }
 .retry { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(76px, 122px) auto; align-items: end }
+.retry.moving { grid-template-columns: minmax(0, 1fr) auto repeat(2, minmax(68px, 90px)) auto }
 .retry > div { align-self: center }
 .retry label { font-size: .81rem; color: var(--muted) }
-select, #ticks { display: block; width: 100%; margin-top: 5px; padding-inline: 9px; color: white; background: var(--ink) }
-#ticks { cursor: text; font-weight: 530; font-size: 1rem }
+select, .retry input { display: block; width: 100%; margin-top: 5px; padding-inline: 9px; color: white; background: var(--ink) }
+.retry input { min-width: 0; cursor: text; font-weight: 530; font-size: 1rem }
 #invalid { grid-column: 1 / -1; margin: 0 }
 .inspector { padding: 18px 21px }
 .inspector h2 { font-size: 1.15rem }
@@ -145,6 +146,7 @@ footer { text-align: center; font-size: .8rem; margin-top: var(--space) }
     .summary { align-items: stretch; flex-direction: column }
     .seek button { flex: 1 }
     .retry { grid-template-columns: 1fr 1fr auto; gap: 10px }
+    .retry.moving { grid-template-columns: auto repeat(2, minmax(0, 1fr)) auto }
     .retry > div { grid-column: 1 / -1 }
     .viewhead { gap: 9px; padding-inline: 10px }
 }
@@ -178,7 +180,8 @@ footer { text-align: center; font-size: .8rem; margin-top: var(--space) }
     .switch button { padding-inline: 8px; gap: 5px }
     .summary, .retry, .player, .inspector { padding: 13px }
     #jumpChange { flex: 1 0 100% }
-    .retry { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) }
+    .retry, .retry.moving { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+    .retry.moving label:first-of-type { grid-column: 1 / -1 }
     #retry { grid-column: 1 / -1 }
     select { font-size: 1rem }
     nav button, .seek button { padding-inline: 8px; gap: 5px; font-size: .83rem }

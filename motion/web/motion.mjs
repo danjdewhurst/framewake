@@ -75,7 +75,8 @@ async function request(kind, file, edit) {
             if (data.error) return fail(data.error)
             const a = data.a ?? runs[0]
             const b = data.b
-            const trial = edit ? edit.rule + "-" + edit.ticks + ".fwmr" : file?.name
+            const trial = edit?.rule === "retime" ? `jump-${edit.from}-to-${edit.ticks}.fwmr` :
+                edit ? edit.rule + "-" + edit.ticks + ".fwmr" : file?.name
             const name = kind === "demo" ? "fall.fwmr" : data.a ? file.name : names[0]
             const changed = b ? seekIndex(a, b, data.comparison, data.decisions) : {}
             if (!changed) return fail("The change index did not match the verified recordings.")
@@ -181,7 +182,7 @@ function install(pairOfRuns, filenames, report, index, edit, start = 0) {
     const diff = report?.differences
     if (!b) {
         text("result", a.ticks ? "All " + (a.ticks + 1) + " poses verified" : "Spawn pose verified")
-        text("detail", "Retry one rule or choose Compare to check a second recording.")
+        text("detail", "Change a rule, move a jump press or compare another recording.")
     } else {
         const tail = report.unmatched_a + report.unmatched_b
         const total = report.common_through + 1
@@ -189,6 +190,8 @@ function install(pairOfRuns, filenames, report, index, edit, start = 0) {
         text("detail", changes.length + " of " + total + " shared poses differ." +
             (tail ? " " + (report.unmatched_a ? "A" : "B") + " has " + count(tail, "unpaired pose.", "unpaired poses.") :
                 " Compared through boundary " + report.common_through + "."))
+        if (edit?.rule === "retime" && !diff && !jumpChanges.length)
+            text("detail", `The press moved from tick ${edit.from} to ${edit.ticks}. The jump decisions stayed the same.`)
     }
     rows("settings", runs, [
         ["Grid", r => r.terrain.columns + " × " + r.terrain.rows],
@@ -203,16 +206,40 @@ function install(pairOfRuns, filenames, report, index, edit, start = 0) {
     get("rule").value = edit?.rule ?? "grace"
     suggest()
     if (edit) get("ticks").value = edit.ticks
-    show(changes[0] ?? jumpChanges[0] ?? (b ? n : start), true)
+    if (edit?.rule === "retime") get("from").value = edit.from
+    const moved = edit?.rule === "retime" ? Math.min(edit.from, edit.ticks) : null
+    show(changes[0] ?? jumpChanges[0] ?? moved ?? (b ? n : start), true)
 }
 
 function suggest() {
     const rule = get("rule").value
+    const moving = rule === "retime"
+    document.querySelector(".retry").classList.toggle("moving", moving)
+    get("source").hidden = !moving
+    text("units", moving ? "To tick" : "Ticks")
+    get("invalid").hidden = true
+    get("retry").disabled = get("ticks").disabled = false
+    get("from").disabled = !moving
+    if (moving) {
+        // The trial always branches from A, even while inspecting B.
+        const {poses, ticks} = runs[0]
+        const pressed = p => p.next?.input.jump
+        const press = poses.find(p => p.boundary >= n && pressed(p)) ?? poses.find(pressed)
+        let to = press ? press.boundary - 1 : -1
+        while (to >= 0 && pressed(poses[to])) to--
+        if (press && to < 0) to = poses.findIndex(p => p.next && !pressed(p))
+        get("retry").disabled = get("from").disabled = get("ticks").disabled = to < 0
+        get("from").value = press?.boundary ?? ""
+        get("ticks").value = to < 0 ? "" : to
+        text("hint", !press ? "A has no jump presses." :
+            to < 0 ? "Every tick in A has a jump press." :
+            "Move a press in A to a free tick from 0 to " + (ticks - 1) + ".")
+        return
+    }
     const value = runs[0].rules[rule]
     text("hint", (rule === "grace" ? "Jump just after leaving the floor." : "Keep an early press until landing.") +
         " A uses " + count(value, "tick.", "ticks."))
     get("ticks").value = value ? 0 : 1
-    get("invalid").hidden = true
 }
 
 function controls(keys) {
@@ -339,17 +366,31 @@ new ResizeObserver(() => {
 }).observe(get("view"))
 
 get("rule").onchange = suggest
-get("ticks").oninput = () => { get("invalid").hidden = true }
+get("ticks").oninput = get("from").oninput = () => { get("invalid").hidden = true }
+function invalid(id, message) {
+    text("invalid", message)
+    get("invalid").hidden = false
+    get(id).focus()
+}
+function enteredTick(id) {
+    const value = get(id).value.trim()
+    return /^[0-9]+$/.test(value) ? Number(value) : NaN
+}
 document.querySelector(".retry").onsubmit = event => {
     event.preventDefault()
-    const value = get("ticks").value.trim()
-    if (!/^[0-9]+$/.test(value) || Number(value) > 4294967295) {
-        text("invalid", "Use a whole number from 0 to 4294967295.")
-        get("invalid").hidden = false
-        get("ticks").focus()
-        return
+    if (get("retry").disabled) return
+    const rule = get("rule").value, ticks = enteredTick("ticks")
+    if (rule === "retime") {
+        const from = enteredTick("from")
+        const poses = runs[0].poses
+        if (!poses[from]?.next?.input.jump) return invalid("from", "Start at a tick with a jump press in A.")
+        if (!poses[ticks]?.next) return invalid("ticks", "Choose a played tick from 0 to " + (runs[0].ticks - 1) + ".")
+        if (poses[ticks].next.input.jump) return invalid("ticks", "Choose a tick without a jump press in A.")
+        request("retry", null, {rule, from, ticks})
+    } else {
+        if (!Number.isInteger(ticks) || ticks > 4294967295) return invalid("ticks", "Use a whole number from 0 to 4294967295.")
+        request("retry", null, {rule, ticks})
     }
-    request("retry", null, {rule: get("rule").value, ticks: Number(value)})
 }
 get("discard").onclick = () => {
     stop()
