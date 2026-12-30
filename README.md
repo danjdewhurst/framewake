@@ -73,14 +73,14 @@ At 30, 60 and 144 Hz, the pilot finishes at `(90, 225)` after 120 ticks. The exa
 | Play in your browser | What to try | Source |
 | --- | --- | --- |
 | [Blood Rush](https://framewake.ddewhurst.com/play/blood-rush/) | Replay the same fight with weaker shots. | [Code](https://github.com/danjdewhurst/framewake/tree/bloodrush-v0.4.1/experiments/bloodrush) |
-| [Framewake Studio](https://framewake.ddewhurst.com/play/studio/) | Change jump grace and compare both landings. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.41.0/studio) |
-| [Windpost](https://framewake.ddewhurst.com/play/windpost/) | Repair a ledge and replay the delivery. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.41.0/windpost) |
-| [Firefly](https://framewake.ddewhurst.com/play/firefly/) | Step back one tick before a collision. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.41.0/starter) |
-| [Tidewatch](https://framewake.ddewhurst.com/play/tidewatch/) | Collect three lanterns and undo a turn. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.41.0/tidewatch) |
-| [Crossing](https://framewake.ddewhurst.com/play/crossing/) | Jump across the platforms to the beacon. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.41.0/crossing) |
-| [Ledges](https://framewake.ddewhurst.com/play/ledges/) | Check when an early jump takes effect. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.41.0/ledges) |
-| [Mote](https://framewake.ddewhurst.com/play/mote/) | Light the lanterns over the pond. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.41.0/minimal) |
-| [Motion](https://framewake.ddewhurst.com/play/motion/) | Stop moving for one tick and land the jump. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.41.0/motion) |
+| [Framewake Studio](https://framewake.ddewhurst.com/play/studio/) | Change jump grace and compare both landings. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.42.0/studio) |
+| [Windpost](https://framewake.ddewhurst.com/play/windpost/) | Repair a ledge and replay the delivery. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.42.0/windpost) |
+| [Firefly](https://framewake.ddewhurst.com/play/firefly/) | Step back one tick before a collision. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.42.0/starter) |
+| [Tidewatch](https://framewake.ddewhurst.com/play/tidewatch/) | Collect three lanterns and undo a turn. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.42.0/tidewatch) |
+| [Crossing](https://framewake.ddewhurst.com/play/crossing/) | Jump across the platforms to the beacon. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.42.0/crossing) |
+| [Ledges](https://framewake.ddewhurst.com/play/ledges/) | Check when an early jump takes effect. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.42.0/ledges) |
+| [Mote](https://framewake.ddewhurst.com/play/mote/) | Light the lanterns over the pond. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.42.0/minimal) |
+| [Motion](https://framewake.ddewhurst.com/play/motion/) | Stop moving for one tick and land the jump. | [Code](https://github.com/danjdewhurst/framewake/tree/v0.42.0/motion) |
 
 ## Go further
 
