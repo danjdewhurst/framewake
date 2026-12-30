@@ -237,3 +237,19 @@ test "slow walkers accumulate a stride at a ramp toe and exact interior contacts
     let .Some(blocked) = both.tick(mut query, hiker(), slow, right, 50) else { assert false }
     assert blocked.trace.next == hiker() && blocked.trace.motion.x.high == 20
 }
+
+test "slow walkers enter the low side of a ramp and climb an elevated toe" {
+    let side = Ramp { bounds: Bounds { lo: point(0, 0, 100), hi: point(1000, 500, 200) }, ..incline() }
+    let raised = Ramp { bounds: Bounds { lo: point(100, 49, 0), hi: point(1100, 549, 100) }, ..incline() }
+    let slow = Rules { speed: 30, acceleration: 30, ..pace() }
+    for r in [side, raised] {
+        let .Some(t) = Terrain.build([floor()], [r]) else { assert false }
+        let q = t.query()
+        let input = if r == side { Input { z: 1 } } else { Input { x: 1 } }
+        let .Some(start) = t.tick(mut q, hiker(), slow, input, 50) else { assert false }
+        let .Some(up) = t.tick(mut q, start.trace.next, slow, input, 50) else { assert false }
+        assert up.climbed && up.trace.next.bounds.lo.y == 50
+        let .Some(too_high) = t.tick(mut q, hiker(), slow, input, 49) else { assert false }
+        assert too_high.trace.next == hiker()
+    }
+}

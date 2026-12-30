@@ -55,10 +55,10 @@ priv fn Ramp.top(r: Ramp, a: Bounds) -> i32 {
 // At a fixed foot height a wedge blocks exactly one rectangular region.
 // This is the inverse of top(), rounded down. Sweep the whole horizontal
 // segment against it, including ramps crossed between the two endpoints.
-priv fn Ramp.side(r: Ramp, actor: Bounds, axis: Axis, request: V3, step: i32) -> Bounds {
+priv fn Ramp.side(r: Ramp, actor: Bounds, axis: Axis, request: V3) -> Bounds {
     let b = r.bounds
     let y = actor.lo.y
-    if y < b.lo.y || y >= b.hi.y { return b }
+    if y <= b.lo.y || y >= b.hi.y { return b }
     let run = extent(b, r.axis()).to_u64()
     let rise = extent(b, .Y).to_u64()
     let d = ((y.to_i64()-b.lo.y.to_i64()).to_u64()*run/rise).to_i64()
@@ -72,14 +72,10 @@ priv fn Ramp.side(r: Ramp, actor: Bounds, axis: Axis, request: V3, step: i32) ->
     // not cancel horizontal speed against the next unit of rising ground.
     if axis == r.axis() {
         let dx = request.at(axis)
-        // A slow walker may need several ticks to earn one grid unit.
-        // Suppress the uphill side contact only if that unit is climbable.
-        let accumulate = dx == 0 && step > 0 &&
-            ((d+1).to_u64()*rise+run-1)/run <= (y.to_i64()-r.bounds.lo.y.to_i64()+step.to_i64()).to_u64()
-        let uphill = if r.positive() { dx > 0 } else { dx < 0 }
-        let gap = if r.positive() { b.lo.at(axis)-actor.hi.at(axis) }
-                  else { b.hi.at(axis)-actor.lo.at(axis) }
-        if gap == dx && (accumulate || (uphill && y > b.lo.y)) { b.hi.y = y }
+        if (r.positive() && dx > 0 && actor.hi.at(axis)+dx == b.lo.at(axis)) ||
+           (!r.positive() && dx < 0 && actor.lo.at(axis)+dx == b.hi.at(axis)) {
+            b.hi.y = y
+        }
     }
     b
 }
@@ -94,10 +90,22 @@ priv fn vertical(t: Terrain, mut q: Query, a: Bounds) {
 
 priv fn horizontal(t: Terrain, mut q: Query, mut m: Motion, filter: Filter, request: V3, step: i32) -> bool {
     for axis in [Axis.X, Axis.Z] {
-        for b in mut q.candidates {
-            if t.ramps.lookup(b.id) is .Some(r) { b.bounds = r.side(m.bounds, axis, request, step) }
-        }
         let clearance = if request.at(axis) == 0 { step } else { 0 }
+        for b in mut q.candidates {
+            let .Some(r) = t.ramps.lookup(b.id) else { continue }
+            b.bounds = r.side(m.bounds, axis, request)
+            // Test the first grid unit past a touching face. The ramp's
+            // full height can be much greater than the local stair rise.
+            if clearance == 0 { continue }
+            let a = m.bounds
+            let dir: i32 = if a.hi.at(axis) == b.bounds.lo.at(axis) { 1 }
+                      else if a.lo.at(axis) == b.bounds.hi.at(axis) { -1 } else { 0 }
+            if dir == 0 { continue }
+            let delta = if axis == .X { V3 { x: dir } } else { V3 { z: dir } }
+            if a.shift(delta) is .Some(next) && next.crosses(r.bounds, .Y) {
+                b.bounds.hi.y = r.top(next)
+            }
+        }
         let .Some(c) = sweep_leg(mut m, filter, q.candidates, request, axis, clearance) else { return false }
         if axis == .X { m.x = c } else { m.z = c }
     }
