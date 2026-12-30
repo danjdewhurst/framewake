@@ -42,18 +42,9 @@ jobs:
           sdl=$!
           trap 'wait "$sdl" || true' EXIT
 
-          (
-            mkdir "$RUNNER_TEMP/blood"
-            cd "$RUNNER_TEMP/blood"
-            curl --fail --location --silent --show-error --retry 3 \
-              https://github.com/anomalyco/blood/releases/download/v0.0.25/blood-0.0.25-linux-x86_64.tar.gz -o blood.tar.gz
-            echo "0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84  blood.tar.gz" | sha256sum -c -
-            tar -xzf blood.tar.gz
-          )
+          bash .github/install-blood.sh
           export PATH="$RUNNER_TEMP/blood:$PATH"
-          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
           bash release/check_inventory.sh
-          python3 -IB release/test_workspace.py --inventory
           blood check
           blood lint
           blood test --engine native --skip-tag sdl2
@@ -78,20 +69,17 @@ jobs:
           blood lint --frozen
           blood test --engine native --frozen
           bash test.sh
-          python3 -IB test.py
-          bash ../test_assets3d_native.sh --python-reference
+          bash ../test_assets3d_native.sh
       - name: Check paired Firefly benchmark reports
         env:
           BLOOD_THREADS: "4"
-        run: |
-          bash release/test_flights.sh
-          python3 -IB release/test_flights.py
+        run: bash release/test_flights.sh
       - name: Compare the release recording with separate Firefly builds
         env:
           BLOOD_THREADS: "4"
           BLOOD_NO_VERDICT_CACHE: "1"
           BLOOD_OFFLINE: "1"
-        run: bash release/assist/test.sh --python-reference
+        run: bash release/assist/test.sh
       - name: Test the native release checks
         working-directory: release/checks
         env:

@@ -139,6 +139,28 @@ Python, Playwright and Chrome.
 | Physics comparison | The optional Rapier reference build uses Python to check and extract its pinned source archive. |
 | Verification and measurement | The release verifier, browser tests, frame inspection and independent reference checks use Python. These tools stay outside the game loop. |
 
+## Run the standard CI checks
+
+[Blood / engine](../.github/workflows/test.yml) runs on pull requests
+and pushes to main. Its build and test commands run without Python.
+Use a clean Linux x86-64 checkout with Blood 0.0.25, Git, Bash, Clang,
+the SDL2 runtime and `strace`. The GLB tests trace their own child
+process to force file creation and rename errors. Allow tracing for these
+tests. The [site build](../.github/workflows/site.yml) has its own
+locked packages and also runs without Python.
+
+To reproduce the engine job, fetch the locked archive dependencies once.
+Run the test steps in workflow order, including both engine groups and
+the separate `release/checks` workspace. For an offline run, keep the
+package cache, set `BLOOD_OFFLINE=1` and omit the runner setup and cache
+actions. Set `BLOOD_NO_VERDICT_CACHE=1` to force every test to execute.
+
+For a second implementation, run [Python reference checks](../.github/workflows/reference.yml)
+manually from the Actions tab. It checks the package inventory, USTAR
+bytes, GLB kit and converter, paired flight reports and saved Firefly
+recording. It requires Python 3.10 or later. Keep the full three-mode
+2D release check below as a separate step before publishing.
+
 ## Build just the 2D downloads
 
 Use this profile for the [2D release checklist](../docs/stability.md).
