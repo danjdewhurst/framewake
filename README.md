@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://framewake.ddewhurst.com/play/blood-rush/"><strong>Play Blood Rush</strong></a> ·
   <a href="https://framewake.ddewhurst.com/play/">Browse games</a> ·
-  <a href="#quick-start">Quick start</a> ·
+  <a href="#quick-start">Quick&nbsp;start</a> ·
   <a href="docs/README.md">Documentation</a>
 </p>
 
