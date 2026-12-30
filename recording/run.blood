@@ -1,0 +1,271 @@
+namespace recording
+
+/// Run numbers increase across forks. The game assigns stream IDs and defines
+/// the input and snapshot codecs for its schema and content revision.
+@derive(Copy, Eq, std.Json)
+pub struct Header { pub version: inspection.Version, pub run: u64, pub interval: u32 }
+
+@derive(Copy, Eq, std.Json)
+pub struct Seed { pub stream: u32, pub state: u64 }
+
+/// Counts for the whole run, including boundary zero. Data counts only the
+/// game-owned input and checkpoint bytes. Reserve these buffers before play.
+@derive(Copy, Eq, std.Json)
+pub struct Limits { pub ticks: u64, pub data: u64, pub facts: u64, pub fields: u64 }
+
+/// An event can name a live subject or the game. Emit an entity's last event
+/// before its removal. Creation and removal are always recorded, in order.
+@derive(Copy, Eq, std.Json)
+pub enum Fact {
+    Created(inspection.Entity)
+    Removed(inspection.Entity)
+    Event { kind: u32, entity: Option<inspection.Entity>, value: i64 }
+}
+
+@derive(Copy, Eq, std.Json)
+pub struct Coverage { pub fields: bool, pub events: bool }
+
+/// Number of boundaries with no historical evidence in each optional domain.
+@derive(Copy, Eq, std.Json)
+pub struct Unknown { pub fields: u64 = 0, pub events: u64 = 0, pub snapshots: u64 = 0 }
+
+/// A covered empty list means the game observed no entries. An uncovered
+/// domain is unknown. Supply a nonempty save only at checkpoint boundaries.
+@derive(Copy)
+pub struct Observation {
+    pub coverage: Coverage
+    pub facts: [Fact]
+    pub fields: [inspection.Row]
+    pub snapshot: [u8]
+}
+
+/// Inputs are the ordered batch that produced this boundary. There is no
+/// incoming input at zero. The stamp identifies the original producer.
+pub struct Boundary {
+    pub at: inspection.Stamp
+    pub inputs: [u8]
+    pub observed: Observation
+}
+
+@derive(Copy)
+priv struct Mark {
+    run: u64
+    build: u32
+    coverage: Coverage
+    snapshot: u64
+    data_end: u64
+    facts_end: u64
+    fields_end: u64
+}
+
+@derive(Copy)
+priv struct Birth { id: inspection.Entity, live: bool = true }
+
+pub struct Run {
+    priv header: Header
+    priv seeds: Vec<Seed>
+    priv limit: Limits
+    priv marks: Vec<Mark>
+    priv data: Vec<u8>
+    priv facts: Vec<Fact>
+    priv fields: Vec<inspection.Row>
+    priv births: Vec<Birth>
+    priv sealed: bool = false
+}
+
+pub fn Run.header(r: Run) -> Header { r.header }
+pub fn Run.seeds(r: Run) -> [Seed] { r.seeds.view_of() }
+pub fn Run.end(r: Run) -> u64 { r.marks.len()-1 }
+pub fn Run.used(r: Run) -> Limits {
+    Limits { ticks: r.end(), data: r.data.len(), facts: r.facts.len(), fields: r.fields.len() }
+}
+
+pub fn Run.unknown(r: Run) -> Unknown {
+    let missing = Unknown {}
+    for mark in r.marks {
+        if !mark.coverage.fields { missing.fields += 1 }
+        if !mark.coverage.events { missing.events += 1 }
+        if mark.snapshot == mark.data_end { missing.snapshots += 1 }
+    }
+    missing
+}
+
+pub fn Run.at(r: Run, boundary: u64) -> Option<Boundary> {
+    if boundary >= r.marks.len() { return .None }
+    let m = r.marks[boundary]
+    let data = 0u64
+    let facts = 0u64
+    let fields = 0u64
+    if boundary != 0 {
+        let prev = r.marks[boundary-1]
+        data = prev.data_end
+        facts = prev.facts_end
+        fields = prev.fields_end
+    }
+    let version = inspection.Version { build: m.build, ..r.header.version }
+    let at = inspection.Stamp { version, run: m.run, boundary, revision: 0 }
+    let observed = Observation {
+        coverage: m.coverage
+        facts: r.facts[facts..m.facts_end]
+        fields: r.fields[fields..m.fields_end]
+        snapshot: r.data[m.snapshot..m.data_end]
+    }
+    .Some(Boundary { at, inputs: r.data[data..m.snapshot], observed })
+}
+
+priv fn fits(used: Limits, limit: Limits) -> bool {
+    used.ticks <= limit.ticks && used.data <= limit.data &&
+        used.facts <= limit.facts && used.fields <= limit.fields
+}
+
+// Keep every count representable on both native and Wasm. Hosts should set
+// much smaller budgets for individual games, including a replay tick limit.
+priv fn reserve(h: Header, seeds: [Seed], limit: Limits) -> Option<Run> {
+    let v = h.version
+    if v.game == 0 || v.build == 0 || v.schema == 0 || v.content == 0 ||
+        h.run == 0 || h.interval == 0 || seeds.len() > 64 ||
+        limit.ticks > 1_000_000 || limit.data > 67_108_864 ||
+        limit.facts > 1_000_000 || limit.fields > 1_000_000 { return .None }
+    let prior = 0u32
+    for seed in seeds {
+        if seed.stream <= prior { return .None }
+        prior = seed.stream
+    }
+    .Some(Run {
+        header: h, seeds: seeds.to_vec(), limit
+        marks: Vec.with_capacity(limit.ticks+1), data: Vec.with_capacity(limit.data)
+        facts: Vec.with_capacity(limit.facts), fields: Vec.with_capacity(limit.fields)
+        births: Vec.with_capacity(limit.facts)
+    })
+}
+
+priv fn earlier(a: inspection.Entity, b: inspection.Entity) -> bool {
+    a.birth_run < b.birth_run || (a.birth_run == b.birth_run && a.serial < b.serial)
+}
+
+// Retain dead keys. Strictly increasing serials prevent a later occupant
+// from impersonating a deleted entity, even after restoring a prefix.
+priv fn find(births: [Birth], id: inspection.Entity) -> Option<u64> {
+    let lo = 0u64
+    let hi = births.len()
+    while lo < hi {
+        let mid = lo + (hi-lo)/2
+        if births[mid].id == id { return .Some(mid) }
+        if earlier(births[mid].id, id) { lo = mid+1 } else { hi = mid }
+    }
+    .None
+}
+
+priv fn live(births: [Birth], id: inspection.Entity) -> bool {
+    let .Some(index) = find(births, id) else { return false }
+    births[index].live
+}
+
+priv fn apply(mut births: Vec<Birth>, run: u64, events: bool, fact: Fact) -> bool {
+    match fact {
+        .Created(id) => {
+            if id.birth_run != run || id.serial == 0 ||
+                (!births.is_empty() && !earlier(births[births.len()-1].id, id)) { return false }
+            births.push(Birth { id })
+        }
+        .Removed(id) => {
+            let .Some(i) = find(births, id) else { return false }
+            if !births[i].live { return false }
+            births[i].live = false
+        }
+        .Event { kind, entity, .. } => {
+            if !events || kind == 0 { return false }
+            if entity is .Some(id) && !live(births, id) { return false }
+        }
+    }
+    true
+}
+
+priv fn undo(mut births: Vec<Birth>, applied: [Fact]) {
+    let n = applied.len()
+    while n > 0 {
+        n -= 1
+        match applied[n] {
+            .Created(_) => births.truncate(births.len()-1)
+            .Removed(id) => {
+                if find(births, id) is .Some(i) { births[i].live = true }
+            }
+            .Event { .. } => {}
+        }
+    }
+}
+
+priv fn valid_fields(births: [Birth], rows: [inspection.Row]) -> bool {
+    for i in 0u64..rows.len() {
+        let row = rows[i]
+        if row.field == 0 { return false }
+        if row.value is .Asset(a) && (a.project == 0 || a.id == 0 || a.revision == 0) { return false }
+        // Sorted keys permit one roster lookup per subject, even with many fields.
+        if i > 0 && rows[i-1].entity == row.entity {
+            if rows[i-1].field >= row.field { return false }
+        } else {
+            if i > 0 && !earlier(rows[i-1].entity, row.entity) { return false }
+            if !live(births, row.entity) { return false }
+        }
+    }
+    true
+}
+
+priv fn extend<T: Copy>(mut out: Vec<T>, values: [T]) {
+    let start = out.len()
+    out.reserve(values.len())
+    out.items.copy_from_slice(start, values, 0, values.len())
+}
+
+// Recording, import and fork all use the same validation and index builder.
+// Roll back the roster if a later fact or field invalidates the batch.
+priv fn append(mut r: Run, run: u64, build: u32, inputs: [u8], o: Observation) -> bool {
+    let n = r.marks.len()
+    if n > r.limit.ticks || (n == 0 && inputs.len() != 0) ||
+        run == 0 || run > r.header.run || build == 0 ||
+        (run == r.header.run && build != r.header.version.build) ||
+        (n % r.header.interval.to_u64() == 0) != (o.snapshot.len() != 0) ||
+        (!o.coverage.fields && o.fields.len() != 0) ||
+        inputs.len() > r.limit.data-r.data.len() ||
+        o.snapshot.len() > r.limit.data-r.data.len()-inputs.len() ||
+        o.facts.len() > r.limit.facts-r.facts.len() ||
+        o.fields.len() > r.limit.fields-r.fields.len() { return false }
+    if n > 0 {
+        let prev = r.marks[n-1]
+        if run < prev.run || (run == prev.run && build != prev.build) { return false }
+    }
+    for i in 0u64..o.facts.len() {
+        if !apply(mut r.births, run, o.coverage.events, o.facts[i]) {
+            undo(mut r.births, o.facts[..i])
+            return false
+        }
+    }
+    if !valid_fields(r.births, o.fields) {
+        undo(mut r.births, o.facts)
+        return false
+    }
+    r.data.push_bytes(inputs)
+    let snapshot = r.data.len()
+    r.data.push_bytes(o.snapshot)
+    extend(mut r.facts, o.facts)
+    extend(mut r.fields, o.fields)
+    r.marks.push(Mark {
+        run, build, coverage: o.coverage, snapshot
+        data_end: r.data.len(), facts_end: r.facts.len(), fields_end: r.fields.len()
+    })
+    true
+}
+
+pub fn Run.start(header: Header, seeds: [Seed], limit: Limits, initial: Observation) -> Option<Run> {
+    let r = reserve(header, seeds, limit)?
+    if !append(mut r, header.run, header.version.build, b"", initial) { return .None }
+    .Some(move r)
+}
+
+/// Append one completed tick. A rejected batch leaves even the live roster
+/// unchanged. Keep the game candidate separate until this call succeeds.
+pub fn Run.record(mut r: Run, tick: u64, inputs: [u8], after: Observation) -> bool {
+    if r.sealed || tick != r.end() { return false }
+    let h = r.header
+    append(mut r, h.run, h.version.build, inputs, after)
+}

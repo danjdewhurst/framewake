@@ -33,6 +33,7 @@ jobs:
           BLOOD_OFFLINE: "1"
         run: |
           python3 -IB release/test_workspace.py --inventory
+          python3 -IB recording/check_builds.py "$RUNNER_TEMP/recording-builds"
           (cd release/archive && python3 -IB test.py)
           bash release/test_assets3d_native.sh --python-reference
           python3 -IB release/test_flights.py

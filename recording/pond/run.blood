@@ -1,0 +1,46 @@
+namespace pond
+
+priv fn start(interval: u32, player: mote.State) -> Option<(Pond, recording.Run)> {
+    let header = recording.Header { version: version(), run: 1, interval }
+    let seeds = [recording.Seed { stream: 1, state: SEED }]
+    let g = fresh(player, header.run, SEED)
+    created(mut g)
+    if !capture(mut g, true) { return .None }
+    let run = recording.Run.start(header, seeds, limits(mote.DEMO_TICKS), observed(g))?
+    .Some((move g, move run))
+}
+
+// The demo and branch writer own disposable candidates. A failed step
+// abandons the whole candidate before publishing any bytes.
+priv fn record(mut g: Pond, mut r: recording.Run, batch: [u8]) -> bool {
+    let h = r.header()
+    let tick = g.player.tick
+    let .Some(input) = controls(batch) else { return false }
+    let save = (tick+1)%h.interval.to_u64() == 0
+    step(mut g, h.run, input) && capture(mut g, save) && r.record(tick, batch, observed(g))
+}
+
+priv fn demo(interval: u32) -> Option<recording.Run> {
+    let (g, r) = start(interval, mote.start())?
+    let batch: Vec<u8> = Vec.with_capacity(4)
+    for tick in 0u64..mote.DEMO_TICKS {
+        buttons(mut batch, mote.demo(tick))
+        if !record(mut g, mut r, batch) { return .None }
+    }
+    if !g.player.won() { return .None }
+    .Some(move r)
+}
+
+priv fn branch(r: recording.Run, boundary: u64, fresh_run: u64) -> Option<recording.Run> {
+    if boundary >= r.end() { return .None }
+    let p = open(r)?
+    if !p.seek(boundary) { return .None }
+    let trial = p.fork(fresh_run, limits(r.end()))?
+    let game = p.into_game()
+    if !record(mut game, mut trial, [1u8]) { return .None }
+    for tick in boundary+1..r.end() {
+        if game.player.won() { break }
+        if !record(mut game, mut trial, r.at(tick+1)?.inputs) { return .None }
+    }
+    .Some(move trial)
+}

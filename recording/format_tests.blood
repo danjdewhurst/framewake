@@ -1,0 +1,77 @@
+namespace recording
+
+priv fn reseal(data: [u8]) -> Vec<u8> {
+    let bytes = data.to_vec()
+    bytes.push_u32_le(std.hash.crc32(data))
+    move bytes
+}
+
+priv fn fixture() -> Option<Run> {
+    let asset = inspection.Asset { project: 3, id: std.u64.MAX, revision: 5 }
+    let first = sample([Fact.Created(id(1))], [
+        row(1, 1, .I32(std.i32.MIN)), row(1, 2, .U32(std.u32.MAX)),
+        row(1, 3, .Bool(true)), row(1, 4, .Asset(asset))
+    ], b"a")
+    let run = Run.start(sample_header(), [], budget(), first)?
+    let event = Fact.Event { kind: 1, entity: .None, value: std.i64.MIN }
+    if !run.record(0, b"ab", sample([event], [], b"")) ||
+        !run.record(1, b"", sample([Fact.Removed(id(1))], [], b"b")) { return .None }
+    .Some(move run)
+}
+
+test "reject every truncation, trailing data, checksum failure and resource overrun" {
+    let .Some(r) = fixture() else { assert false; return }
+    let bytes = r.encode()
+    let .Some(back) = Run.decode(bytes, r.used()) else { assert false; return }
+    assert back.encode() == bytes
+    let .Some(compare) = r.compare(back) else { assert false; return }
+    assert compare.facts.same == 3 && compare.fields.same == 3 && compare.same_seeds
+    for n in 0u64..bytes.len() { assert Run.decode(bytes[..n], budget()) is .None }
+    assert Run.decode(reseal(bytes[..bytes.len()-5]), budget()) is .None
+    assert Run.decode(reseal(bytes), budget()) is .None
+    for short in [Limits { ticks: 1, ..budget() }, Limits { data: 3, ..budget() },
+                  Limits { fields: 3, ..budget() }, Limits { facts: 2, ..budget() }] {
+        assert Run.decode(bytes, short) is .None
+    }
+    bytes[bytes.len()-5] ^= 1
+    assert Run.decode(bytes, budget()) is .None
+}
+
+test "a repaired checksum cannot bless impossible counts, stale births, bad tags or a corrupt tail" {
+    let .Some(r) = fixture() else { assert false; return }
+    let data = r.encode()
+    let end = data.len()-4
+    // Header, boundary zero header, creation and first field respectively.
+    let first = 56u64
+    let birth = first+29
+    let x = birth+17
+    let flag = x+25+25
+    let asset = flag+22
+    for offset in [0u64, 4, 36, 40, 44, 48, 52, first+12, first+13, first+17,
+                   first+21, first+25, birth, birth+1, x+20, flag+21, asset+20,
+                   end-18, end-2] {
+        let corrupted = data.clone()
+        corrupted[offset] = 255
+        assert Run.decode(reseal(corrupted[..end]), budget()) is .None
+    }
+    for offset in [8u64, 12, 16, 20, 24, 32, first, first+8, birth+9, x+16, asset+21, asset+37] {
+        let corrupted = data.clone()
+        corrupted[offset] = 0
+        assert Run.decode(reseal(corrupted[..end]), budget()) is .None
+    }
+}
+
+// Independent Python struct.pack("<4s5IQ6I", ...), "<QIB4I", b"a" and zlib.crc32.
+// A shared writer/reader change must not silently strand an older v1 save.
+test "the version one empty-world encoding remains readable byte for byte" {
+    let bytes: Vec<u8> = [
+        70,87,82,78, 1,0,0,0, 7,0,0,0, 1,0,0,0, 3,0,0,0, 4,0,0,0,
+        1,0,0,0,0,0,0,0, 2,0,0,0, 0,0,0,0, 0,0,0,0, 1,0,0,0, 0,0,0,0, 0,0,0,0,
+        1,0,0,0,0,0,0,0, 1,0,0,0, 3, 0,0,0,0, 1,0,0,0, 0,0,0,0, 0,0,0,0,
+        97, 73,234,99,238
+    ]
+    let .Some(r) = Run.decode(bytes, budget()) else { assert false; return }
+    let .Some(origin) = r.at(0) else { assert false; return }
+    assert r.header() == sample_header() && r.end() == 0 && r.seeds().len() == 0
+    assert origin.observed.snapshot == b"a" && r.encode() == bytes
+}

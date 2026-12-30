@@ -1,0 +1,9 @@
+Package {
+    name: "pond"
+    entry: "pond.main"
+    deps: [
+        Dep { name: "recording" }, Dep { name: "inspection" }
+        Dep { name: "framewake" }, Dep { name: "mote" }
+    ]
+    caps: [.Env, .Stdio]
+}

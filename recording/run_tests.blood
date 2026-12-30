@@ -1,0 +1,139 @@
+namespace recording
+
+priv fn sample_header() -> Header {
+    Header { version: inspection.Version { game: 7, build: 1, schema: 3, content: 4 }, run: 1, interval: 2 }
+}
+
+priv fn budget() -> Limits { Limits { ticks: 2, data: 4, facts: 8, fields: 8 } }
+priv fn id(n: u64) -> inspection.Entity { inspection.Entity { birth_run: 1, serial: n } }
+priv fn row(n: u64, field: u32, value: inspection.Value) -> inspection.Row {
+    inspection.Row { entity: id(n), field, value }
+}
+
+priv fn sample(facts: [Fact], fields: [inspection.Row], snapshot: [u8]) -> Observation {
+    Observation { coverage: Coverage { fields: true, events: true }, facts, fields, snapshot }
+}
+
+test "an empty world, exact budgets and immutable decoded history" {
+    let h = sample_header()
+    let start = sample([], [], b"a")
+    let empty = sample([], [], b"")
+    let seeds = [Seed { stream: 1, state: std.u64.MAX }, Seed { stream: 2, state: 0 }]
+    let limit = Limits { ticks: 2, data: 4, facts: 0, fields: 0 }
+    assert Run.start(h, seeds, limit, empty) is .None
+    assert Run.start(h, [seeds[1], seeds[0]], limit, start) is .None
+    assert Run.start(h, [seeds[0], seeds[0]], limit, start) is .None
+    assert Run.start(Header { interval: 0, ..h }, seeds, limit, start) is .None
+    assert Run.start(h, seeds, Limits { ticks: std.u64.MAX, ..limit }, start) is .None
+    let .Some(r) = Run.start(h, seeds, limit, start) else { assert false; return }
+    assert r.at(1) is .None && r.at(std.u64.MAX) is .None
+    assert !r.record(1, b"", empty) && !r.record(0, b"", start)
+    assert !r.record(0, b"", sample([Fact.Created(id(1))], [], b""))
+    assert r.record(0, b"ab", empty)
+    assert !r.record(0, b"", empty) && !r.record(1, b"", empty)
+    assert !r.record(1, b"c", start) && r.record(1, b"", start)
+    assert r.used() == limit && !r.record(2, b"", empty)
+    let .Some(archived) = Run.decode(r.encode(), limit) else { assert false; return }
+    assert archived.seeds() == seeds && archived.encode() == r.encode()
+    assert !archived.record(2, b"", empty)
+    let .Some(diff) = archived.compare(r) else { assert false; return }
+    assert diff.inputs.same == 2 && diff.lifecycle.same == 3 && diff.facts.same == 3
+    assert diff.fields.same == 3 && diff.snapshots.same == 2 && diff.snapshots.unknown == 1
+}
+
+test "reject a late invalid fact or row without leaking a birth or losing a live subject" {
+    let origin = sample([Fact.Created(id(1))], [], b"a")
+    let .Some(r) = Run.start(sample_header(), [], budget(), origin) else { assert false; return }
+    let before = r.encode()
+    let change = [Fact.Removed(id(1)), Fact.Created(id(2))]
+    let event = Fact.Event { kind: 1, entity: .Some(id(1)), value: -7 }
+    let x = row(2, 1, .I32(-1))
+    assert !r.record(0, b"", sample([change[0], change[1], event], [], b""))
+    assert !r.record(0, b"", sample(change, [row(1, 1, .U32(1))], b""))
+    assert !r.record(0, b"", sample(change, [x, x], b""))
+    assert !r.record(0, b"", sample(change, [row(2, 0, .Bool(true))], b""))
+    assert !r.record(0, b"", sample(change, [row(2, 2, .U32(0)), x], b""))
+    assert !r.record(0, b"", sample([change[0], change[0]], [], b""))
+    assert !r.record(0, b"", sample([Fact.Created(id(1))], [], b""))
+    let other = inspection.Entity { birth_run: 2, serial: 2 }
+    assert !r.record(0, b"", sample([Fact.Created(other)], [], b""))
+    assert r.encode() == before
+    assert r.record(0, b"ab", sample([event, change[0], change[1]], [x], b""))
+    assert !r.record(1, b"", sample([Fact.Created(id(1))], [], b"b"))
+    assert r.record(1, b"", sample([Fact.Removed(id(2))], [], b"b"))
+    let .Some(decoded) = Run.decode(r.encode(), budget()) else { assert false; return }
+    assert decoded.encode() == r.encode()
+}
+
+test "a missing domain is unknown even when all the remaining evidence agrees" {
+    let h = sample_header()
+    let start = sample([Fact.Created(id(1))], [], b"a")
+    let .Some(a) = Run.start(h, [], budget(), start) else { assert false; return }
+    let .Some(b) = Run.start(h, [], budget(), start) else { assert false; return }
+    let event = Fact.Event { kind: 1, entity: .None, value: 0 }
+    let remove = Fact.Removed(id(1))
+    let missing = Coverage { fields: false, events: false }
+    let partial = Observation { coverage: missing, ..sample([remove], [], b"") }
+    assert !a.record(0, b"", Observation { coverage: missing, ..sample([event], [], b"") })
+    assert !a.record(0, b"", Observation { coverage: missing, ..sample([], [row(1, 1, .I32(0))], b"") })
+    assert a.record(0, b"xy", sample([event, remove], [], b""))
+    assert b.record(0, b"yx", partial)
+    let .Some(history) = Run.decode(b.encode(), budget()) else { assert false; return }
+    let .Some(diff) = a.compare(history) else { assert false; return }
+    assert diff.lifecycle.same == 2 && diff.inputs.first == .Some(0)
+    assert diff.fields.unknown == 1 && diff.fields.same == 1 && diff.fields.changed == 0
+    assert diff.facts.unknown == 1 && diff.facts.same == 1 && diff.facts.changed == 0
+}
+
+// A second game has no entities and no event or field capture. The order
+// of two commands in one tick changes its next game-owned checkpoint.
+@derive(Copy)
+priv struct Counter {
+    value: [u8; 1]
+    saving: bool
+    facts: [Fact; 0] = []
+    rows: [inspection.Row; 0] = []
+}
+
+impl Game for Counter {
+    fn load(at: inspection.Stamp, seeds: [Seed], saved: [u8]) -> Option<Self> {
+        if at.version.game != 7 || seeds.len() != 0 || saved.len() != 1 { return .None }
+        .Some(Counter { value: [saved[0]], saving: true })
+    }
+
+    fn advance(mut g: Self, at: inspection.Stamp, inputs: [u8], save: bool) -> bool {
+        if at.boundary == 0 { return false }
+        for op in inputs {
+            if op == 1 && g.value[0] < 255 { g.value[0] += 1 }
+            else if op == 2 && g.value[0] < 128 { g.value[0] *= 2 }
+            else { return false }
+        }
+        g.saving = save
+        true
+    }
+
+    fn observe(g: Self) -> Observation {
+        let n = if g.saving { 1u64 } else { 0 }
+        Observation {
+            coverage: Coverage { fields: false, events: false }
+            facts: g.facts[..], fields: g.rows[..], snapshot: g.value[..n]
+        }
+    }
+}
+
+test "ordered batches affect restored game data even when field and event coverage is unknown" {
+    let origin = Counter { value: [1], saving: true }
+    let next = Counter { value: [4], saving: true }
+    let hidden = Counter { value: [0], saving: false }
+    let .Some(r) = Run.start(sample_header(), [], budget(), Game.observe(origin)) else { assert false; return }
+    let reversed = r.clone()
+    assert r.record(0, [1u8, 2], Game.observe(hidden))
+    assert reversed.record(0, [2u8, 1], Game.observe(hidden))
+    assert r.record(1, [], Game.observe(next)) && reversed.record(1, [], Game.observe(next))
+    let .Some(p) = r.open<Counter>(sample_header().version, { _ => false }) else { assert false; return }
+    assert p.seek(1) && p.game().value[0] == 4
+    assert reversed.open<Counter>(sample_header().version, { _ => false }) is .None
+    let .Some(diff) = r.compare(reversed) else { assert false; return }
+    assert diff.fields.unknown == 3 && diff.facts.unknown == 3 && diff.snapshots.unknown == 1
+    assert diff.inputs.changed == 1 && diff.inputs.first == .Some(0)
+}

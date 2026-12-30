@@ -1,0 +1,57 @@
+namespace pond
+
+// Canonical game data only. Static positions come from this content revision.
+// Rebuild the one-slot allocator from the number of completed pickups.
+priv fn snapshot(mut g: Pond) {
+    let s = g.player
+    g.saved.push_u64_le(s.tick)
+    g.saved.push_u64_le(g.origin)
+    g.saved.push_u32_le(s.position.x.to_u32())
+    g.saved.push_u32_le(s.position.y.to_u32())
+    g.saved.push_u64_le(s.lit)
+    g.saved.push_u64_le(g.random.state)
+    if g.pulse is .Some(p) {
+        g.saved.push(1)
+        g.saved.push_u64_le(p.id.birth_run)
+        g.saved.push_u64_le(p.id.serial)
+        g.saved.push_u64_le(p.lamp)
+        g.saved.push_u64_le(p.expires)
+    } else { g.saved.push(0) }
+}
+
+priv fn restore(at: inspection.Stamp, seeds: [recording.Seed], bytes: [u8]) -> Option<Pond> {
+    if seeds.len() != 1 || seeds[0].stream != 1 || at.boundary > MAX_TICKS { return .None }
+    let src = std.bytes.Reader.new(bytes)
+    let tick = src.u64_le()?
+    let origin = src.u64_le()?
+    let x = src.u32_le()?.to_i32()
+    let y = src.u32_le()?.to_i32()
+    let lit = src.u64_le()?
+    let random = src.u64_le()?
+    let active = src.u8()?.to_u64()
+    if tick != at.boundary || origin == 0 || origin > at.run ||
+        x < mote.INSET || x > mote.WIDTH-mote.INSET || y < mote.INSET || y > mote.HEIGHT-mote.INSET ||
+        lit >= 1u64 << mote.LAMPS || active > 1 || active > collected(lit) { return .None }
+    let player = mote.State { tick, position: framewake.Vec2 { x, y }, lit }
+    let g = fresh(player, origin, random)
+    if tick == 0 {
+        if origin != at.run || lit != 0 || random != seeds[0].state { return .None }
+        created(mut g)
+    }
+    for _ in 0u64..collected(lit)-active {
+        let previous = g.world.spawn(framewake.Vec2 {}, .None)?
+        if !g.world.despawn(previous) { return .None }
+    }
+    if active == 1 {
+        let id = key(src.u64_le()?, src.u64_le()?)
+        let lamp = src.u64_le()?
+        let expires = src.u64_le()?
+        if id.birth_run < origin || id.birth_run > at.run || id.serial != LAST_LAMP+collected(lit) ||
+            lamp >= mote.LAMPS || lit & (1u64 << lamp) == 0 ||
+            expires <= tick || expires-tick > 20 { return .None }
+        let handle = g.world.spawn(mote.lamp(lamp)?, .None)?
+        g.pulse = .Some(Pulse { handle, id, lamp, expires })
+    }
+    if src.remaining() != 0 || !capture(mut g, true) { return .None }
+    .Some(move g)
+}

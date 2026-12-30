@@ -1,0 +1,170 @@
+namespace recording
+
+// FWRN version 1. All counts are u32 on disk. See docs/game-runs.md for
+// byte offsets. The smallest counts bound allocations before parsing rows.
+priv const FIXED: u64 = 56 + 4
+priv const PER_BOUNDARY: u64 = 29
+
+priv fn minimum(l: Limits, streams: u64) -> u64 {
+    FIXED + streams*12 + (l.ticks+1)*PER_BOUNDARY + l.data + l.facts*17 + l.fields*22
+}
+
+priv fn maximum(l: Limits, streams: u64) -> u64 {
+    minimum(l, streams) + l.facts*12 + l.fields*23
+}
+
+priv fn put_id(mut out: Vec<u8>, id: inspection.Entity) {
+    out.push_u64_le(id.birth_run)
+    out.push_u64_le(id.serial)
+}
+
+priv fn put_fact(mut out: Vec<u8>, fact: Fact) {
+    match fact {
+        .Created(id) => { out.push(1); put_id(mut out, id) }
+        .Removed(id) => { out.push(2); put_id(mut out, id) }
+        .Event { kind, entity, value } => {
+            out.push(3)
+            put_id(mut out, entity ?? inspection.Entity { birth_run: 0, serial: 0 })
+            out.push_u32_le(kind)
+            out.push_u64_le(value.to_u64())
+        }
+    }
+}
+
+priv fn put_field(mut out: Vec<u8>, row: inspection.Row) {
+    put_id(mut out, row.entity)
+    out.push_u32_le(row.field)
+    match row.value {
+        .I32(v) => { out.push(1); out.push_u32_le(v.to_u32()) }
+        .U32(v) => { out.push(2); out.push_u32_le(v) }
+        .Bool(v) => { out.push(3); out.push(if v { 1 } else { 0 }) }
+        .Asset(a) => {
+            out.push(4)
+            out.push_u64_le(a.project)
+            out.push_u64_le(a.id)
+            out.push_u64_le(a.revision)
+        }
+    }
+}
+
+/// Serialize outside the tick. Only the used prefix is stored.
+pub fn Run.encode(r: Run) -> Vec<u8> {
+    let h = r.header
+    let v = h.version
+    let used = r.used()
+    let out: Vec<u8> = Vec.with_capacity(maximum(used, r.seeds.len()))
+    out.push_bytes(b"FWRN")
+    out.push_u32_le(1)
+    for word in [v.game, v.build, v.schema, v.content] { out.push_u32_le(word) }
+    out.push_u64_le(h.run)
+    out.push_u32_le(h.interval)
+    for count in [r.seeds.len(), used.ticks, used.data, used.facts, used.fields] {
+        out.push_u32_le(count.to_u32())
+    }
+    for seed in r.seeds {
+        out.push_u32_le(seed.stream)
+        out.push_u64_le(seed.state)
+    }
+    for i in 0u64..r.marks.len() {
+        let .Some(b) = r.at(i) else { assert false; return [] }
+        let o = b.observed
+        out.push_u64_le(b.at.run)
+        out.push_u32_le(b.at.version.build)
+        let flags = if o.coverage.fields { 1u8 } else { 0 }
+        if o.coverage.events { flags |= 2 }
+        out.push(flags)
+        for count in [b.inputs.len(), o.snapshot.len(), o.facts.len(), o.fields.len()] {
+            out.push_u32_le(count.to_u32())
+        }
+        for fact in o.facts { put_fact(mut out, fact) }
+        for row in o.fields { put_field(mut out, row) }
+        out.push_bytes(b.inputs)
+        out.push_bytes(o.snapshot)
+    }
+    let crc = std.hash.crc32(out.view_of())
+    out.push_u32_le(crc)
+    move out
+}
+
+priv fn read_id(mut src: std.bytes.Reader) -> Option<inspection.Entity> {
+    .Some(inspection.Entity { birth_run: src.u64_le()?, serial: src.u64_le()? })
+}
+
+priv fn read_fact(mut src: std.bytes.Reader) -> Option<Fact> {
+    let tag = src.u8()?
+    let id = read_id(mut src)?
+    if tag == 1 { return .Some(.Created(id)) }
+    if tag == 2 { return .Some(.Removed(id)) }
+    if tag != 3 || (id.birth_run == 0) != (id.serial == 0) { return .None }
+    let entity: Option<inspection.Entity> = if id.serial == 0 { .None } else { .Some(id) }
+    .Some(.Event { kind: src.u32_le()?, entity, value: src.u64_le()?.to_i64() })
+}
+
+priv fn read_field(mut src: std.bytes.Reader) -> Option<inspection.Row> {
+    let entity = read_id(mut src)?
+    let field = src.u32_le()?
+    let value: inspection.Value = match src.u8()? {
+        1 => .I32(src.u32_le()?.to_i32())
+        2 => .U32(src.u32_le()?)
+        3 => {
+            let bit = src.u8()?
+            if bit > 1 { return .None }
+            .Bool(bit == 1)
+        }
+        4 => .Asset(inspection.Asset { project: src.u64_le()?, id: src.u64_le()?, revision: src.u64_le()? })
+        _ => return .None
+    }
+    .Some(inspection.Row { entity, field, value })
+}
+
+/// Validate the entire envelope, typed evidence, lifecycle and exact end
+/// without executing any game code. The result is read-only history.
+pub fn Run.decode(bytes: [u8], limit: Limits) -> Option<Run> {
+    if bytes.len() < FIXED { return .None }
+    let end = bytes.len()-4
+    let src = std.bytes.Reader.new(bytes[..end])
+    if src.take(4)? != b"FWRN" || src.u32_le()? != 1 { return .None }
+    let version = inspection.Version {
+        game: src.u32_le()?, build: src.u32_le()?, schema: src.u32_le()?, content: src.u32_le()?
+    }
+    let header = Header { version, run: src.u64_le()?, interval: src.u32_le()? }
+    let streams = src.u32_le()?.to_u64()
+    let used = Limits {
+        ticks: src.u32_le()?.to_u64(), data: src.u32_le()?.to_u64()
+        facts: src.u32_le()?.to_u64(), fields: src.u32_le()?.to_u64()
+    }
+    if streams > 64 || !fits(used, limit) ||
+        bytes.len() < minimum(used, streams) || bytes.len() > maximum(used, streams) ||
+        std.hash.crc32(bytes[..end]) != std.bytes.load_u32_le(bytes, end) { return .None }
+    let seeds: Vec<Seed> = Vec.with_capacity(streams)
+    for _ in 0u64..streams {
+        seeds.push(Seed { stream: src.u32_le()?, state: src.u64_le()? })
+    }
+    let r = reserve(header, seeds, used)?
+    let facts: Vec<Fact> = []
+    let fields: Vec<inspection.Row> = []
+    for _ in 0u64..=used.ticks {
+        let run = src.u64_le()?
+        let build = src.u32_le()?
+        let flags = src.u8()?
+        let inputs = src.u32_le()?.to_u64()
+        let save = src.u32_le()?.to_u64()
+        let changes = src.u32_le()?.to_u64()
+        let rows = src.u32_le()?.to_u64()
+        if flags > 3 || changes > used.facts-r.facts.len() || rows > used.fields-r.fields.len() ||
+            inputs+save > used.data-r.data.len() { return .None }
+        facts.clear()
+        fields.clear()
+        for _ in 0u64..changes { facts.push(read_fact(mut src)?) }
+        for _ in 0u64..rows { fields.push(read_field(mut src)?) }
+        let data = src.take(inputs+save)?
+        let observed = Observation {
+            coverage: Coverage { fields: flags & 1 != 0, events: flags & 2 != 0 }
+            facts: facts.view_of(), fields: fields.view_of(), snapshot: data[inputs..]
+        }
+        if !append(mut r, run, build, data[..inputs], observed) { return .None }
+    }
+    if src.remaining() != 0 || r.used() != used { return .None }
+    r.sealed = true
+    .Some(move r)
+}

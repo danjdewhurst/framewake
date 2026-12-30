@@ -1,0 +1,126 @@
+namespace pond
+
+// Both timed play paths use the same input codec, Mote step, pulse allocator,
+// event generation and state trace. One also captures rows and records a run.
+@derive(Eq)
+priv struct State {
+    player: mote.State
+    random: u64
+    pulse: Option<Pulse>
+    position: Option<framewake.Vec2>
+}
+
+priv fn state(g: Pond) -> Option<State> {
+    let position: Option<framewake.Vec2> = .None
+    if g.pulse is .Some(p) { position = .Some(g.world.position(p.handle)?) }
+    .Some(State { player: g.player, random: g.random.state, pulse: g.pulse, position })
+}
+
+priv fn flight(mut g: Pond, mut r: recording.Run, mut batch: Vec<u8>, save: bool, mut trace: Vec<State>) -> bool {
+    for tick in 0u64..mote.DEMO_TICKS {
+        buttons(mut batch, mote.demo(tick))
+        if save {
+            if !record(mut g, mut r, batch) { return false }
+        } else {
+            let .Some(input) = controls(batch) else { return false }
+            if !step(mut g, 1, input) { return false }
+        }
+        let .Some(result) = state(g) else { return false }
+        trace.push(move result)
+    }
+    true
+}
+
+priv fn sweep(mut p: recording.Playback<Pond>, order: [u64], mut trace: Vec<State>) -> bool {
+    for i in order {
+        if !p.seek(i) { return false }
+        let .Some(result) = state(p.game()) else { return false }
+        trace.push(move result)
+    }
+    true
+}
+
+@derive(Copy, std.Json)
+priv struct Reading { median_ns: u64 = 0, max_allocations: u64 = 0, max_buffer_copies: u64 = 0 }
+
+@derive(std.Json)
+priv struct Profile {
+    ticks: u64
+    interval: u32
+    seeks: u64
+    origin_bytes: u64
+    indexed_bytes: u64
+    origin_steps: u64
+    indexed_steps: u64
+    used: recording.Limits
+    play: Reading
+    record: Reading
+    origin_sweep: Reading
+    indexed_sweep: Reading
+}
+
+priv fn profile() -> Option<str> {
+    let ticks = mote.DEMO_TICKS
+    let indexed = demo(INTERVAL)?
+    let baseline = demo(ticks.to_u32()+1)?
+    let bytes = indexed.encode()
+    let reference = open(baseline)?
+    let measured = open(indexed)?
+    let (initial, empty) = start(INTERVAL, mote.start())?
+    let spawn = state(initial)?
+    let batch: Vec<u8> = Vec.with_capacity(4)
+    let expected: Vec<State> = Vec.with_capacity(ticks)
+    if !flight(mut initial, mut empty, mut batch, false, mut expected) { return .None }
+    let order: Vec<u64> = Vec.with_capacity(ticks+1)
+    let targets: Vec<State> = Vec.with_capacity(ticks+1)
+    let steps = 0u64
+    // 37 is coprime to 125. Visit all boundaries once, including zero.
+    for i in 0u64..=ticks {
+        let at = i*37%(ticks+1)
+        if order.contains(at) { return .None }
+        order.push(at)
+        steps += at%INTERVAL.to_u64()
+        targets.push(if at == 0 { spawn.clone() } else { expected[at-1].clone() })
+    }
+    let trace: Vec<State> = Vec.with_capacity(ticks+1)
+    let times: [Vec<u64>; 4] = [Vec.with_capacity(9), Vec.with_capacity(9), Vec.with_capacity(9), Vec.with_capacity(9)]
+    let readings = [Reading {}; 4]
+    let repeats = 16u64
+    for pass in 0u64..11 {
+        for offset in 0u64..4 {
+            let mode = (pass+offset)%4
+            let ns = 0u64
+            for _ in 0u64..repeats {
+                let (g, r) = start(INTERVAL, mote.start())?
+                trace.clear()
+                let allocations = std.perf.heap_allocs()
+                let copies = std.perf.buffer_copies()
+                let begin = std.perf.now_ns()
+                let ok = if mode < 2 { flight(mut g, mut r, mut batch, mode == 1, mut trace) }
+                         else if mode == 2 { sweep(mut reference, order, mut trace) }
+                         else { sweep(mut measured, order, mut trace) }
+                let elapsed = std.perf.now_ns()-begin
+                let allocated = std.perf.heap_allocs()-allocations
+                let copied = std.perf.buffer_copies()-copies
+                if !ok || (mode < 2 && trace != expected) || (mode >= 2 && trace != targets) ||
+                    (mode == 1 && r.encode() != bytes) { return .None }
+                if pass >= 2 {
+                    ns += elapsed
+                    readings[mode].max_allocations = std.num.max(allocated, readings[mode].max_allocations)
+                    readings[mode].max_buffer_copies = std.num.max(copied, readings[mode].max_buffer_copies)
+                }
+            }
+            if pass >= 2 { times[mode].push(ns/repeats) }
+        }
+    }
+    for i in 0u64..4 {
+        times[i].sort()
+        readings[i].median_ns = times[i][4]
+    }
+    .Some(std.json.encode(Profile {
+        ticks, interval: INTERVAL, seeks: order.len()
+        origin_bytes: baseline.encode().len(), indexed_bytes: bytes.len()
+        origin_steps: ticks*(ticks+1)/2, indexed_steps: steps, used: indexed.used()
+        play: readings[0], record: readings[1], origin_sweep: readings[2], indexed_sweep: readings[3]
+    }))
+}

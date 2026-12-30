@@ -1,0 +1,80 @@
+namespace pond
+
+@derive(std.Json)
+priv struct History {
+    header: recording.Header
+    seeds: Vec<recording.Seed>
+    end: u64
+    at: inspection.Stamp
+    incoming: Vec<u8>
+    fields: str
+    events: str
+    facts: Vec<recording.Fact>
+    rows: Vec<inspection.Row>
+    snapshot: Vec<u8>
+}
+
+// Inspect the envelope without calling any game function, even for a
+// build whose rules or snapshot format we can no longer execute.
+priv fn history(r: recording.Run, boundary: u64) -> Option<str> {
+    let b = r.at(boundary)?
+    let o = b.observed
+    .Some(std.json.encode(History {
+        header: r.header(), seeds: r.seeds().to_vec(), end: r.end(), at: b.at
+        incoming: b.inputs.to_vec(), facts: o.facts.to_vec(), rows: o.fields.to_vec()
+        fields: if o.coverage.fields { "captured" } else { "unknown" }
+        events: if o.coverage.events { "captured" } else { "unknown" }
+        snapshot: o.snapshot.to_vec()
+    }))
+}
+
+@derive(std.Json)
+priv struct Replay {
+    current: inspection.Version
+    checked_through: u64
+    unknown: recording.Unknown
+    boundary: u64
+    reconstructed: Vec<inspection.Row>
+}
+
+priv fn seek(r: recording.Run, boundary: u64) -> Option<str> {
+    let p = open(r)?
+    if !p.seek(boundary) { return .None }
+    .Some(std.json.encode(Replay {
+        current: version(), checked_through: r.end(), unknown: r.unknown(), boundary: p.boundary()
+        reconstructed: p.game().rows.clone()
+    }))
+}
+
+priv fn run(args: Vec<str>) -> Option<Vec<u8>> needs { std.sys.Stdio } {
+    if args.len() == 1 && args[0] == "record" { return .Some(demo(INTERVAL)?.encode()) }
+    if args.len() == 1 && args[0] == "profile" {
+        let json = profile()?
+        return .Some(std.bytes.of_str("$json\n"))
+    }
+    if args.len() < 2 || args.len() > 3 { return .None }
+    let at: Option<u64> = try std.num.parse_u64(args[1])
+    let boundary = at?
+    let bytes = std.sys.Stdio.read_all_bytes(20_000_000) ?? return .None
+    let r = recording.Run.decode(bytes.view_of(), limits(MAX_TICKS))?
+    if args.len() == 3 && args[0] == "fork" {
+        let fresh_run: Option<u64> = try std.num.parse_u64(args[2])
+        return .Some(branch(r, boundary, fresh_run?)?.encode())
+    }
+    if args.len() != 2 { return .None }
+    let json = match args[0] {
+        "read" => history(r, boundary)?
+        "seek" => seek(r, boundary)?
+        _ => return .None
+    }
+    .Some(std.bytes.of_str("$json\n"))
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let .Some(output) = run(std.os.args()) else {
+        std.sys.Stdio.eprintln("Refused recording or arguments. Usage: pond record | read N | seek N | fork N RUN | profile")
+        return 1
+    }
+    std.sys.Stdio.write_out(output) ?? return 2
+    0
+}
