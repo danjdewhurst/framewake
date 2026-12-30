@@ -370,11 +370,17 @@ printf '%s\\n' "$@"
             import resource
             import signal
 
+            # Fail on the last byte of session.blood. A fixed byte limit can
+            # instead truncate an earlier source as the desktop host grows.
+            desktop = HERE.parent / "desktop"
+            session = (desktop / "session.blood").read_bytes()
+            limit = len(session) - 1
+
             def limit_file_size():
                 # Affect only the child. A partial write followed by EFBIG
                 # must give recovery instructions and leave earlier files intact.
                 signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
-                resource.setrlimit(resource.RLIMIT_FSIZE, (4096, 4096))
+                resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))
 
             result = subprocess.run([binary, "new", "partial", "--template", "windpost"],
                                     cwd=run_dir, capture_output=True, timeout=10,
@@ -385,12 +391,11 @@ printf '%s\\n' "$@"
             self.assertIn(b"Inspect the incomplete project", result.stderr)
             partial = run_dir / "partial"
             files = {p: p.read_bytes() for p in partial.rglob("*") if p.is_file()}
-            desktop = HERE.parent / "desktop"
             self.assertEqual(files, {
                 partial / "vendor/desktop/host.blood": (desktop / "host.blood").read_bytes(),
                 partial / "vendor/desktop/package.blood": (desktop / "package.blood").read_bytes(),
                 partial / "vendor/desktop/sdl.blood": (desktop / "sdl.blood").read_bytes(),
-                partial / "vendor/desktop/session.blood": (desktop / "session.blood").read_bytes()[:4096],
+                partial / "vendor/desktop/session.blood": session[:limit],
             })
             cli("new", "partial", "--template", "windpost")
             self.assertEqual(files, {p: p.read_bytes() for p in partial.rglob("*") if p.is_file()})

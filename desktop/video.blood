@@ -1,0 +1,112 @@
+namespace desktop
+
+// A point-in-time observation. No strings or handles borrow the SDL session.
+@derive(Eq, std.Json)
+pub struct Device {
+    pub sdl_version: Option<str> = .None
+    pub video_driver: Option<str> = .None
+    pub audio_driver: Option<str> = .None
+    pub renderer: Option<str> = .None
+    pub window_width: Option<i32> = .None
+    pub window_height: Option<i32> = .None
+    pub output_width: Option<i32> = .None
+    pub output_height: Option<i32> = .None
+    pub display_index: Option<i32> = .None
+    pub display_width: Option<i32> = .None
+    pub display_height: Option<i32> = .None
+    pub refresh_hz: Option<i32> = .None
+}
+
+@repr(C) @derive(Copy)
+priv struct SdlVersion { major: u8 = 0, minor: u8 = 0, patch: u8 = 0 }
+
+// SDL_RendererInfo on Linux x86-64. The 16 Uint32 texture formats
+// occupy bytes 16..79. SDL writes the entire 88-byte record.
+@repr(C)
+priv struct RendererInfo {
+    name: u64 = 0
+    flags: u32 = 0, count: u32 = 0
+    formats: [u32; 16] = [0u32; 16]
+    max_width: i32 = 0, max_height: i32 = 0
+}
+
+// SDL_DisplayMode places the driver pointer at offset 16.
+@repr(C) @derive(Copy)
+priv struct DisplayMode {
+    format: u32 = 0, w: i32 = 0, h: i32 = 0, refresh: i32 = 0
+    driverdata: u64 = 0
+}
+
+priv extern service Probe {
+    @indirect fn version(f: u64, mut v: SdlVersion);
+    @indirect fn driver(f: u64) -> Option<std.ffi.CStr>;
+    @indirect fn info(f: u64, renderer: u64, mut info: RendererInfo) -> i32;
+    @indirect fn strstr(f: u64, text: u64, pattern: std.ffi.CStr) -> Option<std.ffi.CStr>;
+    @indirect fn window_size(f: u64, window: u64, mut w: i32, mut h: i32);
+    @indirect fn output_size(f: u64, renderer: u64, mut w: i32, mut h: i32) -> i32;
+    @indirect fn display(f: u64, window: u64) -> i32;
+    @indirect fn mode(f: u64, index: i32, mut mode: DisplayMode) -> i32;
+}
+
+priv fn device_name(value: Option<std.ffi.CStr>) -> Option<str> {
+    let .Some(name) = value else { return .None }
+    let text = name.to_str() ?? ""
+    if text == "" { .None } else { .Some(text) }
+}
+
+priv fn positive(value: i32) -> Option<i32> {
+    if value > 0 { .Some(value) } else { .None }
+}
+
+priv fn snapshot(slot: Session) -> Option<Device> needs { SDL, Probe } {
+    let .Some(s) = slot.owner.get() else { return .None }
+    let d = Device {}
+    let version = SDL.symbol(s.lib, c"SDL_GetVersion")
+    if version != 0 {
+        let v = SdlVersion {}
+        Probe.version(version, mut v)
+        if v.major != 0 { d.sdl_version = .Some("${v.major}.${v.minor}.${v.patch}") }
+    }
+    let video = SDL.symbol(s.lib, c"SDL_GetCurrentVideoDriver")
+    if video != 0 { d.video_driver = device_name(Probe.driver(video)) }
+    let audio = SDL.symbol(s.lib, c"SDL_GetCurrentAudioDriver")
+    if slot.audio.get() is .Some && audio != 0 { d.audio_driver = device_name(Probe.driver(audio)) }
+    let info = SDL.symbol(s.lib, c"SDL_GetRendererInfo")
+    let renderer = RendererInfo {}
+    if info != 0 && Probe.info(info, s.renderer, mut renderer) == 0 {
+        // Blood requires flat C records. SDL_strstr with an empty pattern
+        // returns the original name as a nullable C string.
+        let find = SDL.symbol(s.lib, c"SDL_strstr")
+        if renderer.name != 0 && find != 0 {
+            d.renderer = device_name(Probe.strstr(find, renderer.name, c""))
+        }
+    }
+    let window = SDL.symbol(s.lib, c"SDL_GetWindowSize")
+    if window != 0 {
+        let w = 0i32
+        let h = 0i32
+        Probe.window_size(window, s.window, mut w, mut h)
+        d.window_width = positive(w)
+        d.window_height = positive(h)
+    }
+    let output = SDL.symbol(s.lib, c"SDL_GetRendererOutputSize")
+    let w = 0i32
+    let h = 0i32
+    if output != 0 && Probe.output_size(output, s.renderer, mut w, mut h) == 0 {
+        d.output_width = positive(w)
+        d.output_height = positive(h)
+    }
+    let display = SDL.symbol(s.lib, c"SDL_GetWindowDisplayIndex")
+    if display == 0 { return .Some(d) }
+    let index = Probe.display(display, s.window)
+    if index < 0 { return .Some(d) }
+    d.display_index = .Some(index)
+    let current = SDL.symbol(s.lib, c"SDL_GetCurrentDisplayMode")
+    let mode = DisplayMode {}
+    if current != 0 && Probe.mode(current, index, mut mode) == 0 {
+        d.display_width = positive(mode.w)
+        d.display_height = positive(mode.h)
+        d.refresh_hz = positive(mode.refresh)
+    }
+    .Some(d)
+}
