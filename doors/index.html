@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#10141e">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Scene replay · Framewake</title>
+<style>@@CSS@@</style>
+</head>
+<body>
+<header>
+    <div class="bar">
+        <h1>
+            <svg viewBox="-63 -72 126 144" aria-hidden="true">
+                <path d="M0 -72 63 -36 0 0 -63 -36Z" fill="#ffa58a"/>
+                <path d="M-63 -36 0 0V72L-63 36Z" fill="#ff665c"/>
+                <path d="M63 -36 0 0V72L-63 36Z" fill="#bd3244"/>
+            </svg>
+            <span>Framewake</span> Scene replay
+        </h1>
+        <div class="games" role="group" aria-label="Game">
+            <button id="mote" aria-pressed="true">Mote</button>
+            <button id="crossing" aria-pressed="false">Crossing</button>
+        </div>
+    </div>
+</header>
+<p id="boot" role="status">Opening the recording…</p>
+<main hidden>
+    <section class="stage" aria-label="Player">
+        <div class="caption">
+            <h2 id="level"></h2>
+            <span id="branch"></span>
+        </div>
+        <canvas role="img"></canvas>
+        <div class="transport">
+            <div class="timeline">
+                <label for="seek">Boundary <strong id="at"></strong> <span id="end"></span></label>
+                <input type="range" id="seek" min="0" step="1" aria-label="Seek original boundary">
+            </div>
+            <div class="controls">
+                <button id="play">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path id="playIcon" d="M6 4l13 8-13 8Z"/></svg>
+                    <span id="playLabel">Play</span>
+                </button>
+                <button id="step">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l10 7-10 7zM19 5v14"/></svg>
+                    Step
+                </button>
+                <button id="branchAction" class="primary">Take control</button>
+                <button id="discard" hidden>Discard trial</button>
+            </div>
+        </div>
+        <div class="route">
+            <div id="stops" class="controls">
+                <span>Go to</span>
+                <button id="first">First door</button>
+                <button id="back">Return door</button>
+            </div>
+            <div id="trial" hidden>
+                <div class="controls">
+                    <button class="primary" id="enter">Enter door</button>
+                    <button id="load">Prepare</button>
+                    <button id="cancel" hidden>Cancel load</button>
+                    <button id="restart">Restart level</button>
+                </div>
+                <div class="controls" id="pad" role="group" aria-label="Move player">
+                    <button data-key="ArrowLeft" aria-label="Left">←</button>
+                    <button data-key="ArrowRight" aria-label="Right">→</button>
+                    <button data-key="ArrowUp" id="up" aria-label="Up">↑</button>
+                    <button data-key="ArrowDown" id="down" aria-label="Down">↓</button>
+                </div>
+            </div>
+            <p id="hint"></p>
+        </div>
+    </section>
+    <aside aria-label="Inspection">
+        <div class="caption"><h2 id="player"></h2><span id="outcome"></span></div>
+        <dl>
+            <div><dt>Position</dt><dd id="position"></dd></div>
+            <div><dt id="scoreLabel"></dt><dd id="score"></dd></div>
+            <div><dt>Player key</dt><dd id="playerKey"></dd></div>
+            <div><dt>Level key</dt><dd id="levelKey"></dd></div>
+            <div><dt>Door to</dt><dd id="destination"></dd></div>
+        </dl>
+        <p id="comparison" hidden></p>
+        <div class="log">
+            <h2>Recent events</h2>
+            <ol id="events"></ol>
+        </div>
+        <div class="files">
+            <div class="controls">
+                <button id="save">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
+                    Save run
+                </button>
+                <button id="open">Open run</button>
+                <button id="demo" hidden>Demo</button>
+            </div>
+            <input type="file" id="file" accept=".fwrn" hidden>
+            <p id="notice" role="status"></p>
+        </div>
+    </aside>
+</main>
+<script type="application/octet-stream" id="module">@@WASM@@</script>
+<script type="module">@@SCRIPT@@</script>
+<script type="text/plain" id="notices">@@NOTICES@@</script>
+</body>
+</html>
