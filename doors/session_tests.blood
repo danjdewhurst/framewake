@@ -122,3 +122,13 @@ test "independent exports can reserve fresh sibling runs without aliasing a disc
     assert s.discard() && !s.branch_as(17) && !s.branch_as(3)
     assert s.branch_as(18) && s.enter(.Travel, true) && s.current.state.birth_run == 18
 }
+
+test "the browser refuses inexact runs without spending the last exact number" {
+    let id = open_session(MOTE, 8, [])
+    assert id != 0 && seek(id, 40)
+    assert !branch(id, MAX_SAFE_RUN+1) && !branch(id, std.u64.MAX)
+    assert branch(id, MAX_SAFE_RUN) && action(id, 16) && action(id, 20)
+    assert !branch(id, MAX_SAFE_RUN) && close(id)
+    let .Some(s) = Session.new(MOTE, 9) else { assert false; return }
+    assert s.branch_as(std.u64.MAX) && s.discard() && !s.branch()
+}

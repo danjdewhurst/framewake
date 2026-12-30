@@ -57,7 +57,7 @@ priv fn required_exports(game: str) -> str fails { Problem } {
     match game {
         "doors" => {
             names.push(" doors_open doors_close doors_query doors_save doors_paint doors_seek doors_action")
-            names.push(" doors_load doors_complete doors_finish doors_clock")
+            names.push(" doors_branch doors_load doors_complete doors_finish doors_clock")
         }
         "inspector" => {
             names.push(" inspect_open inspect_close inspect_query inspect_edit inspect_step inspect_seek inspect_discard inspect_paint")

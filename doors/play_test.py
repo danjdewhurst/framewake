@@ -131,6 +131,7 @@ def play(browser, width, height, touch, captures):
     choose("Prepare")
     choose("Enter door")
     expect(page.locator("#level")).to_have_text("Moonpool")
+    expect(page.locator("#levelKey")).to_have_text("2 / 1314")
     expect(page.locator("#comparison")).to_contain_text("Field values match")
     check("Moonpool")
     left()
@@ -159,6 +160,13 @@ def play(browser, width, height, touch, captures):
     assert at() == 93 and save() == trial
     choose("Demo")
     assert at() == 40
+    choose("Take control")
+    choose("Restart level")
+    assert at() == 41
+    expect(page.locator("#level")).to_have_text("Twilight Pond")
+    expect(page.locator("#levelKey")).to_have_text("3 / 1314")
+    choose("Discard trial")
+    assert at() == 40 and save() == original
 
     choose("Crossing")
     assert at() == 56
@@ -170,6 +178,7 @@ def play(browser, width, height, touch, captures):
     choose("Enter door")
     assert at() == 57
     expect(page.locator("#level")).to_have_text("West Causeway")
+    expect(page.locator("#levelKey")).to_have_text("2 / 1826")
     left()
     play_until(70)
     jump()

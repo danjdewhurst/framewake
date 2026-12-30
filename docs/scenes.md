@@ -48,6 +48,13 @@ game art, rules and both routes. It needs no server or network.
    to verify a saved file and select its origin. **Demo** restores the
    bundled recording. Switching games keeps each game's paused selection.
 
+Each page remembers the largest run number it has opened or assigned
+for each game. Discarding, opening an older file and choosing **Demo**
+keep that number reserved. A refused open or branch does not spend a
+number. At 9,007,199,254,740,991, the largest safe JavaScript integer,
+the page can still replay and save but cannot start another trial for
+that game.
+
 [After, Moonpool on a narrow phone](doors-moonpool.png) ·
 [After, Crossing with touch controls in landscape](doors-landscape.png)
 
@@ -74,9 +81,12 @@ blood build doorway.main --release -o "$out/doorway"
   after checking the whole recording. `frame N` emits packed RGBA bytes,
   top row first, 320 × 180 for Mote or 480 × 270 for Crossing.
 - `fork N RUN [ACTION...]` copies through boundary N. Choose a fresh
-  increasing run number across sibling exports. The native command
-  cannot know which siblings other processes have written. Use separate
-  output files. Redirecting to an existing file can truncate it.
+  increasing run number across sibling exports. Separate processes, page
+  loads and Wasm instances cannot see one another's exports. When sharing
+  a history across them, coordinate the numbers yourself. Use
+  `Session.branch_as(RUN)` in Blood or `session.branch(RUN)` with the
+  JavaScript host. Use separate output files. Redirecting to an existing
+  file can truncate it.
 - Each numeric action advances one tick with a button mask. Add 1 for
   left and 2 for right. Add 4 for up and 8 for down in Mote, or 4 for
   a jump press in Crossing. Zero is neutral. Opposite directions survive

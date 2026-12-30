@@ -18,6 +18,9 @@ export async function createDoors(wasm) {
         return new Uint8Array(api.memory.buffer, scratch, n)
     }
     let owner = 0n
+    // One allocator per game for all sessions opened by this instance.
+    // Importing a prefix must reserve its header run, even before any births.
+    const latest = new Map()
     return function open(game, source) {
         if (game !== 1 && game !== 2) throw new RangeError("Unknown project.")
         let length = 0
@@ -30,9 +33,16 @@ export async function createDoors(wasm) {
         const id = api.doors_open(game, ++owner, scratch, length)
         if (!id) throw new Error("This recording could not be verified for this game.")
         const action = op => Boolean(api.doors_action(id, op))
+        const query = () => JSON.parse(decoder.decode(read(api.doors_query(id, scratch, capacity))), exact)
+        try {
+            latest.set(game, Math.max(latest.get(game) ?? 0, query().at.run))
+        } catch (error) {
+            api.doors_close(id)
+            throw error
+        }
         return {
             close: () => Boolean(api.doors_close(id)),
-            query: () => JSON.parse(decoder.decode(read(api.doors_query(id, scratch, capacity))), exact),
+            query,
             save: (original = false) => read(api.doors_save(id, original, scratch, capacity)).slice(),
             paint() {
                 const count = game === 1 ? 320 * 180 : 480 * 270
@@ -47,7 +57,12 @@ export async function createDoors(wasm) {
                 return due
             },
             step: () => action(18),
-            branch: () => action(19),
+            branch(fresh = latest.get(game) + 1) {
+                if (!Number.isSafeInteger(fresh) || fresh <= latest.get(game) ||
+                    !api.doors_branch(id, BigInt(fresh))) return false
+                latest.set(game, fresh)
+                return true
+            },
             discard: () => action(20),
             move: mask => word(mask) && mask <= 15 && action(mask),
             enter: () => action(16),

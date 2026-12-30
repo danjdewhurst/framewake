@@ -10,6 +10,7 @@ const binary = process.argv[2] ?? "target/doorway"
 const wasm = readFileSync("target/doors.wasm")
 assert.deepEqual(WebAssembly.Module.imports(new WebAssembly.Module(wasm)), [])
 const open = await createDoors(wasm)
+const clockOpen = await createDoors(wasm)
 function native(game, args, input, refused = false) {
     const result = spawnSync(binary, [game, ...args.map(String)], {input, maxBuffer: 16 << 20, timeout: 10000})
     assert.equal(result.status, refused ? 1 : 0, result.error?.message ?? result.stderr.toString())
@@ -48,7 +49,7 @@ for (const [name, game, first, end] of [["mote", 1, 40, 137], ["crossing", 2, 56
     const frames = [0, first, first+1, first+20, first+55, first+56, first+65, end]
     // Time partitioning changes display work, never the recorded result.
     for (const hz of [30, 60, 144]) {
-        const player = open(game, file)
+        const player = clockOpen(game, file)
         let previous = 0
         for (let frame = 1; frame <= hz * 4; frame++) {
             const now = Math.floor(frame * 1e9 / hz)
@@ -186,3 +187,39 @@ for (const [name, game, first, end] of [["mote", 1, 40, 137], ["crossing", 2, 56
         "matched. Compared", frames.length * 2 - 1, "frames.", limit-end,
         "restarts at", reserved, "Wasm bytes. Full recording", full.length, "bytes.")
 }
+
+// One page can open an older sibling or return to a demo. Neither action
+// frees an exported birth key. Even an already open host uses the new floor.
+const page = await createDoors(wasm)
+const demo = page(1), sibling = page(1)
+const original = bytes(demo.save())
+assert(demo.seek(40) && demo.branch() && demo.enter())
+const moonpool = bytes(demo.save())
+assert(moonpool.equals(native("mote", ["fork", 40, 2, "enter"], original)))
+assert(demo.discard() && demo.close())
+assert(page(1, moonpool).close())
+const replacement = page(1)
+assert(replacement.seek(40) && replacement.branch() && replacement.restart())
+assert(bytes(replacement.save()).equals(native("mote", ["fork", 40, 3, "restart"], original)))
+assert(!replacement.branch(4) && replacement.discard() && bytes(replacement.save()).equals(original))
+assert(sibling.branch() && sibling.query().at.run === 4 && sibling.close())
+
+// Imports raise the floor only after verification. Refusal and retry must
+// preserve both the active selection and the next available number.
+const maximum = Number.MAX_SAFE_INTEGER
+const wide = native("mote", ["fork", 40, BigInt(maximum) + 1n, "enter"], original)
+assert.throws(() => page(1, wide))
+const external = native("mote", ["fork", 40, 17], original)
+assert(page(1, external).close() && page(1, moonpool).close())
+const selected = replacement.query()
+for (const invalid of [2, 17, -1, 18.5, "18", NaN, Infinity, maximum+1, 2n**64n+18n])
+    assert(!replacement.branch(invalid))
+assert.deepEqual(replacement.query(), selected)
+assert(replacement.branch() && replacement.query().at.run === 18 && replacement.discard())
+assert(replacement.branch(maximum) && replacement.enter())
+assert(bytes(replacement.save()).equals(native("mote", ["fork", 40, maximum, "enter"], original)))
+assert(page(1, replacement.save()).close() && replacement.close())
+const exhausted = page(1)
+assert(!exhausted.branch() && bytes(exhausted.save()).equals(original) && exhausted.close())
+const otherGame = page(2)
+assert(otherGame.branch() && otherGame.query().at.run === 2 && otherGame.close())
