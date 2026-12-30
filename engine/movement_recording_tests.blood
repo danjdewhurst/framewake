@@ -158,6 +158,7 @@ test "movement recording reaches the exact byte limit with maximum terrain and t
     assert data.len() == MOVEMENT_RECORDING_LIMIT && data.len() == 1132721
     let .Verified { recording } = MovementRecording.verify(data) else { assert false; return }
     assert recording.run() == run.run()
+    assert recording.jump_options(35999) == .Some(JumpOptions {})
     let .Some(early) = recording.retime_jump(35999, 0) else { assert false; return }
     assert early.run().inputs()[0].jump && !early.run().inputs()[35999].jump
     assert early.run().poses().len == 36001 && early.serialize().len() == data.len()

@@ -164,6 +164,24 @@ one-way surface counts. This bounds the work of checking wide bodies
 and long sweeps. The table uses `8 × (columns + 1) × (rows + 1)` bytes,
 at most 1,048,592 bytes in addition to the run. It stays out of the file.
 
+## Find another time to jump
+
+Call `recording.jump_options(press_tick)` after a press expires or a
+new press replaces it. You get the closest earlier and later input
+ticks that would launch the character. Each suggestion gives the press
+tick, the launch tick and the source (`press` or `buffer`). A buffered
+press starts the jump when support becomes available.
+
+The search stays between adjacent presses and within the played ticks.
+It leaves an earlier press's launch alone. An empty direction means no
+qualifying timing was found there. The query returns `None` for an
+accepted or pending press, an input without a press or a tick outside
+the recording.
+
+The engine reads the existing trace and changes nothing. A launch
+can still hit the ceiling or miss the platform. Try the suggested
+`press_tick` with `retime_jump` and check the new recording for a landing.
+
 ## Move one jump press
 
 Call `recording.retime_jump(press_tick, new_tick)` on a verified
@@ -335,7 +353,13 @@ At earlier boundaries, `next` describes the input, support and jump
 decision for the outgoing tick. `requested` and `resolved` show its motion
 before and after collision handling.
 
-To test a different input with the original rules, move the press one
+Run `target/motion --jump-options fall.fwmr 12` to see the choices.
+
+```json
+{"earlier":{"press_tick":11,"launch_tick":11,"source":"press"},"later":null}
+```
+
+To test the earlier input with the original rules, move the press one
 tick earlier. The runner now jumps from the ground on tick 11. The first
 pose difference is at boundary 12. The runner lands at boundary 19.
 
@@ -345,6 +369,8 @@ target/motion --jump early.fwmr 11
 target/motion --compare fall.fwmr early.fwmr
 ```
 
+- `--jump-options FILE TICK` [finds a new time](#find-another-time-to-jump)
+  for an expired or replaced press. A missing direction is `null`.
 - `--retime FILE FROM TO OUT` [moves one press](#move-one-jump-press).
   Choose an unused path. Discard a partial file if writing fails.
 - `--record` saves the original 20 ticks of this example. You can also

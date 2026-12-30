@@ -259,8 +259,8 @@ linked libraries. The comparison ignores the package version number.
 The [upgrade test](#test-a-2d-file-upgrade) checks the same inventory
 against the published 0.38.0 packages. It expects all 290 declarations
 and 34 implementations, plus the [reviewed additions](compat/additions.txt).
-The additions include the three jump types, their equality implementations
-and the generated JSON implementation for the private report. The optional
+The additions include the jump attempt and timing types, their equality
+implementations and generated JSON implementations for private reports. The optional
 [desktop observation service](../desktop/README.md#inspect-the-active-device)
 adds the `Measured` bundle, `Observation`, `Device` and its equality and
 JSON implementations. The existing `Live` bundle still provides `Host`.
@@ -272,6 +272,7 @@ JSON implementations. The existing `Live` bundle still provides `Host`.
 | [Replay.can_record](../engine/replay.blood) | Checks the tick and available space without changing the replay. `Replay.record` still checks before saving. |
 | [jump_attempt and MovementRun.jump_attempt](../docs/movement.md#follow-a-jump-press) | Trace a played press from the current airborne interval through expiry, replacement or landing. |
 | [MovementRecording.retime_jump](../docs/movement.md#move-one-jump-press) | Move a press to a free tick in a separate recording. The FWMR v1 format stays the same. |
+| [MovementRecording.jump_options and JumpOptions.report](../docs/movement.md#find-another-time-to-jump) | Suggest and report earlier and later launch opportunities for a missed press. Neither method changes the recording. |
 | [JumpAttempt.report](../engine/movement_report.blood) | Formats that observation as JSON. The existing tick and jump comparison reports keep their formats. |
 
 Read every reported difference. A comment or private field inside a

@@ -1,0 +1,95 @@
+namespace framewake
+
+priv fn replay_options(r: MovementRecording, press: u64) -> Option<JumpOptions> {
+    let attempt = r.run().jump_attempt(press)?
+    if attempt.resolution is .Accepted || attempt.resolution is .Pending { return .None }
+    let inputs = r.run().inputs()
+    let options = JumpOptions { earlier: .None, later: .None }
+    // Scan in tape order. A previous press discards every earlier candidate
+    // seen so far. A following press ends the search.
+    for candidate in 0u64..inputs.len {
+        if candidate == press { continue }
+        if inputs[candidate].jump {
+            if candidate > press { break }
+            options.earlier = .None
+            continue
+        }
+        let .Some(trial) = r.retime_jump(press, candidate) else { assert false; return .None }
+        let .Some(moved) = trial.run().jump_attempt(candidate) else { assert false; return .None }
+        let .Accepted { tick, source, landing: _ } = moved.resolution else { continue }
+        if r.run().poses()[tick + 1].control.jumped { continue }
+        let timing = JumpTiming { press_tick: candidate, launch_tick: tick, source }
+        if candidate < press {
+            options.earlier = .Some(move timing)
+        } else {
+            options.later = .Some(move timing)
+            break
+        }
+    }
+    .Some(move options)
+}
+
+test "jump options match full replays for every seven tick press pattern across a drop" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(2, 12, size, Vec2 {}, 0) else { assert false; return }
+    assert map.set(xy(0, 1), Tile { solid: true })
+    assert map.set(xy(1, 11), Tile { solid: true })
+    // With only tick 2 pressed, tick 1 offers grace. Landing at boundary 4
+    // allows a direct press at 4 or a buffered press at 3.
+    let idle = Buttons {}
+    let tape = [Buttons { right: true }, idle, idle, idle, idle, idle, idle]
+    // Include a window spanning several presses and one that cannot
+    // expire before this recording ends.
+    for buffer in [0u32, 1, 3, std.u32.MAX] {
+        let rules = Movement { speed: 1, gravity: 1, jump_speed: 1, grace: 1, buffer }
+        for mask in 0u64..128 {
+            for t in 0u64..tape.len { tape[t].jump = (mask & (1u64 << t)) != 0 }
+            let .Some(r) = MovementRecording.record(map, Vec2 {}, size, rules, tape)
+                else { assert false; return }
+            for t in 0u64..tape.len {
+                assert r.jump_options(t) == replay_options(r, t)
+            }
+        }
+    }
+}
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn check_timing_choices(r: MovementRecording) {
+    let .Some(options) = r.jump_options(2) else { assert false; return }
+    assert options.earlier == .Some(JumpTiming { press_tick: 1, launch_tick: 1, source: .Press })
+    assert options.later == .Some(JumpTiming { press_tick: 3, launch_tick: 4, source: .Buffer })
+}
+
+test "a miss between grace and landing offers both directions without changing the recording" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(2, 12, size, Vec2 {}, 0) else { assert false; return }
+    assert map.set(xy(0, 1), Tile { solid: true }) && map.set(xy(1, 11), Tile { solid: true })
+    let idle = Buttons {}
+    let press = Buttons { jump: true }
+    let tape = [Buttons { right: true }, idle, press, idle, idle]
+    let rules = Movement { speed: 1, gravity: 1, jump_speed: 1, grace: 1, buffer: 1 }
+    let .Some(r) = MovementRecording.record(map, Vec2 {}, size, rules, tape) else { assert false; return }
+    let original = r.serialize()
+    check_timing_choices(r)
+    assert r.jump_options(0) is .None && r.jump_options(std.u64.MAX) is .None
+    let .Some(queued) = r.retime_jump(2, 3) else { assert false; return }
+    assert queued.jump_options(3) is .None && r.serialize() == original
+    // The landing at boundary four needs another input to launch.
+    let .Some(short) = MovementRecording.record(map, Vec2 {}, size, rules, tape[..4])
+        else { assert false; return }
+    let .Some(limited) = short.jump_options(2) else { assert false; return }
+    assert limited.later is .None
+}
+
+test "a previous buffered takeoff and a following press both block a timing change" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(1, 3, size, Vec2 {}, 0) else { assert false; return }
+    assert map.set(xy(0, 2), Tile { solid: true })
+    let rules = Movement { speed: 1, gravity: 1, jump_speed: 2, buffer: std.u32.MAX }
+    let press = Buttons { jump: true }
+    let .Some(r) = MovementRecording.record(map, Vec2 {}, size, rules, [press, Buttons {}, press, press])
+        else { assert false; return }
+    assert r.run().traces()[1].jump == .Buffer
+    assert r.jump_options(2) == .Some(JumpOptions {})
+    assert r.jump_options(3) is .None
+}

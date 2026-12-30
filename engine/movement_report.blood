@@ -132,3 +132,23 @@ pub fn JumpComparison.report(c: JumpComparison) -> str {
         unmatched_a: c.unmatched_a, unmatched_b: c.unmatched_b
     })
 }
+
+@derive(std.Json)
+priv struct TimingReport { press_tick: u64, launch_tick: u64, source: str }
+
+@derive(std.Json)
+priv struct OptionsReport { earlier: Option<TimingReport>, later: Option<TimingReport> }
+
+priv fn timing_report(option: Option<JumpTiming>) -> Option<TimingReport> {
+    let timing = option?
+    .Some(TimingReport {
+        press_tick: timing.press_tick, launch_tick: timing.launch_tick, source: timing.source.label()
+    })
+}
+
+/// A missing alternative on either side is null.
+pub fn JumpOptions.report(options: JumpOptions) -> str {
+    std.json.encode(OptionsReport {
+        earlier: timing_report(options.earlier), later: timing_report(options.later)
+    })
+}

@@ -28,6 +28,7 @@ def exercise(binary, root):
         "Undo and redo matched all 21 boundaries\n"
     )
     usage = run("--help")
+    assert "--jump-options FILE TICK" in usage
     assert "--jump FILE TICK" in usage and "--retime FILE FROM TO OUT" in usage
     assert "--compare A B" in usage and "--compare-jumps A B" in usage
     original = root / "original.fwmr"
@@ -62,7 +63,14 @@ def exercise(binary, root):
         "result": "expired", "resolved_tick": 12,
         "landing": "not_applicable", "landing_boundary": None,
     }
+    options = json.loads(run("--jump-options", original, 12))
+    assert options == {
+        "earlier": {"press_tick": 11, "launch_tick": 11, "source": "press"},
+        "later": None,
+    }
+    assert original.read_bytes() == data
     for invalid in (11, 20, -1, "NaN", 2**64 - 1, 2**64):
+        run("--jump-options", original, invalid, reject=True)
         run("--jump", original, invalid, reject=True)
     run("--jump", original, reject=True)
     run("--jump", original, 12, "extra", reject=True)
@@ -133,6 +141,7 @@ def exercise(binary, root):
     assert compare(original, moved)["differences"]["first"] == 12
     assert json.loads(run("--jump", moved, 11))["result"] == "press"
     run("--jump", moved, 12, reject=True)
+    run("--jump-options", moved, 11, reject=True)
     undone = root / "undone.fwmr"
     run("--retime", moved, 11, 12, undone)
     assert undone.read_bytes() == original.read_bytes() == data
@@ -144,6 +153,7 @@ def exercise(binary, root):
     bad.write_bytes(altered)
     error = run("--inspect", bad, 0, reject=True)
     assert "boundary 12" in error and "position.x" in error, error
+    assert "boundary 12" in run("--jump-options", bad, 12, reject=True)
     assert "boundary 12" in run("--jump", bad, 12, reject=True)
     run("--compare", original, bad, reject=True)
     run("--compare-jumps", original, bad, reject=True)
