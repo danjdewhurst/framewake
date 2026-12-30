@@ -76,6 +76,12 @@ jobs:
           blood lint --frozen
           blood test --engine native --frozen
           python3 -IB test.py
+      - name: Compare the release recording with separate Firefly builds
+        env:
+          BLOOD_THREADS: "4"
+          BLOOD_NO_VERDICT_CACHE: "1"
+          BLOOD_OFFLINE: "1"
+        run: bash release/assist/test.sh
       # Main always builds cold. Only a successful main run can seed PRs.
       - name: Save Blood objects for pull requests
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

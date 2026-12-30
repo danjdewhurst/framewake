@@ -229,7 +229,8 @@ def main():
         bundle = PACKAGE + ".tar.gz"
         archive(package, target / bundle, epoch)
         evidence = "firefly-assist.json"
-        run("python3", "starter/retry.py", "--save", target / evidence, "starter/assist.blood.example")
+        with (target / evidence).open("xb") as stream:
+            run("bash", "release/assist/build.sh", stdout=stream)
         recording = "far-lantern.mote"
         record_far_lantern(package / "framewake", target / recording)
         publish(dest, target, (*PAGES, bundle, evidence, recording))
