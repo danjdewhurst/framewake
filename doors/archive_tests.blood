@@ -63,3 +63,37 @@ test "a reopened fork reports one live owner despite the producer change in its 
     }
     assert fork.seek(40) && fork.stamp().run == 2
 }
+
+test "seeking a verified prefix does the same work with a long restart future" {
+    for game in [MOTE, CROSSING] {
+        let .Some(source) = Session.new(game, 1) else { assert false; return }
+        assert source.branch()
+        for _ in 0u64..32 { assert source.enter(.Restart, false) }
+        let .Some(short) = Session.decode(game, 2, source.run().encode()) else { assert false; return }
+        for _ in 32u64..LIMIT { assert source.enter(.Restart, true) }
+        let bytes = source.run().encode()
+        let .Some(full) = Session.decode(game, 3, bytes) else { assert false; return }
+        assert short.seek(0) && full.seek(0)
+        for n in [32u64, 15, 16, 17, 0, 31] {
+            let old = full.active()
+            let before = std.perf.heap_allocs()
+            assert short.seek(n)
+            let cost = std.perf.heap_allocs()-before
+            let start = std.perf.heap_allocs()
+            assert full.seek(n)
+            assert std.perf.heap_allocs()-start == cost
+            assert full.active() != old && full.current.state == short.current.state
+            assert agrees(full.current, full.original()) && agrees(short.current, short.original())
+            // An equally long suffix near the end must not replay the prefix.
+            if n >= 16 {
+                let late = std.perf.heap_allocs()
+                assert full.seek(LIMIT-32+n)
+                assert std.perf.heap_allocs()-late == cost
+                assert agrees(full.current, full.original())
+            }
+        }
+        assert full.seek(LIMIT-1) && full.branch() && full.enter(.Restart, true)
+        assert full.discard() && full.boundary() == LIMIT-1 && full.step()
+        assert agrees(full.current, full.original()) && full.run().encode() == bytes
+    }
+}

@@ -18,11 +18,11 @@ priv fn record(mut g: Game, mut r: recording.Run, inputs: [u8], staged: Option<s
     apply(mut g, header.run, inputs, save, staged) { observation => r.record(tick, inputs, observation) }
 }
 
-priv fn open(r: recording.Run, game: u32) -> Option<recording.Playback<Game>> {
+priv fn verify(move r: recording.Run, game: u32) -> Option<recording.Verified<Game>> {
     if r.end() > LIMIT || r.header().interval != INTERVAL { return .None }
     let unknown = r.unknown()
     if unknown.events != 0 || unknown.fields != 0 { return .None }
-    r.open<Game>(version(game)) { _ => false }
+    r.verify<Game>(version(game)) { _ => false }
 }
 
 pub fn departure(game: u32) -> u64 { if game == MOTE { 40 } else { 56 } }

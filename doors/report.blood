@@ -79,7 +79,7 @@ pub fn Session.report(s: Session) -> Option<str> {
     let game = r.header().version.game
     let trial = s.in_trial()
     let same: Option<Same> = .None
-    if trial && s.original.at(state.tick) is .Some(before) {
+    if trial && s.original().at(state.tick) is .Some(before) {
         same = .Some(Same {
             inputs: b.inputs == before.inputs
             fields: b.observed.fields == before.observed.fields
@@ -104,7 +104,7 @@ pub fn Session.report(s: Session) -> Option<str> {
     .Some(std.json.encode(Report {
         at: s.stamp(), producer: b.at
         trial, selected: if trial { .Some(s.selected) } else { .None }
-        end: s.original.end(), limit: LIMIT, stops: s.stops.clone(), room: state.scene.id
+        end: s.original().end(), limit: LIMIT, stops: s.stops.clone(), room: state.scene.id
         level: title(game, state.scene.id)
         destination: title(game, 3-state.scene.id), entered: state.entered, can_enter: s.can_enter()
         outcome: move status, progress: count, x: p.x, y: p.y, width, height, same

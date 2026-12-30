@@ -4,7 +4,7 @@ namespace doors
 /// prefix. A live load belongs only to the trial. The original can be read
 /// and exported throughout a failed load, step, seek or replacement.
 pub struct Session {
-    priv original: recording.Run
+    priv archive: recording.Verified<Game>
     priv stops: Vec<u64>
     priv current: Game
     priv selected: u64 = 0
@@ -15,15 +15,15 @@ pub struct Session {
 
 priv fn begin(move original: recording.Run, game: u32, owner: u64) -> Option<Session> {
     let current = initial(game, owner)?
-    let latest = original.header().run
-    if open(original, game) is .None { return .None }
+    let archive = verify(move original, game)?
+    let latest = archive.run().header().run
     let stops: Vec<u64> = []
-    for boundary in 1u64..=original.end() {
-        let input = original.at(boundary)?.inputs
+    for boundary in 1u64..=archive.run().end() {
+        let input = archive.run().at(boundary)?.inputs
         if input.len() == 3 && input[0] == ENTER { stops.push(boundary-1) }
         if stops.len() == 2 { break }
     }
-    .Some(Session { original: move original, current: move current, latest, stops: move stops })
+    .Some(Session { archive: move archive, current: move current, latest, stops: move stops })
 }
 
 pub fn Session.new(game: u32, owner: u64) -> Option<Session> {
@@ -38,11 +38,11 @@ pub fn Session.decode(game: u32, owner: u64, bytes: [u8]) -> Option<Session> {
 
 pub fn Session.boundary(s: Session) -> u64 { s.current.state.tick }
 pub fn Session.in_trial(s: Session) -> bool { s.trial is .Some }
-pub fn Session.original(s: Session) -> view recording.Run { s.original }
+pub fn Session.original(s: Session) -> view recording.Run { s.archive.run() }
 
 pub fn Session.run(s: Session) -> view recording.Run {
     if s.trial is .Some(t) { return t }
-    s.original
+    s.original()
 }
 
 /// The live run owns the whole selection. Prefix observations retain
@@ -77,12 +77,9 @@ priv fn install(mut s: Session, move candidate: Game, run: u64) -> bool {
 }
 
 priv fn select_original(mut s: Session, boundary: u64) -> bool {
-    if boundary > s.original.end() { return false }
-    let header = s.original.header()
-    let .Some(cursor) = open(s.original, header.version.game) else { return false }
-    if !cursor.seek(boundary) { return false }
+    let .Some(cursor) = s.archive.seek(boundary) else { return false }
     let next = cursor.into_game()
-    install(mut s, move next, header.run)
+    install(mut s, move next, s.original().header().run)
 }
 
 /// Seeking cannot silently replace a trial. Discard it explicitly first.
@@ -99,10 +96,8 @@ pub fn Session.branch(mut s: Session) -> bool {
 /// across those processes too. Refuse an owner already used in this session.
 pub fn Session.branch_as(mut s: Session, fresh: u64) -> bool {
     if s.in_trial() || fresh <= s.latest || s.boundary() >= LIMIT { return false }
-    let header = s.original.header()
     let selected = s.boundary()
-    let .Some(cursor) = open(s.original, header.version.game) else { return false }
-    if !cursor.seek(selected) { return false }
+    let .Some(cursor) = s.archive.seek(selected) else { return false }
     let .Some(trial) = cursor.fork(fresh, limits(LIMIT)) else { return false }
     let next = cursor.into_game()
     if !install(mut s, move next, fresh) { return false }
@@ -123,7 +118,7 @@ pub fn Session.discard(mut s: Session) -> bool {
 /// in the game itself. Read run().at(boundary) for the historical facts.
 pub fn Session.step(mut s: Session) -> bool {
     if s.in_trial() { return false }
-    let .Some(b) = s.original.at(s.boundary()+1) else { return false }
+    let .Some(b) = s.archive.run().at(s.boundary()+1) else { return false }
     let expected = b.observed
     apply(mut s.current, b.at.run, b.inputs, expected.snapshot.len() != 0, .None) { actual =>
         actual.facts == expected.facts && actual.fields == expected.fields && actual.snapshot == expected.snapshot

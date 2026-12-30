@@ -1,5 +1,10 @@
 namespace doors
 
+// Exercise sessions alongside the existing borrowed playback API.
+priv fn open(r: recording.Run, game: u32) -> Option<recording.Playback<Game>> {
+    r.open<Game>(version(game)) { _ => false }
+}
+
 priv fn agrees(g: Game, r: recording.Run) -> bool {
     let .Some(b) = r.at(g.state.tick) else { return false }
     let actual = observed(g.live)

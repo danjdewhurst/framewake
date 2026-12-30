@@ -134,6 +134,11 @@ and [order-sensitive counter](../recording/run_tests.blood).
    A refusal leaves the original available to read. The successful
    playback starts at the end. `seek(n)` loads the closest checkpoint and
    checks at most interval minus one inputs before replacing the selection.
+   If a session consumes many cursors, pass a separate candidate to
+   `run.verify<MyGame>(current_version, allow_old_build)`. It performs the
+   same checks and takes ownership even on refusal. On success,
+   `verified.run()` lends the immutable archive and `verified.seek(n)` creates
+   a fresh playback at that boundary using the same game and target version.
 9. Use `playback.fork(fresh_run, limits)` for an independent writable
    prefix. The owner manages the run namespace across sibling branches.
    After success, `playback.into_game()` transfers the selected game.

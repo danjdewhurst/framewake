@@ -193,9 +193,11 @@ content key, entry boundary, birth run and dynamic game state. Static
 geometry comes from the compatible catalogue.
 
 [Session](../doors/session.blood) verifies the entire run and each
-checkpoint before installing a selection. A seek reopens the immutable
-original before replaying from the nearest checkpoint. The restored state
-alone cannot reproduce incoming events. The [report](../doors/report.blood)
+checkpoint once on open. It owns the [verified archive](../recording/replay.blood)
+for the lifetime of that session. Seeking, branching and discarding load
+the nearest checkpoint and recheck at most 15 ticks. A branch also copies
+the selected prefix. The restored state alone cannot reproduce incoming
+events. The [report](../doors/report.blood)
 therefore reads them from the verified archive, including at return
 boundaries 96 and 112. `at` identifies the live selection. `producer`
 identifies its historical observation. The trial comparison distinguishes
@@ -237,7 +239,9 @@ and preserved prefixes. It also compares 15 RGBA frames per game, tries
 late completions and invalid files, and reopens both full 1,200-tick
 archives. [Chrome](../doors/play_test.py) exercises both trips offline
 with synthetic keyboard and touch input, focus loss, file transfer,
-cancellation and discard.
+cancellation and discard. It finishes overlapping file reads in both
+orders and checks that stale successes and errors leave the selection
+and notice intact.
 
 ## Measured work
 
@@ -276,3 +280,37 @@ or operating system resource lifetimes.
 The original files occupy 74,296 bytes for Mote and 218,950 bytes for
 Crossing. They contain 49 and 75 ordered facts, and 2,484 and 8,114
 typed field observations respectively.
+
+### Scrub a full recording
+
+On the same VM with Blood 0.0.25 `--release`, each game branched at
+zero and restarted on all 1,200 ticks. The table compares checking the
+whole archive on every seek with keeping the verified archive. It times
+only `Session.seek` or the JavaScript host's `seek` in Node 26.15.1.
+Opening, reading reports, painting and file I/O are outside the timer.
+
+| Time per seek (ms) | Native before | Native after | Wasm before | Wasm after |
+| --- | ---: | ---: | ---: | ---: |
+| Mote | 5.069 | 0.029 | 9.743 | 0.078 |
+| Crossing | 9.613 | 0.053 | 14.571 | 0.120 |
+
+Each process sought to `(197 * i + 13) % 1201` for i from 0 through 335.
+After 16 warmups, each process reported the median of five 64-seek block
+means. The table shows the median of five processes per build, alternating
+which build ran first. All 336 reports per game matched byte for byte
+across builds and targets, including field rows and ordered facts. The
+saved originals also matched.
+
+Over 320 measured seeks, native calling-thread allocations fell from
+4,721,131 to 35,051 for Mote and from 8,834,101 to 64,821 for Crossing.
+The buffer copy counter stayed at zero. The Wasm test generated and
+reopened the file in one instance. Linear memory stayed at its warm size
+during the timed blocks. In a fresh instance importing the file directly,
+each game grew by one 64 KiB page during the first reverse sweep from
+1,200 to zero. Seven more sweeps needed no further growth.
+
+In offline headless Chrome 159, the same sweep took 11.22 ms before and
+0.63 ms after per slider input in Mote, and 17.40 ms before and 0.92 ms
+after in Crossing. These are medians across three paired page runs. The
+timer includes the synchronous input handler, report, canvas drawing
+and DOM updates. It excludes browser composition and display time.

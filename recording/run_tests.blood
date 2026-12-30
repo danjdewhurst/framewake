@@ -136,4 +136,18 @@ test "ordered batches affect restored game data even when field and event covera
     let .Some(diff) = r.compare(reversed) else { assert false; return }
     assert diff.fields.unknown == 3 && diff.facts.unknown == 3 && diff.snapshots.unknown == 1
     assert diff.inputs.changed == 1 && diff.inputs.first == .Some(0)
+
+    // An owned archive must check the same future before even a seek
+    // to zero. Forking from it must still use the approved target build.
+    let target = inspection.Version { build: 2, ..sample_header().version }
+    assert reversed.verify<Counter>(target, { old => old == 1 }) is .None
+    assert r.clone().verify<Counter>(target, { _ => false }) is .None
+    let bytes = r.encode()
+    let .Some(verified) = r.verify<Counter>(target, { old => old == 1 }) else { assert false; return }
+    assert verified.seek(3) is .None
+    let .Some(cursor) = verified.seek(1) else { assert false; return }
+    let .Some(trial) = cursor.fork(2, budget()) else { assert false; return }
+    assert trial.header().version == target && cursor.into_game().value[0] == 4
+    let .Some(again) = verified.seek(0) else { assert false; return }
+    assert again.game().value[0] == 1 && verified.run().encode() == bytes
 }
