@@ -78,17 +78,17 @@ pub fn Game.step_traced(mut g: Game, input: Input, mut trace: Trace) -> TraceRes
 pub fn Game.retry_traced(mut g: Game, input: Input, mut trace: Trace) -> TraceResult {
     trace.clear()
     let after = retry_tick(mut g, input, mut trace)
-    let (result, _) = trace.finish(after)
+    let (result, _) = finish_trace(mut trace, after)
     result
 }
 
 fn Game.advance_traced(mut g: Game, input: Input, mut trace: Trace) -> (TraceResult, Option<framewake.Vec2>) {
     trace.clear()
     let after = run_tick(mut g, input, true, mut trace)
-    trace.finish(after)
+    finish_trace(mut trace, after)
 }
 
-priv fn Trace.finish(mut trace: Trace, after: Option<framewake.Vec2>) -> (TraceResult, Option<framewake.Vec2>) {
+priv fn finish_trace(mut trace: Trace, after: Option<framewake.Vec2>) -> (TraceResult, Option<framewake.Vec2>) {
     if after is .None {
         trace.clear()
         return (.Missing, .None)

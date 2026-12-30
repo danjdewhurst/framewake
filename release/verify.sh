@@ -701,8 +701,11 @@ JS
     blood build headless.main --release -o "$tmp/headless"
     blood build play.main --release -o "$tmp/play"
     "$tmp/headless" --demo | cmp "$pkg/climb.json" -
+    "$tmp/headless" --show "$out/firefly-assist.json" > "$tmp/shown"
+    env -i PATH= "$pkg/firefly" --show "$out/firefly-assist.json" | cmp "$tmp/shown" -
     "$tmp/play" --resume "$pkg/glide.json" 143 --boxes --png | cmp "$pkg/thorn.png" -
 )
+python3 -IB release/test_show.py "$pkg/firefly" "$out/firefly-assist.json"
 (
     cd "$tmp/fresh route"
     export BLOOD_OFFLINE=1 XDG_CACHE_HOME="$tmp/cache"

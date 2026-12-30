@@ -42,6 +42,12 @@ Use a new filename for each comparison. The first change is at boundary
 firefly is still flying. See [Try a movement rule offline](RETRY.md)
 for your own recordings, multiple candidates and the limits of the check.
 
+To check the saved trial against your own course, run
+`blood run headless.main --release -- --show target/trial.json`.
+Firefly replays every tick and checks the contacts before showing
+the comparison. It uses the recorded moves after the fork, even if
+you have since changed the rule.
+
 ## Explain a tick or find an event offline
 
 Build the headless tool and create two recordings in a fresh directory.

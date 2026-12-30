@@ -177,6 +177,7 @@ async function firefly() {
     const show = ["-IB", join(import.meta.dirname, "../starter/retry.py"), "--show"]
     const file = save("assist.json", bytes)
     const text = run("python3", [...show, file]).toString()
+    assert.equal(run(tool("firefly"), ["--show", file]).toString(), text)
     assert.match(text, /fork 137.*lost at boundary 144/)
     assert.match(text, /Candidate: playing at boundary 144/)
     assert.match(text, /first change at boundary 138 .*last at 144/)
@@ -200,6 +201,7 @@ async function firefly() {
     for (const [i, [bad, reject, reason]] of rejected.entries()) {
         const path = save("bad-assist-" + i, bad)
         run("python3", [...show, path], {reject})
+        run(tool("firefly"), ["--show", path], {reject: bad === huge ? /8 MiB/ : /invalid Firefly evidence/})
         await assert.rejects(openEvidence(module, bad), reason)
         assert.deepEqual(read(path), bad)
     }

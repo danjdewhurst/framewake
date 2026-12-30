@@ -272,3 +272,25 @@ test "retry requires a recorded input at the fork and validates the entire futur
         }
     }
 }
+
+test "show replays both reports and rejects extra values before publishing" {
+    provide { std.sys.MemFs } {
+        let .Some(g) = game.Game.new() else { assert false; return }
+        let trace = game.Trace.new(game.EVENT_LIMIT)
+        let both = game.Input { up: true, down: true }
+        let result = g.step_traced(both, mut trace)
+        let row = trace.report_json(result)
+        let doc = "{\"course\":1,\"fork\":0,\"evidence\":1,\"flight\":{\"inputs\":\"B\",\"firefly\":1},"
+        doc.push("\"baseline\":[$row],\"candidate\":[$row],")
+        doc.push(r#""comparison":{"first":null,"last":null,"left":null,"right":null,"field":null,"differing":0,"unmatched":0}}"#)
+        std.sys.write_text("/saved", doc)?
+        let report = command(["--show", "/saved"])?
+        assert report.contains("Baseline (fork 0): playing at boundary 1, score 0")
+        assert report.ends_with("trace boundaries 1..1, 0 differing, 0 unmatched baseline")
+        std.sys.write_text("/extra", "$doc{}")?
+        assert (try output_bytes(["--show", "/extra"])) is .Err(_)
+        assert (try output_bytes(["--show", "/missing"])) is .Err(_)
+        assert (try output_bytes(["--show", "/saved", "0"])) is .Err(_)
+        assert (try output_bytes(["--inspect", "/saved"])) is .Err(_)
+    }
+}

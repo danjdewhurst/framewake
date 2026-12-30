@@ -203,6 +203,19 @@ R restarts and clears both runs.
 trial first rises at boundary 138. At boundary 144 the original hits
 a thorn. The trial is still flying when the recording ends.
 
+You can check the same comparison in the terminal. Save
+`firefly-assist.json` beside this guide and run
+
+```sh
+./firefly --show firefly-assist.json
+```
+
+Look for `after.position.y 104 -> 102` and seven differing boundaries.
+Firefly replays both runs against its compiled course and verifies the
+contacts and summary. Use a regular file up to 8 MiB. The command
+rejects symbolic links. It needs no Python or compiler. It cannot tell
+which rule produced the recorded moves.
+
 To reproduce the comparison, use the Firefly project created above.
 You also need Python 3.9 or later. Run these commands from that project
 with a fresh output name. Use only trusted projects and rules. Both
