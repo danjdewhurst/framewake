@@ -692,6 +692,11 @@ JS
     fi
     blood run retry.blood -- --save "$tmp/native-assist.json" assist.blood.example > "$tmp/trial-report"
     cmp "$tmp/native-assist.json" "$out/firefly-assist.json"
+    # Run the shipped launcher in a generated project. Check both labels,
+    # order and the two reports against the independent portable launcher.
+    python3 retry.py game/rule.blood assist.blood.example > "$tmp/portable-trials"
+    blood run retry.blood -- game/rule.blood assist.blood.example > "$tmp/native-trials"
+    cmp "$tmp/native-trials" "$tmp/portable-trials"
     # Rebuild from the generator's own Blood sources as well. Reusing the
     # download's module here would let a stale but playable game pass.
     unset BLOOD_CPU

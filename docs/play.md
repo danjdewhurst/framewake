@@ -96,7 +96,16 @@ Both runs use the same 144 inputs. The [new rule](../starter/assist.blood.exampl
 
 ![The same input at tick 137 keeps the original level and lifts the trial by two pixels](firefly-comparison.png)
 
-To reproduce this comparison from source, use Blood 0.0.25, Clang and Python 3.9 or later on Linux or macOS. Only use projects and rules you trust. Both temporary builds run with your permissions. Choose an unused name for the result.
+To reproduce the comparison from source, use Blood 0.0.25 and Clang. Only use projects and rules you trust. Both temporary builds run with your permissions. Choose an unused name for the result.
+
+On Linux, run this from the Framewake checkout.
+
+```sh
+mkdir -p target
+blood run starter/retry.blood -- --save target/trial.json starter/assist.blood.example
+```
+
+On macOS, use Python 3.9 or later for the launcher. You can also run this on Linux as an independent check. Use a different output name if you kept the first result.
 
 ```sh
 mkdir -p target
