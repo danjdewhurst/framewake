@@ -189,8 +189,9 @@ Call `recording.retime_jump(press_tick, new_tick)` on a verified
 zero-based input ticks. The first must contain a press and the second must
 have no press. The end boundary has no input. Adjacent presses are legal.
 
-The engine replays from spawn with the same map, body and rules. It changes
-only the two jump bits. Other presses and both direction bits stay on their
+The engine keeps the original run up to the first changed input. It
+replays the remaining ticks with the same map, body and rules. It
+changes only the two jump bits. Other presses and both direction bits stay on their
 own ticks. The new timing can change which press uses a buffered jump.
 Check `trial.run().jump_attempt(new_tick)` to see what happened.
 A successful edit can still miss the platform.
@@ -237,6 +238,31 @@ inputs at once. The two courses use direct and indexed collision
 checks. The benchmark checks all poses, inputs, traces and file bytes.
 It counts allocations and buffer copies on the calling thread during
 the live steps, after setup and two warmup pairs.
+
+## Resume at a saved boundary
+
+Call `recording.branch(boundary, limit)` on a recording made in your
+game or verified from a file. The returned `MovementRecorder` owns a
+copy of the map and history up to that boundary. It keeps the saved
+velocity, contacts, grace and pending jump. A character moving upwards
+through a one-way ledge stays airborne even if the feet touch its top.
+
+For example, keep inputs 0 through 11. Supply a new input for tick 12
+and stop at boundary 13.
+
+```blood
+let .Some(live) = recording.branch(12, 13) else { return 1 }
+let .Some(pose) = live.step(framewake.Buttons { right: true, jump: true })
+    else { return 1 }
+let trial = framewake.MovementRecorder.finish(move live)
+```
+
+The limit counts the retained inputs too. It must be at least the
+boundary and at most 36,000. You can start at spawn, continue from the
+last pose or finish immediately to keep only a prefix. A missing pose
+or invalid limit returns `.None`. Reserve the branch outside the tick.
+Discard it to return to the original run. Changing the rules still
+requires a full replay from spawn with `recording.retry(rules)`.
 
 ## Inspect a jump offline
 

@@ -41,17 +41,29 @@ priv fn start_movement_run(map: TileMap, start: Vec2, size: Vec2, rules: Movemen
                            ticks: u64) -> Option<MovementWriter> {
     if ticks > MAX_MOVEMENT_TICKS || !valid_movement(rules) { return .None }
     let control = Controller.start_tiles(start, size, map)?
-    let world = World.new(1)
-    let runner = world.spawn(start, .Some(Vec2 {}))?
-    let run = MovementRun {
+    let run = reserve_movement_run(ticks)
+    run.poses.push(MovementPose { at: start, control })
+    movement_writer(map, size, rules, ticks, move run)
+}
+
+priv fn reserve_movement_run(ticks: u64) -> MovementRun {
+    MovementRun {
         inputs: Vec.with_capacity(ticks)
         poses: Vec.with_capacity(ticks + 1)
         traces: Vec.with_capacity(ticks)
     }
-    run.poses.push(MovementPose { at: start, control })
-    // Keep direct sweeps for short runs and small maps. Otherwise reserve
-    // one table for the entire run, which never edits the terrain.
-    let counts: Vec<TileCount> = if ticks >= 64 && map.columns() * map.rows() > 256 {
+}
+
+// The last pose already owns its contacts. Sampling them from a position
+// alone would let a rising character stand on a one-way ledge.
+priv fn movement_writer(map: TileMap, size: Vec2, rules: Movement,
+                        ticks: u64, move run: MovementRun) -> Option<MovementWriter> {
+    let pose = run.poses[run.inputs.len()]
+    let world = World.new(1)
+    let runner = world.spawn(pose.at, .Some(pose.control.motion.velocity))?
+    // Keep the same index policy after branching. Even a short suffix
+    // can scan the whole map on each step when the body spans many cells.
+    let counts: Vec<TileCount> = if ticks >= 64 && ticks > run.inputs.len() && map.columns() * map.rows() > 256 {
         count_tiles(map)
     } else { [] }
     .Some(MovementWriter {

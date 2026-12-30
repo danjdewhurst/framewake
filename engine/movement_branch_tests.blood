@@ -1,0 +1,93 @@
+namespace framewake
+
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+priv fn play_branch(mut live: MovementRecorder, boundary: u64, limit: u64, expected: MovementRun) {
+    let inputs = expected.inputs()
+    for i in boundary..inputs.len {
+        assert live.remaining() == limit - i
+        assert live.step(inputs[i]) == .Some(expected.poses()[i + 1])
+    }
+    assert live.remaining() == limit - inputs.len
+    if inputs.len == limit { assert live.step(Buttons { jump: true }) is .None }
+}
+
+// Supply the entire expected input sequence independently of the branch.
+priv fn check_branch(source: MovementRecording, boundary: u64, limit: u64, inputs: [Buttons]) {
+    let bytes = source.serialize()
+    let start = source.run().poses()[0].at
+    let .Some(expected) = MovementRecording.record(source.map(), start, source.size(), source.rules(), inputs)
+        else { assert false; return }
+    let .Some(live) = source.branch(boundary, limit) else { assert false; return }
+    assert live.remaining() == limit - boundary
+    assert live.run().inputs() == inputs[..boundary]
+    assert live.run().poses() == expected.run().poses()[..boundary + 1]
+    assert live.run().traces() == expected.run().traces()[..boundary]
+    play_branch(mut live, boundary, limit, expected.run())
+    let saved = MovementRecorder.finish(move live)
+    assert saved.run() == expected.run()
+    assert saved.serialize() == expected.serialize()
+    assert source.serialize() == bytes
+}
+
+test "movement branches retain grace and leave the original fall intact" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(1, 2, size, Vec2 {}, 0) else { assert false; return }
+    assert map.set(xy(0, 1), Tile { solid: true })
+    let rules = Movement { speed: 1, gravity: 1, jump_speed: 3, grace: 1 }
+    let right = Buttons { right: true }
+    let press = Buttons { jump: true }
+    let .Some(source) = MovementRecording.record(map, Vec2 {}, size, rules, [right, Buttons {}, right])
+        else { assert false; return }
+    assert source.run().poses()[1].control.grace == 1
+    check_branch(source, 1, 2, [right, press])
+    check_branch(source, 1, 1, [right])
+    check_branch(source, 0, 0, [])
+    check_branch(source, 0, 3, [press])
+    assert source.run().traces()[1].jump == .None
+}
+
+test "movement branches distinguish rising through a ledge from landing with a pending jump" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(1, 7, size, Vec2 {}, 0) else { assert false; return }
+    for y in [3i32, 6] { assert map.set(xy(0, y), Tile { ledge: true }) }
+    let rules = Movement { speed: 1, gravity: 2, jump_speed: 3, buffer: 1 }
+    let press = Buttons { jump: true }
+    let idle = Buttons {}
+    let .Some(first) = MovementRecording.record(map, xy(0, 5), size, rules, [press, idle, press])
+        else { assert false; return }
+    let .Verified { recording } = MovementRecording.verify(first.serialize()) else { assert false; return }
+    let poses = recording.run().poses()
+    assert poses[1].at == poses[3].at && !poses[1].control.motion.grounded
+    assert poses[3].control.motion.grounded && poses[3].control.pending == 1
+    check_branch(recording, 1, 4, [press, idle, press, idle])
+    check_branch(recording, 3, 4, [press, idle, press, idle])
+    check_branch(recording, 3, 8, [press, idle, press])
+    assert recording.run() == first.run()
+}
+
+test "movement branches reject missing poses and invalid total limits before extending an empty run" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(1, 1, size, Vec2 {}, 0) else { assert false; return }
+    let rules = Movement { speed: 1, gravity: 0, jump_speed: 1 }
+    let .Some(empty) = MovementRecording.record(map, Vec2 {}, size, rules, []) else { assert false; return }
+    assert empty.branch(1, 1) is .None
+    assert empty.branch(std.u64.MAX, 36000) is .None
+    for limit in [36001u64, std.u64.MAX] { assert empty.branch(0, limit) is .None }
+    check_branch(empty, 0, 1, [Buttons { right: true }])
+}
+
+test "movement branch fills indexed terrain history to exactly 36000 ticks" {
+    let size = xy(1, 1)
+    let .Some(map) = TileMap.new(1024, 1, size, Vec2 {}, 0) else { assert false; return }
+    assert map.set(xy(900, 0), Tile { solid: true })
+    let rules = Movement { speed: 512, gravity: 0, jump_speed: 1 }
+    let right = Buttons { right: true }
+    let .Some(source) = MovementRecording.record(map, Vec2 {}, size, rules, [right])
+        else { assert false; return }
+    assert source.branch(1, 0) is .None
+    let inputs = Vec.filled(36000, Buttons {})
+    inputs[0] = right
+    inputs[1] = right
+    inputs[35999].left = true
+    check_branch(source, 1, 36000, inputs)
+}

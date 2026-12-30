@@ -57,21 +57,35 @@ pub fn MovementRecording.record(map: TileMap, start: Vec2, size: Vec2, rules: Mo
     .Some(MovementRecording { terrain: map.fork(), body: size, settings: rules, history: move history })
 }
 
+/// Keep the inputs before boundary and resume from the saved pose there.
+/// The total tick limit includes the retained prefix. The original recording
+/// keeps its entire future, even if the caller drops the new recorder.
+pub fn MovementRecording.branch(r: MovementRecording, boundary: u64, limit: u64) -> Option<MovementRecorder> {
+    if boundary > r.history.inputs().len || boundary > limit || limit > MAX_MOVEMENT_TICKS { return .None }
+    let run = reserve_movement_run(limit)
+    for keys in r.history.inputs()[..boundary] { run.inputs.push(keys) }
+    for pose in r.history.poses()[..boundary + 1] { run.poses.push(pose) }
+    for step in r.history.traces()[..boundary] { run.traces.push(step) }
+    let writer = movement_writer(r.terrain, r.body, r.settings, limit, move run)?
+    .Some(MovementRecorder { terrain: r.terrain.fork(), writer: move writer, limit })
+}
+
 /// Replay from rest on the original terrain. Keep both runs independent.
 pub fn MovementRecording.retry(r: MovementRecording, rules: Movement) -> Option<MovementRecording> {
     MovementRecording.record(r.terrain, r.history.poses()[0].at, r.body, rules, r.history.inputs())
 }
 
 /// Move one recorded jump press to a played tick without a press. Keep
-/// both direction bits at their own ticks, even if they cancel. Rebuild
-/// the whole run so queued jumps and contacts follow the edited inputs.
+/// both direction bits at their own ticks, even if they cancel. Replay
+/// from the first changed tick with the original contacts and queued input.
 pub fn MovementRecording.retime_jump(r: MovementRecording, press_tick: u64, new_tick: u64) -> Option<MovementRecording> {
     let inputs = r.history.inputs()
     if press_tick >= inputs.len || new_tick >= inputs.len { return .None }
     if !inputs[press_tick].jump || inputs[new_tick].jump { return .None }
 
-    let next = MovementRecorder.start(r.terrain, r.history.poses()[0].at, r.body, r.settings, inputs.len)?
-    for tick in 0..inputs.len {
+    let first = std.num.min(press_tick, new_tick)
+    let next = r.branch(first, inputs.len)?
+    for tick in first..inputs.len {
         let keys = inputs[tick]
         if tick == press_tick { keys.jump = false }
         if tick == new_tick { keys.jump = true }
