@@ -212,6 +212,21 @@ a third of a second. The cyan ghost tracks the original until it ends.
 Press X to swap flights. Use Left and Right to inspect single ticks.
 R restarts and clears both runs.
 
+**Find which controls matter.** Turn every idle tick in the losing flight
+into a press of both buttons. Then ask Firefly to clear any controls it
+can remove while keeping the collision with the same thorn on the same tick.
+
+```sh
+flight=$(mktemp -d)
+tr . B < glide.json > "${flight:?}/both.json"
+./firefly --reduce-loss "$flight/both.json" "$flight/reduced.json"
+./firefly --explain "$flight/reduced.json" 143
+```
+
+Both buttons cancel each other. The report goes from 144 active ticks to
+zero. The firefly still hits thorn 4 at tick 143. Try your own losing
+flight with a fresh output name. The path and score can change.
+
 **Try a movement rule.** The separate downloads `firefly.html` and
 `firefly-assist.json` work without a compiler. Open the HTML file, choose
 **Open** and select the JSON file. Both runs use the same buttons. The
@@ -362,6 +377,22 @@ back or forward. Z rewinds 60 ticks. R discards your attempt.
 ```sh
 ./windpost-player --route original.fwpr --at 49 --boxes
 ```
+
+**Isolate the miss.** In the separate `windpost.html` download, pause
+Trial at tick 51. Choose **Inputs → Isolate missed jump**. The search
+clears eight inputs through tick 55. Use **Swap inputs** to restore them.
+
+Try the same search on the packaged route in the terminal.
+
+```sh
+miss=$(mktemp -d)
+./post reduce-jump original.fwpr 51 > "${miss:?}/reduced.fwpr"
+./post jump "$miss/reduced.fwpr" 51
+```
+
+The courier still walks off at tick 46. Tick 50 is the first unsupported
+tick. The jump at tick 51 expires at tick 55. Later controls keep their
+tick numbers, but the rest of the delivery can change.
 
 **Extend the ledge.** On the seed 42 map, `repaired.fwtm` adds one grass
 tile at (9, 10). Recreate the repair and compare it with the supplied map.
