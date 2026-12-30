@@ -334,7 +334,10 @@ pages' embedded modules. It runs offline without opening a browser.
   after 60 ticks. Five ticks of grace let the same 583 inputs reach the
   mailbox. Reject bad routes without clearing the pending map redo.
 - Import old Windpost and Tidewatch packs, PNG sheets and WAV clips.
-  Compare edited packs byte for byte and reject truncated replacements.
+  Compare edited packs byte for byte. Accept 24,960 samples in Windpost
+  and 24,000 in Tidewatch. Reject one more sample, a truncated replacement
+  or a newer pack version, even with a valid checksum. Check that the
+  edited packs, both voyages, both routes and the pending redo survive.
 
 ### Test the downloads in Chrome
 
