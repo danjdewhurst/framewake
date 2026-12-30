@@ -1,4 +1,5 @@
 function setupInspector(editor, engine) {
+    const inspectAudio = setupAudioInspector(editor, engine)
     const {project, player} = editor
     const rules = [
         ["speed", "Run speed", "px/tick", "Horizontal distance per tick."],
@@ -78,6 +79,7 @@ function setupInspector(editor, engine) {
         }
     }
     function pose() {
+        inspectAudio()
         const {run, tick} = player, row = run.at(tick)
         for (const [i, id] of ["px", "py", "vx", "vy"].entries()) el(id).textContent = row[i]
         const status = el("pose")
@@ -156,4 +158,111 @@ function setupInspector(editor, engine) {
         if (tail) interval.append(" · " + tail + " extra in " + (samples.unmatched_a ? "Original" : "Trial"))
     }
     return {configure, pose, comparison}
+}
+
+// The transition driven by input t stores its cue on boundary t + 1.
+// A missing transition is different from a played tick with no new sound.
+function setupAudioInspector(editor, engine) {
+    const {project, player} = editor
+    const names = ["Jump", "Landing", "Splash", "Beacon"]
+    const bank = new Map()
+    let original, trial, first, events
+    function cue(run, tick) {
+        return tick < run.end ? run.at(tick + 1)[12] : undefined
+    }
+    function indexPair() {
+        if (original === project.original && trial === project.trial) return
+        original = project.original
+        trial = project.trial
+        events = new Map([[original, []], [trial, []]])
+        first = undefined
+        for (let t = 0; t < Math.max(original.end, trial.end); ++t) {
+            const a = cue(original, t), b = cue(trial, t)
+            if (a >= 0) events.get(original).push(t)
+            if (b >= 0) events.get(trial).push(t)
+            if (first === undefined && a !== undefined && b !== undefined && a !== b) first = t
+        }
+    }
+    function waveform(samples, peak, color) {
+        const canvas = make("canvas")
+        canvas.width = 540
+        canvas.height = 108
+        canvas.setAttribute("aria-hidden", "true")
+        const ctx = canvas.getContext("2d")
+        ctx.fillStyle = getComputedStyle(document.body).getPropertyValue(color)
+        const scale = peak ? 53 / peak : 0
+        let i = 0
+        for (let x = 0; x < canvas.width; x += 4) {
+            let low = 0, high = 0
+            while (i < (x + 4) * samples.length / canvas.width) {
+                const n = samples[i++]
+                low = Math.min(low, n)
+                high = Math.max(high, n)
+            }
+            ctx.fillRect(x, 54 - high * scale, 3, 1 + (high - low) * scale)
+        }
+        return canvas
+    }
+    function card(run, label, tick) {
+        const index = cue(run, tick)
+        const box = make("article"), header = make("div"), title = make("h3")
+        header.className = "bar"
+        title.append(make("span", label), index === undefined ? "No tick" : index < 0 ? "No new sound" : names[index])
+        header.append(title)
+        box.append(header)
+        if (!(index >= 0)) return box
+        const preview = make("button", "Listen")
+        preview.className = "small"
+        preview.setAttribute("aria-label", "Listen to " + label + " " + names[index])
+        preview.onclick = () => editor.preview(index)
+        header.append(preview)
+        if (!bank.has(index)) {
+            const samples = engine.sound(index)
+            let peak = 0
+            for (const n of samples) peak = Math.max(peak, Math.abs(n))
+            bank.set(index, {samples, peak, recipe: engine.recipe(index)})
+        }
+        const {samples, peak, recipe} = bank.get(index)
+        const info = ["Courier", recipe.material, recipe.force != null && "Force " + recipe.force + "/255",
+            index !== 3 && "Seed " + recipe.seed].filter(Boolean)
+        const status = editor.attempts.get(run)?.get(tick) ?? "Not yet replayed"
+        box.append(waveform(samples, peak, run === original ? "--accent" : "--mint"),
+            make("p", info.join(" · ")),
+            make("p", samples.length + " samples · " + (samples.length / 48).toFixed(1) + " ms"),
+            make("p", peak ? "Peak " + (20 * Math.log10(peak)).toFixed(1) + " dBFS" : "Silent clip"),
+            make("p", "Playback · " + status))
+        return box
+    }
+    return function inspectAudio() {
+        if (editor.tab !== "audio") return
+        const {tick, playing, run} = player
+        const pair = el("cuePair"), diff = el("firstCueDiff")
+        const prev = el("prevCue"), next = el("nextCue")
+        if (playing) {
+            if (!diff.hidden) {
+                pair.replaceChildren()
+                diff.hidden = true
+                prev.disabled = next.disabled = true
+                el("cueTick").textContent = "Playing"
+                el("cueHint").textContent = "Pause to inspect sounds."
+            }
+            return
+        }
+        indexPair()
+        el("cueTick").textContent = tick === run.end ? "End · " + tick : "Tick " + tick
+        const ticks = events.get(run)
+        const before = ticks.findLast(t => t < tick), after = ticks.find(t => t > tick)
+        prev.disabled = before === undefined
+        next.disabled = after === undefined
+        prev.onclick = () => editor.seek(before)
+        next.onclick = () => editor.seek(after)
+        pair.replaceChildren(card(original, "Original", tick), card(trial, "Trial", tick))
+        diff.hidden = false
+        diff.disabled = first === undefined
+        diff.textContent = first !== undefined ? "First sound difference · Tick " + first :
+            Math.min(original.end, trial.end) ? "Shared ticks match" : "No shared ticks"
+        diff.onclick = () => editor.seek(first)
+        const timing = tick < Math.max(original.end, trial.end) ? "Audio frame " + (tick * 800) + " at 48 kHz. " : ""
+        el("cueHint").textContent = timing + "Browse sounds on the selected run. Listen enables sound and plays one clip."
+    }
 }

@@ -391,3 +391,43 @@ reject --assets "$bank" frame "$trial" 52 "$keys"
 reject --assets "$bank" audio "$trial" "$keys"
 reject --assets "$original" frame "$trial" 52
 reject --assets "" audio "$trial"
+
+# Independent schema 1 emitter fixture. A two-sample pulse, then 126 silent
+# frames. Only selected emitters are read, never the six scene assets.
+{
+    printf 'RIFF\044\001\000\000WAVEfmt \020\000\000\000\001\000\001\000\200\273\000\000\000\167\001\000\002\000\020\000data\000\001\000\000'
+    printf '\000\020\000\360'
+    dd if=/dev/zero bs=252 count=1 2>/dev/null
+} >"$tmp/Emitter-1.wav"
+cat >"$tmp/Manifest.json" <<'JSON'
+{
+  "schema":1, "rate":48000, "start":0, "frames":1024,
+  "events":[{"id":"hard tap","file":"Emitter-1.wav","frames":128,"contact":320,
+             "offset":320,"sound":"Impact","skipped":0,"source_frames":128}],
+  "assets":[
+    {"file":"Emitter-1.wav","bytes":300,"blake3":"6978f7f5efae1f31aff185d22bcfdffbef1aa9683039d12cd4ba8230cd8aaa2d"},
+    {"file":"Stereo.wav","bytes":4140,"blake3":""},
+    {"file":"Surround.wav","bytes":18500,"blake3":""},
+    {"file":"AmbiX.wav","bytes":12356,"blake3":""},
+    {"file":"Contacts.mid","bytes":1,"blake3":""},
+    {"file":"Layout.json","bytes":1,"blake3":""},
+    {"file":"Bloodsynth.tscn","bytes":1,"blake3":""}
+  ]
+}
+JSON
+success import-bloodsynth "$bank" "$tmp" fall 'hard tap' tile 'hard tap' >"$tmp/imported"
+matches "$tmp/Emitter-1.wav" effect "$tmp/imported" fall
+matches "$tmp/Emitter-1.wav" effect "$tmp/imported" tile
+matches "$tmp/sheet" atlas "$tmp/imported"
+matches "$tmp/jump.wav" effect "$tmp/imported" jump
+success --assets "$tmp/imported" audio "$original" >"$tmp/impact"
+[ "$(wc -c <"$tmp/impact")" -eq $((44 + 4 * (60 * 800))) ]
+printf '\000\020\000\020\000\360\000\360' >"$tmp/pulse"
+dd if="$tmp/impact" bs=1 skip=$((44 + 4 * 59 * 800)) count=8 2>/dev/null | cmp - "$tmp/pulse"
+reject import-bloodsynth "$bank" "$tmp" fall 'hard tap' jump missing
+reject import-bloodsynth "$bank" "$tmp" fall 'hard tap' fall 'hard tap'
+reject import-bloodsynth "$bank" "$tmp" jump
+printf x | dd of="$tmp/Emitter-1.wav" bs=1 seek=48 conv=notrunc 2>/dev/null
+reject import-bloodsynth "$bank" "$tmp" fall 'hard tap'
+grep -q BLAKE3 "$tmp/err"
+matches "$bank" pack

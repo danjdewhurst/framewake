@@ -2,6 +2,7 @@ namespace scaffold
 
 priv const ASSETS_HELP: str = r#"Usage: framewake assets PROFILE COMMAND
   windpost pack [dusk]                   Write the default or dusk WPAP
+  windpost import-bloodsynth PACK FOLDER NAME EVENT_ID [NAME EVENT_ID ...]
   tidewatch pack                         Write the default TWAP
   PROFILE check PACK                     Validate and list effect samples
   PROFILE atlas PACK                     Write the atlas PNG
@@ -36,6 +37,7 @@ priv fn assets_2d(args: Vec<str>) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
         "check" | "atlas" => args.len() == 3
         "effect" | "set-atlas" => args.len() == 4
         "set-effect" => args.len() == 5
+        "import-bloodsynth" => profile == "windpost"
         _ => false
     }
     if !valid { return asset_usage(false) }

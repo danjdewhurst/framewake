@@ -249,7 +249,53 @@ def test_late_arrival(page, tmp):
     expect(page.locator("#pose")).to_have_text("Arrived")
 
 
+def test_audio(page):
+    page.locator("#audioTab").click()
+    page.locator("#firstCueDiff").click()
+    expect(page.locator("#tick")).to_have_value("29")
+    original, trial = page.locator("#cuePair article").all()
+    expect(original).to_contain_text("No new sound")
+    expect(trial).to_contain_text("Jump")
+    expect(trial).to_contain_text("6144 samples")
+    expect(page.locator("#cueHint")).to_contain_text("23200")
+    assert trial.locator("canvas").evaluate("""e => {
+        const r = e.getBoundingClientRect(), box = e.parentElement.getBoundingClientRect()
+        return r.top >= box.top && r.bottom <= box.bottom && r.left >= box.left && r.right <= box.right
+    }""")
+    expect(page.locator("#prevCue")).to_be_disabled()
+    page.locator("#nextCue").click()
+    expect(page.locator("#tick")).to_have_value("49")
+    expect(original).to_contain_text("No tick")
+    expect(trial).to_contain_text("Wood")
+    page.locator("#prevCue").click()
+    page.locator("#original").click()
+    page.locator("#nextCue").click()
+    expect(page.locator("#tick")).to_have_value("38")
+    expect(original).to_contain_text("Splash")
+    page.locator("#end").click()
+    expect(original).to_contain_text("No tick")
+    expect(page.locator("#nextCue")).to_be_disabled()
+    page.locator("#trial").click()
+    page.locator("#inspectTab").click()
+    number(page, "#rule-grace", 0)
+    page.locator("#audioTab").click()
+    expect(page.locator("#firstCueDiff")).to_be_disabled()
+    page.locator("#undo").click()
+    expect(page.locator("#firstCueDiff")).to_be_enabled()
+    page.locator("#take").click()
+    expect(page.locator("#audioTab")).to_be_disabled()
+    page.locator("#discard").click()
+    expect(page.locator("#audioPanel")).to_be_visible()
+
+
 def test_touch(page, width, height):
+    page.locator("#audioTab").tap()
+    page.locator("#firstCueDiff").tap()
+    expect(page.locator("#tick")).to_have_value("29")
+    assert page.locator(".tabs, #audioPanel").evaluate_all("""nodes =>
+        nodes.every(e => e.scrollWidth <= e.clientWidth && [...e.querySelectorAll('button')].every(
+            b => b.scrollWidth <= b.clientWidth))"""), (width, height)
+    page.locator("#inspectTab").tap()
     if width <= 500:
         page.locator("#projectMenu").tap()
         page.locator("#mobileHelp").tap()
@@ -529,6 +575,8 @@ def main():
             return page
 
         page = open_studio(1440, 900)
+        test_audio(page)
+        page.reload()
         test_comparison(page, Path(tmp))
         page.reload()
         test_explanation(page)

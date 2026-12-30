@@ -24,6 +24,8 @@ test "short browser buffers and invalid data leave prior output alone" {
     let pixels = Vec.filled<u32>(480*270, 19)
     let .Some(doc) = crossing.Document.demo() else { assert false; return }
     let .Some(bytes) = doc.encode() else { assert false; return }
+    assert sound_recipe(1, mut small) == -1 && small[0] == 17
+    assert sound_recipe(4, mut small) == -1 && small[0] == 17
     assert demo(mut small) == -1 && small[0] == 17
     assert normalize(bytes, mut small) == -1 && small[0] == 17
     assert archive(bytes, mut small) == -1 && small[0] == 17

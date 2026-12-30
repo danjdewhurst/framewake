@@ -33,7 +33,14 @@ function read(id) {
 }
 
 function clips(id) {
-    for (const index of [-1, 8]) assert.equal(api.rush_clip(id, index, ptr, samples), 0)
+    const gains = new Float32Array(api.memory.buffer, ptr, 2)
+    gains.fill(-1)
+    for (const index of [-1, 8]) {
+        assert.equal(api.rush_clip(id, index, ptr, samples), 0)
+        assert.equal(api.rush_route(id, index, ptr, 2), 0)
+    }
+    assert.equal(api.rush_route(id, 7, ptr, 1), 0)
+    assert.deepEqual([...gains],[-1,-1])
     const starts = new Set()
     for (const [index, ticks] of [7, 14, 17, 4, 18, 12, 10, 16].entries()) {
         const size = ticks * 1600
@@ -45,7 +52,7 @@ function clips(id) {
         const peak = [0, 0]
         for (let i = 0; i < size; i++) peak[i % 2] = Math.max(peak[i % 2], Math.abs(pcm[i]))
         assert.ok(Math.min(...peak) > 0)
-        assert.equal(Math.sign(peak[1] - peak[0]), [3, 7].includes(index) ? 1 : index === 4 ? -1 : 0)
+        assert.equal(peak[1], peak[0])
         starts.add(pcm.slice(0, 1600).join())
     }
     assert.equal(starts.size, 8)

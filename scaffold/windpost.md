@@ -154,6 +154,20 @@ or RGBA8 PNG without tRNS. Effects named `jump`, `stamp`, `fall`,
 `fmt ` chunk and one data chunk of 1 to 24,960 samples. Limit each PNG
 or WAV to 1 MiB.
 
+For a Bloodsynth game export in `Game`, find the event IDs in
+`Game/Manifest.json`. For example, map `leap` and `paper tap` to two
+effects in a new pack.
+
+```sh
+target/post import-bloodsynth "$route/dusk.wpap" Game jump leap stamp "paper tap" > "${route:?}/game.wpap"
+target/post check-assets "$route/game.wpap"
+```
+
+Use schema 1 mono emitters within the same WAV limits. The command checks
+each selected file against its manifest digest. It writes the pack only
+if all mappings succeed. Sounds start at the game tick, independent of
+the original scene timing and motion. Use the previous pack to undo.
+
 ## Change the game
 
 - Edit the islands in `windpost/game/islands.blood`.

@@ -5,27 +5,46 @@ namespace crossing
 @derive(Copy)
 pub enum Effect { Jump, Land, Splash, Beacon }
 
+/// The inspector and clip bank share the same synthesis settings.
+@derive(Copy, std.Json)
+pub struct Recipe {
+    pub seed: u64 = 4769
+    pub force: Option<u8> = .None
+    pub material: Option<sound.Material> = .None
+}
+
+pub fn Effect.recipe(effect: Effect) -> Recipe {
+    match effect {
+        .Jump => Recipe { force: .Some(210) }
+        .Land => Recipe { force: .Some(210), material: .Some(.Wood) }
+        .Splash => Recipe {}
+        .Beacon => Recipe {}
+    }
+}
+
 pub fn Effect.samples(effect: Effect) -> Vec<i16> {
-    let length = match effect { .Jump => 6144u64, .Land => 4096, .Splash => 17408, .Beacon => 12288 }
+    let recipe = effect.recipe()
+    if recipe.force is .Some(force) {
+        if recipe.material is .Some(surface) { return sound.impact(surface, force, recipe.seed) }
+        return sound.jump(force, recipe.seed)
+    }
+    let splash = effect is .Splash
+    let length = if splash { 17408u64 } else { 12288u64 }
     let clip: Vec<i16> = Vec.with_capacity(length)
     let phase = 0.0f64
     let noise = 0.0f64
-    let seed = 4769u64
+    let seed = recipe.seed
     for i in 0..length {
         let t = i.to_f64() / length.to_f64()
         let gain = std.num.min(1.0, i.to_f64()/96.0) * (1.0-t) * (1.0-t)
-        seed = seed * 48271 % 2147483647
-        noise = noise * 0.84 + ((seed % 4096).to_f64()/2048.0-1.0)*0.16
-        let hz = match effect {
-            .Jump => 290.0+580.0*t, .Land => 145.0-96.0*t,
-            .Splash => 110.0-20.0*t, .Beacon => 810.0+280.0*t
-        }
+        let hz = if splash { 110.0-20.0*t } else { 810.0+280.0*t }
         phase += hz * 6.283185307179586 / 48000.0
-        let wave = match effect {
-            .Jump => phase.sin() * 0.65 + noise*0.45,
-            .Land => phase.sin() * 0.67 + noise*1.2,
-            .Splash => (noise*2.1 + phase.sin()*0.08) * (1.0-t),
-            .Beacon => phase.sin() * 0.5 + (phase*2.72).sin() * 0.23
+        let wave = if splash {
+            seed = seed * 48271 % 2147483647
+            noise = noise * 0.84 + ((seed % 4096).to_f64()/2048.0-1.0)*0.16
+            (noise*2.1 + phase.sin()*0.08) * (1.0-t)
+        } else {
+            phase.sin() * 0.5 + (phase*2.72).sin() * 0.23
         }
         clip.push((wave * gain * 10000.0).to_i16())
     }

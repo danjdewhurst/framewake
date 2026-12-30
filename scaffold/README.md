@@ -172,6 +172,10 @@ pack. The original remains available for comparison. Windpost uses `jump`,
 Use a 240 × 24 sheet for Windpost and a 96 × 96 sheet for Tidewatch.
 Give each command a regular file. PNG and WAV inputs are limited to 1 MiB.
 
+Use `framewake assets windpost import-bloodsynth PACK FOLDER NAME EVENT_ID [NAME EVENT_ID ...]`
+to map short emitters from a [Bloodsynth game export](../windpost/README.md#import-bloodsynth-sound-effects)
+into a new pack. The standalone CLI uses the same importer as `post`.
+
 For the experimental [static Blender profile](../experiments/assets3d/README.md),
 try the checked-in lighthouse.
 

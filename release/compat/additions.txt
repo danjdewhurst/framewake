@@ -151,3 +151,15 @@ pub fn Replay.can_record<I: Copy, S>(r: Replay<I, S>, tick: u64) -> bool
 pub fn jump_attempt(played: [Buttons], tick: u64, control: u64 -> Controller from { control }) -> Option<JumpAttempt>
 [fn] framewake.reduce_inputs
 pub fn reduce_inputs<I: Copy + Eq>(source: [I], neutral: I, budget: u64, reproduces: [I] -> Option<bool>) -> InputReduction<I> fails { ReductionError }
+[impl] sound.Json_for_Material
+impl std.Json for sound.Material
+[enum] sound.Material
+pub enum Material
+namespace sound;
+/// Surface struck by an impact. Each has a body tone and a higher resonance.
+@derive(Copy, std.Json)
+pub enum Material { Wood, Stone, Metal, Glass }
+[fn] sound.impact
+pub fn impact(material: Material, force: u8, seed: u64) -> Vec<i16>
+[fn] sound.jump
+pub fn jump(force: u8, seed: u64) -> Vec<i16>

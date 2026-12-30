@@ -1,0 +1,85 @@
+namespace post
+
+// Read just the schema 1 fields needed to extract one-shots. Position,
+// contact time and master-bus settings belong to the source scene.
+@derive(std.Json)
+priv struct Emitter { id: str, file: str, frames: u64 }
+
+@derive(std.Json)
+priv struct ExportFile { file: str, bytes: u64, blake3: str }
+
+@derive(std.Json)
+priv struct GameExport {
+    schema: u64
+    rate: u64
+    events: Vec<Emitter>
+    assets: Vec<ExportFile>
+}
+
+priv fn export_file(folder: str, name: str, limit: u64) -> std.bytes.Bytes
+    needs { std.sys.Fs } fails { Problem }
+{
+    let path = std.path.join(folder, name)
+    std.sys.Fs.read_regular_bounded_nofollow(path, limit) ??
+        fail Problem { message: "cannot read $path (expected a regular file up to $limit bytes)" }
+}
+
+priv fn game_export(folder: str) -> GameExport needs { std.sys.Fs } fails { Problem } {
+    let raw = export_file(folder, "Manifest.json", 4194304)?
+    let manifest = std.json.decode_bytes<GameExport>(raw) ??
+        fail Problem { message: "invalid Bloodsynth Manifest.json" }
+    let count = manifest.events.len()
+    if manifest.schema != 1 || manifest.rate != 48000 || count == 0 ||
+       count > 512 || manifest.assets.len() != count + 6 {
+        fail Problem { message: "expected a Bloodsynth game export (schema 1, 48 kHz)" }
+    }
+    let ids = Set.new<str>()
+    for i in 0..count {
+        let event = manifest.events[i]
+        if event.id.is_empty() || event.id.len() > 200 || !ids.insert(event.id.clone()) ||
+           event.file != "Emitter-${i+1}.wav" || manifest.assets[i].file != event.file {
+            fail Problem { message: "invalid or duplicate Bloodsynth emitter at position ${i+1}" }
+        }
+    }
+    move manifest
+}
+
+priv fn emitter_index(manifest: GameExport, id: str) -> u64 fails { Problem } {
+    for i in 0..manifest.events.len() {
+        if manifest.events[i].id == id { return i }
+    }
+    fail Problem { message: "no Bloodsynth event with ID $id" }
+}
+
+// Work on a private pack. Nothing reaches stdout until every mapping passes.
+priv fn import_bloodsynth(args: [str]) -> Vec<u8> needs { std.sys.Fs } fails { Problem } {
+    if args.len < 5 || args.len % 2 == 0 || args.len > 3 + 2 * postscene.EFFECT_COUNT || args[2].is_empty() {
+        fail Problem { message: "expected import-bloodsynth PACK FOLDER NAME EVENT_ID [NAME EVENT_ID ...]" }
+    }
+    let bank = load_assets(args[1])?
+    let manifest = game_export(args[2])?
+    let used = Vec.filled<bool>(postscene.EFFECT_COUNT, false)
+    for pair in 0..((args.len - 3) / 2) {
+        let name = args[3 + 2 * pair]
+        let .Some(slot) = postscene.effect_index(name)
+            else { fail Problem { message: "unknown effect $name" } }
+        if used[slot.to_u64()] { fail Problem { message: "repeated effect $name" } }
+        used[slot.to_u64()] = true
+        let i = emitter_index(manifest, args[4 + 2 * pair])?
+        let frames = manifest.events[i].frames
+        let asset = manifest.assets[i]
+        if frames == 0 || frames > postscene.MAX_EFFECT_SAMPLES {
+            fail Problem { message: "${asset.file} must contain 1 to ${postscene.MAX_EFFECT_SAMPLES} frames" }
+        }
+        let expected = 44 + 2 * frames
+        let wav = export_file(args[2], asset.file, expected)?
+        if asset.bytes != expected || wav.len() != expected ||
+           std.enc.hex_32(std.hash.blake3(wav.view_of())) != asset.blake3 {
+            fail Problem { message: "${asset.file} size or BLAKE3 digest differs from Manifest.json" }
+        }
+        if !bank.replace_wav(slot, wav) || bank.clips()[slot.to_u64()].len() != frames {
+            fail Problem { message: "${asset.file} must be mono 48 kHz PCM16 with $frames frames" }
+        }
+    }
+    bank.encode()
+}

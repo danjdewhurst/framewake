@@ -212,6 +212,19 @@ def firefly(browser):
 
 def studio(browser):
     page = load(browser, "framewake")
+    page.locator("#soundToggle").click()
+    page.locator("#audioTab").click()
+    page.locator("#firstCueDiff").click()
+    assert page.evaluate("sources.length === 0")
+    page.locator("#cuePair button").click()
+    assert page.evaluate("sources.length === 1 && sources[0].buffer.id === 0")
+    assert page.locator("#tick").input_value() == "29"
+    page.locator("#nextCue").click()
+    assert page.evaluate("sources.length === 1 && sources[0].stopped")
+    page.locator("#cuePair button").click()
+    assert page.evaluate("sources.length === 2 && sources[1].buffer.id === 1")
+    page.locator("#inspectTab").click()
+    assert page.evaluate("sources[1].stopped")
     # A short jump lands on tick 3. A buffered press jumps again on tick 4.
     page.locator("#rule-jump_speed").fill("1")
     page.keyboard.press("Enter")
@@ -261,6 +274,12 @@ def studio(browser):
     page.evaluate("sources.length = 0; advance(0.017); advance(0.050, 0.180)")
     assert page.evaluate("sources.map(s => s.buffer.id)") == [0, 0]
     assert isclose(page.evaluate("sources[1].offset"), 0.110, abs_tol=1e-8)
+    page.locator("#audioTab").click()
+    page.locator("#prevCue").click()
+    assert "Scheduled late" in page.locator("#cuePair").inner_text()
+    page.locator("#prevCue").click()
+    assert "Skipped late" in page.locator("#cuePair").inner_text()
+    page.locator("#inspectTab").click()
     page.locator("#start").click()
     page.locator("#play").click()
     page.evaluate("sources.length = 0; advance(0.017); device.suspend(); advance(0.034, 0)")

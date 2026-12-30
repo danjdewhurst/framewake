@@ -209,6 +209,8 @@ for (const [i, samples] of [6144, 4096, 17408, 12288].entries()) {
     assert.ok(sound.some(x => x > 0) && sound.some(x => x < 0))
 }
 assert.throws(() => engine.sound(4))
+assert.deepEqual(engine.recipe(1), {seed: 4769, force: 210, material: "Wood"})
+assert.throws(() => engine.recipe(4))
 for (const rate of [30, 60, 144]) {
     engine.resetClock()
     let last = 0, total = 0

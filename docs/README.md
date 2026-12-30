@@ -53,6 +53,9 @@ Use the same Blood simulation in a browser, an SDL window or a test without a di
 ### Capture a frame and sound effects
 
 [Export an image and audio](crossing-tour.md#capture-a-frame-and-sound-effects) without a display or speakers.
+[Inspect the first sound difference in Studio](../studio/EDITOR.md#inspect-a-sound),
+[generate jumps and impacts](foley.md) or
+[import Bloodsynth effects into Windpost](../windpost/README.md#import-bloodsynth-sound-effects).
 
 ## Rewind a flight
 

@@ -151,3 +151,32 @@ test("retuning leaves the selected pose, recording and partial tick intact", asy
     assert.equal(game.watch(-1).tick, 7)
     assert.equal(input.pump(134), 1)
 })
+
+test("routing uses the selected run and pose, even for a trial without its own clips", async () => {
+    const {game, input} = await session()
+    const start = game.route(7)
+    assert.deepEqual(start,[181/256,181/256])
+    input.send(0,{buttons:forward})
+    for (let i=1;i<=5;i++) input.pump(i*100)
+    const near = game.route(7)
+    assert.ok(near[0] > start[0])
+    const trial = game.retune(0,0,0,400)
+    try {
+        assert.equal(trial.scrub(30).tick,30)
+        const slow = trial.route(7)
+        assert.ok(slow[0] > start[0] && slow[0] < near[0])
+        assert.deepEqual(trial.route(3),slow)
+        assert.deepEqual(trial.route(4),slow)
+        assert.deepEqual(trial.route(5),[1,1])
+        assert.deepEqual(game.route(7),near)
+        assert.equal(trial.watch(30).tick,30)
+        assert.deepEqual(trial.route(7),near)
+        assert.equal(trial.watch(0).tick,0)
+        assert.deepEqual(trial.route(7),start)
+    } finally {
+        trial.dispose()
+    }
+    assert.throws(()=>trial.route(7), /unavailable/)
+    game.reset()
+    assert.deepEqual(game.route(7),start)
+})

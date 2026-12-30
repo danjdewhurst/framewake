@@ -24,6 +24,7 @@ windpost/game/take_tests.blood windpost/game/take_tests.blood
 windpost/game/tape.blood windpost/game/tape.blood
 windpost/game/workshop.blood windpost/game/workshop.blood
 windpost/game/workshop_tests.blood windpost/game/workshop_tests.blood
+windpost/headless/bloodsynth.blood windpost/headless/bloodsynth.blood
 windpost/headless/main.blood windpost/headless/main.blood
 windpost/headless/main_tests.blood windpost/headless/main_tests.blood
 windpost/headless/package.blood windpost/headless/package.blood
