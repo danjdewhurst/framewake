@@ -13,6 +13,19 @@ Open the HTML in Chrome. Choose **Open run** and select the
 50 HP and 100 points. Choose **Watch original** to see the first
 attempt end with zero HP, then **Back** to return to the retry.
 
+### Compare two runs in a local build
+
+Open the same recording in the page you [build from source](#build-from-source).
+Choose **Compare runs**. The first button and weapon changes occur at
+tick 229. The first state and score changes follow at boundary 230.
+Select the health change to see the original with 25 HP at boundary 313.
+Choose **View take 02** to see 50 HP at the same boundary.
+
+Use the slider to inspect the shared part of both runs. Anything after
+the shorter run is unknown. **Back** returns to the list of changes.
+Press Escape again to return to your run. Neither recording changes.
+For your own game, pause after you have taken control of a rewind.
+
 ### Build from source
 
 Build on Linux with Bash, Blood 0.0.25, Clang, `wasm-ld` and an
@@ -97,7 +110,9 @@ same inputs across different frame schedules and seek through the
 original after taking control. The browser checks use a controlled
 clock, simulated touch input, actual downloads, a reload, invalid files,
 a WebGL context loss and a 48 kHz offline audio mix. They do not
-measure physical output latency or frame rate.
+measure physical output latency or frame rate. On a test host without a
+WebGL 2 device, append `--swiftshader` to each Python command above to
+request software rendering in Chrome.
 
 The arena tests run outside the 2D workspace. This first version has
 one active drone and a flat floor. It has no score history across runs.

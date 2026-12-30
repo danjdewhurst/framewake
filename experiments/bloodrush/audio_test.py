@@ -130,7 +130,8 @@ if not __debug__:
     raise SystemExit("Assertions must be enabled")
 url = Path(sys.argv[1]).as_uri()
 with sync_playwright() as playwright:
-    browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
+    options = ["--use-angle=swiftshader"] if "--swiftshader" in sys.argv[2:] else []
+    browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True, args=options)
     page = browser.new_page(offline=True, has_touch=True, reduced_motion="no-preference",
                             viewport={"width": 390, "height": 844})
     page.set_default_timeout(10000)

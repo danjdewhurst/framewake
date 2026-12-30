@@ -68,6 +68,7 @@
         </label>
     </div>
     <div class="actions">
+        <button id="compare" hidden>Compare runs <b aria-hidden="true">↗</b></button>
         <button class="hot" id="resume">Resume</button>
         <button class="hot" id="rewind">« Rewind</button>
         <button id="watch">Watch original</button>
@@ -75,6 +76,14 @@
         <button id="help">Controls</button>
         <button id="restart">New run</button>
     </div>
+</section>
+<section id="changes" class="dialog" aria-labelledby="diffHeading" hidden>
+    <div class="label"><i></i> Original &nbsp; / &nbsp; Take 02</div>
+    <h2 id="diffHeading" tabindex="-1">Compare runs</h2>
+    <p id="scope"></p>
+    <div id="events"></div>
+    <p id="tail" hidden></p>
+    <button id="dismiss">Back</button>
 </section>
 <section id="files" class="dialog" aria-labelledby="fileHeading" hidden>
     <div class="label"><i></i> Foundry 07 &nbsp; / &nbsp; .fwru</div>
@@ -95,7 +104,7 @@
 <section id="replay" hidden aria-label="Replay">
     <div id="stamp"><b id="which"></b><output id="boundary" for="seek"></output></div>
     <input type="range" id="seek" aria-label="Replay tick" min="0" step="1">
-    <div class="actions"><button class="hot" id="take">Take control</button><button id="review">Play</button><button id="back">Back</button></div>
+    <div class="actions"><button class="hot" id="take">Take control</button><button id="switchLane" class="hot" hidden></button><button id="review">Play</button><button id="back">Back</button></div>
 </section>
 <section id="helpPage" class="dialog" aria-label="Controls" hidden>
     <h2>Controls</h2>

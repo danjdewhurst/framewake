@@ -68,6 +68,15 @@ export async function loadArena(encoded) {
         read()
         return true
     }
+    function compare() {
+        // The report fits in the pose buffer. Keep the live pose in info.
+        if (!a.rush_compare(id,ptr,14)) return null
+        bind()
+        const [through,originalExtra,retryExtra,input,first,last,count,
+            hp,originalHp,retryHp,score,originalScore,retryScore,mask] = snapshot
+        return {through,originalExtra,retryExtra,input,first,last,count,
+            hp,originalHp,retryHp,score,originalScore,retryScore,mask}
+    }
     // The frame buffer is scratch space. Copy both maps before the first draw.
     function steel() {
         const bytes = a.rush_steel_bytes()
@@ -88,5 +97,5 @@ export async function loadArena(encoded) {
     function scrub(t) { return Number.isInteger(t) && t>=-1 && t<=info.end && a.rush_scrub(id,t) ? read() : null }
     function branch(t) { return Number.isInteger(t) && t>=0 && t<=info.end && a.rush_branch(id,t) ? read() : null }
     reset()
-    return {info, read, reset, draw, clip, steel, step, elapsed, audioTick, watch, scrub, branch, maxBytes, save, load}
+    return {info, read, reset, draw, clip, steel, step, elapsed, audioTick, watch, scrub, branch, compare, maxBytes, save, load}
 }

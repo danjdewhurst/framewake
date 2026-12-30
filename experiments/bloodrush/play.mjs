@@ -12,7 +12,7 @@ function timecode(t) {
 }
 function showFailure(error) {
     document.body.dataset.mode = "error"
-    for (const name of ["bar","title","corner","panel","files","hud","helpPage","replay"]) el(name).hidden = true
+    for (const name of ["bar","title","corner","panel","files","changes","hud","helpPage","replay"]) el(name).hidden = true
     el("status").hidden = false
     el("status").textContent = "The arena needs WebAssembly and WebGL 2. "+error.message
 }
@@ -47,6 +47,7 @@ export async function startRush(assets) {
     const input = makeInputs(game,audio.play)
     let renderer = createRushRenderer(canvas,assets,game)
     let mode, previous, beforeHelp, startTick, until, playing, started, lost = false
+    let inspecting = null
     let enabled = true, touch = matchMedia("(pointer: coarse)").matches
     const down = new Set()
     const fingers = new Map()
@@ -92,6 +93,7 @@ export async function startRush(assets) {
         el("hud").hidden = mode !== "play" && !replay
         el("panel").hidden = !["pause","end","confirm"].includes(mode)
         el("helpPage").hidden = mode !== "help"
+        el("changes").hidden = mode !== "changes"
         el("files").hidden = mode !== "files"
         el("replay").hidden = !replay
         el("touch").hidden = mode !== "play" || !touch
@@ -128,7 +130,7 @@ export async function startRush(assets) {
         el("flash").style.opacity = s.hurt/20
         if (mode === "scrub" || mode === "watch") {
             el("seek").value = s.tick
-            el("boundary").textContent = "Tick "+s.tick+" / "+until+" · "+s.hp+" HP"
+            el("boundary").textContent = (inspecting ? "Boundary "+s.tick : "Tick "+s.tick+" / "+until)+" · "+s.hp+" HP"
             el("take").disabled = !!s.finished
         }
     }
@@ -172,6 +174,7 @@ export async function startRush(assets) {
         el("resume").hidden = ended
         el("resume").textContent = confirm ? "Cancel" : "Resume"
         el("rewind").hidden = confirm || !s.end
+        el("compare").hidden = confirm || !s.branched
         el("watch").hidden = confirm || !s.original
         el("help").hidden = el("recordings").hidden = confirm
         el("restart").textContent = confirm ? "Clear and start" : "New run"
@@ -299,10 +302,80 @@ export async function startRush(assets) {
     function cancel() {
         if (mode === "help") closeHelp()
         else if (mode === "files") closeFiles()
+        else if (mode === "changes") closeChanges()
         else if (mode === "confirm") panel(previous)
         else if (mode === "pause") play()
         else if (mode === "watch" || mode === "scrub") back()
         else pause()
+    }
+    // Run the comparison only when requested. The unchanged report can be
+    // revisited until we leave the two read-only histories.
+    function compareRuns() {
+        if (lost || !s.branched) return
+        previous = mode
+        const c = game.compare()
+        const events = el("events")
+        events.replaceChildren()
+        el("tail").hidden = true
+        if (!c) {
+            el("scope").textContent = "Could not compare these runs. Both recordings are unchanged."
+        } else {
+            el("scope").textContent = c.through === 0 ? "Only the starting state is shared. There are no ticks to compare." :
+                "Compared boundaries 0–"+c.through+". "+(c.count ?
+                c.count+(c.count === 1 ? " state differs." : " states differ.") :
+                c.input >= 0 ? "Different controls produced identical states." : "Inputs and states match.")
+            const extra = c.originalExtra || c.retryExtra
+            if (extra) {
+                const lane = c.originalExtra ? "Original" : "Take 02"
+                el("tail").hidden = false
+                el("tail").textContent = "Unknown after "+c.through+". "+lane+" has "+extra+(extra === 1 ? " extra tick." : " extra ticks.")
+            }
+            function event(id, name, value, t) {
+                const button = document.createElement("button")
+                button.id = id
+                const mark = document.createElement("b")
+                mark.textContent = (id === "inputChange" ? "Tick " : "Boundary ")+t
+                const detail = document.createElement("span")
+                detail.textContent = value
+                button.append(name,mark,detail)
+                button.onclick = () => {
+                    if (lost) return
+                    inspecting = button
+                    until = c.through
+                    inspect("watch", t)
+                }
+                events.append(button)
+            }
+            if (c.input >= 0) {
+                const controls = ["Buttons","Turn","Pitch","Weapon","Speed","Damage"]
+                event("inputChange","First input change",controls.filter((_,i)=>c.mask & (1<<i)).join(" · "),c.input)
+            }
+            if (c.count) event("worldChange","First state change",
+                c.last === c.first ? "Only this state differs" : "Last difference at "+c.last,c.first)
+            if (c.score >= 0) event("scoreChange","First score change",c.originalScore+" → "+c.retryScore+" pts",c.score)
+            if (c.hp >= 0) event("healthChange","First health change",c.originalHp+" → "+c.retryHp+" HP",c.hp)
+        }
+        change("changes")
+        el("changes").scrollTop = 0
+        el("diffHeading").focus({preventScroll:true})
+    }
+    function closeChanges() {
+        panel(previous)
+        el("compare").focus()
+    }
+    function inspect(next,tick) {
+        if (lost) return
+        change(next)
+        select(tick)
+        stopPreview()
+        el("which").textContent = next === "watch" ? "Original" : "Take 02"
+        el("switchLane").textContent = next === "watch" ? "View take 02" : "View original"
+        el("seek").setAttribute("aria-label","Shared boundary")
+        el("switchLane").hidden = false
+        el("take").hidden = true
+        el("seek").max = until
+        render()
+        el("switchLane").focus()
     }
     function select(tick) {
         if (!(mode === "watch" ? game.watch(tick) : game.scrub(tick))) throw Error("Recording unavailable")
@@ -329,6 +402,8 @@ export async function startRush(assets) {
         until = original ? s.original : s.end
         el("which").textContent = original ? "Original" : "« Rewind"
         el("seek").max = until
+        el("seek").setAttribute("aria-label","Replay tick")
+        el("switchLane").hidden = true
         el("take").hidden = original
         select(original ? 0 : until)
         if (original) runPreview(1)
@@ -356,11 +431,16 @@ export async function startRush(assets) {
     function back() {
         stopPreview()
         game.watch(-1)
-        panel(previous)
+        if (inspecting) {
+            change("changes")
+            render()
+            inspecting.focus()
+            inspecting = null
+        } else panel(previous)
     }
     function take() {
         const tick = s.tick
-        if (s.finished || lost) return
+        if (s.finished || lost || inspecting) return
         stopPreview()
         game.watch(-1)
         if (!game.branch(tick)) { select(tick); render(); return }
@@ -386,6 +466,9 @@ export async function startRush(assets) {
         catch (error) { audio.stop(); showFailure(error); return }
         requestAnimationFrame(loop)
     }
+    el("compare").onclick = compareRuns
+    el("dismiss").onclick = closeChanges
+    el("switchLane").onclick = () => inspect(mode === "watch" ? "scrub" : "watch",s.tick)
     el("recordings").onclick = files
     el("saveRun").onclick = saveRun
     el("openRun").onclick = el("chooseRun").onclick = openRun
@@ -522,7 +605,8 @@ export async function startRush(assets) {
     for (const type of ["pointerup","pointercancel","lostpointercapture"]) window.addEventListener(type,release)
     window.addEventListener("resize",render)
     function disableTransport(disabled) {
-        for (const id of ["start","resume","restart","rewind","watch","seek","review","openRun","recordings","saveRun","chooseRun","replaceRun"]) {
+        for (const button of el("events").children) button.disabled = disabled
+        for (const id of ["compare","switchLane","start","resume","restart","rewind","watch","seek","review","openRun","recordings","saveRun","chooseRun","replaceRun"]) {
             el(id).disabled = disabled
         }
     }
