@@ -51,6 +51,8 @@ try {
         seek.value=tick
         run.textContent=running?"Pause":replay?"Replay":result||(!branch&&(trial||sample))?"Rewind":tick?"Resume":"Play"
         run.disabled=lost
+        $("fork").disabled=lost
+        $("trace").classList.toggle("playing",running)
         $("fork").hidden=running||!!trial||!replay||!!result
         $("change").hidden=!trial||branch
         const first=trial&&!branch?api.relay_first_position(trial):-1
@@ -63,7 +65,8 @@ try {
         map()
         if(!lost) draw(state)
     }
-    function stop() {
+    function stop(account=true) {
+        if(account && running) pump()
         running=false
         pressed.clear()
         api.relay_pump(id(),0n,-1)
@@ -75,7 +78,7 @@ try {
         for(const bit of pressed.values()) mask|=bit
         const result=api.relay_pump(id(),BigInt(now-previous),mask)
         previous=now
-        if(result!==0) { stop(); read() }
+        if(result!==0) { stop(false); read() }
         if(result<0) throw Error("Stopped at the last valid tick.")
     }
     function toggle() {
@@ -108,6 +111,7 @@ try {
     $("demo").onclick=()=>replace(1)
     $("miss").onclick=()=>replace(2)
     $("fork").onclick=()=>{
+        if(lost||running||trial) return
         stop()
         trial=api.relay_fork(id())
         if(!trial) throw Error("Cannot take control here.")
@@ -177,7 +181,7 @@ try {
     window.addEventListener("resize",read)
     function frame() {
         try { if(running) { pump(); read() } }
-        catch(e) { stop(); error(e); return }
+        catch(e) { stop(false); error(e); return }
         requestAnimationFrame(frame)
     }
     read()

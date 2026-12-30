@@ -93,21 +93,27 @@ def play(page):
     page.wait_for_function("Number(seek.max)>325")
     page.click("#discard")
     assert page.inner_text("#tick") == "Tick 325 / 369"
-    page.click("#discard")
-    assert page.inner_text("#tick") == saved
     page.evaluate("""()=>{
         window.testContext=view.getContext('webgl2').getExtension('WEBGL_lose_context')
         testContext.loseContext()
     }""")
     page.wait_for_function("run.disabled")
+    assert page.is_disabled("#fork")
+    page.evaluate("for(let i=0;i<3;i++) document.getElementById('fork').click()")
     page.evaluate("testContext.restoreContext()")
     page.wait_for_function("!run.disabled")
+    assert page.inner_text("#tick") == "Tick 325 / 369"
+    assert page.is_visible("#fork") and page.is_enabled("#fork")
+    page.click("#discard")
     assert page.inner_text("#tick") == saved
     page.click("#reset")
     for width, height in [(1280, 720), (390, 760), (720, 360)]:
         page.set_viewport_size({"width": width, "height": height})
         page.wait_for_function("view.width===view.clientWidth")
         assert page.evaluate("document.documentElement.scrollWidth<=innerWidth && view.clientHeight>90")
+        page.click("#miss")
+        assert page.is_visible("#trace") and "Left 334 · Press 339" in page.inner_text("#trace")
+        page.click("#discard")
         if width == 390:
             page.click("#run")
             button = page.locator('[data-mask="16"]')
@@ -124,5 +130,23 @@ with sync_playwright() as pw:
     tab.goto((root / "relay.html").as_uri())
     parity(tab)
     play(tab)
+    # No animation callbacks between Play and Pause. A split interval
+    # and an uninterrupted one must account for the same six ticks.
+    for split in (False, True):
+        assert tab.evaluate("""split=>{
+            let now=0
+            performance.now=()=>now
+            reset.click()
+            run.click()
+            if(split) {
+                now=50
+                run.click()
+                now=450
+                run.click()
+            }
+            now=split?500:100
+            run.click()
+            return tick.textContent
+        }""", split) == "Tick 6 / 6"
     assert not errors, errors
     browser.close()

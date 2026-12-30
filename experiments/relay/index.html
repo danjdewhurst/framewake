@@ -32,8 +32,9 @@ output{font:14px monospace;color:#e6edf4}
 select{padding:8px}
 nav,section{flex-wrap:wrap}section{margin-left:auto}
 [hidden]{display:none!important}
-@media(pointer:coarse),(max-width:840px){#touch{display:flex}header span{display:none}header{justify-content:space-between}#map{width:60px;height:140px;top:25%}aside{font-size:13px;top:3%;padding:8px 12px}footer,header{padding:9px 12px}nav{flex-wrap:wrap;gap:6px}button,select{font-size:13px;padding:7px 10px}section{margin:0;gap:6px}#trace{display:none}.line{margin-bottom:7px}}
-@media(max-height:470px){#map{display:none}aside{top:4px;left:4px;padding:5px 8px}header,footer{padding:5px 10px}#touch button{padding:5px}#trace{display:none}}
+@media(pointer:coarse),(max-width:840px){#touch{display:flex}header span{display:none}header{justify-content:space-between}#map{width:60px;height:140px;top:25%}aside{font-size:13px;top:3%;padding:8px 12px}footer,header{padding:9px 12px}nav{flex-wrap:wrap;gap:6px}button,select{font-size:13px;padding:7px 10px}section{margin:0;gap:6px}#trace.playing{display:none}.line{margin-bottom:7px}}
+@media(max-height:470px){#map{display:none}aside{top:4px;left:4px;padding:5px 8px}header,footer{padding:5px 10px}#touch button{padding:5px}#trace.playing{display:none}}
+@media(pointer:coarse),(max-width:840px),(max-height:470px){.line{flex-wrap:wrap;row-gap:3px}#trace:not(.playing){flex-basis:100%;font-size:12px}}
 </style>
 <main>
 <header><h1>RELAY</h1><span>WASD / arrows to move &nbsp; · &nbsp; Space to jump &nbsp; · &nbsp; P to pause</span><button id="reset">New run</button></header>
