@@ -182,6 +182,8 @@ For the SDL setup, append `--device` after `climb.json` in either
 benchmark command. Read the JSON after `data=` for each flight,
 including warm-up (0). It records the active drivers, window, renderer
 and display before measurement and after the final audio drain.
+Check `keyboard_focus` at both ends. If it is `false`, focus the game
+window and repeat the run. If it is `null`, check focus separately.
 Unknown values are `null`. A dummy driver can report 60 Hz.
 `driver=unverified` means you still need to check the hardware.
 `redraw_requests` counts exposure and size changes during that flight.

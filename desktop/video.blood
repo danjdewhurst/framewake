@@ -15,6 +15,7 @@ pub struct Device {
     pub display_width: Option<i32> = .None
     pub display_height: Option<i32> = .None
     pub refresh_hz: Option<i32> = .None
+    pub keyboard_focus: Option<bool> = .None
 }
 
 @repr(C) @derive(Copy)
@@ -42,6 +43,7 @@ priv extern service Probe {
     @indirect fn driver(f: u64) -> Option<std.ffi.CStr>;
     @indirect fn info(f: u64, renderer: u64, mut info: RendererInfo) -> i32;
     @indirect fn strstr(f: u64, text: u64, pattern: std.ffi.CStr) -> Option<std.ffi.CStr>;
+    @indirect fn window_flags(f: u64, window: u64) -> u32;
     @indirect fn window_size(f: u64, window: u64, mut w: i32, mut h: i32);
     @indirect fn output_size(f: u64, renderer: u64, mut w: i32, mut h: i32) -> i32;
     @indirect fn display(f: u64, window: u64) -> i32;
@@ -80,6 +82,11 @@ priv fn snapshot(slot: Session) -> Option<Device> needs { SDL, Probe } {
         if renderer.name != 0 && find != 0 {
             d.renderer = device_name(Probe.strstr(find, renderer.name, c""))
         }
+    }
+    let flags = SDL.symbol(s.lib, c"SDL_GetWindowFlags")
+    if flags != 0 {
+        // SDL_WINDOW_INPUT_FOCUS belongs to this window, independently of mouse focus.
+        d.keyboard_focus = .Some((Probe.window_flags(flags, s.window) & 0x200) != 0)
     }
     let window = SDL.symbol(s.lib, c"SDL_GetWindowSize")
     if window != 0 {

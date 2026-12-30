@@ -221,6 +221,7 @@ test "SDL2 lifetimes, events, software scaling and buffered audio" {
                 assert first.window_width == .Some(768) && first.window_height == .Some(432)
                 assert first.output_width == .Some(768) && first.output_height == .Some(432)
                 assert first.display_index == .Some(0)
+                assert first.keyboard_focus is .Some
                 assert first.display_width is .Some && first.display_height is .Some
                 assert first.sdl_version is .Some && first.renderer == .Some("software")
                 assert Observation.device() == .Some(first.clone())

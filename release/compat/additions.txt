@@ -15,6 +15,7 @@ pub struct Device {
     pub display_width: Option<i32> = .None
     pub display_height: Option<i32> = .None
     pub refresh_hz: Option<i32> = .None
+    pub keyboard_focus: Option<bool> = .None
 }
 [impl] desktop.Eq_for_Device
 impl Eq for desktop.Device
