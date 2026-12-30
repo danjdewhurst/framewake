@@ -19,6 +19,10 @@ priv fn run(args: [str]) -> Option<Vec<u8>> needs { std.sys.Stdio } {
     if args.len() < 2 { return .None }
     let game = match args[0] { "mote" => doors.MOTE, "crossing" => doors.CROSSING, _ => return .None }
     let command = args[1]
+    if command == "profile" && args.len() == 2 {
+        let json = doors.profile(game)?
+        return .Some(std.bytes.of_str("$json\n"))
+    }
     if command == "record" {
         if args.len() != 2 && (args.len() != 3 || args[2] != "art-first") { return .None }
         return .Some(doors.demo(game, args.len() == 3)?.encode())
@@ -64,7 +68,7 @@ priv fn run(args: [str]) -> Option<Vec<u8>> needs { std.sys.Stdio } {
 
 pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
     let .Some(bytes) = run(std.os.args()) else {
-        std.sys.Stdio.eprintln("Refused recording or command. Usage: doorway (mote|crossing) (record [art-first] | trace | seek N | frame N | fork N RUN [ACTION...])")
+        std.sys.Stdio.eprintln("Refused recording or command. Usage: doorway (mote|crossing) (record [art-first] | profile | trace | seek N | frame N | fork N RUN [ACTION...])")
         return 1
     }
     std.sys.Stdio.write_out(bytes) ?? return 2

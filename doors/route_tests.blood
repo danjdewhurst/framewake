@@ -105,3 +105,15 @@ test "a full recorder refuses both an ordinary step and a prepared switch atomic
         assert g.state == before && agrees(g, r) && r.encode() == bytes && g.resources.cancel(h)
     }
 }
+
+test "ordinary ticks including checkpoint capture reuse their storage after warmup" {
+    for game in [MOTE, CROSSING] {
+        let .Some((g, r)) = start(game, 40, INTERVAL) else { assert false; return }
+        assert demo_step(mut g, mut r, false)
+        let allocations = std.perf.heap_allocs()
+        let copies = std.perf.buffer_copies()
+        for _ in 1u64..40 { assert demo_step(mut g, mut r, false) }
+        assert std.perf.heap_allocs() == allocations && std.perf.buffer_copies() == copies
+        assert r.end() == 40
+    }
+}

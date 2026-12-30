@@ -1,0 +1,123 @@
+namespace doors
+
+// The reference drives the same actors through the same two layouts,
+// already resident. It has no host resources, inspector or recorder.
+priv fn direct(origin: State, maps: [view Level], mut trace: Vec<State>) -> bool {
+    let s = origin.clone()
+    let game = s.scene.project.to_u32()
+    for i in 0u64..duration(game) {
+        let index = s.scene.id-1
+        let op = route(game, i)
+        if op < ENTER {
+            let .Some(next) = movement(s, maps[index], op) else { return false }
+            s = move next
+        } else {
+            if op == ENTER && !at_door(s, maps[index]) { return false }
+            let destination = if op == RESTART { index } else { 1-index }
+            let carry: Option<Player> = if op == ENTER { .Some(s.player) } else { .None }
+            let .Some(next) = spawn(maps[destination], i+1, 1, carry) else { return false }
+            s = move next
+        }
+        trace.push(s.clone())
+    }
+    true
+}
+
+priv fn capture_step(mut g: Game, i: u64, op: u8, accept: (recording.Observation) -> bool) -> bool {
+    let save = (i+1)%INTERVAL.to_u64() == 0
+    if op < ENTER { return apply(mut g, 1, [op], save, .None, accept) }
+    let .Some(q) = request(g.state, op, i) else { return false }
+    apply(mut g, 1, command(q), save, .None, accept)
+}
+
+// Perform a separate check of all fields, ordered facts and checkpoint
+// bytes for the path that captures observations without keeping an archive.
+priv fn check_capture(game: u32, archive: recording.Run) -> bool {
+    let .Some(g) = initial(game, 1) else { return false }
+    for i in 0u64..archive.end() {
+        let .Some(b) = archive.at(i+1) else { return false }
+        if !capture_step(mut g, i, route(game, i), { o =>
+            o.coverage == b.observed.coverage && o.fields == b.observed.fields &&
+                o.facts == b.observed.facts && o.snapshot == b.observed.snapshot
+        }) { return false }
+    }
+    true
+}
+
+priv fn measured(mut g: Game, mut r: recording.Run, mode: u64, mut trace: Vec<State>) -> bool {
+    let game = r.header().version.game
+    for i in 0u64..duration(game) {
+        if mode == 1 {
+            if !capture_step(mut g, i, route(game, i), { _ => true }) { return false }
+        } else if !demo_step(mut g, mut r, mode == 3) { return false }
+        trace.push(g.state.clone())
+    }
+    true
+}
+
+@derive(Copy, std.Json)
+priv struct Reading { median_ns: u64 = 0, max_allocations: u64 = 0, max_buffer_copies: u64 = 0 }
+
+@derive(std.Json)
+priv struct Profile {
+    ticks: u64
+    bytes: u64
+    used: recording.Limits
+    direct: Reading
+    capture: Reading
+    record: Reading
+    art_first: Reading
+}
+
+/// Rotate the starting path. Verify every post-tick state, including warmup.
+/// Keep preparation, comparisons, encoding, drawing and I/O outside the timer.
+pub fn profile(game: u32) -> Option<str> {
+    let archive = demo(game, false)?
+    if !check_capture(game, archive) { return .None }
+    let bytes = archive.encode()
+    let ticks = duration(game)
+    let first = initial(game, 1)?
+    let second = resources(asset(game, 2), 0, 2)?
+    let a = layout(first.resources, first.resources.active()?)?
+    let b = layout(second, second.active()?)?
+    let maps = [a, b]
+    let expected: Vec<State> = Vec.with_capacity(ticks)
+    if !direct(first.state, maps, mut expected) || expected.len() != ticks { return .None }
+    let trace: Vec<State> = Vec.with_capacity(ticks)
+    let times: [Vec<u64>; 4] = [Vec.with_capacity(9), Vec.with_capacity(9), Vec.with_capacity(9), Vec.with_capacity(9)]
+    let results = [Reading {}; 4]
+    let repeats = 16u64
+    for pass in 0u64..11 {
+        for offset in 0u64..4 {
+            let mode = (pass+offset)%4
+            let total = 0u64
+            for _ in 0u64..repeats {
+                let (g, r) = start(game, ticks, INTERVAL)?
+                trace.clear()
+                let allocations = std.perf.heap_allocs()
+                let copies = std.perf.buffer_copies()
+                let start_ns = std.perf.now_ns()
+                let ok = if mode == 0 { direct(first.state, maps, mut trace) }
+                         else { measured(mut g, mut r, mode, mut trace) }
+                let elapsed = std.perf.now_ns()-start_ns
+                let allocated = std.perf.heap_allocs()-allocations
+                let copied = std.perf.buffer_copies()-copies
+                if !ok || trace != expected || (mode >= 2 && r.encode() != bytes) { return .None }
+                if pass >= 2 {
+                    total += elapsed
+                    results[mode].max_allocations = std.num.max(results[mode].max_allocations, allocated)
+                    results[mode].max_buffer_copies = std.num.max(results[mode].max_buffer_copies, copied)
+                }
+            }
+            if pass >= 2 { times[mode].push(total/repeats) }
+        }
+    }
+    for i in 0u64..4 {
+        times[i].sort()
+        results[i].median_ns = times[i][4]
+    }
+    .Some(std.json.encode(Profile {
+        ticks, bytes: bytes.len(), used: archive.used(), direct: results[0]
+        capture: results[1], record: results[2], art_first: results[3]
+    }))
+}
