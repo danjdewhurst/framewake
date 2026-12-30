@@ -3,6 +3,9 @@ const canvas = document.querySelector("canvas"), context = canvas.getContext("2d
 const pad = Array.from(byId("pad").children)
 const keys = new Map(), pressed = new Set(), sessions = new Map()
 let active, create, playing = false, frame, previous
+// A read can outlive a second open, a round trip between games or even a
+// whole trial. Only its own ticket may replace the selection or show an error.
+let pendingRead
 
 function message(text = "", error = false) {
     byId("notice").textContent = text
@@ -117,6 +120,8 @@ function draw(r = active.session.query()) {
 }
 
 function pause() {
+    // Choosing a game, seeking, editing and opening all pause first.
+    pendingRead = null
     playing = false
     cancelAnimationFrame(frame)
     keys.clear()
@@ -136,6 +141,7 @@ function input() {
 }
 
 function advance() {
+    pendingRead = null
     const r = active.report, s = active.session
     const ok = r.trial ? s.move(input()) : s.step()
     if (!ok) { pause(); return }
@@ -157,6 +163,7 @@ function animate(now) {
 
 function play() {
     if (playing || active.pending) return
+    pendingRead = null
     const {session, report} = active
     if (!report.trial && report.at.boundary === report.end) {
         if (!session.seek(0)) return
@@ -271,19 +278,20 @@ function bind() {
     }
     byId("open").onclick = () => { pause(); byId("file").click() }
     byId("file").onchange = async event => {
-        const original = active
         const [file] = event.target.files
         event.target.value = ""
-        if (!file) return
+        if (!file || active.report.trial) return
+        const ticket = Symbol()
+        pendingRead = ticket
         try {
             if (!file.size || file.size > 4*1024*1024) throw new Error("Invalid size")
             const bytes = new Uint8Array(await file.arrayBuffer())
-            if (active !== original || active.report.trial) return
+            if (pendingRead !== ticket) return
             const game = active.game
             const session = create(game, bytes)
             choose(game, {game, session, imported: true})
         } catch {
-            if (active === original) message("Could not verify this run. Check the game and content version.", true)
+            if (pendingRead === ticket) message("Could not verify this run. Check the game and content version.", true)
         }
     }
     byId("demo").onclick = () => {

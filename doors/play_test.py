@@ -168,6 +168,69 @@ def play(browser, width, height, touch, captures):
     choose("Discard trial")
     assert at() == 40 and save() == original
 
+    if not touch:
+        # Hold real File reads until released, independently of the game clock.
+        page.evaluate("""() => {
+            const read = File.prototype.arrayBuffer
+            window.reads = []
+            File.prototype.arrayBuffer = function () {
+                return new Promise((resolve, reject) => reads.push(async fail => {
+                    if (fail) reject(new Error("Delayed file error"))
+                    else resolve(await read.call(this))
+                }))
+            }
+            window.restoreReads = () => { File.prototype.arrayBuffer = read }
+        }""")
+
+        def finish(index=0, fail=False):
+            page.evaluate("([i, fail]) => reads.splice(i, 1)[0](fail)", [index, fail])
+
+        for newest_first in (False, True):
+            upload(original)
+            upload(trial)
+            finish(1 if newest_first else 0)
+            if not newest_first:
+                assert at() == 40
+            finish()
+            assert at() == 0 and save() == trial
+            choose("Demo")
+
+        upload(original)
+        upload(trial)
+        finish(fail=True)
+        expect(page.locator("#notice")).to_be_empty()
+        finish()
+        assert save() == trial
+        choose("Demo")
+        upload(trial)
+        upload(original)
+        finish(1, fail=True)
+        finish()
+        expect(page.locator("#notice")).to_contain_text("Could not verify")
+        assert at() == 40 and save() == original
+
+        for actions in [("Crossing", "Mote"), ("Step",), ("Return door",),
+                        ("Take control", "Discard trial"), ("Play", "Pause")]:
+            choose("First door")
+            upload(trial)
+            for action in actions:
+                choose(action)
+            selected = at()
+            finish()
+            assert at() == selected and save() == original, actions
+        upload(trial)
+        choose("Crossing")
+        choose("Mote")
+        finish(fail=True)
+        expect(page.locator("#notice")).to_be_empty()
+        upload(trial)
+        with page.expect_file_chooser() as chooser:
+            choose("Open run")
+        chooser.value.set_files([])
+        finish()
+        assert at() == 40 and save() == original
+        page.evaluate("restoreReads()")
+
     choose("Crossing")
     assert at() == 56
     before = pixels()

@@ -47,6 +47,9 @@ game art, rules and both routes. It needs no server or network.
    to the exact original selection. Use **Open run** in the matching game
    to verify a saved file and select its origin. **Demo** restores the
    bundled recording. Switching games keeps each game's paused selection.
+   Opening another file, switching games, seeking, playing or editing
+   cancels a pending open. A late read cannot replace the selection or
+   overwrite a newer error message.
 
 Each page remembers the largest run number it has opened or assigned
 for each game. Discarding, opening an older file and choosing **Demo**
