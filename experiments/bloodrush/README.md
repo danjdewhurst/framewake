@@ -6,10 +6,10 @@ comes back from another angle. The clock runs for five minutes.
 
 ## Play offline
 
-Download `bloodrush.html` from the [0.2.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.2.0)
-and open it in Chrome. To compare the two attempts at the same
-tick, download the [sample run](https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.2.0/foundry-retry.fwru).
-Choose **Open run** and select the file. At tick 409 the retry has
+Download `bloodrush.html` and `foundry-retry.fwru` from the
+[0.2.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.2.0).
+Open the HTML in Chrome. Choose **Open run** and select the
+`.fwru` file. At tick 409 the retry has
 50 HP and 100 points. Choose **Watch original** to see the first
 attempt end with zero HP, then **Back** to return to the retry.
 
