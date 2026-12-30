@@ -78,9 +78,14 @@ pub fn main() -> u8 fails { std.sys.IoError, tar.Error } {
     provide { std.sys.Host } {
         let raw = std.os.args_bytes()
         try {
-            // An archive root can itself be called "--publish". Its
+            // An archive root can itself be a command name. Its
             // second argument is always a timestamp and never "--".
-            if raw.len() >= 3 && (raw[0].to_str() ?? "") == "--publish" && (raw[1].to_str() ?? "") == "--" {
+            let command = if raw.len() >= 2 && (raw[1].to_str() ?? "") == "--" {
+                raw[0].to_str() ?? ""
+            } else { "" }
+            if command == "--gantry" {
+                gantry(raw[2..])?
+            } else if raw.len() >= 3 && command == "--publish" {
                 // Only the download names appear in the UTF-8 manifest.
                 publish(std.path.OsPath.from_bytes(raw[2]), words(raw[3..])?)?
             } else {

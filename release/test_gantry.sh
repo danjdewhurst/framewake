@@ -8,9 +8,42 @@ trap 'rm -rf "$work"' EXIT
 mkdir "$work/tmp" "$work/unpacked"
 package=gantry-cli-experimental-linux-x86_64
 
-python3 -B release/gantry.py "$work/first"
+# Exercise the documented build with only the compiler and OS tools on
+# PATH. Use a private home so user scripts cannot supply missing tools.
+mkdir "$work/bin" "$work/home"
+for name in bash sh env cat cp dirname git mkdir mktemp mv realpath rm sed sha256sum tar timeout uname \
+            blood clang ld ld.lld strip readelf; do
+    tool=$(type -P "$name")
+    [[ $tool == /* ]] || tool="$PWD/$tool"
+    ln -s "$tool" "$work/bin/$name"
+done
+mkdir "$work/bad" "$work/here" "$work/here"$'\n'
+printf '%s\n' '#!/bin/sh' 'echo "blood 0.0.25 bad"' 'exit 1' > "$work/bad/blood"
+chmod +x "$work/bad/blood"
+if PATH="$PWD/$work/bad:$PATH" bash release/gantry.sh "$work/unused" 2>"$work/error"; then exit 1; fi
+grep -q 'cannot read Blood version' "$work/error"
+rm "$work/bad/blood"
+cat > "$work/bad/git" <<'SH'
+#!/bin/sh
+"$REAL_GIT" "$@" || exit 1
+test "$1" != log
+SH
+chmod +x "$work/bad/git"
+if REAL_GIT="$(type -P git)" PATH="$PWD/$work/bad:$PATH" bash release/gantry.sh "$work/unused" 2>"$work/error"; then exit 1; fi
+grep -q 'cannot read source revision' "$work/error"
+[[ ! -e $work/unused ]]
+
+# Command substitution would strip the newline and select the other directory.
+(
+    root=$PWD
+    cd "$work/here"$'\n'
+    XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}" HOME="$root/$work/home" PATH="../bin" \
+        bash "$root/release/gantry.sh" first
+)
+[[ ! -e "$work/here/first" ]]
+mv "$work/here"$'\n/first' "$work/first"
 python3 -B release/verify_gantry.py "$work/first"
-if python3 -B release/gantry.py "$work/first" 2>"$work/refusal"; then
+if bash release/gantry.sh "$work/first" 2>"$work/refusal"; then
     echo 'Replaced a published directory' >&2
     exit 1
 fi

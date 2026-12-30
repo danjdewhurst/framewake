@@ -1,0 +1,59 @@
+namespace releasepack
+
+priv fn supported_version(version: str) -> bool {
+    let parts = version.split(".")
+    if parts.len() < 2 { return false }
+    let major: i64 = 0
+    let minor: i64 = 0
+    for i in 0..parts.len() {
+        let part = parts[i]
+        if part.is_empty() { return false }
+        let value: i64 = 0
+        for j in 0..part.len() {
+            let digit = part.byte(j)
+            if !std.text.is_ascii_digit(digit) { return false }
+            // Larger components have the same ordering against both limits.
+            if value <= 34 { value = value * 10 + digit.to_i64() - 48 }
+        }
+        if i == 0 { major = value }
+        if i == 1 { minor = value }
+    }
+    // A longer tuple such as 2.34.0 exceeds (2, 34).
+    major < 2 || (major == 2 && (minor < 34 || (minor == 34 && parts.len() == 2)))
+}
+
+priv fn compatible_glibc(versions: str) -> bool {
+    let found = false
+    for line in versions.lines() {
+        let fields = std.text.split_whitespace(line)
+        for i in 1..fields.len() {
+            if fields[i - 1] != "Name:" || !fields[i].starts_with("GLIBC_") { continue }
+            let name = fields[i]
+            if !supported_version(name[6..name.len()]) { return false }
+            found = true
+        }
+    }
+    found
+}
+
+priv fn gantry_elf(header: str, dynamic: str) -> bool {
+    let elf64 = false
+    let x86 = false
+    for line in header.lines() {
+        let fields = line.split(":")
+        if fields.len() != 2 { continue }
+        if fields[0].trim() == "Class" { elf64 = fields[1].trim() == "ELF64" }
+        if fields[0].trim() == "Machine" { x86 = fields[1].trim() == "Advanced Micro Devices X86-64" }
+    }
+    if !elf64 || !x86 || dynamic.contains("(RPATH)") || dynamic.contains("(RUNPATH)") { return false }
+    let needed = false
+    for line in dynamic.lines() {
+        if !line.contains("(NEEDED)") { continue }
+        let fields = line.trim().split("[")
+        if fields.len() != 2 { return false }
+        let library = fields[1]
+        if library != "libc.so.6]" && library != "libm.so.6]" { return false }
+        needed = true
+    }
+    needed
+}
