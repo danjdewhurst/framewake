@@ -1,83 +1,94 @@
-// Release Wasm CPU work from frame entry to the return of the last
-// triangle stream. No seeking, input copies, readback or GPU work.
+// Run the players' real release Wasm bridges. Time through the final CPU
+// submission. Copy streams on a separate draw, outside both measurements.
 import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {join} from "node:path"
 import {createHash} from "node:crypto"
+import {createCourse,createScene,Op} from "../gantry/engine.mjs"
+import {loadArena} from "../bloodrush/bridge.mjs"
 
 const [root, base] = process.argv.slice(2)
-const aspect = 16/9, size = 32+10*65536
-async function load(path,name) {
-    const {instance:{exports:api}} = await WebAssembly.instantiate(readFileSync(join(path,name+".wasm")))
-    api.__wasm_call_ctors()
-    return api
+const aspect = 16/9
+const binary = (path,name) => readFileSync(join(path,name+".wasm"))
+
+// Observe the actual linear memories, including the private Gantry
+// simulation module. Restore the loader before running any measurements.
+async function prepare(create) {
+    const memories = []
+    const instantiate = WebAssembly.instantiate
+    WebAssembly.instantiate = async (...params) => {
+        const result = await instantiate(...params)
+        memories.push(result.instance.exports.memory)
+        return result
+    }
+    try {
+        const item=await create()
+        item.memory = () => memories.reduce((n,m)=>n+m.buffer.byteLength,0)
+        return item
+    } finally {
+        WebAssembly.instantiate = instantiate
+    }
 }
-function reserve(api,words) {
-    const ptr = api.blood_alloc(words*4,16)>>>0
-    assert(ptr)
-    return ptr
-}
-function bytes(api,ptr,n) {
-    assert(n>0 && n<=65536 && n%3===0)
-    return new Uint8Array(api.memory.buffer,ptr,(32+10*n)*4)
-}
+
 async function freight(path) {
-    const game = await load(path,"gantry"), art=await load(path,"gantryart")
-    const id = game.yard_new()
-    assert(id && game.yard_command(id,4,4))
-    const view = reserve(game,64+207), input=reserve(art,236), out=reserve(art,size)
-    new Float32Array(art.memory.buffer,input+232*4,4).set([.28,.4,7.5,aspect])
-    let n
+    const course=await createCourse(binary(path,"gantry"))
+    const art=await createScene(binary(path,"gantryart"))
+    const pose=[.28,.4,7.5,aspect]
+    assert(course.command(Op.demo,4))
     return {
-        seek(t) {
-            assert(game.yard_command(id,1,t) && game.yard_view(id,view,64,view+256,207))
-            const data = new Int32Array(art.memory.buffer,input,231)
-            data.set(new Int32Array(game.memory.buffer,view,24))
-            data.set(new Int32Array(game.memory.buffer,view+256,207),24)
-        },
-        frame() { n=art.art_frame(input,24,input+96,207,input+232*4,4,out,size) },
-        read() { return [bytes(art,out,n)] },
-        memory() { return game.memory.buffer.byteLength+art.memory.buffer.byteLength },
-        close() { game.yard_drop(id) },
+        seek(t) { return course.command(Op.seek,t) },
+        frame(sink) { art.draw(sink,course,pose,false) },
+        close() { art.close(); course.close() },
     }
 }
+
 async function rush(path) {
-    const game = await load(path,"bloodrush")
-    const id=game.rush_open()
-    assert(id && game.rush_elapsed(id,6_816_666_667n)===409)
-    for (let t=0;t<409;t++) assert(game.rush_step(id,0,0,0,0,850,25)>=0)
-    // Keep both outputs for independent inspection after the timed section.
-    const world=reserve(game,size), gun=reserve(game,size)
-    let a,b
+    const game=await loadArena(binary(path,"bloodrush").toString("base64"))
+    assert.equal(game.elapsed(6_816_666_667n),409)
+    for (let t=0;t<409;t++) game.step({buttons:0,turn:0,look:0,weapon:0,speed:850,damage:25})
     return {
-        seek(t) { assert(game.rush_scrub(id,t)) },
-        frame() {
-            a=game.rush_frame(id,aspect,0,world,size)
-            b=game.rush_frame(id,aspect,1,gun,size)
-        },
-        read() { return [bytes(game,world,a),bytes(game,gun,b)] },
-        memory() { return game.memory.buffer.byteLength },
-        close() { game.rush_drop(id) },
+        seek(t) { return game.scrub(t) },
+        frame(sink) { game.draw(sink,aspect) },
     }
 }
+
 async function overview(source) {
-    const app = await load(root,"look"), id=app.look_open(source)
-    assert(id)
-    const capacity=32+8192*10, out=reserve(app,capacity)
-    let count
+    const {instance:{exports:a}} = await WebAssembly.instantiate(binary(root,"look"))
+    a.__wasm_call_ctors()
+    const capacity=32+8192*10, out=a.blood_alloc((capacity+64)*4,16)>>>0
+    const id=a.look_open(source)
+    assert(out && id)
     return {
-        seek(t) { assert(app.look_seek(id,t)) },
-        frame() { count=app.look_frame(id,aspect,0,.96,out,capacity) },
-        read() { return [bytes(app,out,count)] },
-        memory() { return app.memory.buffer.byteLength },
-        close() { app.look_drop(id) },
+        seek(t) { return a.look_seek(id,t) },
+        frame(sink) {
+            const count=a.look_frame(id,aspect,0,.96,out,capacity)
+            assert(a.look_state(id,out+capacity*4,64))
+            sink.draw(new Float32Array(a.memory.buffer,out,capacity),count)
+        },
+        close() { a.look_drop(id) },
     }
+}
+
+const submit = {draw(){},cast(){}}
+function capture(item) {
+    const frames=[]
+    function copy(words,n) {
+        assert(n>0 && n%3===0 && 32+10*n<=words.length)
+        frames.push(Buffer.from(new Uint8Array(words.buffer,words.byteOffset,(32+10*n)*4)))
+    }
+    item.frame({draw:copy,cast:copy})
+    return frames
+}
+function stats(values) {
+    const ms=values.sort((a,b)=>a-b)
+    return [ms[48],ms[92]].map(t=>t.toFixed(4)).join("/")
 }
 for (const [source,game,end] of [[1,freight,1286],[2,rush,409]]) {
-    const group = [await game(root),await overview(source)]
-    if (base) group.push(await game(base))
+    const group = [await prepare(()=>game(root)),await prepare(()=>overview(source))]
+    if (base) group.push(await prepare(()=>game(base)))
     for (const item of group) {
         item.samples=[]
+        item.combined=[]
         item.peak=0
         item.hash=createHash("sha256")
     }
@@ -85,29 +96,37 @@ for (const [source,game,end] of [[1,freight,1286],[2,rush,409]]) {
         const t=Math.floor(Math.abs(i)*end/96)
         for (let j=0;j<group.length;j++) {
             const item=group[(i+18+j)%group.length]
-            item.seek(t)
             const start=performance.now()
-            item.frame()
-            const elapsed=performance.now()-start
-            if (i>=0) item.samples.push(elapsed)
+            const ok=item.seek(t)
+            const ready=performance.now()
+            item.frame(submit)
+            const done=performance.now()
+            assert(ok)
+            if (i>=0) {
+                item.samples.push(done-ready)
+                item.combined.push(done-start)
+            }
+        }
+        for (const item of group) {
+            item.frames=capture(item)
+            assert.equal(item.frames.length,source===2 && item!==group[1] ? 3 : 1)
             let upload=0
-            for (const data of item.read()) {
+            for (const data of item.frames) {
                 item.hash.update(data)
                 upload+=data.byteLength-128
             }
             item.peak=Math.max(item.peak,upload)
         }
         if (base) {
-            const before=group[2].read(), after=group[0].read()
+            const before=group[2].frames, after=group[0].frames
             for (let k=0;k<after.length;k++)
                 assert(Buffer.compare(before[k],after[k])===0,"changed frame at "+t+" layer "+k)
         }
     }
     group.forEach((item,index)=>{
-        const ms=item.samples.sort((a,b)=>a-b)
         console.log(game.name,["game","lookout","base"][index],
-            "median/p95 ms",ms[48].toFixed(4),ms[92].toFixed(4),"peak vertex bytes",item.peak,
-            "linear bytes",item.memory(),"sha256",item.hash.digest("hex"))
-        item.close()
+            "median/p95 ms frame",stats(item.samples),"seek+frame",stats(item.combined),
+            "peak vertex bytes",item.peak,"linear bytes",item.memory(),"sha256",item.hash.digest("hex"))
+        item.close?.()
     })
 }

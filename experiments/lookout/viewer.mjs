@@ -95,6 +95,7 @@ async function startLookout({wasm,vert,frag}) {
         el("symbol").setAttribute("d","M5 4h5v16H5zM14 4h5v16h-5z")
         function present(now) {
             if (!playback) return
+            if (gl.isContextLost()) return stop()
             const at = Math.min(end,playback.tick+Math.floor(Math.max(now-playback.at,0)*60/1000))
             if (at !== tick && !seek(at)) return stop()
             if (tick === end) return stop()

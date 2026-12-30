@@ -1,4 +1,4 @@
-"""Check a staged offline build against replay traces and six Linux views."""
+"""Check a staged offline build against replay traces and twelve Linux views."""
 import base64
 import ctypes as c
 import os
@@ -49,8 +49,8 @@ def pixels(page):
 def compare(page, reference):
     # Resolve the browser's multisampling before comparing RGB with the
     # single-sample Linux framebuffer. Edge pixels can differ between hosts.
-    size = 480*270*4
-    assert len(reference) == 6*size
+    page.set_viewport_size({"width":1120,"height":1200})
+    pos = 0
     for game in range(3):
         page.select_option("#game", str(game))
         page.evaluate("""() => {
@@ -58,20 +58,27 @@ def compare(page, reference):
             range.value=Math.floor(Number(range.max)/2)
             range.dispatchEvent(new Event("input"))
         }""")
-        for projection in range(2):
-            w, h = (270, 480) if projection else (480, 270)
+        for w,h,projection in [(480,270,0),(270,480,1),(100,1000,0),(100,1000,1)]:
+            size = w*h*4
             page.locator("canvas").evaluate("(canvas,[w,h]) => { canvas.style.width=w+'px'; canvas.style.height=h+'px' }", [w,h])
             page.click("#parallel" if projection else "#perspective")
             got = pixels(page)
             assert len(got) == size
-            pos = (game*2+projection)*size
             expected = reference[pos:pos+size]
-            assert len(set(expected)) > 10 if game else len(set(expected)) <= 4
+            pos += size
+            for stream in (expected,got):
+                assert len(set(stream)) > 10 if game else len(set(stream)) <= 4
             errors = [abs(a-b) for i,(a,b) in enumerate(zip(expected,got)) if i%4 != 3]
             mean = sum(errors) / len(errors)
             outliers = sum(d > 24 for d in errors) / len(errors)
             print(game, w, h, "mean RGB error", round(mean,3), "over 24", round(outliers,4))
             assert mean < 3 and outliers < .04
+            if w==100 and game:
+                page.locator("canvas").click(position={"x":50,"y":500})
+                expect(page.locator("#selection")).to_contain_text("Selected object")
+                page.click("#reset")
+    assert len(reference) == pos
+    page.set_viewport_size({"width":1120,"height":680})
     page.locator("canvas").evaluate("canvas => canvas.removeAttribute('style')")
 
 
@@ -93,15 +100,21 @@ def interact(page):
     page.mouse.down()
     page.mouse.move(x+100,y)
     page.mouse.up()
+    assert pixels(page) != before
+    page.click("#next")
     turned = pixels(page)
-    assert turned != before
     page.evaluate("""() => {
         const gl = document.querySelector("canvas").getContext("webgl2")
         window.loss = gl.getExtension("WEBGL_lose_context")
         window.old = document.querySelector("canvas").framewakeMemory
+        const play = document.querySelector("#play")
+        play.click()
+        if (play.getAttribute("aria-label")!=="Pause") throw Error("expected playback")
         loss.loseContext()
     }""")
     expect(page.locator("#message")).to_be_visible()
+    expect(page.locator("#play")).to_have_attribute("aria-label","Play")
+    expect(page.locator("#tick")).to_have_text("1")
     assert page.evaluate("old().disposed")
     page.evaluate("loss.restoreContext()")
     expect(page.locator("#message")).to_be_hidden()
@@ -109,7 +122,7 @@ def interact(page):
     assert pixels(page) == turned
     page.click("#reset")
     page.click("#play")
-    page.wait_for_function("Number(document.querySelector('#tick').textContent)>0")
+    page.wait_for_function("Number(document.querySelector('#tick').textContent)>1")
     page.evaluate("window.dispatchEvent(new Event('blur'))")
     expect(page.locator("#play")).to_have_attribute("aria-label","Play")
     for w,h in [(390,844),(320,568),(740,375),(568,320)]:
