@@ -78,11 +78,33 @@ priv fn repeatable(endpoint: str, token: str, args: Vec<str>) -> std.json.Value
     request(endpoint, token, args)?
 }
 
+// Keep account identifiers, request URLs and provider response text out of CI logs.
+priv fn operation(endpoint: str) -> str {
+    if endpoint.ends_with("/upload-token") { return "request an upload token" }
+    if endpoint.ends_with("/deployments") { return "create the deployment" }
+    if endpoint.contains("/deployments/") { return "check the deployment" }
+    match endpoint {
+        "/pages/assets/check-missing" => "check for missing assets",
+        "/pages/assets/upload" => "upload assets",
+        "/pages/assets/upsert-hashes" => "update the asset cache",
+        _ => "complete the Pages request",
+    }
+}
+
+priv fn request_error(endpoint: str, code: u8, status: str) -> Failure {
+    let http = std.num.parse_u64(status) ?? 0
+    let reason = if status.len() == 3 && http >= 100 && http <= 599 {
+        "HTTP $http, curl $code"
+    } else { "curl $code" }
+    Failure { message: "Could not ${operation(endpoint)} ($reason)." }
+}
+
 priv fn request(endpoint: str, token: str, args: Vec<str>) -> std.json.Value
     needs { std.sys.Process } fails { Failure, std.sys.IoError } {
     // Read the header on stdin so credentials do not appear in process arguments.
     let cmd = std.sys.command("curl")
-    cmd.args = ["--disable", "--silent", "--fail", "--max-time", "120", "--header", "@-", "$API$endpoint"]
+    cmd.args = ["--disable", "--silent", "--fail", "--max-time", "120", "--header", "@-",
+                "--write-out", "%{stderr}%{http_code}", "$API$endpoint"]
     for arg in args { cmd.args.push(arg.clone()) }
     let child = std.sys.spawn_stdin(cmd)?
     try { child.write_all("Authorization: Bearer $token\n")? } catch {
@@ -93,13 +115,14 @@ priv fn request(endpoint: str, token: str, args: Vec<str>) -> std.json.Value
     }
     let output = child.close()?
     if output.status != (.Code { code: 0 }) {
-        fail Failure { message: "Cloudflare request failed at $endpoint. Check credentials and network access." }
+        if output.status is .Code { code } { fail request_error(endpoint, code, output.stderr) }
+        fail Failure { message: "Could not ${operation(endpoint)}. Curl was interrupted." }
     }
     result(endpoint, output.stdout)?
 }
 
 priv fn result(endpoint: str, body: str) -> std.json.Value fails { Failure } {
-    let bad = Failure { message: "Cloudflare did not confirm success at $endpoint." }
+    let bad = Failure { message: "Cloudflare did not confirm the request to ${operation(endpoint)}." }
     let reply = std.json.Value.parse(body) ?? fail bad
     if (reply.get("success") ?? .Null).as_bool() != .Some(true) { fail bad }
     reply.get("result") ?? .Null

@@ -26,3 +26,14 @@ test "Pages needs confirmation before using an API result" {
         assert (try result("test", body)) is .Err
     }
 }
+
+test "Pages reports transport and HTTP codes without account or response data" {
+    let path = "/accounts/private/pages/projects/framewake/upload-token"
+    assert request_error(path, 22, "403").message == "Could not request an upload token (HTTP 403, curl 22)."
+    assert request_error("/pages/assets/upload", 22, "429").message == "Could not upload assets (HTTP 429, curl 22)."
+    for invalid in ["", "000", "42", "600", "200 private", "secret"] {
+        assert request_error(path, 28, invalid).message == "Could not request an upload token (curl 28)."
+    }
+    assert operation("/accounts/private/pages/projects/framewake/deployments") == "create the deployment"
+    assert operation("/accounts/private/pages/projects/framewake/deployments/id") == "check the deployment"
+}
