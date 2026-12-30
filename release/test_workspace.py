@@ -12,6 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 # These have their own workspaces. Neither their contents nor the experimental
 # 3D members of the main workspace need to build to release the 2D engine.
 SEPARATE = {"experiments", "reload", "site", "release/archive", "release/compat"}
+ASSIST = "release/assist"
 THREE_D = {"camera3d", "controller3d", "geometry3d", "scene3d", "stage3d"}
 SDL = "desktop.SDL2 lifetimes, events, software scaling and buffered audio"
 
@@ -26,6 +27,11 @@ def check_modules(commit, source):
     paths = output("git", "ls-tree", "-rz", "--name-only", commit).split("\0")
     expected = {p.removesuffix("/package.blood") for p in paths if p.endswith("/package.blood")
                 and not any(p.startswith(d + "/") for d in SEPARATE)} - THREE_D
+    # The recorder replaces game/rule.blood in a temporary workspace. Only
+    # this package is separate. A new package below it still needs review.
+    if ASSIST not in expected:
+        raise SystemExit("Missing Firefly assist package")
+    expected.remove(ASSIST)
     mapped = json.loads(output("blood", "map", "--json", "--limit", "10000", cwd=source))
     actual = {m["name"] for m in mapped["modules"]}
     if mapped["skipped"] or not expected or actual != expected:
@@ -91,8 +97,9 @@ def run_matrix(source):
 
 
 def main():
-    if len(sys.argv) != 1:
-        raise SystemExit("usage: python3 -IB release/test_workspace.py")
+    inventory_only = sys.argv[1:] == ["--inventory"]
+    if len(sys.argv) != 1 and not inventory_only:
+        raise SystemExit("usage: python3 -IB release/test_workspace.py [--inventory]")
     os.environ.update(BLOOD_OFFLINE="1", BLOOD_NO_VERDICT_CACHE="1",
                       GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1")
     os.environ.pop("BLOOD_OBJ_CACHE", None)
@@ -110,9 +117,13 @@ def main():
         source = Path(work) / "src"
         subprocess.run(["bash", "release/source.sh", "--2d", commit, source], cwd=ROOT,
                        timeout=120, check=True)
+        check_modules(commit, source)
+        if inventory_only:
+            return
+        print("Testing the Firefly assist with its own movement rule", flush=True)
+        subprocess.run(["bash", f"{ASSIST}/build.sh", "--check"], cwd=source, timeout=960, check=True)
         for operation in ("check", "lint"):
             subprocess.run(["blood", operation], cwd=source, timeout=300, check=True)
-        check_modules(commit, source)
         run_matrix(source)
 
 
