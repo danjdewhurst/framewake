@@ -271,6 +271,7 @@ JSON implementations. The existing `Live` bundle still provides `Host`.
 | [Track.pump_counted](../desktop/track.blood) | Counts forced audio queue discards up to the maximum `u64`. A reset leaves the count alone. `Track.pump` still works without a counter. |
 | [Replay.can_record](../engine/replay.blood) | Checks the tick and available space without changing the replay. `Replay.record` still checks before saving. |
 | [jump_attempt and MovementRun.jump_attempt](../docs/movement.md#follow-a-jump-press) | Trace a played press from the current airborne interval through expiry, replacement or landing. |
+| [MovementRecording.branch](../docs/movement.md#resume-at-a-saved-boundary) | Keep part of a run, then play new inputs from the saved controller state. The original keeps its full history. |
 | [MovementRecording.retime_jump](../docs/movement.md#move-one-jump-press) | Move a press to a free tick in a separate recording. The FWMR v1 format stays the same. |
 | [MovementRecording.jump_options and JumpOptions.report](../docs/movement.md#find-another-time-to-jump) | Suggest and report earlier and later launch opportunities for a missed press. Neither method changes the recording. |
 | [JumpAttempt.report](../engine/movement_report.blood) | Formats that observation as JSON. The existing tick and jump comparison reports keep their formats. |
