@@ -21,6 +21,12 @@ def read_rgba(page, *, canvas):
 
 
 out = Path(sys.argv[1]).resolve()
+# Use the original page format as an independent check of the Blood packer.
+page_source = Path(__file__).with_name("page.html").read_text(encoding="utf-8")
+for key, name in [("WASM", "view.wasm"), ("ORIGINAL", "original.pack"), ("VISUAL", "visual.pack")]:
+    page_source = page_source.replace("@" + key + "@", base64.b64encode((out/name).read_bytes()).decode("ascii"))
+assert (out/"deck.html").read_bytes() == page_source.encode("utf-8")
+
 lib = load(out)
 live = (c.c_int32*WORDS)()
 expected = []

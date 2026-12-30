@@ -157,6 +157,12 @@ priv fn pack(args: [str]) needs { std.sys.Fs } fails { Problem } {
         fail Problem { message: "expected viewer and absolute paths: SOURCE_DIR WORK_DIR COMPILER_ROOT" }
     }
     let app = args[0]
+    if app == "assets3d" {
+        if args.len != 5 || !args[4].starts_with("/") {
+            fail Problem { message: "expected absolute directory with view.wasm and both packs" }
+        }
+        return assets3d(args[1], args[2], args[4])?
+    }
     if app == "gantry" {
         if args.len > 5 { fail Problem { message: "unknown viewer option" } }
         let pages = if args.len == 5 { args[4].clone() } else { "game" }

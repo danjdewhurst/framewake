@@ -65,7 +65,7 @@ run python3 verify.py "$out"
 )
 run python3 test_preview.py "$out"
 run "$out/preview" offline "$out"
-python3 host.py bundle "$out"
+VIEWERPACK_DB="$D/viewerpack-db" bash viewer.sh --bundle "$out"
 modes=(blood convert validate replace)
 if [[ -f "$D/cgltf.h" ]]; then
     echo "e378a21c084bf1f288bb799de827bb26906efb024255f1ecf1705ea13f11c6ec  $D/cgltf.h" | sha256sum -c -

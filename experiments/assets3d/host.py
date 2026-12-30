@@ -1,5 +1,4 @@
-"""Independent Linux test loader, HTML packager and compatibility commands."""
-import base64
+"""Independent Linux test loader and compatibility commands."""
 import ctypes as c
 import os
 from pathlib import Path
@@ -45,18 +44,12 @@ def replace(lib, live, candidate):
         raise ValueError(f"rejected pack, code {code}, trap {lib.blood_last_trap_code()}")
 
 
-def bundle(out):
-    page = Path(__file__).with_name("page.html").read_text()
-    for key, name in [("WASM", "view.wasm"), ("ORIGINAL", "original.pack"), ("VISUAL", "visual.pack")]:
-        page = page.replace("@"+key+"@", base64.b64encode((out / name).read_bytes()).decode())
-    (out / "deck.html").write_text(page)
-
-
 def main(args):
     if len(args) >= 2 and not args[1]:
         raise ValueError("expected a nonempty build directory")
     if len(args) == 2 and args[0] == "bundle":
-        bundle(Path(args[1]))
+        script = Path(__file__).with_name("viewer.sh")
+        os.execvp("bash", ["bash", script, "--bundle", Path(args[1]).absolute()])
     elif (len(args) == 4 and args[0] == "preview") or (len(args) == 2 and args[0] == "offline"):
         # Require a local build even if the directory is ".".
         tool = (Path(args[1]) / "preview").absolute()
