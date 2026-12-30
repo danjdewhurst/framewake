@@ -263,6 +263,23 @@ def benchmarks(folder, offline, total):
     ], interrupted.stderr
     assert (folder / "device.pcm").read_bytes()[-total * BLOCK:] == offline.ljust(total * BLOCK, b"\0")
 
+    # Audio starts at frame 1040 and reads until 1099. Of 148 mixed
+    # blocks, SDL has pulled 221 lots of 512 frames, leaving 20,992 bytes.
+    assert re.findall(rb"^Audio backlog .+$", interrupted.stderr, re.M) == [
+        b"Audio backlog queued_bytes=20992 buffered=false elapsed_ms=40 debt_before=0 debt_after=0"
+    ], interrupted.stderr
+
+    # The host stalls but SDL keeps reading. Two four-tick batches leave
+    # three ticks due for a two-millisecond frame. Warm-up must still fail.
+    catchup = invoke(normal, RECOVER="1", HZ="60", PHASE="59")
+    assert catchup.returncode == 1, catchup
+    assert re.findall(rb"^First audio overflow .+$", catchup.stderr, re.M) == [
+        b"First audio overflow flight=0 boundary=116 batch_ticks=3"
+    ], catchup.stderr
+    assert re.findall(rb"^Audio backlog .+$", catchup.stderr, re.M) == [
+        b"Audio backlog queued_bytes=20352 buffered=true elapsed_ms=2 debt_before=3 debt_after=0"
+    ], catchup.stderr
+
     # The test device omits several optional queries. It reports an unknown
     # refresh and failed output-size lookup until the first resize.
     start = dict(sdl_version=None, video_driver=None, audio_driver=None, renderer=None,

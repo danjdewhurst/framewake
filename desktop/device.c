@@ -122,6 +122,14 @@ void SDL_Quit(void) {
 }
 
 uint64_t SDL_GetTicks64(void) {
+    // At 60 Hz, one slow frame leaves eleven simulation ticks due.
+    // The next two frames repay the debt while device reads continue.
+    if (getenv("RECOVER") && frame >= 106) {
+        if (frame == 106) return 1934;
+        if (frame == 107) return 1945;
+        if (frame == 108) return 1947;
+        return ((frame + 8) * 1000 + phase) / hz;
+    }
     // A long presentation followed by a short one, then the steady clock.
     if (getenv("BURST") && frame) {
         if (frame == 1) return 75;

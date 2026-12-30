@@ -125,3 +125,30 @@ test "count only forced device discards and saturate at u64 maximum" {
         }
     }
 }
+test "keep the queue reading from the first discard across pumps and resets" {
+    provide { Host.Stalled } {
+        let clips: Vec<Vec<i16>> = [[42], [77]]
+        let track = Track.new(clips, 1)
+        let report = AudioOverflows {}
+        for _ in 0..6 {
+            track.advance(0)
+            assert track.pump_measured(false, mut report)
+        }
+        track.advance(1)
+        assert track.pump_measured(false, mut report) && report.count == 0
+        track.advance(2)
+        assert track.pump_measured(false, mut report) && report.count == 1
+        assert report.queued_bytes == 19200 && report.buffered
+        track.reset()
+
+        // A different overflow. Five blocks on the device and three due
+        // leave more than a single block waiting. Keep the first sample.
+        for _ in 0..5 {
+            track.advance(0)
+            assert track.pump_measured(false, mut report)
+        }
+        for _ in 0..3 { track.advance(0) }
+        assert track.pump_measured(false, mut report) && report.count == 2
+        assert report.queued_bytes == 19200 && report.buffered
+    }
+}
