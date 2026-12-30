@@ -88,6 +88,9 @@ boundaries on a timeline. Kestrel tests picking objects in the scene.
 Each host owns its context, GPU objects and presentation.
 Keep the scene runnable without either host.
 
+- [Lookout](lookout/README.md) uses one Blood renderer to draw, seek and
+  pick objects in Gantry and Blood Rush. Switch to an empty scene to test
+  the same hosts without geometry.
 - [Kestrel 07](render3d/README.md) checks the same indexed geometry,
   lighting, picking and simulation on both hosts.
 - [Doorway](doorway/README.md) follows a runner past a wall, switches to

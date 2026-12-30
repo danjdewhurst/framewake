@@ -1,5 +1,10 @@
 namespace scene3d
 
+priv fn Forest.visual(f: Forest, id: NodeId) -> Option<Visual> {
+    let .Some(i) = f.lookup(id) else { return .None }
+    .Some(f.rows[i].spec.clone())
+}
+
 fn node(value: u32) -> NodeId { NodeId { value } }
 
 fn part(value: u32, parent: u32, x: f64) -> Visual {

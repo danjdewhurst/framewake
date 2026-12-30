@@ -1,0 +1,75 @@
+namespace renderer3d
+
+@derive(Copy)
+pub struct Hit {
+    instance: scene3d.Instance
+    triangle: u64
+    distance: f64
+    position: camera3d.Vec3
+}
+
+pub struct Pick { hit: Option<Hit> = .None }
+
+// Double-sided ray/triangle test. The input vertices are relative to the
+// near-plane origin. Reject degenerate triangles and out-of-range hits.
+priv fn intersect(ray: camera3d.Ray, a: camera3d.Vec3, b: camera3d.Vec3,
+                  c: camera3d.Vec3) -> Option<f64> {
+    let edge = b.sub(a)
+    let side = c.sub(a)
+    let p = ray.direction.cross(side)
+    let determinant = edge.dot(p)
+    if determinant == 0.0 || !determinant.is_finite() { return .None }
+    let delta = a.mul(-1.0)
+    let u = delta.dot(p)/determinant
+    if !(u >= 0.0 && u <= 1.0) { return .None }
+    let q = delta.cross(edge)
+    let v = ray.direction.dot(q)/determinant
+    if !(v >= 0.0 && u+v <= 1.0) { return .None }
+    let t = side.dot(q)/determinant
+    if !(t >= 0.0 && t <= ray.length) { return .None }
+    .Some(t)
+}
+
+priv fn corner(mesh: geometry3d.MeshView, at: u64, pose: scene3d.Affine,
+               eye: camera3d.Vec3, origin: camera3d.Vec3) -> Option<camera3d.Vec3> {
+    let local = mesh.position(mesh.index(at)?)?
+    // Round the same eye-relative positions that the device receives.
+    let p = relative(pose,local,eye)
+    let v = camera3d.vec(p.x.to_f32().to_f64(),p.y.to_f32().to_f64(),p.z.to_f32().to_f64())
+    if !v.finite() { return .None }
+    .Some(v.sub(origin))
+}
+
+/// Use normalized device coordinates. None is an invalid request or scene.
+/// A valid empty ray returns Some(Pick { hit: .None }). Equal distances use
+/// authored address and then triangle number, independent of edit history.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn pick(f: scene3d.Forest, camera: camera3d.Camera, meshes: [geometry3d.Mesh],
+            models: [Model], x: f64, y: f64) -> Option<Pick> {
+    let header = [0.0f32;32]
+    if !f.ready() || !geometry3d.write_view(mut header,camera,geometry3d.Uniforms {}) { return .None }
+    let ray = camera.ray(x,y)?
+    let origin = ray.origin.sub(camera.eye())
+    let result = Pick {}
+    for i in 0u64..f.len() {
+        let draw = f.draw_at(i) ?? continue
+        let index = draw.mesh.to_u64()
+        if index >= models.len() { return .None }
+        let mesh = models[index].borrow(meshes)?
+        for triangle in 0u64..mesh.corner_count()/3 {
+            let a = corner(mesh,triangle*3,draw.transform,camera.eye(),origin)?
+            let b = corner(mesh,triangle*3+1,draw.transform,camera.eye(),origin)?
+            let c = corner(mesh,triangle*3+2,draw.transform,camera.eye(),origin)?
+            let distance = intersect(ray,a,b,c) ?? continue
+            if result.hit is .Some(known) {
+                if distance > known.distance || (distance == known.distance &&
+                   draw.instance.address() >= known.instance.address()) { continue }
+            }
+            result.hit = .Some(Hit {
+                instance: draw.instance, triangle, distance
+                position: ray.origin.add(ray.direction.mul(distance))
+            })
+        }
+    }
+    .Some(move result)
+}

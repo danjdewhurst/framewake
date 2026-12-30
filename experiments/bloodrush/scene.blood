@@ -1,6 +1,6 @@
 namespace bloodrush
 
-const HEADER: u64 = 32
+const HEADER: u64 = geometry3d.HEADER
 
 // The cursor points to the first untagged vertex. Zero disables inspection.
 // Tag after emission so mixed materials and culled faces need no special cases.
@@ -18,13 +18,6 @@ fn Owners.mark(mut tags: Owners, w: geometry3d.Writer, mut out: [f32], owner: i3
         out[tags.next+9] += code
         tags.next += geometry3d.STRIDE
     }
-}
-
-priv fn record(mut out: [f32], at: u64, p: camera3d.Vec3, value: f64) {
-    out[at] = p.x.to_f32()
-    out[at+1] = p.y.to_f32()
-    out[at+2] = p.z.to_f32()
-    out[at+3] = value.to_f32()
 }
 
 // Project the locked eye position onto a sight just inside the near plane.
@@ -120,14 +113,12 @@ fn scene(g: World, aspect: f64, viewmodel: bool, mut out: [f32],
         lens.rise = 0.55*(1.0-lens.scale/1.6)
     }
     let camera = camera3d.orbit(target,pose,lens)?
-    let matrix = camera.matrix_f32()?
     let w = geometry3d.Writer.new(out,HEADER,camera.eye(),camera.forward(),lens.near)?
-    for i in 0u64..16 { out[i] = matrix[i] }
     let time = g.tick.to_f64()/60.0
-    record(mut out,16,camera.eye(),time)
-    record(mut out,20,metres(g.bot.pos),if g.bot.hp > 0 { 1.0 } else { 0.0 })
-    record(mut out,24,camera.forward(),lens.scale)
-    record(mut out,28,camera.right(),aspect)
+    let data = geometry3d.Uniforms {
+        time, subject: metres(g.bot.pos), status: if g.bot.hp > 0 { 1.0 } else { 0.0 }
+    }
+    if !geometry3d.write_view(mut out,camera,data) { return .None }
     let tags = owners
     if viewmodel {
         let velocity = metres(g.actor.velocity)

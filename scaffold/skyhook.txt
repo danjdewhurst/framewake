@@ -12,6 +12,9 @@ controller3d/solver.blood vendor/controller3d/solver.blood
 controller3d/terrain.blood vendor/controller3d/terrain.blood
 controller3d/trace.blood vendor/controller3d/trace.blood
 controller3d/turntable.blood vendor/controller3d/turntable.blood
+scene3d/affine.blood vendor/scene3d/affine.blood
+scene3d/instances.blood vendor/scene3d/instances.blood
+scene3d/visuals.blood vendor/scene3d/visuals.blood
 scene3d/package.blood vendor/scene3d/package.blood
 scene3d/world.blood vendor/scene3d/world.blood
 stage3d/checkpoint.blood vendor/stage3d/checkpoint.blood

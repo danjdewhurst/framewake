@@ -1,0 +1,83 @@
+namespace scene3d
+
+priv fn offset(x: f64) -> Affine { Affine { t: Vector { x } } }
+
+test "reuse a template without sharing its selection or transform" {
+    let w = World.new(1,1)
+    let f = Forest.create(1,6)
+    let motif = [
+        Part { local: offset(1.0) },
+        Part { parent: 1, local: offset(2.0), mesh: .Some(7) },
+        Part { parent: 2, local: offset(4.0), mesh: .Some(8) }
+    ]
+    let .Some(a) = f.instantiate(w,Placement { first: 4 },motif) else { assert false }
+    let .Some(b) = f.instantiate(w,Placement { first: 1 },motif) else { assert false }
+    let .Some(tip) = f.resolve(6) else { assert false }
+    assert !f.ready() && f.draw_at(1) is .None
+    assert f.sync(w,false) == 6 && f.ready()
+    assert f.draw_at(0) is .None && f.draw_at(1) is .Some(d) && d.mesh == 7 && d.transform.t.x == 3.0
+    assert f.draw_at(5) is .Some(end) && end.instance == tip && end.transform.t.x == 7.0
+    assert !f.release(a) && !f.adopt(w,a,.Some(tip),.Local)
+    assert !f.transform(w,b,offset(std.f64.NAN)) && f.ready()
+    assert f.pose(tip) is .Some(original) && original.t.x == 7.0
+    assert f.transform(w,b,offset(-2.0)) && f.sync(w,false) == 3
+    assert f.adopt(w,tip,.Some(b),.World) && f.sync(w,false) == 1
+    assert f.pose(tip) is .Some(same) && same.t.x == 7.0
+    assert f.adopt(w,tip,.Some(a),.Local) && f.sync(w,false) == 1
+    assert f.pose(tip) is .Some(moved) && moved.t.x == 10.0
+    assert f.display(a,false) && f.sync(w,false) == 3
+    assert f.draw_at(5) is .None && f.draw_at(1) is .Some(_)
+    assert f.release(tip)
+    let .Some(new) = f.instantiate(w,Placement { first: 6 },[Part {}]) else { assert false }
+    assert tip != new && tip.address() == new.address()
+    assert f.sync(w,false) == 1
+    assert f.pose(tip) is .None && !f.display(tip,true) && !f.release(tip)
+    assert !f.adopt(w,b,.Some(tip),.Local) && !f.transform(w,tip,offset(4.0))
+    assert f.ready() && f.pose(new) is .Some(_)
+}
+
+test "reject invalid templates, derived poses and foreign selections atomically" {
+    let w = World.new(1,1)
+    let f = Forest.create(1,4)
+    let other = Forest.create(2,4)
+    let place = Placement { first: 2 }
+    let .Some(h) = f.instantiate(w,place,[Part {}, Part { parent: 1, local: offset(1e20) }]) else { assert false }
+    let .Some(foreign) = other.instantiate(w,place,[Part {}]) else { assert false }
+    assert f.sync(w,false) == 2
+    assert !f.release(foreign) && !f.adopt(w,h,.Some(foreign),.World)
+    assert f.instantiate(w,Placement { first: 0 },[Part {}]) is .None
+    assert f.instantiate(w,Placement { first: 1 },[Part {},Part { parent: 1 }]) is .None
+    assert f.instantiate(w,Placement { first: 1 },[Part { parent: 1 }]) is .None
+    assert f.instantiate(w,Placement { first: 4 },[Part {},Part { parent: 1 }]) is .None
+    assert f.instantiate(w,Placement { first: std.u32.MAX },[Part {}]) is .None
+    assert f.instantiate(w,Placement { first: 1 },[Part { local: offset(std.f64.INFINITY) }]) is .None
+    assert !f.transform(w,h,Affine { x: Vector { x: 1e300 } })
+    assert !f.transform(w,h,Affine { z: Vector {} })
+    assert f.len() == 2 && f.ready() && f.resolve(1) is .None && f.sync(w,false) == 0
+    assert f.draw_at(2) is .None && f.pose(h) is .Some(p) && p.x.x == 1.0
+    let g = Forest.create(3,2)
+    let start = Placement { first: 1 }
+    assert g.instantiate(w,start,[Part {},Part { parent: 2 }]) is .None
+    assert g.instantiate(w,start,[Part {},Part {}]) is .None
+    assert g.instantiate(w,start,[Part {},Part { parent: 1, local: offset(std.f64.NAN) }]) is .None
+    assert g.len() == 0 && g.resolve(1) is .None
+    g.serial = std.u64.MAX-1
+    assert g.instantiate(w,start,[Part {},Part {parent: 1}]) is .None
+    assert g.instantiate(w,start,[Part {}]) is .Some(_)
+    assert g.instantiate(w,place,[Part {}]) is .None
+}
+
+test "a retired body hides attached instances through slot reuse" {
+    let w = World.new(7,1)
+    let f = Forest.create(8,2)
+    let .Some(h) = w.spawn(placed_body(1)) else { assert false }
+    let placement = Placement { first: 1, attachment: .Some(h) }
+    let .Some(root) = f.instantiate(w,placement,[Part {}, Part { parent: 1, mesh: .Some(3) }]) else { assert false }
+    assert f.sync(w,false) == 2 && f.draw_at(1) is .Some(_)
+    let .Some(tip) = f.resolve(2) else { assert false }
+    assert f.shown(tip) && f.subject(w,tip) == w.recording(h)
+    assert w.despawn(h) && w.spawn(placed_body(1)) is .Some(_)
+    assert f.subject(w,tip) is .None
+    assert f.sync(w,false) == 2 && f.draw_at(1) is .None
+    assert !f.transform(w,root,offset(5.0)) && f.pose(root) is .None && !f.shown(tip)
+}

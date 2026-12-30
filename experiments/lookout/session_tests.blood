@@ -1,0 +1,55 @@
+namespace lookout
+
+test "observe two runs independently and survive a rejected seek or pick" {
+    let a = open(1)
+    let b = open(2)
+    let empty = open(0)
+    assert a != 0 && b != 0 && empty != 0
+    defer close(a)
+    defer close(b)
+    defer close(empty)
+    let out = Vec.filled(32+10*8192,0.0f32)
+    let state_a = [0i32;64]
+    let state_b = [0i32;64]
+    assert frame(empty,1.0,true,0.0,mut out) == 0 && pick(empty,1.0,true,0.0,0.0,0.0) == 0
+    assert seek(a,643) && seek(b,204)
+    assert state(a,mut state_a) && state(b,mut state_b)
+    assert state_a[0] == 643 && state_b[0] == 204
+    let aspect = 16.0f64/9.0
+    let n = frame(a,aspect,false,0.96,mut out)
+    assert n > 0 && pick(a,aspect,false,0.96,0.0,0.0) > 0
+    assert frame(a,aspect,false,0.96,mut out) == n && out[23] == 1.0
+    let previous = out.clone()
+    assert !seek(a,last(1)+1) && !seek(b,-1)
+    assert pick(a,aspect,false,0.96,-1.1,0.0) == -1
+    assert frame(a,aspect,false,0.96,mut out) == n
+    assert previous == out
+    clear(a)
+    assert frame(a,aspect,false,0.96,mut out) == n && out[23] == 0.0
+    assert frame(b,aspect,true,0.96,mut out) > 0
+    let current = [0i32;64]
+    assert state(a,mut current) && current == state_a
+    assert state(b,mut current) && current == state_b
+    assert seek(a,last(1)) && state(a,mut current) && current[1] == 31
+    assert seek(b,last(2)) && state(b,mut current) && current[1] == 0
+}
+
+test "drawing and picking the two prepared scenes do not allocate or copy buffers" {
+    let out = Vec.filled(32+10*8192,0.0f32)
+    for source in [1i32,2] {
+        let id = open(source)
+        assert id != 0
+        defer close(id)
+        assert frame(id,1.0,false,1.0,mut out) > 0
+        let before = std.perf.heap_allocs()
+        let bytes = std.perf.heap_bytes()
+        let copies = std.perf.buffer_copies()
+        for t in 1i32..16 {
+            assert seek(id,t)
+            assert frame(id,1.0,t%2 == 0,1.0,mut out) > 0
+            assert pick(id,1.0,t%2 == 0,1.0,0.0,0.0) >= 0
+        }
+        assert before == std.perf.heap_allocs() && bytes == std.perf.heap_bytes()
+        assert copies == std.perf.buffer_copies()
+    }
+}

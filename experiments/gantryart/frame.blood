@@ -49,34 +49,15 @@ pub struct Orbit {
     rise: f64 = 0.0
 }
 
-priv fn fits(a: camera3d.Vec3) -> bool {
-    a.x.to_f32().is_finite() && a.y.to_f32().is_finite() && a.z.to_f32().is_finite()
-}
-
-priv fn positive_f32(value: f64) -> bool {
-    let narrowed = value.to_f32()
-    narrowed.is_finite() && narrowed > 0.0
-}
-
-// Only this adapter knows the triangle stream's 32-word header. Validate the
-// whole conversion before touching it so failed experiments leave no partial view.
 pub fn Orbit.write(view: Orbit, mut out: [f32], target: camera3d.Vec3, time: f64, status: i32) -> Option<camera3d.Vec3> {
-    if out.len() < 32 { return .None }
     let pose = camera3d.Orbit { yaw: view.yaw, pitch: view.pitch,
         distance: view.distance, height: view.height }
     let lens = camera3d.Perspective { aspect: view.aspect, scale: view.scale,
         near: NEAR, far: 210.0, lead: view.lead, rise: view.rise }
     let camera = camera3d.orbit(target,pose,lens)?
     let eye = camera.eye()
-    let contact = target.sub(eye)
-    let clip = camera.matrix_f32()?
-    if !fits(eye) || !fits(contact) || !time.to_f32().is_finite() ||
-       !positive_f32(view.scale) || !positive_f32(view.aspect) { return .None }
-    for i in 0u64..16 { out[i] = clip[i] }
-    vector(mut out,16,eye,time)
-    vector(mut out,20,contact,status.to_f64())
-    vector(mut out,24,camera.forward(),view.scale)
-    vector(mut out,28,camera.right(),view.aspect)
+    let data = geometry3d.Uniforms { time, subject: target.sub(eye), status: status.to_f64() }
+    if !geometry3d.write_view(mut out,camera,data) { return .None }
     .Some(eye)
 }
 

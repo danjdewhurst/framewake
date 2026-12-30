@@ -1,0 +1,185 @@
+namespace scene3d
+
+/// A selection belongs to one incarnation of a visual, even after slot reuse.
+@derive(Copy, Eq)
+pub struct Instance {
+    priv session: u64
+    priv serial: u64
+    priv address: u32
+}
+
+/// The authored address is useful for labels and deterministic tie breaking.
+/// Resolve it again only when deliberately selecting the current occupant.
+pub fn Instance.address(h: Instance) -> u32 { h.address }
+
+/// One reusable tree, in parent-first order. Part one is the root.
+/// Other parts name a previous part using a one-based index.
+pub struct Part {
+    pub parent: u32 = 0
+    pub local: Affine = Affine {}
+    pub mesh: Option<u32> = .None
+    pub visible: bool = true
+}
+
+pub struct Placement {
+    pub first: u32
+    pub parent: Option<Instance> = .None
+    pub attachment: Option<Handle> = .None
+}
+
+pub struct Draw {
+    pub instance: Instance
+    pub mesh: u32
+    pub transform: Affine
+}
+
+/// Issue a fresh nonzero session number for each independent visual forest.
+pub fn Forest.create(session: u64, capacity: u32) -> Forest {
+    assert session != 0
+    let f = Forest.new(capacity)
+    f.session = session
+    move f
+}
+
+pub fn Forest.resolve(f: Forest, address: u32) -> Option<Instance> {
+    let i = f.lookup(NodeId { value: address })?
+    .Some(Instance { session: f.session, serial: f.rows[i].serial, address })
+}
+
+priv fn Forest.checked(f: Forest, h: Instance) -> Option<NodeId> {
+    if f.resolve(h.address) != .Some(h) { return .None }
+    .Some(NodeId { value: h.address })
+}
+
+priv fn Forest.parent_id(f: Forest, parent: Option<Instance>) -> Option<NodeId> {
+    if parent is .Some(h) { return f.checked(h) }
+    .Some(NodeId { value: 0 })
+}
+
+priv fn Forest.anchor(mut f: Forest, w: World, parent: NodeId, body: Option<Handle>) -> Option<Affine> {
+    if body is .Some(h) {
+        if parent.value != 0 { return .None }
+        let b = w.body(h)?
+        return .Some(Affine { t: b.position.metres() })
+    }
+    f.product(w,parent)
+}
+
+/// Reserve an uninterrupted range of authored addresses. Validate the whole
+/// tree before publishing any part, including derived poses used for normals.
+pub fn Forest.instantiate(mut f: Forest, w: World, placement: Placement, parts: [Part]) -> Option<Instance> {
+    let first = placement.first.to_u64()
+    if parts.len() == 0 || first == 0 || first > f.index.len() ||
+       parts.len() > f.index.len()-first+1 || parts.len() > std.u64.MAX-f.serial { return .None }
+    let parent = f.parent_id(placement.parent)?
+    let base = f.anchor(w,parent,placement.attachment)?
+    for i in 0u64..parts.len() {
+        let p = parts[i].parent.to_u64()
+        if (p == 0) != (i == 0) || p > i || f.resolve((first+i).to_u32()).is_some() { return .None }
+        let a = if p == 0 { base.compose(parts[i].local) }
+                else { f.scratch[p-1].compose(parts[i].local) }
+        if a.inverse() is .None { return .None }
+        f.scratch[i] = move a
+    }
+    for i in 0u64..parts.len() {
+        let p = parts[i].parent.to_u64()
+        let id = NodeId { value: (first+i).to_u32() }
+        let visual = Visual {
+            id, parent: if p == 0 { parent } else { NodeId { value: (first+p-1).to_u32() } }
+            attachment: if i == 0 { placement.attachment } else { .None }
+            local: parts[i].local.clone(), mesh: parts[i].mesh, visible: parts[i].visible
+        }
+        let added = f.add(w,move visual)
+        assert added
+    }
+    f.resolve(placement.first)
+}
+
+// Validate only descendants of this edit. Visiting every other node for
+// each moving object would make an ordinary full-scene update quadratic.
+// Each queued child receives its new parent product before it is visited.
+priv fn Forest.accepts(mut f: Forest, row: u64, move next: Affine) -> bool {
+    if f.topology_dirty { f.rebuild() }
+    if f.rows[row].child.value == 0 { return next.inverse().is_some() }
+    f.path.clear()
+    f.path.push(row)
+    f.scratch[row] = move next
+    while f.path.len() > 0 {
+        let i = f.path.pop() ?? return false
+        if f.scratch[i].inverse() is .None { return false }
+        let id = f.rows[i].child
+        while id.value != 0 {
+            let j = f.lookup(id) ?? return false
+            f.scratch[j] = f.scratch[i].compose(f.rows[j].spec.local)
+            f.path.push(j)
+            id = f.rows[j].sibling
+        }
+    }
+    true
+}
+
+pub fn Forest.transform(mut f: Forest, w: World, h: Instance, move local: Affine) -> bool {
+    let id = f.checked(h) ?? return false
+    let i = f.lookup(id) ?? return false
+    let parent = f.rows[i].spec.parent
+    let body = f.rows[i].spec.attachment
+    let base = f.anchor(w,parent,body) ?? return false
+    if !f.accepts(i,base.compose(local)) { return false }
+    f.set_local(id,move local)
+}
+
+pub fn Forest.adopt(mut f: Forest, w: World, h: Instance, parent: Option<Instance>, keep: Keep) -> bool {
+    let id = f.checked(h) ?? return false
+    let to = f.parent_id(parent) ?? return false
+    let i = f.lookup(id) ?? return false
+    let base = f.product(w,to) ?? return false
+    if keep == .Local {
+        let next = base.compose(f.rows[i].spec.local)
+        if !f.accepts(i,move next) { return false }
+    }
+    f.reparent(w,id,to,keep)
+}
+
+pub fn Forest.display(mut f: Forest, h: Instance, visible: bool) -> bool {
+    let id = f.checked(h) ?? return false
+    f.show(id,visible)
+}
+
+/// Remove leaves first. A failed removal preserves selections and published poses.
+pub fn Forest.release(mut f: Forest, h: Instance) -> bool {
+    let id = f.checked(h) ?? return false
+    f.remove(id)
+}
+
+pub fn Forest.pose(f: Forest, h: Instance) -> Option<Affine> {
+    f.matrix(f.checked(h)?)
+}
+
+pub fn Forest.ready(f: Forest) -> bool { f.ready }
+
+/// Enumerate 0..len() after sync. A hidden or non-mesh node has no draw.
+pub fn Forest.draw_at(f: Forest, index: u64) -> Option<Draw> {
+    let id = f.at(index)?
+    if !f.visible(id) { return .None }
+    let i = f.lookup(id)?
+    let mesh = f.rows[i].spec.mesh?
+    let instance = f.resolve(id.value)?
+    .Some(Draw { instance, mesh, transform: f.rows[i].matrix.clone() })
+}
+
+/// A render-only child belongs to the recorded body attached to its root.
+/// Never infer a birth from the authored node number.
+pub fn Forest.subject(f: Forest, w: World, h: Instance) -> Option<Recording> {
+    let id = f.checked(h)?
+    while id.value != 0 {
+        let i = f.lookup(id)?
+        if f.rows[i].spec.attachment is .Some(body) { return w.recording(body) }
+        id = f.rows[i].spec.parent
+    }
+    .None
+}
+
+pub fn Forest.shown(f: Forest, h: Instance) -> bool {
+    let id = f.checked(h) ?? return false
+    f.visible(id)
+}

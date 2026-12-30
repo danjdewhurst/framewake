@@ -1,0 +1,175 @@
+namespace lookout
+
+// The simulation lives in the original games. Only the observer owns a
+// mesh table, selection and projections. A graphics reset leaves it intact.
+struct Viewer {
+    source: i32
+    freight: Option<gantry.Run> = .None
+    foundry: Option<bloodrush.Session> = .None
+    world: scene3d.World
+    scene: scene3d.Forest
+    assets: Assets
+    tick: i32 = -1
+    focus: camera3d.Vec3 = v(0.0,0.0,0.0)
+    selected: Option<scene3d.Instance> = .None
+    state: [i32;64] = [0i32;64]
+    tiles: [i32;207] = [0i32;207]
+}
+
+@export("look_open")
+pub fn open(source: i32) -> u64 {
+    if source < 0 || source > 2 { return 0 }
+    let bank = assets() ?? return 0
+    let d = Viewer {
+        source, world: scene3d.World.new(1,0), scene: scene3d.Forest.create(1,LANDSCAPE+7*23-1)
+        assets: move bank
+    }
+    if !d.prepare() { return 0 }
+    std.hot.box_new(move d)
+}
+
+@export("look_drop")
+pub fn close(id: u64) {
+    std.hot.box_drop<Viewer>(id)
+}
+
+@export("look_end")
+pub fn end(source: i32) -> i32 { last(source) }
+
+fn last(source: i32) -> i32 {
+    match source { 1 => 1286, 2 => 409, _ => 0 }
+}
+
+fn Viewer.prepare(mut d: Viewer) -> bool {
+    if d.source == 1 {
+        let run = gantry.Run.example(4) ?? return false
+        if !run.seek(0) || !run.snapshot(mut d.state,mut d.tiles) ||
+           d.state[24] != last(1) || !freight(mut d.scene,d.world,d.tiles) { return false }
+        d.freight = .Some(move run)
+    } else if d.source == 2 {
+        let session = bloodrush.Session.idle() ?? return false
+        d.foundry = .Some(move session)
+        if !foundry(mut d.scene,d.world) { return false }
+    }
+    if d.source != 0 && actor(mut d.scene,d.world) is .None { return false }
+    d.seek(0)
+}
+
+fn Viewer.place(mut d: Viewer, address: u32, pos: camera3d.Vec3) -> bool {
+    let node = d.scene.resolve(address) ?? return false
+    d.scene.transform(d.world,node,pose(pos))
+}
+
+fn Viewer.seek(mut d: Viewer, tick: i32) -> bool {
+    if tick < 0 || tick > last(d.source) { return false }
+    if d.tick == tick { return true }
+    if d.source == 1 {
+        // Take the live cursor. Mutating an extracted value would copy
+        // both replay buffers and lose the updated cursor after this call.
+        let .Some(run) = d.freight.take() else { return false }
+        let ok = run.seek(tick.to_u64()) && run.snapshot(mut d.state,mut d.tiles)
+        d.freight = .Some(move run)
+        if !ok { return false }
+        for i in [0u32,3,8] {
+            if !d.place(LANDSCAPE+i*7,centre(d.tiles,i.to_u64()*9)) { return false }
+        }
+        for i in 0u32..5 {
+            let lamp = d.scene.resolve(LANDSCAPE+(15+i)*7) ?? return false
+            if !d.scene.display(lamp,(d.state[1] & (1i32 << i.to_i32())) == 0) { return false }
+        }
+    } else if d.source == 2 {
+        let .Some(session) = d.foundry else { return false }
+        if !session.snapshot(tick.to_u64(),mut d.state[..30]) ||
+           !d.place(BOT,point(d.state,17)) { return false }
+    }
+    if d.source != 0 {
+        let feet = point(d.state,if d.source == 1 { 4 } else { 11 }).add(v(0.3,0.0,0.3))
+        if !d.place(1,feet) { return false }
+        d.focus = if d.source == 1 { feet.add(v(2.2,0.32,0.0)) } else { feet.add(v(5.5,0.5,0.0)) }
+        if !d.assets.meshes[1].update(d.assets.models[FLAG.to_u64()].key,2,[tip(tick)]) { return false }
+    }
+    d.scene.sync(d.world,false)
+    d.tick = tick
+    true
+}
+
+@export("look_seek")
+pub fn seek(id: u64, tick: i32) -> bool {
+    let d = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move d)
+    d.seek(tick)
+}
+
+fn Viewer.camera(d: Viewer, aspect: f64, parallel: bool, yaw: f64) -> Option<camera3d.Camera> {
+    let target = d.focus
+    let radius = if d.source == 2 { 10.5 } else { 8.8 }
+    let half = radius/std.num.min(1.4,std.num.max(0.1,aspect))
+    let orbit = camera3d.Orbit { yaw, pitch: 0.56, distance: half*2.22 }
+    if parallel {
+        return camera3d.orthographic(target,orbit,camera3d.Orthographic { aspect,half_height: half,near: 0.08,far: 160.0 })
+    }
+    camera3d.orbit(target,orbit,camera3d.Perspective { aspect,scale: 2.22,near: 0.08,far: 160.0 })
+}
+
+@export("look_pick")
+pub fn pick(id: u64, aspect: f64, parallel: bool, yaw: f64, x: f64, y: f64) -> i32 {
+    let d = std.hot.try_box_take<Viewer>(id) ?? return -1
+    defer std.hot.box_put(id,move d)
+    let camera = d.camera(aspect,parallel,yaw) ?? return -1
+    let result = renderer3d.pick(d.scene,camera,d.assets.meshes,d.assets.models,x,y) ?? return -1
+    if result.hit is .Some(h) {
+        d.selected = .Some(h.instance)
+        return h.instance.address().to_i32()
+    }
+    d.selected = .None
+    0
+}
+
+@export("look_frame")
+pub fn frame(id: u64, aspect: f64, parallel: bool, yaw: f64, mut out: [f32]) -> i32 {
+    let d = std.hot.try_box_take<Viewer>(id) ?? return -1
+    defer std.hot.box_put(id,move d)
+    let camera = d.camera(aspect,parallel,yaw) ?? return -1
+    let data = geometry3d.Uniforms { time: d.tick.to_f64()/60.0 }
+    if d.selected is .Some(h) {
+        if d.scene.shown(h) && d.scene.pose(h) is .Some(m) {
+            data.subject = v(m.t.x,m.t.y,m.t.z)
+            data.status = 1.0
+        }
+    }
+    let n = renderer3d.render(d.scene,camera,d.assets.meshes,d.assets.models,mut out,data) ?? return -1
+    // Lookout uses the spare camera direction lanes for contact shadows.
+    // These two origins are cosmetic. No light state enters the recording.
+    if d.source != 0 {
+        let player = d.scene.resolve(1) ?? return -1
+        let feet = d.scene.pose(player) ?? return -1
+        out[24] = feet.t.x.to_f32()
+        out[25] = feet.t.y.to_f32()
+        out[26] = feet.t.z.to_f32()
+        out[31] = 0.0
+        if d.source == 2 {
+            let bot = point(d.state,17)
+            out[28] = bot.x.to_f32()
+            out[29] = bot.y.to_f32()
+            out[30] = bot.z.to_f32()
+            out[31] = 1.0
+        }
+    }
+    n.to_i32()
+}
+
+@export("look_state")
+pub fn state(id: u64, mut out: [i32]) -> bool {
+    let d = std.hot.try_box_take<Viewer>(id) ?? return false
+    defer std.hot.box_put(id,move d)
+    if out.len() != 64 { return false }
+    for i in 0u64..64 { out[i] = d.state[i] }
+    true
+}
+
+@export("look_clear")
+pub fn clear(id: u64) {
+    let d = std.hot.try_box_take<Viewer>(id) ?? return
+    d.selected = .None
+    std.hot.box_put(id,move d)
+}

@@ -1,0 +1,91 @@
+namespace lookout
+
+const LANDSCAPE: u32 = 17
+const INK: u32 = 0
+const SEA: u32 = 1
+const BRASS: u32 = 2
+const CREAM: u32 = 3
+const FLAME: u32 = 4
+const LAMP: u32 = 5
+const FLOOR: u32 = 6
+const FLAG: u32 = 7
+
+fn v(x: f64, y: f64, z: f64) -> camera3d.Vec3 { camera3d.vec(x,y,z) }
+
+fn affine(p: camera3d.Vec3, size: camera3d.Vec3) -> scene3d.Affine {
+    scene3d.Affine {
+        x: scene3d.Vector { x: size.x }, y: scene3d.Vector { y: size.y }, z: scene3d.Vector { z: size.z }
+        t: scene3d.Vector { x: p.x, y: p.y, z: p.z }
+    }
+}
+
+fn pose(p: camera3d.Vec3) -> scene3d.Affine { affine(p,v(1.0,1.0,1.0)) }
+
+fn tip(tick: i32) -> geometry3d.Vertex {
+    let wave = (tick.to_f64()*0.14).sin()
+    geometry3d.Vertex { position: v(-0.85,2.0+0.13*wave,0.23*wave), normal: v(0.0,0.0,1.0) }
+}
+
+struct Assets {
+    meshes: Vec<geometry3d.Mesh>
+    models: Vec<renderer3d.Model>
+}
+
+fn assets() -> Option<Assets> {
+    // The eye inside the box keeps all six faces for an arbitrary later view.
+    let out = [0.0f32;360]
+    let zero = v(0.0,0.0,0.0)
+    let w = geometry3d.Writer.new(out,0,zero,v(1.0,0.0,0.0),0.01)?
+    w.block(mut out,zero,v(1.0,1.0,1.0),0xffffff)
+    if w.count() != .Some(36) { return .None }
+    let cube = geometry3d.Mesh.new(1,36,0)?
+    let key = cube.publish_stream(out)?
+    let cloth = geometry3d.Mesh.new(2,4,6)?
+    let normal = v(0.0,0.0,1.0)
+    let points = [
+        geometry3d.Vertex { position: v(-0.19,2.23,0.0), normal },
+        geometry3d.Vertex { position: v(-0.19,1.78,0.0), normal },
+        tip(0), geometry3d.Vertex { position: v(-0.67,2.24,0.0), normal }
+    ]
+    let flag = cloth.publish(points,[0u32,1,2,0,2,3])?
+    .Some(Assets {
+        meshes: [move cube,move cloth]
+        models: [
+            renderer3d.Model { slot: 0, key, tint: 0x203446 },
+            renderer3d.Model { slot: 0, key, tint: 0x348d91, surface: 2 },
+            renderer3d.Model { slot: 0, key, tint: 0xffb72f, surface: 2 },
+            renderer3d.Model { slot: 0, key, tint: 0xfbf4de },
+            renderer3d.Model { slot: 0, key, tint: 0xf05531 },
+            renderer3d.Model { slot: 0, key, tint: 0x8cfff2, surface: 1 },
+            renderer3d.Model { slot: 0, key, tint: 0x435770, surface: 2 },
+            renderer3d.Model { slot: 1, key: flag, tint: 0xff5635, surface: 1 }
+        ]
+    })
+}
+
+fn block(model: u32, centre: camera3d.Vec3, size: camera3d.Vec3) -> scene3d.Part {
+    scene3d.Part { parent: 1, mesh: .Some(model), local: affine(centre,size) }
+}
+
+// The same marker follows either game's player. Keep its
+// presentation details out of the collision body and recording.
+fn actor(mut f: scene3d.Forest, w: scene3d.World) -> Option<scene3d.Instance> {
+    f.instantiate(w,scene3d.Placement { first: 1 },[
+        scene3d.Part {},
+        block(INK,v(0.0,0.32,0.19),v(0.35,0.54,0.24)),
+        block(INK,v(0.0,0.32,-0.19),v(0.35,0.54,0.24)),
+        block(INK,v(0.08,0.095,-0.19),v(0.57,0.19,0.31)),
+        block(INK,v(0.08,0.095,0.19),v(0.57,0.19,0.31)),
+        block(CREAM,v(-0.02,0.84,0.46),v(0.29,0.51,0.22)),
+        block(CREAM,v(-0.02,0.84,-0.46),v(0.29,0.51,0.22)),
+        block(INK,v(0.04,0.63,-0.46),v(0.31,0.24,0.24)),
+        block(INK,v(0.04,0.63,0.46),v(0.31,0.24,0.24)),
+        block(FLAME,v(0.0,0.88,0.0),v(0.61,0.75,0.76)),
+        block(CREAM,v(0.0,1.46,0.0),v(0.7,0.58,0.72)),
+        block(INK,v(0.23,1.44,0.0),v(0.32,0.31,0.75)),
+        block(LAMP,v(0.39,1.49,0.0),v(0.06,0.09,0.52)),
+        block(BRASS,v(-0.33,0.85,0.0),v(0.31,0.54,0.61)),
+        block(INK,v(-0.19,1.82,0.0),v(0.044,0.92,0.044)),
+        scene3d.Part { parent: 1, mesh: .Some(FLAG) }
+    ])
+}

@@ -2,12 +2,12 @@ namespace scene3d
 
 // Node numbers are local to a visual forest. Zero denotes the root boundary.
 @derive(Copy, Eq)
-pub struct NodeId { pub value: u32 }
+struct NodeId { pub value: u32 }
 
 @derive(Copy, Eq)
 pub enum Keep { Local, World }
 
-pub struct Visual {
+struct Visual {
     pub id: NodeId
     pub parent: NodeId = NodeId { value: 0 }
     pub attachment: Option<Handle> = .None
@@ -17,6 +17,7 @@ pub struct Visual {
 }
 
 struct Node {
+    serial: u64
     spec: Visual
     matrix: Affine = Affine {}
     visible: bool = false
@@ -25,9 +26,15 @@ struct Node {
     changed: bool = false
     anchor: Option<Point> = .None
     ordered: bool = false
+    // Rebuild both links together with traversal order after a topology edit.
+    child: NodeId = NodeId { value: 0 }
+    sibling: NodeId = NodeId { value: 0 }
 }
 
 pub struct Forest {
+    priv session: u64 = 0
+    priv serial: u64 = 0
+    priv scratch: Vec<Affine>
     priv rows: Vec<Node>
     priv index: Vec<u64>
     priv order: Vec<u64>
@@ -36,10 +43,11 @@ pub struct Forest {
     priv ready: bool = false
 }
 
-pub fn Forest.new(capacity: u32) -> Forest {
+fn Forest.new(capacity: u32) -> Forest {
     let n = capacity.to_u64()
     Forest {
         rows: Vec.with_capacity(n), index: Vec.filled(n, n)
+        scratch: Vec.filled(n,Affine {})
         order: Vec.with_capacity(n), path: Vec.with_capacity(n)
     }
 }
@@ -54,22 +62,23 @@ fn Forest.lookup(f: Forest, id: NodeId) -> Option<u64> {
 
 pub fn Forest.len(f: Forest) -> u64 { f.rows.len() }
 
-pub fn Forest.add(mut f: Forest, w: World, move spec: Visual) -> bool {
+fn Forest.add(mut f: Forest, w: World, move spec: Visual) -> bool {
     let id = spec.id.value.to_u64()
-    if id == 0 || id > f.index.len() || f.lookup(spec.id) is .Some(_) || !spec.local.finite() { return false }
+    if f.serial == std.u64.MAX || id == 0 || id > f.index.len() || f.lookup(spec.id) is .Some(_) || !spec.local.finite() { return false }
     if spec.parent.value != 0 && f.lookup(spec.parent) is .None { return false }
     if spec.attachment is .Some(h) {
         if spec.parent.value != 0 || w.body(h) is .None { return false }
     }
     f.index[id-1] = f.rows.len()
-    f.rows.push(Node { spec: move spec })
+    f.serial += 1
+    f.rows.push(Node { spec: move spec, serial: f.serial })
     f.topology_dirty = true
     f.ready = false
     true
 }
 
 // A caller must explicitly remove or reparent children first.
-pub fn Forest.remove(mut f: Forest, id: NodeId) -> bool {
+fn Forest.remove(mut f: Forest, id: NodeId) -> bool {
     let .Some(i) = f.lookup(id) else { return false }
     for node in f.rows {
         if node.spec.parent == id { return false }
@@ -85,12 +94,7 @@ pub fn Forest.remove(mut f: Forest, id: NodeId) -> bool {
     true
 }
 
-pub fn Forest.visual(f: Forest, id: NodeId) -> Option<Visual> {
-    let .Some(i) = f.lookup(id) else { return .None }
-    .Some(f.rows[i].spec.clone())
-}
-
-pub fn Forest.set_local(mut f: Forest, id: NodeId, move local: Affine) -> bool {
+fn Forest.set_local(mut f: Forest, id: NodeId, move local: Affine) -> bool {
     let .Some(i) = f.lookup(id) else { return false }
     if !local.finite() { return false }
     f.rows[i].spec.local = move local
@@ -99,7 +103,7 @@ pub fn Forest.set_local(mut f: Forest, id: NodeId, move local: Affine) -> bool {
     true
 }
 
-pub fn Forest.show(mut f: Forest, id: NodeId, visible: bool) -> bool {
+fn Forest.show(mut f: Forest, id: NodeId, visible: bool) -> bool {
     let .Some(i) = f.lookup(id) else { return false }
     f.rows[i].spec.visible = visible
     f.rows[i].dirty = true
@@ -147,12 +151,13 @@ fn Forest.preserves_subtree(mut f: Forest, row: u64, move old: Affine, move next
             poses[i] = .Some(PosePair { before: p.before.compose(local), after: p.after.compose(local) })
         }
         let .Some(pair) = poses[i] else { return false }
-        if !pair.after.close(pair.before) || pair.after.orientation() != pair.before.orientation() { return false }
+        if !pair.after.close(pair.before) || pair.after.orientation() != pair.before.orientation() ||
+           pair.after.inverse() is .None { return false }
     }
     true
 }
 
-pub fn Forest.reparent(mut f: Forest, w: World, id: NodeId, parent: NodeId, keep: Keep) -> bool {
+fn Forest.reparent(mut f: Forest, w: World, id: NodeId, parent: NodeId, keep: Keep) -> bool {
     let .Some(i) = f.lookup(id) else { return false }
     if f.rows[i].spec.attachment is .Some(_) { return false }
     let cursor = parent
@@ -181,9 +186,17 @@ pub fn Forest.reparent(mut f: Forest, w: World, id: NodeId, parent: NodeId, keep
 fn Forest.rebuild(mut f: Forest) {
     f.order.clear()
     f.path.clear()
-    for node in mut f.rows { node.ordered = false }
+    for node in mut f.rows {
+        node.ordered = false
+        node.child = NodeId { value: 0 }
+        node.sibling = NodeId { value: 0 }
+    }
     for row in f.index {
         if row == f.index.len() { continue }
+        if f.lookup(f.rows[row].spec.parent) is .Some(parent) {
+            f.rows[row].sibling = f.rows[parent].child
+            f.rows[parent].child = f.rows[row].spec.id
+        }
         let i = row
         while !f.rows[i].ordered {
             f.path.push(i)
@@ -237,18 +250,18 @@ pub fn Forest.sync(mut f: Forest, w: World, force: bool) -> u64 {
     updated
 }
 
-pub fn Forest.at(f: Forest, index: u64) -> Option<NodeId> {
+fn Forest.at(f: Forest, index: u64) -> Option<NodeId> {
     if !f.ready || index >= f.order.len() { return .None }
     .Some(f.rows[f.order[index]].spec.id)
 }
 
-pub fn Forest.matrix(f: Forest, id: NodeId) -> Option<Affine> {
+fn Forest.matrix(f: Forest, id: NodeId) -> Option<Affine> {
     let .Some(i) = f.lookup(id) else { return .None }
     if !f.ready || !f.rows[i].valid { return .None }
     .Some(f.rows[i].matrix.clone())
 }
 
-pub fn Forest.visible(f: Forest, id: NodeId) -> bool {
+fn Forest.visible(f: Forest, id: NodeId) -> bool {
     let .Some(i) = f.lookup(id) else { return false }
     f.ready && f.rows[i].visible
 }

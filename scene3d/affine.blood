@@ -66,7 +66,15 @@ fn Affine.orientation(a: Affine) -> i32 {
 
 pub fn Affine.mirrored(a: Affine) -> bool { a.orientation() < 0 }
 
-fn Affine.inverse(a: Affine) -> Option<Affine> {
+pub fn Affine.inverse(a: Affine) -> Option<Affine> {
+    // Following a moving platform usually changes only the translation.
+    // Exact identity columns already establish orientation and conditioning.
+    if a.x.x == 1.0 && a.y.y == 1.0 && a.z.z == 1.0 &&
+       a.x.y == 0.0 && a.x.z == 0.0 && a.y.x == 0.0 &&
+       a.y.z == 0.0 && a.z.x == 0.0 && a.z.y == 0.0 {
+        if !a.t.finite() { return .None }
+        return .Some(Affine { t: a.t.times(-1.0) })
+    }
     // Large dependent columns can leave a nonzero rounding residual in
     // the raw determinant. A collapsed child cannot expose a bad inverse.
     if a.orientation() == 0 { return .None }

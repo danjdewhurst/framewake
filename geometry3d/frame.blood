@@ -1,0 +1,37 @@
+namespace geometry3d
+
+pub const HEADER: u64 = 32
+
+/// Extra uniform data for a particular game. The shader defines the
+/// coordinate system and meaning of the four subject components.
+@derive(Copy)
+pub struct Uniforms {
+    time: f64 = 0.0
+    subject: camera3d.Vec3 = camera3d.vec(0.0,0.0,0.0)
+    status: f64 = 0.0
+}
+
+priv fn uniform(mut out: [f32], at: u64, v: camera3d.Vec3, w: f64) {
+    out[at] = v.x.to_f32()
+    out[at+1] = v.y.to_f32()
+    out[at+2] = v.z.to_f32()
+    out[at+3] = w.to_f32()
+}
+
+/// Write the same eye-relative projection and four vec4s for both hosts.
+/// Validate the complete conversion before touching a previous header.
+@budget(max_heap_allocs: 0, max_buffer_copies: 0)
+pub fn write_view(mut out: [f32], camera: camera3d.Camera, data: Uniforms) -> bool {
+    let scale = camera.scale().to_f32()
+    let aspect = camera.aspect().to_f32()
+    if out.len() < HEADER || !fits(camera.eye()) || !fits(data.subject) ||
+       !data.time.to_f32().is_finite() || !data.status.to_f32().is_finite() ||
+       !scale.is_finite() || scale <= 0.0 || !aspect.is_finite() || aspect <= 0.0 { return false }
+    let matrix = camera.matrix_f32() ?? return false
+    for i in 0u64..16 { out[i] = matrix[i] }
+    uniform(mut out,16,camera.eye(),data.time)
+    uniform(mut out,20,data.subject,data.status)
+    uniform(mut out,24,camera.forward(),camera.scale())
+    uniform(mut out,28,camera.right(),camera.aspect())
+    true
+}

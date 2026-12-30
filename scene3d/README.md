@@ -12,8 +12,11 @@ game's dependencies. It has no dependencies or host capabilities.
 [`World`](world.blood) stores signed integer positions at 36,000 units per
 metre within ±1,800,000,000 per axis. Positive Y points up and negative Z
 points forward. The game supplies the tick, movement and velocity. Save
-them alongside the world. The [offline comparison](../experiments/scene3d/README.md)
-adds a visual hierarchy and benchmarks in a separate build.
+them alongside the world. Use [Forest](instances.blood) for a separate hierarchy of
+visual instances. It stays out of the world and checkpoints. See the
+[renderer guide](../renderer3d/README.md) for placement, transforms
+and picking. The [offline comparison](../experiments/scene3d/README.md)
+exercises the hierarchy on native and Wasm builds.
 
 ## Keep track of an object
 

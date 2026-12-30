@@ -83,22 +83,36 @@ fn read_view(id: u64, mut out: [i32], mut tiles: [i32]) -> i32 {
     if d.scenes.len() > 0 {
         if !scene_view(d, mut out, mut tiles) { return 0 }
     } else {
+        let original = if d.trial { d.original.summary() } else { d.active.summary() }
         let sim = d.active.actor()
         let layout = course(sim.tick)
-        let original = if d.trial { d.original.summary() } else { d.active.summary() }
-        if !actor_view(sim, direction(d.active), d.active.summary(), original, layout, mut out) { return 0 }
-        if d.active.trace() is .Some(row) { incoming(row, mut out) }
+        if !d.active.write_view(sim,layout,original,mut out,mut tiles) { return 0 }
         if d.trial && sim.tick <= original.end {
             let ghost = d.original.actor()
             assert ghost.tick == sim.tick
             if !ghost_view(ghost, direction(d.original), layout, mut out) { return 0 }
         }
-        write_tiles(layout, mut tiles)
     }
     out[27] = if d.trial { 1 } else { 0 }
     out[28] = stamp(d.change)
     out[61] = if d.manual { 1 } else { 0 }
     1
+}
+
+fn Run.write_view(r: Run, sim: Sim, layout: [Tile], original: Summary, mut out: [i32], mut tiles: [i32]) -> bool {
+    if !actor_view(sim,direction(r),r.summary(),original,layout,mut out) { return false }
+    if r.trace() is .Some(row) { incoming(row,mut out) }
+    write_tiles(layout,mut tiles)
+    true
+}
+
+/// Read the current unbranched view without opening a host or creating a desk.
+pub fn Run.snapshot(r: Run, mut out: [i32], mut tiles: [i32]) -> bool {
+    if out.len() != 64 || tiles.len() != TILE_COUNT*9 { return false }
+    for i in 0u64..out.len() { out[i] = 0 }
+    out[28] = -1
+    let sim = r.actor()
+    r.write_view(sim,course(sim.tick),r.summary(),mut out,mut tiles)
 }
 
 priv fn scene_view(d: Desk, mut out: [i32], mut tiles: [i32]) -> bool {

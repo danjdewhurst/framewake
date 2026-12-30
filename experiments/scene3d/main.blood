@@ -35,14 +35,12 @@ priv fn body_at(i: u64) -> Body {
     }
 }
 
-priv fn build_forest(w: World, handles: [Handle]) -> Forest {
-    let f = Forest.new(handles.len().to_u32())
-    for i in 0u64..handles.len() {
-        let id = NodeId { value: (i+1).to_u32() }
-        let v = Visual { id, mesh: .Some(1), local: Affine { t: Vector { z: -1.0 } } }
-        if i%10 == 0 { v.attachment = .Some(handles[i]) }
-        else { v.parent = NodeId { value: (i-i%10+1).to_u32() } }
-        assert f.add(w, move v)
+priv fn build_forest(w: World, handles: [Handle], parts: [Part], session: u64) -> Forest {
+    let f = Forest.create(session,handles.len().to_u32())
+    for group in 0u64..handles.len()/10 {
+        let i = group*10
+        let placement = Placement { first: (i+1).to_u32(), attachment: .Some(handles[i]) }
+        assert f.instantiate(w,placement,parts) is .Some(_)
     }
     assert f.sync(w,false) == handles.len()
     f
@@ -53,7 +51,8 @@ priv fn update(mut f: Forest, w: World, sparse: bool, force: bool, height: f64) 
     let i = stride
     while i <= f.len() {
         let local = Affine { t: Vector { y: height, z: -1.0 } }
-        assert f.set_local(NodeId { value: i.to_u32() }, move local)
+        let .Some(h) = f.resolve(i.to_u32()) else { assert false; return 0 }
+        assert f.transform(w,h,move local)
         i += stride
     }
     f.sync(w,force)
@@ -83,6 +82,8 @@ priv fn verify_bodies(w: World, ids: [Handle]) {
 priv fn measure(n: u64, pair: u64) needs { std.sys.Stdio } {
     let run = n*100+pair*4
     let ids: Vec<Handle> = Vec.with_capacity(n)
+    let parts = Vec.filled(10,Part { parent: 1, mesh: .Some(1), local: Affine { t: Vector { z: -1.0 } } })
+    parts[0].parent = 0
     let before = counts()
     let start = std.perf.now_ns()
     let w = World.new(run,n)
@@ -94,9 +95,9 @@ priv fn measure(n: u64, pair: u64) needs { std.sys.Stdio } {
     verify_bodies(w,ids.view_of())
     before = counts()
     start = std.perf.now_ns()
-    let f = build_forest(w,ids.view_of())
+    let f = build_forest(w,ids.view_of(),parts.view_of(),run)
     report(n,pair,"forest",start,before)
-    let baseline = build_forest(w,ids.view_of())
+    let baseline = build_forest(w,ids.view_of(),parts.view_of(),run+1)
     for sparse in [true,false] {
         let h = if sparse { 1.0f64 } else { 2.0f64 }
         for pass in 0u64..2 {

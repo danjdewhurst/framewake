@@ -20,7 +20,7 @@ here=$PWD
 node --check wasm.mjs
 BLOOD_WASM_LD="${BLOOD_WASM_LD:-$(command -v wasm-ld)}"
 export BLOOD_WASM_LD
-# Only this comparison build includes the visual hierarchy and host exports.
+# Keep the benchmark and host exports outside the reusable package.
 mkdir "$work/src"
 cp ../../scene3d/*.blood "$work/src/"
 cp ./*.blood "$work/src/"

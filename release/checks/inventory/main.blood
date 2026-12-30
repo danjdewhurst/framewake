@@ -12,7 +12,7 @@ priv fn separate(path: str) -> bool {
     for root in ["experiments", "reload", "site", "release/archive", "release/compat", "release/checks"] {
         if path == root || path.starts_with("$root/") { return true }
     }
-    for name in ["camera3d", "controller3d", "geometry3d", "scene3d", "stage3d"] {
+    for name in ["camera3d", "controller3d", "geometry3d", "renderer3d", "scene3d", "stage3d"] {
         if path == name { return true }
     }
     false

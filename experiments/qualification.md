@@ -18,6 +18,9 @@ The [2D release checklist](../docs/stability.md) is independent.
 - [Gantry](gantry/README.md) plays the same cargo route on Linux and
   the web. Use its inspector to change a platform, rule or jump press.
   Its files and course are separate from Relay.
+- [Lookout](lookout/README.md) shows simplified views of Gantry and
+  Blood Rush recordings using one [Blood renderer](../renderer3d/README.md).
+  Change the projection or pick a triangle in either game without Studio.
 
 ## Choose a movement model
 
