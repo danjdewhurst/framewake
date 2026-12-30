@@ -22,7 +22,9 @@ BLOOD_WASM_LD="$(command -v wasm-ld)" blood build studio --target wasm32-unknown
 blood run webexport.main -- studio
 ```
 
-Open `target/framewake.html` for [Studio](EDITOR.md) or `target/crossing.html` to play. Both need a browser with WebAssembly support. To share your own level, pass a valid recording and a new destination to the same builder. This builds only the game. The scene and its inputs will be visible to anyone who receives the file.
+Open `target/framewake.html` for [Studio](EDITOR.md) or `target/crossing.html` to play. Both need a browser with WebAssembly support. In Studio, choose **Game projects** to [inspect and edit Mote and Crossing](PROJECTS.md). The builder embeds a second Blood module for those projects. Studio loads it on first use. The exported Crossing player omits it.
+
+To share your own level, pass a valid recording and a new destination to the same builder. This builds only the game. The scene and its inputs will be visible to anyone who receives the file.
 
 ```sh
 blood build wake.main --release -o target/wake
@@ -44,6 +46,12 @@ node studio/test.mjs
 node studio/test.mjs target/studio.wasm target/wake
 node studio/build_test.mjs
 node studio/project_test.mjs
+node --test studio/frames_test.mjs
+blood test studio/session studio/projects --engine native
+blood build demo.main --release -o target/mote
+BLOOD_WASM_LD="$(command -v wasm-ld)" blood build inspector --target wasm32-unknown-unknown --emit cdylib --release -o target/inspector.wasm
+node studio/projects_test.mjs target/wake target/mote target/inspector.wasm
+python3 studio/projects_test.py
 python3 studio/player_test.py
 python3 studio/editor_test.py
 # Also round-trip an offline report through a live trial and native frame comparison.
@@ -69,6 +77,20 @@ Run `node studio/stress.mjs` for a longer check. It paints 36,000 frames with 12
 The editor test also reconstructs a five-frame [animated clip](EDITOR.md#direct-a-replay)
 and checks every pixel against the preview. It covers trim, camera keys,
 undo, cancellation and returning to the same selected frame.
+
+The game project tests need Node with `node:zlib.crc32` and native `wake` and
+`mote` executables. They check the embedded module and decode its FWRN bytes
+independently at every boundary. The optional inspector module checks
+the shared rows, picking rectangles and complete RGBA frames at each
+boundary. Pass an optional output directory to
+`studio/projects_test.py` for synthetic desktop and touch captures. See
+[the game interface](PROJECTS.md#add-a-game) to add a project or run the
+same operations in a headless tool.
+
+| Where to find Game projects | Before | After |
+| --- | --- | --- |
+| Desktop toolbar | [Before](../docs/studio-projects-editor-before.png) | [After](../docs/studio-projects-editor-after.png) |
+| Phone project menu | [Before](../docs/studio-projects-menu-before.png) | [After](../docs/studio-projects-menu-after.png) |
 
 ## Boundaries
 

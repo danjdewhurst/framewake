@@ -1,6 +1,8 @@
 # Framewake Studio
 
-Open [the offline editor](../docs/play.md#try-framewake-studio) in a browser or [build it locally](README.md#build). Studio edits Crossing levels and recordings. The file includes the Blood simulation, the renderer and a complete example. Nothing is uploaded. Save your work before closing or reloading the page.
+Open [the offline editor](../docs/play.md#try-framewake-studio) in a browser or [build it locally](README.md#build). Studio starts in the Crossing editor. The file includes the Blood simulation, the renderer and a complete example. Nothing is uploaded. Save your work before closing or reloading the page.
+
+In a local build, choose **Game projects** to [inspect Mote and Crossing](PROJECTS.md) in the same view. On a phone, open the project menu first. Each game supplies its scene hierarchy, components and breakpoints. Return with **Editor** or **Esc** to continue the Crossing project below.
 
 ## Find the missed jump
 
