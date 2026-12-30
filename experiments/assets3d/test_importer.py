@@ -291,11 +291,11 @@ def snapshot(folder):
 
 def check(exe, folder, framewake=False):
     command = [exe, "assets", "glb"] if framewake else [exe]
-    env = dict(os.environ, PATH="") if framewake else None
+    env = dict(os.environ, PATH="")
 
-    def invoke(*args, preexec_fn=None):
-        return subprocess.run([*command, *args], cwd=folder, capture_output=True, timeout=10,
-                              env=env, preexec_fn=preexec_fn)
+    def invoke(*args, stdout=subprocess.PIPE, preexec_fn=None):
+        return subprocess.run([*command, *args], cwd=folder, stdout=stdout, stderr=subprocess.PIPE,
+                              timeout=10, env=env, preexec_fn=preexec_fn)
 
     def run(*args, reject=False, preexec_fn=None):
         unchanged = reject or args[0] in ("check", "-h", "--help")
@@ -340,9 +340,9 @@ def check(exe, folder, framewake=False):
                                  f"got {len(result.stdout)}")
         assert snapshot(folder) == before, name
         if valid:
-            report = expected_report(source)
-            assert json.loads(run("check", source)) == report, name
-            assert json.loads(run("build", source, target)) == report, name
+            report = run("check", source)
+            assert json.loads(report) == expected_report(source), name
+            assert run("build", source, target) == report, name
             assert target.read_bytes() == expected and source.read_bytes() == data, name
             assert set(folder.iterdir()) == {source, target}, name
             accepted += 1
@@ -353,6 +353,15 @@ def check(exe, folder, framewake=False):
 
     original = (FIXTURES/"original.glb").read_bytes()
     source.write_bytes(original)
+    expected = convert(*chunks(original))
+    if sys.platform == "linux":
+        # Report output can fail after the new pack has replaced the old one.
+        target.write_bytes(b"previous")
+        with open("/dev/full", "wb") as full:
+            result = invoke("build", source, target, stdout=full)
+        assert result.returncode == 2 and result.stderr.strip(), result
+        assert target.read_bytes() == expected and source.read_bytes() == original
+
     target.write_bytes(b"previous")
     if framewake:
         # A valid file in command position must never activate standalone publication.
@@ -360,7 +369,12 @@ def check(exe, folder, framewake=False):
         run(source.name, "new.pack", reject=True)
     else:
         assert not run(source, target)
-        assert target.read_bytes() == convert(*chunks(original)) and source.read_bytes() == original
+        assert target.read_bytes() == expected and source.read_bytes() == original
+        named_pack = source.rename(folder/"pack")
+        target.write_bytes(b"previous")
+        assert not run("./pack", target)
+        assert target.read_bytes() == expected and named_pack.read_bytes() == original
+        named_pack.rename(source)
     assert set(folder.iterdir()) == {source, target}
 
     # Use different bytes so a failed build cannot silently republish the same pack.

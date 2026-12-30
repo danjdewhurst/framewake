@@ -14,21 +14,21 @@ test "readelf version needs compare every GLIBC name numerically" {
     }
 }
 
-test "Gantry requires an ELF64 x86-64 header and only libc or libm without search paths" {
+test "Terminal kits require an ELF64 x86-64 header and only libc or libm without search paths" {
     let class = "  Class:                             ELF64\n"
     let machine = "  Machine:                           Advanced Micro Devices X86-64\n"
     let header = "ELF Header:\n$class$machine"
     let libc = " 0x0000000000000001 (NEEDED)             Shared library: [libc.so.6]\n"
     let libm = " 0x0000000000000001 (NEEDED)             Shared library: [libm.so.6]\n"
-    assert gantry_elf(header, libc)
-    assert gantry_elf(header, libm)
-    assert gantry_elf(header, "$libm$libc")
-    assert !gantry_elf("  Class: ELF32\n$machine", libc)
-    assert !gantry_elf("${class}  Machine: AArch64\n", libc)
-    assert !gantry_elf(header, " 0x0000000000000000 (NULL)               0x0")
-    assert !gantry_elf(header, "${libc} 0x0000000000000001 (NEEDED) Shared library: [libz.so.1]")
-    assert !gantry_elf(header, "${libc} 0x0000000000000001 (NEEDED) Shared library: [ libc.so.6]")
+    assert terminal_elf(header, libc)
+    assert terminal_elf(header, libm)
+    assert terminal_elf(header, "$libm$libc")
+    assert !terminal_elf("  Class: ELF32\n$machine", libc)
+    assert !terminal_elf("${class}  Machine: AArch64\n", libc)
+    assert !terminal_elf(header, " 0x0000000000000000 (NULL)               0x0")
+    assert !terminal_elf(header, "${libc} 0x0000000000000001 (NEEDED) Shared library: [libz.so.1]")
+    assert !terminal_elf(header, "${libc} 0x0000000000000001 (NEEDED) Shared library: [ libc.so.6]")
     for tag in ["RPATH", "RUNPATH"] {
-        assert !gantry_elf(header, "${libm} 0x000000000000001d ($tag) Library search path: [.]")
+        assert !terminal_elf(header, "${libm} 0x000000000000001d ($tag) Library search path: [.]")
     }
 }

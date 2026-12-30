@@ -1,14 +1,17 @@
 #!/usr/bin/env bash
-# Private entry shared by build.sh and gantry.sh. Compile the release packer
-# from the same clean source snapshot as the games.
+# Compile the release packer from the same clean snapshot as each download.
 set -euo pipefail
 error() { printf '%s\n' "$1" >&2; exit 2; }
 [[ $# == 2 && -n $2 ]] || exit 2
 profile=$1
 source_flags=()
+extra=()
+terminal=0
 case $profile in
     2d) source_flags=(--2d) ;;
-    full|gantry) ;;
+    full) ;;
+    gantry) terminal=1; extra=(sha256sum) ;;
+    glb) terminal=1 ;;
     *) exit 2 ;;
 esac
 unset CDPATH BLOOD_CPU
@@ -21,12 +24,11 @@ dest=$2
 [[ $OSTYPE == linux* && $(uname -m) == x86_64 ]] || error "build on Linux x86-64"
 
 export LC_ALL=C BLOOD_OFFLINE=1 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
-extra=(wasm-ld node)
-if [[ $profile == gantry ]]; then extra=(sha256sum); fi
+if (( ! terminal )); then extra=(wasm-ld node); fi
 for command in bash git tar blood clang strip readelf "${extra[@]}"; do
     type -P "$command" >/dev/null || error "missing tool: $command"
 done
-if [[ $profile != gantry ]]; then
+if (( ! terminal )); then
     BLOOD_WASM_LD=$(type -P wasm-ld)
     export BLOOD_WASM_LD
 fi
@@ -55,13 +57,13 @@ export XDG_CACHE_HOME="$work/cache"
     export BLOOD_CPU=generic BLOOD_DIRECT_LD=0
     export BLOOD_CC="$PWD/release/cc" BLOOD_RELEASE_CC="$PWD/release/cc"
     cd target
-    if [[ $profile == gantry ]]; then
-        ./releasepack --gantry -- "$commit" "$epoch" "${compiler%/*}" "$dest"
+    if (( terminal )); then
+        ./releasepack "--$profile" -- "$commit" "$epoch" "${compiler%/*}" "$dest"
     else
         ./releasepack --linux -- "$profile"
     fi
 )
-if [[ $profile != gantry ]]; then
+if (( ! terminal )); then
     bash release/assist/build.sh > target/firefly-assist.json
     cd target
     ./releasepack --downloads -- "$commit" "$epoch" "${compiler%/*}" "$profile" "$dest"

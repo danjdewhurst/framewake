@@ -1,0 +1,29 @@
+namespace releasepack
+
+const GLB: str = "framewake-glb-experimental-linux-x86_64"
+
+priv fn glb_tool() needs { std.sys.Process } fails { Problem, std.sys.IoError } {
+    run_build("../experiments/assets3d/importer", "blood",
+        ["build", "glb.main", "--release", "-o", "../../../target/$GLB/glb"])?
+}
+
+priv fn glb_fixtures() needs { std.sys.Fs, std.sys.Process } fails { Problem, std.sys.IoError } {
+    let source = "../experiments/assets3d/fixtures"
+    std.sys.Fs.create_dir_mode("$GLB/fixtures", 0o755)?
+    // Match the authoring manifest in order. The pack hashes are expected
+    // results for the recipient to reproduce, not files in the kit.
+    let sums = ""
+    for name in ["grid.png", "original.glb", "visual.glb", "trial.glb", "beacon.glb"] {
+        let data = std.sys.Fs.read("$source/$name")?
+        write_new(std.path.OsPath.from_str("$GLB/fixtures/$name"), data)?
+        sums.push("${std.enc.hex_32(std.crypto.sha256(data))}  $name\n")
+    }
+    for stem in ["beacon", "original", "visual", "trial"] {
+        let data = capture(GLB, "./glb", ["pack", "fixtures/$stem.glb"])?
+        sums.push("${std.enc.hex_32(std.crypto.sha256(data))}  $stem.pack\n")
+    }
+    if sums != text_file("$source/SHA256SUMS")? {
+        fail Problem { message: "GLB source or pack differs from the fixture manifest." }
+    }
+    write_new(std.path.OsPath.from_str("$GLB/fixtures/SHA256SUMS"), sums)?
+}

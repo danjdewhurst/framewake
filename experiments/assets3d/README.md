@@ -14,6 +14,10 @@ includes the three parcel exports and the lighthouse.
 
 ## Try a pack
 
+On Linux x86-64 the [native converter kit](../../release/README.md#native-glb-converter)
+contains `glb`, an [offline guide](../../release/glb.md) and four examples.
+It uses the same importer as the commands below.
+
 With a [source build of the Framewake CLI](../../scaffold/README.md#edit-game-assets-offline),
 run `target/framewake assets glb check experiments/assets3d/fixtures/beacon.glb`
 from the repository root. It supports the same `check`, `pack` and `build`

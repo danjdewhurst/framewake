@@ -36,7 +36,7 @@ priv fn compatible_glibc(versions: str) -> bool {
     found
 }
 
-priv fn gantry_elf(header: str, dynamic: str) -> bool {
+priv fn terminal_elf(header: str, dynamic: str) -> bool {
     let elf64 = false
     let x86 = false
     for line in header.lines() {
