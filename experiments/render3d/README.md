@@ -7,8 +7,9 @@ clear the selection. Resize the viewport to compare aspect ratios.
 
 ## Build and run
 
-Start in `experiments/render3d`. Use Blood 0.0.25, wasm-ld, Python 3, a
-C11 compiler and Linux x86-64 with SDL2 2.0.18+ and OpenGL 3.3 core.
+Start in `experiments/render3d`. Use Blood 0.0.25, wasm-ld, Bash, GNU
+coreutils (including timeout), a C11 compiler and Linux x86-64 with
+SDL2 2.0.18+ and OpenGL 3.3 core.
 The build links the runtime sonames directly. It needs no SDK headers.
 It produces both hosts in the ignored local `target` directory.
 

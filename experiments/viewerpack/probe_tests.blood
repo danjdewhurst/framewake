@@ -1,0 +1,28 @@
+namespace viewerpack
+
+test "probes share escaped shaders but only instances prefixes the native version" {
+    provide { std.sys.MemFs } {
+        for dir in ["/src", "/tiles", "/deck"] { std.sys.Fs.make_dir_all(dir)? }
+        std.sys.write_text("/src/vertex.glsl", "é\r\n")?
+        std.sys.write_text("/src/fragment.glsl", "\"\\")?
+        std.sys.write_text("/src/web.js", "run()")?
+        std.sys.Fs.write("/tiles/tiles.wasm", b"\x00asm\x01\x00\x00\x00")?
+        pack(["instances", "/src", "/tiles", "/compiler"])?
+        let shaders = r#"{"vertex": "\u00e9\n", "fragment": "\"\\"}"#
+        let vertex = r##"static const char *vertex = "#version 330 core\n" "\u00e9\n";"##
+        let fragment = r##"static const char *fragment = "#version 330 core\n" "\"\\";"##
+        assert std.sys.Fs.read_text("/tiles/shaders.h")? == "$vertex\n$fragment\n"
+        let start = r#"<!doctype html><meta charset="utf-8"><title>Instance probe</title><script>"#
+        assert std.sys.Fs.read_text("/tiles/instances.html")? == "$start\nconst shaders = $shaders, encoded = \"AGFzbQEAAAA=\"\nrun()</script>\n"
+
+        std.sys.write_text("/src/page.html", "<script>@SCRIPT@</script>\r")?
+        std.sys.write_text("/src/web.js", "@SHADERS@\r\n@WASM@")?
+        std.sys.Fs.write("/deck/deck.wasm", b"\x00asm\x01\x00\x00\x00\xff")?
+        pack(["render3d", "/src", "/deck", "/compiler"])?
+        let plain = r#"static const char *vertex = "\u00e9\n";
+static const char *fragment = "\"\\";
+"#
+        assert std.sys.Fs.read_text("/deck/shaders.h")? == plain
+        assert std.sys.Fs.read_text("/deck/hangar.html")? == "<script>$shaders\nAGFzbQEAAAD/</script>\n"
+    }
+}

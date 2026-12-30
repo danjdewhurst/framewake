@@ -7,8 +7,10 @@ material. The scene has no depth, lighting, textures, culling or presentation.
 
 ## Reproduce
 
-Start here on Linux x86-64 with Blood 0.0.25, wasm-ld, a C11 compiler,
-Python 3, GNU timeout, SDL2 with offscreen support, OpenGL 3.3 core, Node,
+Build both hosts here on Linux x86-64 with Blood 0.0.25, wasm-ld, Bash,
+GNU coreutils (including timeout), a C11 compiler, SDL2 with offscreen
+support and OpenGL 3.3 core. The build uses Blood to pack the web page
+and shaders. The measurement and test scripts also need Python 3, Node,
 Playwright available to `require("playwright")` and Chrome with WebGL 2.
 
 ```sh
