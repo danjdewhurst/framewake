@@ -208,6 +208,21 @@ def keyboard(page):
     expect(find("#deskPending")).to_contain_text("Staged")
 
 
+def overlap(page, touch):
+    find = page.locator
+    find("#deskNodes").get_by_role("button", name="Landing pier", exact=True).click()
+    find("#deskField1").fill("20")
+    number(page, "Field2", 210)
+    find("#deskNodes").get_by_role("button", name="Departure pier", exact=True).click()
+    frame = find("#deskFrame")
+    frame.evaluate("c => c.scrollIntoView({block:'center'})")
+    pick(page, 80, 212, touch)
+    expect(find("#deskEntity")).to_have_text("Landing pier")
+    find("#deskDiscard").click()
+    find("#deskNodes").get_by_role("button", name="Courier").click()
+    frame.evaluate("c => c.scrollIntoView({block:'center'})")
+
+
 def harbour(page):
     find = page.locator
     choose = find("#deskGames")
@@ -218,6 +233,15 @@ def harbour(page):
     expect(find("#deskEntity")).to_have_text("Courier")
     expect(find("#deskNodes button")).to_have_count(10)
     layout(page)
+    overlap(page, False)
+    find("#deskNodes").get_by_role("button", name="Beacon", exact=True).click()
+    find("#deskField1").fill("198")
+    number(page, "Field2", 200)
+    find("#deskWatch").select_option(label="Landing")
+    find("#deskRun").click()
+    expect(at).to_have_value("50")
+    expect(find("#deskEvent")).to_have_text("Breakpoint at 50 · Landing · Courier · Arrival · Courier")
+    find("#deskDiscard").click()
     find("#deskNodes").get_by_role("button", name="Beacon", exact=True).press("Enter")
     expect(find("#deskOutside")).to_be_visible()
     find("#deskEnd").click()
@@ -335,6 +359,7 @@ def touch_controls(page):
     expect(find("#deskPending")).to_contain_text("Staged")
     find("#deskGames").select_option("2")
     expect(at).to_have_value("27")
+    overlap(page, True)
     pick(page, 80, 210, True)
     expect(find("#deskEntity")).to_have_text("Departure pier")
     panel("Inspector")
@@ -383,10 +408,32 @@ def touch_controls(page):
     expect(find("#tick")).to_have_value("38")
 
 
+def delayed_open(browser):
+    page = browser.new_page(viewport={"width": 1440, "height": 900}, offline=True)
+    page.goto(Path("target/framewake.html").resolve().as_uri())
+    expect(page.locator("#tick")).to_have_value("38")
+    page.evaluate("""() => {
+        const load = WebAssembly.instantiate
+        WebAssembly.instantiate = async function(...args) {
+            await new Promise(resolve => window.loadProjects = resolve)
+            return load.apply(this, args)
+        }
+    }""")
+    page.click("#browseProjects")
+    page.wait_for_function("!!window.loadProjects")
+    page.click("#play")
+    expect(page.locator("#play")).to_have_attribute("aria-label", "Pause")
+    page.evaluate("loadProjects()")
+    expect(page.locator("#projectDesk")).to_be_visible()
+    expect(page.locator("#play")).to_have_attribute("aria-label", "Play")
+    page.close()
+
+
 def main():
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(channel="chrome", headless=True, chromium_sandbox=True)
         print("Offline Chrome", browser.version, flush=True)
+        delayed_open(browser)
         for width, height, touch in [(1440, 900, False), (390, 844, True), (320, 568, True),
                                      (568, 320, True), (768, 1024, True), (800, 768, True),
                                      (1024, 420, True), (1024, 768, True), (1440, 900, True), (390, 844, False)]:

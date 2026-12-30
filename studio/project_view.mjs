@@ -239,6 +239,8 @@ function setupGameProjects(player) {
                 for (const item of engine.games) picker.append(new Option(item.game + " · " + item.name, item.id))
             }
             if (player.live || document.querySelector("dialog[open]")) return
+            // Replay may have resumed while the lazy module was loading.
+            player.pause()
             previousTitle = document.title
             if (data) importFile(data)
             else display(picker.value)

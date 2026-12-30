@@ -24,7 +24,11 @@ pub struct Scene {
 pub struct Source { pub settings: Vec<inspection.Row>, pub inputs: Vec<u8> }
 
 @derive(Copy, std.Json)
-pub struct Rect { pub x: i32, pub y: i32, pub width: i32, pub height: i32 }
+pub struct Rect {
+    pub x: i32, pub y: i32, pub width: i32, pub height: i32
+    // Higher layers paint later and win an overlapping pick.
+    pub layer: u32 = 0
+}
 
 /// Implement this interface in a game package. Start checks joint invariants
 /// and reserves pose storage. Step appends one pose and ordered events. The

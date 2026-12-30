@@ -42,6 +42,10 @@ pub fn Session.report<G: Game>(s: Session<G>) -> Option<str> {
             bounds.push(Target { entity: item.id, rect })
         }
     }
+    bounds.sort_by { a, b =>
+        if a.rect.layer == b.rect.layer { a.entity.serial.cmp(b.entity.serial) }
+        else { b.rect.layer.cmp(a.rect.layer) }
+    }
     let other: Option<Vec<inspection.Row>> = .None
     if s.has_trial() { other = rows(s.take(!selected.trial), at) }
     let events: Vec<recording.Fact> = []

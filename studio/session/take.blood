@@ -1,9 +1,9 @@
 namespace workbench
 
 struct Take<G> {
-    source: Source
-    game: G
-    run: recording.Run
+    priv source: Source
+    priv game: G
+    priv run: recording.Run
 }
 
 priv fn limits(ticks: u64, fields: u64, subjects: u64) -> recording.Limits {

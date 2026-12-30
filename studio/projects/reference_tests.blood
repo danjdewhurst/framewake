@@ -58,10 +58,14 @@ test "every Crossing sample agrees with the native timeline including controller
         if at != 0 {
             assert b.inputs.len() == 1 && b.inputs[0] == sample.buttons.mask()
             let prior = direct.history()[at-1]
-            if prior.walked_off(sample) { assert b.observed.facts[0] == event(1, 1) }
-            if prior.effect(sample) is .Some(cue) {
-                assert b.observed.facts[b.observed.facts.len()-1] == event(2+cue.index().to_u32(), 1)
-            }
+            let facts: Vec<recording.Fact> = []
+            let grounded = prior.controller.motion.grounded
+            if grounded && !motion.grounded && !sample.controller.jumped { facts.push(event(1, 1)) }
+            if sample.controller.jumped { facts.push(event(2, 1)) }
+            if motion.grounded && (!grounded || motion.velocity.y > 0) { facts.push(event(3, 1)) }
+            if sample.outcome == .Fell { facts.push(event(4, 1)) }
+            if sample.outcome == .Arrived { facts.push(event(5, 1)) }
+            assert b.observed.facts == facts.view_of()
         }
         assert workbench.lookup(rows, id(1), 1) == .Some(.I32(sample.position.x))
         assert workbench.lookup(rows, id(1), 2) == .Some(.I32(sample.position.y))

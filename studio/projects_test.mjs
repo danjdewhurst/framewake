@@ -97,7 +97,8 @@ function invalidFiles(pair, middle, end) {
         {current: {...marks.current, boundary: 1025}},
         {current: {...marks.current, entity: id(1000)}},
         {current: {...marks.current, stop: {Event: {kind: 0}}}},
-        {current: {...marks.current, pending: 128}}, {extra: true}
+        {current: {...marks.current, pending: 128}},
+        {current: {...marks.current, boundary: 0, trial: false, pending: 1}}, {extra: true}
     ]) {
         const text = Buffer.from(JSON.stringify({...marks, ...patch}))
         assert.throws(() => open(seal(Buffer.concat([prefix, text]))))
@@ -165,7 +166,9 @@ if (process.argv[4]) {
             }
             for (const {entity, ...rect} of ref.bounds) {
                 const here = state.bounds.find(b => b.entity.serial === entity.serial)
-                assert.deepEqual(here, {entity, rect})
+                const {layer, ...area} = here.rect
+                assert(Number.isSafeInteger(layer))
+                assert.deepEqual({entity: here.entity, rect: area}, {entity, rect})
             }
             p.paint(pixels)
             assert.deepEqual(pixels, other.paint(width, height), p.scene.game + " at " + at)
@@ -194,6 +197,7 @@ for (const [p, original, at, serial, input, rule, level] of [
     for (const action of invalid) {
         assert.throws(() => p.send(action))
         assert.deepEqual(p.state, anchor)
+        assert.deepEqual(p.query(), anchor)
         assert.deepEqual(frame(p), pixels)
         assert.deepEqual(p.recording(), original)
     }
@@ -211,6 +215,7 @@ for (const [p, original, at, serial, input, rule, level] of [
         assert.throws(() => p.send("Discard", anchor.at))
         assert.throws(() => p.send(edit(rule, rule)))
         assert.deepEqual(p.state, before)
+        assert.deepEqual(p.query(), before)
         const trialBytes = p.recording(true)
         const file = p.save(), pair = Buffer.from(file)
         const start = 16, middle = start + pair.readUInt32LE(8), end = middle + pair.readUInt32LE(12)

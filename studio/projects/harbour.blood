@@ -109,7 +109,12 @@ impl workbench.Game for Harbour {
         let before = current(g)
         let .Some(after) = g.course.advance(before, g.rules, buttons) else { return false }
         if before.walked_off(after) { events.push(event(1, 1)) }
-        if before.effect(after) is .Some(effect) { events.push(event(2+effect.index().to_u32(), 1)) }
+        // The audio mixer can choose a single cue. Record every matching
+        // transition in controller order, then the terminal outcome.
+        if after.controller.jumped { events.push(event(2, 1)) }
+        if after.controller.motion.landed_from(before.controller.motion) { events.push(event(3, 1)) }
+        if after.outcome == .Fell { events.push(event(4, 1)) }
+        if after.outcome == .Arrived { events.push(event(5, 1)) }
         g.poses.push(after)
         true
     }
@@ -140,12 +145,16 @@ impl workbench.Game for Harbour {
         let camera = g.course.camera(pose.position)
         if entity.serial == 30 {
             let p = g.course.beacon
-            return .Some(workbench.Rect { x: p.x-camera-12, y: p.y-48, width: 24, height: 48 })
+            return .Some(workbench.Rect { x: p.x-camera-12, y: p.y-48, width: 24, height: 48, layer: 9 })
         }
         let solid = if entity.serial == 1 {
             framewake.Solid { position: pose.position, size: g.course.size }
         } else { g.course.solids[entity.serial-21] }
-        .Some(workbench.Rect { x: solid.position.x-camera, y: solid.position.y, width: solid.size.x, height: solid.size.y })
+        // Course.paint draws the eight piers in order, then the beacon
+        // and finally the courier. Entity serial order is independent.
+        let layer = if entity.serial == 1 { 10u32 } else { (entity.serial-20).to_u32() }
+        .Some(workbench.Rect { x: solid.position.x-camera, y: solid.position.y,
+                              width: solid.size.x, height: solid.size.y, layer })
     }
 
     fn paint(g: Self, at: u64, mut pixels: [u32]) -> bool { g.course.paint(g.poses[at], at, mut pixels) }

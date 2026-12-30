@@ -43,15 +43,15 @@ pub enum Error { Stale, Invalid, NoChange, ReadOnly, Rejected(inspection.Rejecti
 struct Entry { source: Option<Source>, selected: Selection }
 
 pub struct Session<G> {
-    layout: Layout
-    original: Take<G>
-    trial: Option<Take<G>> = .None
-    summary: Option<Summary> = .None
-    selected: Selection
-    origin: Selection
-    revision: u64 = 0
-    past: Vec<Entry> = []
-    future: Vec<Entry> = []
+    priv layout: Layout
+    priv original: Take<G>
+    priv trial: Option<Take<G>> = .None
+    priv summary: Option<Summary> = .None
+    priv selected: Selection
+    priv origin: Selection
+    priv revision: u64 = 0
+    priv past: Vec<Entry> = []
+    priv future: Vec<Entry> = []
 }
 
 pub fn Session.new<G: Game>(move scene: Scene, move source: Source,
@@ -85,7 +85,12 @@ fn Session.valid<G>(s: Session<G>, selection: Selection) -> bool {
     let .Some(run) = s.run(selection.trial) else { return false }
     let end = run.end()
     if selection.boundary > end || s.layout.all.subject(selection.entity) is .None { return false }
-    if selection.pending is .Some(mask) && (selection.boundary >= end || mask > s.layout.mask) { return false }
+    if selection.pending is .Some(mask) {
+        if selection.boundary >= end || mask > s.layout.mask { return false }
+        // A trial's original side is locked. The discard bookmark is
+        // validated before installation and may contain pending input.
+        if s.has_trial() && !selection.trial { return false }
+    }
     match selection.stop {
         .Off => true
         .Event { kind } => kind > 0 && kind.to_u64() <= s.scene().events.len()
@@ -135,7 +140,7 @@ priv fn remember(mut stack: Vec<Entry>, move entry: Entry) {
     stack.push(move entry)
 }
 
-fn Session.install<G>(mut s: Session<G>, move candidate: Take<G>, move result: Summary, selected: Selection) {
+priv fn Session.install<G>(mut s: Session<G>, move candidate: Take<G>, move result: Summary, selected: Selection) {
     s.trial = .Some(move candidate)
     s.summary = .Some(move result)
     s.selected = selected

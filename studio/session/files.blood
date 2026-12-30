@@ -68,7 +68,9 @@ pub fn Session.open<G: Game>(move scene: Scene, bytes: [u8], instance: u64) -> O
         let result = compare(session.original, trial)?
         session.origin = marks.origin
         session.past.push(Entry { source: .None, selected: marks.origin })
-        session.install(move trial, move result, marks.current)
+        session.trial = .Some(move trial)
+        session.summary = .Some(move result)
+        session.selected = marks.current
         if !session.valid(marks.current) { return .None }
     }
     .Some(move session)

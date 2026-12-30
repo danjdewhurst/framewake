@@ -109,7 +109,10 @@ simulation or editing rules.
    accepts one mask, advances once and appends ordered `recording.Fact.Event`
    values. `ended` stops play. `read` returns the current typed observation.
    `bounds`, `paint` and `status` read a completed pose at a requested
-   boundary. Use the same camera for picking and painting.
+   boundary. Use the same camera for picking and painting. Return the
+   paint order in `Rect.layer`. The largest layer wins a pick. Equal
+   layers use the lowest entity serial. Record every matching event, even
+   when the game plays only one sound for several transitions.
 2. Return a `workbench.Scene` and a `workbench.Source`. Group
    `inspection.Subject` values for display. Use stable nonzero entity
    serials and field IDs. An editable field is an authored setting applied

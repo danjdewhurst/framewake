@@ -101,7 +101,8 @@ impl workbench.Game for Pond {
         let actor = entity.serial == 1
         let p = if actor { g.poses[at].position } else { mote.lamp_with(entity.serial-11, g.change)? }
         let h = if actor { 9i32 } else { 14i32 }
-        .Some(workbench.Rect { x: p.x-8, y: p.y-h, width: 16, height: h*2 })
+        let layer = if actor { 4u32 } else { (entity.serial-10).to_u32() }
+        .Some(workbench.Rect { x: p.x-8, y: p.y-h, width: 16, height: h*2, layer })
     }
 
     fn paint(g: Self, at: u64, mut pixels: [u32]) -> bool {

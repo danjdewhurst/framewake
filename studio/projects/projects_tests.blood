@@ -142,3 +142,24 @@ test "joint level validation rejects unsupported spawn without clearing staged i
     assert p.apply(workbench.Command { at: p.stamp(), action: .Redo }) is .None
     assert p.save_trial() == pair
 }
+
+test "landing and reaching the beacon on the same tick retain both stops after reopening" {
+    let .Some(source) = harbour_source() else { assert false; return }
+    let start = workbench.Selection { entity: id(30), boundary: 27 }
+    let .Some(s) = workbench.Session.new<Harbour>(harbour_scene(), move source, start, 6) else { assert false; return }
+    let original = s.active().encode()
+    assert act(mut s, .Edit { rows: [setting(30, 1, 198), setting(30, 2, 200)] })
+    assert s.active().end() == 50
+    let .Some(boundary) = s.active().at(50) else { assert false; return }
+    let facts = boundary.observed.facts
+    assert facts.len() == 2 && facts[0] == event(3, 1) && facts[1] == event(5, 1)
+    assert act(mut s, .Watch { stop: .Event { kind: 3 } })
+    assert s.next_stop(100) == .Some(50)
+    let .Some(file) = s.save_trial() else { assert false; return }
+    let .Some(copy) = workbench.Session.open<Harbour>(harbour_scene(), file, 7) else { assert false; return }
+    assert copy.save_trial() == .Some(move file)
+    assert copy.next_stop(100) == .Some(50)
+    assert act(mut copy, .Watch { stop: .Event { kind: 5 } })
+    assert copy.next_stop(100) == .Some(50)
+    assert act(mut copy, .Discard) && copy.active().encode() == original
+}
