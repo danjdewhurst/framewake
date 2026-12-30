@@ -45,6 +45,20 @@ impl Eq for framewake.JumpOptions
 impl Eq for framewake.JumpResolution
 [impl] framewake.Eq_for_JumpTiming
 impl Eq for framewake.JumpTiming
+[impl] framewake.Eq_for_ReductionError
+impl Eq for framewake.ReductionError
+[struct] framewake.InputReduction
+pub struct InputReduction<I: Copy>
+namespace framewake;
+/// Each attempt is a full call to the game's predicate, including the source.
+/// Complete means no single remaining input can be cleared in isolation.
+pub struct InputReduction<I: Copy> {
+    pub inputs: Vec<I>
+    pub attempts: u64
+    pub initial: u64
+    pub remaining: u64
+    pub complete: bool
+}
 [impl] framewake.Json_for_AttemptReport
 impl std.Json for framewake.AttemptReport
 [impl] framewake.Json_for_OptionsReport
@@ -114,7 +128,14 @@ pub fn MovementRecording.jump_options(r: MovementRecording, press_tick: u64) -> 
 pub fn MovementRecording.retime_jump(r: MovementRecording, press_tick: u64, new_tick: u64) -> Option<MovementRecording>
 [fn] framewake.MovementRun.jump_attempt
 pub fn MovementRun.jump_attempt(r: MovementRun, tick: u64) -> Option<JumpAttempt>
+[enum] framewake.ReductionError
+pub enum ReductionError
+namespace framewake;
+@derive(Copy, Eq)
+pub enum ReductionError { NoBudget, NotReproduced, ReplayFailed }
 [fn] framewake.Replay.can_record
 pub fn Replay.can_record<I: Copy, S>(r: Replay<I, S>, tick: u64) -> bool
 [fn] framewake.jump_attempt
 pub fn jump_attempt(played: [Buttons], tick: u64, control: u64 -> Controller from { control }) -> Option<JumpAttempt>
+[fn] framewake.reduce_inputs
+pub fn reduce_inputs<I: Copy + Eq>(source: [I], neutral: I, budget: u64, reproduces: [I] -> Option<bool>) -> InputReduction<I> fails { ReductionError }
