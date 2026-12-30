@@ -19,15 +19,18 @@ priv fn terminal_kit(profile: str, args: [std.bytes.Bytes])
     let notices = std.path.OsPath.from_bytes(args[2])
     let dest = std.path.OsPath.from_bytes(args[4])
     let gantry = profile == "gantry"
-    let directory = if gantry { GANTRY } else { GLB }
-    let guide_path = if gantry { "../release/gantry.md" } else { "../release/glb.md" }
-    let executables: Vec<str> = if gantry { ["yardcli", "deckcli"] } else { ["glb", "asset-preview"] }
+    let studio = profile == "studio3d"
+    let directory = if studio { STUDIO } else if gantry { GANTRY } else { GLB }
+    let guide_path = if profile == "glb-viewer" { "../release/glb.md" } else { "../release/$profile.md" }
+    let executables: Vec<str> = if studio { ["studio-evidence"] }
+        else if gantry { ["yardcli", "deckcli"] }
+        else { ["glb", "asset-preview"] }
     let archive: Vec<str> = [directory.clone(), fields[1].clone()]
     for name in executables {
         check_binary("$directory/$name")?
         archive.push(name.clone())
     }
-    if gantry { gantry_examples()? } else { glb_fixtures()? }
+    if studio { studio_examples()? } else if gantry { gantry_examples()? } else { glb_fixtures()? }
     copy_notices(directory, notices)?
     let guide = text_file(guide_path)?
     write_new(std.path.OsPath.from_str("$directory/README.md"), "$guide\nBuilt from `$commit`.\n")?

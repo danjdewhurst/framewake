@@ -9,6 +9,7 @@ case $profile in
     full|2d) extra=(wasm-ld) ;;
     assets3d) extra=() ;;
     gantry) extra=(sha256sum) ;;
+    studio3d) extra=(sed wasm-ld sha256sum readlink base64 find sort xargs cut) ;;
     glb) extra=(sed) ;;
     glb-viewer) extra=(sed wasm-ld sha256sum timeout readlink ln) ;;
     *) exit 2 ;;
