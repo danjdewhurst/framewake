@@ -417,6 +417,9 @@ export async function startRush(assets) {
                 }
                 events.append(button)
             }
+            if (trial && c.input < 0 && !c.count) {
+                event("inspectMatch","Inspect both runs","Before the chosen input",tick.valueAsNumber)
+            }
             if (c.input >= 0) {
                 const controls = ["Buttons","Turn","Pitch","Weapon","Speed","Damage"]
                 event("inputChange","First input change",controls.filter((_,i)=>c.mask & (1<<i)).join(" · "),c.input)
