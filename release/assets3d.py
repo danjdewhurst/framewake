@@ -41,7 +41,18 @@ def assemble(target, files, epoch):
     (package / "fixtures").mkdir(parents=True)
     for name, data in files.items():
         (package / name).write_bytes(data)
-    build.archive(package, target / ARCHIVE, epoch, executables=())
+
+    # Keep the independent converter kit buildable with just Python and Git.
+    def normalize(member):
+        member.uid = member.gid = 0
+        member.uname = member.gname = "root"
+        member.mode = 0o755 if member.isdir() else 0o644
+        member.mtime = epoch
+        return member
+
+    with (target / ARCHIVE).open("xb") as raw, gzip.GzipFile("", "wb", fileobj=raw, mtime=epoch) as compressed:
+        with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            tar.add(package, arcname=package.name, filter=normalize)
 
 
 def verify(output, files, epoch, root):

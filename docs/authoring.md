@@ -151,6 +151,12 @@ No Bloodshot code or assets ship with the engine.
 | UI and platform | The full `ui` runtime needs FFI and permission for `blood_ui_live_relayout_cb`. Keep existing SDL and WebGL hosts. Neither host currently needs a new `abi` binding or that callback. |
 | Verification | Use existing replay comparisons to identify a gameplay difference. The official `verify` library can exercise models and properties. A model counterexample alone cannot identify a rendered pixel. Keep render capture separate from game state. |
 
+The separate [Linux release writer](../release/README.md#check-the-linux-archive-writer)
+uses official `tar` 0.1.0 from Blood 0.0.25 with no package capability
+grants. The host reads the staging directory. A frozen build needs a
+provisioned cache. The writer runs with an empty search path and reproduces
+the USTAR bytes of the 0.39.0 Linux kit. Games do not link this package.
+
 ## Reproduce the package probe
 
 A fresh offline cache could resolve none of the twelve packages tested

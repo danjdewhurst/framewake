@@ -1,0 +1,5 @@
+Package {
+    name: "releasepack"
+    entry: "releasepack.main"
+    deps: [Dep { name: "tar", source: .Blood, caps: [] }]
+}

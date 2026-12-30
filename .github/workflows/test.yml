@@ -63,6 +63,18 @@ jobs:
           BLOOD_THREADS: "4"
           BLOOD_NO_VERDICT_CACHE: "1"
         run: blood test --engine native --tag sdl2
+      - name: Check the offline Linux archive writer
+        working-directory: release/archive
+        env:
+          BLOOD_THREADS: "4"
+          BLOOD_NO_VERDICT_CACHE: "1"
+        run: |
+          blood pkg fetch
+          export BLOOD_OFFLINE=1
+          blood check --frozen
+          blood lint --frozen
+          blood test --engine native --frozen
+          python3 -IB test.py
       # Main always builds cold. Only a successful main run can seed PRs.
       - name: Save Blood objects for pull requests
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
