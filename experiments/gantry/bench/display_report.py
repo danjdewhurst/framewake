@@ -180,7 +180,8 @@ def summarize(report):
         stats = "unavailable"
         if n:
             stats = (f"median {values[(n-1)//2]:.3f} "
-                     f"p95 {values[math.ceil(.95*n)-1]:.3f} max {values[-1]:.3f}")
+                     f"p95 {values[math.ceil(.95*n)-1]:.3f} "
+                     f"p99 {values[math.ceil(.99*n)-1]:.3f} max {values[-1]:.3f}")
         print(f"{name} {n}/{len(measured)} {stats}")
     print("intervals over 1000/60 ms", sum(row[1] > TICK_MS for row in measured))
 

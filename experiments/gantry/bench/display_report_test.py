@@ -40,11 +40,21 @@ class DisplayReportTest(unittest.TestCase):
         for text in ("Host timing only", "web renderer Synthetic context GL test",
                      "surface 1920x1080", "verified ticks 1286, cell mask 31",
                      "boundaries 0..1286", "interval 1227/1227",
-                     "host through submission 1227/1227 median 2.000 p95 2.000 max 2.000",
+                     "host through submission 1227/1227 median 2.000 p95 2.000 p99 2.000 max 2.000",
                      "swap 0/1227 unavailable",
-                     "GPU 20/1227 median 10.000 p95 19.000 max 20.000",
+                     "GPU 20/1227 median 10.000 p95 19.000 p99 20.000 max 20.000",
                      "intervals over 1000/60 ms 1"):
             self.assertIn(text, result.stdout)
+
+    def test_tail_rank_excludes_warmup_and_missing_samples(self):
+        report = sample("linux")
+        frames = report["frames"]
+        frames[59][4] = 999
+        for i in range(100):
+            frames[60+2*i][4] = 100-i
+        result = self.run_cli(json.dumps(report).encode())
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("GPU 100/1227 median 50.000 p95 95.000 p99 99.000 max 100.000", result.stdout)
 
     def test_linux_summary(self):
         report = sample("linux")

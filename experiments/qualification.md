@@ -55,8 +55,9 @@ unknown. A matching replay says nothing about rendering or input latency.
 
 Start at the repository root with Blood 0.0.25. Use a clean commit for
 the [offline kit check](../release/README.md#studio-3d-offline-preview).
-Provision the compiler, Wasm linker, archive dependencies, Chrome and
-cached Playwright before disconnecting the machine.
+Before disconnecting, install the [Gantry regression tools](gantry/README.md#check-playback-without-a-display),
+including Clang, `wasm-ld`, Node.js and Python 3.10 or later. Provision
+the archive dependencies, Chrome and uv. Cache Playwright for uv.
 
 ```sh
 bash experiments/gantry/build.sh --regression
@@ -71,6 +72,14 @@ failures and the exact build revision with the test results.
 
 ### Physical devices
 
+Install the [Linux build prerequisites](gantry/README.md#build-and-run).
+Choose a new output directory. Build the probes from the repository root.
+
+```sh
+bash experiments/gantry/build.sh --display-test ./display-out
+cd display-out
+```
+
 Use [the display guide](gantry/bench/DISPLAY.md) on an integrated GPU
 and a discrete GPU. Record the model, driver, browser, display settings
 and build. Keep separate reports for Linux and Chrome.
@@ -78,7 +87,9 @@ and build. Keep separate reports for Linux and Chrome.
 1. Run the same 1,286-tick delivery at least three times per host at
    1920 × 1080. Check the actual drawing dimensions and renderer. Compare
    frame intervals with the 16.67 ms budget. Report timing coverage,
-   p95, p99, worst stalls and missing GPU samples.
+   p95, p99, worst stalls and missing GPU samples. The single-delivery
+   reporter discards 60 warmup frames and uses nearest ranks among
+   available samples in each column.
 2. Run the [eight-hour Linux soak](gantry/bench/DISPLAY.md#repeated-1080p-playback)
    separately. Verify every delivery and inspect the memory trend after
    warmup. This probe waits for graphics completion each frame. Keep
