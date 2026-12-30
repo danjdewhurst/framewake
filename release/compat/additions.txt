@@ -38,10 +38,18 @@ pub fn Clock.advance_hz(mut clock: Clock, elapsed_ns: u64, hz: u16, limit: u64) 
 impl Eq for framewake.JumpAttempt
 [impl] framewake.Eq_for_JumpLanding
 impl Eq for framewake.JumpLanding
+[impl] framewake.Eq_for_JumpOptions
+impl Eq for framewake.JumpOptions
 [impl] framewake.Eq_for_JumpResolution
 impl Eq for framewake.JumpResolution
+[impl] framewake.Eq_for_JumpTiming
+impl Eq for framewake.JumpTiming
 [impl] framewake.Json_for_AttemptReport
 impl std.Json for framewake.AttemptReport
+[impl] framewake.Json_for_OptionsReport
+impl std.Json for framewake.OptionsReport
+[impl] framewake.Json_for_TimingReport
+impl std.Json for framewake.TimingReport
 [struct] framewake.JumpAttempt
 pub struct JumpAttempt
 namespace framewake;
@@ -63,6 +71,16 @@ namespace framewake;
 /// the available poses end in the air.
 @derive(Copy, Eq)
 pub enum JumpLanding { Unknown, StayedGrounded, Landed { boundary: u64 } }
+[struct] framewake.JumpOptions
+pub struct JumpOptions
+namespace framewake;
+@derive(Copy, Eq)
+pub struct JumpOptions {
+    pub earlier: Option<JumpTiming> = .None
+    pub later: Option<JumpTiming> = .None
+}
+[fn] framewake.JumpOptions.report
+pub fn JumpOptions.report(options: JumpOptions) -> str
 [enum] framewake.JumpResolution
 pub enum JumpResolution
 namespace framewake;
@@ -74,6 +92,19 @@ pub enum JumpResolution {
     Replaced { tick: u64 }
     Accepted { tick: u64, source: JumpSource, landing: JumpLanding }
 }
+[struct] framewake.JumpTiming
+pub struct JumpTiming
+namespace framewake;
+/// A free input tick and the resulting launch in the recorded interval.
+/// A launch can hit a ceiling. Use retime_jump to inspect the whole trial.
+@derive(Copy, Eq)
+pub struct JumpTiming {
+    pub press_tick: u64
+    pub launch_tick: u64
+    pub source: JumpSource
+}
+[fn] framewake.MovementRecording.jump_options
+pub fn MovementRecording.jump_options(r: MovementRecording, press_tick: u64) -> Option<JumpOptions>
 [fn] framewake.MovementRecording.retime_jump
 pub fn MovementRecording.retime_jump(r: MovementRecording, press_tick: u64, new_tick: u64) -> Option<MovementRecording>
 [fn] framewake.MovementRun.jump_attempt

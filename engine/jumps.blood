@@ -138,3 +138,58 @@ pub fn jump_attempt(played: [Buttons], tick: u64,
 pub fn MovementRun.jump_attempt(r: MovementRun, tick: u64) -> Option<JumpAttempt> {
     jump_attempt(r.inputs(), tick, { i => r.poses()[i].control })
 }
+
+/// A free input tick and the resulting launch in the recorded interval.
+/// A launch can hit a ceiling. Use retime_jump to inspect the whole trial.
+@derive(Copy, Eq)
+pub struct JumpTiming {
+    pub press_tick: u64
+    pub launch_tick: u64
+    pub source: JumpSource
+}
+
+@derive(Copy, Eq)
+pub struct JumpOptions {
+    pub earlier: Option<JumpTiming> = .None
+    pub later: Option<JumpTiming> = .None
+}
+
+/// For an expired or replaced press, find the nearest input on each side
+/// that adds a launch without crossing another press. Do not reassign an
+/// existing buffered launch. Accepted and unresolved presses return None.
+pub fn MovementRecording.jump_options(r: MovementRecording, press_tick: u64) -> Option<JumpOptions> {
+    let inputs = r.run().inputs()
+    if press_tick >= inputs.len || !inputs[press_tick].jump { return .None }
+    let steps = r.run().traces()
+    if steps[press_tick].jump != .None { return .None }
+    let options = JumpOptions {}
+    // Only the first support before the next press can launch this input.
+    // Stay inside that interval so inspecting every press is linear in total.
+    let tick = press_tick + 1
+    while tick < inputs.len && !inputs[tick].jump && steps[tick].support == .Unsupported {
+        tick += 1
+    }
+    if tick == inputs.len {
+        if r.run().poses()[tick].control.pending != 0 { return .None }
+    } else if !inputs[tick].jump {
+        if steps[tick].jump != .None { return .None }
+        // A miss only changed the pending counter. An older queued press
+        // expires no later. Support is unchanged up to the first new launch.
+        let wait = std.num.min(tick - (press_tick+1), r.rules().buffer.to_u64())
+        options.later = .Some(JumpTiming {
+            press_tick: tick-wait, launch_tick: tick, source: if wait == 0 { .Press } else { .Buffer }
+        })
+    }
+    // The nearest earlier launch can always use a direct press. A buffered
+    // input for the same launch would be farther away.
+    let before = press_tick
+    while before > 0 {
+        before -= 1
+        if inputs[before].jump || steps[before].jump != .None { break }
+        if steps[before].support != .Unsupported {
+            options.earlier = .Some(JumpTiming { press_tick: before, launch_tick: before, source: .Press })
+            break
+        }
+    }
+    .Some(options)
+}
