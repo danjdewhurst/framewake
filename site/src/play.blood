@@ -92,7 +92,8 @@ priv fn player(game: Game, tag: str, src: str, notices: str, sample: str) -> htm
     let details = if game.preview { html"<a href=\"$notices\">Notices</a>" }
         else { html"<a href=\"$REPO/blob/$tag/LICENSE\">Licence</a>" }
     let replay = if game.preview { html"""
-        <p><a href="$sample" download="$SAMPLE_RUN">Download a sample run</a>. Choose <strong>Open run</strong> and select the file. Choose <strong>Compare runs</strong>, then <strong>First health change</strong>. Select <strong>View take 02</strong> to see 50 HP instead of 25. To save your own run, pause and choose <strong>Run files</strong>.</p>
+        <p><a href="$sample" download="$SAMPLE_RUN">Download a sample run</a>. Choose <strong>Open run</strong> and select the file. Choose <strong>Test a rule</strong> and <strong>Run test</strong> to replay the shot at tick 229 with less damage.</p>
+        <p>Select <strong>First health change</strong>, then <strong>View trial</strong>. At boundary 313 you have 25 HP instead of 50. Choose <strong>Back</strong> to save the trial or discard it. Your runs stay intact.</p>
         """ } else { html"" }
     let kind = if game.preview { html"<em>Experimental 3D</em>" } else { html"" }
     html"""

@@ -7,7 +7,7 @@ comes back from another angle. The clock runs for five minutes.
 ## Play offline
 
 Download `bloodrush.html` and `foundry-retry.fwru` from the
-[0.3.0 preview](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.3.0).
+[0.4.1 preview](https://github.com/danjdewhurst/framewake/releases/tag/bloodrush-v0.4.1).
 Open the HTML in Chrome. Choose **Open run** and select the
 `.fwru` file. At tick 409 the retry has
 50 HP and 100 points. Choose **Watch original** to see the first
@@ -43,7 +43,7 @@ game, effects, font and credits. Keep `NOTICES.txt` with it when sharing.
 
 ### Try a rule in the browser
 
-Use the local build above. Open the sample and choose **Test a rule**.
+Open the sample in the download or local build. Choose **Test a rule**.
 The editor selects **Take 02** and the first changed input, tick 229.
 Its recorded damage is 25. Leave **Damage** at 10 and choose **Run test**.
 
@@ -66,7 +66,7 @@ are unknown. No input is added if the player survives longer.
 
 Use Bash, Blood 0.0.25 and Clang with an executable cache. This build
 works offline without a Wasm linker or browser. Download
-[the sample](https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.3.0/foundry-retry.fwru)
+[the sample](https://github.com/danjdewhurst/framewake/releases/download/bloodrush-v0.4.1/foundry-retry.fwru)
 into the repository root. Choose unused output names.
 
 ```sh
