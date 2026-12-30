@@ -1,0 +1,110 @@
+namespace flightreport
+
+priv const LIMIT_NS: u64 = 16_670_000
+priv const SLOT_NS: u64 = 16_666_667
+
+@derive(Copy)
+priv struct Stats {
+    median: u64, p99: u64, peak: u64, boundary: u64, over: u64, missed: u64, late: u64
+}
+
+// The slot before an interval can return as early as its release. Count
+// deadlines strictly before the earliest possible end of the peak. Clamping
+// to the 20-second run before multiplying keeps even a u64 peak in range.
+fn late_count(boundary: u64, first: u64, peak: u64) -> u64 {
+    let start = (boundary - first) * 1_000_000_000 / 60
+    let finish = start.saturating_add(peak)
+    if finish > 20_000_000_000 { return 1201 - boundary }
+    let last = (60 * finish).saturating_sub(1) / 1_000_000_000
+    last.saturating_sub(boundary - 1)
+}
+
+priv fn stats(line: str, flight: u64, work: bool) -> Stats fails { Problem } {
+    let label = if work { "work" } else { "present_intervals" }
+    let prefix = "flight=$flight $label "
+    let rest = std.text.strip_prefix(line, prefix) ?? fail Problem { message: "expected $prefix" }
+    let names = ["samples", "median_ns", "p99_ns", "max_ns", "max_boundary", "over_budget", "missed_deadlines"]
+    let fields = rest.split(" ")
+    require(fields.len() == (if work { 7 } else { 6 }), "missing or extra fields")?
+    let values = Vec.filled<u64>(7, 0)
+    for i in 0..fields.len() {
+        let key = names[i]
+        let token = std.text.strip_prefix(fields[i], "$key=") ?? fail Problem { message: "expected $key" }
+        values[i] = count(token)?
+    }
+    let n = values[0]
+    let median = values[1]
+    let p99 = values[2]
+    let peak = values[3]
+    let boundary = values[4]
+    let over = values[5]
+    require(n == (if work { 1200 } else { 1199 }), "wrong $label sample count")?
+    let first = 1201 - n
+    require(first <= boundary && boundary <= 1200, "impossible $label peak boundary")?
+    require(median <= p99 && p99 <= peak && over <= n, "inconsistent $label statistics")?
+    // Nearest-rank p99 leaves floor(n/100) samples above its rank.
+    require((p99 > LIMIT_NS) == (over > n/100) && (peak > LIMIT_NS) == (over > 0),
+            "inconsistent $label over-budget count")?
+    // At exactly half over budget the two central samples straddle the limit.
+    require(2*over == n || (median > LIMIT_NS) == (2*over > n), "inconsistent $label median")?
+    // The player records the first occurrence of the peak.
+    require(peak != p99 || boundary < first + n - n/100, "inconsistent $label first peak")?
+    require(peak != median || boundary < first + (n+1)/2, "inconsistent $label median peak")?
+    Stats { median, p99, peak, boundary, over, missed: values[6], late: late_count(boundary, first, peak) }
+}
+
+fn timing(work: str, intervals: str, flight: u64) fails { Problem } {
+    let w = stats(work, flight, true)?
+    // Even the longest slot is shorter than the rounded work budget.
+    require(w.missed <= 1200 && w.missed >= w.late && w.missed >= w.over &&
+            (w.median <= SLOT_NS || w.missed >= 600) &&
+            (w.p99 <= SLOT_NS || w.missed >= 13) &&
+            (w.peak <= SLOT_NS || w.missed > 0), "inconsistent deadline count")?
+    require(w.p99 <= LIMIT_NS, "work p99 exceeds 16.67 ms")?
+
+    let gap = stats(intervals, flight, false)?
+    // Each gap includes work at its ending boundary. Only the first work
+    // sample lacks a gap. Both p99s use rank 1188.
+    require(w.boundary == 1 || gap.peak > w.peak || (gap.peak == w.peak && gap.boundary <= w.boundary),
+            "work peak exceeds presentation intervals")?
+    require(gap.p99 >= w.p99 && gap.over + 1 >= w.over, "intervals exclude measured work")?
+    require(gap.late <= w.missed, "interval peak exceeds reported deadline misses")?
+    if w.missed < 1200 {
+        // At least one of the first missed+1 returns was on time. Saturation
+        // preserves this lower-bound comparison for arbitrarily long gaps.
+        let required = (1199u64 * 1_000_000_000 / 60).saturating_sub((w.missed+1)*1_000_000_000/60)
+        let total = gap.median.saturating_mul(600).saturating_add(gap.p99.saturating_mul(588))
+        require(total.saturating_add(gap.peak.saturating_mul(11)) >= required, "intervals too short for the schedule")?
+    }
+}
+
+fn summary(line: str, flight: u64, paced: bool, redraws: u64) fails { Problem } {
+    let bad = "expected a successful flight with all counters present"
+    let prefix = "flight=$flight ticks=1200 presentations="
+    let suffix = " boundaries=1201 dropped_ticks=0 audio_overflows=0 heap_allocs=0 heap_bytes=0 buffer_copies=0 passed=true"
+    let rest = std.text.strip_prefix(line, prefix) ?? fail Problem { message: bad }
+    let data = std.text.strip_suffix(rest, suffix) ?? fail Problem { message: bad }
+    let parts = std.text.split_once(data, " ticks_per_present=") ?? fail Problem { message: bad }
+    let frames = count(parts.before)?
+    let bins = parts.after.split(",")
+    require(bins.len() == 5, bad)?
+    let bins_used = [0u64, 0, 0, 0, 0]
+    let ticks: u64 = 0
+    let remaining = frames
+    let histogram = "presentation histogram disagrees with the totals"
+    for i in 0..bins.len() {
+        let token = std.text.strip_prefix(bins[i], "$i:") ?? fail Problem { message: bad }
+        let n = count(token)?
+        // Subtract from the declared total so a forged histogram cannot wrap.
+        require(n <= remaining && (i == 0 || n <= 1200), histogram)?
+        remaining -= n
+        ticks += i*n
+        bins_used[i] = n
+    }
+    require(remaining == 0 && ticks == 1200, histogram)?
+    if paced {
+        require(frames == 1200 && bins_used[1] == 1200, "expected one tick per paced presentation")?
+    } else {
+        require(bins_used[0] >= 1 && bins_used[0]-1 <= redraws, "inconsistent initial draw or redraw count")?
+    }
+}

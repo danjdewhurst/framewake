@@ -1,0 +1,108 @@
+namespace flightreport
+
+// Pin the raw Linux kit recording, including the final newline.
+priv const DEMO: str = "bd747ffeed8166f21e65eabcaf3fe937741ed44896525c50c8ba320610565b95"
+
+struct Problem { message: str }
+
+fn require(ok: bool, message: str) fails { Problem } {
+    if !ok { fail Problem { message: message.clone() } }
+}
+
+fn count(token: str) -> u64 fails { Problem } {
+    let bad = "expected an unsigned count"
+    require(token.len() > 0 && token.len() <= 20 && (token.len() == 1 || token.byte(0) != 48), bad)?
+    for i in 0..token.len() { require(std.text.is_ascii_digit(token.byte(i)), bad)? }
+    std.num.parse_u64(token) ?? fail Problem { message: "count out of range" }
+}
+
+priv fn read(path: str) -> std.bytes.Bytes needs { std.sys.Fs } fails { Problem } {
+    try { std.sys.Fs.read_regular_bounded(path, 65_536)? } catch {
+        std.sys.IoError { kind, .. } => {
+            if kind == .NotFound || kind == .IsDir || kind == .NotDir { fail Problem { message: "missing file $path" } }
+            if kind == .Invalid { fail Problem { message: "oversized file or non-regular file $path" } }
+            fail Problem { message: "cannot read $path ($kind)" }
+        }
+    }
+}
+
+priv fn text(path: str) -> str needs { std.sys.Fs } fails { Problem } {
+    let data = read(path)?
+    require(!data.is_empty(), "empty file $path")?
+    data.into_str() ?? fail Problem { message: "invalid UTF-8 in $path" }
+}
+
+priv fn process(folder: str, mode: str) needs { std.sys.Fs } fails { Problem } {
+    let status = text("$folder/$mode.status")?
+    let invalid = "invalid $mode.status"
+    let token = std.text.strip_suffix(status, "\n") ?? fail Problem { message: invalid }
+    let code = count(token) ?? fail Problem { message: invalid }
+    require(code <= 255, invalid)?
+    require(code == 0, "$mode exited $code. Check $mode.err")?
+    require(read("$folder/$mode.err")?.is_empty(), "inspect $mode.err before retrying")?
+}
+
+priv fn print_line(line: str) needs { std.sys.Stdio } fails { Problem } {
+    std.sys.Stdio.write_out("$line\n") ?? fail Problem { message: "stdout write failed" }
+}
+
+priv fn next_row(rows: [str], mut index: u64) -> str fails { Problem } {
+    if index >= rows.len() { fail Problem { message: "incomplete output" } }
+    index += 1
+    rows[index-1].clone()
+}
+
+priv fn report(folder: str, mode: str, mut device: Device)
+    needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    let rows = text("$folder/$mode.out")?.split("\n")
+    require(rows[0] == "mode=$mode sha256=$DEMO warmup=1 flights=3", "$mode header or recording digest mismatch")?
+    let index: u64 = 1
+    for flight in 0u64..4 {
+        try {
+            let redraws = device.observe(next_row(rows, mut index)?, flight)?
+            print_line("$mode flight=$flight redraw_requests=$redraws")?
+            if flight > 0 {
+                if mode == "paced" {
+                    let work = next_row(rows, mut index)?
+                    let gaps = next_row(rows, mut index)?
+                    timing(work, gaps, flight)?
+                    print_line(work)?
+                    print_line(gaps)?
+                }
+                let line = next_row(rows, mut index)?
+                summary(line, flight, mode == "paced", redraws)?
+                print_line(line)?
+            }
+        } catch {
+            Problem { message } => fail Problem { message: "$mode flight $flight: $message" }
+        }
+    }
+    require(rows.len() == index + 1 && rows[index].is_empty(), "extra or incomplete $mode output")?
+}
+
+priv fn inspect(args: [str]) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { Problem } {
+    require(args.len() == 2, "usage: flightreport RECORDING LOGS")?
+    let digest = std.enc.hex_32(std.crypto.sha256(read(args[0])?))
+    require(digest == DEMO, "expected the Linux kit's unmodified climb.json")?
+    // A warm-up overflow can fail the process despite three passing rows.
+    process(args[1], "paced")?
+    process(args[1], "normal")?
+    let device = Device {}
+    report(args[1], "paced", mut device)?
+    report(args[1], "normal", mut device)?
+    print_line("sha256=$DEMO observed=${device.observed()}")?
+    print_line("Verify physical hardware, focus, keyboard, resize, sound, presentation and Chrome separately.")?
+    let missing = device.missing()
+    if !missing.is_empty() {
+        std.sys.Stdio.eprintln("Missing observations: $missing")
+        return 3
+    }
+    print_line("Both reports meet the recorded work budget. Cadence and deadlines are separate.")?
+    0
+}
+
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    try { inspect(std.os.args())? } catch {
+        Problem { message } => { std.sys.Stdio.eprintln("Check failed: $message"); return 1 }
+    }
+}

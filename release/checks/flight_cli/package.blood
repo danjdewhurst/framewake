@@ -1,0 +1,4 @@
+Package {
+    name: "flightcheck"
+    entry: "flightcheck.main"
+}

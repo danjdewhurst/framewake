@@ -1,0 +1,5 @@
+Package {
+    name: "flightreport"
+    entry: "flightreport.main"
+    caps: [.Env, .Fs, .Stdio]
+}
