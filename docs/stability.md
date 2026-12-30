@@ -75,7 +75,10 @@ Append [`--device`](../starter/README.md#record-the-sdl-setup) to both
 commands. Keep the SDL observations with the measurements. Check that
 the reported display and output sizes stay consistent. Record any
 redraw requests. An unknown refresh rate needs independent verification.
-Confirm hardware details and sound separately.
+For players that report `keyboard_focus`, check both samples for each
+flight. Repeat the measurement if either reports `false`. Verify focus
+separately when the field is absent or `null`. Two samples cannot prove
+continuous focus. Confirm hardware details and sound separately.
 
 Run the [paced and normal benchmarks](../starter/README.md#measure-a-flight)
 with the production tick, audio and presentation paths. Warm up for one

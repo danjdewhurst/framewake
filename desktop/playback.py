@@ -254,9 +254,17 @@ def benchmarks(folder, offline, total):
     start = dict(sdl_version=None, video_driver=None, audio_driver=None, renderer=None,
                  window_width=768, window_height=432, output_width=None, output_height=None,
                  display_index=0, display_width=1920, display_height=1080, refresh_hz=None)
-    for driver in ("dummy", 'test "display"'):
+    focused = folder / "window-flags"
+    focused.mkdir()
+    subprocess.run(["clang", "-std=c11", "-shared", "-fPIC", ROOT / "desktop/smoke/window_flags.c",
+                    "-o", focused / "libSDL2-2.0.so.0"], check=True, timeout=30)
+    for driver, library, focus in (
+        ("dummy", folder, [(None, None)] * 4),
+        ('test "display"', focused, [(True, False), (False, True), (True, True), (False, False)]),
+    ):
         kind = "dummy" if driver == "dummy" else "unverified"
-        report = invoke(normal, "--device", OBSERVE="1", VIDEO=driver, EVENTS="3:515,")
+        report = invoke(normal, "--device", LD_LIBRARY_PATH=str(library),
+                        OBSERVE="1", VIDEO=driver, EVENTS="3:515,")
         assert report.returncode == 0 and report.stderr.count(b"device read") == 8, report
         lines = report.stdout.decode().splitlines()
         assert [line for line in lines if not line.startswith("device ")] == proc.stdout.decode().splitlines()
@@ -268,7 +276,10 @@ def benchmarks(folder, offline, total):
         for i, line in enumerate(records):
             label, data = line.split(" data=", 1)
             assert label == f"device flight={i} driver={kind} redraw_requests={int(i == 0)}"
-            assert json.loads(data) == {"start": before if i == 0 else after, "end": after}
+            record = json.loads(data)
+            assert record["start"].pop("keyboard_focus") is focus[i][0]
+            assert record["end"].pop("keyboard_focus") is focus[i][1]
+            assert record == {"start": before if i == 0 else after, "end": after}
         assert (folder / "device.pcm").read_bytes() == offline.ljust(total * BLOCK, b"\0") * 4
 
     # Fail paced mode before the first real-time wait.

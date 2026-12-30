@@ -52,6 +52,9 @@ The result is `.None` before opening, after a failed initial open and
 after closing. An open session returns an owned `desktop.Device`.
 Its strings remain valid after closing. Missing queries, invalid sizes and
 a zero refresh rate give `.None` for the affected fields (`null` in JSON).
+When SDL exposes `SDL_GetWindowFlags`, `keyboard_focus` records the
+input focus flag for this window. A visible window can have mouse focus
+without keyboard focus. If the query is unavailable the field is `.None`.
 Window size, renderer output pixels and display mode can differ.
 The driver names come from SDL. A dummy display may report 60 Hz.
 

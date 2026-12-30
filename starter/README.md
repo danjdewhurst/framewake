@@ -390,6 +390,11 @@ Read the JSON after `data=`. The `start` sample precedes measurement.
 The `end` sample follows the final audio drain. Check the SDL version,
 video and audio drivers, renderer, window dimensions, output pixels,
 display mode and reported refresh rate. An unknown value is `null`.
+Check `keyboard_focus` for the game window in both samples. If it is
+`false`, restore focus and repeat the run. If it is `null`, verify focus
+separately. These observations do not affect the exit code. A focus loss
+event still interrupts the benchmark.
+
 A display can change between samples. `redraw_requests` counts expose
 and size-change events, including during the drain. It does not count
 presentations.
