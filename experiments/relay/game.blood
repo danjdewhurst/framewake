@@ -1,0 +1,97 @@
+namespace relay
+
+// Metres are convenient for authored decks. Simulation and recordings use
+// the shared controller grid. Only the web renderer converts to floats.
+priv const M: i32 = 36000
+priv const LIMIT: u64 = 18000
+priv const BRIDGE: u32 = 2
+priv const DOOR: u32 = 5
+
+priv fn body(id: u32, x: i32, y: i32, z: i32, w: i32, h: i32, d: i32) -> controller3d.Body {
+    controller3d.Body { id, trigger: id > DOOR, bounds: controller3d.Bounds {
+        lo: controller3d.V3 { x: x*M, y: y*M, z: z*M }
+        hi: controller3d.V3 { x: (x+w)*M, y: (y+h)*M, z: (z+d)*M }
+    } }
+}
+
+@derive(Copy, Eq)
+enum Result { Active, Fell, Delivered, Timeout }
+
+@derive(Copy, Eq)
+struct Signal {
+    status: Result = .Active
+    relays: i32 = 0
+    floor: u32 = 0
+    jump: controller3d.Jump = .None
+    departure: i32 = -1
+    press: i32 = -1
+}
+
+struct Game { stage: stage3d.Stage, signal: Signal = Signal {} }
+
+fn Game.new(run: u64) -> Option<Game> {
+    let actor = controller3d.State { bounds: controller3d.Bounds {
+        lo: controller3d.V3 { x: -9000, z: -9000 }
+        hi: controller3d.V3 { x: 9000, y: 63000, z: 9000 }
+    } }
+    let stage = stage3d.Stage.new(run, actor, controller3d.Filter {})?
+    for item in [
+        body(1, -4, -1, -6, 8, 1, 9),
+        body(BRIDGE, -1, -7, -14, 2, 1, 8),
+        body(3, -4, -1, -22, 8, 1, 8),
+        body(4, -4, -1, -34, 8, 1, 9),
+        body(DOOR, -4, 0, -30, 8, 4, 1),
+        body(6, -3, 0, -4, 2, 1, 2),
+        body(7, 1, 0, -19, 2, 1, 2),
+        body(8, -4, 0, -34, 8, 1, 4)
+    ] {
+        let _ = stage.place(item)?
+    }
+    .Some(Game { stage: move stage })
+}
+
+fn Game.bounds(g: Game, id: u32) -> Option<controller3d.Bounds> {
+    .Some(g.stage.body(g.stage.find(id)?)?.bounds)
+}
+
+// Both pressure plates latch. The bridge rises for 60 ticks, the exit
+// for 40. Only a grounded courier can close a circuit or finish the run.
+fn Game.step(mut g: Game, mask: i32, grace: u32) -> bool {
+    if g.signal.status != .Active || mask < 0 || mask > 31 { return false }
+    let input = controller3d.Input {
+        x: ((mask>>1)&1)-(mask&1), z: ((mask>>3)&1)-((mask>>2)&1), jump: mask&16 != 0
+    }
+    let .Some(bridge) = g.stage.find(BRIDGE) else { return false }
+    let .Some(door) = g.stage.find(DOOR) else { return false }
+    let .Some(deck) = g.stage.body(bridge) else { return false }
+    let .Some(gate) = g.stage.body(door) else { return false }
+    let rise = g.signal.relays >= 1 && deck.bounds.hi.y < 0
+    let open = g.signal.relays == 2 && gate.bounds.lo.y < 4*M
+    let moves = [
+        stage3d.Move { handle: bridge, delta: controller3d.V3 { y: if rise { 3600 } else { 0 } } },
+        stage3d.Move { handle: door, delta: controller3d.V3 { y: if open { 3600 } else { 0 } } }
+    ]
+    let .Some(row) = g.stage.advance(controller3d.Rules { grace }, input, moves) else { return false }
+    let t = g.stage.tick()
+    g.signal.floor = row.motion.y.low
+    g.signal.jump = row.jump
+    if row.walked_off { g.signal.departure = t.to_i32()-1 }
+    if input.jump { g.signal.press = t.to_i32()-1 }
+    let plate = row.motion.triggers[0]
+    if g.signal.floor == 1 && plate == 6 && g.signal.relays == 0 { g.signal.relays = 1 }
+    if g.signal.floor == 3 && plate == 7 && g.signal.relays == 1 { g.signal.relays = 2 }
+    if t == LIMIT { g.signal.status = .Timeout }
+    if row.next.bounds.lo.y < -2*M { g.signal.status = .Fell }
+    if g.signal.floor == 4 && plate == 8 && g.signal.relays == 2 { g.signal.status = .Delivered }
+    true
+}
+
+// The sample uses the same controls and path as live play. The late
+// press follows the last grace tick. A trial can replay it with more grace.
+fn route(t: u64, late: bool) -> i32 {
+    if t < 20 || (t >= 270 && t < 290) { return 1 }
+    if (t >= 50 && t < 70) || (t >= 250 && t < 270) { return 2 }
+    if t >= 70 && t < 100 { return 0 }
+    if t == (if late { 339u64 } else { 325u64 }) { return 20 }
+    4
+}

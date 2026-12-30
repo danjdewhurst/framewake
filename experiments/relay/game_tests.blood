@@ -1,0 +1,74 @@
+namespace relay
+
+test "route closes both circuits and reaches the beacon" {
+    let .Some(g) = Game.new(1) else { assert false }
+    for t in 0u64..450 {
+        if g.signal.status != .Active { break }
+        assert g.step(route(t, false), 3)
+    }
+    assert g.signal.status == .Delivered
+}
+
+test "pause after a late press and rebuild without losing the fall" {
+    let .Some(p) = Player.new(3) else { assert false }
+    for t in 0u64..450 {
+        if p.game.signal.status != .Active { break }
+        assert p.advance(route(t, true))
+    }
+    assert p.game.signal.status == .Fell
+    let end = p.end()
+    let actor = p.game.stage.actor()
+    assert p.seek(340)
+    assert p.game.signal.press == 339
+    assert p.game.signal.jump == .None
+    let .Some(q) = p.trial(5) else { assert false }
+    assert q.game.signal.status == .Active && q.first_position == 340
+    assert q.end() == end && q.seek(340) && q.game.signal.jump == .Press
+    assert !p.seek(end+1) && p.game.stage.tick() == 340
+    assert p.seek(end) && p.game.stage.actor() == actor
+    assert p.game.signal.status == .Fell
+}
+
+test "a retry has an independent future and preserves the paused sample" {
+    let id = open(2)
+    assert id != 0
+    defer close(id)
+    assert fork(id) == 0 && trial(id, 9) == 0
+    assert seek(id, 325)
+    let original = [0i32; 72]
+    assert read(id, mut original)
+    let child = fork(id)
+    assert child != 0
+    defer close(child)
+    assert pump(child, 16666667, 20) == 0
+    let retry = [0i32; 72]
+    assert read(child, mut retry)
+    assert retry[0] == 326 && retry[1] == 326 && retry[5] == 1
+    assert read(id, mut retry) && retry == original
+}
+
+test "clock drains retained debt and pause cancels a buffered key" {
+    let id = open(0)
+    assert id != 0
+    defer close(id)
+    assert pump(id, 0, 16) == 0 && pump(id, 0, -1) == 0
+    assert pump(id, 1000000000, 4) == 0
+    let out = [0i32; 72]
+    assert read(id, mut out) && out[0] == 8 && out[7] == -1
+    for _ in 0..7 { assert pump(id, 0, 4) == 0 }
+    assert read(id, mut out) && out[0] == 60
+}
+
+test "new input during catch-up cannot change ticks that elapsed before the press" {
+    let id = open(0)
+    assert id != 0
+    defer close(id)
+    assert pump(id, 500000000, 4) == 0
+    assert pump(id, 0, 18) == 0
+    assert pump(id, 0, 2) == 0
+    assert pump(id, 0, 2) == 0
+    let out = [0i32; 72]
+    assert read(id, mut out) && out[0] == 30 && out[9] == 4 && out[7] == -1
+    assert pump(id, 16666667, 2) == 0
+    assert read(id, mut out) && out[0] == 31 && out[9] == 18 && out[7] == 30
+}
