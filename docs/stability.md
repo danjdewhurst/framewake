@@ -70,6 +70,11 @@ x86-64 system with a 60 Hz or faster display. Run the release player
 at the original 384 × 216 game resolution with audio. Record CPU, GPU,
 driver, display mode, window size, OS, SDL, compiler and build flags.
 Log the input file digest and verify every tick against the headless run.
+Append [`--device`](../starter/README.md#record-the-sdl-setup) to both
+commands. Keep the SDL observations with the measurements. Check that
+the reported display and output sizes stay consistent. Record any
+redraw requests. An unknown refresh rate needs independent verification.
+Confirm hardware details and sound separately.
 
 Run the [paced and normal benchmarks](../starter/README.md#measure-a-flight)
 with the production tick, audio and presentation paths. Warm up for one

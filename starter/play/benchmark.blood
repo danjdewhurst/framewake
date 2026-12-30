@@ -13,9 +13,26 @@ struct Trial {
     start: u64 = 0
     missed: u64 = 0
     overflows: u64 = 0
+    redraws: u64 = 0
     allocs: u64 = 0
     bytes: u64 = 0
     copies: u64 = 0
+}
+
+priv fn dummy(d: Option<desktop.Device>) -> bool {
+    let .Some(info) = d else { return false }
+    info.video_driver == .Some("dummy") || info.audio_driver == .Some("dummy")
+}
+
+// Take and encode both observations outside the timed and allocation-counted
+// interval. An expose event and a size change can both request a redraw.
+fn Trial.devices(t: Trial, pass: u64, start: Option<desktop.Device>, end: Option<desktop.Device>) -> bool
+    needs { std.sys.Stdio } {
+    let driver = if dummy(start) || dummy(end) { "dummy" } else { "unverified" }
+    let summary = "device flight=$pass driver=$driver redraw_requests=${t.redraws}"
+    let data = "{\"start\":${std.json.encode(start)},\"end\":${std.json.encode(end)}}"
+    std.sys.Stdio.write_out("$summary data=$data\n") ?? return false
+    true
 }
 
 fn Trial.begin(mut t: Trial, g: game.Game) -> bool {

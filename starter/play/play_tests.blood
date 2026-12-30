@@ -189,12 +189,17 @@ test "benchmark options are exclusive and require the complete demo" {
     for flag in ["--benchmark", "--benchmark-normal"] {
         assert options([flag.clone()]) is .None && options([flag.clone(), ""]) is .None
         assert options([flag.clone(), "--demo"]) is .None
+        assert options([flag.clone(), "--device"]) is .None
+        assert options([flag.clone(), "/a", "--device", "--device"]) is .None
+        let .Some(detail) = options([flag.clone(), "/a", "--device"]) else { assert false; return }
+        assert detail.device && detail.file == "/a"
         assert options([flag.clone(), "/a", "--boxes"]) is .None
         assert options([flag.clone(), "/a", "--record"]) is .None
         assert options([flag.clone(), "/a", "--png"]) is .None
         assert options([flag.clone(), "/a", "--break", "any"]) is .None
         provide { std.sys.MemFs } {
             let .Some(opt) = options([flag.clone(), "/a"]) else { assert false; return }
+            assert !opt.device
             std.sys.write_text("/a", r#"{"firefly":1,"inputs":"."}"#)?
             assert prepare(opt) is .None
             let .Some(demo) = game.Session.demo() else { assert false; return }

@@ -178,6 +178,14 @@ cannot measure display scanout. The second command counts ticks per
 presentation with the normal scheduler. Use the return code to check
 the whole run.
 
+For the SDL setup, append `--device` after `climb.json` in either
+benchmark command. Read the JSON after `data=` for each flight,
+including warm-up (0). It records the active drivers, window, renderer
+and display before measurement and after the final audio drain.
+Unknown values are `null`. A dummy driver can report 60 Hz.
+`driver=unverified` means you still need to check the hardware.
+`redraw_requests` counts exposure and size changes during that flight.
+
 Try the two included flights. One hits a thorn and the other flies through.
 
 ```sh

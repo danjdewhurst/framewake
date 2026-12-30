@@ -371,6 +371,30 @@ and buffer copies on the main thread, including reference checks, from the
 start of the flight through the last state check. The counters exclude
 driver and audio device work, startup, final audio drain and reporting.
 
+### Record the SDL setup
+
+Add `--device` after the filename for either benchmark.
+
+```sh
+target/play --benchmark target/climb.json --device
+target/play --benchmark-normal target/climb.json --device
+```
+
+Each completed flight adds one `device` line. Flight 0 is the warm-up.
+Read the JSON after `data=`. The `start` sample precedes measurement.
+The `end` sample follows the final audio drain. Check the SDL version,
+video and audio drivers, renderer, window dimensions, output pixels,
+display mode and reported refresh rate. An unknown value is `null`.
+A display can change between samples. `redraw_requests` counts expose
+and size-change events, including during the drain. It does not count
+presentations.
+
+If either sample names a dummy video or audio driver, the line reports
+`driver=dummy`. Other runs report `driver=unverified`. Even a dummy
+display can report 60 Hz. Confirm the physical setup, visible frames
+and audible playback separately. The benchmark exit code checks the
+flight and its measured work.
+
 ## Restore a flight in memory
 
 Save the game just before the first light. Step once to collect it, then

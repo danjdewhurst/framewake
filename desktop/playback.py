@@ -222,10 +222,10 @@ def changing_rate(folder, run):
 def benchmarks(folder, offline, total):
     # At 25 Hz each five delays advance 2, 2, 3, 2, 3 ticks. Each flight
     # also presents the initial boundary before the first delay.
-    def invoke(mode, **flags):
+    def invoke(mode, *args, **flags):
         env = {"LD_LIBRARY_PATH": str(folder), "HZ": "25", "PHASE": "0",
                "PULL": "0", "EVENTS": "", **flags}
-        return subprocess.run(["./play.bin", mode, "demo.json"], cwd=folder, env=env,
+        return subprocess.run(["./play.bin", mode, "demo.json", *args], cwd=folder, env=env,
                               capture_output=True, timeout=10)
 
     normal = "--benchmark-normal"
@@ -248,6 +248,28 @@ def benchmarks(folder, offline, total):
     ], proc.stderr
     assert b"gaps 0 remaining 0" in proc.stderr
     assert (folder / "device.pcm").read_bytes() == offline.ljust(total * BLOCK, b"\0") * 4
+
+    # The test device omits several optional queries. It reports an unknown
+    # refresh and failed output-size lookup until the first resize.
+    start = dict(sdl_version=None, video_driver=None, audio_driver=None, renderer=None,
+                 window_width=768, window_height=432, output_width=None, output_height=None,
+                 display_index=0, display_width=1920, display_height=1080, refresh_hz=None)
+    for driver in ("dummy", 'test "display"'):
+        kind = "dummy" if driver == "dummy" else "unverified"
+        report = invoke(normal, "--device", OBSERVE="1", VIDEO=driver, EVENTS="3:515,")
+        assert report.returncode == 0 and report.stderr.count(b"device read") == 8, report
+        lines = report.stdout.decode().splitlines()
+        assert [line for line in lines if not line.startswith("device ")] == proc.stdout.decode().splitlines()
+        before = dict(start, video_driver=driver)
+        after = dict(before, window_width=1152, output_width=1500, output_height=820,
+                     display_index=1, refresh_hz=144)
+        records = [line for line in lines if line.startswith("device ")]
+        assert len(records) == 4
+        for i, line in enumerate(records):
+            label, data = line.split(" data=", 1)
+            assert label == f"device flight={i} driver={kind} redraw_requests={int(i == 0)}"
+            assert json.loads(data) == {"start": before if i == 0 else after, "end": after}
+        assert (folder / "device.pcm").read_bytes() == offline.ljust(total * BLOCK, b"\0") * 4
 
     # Fail paced mode before the first real-time wait.
     for mode, flags, error in (
