@@ -139,6 +139,24 @@ Python, Playwright and Chrome.
 | Physics comparison | The optional Rapier reference build uses Python to check and extract its pinned source archive. |
 | Verification and measurement | The release verifier, browser tests, frame inspection and independent reference checks use Python. These tools stay outside the game loop. |
 
+### Check that packaging works without Python
+
+Run these commands from a clean checkout with the locked archive package
+cached. Each test builds once with a restricted tool search path that
+excludes Python. Run the whole test with Python available so it can
+verify the output independently.
+
+| Download | Regression test | What the restricted build exercises |
+| --- | --- | --- |
+| Full and 2D | `bash release/test.sh` and `bash release/test.sh --2d` | Compare each download set with the Python compatibility launcher's output. Check the inventory and checksums. |
+| Gantry | `bash release/test_gantry.sh` | Build the terminal kit and compare it with the compatibility launcher's output. |
+| Native GLB and optional viewer | `bash release/test_glb.sh --viewer` | Build both variants and check that adding the page leaves the native archive unchanged. |
+| Python converter source | `bash release/test_assets3d_native.sh --python-reference` | Assemble the source kit without executing the converter. Compare it with the Python reference build. |
+
+The last test also runs in standard CI without `--python-reference`.
+The other restricted builds are local release checks. Passing the
+standard engine job alone does not verify all six build paths.
+
 ## Run the standard CI checks
 
 [Blood / engine](../.github/workflows/test.yml) runs on pull requests
