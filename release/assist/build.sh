@@ -3,13 +3,16 @@
 set -euo pipefail
 [[ $# == 0 || ( $# == 1 && $1 == --check ) ]] || exit 2
 unset CDPATH
-if [[ -n ${TMPDIR:-} && $TMPDIR != /* ]]; then TMPDIR=$PWD/$TMPDIR; fi
+source "$(dirname -- "$0")/../paths.sh"
+framewake_anchor_paths
 cd "$(dirname "$0")/../.."
 [[ $(blood --version) == 'blood 0.0.25 '* ]]
 export BLOOD_OFFLINE=1
-work=$(mktemp -d "${TMPDIR:-/tmp}/firefly-assist.XXXXXXXX")
-trap 'rm -rf -- "$work"' EXIT
-export TMPDIR="$work"
+scratch=$(mktemp -d "${TMPDIR:-/tmp}/firefly-assist.XXXXXXXX")
+trap 'rm -rf -- "$scratch"' EXIT
+export TMPDIR="$scratch" XDG_CACHE_HOME="$scratch/cache"
+work="$scratch/workspace"
+mkdir "$work"
 for source in engine starter/game release/assist; do
     mkdir "$work/${source##*/}"
     cp "$source"/*.blood "$work/${source##*/}/"

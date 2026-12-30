@@ -17,9 +17,9 @@ games and Python-only converter kit do not need this package.
 ```
 
 Use a new output directory under an existing parent. Set `TMPDIR` to a
-filesystem that allows executables and hard links. Both the builder and
-verifier publish a temporary trial with a hard link to protect existing
-files. The final download directory only needs ordinary file creation.
+filesystem that allows executables. The verifier also needs hard links
+there to publish its independent Firefly trial without replacing an
+existing file. The final download directory only needs ordinary file creation.
 
 ```sh
 export BLOOD_THREADS=2

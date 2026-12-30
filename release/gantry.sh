@@ -9,26 +9,14 @@ if [[ ${1-} == -- ]]; then shift
 elif [[ ${1-} == -* ]]; then error "$usage"; fi
 [[ $# == 1 && -n $1 ]] || error "$usage"
 unset CDPATH BLOOD_CPU
-cd -P -- .
+source "$(dirname -- "$0")/paths.sh"
+framewake_anchor_paths
 here=$PWD
 dest=$1
 [[ $dest == /* ]] || dest="$here/$dest"
 [[ ! -e "$dest" && ! -L "$dest" ]] || error "destination already exists: $dest"
 [[ $OSTYPE == linux* && $(uname -m) == x86_64 ]] || error "build on Linux x86-64"
 
-# Resolve relative searches from the caller, including the empty PATH
-# entry. Keep links and .. in their original lookup order.
-search="$PATH:"
-PATH=
-while [[ -n $search ]]; do
-    part=${search%%:*}
-    search=${search#*:}
-    [[ $part == /* ]] || part="$here/$part"
-    PATH+="${PATH:+:}$part"
-done
-if [[ -n ${TMPDIR:-} ]]; then
-    IFS= read -r -d '' TMPDIR < <(realpath -ez -- "$TMPDIR") || error "invalid TMPDIR"
-fi
 export LC_ALL=C BLOOD_OFFLINE=1 GIT_NO_LAZY_FETCH=1 GIT_NO_REPLACE_OBJECTS=1
 for command in bash git tar blood clang strip readelf sha256sum; do
     type -P "$command" >/dev/null || error "missing tool: $command"
