@@ -34,8 +34,10 @@
     <p>Survive five minutes. Rewind your death.<br>Take control and change the outcome.</p>
     <div class="actions">
         <button id="start" class="hot" disabled>Start run <b>»</b></button>
+        <button id="openRun">Open run</button>
         <button id="guide">Controls</button>
     </div>
+    <div class="notice" id="titleNotice" role="status"></div>
 </main>
 <aside id="corner" hidden><b>07</b><span>Foundry<br>Sector</span></aside>
 <section id="hud" hidden aria-label="Combat status">
@@ -69,9 +71,26 @@
         <button class="hot" id="resume">Resume</button>
         <button class="hot" id="rewind">« Rewind</button>
         <button id="watch">Watch original</button>
+        <button id="recordings">Run files</button>
         <button id="help">Controls</button>
         <button id="restart">New run</button>
     </div>
+</section>
+<section id="files" class="dialog" aria-labelledby="fileHeading" hidden>
+    <div class="label"><i></i> Foundry 07 &nbsp; / &nbsp; .fwru</div>
+    <h2 id="fileHeading">Run files</h2>
+    <dl id="histories">
+        <dt>Original</dt><dd id="originalLength"></dd>
+        <dt id="retryLabel">Take 02</dt><dd id="retryLength"></dd>
+    </dl>
+    <p id="fileHelp"></p>
+    <div class="actions">
+        <button id="saveRun" class="hot">Save run</button>
+        <button id="chooseRun">Open run</button>
+        <button id="replaceRun" hidden>Replace</button>
+        <button id="fileBack">Back</button>
+    </div>
+    <div class="notice" id="fileNotice" role="status"></div>
 </section>
 <section id="replay" hidden aria-label="Replay">
     <div id="stamp"><b id="which"></b><output id="boundary" for="seek"></output></div>
@@ -88,7 +107,7 @@
         <dt>Pause / tune</dt><dd>P &nbsp; / &nbsp; Esc</dd>
     </dl>
     <p>Drag to aim without mouse lock. On touch, move with the left stick and swipe to aim. Dodge when the sight turns red.</p>
-    <p>Rewind to start a new take. The original stays here until you start a new run or close the page.</p>
+    <p>Rewind to start a new take. Pause and choose Run files to save your original and retry together. Use Open run to bring them back.</p>
     <button class="hot" id="close">Back</button>
     <details><summary>Credits &amp; licences</summary><pre>@@LICENSE@@</pre></details>
 </section>

@@ -39,7 +39,24 @@ game, effects, font and credits. Keep `NOTICES.txt` with it when sharing.
 The game keeps one original and one retry in memory. Rewind is a preview.
 Back cancels it. Taking control again replaces the retry from the
 selected tick onward. Starting a new run after confirmation, reloading
-the page or closing it clears both runs.
+the page or closing it clears both runs from memory.
+
+### Save and reopen a run
+
+In the source build, pause or finish a run. Choose **Run files** and
+**Save run**. The browser downloads a `.fwru` file with the original
+and any retry. Play a tick first to include the latest tuning changes.
+
+Choose **Open run** on the title screen to resume from the saved tick.
+A finished run opens on its result screen. You can watch the original
+or rewind and take control again.
+
+During a game, use **Run files** and **Open run**. Select **Save run**
+to keep a copy before you choose **Replace**. **Cancel** keeps both
+current runs, as does a failed load. To undo a replacement, reopen
+your saved copy. The file stays on your device.
+
+<img src="run-files.png" width="300" alt="Run files showing the original and retry at tick 409">
 
 ## Controls
 
@@ -75,8 +92,9 @@ Blood advances the world at 60 ticks per second. The host carries late
 ticks forward and applies up to eight per frame. The tests compare the
 same inputs across different frame schedules and seek through the
 original after taking control. The browser checks use a controlled
-clock, simulated touch input, a WebGL context loss and a 48 kHz offline
-audio mix. They do not measure physical output latency or frame rate.
+clock, simulated touch input, actual downloads, a reload, invalid files,
+a WebGL context loss and a 48 kHz offline audio mix. They do not
+measure physical output latency or frame rate.
 
 The arena tests run outside the 2D workspace. This first version has
 one active drone and a flat floor. It has no score history across runs.

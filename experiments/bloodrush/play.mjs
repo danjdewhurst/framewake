@@ -12,7 +12,7 @@ function timecode(t) {
 }
 function showFailure(error) {
     document.body.dataset.mode = "error"
-    for (const name of ["bar","title","corner","panel","hud","helpPage","replay"]) el(name).hidden = true
+    for (const name of ["bar","title","corner","panel","files","hud","helpPage","replay"]) el(name).hidden = true
     el("status").hidden = false
     el("status").textContent = "The arena needs WebAssembly and WebGL 2. "+error.message
 }
@@ -77,6 +77,8 @@ export async function startRush(assets) {
         send(heldControls())
     }
     function change(next) {
+        clearRequest()
+        candidate = null
         if (mode === "play") clearDevices()
         // Let the final impact ring out under the result. A new transport
         // action or muting still disconnects every voice on the old bus.
@@ -90,6 +92,7 @@ export async function startRush(assets) {
         el("hud").hidden = mode !== "play" && !replay
         el("panel").hidden = !["pause","end","confirm"].includes(mode)
         el("helpPage").hidden = mode !== "help"
+        el("files").hidden = mode !== "files"
         el("replay").hidden = !replay
         el("touch").hidden = mode !== "play" || !touch
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur()
@@ -130,10 +133,13 @@ export async function startRush(assets) {
         }
     }
     function labels() {
-        el("speedText").textContent = (Number(el("speed").value)/100).toFixed(1)+" m/s"
+        const speed = Number(el("speed").value)
+        el("speedText").textContent = (speed/100).toFixed(speed%10 ? 2 : 1)+" m/s"
         el("damageText").textContent = el("damage").value
     }
     function tuning() {
+        // Files from other hosts may contain any whole cm/s.
+        el("speed").step = s.speed%50 ? 1 : 50
         el("speed").value = s.speed
         el("damage").value = s.damage
         labels()
@@ -167,7 +173,7 @@ export async function startRush(assets) {
         el("resume").textContent = confirm ? "Cancel" : "Resume"
         el("rewind").hidden = confirm || !s.end
         el("watch").hidden = confirm || !s.original
-        el("help").hidden = confirm
+        el("help").hidden = el("recordings").hidden = confirm
         el("restart").textContent = confirm ? "Clear and start" : "New run"
         render()
     }
@@ -180,6 +186,107 @@ export async function startRush(assets) {
         tuning()
         play()
     }
+    // A picker or file read may outlive its menu. Only the latest request
+    // from the current screen can offer to replace the runs.
+    let picker, candidate
+    function clearRequest() {
+        picker = null
+        el("titleNotice").textContent = el("fileNotice").textContent = ""
+    }
+    function filePanel(bytes = null) {
+        candidate = bytes
+        const replacing = !!bytes
+        el("fileHeading").textContent = replacing ? "Replace runs?" : "Run files"
+        el("fileHelp").textContent = replacing ?
+            "Opening this file replaces your current runs and any unplayed changes. Save a copy first to keep them." :
+            "Save your original and any retry together. Tuning changes enter the recording on the next tick."
+        el("chooseRun").hidden = replacing
+        el("replaceRun").hidden = !replacing
+        el("fileBack").textContent = replacing ? "Cancel" : "Back"
+        el("fileNotice").textContent = ""
+        el("files").scrollTop = 0
+        el(replacing ? "fileBack" : "saveRun").focus()
+    }
+    function files() {
+        if (lost) return
+        previous = mode
+        change("files")
+        const length = n => n+(n===1 ? " tick" : " ticks")
+        el("originalLength").textContent = length(s.original)
+        el("retryLabel").hidden = el("retryLength").hidden = !s.branched
+        el("retryLength").textContent = length(s.end)
+        filePanel()
+    }
+    function closeFiles() {
+        if (candidate) {
+            filePanel()
+            el("chooseRun").focus()
+        } else {
+            panel(previous)
+            el("recordings").focus()
+        }
+    }
+    function saveRun() {
+        if (lost || mode !== "files") return
+        try {
+            const link = document.createElement("a")
+            link.download = "blood-rush-"+(s.branched ? "take-02-" : "")+s.tick+".fwru"
+            const file = new Blob([game.save()],{type:"application/octet-stream"})
+            const url = URL.createObjectURL(file)
+            link.href = url
+            setTimeout(()=>URL.revokeObjectURL(url),30000)
+            link.click()
+            fileStatus("Download requested. Check your browser’s downloads.")
+        } catch {
+            fileStatus("Could not download the run. Try again.")
+        }
+    }
+    function restoreRun(bytes) {
+        if (lost || !bytes) return
+        if (!game.load(bytes)) {
+            if (mode === "files") filePanel()
+            fileStatus("Cannot open this run. Choose a compatible Blood Rush file (.fwru).")
+            return
+        }
+        input.reset()
+        weapon = s.weapon
+        tuning()
+        panel(s.finished ? "end" : "pause")
+        el(s.finished ? "rewind" : "resume").focus()
+    }
+    function fileStatus(message) {
+        const notice = el(mode === "title" ? "titleNotice" : "fileNotice")
+        notice.textContent = message
+        notice.scrollIntoView({block:"nearest"})
+    }
+    function openRun() {
+        if (lost || (mode !== "title" && mode !== "files")) return
+        clearRequest()
+        const file = document.createElement("input")
+        picker = file
+        file.type = "file"
+        file.accept = ".fwru"
+        file.onchange = async () => {
+            const source = file.files[0]
+            if (picker !== file || !source) return
+            if (source.size > game.maxBytes) {
+                fileStatus("This file is too large for Blood Rush.")
+                return
+            }
+            fileStatus("Reading run…")
+            let bytes
+            try { bytes = new Uint8Array(await source.arrayBuffer()) }
+            catch {
+                if (picker === file) fileStatus("Could not read this file. Try again.")
+                return
+            }
+            if (picker !== file) return
+            clearRequest()
+            if (mode === "title") restoreRun(bytes)
+            else filePanel(bytes)
+        }
+        file.click()
+    }
     function help() {
         beforeHelp = mode
         change("help")
@@ -191,6 +298,7 @@ export async function startRush(assets) {
     }
     function cancel() {
         if (mode === "help") closeHelp()
+        else if (mode === "files") closeFiles()
         else if (mode === "confirm") panel(previous)
         else if (mode === "pause") play()
         else if (mode === "watch" || mode === "scrub") back()
@@ -278,6 +386,12 @@ export async function startRush(assets) {
         catch (error) { audio.stop(); showFailure(error); return }
         requestAnimationFrame(loop)
     }
+    el("recordings").onclick = files
+    el("saveRun").onclick = saveRun
+    el("openRun").onclick = el("chooseRun").onclick = openRun
+    el("replaceRun").onclick = () => restoreRun(candidate)
+    el("fileBack").onclick = closeFiles
+    window.addEventListener("pagehide",clearRequest)
     el("start").onclick = play
     el("pause").onclick = pause
     el("resume").onclick = cancel
@@ -408,13 +522,15 @@ export async function startRush(assets) {
     for (const type of ["pointerup","pointercancel","lostpointercapture"]) window.addEventListener(type,release)
     window.addEventListener("resize",render)
     function disableTransport(disabled) {
-        for (const id of ["start","resume","restart","rewind","watch","seek","review"]) {
+        for (const id of ["start","resume","restart","rewind","watch","seek","review","openRun","recordings","saveRun","chooseRun","replaceRun"]) {
             el(id).disabled = disabled
         }
     }
     canvas.addEventListener("webglcontextlost",e => {
         e.preventDefault()
         lost = true
+        clearRequest()
+        if (mode === "files") filePanel()
         pause()
         stopPreview()
         disableTransport(true)
