@@ -81,6 +81,32 @@ audio mix. They do not measure physical output latency or frame rate.
 The arena tests run outside the 2D workspace. This first version has
 one active drone and a flat floor. It has no score history across runs.
 
+### Recording bytes for hosts
+
+The source build exposes `rush_save` and `rush_load` to a host. The
+browser controls in the 0.1.0 download keep the run in memory only.
+Use `rush_max_bytes()` for the output capacity. Saving writes both live
+histories, even when watching an earlier frame. It returns the byte count
+or zero if the buffer is too small. A failed load leaves the current game,
+preview and pending time untouched. A successful load replaces both runs,
+clears the preview and clock, and selects the end of the active run. Save
+the current game first to undo a replacement. Reset any queued device
+input and stop old audio when accepting a load.
+
+FWRU v1 starts with the four ASCII bytes `FWRU`. Six little-endian u32
+words follow in order. They give the file version (1), simulation
+revision (1), ticks per second (60), retry flag (0 or 1), original tick
+count and retry tick count. A retry can be empty. Each count is at most
+18,000. The original commands come first, then the retry commands. Each
+command stores six little-endian i32 values in `rush_step` order. These
+are buttons, turn, look, weapon, speed and damage. The last u32 is the
+CRC32 of all preceding bytes. The largest file is 864,032 bytes.
+
+The decoder replays every command from spawn. A recording describes
+accepted inputs under one revision of the rules and arena. It does not
+preserve discarded futures, the exact fork tick, unconsumed inputs,
+device state or historical poses for comparison after a rules change.
+
 ## Compare recorded frames
 
 Follow the [steel material test](../material3d/README.md) to replay the

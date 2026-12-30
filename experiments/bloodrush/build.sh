@@ -48,4 +48,5 @@ if [[ $1 == --web ]]; then
 else
     timeout 90 node "$here/replay_test.mjs" rush.wasm
     timeout 90 node "$here/controls_test.mjs" rush.wasm
+    timeout 90 node "$here/tape_test.mjs" rush.wasm
 fi
