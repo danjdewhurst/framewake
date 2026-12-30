@@ -161,3 +161,84 @@ test "interpolate light across a smooth face regardless of its first corner" {
         assert image[249*640+329] == 0xff000098
     }
 }
+
+test "fit centres a tiny offscreen triangle and ignores unused vertices and collision" {
+    let single = fixture()
+    let p = Vec.filled(1088,0i32)
+    for i in 0u64..1077 { p[i] = single[i] }
+    for i in 0u64..3 { p[1085+i] = single[1077+i] }
+    p[1] = 1088
+    p[1049] = 4
+    p[1077] = -160000
+    p[1081] = 10000
+    p[6] = COLLISION_LIMIT
+
+    // Unit steps in packed X and Y. The shear cancels the camera's Y
+    // slope along X and both projected legs measure 114.24 / 10000.
+    p[1061] = 1
+    p[1071] = 0
+    p[1070] = 1
+    p[1037] = 22400
+    p[1040] = 320000
+    p[1041] = 6900
+    p[1042] = 25500
+    p[1051] = 200
+    for i in 0u64..3 {
+        p[1057+8*i] = 0
+        p[1058+8*i] = 10000
+    }
+    let image = Vec.filled(640*448,0u32)
+    let depth = Vec.filled(640*448,0.0f64)
+    assert view_pack(p,mut image,mut depth)
+    assert image[324*640+219] == 0xff241910
+    assert view_fit(p,mut image,mut depth)
+    // Corners (120,424), (520,424), (120,24). Z normals retain 64% light.
+    assert image[23*640+120] == 0xff241910 && image[24*640+120] == 0xff000080
+    assert image[423*640+519] == 0xff000080 && image[424*640+519] == 0xff241910
+    assert image[324*640+219] == 0xff000080
+    // Pixel centre is 99.5/400 along each leg. Depth includes the translation.
+    let expected = 18.4*32.0+(99.5/400.0)*(18.4*2.24+33.6*3.24)/10000.0
+    assert (depth[324*640+219]-expected).abs() < 0.0000001
+}
+
+test "fit spans both instances of a shared mesh with one scale" {
+    let p = two_draws()
+    p[1085] = 0
+    p[1084] = 10000
+    p[1054] = 20000
+    let image = Vec.filled(640*448,0u32)
+    let depth = Vec.filled(640*448,0.0f64)
+    assert view_fit(p,mut image,mut depth)
+    // Two XY triangles, two units apart. Projected X spans 0..153,
+    // Y spans -44.8..41.4. At 592/153 scale the top is at y=57.23.
+    assert image[56*640+24] == 0xff241910 && image[58*640+24] == 0xff000000
+    assert image[200*640+23] == 0xff241910 && image[200*640+24] == 0xff000000
+    assert image[390*640+615] == 0xff000000 && image[390*640+616] == 0xff241910
+}
+
+test "fit refuses an invalid final index or short buffers before clearing" {
+    let p = fixture()
+    let image = Vec.filled(640*448,17u32)
+    let depth = Vec.filled(640*448,42.0f64)
+    let saved_image = image.clone()
+    let saved_depth = depth.clone()
+    assert !view_fit(p,mut image[..100],mut depth)
+    assert !view_fit(p,mut image,mut depth[..100])
+    p[1079] = 3
+    assert !view_fit(p,mut image,mut depth)
+    assert image == saved_image && depth == saved_depth
+}
+
+test "an edge-on triangle keeps a blank preview without dividing by zero" {
+    let p = fixture()
+    // The vector (23,0,51) is perpendicular to the camera's X row.
+    p[1061] = 0
+    p[1062] = 10000
+    p[1069] = 23
+    p[1071] = 51
+    let image = Vec.filled(640*448,0u32)
+    let depth = Vec.filled(640*448,0.0f64)
+    assert view_fit(p,mut image,mut depth)
+    for pixel in image { assert pixel == 0xff241910 }
+    for z in depth { assert z == -1000000.0 }
+}
