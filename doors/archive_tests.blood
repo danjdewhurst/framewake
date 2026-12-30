@@ -51,3 +51,15 @@ test "do not open a missing or incompatible level, unknown evidence or altered t
         assert src.encode() == bytes && Session.decode(id, 2, bytes) is .Some
     }
 }
+
+test "a reopened fork reports one live owner despite the producer change in its prefix" {
+    let .Some(s) = selected(MOTE) else { assert false; return }
+    assert s.enter(.Travel, true)
+    let .Some(fork) = Session.decode(MOTE, 2, s.run().encode()) else { assert false; return }
+    for i in 0u64..=41 {
+        if i > 0 { assert fork.step() }
+        let .Some(b) = fork.run().at(i) else { assert false; return }
+        assert fork.stamp().run == 2 && b.at.run == (if i <= 40 { 1u64 } else { 2 })
+    }
+    assert fork.seek(40) && fork.stamp().run == 2
+}

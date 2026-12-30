@@ -1,0 +1,114 @@
+namespace doors
+
+pub const MAX_BYTES: u64 = 4_194_304
+
+@derive(Copy, std.Json)
+priv struct Mark { boundary: u64, kind: u32, value: i64 }
+
+@derive(Copy, std.Json)
+priv struct Same { inputs: bool, fields: bool, facts: bool, values: bool }
+
+@derive(std.Json)
+priv struct Report {
+    at: inspection.Stamp
+    producer: inspection.Stamp
+    trial: bool
+    selected: Option<u64>
+    end: u64
+    limit: u64
+    stops: Vec<u64>
+    room: u64
+    level: str
+    destination: str
+    entered: u64
+    can_enter: bool
+    outcome: str
+    x: i32
+    y: i32
+    progress: u32
+    width: i32
+    height: i32
+    same: Option<Same>
+    inputs: Vec<u8>
+    rows: Vec<inspection.Row>
+    facts: Vec<recording.Fact>
+    recent: Vec<Mark>
+}
+
+priv fn title(game: u32, id: u64) -> str {
+    if game == MOTE {
+        if id == 1 { "Twilight Pond" } else { "Moonpool" }
+    } else {
+        if id == 1 { "Old Harbour" } else { "West Causeway" }
+    }
+}
+
+// Return the most recent event groups. Preserve the order within a tick,
+// including the departure, unload and activation at the same boundary.
+priv fn recent(r: recording.Run, boundary: u64) -> Option<Vec<Mark>> {
+    let items: Vec<Mark> = []
+    let i = boundary
+    loop {
+        for fact in r.at(i)?.observed.facts {
+            if fact is .Event { kind, value, .. } { items.push(Mark { boundary: i, kind, value }) }
+        }
+        if i == 0 || items.len() >= 5 { break }
+        i -= 1
+    }
+    .Some(move items)
+}
+
+// A new birth changes a row's key even when the level and all values
+// match. Keep that distinct from equality of complete FWRN observations.
+priv fn same_values(a: [inspection.Row], b: [inspection.Row]) -> bool {
+    if a.len() != b.len() { return false }
+    for i in 0u64..a.len() {
+        if a[i].entity.serial != b[i].entity.serial || a[i].field != b[i].field || a[i].value != b[i].value {
+            return false
+        }
+    }
+    true
+}
+
+/// Use the original facts even at a checkpoint. Compare only paired
+/// boundaries. A missing comparison beyond the original end is unknown.
+pub fn Session.report(s: Session) -> Option<str> {
+    let state = s.current.state
+    let r = s.run()
+    let b = r.at(state.tick)?
+    let game = r.header().version.game
+    let trial = s.in_trial()
+    let same: Option<Same> = .None
+    if trial && s.original.at(state.tick) is .Some(before) {
+        same = .Some(Same {
+            inputs: b.inputs == before.inputs
+            fields: b.observed.fields == before.observed.fields
+            values: same_values(b.observed.fields, before.observed.fields)
+            facts: b.observed.facts == before.observed.facts
+        })
+    }
+    let (status, count, width, height) = match state.player {
+        .Spirit(p) => {
+            let lit = 0u32
+            for i in 0u64..mote.LAMPS { if p.lit & (1u64 << i) != 0 { lit += 1 } }
+            (if p.won() { "All lit" } else { "Flying" }, lit, mote.WIDTH, mote.HEIGHT)
+        }
+        .Courier { sample, jumps } => {
+            let result = match sample.outcome { .Playing => "Running", .Arrived => "Arrived", .Fell => "Fell" }
+            (move result, jumps, 480i32, 270i32)
+        }
+    }
+    let p = position(state)
+    let rows = s.current.live.snapshot.rows()
+    if rows != b.observed.fields { return .None }
+    .Some(std.json.encode(Report {
+        at: s.stamp(), producer: b.at
+        trial, selected: if trial { .Some(s.selected) } else { .None }
+        end: s.original.end(), limit: LIMIT, stops: s.stops.clone(), room: state.scene.id
+        level: title(game, state.scene.id)
+        destination: title(game, 3-state.scene.id), entered: state.entered, can_enter: s.can_enter()
+        outcome: move status, progress: count, x: p.x, y: p.y, width, height, same
+        inputs: b.inputs.to_vec(), rows: rows.to_vec(), facts: b.observed.facts.to_vec()
+        recent: recent(r, state.tick)?
+    }))
+}

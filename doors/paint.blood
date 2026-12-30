@@ -53,9 +53,23 @@ priv fn paint(s: State, r: scenes.Runtime<Part>, mut pixels: [u32]) -> bool {
             draw.View { width: 480, height: 270, camera: framewake.Vec2 { x: c.camera(sample.position) } }
         }
     }
-    // Exchange the sunset's red and blue channels on the far side.
+    // Moonpool cools the violet scenery. Keep the warm lamps and the
+    // green spirit. On the causeway restore the original courier colours.
     if s.scene.id == 2 {
-        for p in mut pixels { p = (p & 0xff00ff00) | ((p & 255) << 16) | ((p >> 16) & 255) }
+        if level.map is .Harbour(c) {
+            for p in mut pixels { p = (p & 0xff00ff00) | ((p & 255) << 16) | ((p >> 16) & 255) }
+            let .Courier { sample, .. } = s.player else { return false }
+            if !c.paint_actor(sample, s.tick, view.camera.x, mut pixels) { return false }
+        } else {
+            for p in mut pixels {
+                let red = p & 255
+                let green = (p >> 8) & 255
+                let blue = (p >> 16) & 255
+                if blue > red && blue > green {
+                    p = (p & 0xffff0000) | ((green+blue*2)/3 << 8) | ((red+green)/4)
+                }
+            }
+        }
     }
     let source = draw.Rect { x: 0, y: 0, width: ARCH_WIDTH, height: ARCH_HEIGHT }
     let base = level.door.plus(framewake.Vec2 { x: -19, y: -38 })

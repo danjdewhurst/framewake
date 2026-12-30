@@ -113,3 +113,11 @@ test "a different branch can stay in the old room and restart after a fall" {
         assert open(s.run(), game) is .Some
     }
 }
+
+test "independent exports can reserve fresh sibling runs without aliasing a discarded birth" {
+    let .Some(s) = Session.new(MOTE, 27) else { assert false; return }
+    assert s.seek(40) && !s.branch_as(0) && !s.branch_as(1) && s.branch_as(17)
+    assert s.enter(.Travel, false) && s.current.state.birth_run == 17
+    assert s.discard() && !s.branch_as(17) && !s.branch_as(3)
+    assert s.branch_as(18) && s.enter(.Travel, true) && s.current.state.birth_run == 18
+}

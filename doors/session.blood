@@ -5,6 +5,7 @@ namespace doors
 /// and exported throughout a failed load, step, seek or replacement.
 pub struct Session {
     priv original: recording.Run
+    priv stops: Vec<u64>
     priv current: Game
     priv selected: u64 = 0
     priv trial: Option<recording.Run> = .None
@@ -16,7 +17,13 @@ priv fn begin(move original: recording.Run, game: u32, owner: u64) -> Option<Ses
     let current = initial(game, owner)?
     let latest = original.header().run
     if open(original, game) is .None { return .None }
-    .Some(Session { original: move original, current: move current, latest })
+    let stops: Vec<u64> = []
+    for boundary in 1u64..=original.end() {
+        let input = original.at(boundary)?.inputs
+        if input.len() == 3 && input[0] == ENTER { stops.push(boundary-1) }
+        if stops.len() == 2 { break }
+    }
+    .Some(Session { original: move original, current: move current, latest, stops: move stops })
 }
 
 pub fn Session.new(game: u32, owner: u64) -> Option<Session> {
@@ -36,6 +43,13 @@ pub fn Session.original(s: Session) -> view recording.Run { s.original }
 pub fn Session.run(s: Session) -> view recording.Run {
     if s.trial is .Some(t) { return t }
     s.original
+}
+
+/// The live run owns the whole selection. Prefix observations retain
+/// their original producer in the archive, including after a seek.
+pub fn Session.stamp(s: Session) -> inspection.Stamp {
+    let owner = s.run().header()
+    inspection.Stamp { version: owner.version, run: owner.run, boundary: s.boundary(), revision: s.revision }
 }
 
 pub fn Session.active(s: Session) -> Option<scenes.Handle> { s.current.resources.active() }
@@ -77,10 +91,16 @@ pub fn Session.seek(mut s: Session, boundary: u64) -> bool {
 }
 
 pub fn Session.branch(mut s: Session) -> bool {
-    if s.in_trial() || s.latest == std.u64.MAX || s.boundary() >= LIMIT { return false }
+    if s.latest == std.u64.MAX { return false }
+    s.branch_as(s.latest+1)
+}
+
+/// When exporting siblings from separate processes, allocate fresh IDs
+/// across those processes too. Refuse an owner already used in this session.
+pub fn Session.branch_as(mut s: Session, fresh: u64) -> bool {
+    if s.in_trial() || fresh <= s.latest || s.boundary() >= LIMIT { return false }
     let header = s.original.header()
     let selected = s.boundary()
-    let fresh = s.latest+1
     let .Some(cursor) = open(s.original, header.version.game) else { return false }
     if !cursor.seek(selected) { return false }
     let .Some(trial) = cursor.fork(fresh, limits(LIMIT)) else { return false }

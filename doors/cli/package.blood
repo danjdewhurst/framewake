@@ -1,0 +1,9 @@
+Package {
+    name: "doorway"
+    entry: "doorway.main"
+    deps: [
+        Dep { name: "doors", caps: [.Stdio] }, Dep { name: "scenes" }
+        Dep { name: "recording" }, Dep { name: "inspection" }
+    ]
+    caps: [.Env, .Stdio]
+}
